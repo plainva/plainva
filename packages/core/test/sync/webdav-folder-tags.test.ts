@@ -801,3 +801,80 @@ describe("a write queued while a cycle asks the tag alone waits for a full listi
     expect(found).toBe(true);
   });
 });
+
+describe("the second review's open guards (M9, M15, X3)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("M9: cycles 20 s apart, a change right after a full listing arrives with the third cycle (the minute), not the fourth (the count)", async () => {
+    let wall = Date.UTC(2026, 10, 1);
+    let mono = 1_000;
+    vi.spyOn(Date, "now").mockImplementation(() => wall);
+    vi.spyOn(performance, "now").mockImplementation(() => mono);
+    const tick = () => { wall += 20_000; mono += 20_000; };
+    const { dav } = world({ folderTags: "subtree", lazyScan: true, clock: () => Date.UTC(2026, 10, 1) });
+    const a = await device(dav);
+    const b = await device(dav);
+    for (const step of [
+      () => a.put("N/D/x.md", "x\n"), () => a.put("N/D/x.md", "x2\n"), () => a.put("N/D/y.md", "y\n"),
+      () => a.remove("N/D/y.md"), () => a.put("N/D/E/z.md", "z\n"), () => a.put("N/D/E/z.md", "z2\n"),
+    ]) { await step(); tick(); await a.cycle(); await b.cycle(); }
+    // Settle on a cycle that listed in full after a cycle on the tag alone.
+    let sawProbeOnly = false;
+    let ready = false;
+    for (let i = 0; i < 12 && !ready; i++) {
+      tick();
+      const from = dav.propfinds.length;
+      await b.cycle();
+      const asked = dav.propfinds.slice(from);
+      if (asked.join() === "0") sawProbeOnly = true;
+      else if (sawProbeOnly && asked.includes("infinity")) ready = true;
+    }
+    expect(ready).toBe(true);
+    dav.pastWebdav("N/D/E/z.md", "OUTSIDE\n");
+    let cycles = 0;
+    while (cycles < 8) {
+      tick();
+      await b.cycle();
+      cycles++;
+      if ((await b.text("N/D/E/z.md")).includes("OUTSIDE")) break;
+    }
+    expect(cycles).toBe(3);
+  }, 120_000);
+
+  it("M15: a folder whose tag comes only in a failed propstat counts as untagged; such a server is never asked for mount marks", async () => {
+    const dav = byteExactDav(undefined, { clock: () => Date.UTC(2026, 10, 1) });
+    dav.folders.add("A");
+    dav.files.set("A/x.md", { bytes: new Uint8Array([1]), etag: "1", modified: 1 });
+    const bodies: string[] = [];
+    const t = new WebDavSyncTarget({ url: dav.url, user: "u", pass: "p" }, (i, init) => {
+      if ((init?.method ?? "GET").toUpperCase() === "PROPFIND" && typeof init?.body === "string") bodies.push(init.body);
+      return dav.fetch(i, init);
+    });
+    t.useSyncMeta(memoryStore());
+    await t.pull();
+    await t.pull();
+    expect(bodies.length).toBe(2);
+    expect(bodies.every((b) => !b.includes("permissions"))).toBe(true);
+  });
+
+  it("X3: an entry that cannot be asked again (500) is no proof that it is gone", async () => {
+    const dav = byteExactDav(undefined, { folderTags: "static", clock: () => Date.UTC(2026, 10, 1) });
+    const store = memoryStore();
+    const t = new WebDavSyncTarget({ url: dav.url, user: "u", pass: "p" }, async (input, init) => {
+      const depth = new Headers(init?.headers as HeadersInit | undefined).get("Depth");
+      if (depth === "0" && decodeURIComponent(String(input)).endsWith("A/B/C/y.md")) return new Response("", { status: 500 });
+      return dav.fetch(input, init);
+    });
+    t.useSyncMeta(store);
+    for (const p of ["A/B/C/x.md", "A/B/C/y.md"]) {
+      for (const f of ["A", "A/B", "A/B/C"]) dav.folders.add(f);
+      dav.files.set(p, { bytes: new Uint8Array([1]), etag: p, modified: 1 });
+    }
+    await t.pull();
+    dav.files.delete("A/B/C/y.md");
+    await t.pull();
+    expect(store.values.size).toBe(0);
+  }, 60_000);
+});

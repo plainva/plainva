@@ -349,3 +349,19 @@ describe("hrefs that need care, read by name as by allprop (note H-2)", () => {
     expect(named.etags).toEqual([["N/a&b.md", "e1"]]);
   });
 });
+
+describe("the Depth: 1 walk falls back to allprop where a level refuses the body (M12)", () => {
+  it("a 400 on a level of the walk lists everything without a body, and listings by name stop", async () => {
+    const dav = byteExactDav(undefined, { refuseInfinity: true });
+    seed(dav, true);
+    const t = target(dav, true);
+    const fetch = dav.fetch;
+    dav.fetch = async (input, init) => {
+      const depth = new Headers(init?.headers as HeadersInit | undefined).get("Depth");
+      if (depth === "1" && typeof init?.body === "string" && /\/Notes\/?$/.test(decodeURIComponent(String(input)))) return new Response("", { status: 400 });
+      return fetch(input, init);
+    };
+    expect(view(await t.pull())).toEqual(view(await target(dav, false).pull()));
+    expect(t.slimListing).toBe(false);
+  });
+});
