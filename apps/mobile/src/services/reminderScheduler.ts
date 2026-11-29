@@ -229,7 +229,7 @@ function notificationId(index: number): number {
   return index + 1;
 }
 
-function buildNotification(reminder: PlannedReminder, index: number) {
+function buildNotification(reminder: PlannedReminder, index: number, id = notificationId(index)) {
   const { subject } = reminder;
   const isTask = subject.kind === "task";
   // The body used to be the bare time, which told you WHEN without ever telling
@@ -248,7 +248,7 @@ function buildNotification(reminder: PlannedReminder, index: number) {
     { locale: i18n.language, now: Date.now() }
   );
   return {
-    id: notificationId(index),
+    id,
     title: text.title,
     body: text.body,
     // Android draws the small icon as a silhouette, so the plugin's default
@@ -277,13 +277,16 @@ function buildNotification(reminder: PlannedReminder, index: number) {
   };
 }
 
-/** Cancels what is planned; `keepTasks` leaves the task reminders standing (their source did not load this run). */
-async function clearPending(keepTasks = false): Promise<void> {
+/**
+ * Cancels what is planned; `keepTasks` leaves the task reminders standing (their source did not load this run) and
+ * answers their ids, which the new plan must not take: a reminder planned with the id of one that stands replaces it.
+ */
+async function clearPending(keepTasks = false): Promise<Set<number>> {
   const pending = await LocalNotifications.getPending();
-  const notifications = keepTasks
-    ? pending.notifications.filter((n) => (n.extra as { kind?: string } | undefined)?.kind !== "task")
-    : pending.notifications;
+  const isTask = (n: { extra?: unknown }) => (n.extra as { kind?: string } | undefined)?.kind === "task";
+  const notifications = keepTasks ? pending.notifications.filter((n) => !isTask(n)) : pending.notifications;
   if (notifications.length > 0) await LocalNotifications.cancel({ notifications });
+  return new Set(keepTasks ? pending.notifications.filter(isTask).map((n) => n.id) : []);
 }
 
 /**
@@ -388,9 +391,16 @@ async function runOnce(): Promise<void> {
   }
 
   const plan = planReminders(tasksUnloaded ? subjects.filter((subject) => subject.kind !== "task") : subjects, rule, { now, windowEndTs });
-  await clearPending(tasksUnloaded);
+  const standing = await clearPending(tasksUnloaded);
   if (plan.reminders.length > 0) {
-    await LocalNotifications.schedule({ notifications: plan.reminders.map(buildNotification) });
+    // The ids of the reminders that stand are not given again: what stands is never written over (review of B1b).
+    let next = 0;
+    const freeId = () => {
+      do next += 1;
+      while (standing.has(next));
+      return next;
+    };
+    await LocalNotifications.schedule({ notifications: plan.reminders.map((reminder, index) => buildNotification(reminder, index, standing.size > 0 ? freeId() : notificationId(index))) });
   }
   const tasksPlanned = plan.reminders.filter((r) => r.subject.kind === "task").length;
   setState({

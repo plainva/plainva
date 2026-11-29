@@ -456,7 +456,9 @@ async function writeTask(order: IntentOrder): Promise<void> {
   // The note is the deliverable and exists; the provider's copy is the addition, and reports its own failure. A module
   // of either step that does not load (package B1b) fails that step, not the order: the order is done, and a second try
   // would make a second note. Whether the database has a list at the provider is the module's to say, so a module that
-  // did not load says nothing it cannot know.
+  // did not load says nothing it cannot know. No later task sync sends it either: the reconciler does not create a
+  // remote task for a note (`packages/ui/src/pim/taskSync.ts`, "local -> remote creation is out of scope") — a named
+  // limit of B1b.
   try {
     const { providerListLabel, sendTaskToProviderList } = await loadPart(() => import("./pim/taskToProvider"));
     if (await providerListLabel(adapter, taskDb).catch(() => null)) await sendTaskToProviderList(adapter, taskDb, created.notePath, title, read.due ?? undefined);

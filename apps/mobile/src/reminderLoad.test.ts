@@ -30,7 +30,8 @@ vi.mock("@capacitor/app", () => ({
 }));
 vi.mock("./services/mobileSettings", () => ({ getMobileSettings: () => settings }));
 // The scheduler reads the calendar's cache from the runtime, which the start carries (performance plan L5).
-vi.mock("./services/pim/pimRuntime", () => ({ getPimCache: () => null }));
+const pim = vi.hoisted(() => ({ cache: null as null | { listEvents: () => Promise<unknown[]> } }));
+vi.mock("./services/pim/pimRuntime", () => ({ getPimCache: () => pim.cache }));
 vi.mock("./services/vaultService", () => ({
   getMobileVault: async () => ({ vaultId: "v1", queryService: { listTasks: async () => [] } }),
   vaultOps: { read: async () => "" },
@@ -106,5 +107,22 @@ describe("reminders when the vault's module does not load (review of B1b, round 
     }
     await running;
     expect(cancelled()).not.toContain(7);
+  });
+
+  it("what stands is not written over: the new plan takes no id a standing task reminder carries", async () => {
+    expect.hasAssertions();
+    const at = Date.now() + 3 * 3_600_000;
+    pim.cache = { listEvents: async () => [{ uid: "x", title: "Termin X", start: { ts: at }, allDay: false, reminders: [10], accountId: "a", calendarId: "c" }] };
+    Object.assign(settings, { remindEvents: true, remindCheckboxes: true, reminderLeadMinutes: 10, reminderAllDayLeadDays: 0, reminderAllDayAtMinutes: 540, reminderTaskLeadDays: 0, reminderTaskAtMinutes: 540, reminderTaskTimedLead: 10 });
+    notifications.getPending.mockResolvedValue({ notifications: [{ id: 1, extra: { kind: "task" } }, { id: 2, extra: { kind: "event" } }, { id: 3, extra: { kind: "task" } }] } as never);
+    loads.refuse = /vaultService/;
+    await rescheduleReminders();
+    const scheduled = notifications.schedule.mock.calls.flatMap((call) => ((call as unknown[])[0] as { notifications: { id: number }[] }).notifications.map((n) => n.id));
+    expect(scheduled.length).toBeGreaterThan(0);
+    expect(scheduled).not.toContain(1);
+    expect(scheduled).not.toContain(3);
+    expect(cancelled()).toEqual([2]);
+    expect(new Set(scheduled).size).toBe(scheduled.length);
+    pim.cache = null;
   });
 });
