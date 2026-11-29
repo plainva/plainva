@@ -1174,8 +1174,14 @@ export function setBusVaultResolver(fn: () => string | null): void {
 /** The bus of this window. One per window, created on first use. */
 export function getWindowBus(): Promise<WindowBus> {
   if (!busPromise)
-    busPromise = createTauriTransport().then((t) =>
-      createWindowBus(t, RPC_TIMEOUT_MS, () => vaultResolver()),
+    busPromise = createTauriTransport().then(
+      (t) => createWindowBus(t, RPC_TIMEOUT_MS, () => vaultResolver()),
+      // Only a bus that came up is kept (review of B1b, round 4): one whose making failed is let go, and the next use
+      // makes it anew.
+      (error: unknown) => {
+        busPromise = null;
+        throw error;
+      },
     );
   return busPromise;
 }

@@ -870,7 +870,7 @@ describe("an order whose module does not load (review of B1b, round 2)", () => {
     expect(queue).toHaveLength(1);
   });
 
-  it("the provider's module fails after the task note is made: the order is done, one note, and the app says so", async () => {
+  it("the provider's module fails after the task note is made: the order is done, one note, and nothing untrue is said", async () => {
     expect.hasAssertions();
     settings = { taskDatabase: "Tasks.base", defaultNoteType: "Note" };
     providerList = "Groceries";
@@ -880,9 +880,8 @@ describe("an order whose module does not load (review of B1b, round 2)", () => {
     await redeemIntentOrders();
     expect(createdTasks).toHaveLength(1);
     expect(queue).toEqual([]);
-    // The app's sentence (`errorText`), not the browser's.
-    expect(toasts.some((text) => /partLoad|could not be loaded/.test(text))).toBe(true);
-    expect(toasts.some((text) => /dynamically imported/.test(text))).toBe(false);
+    // Whether there is a list at the provider is the module's to say: a module that did not load says nothing.
+    expect(toasts.filter((text) => !text.startsWith("From Siri"))).toEqual([]);
     await redeemIntentOrders();
     expect(createdTasks).toHaveLength(1);
   });

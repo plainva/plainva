@@ -6,6 +6,7 @@ import { Button, ICON, IconButton, SettingCardNote, SettingRow, Switch, toast } 
 import { type AiSession } from "@plainva/ui/ai";
 import { appConfirm } from "../../services/appDialogs";
 import { claudeCodeCommand, mcpClientConfig, mcpRevoke, mcpSetWrites, mcpStatus, mcpWritePackage, type McpAuditEntry, type McpStatus } from "../../services/ai/mcpBridge";
+import { errorText } from "@plainva/ui";
 
 /**
  * Settings → AI & automation → "AI apps on this computer" (plan KI-Harness
@@ -39,7 +40,7 @@ export function McpSettingsRows({ session, enabled, resting = false }: { session
       await mcpWritePackage(target);
       toast.success(t("ai.mcp.packageDone"));
     } catch (error) {
-      toast.error(t("ai.mcp.packageFailed", { message: String(error) }));
+      toast.error(t("ai.mcp.packageFailed", { message: errorText(error) }));
     }
   };
   const revoke = (id: string, name: string) => {

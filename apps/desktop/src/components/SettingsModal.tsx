@@ -366,7 +366,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
       const { openExternalUrl: openUrl } = await loadPart(() => import("../services/openExternal"));
       await openUrl(`https://github.com/plainva/plainva/issues/new?body=${body}`);
     } catch (e) {
-      toast.error(String(e));
+      toast.error(errorText(e));
     }
   };
 
@@ -1078,7 +1078,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
                             });
                             await openPath(dir);
                           } catch (e) {
-                            toast.error(String(e));
+                            toast.error(errorText(e));
                           }
                         })();
                       }}

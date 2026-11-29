@@ -2323,7 +2323,7 @@ export const VaultProvider: React.FC<{
       }));
     } catch (e) {
       console.error("[VaultContext] client vault failed to open", e);
-      setState((s) => ({ ...s, isLoading: false, error: e instanceof Error ? e.message : String(e) }));
+      setState((s) => ({ ...s, isLoading: false, error: errorText(e) }));
     }
   };
 
@@ -2428,7 +2428,7 @@ export const VaultProvider: React.FC<{
             defaultValue: "Externe Änderungen werden nicht mehr sofort erkannt. Plainva gleicht jetzt regelmäßig ab — F5 liest sofort neu ein.",
           })
         );
-        setState(s => ({ ...s, error: `Watcher error: ${err.message || String(err)}` }));
+        setState(s => ({ ...s, error: errorText(err) }));
       }
     };
 

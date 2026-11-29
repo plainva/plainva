@@ -54,46 +54,57 @@ vi.mock("@plainva/ui/partLoad", async (importOriginal) => {
 import { PART_LOAD_TIMEOUT_MS } from "@plainva/ui/partLoad";
 import { rescheduleReminders } from "./services/reminderScheduler";
 
-const planned = [{ id: 7, extra: { kind: "task" } }];
+const planned = [
+  { id: 7, extra: { kind: "task" } },
+  { id: 8, extra: { kind: "event" } },
+];
+const cancelled = () => notifications.cancel.mock.calls.flatMap((call) => ((call as unknown[])[0] as { notifications: { id: number }[] }).notifications.map((n) => n.id));
 
-describe("reminders when the vault's module does not load", () => {
+describe("reminders when the vault's module does not load (review of B1b, round 4)", () => {
   afterEach(() => {
     loads.refuse = null;
     loads.hang = false;
     notifications.cancel.mockClear();
     notifications.schedule.mockClear();
+    settings.remindTasks = false;
+    settings.taskDatabase = "";
     vi.useRealTimers();
   });
 
-  it("fails to load: nothing planned is cleared, and the next run plans anew", async () => {
-    expect.hasAssertions();
-    settings.remindCheckboxes = true;
-    notifications.getPending.mockResolvedValue({ notifications: planned } as never);
-    loads.refuse = /vaultService/;
-    await rescheduleReminders();
-    expect(notifications.cancel).not.toHaveBeenCalled();
-    expect(notifications.schedule).not.toHaveBeenCalled();
-    loads.refuse = null;
-    await rescheduleReminders();
-    expect(notifications.cancel).toHaveBeenCalled();
-  });
+  for (const source of ["task database", "checkbox tasks"] as const) {
+    it(`the ${source}' module fails: the task reminders planned before stay, the appointments are planned anew`, async () => {
+      expect.hasAssertions();
+      settings.remindTasks = source === "task database";
+      settings.taskDatabase = source === "task database" ? "Tasks.base" : "";
+      settings.remindCheckboxes = source === "checkbox tasks";
+      settings.remindEvents = true;
+      notifications.getPending.mockResolvedValue({ notifications: planned } as never);
+      loads.refuse = /vaultService/;
+      await rescheduleReminders();
+      expect(cancelled()).not.toContain(7);
+      expect(cancelled()).toContain(8);
+      loads.refuse = null;
+      notifications.cancel.mockClear();
+      await rescheduleReminders();
+      expect(cancelled()).toEqual(expect.arrayContaining([7, 8]));
+    });
+  }
 
-  it("hangs: after the part load's end nothing planned is cleared either", async () => {
+  it("hangs: after the part load's end the task reminders planned before stay", async () => {
     expect.hasAssertions();
     vi.useFakeTimers();
     settings.remindCheckboxes = true;
+    settings.remindEvents = true;
     notifications.getPending.mockResolvedValue({ notifications: planned } as never);
     loads.refuse = /vaultService/;
     loads.hang = true;
     let done = false;
     const running = rescheduleReminders().then(() => (done = true));
-    // Until the way is done: a load may start only after a module was imported, so the clock moves on in steps,
-    // and each step waits for the imports under way.
     for (let i = 0; i < 200 && !done; i++) {
       await vi.advanceTimersByTimeAsync(PART_LOAD_TIMEOUT_MS);
       await vi.dynamicImportSettled();
     }
     await running;
-    expect(notifications.cancel).not.toHaveBeenCalled();
+    expect(cancelled()).not.toContain(7);
   });
 });

@@ -97,5 +97,7 @@ describe("every dynamic import goes through loadPart", () => {
     const source = readFileSync(join(ROOT, "packages/ui/src/i18n.ts"), "utf8");
     expect(source).toMatch(/mod = await loadPart\(loader\);/);
     expect(source).not.toMatch(/await loader\(\)/);
+    // A language that does not arrive leaves the start on its fallback, never stops it.
+    expect(source).toMatch(/mod = await loadPart\(loader\);\n {2}\} catch \(error\) \{\n {4}console\.error\(`\[i18n\] the \$\{code\} locale could not be loaded`, error\);\n {4}return;/);
   });
 });

@@ -3,10 +3,11 @@ import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { Button, SettingCard, SettingRow, SettingsPageHead, toast, vaultExportFileName, ZIP_EXCLUDED_DIR_NAMES } from "@plainva/ui";
 import { appConfirm, appPrompt } from "../../services/appDialogs";
-import { forgetVaultEverywhere } from "../../services/vaultForget";
+import { forgetNotice, forgetVaultEverywhere } from "../../services/vaultForget";
 import { renameVault, useVaultLabels, vaultFolderLabel } from "../../services/vaultNames";
 import { isHeld, subscribeVaultRuntimes } from "../../services/vaultRuntimes";
 import { loadPart } from "@plainva/ui/partLoad";
+import { errorText } from "@plainva/ui";
 
 /**
  * The vault itself (Sammelplan § 3.169 Nr. 3, the phone's `VaultDetailScreen`):
@@ -76,7 +77,7 @@ export const VaultDetailsPage: React.FC<VaultDetailsPageProps> = (p) => {
       placeholder: folder,
     });
     if (next === null) return;
-    await renameVault(p.vaultPath, next).catch((e) => toast.error(String(e)));
+    await renameVault(p.vaultPath, next).catch((e) => toast.error(errorText(e)));
   };
 
   const exportZip = async () => {
@@ -122,12 +123,13 @@ export const VaultDetailsPage: React.FC<VaultDetailsPageProps> = (p) => {
         p.onCloseActive();
         await released(p.vaultPath, 5000);
       }
-      const result = await forgetVaultEverywhere(p.vaultPath, { deleteZipBackups: false }, p.removeRecentVault);
-      if (result.ok) toast.info(t("splash.removeForgotten", { name }));
-      else if (result.kept) toast.warning(t("splash.removeForgetKept", { name }));
-      else toast.warning(t("splash.removeForgetPartial", { name, what: result.errors.join(", ") }));
-      // A vault kept in the list is not gone: the page stays, and forgetting it again finishes the work.
-      if (!result.kept) p.onDeleted(p.vaultPath);
+      // The page closes with the vault's removal from the list, which happens only when it was forgotten whole.
+      const result = await forgetVaultEverywhere(p.vaultPath, { deleteZipBackups: false }, async (path) => {
+        await p.removeRecentVault(path);
+        p.onDeleted(path);
+      });
+      const notice = forgetNotice(result);
+      toast[notice.tone](t(notice.key, { name, what: notice.what }));
     } finally {
       setBusy(false);
     }

@@ -2407,7 +2407,6 @@
       "findLine": "Disattivato finché non lo attivi. Il sistema riceve solo titoli di note, mai il loro testo.",
       "captureHint": "Aggiungere una voce di diario o un'attività con Siri o Comandi Rapidi funziona senza questo interruttore: il sistema non viene a sapere nulla. Plainva la scrive alla prossima apertura.",
       "filed": "Da Siri e Comandi Rapidi — voci di diario: {{journal}}, attività: {{tasks}}.",
-      "providerCopyMissing": "L’attività è stata creata; non è arrivata nell’elenco del provider perché non è stato possibile caricare una parte di Plainva.",
       "waiting": "Non ancora scritto, ancora in attesa: {{count}}.",
       "known": "Titoli di note che il sistema può leggere ora: {{count}}",
       "noneSealed": "Il vault aperto è un workspace cifrato. Nessuno dei suoi titoli viene trasmesso.",
@@ -8344,7 +8343,6 @@
     "pending": "verrà applicato all'apertura di Plainva",
     "newTask": "Attività",
     "newJournal": "Diario",
-    "heldForLoad": "Una spunta del widget è ancora in attesa perché non è stato possibile caricare una parte di Plainva. Verrà applicata la prossima volta che torni in Plainva.",
     "redeemed_many": "{{count}} di attività completate dal widget",
     "redeemed_one": "{{count}} attività completata dal widget",
     "redeemed_other": "{{count}} attività completate dal widget"

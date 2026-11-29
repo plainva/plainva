@@ -11,8 +11,8 @@ const ROOT = resolve(__dirname, "../../..");
 const DIRS = ["apps/desktop/src", "apps/mobile/src", "packages/ui/src"];
 /** Places whose `.message` is the app's own sentence, made a line above. */
 const OWN_SENTENCE = new Set(["packages/ui/src/lib/closeDeadline.ts"]);
-const DISPLAY = /\b(?:set[A-Z]\w*Error|setError|toast\.(?:error|warning|info))\(/g;
-const RAW = /\b(?:e|err|error|\w+Error)\??\.message\b|as Error\)\??\.message/;
+const DISPLAY = /\b(?:set[A-Z]\w*(?:Error|Problem|Msg|Message)\w*|setError|setState|toast\.(?:error|warning|info))\(/g;
+const RAW = /\b(?:e|err|error|\w+Error)\??\.message\b|as Error\)\??\.message|\bString\((?:e|err|error|reason)\)/;
 
 function* sources(dir: string): Generator<string> {
   for (const name of readdirSync(dir)) {
@@ -44,7 +44,9 @@ describe("a failure is shown in the app's words", () => {
         const text = readFileSync(file, "utf8");
         for (const match of text.matchAll(DISPLAY)) {
           const args = argumentsAt(text, match.index! + match[0].length - 1);
-          if (RAW.test(args)) raw.push(`${rel}:${text.slice(0, match.index).split("\n").length}`);
+          // A diagnostics line or a console line is no display.
+          const shown = args.replace(/(?:logDiagnostic|console\.\w+)\([^;]*\);?/g, "");
+          if (RAW.test(shown)) raw.push(`${rel}:${text.slice(0, match.index).split("\n").length}`);
         }
       }
     }

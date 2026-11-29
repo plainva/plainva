@@ -76,7 +76,7 @@ vi.mock("./CredentialManager", () => ({
 }));
 
 import { PART_LOAD_TIMEOUT_MS, PartLoadError } from "@plainva/ui/partLoad";
-import { forgetVaultData, forgetVaultEverywhere, forgetWorkspaceCredentials, perVaultStoreSuffix } from "./vaultForget";
+import { forgetNotice, forgetVaultData, forgetVaultEverywhere, forgetWorkspaceCredentials, perVaultStoreSuffix } from "./vaultForget";
 
 const VAULT = "C:/Vaults/Plainva";
 const indexRemoved = () => removed.filter((path) => path.includes("/index/"));
@@ -170,5 +170,19 @@ describe("forgetting a vault when a module of its key step does not load", () =>
     expect(result.errors).not.toContain("workspace-credentials");
     expect(result.errors).not.toContain("index-db");
     expect(indexRemoved().length).toBeGreaterThan(0);
+  });
+
+  it("tells the person what happened, in one place for the start screen and the settings", () => {
+    expect.hasAssertions();
+    expect(forgetNotice({ ok: false, errors: ["workspace-credentials", "index-db"], kept: true })).toEqual({ tone: "warning", key: "splash.removeForgetKept" });
+    expect(forgetNotice({ ok: true, errors: [], kept: false })).toEqual({ tone: "info", key: "splash.removeForgotten" });
+    expect(forgetNotice({ ok: false, errors: ["zip-backups"], kept: false })).toEqual({ tone: "warning", key: "splash.removeForgetPartial", what: "zip-backups" });
+  });
+
+  it("the encryption pin's step failed: the sync credentials it is found by stay too", async () => {
+    expect.hasAssertions();
+    state.refuse = /settingsProfile/;
+    const result = await forgetVaultData(VAULT, { deleteZipBackups: false });
+    expect(result.errors).toEqual(expect.arrayContaining(["encryption-state", "settings", "credentials"]));
   });
 });

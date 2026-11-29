@@ -2267,7 +2267,6 @@
       "findLine": "在你开启之前处于关闭状态。系统只会获得笔记标题，绝不包含笔记正文。",
       "captureHint": "通过Siri或快捷指令添加日志条目或任务不需要这个开关：系统不会因此得知任何内容。Plainva会在下次打开时把它写下来。",
       "filed": "来自Siri和快捷指令——日志条目：{{journal}}，任务：{{tasks}}。",
-      "providerCopyMissing": "任务已创建；由于无法加载 Plainva 的一部分，它未进入提供方的列表。",
       "waiting": "尚未写入，仍在等待：{{count}}。",
       "known": "系统当前可以读取的笔记标题：{{count}}",
       "noneSealed": "已打开的仓库是加密工作区，它的标题一个也不会传出。",
@@ -8012,7 +8011,6 @@
     "pending": "打开 Plainva 后生效",
     "newTask": "任务",
     "newJournal": "日志",
-    "heldForLoad": "由于无法加载 Plainva 的一部分，来自小组件的勾选仍在等待。下次回到 Plainva 时会被应用。",
     "redeemed_other": "已从小组件完成 {{count}} 项"
   },
   "accountAccess": {

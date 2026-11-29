@@ -326,16 +326,20 @@ export async function forgetVaultData(
 
   // Sync credentials of all five providers (keyed per vault in the OS
   // keychain / credentials.bin fallback).
-  await attempt("credentials", async () => {
-    const results = await Promise.allSettled([
-      credentialManager.clearWebDavCredentials(vaultPath),
-      credentialManager.clearDriveCredentials(vaultPath),
-      credentialManager.clearS3Credentials(vaultPath),
-      credentialManager.clearOneDriveCredentials(vaultPath),
-      credentialManager.clearDropboxCredentials(vaultPath),
-    ]);
-    if (results.some((r) => r.status === "rejected")) throw new Error("credential cleanup incomplete");
-  });
+  // The S3 and WebDAV credentials are part of what the connection id is made of (the encryption pin's key): when that
+  // step failed they stay, for the next "forget" to find the pin (review of B1b, round 4).
+  if (encryptionForgotten) {
+    await attempt("credentials", async () => {
+      const results = await Promise.allSettled([
+        credentialManager.clearWebDavCredentials(vaultPath),
+        credentialManager.clearDriveCredentials(vaultPath),
+        credentialManager.clearS3Credentials(vaultPath),
+        credentialManager.clearOneDriveCredentials(vaultPath),
+        credentialManager.clearDropboxCredentials(vaultPath),
+      ]);
+      if (results.some((r) => r.status === "rejected")) throw new Error("credential cleanup incomplete");
+    });
+  } else errors.push("credentials");
 
   return { ok: errors.length === 0, errors, kept: !credentialsForgotten || !encryptionForgotten };
 }
@@ -348,6 +352,13 @@ export async function forgetVaultData(
  * folder with the notes is never touched. One function, so the two places
  * cannot come to forget different things.
  */
+/** What the person is told after a "forget" (start screen and settings say the same): one place, one rule. */
+export function forgetNotice(result: ForgetVaultResult): { tone: "info" | "warning"; key: string; what?: string } {
+  if (result.kept) return { tone: "warning", key: "splash.removeForgetKept" };
+  if (result.ok) return { tone: "info", key: "splash.removeForgotten" };
+  return { tone: "warning", key: "splash.removeForgetPartial", what: result.errors.join(", ") };
+}
+
 export async function forgetVaultEverywhere(
   vaultPath: string,
   opts: { deleteZipBackups: boolean },

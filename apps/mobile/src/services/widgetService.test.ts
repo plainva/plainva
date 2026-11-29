@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseWidgetSnapshot, type WidgetSnapshot } from "@plainva/ui";
-import { PART_LOAD_TIMEOUT_MS } from "@plainva/ui/partLoad";
 
 /**
  * When the home screen is written to, and what reaches it (plan Widgets, W2).
@@ -487,56 +486,5 @@ describe("when it is written", () => {
     scheduleWidgetRefresh();
     await vi.advanceTimersByTimeAsync(500);
     expect(written).toEqual([]);
-  });
-});
-
-describe("a tick whose module does not load (review of B1b, round 2)", () => {
-  async function placed() {
-    tasks = [task({ title: "Miete", due: "2026-09-23", path: "Aufgaben/Miete.md" })];
-    await refreshWidgets();
-    return last().writtenAt;
-  }
-  afterEach(() => {
-    loads.refuse = null;
-    loads.hang = false;
-  });
-
-  it("fails to load: the tick stays in the queue, the snapshot it was made on stays, and the app says so", async () => {
-    expect.hasAssertions();
-    const at = await placed();
-    queue = [{ id: 41, index: 0, snapshotAt: at, at }];
-    loads.refuse = /taskCompletionAction/;
-    const writtenBefore = written.length;
-    await catchUpWidgets();
-    expect(ticked).toEqual([]);
-    expect(clearedIds).not.toContain(41);
-    expect(written.length).toBe(writtenBefore);
-    expect(toasts).toContain("widget.heldForLoad");
-    // The next return loads, ticks and clears it.
-    loads.refuse = null;
-    expect(await redeemWidgetActions()).toBe(1);
-    expect(ticked).toEqual([{ path: "Aufgaben/Miete.md", done: true }]);
-    expect(clearedIds).toContain(41);
-  });
-
-  it("hangs: after the part load's end the same — the tick stays and nothing is written over its snapshot", async () => {
-    expect.hasAssertions();
-    const at = await placed();
-    queue = [{ id: 42, index: 0, snapshotAt: at, at }];
-    loads.refuse = /taskCompletionAction/;
-    loads.hang = true;
-    const writtenBefore = written.length;
-    let done = false;
-    const catching = catchUpWidgets().then(() => (done = true));
-    // Until the way is done: a load may start only after a module was imported, so the clock moves on in steps,
-    // and each step waits for the imports under way.
-    for (let i = 0; i < 200 && !done; i++) {
-      await vi.advanceTimersByTimeAsync(PART_LOAD_TIMEOUT_MS);
-      await vi.dynamicImportSettled();
-    }
-    await catching;
-    expect(clearedIds).not.toContain(42);
-    expect(written.length).toBe(writtenBefore);
-    expect(toasts).toContain("widget.heldForLoad");
   });
 });

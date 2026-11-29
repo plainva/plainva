@@ -1625,3 +1625,17 @@ after its task note exists is done (a second try would make a second note), and 
 does not load stays held. The update does not install. The editor's save error and the send queue's notice go through
 `errorText`. Each way is tested for "fails" and "hangs" (`editorSaveRecovery`, `editorTabCapture`, `vaultForgetLoad`,
 `widgetService`, `intentService`, `internalFiles`, `appUpdate`, `sendQueueNotice`, `loadPaths`).
+
+**Rules of the later reviews (B1b, rounds 3 and 4).**
+- An end stops the wait, not the load, and nothing remembers a load that failed or ran out of time: a load kept in a
+  variable (the phone's mail transport, the window bus, mermaid per code) keeps only one that arrived.
+- The end counts only time the app could react in: a timer that fires 250 ms or more late (`PART_LOAD_LATE_MS`; the
+  thread was held, the device slept) starts the wait anew, up to `PART_LOAD_MAX_MS` (120 s) after the load began, and
+  the end waits one turn more, so a module that arrived meanwhile is taken, never dropped.
+- A failed load takes nothing away, and what it cannot know it does not say: the phone's task reminders planned before
+  stay when their source did not load, appointments are planned as always; forgetting a vault skips each step whose
+  key a failed step still needs (the index database, the settings, the sync credentials) and keeps the vault in the
+  list, so a second "forget" finishes; an intent whose provider module did not load says nothing about the provider.
+  Where holding something was not simply better than `main`, `main`'s behaviour stands (the widget's ticks).
+- Every display of an error goes through `errorText` (`apps/desktop/src/errorDisplay.test.ts`).
+

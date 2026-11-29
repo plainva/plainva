@@ -2337,7 +2337,6 @@
       "findLine": "Aus, bis Du es einschaltest. Das System erhält nur Notiztitel, nie den Text einer Notiz.",
       "captureHint": "Ein Journal-Eintrag oder eine Aufgabe über Siri oder Kurzbefehle geht ohne diesen Schalter: Das System erfährt dabei nichts. Plainva schreibt es auf, sobald es das nächste Mal geöffnet wird.",
       "filed": "Von Siri und Kurzbefehlen — Journal-Einträge: {{journal}}, Aufgaben: {{tasks}}.",
-      "providerCopyMissing": "Die Aufgabe ist angelegt; in die Liste des Anbieters kam sie nicht, weil ein Teil von Plainva nicht geladen werden konnte.",
       "waiting": "Noch nicht geschrieben, wartet weiter: {{count}}.",
       "known": "Notiztitel, die das System gerade lesen kann: {{count}}",
       "noneSealed": "Der offene Vault ist ein verschlüsselter Workspace. Keiner seiner Titel wird weitergegeben.",
@@ -8178,7 +8177,6 @@
     "pending": "wird beim Öffnen übernommen",
     "newTask": "Aufgabe",
     "newJournal": "Journal",
-    "heldForLoad": "Ein Häkchen vom Widget wartet noch, weil ein Teil von Plainva nicht geladen werden konnte. Es wird übernommen, wenn Plainva das nächste Mal zurückkommt.",
     "redeemed_one": "{{count}} Aufgabe aus dem Widget abgehakt",
     "redeemed_other": "{{count}} Aufgaben aus dem Widget abgehakt"
   },

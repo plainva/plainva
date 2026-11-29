@@ -2407,7 +2407,6 @@
       "findLine": "Désactivé jusqu'à ce que vous l'activiez. Le système reçoit seulement des titres de notes, jamais leur texte.",
       "captureHint": "Ajouter une entrée de journal ou une tâche avec Siri ou Raccourcis fonctionne sans cet interrupteur : le système n'apprend rien. Plainva l'écrit à sa prochaine ouverture.",
       "filed": "De Siri et Raccourcis — entrées de journal : {{journal}}, tâches : {{tasks}}.",
-      "providerCopyMissing": "La tâche est créée ; elle n’est pas arrivée dans la liste du fournisseur, car une partie de Plainva n’a pas pu être chargée.",
       "waiting": "Pas encore écrit, toujours en attente : {{count}}.",
       "known": "Titres de notes que le système peut lire en ce moment : {{count}}",
       "noneSealed": "Le vault ouvert est un espace chiffré. Aucun de ses titres n'est transmis.",
@@ -8344,7 +8343,6 @@
     "pending": "appliqué à l'ouverture de Plainva",
     "newTask": "Tâche",
     "newJournal": "Journal",
-    "heldForLoad": "Une coche du widget attend encore, car une partie de Plainva n’a pas pu être chargée. Elle sera reprise au prochain retour dans Plainva.",
     "redeemed_many": "{{count}} de tâches cochées depuis le widget",
     "redeemed_one": "{{count}} tâche cochée depuis le widget",
     "redeemed_other": "{{count}} tâches cochées depuis le widget"

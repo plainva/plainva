@@ -454,17 +454,22 @@ async function writeTask(order: IntentOrder): Promise<void> {
   if (!created.ok) throw new Error(created.reason);
   notifyFileOps([{ type: "create", path: created.notePath }]);
   // The note is the deliverable and exists; the provider's copy is the addition, and reports its own failure. A module
-  // of it that does not load (package B1b) fails the addition, not the order: the order is done, and a second try would
-  // make a second note.
+  // of either step that does not load (package B1b) fails that step, not the order: the order is done, and a second try
+  // would make a second note. Whether the database has a list at the provider is the module's to say, so a module that
+  // did not load says nothing it cannot know.
   try {
     const { providerListLabel, sendTaskToProviderList } = await loadPart(() => import("./pim/taskToProvider"));
     if (await providerListLabel(adapter, taskDb).catch(() => null)) await sendTaskToProviderList(adapter, taskDb, created.notePath, title, read.due ?? undefined);
+  } catch (error) {
+    if (!isPartLoadFailure(error)) throw error;
+    console.warn("[intent] the provider's list could not be asked: its module did not load", error);
+  }
+  try {
     const { syncSoon } = await loadPart(() => import("./syncService"));
     syncSoon();
   } catch (error) {
     if (!isPartLoadFailure(error)) throw error;
-    // The note is there: "try again" would make a second one. Said as what happened (review of B1b, round 3).
-    toast.warning(i18n.t("ai.system.providerCopyMissing"));
+    // The next sync takes the new note along.
   }
 }
 

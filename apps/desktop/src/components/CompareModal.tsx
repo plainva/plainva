@@ -175,7 +175,7 @@ export const CompareModal: React.FC<{
     if (!vaultAdapter || orphan || !isText) return;
     vaultAdapter.exists(path).then(exists => exists ? vaultAdapter.readTextFile(path) : null)
       .then(text => { if (alive) { originalSnapshot.current = text; setCurrentText(text === null ? (isConflict ? "" : null) : editorTextOf(text)); } })
-      .catch(e => { if (alive) { if (isNotTextFileError(e)) setUnreadableAt(revision); else setError(String(e)); } });
+      .catch(e => { if (alive) { if (isNotTextFileError(e)) setUnreadableAt(revision); else setError(errorText(e)); } });
     vaultAdapter
       .getFileInfo(path)
       .then((info) => alive && setCurrentMtime(info.mtime))

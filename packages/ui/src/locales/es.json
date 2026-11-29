@@ -2407,7 +2407,6 @@
       "findLine": "Desactivado hasta que lo actives. El sistema recibe solo títulos de notas, nunca su texto.",
       "captureHint": "Añadir una entrada de diario o una tarea con Siri o Atajos funciona sin este interruptor: el sistema no se entera de nada. Plainva lo anota la próxima vez que se abre.",
       "filed": "De Siri y Atajos — entradas de diario: {{journal}}, tareas: {{tasks}}.",
-      "providerCopyMissing": "La tarea está creada; no llegó a la lista del proveedor porque no se pudo cargar una parte de Plainva.",
       "waiting": "Aún sin escribir, siguen esperando: {{count}}.",
       "known": "Títulos de notas que el sistema puede leer ahora: {{count}}",
       "noneSealed": "El vault abierto es un espacio cifrado. No se pasa ninguno de sus títulos.",
@@ -8344,7 +8343,6 @@
     "pending": "se aplicará al abrir Plainva",
     "newTask": "Tarea",
     "newJournal": "Diario",
-    "heldForLoad": "Una marca del widget sigue esperando porque no se pudo cargar una parte de Plainva. Se aplicará la próxima vez que vuelvas a Plainva.",
     "redeemed_many": "{{count}} de tareas marcadas desde el widget",
     "redeemed_one": "{{count}} tarea marcada desde el widget",
     "redeemed_other": "{{count}} tareas marcadas desde el widget"

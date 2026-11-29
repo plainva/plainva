@@ -18,6 +18,7 @@ import { buildImportLabels } from '@plainva/ui';
 import { extractArchive, discardExtractedArchive, readFolderAsFiles, type ExtractedArchive } from '../../services/importArchive';
 import { vaultFolderLabel } from '../../services/vaultNames';
 import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
+import { errorText } from "@plainva/ui";
 
 /**
  * Above this many notes, indexing and the first sync are a noticeable wait.
@@ -268,7 +269,7 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({ targetVaul
         if (await openVault(res)) onClose();
       }
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : String(e));
+      setErrorMsg(errorText(e));
     }
   };
 
@@ -280,7 +281,7 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({ targetVaul
       const res: unknown = await openDialog({ directory: true, multiple: false });
       if (typeof res === 'string' && res) setNewVaultPath(res);
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : String(e));
+      setErrorMsg(errorText(e));
     }
   };
 

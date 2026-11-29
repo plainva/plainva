@@ -8,7 +8,7 @@ import { AreaBoundary, Checkbox, ICON, Switch } from "@plainva/ui";
 import { ScrollEdge } from "@plainva/ui";
 import { Button } from "@plainva/ui";
 import { Modal } from "@plainva/ui";
-import { forgetVaultEverywhere } from "../services/vaultForget";
+import { forgetNotice, forgetVaultEverywhere } from "../services/vaultForget";
 import { planVaultScaffold, writeNewVault } from "@plainva/ui";
 import { newVaultFolderPorts } from "../services/newVaultFolderDisk";
 import { useVaultLabels } from "../services/vaultNames";
@@ -103,7 +103,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ showFirstRun, onFirs
       const { openFullWindow } = await loadPart(() => import("../services/windowManager"));
       await openFullWindow({ vaultPath: path });
     } catch (e) {
-      toast.error(String(e));
+      toast.error(errorText(e));
     }
   };
 
@@ -120,13 +120,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ showFirstRun, onFirs
     setForgetting(true);
     try {
       const result = await forgetVaultEverywhere(path, { deleteZipBackups: forgetZips }, removeRecentVault);
-      if (result.kept) {
-        toast.warning(t("splash.removeForgetKept", { name: vaultLabel(path) }));
-      } else if (result.ok) {
-        toast.info(t("splash.removeForgotten", { name: vaultLabel(path) }));
-      } else {
-        toast.warning(t("splash.removeForgetPartial", { name: vaultLabel(path), what: result.errors.join(", ") }));
-      }
+      const notice = forgetNotice(result);
+      toast[notice.tone](t(notice.key, { name: vaultLabel(path), what: notice.what }));
     } finally {
       setForgetting(false);
       setRemoveTarget(null);

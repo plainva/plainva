@@ -34,7 +34,7 @@ describe("(review of B1b, round 3) lazy socket transport after a timed-out load"
     const second = await transport.send({}).then((v) => `ok:${String(v)}`, (e: Error) => `fail:${e.name}:${e.message}`);
     const third = await transport.deleteMessage().then((v) => `ok:${JSON.stringify(v)}`, (e: Error) => `fail:${e.name}:${e.message}`);
     process.stdout.write(`PROBE socket-memo: first=${firstResult} | second=${second} | third=${third}\n`);
-    expect(firstResult).toContain("fail");
+    expect(firstResult).toMatch(/^fail:PartLoadError/);
     // Only a load that arrived is kept: once the module is there, the next mail actions go through.
     expect(second).toBe("ok:sent");
     expect(third).toMatch(/^ok:/);

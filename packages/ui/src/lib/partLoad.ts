@@ -63,30 +63,43 @@ export function isPartLoadFailure(error: unknown): boolean {
 export const PART_LOAD_LATE_MS = 250;
 
 /**
+ * However often the wait starts anew, a load that has not arrived this long after it began ends (review of B1b,
+ * round 4): a periodic task that holds the thread every time cannot keep a hanging load open for ever.
+ */
+export const PART_LOAD_MAX_MS = 120_000;
+
+/**
  * Runs `load` (an `import()` of the app's own bundle) with an end: resolves with what it loaded, or rejects with a
  * `PartLoadError` when it failed or did not arrive within `timeoutMs` of time the app could react in. The end stops
  * the wait, not the load: nothing here is kept, and the next call loads again (the browser keeps a module it fetched,
  * so that one is quick).
  *
  * Only time the app could react in counts: a timer that fires `PART_LOAD_LATE_MS` or more after it was due (the main
- * thread was held, the device slept) starts the wait anew instead of ending it, so a module that arrived while the
- * thread was held is taken, not refused.
+ * thread was held, the device slept) starts the wait anew instead of ending it, up to `PART_LOAD_MAX_MS` after the
+ * load began; and the end waits one turn more, so a module that arrived while the timer waited is taken, not refused.
  */
-export function loadPart<T>(load: () => Promise<T>, options: { timeoutMs?: number } = {}): Promise<T> {
+export function loadPart<T>(load: () => Promise<T>, options: { timeoutMs?: number; maxMs?: number } = {}): Promise<T> {
   const timeoutMs = options.timeoutMs ?? PART_LOAD_TIMEOUT_MS;
+  const maxMs = options.maxMs ?? PART_LOAD_MAX_MS;
   return new Promise<T>((resolve, reject) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const began = Date.now();
     const arm = () => {
       const due = Date.now() + timeoutMs;
       timer = setTimeout(() => {
         if (settled) return;
-        if (Date.now() - due >= PART_LOAD_LATE_MS) {
+        if (Date.now() - due >= PART_LOAD_LATE_MS && Date.now() - began < maxMs) {
           arm();
           return;
         }
-        settled = true;
-        reject(new PartLoadError("timeout"));
+        // One turn more before the end: a module that arrived while this timer waited for its turn is taken, never
+        // dropped.
+        timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          reject(new PartLoadError("timeout"));
+        }, 1);
       }, timeoutMs);
     };
     arm();
