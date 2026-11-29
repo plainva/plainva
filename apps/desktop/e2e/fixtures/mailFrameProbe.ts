@@ -4,7 +4,8 @@ import { buildMailFrameDoc, sanitizeEmailHtml } from "../../../../packages/ui/sr
 import { noteMailReaderWidth } from "../../../../packages/ui/src/mail/engineVisibility";
 import { enginePasses, forgetCheckedMail, lastPassSteps, passTrace, resetPassTrace, setEngineBudgetForTests, setWordWiseForTests } from "../../../../packages/ui/src/mail/engineTestHooks";
 import { mailBodyView } from "../../../../packages/ui/src/mail/messageText";
-import { frameScroll, markedFrame, openMarked, runMailCorpus, runMailFrames, type MailCorpusResult, type MailFrameCase, type MailFrameResult, type MarkedFrameResult } from "./mailFrameRun";
+import type { JudgedScreen } from "./screenJudge";
+import { lastJudgedScreen, frameScroll, markedFrame, openMarked, runMailCorpus, runMailFrames, type MailCorpusResult, type MailFrameCase, type MailFrameResult, type MarkedFrameResult } from "./mailFrameRun";
 
 /** The probe page of `mailFrameEquality.spec.ts`: the mail code of this checkout, run in the browser of the test. */
 export interface MailFrameProbeWindow extends Window {
@@ -35,6 +36,12 @@ export interface MailFrameProbeWindow extends Window {
     layoutOnly(html: string, width: number): Promise<number>;
     /** Reads a mail and stops the reading after `afterMs`: whether it ended with the stop, and the pass's steps then and 500 ms later. */
     readStopped(html: string, afterMs: number): Promise<{ threw: boolean; atStop: number; later: number }>;
+    /** The units on screen of the frame `open` opened last, judged by the gate's own judge before its words were marked (`screenJudge.ts`). */
+    judge(): Promise<JudgedScreen>;
+    /** The words the walk reads (what `main` reads: no engine pass) and the product's way does not, and the other way round. */
+    compare(html: string): Promise<{ missing: string[]; extra: string[] }>;
+    /** Reads a mail the product's way: how long it took, the widest gap the interface had, and what came of it. */
+    timed(html: string): Promise<{ took: number; gap: number; text: string; finding: string }>;
   };
 }
 
@@ -87,6 +94,41 @@ export interface MailFrameProbeWindow extends Window {
     const atStop = lastPassSteps();
     await new Promise((resolve) => setTimeout(resolve, 500));
     return { threw, atStop, later: lastPassSteps() };
+  },
+  judge: () => lastJudgedScreen(),
+  compare: async (html) => {
+    forgetCheckedMail();
+    const engine = (await readableBodyInEngine({ html }, 1_000_000)).text;
+    const walk = readableBody({ html }, 1_000_000).text;
+    // Words as a person reads them: invisible marks and the punctuation around a word aside.
+    const words = (t: string) => t.split(/\s+/).map((w) => w.replace(/[\p{Cf}.,\u060C;:!?()]/gu, "")).filter(Boolean);
+    const count = (list: string[]) => list.reduce((m, w) => m.set(w, (m.get(w) ?? 0) + 1), new Map<string, number>());
+    const e = count(words(engine));
+    const w = count(words(walk));
+    return {
+      missing: [...w].filter(([k, n]) => n > (e.get(k) ?? 0)).map(([k]) => k),
+      extra: [...e].filter(([k, n]) => n > (w.get(k) ?? 0)).map(([k]) => k),
+    };
+  },
+  timed: async (html) => {
+    forgetCheckedMail();
+    let gap = 0;
+    let last = performance.now();
+    let on = true;
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      const t = performance.now();
+      gap = Math.max(gap, t - last);
+      last = t;
+      if (on) channel.port2.postMessage(0);
+    };
+    channel.port2.postMessage(0);
+    const at = performance.now();
+    const read = await readableBodyInEngine({ html }, 1_000_000);
+    const took = performance.now() - at;
+    gap = Math.max(gap, performance.now() - last);
+    on = false;
+    return { took, gap, text: read.text, finding: read.finding ?? "" };
   },
   corpus: (cases, width, pictures, mainDocs) => runMailCorpus({ mailBodyView, sanitizeEmailHtml, buildMailFrameDoc, applyFrameFit, readableBody: readableBodyInEngine, readableModel: readableBody }, cases, width, pictures, mainDocs),
 };

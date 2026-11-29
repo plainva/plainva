@@ -1,3 +1,4 @@
+import { judgeScreen, type JudgedScreen } from "./screenJudge";
 import { inkCounts, judgeFrame, markMode, markWords, MARKER, measureFrame, scrollToWord, type FrameSeen, type MarkedWord, type Measured, type PageBox } from "./mailFrameJudge";
 
 /** The parts of the mail code the run needs — the branch's, or another version's for the expectations. */
@@ -79,6 +80,9 @@ export async function openMarked(api: MailFrameApi, html: string, width: number,
   const read = await api.readableBody({ html }, 100_000);
   const frame = await openFrame(api, api.buildMailFrameDoc(shown, options), width);
   frame.id = MARKED_FRAME;
+  // What the order on screen is judged on, when a test asks (review B7-9): the frame as the reader shows it, before the
+  // ink judge wraps every word in a box of its own — in a flex box each such box is an item of its own.
+  lastOpened = { api, doc: api.buildMailFrameDoc(shown, options), width };
   const seen = judgeFrame(frame);
   const words = markWords(frame, only);
   const at = frame.getBoundingClientRect();
@@ -91,6 +95,18 @@ export async function openMarked(api: MailFrameApi, html: string, width: number,
     clip: { x: Math.floor(at.left + window.scrollX), y: Math.floor(at.top + window.scrollY), width: Math.ceil(at.width), height: Math.ceil(at.height) },
     words,
   };
+}
+
+let lastOpened: { api: MailFrameApi; doc: string; width: number } | null = null;
+/** The order on screen of the mail `openMarked` opened last, judged in a frame of its own as the reader shows it (`screenJudge.ts`). */
+export async function lastJudgedScreen(): Promise<JudgedScreen> {
+  if (!lastOpened) return { units: [], chars: [] };
+  const frame = await openFrame(lastOpened.api, lastOpened.doc, lastOpened.width);
+  try {
+    return await judgeScreen(frame);
+  } finally {
+    frame.remove();
+  }
 }
 
 /** The pixel judge's handles on the open frame (`openMarked`). */

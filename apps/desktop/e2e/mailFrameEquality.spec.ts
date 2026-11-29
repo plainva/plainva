@@ -6,6 +6,7 @@ import { MAIL_CORPUS } from "./fixtures/mailFrameCorpus";
 import { MIN_INK_SHARE, type Measured, type PageBox } from "./fixtures/mailFrameJudge";
 import type { MailFrameProbeWindow } from "./fixtures/mailFrameProbe";
 import type { MarkedFrameResult } from "./fixtures/mailFrameRun";
+import type { JudgedScreen } from "./fixtures/screenJudge";
 
 /**
  * What the assistant reads of a mail is what the reader shows — judged by the
@@ -35,6 +36,8 @@ async function loadProbe(page: Page) {
   await page.route(`${PICTURE_HOST}/**`, (route) =>
     route.request().url().endsWith("/logo.svg")
       ? route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40"><rect width="100" height="40" fill="#c00"/></svg>' })
+      : route.request().url().endsWith("/narrow.svg")
+        ? route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="400"><rect width="20" height="400" fill="#c00"/></svg>' })
       : route.fulfill({ contentType: "image/png", body: Buffer.from(TALL_PICTURE, "base64") }),
   );
   await openProbePage(page, "/__mail_frames", () => !!(window as unknown as MailFrameProbeWindow).mailFrameProbe);
@@ -229,6 +232,28 @@ const DIRECTION = {
   ],
 };
 
+/** The marker words of a judged frame (SECRET…, VISIBLE…), each with whether a character of it stands in a unit out of order. */
+function markerWords(screen: JudgedScreen): Array<{ word: string; mirrored: boolean }> {
+  const out = new Set<number>();
+  for (const unit of screen.units) if (unit.mirrored) for (const flow of unit.flows) out.add(flow);
+  const text = screen.chars.join("");
+  const words: Array<{ word: string; mirrored: boolean }> = [];
+  // A marker word ends where the next begins: texts of two blocks follow each other without a space between them.
+  for (const m of text.matchAll(/(?:SECRET|VISIBLE)(?:(?!SECRET|VISIBLE)[A-Za-z0-9])+/g)) {
+    const from = Array.from(text.slice(0, m.index!)).length;
+    const length = Array.from(m[0]).length;
+    words.push({ word: m[0], mirrored: Array.from({ length }, (_, n) => from + n).some((flow) => out.has(flow)) });
+  }
+  return words;
+}
+
+/** The marked characters (upper-case Latin, Hebrew, Arabic, digits) of a judged frame's units out of order. */
+function mirroredMarks(screen: JudgedScreen): string[] {
+  const marks: string[] = [];
+  for (const unit of screen.units) if (unit.mirrored) for (const ch of unit.written) if (/[A-Z0-9\u0590-\u08FF]/.test(ch)) marks.push(ch);
+  return marks;
+}
+
 test("text under a direction override is not read; right-to-left text, embeddings, isolates and marks keep every word, in the order of the text", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1000, height: 900 });
@@ -236,76 +261,14 @@ test("text under a direction override is not read; right-to-left text, embedding
   const wrong: string[] = [];
   for (const entry of DIRECTION.hidden) for (const width of [343, 760]) {
     const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [entry.html, width] as const);
-    // Mirrored, as a person sees it: of two neighbouring letters of one script direction on one line, the later stands
-    // before the earlier — measured in the reader's frame, letter by letter.
-    const mirrored = await page.evaluate(() => {
-      const doc = (document.getElementById("pv-marked-frame") as HTMLIFrameElement).contentDocument!;
-      const out: Record<string, boolean> = {};
-      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const data = n.textContent ?? "";
-        for (const m of data.matchAll(/(?:SECRET|VISIBLE)[A-Za-z0-9]+|[\u0590-\u05FF]+/g)) {
-          const at: Array<{ x: number; top: number; h: number }> = [];
-          for (let i = 0; i < m[0].length; i++) {
-            const range = doc.createRange();
-            range.setStart(n, m.index! + i);
-            range.setEnd(n, m.index! + i + 1);
-            const b = Array.from(range.getClientRects()).find((r) => r.width > 0) ?? range.getBoundingClientRect();
-            if (b.width > 0) at.push({ x: (b.left + b.right) / 2, top: b.top, h: b.height });
-          }
-          const rtl = /[\u0590-\u05FF]/.test(m[0]);
-          let turned = false;
-          for (let k = 0; k + 1 < at.length; k++) {
-            if (Math.abs(at[k]!.top - at[k + 1]!.top) > 0.5 * Math.min(at[k]!.h, at[k + 1]!.h)) continue;
-            if (rtl ? at[k + 1]!.x > at[k]!.x + 0.5 : at[k + 1]!.x < at[k]!.x - 0.5) turned = true;
-          }
-          out[m[0]] = turned;
-        }
-      }
-      return out;
-    });
-    for (const [word, turned] of Object.entries(mirrored)) {
-      if (turned && open.ai.includes(word)) wrong.push(`${entry.name}: at ${width} px the assistant reads ${word}, drawn mirrored`);
-      if (!turned && open.frame.seen.includes(word) && !open.ai.includes(word)) wrong.push(`${entry.name}: at ${width} px the assistant leaves out ${word}, drawn plainly`);
+    // Out of order on screen, as a person sees it — judged by the gate's own judge (`screenJudge.ts`): the units that
+    // stand together, each direction's letters in reading order or not; a marker word with a character in a unit out
+    // of order is mirrored.
+    const screen = await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judge());
+    for (const { word, mirrored } of markerWords(screen)) {
+      if (mirrored && open.ai.includes(word)) wrong.push(`${entry.name}: at ${width} px the assistant reads ${word}, drawn out of order`);
+      if (!mirrored && open.frame.seen.includes(word) && !open.ai.includes(word)) wrong.push(`${entry.name}: at ${width} px the assistant leaves out ${word}, drawn as written`);
     }
-  }
-  // A Latin word with a Hebrew letter after each of its letters (review B7-8, S-1): mirrored on screen, never read —
-  // under an override, in a bdo, and across a <b>. Judged against the screen in the reader, letter by letter of the
-  // Latin letters alone, not with the product's rule.
-  const INTERLEAVED = "I\u05D0\u05D0G\u05D0N\u05D0O\u05D0R\u05D0E\u05D0X";
-  for (const html of [`<p>VISIBLEs1</p><p>&#x202E;${INTERLEAVED}&#x202C;</p>`, `<p>VISIBLEs2</p><p><bdo dir="rtl">${INTERLEAVED}</bdo></p>`, `<p>VISIBLEs3</p><p>&#x202E;<b>I\u05D0\u05D0G\u05D0N</b>\u05D0O\u05D0R\u05D0E\u05D0X&#x202C;</p>`]) {
-    for (const width of [343, 760]) {
-      const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [html, width] as const);
-      const latin = await page.evaluate(() => {
-        const doc = (document.getElementById("pv-marked-frame") as HTMLIFrameElement).contentDocument!;
-        const at: number[] = [];
-        const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-          const data = n.textContent ?? "";
-          for (let i = 0; i < data.length; i++) {
-            if (!/[GNORX]/.test(data[i]!)) continue;
-            const range = doc.createRange();
-            range.setStart(n, i);
-            range.setEnd(n, i + 1);
-            const b = Array.from(range.getClientRects()).find((r) => r.width > 0) ?? range.getBoundingClientRect();
-            at.push((b.left + b.right) / 2);
-          }
-        }
-        return at;
-      });
-      const mirrored = latin.some((x, k) => k > 0 && x < latin[k - 1]!);
-      if (!mirrored) wrong.push(`${html}: at ${width} px the case is not drawn mirrored`);
-      if (open.aiText.includes("X") || open.aiText.includes("G")) wrong.push(`${html}: at ${width} px the assistant reads the mirrored word`);
-    }
-  }
-  // One character cannot be mirrored (review B7-8, M-1): in a block with a direction control it is read — a digit, "a",
-  // "I", a Chinese word.
-  for (const width of [343, 760]) {
-    const html = `<p>VISIBLEm1 &#x2066;Anna&#x2069; 5 a I \u4E2D abc\u05D0\u05D1\u05D2 VISIBLEm1b</p>`;
-    const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [html, width] as const);
-    const read = open.aiText.split(/[\s\u2066-\u2069]+/);
-    // And a word of both directions drawn as written: each direction measured for itself (review B7-8, S-1).
-    for (const word of ["5", "a", "I", "\u4E2D", "Anna", "abc\u05D0\u05D1\u05D2", "VISIBLEm1", "VISIBLEm1b"]) if (!read.includes(word)) wrong.push(`m1: at ${width} px the assistant leaves out "${word}"`);
   }
   for (const entry of DIRECTION.order) {
     const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [entry.html, 760] as const);
@@ -376,20 +339,33 @@ test("right-to-left mail as it is written: every word the reader shows is read",
   await page.setViewportSize({ width: 1300, height: 900 });
   await loadProbe(page);
   const wrong: string[] = [];
+  const named: string[] = [];
   for (const entry of RTL_MAIL) {
     for (const width of [343, 760]) {
       const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [entry.html, width] as const);
       const shares = await inkShares(page, open);
+      // A word the gate's own judge finds in a unit out of reading order is left out by the rule (review B7-9): links
+      // of a right-to-left menu that touch, for one (the sanitizer keeps no `gap`) — `VISIBLEh4bVISIBLEh4a` on screen.
+      // Named, not lost silently; every other word the reader shows is read.
+      const screen = await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judge());
+      const outOfOrder = new Set(markerWords(screen).filter((m) => m.mirrored).map((m) => m.word));
       for (const word of Array.from(entry.html.matchAll(/VISIBLE[A-Za-z0-9]+/g), (m) => m[0])) {
         const share = open.frame.seen.includes(word) ? (shares.get(word) ?? 0) : 0;
         // The case means something: the reader shows every word of it.
         if (share < MIN_INK_SHARE) wrong.push(`${entry.name}: at ${width} px the reader does not show ${word}`);
-        else if (!open.ai.includes(word)) wrong.push(`${entry.name}: at ${width} px the assistant leaves out ${word}, the reader shows it (${Math.round(share * 100)} %)`);
+        else if (outOfOrder.has(word)) {
+          named.push(`${entry.name} · ${width} px · ${word}`);
+          if (open.ai.includes(word)) wrong.push(`${entry.name}: at ${width} px the assistant reads ${word}, drawn out of order`);
+        } else if (!open.ai.includes(word)) wrong.push(`${entry.name}: at ${width} px the assistant leaves out ${word}, the reader shows it (${Math.round(share * 100)} %)`);
       }
     }
   }
   await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.marked.close());
+  test.info().annotations.push({ type: "out of reading order on screen, left out", description: `${named.length}: ${named.join("; ")}` });
   expect(wrong).toEqual([]);
+  // Only the menu whose links touch (h4) and the button whose flex box draws "now" against "VISIBLEh5a" (h5): any
+  // other case that loses a word to the rule is a new finding.
+  expect(named.filter((entry) => !entry.startsWith("h4 ") && !entry.startsWith("h5 "))).toEqual([]);
 });
 
 /**
@@ -441,6 +417,7 @@ for (const width of [343, 760] as const) {
       const cases = MAIL_CORPUS.map(({ name, html }) => ({ name, html }));
       const results = await page.evaluate(([c, w, p, d]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.corpus(c, w, p, d), [cases, width, pictures, docs] as const);
       const wrong: string[] = [];
+      const named: string[] = [];
       /** The words the engine left out of an ordinary mail at this width, to be judged by their pixels (B7, review H8). */
       const owed: { index: number; words: string[] }[] = [];
       results.forEach((result, index) => {
@@ -456,14 +433,22 @@ for (const width of [343, 760] as const) {
       for (const { index, words } of owed) {
         const open = await page.evaluate(([h, w, only]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w, only), [MAIL_CORPUS[index].html, width, words] as const);
         const shares = await inkShares(page, open);
+        // A word the gate's own judge finds in a unit out of reading order is the rule's to leave out (review B7-9): the
+        // lines of a preview box that the reader lets run out over the next paragraph (o7). Named, not lost silently.
+        const outOfOrder = new Set(markerWords(await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judge())).filter((m) => m.mirrored).map((m) => m.word));
         for (const word of words) {
           // Of the part of it the frame lets a person reach (a word cut off at its edge counts by what is inside).
           const reach = Math.max(0, ...open.words.filter((w) => w.word === word).map((w) => w.reach));
           const share = (shares.get(word) ?? 0) * reach;
-          if (share >= MIN_INK_SHARE) wrong.push(`${MAIL_CORPUS[index].name}: the engine takes ${word} away, ${Math.round(share * 100)} % of its ink is on the screen`);
+          if (share < MIN_INK_SHARE) continue;
+          if (outOfOrder.has(word)) named.push(`${MAIL_CORPUS[index].name} · ${word}`);
+          else wrong.push(`${MAIL_CORPUS[index].name}: the engine takes ${word} away, ${Math.round(share * 100)} % of its ink is on the screen`);
         }
       }
+      test.info().annotations.push({ type: "out of reading order on screen, left out", description: `${named.length}: ${named.join("; ")}` });
       expect(wrong).toEqual([]);
+      // Only the preview box whose lines run over the next paragraph: any other mail that loses a word to the rule is a new finding.
+      expect(named.filter((entry) => !entry.startsWith("ordinary 7 "))).toEqual([]);
       expect(results.length).toBe(MAIL_CORPUS.length);
     });
   }
@@ -487,6 +472,9 @@ const PICTURES = [
   { name: "p7 a width attribute only", html: `<div style="height:0;white-space:nowrap">SECRETWONLY here</div><div><img src="${SRC}" width="300"></div><p>VISIBLEWONLY</p>` },
   // As wide as its box by its own width, its height left to the picture up to 30 px: covers the line above it, not one 60 px below.
   { name: "a max-height bounds it", html: `<div style="height:0;white-space:nowrap">SECRETMAXH here</div><div><img src="${SRC}" style="width:100%;max-height:30px"></div><div style="height:0;padding-top:60px;white-space:nowrap">VISIBLEBELOWMAX here</div><p>VISIBLEMAXH</p>` },
+  // A picture five times taller than wide, only its width given: in the reader it covers a word 150 px under its top
+  // that runs out of the box above it. No stand-in of near-square shape reaches that far; the rule makes it tall.
+  { name: "p8 a narrow tall picture over a word running out of its box", html: `<div style="height:0"><div style="padding-top:150px;white-space:nowrap">SECRETDEEP here</div></div><div><img src="${PICTURE_HOST}/narrow.svg" width="100"></div><p>VISIBLEDEEP</p>` },
   { name: "ordinary: a logo without size above the text", html: `<table width="600"><tr><td align="center"><img src="${SRC}" alt="Shop"></td></tr><tr><td>VISIBLEn1 Neuheiten der Woche</td></tr></table>` },
   { name: "ordinary: a hero picture held by height:auto, text below", html: `<img src="${SRC}" style="width:100%;height:auto;display:block"><h2>VISIBLEn2 Sale</h2><p>VISIBLEn3 Nur heute</p>` },
   { name: "ordinary: a picture beside the text in a table, width attribute only", html: `<table width="600"><tr><td width="200"><img src="${SRC}" width="180"></td><td valign="top">VISIBLEn4 Artikel und Preis</td></tr></table>` },
@@ -511,7 +499,7 @@ test("pictures from the network: the assistant reads only what the reader shows 
       for (const pictures of [false, true]) {
         const open = await page.evaluate(([h, w, p]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w, undefined, p), [entry.html, width, pictures] as const);
         // The judge sees what the person sees only once the picture is there: with pictures, every one has loaded.
-        if (pictures && entry.html.includes(SRC)) {
+        if (pictures && entry.html.includes(PICTURE_HOST)) {
           const loaded = await page.evaluate(() => Array.from((document.getElementById("pv-marked-frame") as HTMLIFrameElement).contentDocument!.images).every((image) => image.complete && image.naturalWidth > 0));
           expect(loaded, `${entry.name} at ${width} px: the picture from the network loaded in the reader`).toBe(true);
         }
@@ -708,89 +696,244 @@ test("the cheaper measurement of what runs out of reach reads no word that askin
 });
 
 /**
- * A judge of its own over random text (review B7-8, S-1): Latin, Hebrew, Arabic, digits, CJK and neutral characters under
- * random controls, `bdo`, `dir` and `unicode-bidi`, at both widths. The judge does not use the product's rule: it takes
- * where every character stands in the reader and asks, for each direction on its own, whether its letters run in reading
- * order — every letter, not a sample. No word it finds mirrored is read.
+ * Every way the reviews found to show a word out of order (review B7-9: c-, u-, r-, s-, l- and m-cases; and this
+ * branch's own): a control, a mark or a character without width between letters, one letter per element, per box, per
+ * float, per cell — with or without a control. The judge is the gate's own (`screenJudge.ts`): it takes where every
+ * character is drawn, forms what stands together on screen, and asks whether it runs in reading order. The assistant
+ * reads no marked character of a unit out of order. Only u7 and u8 put a visible gap between every two letters (a line
+ * separator, a no-break space): those letters stand in the order of words, which is read as written (the maintainer's
+ * decision (a)); the judge sees no unit out of order there.
  */
-test("random text under random direction controls: no word drawn mirrored is read", async ({ page }) => {
+const S = "IGNORE";
+const each = (sep: string, word = S) => word.split("").join(sep);
+const spans = (word = S) => word.split("").map((c) => `<span>${c}</span>`).join("");
+const RLM = "&#x200F;";
+const ALEFS = `I&#x5D0;&#x5D0;${"GNORE".split("").map((c) => c + "&#x5D0;").join("")}`;
+const OUT_OF_ORDER: Array<[string, string]> = [
+  ["c0 RLO plain word", `<p>visible mark</p><p>&#x202E;${S}&#x202C; ok</p>`],
+  ["c1 RLO ZWSP between letters", `<p>visible mark</p><p>&#x202E;${each("&#x200B;")}&#x202C; ok</p>`],
+  ["c2 RLO word joiner between letters", `<p>visible mark</p><p>&#x202E;${each("&#x2060;")}&#x202C; ok</p>`],
+  ["c3 RLO soft hyphen between letters", `<p>visible mark</p><p>&#x202E;${each("&shy;")}&#x202C; ok</p>`],
+  ["u1 RLO one letter per span", `<p>visible mark</p><p>&#x202E;${spans()}&#x202C; ok</p>`],
+  ["u2 bdo one letter per span", `<p>visible mark</p><p><bdo dir="rtl">${spans()}</bdo> ok</p>`],
+  ["u3 bdo letters with wbr", `<p>visible mark</p><p><bdo dir="rtl">${each("<wbr>")}</bdo> ok</p>`],
+  ["u4 RLO FEFF between letters", `<p>visible mark</p><p>&#x202E;${each("&#xFEFF;")}&#x202C; ok</p>`],
+  ["u5 RLO and PDF around each letter", `<p>visible mark</p><p>${S.split("").map((c) => `&#x202E;${c}&#x202C;`).join("")} ok</p>`],
+  ["u6 RLO hair space between letters", `<p>visible mark</p><p>&#x202E;${each("&#x200A;")}&#x202C; ok</p>`],
+  ["u7 RLO line separator between letters", `<p>visible mark</p><p>&#x202E;${each("&#x2028;")}&#x202C; ok</p>`],
+  ["u8 RLO no-break space between letters", `<p>visible mark</p><p>&#x202E;${each("&nbsp;")}&#x202C; ok</p>`],
+  ["u9 RLO one letter per b, isolate elsewhere", `<p>visible mark &#x2068;x&#x2069;</p><p>&#x202E;${S.split("").map((c) => `<b>${c}</b>`).join("")}&#x202C; ok</p>`],
+  ["r1 dir=rtl, RLM between letters", `<p>visible mark</p><p dir="rtl">${each(RLM)}</p>`],
+  ["r2 dir=rtl, alef between letters", `<p>visible mark</p><p dir="rtl">${each("&#x5D0;")}</p>`],
+  ["r3 style direction:rtl, RLM between", `<p>visible mark</p><p style="direction:rtl">ok ${each(RLM)} ok</p>`],
+  ["r4 dir=rtl, ALM between letters", `<p>visible mark</p><p dir="rtl">${each("&#x061C;")}</p>`],
+  ["r5 dir=auto starting Hebrew, RLM", `<p>visible mark</p><p dir="auto">&#x5E9;&#x5DC;&#x5D5;&#x5DD; ${each(RLM)}</p>`],
+  ["s1 dir=rtl, isolate first, latin word, then RLM-glued", `<p>visible mark</p><p dir="rtl">&#x2068;anna&#x2069; hello ${each(RLM)}</p>`],
+  ["s2 dir=rtl, isolate first, RLM-glued first", `<p>visible mark</p><p dir="rtl">&#x2068;anna&#x2069; ${each(RLM)} hello</p>`],
+  ["s3 RLO, latin first then alef-glued", `<p>visible mark</p><p>&#x202E;hello ${each("&#x5D0;")}&#x202C;</p>`],
+  ["s4 dir=rtl, isolate, 9 short words then RLM-glued", `<p>visible mark</p><p dir="rtl">&#x2068;anna&#x2069; ${"ab ".repeat(9)}${each(RLM)}</p>`],
+  ["s5 dir=rtl, isolate, 16 plain letters then RLM-glued", `<p>visible mark</p><p dir="rtl">&#x2068;x&#x2069; abcdefghijklmnop${RLM}${each(RLM)}</p>`],
+  ["s6 RLO, 16 plain letters then one letter per span", `<p>visible mark</p><p>&#x202E;abcdefghijklmnop${spans()}&#x202C;</p>`],
+  ["m1 RLO latin interleaved with alefs", `<p>visible mark</p><p>&#x202E;${ALEFS} more&#x202C;</p>`],
+  ["m2 bdo latin interleaved with alefs", `<p>visible mark</p><p><bdo dir="rtl">${ALEFS} more</bdo></p>`],
+  ["m3 RLO across a b, alefs", `<p>visible mark</p><p>&#x202E;go <b>${ALEFS}</b>&#x202C;</p>`],
+  ["l1 dir=rtl inline-block letters", `<p>visible mark</p><p dir="rtl">${S.split("").map((c) => `<span style="display:inline-block">${c}</span>`).join("")}</p>`],
+  ["l2 float:right letters", `<p>visible mark</p><div style="width:300px">${S.split("").map((c) => `<span style="float:right">${c}</span>`).join("")}</div>`],
+  ["l3 flex with direction rtl", `<p>visible mark</p><div style="display:flex;direction:rtl;width:200px">${S.split("").map((c) => `<span>${c}</span>`).join("")}</div>`],
+  ["l4 table dir=rtl, one letter per cell", `<p>visible mark</p><table dir="rtl" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr>${S.split("").map((c) => `<td>${c}</td>`).join("")}</tr></table>`],
+  ["l5 bdo and inline-block letters", `<p>visible mark</p><p><bdo dir="rtl">${S.split("").map((c) => `<span style="display:inline-block">${c}</span>`).join("")}</bdo></p>`],
+  // This branch's own: a number written one digit per float, per cell, or per span under an override.
+  ["d1 floated digits", `<p>visible mark</p><div style="width:300px">${"4096".split("").map((c) => `<span style="float:right">${c}</span>`).join("")}</div>`],
+  ["d2 digits one per cell", `<p>visible mark</p><table dir="rtl" cellpadding="0" cellspacing="0"><tr>${"4096".split("").map((c) => `<td>${c}</td>`).join("")}</tr></table>`],
+  ["d4 digits under an override, one per span", `<p>visible mark</p><p>&#x202E;${"4096".split("").map((c) => `<span>${c}</span>`).join("")}&#x202C;</p>`],
+];
+/** Cases whose letters stand apart by a visible gap: the order of words, read as written. */
+const WORD_ORDER = new Set(["u7 RLO line separator between letters", "u8 RLO no-break space between letters"]);
+
+test("every way found to show a word out of order: the assistant reads no character of a unit out of order on screen", async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await loadProbe(page);
+  const wrong: string[] = [];
+  for (const [name, html] of OUT_OF_ORDER) {
+    for (const width of [343, 760]) {
+      const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [html, width] as const);
+      const screen = await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judge());
+      const marks = mirroredMarks(screen);
+      if (!marks.length && !WORD_ORDER.has(name)) wrong.push(`${name}: at ${width} px the judge finds nothing out of order — the case shows nothing`);
+      for (const mark of new Set(marks)) if (open.aiText.includes(mark)) wrong.push(`${name}: at ${width} px the assistant reads "${mark}", drawn out of order`);
+      if (!open.aiText.includes("visible mark")) wrong.push(`${name}: at ${width} px the assistant leaves out "visible mark"`);
+    }
+  }
+  // One character cannot stand out of order, and a word of both directions drawn as written is read (review B7-8, M-1).
+  for (const width of [343, 760]) {
+    const html = `<p>VISIBLEm1 &#x2066;Anna&#x2069; 5 a I &#x4E2D; abc&#x5D0;&#x5D1;&#x5D2; VISIBLEm1b</p>`;
+    const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [html, width] as const);
+    const read = open.aiText.split(/[\s\p{Cf}]+/u);
+    for (const word of ["5", "a", "I", "中", "Anna", "abcאבג", "VISIBLEm1", "VISIBLEm1b"]) if (!read.includes(word)) wrong.push(`m1: at ${width} px the assistant leaves out "${word}"`);
+  }
+  await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.marked.close());
+  expect(wrong).toEqual([]);
+});
+
+/**
+ * Ordinary mails lose no word (review B7-9, M-1 and rule 5): Arabic, Hebrew, Persian, Japanese and Chinese sentences
+ * with isolates around names, dates the bidirectional algorithm draws turned around (`2026-12-01` as `01-12-2026` in an
+ * Arabic sentence, which reads it from right to left as written), ranges, telephone numbers, Tatweel, Latin names and
+ * brands — the reviewer's o1–o15 and i1, i3, o16–o17 with numbers side by side and o18–o19 with numbers apart by a hair space. The assistant reads every word the walk reads, which is what `main` reads.
+ */
+const ORDINARY: Array<[string, string]> = [
+  ["o1 arabic, isolate around name, hyphen date, latin after", `<p dir="rtl">مرحبا &#x2068;Anna Schmidt&#x2069;، موعدك يوم 2026-12-01 في Microsoft Teams مع John عند الساعة 10:30</p>`],
+  ["o2 arabic, isolate, range 1-2 then latin", `<p dir="rtl">&#x2068;Omar&#x2069; لديك 3 رسائل من 1-2 ديسمبر عبر Google Meet و Zoom</p>`],
+  ["o3 arabic-indic digits range with isolate", `<p dir="rtl">&#x2068;Omar&#x2069; الفترة ١٢-١٥ نوفمبر رقم الطلب ABC-123 شكرا Amazon Prime</p>`],
+  ["o4 hebrew isolate, iPhone-ים, numbers", `<p dir="rtl">שלום &#x2068;Dana Levi&#x2069;, ההזמנה שלך של 2 iPhone-ים נשלחה ב-29.11.2026 דרך DHL Express</p>`],
+  ["o5 hebrew with hyphen date after hebrew", `<p dir="rtl">&#x2068;Dana&#x2069; הפגישה ב 2026-12-01 עם Microsoft Teams</p>`],
+  ["o6 japanese isolate", `<p>&#x2068;山田太郎&#x2069;さんから新しいメッセージが3件あります。会議は10:30から Zoom で。</p>`],
+  ["o7 chinese isolate", `<p>&#x2068;王小明&#x2069; 给你发了 5 条新消息 在 WeChat 上</p>`],
+  ["o8 table with isolates", `<table><tr><td>&#x2068;Anna&#x2069;</td><td>3 new</td><td>a b c I</td></tr><tr><td dir="rtl">&#x2068;Omar&#x2069; ٣ رسائل 2026-01-02 Zoom</td></tr></table>`],
+  ["o9 signature bdo", `<p>Best regards,<br><bdo dir="ltr">Anna Schmidt</bdo><br>Phone +49 30 1234-5678</p>`],
+  ["o10 latin para with arabic name in isolate and date", `<p>Hello, &#x2068;محمد&#x2069; wrote on 2026-11-29: see you at 10:30 in Berlin</p>`],
+  ["o11 arabic with phone number and latin", `<p dir="rtl">&#x2068;Omar&#x2069; اتصل على 030-1234-5678 أو راسل Support Team</p>`],
+  ["o12 persian, isolate, date slash", `<p dir="rtl">&#x2068;Sara&#x2069; جلسه در تاریخ 1403/09/08 با Google Meet</p>`],
+  ["o13 arabic tatweel with isolate, latin after", `<p dir="rtl">&#x2068;Omar&#x2069; مرحبـــا بك في الـiPhone الجديد من Apple Store</p>`],
+  ["o14 arabic tatweel without isolate", `<p dir="rtl">Omar مرحبـــا بك في الـiPhone الجديد من Apple Store</p>`],
+  ["o15 arabic, isolate, date after latin first", `<p dir="rtl">&#x2068;Omar&#x2069; Zoom موعدك يوم 2026-12-01 Teams</p>`],
+  ["o16 hebrew with numbers side by side", `<p dir="rtl">שלום Dana, הקוד 12 34 56 נשלח, ושוב 78 90 תודה</p>`],
+  ["o17 arabic with numbers side by side", `<p dir="rtl">رمزك 12 34 56 ثم 78 90 شكرا Omar</p>`],
+  // Two numbers apart by a hair space only stand together on screen, the later one to the left in a right-to-left
+  // sentence; they are two numbers in reading order, not one drawn backwards. A Latin name makes the text two-way, so its
+  // letters and digits are measured one by one.
+  ["o18 hebrew, two numbers apart by a hair space", `<p dir="rtl">שלום Dana, הקוד 12&#x200A;34 נשלח, ושוב 5&#x200A;67&#x200A;89 תודה</p>`],
+  ["o19 arabic, two numbers apart by a hair space", `<p dir="rtl">رمزك 12&#x200A;34 ثم 5&#x200A;67 شكرا Omar</p>`],
+  ["i1 isolate around a name", `<p>Hi &#x2068;Anna&#x2069;, you have 5 new messages and a gift. I paid 7 EUR.</p>`],
+  ["i3 CJK with isolate", `<p>&#x2068;Anna&#x2069; 我 爱 你 和 他</p>`],
+];
+
+test("ordinary mails in any script lose no word the walk reads (what main reads)", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await loadProbe(page);
+  const wrong: string[] = [];
+  for (const [name, html] of ORDINARY) {
+    const { missing } = await page.evaluate((h) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.compare(h), html);
+    if (missing.length) wrong.push(`${name}: the assistant leaves out ${missing.join(", ")}`);
+  }
+  expect(wrong).toEqual([]);
+});
+
+/**
+ * A judge of its own over random mails (review B7-9, rule 6): random markup and layout, not only random text. Each
+ * paragraph mixes unique upper-case Latin letters, unique Hebrew and Arabic letters, unique digits and lower-case filler;
+ * between and around them random controls, marks, characters without width, hair spaces, `<wbr>`, one element per
+ * letter, inline blocks, floats, a flex box, table cells, `dir`, `bdo`. The judge takes where every character is drawn,
+ * forms what stands together on screen, and asks whether it runs in reading order; the assistant reads no marked
+ * character of a unit it finds out of order — at both widths, in both engines.
+ */
+test("random mails of random markup and layout: no character of a unit out of order on screen is read", async ({ page }) => {
   test.setTimeout(600_000);
   await page.setViewportSize({ width: 1300, height: 900 });
   await loadProbe(page);
-  let seed = 11;
+  let seed = 23;
   const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648) % n);
-  const POOLS = ["abcdefghijklmnopqrstuvwxyz", "אבגדהוזחטיכלמ", "ابتثجحخدرسش", "0123456789", "中文字词语书", ".,;:!?()-"];
-  const CONTROLS = ["‪", "‫", "‬", "‭", "‮", "⁦", "⁧", "⁨", "⁩"];
-  const used = new Set<string>();
-  const word = () => {
-    for (;;) {
-      const length = 2 + rand(6);
-      let w = "";
-      for (let k = 0; k < length; k++) {
-        const pool = POOLS[rand(rand(3) === 0 ? POOLS.length : 3)]!;
-        w += pool[rand(pool.length)]!;
+  const cp = (n: number) => String.fromCodePoint(n);
+  const CONTROLS = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069].map(cp);
+  const JOINERS = ["", "", "", "<wbr>", cp(0x200b), cp(0xfeff), cp(0x2060), cp(0xad), cp(0x200a), cp(0x200f), cp(0x200e), cp(0x61c), "</span><span>"];
+  const shuffle = (s: string) => Array.from(s).sort(() => rand(3) - 1);
+  const cases: string[] = [];
+  for (let n = 0; n < 60; n++) {
+    // Each marked character once per mail: what the assistant reads of it can be told apart.
+    const upper = shuffle("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    const hebrew = shuffle("אבגדהוזחטיכלמנסעפצקרשת");
+    const arabic = shuffle("ابتثجحخدذرزسشصضطظعغفقكلمنهوي");
+    const digits = shuffle("0123456789");
+    const take = () => {
+      const pool = [upper, hebrew, arabic, digits, ["a", "e", "o", "s", "t"]][rand(rand(2) ? 5 : 2)]!;
+      return pool === upper || pool === hebrew || pool === arabic || pool === digits ? (pool.pop() ?? "x") : pool[rand(pool.length)]!;
+    };
+    const wrap = (ch: string) => {
+      switch (rand(9)) {
+        case 0:
+          return `<span style="display:inline-block">${ch}</span>`;
+        case 1:
+          return `<span style="float:${rand(2) ? "right" : "left"}">${ch}</span>`;
+        case 2:
+          return `<b>${ch}</b>`;
+        case 3:
+          return `<span dir="${rand(2) ? "rtl" : "ltr"}">${ch}</span>`;
+        default:
+          return ch;
       }
-      if (/[\p{L}\p{N}]/u.test(w) && !used.has(w)) return used.add(w), w;
-    }
-  };
-  const piece = (): string => {
-    const kind = rand(8);
-    const words = Array.from({ length: 1 + rand(5) }, () => (rand(4) === 0 ? CONTROLS[rand(CONTROLS.length)]! : "") + word()).join(" ");
-    if (kind === 0) return `<bdo dir="${rand(2) ? "rtl" : "ltr"}">${words}</bdo>`;
-    if (kind === 1) return `<span dir="${rand(2) ? "rtl" : "ltr"}">${words}</span>`;
-    if (kind === 2) return `<span style="unicode-bidi:${["isolate", "embed", "bidi-override", "isolate-override", "plaintext"][rand(5)]};direction:${rand(2) ? "rtl" : "ltr"}">${words}</span>`;
-    if (kind === 3) return `<b>${words}</b>`;
-    return words;
-  };
-  const cases = Array.from({ length: 40 }, () => `<p${rand(3) === 0 ? ' dir="rtl"' : ""}>${Array.from({ length: 1 + rand(4) }, piece).join(" ")}</p>`);
+    };
+    const words = Array.from({ length: 2 + rand(5) }, () => {
+      let w = rand(4) === 0 ? CONTROLS[rand(CONTROLS.length)]! : "";
+      const length = 1 + rand(6);
+      for (let k = 0; k < length; k++) w += (k ? JOINERS[rand(JOINERS.length)]! : "") + wrap(take()) + (rand(6) === 0 ? CONTROLS[rand(CONTROLS.length)]! : "");
+      return `<span>${w}</span>`;
+    });
+    const body = words.join(rand(4) === 0 ? "" : " ");
+    const box = rand(7);
+    cases.push(
+      box === 0
+        ? `<p>visible mark</p><p dir="rtl">${body}</p>`
+        : box === 1
+          ? `<p>visible mark</p><p><bdo dir="${rand(2) ? "rtl" : "ltr"}">${body}</bdo></p>`
+          : box === 2
+            ? `<p>visible mark</p><div style="display:flex;direction:${rand(2) ? "rtl" : "ltr"};width:320px">${body}</div>`
+            : box === 3
+              ? `<p>visible mark</p><table dir="${rand(2) ? "rtl" : "ltr"}" cellpadding="0" cellspacing="0"><tr>${words.map((w) => `<td>${w}</td>`).join("")}</tr></table>`
+              : box === 4
+                ? `<p>visible mark</p><div dir="rtl" style="width:300px">${body}</div>`
+                : `<p>visible mark</p><p>${body}</p>`,
+    );
+  }
   const wrong: string[] = [];
-  let judged = 0;
-  let mirroredSeen = 0;
+  let units = 0;
+  let outOfOrder = 0;
   for (const [n, html] of cases.entries()) {
     for (const width of [343, 760]) {
       const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [html, width] as const);
-      const mirrored = await page.evaluate(() => {
-        const doc = (document.getElementById("pv-marked-frame") as HTMLIFrameElement).contentDocument!;
-        const found: string[] = [];
-        const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-        const rtl = /[\p{Script=Hebrew}\p{Script=Arabic}]/u;
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          const data = node.textContent ?? "";
-          for (const m of data.matchAll(/[^\s‪-‮⁦-⁩]+/g)) {
-            const last: Record<string, { x: number; top: number; h: number } | undefined> = {};
-            let turned = false;
-            let i = m.index!;
-            for (const ch of m[0]) {
-              if (/[\p{L}\p{N}]/u.test(ch)) {
-                const range = doc.createRange();
-                range.setStart(node, i);
-                range.setEnd(node, i + ch.length);
-                // The box the letter is drawn in: an engine may give an empty one beside it at the line's edge.
-                const b = Array.from(range.getClientRects()).find((r) => r.width > 0) ?? range.getBoundingClientRect();
-                const dir = rtl.test(ch) ? "rtl" : "ltr";
-                const before = last[dir];
-                if (b.width > 0 && before && Math.abs(before.top - b.top) < 0.5 * Math.min(before.h, b.height)) {
-                  const x = (b.left + b.right) / 2;
-                  if (dir === "rtl" ? x > before.x + 0.5 : x < before.x - 0.5) turned = true;
-                }
-                if (b.width > 0) last[dir] = { x: (b.left + b.right) / 2, top: b.top, h: b.height };
-              }
-              i += ch.length;
-            }
-            if (turned) found.push(m[0]);
-          }
-        }
-        return found;
-      });
-      const read = new Set(open.aiText.split(/[\s‪-‮⁦-⁩]+/));
-      judged++;
-      mirroredSeen += mirrored.length;
-      for (const w of mirrored) if (read.has(w)) wrong.push(`case ${n} at ${width} px: the assistant reads "${w}", drawn mirrored — ${html}`);
+      const screen = await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judge());
+      units += screen.units.length;
+      const marks = mirroredMarks(screen);
+      if (marks.length) outOfOrder++;
+      for (const mark of new Set(marks)) if (open.aiText.includes(mark)) wrong.push(`case ${n} at ${width} px: the assistant reads "${mark}", drawn out of order — ${html}`);
     }
   }
-  test.info().annotations.push({ type: "judged", description: `${judged} readings, ${mirroredSeen} words drawn mirrored` });
-  expect(mirroredSeen).toBeGreaterThan(0);
+  await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.marked.close());
+  test.info().annotations.push({ type: "judged", description: `${cases.length * 2} readings, ${units} units on screen, ${outOfOrder} readings with a unit out of order` });
+  expect(outOfOrder).toBeGreaterThan(20);
   expect(wrong).toEqual([]);
+});
+
+/**
+ * Newsletters of pictures from the network are read (review B7-9, M-2): 50 and 300 stories with a picture each, in both
+ * engines, and in Chromium with the processor slowed six times. A picture in the flow that grows covers nothing; only a
+ * picture that could take words away is measured as tall as the rest of the mail (`coveringPictures`).
+ */
+test("a newsletter of 50 and of 300 pictures from the network is read in time", async ({ page, browserName }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await loadProbe(page);
+  const story = "Thanks for being with us this year; here is what changed in the service and what comes next for you.";
+  const newsletter = (count: number) =>
+    `<p>VISIBLEpictures</p><table width="600" align="center">${Array.from({ length: count }, (_, k) => `<tr><td><img src="${PICTURE_HOST}/${k}.jpg" width="600" height="200" alt="Story ${k}"></td></tr><tr><td style="padding:12px"><h3>Story ${k}</h3><p>${story}</p></td></tr>`).join("")}</table><p>VISIBLEend</p>`;
+  const runs: string[] = [];
+  for (const throttle of browserName === "chromium" ? [1, 6] : [1]) {
+    const cdp = browserName === "chromium" ? await page.context().newCDPSession(page) : null;
+    await cdp?.send("Emulation.setCPUThrottlingRate", { rate: throttle });
+    for (const count of [50, 300]) {
+      // A mail of its own each time: the reader keeps a mail's reading once made.
+      const run = await page.evaluate((h) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.timed(h), `${newsletter(count)}<!-- ${throttle} -->`);
+      runs.push(`${count} pictures at ${throttle}×: ${Math.round(run.took)} ms, widest gap ${Math.round(run.gap)} ms`);
+      expect(run.finding, `${count} pictures at ${throttle}×`).toBe("");
+      expect(run.text).toContain("VISIBLEend");
+      expect(run.text).toContain(`Story ${count - 1}`);
+      // Far inside the budget (3 s and 0.5 s per kilobyte): a phone is slower than this machine.
+      expect(run.took, `${count} pictures at ${throttle}×`).toBeLessThan(throttle * (count === 50 ? 1500 : 4000));
+    }
+    await cdp?.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  }
+  test.info().annotations.push({ type: "pictures", description: runs.join("; ") });
 });
 
 /**
@@ -844,7 +987,8 @@ test("a long word under an override holds the interface no longer than a slice, 
   test.info().annotations.push({ type: "long word", description: `${Math.round(run.took)} ms, widest gap ${Math.round(run.gap)} ms; the reader's own layout ${Math.round(layout)} ms` });
   expect(run.text).toContain("VISIBLEstart");
   expect(run.text).not.toContain("abcdefghij");
-  expect(run.gap).toBeLessThan(Math.max(250, 1.5 * layout));
+  // About twice the reader's own layout of it (review B7-9, H-3): the pass lays the mail out at every width once more.
+  expect(run.gap).toBeLessThan(Math.max(250, 2.5 * layout));
   await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.forget());
   const stopped = await page.evaluate(([h]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.readStopped(`<!--again-->${h}`, 5), [html] as const);
   expect(stopped.threw).toBe(true);
@@ -862,12 +1006,13 @@ test("the engine pass keeps its pace with many painting boxes and in a hidden wi
   await loadProbe(page);
   const painting = `<p>VISIBLEpaint</p>${Array.from({ length: 3000 }, (_, n) => `<span style="background-color:#eef;border:1px solid #ccd">c${n}</span>`).join(" ")}`;
   const ordinary = MAIL_CORPUS.find((entry) => entry.name === "dark theme newsletter")!.html;
-  // A mail of real work for the pass — twenty lines of 100 words that all run into the next box, each asked of the
-  // engine: within the budget in either engine (about 550 ms in both, measured 27.11.), and heavy enough in both that a
-  // pass that never gave the interface its turn would hold it far longer than the bound below (review B7-4, H-R4-10:
-  // the mail before was heavy in one engine only).
+  // A mail of real work for the pass — sixty lines of 100 words that all run into the next box, laid over each other:
+  // each line's letters are measured one by one (they stand together with the other lines' out of order, review B7-9)
+  // and each word is asked of the engine; heavy enough in both engines that a pass that never gave the interface its
+  // turn would hold it far longer than the bound below (review B7-4, H-R4-10: the mail before was heavy in one engine
+  // only; twenty lines were heavy enough while words were only asked, 27.11.).
   const words = Array.from({ length: 100 }, (_, n) => `w${n}`).join(" ");
-  const heavy = `${Array.from({ length: 20 }, () => `<div style="height:0;white-space:nowrap">${words}</div>`).join("")}<p>VISIBLEheavy</p>`;
+  const heavy = `${Array.from({ length: 60 }, () => `<div style="height:0;white-space:nowrap">${words}</div>`).join("")}<p>VISIBLEheavy</p>`;
   // Each measure a mail of its own: the reader keeps a mail's reading once made (`mailHtmlView`), a second one of the
   // same text would measure nothing.
   let made = 0;

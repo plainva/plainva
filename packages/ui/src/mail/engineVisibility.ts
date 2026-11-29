@@ -1,7 +1,9 @@
 import { engineTestHooks } from "./engineTestHooks";
 import { applyFrameFit } from "./frameFit";
 import { mailReaderWidths } from "./readerWidth";
+import { wordsOutOfOrder } from "./screenOrder";
 
+export { GAP_EM, screenKind, writtenRightToLeft } from "./screenOrder";
 export { forgetMailReaderFrame, forgetMailReaderWidth, mailReaderWidth, mailReaderWidths, noteMailReaderWidth, READER_WIDTHS_MEASURED } from "./readerWidth";
 
 /**
@@ -72,9 +74,9 @@ const SLICE_MS = 12;
 const REMOTE_PICTURE_HEIGHT = 1000;
 /** The intrinsic sizes a picture from the network is tried with, to learn which of its sizes the reader fixes. */
 const PROBE_SIZES: ReadonlyArray<readonly [number, number]> = [
-  [1, 1],
-  [1, 4000],
-  [4000, 1],
+  [10, 10],
+  [10, 12],
+  [12, 10],
 ];
 
 /** A cover fainter than this lets the words below it through (`MIN_OPACITY` of the walk and of the gate). */
@@ -280,7 +282,7 @@ function wordSeen(frame: HTMLIFrameElement, word: Word, laterOver: (x: number, y
 }
 
 /** A frame of `width` with `frameDoc` in it, laid out and fitted as the shells fit the reader's; invisible and out of the way. */
-async function openFrame(frameDoc: string, width: number, signal?: AbortSignal): Promise<HTMLIFrameElement | null> {
+async function openFrame(frameDoc: string, width: number, signal?: AbortSignal, pace?: Pace): Promise<HTMLIFrameElement | null> {
   const frame = document.createElement("iframe");
   // No scripts, as the reader's: only the tree to read.
   frame.setAttribute("sandbox", "allow-same-origin");
@@ -312,7 +314,7 @@ async function openFrame(frameDoc: string, width: number, signal?: AbortSignal):
     // Its fonts too, as the reader draws them (review B7-8): a letter measured before its font is there has no place.
     await Promise.race([doc.fonts?.ready, new Promise((resolve) => setTimeout(resolve, IMAGES_WAIT_MS))]);
     signal?.throwIfAborted();
-    return await fitted(frame, doc);
+    return await fitted(frame, doc, pace);
   } catch (error) {
     frame.remove();
     throw error;
@@ -320,22 +322,98 @@ async function openFrame(frameDoc: string, width: number, signal?: AbortSignal):
 }
 
 /** The frame fitted as the reader fits it, its pictures from the network as large as the reader lets them be. */
-async function fitted(frame: HTMLIFrameElement, doc: Document): Promise<HTMLIFrameElement> {
+async function fitted(frame: HTMLIFrameElement, doc: Document, pace?: Pace): Promise<HTMLIFrameElement> {
   // The pictures from the network (B7, review M8; review B7-2, S3): never loaded here. Which of a picture's sizes the
   // reader fixes is asked of the layout under the reader's own rules (`MAIL_IMAGE_RULES`), not of its markup: it is
-  // tried with pictures of three shapes, and a size that changes with the picture is the picture's — as large as the
-  // reader lets it be then: as wide as its box, as tall as the whole mail laid out (`max-width`/`max-height` bound it).
+  // tried with pictures of three shapes, and a size that changes with the picture is the picture's. A free width is
+  // as wide as its box. A free height counts as tall as the rest of the mail where a taller picture could take words
+  // away (`coveringPictures`); everywhere else its height moves what follows and hides nothing (review B7-9, M-2).
   const free = await remotePictureFreedom(doc);
   applyFrameFit(frame, { growHeight: true });
+  // What follows is the pass's own work: its clock runs from here (waiting for the frame and its stand-ins was none).
+  pace?.rest();
+  const step = pace ? () => pace.step() : async () => {};
   if (free.length) {
-    const tall = `${Math.max(doc.documentElement.scrollHeight, REMOTE_PICTURE_HEIGHT)}px`;
-    for (const { picture, width, height } of free) {
-      if (width) picture.style.setProperty("width", "100%", "important");
-      if (height) picture.style.setProperty("height", tall, "important");
-    }
+    for (const { picture, width } of free) if (width) picture.style.setProperty("width", "100%", "important");
+    applyFrameFit(frame, { growHeight: true });
+    const win = frame.contentWindow!;
+    const end = Math.max(doc.documentElement.scrollHeight, REMOTE_PICTURE_HEIGHT);
+    const tall = await coveringPictures(doc, win, free.filter((entry) => entry.height).map((entry) => entry.picture), step);
+    // All read first, then all set: one layout, not one per picture.
+    const heights = tall.map((picture) => Math.max(REMOTE_PICTURE_HEIGHT, end - (picture.getBoundingClientRect().top + win.scrollY)));
+    tall.forEach((picture, n) => picture.style.setProperty("height", `${heights[n]}px`, "important"));
     applyFrameFit(frame, { growHeight: true });
   }
   return frame;
+}
+
+/** Table parts grow with what they hold: a height there is a least height. */
+const GROWS_ANYWAY = new Set(["table", "tbody", "thead", "tfoot", "tr", "td", "th"]);
+
+/**
+ * The pictures from the network whose height could take words away (review B7-9, M-2) — the only ones measured as tall
+ * as the rest of the mail. A picture in the flow that grows pushes what follows down and covers nothing; it can hide a
+ * word only (1) inside a box whose height does not grow with it (a `height` or a `max-height`): what follows it there is
+ * pushed out of the box, under a clip or over what lies after the box — the first such picture of a box pushes all of
+ * it, so the box's later pictures need not be tall as well —, or (2) where a word of the mail before it already lies
+ * below its top, run out of its own box, across the picture's width: the picture would grow over it. Every other
+ * picture keeps the height of its stand-in, and a newsletter of hundreds of pictures is laid out once at its size, not
+ * hundreds of times its height (WebKit stops laying out past about 18 million pixels, and every word below collapses
+ * onto one line).
+ */
+async function coveringPictures(doc: Document, win: Window, pictures: readonly HTMLImageElement[], step: () => Promise<void>): Promise<HTMLImageElement[]> {
+  if (!pictures.length) return [];
+  const wanted = new Set(pictures);
+  const bounded = new Map<Element, boolean>();
+  const boundedBox = (picture: Element): Element | null => {
+    for (let at = picture.parentElement; at && at !== doc.body; at = at.parentElement) {
+      let known = bounded.get(at);
+      if (known === undefined) {
+        const style = win.getComputedStyle(at);
+        const height = (at as HTMLElement).style?.height ?? "";
+        known = style.maxHeight !== "none" || (!GROWS_ANYWAY.has(at.localName) && height !== "" && height !== "auto");
+        bounded.set(at, known);
+      }
+      if (known) return at;
+    }
+    return null;
+  };
+  const served = new Set<Element>();
+  const out: HTMLImageElement[] = [];
+  /** The line boxes of the words before the picture now walked to, and the lowest of their bottoms. */
+  const before: Array<{ left: number; right: number; bottom: number }> = [];
+  let lowest = -Infinity;
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  const range = doc.createRange();
+  let n = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (++n % 64 === 0) await step();
+    if (node.nodeType === 3) {
+      if (!/\S/.test((node as Text).data)) continue;
+      range.selectNodeContents(node);
+      for (const r of Array.from(range.getClientRects())) {
+        if (r.width <= 0 || r.height <= 0) continue;
+        const bottom = r.bottom + win.scrollY;
+        before.push({ left: r.left + win.scrollX, right: r.right + win.scrollX, bottom });
+        lowest = Math.max(lowest, bottom);
+      }
+      continue;
+    }
+    if (!wanted.has(node as HTMLImageElement)) continue;
+    const picture = node as HTMLImageElement;
+    const box = boundedBox(picture);
+    if (box && !served.has(box)) {
+      served.add(box);
+      out.push(picture);
+      continue;
+    }
+    const r = picture.getBoundingClientRect();
+    const top = r.top + win.scrollY;
+    const left = r.left + win.scrollX;
+    const right = r.right + win.scrollX;
+    if (lowest > top + 0.5 && before.some((line) => line.bottom > top + 0.5 && line.left < right && left < line.right)) out.push(picture);
+  }
+  return out;
 }
 
 /**
@@ -454,130 +532,6 @@ async function paintingBoxes(doc: Document, win: Window, pace: Pace): Promise<{ 
   };
 }
 
-/** What can draw letters in another order than they are written: embeddings, overrides, isolates (U+202A–202E, U+2066–2069). */
-const BIDI_CONTROL = /[\u202A-\u202E\u2066-\u2069]/;
-/**
- * The scripts written right to left, by their Unicode names (review B7-8, H-5: a list, not a range with gaps — Adlam,
- * Hanifi Rohingya, Mende Kikakui and the historic ones among them). Their digits are no letters of the right-to-left kind.
- */
-export const RTL_SCRIPTS = [
-  "Hebrew", "Arabic", "Syriac", "Thaana", "Nko", "Samaritan", "Mandaic", "Adlam", "Hanifi_Rohingya", "Mende_Kikakui",
-  "Old_South_Arabian", "Old_North_Arabian", "Avestan", "Imperial_Aramaic", "Inscriptional_Parthian", "Inscriptional_Pahlavi",
-  "Psalter_Pahlavi", "Phoenician", "Lydian", "Kharoshthi", "Old_Turkic", "Old_Hungarian", "Nabataean", "Palmyrene", "Hatran",
-  "Manichaean", "Elymaic", "Sogdian", "Old_Sogdian", "Chorasmian", "Yezidi", "Cypriot",
-] as const;
-const RTL_LETTER = new RegExp(`[${RTL_SCRIPTS.map((script) => `\\p{Script=${script}}`).join("")}]`, "u");
-/** Whether a character is a letter of a script written right to left (not a digit). */
-export function rightToLeftLetter(ch: string): boolean {
-  return RTL_LETTER.test(ch) && /\p{L}/u.test(ch);
-}
-const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
-
-/** Whether an element's box flows in its parent's line, so that both are one paragraph for the bidirectional algorithm. */
-function flowsInLine(display: string): boolean {
-  return display === "inline" || display === "contents" || display.startsWith("ruby");
-}
-
-function blockOf(text: Text, win: Window, blocks: Map<Element, Element>): Element | null {
-  const parent = text.parentElement;
-  if (!parent) return null;
-  const known = blocks.get(parent);
-  if (known) return known;
-  let at: Element = parent;
-  while (at.parentElement && flowsInLine(win.getComputedStyle(at).display)) at = at.parentElement;
-  blocks.set(parent, at);
-  return at;
-}
-
-/**
- * Whether a text may be drawn mirrored (a cheap check first, review B7-7): its block holds a control of the
- * bidirectional algorithm or a `<bdo>`, or an ancestor overrides the direction. Only such a text is measured; it never
- * decides on its own.
- */
-function mayMirror(text: Text, win: Window, state: { blocks: Map<Element, Element>; known: Map<Element, boolean> }): boolean {
-  for (let at = text.parentElement; at; at = at.parentElement) {
-    if (at.localName === "bdo" || /override/.test(win.getComputedStyle(at).unicodeBidi)) return true;
-  }
-  const block = blockOf(text, win, state.blocks);
-  if (!block) return false;
-  let may = state.known.get(block);
-  if (may === undefined) state.known.set(block, (may = BIDI_CONTROL.test(block.textContent ?? "") || block.querySelector("bdo") !== null));
-  return may;
-}
-
-/** Words of a direction asked before one stretch counts as not measurable, and letters of one word asked at most. */
-const SAMPLE_WORDS = 8;
-const SAMPLE_LETTERS = 16;
-
-/**
- * The words of a text a person sees mirrored (review B7-7: measured, not computed — the engines and their sheets do not
- * do what one rebuilds from the characters alone). A word is mirrored where, on one line, a letter stands before the
- * previous letter of its own script direction: for a script written left to right (and digits) to its left, for one
- * written right to left to its right (review B7-8, S-1). Within one text, between two of its controls, whether letters of
- * a direction are mirrored is the same for every word — an element's edge starts another text, and only a control
- * changes it inside one — so it is measured once per stretch and direction, on at most `SAMPLE_WORDS` words of
- * `SAMPLE_LETTERS` letters (review B7-8, S-2: the measure does not grow with the word or its line). A word of one
- * character cannot be mirrored and is read (M-1); a word of a direction its stretch could not measure is left out — in
- * doubt, it is not read. A word here is what a person sees as one: the characters between white space and controls.
- */
-async function mirroredWords(text: Text, doc: Document, win: Window, pace: Pace): Promise<Array<[number, number]>> {
-  const out: Array<[number, number]> = [];
-  const range = doc.createRange();
-  const data = text.data;
-  const controls: number[] = [];
-  for (let i = 0; i < data.length; i++) if (BIDI_CONTROL.test(data[i]!)) controls.push(i);
-  let stretch = 0;
-  /** Per stretch and direction: mirrored (true), drawn as written (false), not measurable (null); and how often asked. */
-  const known = new Map<number, { ltr?: boolean | null; rtl?: boolean | null; asked: { ltr: number; rtl: number } }>();
-  // A unit is what a person sees as one: the characters between white space and controls (review B7-8: the segmenter
-  // makes every Han, Hebrew or Arabic letter a word of its own, and hangs controls onto words).
-  for (const unit of data.matchAll(/[^\s\u202A-\u202E\u2066-\u2069]+/g)) {
-    const index = unit.index!;
-    const word = unit[0];
-    while (stretch < controls.length && controls[stretch]! < index) stretch++;
-    const letters: Array<{ at: number; length: number; dir: "ltr" | "rtl" }> = [];
-    let at = index;
-    let seen = 0;
-    for (const ch of word) {
-      if (LETTER_OR_DIGIT.test(ch)) letters.push({ at, length: ch.length, dir: rightToLeftLetter(ch) ? "rtl" : "ltr" });
-      at += ch.length;
-      // A word of a hundred thousand letters is no one task, and a stop holds inside it (review B7-8, S-2).
-      if (++seen % 1024 === 0) await pace.step();
-    }
-    if (letters.length <= 1) {
-      await pace.step();
-      continue;
-    }
-    let state = known.get(stretch);
-    if (!state) known.set(stretch, (state = { asked: { ltr: 0, rtl: 0 } }));
-    for (const dir of ["ltr", "rtl"] as const) {
-      const own = letters.filter((letter) => letter.dir === dir).slice(0, SAMPLE_LETTERS);
-      if (state[dir] !== undefined || own.length < 2 || state.asked[dir] >= SAMPLE_WORDS) continue;
-      state.asked[dir]++;
-      let before: { x: number; top: number; height: number } | null = null;
-      for (const letter of own) {
-        range.setStart(text, letter.at);
-        range.setEnd(text, letter.at + letter.length);
-        const box = boxesOf(range, win)[0];
-        // A letter drawn without width (its font not there yet) shows no place: it is not measured.
-        if (!box || box.right - box.left < 0.5) continue;
-        const here = { x: (box.left + box.right) / 2, top: box.top, height: box.bottom - box.top };
-        if (before && Math.abs(before.top - here.top) <= 0.5 * Math.min(before.height, here.height)) {
-          const turned = dir === "rtl" ? here.x > before.x + 0.5 : here.x < before.x - 0.5;
-          state[dir] = turned || state[dir] === true;
-        }
-        before = here;
-      }
-      if (state[dir] === undefined && state.asked[dir] >= SAMPLE_WORDS) state[dir] = null;
-      await pace.step();
-    }
-    const present = new Set(letters.map((letter) => letter.dir));
-    if ([...present].some((dir) => state![dir] !== false)) out.push([index, index + word.length]);
-    await pace.step();
-  }
-  return out;
-}
-
 /** The pass ran out of its budget (B7, review M4): the mail is too long to check in time, not unsafe. */
 export class EngineBudgetError extends Error {
   constructor() {
@@ -650,8 +604,7 @@ function cachedPath(element: Element, body: Element, known: PathCache): string |
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 async function hiddenAt(frameDoc: string, width: number, out: EngineHidden, pace: Pace): Promise<void> {
-  const frame = await openFrame(frameDoc, width, pace.signal);
-  pace.rest();
+  const frame = await openFrame(frameDoc, width, pace.signal, pace);
   if (!frame) throw new Error("the mail's frame did not load");
   try {
     const doc = frame.contentDocument!;
@@ -693,13 +646,13 @@ async function hiddenAt(frameDoc: string, width: number, out: EngineHidden, pace
       for (const line of lines) laterText.add(k, line);
       await pace.step();
     }
-    const mirror = { blocks: new Map<Element, Element>(), known: new Map<Element, boolean>() };
+    // A word is read as it stands on screen or not at all (B7, review B7-9): the units that stand together on screen,
+    // out of reading order, are left out (`screenOrder.ts`). Units with a visible gap between them are read in the
+    // order of the text (review B7-5, the maintainer's decision (a), as on `main`).
+    const outOfOrder = await wordsOutOfOrder(texts, doc, win, () => pace.step());
     for (let k = 0; k < texts.length; k++) {
       const { text, path, offset, lines } = texts[k]!;
-      // A word a person sees mirrored is not read (B7, review H7), measured where something may mirror it (review B7-7).
-      // Words that invisible direction marks merely show in another order are read in the order of the text (review
-      // B7-5, the maintainer's decision (a), as on `main`).
-      const overridden = mayMirror(text, win, mirror) ? await mirroredWords(text, doc, win, pace) : [];
+      const overridden = outOfOrder.get(k) ?? [];
       for (const [from, to] of overridden) hide(path, offset + from, offset + to);
       // Its own later lines over its earlier ones (lines laid on top of each other) count as well.
       const own = new LaterWords();

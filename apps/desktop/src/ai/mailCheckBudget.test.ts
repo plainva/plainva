@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { checkedOnce, engineBudgetFor, ENGINE_BUDGET_MAX_MS, ENGINE_BUDGET_MS, rightToLeftLetter } from "@plainva/ui/mail";
+import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { checkedOnce, engineBudgetFor, ENGINE_BUDGET_MAX_MS, ENGINE_BUDGET_MS, screenKind, writtenRightToLeft } from "@plainva/ui/mail";
 import { engineTestHooks, forgetCheckedMail } from "../../../../packages/ui/src/mail/engineTestHooks";
 import { mailTooLongSinceAsked, TOO_LONG_TO_CHECK_BODY } from "@plainva/ui/ai";
 import type { ConversationRecord } from "@plainva/core/ai";
@@ -75,12 +78,31 @@ describe("a mail too long to check, said where the person asked", () => {
   });
 });
 
-describe("which scripts run right to left (review B7-8, H-5)", () => {
-  it("knows them from a list of Unicode scripts, the recent and the historic ones too, and none that runs left to right", () => {
+describe("which characters run right to left (review B7-9, H-1)", () => {
+  // The table is the Unicode data's (Bidi_Class R and AL, with the derived defaults for code points not yet assigned),
+  // written by `scripts/gen-bidi-classes.pl`: the test writes it again from the data and compares.
+  const perl = spawnSync("perl", ["-MUnicode::UCD", "-e", "1"]).status === 0;
+  it.skipIf(!perl && !process.env.CI)("is the table the Unicode data gives", () => {
     expect.hasAssertions();
-    const rtl = ["א", "ا", "ܐ", "ހ", "ߊ", "ࠀ", "ࡀ", "\u{1E900}", "\u{10D00}", "\u{1E800}", "\u{10A60}", "\u{10900}", "\u{10C00}", "\u{10E80}"];
-    for (const ch of rtl) expect(rightToLeftLetter(ch), `U+${ch.codePointAt(0)!.toString(16)}`).toBe(true);
-    const ltr = ["a", "Ж", "中", "あ", "अ", "٠", "\u{10D30}", "1", "־"];
-    for (const ch of ltr) expect(rightToLeftLetter(ch), `U+${ch.codePointAt(0)!.toString(16)}`).toBe(false);
+    const root = resolve(__dirname, "../../../..");
+    const written = execFileSync("perl", ["scripts/gen-bidi-classes.pl", "--print"], { cwd: root, encoding: "utf8" });
+    expect(readFileSync(resolve(root, "packages/ui/src/mail/bidiClasses.ts"), "utf8")).toBe(written);
+  });
+
+  it("knows the scripts the earlier list did not, Tatweel and the marks, and none that runs left to right", () => {
+    expect.hasAssertions();
+    // Meroitic Cursive and Hieroglyphs, Old Uyghur, Garay (Unicode 16, by the default of its block), Tatweel, RLM, ALM,
+    // Hebrew, Arabic, Syriac, Thaana, N'Ko, Adlam, Mende Kikakui.
+    const rtl = [0x109a0, 0x10980, 0x10f70, 0x10d40, 0x0640, 0x200f, 0x061c, 0x05d0, 0x0627, 0x0710, 0x0780, 0x07ca, 0x1e900, 0x1e800];
+    for (const cp of rtl) expect(writtenRightToLeft(String.fromCodePoint(cp)), `U+${cp.toString(16)}`).toBe(true);
+    const ltr = [0x61, 0x416, 0x4e2d, 0x3042, 0x905, 0x31, 0x0660, 0x10d30, 0x200e];
+    for (const cp of ltr) expect(writtenRightToLeft(String.fromCodePoint(cp)), `U+${cp.toString(16)}`).toBe(false);
+    // Digits of either kind are digits, compared only within their number.
+    expect(screenKind("\u0660")).toBe("digit");
+    expect(screenKind("7")).toBe("digit");
+    expect(screenKind("\u0640")).toBe("rtl");
+    expect(screenKind("a")).toBe("ltr");
+    expect(screenKind("\u200f")).toBeNull();
+    expect(screenKind("-")).toBeNull();
   });
 });
