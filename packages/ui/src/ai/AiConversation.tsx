@@ -27,7 +27,6 @@ import { AiRunWrites, useDraftActions } from "./AiWriteCards";
 import { openLearnSurface } from "./aiLearn";
 import { startAiSkill } from "./aiStart";
 import { conversationFailureText, departureNames, failureRecipient, failureSender } from "./aiSettingsModel";
-import { TOO_LONG_TO_CHECK_BODY } from "./quarantineText";
 import { aiSetupStep, requestAiSettingsIntent } from "./aiSetup";
 import { GROUNDS_NAMED, groundTitles } from "./answerGrounds";
 import type { AiDress, AiSession } from "./aiSession";
@@ -220,13 +219,13 @@ function MailChecking() {
   ) : null;
 }
 
-/** Whether a tool's answer since the last question says a mail was too long to check (`TOO_LONG_TO_CHECK_BODY`). */
+/** Whether a tool's answer since the last question carries Plainva's finding that a mail was too long to check (review B7-8, S-3: the mark, never a search in the text). */
 export function mailTooLongSinceAsked(record: ConversationRecord | null): boolean {
   if (!record) return false;
   const turns = record.conversation.turns;
   let last = turns.length - 1;
   while (last >= 0 && !(turns[last]!.role === "user" && turns[last]!.parts.some((part) => part.type === "text" && !("context" in part && part.context)))) last--;
-  return turns.slice(Math.max(0, last)).some((turn) => turn.parts.some((part) => part.type === "tool_result" && JSON.stringify(part).includes(TOO_LONG_TO_CHECK_BODY)));
+  return turns.slice(Math.max(0, last)).some((turn) => turn.parts.some((part) => part.type === "tool_result" && part.finding === "too_long_to_check"));
 }
 
 export function AiWorkingLine({ here }: { here: boolean }) {

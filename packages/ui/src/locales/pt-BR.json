@@ -823,7 +823,7 @@
         "deny": "Não permitir"
       },
       "checking": "Verificando quais palavras da mensagem você vê…",
-      "tooLongToCheck": "Esta mensagem é longa demais para verificar a tempo quais palavras dela você vê, então o assistente não leu nada dela. Você pode lê-la no leitor de e-mail."
+      "tooLongToCheck": "Esta mensagem é longa demais para verificar a tempo quais palavras dela você vê, então o assistente não leu nada do texto dela. Você pode lê-la no leitor de e-mail."
     },
     "reading": {
       "searches_one": "{{count}} pesquisa no e-mail",

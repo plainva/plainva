@@ -781,7 +781,7 @@
         "deny": "Niet toestaan"
       },
       "checking": "Plainva controleert welke woorden van het bericht je ziet…",
-      "tooLongToCheck": "Dit bericht is te lang om op tijd te controleren welke woorden je ervan ziet, dus de assistent heeft er niets van gelezen. Je kunt het in de mailweergave lezen."
+      "tooLongToCheck": "Dit bericht is te lang om op tijd te controleren welke woorden je ervan ziet, dus de assistent heeft niets van de tekst gelezen. Je kunt het in de mailweergave lezen."
     },
     "reading": {
       "searches_one": "{{count}} zoekopdracht in e-mail",

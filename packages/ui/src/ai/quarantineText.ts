@@ -15,6 +15,8 @@ export interface ReadableBody {
   links: { text: string; url: string }[];
   /** The text is the beginning of something longer. */
   truncated: boolean;
+  /** Plainva's own finding instead of the content (B7, review B7-8, S-3): `text` is then the fixed sentence for the model. */
+  finding?: "too_long_to_check" | "unreadable";
 }
 
 const LINKS_MAX = 60;
@@ -76,6 +78,8 @@ export const TOO_LONG_TO_CHECK_BODY = "[This message is too long for Plainva to 
  * edge — are not read. What the assistant reads of a mail comes from here.
  */
 export async function readableBodyInEngine(input: { html?: string | null; text?: string | null }, max: number, widths?: readonly number[], signal?: AbortSignal): Promise<ReadableBody> {
+  // Stopped before it began (B7, review B7-8, M-2): nothing is read.
+  signal?.throwIfAborted();
   const view = mailBodyView({ html: input.html ?? null, text: input.text ?? null });
   if (!view || view.unreadable) return readableBody(input, max);
   let shown: Awaited<ReturnType<typeof view.engineDocument>>;
@@ -86,7 +90,9 @@ export async function readableBodyInEngine(input: { html?: string | null; text?:
     if (signal?.aborted) throw error;
     // The engine could not say what the reader shows (B7, review): nothing of it is read — never the walk's reading in
     // its stead. A mail too long to check in time is said as that, not as one that cannot be shown safely.
-    return { text: error instanceof EngineBudgetError ? TOO_LONG_TO_CHECK_BODY : UNREADABLE_BODY, links: [], truncated: false };
+    return error instanceof EngineBudgetError
+      ? { text: TOO_LONG_TO_CHECK_BODY, links: [], truncated: false, finding: "too_long_to_check" }
+      : { text: UNREADABLE_BODY, links: [], truncated: false, finding: "unreadable" };
   }
   const body = cut(shown.text.trim(), max);
   return { text: body.text, links: checkedLinks(shown.links), truncated: body.truncated };
@@ -95,7 +101,7 @@ export async function readableBodyInEngine(input: { html?: string | null; text?:
 export function readableBody(input: { html?: string | null; text?: string | null }, max: number): ReadableBody {
   // The part the reader shows: an HTML part that shows nothing leaves the text part (`mailBodyView`).
   const view = mailBodyView({ html: input.html ?? null, text: input.text ?? null });
-  if (view?.unreadable) return { text: UNREADABLE_BODY, links: [], truncated: false };
+  if (view?.unreadable) return { text: UNREADABLE_BODY, links: [], truncated: false, finding: "unreadable" };
   if (view) {
     // Read as the mail reader shows it — the same way as a quote or a filed
     // note, off the tree the reader is given (finding 2026-11-16), in the one

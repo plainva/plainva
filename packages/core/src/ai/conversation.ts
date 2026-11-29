@@ -48,6 +48,8 @@ export interface ToolResultPart {
   isError?: boolean;
   /** The tool that ran, where the call went through the dispatcher (`call_tool`) and names another. Never sent. */
   tool?: string;
+  /** What Plainva itself found about what the tool read (`ToolOutcome.finding`). Never sent. */
+  finding?: "too_long_to_check" | "unreadable";
 }
 
 /** Opaque reasoning (thinking blocks, encrypted reasoning items). */

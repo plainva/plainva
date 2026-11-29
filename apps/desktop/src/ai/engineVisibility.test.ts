@@ -57,7 +57,7 @@ describe("when the engine cannot finish", () => {
       expect(hasLayoutEngine()).toBe(true);
       await expect(engineHiddenWords("<!doctype html><html><head></head><body><p>a</p></body></html>", [343])).rejects.toThrow();
       const read = await readableBodyInEngine({ html: `${html}<p>another mail</p>` }, 10_000);
-      expect(read).toEqual({ text: UNREADABLE_BODY, links: [], truncated: false });
+      expect(read).toEqual({ text: UNREADABLE_BODY, links: [], truncated: false, finding: "unreadable" });
     } finally {
       doc.elementsFromPoint = before;
     }

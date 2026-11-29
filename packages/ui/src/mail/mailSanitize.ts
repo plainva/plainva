@@ -1,6 +1,7 @@
 import createDOMPurify from "dompurify";
 import { keptMailStyle, MailShaper, ownsLineHeight, visibleDocumentOf, WHITE_SHEET, type MarkupReader, type ShapeState, type VisibleDocument } from "@plainva/core";
 import { blanked, EngineBudgetError, engineHiddenWords, engineWidths, type EngineHidden } from "./engineVisibility";
+import { engineTestHooks } from "./engineTestHooks";
 import { domReader, treeAccess, type TreeAccess } from "./mailTree";
 
 // The package's default export is a FACTORY in module environments — bind it
@@ -359,26 +360,77 @@ function makePass(raw: string): Pass {
  * is not kept. The latest `CHECKED_KEPT` answers are kept, in memory, until the app closes.
  */
 const CHECKED_KEPT = 20;
-const checked = new Map<string, Promise<EngineHidden | null>>();
+/** One measurement of a mail and who waits for it (review B7-8, H-1): it hangs on no one caller's signal. */
+interface SharedCheck {
+  reading: Promise<EngineHidden | null>;
+  stop: AbortController;
+  waiting: number;
+  settled: boolean;
+}
+const checked = new Map<string, SharedCheck>();
 export function checkedOnce(frameDoc: string, widths: readonly number[], signal?: AbortSignal): Promise<EngineHidden | null> {
+  engineTestHooks.forgetChecked = forgetChecked;
+  if (signal?.aborted) return Promise.reject(signal.reason);
   const key = `${widths.join(",")}\n${frameDoc}`;
-  const known = checked.get(key);
-  if (known) {
+  let shared = checked.get(key);
+  if (shared) {
     checked.delete(key);
-    checked.set(key, known);
-    return known;
+    checked.set(key, shared);
+  } else {
+    const stop = new AbortController();
+    engineTestHooks.checks++;
+    const reading = engineHiddenWords(frameDoc, widths, undefined, stop.signal);
+    const made: SharedCheck = { reading, stop, waiting: 0, settled: false };
+    shared = made;
+    checked.set(key, made);
+    reading.then(
+      () => void (made.settled = true),
+      (error: unknown) => {
+        made.settled = true;
+        if (!(error instanceof EngineBudgetError) && checked.get(key) === made) checked.delete(key);
+      },
+    );
+    while (checked.size > CHECKED_KEPT) checked.delete(checked.keys().next().value!);
   }
-  const reading = engineHiddenWords(frameDoc, widths, undefined, signal);
-  checked.set(key, reading);
-  reading.catch((error: unknown) => {
-    if (!(error instanceof EngineBudgetError) && checked.get(key) === reading) checked.delete(key);
+  const own = shared;
+  own.waiting++;
+  return new Promise<EngineHidden | null>((resolve, reject) => {
+    let done = false;
+    const leave = () => {
+      done = true;
+      own.waiting--;
+    };
+    // A caller that stops leaves; the measurement stops only when nobody waits for it any more, and is then not kept.
+    signal?.addEventListener(
+      "abort",
+      () => {
+        if (done) return;
+        leave();
+        if (own.waiting === 0 && !own.settled) {
+          own.stop.abort(signal.reason);
+          if (checked.get(key) === own) checked.delete(key);
+        }
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+    own.reading.then(
+      (value) => {
+        if (done) return;
+        leave();
+        resolve(value);
+      },
+      (error: unknown) => {
+        if (done) return;
+        leave();
+        reject(error);
+      },
+    );
   });
-  while (checked.size > CHECKED_KEPT) checked.delete(checked.keys().next().value!);
-  return reading;
 }
 
-/** How many answers are kept (for tests). */
-export function forgetCheckedMail(): void {
+/** Forgets every kept answer (for tests, through `engineTestHooks`; nothing runs at load). */
+function forgetChecked(): void {
   checked.clear();
 }
 

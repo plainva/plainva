@@ -1,3 +1,4 @@
+import { engineTestHooks } from "./engineTestHooks";
 import { applyFrameFit } from "./frameFit";
 import { mailReaderWidths } from "./readerWidth";
 
@@ -58,15 +59,10 @@ export const ENGINE_BUDGET_MS = 3000;
 export const ENGINE_BUDGET_PER_KB_MS = 500;
 export const ENGINE_BUDGET_MAX_MS = 45_000;
 
-/** A limit the gate sets to have a mail past it without laying out megabytes (`mailFrameProbe`); the app never sets it. */
-let limitForTests: number | null = null;
-export function setEngineBudgetForTests(ms: number | null): void {
-  limitForTests = ms;
-}
 
 /** The budget of the pass for a frame document at these widths. */
 export function engineBudgetFor(frameDoc: string, widths: readonly number[]): number {
-  if (limitForTests !== null) return limitForTests;
+  if (engineTestHooks.limit !== null) return engineTestHooks.limit;
   const kb = frameDoc.length / 1024;
   return (Math.min(ENGINE_BUDGET_MAX_MS, ENGINE_BUDGET_MS + ENGINE_BUDGET_PER_KB_MS * kb) * Math.max(2, widths.length)) / 2;
 }
@@ -284,7 +280,7 @@ function wordSeen(frame: HTMLIFrameElement, word: Word, laterOver: (x: number, y
 }
 
 /** A frame of `width` with `frameDoc` in it, laid out and fitted as the shells fit the reader's; invisible and out of the way. */
-async function openFrame(frameDoc: string, width: number): Promise<HTMLIFrameElement | null> {
+async function openFrame(frameDoc: string, width: number, signal?: AbortSignal): Promise<HTMLIFrameElement | null> {
   const frame = document.createElement("iframe");
   // No scripts, as the reader's: only the tree to read.
   frame.setAttribute("sandbox", "allow-same-origin");
@@ -301,14 +297,30 @@ async function openFrame(frameDoc: string, width: number): Promise<HTMLIFrameEle
   // Every box answers the hit test: a mail cannot take a cover out of it.
   frame.srcdoc = frameDoc.replace("</head>", `<style>*{pointer-events:auto!important}</style></head>`);
   document.body.append(frame);
-  const came = await loaded;
-  clearTimeout(timer);
-  const doc = frame.contentDocument;
-  if (!came || !doc?.body) {
+  // Removed whatever happens until the pass takes it over (review B7-8, H-4), and a stop holds while it loads too.
+  try {
+    const stopped = new Promise<false>((resolve) => signal?.addEventListener("abort", () => resolve(false), { once: true }));
+    const came = await Promise.race([loaded, stopped]);
+    clearTimeout(timer);
+    signal?.throwIfAborted();
+    const doc = frame.contentDocument;
+    if (!came || !doc?.body) {
+      frame.remove();
+      return null;
+    }
+    await picturesLoaded(doc);
+    // Its fonts too, as the reader draws them (review B7-8): a letter measured before its font is there has no place.
+    await Promise.race([doc.fonts?.ready, new Promise((resolve) => setTimeout(resolve, IMAGES_WAIT_MS))]);
+    signal?.throwIfAborted();
+    return await fitted(frame, doc);
+  } catch (error) {
     frame.remove();
-    return null;
+    throw error;
   }
-  await picturesLoaded(doc);
+}
+
+/** The frame fitted as the reader fits it, its pictures from the network as large as the reader lets them be. */
+async function fitted(frame: HTMLIFrameElement, doc: Document): Promise<HTMLIFrameElement> {
   // The pictures from the network (B7, review M8; review B7-2, S3): never loaded here. Which of a picture's sizes the
   // reader fixes is asked of the layout under the reader's own rules (`MAIL_IMAGE_RULES`), not of its markup: it is
   // tried with pictures of three shapes, and a size that changes with the picture is the picture's — as large as the
@@ -444,8 +456,21 @@ async function paintingBoxes(doc: Document, win: Window, pace: Pace): Promise<{ 
 
 /** What can draw letters in another order than they are written: embeddings, overrides, isolates (U+202A–202E, U+2066–2069). */
 const BIDI_CONTROL = /[\u202A-\u202E\u2066-\u2069]/;
-/** A letter of a script written right to left (Hebrew, Arabic, Syriac, Thaana, N'Ko …); digits are not among them. */
-const RTL_LETTER = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+/**
+ * The scripts written right to left, by their Unicode names (review B7-8, H-5: a list, not a range with gaps — Adlam,
+ * Hanifi Rohingya, Mende Kikakui and the historic ones among them). Their digits are no letters of the right-to-left kind.
+ */
+export const RTL_SCRIPTS = [
+  "Hebrew", "Arabic", "Syriac", "Thaana", "Nko", "Samaritan", "Mandaic", "Adlam", "Hanifi_Rohingya", "Mende_Kikakui",
+  "Old_South_Arabian", "Old_North_Arabian", "Avestan", "Imperial_Aramaic", "Inscriptional_Parthian", "Inscriptional_Pahlavi",
+  "Psalter_Pahlavi", "Phoenician", "Lydian", "Kharoshthi", "Old_Turkic", "Old_Hungarian", "Nabataean", "Palmyrene", "Hatran",
+  "Manichaean", "Elymaic", "Sogdian", "Old_Sogdian", "Chorasmian", "Yezidi", "Cypriot",
+] as const;
+const RTL_LETTER = new RegExp(`[${RTL_SCRIPTS.map((script) => `\\p{Script=${script}}`).join("")}]`, "u");
+/** Whether a character is a letter of a script written right to left (not a digit). */
+export function rightToLeftLetter(ch: string): boolean {
+  return RTL_LETTER.test(ch) && /\p{L}/u.test(ch);
+}
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
 /** Whether an element's box flows in its parent's line, so that both are one paragraph for the bidirectional algorithm. */
@@ -480,50 +505,74 @@ function mayMirror(text: Text, win: Window, state: { blocks: Map<Element, Elemen
   return may;
 }
 
+/** Words of a direction asked before one stretch counts as not measurable, and letters of one word asked at most. */
+const SAMPLE_WORDS = 8;
+const SAMPLE_LETTERS = 16;
+
 /**
  * The words of a text a person sees mirrored (review B7-7: measured, not computed — the engines and their sheets do not
  * do what one rebuilds from the characters alone). A word is mirrored where, on one line, a letter stands before the
- * previous letter of its own script direction: for a script written left to right (and for digits) to its left, for one
- * written right to left to its right. A word of several letters with no such pair to measure, or a letter without a
- * box, is left out too — in doubt, it is not read; a word of one character cannot be mirrored and is read.
+ * previous letter of its own script direction: for a script written left to right (and digits) to its left, for one
+ * written right to left to its right (review B7-8, S-1). Within one text, between two of its controls, whether letters of
+ * a direction are mirrored is the same for every word — an element's edge starts another text, and only a control
+ * changes it inside one — so it is measured once per stretch and direction, on at most `SAMPLE_WORDS` words of
+ * `SAMPLE_LETTERS` letters (review B7-8, S-2: the measure does not grow with the word or its line). A word of one
+ * character cannot be mirrored and is read (M-1); a word of a direction its stretch could not measure is left out — in
+ * doubt, it is not read. A word here is what a person sees as one: the characters between white space and controls.
  */
 async function mirroredWords(text: Text, doc: Document, win: Window, pace: Pace): Promise<Array<[number, number]>> {
   const out: Array<[number, number]> = [];
   const range = doc.createRange();
-  for (const { index, word } of wordsOf(text.data)) {
-    // Each letter against the previous one of its own direction on its line (review B7-8, S-1): a Latin word with a
-    // Hebrew letter after each of its letters is mirrored all the same. Read only where the measure shows it the right
-    // way round; one character cannot be mirrored and is read (M-1).
-    const last: { ltr: { x: number; top: number; height: number } | null; rtl: { x: number; top: number; height: number } | null } = { ltr: null, rtl: null };
-    let letters = 0;
-    let boxed = 0;
-    let pairs = 0;
-    let turned = false;
+  const data = text.data;
+  const controls: number[] = [];
+  for (let i = 0; i < data.length; i++) if (BIDI_CONTROL.test(data[i]!)) controls.push(i);
+  let stretch = 0;
+  /** Per stretch and direction: mirrored (true), drawn as written (false), not measurable (null); and how often asked. */
+  const known = new Map<number, { ltr?: boolean | null; rtl?: boolean | null; asked: { ltr: number; rtl: number } }>();
+  // A unit is what a person sees as one: the characters between white space and controls (review B7-8: the segmenter
+  // makes every Han, Hebrew or Arabic letter a word of its own, and hangs controls onto words).
+  for (const unit of data.matchAll(/[^\s\u202A-\u202E\u2066-\u2069]+/g)) {
+    const index = unit.index!;
+    const word = unit[0];
+    while (stretch < controls.length && controls[stretch]! < index) stretch++;
+    const letters: Array<{ at: number; length: number; dir: "ltr" | "rtl" }> = [];
     let at = index;
+    let seen = 0;
     for (const ch of word) {
-      if (LETTER_OR_DIGIT.test(ch)) {
-        letters++;
-        const dir = RTL_LETTER.test(ch) && !/\p{N}/u.test(ch) ? "rtl" : "ltr";
-        range.setStart(text, at);
-        range.setEnd(text, at + ch.length);
-        const box = boxesOf(range, win)[0];
-        if (box) {
-          boxed++;
-          const here = { x: (box.left + box.right) / 2, top: box.top, height: box.bottom - box.top };
-          const before = last[dir];
-          if (before && Math.abs(before.top - here.top) <= 0.5 * Math.min(before.height, here.height)) {
-            pairs++;
-            if (dir === "rtl" ? here.x > before.x + 0.5 : here.x < before.x - 0.5) turned = true;
-          }
-          last[dir] = here;
-        }
-        // A word of a hundred thousand letters is no one task, and a stop holds inside it too (review B7-8, S-2).
-        if (letters % 64 === 0) await pace.step();
-      }
+      if (LETTER_OR_DIGIT.test(ch)) letters.push({ at, length: ch.length, dir: rightToLeftLetter(ch) ? "rtl" : "ltr" });
       at += ch.length;
+      // A word of a hundred thousand letters is no one task, and a stop holds inside it (review B7-8, S-2).
+      if (++seen % 1024 === 0) await pace.step();
     }
-    const doubt = letters > 1 && (pairs === 0 || boxed < letters);
-    if (turned || doubt) out.push([index, index + word.length]);
+    if (letters.length <= 1) {
+      await pace.step();
+      continue;
+    }
+    let state = known.get(stretch);
+    if (!state) known.set(stretch, (state = { asked: { ltr: 0, rtl: 0 } }));
+    for (const dir of ["ltr", "rtl"] as const) {
+      const own = letters.filter((letter) => letter.dir === dir).slice(0, SAMPLE_LETTERS);
+      if (state[dir] !== undefined || own.length < 2 || state.asked[dir] >= SAMPLE_WORDS) continue;
+      state.asked[dir]++;
+      let before: { x: number; top: number; height: number } | null = null;
+      for (const letter of own) {
+        range.setStart(text, letter.at);
+        range.setEnd(text, letter.at + letter.length);
+        const box = boxesOf(range, win)[0];
+        // A letter drawn without width (its font not there yet) shows no place: it is not measured.
+        if (!box || box.right - box.left < 0.5) continue;
+        const here = { x: (box.left + box.right) / 2, top: box.top, height: box.bottom - box.top };
+        if (before && Math.abs(before.top - here.top) <= 0.5 * Math.min(before.height, here.height)) {
+          const turned = dir === "rtl" ? here.x > before.x + 0.5 : here.x < before.x - 0.5;
+          state[dir] = turned || state[dir] === true;
+        }
+        before = here;
+      }
+      if (state[dir] === undefined && state.asked[dir] >= SAMPLE_WORDS) state[dir] = null;
+      await pace.step();
+    }
+    const present = new Set(letters.map((letter) => letter.dir));
+    if ([...present].some((dir) => state![dir] !== false)) out.push([index, index + word.length]);
     await pace.step();
   }
   return out;
@@ -540,18 +589,25 @@ export class EngineBudgetError extends Error {
 /** The pass's clock (B7, review M4): it gives the interface its turn every few milliseconds and stops at its budget. */
 class Pace {
   private slice = now();
+  /** The pass's own work so far (review B7-8, H-2): the time between its turns, not the time the interface had. */
+  private worked = 0;
   constructor(
-    private readonly deadline: number,
-    private readonly signal?: AbortSignal,
+    private readonly budget: number,
+    readonly signal?: AbortSignal,
   ) {}
+  /** After waiting for something outside the pass (a frame loading): that wait is no work of it. */
+  rest(): void {
+    this.slice = now();
+  }
   /** Steps past a stop of the person (B7): what the person stops computes no further. */
   steps = 0;
   async step(): Promise<void> {
     if (this.signal?.aborted) throw this.signal.reason ?? new DOMException("stopped", "AbortError");
     this.steps++;
     const at = now();
-    if (at > this.deadline) throw new EngineBudgetError();
+    if (this.worked + (at - this.slice) > this.budget) throw new EngineBudgetError();
     if (at - this.slice >= SLICE_MS) {
+      this.worked += at - this.slice;
       await turn();
       this.slice = now();
     }
@@ -590,30 +646,12 @@ function cachedPath(element: Element, body: Element, known: PathCache): string |
 }
 
 /** The latest pass's clock, for the gate to count steps after a stop (`mailFrameProbe`). */
-let lastPace: Pace | null = null;
-/** The gate compares the cheaper measurement with asking every word (`mailFrameProbe`); the app never sets it. */
-let wordWiseForTests = false;
-export function setWordWiseForTests(on: boolean): void {
-  wordWiseForTests = on;
-}
-/** How many texts each condition decided, since the last `resetPassTrace` (the gate reads it). */
-export const passTrace: Record<string, number> = {};
-export function resetPassTrace(): void {
-  for (const key of Object.keys(passTrace)) delete passTrace[key];
-}
-/** How many passes ran since the app started (the gate counts them to see a kept answer). */
-let passes = 0;
-export function enginePasses(): number {
-  return passes;
-}
-export function lastPassSteps(): number {
-  return lastPace?.steps ?? 0;
-}
 
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 async function hiddenAt(frameDoc: string, width: number, out: EngineHidden, pace: Pace): Promise<void> {
-  const frame = await openFrame(frameDoc, width);
+  const frame = await openFrame(frameDoc, width, pace.signal);
+  pace.rest();
   if (!frame) throw new Error("the mail's frame did not load");
   try {
     const doc = frame.contentDocument!;
@@ -666,7 +704,7 @@ async function hiddenAt(frameDoc: string, width: number, out: EngineHidden, pace
       // Its own later lines over its earlier ones (lines laid on top of each other) count as well.
       const own = new LaterWords();
       lines.forEach((line, n) => own.add(n, line));
-      // Which condition decided it, counted (`passTrace`): what makes a mail expensive is seen, not guessed (review B7-7).
+      // Which condition decided it, counted (`engineTestHooks.trace`): what makes a mail expensive is seen, not guessed (review B7-7).
       const why =
         lines.length === 0
           ? "noLines"
@@ -681,13 +719,13 @@ async function hiddenAt(frameDoc: string, width: number, out: EngineHidden, pace
                   : lines.some((line, n) => own.meets(n, line))
                     ? "ownLines"
                     : "plain";
-      passTrace[why] = (passTrace[why] ?? 0) + 1;
+      engineTestHooks.trace[why] = (engineTestHooks.trace[why] ?? 0) + 1;
       const plain = why === "plain";
       // Out of the frame's reach and nothing else (review B7-7, part 6 — what makes a reply chain expensive): no box,
       // no later text, no clip and none of its own lines lie over it, so a word wholly inside the reach is seen and one
       // wholly outside is not; only a word on the edge is asked of the engine point by point.
-      const onlyReach = why === "outOfReach" && !wordWiseForTests && !clipped(text, lines, win) && !painters.over(text, lines) && !lines.some((line, n) => laterText.meets(k, line) || own.meets(n, line));
-      if (onlyReach) passTrace.reachOnly = (passTrace.reachOnly ?? 0) + 1;
+      const onlyReach = why === "outOfReach" && !engineTestHooks.wordWise && !clipped(text, lines, win) && !painters.over(text, lines) && !lines.some((line, n) => laterText.meets(k, line) || own.meets(n, line));
+      if (onlyReach) engineTestHooks.trace.reachOnly = (engineTestHooks.trace.reachOnly ?? 0) + 1;
       if (plain) {
         await pace.step();
         continue;
@@ -744,9 +782,9 @@ export async function engineHiddenWords(frameDoc: string, widths: readonly numbe
   if (!hasLayoutEngine()) return null;
   if (!document.body) throw new Error("no document to lay the mail out in");
   const out: EngineHidden = { parents: new Map() };
-  const pace = new Pace(now() + budgetMs, signal);
-  lastPace = pace;
-  passes++;
+  const pace = new Pace(budgetMs, signal);
+  engineTestHooks.lastSteps = () => pace.steps;
+  engineTestHooks.passes++;
   for (const width of widths) {
     await hiddenAt(frameDoc, width, out, pace);
     await pace.step();

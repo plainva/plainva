@@ -1,7 +1,8 @@
 import { readableBody, readableBodyInEngine } from "../../../../packages/ui/src/ai/quarantineText";
 import { applyFrameFit } from "../../../../packages/ui/src/mail/frameFit";
-import { buildMailFrameDoc, forgetCheckedMail, sanitizeEmailHtml } from "../../../../packages/ui/src/mail/mailSanitize";
-import { enginePasses, lastPassSteps, noteMailReaderWidth, passTrace, resetPassTrace, setEngineBudgetForTests, setWordWiseForTests } from "../../../../packages/ui/src/mail/engineVisibility";
+import { buildMailFrameDoc, sanitizeEmailHtml } from "../../../../packages/ui/src/mail/mailSanitize";
+import { noteMailReaderWidth } from "../../../../packages/ui/src/mail/engineVisibility";
+import { enginePasses, forgetCheckedMail, lastPassSteps, passTrace, resetPassTrace, setEngineBudgetForTests, setWordWiseForTests } from "../../../../packages/ui/src/mail/engineTestHooks";
 import { mailBodyView } from "../../../../packages/ui/src/mail/messageText";
 import { frameScroll, markedFrame, openMarked, runMailCorpus, runMailFrames, type MailCorpusResult, type MailFrameCase, type MailFrameResult, type MarkedFrameResult } from "./mailFrameRun";
 
@@ -21,6 +22,8 @@ export interface MailFrameProbeWindow extends Window {
     limit(ms: number | null): void;
     /** How many engine passes ran so far. */
     passes(): number;
+    /** Two readings of one mail at once; the first stopped after `afterMs` (review B7-8, H-1). */
+    readTwoStopFirst(html: string, afterMs: number): Promise<{ firstThrew: boolean; second: string }>;
     /** How many texts each condition of the pass decided since `resetTrace`. */
     trace(): Record<string, number>;
     resetTrace(): void;
@@ -44,7 +47,18 @@ export interface MailFrameProbeWindow extends Window {
   read: async (html) => ({ text: (await readableBodyInEngine({ html }, 100_000)).text }),
   limit: (ms) => setEngineBudgetForTests(ms),
   passes: () => enginePasses(),
-  trace: () => ({ ...passTrace }),
+  readTwoStopFirst: async (html, afterMs) => {
+    const stop = new AbortController();
+    const a = readableBodyInEngine({ html }, 100_000, undefined, stop.signal).then(
+      () => false,
+      () => true,
+    );
+    const b = readableBodyInEngine({ html }, 100_000);
+    await new Promise((resolve) => setTimeout(resolve, afterMs));
+    stop.abort();
+    return { firstThrew: await a, second: (await b).text };
+  },
+  trace: () => passTrace(),
   wordWise: (on) => setWordWiseForTests(on),
   forget: () => forgetCheckedMail(),
   resetTrace: () => resetPassTrace(),

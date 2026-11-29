@@ -781,7 +781,7 @@
         "deny": "Don't allow"
       },
       "checking": "Checking which words of the message you can see…",
-      "tooLongToCheck": "This message is too long to check in time which of its words you can see, so the assistant read none of it. You can read it in the mail reader."
+      "tooLongToCheck": "This message is too long to check in time which of its words you can see, so the assistant read none of its text. You can read it in the mail reader."
     },
     "reading": {
       "searches_one": "{{count}} mail search",

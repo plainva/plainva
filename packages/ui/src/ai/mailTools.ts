@@ -163,11 +163,13 @@ export function mailDocument(message: MailMessage): { title: string; text: strin
  * `mailDocument` as the assistant reads it (plan Umsetzung 0.9.x, B7; F23): what the reader shows judged by this
  * device's engine too, so that no word is read that only the place of another box hides.
  */
-export async function mailDocumentInEngine(message: MailMessage, signal?: AbortSignal): Promise<ReturnType<typeof mailDocument>> {
-  return documentOf(message, await readableBodyInEngine(message, MAIL_TEXT_MAX, undefined, signal));
+export async function mailDocumentInEngine(message: MailMessage, signal?: AbortSignal): Promise<ReturnType<typeof documentOf>> {
+  return documentOf(message, await readableBodyInEngine(message, MAIL_TEXT_MAX, undefined, signal), true);
 }
 
-function documentOf(message: MailMessage, body: ReadableBody): ReturnType<typeof mailDocument> {
+function documentOf(message: MailMessage, body: ReadableBody, findingApart = false): ReturnType<typeof mailDocument> & { finding?: ReadableBody["finding"]; note?: string } {
+  // Plainva's own finding is no content of the mail (review B7-8, S-3): for the assistant it goes beside the text, not into it.
+  if (findingApart && body.finding) return { title: message.subject, text: "", links: [], truncated: false, finding: body.finding, note: body.text };
   const head = [`From: ${message.from}`, message.to ? `To: ${message.to}` : "", `Date: ${stamp(message.dateTs)}`, `Subject: ${message.subject}`].filter(Boolean).join("\n");
   return { title: message.subject, text: `${head}\n\n${body.text || "(The message has no text.)"}`, links: body.links, truncated: body.truncated };
 }
@@ -269,6 +271,9 @@ async function readMail(source: MailSource, a: Record<string, unknown>, signal?:
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   const document = await mailDocumentInEngine(message, signal);
   const origin = { kind: "mail" as const, account: inertLine(at.account.label, 80) };
+  // Plainva found the text too long to check, or not safe to show (review B7-8, S-3): the reader model is asked nothing,
+  // the model is told so in a fixed sentence, and the conversation keeps it as a mark.
+  if (document.finding) return { content: headLines(message, at.account, at.folder).join("\n"), origin, note: document.note!, finding: document.finding };
   const quarantine: QuarantinedText = {
     title: document.title,
     text: document.text,

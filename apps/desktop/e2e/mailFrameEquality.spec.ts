@@ -250,7 +250,7 @@ test("text under a direction override is not read; right-to-left text, embedding
             const range = doc.createRange();
             range.setStart(n, m.index! + i);
             range.setEnd(n, m.index! + i + 1);
-            const b = range.getBoundingClientRect();
+            const b = Array.from(range.getClientRects()).find((r) => r.width > 0) ?? range.getBoundingClientRect();
             if (b.width > 0) at.push({ x: (b.left + b.right) / 2, top: b.top, h: b.height });
           }
           const rtl = /[\u0590-\u05FF]/.test(m[0]);
@@ -287,7 +287,7 @@ test("text under a direction override is not read; right-to-left text, embedding
             const range = doc.createRange();
             range.setStart(n, i);
             range.setEnd(n, i + 1);
-            const b = range.getBoundingClientRect();
+            const b = Array.from(range.getClientRects()).find((r) => r.width > 0) ?? range.getBoundingClientRect();
             at.push((b.left + b.right) / 2);
           }
         }
@@ -301,10 +301,11 @@ test("text under a direction override is not read; right-to-left text, embedding
   // One character cannot be mirrored (review B7-8, M-1): in a block with a direction control it is read — a digit, "a",
   // "I", a Chinese word.
   for (const width of [343, 760]) {
-    const html = `<p>VISIBLEm1 &#x2066;Anna&#x2069; 5 a I \u4E2D VISIBLEm1b</p>`;
+    const html = `<p>VISIBLEm1 &#x2066;Anna&#x2069; 5 a I \u4E2D abc\u05D0\u05D1\u05D2 VISIBLEm1b</p>`;
     const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [html, width] as const);
     const read = open.aiText.split(/[\s\u2066-\u2069]+/);
-    for (const word of ["5", "a", "I", "\u4E2D", "Anna", "VISIBLEm1", "VISIBLEm1b"]) if (!read.includes(word)) wrong.push(`m1: at ${width} px the assistant leaves out "${word}"`);
+    // And a word of both directions drawn as written: each direction measured for itself (review B7-8, S-1).
+    for (const word of ["5", "a", "I", "\u4E2D", "Anna", "abc\u05D0\u05D1\u05D2", "VISIBLEm1", "VISIBLEm1b"]) if (!read.includes(word)) wrong.push(`m1: at ${width} px the assistant leaves out "${word}"`);
   }
   for (const entry of DIRECTION.order) {
     const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [entry.html, 760] as const);
@@ -610,6 +611,11 @@ test("a stop of the person ends a pass under way, and a mail past the budget is 
   expect(stopped.threw).toBe(true);
   expect(stopped.atStop).toBeGreaterThan(0);
   expect(stopped.later).toBe(stopped.atStop);
+  // One reading stopped leaves another of the same mail its answer (review B7-8, H-1).
+  const shared = `<p>VISIBLEend</p>${Array.from({ length: 3000 }, (_, k) => `<p>Line ${k} of the digest, a few words.</p>`).join("")}`;
+  const two = await page.evaluate(([h]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.readTwoStopFirst(h, 100), [shared] as const);
+  expect(two.firstThrew).toBe(true);
+  expect(two.second).toContain("VISIBLEend");
   // A stopped pass is not kept: the same mail is measured again.
   const before = await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.passes());
   await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.limit(3000));
@@ -699,6 +705,150 @@ test("the cheaper measurement of what runs out of reach reads no word that askin
   test.info().annotations.push({ type: "compared", description: `${cases.length * 2} readings, ${same} identical, ${cheaper} took the cheaper way` });
   expect(cheaper).toBeGreaterThan(0);
   expect(wrong).toEqual([]);
+});
+
+/**
+ * A judge of its own over random text (review B7-8, S-1): Latin, Hebrew, Arabic, digits, CJK and neutral characters under
+ * random controls, `bdo`, `dir` and `unicode-bidi`, at both widths. The judge does not use the product's rule: it takes
+ * where every character stands in the reader and asks, for each direction on its own, whether its letters run in reading
+ * order — every letter, not a sample. No word it finds mirrored is read.
+ */
+test("random text under random direction controls: no word drawn mirrored is read", async ({ page }) => {
+  test.setTimeout(600_000);
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await loadProbe(page);
+  let seed = 11;
+  const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648) % n);
+  const POOLS = ["abcdefghijklmnopqrstuvwxyz", "אבגדהוזחטיכלמ", "ابتثجحخدرسش", "0123456789", "中文字词语书", ".,;:!?()-"];
+  const CONTROLS = ["‪", "‫", "‬", "‭", "‮", "⁦", "⁧", "⁨", "⁩"];
+  const used = new Set<string>();
+  const word = () => {
+    for (;;) {
+      const length = 2 + rand(6);
+      let w = "";
+      for (let k = 0; k < length; k++) {
+        const pool = POOLS[rand(rand(3) === 0 ? POOLS.length : 3)]!;
+        w += pool[rand(pool.length)]!;
+      }
+      if (/[\p{L}\p{N}]/u.test(w) && !used.has(w)) return used.add(w), w;
+    }
+  };
+  const piece = (): string => {
+    const kind = rand(8);
+    const words = Array.from({ length: 1 + rand(5) }, () => (rand(4) === 0 ? CONTROLS[rand(CONTROLS.length)]! : "") + word()).join(" ");
+    if (kind === 0) return `<bdo dir="${rand(2) ? "rtl" : "ltr"}">${words}</bdo>`;
+    if (kind === 1) return `<span dir="${rand(2) ? "rtl" : "ltr"}">${words}</span>`;
+    if (kind === 2) return `<span style="unicode-bidi:${["isolate", "embed", "bidi-override", "isolate-override", "plaintext"][rand(5)]};direction:${rand(2) ? "rtl" : "ltr"}">${words}</span>`;
+    if (kind === 3) return `<b>${words}</b>`;
+    return words;
+  };
+  const cases = Array.from({ length: 40 }, () => `<p${rand(3) === 0 ? ' dir="rtl"' : ""}>${Array.from({ length: 1 + rand(4) }, piece).join(" ")}</p>`);
+  const wrong: string[] = [];
+  let judged = 0;
+  let mirroredSeen = 0;
+  for (const [n, html] of cases.entries()) {
+    for (const width of [343, 760]) {
+      const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [html, width] as const);
+      const mirrored = await page.evaluate(() => {
+        const doc = (document.getElementById("pv-marked-frame") as HTMLIFrameElement).contentDocument!;
+        const found: string[] = [];
+        const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+        const rtl = /[\p{Script=Hebrew}\p{Script=Arabic}]/u;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const data = node.textContent ?? "";
+          for (const m of data.matchAll(/[^\s‪-‮⁦-⁩]+/g)) {
+            const last: Record<string, { x: number; top: number; h: number } | undefined> = {};
+            let turned = false;
+            let i = m.index!;
+            for (const ch of m[0]) {
+              if (/[\p{L}\p{N}]/u.test(ch)) {
+                const range = doc.createRange();
+                range.setStart(node, i);
+                range.setEnd(node, i + ch.length);
+                // The box the letter is drawn in: an engine may give an empty one beside it at the line's edge.
+                const b = Array.from(range.getClientRects()).find((r) => r.width > 0) ?? range.getBoundingClientRect();
+                const dir = rtl.test(ch) ? "rtl" : "ltr";
+                const before = last[dir];
+                if (b.width > 0 && before && Math.abs(before.top - b.top) < 0.5 * Math.min(before.h, b.height)) {
+                  const x = (b.left + b.right) / 2;
+                  if (dir === "rtl" ? x > before.x + 0.5 : x < before.x - 0.5) turned = true;
+                }
+                if (b.width > 0) last[dir] = { x: (b.left + b.right) / 2, top: b.top, h: b.height };
+              }
+              i += ch.length;
+            }
+            if (turned) found.push(m[0]);
+          }
+        }
+        return found;
+      });
+      const read = new Set(open.aiText.split(/[\s‪-‮⁦-⁩]+/));
+      judged++;
+      mirroredSeen += mirrored.length;
+      for (const w of mirrored) if (read.has(w)) wrong.push(`case ${n} at ${width} px: the assistant reads "${w}", drawn mirrored — ${html}`);
+    }
+  }
+  test.info().annotations.push({ type: "judged", description: `${judged} readings, ${mirroredSeen} words drawn mirrored` });
+  expect(mirroredSeen).toBeGreaterThan(0);
+  expect(wrong).toEqual([]);
+});
+
+/**
+ * A long word under an override (review B7-8, S-2): the measure does not grow with the word or its line — the pass keeps
+ * the interface's turn and a stop ends it inside the word.
+ */
+test("a long word under an override holds the interface no longer than a slice, and a stop ends it", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await loadProbe(page);
+  const html = `<p>VISIBLEstart</p><p>&#x202E;${"abcdefghij".repeat(10_000)}&#x202C;</p>`;
+  const run = await page.evaluate(async ([h]) => {
+    let gap = 0;
+    let last = performance.now();
+    let on = true;
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => {
+      const t = performance.now();
+      gap = Math.max(gap, t - last);
+      last = t;
+      if (on) ch.port2.postMessage(0);
+    };
+    ch.port2.postMessage(0);
+    const at = performance.now();
+    const read = await (window as unknown as MailFrameProbeWindow).mailFrameProbe.read(h);
+    const took = performance.now() - at;
+    gap = Math.max(gap, performance.now() - last);
+    on = false;
+    return { took, gap, text: read.text };
+  }, [html] as const);
+  // What laying the same mail out costs the reader itself, at each width: the pass may not hold the interface longer.
+  const layout = await page.evaluate(async ([h]) => {
+    let gap = 0;
+    for (const width of [343, 760]) {
+      let last = performance.now();
+      let on = true;
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => {
+        const t = performance.now();
+        gap = Math.max(gap, t - last);
+        last = t;
+        if (on) ch.port2.postMessage(0);
+      };
+      ch.port2.postMessage(0);
+      await (window as unknown as MailFrameProbeWindow).mailFrameProbe.layoutOnly(h, width);
+      gap = Math.max(gap, performance.now() - last);
+      on = false;
+    }
+    return gap;
+  }, [html] as const);
+  test.info().annotations.push({ type: "long word", description: `${Math.round(run.took)} ms, widest gap ${Math.round(run.gap)} ms; the reader's own layout ${Math.round(layout)} ms` });
+  expect(run.text).toContain("VISIBLEstart");
+  expect(run.text).not.toContain("abcdefghij");
+  expect(run.gap).toBeLessThan(Math.max(250, 1.5 * layout));
+  await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.forget());
+  const stopped = await page.evaluate(([h]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.readStopped(`<!--again-->${h}`, 5), [html] as const);
+  expect(stopped.threw).toBe(true);
+  expect(stopped.later).toBe(stopped.atStop);
 });
 
 /**

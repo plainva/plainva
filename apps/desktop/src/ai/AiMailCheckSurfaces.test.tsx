@@ -5,7 +5,6 @@ import { createRoot, type Root } from "react-dom/client";
 import i18n from "@plainva/ui/i18n";
 import { AiConversation, AiSessionContext, type AiSession } from "@plainva/ui/ai";
 import { answer, session, vaultHost } from "./failureClassHarness";
-import { TOO_LONG_TO_CHECK_BODY } from "@plainva/ui/ai";
 
 /**
  * The check of a mail on the conversation both shells show (B7, the maintainer's decision (a)): while `read_mail` runs
@@ -69,6 +68,18 @@ describe.each(["screen", "sheet"] as const)("the check of a mail, dressed as %s"
     expect(q("ai-mail-checking")).toBeNull();
   });
 
+  it("says it only for read_mail, not for any tool that runs long (review B7-8, H-7)", async () => {
+    expect.hasAssertions();
+    const { s } = session([answer("Done.")]);
+    await s.load();
+    await s.attachVault(vaultHost().host);
+    await s.send("Search my mail.");
+    await show(s, dress);
+    await set(s, { live: { conversationId: s.getState().active!.id, text: "", tools: [{ id: "t1", name: "search_mail", state: "running" }], steps: 1 } });
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 900))));
+    expect(q("ai-mail-checking")).toBeNull();
+  });
+
   it("says under the answer that a mail was too long to check, and not after the next question", async () => {
     expect.hasAssertions();
     const { s } = session([answer("Done.")]);
@@ -77,8 +88,11 @@ describe.each(["screen", "sheet"] as const)("the check of a mail, dressed as %s"
     await s.send("What does the mail say?");
     const record = s.getState().active!;
     const turns = [...record.conversation.turns];
-    turns.splice(1, 0, { role: "assistant", parts: [{ type: "tool_call", id: "t1", name: "read_mail", args: {} }] } as never, { role: "user", parts: [{ type: "tool_result", id: "t1", content: `Subject: x\n\n${TOO_LONG_TO_CHECK_BODY}` }] } as never);
+    turns.splice(1, 0, { role: "assistant", parts: [{ type: "tool_call", id: "t1", name: "read_mail", args: {} }] } as never, { role: "user", parts: [{ type: "tool_result", callId: "t1", name: "read_mail", content: "Message: x", finding: "too_long_to_check" }] } as never);
     await show(s, dress);
+    // Not while the run is still under way (review B7-8, H-7): under its answer, once there is one.
+    await set(s, { active: { ...record, conversation: { ...record.conversation, turns } }, live: { conversationId: record.id, text: "", tools: [], steps: 1 } });
+    expect(q("ai-mail-too-long")).toBeNull();
     await set(s, { active: { ...record, conversation: { ...record.conversation, turns } }, live: null });
     expect(q("ai-mail-too-long")?.textContent).toBe(i18n.t("ai.mail.tooLongToCheck"));
     await set(s, { active: { ...record, conversation: { ...record.conversation, turns: [...turns, { role: "user", parts: [{ type: "text", text: "Thanks." }] }] } } });
