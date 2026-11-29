@@ -1,7 +1,8 @@
-import { access } from "node:fs";
+import { access, readFile as readFileCb } from "node:fs";
+import { MessageChannel } from "node:worker_threads";
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { loadPart, PART_LOAD_TIMEOUT_MS } from "@plainva/ui/partLoad";
+import { loadPart, PART_LOAD_LATE_MS, PART_LOAD_TIMEOUT_MS } from "@plainva/ui/partLoad";
 
 /**
  * Review B1b round 3: the end of `loadPart` is wall-clock time. What if the main thread is held longer than the end
@@ -99,5 +100,50 @@ describe("(review of B1b, round 3) loadPart and a held main thread", () => {
     expect(r).toBe("resolved:module");
   });
 
-});
+  // The thread is held until 150 ms past the end: under PART_LOAD_LATE_MS, so the wait does not start anew. The module's
+  // answer arrived during the hold as a task (as an import's does in a WebView), so it waits behind the end's timer:
+  // only the one turn more takes it.
+  const arrivals: Record<string, () => Promise<string>> = {
+    "disk I/O": () => new Promise((resolve) => access(__filename, () => resolve("module"))),
+    "a message port": () =>
+      new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.on("message", () => {
+          channel.port1.close();
+          resolve("module");
+        });
+        channel.port2.postMessage(1);
+      }),
+  };
+  for (const [way, load] of Object.entries(arrivals)) {
+    it(`a module that arrived over ${way} before the end runs is taken (held 150 ms past the end, no new wait)`, async () => {
+      expect.hasAssertions();
+      expect(PART_LOAD_LATE_MS).toBeGreaterThan(150);
+      // Start in the loop's check phase: the next turn runs the due timer before it reads the answer that waits, as a
+      // WebView does with a task that waits behind the timer. (Started from the poll phase, the answer would run first.)
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const r = await outcome(load, 400, 550);
+      expect(r).toBe("resolved:module");
+    });
+  }
 
+  // The threshold: the timer fires `late` ms after it was due, and the module comes 300 ms after the thread is free.
+  // Under PART_LOAD_LATE_MS the end stands (the module is too late); at or over it the wait starts anew and takes it.
+  for (const [late, expected] of [[200, "rejected:PartLoadError"], [300, "resolved:module"]] as const) {
+    it(`the threshold holds: the end fires ${late} ms late, the module comes 300 ms after -> ${expected}`, async () => {
+      expect.hasAssertions();
+      const T = 1_000;
+      const t0 = Date.now();
+      let arrive: (v: string) => void = () => undefined;
+      const result = loadPart(() => new Promise<string>((resolve) => (arrive = resolve)), { timeoutMs: T }).then(
+        (v) => `resolved:${v}`,
+        (e: Error) => `rejected:${e.name}`,
+      );
+      setTimeout(() => {
+        block(t0 + T + late - Date.now());
+        setTimeout(() => readFileCb(__filename, () => arrive("module")), 300);
+      }, 800);
+      expect(await result).toBe(expected);
+    }, 10_000);
+  }
+});

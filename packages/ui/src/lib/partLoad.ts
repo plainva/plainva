@@ -76,7 +76,8 @@ export const PART_LOAD_MAX_MS = 120_000;
  *
  * Only time the app could react in counts: a timer that fires `PART_LOAD_LATE_MS` or more after it was due (the main
  * thread was held, the device slept) starts the wait anew instead of ending it, up to `PART_LOAD_MAX_MS` after the
- * load began, so a module that arrived while the thread was held is taken, not refused.
+ * load began; and the end waits one turn more, so a module that arrived before the end runs is taken, not refused. A
+ * module that arrives only after the end is too late.
  */
 export function loadPart<T>(load: () => Promise<T>, options: { timeoutMs?: number; maxMs?: number } = {}): Promise<T> {
   const timeoutMs = options.timeoutMs ?? PART_LOAD_TIMEOUT_MS;
@@ -93,8 +94,13 @@ export function loadPart<T>(load: () => Promise<T>, options: { timeoutMs?: numbe
           arm();
           return;
         }
-        settled = true;
-        reject(new PartLoadError("timeout"));
+        // One turn more before the end: a module whose answer arrived while this timer waited for its turn (as an
+        // import does in a WebView: a task, not a microtask) is taken, never dropped.
+        timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          reject(new PartLoadError("timeout"));
+        }, 1);
       }, timeoutMs);
     };
     arm();

@@ -112,13 +112,17 @@ describe("reminders when the vault's module does not load (review of B1b, round 
   it("what stands is not written over: the new plan takes no id a standing task reminder carries", async () => {
     expect.hasAssertions();
     const at = Date.now() + 3 * 3_600_000;
-    pim.cache = { listEvents: async () => [{ uid: "x", title: "Termin X", start: { ts: at }, allDay: false, reminders: [10], accountId: "a", calendarId: "c" }] };
+    // Three appointments with ids 1 and 3 standing: the plan must step over both, not only the first.
+    pim.cache = {
+      listEvents: async () =>
+        ["x", "y", "z"].map((uid, i) => ({ uid, title: `Termin ${uid}`, start: { ts: at + i * 600_000 }, allDay: false, reminders: [10], accountId: "a", calendarId: "c" })),
+    };
     Object.assign(settings, { remindEvents: true, remindCheckboxes: true, reminderLeadMinutes: 10, reminderAllDayLeadDays: 0, reminderAllDayAtMinutes: 540, reminderTaskLeadDays: 0, reminderTaskAtMinutes: 540, reminderTaskTimedLead: 10 });
     notifications.getPending.mockResolvedValue({ notifications: [{ id: 1, extra: { kind: "task" } }, { id: 2, extra: { kind: "event" } }, { id: 3, extra: { kind: "task" } }] } as never);
     loads.refuse = /vaultService/;
     await rescheduleReminders();
     const scheduled = notifications.schedule.mock.calls.flatMap((call) => ((call as unknown[])[0] as { notifications: { id: number }[] }).notifications.map((n) => n.id));
-    expect(scheduled.length).toBeGreaterThan(0);
+    expect(scheduled.length).toBeGreaterThanOrEqual(3);
     expect(scheduled).not.toContain(1);
     expect(scheduled).not.toContain(3);
     expect(cancelled()).toEqual([2]);
