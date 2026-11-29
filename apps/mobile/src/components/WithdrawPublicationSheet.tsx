@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { WorkspacePublicationRecord } from "@plainva/core/workspace";
 import { Banner, Button } from "@plainva/ui";
 import { SheetGrip } from "./SheetGrip";
+import { errorText } from "@plainva/ui";
 
 /**
  * Withdrawing a publication from the phone (M5) — the mobile shape of the
@@ -55,7 +56,7 @@ export function WithdrawPublicationSheet({
     setBusy(true);
     setError(null);
     void onWithdraw().catch((e: unknown) => {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setBusy(false);
     });
   };

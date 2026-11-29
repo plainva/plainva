@@ -470,7 +470,7 @@ export async function promptRenameFile(path: string, ctx: PromptRenameContext): 
     ctx.notify?.([{ type: "move", from: path, to: result.newPath }]);
   } catch (err) {
     console.error("[fileActions] rename failed", err);
-    ctx.toast.error(ctx.t("dialogs.renameErrorMsg", { error: (err as Error).message }));
+    ctx.toast.error(ctx.t("dialogs.renameErrorMsg", { error: errorText(err) }));
   }
 }
 

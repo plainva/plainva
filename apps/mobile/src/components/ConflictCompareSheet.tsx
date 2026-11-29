@@ -10,6 +10,7 @@ import { clearConflict } from "../services/conflictState";
 import { noteSaver, vaultOps, type MobileVault } from "../services/vaultService";
 import { syncSoon } from "../services/syncService";
 import { vaultEntryName } from "../services/vaultEntryName";
+import { errorText } from "@plainva/ui";
 
 /**
  * The phone's conflict surface (feedback round 2026-09-01, P2): one sheet,
@@ -169,7 +170,7 @@ export function ConflictCompareSheet({
     } catch (e) {
       console.error("[ConflictCompareSheet] resolving failed", e);
       if (e instanceof Error && e.message === "comparisonChanged") { toast.info(t("compare.comparisonChanged")); setRevision(n => n + 1); }
-      else toast.error(t("conflict.resolveFailed", { error: e instanceof Error ? e.message : String(e) }));
+      else toast.error(t("conflict.resolveFailed", { error: errorText(e) }));
       setBusy(false);
     } finally { running.current = false; }
   };

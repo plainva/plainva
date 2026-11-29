@@ -6,6 +6,7 @@ import { useContextMenu, closeContextMenu, type ImageContextTarget } from "../se
 import { insertIntoEditable, deleteEditableSelection, selectAllInEditable } from "@plainva/ui";
 import { toast } from "@plainva/ui";
 import { loadPart } from "@plainva/ui/partLoad";
+import { errorText } from "@plainva/ui";
 
 /**
  * The app's own right-click menu (webview hardening, 2026-07-07). The native
@@ -32,7 +33,7 @@ export function ContextMenuHost() {
   };
   const onSaveImageAs = () => {
     if (!image) return;
-    void saveImageToDisk(image).catch((e) => toast.error(String((e as { message?: string })?.message ?? e)));
+    void saveImageToDisk(image).catch((e) => toast.error(errorText(e)));
   };
   const onCut = () => {
     if (!editable) return;

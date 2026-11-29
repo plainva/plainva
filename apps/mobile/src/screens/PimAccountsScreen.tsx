@@ -43,6 +43,7 @@ import { loadCloudAccounts } from "../services/cloudAccountsStore";
 import { getActiveVaultEntry } from "../services/vaultRegistry";
 import { useLeaveGuard } from "../hooks/useLeaveGuard";
 import { loadPart } from "@plainva/ui/partLoad";
+import { errorText } from "@plainva/ui";
 
 /**
  * Mobile PIM calendar accounts. CalDAV connects with an app password; Google
@@ -498,7 +499,7 @@ export function PimAccountsScreen({
     } catch (e) {
       // In the setup the frame says it, with its sender; outside it the sheet's toast.
       if (calendarRun) setCaldavFailure(e);
-      else toast.error(e instanceof Error ? e.message : String(e));
+      else toast.error(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -562,7 +563,7 @@ export function PimAccountsScreen({
       await beginMobileSignIn(vaultId, { family: provider, ...(cardId ? { cardId } : {}), add: ["calendar"] });
     } catch (e) {
       if (e instanceof AccessUnavailableError) { setAccessFor(e.family); return; }
-      setConnectionError(e instanceof Error ? e.message : String(e));
+      setConnectionError(errorText(e));
       setForceConsent(true);
     } finally { connecting.current = false; setBusy(false); }
   };
@@ -604,7 +605,7 @@ export function PimAccountsScreen({
         ls.map((x) => (x.accountId === l.accountId && x.id === l.id ? { ...x, selected: !x.selected } : x)),
       );
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     }
     finally { setSelectionPending(n => n - 1); }
   };
@@ -615,7 +616,7 @@ export function PimAccountsScreen({
       await setPimCalendarSelected(c.accountId, c.id, !c.selected);
       setCalendars((cs) => cs.map((x) => (x.accountId === c.accountId && x.id === c.id ? { ...x, selected: !x.selected } : x)));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally { setSelectionPending(n => n - 1); }
   };
 

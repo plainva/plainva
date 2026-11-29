@@ -13,6 +13,7 @@ import { routeOpenThroughOwner } from "../services/openRouting";
 import { requestRevealInTree, requestRevealTag } from "../services/revealRouting";
 import { getWindowBus } from "../services/windowBus";
 import { newNoteOpensInNewTab } from "../services/newNoteTab";
+import { errorText } from "@plainva/ui";
 
 /** What the editor's "send as mail" hands over — the floating composer's seed. */
 export interface MailDraftSeed {
@@ -128,7 +129,7 @@ export function useAuxBridge(opts: AuxBridgeOptions) {
           const newTab = result.outcome === "created" ? newNoteOpensInNewTab(!!d.newTab) : !!d.newTab;
           routeOpenThroughOwner(path, () => openInFocusedPane(path, newTab), { from: label });
         } catch (err) {
-          toast.error(t("dialogs.createErrorMsg", { error: err instanceof Error ? err.message : String(err) }));
+          toast.error(t("dialogs.createErrorMsg", { error: errorText(err) }));
         }
       })();
     };

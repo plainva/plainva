@@ -511,7 +511,7 @@ describe("a tick whose module does not load (review of B1b, round 2)", () => {
     expect(ticked).toEqual([]);
     expect(clearedIds).not.toContain(41);
     expect(written.length).toBe(writtenBefore);
-    expect(toasts).toContain("errors.partLoad");
+    expect(toasts).toContain("widget.heldForLoad");
     // The next return loads, ticks and clears it.
     loads.refuse = null;
     expect(await redeemWidgetActions()).toBe(1);
@@ -532,6 +532,6 @@ describe("a tick whose module does not load (review of B1b, round 2)", () => {
     await catching;
     expect(clearedIds).not.toContain(42);
     expect(written.length).toBe(writtenBefore);
-    expect(toasts).toContain("errors.partLoad");
+    expect(toasts).toContain("widget.heldForLoad");
   });
 });

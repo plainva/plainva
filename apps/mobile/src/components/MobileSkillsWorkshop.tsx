@@ -49,6 +49,7 @@ import { SkillTestSheet } from "./SkillTestSheet";
 import { getMobileAiSession } from "../services/ai/mobileAi";
 import { pickSkillArchive } from "../services/ai/skillImport";
 import { mActions, mConfirm } from "../services/mobileDialogs";
+import { errorText } from "@plainva/ui";
 
 /**
  * The skills workshop on the phone (plan KI-Harness P3-5, mockup chapter 12):
@@ -118,7 +119,7 @@ export function MobileSkillsWorkshop({ onOpenNote, onRun, review }: { onOpenNote
     else if (pick === "import") {
       void pickSkillArchive()
         .then((picked) => picked && setImporting(picked))
-        .catch((error: unknown) => toast.error(t("ai.workshop.importDialog.failed", { message: error instanceof Error ? error.message : String(error) })));
+        .catch((error: unknown) => toast.error(t("ai.workshop.importDialog.failed", { message: errorText(error) })));
     }
   };
   const capsFor = (entry: InstructionEntry): SkillRowCaps => {

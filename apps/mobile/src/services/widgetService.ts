@@ -131,6 +131,9 @@ export async function readWidgetRefs(): Promise<WidgetRefTable | null> {
  */
 export async function refreshWidgets(): Promise<void> {
   if (!widgetsAvailable()) return;
+  // A tick held because its module did not load needs the snapshot it was made on: no one writes over it — leaving
+  // the app, an index change — until a redeem took it (review of B1b, round 3).
+  if (heldForLoad) return;
   if (running) {
     queued = true;
     return;
@@ -248,7 +251,8 @@ export async function redeemWidgetActions(): Promise<number> {
   heldForLoad = held.size > 0;
 
   if (done > 0) toast.info(i18n.t("widget.redeemed", { count: done }));
-  if (heldForLoad) toast.warning(i18n.t("errors.partLoad"));
+  // Nothing to try: the tick is taken over by itself at the next return (review of B1b, round 3).
+  if (heldForLoad) toast.warning(i18n.t("widget.heldForLoad"));
   return done;
 }
 
@@ -263,8 +267,6 @@ export async function catchUpWidgets(): Promise<void> {
   } catch {
     /* a tick that cannot be redeemed must not cost the refresh */
   }
-  // A tick held for a module that did not load needs the snapshot it was made on; the next return writes anew.
-  if (heldForLoad) return;
   await refreshWidgets();
 }
 

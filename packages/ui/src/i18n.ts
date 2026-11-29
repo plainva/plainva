@@ -2,6 +2,7 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import { APP_LANGUAGES, DEFAULT_LANGUAGE, matchAppLanguage } from './services/languages';
 import { loadDateLocale } from './lib/dateLocale';
+import { loadPart } from './lib/partLoad';
 
 // Locale bundles load LAZILY (P2.8): all ten JSONs together are ~580 KB —
 // roughly 40 % of the former initial bundle — while a session ever uses one
@@ -18,7 +19,15 @@ async function loadLanguage(code: string): Promise<void> {
   if (i18n.hasResourceBundle(code, 'translation')) return;
   const loader = localeLoaders[`./locales/${code}.json`];
   if (!loader) return;
-  const mod = await loader();
+  // Bounded (`loadPart`, review of B1b, round 3): a language that does not arrive ends its wait, and the app goes on
+  // with what it has — the English fallback, or the keys — instead of a window that stays empty for ever.
+  let mod: { default: Record<string, unknown> };
+  try {
+    mod = await loadPart(loader);
+  } catch (error) {
+    console.error(`[i18n] the ${code} locale could not be loaded`, error);
+    return;
+  }
   i18n.addResourceBundle(code, 'translation', mod.default, true, true);
 }
 

@@ -147,9 +147,9 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
         .then(async (records) => {
           if (!alive) return;
           const { hasCloudService } = await loadPart(async () => {
-    const { hasCloudService } = await import("@plainva/ui");
-    return { hasCloudService };
-  });
+            const { hasCloudService } = await import("@plainva/ui");
+            return { hasCloudService };
+          });
           setCloudServices({ calendar: hasCloudService(records, "calendar"), mail: hasCloudService(records, "mail") });
         })
         .catch(() => undefined);
@@ -574,7 +574,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
         const result = await openOrFocusContent({ vaultPath, path, newWindow: true });
         if (result.where === "focused") closeTabsByPrefix(path);
       } catch (e: any) {
-        toast.error(t("dialogs.errorTitle", { defaultValue: "Fehler" }) + ": " + (e?.message ?? String(e)));
+        toast.error(t("dialogs.errorTitle", { defaultValue: "Fehler" }) + ": " + errorText(e));
       }
     })();
   });
@@ -684,7 +684,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
           title: t("window.commsTitle"),
         });
       } catch (e: any) {
-        toast.error(t("dialogs.errorTitle", { defaultValue: "Fehler" }) + ": " + (e?.message ?? String(e)));
+        toast.error(t("dialogs.errorTitle", { defaultValue: "Fehler" }) + ": " + errorText(e));
       }
     })();
   });
@@ -702,7 +702,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
       try {
         await openFullWindow({ vaultPath: forVault });
       } catch (e: any) {
-        toast.error(t("dialogs.errorTitle", { defaultValue: "Fehler" }) + ": " + (e?.message ?? String(e)));
+        toast.error(t("dialogs.errorTitle", { defaultValue: "Fehler" }) + ": " + errorText(e));
       }
     })();
   });
@@ -773,7 +773,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
     if (activePath && !isVirtualPath(activePath)) {
       void requestSaveFlush(activePath, vaultPath ?? undefined)
         .then(() => toast.info(t("shortcuts.savedToast")))
-        .catch((error) => toast.error(t("editor.saveFailed") + ": " + (error instanceof Error ? error.message : String(error))));
+        .catch((error) => toast.error(t("editor.saveFailed") + ": " + (errorText(error))));
     }
   });
 
@@ -1163,7 +1163,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
           markFreshNote(path);
           openInFocusedPane(path, newNoteOpensInNewTab(!!d.newTab));
         } catch (err: any) {
-          toast.error(t("dialogs.createErrorMsg", { error: err?.message ?? String(err) }));
+          toast.error(t("dialogs.createErrorMsg", { error: errorText(err) }));
         }
       })();
     };
@@ -1499,9 +1499,9 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
           try {
             const content = await vaultAdapter.readTextFile(p);
             const { noteToClipboardFlavors } = await loadPart(async () => {
-    const { noteToClipboardFlavors } = await import("@plainva/ui/mail");
-    return { noteToClipboardFlavors };
-  });
+              const { noteToClipboardFlavors } = await import("@plainva/ui/mail");
+              return { noteToClipboardFlavors };
+            });
             const flavors = noteToClipboardFlavors(stripFrontmatter(content));
             await navigator.clipboard.write([
               new ClipboardItem({
@@ -1545,9 +1545,9 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
             // The composer is hosted beside this shell (MailComposeHost), so
             // the palette asks for it the way the editor and the mail view do.
             const { noteMailPrefill } = await loadPart(async () => {
-    const { noteMailPrefill } = await import("@plainva/ui/mail");
-    return { noteMailPrefill };
-  });
+              const { noteMailPrefill } = await import("@plainva/ui/mail");
+              return { noteMailPrefill };
+            });
             const { to, from } = noteMailPrefill(content);
             window.dispatchEvent(new CustomEvent("plainva-compose-mail", {
               detail: { subject: title, markdown: stripFrontmatter(content), to, fromAddress: from },

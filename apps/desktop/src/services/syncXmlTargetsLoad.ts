@@ -1,4 +1,3 @@
-
 import { loadPart } from "@plainva/ui/partLoad";
 
 type XmlTargets = typeof import("./syncXmlTargets");

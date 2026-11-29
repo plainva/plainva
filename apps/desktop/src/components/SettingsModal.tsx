@@ -354,7 +354,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
       await writeTextFile(target, text);
       toast.success(t("settings.diagnosticsExported"));
     } catch (e) {
-      toast.error(t("settings.diagnosticsExportFailed", { error: e instanceof Error ? e.message : String(e) }));
+      toast.error(t("settings.diagnosticsExportFailed", { error: errorText(e) }));
     }
   };
 

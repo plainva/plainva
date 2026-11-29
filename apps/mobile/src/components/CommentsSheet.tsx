@@ -8,6 +8,7 @@ import { type CommentThreadAi } from "@plainva/ui/ai";
 import type { WorkspaceCommentRecord, WorkspacePropertyAnchorResolution } from "@plainva/core/workspace";
 import { SheetGrip } from "./SheetGrip";
 import { useSheetGuard } from "../hooks/useSheetGuard";
+import { errorText } from "@plainva/ui";
 
 /**
  * Comments and suggestions on the phone (Stufe D, D5).
@@ -244,7 +245,7 @@ export function CommentsSheet({
       // A refused post was an unhandled rejection here: the draft stayed and
       // nothing said why. The desktop column has shown the reason since K6
       // (finding 2026-09-03); the sheet says it now too (finding 2026-10-06).
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorText(error));
     } finally {
       setBusy(false);
     }

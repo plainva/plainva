@@ -2491,9 +2491,9 @@ export const vaultOps = {
   async createNoteWithContent(v: MobileVault, folder: string, stem: string, content: string): Promise<string> {
     // The shared writer of a captured note comes with the AI that hands one over (performance plan L5).
     const { writeCapturedNote } = await loadPart(async () => {
-    const { writeCapturedNote } = await import("@plainva/ui/ai");
-    return { writeCapturedNote };
-  });
+      const { writeCapturedNote } = await import("@plainva/ui/ai");
+      return { writeCapturedNote };
+    });
     const path = await writeCapturedNote(
       { exists: (p) => v.files.exists(p), createDir: (p) => v.files.createDir(p), writeTextFile: (p, text) => this.save(v, p, text) },
       folder,

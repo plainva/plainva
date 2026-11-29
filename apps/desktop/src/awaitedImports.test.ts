@@ -27,6 +27,11 @@ const EXCEPTIONS: Record<string, { count: number; kind: Kind; why: string }> = {
     kind: "read",
     why: "the core has no UI and no loadPart; the link resolution of a query is a read, and the shell that runs the query bounds the step",
   },
+  "packages/ui/src/i18n.ts :: glob:./locales/*.json": {
+    count: 1,
+    kind: "read",
+    why: "the language files' loaders; each is called through loadPart in loadLanguage, and a language that does not arrive leaves the app on its fallback",
+  },
   "packages/core/src/vault/LocalVaultAdapter.ts :: node:fs": {
     count: 1,
     kind: "node",
@@ -59,6 +64,14 @@ describe("every dynamic import goes through loadPart", () => {
     expect(count('const Part = deferredPart(() => import("./P").then((m) => m.P));', "a.tsx")).toBe(0);
     expect(count('let m: typeof import("./x") | null = null;')).toBe(0);
     expect(count('// await import("./x")\nconst a = 1;')).toBe(0);
+    // What does not bound (review of B1b, round 3): an import in a function nested under loadPart, a call through an
+    // object, a function of the same name of the file's own, a wait without end, a lazy import.meta.glob.
+    expect(count('await loadPart(async () => { const later = () => import("./x"); return later; });')).toBe(1);
+    expect(count('await tools.loadPart(() => import("./x"));')).toBe(1);
+    expect(count('function loadPart(f) { return f(); }\nawait loadPart(() => import("./x"));')).toBe(1);
+    expect(count('await loadPart(() => import("./x"), { timeoutMs: Infinity });')).toBe(1);
+    expect(count('const files = import.meta.glob("./locales/*.json");')).toBe(1);
+    expect(count('const files = import.meta.glob("./locales/*.json", { eager: true });')).toBe(0);
   });
 
   it("finds no dynamic import outside loadPart but the named exceptions, and no exception is a write", () => {
@@ -77,5 +90,12 @@ describe("every dynamic import goes through loadPart", () => {
     expect(unnamed, "a dynamic import outside loadPart — wrap it: loadPart(() => import(…))").toEqual([]);
     expect(stale, "an exception that no longer stands — lower or drop it").toEqual([]);
     expect(Object.entries(EXCEPTIONS).filter(([, e]) => e.kind === "write").map(([key]) => key)).toEqual([]);
+  });
+
+  it("the language files' loaders, which the reader cannot follow, are called through loadPart", () => {
+    expect.hasAssertions();
+    const source = readFileSync(join(ROOT, "packages/ui/src/i18n.ts"), "utf8");
+    expect(source).toMatch(/mod = await loadPart\(loader\);/);
+    expect(source).not.toMatch(/await loader\(\)/);
   });
 });

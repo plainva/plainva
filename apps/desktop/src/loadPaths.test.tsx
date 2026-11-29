@@ -130,7 +130,7 @@ describe("the words for a load that failed", () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(warning).toHaveBeenCalledWith(i18n.t("errors.partLoadTitle"));
+    expect(warning).toHaveBeenCalledWith(i18n.t("errors.partLoad"));
     expect(warning).not.toHaveBeenCalledWith(i18n.t("errors.areaTitle"));
     warning.mockRestore();
     quiet.mockRestore();

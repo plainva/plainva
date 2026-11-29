@@ -76,7 +76,7 @@ vi.mock("./CredentialManager", () => ({
 }));
 
 import { PART_LOAD_TIMEOUT_MS, PartLoadError } from "@plainva/ui/partLoad";
-import { forgetVaultData, forgetWorkspaceCredentials } from "./vaultForget";
+import { forgetVaultData, forgetVaultEverywhere, forgetWorkspaceCredentials, perVaultStoreSuffix } from "./vaultForget";
 
 const VAULT = "C:/Vaults/Plainva";
 const indexRemoved = () => removed.filter((path) => path.includes("/index/"));
@@ -133,6 +133,30 @@ describe("forgetting a vault when a module of its key step does not load", () =>
     const result = await forgetVaultData(VAULT, { deleteZipBackups: false });
     expect(result.ok).toBe(false);
     expect(result.errors).toContain("draft-journal");
+  });
+
+  it("a step a later one depends on failed: the vault stays in the list, to be forgotten again (round 3)", async () => {
+    expect.hasAssertions();
+    state.refuse = /TauriDatabaseAdapter/;
+    const removeRecent = vi.fn(async () => undefined);
+    const result = await forgetVaultEverywhere(VAULT, { deleteZipBackups: false }, removeRecent);
+    expect(result.kept).toBe(true);
+    expect(removeRecent).not.toHaveBeenCalled();
+    state.refuse = null;
+    const again = await forgetVaultEverywhere(VAULT, { deleteZipBackups: false }, removeRecent);
+    expect(again.kept).toBe(false);
+    expect(removeRecent).toHaveBeenCalledWith(VAULT);
+  });
+
+  it("the encryption pin's module fails: the settings that find it stay, and the vault stays in the list", async () => {
+    expect.hasAssertions();
+    const key = `cloudAccounts${perVaultStoreSuffix(VAULT)}`;
+    store.set(key, { provider: "onedrive" });
+    state.refuse = /settingsProfile/;
+    const result = await forgetVaultData(VAULT, { deleteZipBackups: false });
+    expect(result.errors).toEqual(expect.arrayContaining(["encryption-state", "settings"]));
+    expect(result.kept).toBe(true);
+    expect(store.has(key)).toBe(true);
   });
 
   it("with every module there, the index database is removed as before", async () => {

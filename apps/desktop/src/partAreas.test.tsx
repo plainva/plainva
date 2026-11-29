@@ -149,7 +149,7 @@ describe("a quiet host whose part does not load", () => {
     await view.render();
     await act(tick);
     expect(document.querySelector("[data-testid=area-fallback]")).toBeNull();
-    expect(warning).toHaveBeenCalledWith(i18n.t("errors.partLoadTitle"));
+    expect(warning).toHaveBeenCalledWith(i18n.t("errors.partLoad"));
     warning.mockRestore();
     quiet.mockRestore();
     act(() => view.root.unmount());

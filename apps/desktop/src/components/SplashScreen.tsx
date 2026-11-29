@@ -22,6 +22,7 @@ import { findTourFolder, plannedTourFolder, tauriTourFolderProbe, tourParentFold
 import type { VaultTemplateDefinition } from "../services/vaultTemplates";
 import { deferredPart } from "../lib/deferredParts";
 import { loadPart } from "@plainva/ui/partLoad";
+import { errorText } from "@plainva/ui";
 
 // What the start screen opens on demand loads then (performance plan L5): the cloud's connect assistant, the import
 // wizard, and the catalogue of vault templates in every language — the catalogue right after the first
@@ -119,7 +120,9 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ showFirstRun, onFirs
     setForgetting(true);
     try {
       const result = await forgetVaultEverywhere(path, { deleteZipBackups: forgetZips }, removeRecentVault);
-      if (result.ok) {
+      if (result.kept) {
+        toast.warning(t("splash.removeForgetKept", { name: vaultLabel(path) }));
+      } else if (result.ok) {
         toast.info(t("splash.removeForgotten", { name: vaultLabel(path) }));
       } else {
         toast.warning(t("splash.removeForgetPartial", { name: vaultLabel(path), what: result.errors.join(", ") }));
@@ -203,7 +206,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ showFirstRun, onFirs
       await scaffoldAndOpen(selected, template);
     } catch (e) {
       console.error("Vault scaffolding failed:", e);
-      setCreateError(e instanceof Error ? e.message : String(e));
+      setCreateError(errorText(e));
     } finally {
       setCreating(false);
     }

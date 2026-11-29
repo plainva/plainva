@@ -89,6 +89,11 @@ export async function vaultHasAppData(vaultPath: string): Promise<boolean> {
 export interface ForgetVaultResult {
   ok: boolean;
   errors: string[];
+  /**
+   * A step that a later one depends on failed, so the later one was left out (review of B1b, round 3): the vault
+   * stays in the list, and forgetting it again finishes the work.
+   */
+  kept: boolean;
 }
 
 /**
@@ -274,7 +279,7 @@ export async function forgetVaultData(
   // provider+folder reanimates `knownEncrypted:true` and the fail-closed guard
   // bricks the sync (maintainer teardown bug, 2026-07-22). Must run BEFORE the
   // settings sweep, which deletes the cloud-account records it reads.
-  await attempt("encryption-state", async () => {
+  const encryptionForgotten = await attempt("encryption-state", async () => {
     const { getActiveConnectionId } = await loadPart(() => import("./settingsProfile"));
     const connectionId = await getActiveConnectionId(vaultPath);
     if (connectionId) {
@@ -294,14 +299,18 @@ export async function forgetVaultData(
 
   // Every per-vault settings key — matched by the shared `_<b64(path)>`
   // suffix so future per-vault keys are covered without a registry.
-  await attempt("settings", async () => {
-    const store = await getSettingsStore();
-    const suffix = perVaultStoreSuffix(vaultPath);
-    for (const key of await store.keys()) {
-      if (key.endsWith(suffix)) await store.delete(key);
-    }
-    await store.save();
-  });
+  // The settings hold the cloud-account records the encryption pin is found by: when that step failed they stay, for
+  // the next "forget" to find the pin (review of B1b, round 3).
+  if (encryptionForgotten) {
+    await attempt("settings", async () => {
+      const store = await getSettingsStore();
+      const suffix = perVaultStoreSuffix(vaultPath);
+      for (const key of await store.keys()) {
+        if (key.endsWith(suffix)) await store.delete(key);
+      }
+      await store.save();
+    });
+  } else errors.push("settings");
 
   // Window/layout & view state in localStorage.
   await attempt("local-storage", async () => {
@@ -328,7 +337,7 @@ export async function forgetVaultData(
     if (results.some((r) => r.status === "rejected")) throw new Error("credential cleanup incomplete");
   });
 
-  return { ok: errors.length === 0, errors };
+  return { ok: errors.length === 0, errors, kept: !credentialsForgotten || !encryptionForgotten };
 }
 
 /**
@@ -345,6 +354,8 @@ export async function forgetVaultEverywhere(
   removeRecentVault: (vaultPath: string) => Promise<void>,
 ): Promise<ForgetVaultResult> {
   const result = await forgetVaultData(vaultPath, opts);
+  // Forgetting is whole, or it stays repeatable: a vault whose later steps were left out stays in the list.
+  if (result.kept) return result;
   await removeRecentVault(vaultPath);
   forgetVaultName(vaultPath);
   return result;

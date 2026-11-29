@@ -2,7 +2,6 @@ import { loadPart } from "@plainva/ui/partLoad";
 import type { TabItem } from "../hooks/usePaneLayout";
 import type { TextFileShape } from "@plainva/ui";
 
-
 export interface TransferredDocument {
   text: string;
   base: string | null;

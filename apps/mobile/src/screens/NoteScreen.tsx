@@ -977,9 +977,9 @@ export function NoteScreen({
         let blocks = 0;
         if (record) {
           const { parkedSuggestionBlocks } = await loadPart(async () => {
-    const { parkedSuggestionBlocks } = await import("@plainva/ui");
-    return { parkedSuggestionBlocks };
-  });
+            const { parkedSuggestionBlocks } = await import("@plainva/ui");
+            return { parkedSuggestionBlocks };
+          });
           blocks = parkedSuggestionBlocks(record);
         }
         if (!alive) return;
@@ -996,9 +996,9 @@ export function NoteScreen({
   const resumeParked = async () => {
     if (!parked || doc === null) return;
     const { reconcileParkedSuggestion } = await loadPart(async () => {
-    const { reconcileParkedSuggestion } = await import("@plainva/ui");
-    return { reconcileParkedSuggestion };
-  });
+      const { reconcileParkedSuggestion } = await import("@plainva/ui");
+      return { reconcileParkedSuggestion };
+    });
     const reconciled = reconcileParkedSuggestion(parked, doc);
     const note = reconciled.orphaned.length > 0
       ? [parked.note, ...reconciled.orphaned].filter((part) => part.trim()).join("\n")
@@ -1068,9 +1068,9 @@ export function NoteScreen({
   // The mail module loads when a note is sent, not with the note (performance plan L5).
   const sendViaMailto = async () => {
     const { buildMailtoUrl } = await loadPart(async () => {
-    const { buildMailtoUrl } = await import("@plainva/ui/mail");
-    return { buildMailtoUrl };
-  });
+      const { buildMailtoUrl } = await import("@plainva/ui/mail");
+      return { buildMailtoUrl };
+    });
     const res = buildMailtoUrl(title, noteBody());
     if (res.truncated) toast.info(t("mail.mailtoTruncated"));
     void getPlatformServices().openExternal(res.url).catch(() => toast.error(t("mail.mailtoFailed")));
@@ -1080,9 +1080,9 @@ export function NoteScreen({
   // as on the desktop — the phone opened an empty "To" and the first mailbox.
   const composeMail = async () => {
     const { noteMailPrefill } = await loadPart(async () => {
-    const { noteMailPrefill } = await import("@plainva/ui/mail");
-    return { noteMailPrefill };
-  });
+      const { noteMailPrefill } = await import("@plainva/ui/mail");
+      return { noteMailPrefill };
+    });
     onComposeMail?.({ subject: title, body: noteBody(), ...noteMailPrefill(doc ?? "") });
   };
 

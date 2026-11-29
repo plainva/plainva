@@ -17,6 +17,7 @@ import { healMailAccounts } from "@plainva/ui/mail";
 import { staggerAfterFirstPaint, type BootStagger } from "../services/bootStagger";
 import { settleVaultEndpointConfirmations } from "../services/endpointConfirmationSettle";
 import { loadPart } from "@plainva/ui/partLoad";
+import { errorText } from "@plainva/ui";
 
 /**
  * Where the boot of the active vault stands — what the shell shows while it
@@ -96,7 +97,7 @@ export function useVaultBoot(handlers: VaultBootHandlers): { vault: MobileVault 
           current,
           onFailure: (e) => {
             console.error("[boot] the sync's and the calendars' modules did not load", e);
-            toast.error(`${i18n.t("mobile.syncError")}: ${e instanceof Error ? e.message : String(e)}`);
+            toast.error(`${i18n.t("mobile.syncError")}: ${errorText(e)}`);
           },
         });
         void staggered.then((loaded) => {

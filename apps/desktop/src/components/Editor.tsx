@@ -2,7 +2,6 @@ import React, { useEffect, useLayoutEffect, useState, useRef, useCallback, useMe
 import { reportingTo, suggestionRoundEnds, suggestionToSend, type SuggestionToSend } from "@plainva/ui";
 import { BookOpen, Code, Pencil, ArrowLeft, ArrowRight, MoreVertical, Bookmark, Trash2, FoldHorizontal, UnfoldHorizontal, Copy, History, ClipboardCopy, Link2, FolderOpen, FolderTree, Printer, FileDown, ExternalLink, Database, Mail, Paperclip, FileX, FolderInput, MessageSquare, PenLine } from "lucide-react";
 import { printElement } from "../services/printView";
-
 import { EditorView } from '@codemirror/view';
 import { getSettingsStore } from "../services/settingsStore";
 import { templateVaultOf } from "../services/dailyNotes";
@@ -45,7 +44,6 @@ import { Button as UiButton, TextInput } from "@plainva/ui";
 import { IconButton, isCommentThreadOpen, suggestedProperties } from "@plainva/ui";
 import { useAiSession, useCommentThreadAi } from "@plainva/ui/ai";
 import { BasePicker } from "./BasePicker";
-
 import { generateIndexForFolder } from "../services/indexMd";
 import { resolveGoverningBase } from "../services/baseSchema";
 import { useDocumentIcons } from "../hooks/useDocumentIcons";
@@ -578,7 +576,7 @@ export const Editor: React.FC<{
       onOpenPath?.(copy, true);
     } catch (err) {
       console.error("[Editor] duplicate failed", err);
-      toast.error(t("dialogs.createErrorMsg", { error: (err as Error).message }));
+      toast.error(t("dialogs.createErrorMsg", { error: errorText(err) }));
     }
   };
 
@@ -599,7 +597,7 @@ export const Editor: React.FC<{
       await revealItemInDir(`${vaultPath}/${activePath}`);
     } catch (err) {
       console.warn("[Editor] reveal in file manager failed", err);
-      toast.error((err as Error)?.message ?? String(err));
+      toast.error(errorText(err));
     }
   };
 
@@ -612,7 +610,7 @@ export const Editor: React.FC<{
       await openPath(`${vaultPath}/${activePath}`);
     } catch (err) {
       console.warn("[Editor] open in default app failed", err);
-      toast.error((err as Error)?.message ?? String(err));
+      toast.error(errorText(err));
     }
   };
 
@@ -2227,7 +2225,7 @@ export const Editor: React.FC<{
         // autosave write "Fehler beim Laden der Datei." to disk — recreating a
         // deleted note with the error message as its body. `loadedPathRef`
         // stays null, which keeps the save path shut.
-        setLoadError(e instanceof Error ? e.message : String(e));
+        setLoadError(errorText(e));
         setContent("");
         setIsLoading(false);
       }
@@ -3103,7 +3101,7 @@ export const Editor: React.FC<{
     // it names (C4/S17) - in the background. A failure there never costs the
     // note or the reply, both are already written; it gets its own word.
     void sendTaskToProviderList({ adapter: vaultAdapter, dbPath, notePath: res.notePath, title, pimRuntime })
-      .catch((error) => toast.warning(error instanceof Error ? error.message : String(error)));
+      .catch((error) => toast.warning(errorText(error)));
   }, [activePath, vaultAdapter, vaultPath, queryService, indexer, pimRuntime, triggerFileTreeUpdate, postWorkspaceComment, openNoteFromComment, t]);
 
   const pendingCommentOperations = usePendingCommentOperations(commentOperations, vaultPath, activePath);
@@ -4111,10 +4109,10 @@ export const Editor: React.FC<{
           onReviewDecision={(comment) => { void reviewCommentDecision(comment); }}
           onApplySuggestion={(comment) => { void applySuggestion(comment); }}
           onDeclineSuggestion={(comment) => { void declineSuggestion(comment); }}
-          onPromoteToTask={(comment) => { void promoteCommentToTask(comment).catch((error) => toast.error(error instanceof Error ? error.message : String(error))); }}
+          onPromoteToTask={(comment) => { void promoteCommentToTask(comment).catch((error) => toast.error(errorText(error))); }}
           onResolve={(commentId) => { void resolveComment(commentId); }}
-          onRetryPending={commentStoreState?.hasOutbox ? (outboxId) => { void retryWorkspaceComment(outboxId).catch((error) => toast.error(error instanceof Error ? error.message : String(error))); } : undefined}
-          onDiscardPending={commentStoreState?.hasOutbox ? (outboxId) => { void discardWorkspaceComment(outboxId).catch((error) => toast.error(error instanceof Error ? error.message : String(error))); } : undefined}
+          onRetryPending={commentStoreState?.hasOutbox ? (outboxId) => { void retryWorkspaceComment(outboxId).catch((error) => toast.error(errorText(error))); } : undefined}
+          onDiscardPending={commentStoreState?.hasOutbox ? (outboxId) => { void discardWorkspaceComment(outboxId).catch((error) => toast.error(errorText(error))); } : undefined}
           locked={commentsLocked ? { onUnlock: requestCommentUnlock, workspace: commentStoreState?.hasOutbox } : undefined}
           legacyLocked={commentStoreState?.legacyLocked ? { onUnlock: () => window.dispatchEvent(new CustomEvent("plainva-encryption-locked", { detail: { vaultPath, force: true } })) } : undefined}
           muted={commentMute.muted ?? false}

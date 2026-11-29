@@ -12,6 +12,7 @@ import {
   type OkfRunReport,
 } from "../services/okfMigration";
 import type { MobileVault } from "../services/vaultService";
+import { errorText } from "@plainva/ui";
 
 /**
  * Lifting the bundle to the OKF version Plainva writes, from the phone (OKF
@@ -47,7 +48,7 @@ export function OkfMigrationScreen({ vault, onBack }: { vault: MobileVault; onBa
       setState(result);
       setStep("summary");
     } catch (e) {
-      toast.error(`${t("okf.scanning")} — ${e instanceof Error ? e.message : String(e)}`);
+      toast.error(`${t("okf.scanning")} — ${errorText(e)}`);
       onBack();
     }
   }, [onBack, t, vault]);
@@ -104,7 +105,7 @@ export function OkfMigrationScreen({ vault, onBack }: { vault: MobileVault; onBa
       await refreshIndex(result.changed);
       setStep("report");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
       setStep("summary");
     }
   };
@@ -120,7 +121,7 @@ export function OkfMigrationScreen({ vault, onBack }: { vault: MobileVault; onBa
       setStep("scanning");
       await load();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(false);
     }

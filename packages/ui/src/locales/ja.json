@@ -2267,6 +2267,7 @@
       "findLine": "オンにするまではオフです。システムに渡るのはノートのタイトルだけで、本文は渡りません。",
       "captureHint": "Siriやショートカットからのジャーナル記入やタスクの追加は、このスイッチがなくても使えます。システムには何も伝わりません。次にPlainvaを開いたときに書き込まれます。",
       "filed": "Siriとショートカットから — ジャーナル: {{journal}}、タスク: {{tasks}}。",
+      "providerCopyMissing": "タスクは作成されましたが、Plainva の一部を読み込めなかったため、プロバイダーのリストには追加されていません。",
       "waiting": "まだ書き込めず、待機中: {{count}}。",
       "known": "システムが現在読めるノートのタイトル: {{count}}",
       "noneSealed": "開いている保管庫は暗号化ワークスペースです。そのタイトルは一切渡されません。",
@@ -4375,6 +4376,7 @@
     "removeForgetZips": "自動 ZIP バックアップも削除",
     "removeForgotten": "「{{name}}」のアプリデータを消去しました。",
     "removeForgetPartial": "「{{name}}」の一部のアプリデータを削除できませんでした（{{what}}）。",
+    "removeForgetKept": "Plainva は「{{name}}」のアプリデータをすべて消去できなかったため、保管庫を一覧に残します。もう一度お試しください。",
     "autoOpenLastVault": "起動時に前回の保管庫を自動的に開く",
     "openOnlineVault": "オンライン保管庫を開く",
     "newVault": "新しい保管庫",
@@ -8010,6 +8012,7 @@
     "pending": "Plainva を開いたときに反映されます",
     "newTask": "タスク",
     "newJournal": "ジャーナル",
+    "heldForLoad": "Plainva の一部を読み込めなかったため、ウィジェットのチェックがまだ待機しています。次に Plainva に戻ったときに反映されます。",
     "redeemed_other": "ウィジェットから {{count}} 件を完了にしました"
   },
   "accountAccess": {

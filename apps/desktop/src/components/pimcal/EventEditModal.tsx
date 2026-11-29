@@ -7,6 +7,7 @@ import { Select } from "../Select";
 import { parseEmails, type EventFormValues } from "../../services/pim/calendarModel";
 import { ComposeEditor } from "../mail/ComposeEditor";
 import { NoteLinkField } from "../NoteLinkField";
+import { errorText } from "@plainva/ui";
 
 const STATUS_COLOR: Record<PimAttendeeStatus, string> = {
   accepted: "var(--success-text)",
@@ -88,7 +89,7 @@ export function EventEditModal({ mode, initial, calendarOptions, onCancel, onSub
       await onRespond(response);
       setOwnStatus(response);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setResponding(false);
     }
@@ -137,7 +138,7 @@ export function EventEditModal({ mode, initial, calendarOptions, onCancel, onSub
       const attendeesTouched = values.attendeesTouched || pending.length > 0;
       await onSubmit({ ...values, title: values.title.trim(), attendees, attendeesTouched });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setBusy(false);
     }
   };

@@ -124,8 +124,10 @@ export const VaultDetailsPage: React.FC<VaultDetailsPageProps> = (p) => {
       }
       const result = await forgetVaultEverywhere(p.vaultPath, { deleteZipBackups: false }, p.removeRecentVault);
       if (result.ok) toast.info(t("splash.removeForgotten", { name }));
+      else if (result.kept) toast.warning(t("splash.removeForgetKept", { name }));
       else toast.warning(t("splash.removeForgetPartial", { name, what: result.errors.join(", ") }));
-      p.onDeleted(p.vaultPath);
+      // A vault kept in the list is not gone: the page stays, and forgetting it again finishes the work.
+      if (!result.kept) p.onDeleted(p.vaultPath);
     } finally {
       setBusy(false);
     }

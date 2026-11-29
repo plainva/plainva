@@ -7,6 +7,7 @@ import { useVault } from "../contexts/VaultContext";
 import { formatBytes } from "./CompareModal";
 import { ICON, Modal } from "@plainva/ui";
 import { Button } from "@plainva/ui";
+import { errorText } from "@plainva/ui";
 
 /**
  * Vault-wide recovery of deleted files (Gesamtplan Backups & Versionierung
@@ -40,7 +41,7 @@ export const DeletedFilesModal: React.FC<{ onClose: () => void }> = ({ onClose }
       .then((result) => setGroups(result))
       .catch((e) => {
         if ((e as Error)?.name === "AbortError") return;
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorText(e));
         setGroups([]);
       });
     return () => controller.abort();
@@ -68,7 +69,7 @@ export const DeletedFilesModal: React.FC<{ onClose: () => void }> = ({ onClose }
       triggerFileTreeUpdate();
       setGroups((prev) => (prev ?? []).filter((g) => g.originalPath !== group.originalPath));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusyPath(null);
     }

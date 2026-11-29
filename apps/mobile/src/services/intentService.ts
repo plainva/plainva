@@ -463,7 +463,8 @@ async function writeTask(order: IntentOrder): Promise<void> {
     syncSoon();
   } catch (error) {
     if (!isPartLoadFailure(error)) throw error;
-    toast.warning(i18n.t("errors.partLoad"));
+    // The note is there: "try again" would make a second one. Said as what happened (review of B1b, round 3).
+    toast.warning(i18n.t("ai.system.providerCopyMissing"));
   }
 }
 

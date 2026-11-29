@@ -1,5 +1,6 @@
+import { loadPart } from "@plainva/ui/partLoad";
 
-import { loadPart } from "@plainva/ui/partLoad";/** The domain of the app-wide `settings-changed` channel that carries it. */
+/** The domain of the app-wide `settings-changed` channel that carries it. */
 const DOMAIN = "vault-features";
 /** The window event that has every reader of a vault's features read them again. */
 export const FEATURES_SAVED_EVENT = "plainva-features-saved";

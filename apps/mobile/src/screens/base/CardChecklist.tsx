@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { appendTaskLine, Checkbox, ICON, IconButton, listTaskLines, parseTaskProgress, TextInput, toast, noteTaskTick, type TaskLine } from "@plainva/ui";
 import { vaultOps, type MobileVault } from "../../services/vaultService";
+import { errorText } from "@plainva/ui";
 
 /**
  * The checklist on a board card, phone edition (issue #83, P4/E5) — the same
@@ -41,7 +42,7 @@ export function CardChecklist({ vault, path, progress, onChanged }: { vault: Mob
         await load();
         if (update.changed) onChanged();
       } catch (e: unknown) {
-        toast.error(String((e as { message?: string })?.message ?? e));
+        toast.error(errorText(e));
       }
     },
     [vault, path, load, onChanged],

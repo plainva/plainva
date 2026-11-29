@@ -22,6 +22,7 @@ import { appConfirm } from "../../services/appDialogs";
 import { holdWindowClose } from "../../services/windowCloseGuard";
 import "./mail.css";
 import { loadPart } from "@plainva/ui/partLoad";
+import { errorText } from "@plainva/ui";
 
 /**
  * Compose window (mail-client E3, real reply/forward/new-message). A proper
@@ -436,7 +437,7 @@ export function MailDraftModal({ subject: initialSubject, markdown, attachments,
         if (!restoredMailbox.current) setMailbox(resolveDraftsMailbox(boxes) ?? "");
         restoredMailbox.current = false;
       } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : String(e));
+        if (alive) setError(errorText(e));
       }
     })();
     return () => { alive = false; };
@@ -487,7 +488,7 @@ export function MailDraftModal({ subject: initialSubject, markdown, attachments,
       const name = picked.split(/[\\/]/).pop() ?? "attachment";
       setAttach((prev) => [...prev, { name, mime: guessAttachmentMime(name), contentBase64: bytesToBase64(bytes) }]);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     }
   }, [t]);
 
@@ -545,7 +546,7 @@ export function MailDraftModal({ subject: initialSubject, markdown, attachments,
       onDone?.("saved");
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setBusy(false);
     }
   }, [vaultPath, accounts, accountId, busy, waiting, to, toDraft, cc, ccDraft, bcc, bccDraft, subject, mailbox, body, carried.attachments, ownFiles, leaveBehind, onClose, onDone, t]);
@@ -601,7 +602,7 @@ export function MailDraftModal({ subject: initialSubject, markdown, attachments,
       }, onDone ? () => onDone("sent") : undefined, sendAttempt.current);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setBusy(false);
     }
   }, [vaultPath, accounts, accountId, fromAddress, busy, waiting, to, toDraft, cc, ccDraft, bcc, bccDraft, subject, body, carried.attachments, ownFiles, leaveBehind, onClose, onDone, t]);

@@ -2337,6 +2337,7 @@
       "findLine": "Off until you switch it on. The system gets only note titles, never a note's text.",
       "captureHint": "Adding a journal entry or a task through Siri or Shortcuts works without this switch: it tells the system nothing. Plainva writes it down the next time it is opened.",
       "filed": "From Siri and Shortcuts — journal entries: {{journal}}, tasks: {{tasks}}.",
+      "providerCopyMissing": "The task is created; it did not reach the provider's list, because a part of Plainva could not be loaded.",
       "waiting": "Not written yet, still waiting: {{count}}.",
       "known": "Note titles the system can read right now: {{count}}",
       "noneSealed": "The open vault is an encrypted workspace. None of its titles are passed on.",
@@ -4482,6 +4483,7 @@
     "removeForgetZips": "Also delete automatic ZIP backups",
     "removeForgotten": "App data for \"{{name}}\" was forgotten.",
     "removeForgetPartial": "Some app data for \"{{name}}\" could not be removed ({{what}}).",
+    "removeForgetKept": "Plainva could not forget all app data of \"{{name}}\" and keeps the vault in the list. Try again.",
     "autoOpenLastVault": "Automatically open the last vault on start",
     "openOnlineVault": "Open Online Vault",
     "newVault": "New Vault",
@@ -8176,6 +8178,7 @@
     "pending": "applied when you open Plainva",
     "newTask": "Task",
     "newJournal": "Journal",
+    "heldForLoad": "A tick from the widget is still waiting, because a part of Plainva could not be loaded. It is taken over the next time Plainva comes back.",
     "redeemed_one": "{{count}} task ticked off from the widget",
     "redeemed_other": "{{count}} tasks ticked off from the widget"
   },

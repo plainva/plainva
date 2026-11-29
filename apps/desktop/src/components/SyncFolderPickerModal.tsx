@@ -3,6 +3,7 @@ import { Folder, FolderPlus, CornerLeftUp, Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ICON, Modal, useDiscardGuard } from "@plainva/ui";
 import { Button } from "@plainva/ui";
+import { errorText } from "@plainva/ui";
 
 /**
  * Provider-agnostic remote-folder picker for the sync settings (2026-07-06):
@@ -61,7 +62,7 @@ export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
         setFolders(names);
         setSegments(next);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorText(e));
       } finally {
         setLoading(false);
       }
@@ -93,7 +94,7 @@ export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
       setNewName("");
       await load([...segments, name]);
     } catch (e) {
-      setCreateError(e instanceof Error ? e.message : String(e));
+      setCreateError(errorText(e));
     } finally {
       setCreating(false);
     }

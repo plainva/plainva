@@ -4,7 +4,6 @@ import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import { decodeDraftJournal, mergeDraftJournals } from "@plainva/ui";
 import { isExistingDirectory, isMissingFile } from "../adapters/fileErrors";
 
-
 /**
  * Where the app keeps the files that belong to it, not to the person
  * (release list A11, the class of the database move): the drafts of unsaved

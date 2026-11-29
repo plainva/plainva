@@ -561,17 +561,17 @@ export async function installOwnerBus(deps: OwnerBusDeps): Promise<() => void> {
       if (!deps.db || !record.path || typeof record.base !== "string" || typeof record.copy !== "string" || typeof record.note !== "string"
         || new TextEncoder().encode(JSON.stringify(record)).length > 16 * 1024 * 1024) throw new Error("Invalid suggestion draft");
       const { writeParkedSuggestion } = await loadPart(async () => {
-    const { writeParkedSuggestion } = await import("@plainva/core");
-    return { writeParkedSuggestion };
-  });
+        const { writeParkedSuggestion } = await import("@plainva/core");
+        return { writeParkedSuggestion };
+      });
       await writeParkedSuggestion(deps.db, record);
     }, { vaultPath: deps.vaultPath }),
     await bus.handle("suggestion-park-clear", async ({ path }) => {
       if (!deps.db) throw new Error("The suggestion store is unavailable");
       const { clearParkedSuggestion } = await loadPart(async () => {
-    const { clearParkedSuggestion } = await import("@plainva/core");
-    return { clearParkedSuggestion };
-  });
+        const { clearParkedSuggestion } = await import("@plainva/core");
+        return { clearParkedSuggestion };
+      });
       await clearParkedSuggestion(deps.db, path);
     }, { vaultPath: deps.vaultPath }),
     await bus.handle("bookmarks-list", () => loadDesktopBookmarks(deps.vaultAdapter), { vaultPath: deps.vaultPath }),

@@ -17,7 +17,7 @@ import { scaffoldVaultTemplate, isVaultFolderEmpty } from '../../services/vaultT
 import { buildImportLabels } from '@plainva/ui';
 import { extractArchive, discardExtractedArchive, readFolderAsFiles, type ExtractedArchive } from '../../services/importArchive';
 import { vaultFolderLabel } from '../../services/vaultNames';
-import { loadPart } from "@plainva/ui/partLoad";
+import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Above this many notes, indexing and the first sync are a noticeable wait.
@@ -411,7 +411,10 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({ targetVaul
               // Dates are a bonus here, never a reason to skip the file.
             }
             payload.push({ relativePath: f.name, content: text, contentXml: text, mtimeMs });
-          } catch {
+          } catch (error) {
+            // The reader that did not load is no unreadable file (review of B1b, round 3): the step fails as itself,
+            // instead of importing nothing without a word.
+            if (isPartLoadFailure(error)) throw error;
             // File unreadable
           }
         }
@@ -467,7 +470,9 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({ targetVaul
           }
           const { readFile } = await loadPart(() => import('@tauri-apps/plugin-fs'));
           return await readFile(sourcePath);
-        } catch {
+        } catch (error) {
+          // A reader that did not load fails the import, not one attachment without a word.
+          if (isPartLoadFailure(error)) throw error;
           return null;
         }
       },

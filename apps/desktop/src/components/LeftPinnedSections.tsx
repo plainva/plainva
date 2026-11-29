@@ -37,6 +37,7 @@ import {
   loadBarLayout,
   saveBarLayout,
 } from "@plainva/ui";
+import { errorText } from "@plainva/ui";
 
 /**
  * The two pinned sections above the file tree: "Recently opened" and
@@ -213,7 +214,7 @@ export function LeftPinnedSections({
       triggerFileTreeUpdate();
       notifyFileOps([{ type: "create", path: copy }]);
     } catch (err) {
-      toast.error(t("dialogs.createErrorMsg", { error: (err as Error).message }));
+      toast.error(t("dialogs.createErrorMsg", { error: errorText(err) }));
     }
   }, [vaultAdapter, indexer, t, triggerFileTreeUpdate]);
 

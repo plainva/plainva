@@ -282,7 +282,7 @@ export function SecurityAreaScreen({ vault, onBack, onConnectCloud, onSetupWorks
       }
       const created = await beginMobileWorkspacePairing({ vaultId: vault.vaultId, store: await getMobileWorkspaceObjectStore(vault.vaultId), workspaceId: info.workspaceId, fingerprint: info.fingerprint, memberId: invite.memberId, deviceName: deviceName.trim() });
       setRequest(created); await refresh();
-    } catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { toast.error(errorText(error)); }
     finally { setBusyAction(null); }
   };
 
@@ -293,7 +293,7 @@ export function SecurityAreaScreen({ vault, onBack, onConnectCloud, onSetupWorks
       if (!runtime) { toast.info(t("workspaceSecurity.waitingApproval", { defaultValue: "Approval has not arrived yet." })); return; }
       toast.success(t("workspaceSecurity.paired", { defaultValue: "Device paired" }));
       await reloadActiveMobileVault("security-area", { runtime: vault });
-    } catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { toast.error(errorText(error)); }
     finally { setBusyAction(null); }
   };
 
@@ -303,7 +303,7 @@ export function SecurityAreaScreen({ vault, onBack, onConnectCloud, onSetupWorks
     try {
       if (!vault.workspaceRuntime) throw new Error(t("workspaceSecurity.unlockToApprove", { defaultValue: "Unlock an existing workspace device to approve this request." }));
       setPairPreview(await inspectMobileWorkspacePairing(await getMobileWorkspaceObjectStore(vault.vaultId), vault.workspaceRuntime, value));
-    } catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { toast.error(errorText(error)); }
     finally { setBusyAction(null); }
   };
 
@@ -330,7 +330,7 @@ export function SecurityAreaScreen({ vault, onBack, onConnectCloud, onSetupWorks
       await recoverMobileWorkspace({ vaultId: vault.vaultId, store: await getMobileWorkspaceObjectStore(vault.vaultId), bytes: recoveryBytes, code: recoveryCode, deviceName });
       toast.success(t("workspaceSecurity.recovered", { defaultValue: "Workspace access restored" }));
       await reloadActiveMobileVault("security-area", { runtime: vault });
-    } catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { toast.error(errorText(error)); }
     finally { setBusyAction(null); }
   };
 
@@ -361,7 +361,7 @@ export function SecurityAreaScreen({ vault, onBack, onConnectCloud, onSetupWorks
       }
       await activateMobileWorkspaceRecovery({ store, runtime: vault.workspaceRuntime, activation: renewed.activation });
       setRenewedRecoveryCode(renewed.recoveryCode);
-    } catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { toast.error(errorText(error)); }
     finally { setBusyAction(null); }
   };
 
@@ -373,7 +373,7 @@ export function SecurityAreaScreen({ vault, onBack, onConnectCloud, onSetupWorks
       setPairPreview(null);
       toast.success(t("workspaceSecurity.deviceApproved", { defaultValue: "Device approved" }));
       await reloadActiveMobileVault("security-area", { runtime: vault });
-    } catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { toast.error(errorText(error)); }
     finally { setBusyAction(null); }
   };
 
@@ -384,14 +384,14 @@ export function SecurityAreaScreen({ vault, onBack, onConnectCloud, onSetupWorks
       if (!unlocked) throw new Error(t("workspaceSecurity.unlockFailed"));
       await reloadActiveMobileVault("security-area", { runtime: vault });
       await refresh();
-    } catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { toast.error(errorText(error)); }
     finally { setBusyAction(null); }
   };
 
   const lock = async () => {
     setBusyAction("lock");
     try { await lockMobileWorkspace(vault.vaultId); await refresh(); }
-    catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
+    catch (error) { toast.error(errorText(error)); }
     finally { setBusyAction(null); }
   };
 

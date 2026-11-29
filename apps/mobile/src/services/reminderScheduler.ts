@@ -21,7 +21,7 @@ import {
 import i18n from "@plainva/ui/i18n";
 import { getMobileSettings } from "./mobileSettings";
 import { getPimCache } from "./pim/pimRuntime";
-import { loadPart } from "@plainva/ui/partLoad";
+import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Mobile reminder scheduler (S10).
@@ -299,7 +299,11 @@ export async function rescheduleReminders(): Promise<void> {
   try {
     do {
       queued = false;
-      await runOnce();
+      // A module of the run that did not load ends the run before anything is cleared: what was planned stays planned,
+      // and the next change or return to the app plans anew (review of B1b, round 3).
+      await runOnce().catch((error: unknown) => {
+        if (!isPartLoadFailure(error)) throw error;
+      });
     } while (queued);
   } finally {
     running = false;
@@ -433,7 +437,10 @@ async function dueTaskSubjects(
     // a parked "later" replaces the regular moment until it has passed.
     const out = taskReminderSubjects(rows, { now, windowEndTs, snoozes: readTaskSnoozes(vault.vaultId, now) });
     return { subjects: out, reason: hasDueColumn ? "ok" : "taskDueNotDate" };
-  } catch {
+  } catch (error) {
+    // A module that did not load is no "no tasks" (review of B1b, round 3): the run stops before it clears anything,
+    // and the reminders planned before stay.
+    if (isPartLoadFailure(error)) throw error;
     // A missing or unreadable task database must not cost the appointments —
     // but it must not pass unmentioned either, which is what it used to do.
     return { subjects: [], reason: "taskDbUnreadable" };
@@ -452,7 +459,8 @@ async function checkboxSubjects(now: number, windowEndTs: number): Promise<Remin
     if (!vault.queryService) return [];
     const notes = await vault.queryService.listTasks();
     return checkboxReminderSubjects(notes, { now, windowEndTs, snoozes: readTaskSnoozes(vault.vaultId, now) });
-  } catch {
+  } catch (error) {
+    if (isPartLoadFailure(error)) throw error;
     // An index that cannot answer costs the checkbox reminders of this run,
     // never the appointments; the next change or foreground switch asks again.
     return [];

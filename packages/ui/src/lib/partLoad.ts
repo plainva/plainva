@@ -44,6 +44,9 @@ const BROWSER_LOAD_FAILURES = [
   "Importing a module script failed",
   "error loading dynamically imported module",
   "Unable to preload CSS",
+  // Our own sentences, when a `PartLoadError` reached a place as text (the core's sync status carries messages).
+  "part load timed out after",
+  "part load failed:",
 ];
 
 /** Whether `error` is a part of the bundle that could not be loaded — ours, or the browser's own message for it. */
@@ -54,19 +57,39 @@ export function isPartLoadFailure(error: unknown): boolean {
 }
 
 /**
+ * A timer that fires this much later than it was set for was held back: the main thread was busy (a very large note
+ * read in) or the device slept. That time does not count as waiting (review of B1b, round 3).
+ */
+export const PART_LOAD_LATE_MS = 250;
+
+/**
  * Runs `load` (an `import()` of the app's own bundle) with an end: resolves with what it loaded, or rejects with a
- * `PartLoadError` when it failed or took longer than `timeoutMs`. A load that arrives after its end is dropped; the
- * next call loads again (the browser keeps a module it fetched, so that one is quick).
+ * `PartLoadError` when it failed or did not arrive within `timeoutMs` of time the app could react in. The end stops
+ * the wait, not the load: nothing here is kept, and the next call loads again (the browser keeps a module it fetched,
+ * so that one is quick).
+ *
+ * Only time the app could react in counts: a timer that fires `PART_LOAD_LATE_MS` or more after it was due (the main
+ * thread was held, the device slept) starts the wait anew instead of ending it, so a module that arrived while the
+ * thread was held is taken, not refused.
  */
 export function loadPart<T>(load: () => Promise<T>, options: { timeoutMs?: number } = {}): Promise<T> {
   const timeoutMs = options.timeoutMs ?? PART_LOAD_TIMEOUT_MS;
   return new Promise<T>((resolve, reject) => {
     let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new PartLoadError("timeout"));
-    }, timeoutMs);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const arm = () => {
+      const due = Date.now() + timeoutMs;
+      timer = setTimeout(() => {
+        if (settled) return;
+        if (Date.now() - due >= PART_LOAD_LATE_MS) {
+          arm();
+          return;
+        }
+        settled = true;
+        reject(new PartLoadError("timeout"));
+      }, timeoutMs);
+    };
+    arm();
     let started: Promise<T>;
     try {
       started = load();
@@ -77,13 +100,13 @@ export function loadPart<T>(load: () => Promise<T>, options: { timeoutMs?: numbe
       (value) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        if (timer !== null) clearTimeout(timer);
         resolve(value);
       },
       (error: unknown) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        if (timer !== null) clearTimeout(timer);
         reject(error instanceof PartLoadError ? error : new PartLoadError("failed", error));
       },
     );

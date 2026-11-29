@@ -6,6 +6,7 @@ import type { PublicationRecipient, WorkspacePublicationRecord } from "@plainva/
 import { Banner, Button, ICON, IconButton, QrImage, Row, RowList, SettingField, TextInput, toast } from "@plainva/ui";
 import { SheetGrip } from "./SheetGrip";
 import { useSheetGuard } from "../hooks/useSheetGuard";
+import { errorText } from "@plainva/ui";
 
 /**
  * Who may read one publication (M5) — the mobile shape of the desktop's
@@ -58,7 +59,7 @@ export function PublicationRecipientsSheet({
     setError(null);
     void onInvite(displayName)
       .then((result) => { setMinted({ displayName, ...result }); setName(""); })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+      .catch((e: unknown) => setError(errorText(e)));
   };
 
   const revoke = (memberId: string) => {
@@ -66,7 +67,7 @@ export function PublicationRecipientsSheet({
     if (confirmRevoke !== memberId) { setConfirmRevoke(memberId); return; }
     setError(null);
     setConfirmRevoke(null);
-    void onRevoke(memberId).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+    void onRevoke(memberId).catch((e: unknown) => setError(errorText(e)));
   };
 
   return (

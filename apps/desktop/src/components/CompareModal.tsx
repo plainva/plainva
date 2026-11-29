@@ -31,6 +31,7 @@ import { VersionHistoryService, assertComparisonUnchanged, classifyTaskNotes, di
 import { useVault } from "../contexts/VaultContext";
 import { requestSaveFlush } from "../services/saveFlush";
 import { loadPart } from "@plainva/ui/partLoad";
+import { errorText } from "@plainva/ui";
 
 // The image list lives in @plainva/ui (S42): three copies of the same seven
 // extensions is how a format ends up viewable in one place and not another.
@@ -192,7 +193,7 @@ export const CompareModal: React.FC<{
     vaultAdapter
       .readTextFile(conflictPath)
       .then(text => { if (alive) { copySnapshot.current = text; setConflictText(editorTextOf(text)); } })
-      .catch((e) => { if (alive) { if (isNotTextFileError(e)) setUnreadableAt(revision); else setError(e instanceof Error ? e.message : String(e)); } });
+      .catch((e) => { if (alive) { if (isNotTextFileError(e)) setUnreadableAt(revision); else setError(errorText(e)); } });
     return () => {
       alive = false;
     };
@@ -212,7 +213,7 @@ export const CompareModal: React.FC<{
         setSelected(chosen ?? null);
         if (initialVersion && !chosen) setError(t("compare.versionUnavailable"));
       })
-      .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => alive && setError(errorText(e)));
     return () => {
       alive = false;
     };
@@ -237,7 +238,7 @@ export const CompareModal: React.FC<{
         ? readBytes().then((bytes) => utf8TextOf(bytes))
         : service!.readVersionText(backupPath).catch((e) => { if (isNotTextFileError(e)) return null; throw e; }))
         .then((text) => { if (alive) { if (text === null) setUnreadableVersion(backupPath); else setVersionText(editorTextOf(text)); } })
-        .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
+        .catch((e) => alive && setError(errorText(e)));
     } else if (isImage) {
       readBytes()
         .then((bytes) => {
@@ -245,7 +246,7 @@ export const CompareModal: React.FC<{
           url = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: IMAGE_MIME[extOf(path)] || "application/octet-stream" }));
           setImageUrl(url);
         })
-        .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
+        .catch((e) => alive && setError(errorText(e)));
     }
     return () => {
       alive = false;
@@ -274,7 +275,7 @@ export const CompareModal: React.FC<{
       .catch((e) => {
         if (!alive) return;
         if (e instanceof Error && e.message === "comparisonChanged") setNotice(t("compare.comparisonChanged"));
-        else setError(e instanceof Error ? e.message : String(e));
+        else setError(errorText(e));
       });
     return () => {
       alive = false;
@@ -382,7 +383,7 @@ export const CompareModal: React.FC<{
       onRestored?.(path);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -410,7 +411,7 @@ export const CompareModal: React.FC<{
       await finishRestore(candidate, selected.size);
       setNotice(t("versions.copyCreated", { path: candidate }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -453,7 +454,7 @@ export const CompareModal: React.FC<{
       onResolved?.(outcome);
     } catch (e) {
       setBusy(false);
-      toast.error(t("conflict.resolveFailed", { error: e instanceof Error ? e.message : String(e) }));
+      toast.error(t("conflict.resolveFailed", { error: errorText(e) }));
       if (e instanceof Error && e.message === "comparisonChanged") { setNotice(t("compare.comparisonChanged")); setRevision(n => n + 1); }
     } finally { resolving.current = false; }
   };

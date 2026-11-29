@@ -204,7 +204,7 @@ const toastedQuietAreas = new Set<string>();
 function toastQuietFailure(area: string, loadFailed: boolean): void {
   if (toastedQuietAreas.has(area)) return;
   toastedQuietAreas.add(area);
-  toast.warning(i18n.t(loadFailed ? "errors.partLoadTitle" : "errors.areaTitle"));
+  toast.warning(i18n.t(loadFailed ? "errors.partLoad" : "errors.areaTitle"));
 }
 
 function AreaFallback({ area, exit, failedAgain, loadFailed, onDismiss, onReload, placeClassName, size, testId }: {

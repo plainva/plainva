@@ -3,10 +3,9 @@ import { appConfirm, appConfirmOption, dialogStore } from "../services/appDialog
 import { copyDesktopNoteLink } from "../services/noteLinkReceiver";
 import { confirmDeletion, countAffectedFiles } from "../services/deleteConfirm";
 import { requestCascadeDelete } from "../services/cascadeDelete";
-import { EmptyState, ICON, toast, errorText, useSearchPages, Button, MoveBlockedError, moveItemName } from "@plainva/ui";
+import { AreaBoundary, EmptyState, ICON, toast, errorText, useSearchPages, Button, MoveBlockedError, moveItemName } from "@plainva/ui";
 import { meaningActive, useLocalEmbeddings } from "@plainva/ui";
 import { openPath } from "@tauri-apps/plugin-opener";
-
 import { isHiddenPath, isInternalPath, toPathIdentity, VaultQueryService, type SearchOccurrence, type SearchResult } from "@plainva/core";
 import { useVault } from "../contexts/VaultContext";
 import {
@@ -1579,13 +1578,16 @@ export const FileTree: React.FC<{
         />
       )}
       {baseWizardPath && (
-        <React.Suspense fallback={null}>
-          <BaseCreateWizard
-            fileName={baseWizardPath.split("/").pop() ?? baseWizardPath}
-            onCreate={handleWizardCreate}
-            onCancel={() => setBaseWizardPath(null)}
-          />
-        </React.Suspense>
+        // A dialog of its own: if its part does not load, it draws as a dialog that Escape closes, not over the tree.
+        <AreaBoundary area="dialog:baseCreate" size="dialog" exit={{ label: t("common.close"), onExit: () => setBaseWizardPath(null) }}>
+          <React.Suspense fallback={null}>
+            <BaseCreateWizard
+              fileName={baseWizardPath.split("/").pop() ?? baseWizardPath}
+              onCreate={handleWizardCreate}
+              onCancel={() => setBaseWizardPath(null)}
+            />
+          </React.Suspense>
+        </AreaBoundary>
       )}
     </div>
   );

@@ -2337,6 +2337,7 @@
       "findLine": "Uit totdat je het aanzet. Het systeem krijgt alleen notitietitels, nooit de tekst van een notitie.",
       "captureHint": "Een journaalitem of een taak toevoegen via Siri of Opdrachten werkt zonder deze schakelaar: het systeem komt daarbij niets te weten. Plainva schrijft het op zodra het de volgende keer wordt geopend.",
       "filed": "Van Siri en Opdrachten — journaalitems: {{journal}}, taken: {{tasks}}.",
+      "providerCopyMissing": "De taak is aangemaakt; ze kwam niet in de lijst van de aanbieder, omdat een onderdeel van Plainva niet kon worden geladen.",
       "waiting": "Nog niet geschreven, wacht nog: {{count}}.",
       "known": "Notitietitels die het systeem nu kan lezen: {{count}}",
       "noneSealed": "De geopende vault is een versleutelde workspace. Geen van de titels wordt doorgegeven.",
@@ -4482,6 +4483,7 @@
     "removeForgetZips": "Ook automatische ZIP-back-ups verwijderen",
     "removeForgotten": "App-gegevens van \"{{name}}\" zijn vergeten.",
     "removeForgetPartial": "Sommige app-gegevens van \"{{name}}\" konden niet worden verwijderd ({{what}}).",
+    "removeForgetKept": "Plainva kon niet alle app-gegevens van ‘{{name}}’ vergeten en houdt de kluis in de lijst. Probeer het opnieuw.",
     "autoOpenLastVault": "Laatste vault automatisch openen bij het starten",
     "openOnlineVault": "Online vault openen",
     "newVault": "Nieuwe vault",
@@ -8176,6 +8178,7 @@
     "pending": "wordt toegepast bij het openen van Plainva",
     "newTask": "Taak",
     "newJournal": "Journaal",
+    "heldForLoad": "Een vinkje van de widget wacht nog, omdat een onderdeel van Plainva niet kon worden geladen. Het wordt overgenomen zodra je weer naar Plainva gaat.",
     "redeemed_one": "{{count}} taak afgevinkt vanaf de widget",
     "redeemed_other": "{{count}} taken afgevinkt vanaf de widget"
   },

@@ -1667,7 +1667,7 @@ export function BaseViewer({
       })
       .catch(e => {
         if (isMounted) {
-          setError(e.message || t("database.failedLoad", "Failed to load base file"));
+          setError(errorText(e));
           setIsLoading(false);
           // Moved or deleted outside Plainva? Looked for before the error
           // stands (issue 110, E9); a file that is there after all keeps it.
