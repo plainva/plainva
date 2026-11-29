@@ -67,7 +67,7 @@ describe("(review of B1b, round 3) loadPart and a held main thread", () => {
 
   it("a module that arrived 200 ms into a hold past the end is taken, not dropped", async () => {
     expect.hasAssertions();
-    // One I/O answer, as a module arrives in a WebView: the end that was due 200 ms ago waits one turn and takes it.
+    // One I/O answer that was ready during the hold, as a module arrives in a WebView, is taken.
     const r = await outcome(() => new Promise<string>((resolve) => access(__filename, () => resolve("module"))), 2000, 2200);
     expect(r).toBe("resolved:module");
   });
@@ -88,4 +88,16 @@ describe("(review of B1b, round 3) loadPart and a held main thread", () => {
     clearInterval(holds);
     expect(r).toBe("rejected:PartLoadError");
   }, 20_000);
+
+  it("only the wait started anew takes it: the thread was held long, and the module comes a while after it woke", async () => {
+    expect.hasAssertions();
+    // Ends due at 400 ms; held 1 000 ms; the module comes 200 ms after the hold. Without the new wait the end that is
+    // due refuses; the new wait (400 ms from waking) takes it.
+    const pending = loadPart(() => new Promise<string>((resolve) => setTimeout(() => resolve("module"), 1_200)), { timeoutMs: 400 });
+    block(1_000);
+    const r = await pending.then((v) => `resolved:${v}`, (e: Error) => `rejected:${e.name}`);
+    expect(r).toBe("resolved:module");
+  });
+
 });
+

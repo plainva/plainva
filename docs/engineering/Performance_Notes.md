@@ -1630,8 +1630,9 @@ does not load stays held. The update does not install. The editor's save error a
 - An end stops the wait, not the load, and nothing remembers a load that failed or ran out of time: a load kept in a
   variable (the phone's mail transport, the window bus, mermaid per code) keeps only one that arrived.
 - The end counts only time the app could react in: a timer that fires 250 ms or more late (`PART_LOAD_LATE_MS`; the
-  thread was held, the device slept) starts the wait anew, up to `PART_LOAD_MAX_MS` (120 s) after the load began, and
-  the end waits one turn more, so a module that arrived meanwhile is taken, never dropped.
+  thread was held, the device slept) starts the wait anew, up to `PART_LOAD_MAX_MS` (120 s) after the load began, so a
+  module that arrived meanwhile is taken. A module that arrives only after the end is too late, even when the thread
+  was held less than 250 ms before it: that time is not credited.
 - A failed load takes nothing away, and what it cannot know it does not say: the phone's task reminders planned before
   stay when their source did not load, appointments are planned as always; forgetting a vault skips each step whose
   key a failed step still needs (the index database, the settings, the sync credentials) and keeps the vault in the

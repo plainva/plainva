@@ -32,8 +32,6 @@ describe("loadPart", () => {
     await Promise.resolve();
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    // The end waits one turn more (1 ms) for a module that arrived while its timer waited.
-    await vi.advanceTimersByTimeAsync(2);
     const error = await caught;
     expect(error).toBeInstanceOf(PartLoadError);
     expect((error as PartLoadError).reason).toBe("timeout");
