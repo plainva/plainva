@@ -1,6 +1,6 @@
 # Configurare la sincronizzazione
 
-Ultimo aggiornamento: 2026-11-20
+Ultimo aggiornamento: 2026-11-29
 
 Plainva sincronizza facoltativamente ogni vault con uno storage a tua scelta — direttamente dall'app, senza alcun servizio gestito da Plainva in mezzo: i tuoi dati viaggiano esclusivamente tra il tuo computer e il tuo account/server. Questa pagina illustra la configurazione per provider.
 
@@ -56,6 +56,8 @@ Particolarità **Nextcloud**: UN solo modulo copre file **e** calendario — Pla
 Gli indirizzi tipici dei server (Nextcloud, Koofr, MagentaCLOUD, Storage Box e molti altri) sono elencati in [Compatibilità di sincronizzazione](Sync_Compatibility.md).
 
 **L'indirizzo punta alla cartella del vault stessa.** Tutto ciò che si trova sotto appartiene al vault, quindi un indirizzo un livello troppo in alto trascina con sé anche le cartelle vicine. Con WebDAV la cartella fa parte dell'indirizzo del server: per spostare il vault in seguito, riconnetti l'account.
+
+Se il server indica su ogni cartella qualsiasi modifica al suo interno (di solito Nextcloud e ownCloud senza archivi collegati) e la sincronizzazione avviene più di una volta al minuto, nei periodi tranquilli Plainva in molte sincronizzazioni interroga solo la cartella del vault invece di elencare tutti i file. Così si risparmiano dati. Una modifica che il server non indica in questo modo arriva al massimo un minuto più tardi del solito. Caricamenti ed eliminazioni attendono sempre un confronto completo.
 
 Le modifiche della password vengono prima verificate con tutti i servizi interessati protetti da password. Se il salvataggio viene interrotto, le modifiche confermate vengono mantenute. Riapri l’account e scegli **Continua il salvataggio**. L’operazione protetta resta disponibile dopo un riavvio. Se il collegamento dell’account o le credenziali sono cambiati, scegli **Verifica di nuovo la password** per controllare la password attuale nei servizi ora associati. Le credenziali mancanti non vengono ignorate. Un nuovo accesso al calendario viene usato anche alla successiva apertura di un vault precedentemente chiuso.
 
