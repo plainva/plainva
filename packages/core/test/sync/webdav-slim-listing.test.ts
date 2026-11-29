@@ -168,6 +168,25 @@ describe("a full listing by name reads what allprop reads", () => {
     expect(slim.slimListing).toBe(true);
   }, 60_000);
 
+  it("a 500, a listing by name that works, and another 500 later keep listings by name on (the count starts again)", async () => {
+    const dav = byteExactDav();
+    seed(dav, true);
+    const fetch = dav.fetch;
+    // Enough 500s in a row to outlast the read retries of one request.
+    let failures = 8;
+    dav.fetch = async (input, init) => {
+      if (failures > 0 && init?.body !== undefined) { failures--; return new Response("", { status: 500 }); }
+      return fetch(input, init);
+    };
+    const slim = target(dav, true);
+    await slim.pull();
+    failures = 0;
+    await slim.pull();
+    failures = 8;
+    await slim.pull();
+    expect(slim.slimListing).toBe(true);
+  }, 60_000);
+
   it("a 404 to a listing by name is believed only where the question without a body gets one too", async () => {
     const dav = byteExactDav();
     dav.folders.clear();
