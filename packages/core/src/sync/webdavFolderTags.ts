@@ -1,9 +1,9 @@
 /**
  * Whether a WebDAV server's folder tags tell every change below them, so a
  * sync cycle may ask the vault folder's tag alone (`PROPFIND`, `Depth: 0`)
- * instead of listing everything (plan L7b, decision of 2026-11-27: a foreign
- * change may arrive at most once per device and host, and at most one
- * minute later than with a full listing every cycle).
+ * instead of listing everything (plan L7b, decisions of the maintainer of
+ * 2026-11-27 and 2026-11-28: a foreign change may arrive at most one minute
+ * later than with a full listing every cycle, and nothing may be lost).
  *
  * Nextcloud and ownCloud change a folder's entity tag with every change
  * anywhere below it. Most other servers do not: a folder there has no tag,
@@ -17,8 +17,9 @@
  * level: for each file edited, created or deleted and each folder created or
  * deleted, every folder above it — up to the vault folder — must carry
  * another tag than before. One such folder with the same tag is a
- * contradiction. A folder whose tag moved while nothing below it changed is
- * noise: no contradiction, but the evidence starts again.
+ * suspect, proven or not by asking again (below). A folder whose tag moved
+ * while nothing below it changed is noise: no contradiction, but the
+ * session's clean pairs start again.
  *
  * **Earning trust.** The evidence: `PAIRS_NEEDED` clean pairs with
  * changes, together covering an edit, a creation, a deletion and a folder
@@ -33,23 +34,26 @@
  *
  * **Keeping it.** While trusted, a full listing is preceded by a probe of
  * the vault folder's tag. Where that probe saw the tag of the last listing
- * and the listing right after it shows changes, the probes missed them: a
- * contradiction. This also catches a server that notices changes past
- * WebDAV only when listed deeply.
+ * and the listing right after it shows changes, the probes may have missed
+ * them: a doubt (a save in between explains it too). This also costs the
+ * trust of a server that notices changes past WebDAV only when listed
+ * deeply, each time such a change shows.
  *
  * **Losing it.** Only a proven contradiction takes the trust back for good
  * (decision of the maintainer, 2026-11-27: "only proven"). A listing is not
  * one snapshot, and another device may save between a probe and a listing,
- * so what a listing alone shows is a doubt: the trust is gone and earned
- * anew from three clean pairs, and nothing is stored. A doubt from the
+ * so what a listing alone shows is a doubt: the session's clean pairs are
+ * gone, the evidence stays, and one new clean pair brings the trust back;
+ * nothing new is stored. A doubt from the
  * ancestor test becomes proof only when the folder, asked again on its own
  * after the listing, still carries its old tag while the change below it
  * is still there as listed (`Suspect`, checked by the target): an honest
  * server has moved that folder's tag by then. A probe that saw the old tag
  * before a listing with changes stays a doubt, since a save in between
- * explains it. A proven contradiction is stored for the host in the
- * vault's sync state, survives restarts, and holds for every account and
- * path of that vault there. Trust itself is never stored.
+ * explains it. A proven contradiction empties the evidence and is stored
+ * for the host in the vault's sync state; it survives restarts and holds
+ * for every account and path of that vault there. The evidence is stored
+ * for the server it was earned at; the trust of a session never is.
  */
 
 export const PAIRS_NEEDED = 3;

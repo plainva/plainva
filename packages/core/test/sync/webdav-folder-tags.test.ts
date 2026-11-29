@@ -6,12 +6,12 @@ import { byteExactDav, type ByteExactDav, type ByteExactDavOptions } from "../he
 import { device, world } from "../helpers/davDevice.js";
 
 /**
- * Plan L7b (decision of 2026-11-27): a WebDAV cycle may ask the vault
- * folder's tag alone where the server has shown, in its own full listings,
- * that its folder tags follow every change below them. A foreign change
- * arrives at most once per device and host, and at most three cycles (one
- * minute at the 15 s default) later than with a full listing every cycle;
- * nothing is deleted or downloaded on a probe's word.
+ * Plan L7b (decisions of 2026-11-27 and 2026-11-28): a WebDAV cycle may ask
+ * the vault folder's tag alone where the server has shown, in its own full
+ * listings, that its folder tags follow every change below them. A foreign
+ * change arrives at most one minute later than with a full listing every
+ * cycle (three cycles at the 15 s default), and nothing is lost; nothing is
+ * written, deleted or downloaded on a probe's word.
  */
 
 beforeEach(() => {
@@ -1024,12 +1024,13 @@ describe("what a server has shown stays shown (decision of 2026-11-28, finding M
   });
 
   /** The share of b's cycles on the tag alone, 15 s apart, and the full listings b needed before its first. */
-  async function share(opts: { restart: boolean; aEdits: number; bEdits: number; cycles: number; kind?: ByteExactDavOptions }) {
+  async function share(opts: { restart: boolean; aEdits: number; bEdits: number; cycles: number; kind?: ByteExactDavOptions; stepMs?: number }) {
     let wall = Date.UTC(2026, 10, 1);
     let mono = 1_000;
     vi.spyOn(Date, "now").mockImplementation(() => wall);
     vi.spyOn(performance, "now").mockImplementation(() => mono);
-    const tick = () => { wall += 15_000; mono += 15_000; };
+    const step = opts.stepMs ?? 15_000;
+    const tick = () => { wall += step; mono += step; };
     const { dav } = world({ folderTags: "subtree", clock: () => Date.UTC(2026, 10, 1), ...opts.kind });
     const meta = memoryStore();
     const a = await device(dav);
@@ -1100,10 +1101,154 @@ describe("what a server has shown stays shown (decision of 2026-11-28, finding M
       vi.restoreAllMocks();
     }
     process.stdout.write(`L7b numbers: ${JSON.stringify(results)}\n`);
+    // The other intervals one can choose below a minute (phone 15 and 30 s, desktop any from 5 s).
+    const byInterval: Record<string, { idle: number; editEveryTwoMinutes: number }> = {};
+    for (const seconds of [5, 20, 30, 45, 59]) {
+      const cycles = Math.round((20 * 60) / seconds);
+      const idleShare = (await share({ restart: true, cycles, aEdits: 0, bEdits: 0, stepMs: seconds * 1000 })).share;
+      vi.restoreAllMocks();
+      const editShare = (await share({ restart: true, cycles, aEdits: 0, bEdits: Math.max(1, Math.round(120 / seconds)), stepMs: seconds * 1000 })).share;
+      vi.restoreAllMocks();
+      byInterval[`${seconds} s`] = { idle: Math.round(idleShare * 100), editEveryTwoMinutes: Math.round(editShare * 100) };
+    }
+    process.stdout.write(`L7b numbers by interval (percent of cycles on the tag alone): ${JSON.stringify(byInterval)}\n`);
     const editOnly = results["edit-only, an edit every two minutes"]!;
     const idle = results.idle!;
     expect(editOnly.share).toBeGreaterThan(0.3);
     expect(idle.share).toBeGreaterThan(0.6);
     expect(idle.fullBeforeFirst).toBeLessThanOrEqual(3);
   }, 240_000);
+});
+
+describe("the third review's points", () => {
+  function setFile(dav: ByteExactDav, p: string, etag: string) {
+    const segments = p.split("/");
+    for (let i = 1; i < segments.length; i++) dav.folders.add(segments.slice(0, i).join("/"));
+    dav.files.set(p, { bytes: new TextEncoder().encode(etag), etag, modified: 1 });
+  }
+  async function earnOn(dav: ByteExactDav, t: WebDavSyncTarget) {
+    await t.getStartCursor();
+    setFile(dav, "A/B/x.md", "1"); setFile(dav, "A/B/y.md", "1");
+    await t.pull();
+    setFile(dav, "A/B/x.md", "2");
+    await t.pull();
+    setFile(dav, "A/B/x.md", "3"); setFile(dav, "A/B/z.md", "1");
+    await t.pull();
+    dav.files.delete("A/B/y.md");
+    await t.pull();
+    dav.folders.add("A/B/C");
+    await t.pull();
+  }
+  const make = (dav: ByteExactDav, store: SyncMetaStore, url = dav.url, user = "u") => {
+    const t = new WebDavSyncTarget({ url, user, pass: "p" }, (i, init) => dav.fetch(i, init));
+    t.useSyncMeta(store);
+    return t;
+  };
+  async function listingsUntilCursor(t: WebDavSyncTarget) {
+    for (let n = 0; n < 6; n++) {
+      if ((await t.getStartCursor()) !== "") return n;
+      await t.pull();
+    }
+    return Infinity;
+  }
+
+  it("M-2: an own edit costs two full listings: the one before the upload and the one after it; the third cycle asks the tag alone", async () => {
+    const { dav } = world({ folderTags: "subtree", clock: () => Date.UTC(2026, 10, 1) });
+    const a = await device(dav);
+    const b = await device(dav);
+    for (const step of [
+      () => a.put("N/D/x.md", "x\n"), () => a.put("N/D/x.md", "x2\n"), () => a.put("N/D/y.md", "y\n"),
+      () => a.remove("N/D/y.md"), () => a.put("N/D/E/z.md", "z\n"), () => a.put("N/D/E/z.md", "z2\n"),
+    ]) { await step(); await a.cycle(); await b.cycle(); }
+    // Into the stretch on the tag alone, right after a cycle that asked it alone.
+    let settled = false;
+    for (let i = 0; i < 8 && !settled; i++) {
+      const from = dav.propfinds.length;
+      await b.cycle();
+      settled = dav.propfinds.slice(from).join() === "0";
+    }
+    expect(settled).toBe(true);
+    await b.put("N/D/x.md", "own edit\n");
+    const asked: string[][] = [];
+    const puts: boolean[] = [];
+    for (let i = 0; i < 3; i++) {
+      const from = dav.propfinds.length;
+      const log = dav.log.length;
+      await b.cycle();
+      asked.push(dav.propfinds.slice(from));
+      puts.push(dav.log.slice(log).some((l) => l.startsWith("PUT ")));
+    }
+    // 1: lists, then uploads; 2: lists, to learn the tag the upload left; 3: the tag alone.
+    expect(asked[0]).toContain("infinity");
+    expect(puts[0]).toBe(true);
+    expect(asked[1]).toContain("infinity");
+    expect(asked[1]![0]).toBe("infinity");
+    expect(asked[2]).toEqual(["0"]);
+    // The tag b left is not taken for quiet: a foreign edit right after the second listing arrives.
+    await a.put("N/D/E/z.md", "foreign\n");
+    await a.cycle();
+    await b.cycle();
+    expect(await b.text("N/D/E/z.md")).toBe("foreign\n");
+  });
+
+  it("M-3: another vault path on the same server earns its own evidence", async () => {
+    const dav = byteExactDav(undefined, { folderTags: "subtree" });
+    const store = memoryStore();
+    await earnOn(dav, make(dav, store));
+    expect(await listingsUntilCursor(make(dav, store))).toBe(2);
+    expect(await listingsUntilCursor(make(dav, store, "https://dav.example.com/dav/Vault/A/"))).toBe(Infinity);
+  });
+
+  it("H-1: a contradiction that cannot be stored still leaves no evidence: a restart does not trust the server after two listings", async () => {
+    const dav = byteExactDav(undefined, { folderTags: "subtree" });
+    const values = new Map<string, string>();
+    const store: SyncMetaStore = {
+      get: async (k) => values.get(k) ?? null,
+      set: async (k, v) => { if (k.startsWith(FOLDER_TAGS_REFUTED_KEY)) throw new Error("disk full"); values.set(k, v); },
+    };
+    const first = make(dav, store);
+    await earnOn(dav, first);
+    expect(await first.getStartCursor()).toBe(ROOT_TAG_CURSOR);
+    dav.setFolderTags("ownEntries");
+    await first.pull();
+    setFile(dav, "A/B/x.md", "9");
+    await first.pull();
+    expect(await first.getStartCursor()).toBe("");
+    dav.setFolderTags("subtree");
+    expect(await listingsUntilCursor(make(dav, store))).toBe(Infinity);
+  });
+
+  it("H-2: keys of different servers, paths and accounts never meet, whatever characters they hold", async () => {
+    const keysOf = async (url: string, user: string) => {
+      const dav = byteExactDav(url, { folderTags: "subtree" });
+      const store = memoryStore();
+      const t = make(dav, store, url, user);
+      await t.getStartCursor();
+      for (let i = 1; i <= 3; i++) {
+        dav.files.set("x.md", { bytes: new Uint8Array([i]), etag: String(i), modified: 1 });
+        await t.pull();
+      }
+      return [...store.values.keys()].filter((k) => k.startsWith(FOLDER_TAGS_EVIDENCE_KEY));
+    };
+    const pairs: Array<[[string, string], [string, string]]> = [
+      [["https://dav.example.com/dav/a%2Fb/", "u"], ["https://dav.example.com/dav/a/b/", "u"]],
+      [["https://dav.example.com/v/", "b/|c"], ["https://dav.example.com/v/|b/", "c"]],
+    ];
+    for (const [one, two] of pairs) {
+      const k1 = await keysOf(...one);
+      const k2 = await keysOf(...two);
+      expect(k1.length).toBe(1);
+      expect(k2.length).toBe(1);
+      expect(k1[0]).not.toBe(k2[0]);
+    }
+  });
+
+  it("H-3: a stored contradiction counts before stored evidence", async () => {
+    const dav = byteExactDav(undefined, { folderTags: "subtree" });
+    const store = memoryStore();
+    await earnOn(dav, make(dav, store));
+    store.values.set(FOLDER_TAGS_REFUTED_KEY + "https://dav.example.com", "2026-11-29T00:00:00Z");
+    expect([...store.values].some(([k, v]) => k.startsWith(FOLDER_TAGS_EVIDENCE_KEY) && v !== "")).toBe(true);
+    expect(await listingsUntilCursor(make(dav, store))).toBe(Infinity);
+  });
 });

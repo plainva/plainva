@@ -635,12 +635,16 @@ export class WebDavSyncTarget implements ISyncTarget {
    * (`refutationKey`): it is the cautious side.
    */
   private get evidenceKey(): string {
-    let where = this.creds.url;
+    // A JSON list of the parts as the URL has them (the path still encoded):
+    // no two different servers, paths or accounts make the same key, whatever
+    // characters they hold ("%2F", "|"). Evidence stored under an earlier
+    // form of the key is not read; the server earns it again.
+    let parts: string[] = [this.creds.url, this.creds.user];
     try {
       const url = new URL(this.creds.url);
-      where = url.origin + decodeDavPath(url.pathname);
+      parts = [url.origin, url.pathname, this.creds.user];
     } catch { /* keep the URL */ }
-    return FOLDER_TAGS_EVIDENCE_KEY + where + "|" + this.creds.user;
+    return FOLDER_TAGS_EVIDENCE_KEY + JSON.stringify(parts);
   }
 
   /** Reads, once, whether this host contradicted its folder tags before, and what this server has shown. */
@@ -714,26 +718,46 @@ export class WebDavSyncTarget implements ISyncTarget {
   private async storeContradiction(): Promise<void> {
     console.warn("[WebDAV] the server's folder tags missed a change; listing in full on every cycle from now on");
     this.folderTags.evidenceChanged = false;
+    const store = this.metaStore;
+    // The evidence goes first, on its own: should storing the contradiction
+    // fail, a restart finds no evidence either and has to earn the trust from
+    // three clean pairs again, rather than trust the server after two
+    // listings. For as long as this target lives the ledger stays refuted.
     try {
-      if (!this.metaStore) throw new Error("no store");
-      await this.metaStore.set(this.refutationKey, new Date().toISOString());
-      // The evidence goes with it: never again a shortcut from it, even should the contradiction be lost.
-      await this.metaStore.set(this.evidenceKey, "");
+      if (!store) throw new Error("no store");
+      await store.set(this.evidenceKey, "");
     } catch (e) {
-      // The ledger stays refuted for as long as this target lives; only a restart forgets it.
+      console.warn("[WebDAV] could not empty what the server's folder tags had shown", e);
+    }
+    try {
+      if (!store) throw new Error("no store");
+      await store.set(this.refutationKey, new Date().toISOString());
+    } catch (e) {
       console.warn("[WebDAV] could not keep that the folder tags missed a change; no shortcut until the sync starts again", e);
     }
   }
 
   /** Whether a cycle may rest on the vault folder's tag (a store must hold any contradiction across restarts). */
   private shortcutUsable(): boolean {
-    return this.metaStore !== undefined && this.refutationLoaded !== undefined && this.folderTags.trusted && !this.wroteSinceListing;
+    return this.trustUsable() && !this.wroteSinceListing;
   }
 
+  private trustUsable(): boolean {
+    return this.metaStore !== undefined && this.refutationLoaded !== undefined && this.folderTags.trusted;
+  }
+
+  /**
+   * Asked right before a full listing. An own write since the last listing
+   * does not hold the cursor back here: the listing that follows is the one
+   * that learns the tag the write left, and resets the mark. A write after
+   * it, in the same cycle, sets the mark again, and the next cycle's
+   * `shouldListFully` lists in full (finding M-2 of the third review: an own
+   * edit cost three full listings where two do).
+   */
   public async getStartCursor(): Promise<string> {
     await this.loadRefutation();
     // An empty cursor is none: the worker lists in full next cycle as well.
-    return this.shortcutUsable() ? ROOT_TAG_CURSOR : "";
+    return this.trustUsable() ? ROOT_TAG_CURSOR : "";
   }
 
   public async shouldListFully(): Promise<boolean> {
