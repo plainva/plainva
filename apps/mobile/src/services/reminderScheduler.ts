@@ -21,6 +21,7 @@ import {
 import i18n from "@plainva/ui/i18n";
 import { getMobileSettings } from "./mobileSettings";
 import { getPimCache } from "./pim/pimRuntime";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Mobile reminder scheduler (S10).
@@ -416,7 +417,7 @@ async function dueTaskSubjects(
   // failing leaves this empty and every task reminder simply never happens.
   if (!db) return { subjects: [], reason: "noTaskDb" };
   try {
-    const { getMobileVault, vaultOps } = await import("./vaultService");
+    const { getMobileVault, vaultOps } = await loadPart(() => import("./vaultService"));
     const vault = await getMobileVault();
     if (!vault.queryService) return { subjects: [], reason: "taskDbUnreadable" };
     const config = parseBaseConfig(await vaultOps.read(vault, db));
@@ -446,7 +447,7 @@ async function dueTaskSubjects(
  */
 async function checkboxSubjects(now: number, windowEndTs: number): Promise<ReminderSubject[]> {
   try {
-    const { getMobileVault } = await import("./vaultService");
+    const { getMobileVault } = await loadPart(() => import("./vaultService"));
     const vault = await getMobileVault();
     if (!vault.queryService) return [];
     const notes = await vault.queryService.listTasks();

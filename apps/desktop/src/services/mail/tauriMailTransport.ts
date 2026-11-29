@@ -1,3 +1,4 @@
+import { loadPart } from "@plainva/ui/partLoad";
 import { invoke } from "@tauri-apps/api/core";
 import { fetch as httpFetch } from "@tauri-apps/plugin-http";
 import type {
@@ -13,7 +14,7 @@ import type {
 } from "@plainva/ui/mail";
 import { setMailPlatform, setMailTokenResolver } from "@plainva/ui/mail";
 import { microsoftAuthFetch } from "../authFetch";
-import { loadPart } from "@plainva/ui";
+
 
 /**
  * Desktop half of the mail seam (feinplan G0.1): a thin passthrough to the

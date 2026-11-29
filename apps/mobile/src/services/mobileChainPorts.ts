@@ -1,6 +1,7 @@
 import { formatQueueEntryReport, type BackupVaultAdapterOptions, type IDatabaseAdapter, type IVaultAdapter, type SyncQueue, type VaultChainKind, type VaultChainPorts } from "@plainva/core";
 import { type PersonalWorkspaceRuntime, type WorkspaceStateStore } from "@plainva/core/workspace";
 import { logDiagnostic, sayLineEndsConverted, workspaceWriteAuthorizer, type WorkspaceMoveQuestion } from "@plainva/ui";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * What the phone hands `buildVaultChain` when a vault boots (stability plan
@@ -30,7 +31,7 @@ export interface MobileChainInput {
 
 /** The question the workspace's permission check puts before a move, in the phone's own dialog. */
 export async function confirmWorkspaceMove(question: WorkspaceMoveQuestion): Promise<boolean> {
-  const { Dialog } = await import("@capacitor/dialog");
+  const { Dialog } = await loadPart(() => import("@capacitor/dialog"));
   const answer = await Dialog.confirm({
     title: question.title,
     message: question.message,

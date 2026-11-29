@@ -20,8 +20,8 @@ import {
   toast,
   type CloudServiceId,
   type ServiceConnectionOutcome,
-  loadPart,
 } from "@plainva/ui";
+import { loadPart } from "@plainva/ui/partLoad";
 import { AppBar } from "./AppBar";
 import { clearConnectQueue, loadConnectQueue, runServices, skipConnectStep, type ConnectQueue } from "../services/connectQueue";
 import { loadCloudAccounts } from "../services/cloudAccountsStore";

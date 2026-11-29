@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { loadPart, rememberSearchSession, taskViewStore, toast, type SettingsSearchHit } from "@plainva/ui";
+import { rememberSearchSession, taskViewStore, toast, type SettingsSearchHit } from "@plainva/ui";
+import { loadPart } from "@plainva/ui/partLoad";
 import i18n from "@plainva/ui/i18n";
 import { COMMAND_PREFIX } from "./lib/searchMode";
 import { connectDevicePimAccount } from "./services/pim/pimService";

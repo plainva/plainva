@@ -53,7 +53,7 @@ import type { DetachedSync } from "./syncService";
 import { detachLoadedSync } from "./loadedSync";
 import { holdVaultSync, syncReleased, vaultSyncHeld } from "./syncHolds";
 // The sync loads with the first vault that syncs or asks for it, not with the start (performance plan L5).
-const syncServiceModule = () => import("./syncService");
+const syncServiceModule = () => loadPart(() => import("./syncService"));
 const startSyncIfConfigured = async (vault: MobileVault): Promise<void> => (await syncServiceModule()).startSyncIfConfigured(vault);
 const getStoredProvider = async (vaultId: string) => (await syncServiceModule()).getStoredProvider(vaultId);
 const purgeCredentials = async (vaultId: string): Promise<void> => (await syncServiceModule()).purgeCredentials(vaultId);
@@ -129,6 +129,7 @@ import { mobileChainPorts } from "./mobileChainPorts";
 import { awaitWholeIndex, beginIndexBuild, endIndexBuild, isIndexBuilding, reportIndexBuild } from "./indexBuild";
 import { afterFirstPaint } from "./bootStagger";
 import { retiredBoot } from "./bootRetirement";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Mobile vault bootstrap (M2/M3): a real sandbox vault behind the SAME
@@ -1124,7 +1125,7 @@ async function forgetVaultData(id: string, pimIds: string[], publicationIds: str
   await attempt("draft-journal", () => forgetVaultFiles(id));
   // AI conversations and the usage ledger live in app data per vault (plan
   // KI-Harness P1a); loaded late because the AI module imports this one.
-  await attempt("ai-data", () => import("./ai/mobileAi").then((ai) => ai.forgetAiVaultData(id)));
+  await attempt("ai-data", () => loadPart(() => import("./ai/mobileAi")).then((ai) => ai.forgetAiVaultData(id)));
   await attempt("settings", () => forgetVaultStoreKeys(id));
   forgetVaultMemories(id);
   return errors;
@@ -1413,7 +1414,7 @@ async function boot(entry: VaultEntry, signal?: AbortSignal): Promise<MobileVaul
   const containerExisted = await adapter.exists("");
   await adapter.initialize();
   // The encrypted workspace's keys and runtime load with the vault, not with the start (performance plan L5).
-  const { getMobileWorkspaceStatus, loadMobileWorkspaceRuntime } = await import("./mobileWorkspaceSecurity");
+  const { getMobileWorkspaceStatus, loadMobileWorkspaceRuntime } = await loadPart(() => import("./mobileWorkspaceSecurity"));
   // Read as it is: nothing at an open lifts an encryption or ends a workspace (review B2, round 8) — a decommission
   // that stopped midway is the Security area's to offer again (`mobileDecommissionUnfinished`).
   const workspaceStatus = await getMobileWorkspaceStatus(entry.id);
@@ -2489,7 +2490,10 @@ export const vaultOps = {
    */
   async createNoteWithContent(v: MobileVault, folder: string, stem: string, content: string): Promise<string> {
     // The shared writer of a captured note comes with the AI that hands one over (performance plan L5).
+    const { writeCapturedNote } = await loadPart(async () => {
     const { writeCapturedNote } = await import("@plainva/ui/ai");
+    return { writeCapturedNote };
+  });
     const path = await writeCapturedNote(
       { exists: (p) => v.files.exists(p), createDir: (p) => v.files.createDir(p), writeTextFile: (p, text) => this.save(v, p, text) },
       folder,

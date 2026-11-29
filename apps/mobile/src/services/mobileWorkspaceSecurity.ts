@@ -65,12 +65,13 @@ import {
   type WorkspaceRole,
   type WorkspaceStateStore,
 } from "@plainva/core/workspace";
-import { createLimiter, encryptedRemoteDepartureNoted, loadPart, encryptedRemoteSettingsPorts, getPlatformServices, markEncryptedRemoteDeparted, workspaceDeparture } from "@plainva/ui";
+import { createLimiter, encryptedRemoteDepartureNoted, encryptedRemoteSettingsPorts, getPlatformServices, markEncryptedRemoteDeparted, workspaceDeparture } from "@plainva/ui";
 import { Preferences } from "@capacitor/preferences";
 import { WorkspaceQuarantineService, type QuarantineRetryOutcome, type QuarantineSync } from "@plainva/core/workspace";
 import type { MobileVault } from "./vaultService";
 import { Capacitor } from "@capacitor/core";
 import { secureCredentialStore } from "../platform/secureStore";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The migration of a vault into its encrypted workspace and its worker (about 240 KB) load when a setup is activated
@@ -194,7 +195,7 @@ export async function persistMobileWorkspaceRuntime(vaultId: string, runtime: Pe
   await Preferences.remove({ key: leavingKey(vaultId) });
   await secureCredentialStore.writeSecret(runtimeKey(vaultId), serializePersonalWorkspaceRuntime(runtime));
   cache.set(vaultId, runtime); locked.delete(vaultId);
-  await saveStatus(vaultId, { version: 1, workspaceId: runtime.workspaceId, fingerprint: runtime.genesis ? (await import("@plainva/core/workspace")).workspaceDocumentHash(runtime.genesis) : "", deviceName: runtime.device.publicIdentity.displayName, phase: "active", lastError: null });
+  await saveStatus(vaultId, { version: 1, workspaceId: runtime.workspaceId, fingerprint: runtime.genesis ? (await loadPart(() => import("@plainva/core/workspace"))).workspaceDocumentHash(runtime.genesis) : "", deviceName: runtime.device.publicIdentity.displayName, phase: "active", lastError: null });
 }
 
 /**
@@ -1141,7 +1142,7 @@ export async function lockMobileWorkspace(vaultId: string): Promise<void> {
 
 export async function unlockMobileWorkspace(vaultId: string): Promise<PersonalWorkspaceRuntime | null> {
   locked.delete(vaultId); const runtime = await loadMobileWorkspaceRuntime(vaultId);
-  if (runtime) await saveStatus(vaultId, { version: 1, workspaceId: runtime.workspaceId, fingerprint: (await import("@plainva/core/workspace")).workspaceDocumentHash(runtime.genesis), deviceName: runtime.device.publicIdentity.displayName, phase: "active", lastError: null });
+  if (runtime) await saveStatus(vaultId, { version: 1, workspaceId: runtime.workspaceId, fingerprint: (await loadPart(() => import("@plainva/core/workspace"))).workspaceDocumentHash(runtime.genesis), deviceName: runtime.device.publicIdentity.displayName, phase: "active", lastError: null });
   return runtime;
 }
 

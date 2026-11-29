@@ -1,4 +1,5 @@
 import type { MailTransport } from "../transport";
+import { loadPart } from "../../lib/partLoad";
 
 /** Every method of the socket transport (`createSocketMailTransport`); a test holds the two lists together. */
 export const SOCKET_TRANSPORT_METHODS = [
@@ -32,7 +33,7 @@ export const SOCKET_TRANSPORT_METHODS = [
  */
 export function createLazySocketMailTransport(): MailTransport {
   let real: Promise<MailTransport> | null = null;
-  const load = () => (real ??= import("./socketTransport").then((module) => module.createSocketMailTransport()));
+  const load = () => (real ??= loadPart(() => import("./socketTransport")).then((module) => module.createSocketMailTransport()));
   const transport: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
   for (const method of SOCKET_TRANSPORT_METHODS) {
     transport[method] = (...args) => load().then((loaded) => (loaded[method] as (...a: unknown[]) => Promise<unknown>)(...args));

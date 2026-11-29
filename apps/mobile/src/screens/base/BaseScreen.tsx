@@ -129,6 +129,7 @@ import { createPimEvent, listPimAccounts, listPimCalendars } from "../../service
 import { buildEntryPeek } from "./entryPeek";
 import { EntryPeekSheet } from "./EntryPeekSheet";
 import { ChoiceMark } from "../../components/ChoiceMark";
+import { loadPart } from "@plainva/ui/partLoad";
 
 type Row = Record<string, any>;
 
@@ -1356,7 +1357,7 @@ export function BaseScreen({
   useEffect(() => {
     if (render !== "graph" || !vault.queryService) return;
     let stale = false;
-    void import("@plainva/core").then(({ GraphService }) =>
+    void loadPart(() => import("@plainva/core")).then(({ GraphService }) =>
       new GraphService(vault.queryService!.db).loadGraph().then((g) => {
         if (!stale) setVaultGraph(g);
       }),

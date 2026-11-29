@@ -19,6 +19,7 @@ import { loadProcessExits } from "../services/processExits";
 import { lastProcessExitDays } from "../platform/processExit";
 import { bridgePeaks } from "../platform/bridgeMeter";
 import { storageSizes } from "../services/storageSizes";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Settings detail screens (redesign 2026-07-18, P4): the master list mirrors
@@ -370,7 +371,7 @@ export function ContentAreaScreen({ vault, onBack }: { vault: MobileVault; onBac
                   // can slip between the two and release the backlog (FB3).
                   void (async () => {
                     if (next) {
-                      const m = await import("../services/commentNotifier");
+                      const m = await loadPart(() => import("../services/commentNotifier"));
                       await m.drawMobileCommentBaseline();
                     }
                     await update({ commentNotifyEnabled: next });
@@ -521,7 +522,7 @@ export function AboutAreaScreen({ onBack }: { onBack: () => void }) {
   // release, the dev build and a Labs build can sit on one phone.
   const [appVersion, setAppVersion] = useState("");
   useEffect(() => {
-    void import("@capacitor/app")
+    void loadPart(() => import("@capacitor/app"))
       .then(({ App }) => App.getInfo())
       .then((info) => setAppVersion(info.version))
       .catch(() => {});
@@ -542,7 +543,7 @@ export function AboutAreaScreen({ onBack }: { onBack: () => void }) {
     void (async () => {
       let appVersion = "dev";
       try {
-        const { App } = await import("@capacitor/app");
+        const { App } = await loadPart(() => import("@capacitor/app"));
         appVersion = (await App.getInfo()).version;
       } catch {
         /* web dev server has no native info */
@@ -571,7 +572,7 @@ export function AboutAreaScreen({ onBack }: { onBack: () => void }) {
         setTimeout(() => URL.revokeObjectURL(url), 10_000);
         return;
       }
-      const { Share } = await import("@capacitor/share");
+      const { Share } = await loadPart(() => import("@capacitor/share"));
       await Share.share({ title: name, text });
     })();
   };

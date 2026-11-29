@@ -1,32 +1,12 @@
 import { Preferences } from "@capacitor/preferences";
 import type { EgressRecipient, ParsedPolicyFile } from "@plainva/core/ai";
-import {
-  buildIntentDirectory,
-  calendarDay,
-  captureVocabularyOf,
-  createTaskInDatabase,
-  INTENT_DIRECTORY_MAX_NOTES,
-  intentNoteKey,
-  notifyFileOps,
-  parseTaskCapture,
-  planIntentOrders,
-  readIntentOrders,
-  readIntentRefTable,
-  rememberSearchSession,
-  resolveIntentNavigation,
-  serializeIntentDirectory,
-  toast,
-  type IntentDirectory,
-  type IntentNavigation,
-  type IntentOrder,
-  type IntentRefTable,
-  loadPart,
-} from "@plainva/ui";
+import { buildIntentDirectory, calendarDay, captureVocabularyOf, createTaskInDatabase, INTENT_DIRECTORY_MAX_NOTES, intentNoteKey, notifyFileOps, parseTaskCapture, planIntentOrders, readIntentOrders, readIntentRefTable, rememberSearchSession, resolveIntentNavigation, serializeIntentDirectory, toast, type IntentDirectory, type IntentNavigation, type IntentOrder, type IntentRefTable } from "@plainva/ui";
 import type { AiSession } from "@plainva/ui/ai";
 import { mobileAiLoader, mobileAiSwitch } from "./ai/mobileAiLoader";
 import i18n from "@plainva/ui/i18n";
 import { clearIntentDirectory, clearIntentOrders, onIntentOrders, readIntentOrdersRaw, systemIntentsAvailable, writeIntentDirectory } from "../platform/intentBridge";
 import { vaultEntryName } from "./vaultEntryName";
+import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Plainva as a tool of the system's assistant (AI harness P4.7): what Siri and
@@ -203,14 +183,14 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
     }));
 }
 
-const vaultServiceModule = once(() => import("./vaultService"));
+const vaultServiceModule = once(() => loadPart(() => import("./vaultService")));
 /**
  * The AI's policy — folder rules, a note's own rule, the gate — loads only once the AI is on (review of L5,
  * 2026-11-25): this service starts with every start, and its static imports of the policy carried the harness into
  * the phone with the AI switched off. The directory is built only while the switch is on.
  */
-const policyModule = once(() => import("@plainva/core/ai"));
-const vaultRegistryModule = once(() => import("./vaultRegistry"));
+const policyModule = once(() => loadPart(() => import("@plainva/core/ai")));
+const vaultRegistryModule = once(() => loadPart(() => import("./vaultRegistry")));
 
 /** The AI settings of this device, once they are read; null where they never arrive. */
 async function aiSettings(): Promise<{ enabled: boolean; systemFind: boolean } | null> {
@@ -250,7 +230,7 @@ async function sourcesOfOpenVault(): Promise<IntentDirectorySources> {
   const [{ getMobileVault }, { getActiveVaultEntry }, { getMobileWorkspaceStatus }, settings, secret] = await Promise.all([
     vaultServiceModule(),
     vaultRegistryModule(),
-    import("./mobileWorkspaceSecurity"),
+    loadPart(() => import("./mobileWorkspaceSecurity")),
     aiSettings(),
     deviceSecret(),
   ]);
@@ -439,20 +419,20 @@ async function writableVault() {
 
 async function writeJournal(order: IntentOrder, task = false): Promise<void> {
   const { vault } = await writableVault();
-  const { appendPlannedJournalEntry, planSharedJournalEntry } = await import("./journalService");
+  const { appendPlannedJournalEntry, planSharedJournalEntry } = await loadPart(() => import("./journalService"));
   // Day and time are those of the moment it was said: the plan is the same on every try, so a retry finds its own entry.
   const { date, time, heading } = planSharedJournalEntry(new Date(order.at));
   await appendPlannedJournalEntry(vault, { date, time, heading, text: order.text, ...(task ? { task: true } : {}) });
 }
 
 async function writeTask(order: IntentOrder): Promise<void> {
-  const { getMobileSettings } = await import("./mobileSettings");
+  const { getMobileSettings } = await loadPart(() => import("./mobileSettings"));
   const settings = getMobileSettings();
   const taskDb = settings.taskDatabase.trim();
   // Without a task database a task is what it is everywhere else in Plainva: a checkbox line — in the journal of that moment.
   if (!taskDb) return writeJournal(order, true);
   const { vault } = await writableVault();
-  const [{ vaultTextFiles }, { configuredNoteType }, { phoneTemplateVault }] = await Promise.all([vaultServiceModule(), import("./newNote"), import("./templateVault")]);
+  const [{ vaultTextFiles }, { configuredNoteType }, { phoneTemplateVault }] = await Promise.all([vaultServiceModule(), loadPart(() => import("./newNote")), loadPart(() => import("./templateVault"))]);
   // The vault's files with the chain's one entry for a change, as every task the phone makes is handed them.
   const adapter = vaultTextFiles(vault);
   // The same reading as a line typed into the capture field — with "today" being the day it was said.
@@ -473,11 +453,18 @@ async function writeTask(order: IntentOrder): Promise<void> {
   });
   if (!created.ok) throw new Error(created.reason);
   notifyFileOps([{ type: "create", path: created.notePath }]);
-  // The note is the deliverable and exists; the provider's copy is the addition, and reports its own failure.
-  const { providerListLabel, sendTaskToProviderList } = await loadPart(() => import("./pim/taskToProvider"));
-  if (await providerListLabel(adapter, taskDb).catch(() => null)) await sendTaskToProviderList(adapter, taskDb, created.notePath, title, read.due ?? undefined);
-  const { syncSoon } = await import("./syncService");
-  syncSoon();
+  // The note is the deliverable and exists; the provider's copy is the addition, and reports its own failure. A module
+  // of it that does not load (package B1b) fails the addition, not the order: the order is done, and a second try would
+  // make a second note.
+  try {
+    const { providerListLabel, sendTaskToProviderList } = await loadPart(() => import("./pim/taskToProvider"));
+    if (await providerListLabel(adapter, taskDb).catch(() => null)) await sendTaskToProviderList(adapter, taskDb, created.notePath, title, read.due ?? undefined);
+    const { syncSoon } = await loadPart(() => import("./syncService"));
+    syncSoon();
+  } catch (error) {
+    if (!isPartLoadFailure(error)) throw error;
+    toast.warning(i18n.t("errors.partLoad"));
+  }
 }
 
 let redeeming = false;

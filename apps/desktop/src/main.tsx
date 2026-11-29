@@ -7,7 +7,7 @@ import "@plainva/ui/styles/tokens.css";
 import "@plainva/ui/styles/ui.css";
 import "@plainva/ui/themes/index.css";
 import App from "./App";
-import { TooltipHost, setPlatformServices, keychainSlotName, loadPart } from "@plainva/ui";
+import { TooltipHost, setPlatformServices, keychainSlotName } from "@plainva/ui";
 import { openExternalUrl } from "./services/openExternal";
 import { getSettingsStore } from "./services/settingsStore";
 import { requestSaveFlush } from "./services/saveFlush";
@@ -38,6 +38,7 @@ import { initInputModality } from "./services/inputModality";
 import { initWebviewHardening } from "./services/webviewHardening";
 import { installGlobalDiagnostics, removeRetiredStorage, reportingTo, sealSecretsAtStart } from "@plainva/ui";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { loadPart } from "@plainva/ui/partLoad";
 
 // Which window is this? An auxiliary window loads the same bundle and differs
 // only in what it starts (multi-window P0): theme, density, fonts and the
@@ -71,7 +72,7 @@ installGlobalDiagnostics();
 // Local perf sampling (hardening P1.1): typing keystroke→frame latency for
 // the "About & diagnostics" table — on-device only, never transmitted.
 if (isOwnerWindow) {
-  void import("./services/perfMetrics").then(({ installTypingLatencySampler }) => installTypingLatencySampler());
+  void loadPart(() => import("./services/perfMetrics")).then(({ installTypingLatencySampler }) => installTypingLatencySampler());
 }
 // Register the platform capabilities (ADR 0011): shared code in @plainva/ui
 // reaches settings, secrets and URL-opening only through this injected bundle.
@@ -89,13 +90,13 @@ setPlatformServices({
   // Names this device's own files under `.plainva/` (map pins, recently opened):
   // the id the sync sidebands use, so devices sharing a vault folder never
   // write one file (decision E7, Sammelplan § 3.127 Nr. 3).
-  deviceId: () => import("./services/settingsProfile").then((m) => m.getDeviceId()),
+  deviceId: () => loadPart(() => import("./services/settingsProfile")).then((m) => m.getDeviceId()),
   // Readable keychain names (P6). Registered here so the shared mail module
   // uses them too — mobile registers nothing and keeps the legacy shape.
   keychainSlotName,
   // A removed mailbox stays removed on the other devices too (review of plan "Verbinden", finding 1).
-  noteAccountRemoved: (vaultKey, kind, localId) => import("./services/settingsProfile").then((m) => m.noteAccountRemovedLocally(vaultKey, kind, localId)),
-  noteAccountAdded: (vaultKey, kind, localId) => import("./services/settingsProfile").then((m) => m.noteAccountAddedLocally(vaultKey, kind, localId)),
+  noteAccountRemoved: (vaultKey, kind, localId) => loadPart(() => import("./services/settingsProfile")).then((m) => m.noteAccountRemovedLocally(vaultKey, kind, localId)),
+  noteAccountAdded: (vaultKey, kind, localId) => loadPart(() => import("./services/settingsProfile")).then((m) => m.noteAccountAddedLocally(vaultKey, kind, localId)),
 });
 // "Discard your input?" for every dialog that holds typed input (finding 2026-10-22).
 installDiscardQuestion();
@@ -128,7 +129,7 @@ if (isOwnerWindow) {
  * 0.9.0): the daily-note naming above all, which task lists and databases read.
  */
 function installVaultFeaturesRelayQuietly(): void {
-  void import("./services/vaultFeaturesRelay")
+  void loadPart(() => import("./services/vaultFeaturesRelay"))
     .then(({ installVaultFeaturesRelay }) => installVaultFeaturesRelay())
     .catch(() => {
       /* no bus: one window, the local event is enough */
@@ -136,7 +137,7 @@ function installVaultFeaturesRelayQuietly(): void {
 }
 
 function installMailAccountsRelayQuietly(): void {
-  void import("./services/mail/mailAccountsRelay")
+  void loadPart(() => import("./services/mail/mailAccountsRelay"))
     .then(({ installMailAccountsRelay }) => installMailAccountsRelay())
     .catch(() => {
       /* no bus: one window, the local event is enough */
@@ -157,7 +158,7 @@ void i18nReady.then(async () => {
   // none begins before it (round nine). A failure is in the diagnostics, and
   // the next start tries again.
   if (isOwnerWindow) {
-    void sealSecretsAtStart(() => import("./services/settingsSecrets").then(({ sealSecretsMetaAtStart }) => sealSecretsMetaAtStart())).catch(
+    void sealSecretsAtStart(() => loadPart(() => import("./services/settingsSecrets")).then(({ sealSecretsMetaAtStart }) => sealSecretsMetaAtStart())).catch(
       reportingTo("settings-sync:seal-marks"),
     );
   }
@@ -171,7 +172,7 @@ void i18nReady.then(async () => {
   // auxiliary or compose window. A full window shows a vault of its own and
   // registers its own handler over this one (AppShell).
   if (!isOwnerWindow) {
-    const { forwardNoteLinksToCentralWindow } = await import("./services/noteLinkReceiver");
+    const { forwardNoteLinksToCentralWindow } = await loadPart(() => import("./services/noteLinkReceiver"));
     forwardNoteLinksToCentralWindow();
   }
 
@@ -179,8 +180,8 @@ void i18nReady.then(async () => {
     // The quick-capture window of the global shortcut (plan Journal, J7): one
     // field, no vault, no providers — it opens while the user is somewhere else
     // and has to be there at once. What it captures travels the bus.
-    const { QuickCaptureApp } = await import("./QuickCaptureApp");
-    const { installAppearanceSync } = await import("./services/appearanceSync");
+    const { QuickCaptureApp } = await loadPart(() => import("./QuickCaptureApp"));
+    const { installAppearanceSync } = await loadPart(() => import("./services/appearanceSync"));
     void installAppearanceSync().catch(() => {
       /* no bus: nothing to follow */
     });
@@ -205,11 +206,11 @@ void i18nReady.then(async () => {
     // nothing else. Both run in the same client mode; only what they SHOW
     // differs.
     const Shell = windowParams.role === "full"
-      ? (await import("./FullApp")).FullApp
-      : (await import("./AuxApp")).AuxApp;
+      ? (await loadPart(() => import("./FullApp"))).FullApp
+      : (await loadPart(() => import("./AuxApp"))).AuxApp;
     // Theme/density/font/zoom changes happen in the central window's settings;
     // this keeps the look of this window in step with them.
-    const { installAppearanceSync } = await import("./services/appearanceSync");
+    const { installAppearanceSync } = await loadPart(() => import("./services/appearanceSync"));
     void installAppearanceSync().catch(() => {
       /* no bus: nothing to follow */
     });

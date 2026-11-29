@@ -4,6 +4,7 @@ import { windowsStillHoldingWork } from "./windowManager";
 import { askHeldWork, holdsUnsavedWork } from "./windowCloseGuard";
 import { toast } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The windows' part of the way out (A7, A2, A3).
@@ -75,7 +76,7 @@ function askHereThenQuit(): void {
     .then(async (mayGo) => {
       if (!mayGo) return;
       letGo = true;
-      const { exit } = await import("@tauri-apps/plugin-process");
+      const { exit } = await loadPart(() => import("@tauri-apps/plugin-process"));
       await exit(0);
     })
     .catch(() => {
@@ -146,7 +147,7 @@ function tellIfLastWayOutWasCut(invoke: (cmd: string) => Promise<unknown>): void
 
 /** Installed once in the central window; the returned function takes the listener out. */
 export async function installLeaveFlush(): Promise<() => void> {
-  const [{ listen }, { invoke }] = await Promise.all([import("@tauri-apps/api/event"), import("@tauri-apps/api/core")]);
+  const [{ listen }, { invoke }] = await Promise.all([loadPart(() => import("@tauri-apps/api/event")), loadPart(() => import("@tauri-apps/api/core"))]);
   const unlisten = await listen<{ mayStay?: boolean } | null>("plainva-leaving", (event) => {
     const mayStay = event?.payload?.mayStay !== false;
     void leaveOrStay(mayStay, () => invoke("leave_mark_cut"))

@@ -36,6 +36,7 @@ import { currentWindowParams } from "./windowContext";
 import { keptForAWhile } from "./keptForAWhile";
 import { SnapshotBeforeDeleteError, isSnapshotBeforeDeleteError } from "@plainva/core";
 import type { CommentOperation, CommentOperationInput, CommentOperationPhase, CommentPostInput } from "@plainva/core";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /** Label of the window that owns the services. Tauri's own default label. */
 export const OWNER_LABEL = "main";
@@ -1140,8 +1141,8 @@ export function createWindowBus(
  */
 export async function createTauriTransport(): Promise<BusTransport> {
   const [{ emit, emitTo, listen }, { getCurrentWindow }] = await Promise.all([
-    import("@tauri-apps/api/event"),
-    import("@tauri-apps/api/window"),
+    loadPart(() => import("@tauri-apps/api/event")),
+    loadPart(() => import("@tauri-apps/api/window")),
   ]);
   const label = getCurrentWindow().label;
   return {

@@ -7,7 +7,7 @@ import { EditorState } from "@codemirror/state";
 import { AreaBoundary, emojiColonCompletionSource, errorText, isPartLoadFailure, lazyPart, PART_LOAD_TIMEOUT_MS, PartLoadError, toast } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { loadSuggestionDiff } from "../../../packages/ui/src/components/suggestMode";
-import { loadSyncXmlTargets, requireSyncXmlTargets } from "./services/syncXmlTargetsLoad";
+import { loadSyncXmlTargets, needsSyncXmlTargets, requireSyncXmlTargets } from "./services/syncXmlTargetsLoad";
 
 /**
  * Each way B1b loads on demand, when its load fails and when it hangs (review of B1b, round 1, M-2): the emoji
@@ -81,6 +81,14 @@ describe("the S3 and WebDAV targets at a vault's open", () => {
     const error = await pending;
     expect(error).toBeInstanceOf(PartLoadError);
     expect((error as PartLoadError).reason).toBe("timeout");
+  });
+
+  it("are needed by a vault that is ready to sync through S3 or WebDAV, and by no other", () => {
+    expect.hasAssertions();
+    expect(needsSyncXmlTargets({ s3Ready: true, s3Creds: {}, webdavReady: false, webdavUrl: null })).toBe(true);
+    expect(needsSyncXmlTargets({ s3Ready: false, s3Creds: null, webdavReady: true, webdavUrl: "https://dav.example/" })).toBe(true);
+    expect(needsSyncXmlTargets({ s3Ready: true, s3Creds: null, webdavReady: true, webdavUrl: "" })).toBe(false);
+    expect(needsSyncXmlTargets({ s3Ready: false, s3Creds: {}, webdavReady: false, webdavUrl: "https://dav.example/" })).toBe(false);
   });
 
   it("a vault that syncs through one never goes on without its target", () => {

@@ -5,6 +5,7 @@ import i18n from "@plainva/ui/i18n";
 import { appConfirm } from "./appDialogs";
 import { isOwnerWindow } from "./windowContext";
 import { vaultLabel } from "./vaultNames";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Note links on the desktop (F2, ADR 0037).
@@ -25,7 +26,7 @@ const ARRIVED_EVENT = "plainva-note-link";
 
 async function takeArrived(): Promise<void> {
   try {
-    const { invoke } = await import("@tauri-apps/api/core");
+    const { invoke } = await loadPart(() => import("@tauri-apps/api/core"));
     const urls = await invoke<string[]>("note_links_take");
     for (const url of urls) deliverNoteLink(url);
   } catch {
@@ -41,7 +42,7 @@ export function listenForSystemNoteLinks(): void {
   listening = true;
   void (async () => {
     try {
-      const { listen } = await import("@tauri-apps/api/event");
+      const { listen } = await loadPart(() => import("@tauri-apps/api/event"));
       await listen(ARRIVED_EVENT, () => void takeArrived());
     } catch {
       /* no Rust side */
@@ -61,7 +62,7 @@ async function bringForward(): Promise<void> {
     // The same means the second launch of the app uses (the single-instance
     // callback in src-tauri/src/lib.rs): the Rust side unminimizes, shows and
     // focuses the central window in one call.
-    const { invoke } = await import("@tauri-apps/api/core");
+    const { invoke } = await loadPart(() => import("@tauri-apps/api/core"));
     await invoke("note_link_bring_forward");
   } catch {
     // The browser of the E2E suite: there is no window to bring.
@@ -71,7 +72,7 @@ async function bringForward(): Promise<void> {
 /** In an auxiliary, compose or capture window: a clicked note link opens in the central window. */
 export function forwardNoteLinksToCentralWindow(): () => void {
   return setNoteLinkHandler((url) => {
-    void import("@tauri-apps/api/core")
+    void loadPart(() => import("@tauri-apps/api/core"))
       .then(({ invoke }) => invoke("note_link_forward", { url }))
       .catch(() => undefined);
   });

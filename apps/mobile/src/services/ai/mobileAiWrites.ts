@@ -39,6 +39,7 @@ import { configuredNoteType } from "../newNote";
 import { providerListLabel, sendTaskToProviderList } from "../pim/taskToProvider";
 import { phoneTemplateVault } from "../templateVault";
 import { noteSaver, vaultOps, vaultTextFiles, type MobileVault } from "../vaultService";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * What the phone does for the assistant's writing tools (plan KI-Harness P5).
@@ -146,13 +147,13 @@ export function mobileDirectWrites(vault: MobileVault): DirectWriteFiles {
 }
 
 async function mailConnected(): Promise<boolean> {
-  const { listMobileMailAccounts } = await import("../mail/mailRuntime");
+  const { listMobileMailAccounts } = await loadPart(() => import("../mail/mailRuntime"));
   return (await listMobileMailAccounts()).length > 0;
 }
 
 /** The calendars the phone's event editor offers for a new appointment — the device's own among them. */
 async function calendarWritable(): Promise<boolean> {
-  const { writablePimCalendarOptions } = await import("../pim/pimService");
+  const { writablePimCalendarOptions } = await loadPart(() => import("../pim/pimService"));
   return (await writablePimCalendarOptions()).length > 0;
 }
 

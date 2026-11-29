@@ -257,7 +257,7 @@ type EmojiCatalog = typeof import("./emojiData");
  * `load` is the catalog's chunk (a test hands another). The catalog is kept once it is there; a load that fails or
  * does not arrive in time (`loadPart`) is let go, so the next `:name` tries again.
  */
-export function emojiColonCompletionSource(load: () => Promise<EmojiCatalog> = () => import("./emojiData")) {
+export function emojiColonCompletionSource(load: () => Promise<EmojiCatalog> = () => loadPart(() => import("./emojiData"))) {
   let emojiCatalog: EmojiCatalog | null = null;
   let emojiLoading: Promise<EmojiCatalog | null> | null = null;
   const loadEmojiCatalog = (): Promise<EmojiCatalog | null> => {

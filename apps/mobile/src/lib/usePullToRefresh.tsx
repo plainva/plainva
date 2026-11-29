@@ -3,6 +3,7 @@ import { indexFailureSaid, toast } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { haptics } from "../services/haptics";
 import { getSyncStatus, subscribeSyncStatus, syncNow } from "../services/syncService";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Pull-to-refresh on the list screens (R3.8, decision E6): an overscroll at
@@ -49,7 +50,7 @@ export async function refreshVaultAction(opts: { rereadLocal?: boolean } = {}): 
     try {
       // Loaded on use, like the lifecycle hooks do: the gesture module stays
       // free of the vault runtime's native plugins.
-      const { rereadVault } = await import("../services/vaultService");
+      const { rereadVault } = await loadPart(() => import("../services/vaultService"));
       await rereadVault();
     } catch (e) {
       // A failed read must not wedge the indicator; the sync still runs. It is

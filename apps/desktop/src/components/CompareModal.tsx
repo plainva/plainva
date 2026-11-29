@@ -30,6 +30,7 @@ import { EditorView } from "@codemirror/view";
 import { VersionHistoryService, assertComparisonUnchanged, classifyTaskNotes, displacedTaskPath, editorTextOf, fileVersionOfBytes, isNotTextFileError, seeConflictCopy, separateTaskConflict, settleConflictCopy, settleConflictText, utf8TextOf, writeFileVersion, type ConflictCopySight, type FileVersion } from "@plainva/core";
 import { useVault } from "../contexts/VaultContext";
 import { requestSaveFlush } from "../services/saveFlush";
+import { loadPart } from "@plainva/ui/partLoad";
 
 // The image list lives in @plainva/ui (S42): three copies of the same seven
 // extensions is how a format ends up viewable in one place and not another.
@@ -670,10 +671,10 @@ export const CompareModal: React.FC<{
             const transferPath = comparisonPath(path, selected.backupPath, orphan);
             void (async () => {
               if (isOwnerWindow()) {
-                const { openOrFocusContent } = await import("../services/windowManager");
+                const { openOrFocusContent } = await loadPart(() => import("../services/windowManager"));
                 await openOrFocusContent({ vaultPath, path: transferPath, newWindow: true, title: `${t("compare.title")} · ${basename}` });
               } else {
-                const { getWindowBus } = await import("../services/windowBus");
+                const { getWindowBus } = await loadPart(() => import("../services/windowBus"));
                 await (await getWindowBus()).request("open-content", { path: transferPath, newWindow: true, from: currentWindowParams().label ?? undefined }, { vaultPath });
               }
               onClose();

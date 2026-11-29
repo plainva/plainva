@@ -1,6 +1,6 @@
 import { afterTaskSyncResume, clearPinboardCache, confirmationEndpoint, decideHeldFolder, encryptedRemoteFactFor, encryptedRemoteFilePorts, filesRunState, heldFolderMessageKey, holdBackStartersAtFirstListing, markEncryptedRemoteDeparted, markEncryptedRemoteJoined, plainWorkspaceListed, sayFirstSyncConflictCopies, settingsOnlyFolderCheck, filesStoppedStatus, InlineSuggestProvider, rootCreationAllowed, syncStateBindingFor, workspaceDeparture, type EncryptedRemoteFact } from "@plainva/ui";
 import { countWrites, uncounted } from "../services/inflightWrites";
-import { errorText, isStepNoticeError, loadPart, reportBackground, reportingTo, waitForClosingVault, type SyncStateBinding, reportTaskListsBlocked, resetTaskDbHint, taskSyncHasNews, parseFolderTemplateRules, parseTypeTemplateRules, templateNotesOf, followTemplateNotes, type TemplateNoteSettings } from "@plainva/ui";
+import { errorText, isStepNoticeError, reportBackground, reportingTo, waitForClosingVault, type SyncStateBinding, reportTaskListsBlocked, resetTaskDbHint, taskSyncHasNews, parseFolderTemplateRules, parseTypeTemplateRules, templateNotesOf, followTemplateNotes, type TemplateNoteSettings } from "@plainva/ui";
 import { FEATURES_SAVED_EVENT, featuresSavedFor } from "../services/vaultFeaturesRelay";
 import { indexDatabaseFailureKind, indexDatabaseFailureMessage, indexDatabaseRebuildOffered, indexDatabaseWorkspace, type IndexDatabaseFailureKind, type IndexDatabaseWorkspace } from "@plainva/ui";
 import { CLOUD_ACCOUNTS_EVENT } from "../services/cloudAccounts";
@@ -86,7 +86,7 @@ import { saveConnectionState } from "../services/encryptionManifest";
 import { workspaceActivationStore } from "../services/workspaceActivationStore";
 import type { PreparedPersonalWorkspace } from "../services/workspaceSecurity/workspaceLifecycle";
 import { workspaceProviderName } from "../services/workspaceSecurity/workspaceProvider";
-const workspaceLifecycle = () => import("../services/workspaceSecurity/workspaceLifecycle");
+const workspaceLifecycle = () => loadPart(() => import("../services/workspaceSecurity/workspaceLifecycle"));
 import { WORKSPACE_MINIMUM_CLIENT_VERSION, changeWorkspaceFallbackPassphrase, clearPublicationRuntimes, clearWorkspaceRuntime, persistPublicationRuntime, readPublicationRuntime, describeWorkspaceKeyStorage, getWorkspaceSecurityStatus, readWorkspaceRuntime, beginWorkspaceLock, lockWorkspaceRuntime, persistWorkspaceRuntime, saveWorkspaceSecurityStatus, unlockWorkspaceRuntime, updateWorkspaceRuntime, type WorkspaceKeyStorage, type WorkspaceSecurityPublicStatus } from "../services/workspaceSecurity/workspaceKeychain";
 import { WORKSPACE_KEY_BUNDLE_MISSING } from "../services/workspaceSecurity/workspaceClosed";
 import { beginWorkspaceJoin as beginWorkspaceJoinFlow, cancelWorkspaceJoin, completeWorkspaceJoin, detectRemoteWorkspace, hasPendingWorkspaceJoin, type PendingJoin, type WorkspaceInvite } from "../services/workspaceSecurity/workspacePairing";
@@ -122,7 +122,8 @@ import {
   resolveTaskDeletion,
   type TaskDeletionOrder,
 } from "../services/pim/taskDeletion";
-import { loadSyncXmlTargets, requireSyncXmlTargets } from "../services/syncXmlTargetsLoad";
+import { loadSyncXmlTargets, needsSyncXmlTargets, requireSyncXmlTargets } from "../services/syncXmlTargetsLoad";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /** Provider ids match the settings form selection (SettingsModal/Splash deep link). */
 export type SyncProviderId = "webdav" | "drive" | "onedrive" | "dropbox" | "s3";
@@ -1049,7 +1050,7 @@ export const VaultProvider: React.FC<{
       const webdavReady = !filesStopped && fileAccess.ready.webdav;
       // S3 and WebDAV read their listings as XML (about 100 KB with the parser): their module loads only for a vault that
       // uses one — here, with the open's other modules and before any check of its abort (package B1b).
-      const xmlTargets = await loadSyncXmlTargets(Boolean((s3Ready && s3Creds) || (webdavReady && webdavCreds?.url)));
+      const xmlTargets = await loadSyncXmlTargets(needsSyncXmlTargets({ s3Ready, s3Creds, webdavReady, webdavUrl: webdavCreds?.url }));
       /**
        * A provider IS configured for this vault, but nothing can open it.
        * Without saying so the load ended as plain "idle" with no provider: the
@@ -1678,7 +1679,7 @@ export const VaultProvider: React.FC<{
               // the warm full-index pass right above. A COLD open still blocks with
               // a determinate splash bar so the encrypted setup shows progress.
               const startEncryptedWorkspace = async (signal: AbortSignal = currentAbortSignal): Promise<EncryptedWorkspaceWorker | null> => {
-                const { perfMeasure } = await import("../services/perfMetrics");
+                const { perfMeasure } = await loadPart(() => import("../services/perfMetrics"));
                 await perfMeasure("encrypted workspace reconcile (open)", () =>
                   workspace.initializePersonalWorkspaceMigration({
                     store: objectStore,

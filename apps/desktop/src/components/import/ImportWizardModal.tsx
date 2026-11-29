@@ -17,6 +17,7 @@ import { scaffoldVaultTemplate, isVaultFolderEmpty } from '../../services/vaultT
 import { buildImportLabels } from '@plainva/ui';
 import { extractArchive, discardExtractedArchive, readFolderAsFiles, type ExtractedArchive } from '../../services/importArchive';
 import { vaultFolderLabel } from '../../services/vaultNames';
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Above this many notes, indexing and the first sync are a noticeable wait.
@@ -214,7 +215,7 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({ targetVaul
     clearExtracted();
     let selectionMade = false;
     try {
-      const { open: openDialog } = await import('@tauri-apps/plugin-dialog');
+      const { open: openDialog } = await loadPart(() => import('@tauri-apps/plugin-dialog'));
       const res: unknown = await openDialog({
         multiple: mode === 'files',
         directory: mode === 'folder',
@@ -258,7 +259,7 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({ targetVaul
   const handleOpenExistingVault = async () => {
     setErrorMsg('');
     try {
-      const { open: openDialog } = await import('@tauri-apps/plugin-dialog');
+      const { open: openDialog } = await loadPart(() => import('@tauri-apps/plugin-dialog'));
       const res: unknown = await openDialog({ directory: true, multiple: false });
       if (typeof res === 'string' && res) {
         // Left where it is (a message with unsaved input was kept, or the
@@ -275,7 +276,7 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({ targetVaul
   const handleSelectNewVaultFolder = async () => {
     setErrorMsg('');
     try {
-      const { open: openDialog } = await import('@tauri-apps/plugin-dialog');
+      const { open: openDialog } = await loadPart(() => import('@tauri-apps/plugin-dialog'));
       const res: unknown = await openDialog({ directory: true, multiple: false });
       if (typeof res === 'string' && res) setNewVaultPath(res);
     } catch (e) {
@@ -398,7 +399,7 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({ targetVaul
           }
         } else {
           try {
-            const { readTextFile, stat } = await import('@tauri-apps/plugin-fs');
+            const { readTextFile, stat } = await loadPart(() => import('@tauri-apps/plugin-fs'));
             const text = await readTextFile(f.path);
             // The file's own date is the only timestamp a plain selection has;
             // for a Markdown folder it is exactly the note's date.
@@ -464,7 +465,7 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({ targetVaul
           for (const archive of extractedRef.current.values()) {
             if (archive.readSourceBytes && sourcePath.startsWith(`${archive.root}/@`)) return await archive.readSourceBytes(sourcePath);
           }
-          const { readFile } = await import('@tauri-apps/plugin-fs');
+          const { readFile } = await loadPart(() => import('@tauri-apps/plugin-fs'));
           return await readFile(sourcePath);
         } catch {
           return null;
@@ -499,7 +500,7 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({ targetVaul
 
   const resolveHttpFetch = async (): Promise<typeof fetch> => {
     try {
-      const tauriHttp = await import('@tauri-apps/plugin-http');
+      const tauriHttp = await loadPart(() => import('@tauri-apps/plugin-http'));
       if (typeof tauriHttp.fetch === 'function') return tauriHttp.fetch as typeof fetch;
     } catch {
       // Not running under Tauri — the plain fetch is fine in the browser shell.

@@ -1538,7 +1538,7 @@ recorded anew; CI's and a machine's run agree to the byte for "shortly after".
 
 **Every language but English loads its locale file on top of the English one**, which stays as the fallback: German
 adds 465 942 bytes (and date-fns' German locale, 7 517), so a German desktop loads 2.23 MB shortly after the start
-and a German phone 1.42 MB. The gate measures English, the cheapest case; the other languages' files differ in size.
+(1 753 318 + 473 459) and a German phone 1.48 MB (1 002 222 + 473 459, with the context sheet loaded ahead). The gate measures English, the cheapest case; the other languages' files differ in size.
 
 **How it was measured.** A build with a plugin that dumps each chunk's modules and the static module graph, then the
 dominator tree of the start's modules from `main.tsx`: a module's "retained" size is what would leave the start if
@@ -1590,11 +1590,38 @@ own), the vault, index and query service; on the desktop the right column's sect
 calendar ~45 KB source) and the settings profile (~110 KB with the account repair); on the phone the encrypted
 workspace's lock and runtime (`mobileWorkspaceSecurity.ts` without the migration, ~150 KB).
 
-**A load that fails or hangs** (the rest of L5). Every component loaded on demand goes through `lazyPart`, and it
-through `loadPart` (`packages/ui/src/lib/partLoad.ts`): a load that has not settled after 20 s
-(`PART_LOAD_TIMEOUT_MS`) fails, and a failed one is a `PartLoadError`. The part's own `AreaBoundary` shows either as "This area
-could not be loaded" with its reload (never the app-wide boundary); `errorText` says the same sentence for a `PartLoadError` and for the browsers'
-own messages ("Failed to fetch dynamically imported module …"), so a load that did not go through `loadPart` is
-still said in the app's words. The suggestion mode's word diff loads through it, so a send that waits for it ends.
-The desktop's 40 components behind React's bare `lazy` — which kept a failed load for ever — are `deferredPart`s now,
-as the phone's were; `apps/desktop/src/partLoad.test.tsx` fails on any `lazy(` in the sources.
+**A load that fails or hangs** (the rest of L5). Every dynamic import of both shells and the shared UI goes through
+`loadPart` (`packages/ui/src/lib/partLoad.ts`, imported as `@plainva/ui/partLoad`): a load that has not settled after
+20 s (`PART_LOAD_TIMEOUT_MS`) fails, and a failed one is a `PartLoadError`. `errorText` says the app's sentence ("A part
+of Plainva could not be loaded …") for a `PartLoadError` and for the browsers' own messages ("Failed to fetch
+dynamically imported module …"). The guard `apps/desktop/src/awaitedImports.test.ts` reads every `import(…)` with the
+build's parser, in any form (awaited, `.then`, `Promise.all`, a helper, `void`), and fails on one outside `loadPart`,
+`lazyPart` or `deferredPart`; its only exceptions are the core's (no UI, no `loadPart`): the link resolver of a query
+(a read) and the Node adapter of the tests. A package entry keeps its `const { … } = await import(…)` form inside
+`loadPart(async () => { … })`, so the build still points it at the defining modules.
+
+**Where a load failure is drawn.** A component loaded on demand (`lazyPart`, `deferredPart`) below an `AreaBoundary`
+hands its load failure to that boundary, with the surface's size and way out: a dialog closes with Escape and opens
+anew, a tab offers "close tab", a quiet host only toasts — as on `main`, where the bare `React.lazy` threw to it. Only a
+part with no boundary above it draws the failure itself, as a section ("This area could not be loaded", "Reload it …").
+A failed load is let go by the boundary that showed it (`releaseShownLoadFailure`, after React's own retry), so the
+reload or the surface opened anew loads again. The mail composer and the splash screen's index rebuild have their own
+boundaries; every React root of its own (the editor's embeds and `tasks` blocks, in both shells) draws one for any
+error (`apps/mobile/src/areaBoundaryCoverage.test.ts`). The desktop's 40 components behind React's bare `lazy` are
+`deferredPart`s, as the phone's were; `apps/desktop/src/partLoad.test.tsx` fails on any `lazy(`.
+
+**What the bound costs.** Bringing every dynamic import under `loadPart` (review of B1b, round 2) added the wrapper
+and the import of `@plainva/ui/partLoad` to 111 modules: the desktop start grew from 3 880 691 to 3 891 051 bytes, the
+phone's from 4 075 009 to 4 093 424 (start and shortly after together still fall against `main`: desktop
+5 678 550 → 5 644 369, phone 5 394 432 → 5 095 646, before CI's own measurement).
+
+**A timeout or a load failure on a write takes nothing away** (review of B1b, round 2). A save writes the note even
+when the draft journal's module does not load; an entry that cannot be cleared after the write stays for the next
+save, and is no "not saved". A tab move whose journal does not load fails, and the tab stays editable where it was.
+Forgetting a vault keeps the index database when the key step failed (the publication ids live in it), with the
+runtime slot cleared all the same. A tick from the phone's widget whose module did not load stays in the queue, with
+the snapshot it was made on, and the app says so. An intent whose module fails before it writes waits; one that fails
+after its task note exists is done (a second try would make a second note), and says so. A refused mail whose window
+does not load stays held. The update does not install. The editor's save error and the send queue's notice go through
+`errorText`. Each way is tested for "fails" and "hangs" (`editorSaveRecovery`, `editorTabCapture`, `vaultForgetLoad`,
+`widgetService`, `intentService`, `internalFiles`, `appUpdate`, `sendQueueNotice`, `loadPaths`).

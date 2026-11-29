@@ -5,6 +5,7 @@ let stopCreatedEventWatch: (() => void) | null = null;
 let clearCreatedEvents: (() => void) | null = null;
 import { startTaskSyncRuntime, stopTaskSyncRuntime, runMobileTaskSync, runMobileEntryEventSync, markPimDataChanged } from "./taskSyncRuntime";
 import type { MobileVault } from "../vaultService";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The phone's PIM runtime (calendar and tasks): one cache repository and one
@@ -126,7 +127,7 @@ export async function startPimRuntime(vault: MobileVault, wiring: PimRuntimeWiri
       // appointments — so it is also the moment its reminders can go stale
       // (S10). Lazily imported so the notification plugin never loads for a
       // vault without a calendar.
-      void import("../reminderScheduler").then((m) => m.rescheduleReminders()).catch(() => {});
+      void loadPart(() => import("../reminderScheduler")).then((m) => m.rescheduleReminders()).catch(() => {});
     },
     onStatusChange: (status: PimStatus, message?: string) => {
       setPimState({ status: status === "syncing" ? "syncing" : status === "error" ? "error" : "idle", message: message ?? null });
@@ -164,7 +165,7 @@ export async function startPimRuntime(vault: MobileVault, wiring: PimRuntimeWiri
   }
   // Boot: the OS may hold reminders from a previous run whose appointments have
   // since moved or gone. Rebuilt from what the cache holds right now.
-  void import("../reminderScheduler").then((m) => m.rescheduleReminders()).catch(() => {});
+  void loadPart(() => import("../reminderScheduler")).then((m) => m.rescheduleReminders()).catch(() => {});
   // And tell the surfaces that the cache is readable NOW.
   //
   // A screen asks once when it mounts, and `listPimEvents`/`listPimCalendars`
@@ -256,7 +257,7 @@ export function pimForegroundSync(now: number = Date.now()): void {
   // The clock moved on even when the cycle finds nothing new: the rolling
   // reminder window slid, and the OS may have dropped what was scheduled. A
   // quiet cycle fires no `onDataChanged`, so this cannot wait for one.
-  void import("../reminderScheduler").then((m) => m.rescheduleReminders()).catch(() => {});
+  void loadPart(() => import("../reminderScheduler")).then((m) => m.rescheduleReminders()).catch(() => {});
 }
 
 /** Test seam: lets a suite start from a known throttle state. */

@@ -28,6 +28,7 @@ import { accountSecretKey, getAccountToken, isAccountSignInOwed } from "./accoun
 import { loadCloudAccounts, saveCloudAccounts } from "./cloudAccountsStore";
 import { getPimCredentials, pimSecretKey } from "./pim/pimCredentials";
 import { filesViaBrokerToken, readStoredProvider, resolveMobileFileAccess } from "./fileSyncAccess";
+import { loadPart } from "@plainva/ui/partLoad";
 
 export const accountRepairJournalKey = (vaultId: string) => `accountRepairJournalMobile_${vaultId}`;
 export const accountRepairNeedsKey = (vaultId: string) => `accountRepairNeedsMobile_${vaultId}`;
@@ -157,7 +158,7 @@ export async function guideMobileAccountRepair(
 ): Promise<GuidedAccountRepairResult> {
   // Dynamic to avoid the vaultService -> mobileSettingsSync -> accountRepair
   // bootstrap cycle; this path is reached only from the already-mounted UI.
-  const vault = await (await import("./vaultService")).getMobileVault();
+  const vault = await (await loadPart(() => import("./vaultService"))).getMobileVault();
   const db = vault.vaultId === vaultId ? vault.db : null;
   const resources = await mobileCleanupResources(vaultId, db);
   await recoverAccountRepairCleanup(resources);

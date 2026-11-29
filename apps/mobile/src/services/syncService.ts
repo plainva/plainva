@@ -7,7 +7,7 @@ import type { DeletionJournal, DriveSyncTarget, SettingsOnlySync, SyncWorker } f
 let syncModulesLoaded: typeof import("./syncModules") | null = null;
 const syncModules = async () => (syncModulesLoaded ??= await loadPart(() => import("./syncModules")));
 let workspaceModuleLoaded: typeof import("@plainva/core/workspace") | null = null;
-const workspaceModule = async () => (workspaceModuleLoaded ??= await import("@plainva/core/workspace"));
+const workspaceModule = async () => (workspaceModuleLoaded ??= await loadPart(() => import("@plainva/core/workspace")));
 import {
   type ISyncTarget,
   type NameCollision,
@@ -19,7 +19,7 @@ import {
   DRIVE_DEFAULT_SCOPE,
 } from "@plainva/core";
 import type { WorkspaceObjectStore } from "@plainva/core/workspace";
-import { assertEndpointConfirmedIn, isStepNoticeError, StepNoticeError, stepInterrupted, stepNotRun, waitForClosingSyncPlace, waitWithDeadline, confirmEndpointsIn, isEndpointConfirmedIn, connectionErrorText, formatListingReport, sayFirstSyncConflictCopies, logDiagnostic, getPlatformServices, type CloudAccountRecord, scaffoldVaultTemplate, toast, type VaultTemplateDefinition, type ServiceConnectionContext, ServiceCheckError, isServiceOff, bindSyncState, rootCreationAllowed, syncStateBindingFor, vaultSyncedBefore, type SyncStateBinding, type SyncStateBindingDecision, decideHeldFolder, encryptedRemoteFactFor, encryptedRemoteRetryDelay, encryptedRemoteSettingsPorts, heldFolderMessageKey, markEncryptedRemoteJoined, plainWorkspaceListed, settingsOnlyFolderCheck, workspaceDeparture, type EncryptedRemotePorts, reportingTo, loadPart } from "@plainva/ui";
+import { assertEndpointConfirmedIn, isStepNoticeError, StepNoticeError, stepInterrupted, stepNotRun, waitForClosingSyncPlace, waitWithDeadline, confirmEndpointsIn, isEndpointConfirmedIn, connectionErrorText, formatListingReport, sayFirstSyncConflictCopies, logDiagnostic, getPlatformServices, type CloudAccountRecord, scaffoldVaultTemplate, toast, type VaultTemplateDefinition, type ServiceConnectionContext, ServiceCheckError, isServiceOff, bindSyncState, rootCreationAllowed, syncStateBindingFor, vaultSyncedBefore, type SyncStateBinding, type SyncStateBindingDecision, decideHeldFolder, encryptedRemoteFactFor, encryptedRemoteRetryDelay, encryptedRemoteSettingsPorts, heldFolderMessageKey, markEncryptedRemoteJoined, plainWorkspaceListed, settingsOnlyFolderCheck, workspaceDeparture, type EncryptedRemotePorts, reportingTo } from "@plainva/ui";
 import { assertEmptyRemoteVault, firstPullFailedAfter, isFirstPullPending as isCoreFirstPullPending } from "@plainva/core";
 import { syncProviderSlot, type MobileSyncProvider } from "./syncSlot";
 import type { StoredAccountToken } from "@plainva/ui";
@@ -67,6 +67,7 @@ import {
   newVaultId,
   updateVault,
 } from "./vaultRegistry";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Mobile sync bootstrap (M3), mirroring the desktop wiring: the engine
@@ -525,7 +526,7 @@ async function settleCancelledStart(v: MobileVault): Promise<void> {
 
 /** Files switched off for the vault (plan "Verbinden", E3) - on every device, carried in the settings profile. */
 async function filesOffForVault(vaultId: string): Promise<boolean> {
-  const { loadCloudAccounts } = await import("./cloudAccountsStore");
+  const { loadCloudAccounts } = await loadPart(() => import("./cloudAccountsStore"));
   return (await loadCloudAccounts(vaultId).catch(() => [])).some((record) => record.services.files && isServiceOff(record, "files"));
 }
 
@@ -601,7 +602,7 @@ let filesSwitchWatched = false;
 function watchFilesSwitch(): void {
   if (filesSwitchWatched || typeof window === "undefined") return;
   filesSwitchWatched = true;
-  void import("./cloudAccountsStore").then(({ CLOUD_ACCOUNTS_EVENT }) => {
+  void loadPart(() => import("./cloudAccountsStore")).then(({ CLOUD_ACCOUNTS_EVENT }) => {
     window.addEventListener(CLOUD_ACCOUNTS_EVENT, () => {
       void followFilesSwitch().catch((e) => console.error("[sync] following the files switch failed", e));
     });
@@ -676,7 +677,7 @@ export async function connectProvider(
   adopt?: VaultSignInAdopter,
 ): Promise<void> {
   if (!syncPossible(v)) throw new Error("sync requires the native SQLite queue");
-  const { connectionContextFor } = await import("./connectQueue");
+  const { connectionContextFor } = await loadPart(() => import("./connectQueue"));
   const context = selectedContext ?? await connectionContextFor("files");
   if (context?.runId) {
     const { connectAccountFiles } = await loadPart(() => import("./accountVaultTransfer"));
@@ -1073,7 +1074,7 @@ async function markMobileSyncedBefore(vaultId: string): Promise<void> {
 }
 
 async function loadVaultCloudAccounts(vaultId: string): Promise<CloudAccountRecord[]> {
-  const { loadCloudAccounts } = await import("./cloudAccountsStore");
+  const { loadCloudAccounts } = await loadPart(() => import("./cloudAccountsStore"));
   return loadCloudAccounts(vaultId).catch(() => []);
 }
 

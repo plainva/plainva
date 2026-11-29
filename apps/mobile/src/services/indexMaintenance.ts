@@ -2,6 +2,7 @@ import { errorText, indexDatabaseFailureKind, indexFailureSaid, toast } from "@p
 import i18n from "@plainva/ui/i18n";
 import { mConfirm } from "./mobileDialogs";
 import type { MobileVault } from "./vaultService";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Reads every file of the vault again, and says how it went.
@@ -20,7 +21,7 @@ import type { MobileVault } from "./vaultService";
  */
 export async function rebuildVaultIndex(
   vault: Pick<MobileVault, "indexer"> & { isEncryptedWorkspace?: boolean },
-  rebuildDatabase: () => Promise<boolean> = async () => (await import("./vaultService")).rebuildOpenMobileIndexDatabase(),
+  rebuildDatabase: () => Promise<boolean> = async () => (await loadPart(() => import("./vaultService"))).rebuildOpenMobileIndexDatabase(),
 ): Promise<boolean> {
   try {
     if (!vault.indexer) throw new Error("no indexer");

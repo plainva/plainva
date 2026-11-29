@@ -1,7 +1,8 @@
 import { sameStoredValue, trimEndChars } from "@plainva/core";
 import { settleBeforeTransfer } from "./endpointConfirmationSettle";
 import { commitVaultTransfer, planVaultTransfer, PimCacheRepository, refreshDriveAccessToken, refreshOneDriveAccessToken, refreshDropboxAccessToken, type ISyncTarget } from "@plainva/core";
-import { assertConnectionIdentity, confirmationEndpoint, confirmEndpointsIn, isEndpointConfirmedIn, mailboxEndpoints, encryptedRemoteSettingsPorts, getPlatformServices, markEncryptedRemote, starterFilesToHoldBack, parseGoogleUserInfo, parseMicrosoftMe, verifiedProviderIdentityKey, type CloudAccountRecord, type ServiceConnectionContext, type VerifiedProviderIdentity, loadPart } from "@plainva/ui";
+import { assertConnectionIdentity, confirmationEndpoint, confirmEndpointsIn, isEndpointConfirmedIn, mailboxEndpoints, encryptedRemoteSettingsPorts, getPlatformServices, markEncryptedRemote, starterFilesToHoldBack, parseGoogleUserInfo, parseMicrosoftMe, verifiedProviderIdentityKey, type CloudAccountRecord, type ServiceConnectionContext, type VerifiedProviderIdentity } from "@plainva/ui";
+import { loadPart } from "@plainva/ui/partLoad";
 import { storedProviderEndpoint } from "./fileSyncAccess";
 import { getMailPassword, getMailRefreshToken, listMailAccounts, mailAccountKind, saveMailAccount, saveMicrosoftMailAccount } from "@plainva/ui/mail";
 import { CapacitorVaultAdapter } from "../adapters/CapacitorVaultAdapter";

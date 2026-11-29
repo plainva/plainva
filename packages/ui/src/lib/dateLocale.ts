@@ -1,4 +1,5 @@
 import type { Locale } from "date-fns";
+import { loadPart } from "./partLoad";
 
 /**
  * The date-fns locale that belongs to the current app language.
@@ -22,15 +23,15 @@ import type { Locale } from "date-fns";
 /** App language code → date-fns locale. One literal import per entry, because
  *  a computed specifier cannot be statically analysed by the bundler. */
 const LOADERS: Record<string, () => Promise<Locale>> = {
-  de: () => import("date-fns/locale/de").then((m) => m.de),
-  fr: () => import("date-fns/locale/fr").then((m) => m.fr),
-  es: () => import("date-fns/locale/es").then((m) => m.es),
-  "pt-BR": () => import("date-fns/locale/pt-BR").then((m) => m.ptBR),
-  it: () => import("date-fns/locale/it").then((m) => m.it),
-  nl: () => import("date-fns/locale/nl").then((m) => m.nl),
-  pl: () => import("date-fns/locale/pl").then((m) => m.pl),
-  "zh-CN": () => import("date-fns/locale/zh-CN").then((m) => m.zhCN),
-  ja: () => import("date-fns/locale/ja").then((m) => m.ja),
+  de: () => loadPart(() => import("date-fns/locale/de")).then((m) => m.de),
+  fr: () => loadPart(() => import("date-fns/locale/fr")).then((m) => m.fr),
+  es: () => loadPart(() => import("date-fns/locale/es")).then((m) => m.es),
+  "pt-BR": () => loadPart(() => import("date-fns/locale/pt-BR")).then((m) => m.ptBR),
+  it: () => loadPart(() => import("date-fns/locale/it")).then((m) => m.it),
+  nl: () => loadPart(() => import("date-fns/locale/nl")).then((m) => m.nl),
+  pl: () => loadPart(() => import("date-fns/locale/pl")).then((m) => m.pl),
+  "zh-CN": () => loadPart(() => import("date-fns/locale/zh-CN")).then((m) => m.zhCN),
+  ja: () => loadPart(() => import("date-fns/locale/ja")).then((m) => m.ja),
 };
 
 let active: Locale | undefined;

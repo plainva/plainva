@@ -87,6 +87,7 @@ import { BaseBoardView } from "./base/BaseBoardView";
 import { BaseCalendarView } from "./base/BaseCalendarView";
 import { BaseTimelineView } from "./base/BaseTimelineView";
 import { BaseGraphView } from "./base/BaseGraphView";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * A change of a column that did not happen — a note cannot take the new name,
@@ -670,7 +671,7 @@ export function BaseViewer({
     const views = Array.isArray(cfg?.views) ? cfg.views : [];
     const active = views[idx] || views[0] || {};
     const merged = { ...cfg, filters: combineFilters(cfg?.filters, active?.filters), views: [active] };
-    const data = await import("../services/perfMetrics").then(({ perfMeasure }) =>
+    const data = await loadPart(() => import("../services/perfMetrics")).then(({ perfMeasure }) =>
       perfMeasure("base query", () => queryService.queryDatabaseFiles(merged))
     );
     if (data.length <= 4000) cache?.rememberBase(cacheKey, { config: cfg, rows: data, viewIndex: idx });
@@ -1521,7 +1522,7 @@ export function BaseViewer({
   const createTemplate = async () => {
     if (!vaultAdapter || !vaultPath) return;
     try {
-      const { createNewTemplate } = await import("../services/templateActions");
+      const { createNewTemplate } = await loadPart(() => import("../services/templateActions"));
       const rows = queryService
         ? await queryService.db.query<{ path: string }>(`SELECT path FROM files`)
         : [];

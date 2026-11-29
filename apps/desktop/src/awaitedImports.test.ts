@@ -1,40 +1,38 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { parseSync } from "vite";
 import { describe, expect, it } from "vitest";
-import UNBOUNDED from "./awaitedImports.unbounded.json";
+import { unboundedImports } from "../../../scripts/vite/unboundedImports.mjs";
 
 /**
- * A step that waits for a module goes through `loadPart` (review of B1b, round 1, M-1): the wait has an end
- * (`PART_LOAD_TIMEOUT_MS`), and a failure is a `PartLoadError` that `errorText` and the boundaries say in the app's
- * words — never the browser's sentence, never a step that waits for ever.
+ * Every dynamic import of the shells and the shared UI goes through `loadPart` (review of B1b, rounds 1 and 2): the
+ * wait has an end (`PART_LOAD_TIMEOUT_MS`), and a failure is a `PartLoadError` that `errorText` and the boundaries
+ * say in the app's words — never the browser's sentence, never a step that waits for ever. That holds for a save, a
+ * send and a deletion as much as for a surface.
  *
- * An `await import(…)` counts as bounded when it stands inside a `loadPart(` call (the destructuring form
- * `loadPart(async () => { const { x } = await import("@plainva/ui"); return x; })` keeps the build's rewrite of a
- * package entry to the defining module). `awaitedImports.unbounded.json` lists, per file, the awaited imports that are
- * not bounded yet (2026-11-28, 158 in 84 files); all stood on `main` before B1b. The list is a ratchet: a new
- * unbounded wait fails here, and a file whose count fell must lower its entry, so the list only shrinks (follow-up in
- * the maintainer's plan). What the person meets when such a load fails or hangs, by kind:
+ * Read with the build's parser (`scripts/vite/unboundedImports.mjs`): every `import(…)` in any form — awaited,
+ * `.then(…)`, in `Promise.all([…])`, behind a helper, after `void` — counts, unless it is an argument of `loadPart`,
+ * `lazyPart`, `preloadLazyPart`, `deferredPart` or `deferredAiPart`. `typeof import(…)` is a type, no import.
  *
- * - Platform bindings (`@tauri-apps/*`, `@capacitor/*`, 58): windows, dialogs, files, events of the native shell. A
- *   failure ends the step with its own message (most steps catch and toast it, through `errorText` the app's words); a
- *   hang leaves that step waiting — a dialog that does not open, an import or export that does not start. Writes that
- *   wait on one: the import wizard, the settings and archive export/import and the skill import read or write files
- *   through `plugin-fs` only after the person started them; no note is saved through them.
- * - The shells' services (66): account pages, sign-in and sign-out, PIM and widget wiring, window messages, the splash
- *   screen's window calls, the phone's settings sync. A failure ends the step with its message; a hang leaves it
- *   waiting. None of them is the save of a note, a send or a deletion: those waits go through `loadPart` since this rule
- *   (the draft journal in the editor and when a tab moves, the send queue and the mail transport, forgetting a vault,
- *   leaving before an update, completing a task from a widget or an intent, the phone's atomic file write and its sync
- *   modules).
- * - Package entries (`@plainva/core`, `@plainva/ui`, `/workspace`, `/mail`, 18): helpers a step takes on its way; as
- *   above.
- * - The AI (10): loads only while the AI is switched on; its surfaces report their failure.
- * - Diagnostics (4, `perfMetrics`): a measurement that does not come; nothing else depends on it.
- * - `packages/core` (4) and `packages/ui` (1): the core has no `loadPart` (no UI); the starter template registry.
- * - Rendering (1, mermaid): the diagram shows its error in place.
+ * The exceptions are named here, each with its kind and why. The kind `write` is not allowed: a write never waits on
+ * a load without an end.
  */
 const ROOT = resolve(__dirname, "../../..");
 const DIRS = ["apps/desktop/src", "apps/mobile/src", "packages/ui/src", "packages/core/src"];
+
+type Kind = "read" | "node" | "write";
+const EXCEPTIONS: Record<string, { count: number; kind: Kind; why: string }> = {
+  "packages/core/src/vault/VaultQueryService.ts :: ./LinkResolver.js": {
+    count: 3,
+    kind: "read",
+    why: "the core has no UI and no loadPart; the link resolution of a query is a read, and the shell that runs the query bounds the step",
+  },
+  "packages/core/src/vault/LocalVaultAdapter.ts :: node:fs": {
+    count: 1,
+    kind: "node",
+    why: "the Node adapter of the tests and tools; it is in no app bundle",
+  },
+};
 
 function* sources(dir: string): Generator<string> {
   for (const name of readdirSync(dir)) {
@@ -45,41 +43,39 @@ function* sources(dir: string): Generator<string> {
   }
 }
 
-/** The awaited imports of a source text that stand outside a `loadPart(` call. */
-export function unboundedAwaits(text: string): number {
-  const code = text.replace(/\/\*[\s\S]*?\*\/|(^|[^:"'`])\/\/[^\n]*/g, "$1");
-  let count = 0;
-  for (const match of code.matchAll(/await\s+import\s*\(/g)) {
-    const before = code.slice(0, match.index);
-    const at = before.lastIndexOf("loadPart(");
-    if (at >= 0 && !before.slice(at).includes(";")) continue;
-    count += 1;
-  }
-  return count;
-}
+const count = (code: string, file = "a.ts") => unboundedImports(code, file, parseSync as never).length;
 
-describe("a step that waits for a module goes through loadPart", () => {
-  it("tells bounded from unbounded waits", () => {
+describe("every dynamic import goes through loadPart", () => {
+  it("counts every form of import(), and only an argument of a bounding call is bounded", () => {
     expect.hasAssertions();
-    expect(unboundedAwaits('const m = await import("./x");')).toBe(1);
-    expect(unboundedAwaits('const m = await loadPart(() => import("./x"));')).toBe(0);
-    expect(unboundedAwaits('const f = await loadPart(async () => {\n  const { f } = await import("@plainva/ui");\n  return f;\n});')).toBe(0);
-    expect(unboundedAwaits('// await import("./x")\nconst a = 1;')).toBe(0);
+    expect(count('const m = await import("./x");')).toBe(1);
+    expect(count('const p = import("./x").then((m) => m.a);\nawait p;')).toBe(1);
+    expect(count('const [a, b] = await Promise.all([import("./a"), import("./b")]);')).toBe(2);
+    expect(count('const load = () => import("./x");\nawait load();')).toBe(1);
+    expect(count('void import("./x").then((m) => m.run());')).toBe(1);
+    expect(count('const a = await loadPart(() => import("./a")), b = await import("./b");')).toBe(1);
+    expect(count('const m = await loadPart(() => import("./x"));')).toBe(0);
+    expect(count('const f = await loadPart(async () => {\n  const { f } = await import("@plainva/ui");\n  return { f };\n});')).toBe(0);
+    expect(count('const Part = deferredPart(() => import("./P").then((m) => m.P));', "a.tsx")).toBe(0);
+    expect(count('let m: typeof import("./x") | null = null;')).toBe(0);
+    expect(count('// await import("./x")\nconst a = 1;')).toBe(0);
   });
 
-  it("finds no unbounded wait beyond the list, and the list holds no more than there is", () => {
+  it("finds no dynamic import outside loadPart but the named exceptions, and no exception is a write", () => {
     expect.hasAssertions();
     const found: Record<string, number> = {};
     for (const dir of DIRS) {
       for (const file of sources(join(ROOT, dir))) {
-        const count = unboundedAwaits(readFileSync(file, "utf8"));
-        if (count > 0) found[relative(ROOT, file).split("\\").join("/")] = count;
+        for (const imp of unboundedImports(readFileSync(file, "utf8"), file, parseSync as never)) {
+          const key = `${relative(ROOT, file).split("\\").join("/")} :: ${imp.spec ?? "(computed)"}`;
+          found[key] = (found[key] ?? 0) + 1;
+        }
       }
     }
-    const listed = UNBOUNDED as Record<string, number>;
-    const grown = Object.entries(found).filter(([file, count]) => count > (listed[file] ?? 0)).map(([file, count]) => `${file}: ${count} (listed ${listed[file] ?? 0})`);
-    const shrunk = Object.entries(listed).filter(([file, count]) => (found[file] ?? 0) < count).map(([file, count]) => `${file}: ${found[file] ?? 0} (listed ${count})`);
-    expect(grown, "an awaited import() outside loadPart — wrap it in loadPart").toEqual([]);
-    expect(shrunk, "fewer unbounded waits than listed — lower the entry in awaitedImports.unbounded.json").toEqual([]);
+    const unnamed = Object.entries(found).filter(([key, n]) => n > (EXCEPTIONS[key]?.count ?? 0)).map(([key, n]) => `${key} (${n})`);
+    const stale = Object.entries(EXCEPTIONS).filter(([key, e]) => (found[key] ?? 0) < e.count).map(([key]) => key);
+    expect(unnamed, "a dynamic import outside loadPart — wrap it: loadPart(() => import(…))").toEqual([]);
+    expect(stale, "an exception that no longer stands — lower or drop it").toEqual([]);
+    expect(Object.entries(EXCEPTIONS).filter(([, e]) => e.kind === "write").map(([key]) => key)).toEqual([]);
   });
 });

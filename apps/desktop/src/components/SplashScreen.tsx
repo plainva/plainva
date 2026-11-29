@@ -21,6 +21,7 @@ import { TauriVaultAdapter } from "../adapters/TauriVaultAdapter";
 import { findTourFolder, plannedTourFolder, tauriTourFolderProbe, tourParentFolder } from "../services/tourVault";
 import type { VaultTemplateDefinition } from "../services/vaultTemplates";
 import { deferredPart } from "../lib/deferredParts";
+import { loadPart } from "@plainva/ui/partLoad";
 
 // What the start screen opens on demand loads then (performance plan L5): the cloud's connect assistant, the import
 // wizard, and the catalogue of vault templates in every language — the catalogue right after the first
@@ -28,7 +29,7 @@ import { deferredPart } from "../lib/deferredParts";
 const OnlineVaultSetup = deferredPart(() => import("./OnlineVaultSetup").then((m) => m.OnlineVaultSetup));
 const ImportWizardModal = deferredPart(() => import("./import/ImportWizardModal").then((m) => m.ImportWizardModal));
 type VaultTemplates = typeof import("../services/vaultTemplates");
-const loadVaultTemplates = (): Promise<VaultTemplates> => import("../services/vaultTemplates");
+const loadVaultTemplates = (): Promise<VaultTemplates> => loadPart(() => import("../services/vaultTemplates"));
 function useVaultTemplates(): VaultTemplates | null {
   const [templates, setTemplates] = useState<VaultTemplates | null>(null);
   useEffect(() => {
@@ -98,7 +99,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ showFirstRun, onFirs
    */
   const openVaultInNewWindow = async (path: string) => {
     try {
-      const { openFullWindow } = await import("../services/windowManager");
+      const { openFullWindow } = await loadPart(() => import("../services/windowManager"));
       await openFullWindow({ vaultPath: path });
     } catch (e) {
       toast.error(String(e));

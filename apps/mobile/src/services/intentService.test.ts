@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parsePolicyFile } from "@plainva/core/ai";
+import { PART_LOAD_TIMEOUT_MS } from "@plainva/ui/partLoad";
 import { intentNoteKey, parseIntentDirectory, type IntentDirectory, type IntentNavigation, type IntentOrder, type IntentRefTable } from "@plainva/ui";
 import type { IntentDirectorySources, IntentRedeemDeps } from "./intentService";
 
@@ -183,8 +184,22 @@ vi.mock("@plainva/ui", async (original) => ({
   }),
   notifyFileOps: (ops: unknown) => void fileOps.push(ops),
   rememberSearchSession: (...args: unknown[]) => void searches.push(args),
-  toast: { info: (message: string) => void toasts.push(message) },
+  toast: { info: (message: string) => void toasts.push(message), warning: (message: string) => void toasts.push(message) },
 }));
+// A module of an order's path that does not load, or hangs (review of B1b, round 2).
+const loads = vi.hoisted(() => ({ refuse: null as RegExp | null, hang: false }));
+vi.mock("@plainva/ui/partLoad", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@plainva/ui/partLoad")>();
+  return {
+    ...actual,
+    loadPart: <T,>(load: () => Promise<T>) => {
+      if (loads.refuse && loads.refuse.test(load.toString())) {
+        return loads.hang ? actual.loadPart<T>(() => new Promise<T>(() => undefined)) : Promise.reject(new actual.PartLoadError("failed", new TypeError("Failed to fetch dynamically imported module")));
+      }
+      return actual.loadPart(load);
+    },
+  };
+});
 
 const service = () => import("./intentService");
 const last = (): IntentDirectory => parseIntentDirectory(written[written.length - 1]!)!;
@@ -814,5 +829,56 @@ describe("the app's own paths", () => {
     queue = [{ id: 1, kind: "open", at: NOW.getTime() - 500, text: "Plan", key: plan.k }];
     await redeemIntentOrders();
     expect(consumeIntentNavigation()).toEqual({ kind: "search", query: "Plan" });
+  });
+});
+
+describe("an order whose module does not load (review of B1b, round 2)", () => {
+  const said = new Date(2026, 9, 6, 23, 40).getTime();
+  afterEach(() => {
+    loads.refuse = null;
+    loads.hang = false;
+    vi.useRealTimers();
+  });
+
+  it("the journal's module fails to load: nothing is written, and the entry waits", async () => {
+    expect.hasAssertions();
+    queue = [{ id: 1, kind: "journal", at: said, text: "Called the dentist" }];
+    loads.refuse = /journalService/;
+    const { redeemIntentOrders } = await service();
+    await redeemIntentOrders();
+    expect(journal).toEqual([]);
+    expect(queue).toHaveLength(1);
+  });
+
+  it("the journal's module hangs: after the part load's end nothing is written, and the entry waits", async () => {
+    expect.hasAssertions();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    queue = [{ id: 1, kind: "journal", at: said, text: "Called the dentist" }];
+    loads.refuse = /journalService/;
+    loads.hang = true;
+    const { redeemIntentOrders } = await service();
+    let done = false;
+    const redeeming = redeemIntentOrders().then(() => (done = true));
+    for (let i = 0; i < 4 && !done; i++) await vi.advanceTimersByTimeAsync(PART_LOAD_TIMEOUT_MS);
+    await redeeming;
+    expect(journal).toEqual([]);
+    expect(queue).toHaveLength(1);
+  });
+
+  it("the provider's module fails after the task note is made: the order is done, one note, and the app says so", async () => {
+    expect.hasAssertions();
+    settings = { taskDatabase: "Tasks.base", defaultNoteType: "Note" };
+    providerList = "Groceries";
+    queue = [{ id: 1, kind: "task", at: said, text: "Buy milk" }];
+    loads.refuse = /pim\/taskToProvider/;
+    const { redeemIntentOrders } = await service();
+    await redeemIntentOrders();
+    expect(createdTasks).toHaveLength(1);
+    expect(queue).toEqual([]);
+    // The app's sentence (`errorText`), not the browser's.
+    expect(toasts.some((text) => /partLoad|could not be loaded/.test(text))).toBe(true);
+    expect(toasts.some((text) => /dynamically imported/.test(text))).toBe(false);
+    await redeemIntentOrders();
+    expect(createdTasks).toHaveLength(1);
   });
 });

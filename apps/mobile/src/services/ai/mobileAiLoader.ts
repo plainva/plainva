@@ -1,5 +1,6 @@
 import { AI_SETTINGS_KEY, aiSwitchOf, createAiSessionLoader, type AiSessionLoader, ensureAiIfOn, getPlatformServices, useAiRequested, useLoadedAiSession } from "@plainva/ui";
 import type { AiSession } from "@plainva/ui/ai";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The phone's AI session, made on demand (performance plan L5): `mobileAi.ts` and the harness behind it are a chunk
@@ -8,7 +9,7 @@ import type { AiSession } from "@plainva/ui/ai";
  */
 // Made when it is first asked, not while this module loads (moduleInitBoundary.test.ts); every caller asks the same one.
 let made: AiSessionLoader | null = null;
-const loader = (): AiSessionLoader => (made ??= createAiSessionLoader(async () => (await import("./mobileAi")).getMobileAiSession()));
+const loader = (): AiSessionLoader => (made ??= createAiSessionLoader(async () => (await loadPart(() => import("./mobileAi"))).getMobileAiSession()));
 export const mobileAiLoader: AiSessionLoader = {
   ensure: () => loader().ensure(),
   session: () => loader().session(),

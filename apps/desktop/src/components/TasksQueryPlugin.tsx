@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import type { i18n as I18nInstance } from "i18next";
-import type { TasksQueryHost } from "@plainva/ui";
+import { AreaBoundary, type TasksQueryHost } from "@plainva/ui";
 import { VaultContext } from "../contexts/VaultContext";
 import { TasksQueryView } from "./tasks/TasksQueryView";
 
@@ -41,15 +41,18 @@ export function createTasksQueryHost(): DesktopTasksQueryHost {
         if (!props) return;
         root.render(
           <I18nextProvider i18n={props.i18n}>
-            <VaultContext.Provider value={props.vaultContext as never}>
-              <TasksQueryView
-                source={context.source}
-                notePath={props.notePath}
-                onOpenPath={props.onOpenPath}
-                onEditQuery={context.editQuery}
-                changeNote={context.changeNote}
-              />
-            </VaultContext.Provider>
+            {/* A root of its own sees no boundary of the editor: any error of the block stays in the block. */}
+            <AreaBoundary area="block:tasksQuery" size="section">
+              <VaultContext.Provider value={props.vaultContext as never}>
+                <TasksQueryView
+                  source={context.source}
+                  notePath={props.notePath}
+                  onOpenPath={props.onOpenPath}
+                  onEditQuery={context.editQuery}
+                  changeNote={context.changeNote}
+                />
+              </VaultContext.Provider>
+            </AreaBoundary>
           </I18nextProvider>,
         );
       };

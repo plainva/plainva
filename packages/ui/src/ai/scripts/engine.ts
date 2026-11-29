@@ -1,5 +1,6 @@
 import type { GuestEngine } from "./guest";
 import engineWasmUrl from "@jitl/quickjs-ng-wasmfile-release-sync/wasm?url";
+import { loadPart } from "../../lib/partLoad";
 
 /**
  * The engine of the script sandbox (ADR 0020 decision 6): QuickJS-ng as one
@@ -20,8 +21,8 @@ import engineWasmUrl from "@jitl/quickjs-ng-wasmfile-release-sync/wasm?url";
  */
 export async function loadGuestEngine(): Promise<GuestEngine> {
   const [{ newQuickJSWASMModuleFromVariant }, { default: variant }] = await Promise.all([
-    import("quickjs-emscripten-core"),
-    import("@jitl/quickjs-ng-wasmfile-release-sync"),
+    loadPart(() => import("quickjs-emscripten-core")),
+    loadPart(() => import("@jitl/quickjs-ng-wasmfile-release-sync")),
   ]);
   let heap: { HEAPU8: Uint8Array } | null = null;
   // What the engine itself prints — an assertion's last words — goes nowhere: a script's own output is `console`, through the host.

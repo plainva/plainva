@@ -60,6 +60,7 @@ import { rotateLegacyFileGrant } from "./accountGrantMigration";
 import { accountCredentialStore } from "./accountCredentialStore";
 import { slot, legacySlot } from "./keychainSlots";
 import { announceCredentials } from "./credentialsAnnouncement";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Stage-A connect orchestration for the "Cloud-Konten" wizard: per selected
@@ -411,7 +412,7 @@ export async function rerunAccountAuth(
  * account page or under "Other sign-in" - never a silent fallback.
  */
 async function dropboxDeviceKey(vaultPath: string): Promise<string> {
-  const { deviceAccess, AccessUnavailableError } = await import("./accountSignIn");
+  const { deviceAccess, AccessUnavailableError } = await loadPart(() => import("./accountSignIn"));
   const resolved = await deviceAccess("dropbox", vaultPath);
   if (!resolved.ok) throw new AccessUnavailableError("dropbox", resolved.problem);
   return resolved.access.clientId;
@@ -677,7 +678,7 @@ export async function signOutCloudAccountHere(
   // the row, and with the next settings round every other device (review
   // 2026-11-18). A row that is not there has nothing to give up.
   if (pim && runtime) {
-    const device = await import("./settingsProfile").then((m) => m.getDeviceId()).catch(() => null);
+    const device = await loadPart(() => import("./settingsProfile")).then((m) => m.getDeviceId()).catch(() => null);
     await runtime.cache.updateAccountConfigValue(pim, CONFIRMED_ACCESS_KEY, droppingOwnConfirmedAccess(device)).catch(reportingTo("pim:sign-out-access"));
   }
   // The calendar says what it now is at once, not at its next turn.

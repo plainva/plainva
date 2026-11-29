@@ -8,6 +8,7 @@
 import { findInlineTags, readHtmlCheckbox } from "@plainva/core";
 import { tagColorAttrs, tagSegments } from "@plainva/ui";
 import remarkGfm from "remark-gfm";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Percent-encodes a wiki target for use inside a generated markdown link
@@ -349,6 +350,6 @@ export const READER_REMARK_PLUGINS = [
 
 /** The reading view's math: `remark-math` and `rehype-katex`, loaded when a note has math (KaTeX's CSS loads beside them). */
 export async function loadReaderMath(): Promise<{ remark: unknown; rehype: unknown }> {
-  const [remarkMath, rehypeKatex] = await Promise.all([import("remark-math"), import("rehype-katex")]);
+  const [remarkMath, rehypeKatex] = await Promise.all([loadPart(() => import("remark-math")), loadPart(() => import("rehype-katex"))]);
   return { remark: remarkMath.default, rehype: rehypeKatex.default };
 }

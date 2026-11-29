@@ -34,21 +34,21 @@
   ],
   "shells": {
     "desktop": {
-      "startBytes": 3879893,
-      "startGzipBytes": 1178658,
-      "entryBytes": 6046,
-      "afterStartBytes": 1752289,
-      "afterStartGzipBytes": 562060
+      "startBytes": 3891051,
+      "startGzipBytes": 1182665,
+      "entryBytes": 5419,
+      "afterStartBytes": 1753318,
+      "afterStartGzipBytes": 562520
     },
     "mobile": {
-      "startBytes": 4074531,
-      "startGzipBytes": 1231456,
-      "entryBytes": 4543,
-      "afterStartBytes": 1001507,
-      "afterStartGzipBytes": 337290
+      "startBytes": 4093424,
+      "startGzipBytes": 1238868,
+      "entryBytes": 4460,
+      "afterStartBytes": 1002222,
+      "afterStartGzipBytes": 337573
     }
   },
-  "recorded": "2026-11-28",
+  "recorded": "2026-11-29",
   "mustStart": [
     {
       "family": "npm:@codemirror/view",

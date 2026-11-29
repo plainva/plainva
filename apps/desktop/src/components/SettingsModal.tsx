@@ -69,6 +69,7 @@ import { CloudAccountsPage } from "./settings/CloudAccountsPage";
 import { deferredPart } from "../lib/deferredParts";
 import { SettingsPage } from "./settings/SettingsPage";
 import { SecuritySharingPage } from "./security/SecuritySharingPage";
+import { loadPart } from "@plainva/ui/partLoad";
 
 // The AI's pages bring the harness: loaded when one is first shown (review of L5, round 2).
 const AiSettingsPage = deferredPart(() => import("./settings/AiSettingsPage").then((m) => m.AiSettingsPage));
@@ -296,7 +297,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
     let alive = true;
     void (async () => {
       try {
-        const [{ getVersion, getTauriVersion }] = await Promise.all([import("@tauri-apps/api/app")]);
+        const [{ getVersion, getTauriVersion }] = await Promise.all([loadPart(() => import("@tauri-apps/api/app"))]);
         const [appVersion, tauriVersion] = await Promise.all([getVersion(), getTauriVersion()]);
         if (alive) setAboutInfo({ appVersion, tauriVersion, os: navigator.userAgent.includes("Windows") ? "Windows" : navigator.userAgent.includes("Mac") ? "macOS" : "Linux" });
       } catch {
@@ -319,14 +320,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
 
   const [perfStats, setPerfStats] = useState<import("../services/perfMetrics").PerfStat[] | null>(null);
   const refreshPerfStats = async () => {
-    const { perfStats: read } = await import("../services/perfMetrics");
+    const { perfStats: read } = await loadPart(() => import("../services/perfMetrics"));
     setPerfStats(read());
   };
   const handleExportPerfMetrics = async () => {
     try {
-      const { perfExportJson } = await import("../services/perfMetrics");
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const { writeTextFile } = await import("@tauri-apps/plugin-fs");
+      const { perfExportJson } = await loadPart(() => import("../services/perfMetrics"));
+      const { save } = await loadPart(() => import("@tauri-apps/plugin-dialog"));
+      const { writeTextFile } = await loadPart(() => import("@tauri-apps/plugin-fs"));
       const target = await save({ defaultPath: "plainva-perf.json", filters: [{ name: "JSON", extensions: ["json"] }] });
       if (!target) return;
       await writeTextFile(target, perfExportJson());
@@ -338,8 +339,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
 
   const handleExportDiagnostics = async () => {
     try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const { writeTextFile } = await import("@tauri-apps/plugin-fs");
+      const { save } = await loadPart(() => import("@tauri-apps/plugin-dialog"));
+      const { writeTextFile } = await loadPart(() => import("@tauri-apps/plugin-fs"));
       const target = await save({ defaultPath: `plainva-diagnostics-${new Date().toISOString().slice(0, 10)}.md`, filters: [{ name: "Markdown", extensions: ["md"] }] });
       if (!target) return;
       const text = formatDiagnosticsExport({
@@ -362,7 +363,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
       `Plainva ${aboutInfo?.appVersion ?? "dev"} (${formatBuildLine()}) · Tauri ${aboutInfo?.tauriVersion ?? "-"} · WebView ${webViewVersion} · ${aboutInfo?.os ?? "?"} · ${i18n.language}\n\n`
     );
     try {
-      const { openExternalUrl: openUrl } = await import("../services/openExternal");
+      const { openExternalUrl: openUrl } = await loadPart(() => import("../services/openExternal"));
       await openUrl(`https://github.com/plainva/plainva/issues/new?body=${body}`);
     } catch (e) {
       toast.error(String(e));

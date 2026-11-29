@@ -76,6 +76,7 @@ import { aiEnabled, focusAiNote, openAiSheet, useMobileAiEnabled } from "../serv
 import { useMobileAiSession } from "../services/ai/mobileAiLoader";
 import { FILE_MOVED_EVENT, type FileMovedDetail } from "../services/fileMoved";
 import { NOTE_HISTORY_EVENT, takeNoteHistoryRequest } from "../services/noteHistoryRequest";
+import { loadPart } from "@plainva/ui/partLoad";
 
 // The note's context (properties, links, history, graph …) opens on a tap, or docks beside a wide note; it is no part
 // of the first picture of a phone (package B1b). It is opened often, so it loads ahead while the app idles after the
@@ -975,7 +976,10 @@ export function NoteScreen({
       .then(async (record) => {
         let blocks = 0;
         if (record) {
-          const { parkedSuggestionBlocks } = await import("@plainva/ui");
+          const { parkedSuggestionBlocks } = await loadPart(async () => {
+    const { parkedSuggestionBlocks } = await import("@plainva/ui");
+    return { parkedSuggestionBlocks };
+  });
           blocks = parkedSuggestionBlocks(record);
         }
         if (!alive) return;
@@ -991,7 +995,10 @@ export function NoteScreen({
   /** Picks the parked copy up, rebased onto the note as it stands now (C34). */
   const resumeParked = async () => {
     if (!parked || doc === null) return;
+    const { reconcileParkedSuggestion } = await loadPart(async () => {
     const { reconcileParkedSuggestion } = await import("@plainva/ui");
+    return { reconcileParkedSuggestion };
+  });
     const reconciled = reconcileParkedSuggestion(parked, doc);
     const note = reconciled.orphaned.length > 0
       ? [parked.note, ...reconciled.orphaned].filter((part) => part.trim()).join("\n")
@@ -1060,7 +1067,10 @@ export function NoteScreen({
 
   // The mail module loads when a note is sent, not with the note (performance plan L5).
   const sendViaMailto = async () => {
+    const { buildMailtoUrl } = await loadPart(async () => {
     const { buildMailtoUrl } = await import("@plainva/ui/mail");
+    return { buildMailtoUrl };
+  });
     const res = buildMailtoUrl(title, noteBody());
     if (res.truncated) toast.info(t("mail.mailtoTruncated"));
     void getPlatformServices().openExternal(res.url).catch(() => toast.error(t("mail.mailtoFailed")));
@@ -1069,7 +1079,10 @@ export function NoteScreen({
   // A reply note brings its recipient and its mailbox (`to:`, `mailbox:`; E6),
   // as on the desktop — the phone opened an empty "To" and the first mailbox.
   const composeMail = async () => {
+    const { noteMailPrefill } = await loadPart(async () => {
     const { noteMailPrefill } = await import("@plainva/ui/mail");
+    return { noteMailPrefill };
+  });
     onComposeMail?.({ subject: title, body: noteBody(), ...noteMailPrefill(doc ?? "") });
   };
 

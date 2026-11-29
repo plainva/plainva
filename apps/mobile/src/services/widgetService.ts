@@ -1,25 +1,12 @@
 import { Preferences } from "@capacitor/preferences";
-import {
-  buildWidgetSnapshot,
-  calendarDay,
-  noteTaskTick,
-  parseWidgetSnapshot,
-  serializeWidgetSnapshot,
-  toast,
-  usableWidgetActions,
-  WIDGET_SNAPSHOT_DAYS,
-  type PlannerRow,
-  type WidgetEventInput,
-  type WidgetLabels,
-  type WidgetRowRef,
-  loadPart,
-} from "@plainva/ui";
+import { buildWidgetSnapshot, calendarDay, isPartLoadFailure, noteTaskTick, parseWidgetSnapshot, serializeWidgetSnapshot, toast, usableWidgetActions, WIDGET_SNAPSHOT_DAYS, type PlannerRow, type WidgetEventInput, type WidgetLabels, type WidgetRowRef } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { clearWidgetActions, clearWidgetSnapshot, readWidgetActions, readWidgetSnapshot, widgetsAvailable, writeWidgetSnapshot } from "../platform/widgetBridge";
 import { getMobileSettings } from "./mobileSettings";
 import { isMobileWorkspaceLocked } from "./mobileWorkspaceLock";
 import { getActiveVaultEntry } from "./vaultRegistry";
 import { vaultEntryName } from "./vaultEntryName";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * What the home-screen widgets get to see, and when (plan Widgets, W2/E7).
@@ -88,7 +75,7 @@ function labels(): WidgetLabels {
  */
 async function taskRows(): Promise<PlannerRow[]> {
   try {
-    const [{ getMobileVault }, { loadPhoneDueTasks }] = await Promise.all([import("./vaultService"), import("./dueTasks")]);
+    const [{ getMobileVault }, { loadPhoneDueTasks }] = await Promise.all([loadPart(() => import("./vaultService")), loadPart(() => import("./dueTasks"))]);
     return (await loadPhoneDueTasks(await getMobileVault())).rows;
   } catch {
     return [];
@@ -101,7 +88,7 @@ async function eventRows(now: Date): Promise<WidgetEventInput[]> {
     const from = now.getTime();
     const to = from + (WIDGET_SNAPSHOT_DAYS + 1) * 86_400_000;
     // The calendar's service loads with the first widget that asks for appointments (performance plan L5).
-    const { listPimEvents } = await import("./pim/pimService");
+    const { listPimEvents } = await loadPart(() => import("./pim/pimService"));
     return (await listPimEvents(from, to)).map((event) => {
       // An all-day appointment carries its civil date and must never be
       // shifted through a timezone; a timed one is read on the local clock.
@@ -208,6 +195,9 @@ async function writeOnce(): Promise<void> {
  * the alternative is a dialogue about a tap someone made yesterday on a home
  * screen, which nobody can act on and everybody has forgotten.
  */
+/** Whether the last redeem kept ticks whose module did not load: then the snapshot they were made on stays. */
+let heldForLoad = false;
+
 export async function redeemWidgetActions(): Promise<number> {
   if (!widgetsAvailable()) return 0;
   const actions = await readWidgetActions();
@@ -218,16 +208,19 @@ export async function redeemWidgetActions(): Promise<number> {
   const table = await readWidgetRefs();
 
   const refs = usable
-    .map((action) => (table && table.writtenAt === action.snapshotAt ? table.refs[action.index] : null))
-    .filter((ref): ref is WidgetRowRef => Boolean(ref?.path));
+    .map((action) => ({ id: action.id, ref: table && table.writtenAt === action.snapshotAt ? table.refs[action.index] : null }))
+    .filter((entry): entry is { id: number; ref: WidgetRowRef } => Boolean(entry.ref?.path));
   // Checkboxes of one note from the bottom up: ticking a repeating one writes
   // its successor ABOVE it, and every box below would then sit one ordinal
   // further down than its ref says — found by its text no more, and dropped.
   // A line inserted above line n never moves anything above it.
-  refs.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : (b.ordinal ?? -1) - (a.ordinal ?? -1)));
+  refs.sort(({ ref: a }, { ref: b }) => (a.path < b.path ? -1 : a.path > b.path ? 1 : (b.ordinal ?? -1) - (a.ordinal ?? -1)));
 
   let done = 0;
-  for (const ref of refs) {
+  // A tick whose module did not load (`PartLoadError`, package B1b) is no "gone or moved": it stays in the queue, and
+  // so does the snapshot it was made on, so the next return redeems it.
+  const held = new Set<number>();
+  for (const { id, ref } of refs) {
     try {
       if (ref.ordinal !== undefined) {
         // A checkbox: its line, found again in the note as it lies there now
@@ -235,26 +228,30 @@ export async function redeemWidgetActions(): Promise<number> {
         // written before the line travelled with it cannot be trusted to
         // name the same line any more, and falls out like a moved task.
         if (ref.text === undefined) continue;
-        const { getMobileVault, vaultOps } = await import("./vaultService");
+        const { getMobileVault, vaultOps } = await loadPart(() => import("./vaultService"));
         const tick = noteTaskTick({ ordinal: ref.ordinal, text: ref.text, ...(ref.taskId ? { taskId: ref.taskId } : {}) }, true);
         if ((await vaultOps.update(await getMobileVault(), ref.path, tick)).changed) done += 1;
         continue;
       }
       const { setTaskDone } = await loadPart(() => import("./taskCompletionAction"));
       if ((await setTaskDone(ref.path, true)).changed) done += 1;
-    } catch {
+    } catch (error) {
+      if (isPartLoadFailure(error)) held.add(id);
       // Gone, moved, or a database that cannot express "done": out it goes.
     }
   }
 
-  // EVERY order that was read is cleared, applied or not. One that could not
+  // Every other order that was read is cleared, applied or not. One that could not
   // be resolved now never will be — its snapshot is already history — and
   // leaving it would make the queue grow for the life of the install.
-  await clearWidgetActions(actions.map((action) => action.id));
+  await clearWidgetActions(actions.map((action) => action.id).filter((id) => !held.has(id)));
+  heldForLoad = held.size > 0;
 
   if (done > 0) toast.info(i18n.t("widget.redeemed", { count: done }));
+  if (heldForLoad) toast.warning(i18n.t("errors.partLoad"));
   return done;
 }
+
 
 /**
  * What the app does about its widgets when it comes back: redeem, then write.
@@ -266,6 +263,8 @@ export async function catchUpWidgets(): Promise<void> {
   } catch {
     /* a tick that cannot be redeemed must not cost the refresh */
   }
+  // A tick held for a module that did not load needs the snapshot it was made on; the next return writes anew.
+  if (heldForLoad) return;
   await refreshWidgets();
 }
 

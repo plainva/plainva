@@ -75,7 +75,7 @@ const DIFF_RETRY_MS = [250, 1000] as const;
  * Loads the word diff of the merge package; resolves at once once it is there. A load that fails is tried again a
  * few times, and a load that gave up is not kept: the next ask tries anew (review of L5, 2026-11-25).
  */
-export function loadSuggestionDiff(load: () => Promise<{ presentableDiff: Diff }> = () => import("@codemirror/merge")): Promise<void> {
+export function loadSuggestionDiff(load: () => Promise<{ presentableDiff: Diff }> = () => loadPart(() => import("@codemirror/merge"))): Promise<void> {
   if (diff) return Promise.resolve();
   loading ??= (async () => {
     for (let attempt = 0; ; attempt++) {

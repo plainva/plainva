@@ -8,6 +8,7 @@ import { pimSecretKey } from "./pim/pimCredentials";
 import { forgetOwnPimAccess, pimSyncNow, removePimAccount } from "./pim/pimService";
 import { removeMobileMailAccount } from "./mail/mailRuntime";
 import { syncProviderSlot } from "./syncSlot";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * "Sign out on this device" and "Remove account" on the phone (plan
@@ -62,7 +63,7 @@ async function restartServices(card: SignOutCard): Promise<void> {
   if (card.pimAccountId) pimSyncNow();
   if (card.services.includes("files") && card.vaultId) {
     // Stop and start as one step (third review, finding 4).
-    const { restartSyncIfActive } = await import("./syncService");
+    const { restartSyncIfActive } = await loadPart(() => import("./syncService"));
     await restartSyncIfActive(card.vaultId);
   }
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("m-pim-changed"));
@@ -80,7 +81,7 @@ export async function removeMobileAccount(vaultId: string, record: CloudAccountR
     disable: async (service) => {
       if (service === "files" && card.vaultId) {
         // The sign-in goes with the account, as on the desktop (review finding 5a).
-        const { disconnectFiles } = await import("./syncService");
+        const { disconnectFiles } = await loadPart(() => import("./syncService"));
         await disconnectFiles(card.vaultId);
       } else if (service === "calendar" && card.pimAccountId) await removePimAccount(card.pimAccountId);
       else if (service === "mail" && card.mailAccountId) await removeMobileMailAccount(card.mailAccountId);

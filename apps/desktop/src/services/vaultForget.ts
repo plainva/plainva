@@ -1,4 +1,4 @@
-import { taskViewStateKey, forgetTaskViewState, SET_ASIDE_MARKER, SET_ASIDE_NOTE, loadPart } from "@plainva/ui";
+import { taskViewStateKey, forgetTaskViewState, SET_ASIDE_MARKER, SET_ASIDE_NOTE } from "@plainva/ui";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { exists, readDir, remove } from "@tauri-apps/plugin-fs";
 import { getSettingsStore } from "./settingsStore";
@@ -8,6 +8,7 @@ import { zipNamePattern } from "./vaultZipBackup";
 import { credentialManager } from "./CredentialManager";
 import { allVaultSlots, vaultSlotIds } from "./keychainSlots";
 import { forgetVaultName } from "./vaultNames";
+import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
 
 /**
  * "Forget this vault" (splash remove dialog, maintainer decision E1
@@ -161,31 +162,41 @@ export async function forgetIndexDatabases(vaultPath: string): Promise<void> {
  * again (the keychain cannot be enumerated).
  */
 export async function forgetWorkspaceCredentials(vaultPath: string): Promise<void> {
-  const { clearWorkspaceRuntime, clearPublicationRuntimes } = await import(
+  const { clearWorkspaceRuntime, clearPublicationRuntimes } = await loadPart(() => import(
     "./workspaceSecurity/workspaceKeychain"
-  );
+  ));
   let publicationIds: string[] = [];
   const dbPath = await join(await appDataDir(), "index", await indexDbFileName(vaultPath));
+  // A module of the read that did not load (package B1b): the runtime slot is still cleared below, and then the step
+  // fails, so the index database — where the publication ids live — is kept for the next try.
+  let unreadIds: unknown = null;
   if (await exists(dbPath)) {
-    const { TauriDatabaseAdapter } = await loadPart(() => import("../adapters/TauriDatabaseAdapter"));
-    const { SqlWorkspaceStateStore } = await import("@plainva/core/workspace");
-    const db = new TauriDatabaseAdapter(`sqlite:${dbPath}`);
+    let db: { initialize(): Promise<void>; close(): Promise<void> } | null = null;
     try {
-      await db.initialize();
-      publicationIds = (await new SqlWorkspaceStateStore(db).listPublications()).map(
+      const { TauriDatabaseAdapter } = await loadPart(() => import("../adapters/TauriDatabaseAdapter"));
+      const { SqlWorkspaceStateStore } = await loadPart(async () => {
+        const { SqlWorkspaceStateStore } = await import("@plainva/core/workspace");
+        return { SqlWorkspaceStateStore };
+      });
+      const adapter = new TauriDatabaseAdapter(`sqlite:${dbPath}`);
+      db = adapter;
+      await adapter.initialize();
+      publicationIds = (await new SqlWorkspaceStateStore(adapter).listPublications()).map(
         (record) => record.publicationId
       );
     } catch (e) {
+      if (isPartLoadFailure(e)) unreadIds = e;
       // A vault that never had a workspace has no such table, and a locked DB
       // is somebody else's problem - neither may stop the runtime slot below.
       console.warn("[vaultForget] could not read publication ids", e);
     } finally {
       // Owner-only close: no window holds this vault open at the splash.
-      await db.close().catch(() => {});
+      await db?.close().catch(() => {});
     }
   }
   await clearPublicationRuntimes(vaultPath, publicationIds);
   await clearWorkspaceRuntime(vaultPath);
+  if (unreadIds) throw unreadIds;
 }
 
 export async function forgetVaultData(
@@ -194,12 +205,14 @@ export async function forgetVaultData(
 ): Promise<ForgetVaultResult> {
   forgetTaskViewState(vaultPath);
   const errors: string[] = [];
-  const attempt = async (what: string, fn: () => Promise<void>) => {
+  const attempt = async (what: string, fn: () => Promise<void>): Promise<boolean> => {
     try {
       await fn();
+      return true;
     } catch (e) {
       console.error(`[vaultForget] ${what} failed for ${vaultPath}`, e);
       errors.push(what);
+      return false;
     }
   };
 
@@ -229,11 +242,14 @@ export async function forgetVaultData(
   // The workspace's own device key and the admin key of every publication.
   // Runs BEFORE `index-db`: the publication ids live in that database, and the
   // keychain cannot be enumerated to find a slot whose id is gone.
-  await attempt("workspace-credentials", () => forgetWorkspaceCredentials(vaultPath));
+  const credentialsForgotten = await attempt("workspace-credentials", () => forgetWorkspaceCredentials(vaultPath));
 
   // Index DB in app-data (+ WAL/SHM sidecars). A fresh open of the same path
-  // then starts with a clean index, exactly like a never-seen vault.
-  await attempt("index-db", () => forgetIndexDatabases(vaultPath));
+  // then starts with a clean index, exactly like a never-seen vault. Kept when
+  // the keys above could not all be found: the publication ids live in it, and a
+  // later "forget" reads them from there (review of B1b, round 2).
+  if (credentialsForgotten) await attempt("index-db", () => forgetIndexDatabases(vaultPath));
+  else errors.push("index-db");
 
   // Crash-recovery draft journal (P2.4) — note text snapshots live in
   // app-data and must not survive "forget app data".
@@ -247,7 +263,7 @@ export async function forgetVaultData(
   // AI conversations and the usage ledger (plan KI-Harness P1a) live in
   // app-data per vault, never in the vault — "forget app data" includes them.
   await attempt("ai-conversations", async () => {
-    const { forgetAiVaultData } = await import("./ai/desktopAi");
+    const { forgetAiVaultData } = await loadPart(() => import("./ai/desktopAi"));
     await forgetAiVaultData(vaultPath);
   });
 

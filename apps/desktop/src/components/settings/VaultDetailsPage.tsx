@@ -6,6 +6,7 @@ import { appConfirm, appPrompt } from "../../services/appDialogs";
 import { forgetVaultEverywhere } from "../../services/vaultForget";
 import { renameVault, useVaultLabels, vaultFolderLabel } from "../../services/vaultNames";
 import { isHeld, subscribeVaultRuntimes } from "../../services/vaultRuntimes";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The vault itself (Sammelplan § 3.169 Nr. 3, the phone's `VaultDetailScreen`):
@@ -79,7 +80,7 @@ export const VaultDetailsPage: React.FC<VaultDetailsPageProps> = (p) => {
   };
 
   const exportZip = async () => {
-    const { save } = await import("@tauri-apps/plugin-dialog");
+    const { save } = await loadPart(() => import("@tauri-apps/plugin-dialog"));
     const dest = await save({
       title: t("mobile.vaultExport"),
       defaultPath: vaultExportFileName(name),

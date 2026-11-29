@@ -37,13 +37,14 @@ import { clearAccountToken, getAccountToken, saveAccountToken } from "./accountB
 import { getPimCredentials, pimSecretKey } from "./pim/pimCredentials";
 import { loadCloudAccounts, saveCloudAccounts } from "./cloudAccountsStore";
 // The sync and the calendars load when a sign-in reaches them, not with the start (performance plan L5).
-const syncServiceModule = () => import("./syncService");
+const syncServiceModule = () => loadPart(() => import("./syncService"));
 import type { MobileSyncProvider } from "./syncSlot";
 import { authorizeNativeGoogle } from "./googleNativeAuthorization";
 import { accountCredentialStore } from "./accountCredentialStore";
 import { startConnectQueue } from "./connectQueue";
 import { announceAccountLogin } from "./accountLogin";
 import { markSignInAnnounced } from "./signInNotice";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The phone's side of the one account sign-in (account sign-in plan K4).
@@ -242,7 +243,7 @@ export function registerSignInHandler(): void {
           ...(family === "google" ? { clientSecret: completed.token.clientSecret ?? "", nativeGoogle: undefined } : {}),
           refreshToken: "", loginRevision: crypto.randomUUID(),
         });
-        await (await import("./pim/pimService")).restartPimAccountAfterLogin(vaultId, existing);
+        await (await loadPart(() => import("./pim/pimService"))).restartPimAccountAfterLogin(vaultId, existing);
         return { pimAccountId: existing };
       },
       bindMail: async (_cardId, _done, existing) => {

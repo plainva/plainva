@@ -42,6 +42,7 @@ import { accountTokenCovers, getAccountToken, tokenCoversService } from "../serv
 import { loadCloudAccounts } from "../services/cloudAccountsStore";
 import { getActiveVaultEntry } from "../services/vaultRegistry";
 import { useLeaveGuard } from "../hooks/useLeaveGuard";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Mobile PIM calendar accounts. CalDAV connects with an app password; Google
@@ -258,7 +259,7 @@ export function PimAccountsScreen({
   const saveReminder = useCallback((patch: Partial<MobileSettings>, apply: () => void) => {
     apply();
     void updateMobileSettings(patch).then(() =>
-      import("../services/reminderScheduler").then((m) => m.rescheduleReminders())
+      loadPart(() => import("../services/reminderScheduler")).then((m) => m.rescheduleReminders())
     );
   }, []);
 

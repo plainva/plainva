@@ -28,6 +28,7 @@ import { routeOpenThroughOwner } from "./services/openRouting";
 import { PRESET_CONTENT } from "./services/windowManager";
 import { copyDesktopNoteLink, hasNoteLink } from "./services/noteLinkReceiver";
 import { deferredPart } from "./lib/deferredParts";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /** Sections an auxiliary window may show (E5): everything note-bound, no calendar. */
 const AUX_SECTIONS: readonly SectionId[] = ["outline", "graph", "databases", "backlinks", "properties"];
@@ -151,7 +152,7 @@ export function AuxApp() {
         if (pane && pane.activeIndex >= 0) closeTab(layout.activePaneIndex, pane.activeIndex);
         return;
       }
-      void import("@tauri-apps/api/window")
+      void loadPart(() => import("@tauri-apps/api/window"))
         .then((m) => m.getCurrentWindow().close())
         .catch(() => {
           /* browser/test: no OS window to close */
@@ -291,7 +292,7 @@ export function AuxApp() {
     let cancelled = false;
     void (async () => {
       try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
         const win = getCurrentWindow();
         const report = () => {
           if (boundsTimer.current) window.clearTimeout(boundsTimer.current);

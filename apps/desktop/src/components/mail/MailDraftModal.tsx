@@ -21,6 +21,7 @@ import { attachedFileNote, carriedFailureText, carriedLimitText, carriedRowNote,
 import { appConfirm } from "../../services/appDialogs";
 import { holdWindowClose } from "../../services/windowCloseGuard";
 import "./mail.css";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Compose window (mail-client E3, real reply/forward/new-message). A proper
@@ -478,10 +479,10 @@ export function MailDraftModal({ subject: initialSubject, markdown, attachments,
 
   const pickFile = useCallback(async () => {
     try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
+      const { open } = await loadPart(() => import("@tauri-apps/plugin-dialog"));
       const picked = await open({ multiple: false, title: t("mail.attachFile", { defaultValue: "Datei anhängen" }) });
       if (typeof picked !== "string") return;
-      const { readFile } = await import("@tauri-apps/plugin-fs");
+      const { readFile } = await loadPart(() => import("@tauri-apps/plugin-fs"));
       const bytes = await readFile(picked);
       const name = picked.split(/[\\/]/).pop() ?? "attachment";
       setAttach((prev) => [...prev, { name, mime: guessAttachmentMime(name), contentBase64: bytesToBase64(bytes) }]);

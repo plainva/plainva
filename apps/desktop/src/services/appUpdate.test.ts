@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * Which installation may update itself.
@@ -33,9 +33,24 @@ vi.mock("./leaveFlush", () => ({
 vi.mock("./settingsStore", () => ({ getSettingsStore: vi.fn() }));
 vi.mock("@plainva/ui", () => ({ logDiagnostic: vi.fn(), loadPart: <T,>(load: () => Promise<T>) => load(), toast: { info: vi.fn(), progress: vi.fn(), dismiss: vi.fn(), error: vi.fn() } }));
 vi.mock("@plainva/ui/i18n", () => ({ default: { t: (k: string) => k } }));
+// A module of the installation that does not load, or hangs (review of B1b, round 2).
+const loads = vi.hoisted(() => ({ refuse: null as RegExp | null, hang: false }));
+vi.mock("@plainva/ui/partLoad", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@plainva/ui/partLoad")>();
+  return {
+    ...actual,
+    loadPart: <T,>(load: () => Promise<T>) => {
+      if (loads.refuse && loads.refuse.test(load.toString())) {
+        return loads.hang ? actual.loadPart<T>(() => new Promise<T>(() => undefined)) : Promise.reject(new actual.PartLoadError("failed", new TypeError("Failed to fetch dynamically imported module")));
+      }
+      return actual.loadPart(load);
+    },
+  };
+});
 
 import { checkForAppUpdate, classifyUpdateFailure, downloadAndInstallUpdate, UPDATE_SETTLE_MS, describeUpdateFailure, getUpdatesManagedBy, resetStartupUpdateCheckForTests, scheduleStartupUpdateCheck } from "./appUpdate";
 import { logDiagnostic, toast } from "@plainva/ui";
+import { PART_LOAD_TIMEOUT_MS, PartLoadError } from "@plainva/ui/partLoad";
 
 const release = { version: "9.9.9" };
 
@@ -250,5 +265,33 @@ describe("installing an update (A7)", () => {
     const update = { download: vi.fn(async () => {}), install: vi.fn(async () => {}) };
     await downloadAndInstallUpdate(update as never, (seconds) => said.push(seconds));
     expect(said).toEqual([]);
+  });
+});
+
+describe("installing an update when the module that writes the windows does not load (review of B1b, round 2)", () => {
+  afterEach(() => {
+    loads.refuse = null;
+    loads.hang = false;
+    vi.useRealTimers();
+  });
+
+  it("fails to load: nothing is installed, the app stays open with what it holds, and the failure is a PartLoadError", async () => {
+    expect.hasAssertions();
+    loads.refuse = /leaveFlush/;
+    const update = { download: vi.fn(async () => {}), install: vi.fn(async () => {}) };
+    await expect(downloadAndInstallUpdate(update as never)).rejects.toBeInstanceOf(PartLoadError);
+    expect(update.install).not.toHaveBeenCalled();
+  });
+
+  it("hangs: after the part load's end the same — nothing is installed", async () => {
+    expect.hasAssertions();
+    vi.useFakeTimers();
+    loads.refuse = /leaveFlush/;
+    loads.hang = true;
+    const update = { download: vi.fn(async () => {}), install: vi.fn(async () => {}) };
+    const installing = downloadAndInstallUpdate(update as never).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(PART_LOAD_TIMEOUT_MS + 10);
+    expect(await installing).toBeInstanceOf(PartLoadError);
+    expect(update.install).not.toHaveBeenCalled();
   });
 });
