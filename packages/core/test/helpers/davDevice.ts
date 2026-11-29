@@ -49,10 +49,18 @@ export async function device(dav: ByteExactDav, options: {
   hides?: (rel: string) => boolean;
   /** false: the target never rests a cycle on the vault folder's tag (no store for it: every cycle lists, as before L7b). */
   shortcut?: boolean;
+  /** The store the target keeps its folder-tag evidence and contradictions in, instead of this device's own. */
+  meta?: import("../../src/sync/ISyncTarget.js").SyncMetaStore;
 } = {}) {
   const target = new WebDavSyncTarget({ url: dav.url, user: "u", pass: "p" }, (input, init) => dav.fetch(input, init));
   target.allowRootCreation = false;
   if (options.shortcut === false) (target as { useSyncMeta?: unknown }).useSyncMeta = undefined;
+  // A store of its own, kept by the test across "restarts" (a new device on the same vault state).
+  if (options.meta) {
+    const meta = options.meta;
+    const own = target.useSyncMeta.bind(target);
+    (target as { useSyncMeta?: unknown }).useSyncMeta = () => own(meta);
+  }
   if (options.deletesFolderOnlyWhileEmpty) (target as { deletesFolderOnlyWhileEmpty?: boolean }).deletesFolderOnlyWhileEmpty = true;
   return deviceOn(target, options);
 }

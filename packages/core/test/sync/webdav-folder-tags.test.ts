@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FolderTagLedger, FOLDER_TAGS_REFUTED_KEY, type FolderTagListing } from "../../src/sync/webdavFolderTags.js";
+import { FolderTagLedger, FOLDER_TAGS_EVIDENCE_KEY, FOLDER_TAGS_REFUTED_KEY, type FolderTagListing } from "../../src/sync/webdavFolderTags.js";
 import { ROOT_TAG_CURSOR, WebDavSyncTarget } from "../../src/sync/WebDavSyncTarget.js";
 import type { SyncMetaStore } from "../../src/sync/ISyncTarget.js";
 import { byteExactDav, type ByteExactDav, type ByteExactDavOptions } from "../helpers/byteExactDav.js";
@@ -119,7 +119,7 @@ describe("the target keeps a contradiction across restarts", () => {
     await target.pull();
     dav.files.set("A/x.md", { bytes: new Uint8Array([2]), etag: "2", modified: 2 });
     await target.pull();
-    expect([...store.values.keys()]).toEqual([FOLDER_TAGS_REFUTED_KEY + "https://dav.example.com"]);
+    expect(store.values.get(FOLDER_TAGS_REFUTED_KEY + "https://dav.example.com")).toBeTruthy();
     const again = new WebDavSyncTarget({ url: dav.url, user: "v", pass: "q" }, (i, init) => dav.fetch(i, init));
     again.useSyncMeta(store);
     dav.setFolderTags("subtree");
@@ -875,6 +875,235 @@ describe("the second review's open guards (M9, M15, X3)", () => {
     await t.pull();
     dav.files.delete("A/B/C/y.md");
     await t.pull();
-    expect(store.values.size).toBe(0);
+    expect(store.values.has(FOLDER_TAGS_REFUTED_KEY + "https://dav.example.com")).toBe(false);
   }, 60_000);
+});
+
+describe("what a server has shown stays shown (decision of 2026-11-28, finding M-2 of review 2)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const earned = () => {
+    const ledger = new FolderTagLedger();
+    ledger.observe(listing({ "A/B/x.md": "1", "A/B/y.md": "1" }, { "": "r1", A: "a1", "A/B": "b1" }));
+    ledger.observe(listing({ "A/B/x.md": "2", "A/B/y.md": "1", "A/B/z.md": "1" }, { "": "r2", A: "a2", "A/B": "b2" }));
+    ledger.observe(listing({ "A/B/x.md": "2", "A/B/z.md": "1" }, { "": "r3", A: "a3", "A/B": "b3" }));
+    ledger.observe(listing({ "A/B/x.md": "2", "A/B/z.md": "1" }, { "": "r4", A: "a4", "A/B": "b4", "A/B/C": "c1" }));
+    return ledger;
+  };
+  const same = listing({ "A/B/x.md": "2", "A/B/z.md": "1" }, { "": "r4", A: "a4", "A/B": "b4", "A/B/C": "c1" });
+
+  it("a doubt costs the fresh pair only: one clean pair, even without a change, brings the trust back", () => {
+    const ledger = earned();
+    expect(ledger.trusted).toBe(true);
+    expect(ledger.observe(listing({ "A/B/x.md": "3", "A/B/z.md": "1" }, { "": "r5", A: "a5", "A/B": "b5", "A/B/C": "c1" }), "r4")).toEqual({ kind: "doubt" });
+    expect(ledger.trusted).toBe(false);
+    ledger.observe(listing({ "A/B/x.md": "3", "A/B/z.md": "1" }, { "": "r5", A: "a5", "A/B": "b5", "A/B/C": "c1" }));
+    expect(ledger.trusted).toBe(true);
+  });
+
+  it("stored evidence: after a restart two listings in a row are enough, with or without a change", () => {
+    const evidence = earned().evidence!;
+    expect(evidence).toEqual({ kinds: ["create", "delete", "edit", "folder"], depth: 3, pairs: 3 });
+    const restarted = new FolderTagLedger(false, evidence);
+    restarted.observe(same);
+    expect(restarted.trusted).toBe(false);
+    restarted.observe(same);
+    expect(restarted.trusted).toBe(true);
+    const fresh = new FolderTagLedger();
+    fresh.observe(same);
+    fresh.observe(same);
+    expect(fresh.trusted).toBe(false);
+  });
+
+  it("a vault that grows deeper than any change shown right asks for a change down there", () => {
+    const ledger = new FolderTagLedger(false, earned().evidence!);
+    const deeper = listing({ "A/B/x.md": "2", "A/B/C/D/w.md": "1" }, { "": "r6", A: "a6", "A/B": "b6", "A/B/C": "c6", "A/B/C/D": "d1" });
+    ledger.observe(deeper);
+    ledger.observe(deeper);
+    expect(ledger.trusted).toBe(false);
+    ledger.observe(listing({ "A/B/x.md": "2", "A/B/C/D/w.md": "2" }, { "": "r7", A: "a7", "A/B": "b7", "A/B/C": "c7", "A/B/C/D": "d2" }));
+    expect(ledger.trusted).toBe(true);
+  });
+
+  it("a mount mark in any listing keeps the shortcut off, whatever is stored", () => {
+    const ledger = new FolderTagLedger(false, earned().evidence!);
+    ledger.observe({ ...same, mounted: true });
+    ledger.observe({ ...same, mounted: true });
+    expect(ledger.trusted).toBe(false);
+  });
+
+  it("a refuted ledger has no evidence to store", () => {
+    const ledger = earned();
+    ledger.refute();
+    expect(ledger.evidence).toBeNull();
+  });
+
+  function setFile(dav: ByteExactDav, p: string, etag: string) {
+    const segments = p.split("/");
+    for (let i = 1; i < segments.length; i++) dav.folders.add(segments.slice(0, i).join("/"));
+    dav.files.set(p, { bytes: new TextEncoder().encode(etag), etag, modified: 1 });
+  }
+  async function earnOn(dav: ByteExactDav, t: WebDavSyncTarget) {
+    await t.getStartCursor();
+    setFile(dav, "A/B/x.md", "1"); setFile(dav, "A/B/y.md", "1");
+    await t.pull();
+    setFile(dav, "A/B/x.md", "2");
+    await t.pull();
+    setFile(dav, "A/B/x.md", "3"); setFile(dav, "A/B/z.md", "1");
+    await t.pull();
+    dav.files.delete("A/B/y.md");
+    await t.pull();
+    dav.folders.add("A/B/C");
+    await t.pull();
+  }
+  const make = (dav: ByteExactDav, store: SyncMetaStore, user = "u", url = dav.url) => {
+    const t = new WebDavSyncTarget({ url, user, pass: "p" }, (i, init) => dav.fetch(i, init));
+    t.useSyncMeta(store);
+    return t;
+  };
+  /** Full listings a new target makes until it hands out a cursor (at most 6). */
+  async function listingsUntilCursor(t: WebDavSyncTarget) {
+    for (let n = 0; n < 6; n++) {
+      if ((await t.getStartCursor()) !== "") return n;
+      await t.pull();
+    }
+    return Infinity;
+  }
+
+  it("is stored for the server and survives a restart: two full listings after it", async () => {
+    const dav = byteExactDav(undefined, { folderTags: "subtree" });
+    const store = memoryStore();
+    await earnOn(dav, make(dav, store));
+    expect([...store.values.keys()].some((k) => k.startsWith(FOLDER_TAGS_EVIDENCE_KEY))).toBe(true);
+    expect(await listingsUntilCursor(make(dav, store))).toBe(2);
+  });
+
+  it("holds for that server only: another account or another vault path earns its own", async () => {
+    const dav = byteExactDav(undefined, { folderTags: "subtree" });
+    const store = memoryStore();
+    await earnOn(dav, make(dav, store));
+    expect(await listingsUntilCursor(make(dav, store, "someone else"))).toBe(Infinity);
+  });
+
+  it("the same server behaving otherwise later is proven wrong by the next change; the evidence is gone with it", async () => {
+    const dav = byteExactDav(undefined, { folderTags: "subtree" });
+    const store = memoryStore();
+    await earnOn(dav, make(dav, store));
+    const later = make(dav, store);
+    expect(await listingsUntilCursor(later)).toBe(2);
+    // The switch itself moves every tag (a new kind of tag); the change after it is the test.
+    dav.setFolderTags("ownEntries");
+    await later.pull();
+    setFile(dav, "A/B/x.md", "9");
+    await later.pull();
+    expect(store.values.get(FOLDER_TAGS_REFUTED_KEY + "https://dav.example.com")).toBeTruthy();
+    expect([...store.values].filter(([k]) => k.startsWith(FOLDER_TAGS_EVIDENCE_KEY)).every(([, v]) => v === "")).toBe(true);
+    expect(await later.getStartCursor()).toBe("");
+    dav.setFolderTags("subtree");
+    expect(await listingsUntilCursor(make(dav, store))).toBe(Infinity);
+  });
+
+  it("evidence that could not be stored is no shortcut after a restart", async () => {
+    const dav = byteExactDav(undefined, { folderTags: "subtree" });
+    const values = new Map<string, string>();
+    const store: SyncMetaStore = { get: async (k) => values.get(k) ?? null, set: async () => { throw new Error("disk full"); } };
+    const first = make(dav, store);
+    await earnOn(dav, first);
+    expect(await first.getStartCursor()).toBe(ROOT_TAG_CURSOR);
+    expect(await listingsUntilCursor(make(dav, store))).toBe(Infinity);
+  });
+
+  it("a store that cannot be read gives no shortcut from stored evidence", async () => {
+    const dav = byteExactDav(undefined, { folderTags: "subtree" });
+    const good = memoryStore();
+    await earnOn(dav, make(dav, good));
+    const broken: SyncMetaStore = { get: async () => { throw new Error("locked"); }, set: async () => undefined };
+    expect(await listingsUntilCursor(make(dav, broken))).toBe(Infinity);
+  });
+
+  /** The share of b's cycles on the tag alone, 15 s apart, and the full listings b needed before its first. */
+  async function share(opts: { restart: boolean; aEdits: number; bEdits: number; cycles: number; kind?: ByteExactDavOptions }) {
+    let wall = Date.UTC(2026, 10, 1);
+    let mono = 1_000;
+    vi.spyOn(Date, "now").mockImplementation(() => wall);
+    vi.spyOn(performance, "now").mockImplementation(() => mono);
+    const tick = () => { wall += 15_000; mono += 15_000; };
+    const { dav } = world({ folderTags: "subtree", clock: () => Date.UTC(2026, 10, 1), ...opts.kind });
+    const meta = memoryStore();
+    const a = await device(dav);
+    let b = await device(dav, { meta });
+    for (const step of [
+      () => a.put("N/D/x.md", "x\n"), () => a.put("N/D/x.md", "x2\n"), () => a.put("N/D/y.md", "y\n"),
+      () => a.remove("N/D/y.md"), () => a.put("N/D/E/z.md", "z\n"), () => a.put("N/D/E/z.md", "z2\n"),
+    ]) { await step(); tick(); await a.cycle(); await b.cycle(); }
+    if (opts.restart) b = await device(dav, { meta });
+    let probeOnly = 0;
+    let fullBeforeFirst = 0;
+    let first = false;
+    for (let i = 0; i < opts.cycles; i++) {
+      if (opts.aEdits > 0 && i % opts.aEdits === 0) { await a.put("N/D/x.md", `a ${i}\n`); await a.cycle(); }
+      if (opts.bEdits > 0 && i % opts.bEdits === 0) await b.put("N/D/E/z.md", `b ${i}\n`);
+      tick();
+      const from = dav.propfinds.length;
+      await b.cycle();
+      const asked = dav.propfinds.slice(from);
+      if (!asked.includes("infinity")) { probeOnly++; first = true; } else if (!first) fullBeforeFirst++;
+    }
+    return { share: probeOnly / opts.cycles, fullBeforeFirst };
+  }
+
+  it("a server with a gap, after a restart on stored evidence: every outside change arrives within the minute, again and again", async () => {
+    let wall = Date.UTC(2026, 10, 1);
+    let mono = 1_000;
+    vi.spyOn(Date, "now").mockImplementation(() => wall);
+    vi.spyOn(performance, "now").mockImplementation(() => mono);
+    const tick = () => { wall += 15_000; mono += 15_000; };
+    const { dav } = world({ folderTags: "subtree", lazyScan: true, clock: () => Date.UTC(2026, 10, 1) });
+    const meta = memoryStore();
+    const a = await device(dav);
+    let b = await device(dav, { meta });
+    for (const step of [
+      () => a.put("N/D/x.md", "x\n"), () => a.put("N/D/x.md", "x2\n"), () => a.put("N/D/y.md", "y\n"),
+      () => a.remove("N/D/y.md"), () => a.put("N/D/E/z.md", "z\n"), () => a.put("N/D/E/z.md", "z2\n"),
+    ]) { await step(); tick(); await a.cycle(); await b.cycle(); }
+    expect([...meta.values].some(([k, v]) => k.startsWith(FOLDER_TAGS_EVIDENCE_KEY) && v !== "")).toBe(true);
+    b = await device(dav, { meta });
+    for (let i = 0; i < 4; i++) { tick(); await b.cycle(); }
+    const delays: number[] = [];
+    for (let round = 0; round < 5; round++) {
+      dav.pastWebdav("N/D/E/z.md", `outside ${round}\n`);
+      let cycles = 0;
+      while (cycles < 10) {
+        tick();
+        await b.cycle();
+        cycles++;
+        if ((await b.text("N/D/E/z.md")) === `outside ${round}\n`) break;
+      }
+      delays.push(cycles);
+      for (let i = 0; i < 3; i++) { tick(); await b.cycle(); }
+    }
+    expect(Math.max(...delays)).toBeLessThanOrEqual(4);
+  }, 120_000);
+
+  it("numbers (15 s apart): after a restart, a session that only edits; two devices editing; idle", async () => {
+    const results: Record<string, { share: number; fullBeforeFirst: number }> = {};
+    for (const [name, o] of [
+      ["edit-only, an edit a minute", { aEdits: 0, bEdits: 4 }],
+      ["edit-only, an edit every two minutes", { aEdits: 0, bEdits: 8 }],
+      ["two devices, each an edit every two minutes", { aEdits: 8, bEdits: 8 }],
+      ["two devices, an edit every 30 s and every 45 s", { aEdits: 2, bEdits: 3 }],
+      ["idle", { aEdits: 0, bEdits: 0 }],
+    ] as const) {
+      results[name] = await share({ restart: true, cycles: 80, ...o });
+      vi.restoreAllMocks();
+    }
+    process.stdout.write(`L7b numbers: ${JSON.stringify(results)}\n`);
+    const editOnly = results["edit-only, an edit every two minutes"]!;
+    const idle = results.idle!;
+    expect(editOnly.share).toBeGreaterThan(0.3);
+    expect(idle.share).toBeGreaterThan(0.6);
+    expect(idle.fullBeforeFirst).toBeLessThanOrEqual(3);
+  }, 240_000);
 });

@@ -20,13 +20,16 @@
  * contradiction. A folder whose tag moved while nothing below it changed is
  * noise: no contradiction, but the evidence starts again.
  *
- * **Earning trust.** `PAIRS_NEEDED` clean pairs with changes, together
- * covering an edit, a creation, a deletion and a folder created or deleted,
- * each inside a folder where the vault has folders, and one change at the
- * vault's deepest level; no noise, no folder without a tag, and no entry the
- * server marks as mounted (`oc:permissions` with "M": external storage, an
- * incoming share), since a mount's changes past WebDAV are seen only by a
- * deep listing.
+ * **Earning trust.** The evidence: `PAIRS_NEEDED` clean pairs with
+ * changes, together covering an edit, a creation, a deletion and a folder
+ * created or deleted, each inside a folder where the vault has folders, and
+ * a change as deep as the vault goes. A clean pair has no noise, no folder
+ * without a tag, and no entry the server marks as mounted (`oc:permissions`
+ * with "M": external storage, an incoming share), since a mount's changes
+ * past WebDAV are seen only by a deep listing. The evidence is kept for the
+ * server (origin, vault path, account) across doubts and restarts; on top
+ * of it, every session needs `SESSION_PAIRS_NEEDED` clean pair of its own,
+ * and the mount marks of every listing are checked anew.
  *
  * **Keeping it.** While trusted, a full listing is preceded by a probe of
  * the vault folder's tag. Where that probe saw the tag of the last listing
@@ -50,6 +53,27 @@
  */
 
 export const PAIRS_NEEDED = 3;
+
+/**
+ * Clean pairs a session needs before it rests on evidence already earned
+ * (stored, or earned before a doubt): one, so a doubt or a restart costs
+ * the fresh pair and not what the server has shown (decision of the
+ * maintainer, 2026-11-28: "first improve").
+ */
+export const SESSION_PAIRS_NEEDED = 1;
+
+/** Prefix of the stored evidence, one key per server (origin, vault path, account). */
+export const FOLDER_TAGS_EVIDENCE_KEY = "webdav-folder-tags:evidence:v1:";
+
+/** What a server has shown, as stored (`FolderTagLedger.evidence`). */
+export interface FolderTagEvidence {
+  /** The kinds of change it showed right, inside folders. */
+  kinds: string[];
+  /** The deepest level a change it showed right lay at. */
+  depth: number;
+  /** Clean pairs with changes, at most `PAIRS_NEEDED`. */
+  pairs: number;
+}
 
 /** Prefix of the stored contradictions, one key per host. */
 export const FOLDER_TAGS_REFUTED_KEY = "webdav-folder-tags:refuted:v1:";
@@ -87,13 +111,30 @@ const depthOf = (path: string) => (path === "" ? 0 : path.split("/").length);
 
 export class FolderTagLedger {
   private last: FolderTagListing | null = null;
+  /** Clean pairs with changes the server ever showed right (kept across doubts and, by the store, restarts). */
   private pairs = 0;
   private kinds = new Set<ChangeKind>();
-  private deepest = false;
+  /** The deepest level of a change shown right (0: none). */
+  private depth = 0;
+  /** Clean pairs since the last doubt, restart or listing that told nothing. */
+  private sessionPairs = 0;
   private refutedFlag: boolean;
+  /** Set when the evidence grew; the target stores it and clears this. */
+  evidenceChanged = false;
 
-  constructor(refuted = false) {
+  constructor(refuted = false, evidence?: FolderTagEvidence) {
     this.refutedFlag = refuted;
+    if (!refuted && evidence) {
+      for (const kind of evidence.kinds) if (kind === "edit" || kind === "create" || kind === "delete" || kind === "folder") this.kinds.add(kind);
+      this.depth = Number.isInteger(evidence.depth) && evidence.depth > 0 ? evidence.depth : 0;
+      this.pairs = Number.isInteger(evidence.pairs) && evidence.pairs > 0 ? Math.min(evidence.pairs, PAIRS_NEEDED) : 0;
+    }
+  }
+
+  /** What the server has shown, to store; none once refuted. */
+  get evidence(): FolderTagEvidence | null {
+    if (this.refutedFlag) return null;
+    return { kinds: [...this.kinds].sort(), depth: this.depth, pairs: this.pairs };
   }
 
   /** Whether a contradiction was ever seen (here or, by the store, before). */
@@ -108,23 +149,24 @@ export class FolderTagLedger {
 
   /** Whether a listing may ask for mount marks: only a server whose vault folder has a tag can earn trust. */
   get candidate(): boolean {
-    return !this.refutedFlag && this.rootTag !== undefined;
+    return !this.refutedFlag && (this.rootTag !== undefined || this.pairs > 0);
   }
 
   /** Whether the vault folder's tag is shown to follow every change below it. */
   get trusted(): boolean {
     if (this.refutedFlag || !this.last || this.rootTag === undefined || this.last.mounted !== false) return false;
-    if (this.pairs < PAIRS_NEEDED || !this.deepest) return false;
+    if (this.pairs < PAIRS_NEEDED || this.sessionPairs < SESSION_PAIRS_NEEDED) return false;
+    // A vault that grew deeper than any change the server has shown right asks for new evidence.
+    const maxDepth = Math.max(0, ...[...this.last.files.keys(), ...this.last.folders.keys()].map(depthOf));
+    if (this.depth < maxDepth) return false;
     const hasFolders = [...this.last.folders.keys()].some((path) => path !== "");
     const needed: ChangeKind[] = hasFolders ? ["edit", "create", "delete", "folder"] : ["edit", "create", "delete"];
     return needed.every((kind) => this.kinds.has(kind));
   }
 
-  /** Forgets the evidence (not a contradiction). */
+  /** A doubt: the fresh pairs are gone, what the server has shown stays. */
   private restart(): void {
-    this.pairs = 0;
-    this.kinds.clear();
-    this.deepest = false;
+    this.sessionPairs = 0;
   }
 
   /**
@@ -193,20 +235,28 @@ export class FolderTagLedger {
       this.restart();
       return { kind: "fine" };
     }
+    // A clean pair: tagged, no noise, no mount, nothing against the property.
+    this.sessionPairs++;
     if (changed.length === 0) return { kind: "fine" };
+    const was = { kinds: this.kinds.size, depth: this.depth, pairs: this.pairs };
     const maxDepth = Math.max(0, ...[...now.files.keys(), ...now.folders.keys(), ...before.files.keys()].map(depthOf));
     const inside = Math.min(2, maxDepth);
     for (const { path, kind } of changed) {
       if (depthOf(path) >= inside) this.kinds.add(kind);
-      if (depthOf(path) === maxDepth) this.deepest = true;
+      this.depth = Math.max(this.depth, depthOf(path));
     }
-    this.pairs++;
+    this.pairs = Math.min(PAIRS_NEEDED, this.pairs + 1);
+    if (this.kinds.size !== was.kinds || this.depth !== was.depth || this.pairs !== was.pairs) this.evidenceChanged = true;
     return { kind: "fine" };
   }
 
-  /** A suspect asked again held: the server's tags do not follow every change, for good. */
+  /** A suspect asked again held: the server's tags do not follow every change, for good; its evidence is gone. */
   refute(): void {
     this.refutedFlag = true;
-    this.restart();
+    this.sessionPairs = 0;
+    this.pairs = 0;
+    this.kinds.clear();
+    this.depth = 0;
+    this.evidenceChanged = true;
   }
 }

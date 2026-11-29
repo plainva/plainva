@@ -7,7 +7,7 @@ import { fetchWithRetry } from "./httpRetry.js";
 import { streamUpload } from "./streamUpload.js";
 import { trimChars, trimEndChars } from "../textScan.js";
 import { folderSegments } from "./folderIdentity.js";
-import { FOLDER_TAGS_REFUTED_KEY, FolderTagLedger, type FolderTagListing, type Suspect } from "./webdavFolderTags.js";
+import { FOLDER_TAGS_EVIDENCE_KEY, FOLDER_TAGS_REFUTED_KEY, FolderTagLedger, type FolderTagEvidence, type FolderTagListing, type Suspect } from "./webdavFolderTags.js";
 import type { SyncMetaStore } from "./ISyncTarget.js";
 
 /**
@@ -101,6 +101,18 @@ export const SLIM_LISTING_BODY =
  */
 export const SLIM_LISTING_BODY_WITH_MOUNTS =
   `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop>${SLIM_LISTING_PROPS.map((p) => `<d:${p}/>`).join("")}<oc:permissions/></d:prop></d:propfind>`;
+
+/** Stored evidence, or null for none, an emptied one, or one that does not parse. */
+function parseEvidence(raw: string | null): FolderTagEvidence | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<FolderTagEvidence>;
+    if (!Array.isArray(value.kinds) || typeof value.depth !== "number" || typeof value.pairs !== "number") return null;
+    return { kinds: value.kinds.filter((k): k is string => typeof k === "string"), depth: value.depth, pairs: value.pairs };
+  } catch {
+    return null;
+  }
+}
 
 /** A probe of the vault folder's tag alone. */
 const ROOT_TAG_PROBE_BODY = `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>`;
@@ -580,6 +592,8 @@ export class WebDavSyncTarget implements ISyncTarget {
       if (seen.kind === "suspect" && (await this.anyProven(seen.suspects))) {
         this.folderTags.refute();
         await this.storeContradiction();
+      } else if (this.folderTags.evidenceChanged) {
+        await this.storeEvidence();
       }
     }
     return result;
@@ -613,16 +627,55 @@ export class WebDavSyncTarget implements ISyncTarget {
     return FOLDER_TAGS_REFUTED_KEY + host;
   }
 
-  /** Reads, once, whether this host contradicted its folder tags before. */
+  /**
+   * The key of what this server has shown (webdavFolderTags.ts): the origin,
+   * the vault path and the account. Evidence is about one server as one
+   * account sees one folder there; another path or account earns its own.
+   * A contradiction, by contrast, holds for the whole host
+   * (`refutationKey`): it is the cautious side.
+   */
+  private get evidenceKey(): string {
+    let where = this.creds.url;
+    try {
+      const url = new URL(this.creds.url);
+      where = url.origin + decodeDavPath(url.pathname);
+    } catch { /* keep the URL */ }
+    return FOLDER_TAGS_EVIDENCE_KEY + where + "|" + this.creds.user;
+  }
+
+  /** Reads, once, whether this host contradicted its folder tags before, and what this server has shown. */
   private loadRefutation(): Promise<void> {
     const store = this.metaStore;
     if (!store) return Promise.resolve();
-    this.refutationLoaded ??= store.get(this.refutationKey).then(
-      (value) => { if (value !== null && !this.folderTags.refuted) this.folderTags = new FolderTagLedger(true); },
-      // A store that cannot be read: no shortcut for as long as this target lives.
-      () => { this.metaStore = undefined; },
-    );
+    this.refutationLoaded ??= (async () => {
+      try {
+        const refuted = await store.get(this.refutationKey);
+        if (refuted !== null) {
+          if (!this.folderTags.refuted) this.folderTags = new FolderTagLedger(true);
+          return;
+        }
+        const raw = await store.get(this.evidenceKey);
+        const evidence = parseEvidence(raw);
+        // Evidence from the store joins what this session has seen so far; never replaces it.
+        if (evidence && !this.folderTags.refuted && this.folderTags.evidence?.pairs === 0) this.folderTags = new FolderTagLedger(false, evidence);
+      } catch {
+        // A store that cannot be read: no shortcut for as long as this target lives.
+        this.metaStore = undefined;
+      }
+    })();
     return this.refutationLoaded;
+  }
+
+  /** Keeps what the server has shown; a store that refuses it keeps it for this session only. */
+  private async storeEvidence(): Promise<void> {
+    this.folderTags.evidenceChanged = false;
+    const evidence = this.folderTags.evidence;
+    if (!this.metaStore || !evidence) return;
+    try {
+      await this.metaStore.set(this.evidenceKey, JSON.stringify(evidence));
+    } catch (e) {
+      console.warn("[WebDAV] could not keep what the server's folder tags have shown; it holds for this session only", e);
+    }
   }
 
   /**
@@ -660,9 +713,12 @@ export class WebDavSyncTarget implements ISyncTarget {
 
   private async storeContradiction(): Promise<void> {
     console.warn("[WebDAV] the server's folder tags missed a change; listing in full on every cycle from now on");
+    this.folderTags.evidenceChanged = false;
     try {
       if (!this.metaStore) throw new Error("no store");
       await this.metaStore.set(this.refutationKey, new Date().toISOString());
+      // The evidence goes with it: never again a shortcut from it, even should the contradiction be lost.
+      await this.metaStore.set(this.evidenceKey, "");
     } catch (e) {
       // The ledger stays refuted for as long as this target lives; only a restart forgets it.
       console.warn("[WebDAV] could not keep that the folder tags missed a change; no shortcut until the sync starts again", e);
