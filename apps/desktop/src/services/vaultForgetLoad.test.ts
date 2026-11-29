@@ -111,7 +111,12 @@ describe("forgetting a vault when a module of its key step does not load", () =>
       done = true;
       return result;
     });
-    for (let i = 0; i < 6 && !done; i++) await vi.advanceTimersByTimeAsync(PART_LOAD_TIMEOUT_MS);
+    // Until the way is done: a load may start only after a module was imported, so the clock moves on in steps,
+    // and each step waits for the imports under way.
+    for (let i = 0; i < 200 && !done; i++) {
+      await vi.advanceTimersByTimeAsync(PART_LOAD_TIMEOUT_MS);
+      await vi.dynamicImportSettled();
+    }
     const result = await forgetting;
     expect(result.errors).toEqual(expect.arrayContaining(["workspace-credentials", "index-db"]));
     expect(indexRemoved()).toEqual([]);

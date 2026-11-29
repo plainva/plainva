@@ -87,7 +87,12 @@ describe("reminders when the vault's module does not load", () => {
     loads.hang = true;
     let done = false;
     const running = rescheduleReminders().then(() => (done = true));
-    for (let i = 0; i < 4 && !done; i++) await vi.advanceTimersByTimeAsync(PART_LOAD_TIMEOUT_MS);
+    // Until the way is done: a load may start only after a module was imported, so the clock moves on in steps,
+    // and each step waits for the imports under way.
+    for (let i = 0; i < 200 && !done; i++) {
+      await vi.advanceTimersByTimeAsync(PART_LOAD_TIMEOUT_MS);
+      await vi.dynamicImportSettled();
+    }
     await running;
     expect(notifications.cancel).not.toHaveBeenCalled();
   });

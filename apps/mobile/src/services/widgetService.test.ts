@@ -528,7 +528,12 @@ describe("a tick whose module does not load (review of B1b, round 2)", () => {
     const writtenBefore = written.length;
     let done = false;
     const catching = catchUpWidgets().then(() => (done = true));
-    for (let i = 0; i < 4 && !done; i++) await vi.advanceTimersByTimeAsync(PART_LOAD_TIMEOUT_MS);
+    // Until the way is done: a load may start only after a module was imported, so the clock moves on in steps,
+    // and each step waits for the imports under way.
+    for (let i = 0; i < 200 && !done; i++) {
+      await vi.advanceTimersByTimeAsync(PART_LOAD_TIMEOUT_MS);
+      await vi.dynamicImportSettled();
+    }
     await catching;
     expect(clearedIds).not.toContain(42);
     expect(written.length).toBe(writtenBefore);
