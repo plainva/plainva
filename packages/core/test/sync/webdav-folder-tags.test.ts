@@ -1252,3 +1252,33 @@ describe("the third review's points", () => {
     expect(await listingsUntilCursor(make(dav, store))).toBe(Infinity);
   });
 });
+
+describe("pull with the cursor checks the write mark itself (second guard behind shouldListFully)", () => {
+  it("after an own push, a cursor pull lists nothing and asks for a full listing", async () => {
+    const dav = byteExactDav(undefined, { folderTags: "subtree" });
+    const store = memoryStore();
+    const t = new WebDavSyncTarget({ url: dav.url, user: "u", pass: "p" }, (i, init) => dav.fetch(i, init));
+    t.useSyncMeta(store);
+    const setFile = (p: string, etag: string) => {
+      const segments = p.split("/");
+      for (let i = 1; i < segments.length; i++) dav.folders.add(segments.slice(0, i).join("/"));
+      dav.files.set(p, { bytes: new TextEncoder().encode(etag), etag, modified: 1 });
+    };
+    await t.getStartCursor();
+    setFile("A/B/x.md", "1"); setFile("A/B/y.md", "1");
+    await t.pull();
+    setFile("A/B/x.md", "2");
+    await t.pull();
+    setFile("A/B/x.md", "3"); setFile("A/B/z.md", "1");
+    await t.pull();
+    dav.files.delete("A/B/y.md");
+    await t.pull();
+    dav.folders.add("A/B/C");
+    await t.pull();
+    expect(await t.pull(ROOT_TAG_CURSOR)).toMatchObject({ listedNothing: true });
+    await t.push({ id: 1, file_path: "A/B/own.md", operation: "write", content: new TextEncoder().encode("own"), queued_at: 0, retry_count: 0 } as never);
+    const after = await t.pull(ROOT_TAG_CURSOR);
+    expect(after.needsFullListing).toBe(true);
+    expect(after.listedNothing).toBeUndefined();
+  });
+});
