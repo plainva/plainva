@@ -757,27 +757,38 @@ export function linkShapedTargets(content: string, ranges: readonly BoundedRange
       const target = wikiLinkParts(match[1].replace(/\r?\n[ \t>]*/g, "\n")).target;
       if (target) found.push({ at: range.from + match.index, target, type: "wikilink" });
     }
-    for (const match of stretch.matchAll(/\]\(|^[ \t>]*(?:[-*+][ \t]+|\d{1,9}[.)][ \t]+)?\[(?:[^\]\\\n]|\\.)+\]:/gm)) {
+    // A footnote's definition (`[^n]:`) gives no destination: what follows it is its text.
+    for (const match of stretch.matchAll(/\]\(|^[ \t>]*(?:[-*+][ \t]+|\d{1,9}[.)][ \t]+)?\[(?!\^)(?:[^\]\\\n]|\\.)+\]:/gm)) {
       const raw = rawDestinationAt(stretch, match.index + match[0].length);
       if (raw) destinations.push({ at: range.from + match.index, raw });
     }
   }
-  if (destinations.length === 0) return found;
-  // One parse for all of them, each as a link of its own on a line of its own: the parser's reading of a destination.
-  const lines = destinations.map(({ raw }) => `[x](${raw})`).join("\n\n");
-  const links: Array<{ line: number; url: string }> = [];
-  const visit = (node: { type?: string; url?: string; position?: { start?: { line?: number } }; children?: unknown[] }) => {
-    if (node.type === "link" && typeof node.url === "string" && node.position?.start?.line) links.push({ line: node.position.start.line, url: node.url });
-    for (const child of (node.children ?? []) as (typeof node)[]) visit(child);
-  };
-  visit(parseMarkdownAst(lines, { reading: { ...NOTE_READING, notes: false } }) as unknown as Parameters<typeof visit>[0]);
-  for (const { line, url } of links) {
-    const at = destinations[(line - 1) / 2]?.at;
+  const take = (at: number, url: string) => {
     const { target } = markdownLinkTarget(url);
-    if (at !== undefined && target) found.push({ at, target, type: "markdown-link" });
+    if (target) found.push({ at, target, type: "markdown-link" });
+  };
+  // A destination without an escape, an entity or angle brackets is the URL the parser reads, as it is written.
+  const escaped = destinations.filter(({ raw }) => /[\\&<]/.test(raw));
+  for (const { at, raw } of destinations) if (!/[\\&<]/.test(raw)) take(at, raw);
+  // The others are parsed, each as a link of its own on a line of its own: the parser's reading of a destination. In
+  // groups, so that what a parse holds stays small beside the note's tree the caller still holds (review of L14,
+  // round four: one parse of the destinations of a part not read ran a rename out of 128 MB).
+  for (let from = 0; from < escaped.length; from += DESTINATIONS_A_PARSE) {
+    const group = escaped.slice(from, from + DESTINATIONS_A_PARSE);
+    const visit = (node: { type?: string; url?: string; position?: { start?: { line?: number } }; children?: unknown[] }) => {
+      if (node.type === "link" && typeof node.url === "string" && node.position?.start?.line) {
+        const at = group[(node.position.start.line - 1) / 2]?.at;
+        if (at !== undefined) take(at, node.url);
+      }
+      for (const child of (node.children ?? []) as (typeof node)[]) visit(child);
+    };
+    visit(parseMarkdownAst(group.map(({ raw }) => `[x](${raw})`).join("\n\n"), { reading: { ...NOTE_READING, notes: false } }) as unknown as Parameters<typeof visit>[0]);
   }
   return found.sort((a, b) => a.at - b.at);
 }
+
+/** How many destinations one parse reads (`linkShapedTargets`). */
+const DESTINATIONS_A_PARSE = 200;
 
 /**
  * The destination as written behind `at` (behind `](` or `[label]:`): blanks,

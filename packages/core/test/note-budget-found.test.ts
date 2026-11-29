@@ -36,16 +36,38 @@ describe("notes the performance workflow's hunt found", () => {
 describe("notes the edge search found", () => {
   // 2026-11-27, the performance workflow at the head of round four of L14: list items with a fence each, left by a line
   // with a link, between paragraphs. The line that left the item was weighed as code, and the phone's index ran out of
-  // 128 MB at the edge (3 264 units, 0.25 MB). At its edge now, and at the size the search found.
-  for (const note of ["edge:353572:59"]) {
+  // 128 MB at the edge (3 264 units, 0.25 MB). `edge:100305:52`: footnotes, definitions and forty linked items behind
+  // a fence indented by one, where the scan holds the blocks together and its fence ran apart from the parser's — the
+  // items were weighed as code (784 units, 1.5 MB). At its edge now, and at the size the search found.
+  for (const [note, found] of [["edge:353572:59", 3_264], ["edge:100305:52", 784]] as const) {
     it(`${note} is read by the phone's index and note source under 128 MB`, () => {
       expect.hasAssertions();
       setNoteBudget(NOTE_BUDGET);
       const most = readAsItIs(note);
       expect(most).toBeGreaterThan(0);
       underHeap(note, most);
-      underHeap(note, 3_264);
+      underHeap(note, found);
     }, 600_000);
+  }
+});
+
+describe("a rename of a note whose part not read holds many link-shaped targets", () => {
+  // Review of L14, round four (the pure forms at the edge): a rename read the destinations of a part not read in one
+  // parse beside the note's tree, and took a footnote's definition for one — a quote of lines with three Markdown links
+  // and footnote definitions of such lines, one unit over the edge, ran it out of 128 MB.
+  const line = (i: number) => `p${i} [x](x.md) [x](x.md) [x](x.md) end`;
+  const notes: Record<string, string> = {
+    "a quote": `# Note\n\n${Array.from({ length: 3_634 }, (_, i) => `> ${line(i)}`).join("\n")}\n`,
+    "footnote definitions": `# Note\n\n${Array.from({ length: 2_576 }, (_, i) => `[^${i}]: ${line(i)}`).join("\n\n")}\n`,
+  };
+  for (const [name, note] of Object.entries(notes)) {
+    it(`${name}: is renamed under 128 MB`, () => {
+      expect.hasAssertions();
+      const code = `const lr = await import(${JSON.stringify(new URL("../src/linkRewrite.ts", import.meta.url).pathname)}); let text = ""; for await (const chunk of process.stdin) text += chunk; const r = lr.renameNoteLinks(text, new Map([["x", "y"]])); console.log("ok " + r.renamed + " " + r.unplaced);`;
+      const run = spawnSync(process.execPath, ["--max-old-space-size=128", "--import", "tsx", "--input-type=module", "-e", code], { cwd: CORE, encoding: "utf8", timeout: 240_000, input: note });
+      expect(run.status, (run.stderr ?? "").slice(-300)).toBe(0);
+      expect(run.stdout).toMatch(/^ok \d+ \d+/m);
+    }, 300_000);
   }
 });
 

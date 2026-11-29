@@ -1609,10 +1609,16 @@ export function overBudgetInlineRanges(text: string, observe?: InlineScanObserve
   // Where the scan is not sure of the parser's blocks, the note's budget cuts nothing to the note's end: no blank line
   // ends a block there, no heading is one of its own (the rule of `Note_Budget_Readings.md`, "A stand-in changes
   // nothing outside itself": the budget's blocks are the parser's, and where the scan cannot know them, a block runs on).
+  // Nor does it know there what is code: a line the scan holds for code may be text to the parser — its fence and the
+  // parser's run apart behind a fence it cannot place — so every line weighs what it weighs as text, the heavier
+  // (review of L14, round four: 784 units of footnotes, definitions and forty linked items behind a fence indented by
+  // one, the items weighed as code, and the phone's index ran out of 128 MB at the edge the budget read formatted).
   if (heldFrom >= 0) {
     for (let index = heldFrom; index < lines.length; index++) {
-      if (lineKinds[index] === LINE_BREAK) lineKinds[index] = LINE_HELD_BREAK;
-      else if (lineKinds[index] === LINE_HEADING) lineKinds[index] = LINE_HELD_HEADING;
+      const kind = lineKinds[index];
+      if (kind === LINE_BREAK || (kind === LINE_CODE && isBlank(lines[index].text))) lineKinds[index] = LINE_HELD_BREAK;
+      else if (kind === LINE_CODE) lineKinds[index] = 0;
+      else if (kind === LINE_HEADING) lineKinds[index] = LINE_HELD_HEADING;
     }
   }
   // A table weighed generously overlaps the runs measured over the same lines: one range where they meet.

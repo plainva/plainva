@@ -32,7 +32,8 @@ whatever stands between, one behind an item's marker also where a line leaves
 the item —, and where the scan cannot know which (a fence or HTML that runs on,
 indented where a list item may be open, or behind a quote's or an item's
 marker), it cuts nothing from there to the note's end: no blank line ends a
-block there, no heading is one of its own. Outside the stretches read as text
+block there, no heading is one of its own, and since it does not know there
+what is code either, every line weighs what it weighs as text. Outside the stretches read as text
 (and the places of the next rule) the note's tree is the tree of the note read
 whole, node for node, by kind, both ends and depth;
 `note-budget-trees.test.ts` holds that for notes of every building block
@@ -143,9 +144,10 @@ link-shaped target anywhere leads to the renamed note has none that does: for
 these the scan is all (no parse). In the others, and in the notes the rename
 rewrites, it counts every link-shaped target in a part not read
 (`linkShapedTargets`: a wiki link or an embed, a destination behind `](` or a
-definition's `[label]:`, across the markers of a line's start), each read as
-the index reads a link's target — the destination as the parser reads it, its
-escapes, entities and angle brackets, by a parse of the destination alone,
+definition's `[label]:` — a footnote's gives none —, across the markers of a
+line's start), each read as the index reads a link's target — the destination
+as the parser reads it: as written where it holds no escape, entity or angle
+bracket, else by a parse of the destinations alone, two hundred at a time,
 then `markdownLinkTarget` — and asked of the rename's own resolver, the one
 that chose the links it rewrites (`unreadLinksTo`); it writes nothing there.
 The name in prose counts nothing. `renameOracle.test.ts` draws link forms at

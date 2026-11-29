@@ -1163,6 +1163,22 @@ in a row): on the phone read so up to 21 270, 47 887, 21 270 and 21 429 rows, wh
 62 101, 32 901 and 33 146 (1.23, 1.30, 1.55, 1.55); a larger table is a part not read (the warning
 strip), where `main` ran the index out of memory. The edge search draws them as well.
 
+**Where the scan holds the blocks together (2026-11-29).** Behind a fence or HTML whose end the scan
+cannot know, it cuts nothing to the note's end, and it does not know what is code there either: its
+fence and the parser's may run apart. So every line there weighs what it weighs as text, a blank line
+what a block weighs. Weighed as code, 784 units of footnotes, definitions and forty linked items each
+behind a fence indented by one (1.5 MB, found by the edge search) weighed 25.7 M and were read formatted,
+and the phone's index ran out of 128 MB; weighed as text, the note is read formatted up to 60 units,
+where `main` reads 100 and runs out at 200. A larger such note is one part not read from that fence on.
+
+**The comparison with `main` at its threshold (2026-11-29).** `--check` also asks that the app's reader
+needs no more heap at a form's threshold than `main`'s; on the runner it failed once for `bigtables` (the
+note source) and `maths` (the index). The least heap, found five times each in steps of 2 MB on this
+machine: `maths` index `main` 63 65 65 63 63 MB, branch 65 61 63 65 63; note source 63 67 61 63 63 /
+61 61 63 63 63; `bigtables` note source 67 65 67 67 67 / 67 67 67 65 67; index 67 67 67 67 65 / 67 70 65
+67 65. Both need the same, within the few megabytes V8 varies by close to its heap's end; the check reads
+the app's way five times at `main`'s least and passes if one of them reads it.
+
 **Time (2026-11-27).** What the budget reads formatted parses under the heap and in a time that is a
 small multiple of `main`'s for the same note, where `main` reads it at all: the bound is three times.
 A table read row by row asked, for every row, whether the note holds a definition outside it, and a
