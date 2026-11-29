@@ -75,3 +75,27 @@ describe("a fence or HTML whose end the scan cannot know", () => {
     });
   }
 });
+
+describe("a table in a code block, over the table's budget", () => {
+  // The scan took the rows in a fence for a table and read them as text; their links joined the note's root, and the
+  // tree's schema refused the whole note: the index read no link, tag or property of it (review of the note's budget,
+  // round five; `main` as well). A place in code holds no link.
+  const rows = (n: number, prefix: string) => Array.from({ length: n }, (_, i) => `${prefix}| [[NotA]] ${i} | c |`).join("\n");
+  const notes: Record<string, string> = {
+    fence: `# T\n\nintro [[Target]]\n\n\`\`\`\n| a | b |\n|---|---|\n${rows(3000, "")}\n\`\`\`\n\nend [[Target]] #tag\n`,
+    quote: `# T\n\nintro [[Target]]\n\n> \`\`\`\n> | a | b |\n> |---|---|\n${rows(3000, "> ")}\n> \`\`\`\n\nend [[Target]] #tag\n`,
+    item: `# T\n\nintro [[Target]]\n\n> - \`\`\`\n>   | a | b |\n>   |---|---|\n${rows(3000, ">   ")}\n>   \`\`\`\n\nend [[Target]] #tag\n`,
+  };
+  for (const [name, note] of Object.entries(notes)) {
+    it(`reads the note around it, and no link from it (${name})`, () => {
+      expect.hasAssertions();
+      for (const budget of [NOTE_BUDGET, NOTE_BUDGET * 1_000]) {
+        setNoteBudget(budget);
+        const { links, tags } = extractLinksAndTags(parseMarkdownAst(note), note);
+        expect(links.map((link) => link.target)).toEqual(["Target", "Target"]);
+        expect(tags).toHaveLength(1);
+      }
+      setNoteBudget(NOTE_BUDGET);
+    });
+  }
+});

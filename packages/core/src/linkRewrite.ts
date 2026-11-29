@@ -2,6 +2,7 @@ import { decodeMarkdownLinkTarget, encodeMarkdownLinkPath, markdownLinkTarget } 
 import { inBoundedRanges, NOTE_READING, readAsTextParts, type BoundedRange } from "./inlineParseBudget.js";
 import { definitionReachOf, forEachReadPiece, parseMarkdownAst } from "./markdown-parser.js";
 import { wikiLinkInner, wikiLinkParts } from "./wikiLink.js";
+import { wikiLinkShapes } from "./wikiLinkSyntax.js";
 
 /**
  * A link in a note is rewritten where it stands (finding 2026-10-09).
@@ -751,16 +752,18 @@ export function linkShapedTargets(content: string, ranges: readonly BoundedRange
   const destinations: Array<{ at: number; raw: string }> = [];
   for (const range of ranges) {
     const stretch = content.slice(range.from, range.to);
-    // A wiki link may run across a line end, the next line's markers before its rest (`[[\n> Name]]`): the parser
-    // reads it without them.
-    for (const match of stretch.matchAll(/\[\[((?:[^[\]\r\n]|\r?\n)+)\]\]/g)) {
-      const target = wikiLinkParts(match[1].replace(/\r?\n[ \t>]*/g, "\n")).target;
-      if (target) found.push({ at: range.from + match.index, target, type: "wikilink" });
-    }
-    // A footnote's definition (`[^n]:`) gives no destination: what follows it is its text.
-    for (const match of stretch.matchAll(/\]\(|^[ \t>]*(?:[-*+][ \t]+|\d{1,9}[.)][ \t]+)?\[(?!\^)(?:[^\]\\\n]|\\.)+\]:/gm)) {
-      const raw = rawDestinationAt(stretch, match.index + match[0].length);
-      if (raw) destinations.push({ at: range.from + match.index, raw });
+    // A wiki link as its own construct reads one, from every `[[` (`wikiLinkShapes`): no search for the form decides.
+    for (const { at, target } of wikiLinkShapes(content, range.from, range.to)) if (target) found.push({ at, target, type: "wikilink" });
+    // A destination stands behind `](` or behind a definition's `]:`. Every `]:` is taken, wherever it stands and
+    // however its label runs (across lines, behind any markers), but a footnote's (`[^n]:`): its label holds no
+    // bracket but behind a backslash, so the nearest open bracket in front is where it begins, and what follows a
+    // footnote's is its text.
+    for (let at = stretch.indexOf("]"); at >= 0; at = stretch.indexOf("]", at + 1)) {
+      const next = stretch[at + 1];
+      if (next !== "(" && next !== ":") continue;
+      if (next === ":" && footnoteLabelEndsAt(stretch, at)) continue;
+      const raw = rawDestinationAt(stretch, at + 2);
+      if (raw) destinations.push({ at: range.from + at, raw });
     }
   }
   const take = (at: number, url: string) => {
@@ -785,6 +788,18 @@ export function linkShapedTargets(content: string, ranges: readonly BoundedRange
     visit(parseMarkdownAst(group.map(({ raw }) => `[x](${raw})`).join("\n\n"), { reading: { ...NOTE_READING, notes: false } }) as unknown as Parameters<typeof visit>[0]);
   }
   return found.sort((a, b) => a.at - b.at);
+}
+
+/** Whether the label that ends at the `]` at `at` opens with `[^`: the nearest `[` in front not behind a backslash. */
+function footnoteLabelEndsAt(text: string, at: number): boolean {
+  for (let i = at - 1; i >= 0; i--) {
+    if (text[i] !== "[" && text[i] !== "]") continue;
+    let slashes = 0;
+    while (text[i - 1 - slashes] === "\\") slashes++;
+    if (slashes % 2 === 1) continue;
+    return text[i] === "[" && text[i + 1] === "^";
+  }
+  return false;
 }
 
 /** How many destinations one parse reads (`linkShapedTargets`). */

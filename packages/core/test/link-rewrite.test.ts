@@ -647,7 +647,7 @@ describe("unreadLinksTo: what a part not read may name", () => {
   const named = (name: string) => (target: string) => (target.split("/").pop() ?? "").replace(/\.md$/i, "").normalize("NFC").toLowerCase() === name;
   it("counts each link-shaped target that leads to the note, however it is written", () => {
     expect.hasAssertions();
-    for (const text of ["see [[a]] here", "see [[folder/a|alias]]", "see [t](a.md)", "see [t](<a.md>)", "see ![[a]]", "[t](\n  a.md)", "> [t\n> x](a.md)", "> see [[\n> a#^blk]] here", "[t](%61.md)", "[t](&#97;.md)", "[r]: a.md", "> - [r]: <a.md>"]) {
+    for (const text of ["see [[a]] here", "see [[folder/a|alias]]", "see [t](a.md)", "see [t](<a.md>)", "see ![[a]]", "[t](\n  a.md)", "> [t\n> x](a.md)", "> see [[a#^blk]] here", "> see [[[draft] x]] and [[a]]", "[t\n]: a.md", "> - - [t]:\n>     a.md", "[t](%61.md)", "[t](&#97;.md)", "[r]: a.md", "> - [r]: <a.md>"]) {
       expect(unreadLinksTo(text, whole(text), named("a")), text).toBe(1);
     }
     for (const text of ["[t](Note%20\\(1\\).md)", "[t](<Note \\(1\\).md>)", "[t](NoTE%20%28%31%29.MD \"ti\")", "[t](./Note&#32;%28%31&#41;)", "[t](<%4eote (1)>)"]) {
@@ -659,7 +659,7 @@ describe("unreadLinksTo: what a part not read may name", () => {
   });
   it("does not count the name as a word of the text", () => {
     expect.hasAssertions();
-    for (const text of ["a line with a word", "[a](x.md) and a", "(b) a", "[[x]] a", "<b> a", "(x\n\na", "(a) and <a>", "[[a b]]"]) {
+    for (const text of ["a line with a word", "[a](x.md) and a", "(b) a", "[[x]] a", "<b> a", "(x\n\na", "(a) and <a>", "[[a b]]", "see [[\na]] here", "[^a]: a", "[^n]:\n  a.md"]) {
       expect(unreadLinksTo(text, whole(text), named("a")), text).toBe(0);
     }
   });

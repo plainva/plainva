@@ -147,4 +147,49 @@ describe("a very large message text", () => {
       expect(findMediaEmbeds(out).filter((embed) => /^https?:/.test(embed.target)), name).toEqual([]);
     }
   });
+
+  it("makes every picture sign in a part not read harmless, but where its own reading shows a target that is not on the web", () => {
+    expect.hasAssertions();
+    // Seven spellings the reading view loads were left as pictures in a part not read (review of the note's budget,
+    // round five): a picture in a link, brackets in its words, its address on the next line, a reference picture over
+    // two lines, an entity and a backslash in the scheme, a parenthesis in its title.
+    const fromTheWeb = [
+      "[![badge](https://t.example/1.png)](https://site.example)",
+      "![a [b] c](https://t.example/2.png)",
+      "![x](\n> https://t.example/3.png)",
+      "![x\n> y][r2]",
+      "![x](https&#58;//t.example/5.png)",
+      "![x](https\\://t.example/6.png)",
+      '![x](https://t.example/7.png "t (1)")',
+    ];
+    const harmless = ["![d](data:image/png;base64,AAAA)", "![c](cid:part1@mail)", "![v](pictures/a%20b.png)", "![[local.png]]", "![w](<pictures/a b.png> \"t\")"];
+    const body = Array.from({ length: 12_000 }, (_, i) => `> On a day someone wrote line ${i} about the plan and more words`);
+    body.splice(11_990, 0, "> BEGIN", ...[...fromTheWeb, ...harmless].map((picture) => `> ${picture} words`), "> END");
+    const text = `Hello,\n\n${body.join("\n")}\n\n[r2]: https://t.example/4.png\n`;
+    const begin = text.indexOf("> BEGIN");
+    expect(readAsTextParts(text).unread.some((range) => range.from <= begin && text.indexOf("> END") < range.to), "unread on the phone").toBe(true);
+    const out = defuseRemoteImages(text);
+    // Read on its own, with the definition — as a device that reads the part reads it: no picture from the web.
+    const stretch = out.slice(out.indexOf("> BEGIN"), out.indexOf("> END")) + "\n\n[r2]: https://t.example/4.png\n";
+    const remote: string[] = [];
+    const kept: string[] = [];
+    const definitions = new Map<string, string>();
+    const walk = (node: MarkdownTreeNode & { identifier?: string; url?: string }) => {
+      if (node.type === "definition" && node.identifier && node.url) definitions.set(node.identifier, node.url);
+      for (const child of node.children ?? []) walk(child as typeof node);
+    };
+    const pictures = (node: MarkdownTreeNode & { identifier?: string; url?: string }) => {
+      const url = node.type === "image" ? node.url : node.type === "imageReference" && node.identifier ? definitions.get(node.identifier) : undefined;
+      if (url !== undefined) (/^(?:https?:)?\/\//i.test(url) ? remote : kept).push(url);
+      for (const child of node.children ?? []) pictures(child as typeof node);
+    };
+    const tree = parseMarkdownTree(stretch) as MarkdownTreeNode & { identifier?: string; url?: string };
+    walk(tree);
+    pictures(tree);
+    expect(remote).toEqual([]);
+    expect(kept.sort()).toEqual(["data:image/png;base64,AAAA", "pictures/a b.png", "pictures/a%20b.png"]);
+    // A part of the message (`cid:`) is a link, as everywhere in a filed mail: no scheme but `data:` is a picture.
+    expect(out).toContain("> [c](cid:part1@mail) words");
+    expect(out).toContain("> ![[local.png]] words");
+  });
 });

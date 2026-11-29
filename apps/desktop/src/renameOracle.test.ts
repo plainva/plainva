@@ -17,7 +17,10 @@ const OUT = process.env.ORACLE_OUT;
 const record = (row: unknown) => {
   if (OUT) appendFileSync(OUT, JSON.stringify(row) + "\n");
 };
-const NAMES = (process.env.ORACLE_NAMES ?? "Ordner/Größe x.md|Name X.md|日本語メモ.md|🚀 Rocket.md|123.md|a.md|Note (1).md|50% off.md").split("|");
+// Names with every character that means something in a link's spelling or in a search for one (review of the note's
+// budget, round five: `[draft] x` stayed on the old name): brackets, bar, number sign, caret, backslash, angle
+// brackets, emphasis, code, entity and percent signs, the signs of a pattern. Separated by newlines: `|` is a name's.
+const NAMES = (process.env.ORACLE_NAMES ?? ["Ordner/Größe x.md", "Name X.md", "日本語メモ.md", "🚀 Rocket.md", "123.md", "a.md", "Note (1).md", "50% off.md", "[draft] x.md", "Meeting [2026-01-12].md", "C# & .NET.md", "x^2 (a|b).md", "*star* _u_ `t`.md", "a+b? {c} $d.md", "<tag> & !bang; :c.md", "back\\slash [[x]].md"].join("\n")).split("\n");
 const PER = Number(process.env.ORACLE_PER ?? 3);
 const SEED = Number(process.env.ORACLE_SEED ?? 2);
 afterAll(() => setNoteBudget(NOTE_BUDGET));
@@ -69,6 +72,28 @@ function candidate(path: string, r: () => number): { link: string; def?: string 
   if (kind < 0.12) return { link: `[t][r${Math.floor(r() * 1e6)}]`.replace(/r(\d+)/, (m) => m), def: dest };
   const title = r() < 0.15 ? ` "ti"` : "";
   return { link: `${r() < 0.1 ? "!" : ""}[t](${dest}${title})` };
+}
+
+/**
+ * Whether the index of `big`, read whole without a budget, holds a link to `old` at `link`: with the link read beside
+ * it left out, there is one with `link` and none without.
+ */
+async function indexedAsLink(big: string, link: string, old: string, beside: string | null): Promise<boolean> {
+  if (beside) big = big.replace(`read ${beside} here`, "intro");
+  const count = async (text: string) => {
+    const files = new MemoryVaultAdapter(1_000);
+    await files.writeTextFile("Big.md", text);
+    await files.writeTextFile(old, "# Head\n\npara ^blk\n");
+    const db = await realSqlite();
+    setNoteBudget(Number.MAX_SAFE_INTEGER);
+    try {
+      await new VaultIndexer(files, db).indexVaultFull();
+    } finally {
+      setNoteBudget(NOTE_BUDGET);
+    }
+    return (await new VaultQueryService(db).getBacklinks(old)).filter((row: any) => row.source_path === "Big.md").length;
+  };
+  return (await count(big)) > 0 && (await count(big.replace(link, "x"))) === 0;
 }
 
 const quote = (lines: number) => Array.from({ length: lines }, (_, i) => `> quoted ${i} [[Other ${i % 7}]] words`).join("\n");
@@ -140,7 +165,11 @@ describe("a rename and a part not read: no link left without a word", () => {
               runs++;
               // Every form here is one the index resolves to the old note: left as it is, it is reported, whether the note read
               // whole would rewrite it (`isLink`) or only say it could not (as `main` does for an entity in a destination).
-              const verdict = !remains ? "rewritten" : result.linkUpdateFailed ? "reported" : isLink ? "SILENT" : "SILENT-unplaced";
+              let verdict = !remains ? "rewritten" : result.linkUpdateFailed ? "reported" : isLink ? "SILENT" : "SILENT-unplaced";
+              // Left and not reported where the note read whole holds no link: is it one for the index? Where no reading
+              // of the note takes it for a link to the old note — a wiki link's brackets over two lines — it names
+              // nothing, and a rename on `main` leaves it without a word as well.
+              if (verdict === "SILENT-unplaced" && !(await indexedAsLink(big, link, OLD, beside))) verdict = "no link";
               if (verdict.startsWith("SILENT")) {
                 silent++;
                 silentRuns.push(`${OLD}: ${place}, beside ${beside}, ${colon ? "with" : "without"} ]:: ${link}`);

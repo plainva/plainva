@@ -111,6 +111,90 @@ function tokenizeWikiLink(this: TokenizeContext, effects: Effects, ok: State, no
 
 const construct = { name: TOKEN, tokenize: tokenizeWikiLink };
 
+/** A place where the tokenizer would take a wiki link if it started there: where its `[[` begins, and the target it names (`wikiLinkParts`). */
+export interface WikiLinkShape {
+  at: number;
+  target: string;
+  /** Behind its `]]`. */
+  end: number;
+}
+
+const CARRIAGE_RETURN = 13;
+const LINE_FEED = 10;
+const VERTICAL_BAR = 124;
+const NUMBER_SIGN = 35;
+const CIRCUMFLEX = 94;
+const BACKSLASH_CODE = 92;
+const WHITE = /\s/;
+
+/**
+ * The longest target a link can name a note with: a path holds at most 4 096
+ * bytes on every system Plainva runs on, and no reading of a target (case,
+ * Unicode normalisation) makes one shorter by more than a factor of three.
+ */
+export const LONGEST_LINK_TARGET = 16_384;
+
+/**
+ * Every `[[` in `text` from `from` to `to` at which THIS construct reads a
+ * wiki link when it is started there (`tokenizeWikiLink`: `[[`, then anything
+ * but a line end up to the first `]]`), with the target it names as
+ * `wikiLinkParts` reads it: in front of the first `|` (and of the backslash
+ * that keeps it in a table cell), of the first `#` or `^`, trimmed.
+ *
+ * A shape, not the parse: where the parser takes a link further left, in a
+ * code span, an address or behind a backslash, the shape is taken as well, and
+ * so is each `[[` inside another one's brackets — whatever the parse reads
+ * there, it starts at one of them. A part of a note not read
+ * (`linkShapedTargets`) loses no link the parse would read (review of L14,
+ * the fifth review of the note's budget: a search for the form stopped at the `[` of `[[[draft] x]]`).
+ * `wiki-link-syntax.test.ts` runs the construct itself from every `[[` and
+ * holds the two to each other.
+ *
+ * Linear: one pass from the right, the next `]]`, `|`, `#`/`^` and blank of
+ * the line at hand. A target longer than `LONGEST_LINK_TARGET` names no note
+ * and is not cut out.
+ */
+export function wikiLinkShapes(text: string, from = 0, to = text.length): WikiLinkShape[] {
+  const shapes: WikiLinkShape[] = [];
+  // From `i` on, within the line: the first `]]`, the first `|` (its backslash in front), the first `#` or `^`, the
+  // first character that is no blank; and the last one that is no blank in front of where the target ends.
+  let close = -1;
+  let bar = -1;
+  let mark = -1;
+  let solid = -1;
+  let end = -1;
+  let last = -1;
+  const ending = () => {
+    let at = close;
+    if (bar >= 0 && bar < at) at = bar;
+    if (mark >= 0 && mark < at) at = mark;
+    if (at !== end) {
+      end = at;
+      last = -1;
+    }
+  };
+  for (let i = to - 1; i >= from; i--) {
+    const code = text.charCodeAt(i);
+    if (code === LINE_FEED || code === CARRIAGE_RETURN) {
+      close = bar = mark = solid = end = last = -1;
+      continue;
+    }
+    if (code === RIGHT_SQUARE_BRACKET && i + 1 < to && text.charCodeAt(i + 1) === RIGHT_SQUARE_BRACKET) close = i;
+    else if (code === VERTICAL_BAR) bar = i > from && text.charCodeAt(i - 1) === BACKSLASH_CODE ? i - 1 : i;
+    else if (code === NUMBER_SIGN || code === CIRCUMFLEX) mark = i;
+    if (close >= 0) ending();
+    const blank = WHITE.test(text[i]);
+    if (!blank) solid = i;
+    if (!blank && last < 0 && end >= 0 && i < end) last = i;
+    // A `[[` that ends in front of `i`: its brackets hold what stands from `i` on.
+    if (close < 0 || i - 2 < from || text.charCodeAt(i - 1) !== LEFT_SQUARE_BRACKET || text.charCodeAt(i - 2) !== LEFT_SQUARE_BRACKET) continue;
+    const first = solid >= 0 && solid < end ? solid : end;
+    const target = last >= first ? last + 1 - first : 0;
+    if (target <= LONGEST_LINK_TARGET) shapes.push({ at: i - 2, target: text.slice(first, first + target), end: close + 2 });
+  }
+  return shapes.reverse();
+}
+
 /**
  * The syntax extension. A construct of an extension is tried before the ones
  * the tokenizer already has for the same character, so `[[` is asked first

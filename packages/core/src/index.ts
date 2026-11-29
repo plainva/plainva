@@ -29,6 +29,7 @@ export * from "./linkEncoding.js";
 export * from "./linkRewrite.js";
 export * from "./noteLinkForm.js";
 export * from "./wikiLink.js";
+export { LONGEST_LINK_TARGET, wikiLinkShapes, type WikiLinkShape } from "./wikiLinkSyntax.js";
 export * from "./suggestionPark.js";
 export * from "./okf-trust.js";
 export * from "./okf-migration.js";

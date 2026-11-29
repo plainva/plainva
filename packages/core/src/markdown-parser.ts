@@ -280,7 +280,10 @@ function tablesWhole(text: string, ranges: readonly BoundedRange[]): BoundedRang
  * of many blocks is not walked once a link.
  */
 function joinLinks(tree: LinkNode, range: BoundedRange, found: LinkNode[]): void {
-  const holderAt = (at: number): LinkNode => {
+  // A place in a node that holds no nodes but text — code, HTML, the properties block — holds no link: the scan took
+  // rows in a code block for a table (review of the note's budget, round five: the links of a table in a fence joined
+  // the note's root, and the tree's schema refused the note: no link, tag or property of it was read).
+  const holderAt = (at: number): LinkNode | null => {
     let holder = tree;
     for (;;) {
       const children = holder.children ?? [];
@@ -298,6 +301,7 @@ function joinLinks(tree: LinkNode, range: BoundedRange, found: LinkNode[]): void
           break;
         }
       }
+      if (next && !next.children && next.type !== "text") return null;
       if (!next?.children || LINK_TYPES.has(next.type)) return holder;
       holder = next;
     }
@@ -305,6 +309,7 @@ function joinLinks(tree: LinkNode, range: BoundedRange, found: LinkNode[]): void
   const holders = new Map<LinkNode, LinkNode[]>();
   for (const link of found) {
     const holder = holderAt(link.position?.start.offset ?? range.from);
+    if (!holder) continue;
     const list = holders.get(holder);
     if (list) list.push(link);
     else holders.set(holder, [link]);

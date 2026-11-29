@@ -1,4 +1,4 @@
-import { forEachReadPiece, inBoundedRanges, parseMarkdownTree, readAsTextParts, type MarkdownTreeNode } from "@plainva/core";
+import { forEachReadPiece, inBoundedRanges, parseMarkdownAst, parseMarkdownTree, READER_READING, readAsTextParts, wikiLinkShapes, type BoundedRange, type MarkdownTreeNode } from "@plainva/core";
 import { findMediaEmbeds } from "./imageTarget";
 
 /**
@@ -110,13 +110,14 @@ function remoteImageEdits(text: string): Edit[] {
     if (link) edits.push({ from: embed.start, to: embed.end, insert: link });
     else removeBang(embed.start);
   }
-  // A reference picture in what is not read: its definition may stand anywhere, so wherever the text holds a `]:`.
-  if (parts.unread.length > 0 && text.includes("]:")) {
-    const reference = /!\[(?!\[)(?:[^\]\\\n]|\\[^])*\](?!\()/g;
+  // In what is not read, every picture sign is made harmless, but where its own reading shows a target that is no
+  // address on the web (review of the note's budget, round five: seven spellings of a picture the reading view loads
+  // were not found by a search for them). The proof, not the spelling, decides.
+  if (parts.unread.length > 0) {
+    const kept = picturesNotFromTheWeb(text, parts.unread, literal);
     for (const range of parts.unread) {
-      reference.lastIndex = range.from;
-      for (let found = reference.exec(text); found && found.index < range.to; found = reference.exec(text)) {
-        if (!literal(found.index)) removeBang(found.index);
+      for (let at = text.indexOf("![", range.from); at >= 0 && at < range.to; at = text.indexOf("![", at + 1)) {
+        if (!literal(at) && !kept.has(at)) removeBang(at);
       }
     }
   }
@@ -142,6 +143,65 @@ function remoteImageEdits(text: string): Edit[] {
     else removeBang(from);
   }
   return edits;
+}
+
+/** The most a picture's own reading takes (`picturesNotFromTheWeb`): a longer one is not shown to be harmless. */
+const PICTURE_CHARS = 8_192;
+const PICTURE_LINES = 8;
+/** What one parse of pictures holds at most, so that it stays small beside the note the caller holds. */
+const PICTURES_A_PARSE = 200;
+const PICTURE_PARSE_CHARS = 65_536;
+
+/**
+ * The `![` in `ranges` whose picture is shown to come from no address on the
+ * web: read on its own by the reading view's parser — from its `!` to the
+ * first blank line, the markers at each line's start left out — it is a
+ * picture there and its target is no such address (`isRemoteImageAddress`). A wiki
+ * embed (`![[…]]`) by the target its construct reads (`wikiLinkShapes`).
+ * Whatever the parse in its place makes of the same signs, it reads no other
+ * address from them: a picture there that is shown to be harmless here is
+ * harmless, and every other one loses its `!`.
+ */
+function picturesNotFromTheWeb(text: string, ranges: readonly BoundedRange[], literal: (at: number) => boolean): Set<number> {
+  const kept = new Set<number>();
+  const own: Array<{ at: number; text: string; lines: number }> = [];
+  for (const range of ranges) {
+    for (let at = text.indexOf("![", range.from); at >= 0 && at < range.to; at = text.indexOf("![", at + 1)) {
+      if (literal(at)) continue;
+      if (text.startsWith("[[", at + 1)) {
+        const lineEnd = text.slice(at, Math.min(text.length, at + PICTURE_CHARS)).search(/[\r\n]/);
+        const shape = wikiLinkShapes(text, at + 1, lineEnd < 0 ? Math.min(text.length, at + PICTURE_CHARS) : at + lineEnd)[0];
+        if (shape?.at === at + 1 && !isRemoteImageAddress(shape.target)) kept.add(at);
+        continue;
+      }
+      const lines = text.slice(at, Math.min(text.length, at + PICTURE_CHARS)).split(/\r\n|\r|\n/).slice(0, PICTURE_LINES);
+      const blank = lines.findIndex((line, k) => k > 0 && line.trim().replace(/^(?:>[ \t]?)+/, "").trim() === "");
+      const taken = (blank < 0 ? lines : lines.slice(0, blank)).map((line, k) => (k === 0 ? line : line.replace(/^[ \t]*(?:>[ \t]?)*/, "")));
+      own.push({ at, text: taken.join("\n"), lines: taken.length });
+    }
+  }
+  for (let from = 0; from < own.length; ) {
+    let to = from;
+    let chars = 0;
+    while (to < own.length && to - from < PICTURES_A_PARSE && (to === from || chars + own[to].text.length <= PICTURE_PARSE_CHARS)) chars += own[to++].text.length + 2;
+    const group = own.slice(from, to);
+    // Each picture on lines of its own, a blank line between: the line a picture starts on says which one it is.
+    const startLine = new Map<number, number>();
+    let line = 1;
+    for (const [k, picture] of group.entries()) {
+      startLine.set(line, k);
+      line += picture.lines + 1;
+    }
+    const visit: PictureNode[] = [parseMarkdownAst(group.map((picture) => picture.text).join("\n\n"), { reading: { ...READER_READING, notes: false } }) as unknown as PictureNode];
+    for (let node = visit.pop(); node; node = visit.pop()) {
+      const start = node.position?.start;
+      const k = start && start.column === 1 ? startLine.get(start.line) : undefined;
+      if (node.type === "image" && k !== undefined && typeof node.url === "string" && !isRemoteImageAddress(node.url)) kept.add(group[k].at);
+      for (const child of node.children ?? []) visit.push(child as PictureNode);
+    }
+    from = to;
+  }
+  return kept;
 }
 
 /** Applies edits in text order; an edit that overlaps one before it waits for the next round. */
