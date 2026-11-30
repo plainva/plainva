@@ -5,6 +5,7 @@ import i18n from "@plainva/ui/i18n";
 import { openSignInPage } from "../../platform/webAuth";
 import { openExternalUrl } from "../openExternal";
 import { APP_URL, redirectAddress } from "../appScheme";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The browser of a sign-in to a remote MCP server, and the way back from it
@@ -131,7 +132,7 @@ export async function handleMcpOAuthRedirect(url: string): Promise<boolean> {
     waiting.resolve(redirect);
     return true;
   }
-  const { getMobileAiSession } = await import("./mobileAi");
+  const { getMobileAiSession } = await loadPart(() => import("./mobileAi"));
   const server = await getMobileAiSession().mcp.finishSignIn(redirect);
   if (server !== null) toast.info(i18n.t("ai.ext.signIn.done", { server }));
   else toast.error(i18n.t("ai.ext.signIn.problem.cancelled"));

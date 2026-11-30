@@ -18,6 +18,7 @@ import {
 import { vaultNestingConflict, vaultNestingMessage } from "../services/vaultNesting";
 import { askHeldWork, holdsUnsavedWork } from "../services/windowCloseGuard";
 import { isTauriRuntime } from "../components/WindowControls";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * What the APP knows, as opposed to what a vault knows (multi-window stage D).
@@ -125,7 +126,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     restoredOthers.current = true;
     void (async () => {
       try {
-        const { getRestoreWindowsSetting, restoreAuxWindows } = await import("../services/windowManager");
+        const { getRestoreWindowsSetting, restoreAuxWindows } = await loadPart(() => import("../services/windowManager"));
         if (!(await getRestoreWindowsSetting())) return;
         for (const path of await loadLastVaultPaths()) {
           if (path === shownVaultRef.current) continue;
@@ -196,8 +197,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let cancelled = false;
     // The central window answers the native side; every other window answers the central one.
     void (isOwner
-      ? import("../services/leaveFlush").then(({ installLeaveFlush }) => installLeaveFlush())
-      : import("../services/beforeLeaving").then(({ installLeaveAnswer }) => installLeaveAnswer()))
+      ? loadPart(() => import("../services/leaveFlush")).then(({ installLeaveFlush }) => installLeaveFlush())
+      : loadPart(() => import("../services/beforeLeaving")).then(({ installLeaveAnswer }) => installLeaveAnswer()))
       .then((off) => {
         if (cancelled) off();
         else stop = off;
@@ -281,7 +282,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const savedLanguage = await store.get<string>("appLanguage");
         if (savedLanguage) {
           // Loads the bundle on demand first — locales are lazy chunks (P2.8).
-          void import("@plainva/ui/i18n").then(({ changeAppLanguage }) => {
+          void loadPart(() => import("@plainva/ui/i18n")).then(({ changeAppLanguage }) => {
             changeAppLanguage(savedLanguage).catch(console.error);
           });
         }
@@ -363,7 +364,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       // other window, hidden to the tray, or merely behind: the three calls
       // that bring an auxiliary window back, too. A notice in a window nobody
       // sees would say nothing.
-      void import("@tauri-apps/api/window")
+      void loadPart(() => import("@tauri-apps/api/window"))
         .then(async ({ getCurrentWindow }) => {
           const win = getCurrentWindow();
           await win.unminimize().catch(() => {});
@@ -385,7 +386,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!isOwner) return;
     let disposed = false;
     let off: (() => void) | undefined;
-    void import("../services/tabTransfer").then(({ registerMainTabOpener }) => {
+    void loadPart(() => import("../services/tabTransfer")).then(({ registerMainTabOpener }) => {
       if (!disposed) off = registerMainTabOpener(openVaultForTab);
     });
     return () => { disposed = true; off?.(); };

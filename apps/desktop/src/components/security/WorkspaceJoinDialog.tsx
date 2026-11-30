@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useVault } from "../../contexts/VaultContext";
 import { credentialManager } from "../../services/CredentialManager";
 import { decodeWorkspaceInvite, type PendingJoin } from "../../services/workspaceSecurity/workspacePairing";
+import { errorText } from "@plainva/ui";
 
 /**
  * Desktop device-join flow (package C1): paste the invitation code the owner
@@ -52,7 +53,7 @@ export const WorkspaceJoinDialog: React.FC<{ onClose: () => void }> = ({ onClose
       setError(null);
     } catch (cause) {
       console.error("[WorkspaceJoinDialog] poll failed", cause);
-      setError(t("workspaceSecurity.joinPollFailed", { reason: cause instanceof Error ? cause.message : String(cause) }));
+      setError(t("workspaceSecurity.joinPollFailed", { reason: errorText(cause) }));
     }
   }, [pollWorkspaceJoin, fallbackPassphrase, t, onClose]);
 

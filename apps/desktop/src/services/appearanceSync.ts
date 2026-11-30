@@ -1,5 +1,6 @@
 import { WEEK_START_CHANGED_EVENT } from "@plainva/ui";
 import { getWindowBus } from "./windowBus";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Keeping every window's look in step (multi-window P0) - and every setting a
@@ -44,16 +45,16 @@ export async function installAppearanceSync(): Promise<void> {
   await bus.onBroadcast("settings-changed", (payload) => {
     if (payload.domain !== "appearance") return;
     void Promise.all([
-      import("./theme").then(({ applyStoredTheme }) => applyStoredTheme()),
-      import("./density").then(({ initDensity }) => initDensity()),
-      import("./tagColors").then(({ initTagColors }) => initTagColors()),
-      import("./linkStyle").then(({ initLinkStyle }) => initLinkStyle()),
-      import("./spellcheck").then(({ initSpellcheck }) => initSpellcheck()),
-      import("./appFonts").then(({ initAppFonts }) => initAppFonts()),
-      import("./uiZoom").then(({ initUiZoom }) => initUiZoom()),
-      import("./viewModeDefault").then(({ initDefaultViewMode }) => initDefaultViewMode()),
-      import("./newNoteTab").then(({ initNewNotesInNewTab }) => initNewNotesInNewTab()),
-      import("./vaultNames").then(({ reloadVaultNames }) => reloadVaultNames()),
+      loadPart(() => import("./theme")).then(({ applyStoredTheme }) => applyStoredTheme()),
+      loadPart(() => import("./density")).then(({ initDensity }) => initDensity()),
+      loadPart(() => import("./tagColors")).then(({ initTagColors }) => initTagColors()),
+      loadPart(() => import("./linkStyle")).then(({ initLinkStyle }) => initLinkStyle()),
+      loadPart(() => import("./spellcheck")).then(({ initSpellcheck }) => initSpellcheck()),
+      loadPart(() => import("./appFonts")).then(({ initAppFonts }) => initAppFonts()),
+      loadPart(() => import("./uiZoom")).then(({ initUiZoom }) => initUiZoom()),
+      loadPart(() => import("./viewModeDefault")).then(({ initDefaultViewMode }) => initDefaultViewMode()),
+      loadPart(() => import("./newNoteTab")).then(({ initNewNotesInNewTab }) => initNewNotesInNewTab()),
+      loadPart(() => import("./vaultNames")).then(({ reloadVaultNames }) => reloadVaultNames()),
       // The week start is asked whenever it is needed; the calendars and pickers on screen ask again.
       Promise.resolve().then(() => window.dispatchEvent(new CustomEvent(WEEK_START_CHANGED_EVENT))),
     ]).catch((e) => console.warn("[appearanceSync] could not re-apply appearance", e));

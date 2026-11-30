@@ -42,6 +42,7 @@ import { loadCloudAccounts } from "./cloudAccountsStore";
 import { forgetGraphMailRuntime } from "@plainva/ui/mail";
 import { accountCredentialStore } from "./accountCredentialStore";
 import { authorizeNativeGoogle, forgetNativeGoogleTokens } from "./googleNativeAuthorization";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Mobile half of the account token broker (cloud accounts stage B / E10).
@@ -193,7 +194,7 @@ const brokers = new Map<string, TokenBroker>();
 
 async function adoptLegacyGrant(vaultId: string, record: CloudAccountRecord, service: CloudServiceId): Promise<boolean> {
   try {
-    const { migrateLegacyAccountGrant } = await import("./accountGrantMigration");
+    const { migrateLegacyAccountGrant } = await loadPart(() => import("./accountGrantMigration"));
     await migrateLegacyAccountGrant(vaultId, record, service);
     return true;
   } catch {

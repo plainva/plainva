@@ -3,6 +3,7 @@ import { isTextEntry } from "@plainva/core/import";
 import { readSkillImport, type ImportedFile, type SkillImport } from "@plainva/core/ai";
 import { utf8Encode } from "@plainva/core/workspace";
 import { discardExtractedArchive, extractArchive } from "../importArchive";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Picks a skill archive (`.zip`, `.skill`) and reads it through the native
@@ -21,7 +22,7 @@ export async function pickSkillArchive(): Promise<{ label: string; imported: Ski
       const unsafe = archive.skipped.some((s) => /path|link|symlink/i.test(s.reason));
       return { label, imported: { ...readSkillImport([]), blocked: unsafe ? "unsafe-path" : "too-large" } };
     }
-    const { readFile } = await import("@tauri-apps/plugin-fs");
+    const { readFile } = await loadPart(() => import("@tauri-apps/plugin-fs"));
     const entries: ImportedFile[] = [];
     for (const file of archive.files) {
       if (isTextEntry(file)) entries.push({ path: file.relativePath, bytes: utf8Encode(file.content) });

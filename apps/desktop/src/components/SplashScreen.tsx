@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { useVault } from "../contexts/VaultContext";
 import { FolderOpen, Cloud, Folder, Laptop, Plus, X, FilePlus2, Database, Download, SquareArrowOutUpRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -8,7 +8,7 @@ import { AreaBoundary, Checkbox, ICON, Switch } from "@plainva/ui";
 import { ScrollEdge } from "@plainva/ui";
 import { Button } from "@plainva/ui";
 import { Modal } from "@plainva/ui";
-import { forgetVaultEverywhere } from "../services/vaultForget";
+import { forgetNotice, forgetVaultEverywhere } from "../services/vaultForget";
 import { planVaultScaffold, writeNewVault } from "@plainva/ui";
 import { newVaultFolderPorts } from "../services/newVaultFolderDisk";
 import { useVaultLabels } from "../services/vaultNames";
@@ -21,6 +21,8 @@ import { TauriVaultAdapter } from "../adapters/TauriVaultAdapter";
 import { findTourFolder, plannedTourFolder, tauriTourFolderProbe, tourParentFolder } from "../services/tourVault";
 import type { VaultTemplateDefinition } from "../services/vaultTemplates";
 import { deferredPart } from "../lib/deferredParts";
+import { loadPart } from "@plainva/ui/partLoad";
+import { errorText } from "@plainva/ui";
 
 // What the start screen opens on demand loads then (performance plan L5): the cloud's connect assistant, the import
 // wizard, and the catalogue of vault templates in every language — the catalogue right after the first
@@ -28,7 +30,7 @@ import { deferredPart } from "../lib/deferredParts";
 const OnlineVaultSetup = deferredPart(() => import("./OnlineVaultSetup").then((m) => m.OnlineVaultSetup));
 const ImportWizardModal = deferredPart(() => import("./import/ImportWizardModal").then((m) => m.ImportWizardModal));
 type VaultTemplates = typeof import("../services/vaultTemplates");
-const loadVaultTemplates = (): Promise<VaultTemplates> => import("../services/vaultTemplates");
+const loadVaultTemplates = (): Promise<VaultTemplates> => loadPart(() => import("../services/vaultTemplates"));
 function useVaultTemplates(): VaultTemplates | null {
   const [templates, setTemplates] = useState<VaultTemplates | null>(null);
   useEffect(() => {
@@ -40,7 +42,7 @@ function useVaultTemplates(): VaultTemplates | null {
 }
 
 // Loaded only when a vault's index database failed: the start's entry file carries none of it.
-const SplashRebuildIndex = lazy(() => import("./SplashRebuildIndex").then((m) => ({ default: m.SplashRebuildIndex })));
+const SplashRebuildIndex = deferredPart(() => import("./SplashRebuildIndex").then((m) => m.SplashRebuildIndex));
 
 /** Brand mark geometry (not an icon role - the logo scales freely). */
 const SPLASH_LOGO_SIZE = 76;
@@ -98,10 +100,10 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ showFirstRun, onFirs
    */
   const openVaultInNewWindow = async (path: string) => {
     try {
-      const { openFullWindow } = await import("../services/windowManager");
+      const { openFullWindow } = await loadPart(() => import("../services/windowManager"));
       await openFullWindow({ vaultPath: path });
     } catch (e) {
-      toast.error(String(e));
+      toast.error(errorText(e));
     }
   };
 
@@ -118,11 +120,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ showFirstRun, onFirs
     setForgetting(true);
     try {
       const result = await forgetVaultEverywhere(path, { deleteZipBackups: forgetZips }, removeRecentVault);
-      if (result.ok) {
-        toast.info(t("splash.removeForgotten", { name: vaultLabel(path) }));
-      } else {
-        toast.warning(t("splash.removeForgetPartial", { name: vaultLabel(path), what: result.errors.join(", ") }));
-      }
+      const notice = forgetNotice(result);
+      toast[notice.tone](t(notice.key, { name: vaultLabel(path), what: notice.what }));
     } finally {
       setForgetting(false);
       setRemoveTarget(null);
@@ -202,7 +201,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ showFirstRun, onFirs
       await scaffoldAndOpen(selected, template);
     } catch (e) {
       console.error("Vault scaffolding failed:", e);
-      setCreateError(e instanceof Error ? e.message : String(e));
+      setCreateError(errorText(e));
     } finally {
       setCreating(false);
     }
@@ -297,9 +296,11 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ showFirstRun, onFirs
           </div>
         )}
         {indexDatabaseFailure && !createError && (
-          <Suspense fallback={null}>
-            <SplashRebuildIndex />
-          </Suspense>
+          <AreaBoundary area="splash:rebuildIndex" size="section">
+            <Suspense fallback={null}>
+              <SplashRebuildIndex />
+            </Suspense>
+          </AreaBoundary>
         )}
 
         {showOnlineChooser ? (

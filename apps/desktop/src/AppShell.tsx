@@ -2,8 +2,8 @@ import { useWindowBookmarks } from "./hooks/useWindowBookmarks";
 import { useTabTransferSource, useTabTransferTarget } from "./hooks/useTabTransfer";
 import { COMPARISON_PREFIX } from "./services/comparisonWindow";
 import { PATH_RENAMED_EVENT, type FileMovedDetail } from "./services/fileMoved";
-const ComparisonWindow = lazy(() => import("./components/ComparisonWindow").then(m => ({ default: m.ComparisonWindow })));
-import { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore, Fragment, type MouseEvent as ReactMouseEvent, type CSSProperties, Suspense, lazy } from "react";
+const ComparisonWindow = deferredPart(() => import("./components/ComparisonWindow").then((m) => m.ComparisonWindow));
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore, Fragment, type MouseEvent as ReactMouseEvent, type CSSProperties, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { applyIndexChanges } from "./services/fileActions";
 import { onTrayJournal, onTrayNewTask } from "./services/background";
@@ -15,9 +15,9 @@ import { useVault } from "./contexts/VaultContext";
 // paint the first frame, and each becomes its own chunk that only ever
 // downloads when the user opens it.
 import type { CompareSubject } from "./components/CompareModal";
-const CompareModal = lazy(() => import("./components/CompareModal").then(m => ({ default: m.CompareModal })));
-const DeletedFilesModal = lazy(() => import("./components/DeletedFilesModal").then(m => ({ default: m.DeletedFilesModal })));
-const ImageViewer = lazy(() => import("./components/ImageViewer").then(m => ({ default: m.ImageViewer })));
+const CompareModal = deferredPart(() => import("./components/CompareModal").then((m) => m.CompareModal));
+const DeletedFilesModal = deferredPart(() => import("./components/DeletedFilesModal").then((m) => m.DeletedFilesModal));
+const ImageViewer = deferredPart(() => import("./components/ImageViewer").then((m) => m.ImageViewer));
 import { RecentSearchesPopover } from "./components/RecentSearchesPopover";
 import { VaultSwitcher } from "./components/VaultSwitcher";
 import type { ShellCapabilities } from "./shellCapabilities";
@@ -29,22 +29,22 @@ import { DatabasesList } from "./components/DatabasesList";
 import { LeftPinnedSections } from "./components/LeftPinnedSections";
 import { LeftSidebarTabs } from "./components/LeftSidebarTabs";
 import { RIGHT_SIDEBAR_CHOSEN_KEY, RIGHT_SIDEBAR_WIDTH_KEY, rightSidebarWidthFrom, useSidebarStep } from "./lib/sidebarStep";
-const Editor = lazy(() => import('./components/Editor').then(m => ({ default: m.Editor })));
-const VaultGraphView = lazy(() => import('./components/graph/VaultGraphView').then(m => ({ default: m.VaultGraphView })));
-const TasksView = lazy(() => import('./components/tasks/TasksView').then(m => ({ default: m.TasksView })));
-const CalendarView = lazy(() => import('./components/pimcal/CalendarView').then(m => ({ default: m.CalendarView })));
+const Editor = deferredPart(() => import('./components/Editor').then((m) => m.Editor));
+const VaultGraphView = deferredPart(() => import('./components/graph/VaultGraphView').then((m) => m.VaultGraphView));
+const TasksView = deferredPart(() => import('./components/tasks/TasksView').then((m) => m.TasksView));
+const CalendarView = deferredPart(() => import('./components/pimcal/CalendarView').then((m) => m.CalendarView));
 // The series expansion for "Try again" on a lost new event: loaded with the calendar's code, never with the start (issue 119).
-const loadSeriesExpansion = () => import("./services/pim/seriesExpansion").then((m) => m.expandEventDraft);
-const MailView = lazy(() => import('./components/mail/MailView').then(m => ({ default: m.MailView })));
-const CommentsOverview = lazy(() => import('./components/comments/CommentsOverview').then(m => ({ default: m.CommentsOverview })));
-const JournalView = lazy(() => import('./components/journal/JournalView').then(m => ({ default: m.JournalView })));
-const AiTabView = lazy(() => import('./components/ai/AiTabView').then(m => ({ default: m.AiTabView })));
-const AiCompanion = lazy(() => import('./components/ai/AiCompanion').then(m => ({ default: m.AiCompanion })));
-const McpPairing = lazy(() => import('./components/ai/McpPairing').then(m => ({ default: m.McpPairing })));
-const McpPlanDialog = lazy(() => import('./components/ai/McpPlanDialog').then(m => ({ default: m.McpPlanDialog })));
-const LearnDialogs = lazy(() => import('./components/ai/LearnDialogs').then(m => ({ default: m.LearnDialogs })));
-const VaultFindReplaceModal = lazy(() => import('./components/VaultFindReplaceModal').then(m => ({ default: m.VaultFindReplaceModal })));
-const JournalCaptureDialog = lazy(() => import('./components/journal/JournalCaptureDialog').then(m => ({ default: m.JournalCaptureDialog })));
+const loadSeriesExpansion = () => loadPart(() => import("./services/pim/seriesExpansion")).then((m) => m.expandEventDraft);
+const MailView = deferredPart(() => import('./components/mail/MailView').then((m) => m.MailView));
+const CommentsOverview = deferredPart(() => import('./components/comments/CommentsOverview').then((m) => m.CommentsOverview));
+const JournalView = deferredPart(() => import('./components/journal/JournalView').then((m) => m.JournalView));
+const AiTabView = deferredPart(() => import('./components/ai/AiTabView').then((m) => m.AiTabView));
+const AiCompanion = deferredPart(() => import('./components/ai/AiCompanion').then((m) => m.AiCompanion));
+const McpPairing = deferredPart(() => import('./components/ai/McpPairing').then((m) => m.McpPairing));
+const McpPlanDialog = deferredPart(() => import('./components/ai/McpPlanDialog').then((m) => m.McpPlanDialog));
+const LearnDialogs = deferredPart(() => import('./components/ai/LearnDialogs').then((m) => m.LearnDialogs));
+const VaultFindReplaceModal = deferredPart(() => import('./components/VaultFindReplaceModal').then((m) => m.VaultFindReplaceModal));
+const JournalCaptureDialog = deferredPart(() => import('./components/journal/JournalCaptureDialog').then((m) => m.JournalCaptureDialog));
 import { GRAPH_TAB_PATH, TASKS_TAB_PATH, CALENDAR_TAB_PATH, MAIL_TAB_PATH, COMMENTS_TAB_PATH, JOURNAL_TAB_PATH, AI_TAB_PATH, isVirtualPath, tabAreaName } from "./components/graph/virtualPaths";
 // The AI (performance plan L5): its host and its surfaces load once the AI was asked for, never with the start.
 const AiSelectionMenu = deferredPart(() => import("./components/ai/AiSelectionButton").then((m) => m.AiSelectionMenu));
@@ -90,7 +90,7 @@ import { nextFolderSort, readStoredFolderSort, writeStoredFolderSort, type Folde
   SEARCH_SORT_KEYS, listSortLabelKey, nextSearchSort, readStoredSearchSort, writeStoredSearchSort, type SearchSort, type SearchSortKey } from "@plainva/ui";
 import { useDebouncedValue } from "@plainva/ui";
 import { stripFrontmatter, frontmatterToAddress } from "@plainva/ui";
-const ShortcutsModal = lazy(() => import("./components/ShortcutsModal").then(m => ({ default: m.ShortcutsModal })));
+const ShortcutsModal = deferredPart(() => import("./components/ShortcutsModal").then((m) => m.ShortcutsModal));
 import {
   openOrFocusContent,
   openPresetWindow,
@@ -104,6 +104,7 @@ import "./App.css";
 import { newNoteOpensInNewTab } from "./services/newNoteTab";
 import { useVaultLabels, vaultLabel } from "./services/vaultNames";
 import { deferredAiPart, deferredPart, prefetchDeferredParts } from "./lib/deferredParts";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The recents service is loaded on demand, never at App's module init.
@@ -114,7 +115,7 @@ import { deferredAiPart, deferredPart, prefetchDeferredParts } from "./lib/defer
  * while dev and all unit tests stayed green (the shape of `ec0b8b64`). Every
  * use here is already async, so nothing is lost by asking for it late.
  */
-const recentsModule = () => import("./services/recents");
+const recentsModule = () => loadPart(() => import("./services/recents"));
 
 export function AppShell({ capabilities, children }: { capabilities: ShellCapabilities; children?: React.ReactNode }) {
   const { t } = useTranslation();
@@ -141,11 +142,14 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
     }
     let alive = true;
     const refresh = () => {
-      void import("./services/cloudAccounts")
+      void loadPart(() => import("./services/cloudAccounts"))
         .then((m) => m.refreshCloudAccounts(vaultPath, pimRuntime ?? null))
         .then(async (records) => {
           if (!alive) return;
-          const { hasCloudService } = await import("@plainva/ui");
+          const { hasCloudService } = await loadPart(async () => {
+            const { hasCloudService } = await import("@plainva/ui");
+            return { hasCloudService };
+          });
           setCloudServices({ calendar: hasCloudService(records, "calendar"), mail: hasCloudService(records, "mail") });
         })
         .catch(() => undefined);
@@ -154,7 +158,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
     // first, once per vault and runtime (GitHub issue 174), so the cards never show them.
     const runtime = pimRuntime;
     void (runtime
-      ? import("./services/pim/pimAccounts").then((m) => m.foldEmptyCalendarDuplicates(runtime, vaultPath)).catch((e) => console.error("[cloudAccounts] empty duplicates", e))
+      ? loadPart(() => import("./services/pim/pimAccounts")).then((m) => m.foldEmptyCalendarDuplicates(runtime, vaultPath)).catch((e) => console.error("[cloudAccounts] empty duplicates", e))
       : Promise.resolve()
     ).then(() => { if (alive) refresh(); });
     window.addEventListener("plainva-cloud-accounts-changed", refresh);
@@ -176,7 +180,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
   // its vault boot).
   useEffect(() => {
     if (!vaultPath) return;
-    void import("@plainva/ui/mail").then((m) => m.healMailAccounts(vaultPath)).catch(() => undefined);
+    void loadPart(() => import("@plainva/ui/mail")).then((m) => m.healMailAccounts(vaultPath)).catch(() => undefined);
   }, [vaultPath]);
   // Sync status is NOT read here (2026-07-06 fix): the worker flips
   // idle→syncing→idle every 15 s poll, and a real network cycle (Dropbox/…)
@@ -429,7 +433,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
     if (!vaultPath) return;
     let disposer: (() => void) | undefined;
     let released = false;
-    void import("./services/commentNotifier").then(({ setCommentNotifierDeps, startCommentNotifier }) => {
+    void loadPart(() => import("./services/commentNotifier")).then(({ setCommentNotifierDeps, startCommentNotifier }) => {
       if (released) return;
       setCommentNotifierDeps({
         vaultPath,
@@ -481,7 +485,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
       released = true;
       disposer?.();
       // Only this vault's answers: the next vault's shell may have registered already.
-      void import("./services/commentNotifier").then(({ releaseCommentNotifierDeps }) => releaseCommentNotifierDeps(vaultPath));
+      void loadPart(() => import("./services/commentNotifier")).then(({ releaseCommentNotifierDeps }) => releaseCommentNotifierDeps(vaultPath));
     };
   }, [vaultPath, workspacePhase, getCommentStoreState, listAllWorkspaceComments, listAllPublicationComments, listOwnedPaths, listWorkspaceMembers, getCommentSelfId, openTab]);
 
@@ -570,7 +574,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
         const result = await openOrFocusContent({ vaultPath, path, newWindow: true });
         if (result.where === "focused") closeTabsByPrefix(path);
       } catch (e: any) {
-        toast.error(t("dialogs.errorTitle", { defaultValue: "Fehler" }) + ": " + (e?.message ?? String(e)));
+        toast.error(t("dialogs.errorTitle", { defaultValue: "Fehler" }) + ": " + errorText(e));
       }
     })();
   });
@@ -680,7 +684,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
           title: t("window.commsTitle"),
         });
       } catch (e: any) {
-        toast.error(t("dialogs.errorTitle", { defaultValue: "Fehler" }) + ": " + (e?.message ?? String(e)));
+        toast.error(t("dialogs.errorTitle", { defaultValue: "Fehler" }) + ": " + errorText(e));
       }
     })();
   });
@@ -698,7 +702,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
       try {
         await openFullWindow({ vaultPath: forVault });
       } catch (e: any) {
-        toast.error(t("dialogs.errorTitle", { defaultValue: "Fehler" }) + ": " + (e?.message ?? String(e)));
+        toast.error(t("dialogs.errorTitle", { defaultValue: "Fehler" }) + ": " + errorText(e));
       }
     })();
   });
@@ -769,7 +773,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
     if (activePath && !isVirtualPath(activePath)) {
       void requestSaveFlush(activePath, vaultPath ?? undefined)
         .then(() => toast.info(t("shortcuts.savedToast")))
-        .catch((error) => toast.error(t("editor.saveFailed") + ": " + (error instanceof Error ? error.message : String(error))));
+        .catch((error) => toast.error(t("editor.saveFailed") + ": " + (errorText(error))));
     }
   });
 
@@ -1063,13 +1067,13 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
         // plus sign shares the key; Tauri ships with browser zoom hotkeys
         // disabled, so these are free.
         e.preventDefault();
-        void import("./services/uiZoom").then(({ adjustUiZoom }) => adjustUiZoom(1)).catch(() => {});
+        void loadPart(() => import("./services/uiZoom")).then(({ adjustUiZoom }) => adjustUiZoom(1)).catch(() => {});
       } else if (mod && !e.altKey && e.key === "-") {
         e.preventDefault();
-        void import("./services/uiZoom").then(({ adjustUiZoom }) => adjustUiZoom(-1)).catch(() => {});
+        void loadPart(() => import("./services/uiZoom")).then(({ adjustUiZoom }) => adjustUiZoom(-1)).catch(() => {});
       } else if (mod && !e.altKey && !e.shiftKey && e.key === "0") {
         e.preventDefault();
-        void import("./services/uiZoom").then(({ setStoredUiZoom, DEFAULT_UI_ZOOM }) => setStoredUiZoom(DEFAULT_UI_ZOOM)).catch(() => {});
+        void loadPart(() => import("./services/uiZoom")).then(({ setStoredUiZoom, DEFAULT_UI_ZOOM }) => setStoredUiZoom(DEFAULT_UI_ZOOM)).catch(() => {});
       } else if (mod && e.key === ",") {
         e.preventDefault();
         capabilities.openSettings();
@@ -1086,7 +1090,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
   // than the retention window once per vault open (best-effort).
   useEffect(() => {
     if (!vaultPath) return;
-    void import("./services/draftJournal").then(({ pruneDrafts }) => pruneDrafts(vaultPath)).catch(() => {});
+    void loadPart(() => import("./services/draftJournal")).then(({ pruneDrafts }) => pruneDrafts(vaultPath)).catch(() => {});
   }, [vaultPath]);
 
   // "Reveal in file tree" (editor ⋮, folder links, templates folder) must be
@@ -1159,7 +1163,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
           markFreshNote(path);
           openInFocusedPane(path, newNoteOpensInNewTab(!!d.newTab));
         } catch (err: any) {
-          toast.error(t("dialogs.createErrorMsg", { error: err?.message ?? String(err) }));
+          toast.error(t("dialogs.createErrorMsg", { error: errorText(err) }));
         }
       })();
     };
@@ -1340,7 +1344,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
   useDayBoundary();
   useEffect(() => {
     if (!isOwnerWindow()) return;
-    void import("./services/quickCapture").then(({ initQuickCapture }) => initQuickCapture()).catch(() => undefined);
+    void loadPart(() => import("./services/quickCapture")).then(({ initQuickCapture }) => initQuickCapture()).catch(() => undefined);
   }, []);
 
   // Mod+Shift+D dispatches an event (the global keydown handler cannot depend on
@@ -1445,7 +1449,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
       exportActiveMarkdown: () => {
         const p = activePath;
         if (!p || !vaultAdapter) return;
-        void import("./services/exportNote")
+        void loadPart(() => import("./services/exportNote"))
           .then(({ exportNoteAsMarkdown }) =>
             // The export asks how annotations should travel, and only when
             // the note has any (D10). The source is passed as functions so
@@ -1460,7 +1464,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
       },
       createTemplate: () => {
         if (!vaultAdapter || !vaultPath) return;
-        void import("./services/templateActions")
+        void loadPart(() => import("./services/templateActions"))
           .then(async ({ createNewTemplate }) => {
             const path = await createNewTemplate(vaultAdapter, vaultPath, t("database.newTemplateName", "Neue Vorlage"));
             if (indexer) applyIndexChanges(indexer, { added: [path] }).then(() => triggerFileTreeUpdate()).catch(() => {});
@@ -1476,7 +1480,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
       saveActiveAsTemplate: () => {
         const p = activePath;
         if (!p || !vaultAdapter || !vaultPath) return;
-        void import("./services/templateActions")
+        void loadPart(() => import("./services/templateActions"))
           .then(async ({ saveNoteAsTemplate }) => {
             const saved = await saveNoteAsTemplate(vaultAdapter, vaultPath, p);
             if (indexer) applyIndexChanges(indexer, { added: [saved] }).then(() => triggerFileTreeUpdate()).catch(() => {});
@@ -1494,7 +1498,10 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
         void (async () => {
           try {
             const content = await vaultAdapter.readTextFile(p);
-            const { noteToClipboardFlavors } = await import("@plainva/ui/mail");
+            const { noteToClipboardFlavors } = await loadPart(async () => {
+              const { noteToClipboardFlavors } = await import("@plainva/ui/mail");
+              return { noteToClipboardFlavors };
+            });
             const flavors = noteToClipboardFlavors(stripFrontmatter(content));
             await navigator.clipboard.write([
               new ClipboardItem({
@@ -1515,9 +1522,9 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
           try {
             const content = await vaultAdapter.readTextFile(p);
             const [{ buildMailtoUrl }, { markdownToPlainText }, { openExternalUrl: openUrl }] = await Promise.all([
-              import("@plainva/ui/mail"),
-              import("@plainva/ui"),
-              import("./services/openExternal"),
+              loadPart(() => import("@plainva/ui/mail")),
+              loadPart(() => import("@plainva/ui")),
+              loadPart(() => import("./services/openExternal")),
             ]);
             const title = (p.split("/").pop() ?? "").replace(/\.md$/i, "");
             const res = buildMailtoUrl(title, markdownToPlainText(stripFrontmatter(content)), frontmatterToAddress(content) ?? "");
@@ -1537,7 +1544,10 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
             const title = (p.split("/").pop() ?? "").replace(/\.md$/i, "");
             // The composer is hosted beside this shell (MailComposeHost), so
             // the palette asks for it the way the editor and the mail view do.
-            const { noteMailPrefill } = await import("@plainva/ui/mail");
+            const { noteMailPrefill } = await loadPart(async () => {
+              const { noteMailPrefill } = await import("@plainva/ui/mail");
+              return { noteMailPrefill };
+            });
             const { to, from } = noteMailPrefill(content);
             window.dispatchEvent(new CustomEvent("plainva-compose-mail", {
               detail: { subject: title, markdown: stripFrontmatter(content), to, fromAddress: from },

@@ -335,7 +335,7 @@ describe("mobile encrypted-workspace decommission", () => {
     expect({ prefs: [...prefs.entries()], secrets: [...secrets.keys()], meta: await state.loadMeta() }).toEqual(before);
     expect(await readMobileEncryptionLift("v1")).toBeNull();
     const boot = readFileSync(resolve("src/services/vaultService.ts"), "utf8");
-    expect(boot).toContain('const { getMobileWorkspaceStatus, loadMobileWorkspaceRuntime } = await import("./mobileWorkspaceSecurity");');
+    expect(boot).toContain('const { getMobileWorkspaceStatus, loadMobileWorkspaceRuntime } = await loadPart(() => import("./mobileWorkspaceSecurity"));');
     expect(boot).not.toMatch(/(?:finish|begun|end)MobileDecommission|decommissionMobileWorkspace\(|mobileDecommissionUnfinished\(/);
   });
 

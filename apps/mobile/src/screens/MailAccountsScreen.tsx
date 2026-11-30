@@ -34,6 +34,7 @@ import { recordConnectOutcome, skipConnectStep } from "../services/connectQueue"
 import { loadCloudAccounts } from "../services/cloudAccountsStore";
 import { bindMailToConnection } from "../services/cloudAccountConnections";
 import { confirmImapFormEndpoints, imapMailboxFromForm, listMailAccounts, removeMailAccount } from "@plainva/ui/mail";
+import { errorText } from "@plainva/ui";
 
 /**
  * Mobile mail accounts (mail feinplan G1). Stage one connects Microsoft only:
@@ -147,7 +148,7 @@ export function MailAccountsScreen({
       toast.success(t(result === "removed" ? "mail.orphans.removed" : "mail.orphans.keptSignedIn"));
       notifyMailChanged();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     }
   };
   /**
@@ -292,7 +293,7 @@ export function MailAccountsScreen({
       else if (result.ok)
         toast.info(result.skipped.length ? t("rules.publishedPartly", { count: result.skipped.length }) : t("rules.published"));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setPublishing(false);
     }
@@ -320,7 +321,7 @@ export function MailAccountsScreen({
       if (ok) toast.success(t("vacation.saved"));
       else toast.error(t("vacation.scriptForeign"));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setVacBusy(false);
     }

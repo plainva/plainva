@@ -5,7 +5,7 @@ import { requestSaveFlush } from "./saveFlush";
 import { getWindowBus, OWNER_LABEL, type BroadcastMap, type RpcMap, type WindowBus } from "./windowBus";
 // The send queue loads with the first message handed over (performance plan L5); until then nothing waits in it.
 let sendQueue: typeof import("./mail/sendQueue") | null = null;
-const loadSendQueue = async () => (sendQueue ??= await import("./mail/sendQueue"));
+const loadSendQueue = async () => (sendQueue ??= await loadPart(() => import("./mail/sendQueue")));
 import { readComposeDraft } from "./mail/composeHandoff";
 import { mailAccessTokenFor } from "@plainva/ui/mail";
 import { parkTreeReveal, toggleBookmarkOnDisk, setBookmarkOnDisk, removeBookmarksOnDisk, renameBookmarksOnDisk, moveBookmarkOnDisk } from "@plainva/ui";
@@ -29,6 +29,7 @@ import { syncStatusStore, type SyncStatusSnapshot } from "./syncStatusStore";
 import type { PimRuntime } from "./pim/pimRuntime";
 import { withPendingWrite } from "./pendingWrites";
 import { runQuickCapture } from "./quickCapture";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The owner half of the window bus (multi-window P0).
@@ -559,12 +560,18 @@ export async function installOwnerBus(deps: OwnerBusDeps): Promise<() => void> {
     await bus.handle("suggestion-park-write", async record => {
       if (!deps.db || !record.path || typeof record.base !== "string" || typeof record.copy !== "string" || typeof record.note !== "string"
         || new TextEncoder().encode(JSON.stringify(record)).length > 16 * 1024 * 1024) throw new Error("Invalid suggestion draft");
-      const { writeParkedSuggestion } = await import("@plainva/core");
+      const { writeParkedSuggestion } = await loadPart(async () => {
+        const { writeParkedSuggestion } = await import("@plainva/core");
+        return { writeParkedSuggestion };
+      });
       await writeParkedSuggestion(deps.db, record);
     }, { vaultPath: deps.vaultPath }),
     await bus.handle("suggestion-park-clear", async ({ path }) => {
       if (!deps.db) throw new Error("The suggestion store is unavailable");
-      const { clearParkedSuggestion } = await import("@plainva/core");
+      const { clearParkedSuggestion } = await loadPart(async () => {
+        const { clearParkedSuggestion } = await import("@plainva/core");
+        return { clearParkedSuggestion };
+      });
       await clearParkedSuggestion(deps.db, path);
     }, { vaultPath: deps.vaultPath }),
     await bus.handle("bookmarks-list", () => loadDesktopBookmarks(deps.vaultAdapter), { vaultPath: deps.vaultPath }),
@@ -625,7 +632,7 @@ export async function installOwnerBus(deps: OwnerBusDeps): Promise<() => void> {
 export async function installOwnerAppBus(): Promise<() => void> {
   const bus = await getWindowBus();
   const offs: Array<() => void> = [];
-  const { mainTabTransfers } = await import("./tabTransfer");
+  const { mainTabTransfers } = await loadPart(() => import("./tabTransfer"));
   offs.push(
     await bus.handle("tab-transfer-begin", (snapshot, from, vaultPath) => {
       if (snapshot.vaultPath !== vaultPath) throw new Error("Tab transfer vault mismatch");
@@ -664,7 +671,7 @@ export async function installOwnerAppBus(): Promise<() => void> {
       });
       if (result.where === "owner") {
         // Bring the central window forward and let App open the tab.
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
         await getCurrentWindow().setFocus().catch(() => {});
         window.dispatchEvent(new CustomEvent("plainva-window-show-content", { detail: { path } }));
       }
@@ -752,7 +759,7 @@ export async function installOwnerAppBus(): Promise<() => void> {
       // Bring this window forward first: opening a dialog in a window the user
       // cannot see is the same as doing nothing, only more confusing.
       try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
         const win = getCurrentWindow();
         await win.unminimize().catch(() => {});
         await win.setFocus();
@@ -799,7 +806,7 @@ export async function installOwnerAppBus(): Promise<() => void> {
         // mounted tree already listen for. Focus first, as owner-surface does.
         if (path) parkTreeReveal(path);
         try {
-          const { getCurrentWindow } = await import("@tauri-apps/api/window");
+          const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
           const win = getCurrentWindow();
           await win.unminimize().catch(() => {});
           await win.setFocus();

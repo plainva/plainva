@@ -2,6 +2,7 @@ import { documentDir, homeDir, join } from "@tauri-apps/api/path";
 import { exists } from "@tauri-apps/plugin-fs";
 import type { ScaffoldPlan } from "@plainva/ui";
 import { vaultHasAppData } from "./vaultForget";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Where "Try it with the tour" puts its vault (plan Oberfläche, O8, mockup M8).
@@ -106,5 +107,5 @@ export const tauriTourFolderProbe = (recent: readonly string[], planFor: (path: 
   join: (parent, name) => join(parent, name),
   exists: (path) => exists(path),
   // The folder check stands beside the template catalogue, which loads with it (performance plan L5).
-  isEmptyUnknownFolder: (path) => import("./vaultTemplates").then(({ isVaultFolderFreeFor }) => isVaultFolderFreeFor(path, planFor(path))),
+  isEmptyUnknownFolder: (path) => loadPart(() => import("./vaultTemplates")).then(({ isVaultFolderFreeFor }) => isVaultFolderFreeFor(path, planFor(path))),
 });

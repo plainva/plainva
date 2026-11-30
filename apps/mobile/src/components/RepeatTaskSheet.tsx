@@ -4,6 +4,7 @@ import { CalendarDays } from "lucide-react";
 import { Banner, Button, ICON, calendarDay, nextDueDate, type RepeatFreq, type RepeatFrom, type RepeatRule, Segmented, TextInput } from "@plainva/ui";
 import { SheetGrip } from "./SheetGrip";
 import { useSheetGuard } from "../hooks/useSheetGuard";
+import { errorText } from "@plainva/ui";
 
 /**
  * Repetition of a task on the phone (S24) — the mobile shape of the desktop's
@@ -72,7 +73,7 @@ export function RepeatTaskSheet({
     setBusy(true);
     setError(null);
     void onSubmit(rule).catch((e: unknown) => {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setBusy(false);
     });
   };

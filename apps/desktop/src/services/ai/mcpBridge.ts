@@ -4,6 +4,7 @@ import { FULL_TEXT_DAMAGED_TOOL_TEXT, WRITE_REFUSALS, mcpAuthorId, mcpToolKind, 
 import i18n from "@plainva/ui/i18n";
 import { aiVaultKey, mcpSkillPrompts, type AiSession, type AiVaultHost, type PlanQuestion, type WriteRun } from "@plainva/ui/ai";
 import { samePlan, type McpPlanQuestion, type McpPlans } from "./mcpPlans";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The main window's side of Plainva's MCP server (plan KI-Harness §17.3,
@@ -418,7 +419,7 @@ export function listenQuietly<T>(event: string, handler: (payload: T) => void): 
       // A listener that is already gone is not a problem.
     }
   };
-  void import("@tauri-apps/api/event")
+  void loadPart(() => import("@tauri-apps/api/event"))
     .then(({ listen }) => listen<T>(event, (e) => handler(e.payload)))
     .then((unlisten) => {
       if (stopped) quiet(unlisten);

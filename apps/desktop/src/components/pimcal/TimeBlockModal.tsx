@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button, Modal, Segmented, useDiscardGuard } from "@plainva/ui";
 import { Select } from "../Select";
 import { minutesToTime, timeToMinutes, type TaskBlockValues } from "../../services/pim/calendarModel";
+import { errorText } from "@plainva/ui";
 
 /**
  * "Block time" dialog for a task (issue #34, wave 3). Deliberately small: a
@@ -61,7 +62,7 @@ export function TimeBlockModal(props: TimeBlockModalProps) {
     try {
       await onSubmit({ dayKey, startTime, durationMinutes }, calendarKey);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setBusy(false);
     }
   };

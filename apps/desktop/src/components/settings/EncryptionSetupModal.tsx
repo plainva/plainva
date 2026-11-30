@@ -7,6 +7,7 @@ import {
   unlockWithRecoveryCode,
   type RawFileAccess,
 } from "../../services/encryptionSession";
+import { errorText } from "@plainva/ui";
 
 /**
  * Sync passphrase setup / unlock (settings-sync plan §3.4, P3). Creates the
@@ -51,7 +52,7 @@ export const EncryptionSetupModal: React.FC<EncryptionSetupModalProps> = ({ vaul
       setRecoveryCode(code);
       fireChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

@@ -130,11 +130,11 @@ describe("no way out of the app beside the sink", () => {
         if (/\bopenUrl\b/.test(m[1])) offenders.push(rel);
       }
       // A dynamic import of the plugin may only take what opens a FILE.
-      for (const m of text.matchAll(/(?:const|let)\s*\{([^}]*)\}\s*=\s*await\s+import\(\s*["']@tauri-apps\/plugin-opener["']\s*\)/g)) {
+      for (const m of text.matchAll(/(?:const|let)\s*\{([^}]*)\}\s*=\s*await\s+(?:loadPart\(\(\)\s*=>\s*)?import\(\s*["']@tauri-apps\/plugin-opener["']\s*\)/g)) {
         if (!/^\s*(openPath|revealItemInDir)(\s*,\s*(openPath|revealItemInDir))*\s*$/.test(m[1])) offenders.push(rel);
       }
       const dynamic = (text.match(/import\(\s*["']@tauri-apps\/plugin-opener["']\s*\)/g) ?? []).length;
-      const fileOnly = (text.match(/(?:const|let)\s*\{\s*(?:openPath|revealItemInDir)[^}]*\}\s*=\s*await\s+import\(\s*["']@tauri-apps\/plugin-opener["']\s*\)/g) ?? []).length;
+      const fileOnly = (text.match(/(?:const|let)\s*\{\s*(?:openPath|revealItemInDir)[^}]*\}\s*=\s*await\s+(?:loadPart\(\(\)\s*=>\s*)?import\(\s*["']@tauri-apps\/plugin-opener["']\s*\)/g) ?? []).length;
       if (dynamic !== fileOnly) offenders.push(rel);
     }
     expect(offenders).toEqual([]);

@@ -11,6 +11,7 @@ import type { MobileCommentNotifierDeps } from "../services/commentNotifier";
 import type { MobileVault } from "../services/vaultService";
 import type { CommentNotificationNote } from "@plainva/ui";
 import type { WorkspaceCommentRecord } from "@plainva/core/workspace";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Hands the notifier what only the shell can read (Stufe F, F3).
@@ -35,7 +36,7 @@ export function useCommentNotifierDeps(
     if (!vault) return;
     let cancelled = false;
     let registered: MobileCommentNotifierDeps | null = null;
-    void import("../services/commentNotifier").then((m) => {
+    void loadPart(() => import("../services/commentNotifier")).then((m) => {
       if (cancelled) return;
       registered = {
         vaultId: vault.vaultId,
@@ -90,7 +91,7 @@ export function useCommentNotifierDeps(
       cancelled = true;
       // Only these answers: the next vault's hook may have registered already.
       const own = registered;
-      if (own) void import("../services/commentNotifier").then((m) => m.releaseMobileCommentNotifierDeps(own));
+      if (own) void loadPart(() => import("../services/commentNotifier")).then((m) => m.releaseMobileCommentNotifierDeps(own));
     };
   }, [vault, navigate]);
 }
@@ -109,8 +110,8 @@ async function guestComments(
   if (!vault.workspaceState || !vault.workspaceRuntime) return new Map();
   try {
     const [{ listAllMobilePublicationComments }, { findMobileWorkspaceObjectStore }] = await Promise.all([
-      import("../services/mobileWorkspaceSecurity"),
-      import("../services/syncService"),
+      loadPart(() => import("../services/mobileWorkspaceSecurity")),
+      loadPart(() => import("../services/syncService")),
     ]);
     const store = await findMobileWorkspaceObjectStore(vault.vaultId);
     if (!store) return new Map();

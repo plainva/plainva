@@ -8,6 +8,7 @@
  */
 import { getSettingsStore } from './settingsStore';
 import { getLatestWhatsNew, getWhatsNewContentId, releaseBaseVersion, shouldShowWhatsNew as shouldShowContent } from '@plainva/ui';
+import { loadPart } from "@plainva/ui/partLoad";
 
 export { WHATS_NEW_CATALOG, getLatestWhatsNew, type WhatsNewItem } from '@plainva/ui';
 
@@ -97,7 +98,7 @@ export async function takeWelcomeRequest(): Promise<boolean> {
 /** The running app version, from the Tauri manifest. */
 export async function getAppVersion(): Promise<string> {
   try {
-    const { getVersion } = await import('@tauri-apps/api/app');
+    const { getVersion } = await loadPart(() => import('@tauri-apps/api/app'));
     const version = await getVersion();
     // A partially available native bridge can resolve without a version.
     return typeof version === 'string' && version.trim() ? version.trim() : getLatestWhatsNew().version;

@@ -1,5 +1,6 @@
 import { Compartment, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
+import { loadPart } from "../lib/partLoad";
 
 /**
  * The suggestion mode inside the editor (plan Vorschlagsmodus, V2; word-level
@@ -74,12 +75,13 @@ const DIFF_RETRY_MS = [250, 1000] as const;
  * Loads the word diff of the merge package; resolves at once once it is there. A load that fails is tried again a
  * few times, and a load that gave up is not kept: the next ask tries anew (review of L5, 2026-11-25).
  */
-export function loadSuggestionDiff(load: () => Promise<{ presentableDiff: Diff }> = () => import("@codemirror/merge")): Promise<void> {
+export function loadSuggestionDiff(load: () => Promise<{ presentableDiff: Diff }> = () => loadPart(() => import("@codemirror/merge"))): Promise<void> {
   if (diff) return Promise.resolve();
   loading ??= (async () => {
     for (let attempt = 0; ; attempt++) {
       try {
-        diff = (await load()).presentableDiff;
+        // Each try has an end (`loadPart`): a load that hangs fails like one that failed, and the send says so.
+        diff = (await loadPart(load)).presentableDiff;
         return;
       } catch (error) {
         if (attempt >= DIFF_RETRY_MS.length) {

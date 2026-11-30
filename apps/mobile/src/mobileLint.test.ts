@@ -3687,13 +3687,14 @@ describe("the system's assistant reaches the app on the phone (AI harness P4.7)"
   // @parity-mobile ai-system-intents
   it("is started with the app, caught up on every return and written as the app leaves", () => {
     // Started with the app, from a chunk of its own after the start (performance plan L5).
-    expect(read("main.tsx")).toMatch(/import\("\.\/services\/intentService"\)\.then\(\(\{ initIntentService \}\) => initIntentService\(\)/);
+    // The import is bounded (`loadPart`, package B1b); what matters is that the service starts with the app.
+    expect(read("main.tsx")).toMatch(/(?:loadPart\(\(\) => )?import\("\.\/services\/intentService"\)\)?\.then\(\(\{ initIntentService \}\) => initIntentService\(\)/);
     const lifecycle = read("services", "appLifecycle.ts");
     const front = lifecycle.slice(lifecycle.indexOf("export function onAppForeground"), lifecycle.indexOf("export function onAppBackground"));
     const back = lifecycle.slice(lifecycle.indexOf("export function onAppBackground"));
     // Redeem and write on return; write — not debounced — on the way out, because the list is read while the app is closed.
-    expect(front).toMatch(/import\("\.\/intentService"\)\.then\(\(m\) => m\.catchUpIntents\(\)\)/);
-    expect(back).toMatch(/import\("\.\/intentService"\)\.then\(\(m\) => m\.refreshIntentDirectory\(\)\)/);
+    expect(front).toMatch(/(?:loadPart\(\(\) => )?import\("\.\/intentService"\)\)?\.then\(\(m\) => m\.catchUpIntents\(\)\)/);
+    expect(back).toMatch(/(?:loadPart\(\(\) => )?import\("\.\/intentService"\)\)?\.then\(\(m\) => m\.refreshIntentDirectory\(\)\)/);
     expect(service).toMatch(/await redeemIntentOrders\(\);\s*await refreshIntentDirectory\(\);/);
   });
 

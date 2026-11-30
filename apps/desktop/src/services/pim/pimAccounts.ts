@@ -19,6 +19,7 @@ import {
   withAccountCredentialLock,
 } from "@plainva/ui";
 import { loadCloudAccounts } from "../cloudAccounts";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Account management used by the settings section: connect flows (validate by
@@ -319,7 +320,7 @@ async function retireRemovedCalDavSecret(runtime: PimRuntime, vaultPath: string,
   const url = creds?.kind === "caldav" ? creds.url : typeof row.config.url === "string" ? row.config.url : "";
   const user = creds?.kind === "caldav" ? creds.user : typeof row.config.user === "string" ? row.config.user : "";
   if (!url || !user) return;
-  const { retireCalDavSecret } = await import("../settingsSecrets");
+  const { retireCalDavSecret } = await loadPart(() => import("../settingsSecrets"));
   await retireCalDavSecret(vaultPath, url, user, take);
 }
 

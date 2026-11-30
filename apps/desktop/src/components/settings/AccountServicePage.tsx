@@ -51,6 +51,7 @@ import type { PimRuntime } from "../../services/pim/pimRuntime";
 import { SyncFolderPickerModal } from "../SyncFolderPickerModal";
 import { MailSendingCard } from "../mail/MailSendingCard";
 import { AccountMark } from "./cloudAccountsShared";
+import { errorText } from "@plainva/ui";
 
 /**
  * One service of ONE account (plan "Verbinden", V3 - level 3): only what
@@ -195,7 +196,7 @@ function FilesPart({ vaultPath, record, on }: { vaultPath: string; record: Cloud
             <Button variant="secondary" disabled={opening} onClick={() => {
               if (provider !== "drive") { setShowPicker(true); return; }
               setOpening(true);
-              void openDriveDestination(vaultPath).then(setDrivePicker).catch((error) => toast.warning(String(error))).finally(() => setOpening(false));
+              void openDriveDestination(vaultPath).then(setDrivePicker).catch((error) => toast.warning(errorText(error))).finally(() => setOpening(false));
             }}>
               {t("settings.browseFolders")}
             </Button>

@@ -4,6 +4,7 @@ import { CalendarDays } from "lucide-react";
 import { Button, ICON, Modal, Segmented, useDiscardGuard } from "@plainva/ui";
 import { nextDueDate, type RepeatFreq, type RepeatFrom, type RepeatRule } from "@plainva/ui";
 import { calendarDay } from "@plainva/ui";
+import { errorText } from "@plainva/ui";
 
 /**
  * Repetition of a task (issue #34, wave 3). Small on purpose: a task repeats in
@@ -62,7 +63,7 @@ export function RepeatTaskModal({ taskTitle, initial, currentDue, onCancel, onSu
     try {
       await onSubmit(rule);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setBusy(false);
     }
   };

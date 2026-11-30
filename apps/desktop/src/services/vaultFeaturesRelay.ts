@@ -1,3 +1,5 @@
+import { loadPart } from "@plainva/ui/partLoad";
+
 /** The domain of the app-wide `settings-changed` channel that carries it. */
 const DOMAIN = "vault-features";
 /** The window event that has every reader of a vault's features read them again. */
@@ -14,7 +16,7 @@ export const FEATURES_SAVED_EVENT = "plainva-features-saved";
  */
 export function announceVaultFeaturesSaved(vaultPath: string): void {
   // Loaded on use: the settings import calls this, and must not load the bus with it.
-  void import("./windowBus")
+  void loadPart(() => import("./windowBus"))
     .then(({ getWindowBus }) => getWindowBus())
     .then((bus) => bus.broadcast("settings-changed", { domain: DOMAIN }, vaultPath))
     .catch(() => {
@@ -40,7 +42,7 @@ export function vaultFeaturesSaved(vaultPath: string): void {
  * settings, so a save for another vault changes nothing.
  */
 export async function installVaultFeaturesRelay(): Promise<void> {
-  const { getWindowBus } = await import("./windowBus");
+  const { getWindowBus } = await loadPart(() => import("./windowBus"));
   const bus = await getWindowBus();
   await bus.onBroadcast("settings-changed", (payload, _from, vaultPath) => {
     if (payload.domain !== DOMAIN) return;

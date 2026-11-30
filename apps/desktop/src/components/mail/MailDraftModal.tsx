@@ -21,6 +21,8 @@ import { attachedFileNote, carriedFailureText, carriedLimitText, carriedRowNote,
 import { appConfirm } from "../../services/appDialogs";
 import { holdWindowClose } from "../../services/windowCloseGuard";
 import "./mail.css";
+import { loadPart } from "@plainva/ui/partLoad";
+import { errorText } from "@plainva/ui";
 
 /**
  * Compose window (mail-client E3, real reply/forward/new-message). A proper
@@ -435,7 +437,7 @@ export function MailDraftModal({ subject: initialSubject, markdown, attachments,
         if (!restoredMailbox.current) setMailbox(resolveDraftsMailbox(boxes) ?? "");
         restoredMailbox.current = false;
       } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : String(e));
+        if (alive) setError(errorText(e));
       }
     })();
     return () => { alive = false; };
@@ -478,15 +480,15 @@ export function MailDraftModal({ subject: initialSubject, markdown, attachments,
 
   const pickFile = useCallback(async () => {
     try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
+      const { open } = await loadPart(() => import("@tauri-apps/plugin-dialog"));
       const picked = await open({ multiple: false, title: t("mail.attachFile", { defaultValue: "Datei anhängen" }) });
       if (typeof picked !== "string") return;
-      const { readFile } = await import("@tauri-apps/plugin-fs");
+      const { readFile } = await loadPart(() => import("@tauri-apps/plugin-fs"));
       const bytes = await readFile(picked);
       const name = picked.split(/[\\/]/).pop() ?? "attachment";
       setAttach((prev) => [...prev, { name, mime: guessAttachmentMime(name), contentBase64: bytesToBase64(bytes) }]);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     }
   }, [t]);
 
@@ -544,7 +546,7 @@ export function MailDraftModal({ subject: initialSubject, markdown, attachments,
       onDone?.("saved");
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setBusy(false);
     }
   }, [vaultPath, accounts, accountId, busy, waiting, to, toDraft, cc, ccDraft, bcc, bccDraft, subject, mailbox, body, carried.attachments, ownFiles, leaveBehind, onClose, onDone, t]);
@@ -600,7 +602,7 @@ export function MailDraftModal({ subject: initialSubject, markdown, attachments,
       }, onDone ? () => onDone("sent") : undefined, sendAttempt.current);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setBusy(false);
     }
   }, [vaultPath, accounts, accountId, fromAddress, busy, waiting, to, toDraft, cc, ccDraft, bcc, bccDraft, subject, body, carried.attachments, ownFiles, leaveBehind, onClose, onDone, t]);

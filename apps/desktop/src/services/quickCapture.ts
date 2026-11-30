@@ -1,5 +1,6 @@
 import i18n from "@plainva/ui/i18n";
 import { getSettingsStore } from "./settingsStore";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The global quick capture (plan Journal, J7) — central window only.
@@ -106,16 +107,16 @@ export interface QuickCaptureDeps {
 /** The real plugin, imported inside the functions (C20: nothing from Tauri while modules load). */
 export const tauriQuickCaptureDeps: QuickCaptureDeps = {
   register: async (shortcut, onPressed) => {
-    const { register } = await import("@tauri-apps/plugin-global-shortcut");
+    const { register } = await loadPart(() => import("@tauri-apps/plugin-global-shortcut"));
     // The plugin reports the key going down AND coming up; one window per press.
     await register(shortcut, (event) => { if (event.state === "Pressed") onPressed(); });
   },
   unregister: async (shortcut) => {
-    const { unregister } = await import("@tauri-apps/plugin-global-shortcut");
+    const { unregister } = await loadPart(() => import("@tauri-apps/plugin-global-shortcut"));
     await unregister(shortcut);
   },
   sessionKind: async () => {
-    const { invoke } = await import("@tauri-apps/api/core");
+    const { invoke } = await loadPart(() => import("@tauri-apps/api/core"));
     return (await invoke<string>("desktop_session_kind")) === "wayland" ? "wayland" : "other";
   },
   open: () => openCaptureWindow(),
@@ -204,7 +205,7 @@ export async function initQuickCapture(deps: QuickCaptureDeps = tauriQuickCaptur
 
 /** Opens the capture window, or brings the one that is open to the front. */
 export async function openCaptureWindow(): Promise<void> {
-  const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+  const { WebviewWindow } = await loadPart(() => import("@tauri-apps/api/webviewWindow"));
   const existing = await WebviewWindow.getByLabel(CAPTURE_WINDOW_LABEL).catch(() => null);
   if (existing) {
     await existing.unminimize().catch(() => undefined);

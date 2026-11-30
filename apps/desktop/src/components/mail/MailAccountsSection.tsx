@@ -14,6 +14,7 @@ import { deviceSignInStates, type DeviceSignInState } from "../../services/devic
 import { AccountMark } from "../settings/cloudAccountsShared";
 import { Select } from "../Select";
 import { MailServersDialog } from "./MailServersDialog";
+import { errorText } from "@plainva/ui";
 
 /**
  * One mailbox row. It stays quiet while the mailbox works: a row only grows an
@@ -236,7 +237,7 @@ export function OrphanedMailNotice({ vaultPath, reloadToken, onRemoved, onSignIn
       await refreshCloudAccounts(vaultPath, pimRuntime ?? null).catch(() => undefined);
       onRemoved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     }
   };
 

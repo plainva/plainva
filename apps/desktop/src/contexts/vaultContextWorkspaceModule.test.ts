@@ -49,3 +49,13 @@ describe("the sync's modules in the vault open", () => {
     expect(SOURCE).not.toMatch(/new \(await workspaceModule\(\)\)\.EncryptedWorkspaceWorker/);
   });
 });
+
+describe("the S3 and WebDAV targets in the vault open (review of B1b, round 2)", () => {
+  it("are loaded exactly when the vault syncs through one, and a needed target never falls through", () => {
+    expect.hasAssertions();
+    expect(SOURCE).toMatch(/const xmlTargets = await loadSyncXmlTargets\(needsSyncXmlTargets\(\{ s3Ready, s3Creds, webdavReady, webdavUrl: webdavCreds\?\.url \}\)\);/);
+    expect(SOURCE).toMatch(/\} else if \(s3Ready && s3Creds\) \{[\s\S]{0,200}?const xml = requireSyncXmlTargets\(xmlTargets, "s3"\);/);
+    expect(SOURCE).toMatch(/\} else if \(webdavReady && webdavCreds && webdavCreds\.url\) \{[\s\S]{0,200}?const xml = requireSyncXmlTargets\(xmlTargets, "webdav"\);/);
+    expect(SOURCE).not.toMatch(/&& xmlTargets\)/);
+  });
+});

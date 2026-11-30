@@ -6,6 +6,7 @@ import { appendTaskLine, Button, Checkbox, ICON, listTaskLines, parseTaskProgres
 import { updateVaultText } from "@plainva/core";
 import { useVault } from "../../contexts/VaultContext";
 import { applyIndexChanges } from "../../services/fileActions";
+import { errorText } from "@plainva/ui";
 
 /**
  * The checklist on a board card (issue #83, plan Issue-Durchsicht 2026-09-06,
@@ -63,7 +64,7 @@ export function BoardCardChecklist({ path, progress }: { path: string; progress:
         // Also where nothing was written: the line was not where the card listed it.
         await load();
       } catch (e: unknown) {
-        toast.error(String((e as { message?: string })?.message ?? e));
+        toast.error(errorText(e));
       }
     },
     [vaultAdapter, indexer, path, load],

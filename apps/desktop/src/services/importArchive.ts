@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { trimEndChars } from '@plainva/core';
 import { isTextPath, readTarEntries, JEX_LIMITS, checkArchiveAbort, type ArchiveReadControl, type UnpackedFile } from '@plainva/core/import';
+import { loadPart } from "@plainva/ui/partLoad";
 
 // The text-extension list moved to @plainva/core in S40 so the phone decodes
 // the same entries as text; re-exported because callers here import it.
@@ -58,7 +59,7 @@ export async function extractArchive(archivePath: string, control: ArchiveReadCo
     }
     catch (error) { await discardExtractedArchive(result.root); throw error; }
   }
-  const { readTextFile } = await import('@tauri-apps/plugin-fs');
+  const { readTextFile } = await loadPart(() => import('@tauri-apps/plugin-fs'));
 
   const files: UnpackedFile[] = [];
   for (const entry of result.entries) {
@@ -96,7 +97,7 @@ interface TarReadFs {
   SeekMode: { Start: number };
 }
 export async function readStagedTar(result: NativeResult, control: ArchiveReadControl = {}, fs?: TarReadFs): Promise<ExtractedArchive> {
-  const { open, SeekMode } = fs ?? await import('@tauri-apps/plugin-fs');
+  const { open, SeekMode } = fs ?? await loadPart(() => import('@tauri-apps/plugin-fs'));
   const staged = `${result.root}/source.tar`;
   const source = await open(staged, { read: true });
   const read = async (offset: number, length: number) => {
@@ -193,7 +194,7 @@ export async function readFolderAsFiles(
   // the test state the input instead of patching the module graph.
   fs?: FolderReadFs,
 ): Promise<ExtractedArchive> {
-  const { readDir, readTextFile, stat } = fs ?? (await import('@tauri-apps/plugin-fs'));
+  const { readDir, readTextFile, stat } = fs ?? (await loadPart(() => import('@tauri-apps/plugin-fs')));
 
   const files: UnpackedFile[] = [];
   const skipped: Array<{ relativePath: string; reason: string }> = [];

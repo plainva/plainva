@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast, toastStore } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { UNDO_SEND_MS } from "@plainva/ui/mail";
+import { PART_LOAD_TIMEOUT_MS } from "@plainva/ui/partLoad";
 
 /** One transport call per message; the test decides when and how each one ends. */
 const transport = vi.hoisted(() => ({
@@ -56,6 +57,21 @@ vi.mock("../windowManager", () => ({
     return {};
   },
 }));
+
+// A module the queue waits for that does not load, or hangs (review of B1b, round 2).
+const loads = vi.hoisted(() => ({ refuse: null as RegExp | null, hang: false }));
+vi.mock("@plainva/ui/partLoad", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@plainva/ui/partLoad")>();
+  return {
+    ...actual,
+    loadPart: <T,>(load: () => Promise<T>) => {
+      if (loads.refuse && loads.refuse.test(load.toString())) {
+        return loads.hang ? actual.loadPart<T>(() => new Promise<T>(() => undefined)) : Promise.reject(new actual.PartLoadError("failed", new TypeError("Failed to fetch dynamically imported module")));
+      }
+      return actual.loadPart(load);
+    },
+  };
+});
 
 // Loaded up front: the queue imports the window manager on demand, and that
 // import must not be what a test waits for.
@@ -305,5 +321,45 @@ describe("a message the mail server refused", () => {
     owed()[0].action!.run();
     await vi.advanceTimersByTimeAsync(0);
     expect(windows.opened[0].title).toBe(i18n.t("mail.composeTitle"));
+  });
+});
+
+describe("a refused message whose window cannot be loaded (review of B1b, round 2)", () => {
+  async function refuse(req: MailSendRequest) {
+    await submitSend(req);
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS);
+    transport.calls[transport.calls.length - 1].reject(new Error("smtp error (550): refused"));
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  afterEach(() => {
+    loads.refuse = null;
+    loads.hang = false;
+  });
+
+  it("fails to load: the message stays held, and the app says why in its own words", async () => {
+    expect.hasAssertions();
+    await refuse(request("Angebot"));
+    loads.refuse = /windowManager/;
+    const errors = vi.spyOn(toast, "error");
+    owed()[0].action!.run();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(windows.opened).toHaveLength(0);
+    expect(owed()).toHaveLength(1);
+    expect(errors).toHaveBeenCalledWith(i18n.t("errors.partLoad"));
+    errors.mockRestore();
+  });
+
+  it("hangs: after the part load's end the message stays held, and the app says so", async () => {
+    expect.hasAssertions();
+    await refuse(request("Angebot"));
+    loads.refuse = /windowManager/;
+    loads.hang = true;
+    const errors = vi.spyOn(toast, "error");
+    owed()[0].action!.run();
+    await vi.advanceTimersByTimeAsync(PART_LOAD_TIMEOUT_MS + 10);
+    expect(windows.opened).toHaveLength(0);
+    expect(owed()).toHaveLength(1);
+    expect(errors).toHaveBeenCalledWith(i18n.t("errors.partLoad"));
+    errors.mockRestore();
   });
 });

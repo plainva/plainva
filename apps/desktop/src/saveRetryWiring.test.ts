@@ -23,7 +23,7 @@ function between(from: string, until: string): string {
 
 describe("the desktop editor tries a failed save again", () => {
   it("plans a try where a failed save sets its message, reading the pane's text when it comes", () => {
-    const failure = between("setSaveError(e.message || String(error));", "throw error;");
+    const failure = between("setSaveError(errorText(error));", "throw error;");
     expect(failure).toMatch(/saveRetry\.failed\(\s*error,/);
     expect(failure).toMatch(/loadedPathRef\.current === path/);
     expect(failure).toMatch(/sessionRef\.current\?\.view\.state\.doc\.toString\(\)/);
@@ -61,7 +61,7 @@ describe("the desktop editor tries a failed save again", () => {
     // Owned elsewhere, written elsewhere, moved or deleted: asked of the journal and the file before each try.
     expect(left).toMatch(/&& await leftNoteSaveDue\(\s*\{ path, sessionId: saveState\.id, revision: revAtSave, journaled: saveState\.journaledRevision >= revAtSave, persisted: saveState\.persisted \}/);
     // A journal that cannot be read answers so, never "no entry".
-    expect(left).toMatch(/newestDraft: \(\) => import\("\.\.\/services\/draftJournal"\)\.then\(\(\{ readDraftStrict \}\) => readDraftStrict\(draftVault, path\)\)/);
+    expect(left).toMatch(/newestDraft: \(\) => (?:loadPart\(\(\) => )?import\("\.\.\/services\/draftJournal"\)\)?\.then\(\(\{ readDraftStrict \}\) => readDraftStrict\(draftVault, path\)\)/);
     // Only an entry that was written counts as proof.
     expect(editor).toMatch(/await recordDraft\(draftVault, path, val, revAtSave, saveState\.id\);\s*\/\/[^\n]*\n\s*saveState\.update\(\{ journaledRevision: Math\.max\(saveState\.journaledRevision, revAtSave\) \}\);/);
     // A save of a runtime that closed is refused (`leftNoteSaves.ts`).
@@ -91,7 +91,7 @@ describe("the desktop editor tries a failed save again", () => {
   });
 
   it("looks for a vanished note only after a save that said the file is gone (review 2026-11-18)", () => {
-    expect(editor).toMatch(/saveFailedVanishedRef\.current = isVanishedFileFailure\(error\);\s*setSaveError\(/);
+    expect(editor).toMatch(/saveFailedVanishedRef\.current = isVanishedFileFailure\(error\);\s*(?:\/\/[^\n]*\n\s*)*setSaveError\(/);
     expect(editor).toMatch(/if \(!saveError \|\| !saveFailedVanishedRef\.current \|\| !path \|\| !vaultAdapter\) return;/);
     expect(between("const lookForVanishedFile = useStableHandler(", "if (!saveState.dirty)")).toMatch(/if \(\(await vaultFolderIsThere\(vaultAdapter\)\) === false\) return;/);
   });

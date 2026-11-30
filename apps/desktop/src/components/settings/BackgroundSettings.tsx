@@ -12,6 +12,7 @@ import {
   turnTrayOn,
   type TrayOutcome,
 } from "../../services/background";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Running in the background — Settings → Startup & behavior (S11c).
@@ -118,7 +119,7 @@ export function AutostartRow() {
       // Reads the system rather than a remembered flag: the registry entry or
       // LaunchAgent can be removed from outside Plainva, and a switch that
       // shows a state the system does not have is worse than none.
-      const { isEnabled } = await import("@tauri-apps/plugin-autostart");
+      const { isEnabled } = await loadPart(() => import("@tauri-apps/plugin-autostart"));
       const on = await isEnabled().catch(() => false);
       if (alive) setAutostart(on);
     })();

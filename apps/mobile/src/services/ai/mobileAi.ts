@@ -78,6 +78,7 @@ import { syncSoon } from "../syncService";
 import { AI_SETTINGS_KEY } from "@plainva/ui";
 import { mobileAiLoader } from "./mobileAiLoader";
 import { AI_PICK_EVENT, AI_SHEET_EVENT, aiSheetNote, openAiSheet, setAiSheetNote, type AiNotePick } from "./mobileAiPorts";
+import { loadPart } from "@plainva/ui/partLoad";
 // The AI's state the start bundle shares lives with its ports (performance plan L5); this module hands it on.
 export { aiEnabled, focusAiNote, MobileAiNavigation, openAiNoteTarget, openAiNotePick, openAiSettings, openAiSheet, openAiSkills, requestSkillReview, takeSkillReview, useMobileAiEnabled, withoutAiArea, type AiNotePick } from "./mobileAiPorts";
 
@@ -363,7 +364,7 @@ export function useMobileAi(vault: MobileVault | null, paletteNote: () => string
     };
     // Loaded late: the PIM service is a large module the AI need not start with.
     const events = (from: Date, to: Date) =>
-      import("../pim/pimService")
+      loadPart(() => import("../pim/pimService"))
         .then(({ listPimEvents }) => listPimEvents(from.getTime(), to.getTime()))
         .then(situationEvents)
         .catch(() => []);
@@ -415,7 +416,7 @@ export function useMobileAi(vault: MobileVault | null, paletteNote: () => string
           const now = new Date();
           const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
           const to = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2);
-          const rows = await import("../pim/pimService")
+          const rows = await loadPart(() => import("../pim/pimService"))
             .then(({ listPimEvents }) => listPimEvents(from.getTime(), to.getTime()))
             .catch(() => []);
           return meetingsWithoutNote(rows, () => query.getTaskAnchors());
@@ -434,7 +435,7 @@ export function useMobileAi(vault: MobileVault | null, paletteNote: () => string
         },
         async createMeetingNote(event) {
           // The meeting's first day as both shells name it (eventStartDayKey); null: the template's questions were cancelled.
-          const { openMeetingNoteFor } = await import("../pim/pimService");
+          const { openMeetingNoteFor } = await loadPart(() => import("../pim/pimService"));
           return (await openMeetingNoteFor(event, eventStartDayKey(event)))?.path ?? null;
         },
       },

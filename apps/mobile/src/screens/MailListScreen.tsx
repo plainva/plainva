@@ -67,6 +67,7 @@ import { usePullToRefresh } from "../lib/usePullToRefresh";
 import type { MobileVault } from "../services/vaultService";
 import { AppBar } from "../components/AppBar";
 import { ChoiceMark } from "../components/ChoiceMark";
+import { errorText } from "@plainva/ui";
 
 const PAGE = 30;
 
@@ -1051,7 +1052,7 @@ export function MailListScreen({
       }
       if (done.length > 0) onDone(done);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     }
   };
 
@@ -1294,7 +1295,7 @@ export function MailListScreen({
         patchRows((prev) => prev.filter((r) => r.id !== m.id));
         toast.success(t("mail.deleted"));
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(errorText(e));
       }
       return;
     }
@@ -1328,7 +1329,7 @@ export function MailListScreen({
           })(),
       });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     }
   };
 
@@ -1385,7 +1386,7 @@ export function MailListScreen({
         patchRows((prev) => prev.filter((r) => r.id !== m.id));
         done += 1;
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(errorText(e));
         break;
       }
     }

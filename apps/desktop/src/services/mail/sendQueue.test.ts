@@ -33,6 +33,7 @@ vi.mock("../windowBus", () => ({
 }));
 
 vi.mock("@plainva/ui", () => ({
+  errorText: (e: unknown) => (e instanceof Error ? e.message : String(e)),
   toast: {
     progress: (_text: string, action?: { run: () => void }) => {
       undo = action?.run ?? null;

@@ -1,4 +1,4 @@
-import { Component, Fragment, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, createContext, Fragment, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, RotateCw } from "lucide-react";
 import { Button } from "./Button";
@@ -11,6 +11,7 @@ import { logDiagnostic } from "../../services/diagnosticsLog";
 import { getPlatformServices, hasPlatformServices } from "../../platform/services";
 import { toast } from "../../services/toastStore";
 import i18n from "../../i18n";
+import { isPartLoadFailure, releaseShownLoadFailure } from "../../lib/partLoad";
 
 /**
  * A way out of a failed area that does not depend on the area itself: close
@@ -65,6 +66,13 @@ export interface AreaBoundaryProps {
    * expression evaluated in the parent's own render would throw past it.
    * As a function, the area is built inside the boundary.
    */
+  /**
+   * Only these errors stop here; any other goes on to the boundary above, as if this one were not there. A part
+   * loaded on demand catches its load failure this way and nothing else (`lazyPart`).
+   */
+  only?: (error: unknown) => boolean;
+  /** Called once the boundary has shown its failure (`componentDidCatch`). */
+  onCaught?: () => void;
   children: ReactNode | (() => ReactNode);
   testId?: string;
 }
@@ -107,6 +115,12 @@ interface State {
   dismissed: boolean;
 }
 
+/**
+ * True below an `AreaBoundary`: a part loaded on demand (`lazyPart`) hands its load failure to that boundary, which
+ * knows the area's size and way out, instead of catching it itself (review of B1b, round 2).
+ */
+export const InsideAreaBoundary = createContext(false);
+
 class AreaBoundaryState extends Component<AreaBoundaryProps, State> {
   state: State = { resetKey: this.props.resetKey, error: null, reloads: 0, generation: 0, dismissed: false };
 
@@ -121,9 +135,13 @@ class AreaBoundaryState extends Component<AreaBoundaryProps, State> {
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
+    if (this.props.only && !this.props.only(error)) return; // passed on in `render`, logged where it lands
+    // A part's failed load is let go now that it is shown: the reload, or the area opened anew, loads again.
+    releaseShownLoadFailure(error);
+    this.props.onCaught?.();
     logDiagnostic(`area:${this.props.area}`, describeAreaError(error, info.componentStack));
     console.error(`[area ${this.props.area}] could not be shown`, error);
-    if (this.props.size === "quiet") toastQuietFailure(this.props.area);
+    if (this.props.size === "quiet") toastQuietFailure(this.props.area, isPartLoadFailure(error));
   }
 
   private reload = () => {
@@ -144,6 +162,8 @@ class AreaBoundaryState extends Component<AreaBoundaryProps, State> {
 
   render() {
     const { area, children, exit, placeClassName, size = "pane", testId } = this.props;
+    // Not ours: on to the boundary above (`only`).
+    if (this.state.error && this.props.only && !this.props.only(this.state.error)) throw this.state.error;
     if (this.state.error) {
       if (this.state.dismissed || size === "quiet") return null;
       return (
@@ -151,6 +171,7 @@ class AreaBoundaryState extends Component<AreaBoundaryProps, State> {
           area={area}
           exit={exit ?? null}
           failedAgain={this.state.reloads > 0}
+          loadFailed={isPartLoadFailure(this.state.error)}
           onDismiss={this.dismiss}
           onReload={this.reload}
           placeClassName={placeClassName}
@@ -161,8 +182,10 @@ class AreaBoundaryState extends Component<AreaBoundaryProps, State> {
     }
     return (
       <Fragment key={this.state.generation}>
-        {TEST_SEAM ? <AreaCrashProbe area={area} /> : null}
-        {typeof children === "function" ? <RenderArea build={children} /> : children}
+        <InsideAreaBoundary.Provider value={true}>
+          {TEST_SEAM ? <AreaCrashProbe area={area} /> : null}
+          {typeof children === "function" ? <RenderArea build={children} /> : children}
+        </InsideAreaBoundary.Provider>
       </Fragment>
     );
   }
@@ -178,16 +201,18 @@ function RenderArea({ build }: { build: () => ReactNode }) {
  * The diagnostics line is written every time, as for every area.
  */
 const toastedQuietAreas = new Set<string>();
-function toastQuietFailure(area: string): void {
+function toastQuietFailure(area: string, loadFailed: boolean): void {
   if (toastedQuietAreas.has(area)) return;
   toastedQuietAreas.add(area);
-  toast.warning(i18n.t("errors.areaTitle"));
+  toast.warning(i18n.t(loadFailed ? "errors.partLoad" : "errors.areaTitle"));
 }
 
-function AreaFallback({ area, exit, failedAgain, onDismiss, onReload, placeClassName, size, testId }: {
+function AreaFallback({ area, exit, failedAgain, loadFailed, onDismiss, onReload, placeClassName, size, testId }: {
   area: string;
   exit: AreaExit | null;
   failedAgain: boolean;
+  /** The area's part of the bundle could not be loaded (`isPartLoadFailure`): said as that, not as a crash. */
+  loadFailed: boolean;
   onDismiss: () => void;
   onReload: () => void;
   placeClassName?: string;
@@ -197,10 +222,11 @@ function AreaFallback({ area, exit, failedAgain, onDismiss, onReload, placeClass
   const { t } = useTranslation();
   const place = t("settings.about");
   const small = size === "section";
+  const areaTitle = loadFailed ? t("errors.partLoadTitle") : t("errors.areaTitle");
   if (size === "icon") {
     // The glyph and the reload, stacked in the width of what it stands in for;
     // the sentence is the reload's tooltip and the alert's name.
-    const title = failedAgain ? t("errors.areaAgain", { place }) : t("errors.areaTitle");
+    const title = failedAgain ? t("errors.areaAgain", { place }) : areaTitle;
     return (
       <div
         aria-label={title}
@@ -231,7 +257,7 @@ function AreaFallback({ area, exit, failedAgain, onDismiss, onReload, placeClass
         role="alert"
       >
         <AlertCircle aria-hidden size={ICON.ui} />
-        <span className="pv-areafail-line">{failedAgain ? t("errors.areaAgain", { place }) : t("errors.areaTitle")}</span>
+        <span className="pv-areafail-line">{failedAgain ? t("errors.areaAgain", { place }) : areaTitle}</span>
         {!failedAgain && (
           <IconButton data-testid="area-fallback-reload" label={t("errors.areaReload")} onClick={onReload} size="sm">
             <RotateCw size={ICON.ui} />
@@ -270,9 +296,9 @@ function AreaFallback({ area, exit, failedAgain, onDismiss, onReload, placeClass
       <EmptyState
         action={actions}
         icon={small ? undefined : <AlertCircle size={ICON.empty} />}
-        title={size === "dialog" ? undefined : t("errors.areaTitle")}
+        title={size === "dialog" ? undefined : areaTitle}
       >
-        {failedAgain ? t("errors.areaAgain", { place }) : t("errors.areaBody", { place })}
+        {failedAgain ? t("errors.areaAgain", { place }) : loadFailed ? t("errors.partLoadArea") : t("errors.areaBody", { place })}
       </EmptyState>
     </div>
   );
@@ -282,8 +308,8 @@ function AreaFallback({ area, exit, failedAgain, onDismiss, onReload, placeClass
   // On the phone that layer is a sheet: the shell registers its own.
   if (size === "dialog") {
     const Sheet = hasPlatformServices() ? getPlatformServices().Sheet : undefined;
-    if (Sheet) return <Sheet onClose={onDismiss} testId="area-fallback-dialog" title={t("errors.areaTitle")}>{body}</Sheet>;
-    return <Modal onClose={onDismiss} testId="area-fallback-dialog" title={t("errors.areaTitle")}>{body}</Modal>;
+    if (Sheet) return <Sheet onClose={onDismiss} testId="area-fallback-dialog" title={areaTitle}>{body}</Sheet>;
+    return <Modal onClose={onDismiss} testId="area-fallback-dialog" title={areaTitle}>{body}</Modal>;
   }
   return body;
 }

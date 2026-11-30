@@ -9,6 +9,7 @@ import { blockDecorationsFromScratch, incrementalBlockField, nodeScopedDiscovery
 import { renderMermaidDiagram, currentMermaidTheme } from "../services/mermaidRender";
 import { anchorFrameAt, anchorFrameSignature, decorateAnchorTarget, hasAnchorHighlightChange, type AnchorFrame } from "./anchorHighlight";
 import i18n from "../i18n";
+import { loadPart } from "../lib/partLoad";
 
 /**
  * Live-preview rendering for LaTeX math and ```mermaid fences (Nachfass
@@ -37,7 +38,7 @@ let katexLoading: Promise<KatexModule | null> | null = null;
 function ensureKatex(): Promise<KatexModule | null> {
   if (katexModule) return Promise.resolve(katexModule);
   if (!katexLoading) {
-    katexLoading = Promise.all([import("katex"), import("katex/dist/katex.min.css")])
+    katexLoading = Promise.all([loadPart(() => import("katex")), loadPart(() => import("katex/dist/katex.min.css"))])
       .then(([m]) => {
         katexModule = m.default;
         return katexModule;

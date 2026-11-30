@@ -27,6 +27,7 @@ import { getActiveVaultEntry } from "./vaultRegistry";
 import { APP_ID, APP_URL, redirectAddress } from "./appScheme";
 import { connectionFailureToast } from "./connectionToast";
 import { setFilesConnectProgress } from "./filesConnectProgress";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Mobile OAuth: the system browser and PKCE with the custom-scheme callback,
@@ -312,7 +313,10 @@ async function finishConnectSteps(rootFolder: string): Promise<void> {
   // Create mode: scaffold the pre-picked template into the fresh container
   // before the vault activates; the first sync uploads it.
   // The template catalogue loads when a vault is made from one (performance plan L5).
-  const { getVaultTemplates } = await import("@plainva/ui");
+  const { getVaultTemplates } = await loadPart(async () => {
+    const { getVaultTemplates } = await import("@plainva/ui");
+    return { getVaultTemplates };
+  });
   const template = getVaultTemplates(i18n.language).find((d) => d.id === createTemplateId) ?? null;
   await createProviderVault(await getMobileVault(), withFolder, {
     template,

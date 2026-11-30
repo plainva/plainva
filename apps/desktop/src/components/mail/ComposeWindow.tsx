@@ -5,6 +5,7 @@ import { MailDraftModal } from "./MailDraftModal";
 import { getWindowBus } from "../../services/windowBus";
 import { releaseWindowClose } from "../../services/windowCloseGuard";
 import type { ComposeSnapshot } from "../../services/mail/composeHandoff";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The composer as its own OS window (multi-window P3).
@@ -64,7 +65,7 @@ export function ComposeWindow({ label }: { label: string | null }) {
     releaseWindowClose();
     void (async () => {
       try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
         await getCurrentWindow().close();
       } catch {
         /* browser/test: there is no OS window to close */

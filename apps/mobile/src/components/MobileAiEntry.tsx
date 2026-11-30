@@ -10,6 +10,7 @@ import { tabTapped } from "../services/tabTap";
 import type { MobileVault } from "../services/vaultService";
 import type { ShellAi } from "./MobileAiHosted";
 import { deferredPart } from "../lib/deferredParts";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /*
  * The assistant's place in the shell, in one module. App.tsx is under a line budget, and the assistant's wiring is
@@ -81,7 +82,7 @@ function useIntentNavigation(nav: AiNavigation): void {
   });
   useEffect(() => {
     const run = () => {
-      void import("../services/intentService")
+      void loadPart(() => import("../services/intentService"))
         .then(async ({ consumeIntentNavigation, seedIntentSearch }) => {
           const target = consumeIntentNavigation();
           if (!target) return;
@@ -90,7 +91,7 @@ function useIntentNavigation(nav: AiNavigation): void {
             return;
           }
           // The search screen starts from the session the vault remembers: the words go there, then the screen opens.
-          const { getActiveVaultEntry } = await import("../services/vaultRegistry");
+          const { getActiveVaultEntry } = await loadPart(() => import("../services/vaultRegistry"));
           seedIntentSearch((await getActiveVaultEntry()).id, target.query);
           latest.current.openSearch?.();
         })

@@ -1,4 +1,5 @@
 import { createElement, useSyncExternalStore, type ComponentProps, type ComponentType, type ReactElement } from "react";
+import { loadPart } from "../lib/partLoad";
 
 /**
  * The AI harness (`@plainva/ui/ai`) as the app loads it: on demand, never with the start (performance plan L5). A
@@ -16,7 +17,7 @@ const listeners = new Set<() => void>();
 /** Loads the harness once; every later call answers with the same module. A failed load may be asked again. */
 export function loadAiModule(): Promise<AiModule> {
   if (loaded) return Promise.resolve(loaded);
-  loading ??= import("../ai").then(
+  loading ??= loadPart(() => import("../ai")).then(
     (module) => {
       loaded = module;
       for (const listener of listeners) listener();

@@ -122,7 +122,7 @@ export async function runReminderIntent(intent: ReminderIntent, host: ReminderAc
           })
         );
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(errorText(e));
       }
       return;
     }
@@ -147,7 +147,7 @@ export async function runReminderIntent(intent: ReminderIntent, host: ReminderAc
       const res = await openMeetingNoteFor(event, meetingDayKey(event, intent.startTs));
       if (res) host.openNote(res.path); // null: the template's questions were cancelled
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     }
     return;
   }

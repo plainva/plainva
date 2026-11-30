@@ -7,6 +7,8 @@ import type {
 import { classifySyncError, syncErrorMessage } from "@plainva/core";
 import { redactDiagnosticText } from "../services/diagnosticsLog";
 import { capitalize } from "./capitalize";
+import { errorText } from "./errorText";
+import { isPartLoadFailure } from "./partLoad";
 
 /**
  * Durable, device-local facts about settings and secret sync. The record keeps
@@ -361,7 +363,8 @@ export function noteSyncStepFailure(
   const field = STEP_FIELD[step];
   const current = normalizeSyncDiagnostics(d);
   const kind = classifySyncError(error);
-  const message = redactDiagnosticText(syncErrorMessage(error));
+  // A module of the step that did not load is said in the app's words (review of B1b, round 3).
+  const message = isPartLoadFailure(error) ? errorText(error) : redactDiagnosticText(syncErrorMessage(error));
   const previous = current[field];
   // A record from before this change has no `kind`; treating its streak as
   // fatal would swallow the count, so only the number carries over.

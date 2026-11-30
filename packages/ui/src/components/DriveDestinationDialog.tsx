@@ -7,6 +7,7 @@ import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 import { GroupCard, Row, RowList, SectionLabel } from "./ui/GroupedRows";
 import { ICON } from "../lib/iconSizes";
+import { errorText } from "../lib/errorText";
 
 export interface DriveDestinationSession {
   currentPath: string;
@@ -41,14 +42,14 @@ export function DriveDestinationDialog({ session, onSave, onClose }: {
         : result);
       setTrail(next);
     } catch (failure) {
-      if (request === revision.current) setError(failure instanceof Error ? failure.message : String(failure));
+      if (request === revision.current) setError(errorText(failure));
     } finally { if (request === revision.current) setLoading(false); }
   }, [session]);
   useEffect(() => {
     let alive = true;
     const requests = revision;
     void session.previewCurrent().then(result => { if (alive) setCurrent(result); })
-      .catch(failure => { if (alive) setCurrentError(failure instanceof Error ? failure.message : String(failure)); });
+      .catch(failure => { if (alive) setCurrentError(errorText(failure)); });
     void browse([]);
     return () => { alive = false; requests.current++; };
   }, [session, browse]);
@@ -60,7 +61,7 @@ export function DriveDestinationDialog({ session, onSave, onClose }: {
       await session.loadFolder(page.id); // Confirm that the exact selection still exists.
       await onSave({ path: selectedPath, id: page.id });
       onClose();
-    } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    } catch (failure) { setError(errorText(failure)); }
     finally { setSaving(false); }
   };
   const date = (value?: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString(i18n.language) : "";

@@ -18,6 +18,7 @@ import { loadCloudAccounts } from "../cloudAccountsStore";
 import { bindMailToConnection } from "../cloudAccountConnections";
 import { connectionContextFor, recordConnectOutcome } from "../connectQueue";
 import { getAccountBroker, getAccountToken } from "../accountBroker";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The mobile mail runtime (mail feinplan G1). Unlike the PIM runtime there is
@@ -150,6 +151,6 @@ export async function connectMicrosoftMail(clientId?: string): Promise<void> {
   }
   // No grant of the card covers mail yet: the one sign-in asks for everything
   // the card carries plus mail (account sign-in plan E2).
-  const { beginMobileSignIn } = await import("../accountSignIn");
+  const { beginMobileSignIn } = await loadPart(() => import("../accountSignIn"));
   await beginMobileSignIn(context.vaultId, { family: "microsoft", ...(context.cloudAccountId ? { cardId: context.cloudAccountId } : {}), add: ["mail"] });
 }

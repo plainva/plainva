@@ -19,11 +19,12 @@ import type { SqlWorkspaceStateStore, EncryptedWorkspaceWorker, QuarantineRetryO
 import type { SettingsOnlySync, SyncWorker } from "../services/syncModules";
 // The sync loads with the first vault that syncs (performance plan L5).
 let syncModulesLoaded: typeof import("../services/syncModules") | null = null;
-const syncModules = async () => (syncModulesLoaded ??= await import("../services/syncModules"));
+// Bounded (`loadPart`, package B1b): a module that hangs or fails ends the open with the app's words.
+const syncModules = async () => (syncModulesLoaded ??= await loadPart(() => import("../services/syncModules")));
 // The encrypted workspace loads with the first vault that is one, or with the first step towards one (pairing,
 // joining, recovery), not with the start (performance plan L5).
 let workspaceModuleLoaded: typeof import("@plainva/core/workspace") | null = null;
-const workspaceModule = async () => (workspaceModuleLoaded ??= await import("@plainva/core/workspace"));
+const workspaceModule = async () => (workspaceModuleLoaded ??= await loadPart(() => import("@plainva/core/workspace")));
 /**
  * The workspace's module where a workspace is open on this device — its runtime exists only after the load (the vault
  * open loads it with the workspace's status). Only for code behind a runtime check (`workspaceControlPlane`);
@@ -85,7 +86,7 @@ import { saveConnectionState } from "../services/encryptionManifest";
 import { workspaceActivationStore } from "../services/workspaceActivationStore";
 import type { PreparedPersonalWorkspace } from "../services/workspaceSecurity/workspaceLifecycle";
 import { workspaceProviderName } from "../services/workspaceSecurity/workspaceProvider";
-const workspaceLifecycle = () => import("../services/workspaceSecurity/workspaceLifecycle");
+const workspaceLifecycle = () => loadPart(() => import("../services/workspaceSecurity/workspaceLifecycle"));
 import { WORKSPACE_MINIMUM_CLIENT_VERSION, changeWorkspaceFallbackPassphrase, clearPublicationRuntimes, clearWorkspaceRuntime, persistPublicationRuntime, readPublicationRuntime, describeWorkspaceKeyStorage, getWorkspaceSecurityStatus, readWorkspaceRuntime, beginWorkspaceLock, lockWorkspaceRuntime, persistWorkspaceRuntime, saveWorkspaceSecurityStatus, unlockWorkspaceRuntime, updateWorkspaceRuntime, type WorkspaceKeyStorage, type WorkspaceSecurityPublicStatus } from "../services/workspaceSecurity/workspaceKeychain";
 import { WORKSPACE_KEY_BUNDLE_MISSING } from "../services/workspaceSecurity/workspaceClosed";
 import { beginWorkspaceJoin as beginWorkspaceJoinFlow, cancelWorkspaceJoin, completeWorkspaceJoin, detectRemoteWorkspace, hasPendingWorkspaceJoin, type PendingJoin, type WorkspaceInvite } from "../services/workspaceSecurity/workspacePairing";
@@ -121,6 +122,8 @@ import {
   resolveTaskDeletion,
   type TaskDeletionOrder,
 } from "../services/pim/taskDeletion";
+import { loadSyncXmlTargets, needsSyncXmlTargets, requireSyncXmlTargets } from "../services/syncXmlTargetsLoad";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /** Provider ids match the settings form selection (SettingsModal/Splash deep link). */
 export type SyncProviderId = "webdav" | "drive" | "onedrive" | "dropbox" | "s3";
@@ -1045,6 +1048,9 @@ export const VaultProvider: React.FC<{
       const dropboxReady = !filesStopped && fileAccess.ready.dropbox;
       const s3Ready = !filesStopped && fileAccess.ready.s3;
       const webdavReady = !filesStopped && fileAccess.ready.webdav;
+      // S3 and WebDAV read their listings as XML (about 100 KB with the parser): their module loads only for a vault that
+      // uses one — here, with the open's other modules and before any check of its abort (package B1b).
+      const xmlTargets = await loadSyncXmlTargets(needsSyncXmlTargets({ s3Ready, s3Creds, webdavReady, webdavUrl: webdavCreds?.url }));
       /**
        * A provider IS configured for this vault, but nothing can open it.
        * Without saying so the load ended as plain "idle" with no provider: the
@@ -1379,7 +1385,7 @@ export const VaultProvider: React.FC<{
         console.error("[VaultContext] moving sign-ins to their accounts failed", e),
       );
       // The calendars, mailboxes and task lists load with the first vault, not with the start (performance plan L5).
-      const { createPimRuntime } = await import("../services/pim/pimRuntime");
+      const { createPimRuntime } = await loadPart(() => import("../services/pim/pimRuntime"));
       const pimRuntime = createPimRuntime({ db: dbAdapter, vaultPath: path, onCycleEnd: () => void runTaskSyncNow() });
       try {
         if ((await pimRuntime.cache.listAccounts()).length > 0) loadStarts.start(pimRuntime, () => pimRuntime.worker.start());
@@ -1560,13 +1566,16 @@ export const VaultProvider: React.FC<{
           dropboxTarget.allowRootCreation = !hasSyncedBefore;
           target = dropboxTarget;
         } else if (s3Ready && s3Creds) {
+          // Loaded above for exactly this case; a vault that syncs through S3 never goes on without its target.
+          const xml = requireSyncXmlTargets(xmlTargets, "s3");
           syncProvider = "s3";
-          target = new sync.S3SyncTarget(s3Creds, fetch, undefined, undefined, tauriSyncUploader);
+          target = new xml.S3SyncTarget(s3Creds, fetch, undefined, undefined, tauriSyncUploader);
         } else if (webdavReady && webdavCreds && webdavCreds.url) {
+          const xml = requireSyncXmlTargets(xmlTargets, "webdav");
           syncProvider = "webdav";
           // The fourth argument makes large writes stream from disk instead of
           // travelling through the webview (issue #48).
-          const webdavTarget = new sync.WebDavSyncTarget(webdavCreds, fetch, undefined, tauriSyncUploader);
+          const webdavTarget = new xml.WebDavSyncTarget(webdavCreds, fetch, undefined, tauriSyncUploader);
           webdavTarget.allowRootCreation = !hasSyncedBefore;
           target = webdavTarget;
         }
@@ -1670,7 +1679,7 @@ export const VaultProvider: React.FC<{
               // the warm full-index pass right above. A COLD open still blocks with
               // a determinate splash bar so the encrypted setup shows progress.
               const startEncryptedWorkspace = async (signal: AbortSignal = currentAbortSignal): Promise<EncryptedWorkspaceWorker | null> => {
-                const { perfMeasure } = await import("../services/perfMetrics");
+                const { perfMeasure } = await loadPart(() => import("../services/perfMetrics"));
                 await perfMeasure("encrypted workspace reconcile (open)", () =>
                   workspace.initializePersonalWorkspaceMigration({
                     store: objectStore,
@@ -2062,7 +2071,8 @@ export const VaultProvider: React.FC<{
           loadingProgress: undefined,
         }));
       } else {
-        setState(s => ({ ...s, isLoading: false, error: error.message || String(error), loadingProgress: undefined }));
+        // In the app's words (`errorText`): a module of the open that could not be loaded is not the browser's sentence.
+        setState(s => ({ ...s, isLoading: false, error: errorText(error), loadingProgress: undefined }));
       }
       if (activeLoadPathRef.current === path) {
         activeLoadPathRef.current = null;
@@ -2313,7 +2323,7 @@ export const VaultProvider: React.FC<{
       }));
     } catch (e) {
       console.error("[VaultContext] client vault failed to open", e);
-      setState((s) => ({ ...s, isLoading: false, error: e instanceof Error ? e.message : String(e) }));
+      setState((s) => ({ ...s, isLoading: false, error: errorText(e) }));
     }
   };
 
@@ -2418,7 +2428,7 @@ export const VaultProvider: React.FC<{
             defaultValue: "Externe Änderungen werden nicht mehr sofort erkannt. Plainva gleicht jetzt regelmäßig ab — F5 liest sofort neu ein.",
           })
         );
-        setState(s => ({ ...s, error: `Watcher error: ${err.message || String(err)}` }));
+        setState(s => ({ ...s, error: errorText(err) }));
       }
     };
 
