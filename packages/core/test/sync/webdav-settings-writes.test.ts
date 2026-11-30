@@ -233,9 +233,8 @@ describe("what this device has for the settings sideband goes out with the next 
     const { dav } = world({ folderTags: "subtree", clock: () => Date.UTC(2026, 10, 1) });
     const { b, shell } = await earned(dav);
     b.worker.setSettingsSync({ run: (t, v) => shell.runner.run(t, v) });
-    const from = dav.propfinds.length;
-    for (let i = 0; i < 6; i++) await b.cycle();
-    expect(dav.propfinds.slice(from)).not.toContain("0");
+    // Every cycle lists in full (the probe is asked before it all the same).
+    for (let i = 0; i < 6; i++) expect(await asked(dav, b)).toContain("infinity");
   });
 
   it("a fingerprint that cannot be read counts as something to write, never as nothing", async () => {
@@ -293,5 +292,169 @@ describe("the sideband fingerprint (sidebandLocalState)", () => {
     await raw.writeTextFile(".plainva/sync/deletions.json", "[]");
     await raw.writeTextFile(".plainva/sync/encryption.json", "{}");
     expect(await sidebandLocalState(raw, { profile: null })).toBe(base);
+  });
+});
+
+describe("the fingerprint is read only where it decides, at most once a cycle (L7b review, rule 1)", () => {
+  function counting(shell: ReturnType<typeof shellRunner>) {
+    const own = shell.runner.localState!;
+    const count = { reads: 0 };
+    shell.runner.localState = async (vault) => { count.reads++; return own(vault); };
+    return count;
+  }
+
+  it("idle on the tag: one read a cycle, full cycles by the cadence included", async () => {
+    const { dav } = world({ folderTags: "subtree", clock: () => Date.UTC(2026, 10, 1) });
+    const { b, shell } = await earned(dav);
+    await untilTagAlone(dav, b);
+    const count = counting(shell);
+    const from = dav.propfinds.length;
+    for (let i = 0; i < 8; i++) await b.cycle();
+    expect(dav.propfinds.slice(from).filter((d) => d === "infinity").length).toBe(2);
+    expect(count.reads).toBe(8);
+  });
+
+  it("a full cycle that carries a change reads once", async () => {
+    const { dav } = world({ folderTags: "subtree", clock: () => Date.UTC(2026, 10, 1) });
+    const { b, shell } = await earned(dav);
+    await untilTagAlone(dav, b);
+    const count = counting(shell);
+    shell.settings.theme = "dark";
+    expect(await asked(dav, b)).toContain("infinity");
+    expect(remoteText(dav, PROFILE_SYNC_PATH)).toContain("dark");
+    expect(count.reads).toBe(1);
+  });
+
+  it("a target that can never answer on the tag alone never reads it", async () => {
+    const { dav } = world({ folderTags: "subtree", clock: () => Date.UTC(2026, 10, 1) });
+    // As Drive, Dropbox, S3, OneDrive or a content-encrypting wrapper: none of the shortcut's parts.
+    const b = await device(dav, { shortcut: false });
+    (b.target as { shouldListFully?: unknown }).shouldListFully = undefined;
+    const shell = shellRunner("dev-b");
+    b.worker.setSettingsSync(shell.runner);
+    const count = counting(shell);
+    for (let i = 0; i < 8; i++) await b.cycle();
+    shell.settings.theme = "dark";
+    await b.cycle();
+    expect(remoteText(dav, PROFILE_SYNC_PATH)).toContain("dark");
+    expect(count.reads).toBe(0);
+  });
+});
+
+describe("named limit: a step whose failure the runner swallows (L7b review, rule 2)", () => {
+  it("a comment whose upload failed inside a run that went through goes out by the cadence, within four cycles", async () => {
+    const { dav } = world({ folderTags: "subtree", clock: () => Date.UTC(2026, 10, 1) });
+    const { b, shell } = await earned(dav);
+    await untilTagAlone(dav, b);
+    // As both shells do: the comment step's failure is caught inside `run`.
+    const run = shell.runner.run.bind(shell.runner);
+    let failOnce = true;
+    shell.runner.run = async (target, vault) => {
+      if (!failOnce) return run(target, vault);
+      failOnce = false;
+      const refusing = Object.create(target) as ISyncTarget;
+      refusing.push = async (op) => {
+        if (op.file_path === COMMENTS_PATH) throw new Error("upload refused");
+        return target.push(op);
+      };
+      try { await run(refusing, vault); } catch { /* swallowed, as the shells' comment step */ }
+    };
+    await b.raw.writeTextFile(COMMENTS_PATH, '{"comments":["late"]}');
+    // The cycle that carries it lists in full; its comment upload fails in silence.
+    expect(await asked(dav, b)).toContain("infinity");
+    expect(failOnce).toBe(false);
+    expect(remoteText(dav, COMMENTS_PATH)).toBeNull();
+    // The run went through, so its fingerprint counts as sent: the comment waits for the cadence.
+    let cycles = 0;
+    while (!remoteText(dav, COMMENTS_PATH)?.includes("late") && cycles < 6) { await b.cycle(); cycles++; }
+    expect(remoteText(dav, COMMENTS_PATH)).toContain("late");
+    expect(cycles).toBeLessThanOrEqual(4);
+  });
+});
+
+describe("what the fingerprint does not see is carried by its reset points (L7b review, rule 5)", () => {
+  /** The same runner with a second secrets step that only a new runner carries (a switch the fingerprint does not see). */
+  function withSecretsSwitchedOn(shell: ReturnType<typeof shellRunner>): SettingsSyncRunner {
+    return {
+      run: async (target, vault) => {
+        await shell.runner.run(target, vault);
+        const doc = JSON.stringify({ switchedOn: Object.keys(shell.keychain.slots) });
+        const remote = await target.download(".plainva/sync/secrets-on.enc");
+        if (!remote) await target.push({ id: 0, file_path: ".plainva/sync/secrets-on.enc", operation: "write", content: new TextEncoder().encode(doc), retry_count: 0, next_retry_at: 0, queued_at: 0 });
+      },
+      localState: (vault) => shell.runner.localState!(vault),
+    };
+  }
+
+  it("a new runner (the switch for sign-ins, a keyfile that arrived) lists in full in the next cycle", async () => {
+    const { dav } = world({ folderTags: "subtree", clock: () => Date.UTC(2026, 10, 1) });
+    const { b, shell } = await earned(dav);
+    await untilTagAlone(dav, b);
+    b.worker.setSettingsSync(withSecretsSwitchedOn(shell));
+    expect(await asked(dav, b)).toContain("infinity");
+    expect(remoteText(dav, ".plainva/sync/secrets-on.enc")).not.toBeNull();
+  });
+
+  it("a runner replaced while the old one ran: the new one runs in the next cycle", async () => {
+    const { dav } = world({ folderTags: "subtree", clock: () => Date.UTC(2026, 10, 1) });
+    const { b, shell } = await earned(dav);
+    await untilTagAlone(dav, b);
+    const next = withSecretsSwitchedOn(shell);
+    const run = shell.runner.run.bind(shell.runner);
+    let swapped = false;
+    shell.runner.run = async (target, vault) => {
+      await run(target, vault);
+      if (!swapped) { swapped = true; b.worker.setSettingsSync(next); }
+    };
+    // A full cycle by the cadence: the old runner runs, uploads nothing (no
+    // write mark), and is replaced meanwhile.
+    for (let i = 0; i < 6 && !swapped; i++) await b.cycle();
+    expect(swapped).toBe(true);
+    expect(remoteText(dav, ".plainva/sync/secrets-on.enc")).toBeNull();
+    // What the old run took as "before" is not the new runner's: the very next cycle lists in full and runs it.
+    expect(await asked(dav, b)).toContain("infinity");
+    expect(remoteText(dav, ".plainva/sync/secrets-on.enc")).not.toBeNull();
+  });
+
+  it("the order listDir gives does not move the fingerprint", async () => {
+    const { dav } = world({ folderTags: "subtree" });
+    const raw = (await device(dav)).raw;
+    await raw.writeTextFile(".plainva/sync/a.json", "1");
+    await raw.writeTextFile(".plainva/sync/b.json", "2");
+    await raw.writeTextFile(".plainva/sync/c.json", "3");
+    const base = await sidebandLocalState(raw, { profile: null });
+    const reversed = Object.create(raw) as IVaultAdapter;
+    reversed.listDir = async (p?: string, r?: boolean) => (await raw.listDir(p, r)).reverse();
+    expect(await sidebandLocalState(reversed, { profile: null })).toBe(base);
+  });
+});
+
+describe("a settings run outside a cycle and the probe before a listing for writes", () => {
+  it("a change made while pushSettingsNow runs goes out with the next cycle (the run reads its own \"before\")", async () => {
+    const { dav } = world({ folderTags: "subtree", clock: () => Date.UTC(2026, 10, 1) });
+    const { b, shell } = await earned(dav);
+    await untilTagAlone(dav, b);
+    const run = shell.runner.run.bind(shell.runner);
+    let fired = false;
+    shell.runner.run = async (target, vault) => {
+      await run(target, vault);
+      if (!fired) { fired = true; shell.settings.theme = "during"; }
+    };
+    // Nothing changed before it, so the push uploads nothing and leaves no write mark.
+    expect(await b.worker.pushSettingsNow()).toBe("pushed");
+    expect(fired).toBe(true);
+    expect(remoteText(dav, PROFILE_SYNC_PATH)).not.toContain("during");
+    expect(await asked(dav, b)).toContain("infinity");
+    expect(remoteText(dav, PROFILE_SYNC_PATH)).toContain("during");
+  });
+
+  it("a full listing sent by something to write is checked against a probe right before it (note H1)", async () => {
+    const { dav } = world({ folderTags: "subtree", clock: () => Date.UTC(2026, 10, 1) });
+    const { b, shell } = await earned(dav);
+    await untilTagAlone(dav, b);
+    shell.settings.theme = "dark";
+    const depths = await asked(dav, b);
+    expect(depths[0]).toBe("0");
+    expect(depths).toContain("infinity");
   });
 });

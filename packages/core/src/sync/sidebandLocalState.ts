@@ -8,10 +8,12 @@
  * the worker has to know, without the server, whether this device has
  * something for it: a changed setting or account list (the profile export),
  * a comment typed here, a keyfile made here, a cleanup the user asked for.
- * The worker keeps the fingerprint taken right BEFORE each sideband run that
- * went through; any difference after that - a change the run made itself, a
- * change made while it ran, a change made since - sends the next cycle to a
- * full listing with the sideband.
+ * The worker keeps the fingerprint taken BEFORE each sideband run that went
+ * through (the one its cycle read before the pull, where there is one - older
+ * is allowed, younger never); any difference after that - a change the run
+ * made itself, a change made while it ran, a change made since - sends the
+ * next cycle to a full listing with the sideband. Read only for a target that
+ * can answer a cycle on the tag alone, at most once a cycle.
  *
  * Not in it: a password typed for an account that already exists. It lives
  * in the keychain alone, and the keychain is never read for this (named in

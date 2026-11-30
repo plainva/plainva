@@ -1354,9 +1354,9 @@ function desktopSidebandSteps(vaultPath: string, deviceId: string, context: Desk
     async localState(raw: IVaultAdapter): Promise<string> {
       // Plan L7b: a WebDAV cycle that asks the tag alone runs no sideband, so
       // the worker compares this fingerprint to learn whether anything of this
-      // device's waits. The profile as it would be exported, the files under
-      // `.plainva/sync/` (profile copy, keyfile, comments) and a requested
-      // cleanup. Never the keychain: a password typed for an account that
+      // device's waits. The profile as it would be exported, every file under
+      // `.plainva/sync/` but the deletion journal and the manifest, and a
+      // requested cleanup. Never the keychain: a password typed for an account that
       // already exists is the named limit (Performance_Notes, L7b).
       const store = await getSettingsStore();
       let profile: Record<string, unknown> | null = null;

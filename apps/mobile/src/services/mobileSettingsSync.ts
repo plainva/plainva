@@ -1134,23 +1134,6 @@ function sidebandSteps(vault: MobileVault, device: string, memberId: string | nu
      * A locked device is the one case that must NOT run — see
      * `mobileCommentsMode` for the ping-pong that would otherwise start.
      */
-    async localState(raw: IVaultAdapter): Promise<string> {
-      // Plan L7b, as on the desktop: a WebDAV cycle that asks the tag alone
-      // runs no sideband, so the worker compares this fingerprint to learn
-      // whether anything of this device's waits. The profile as it would be
-      // exported, the files under `.plainva/sync/` (profile copy, keyfile,
-      // comments) and a requested cleanup. Never the keychain: a password
-      // typed for an account that already exists is the named limit
-      // (Performance_Notes, L7b).
-      let profile: Record<string, unknown> | null = null;
-      if (await isMobileSettingsSyncEnabled(vaultId)) {
-        const port = createMobileProfilePort(vault, memberId);
-        const values = await port.exportValues();
-        profile = port.normalizeValues?.(values) ?? values;
-      }
-      const legacyCleanup = (await (await settingsStore()).get<boolean>(legacyCleanupRequestedKey(vaultId))) === true;
-      return sidebandLocalState(raw, { profile, requests: { legacyCleanup } });
-    },
     async comments(raw: IVaultAdapter): Promise<CommentsSyncStep | null> {
       const ring = await loadKeyring(vaultId);
       if (!ring && (await raw.exists(KEYFILE_PATH))) return null;
@@ -1205,6 +1188,23 @@ function sidebandSteps(vault: MobileVault, device: string, memberId: string | nu
           }
         },
       });
+    },
+    async localState(raw: IVaultAdapter): Promise<string> {
+      // Plan L7b, as on the desktop: a WebDAV cycle that asks the tag alone
+      // runs no sideband, so the worker compares this fingerprint to learn
+      // whether anything of this device's waits. The profile as it would be
+      // exported, every file under `.plainva/sync/` but the deletion journal
+      // and the manifest, and a requested cleanup. Never the keychain: a password
+      // typed for an account that already exists is the named limit
+      // (Performance_Notes, L7b).
+      let profile: Record<string, unknown> | null = null;
+      if (await isMobileSettingsSyncEnabled(vaultId)) {
+        const port = createMobileProfilePort(vault, memberId);
+        const values = await port.exportValues();
+        profile = port.normalizeValues?.(values) ?? values;
+      }
+      const legacyCleanup = (await (await settingsStore()).get<boolean>(legacyCleanupRequestedKey(vaultId))) === true;
+      return sidebandLocalState(raw, { profile, requests: { legacyCleanup } });
     },
   };
 }

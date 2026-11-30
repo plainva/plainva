@@ -131,6 +131,12 @@ export const TRANSIENT_FAILURES_BEFORE_ERROR = 3;
  * key-id switch, an invalid manifest, or a guard-too-old marker), aborting the
  * cycle BEFORE any pull or push (settings-sync plan §3.5, P0 guard).
  */
+/** A sideband fingerprint read in this cycle, and the runner it was read from (`sidebandWritesWaiting`). */
+interface SidebandSeen {
+  runner?: SettingsSyncRunner;
+  state?: string;
+}
+
 export interface SettingsSyncRunner {
   guardBeforeCycle?(target: ISyncTarget, vault: IVaultAdapter): Promise<void>;
   run(target: ISyncTarget, vault: IVaultAdapter): Promise<void>;
@@ -810,12 +816,29 @@ export class SyncWorker {
    * through. Read without the network. Where the sideband may not run at all
    * (a workspace this device may not sync next to), nothing waits for it.
    */
-  private async sidebandWritesWaiting(): Promise<boolean> {
+  private async sidebandWritesWaiting(seen?: SidebandSeen): Promise<boolean> {
     const runner = this.settingsSyncRunner;
     if (!runner || this.workspaceHalt) return false;
     const sent = this.sidebandStateSent;
     if (sent === undefined) return true;
-    return (await this.readSidebandState(runner)) !== sent;
+    const state = await this.readSidebandState(runner);
+    // Kept for this cycle's own settings run (`runSettingsSerially`): read
+    // before it, so it may stand as its "before" - older, never younger.
+    if (seen) Object.assign(seen, { runner, state });
+    return state !== sent;
+  }
+
+  /**
+   * The fingerprint a settings run keeps as "before". Read only where it can
+   * ever decide anything: a target that can answer a cycle on the tag alone
+   * (`shouldListFully`); any other target never asks, so it never reads. A
+   * fingerprint this cycle already read before the run stands in for it: it
+   * is older, which costs at most one more full cycle, never a lost change.
+   */
+  private async sidebandStateBefore(runner: SettingsSyncRunner, seen?: SidebandSeen): Promise<string | undefined> {
+    if (seen?.runner === runner) return seen.state;
+    if (!this.target.shouldListFully) return undefined;
+    return this.readSidebandState(runner);
   }
 
   /** The tail of the settings runs: one at a time, whoever asks - a cycle or `pushSettingsNow`. */
@@ -826,7 +849,7 @@ export class SyncWorker {
    * beside it: two profile syncs at once would each read, merge and write the
    * same document (second review, B3).
    */
-  private runSettingsSerially(): Promise<void> {
+  private runSettingsSerially(seen?: SidebandSeen): Promise<void> {
     const runner = this.settingsSyncRunner;
     if (!runner) return Promise.resolve();
     // The profile is written to the folder: not before a listing of this
@@ -837,7 +860,7 @@ export class SyncWorker {
       // Taken BEFORE the run, kept only once it went through (plan L7b): a
       // change the run makes itself, or one made while it runs, differs from
       // it and goes out with the next full cycle - never after the minute.
-      const before = await this.readSidebandState(runner);
+      const before = await this.sidebandStateBefore(runner, seen);
       await runner.run(this.rawTarget, this.vault);
       // A runner replaced meanwhile has run nothing of its own yet.
       if (this.settingsSyncRunner === runner) this.sidebandStateSent = before;
@@ -1765,9 +1788,9 @@ export class SyncWorker {
    * due, settings to push, or anything of this device's the settings
    * sideband would carry (plan L7b). A queue that cannot say counts as one.
    */
-  private async writesWaiting(): Promise<boolean> {
+  private async writesWaiting(sideband: SidebandSeen | false = {}): Promise<boolean> {
     if (this.settingsPushPending) return true;
-    if (await this.sidebandWritesWaiting()) return true;
+    if (sideband !== false && (await this.sidebandWritesWaiting(sideband))) return true;
     const queue = this.queue as Partial<SyncQueue>;
     return typeof queue.hasOperationDue === "function" ? await queue.hasOperationDue() : true;
   }
@@ -2419,11 +2442,23 @@ export class SyncWorker {
       // is what that listing is checked against. A question that fails lists
       // in full.
       let targetWantsFull = false;
+      // The sideband fingerprint this cycle read before its pull, if any: its
+      // settings run takes it as "before" instead of reading again, so a
+      // cycle reads it at most once (L7b review, rule 1).
+      const sidebandSeen: SidebandSeen = {};
       if (this.cursor && this.target.shouldListFully) {
         try {
           // Anything to write lists first, as every cycle did before: a
           // cycle on the tag alone writes nothing (`listedNothing`).
-          targetWantsFull = (await this.writesWaiting()) || (await this.target.shouldListFully());
+          //
+          // The probe is asked even then (note H1 of the L7b review): a full
+          // listing is checked against the tag it saw right before, and
+          // without one a listing that sends this cycle in full for its own
+          // writes - after every change to the settings, since L7b - would
+          // earn and test nothing. Its PROPFIND costs one small request.
+          const writes = await this.writesWaiting(sidebandSeen);
+          const moved = await this.target.shouldListFully();
+          targetWantsFull = writes || moved;
         } catch (e) {
           console.warn("[SyncWorker] the target could not tell whether anything changed; listing in full", e);
           targetWantsFull = true;
@@ -3183,7 +3218,7 @@ export class SyncWorker {
       // settings hiccup never fails or slows the file sync.
       if (this.settingsSyncRunner && alive() && !writesDeferred) {
         try {
-          await this.runSettingsSerially();
+          await this.runSettingsSerially(sidebandSeen);
           this.settingsPushPending = false;
         } catch (e) {
           console.error("[SyncWorker] settings-sync sideband failed:", e);
@@ -3238,9 +3273,12 @@ export class SyncWorker {
         console.log("[SyncWorker] cursor pull could not resolve every change; scheduling a full listing");
         this.cursor = undefined;
         this.pendingSyncRequest = true;
-      } else if (!doFullListing && pullResult.listedNothing && (await this.writesWaiting())) {
+      } else if (!doFullListing && pullResult.listedNothing && (await this.writesWaiting(false))) {
         // Something to write came in while this cycle asked the tag alone:
-        // it goes out after a full listing, at once.
+        // it goes out after a full listing, at once. The settings sideband's
+        // fingerprint is not read again here (L7b review, rule 1): a setting
+        // changed during the question waits for the next cycle's start, one
+        // interval, where it is read.
         this.cursor = undefined;
         this.pendingSyncRequest = true;
       }
