@@ -3,6 +3,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { getSettingsStore } from "./settingsStore";
 import { logDiagnostic, toast } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The app-update service (P3.8): ALL updater-plugin access lives here — the
@@ -29,7 +30,7 @@ const RELEASE_IDENTIFIER = "com.plainva.desktop";
 
 async function isReleaseInstall(): Promise<boolean> {
   try {
-    const { getIdentifier } = await import("@tauri-apps/api/app");
+    const { getIdentifier } = await loadPart(() => import("@tauri-apps/api/app"));
     return (await getIdentifier()) === RELEASE_IDENTIFIER;
   } catch {
     return false;
@@ -46,7 +47,7 @@ async function isReleaseInstall(): Promise<boolean> {
  */
 export async function getUpdatesManagedBy(): Promise<string | null> {
   try {
-    const { invoke } = await import("@tauri-apps/api/core");
+    const { invoke } = await loadPart(() => import("@tauri-apps/api/core"));
     return (await invoke<string | null>("app_updates_managed_by")) ?? null;
   } catch {
     return null;
@@ -162,7 +163,7 @@ export const UPDATE_WAIT_WORD_MS = 700;
  */
 export async function downloadAndInstallUpdate(update: Update, onWaiting?: (seconds: number) => void, onInstalling?: () => void): Promise<void> {
   await update.download();
-  const { settleEveryWindowBeforeLeaving } = await import("./leaveFlush");
+  const { settleEveryWindowBeforeLeaving } = await loadPart(() => import("./leaveFlush"));
   let said = false;
   const word = setTimeout(() => {
     said = true;
@@ -175,7 +176,7 @@ export async function downloadAndInstallUpdate(update: Update, onWaiting?: (seco
     clearTimeout(word);
   }
   if (said) onInstalling?.();
-  const { invoke } = await import("@tauri-apps/api/core");
+  const { invoke } = await loadPart(() => import("@tauri-apps/api/core"));
   if (!done) {
     await Promise.resolve(invoke("leave_mark_cut")).catch(() => {
       // silent: without the mark the next start says nothing; the update still installs.

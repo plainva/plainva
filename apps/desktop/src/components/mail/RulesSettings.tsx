@@ -13,6 +13,7 @@ import {
   type RuleField,
   type RuleOp,
 } from "@plainva/ui/mail";
+import { errorText } from "@plainva/ui";
 
 /**
  * Mail rules — Settings → Email (S14).
@@ -46,7 +47,7 @@ export function RulesSettings({ vaultPath, account }: { vaultPath: string; accou
       try {
         await saveMailRules(vaultPath, next);
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(errorText(e));
       }
     },
     [vaultPath]
@@ -104,7 +105,7 @@ export function RulesSettings({ vaultPath, account }: { vaultPath: string; accou
         );
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(false);
     }

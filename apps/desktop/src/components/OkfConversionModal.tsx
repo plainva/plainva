@@ -16,6 +16,7 @@ import {
   type PendingOkfRun,
 } from "../services/okfConversion";
 import { getConfiguredNoteType } from "../services/newNote";
+import { errorText } from "@plainva/ui";
 
 type Step = "scanning" | "pending" | "options" | "preview" | "running" | "report";
 
@@ -78,7 +79,7 @@ export const OkfConversionModal: React.FC<{
       })
       .catch((e) => {
         if (!alive) return;
-        setScanError(e instanceof Error ? e.message : String(e));
+        setScanError(errorText(e));
         setStep("options");
       });
     return () => { alive = false; };
@@ -108,7 +109,7 @@ export const OkfConversionModal: React.FC<{
       setPreview(result);
       setStep("preview");
     } catch (e) {
-      setScanError(e instanceof Error ? e.message : String(e));
+      setScanError(errorText(e));
       setStep("options");
     }
   };
@@ -142,7 +143,7 @@ export const OkfConversionModal: React.FC<{
       }
       onConverted?.();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setUndoing(false);
     }
@@ -227,7 +228,7 @@ export const OkfConversionModal: React.FC<{
       setContinued(true);
       await runPass(fresh, true);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
       if (!(await backToPending())) setStep("options");
     }
   };

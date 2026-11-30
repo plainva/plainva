@@ -36,6 +36,7 @@ import { currentAiPolicy, getDesktopAiSession, requestMemoryView, requestSkillsV
 import { AreaHead } from "./AppPages";
 import { ExternalToolsCard } from "./ExternalToolsCard";
 import { RoutinesCard } from "./RoutinesCard";
+import { errorText } from "@plainva/ui";
 
 /**
  * Settings → AI & automation, VAULT world (plan KI-Harness §13.2): the privacy
@@ -217,7 +218,7 @@ export function AiVaultSettingsPage({ isActiveVault, onClose, onOpenAiSettings }
       currentAiPolicy()?.invalidate();
       toast.success(t("ai.policy.saved"));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorText(error));
       void load();
     }
   };

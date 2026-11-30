@@ -92,6 +92,7 @@ import { getMobileVault, noteSaver } from "./services/vaultService";
 import { openExternalUrl } from "./services/openExternal";
 import { mobileAppVersion } from "./services/mobileWhatsNew";
 import { NOTE_BUDGET } from "@plainva/core";
+import { loadPart } from "@plainva/ui/partLoad";
 
 // First: every plugin call from here on is measured (release list F51, `bridgeMeter.ts`).
 installBridgeMeter();
@@ -113,10 +114,10 @@ setPlatformServices({
   // Names this device's own files under `.plainva/` (map pins, recently opened):
   // the id the sync sidebands use, so devices sharing a vault folder never
   // write one file (decision E7, Sammelplan § 3.127 Nr. 3).
-  deviceId: () => import("./services/mobileSettingsSync").then((m) => m.mobileSyncDeviceId()),
+  deviceId: () => loadPart(() => import("./services/mobileSettingsSync")).then((m) => m.mobileSyncDeviceId()),
   // A removed mailbox stays removed on the other devices too (review of plan "Verbinden", finding 1).
-  noteAccountRemoved: (vaultKey, kind, localId) => import("./services/mobileSettingsSync").then((m) => m.noteAccountRemovedLocally(vaultKey, kind, localId)),
-  noteAccountAdded: (vaultKey, kind, localId) => import("./services/mobileSettingsSync").then((m) => m.noteAccountAddedLocally(vaultKey, kind, localId)),
+  noteAccountRemoved: (vaultKey, kind, localId) => loadPart(() => import("./services/mobileSettingsSync")).then((m) => m.noteAccountRemovedLocally(vaultKey, kind, localId)),
+  noteAccountAdded: (vaultKey, kind, localId) => loadPart(() => import("./services/mobileSettingsSync")).then((m) => m.noteAccountAddedLocally(vaultKey, kind, localId)),
   // Small panels opened by shared code (the info button of a setting) open as
   // this shell's sheet rather than as a popover (settings plan 2026-10-29).
   Sheet: PlatformSheet,
@@ -158,7 +159,7 @@ async function boot(): Promise<void> {
   // sync are sealed once per start, before any vault syncs, first in the line
   // of secrets rounds (round nine). A failure is in the diagnostics, and the
   // next start tries again.
-  await sealSecretsAtStart(() => import("./services/mobileSecretsPort").then(({ sealSecretsMetaAtStart }) => sealSecretsMetaAtStart())).catch((e) =>
+  await sealSecretsAtStart(() => loadPart(() => import("./services/mobileSecretsPort")).then(({ sealSecretsMetaAtStart }) => sealSecretsMetaAtStart())).catch((e) =>
     logDiagnostic("settings-sync", `seal marks failed: ${e instanceof Error ? e.message : String(e)}`),
   );
   // AFTER i18n, and that ordering is the fix, not an incidental detail: the
@@ -180,7 +181,7 @@ async function boot(): Promise<void> {
   // P4.7) — after i18nReady for the same reason: a task somebody dictated is
   // read with the capture words of the app's language.
   // The system assistant's directory (iOS) loads after the start; it reads the AI's switch without loading the AI (performance plan L5).
-  void import("./services/intentService").then(({ initIntentService }) => initIntentService(), () => undefined);
+  void loadPart(() => import("./services/intentService")).then(({ initIntentService }) => initIntentService(), () => undefined);
   // Before the first paint: a stylesheet keyed on the window class must not
   // see a phone layout for one frame on a tablet.
   initWindowClass();

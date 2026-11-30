@@ -1,6 +1,7 @@
 import { keychainSlotName, migrateKeychainSlots, type ICredentialStore, type SlotMigration } from "@plainva/ui";
 import { legacyMailSecretKey, mailSecretKey } from "@plainva/ui/mail";
 import { getSettingsStore } from "./settingsStore";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Every keychain slot the desktop owns, in both its shapes — the legacy one and
@@ -167,7 +168,7 @@ export async function migrateVaultKeychainSlots(
   const ids = await vaultSlotIds(vaultPath);
   const owed = new Set<string>();
   for (const id of ids.accounts) {
-    const isOwed = await import("./accountBroker").then((m) => m.isAccountSignInOwed(vaultPath, id)).catch(() => false);
+    const isOwed = await loadPart(() => import("./accountBroker")).then((m) => m.isAccountSignInOwed(vaultPath, id)).catch(() => false);
     if (isOwed) owed.add(slot.account(vaultPath, id));
   }
   const report = await migrateKeychainSlots(

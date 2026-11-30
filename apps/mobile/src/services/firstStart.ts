@@ -2,6 +2,7 @@ import { TOUR_TEMPLATE_ID, type VaultTemplateDefinition } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { currentVaultFolderPlatform, isVaultFolderSupported } from "../platform/vaultFolder";
 import { mActions, type MobileSelectOption } from "./mobileDialogs";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The phone's half of the first start (plan Oberfläche, O8 / T11, mockup M8).
@@ -26,7 +27,10 @@ export interface TemplatePick {
 export async function pickVaultTemplate(): Promise<TemplatePick | null> {
   const t = i18n.t.bind(i18n);
   // The templates of every language load when one is to be picked, not with the start (performance plan L5).
-  const { getVaultTemplates } = await import("@plainva/ui");
+  const { getVaultTemplates } = await loadPart(async () => {
+    const { getVaultTemplates } = await import("@plainva/ui");
+    return { getVaultTemplates };
+  });
   const defs = getVaultTemplates(i18n.language);
   const tour = defs.filter((d) => d.id === TOUR_TEMPLATE_ID);
   const rest = defs.filter((d) => d.id !== TOUR_TEMPLATE_ID);

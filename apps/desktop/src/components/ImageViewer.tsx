@@ -20,6 +20,7 @@ import {
   clampRect, emptyEditorState, pushOp, rectFrom, redoOp, renderOps, sizeAfterOps,
   toCanvasPoint, undoOp, type EditorState, type ImageOp, type Point,
 } from "./imageEditorModel";
+import { errorText } from "@plainva/ui";
 
 type Tool = "select" | "crop" | "pen" | "arrow" | "rect" | "text";
 
@@ -316,7 +317,7 @@ export function ImageViewer({ path, onOpenPath, isBookmarked, onToggleBookmark, 
       setSaveAsName(null);
     } catch (e) {
       console.error("[ImageViewer] saving failed", e);
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

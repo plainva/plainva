@@ -15,8 +15,9 @@ describe("both shells seal the secrets marks at start, in the line of secrets ro
   ] as const) {
     it(shell, () => {
       const text = sourceFile(file);
-      expect(text).toMatch(/sealSecretsAtStart\(\s*\(\)\s*=>\s*import\("([^"]+)"\)\.then\(\(\{\s*sealSecretsMetaAtStart\s*\}\)\s*=>\s*sealSecretsMetaAtStart\(\)\)/);
-      expect(text).toContain(`import("${service}").then(({ sealSecretsMetaAtStart }) => sealSecretsMetaAtStart())`);
+      expect(text).toMatch(/sealSecretsAtStart\(\s*\(\)\s*=>\s*(?:loadPart\(\(\)\s*=>\s*)?import\("([^"]+)"\)\)?\.then\(\(\{\s*sealSecretsMetaAtStart\s*\}\)\s*=>\s*sealSecretsMetaAtStart\(\)\)/);
+      // Bounded (`loadPart`, package B1b).
+      expect(text).toContain(`loadPart(() => import("${service}")).then(({ sealSecretsMetaAtStart }) => sealSecretsMetaAtStart())`);
       // A failure is reported, never swallowed.
       expect(text.slice(text.indexOf("sealSecretsAtStart("))).toMatch(/^sealSecretsAtStart\([\s\S]*?\)\)\.catch\(/);
     });

@@ -18,6 +18,7 @@ import {
 } from "../../lib/oauthAccess";
 import { googleClientGuideUrl, ONEDRIVE_DROPBOX_BYO_GUIDE, userGuideUrl } from "../../lib/docsLinks";
 import { getPlatformServices } from "../../platform/services";
+import { errorText } from "../../lib/errorText";
 
 /**
  * The guide for an own client of this family on this device: the Google page
@@ -141,7 +142,7 @@ export function OAuthAccessEditor({
                 ? { source: "plainva" }
                 : { source: "own", clientId: clientId.trim(), ...(needs.secret ? { clientSecret: clientSecret.trim() } : {}) });
             } catch (failure) {
-              setError(failure instanceof Error ? failure.message : String(failure));
+              setError(errorText(failure));
             } finally {
               setBusy(false);
             }

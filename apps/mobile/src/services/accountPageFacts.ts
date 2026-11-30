@@ -7,6 +7,7 @@ import { readStoredProvider, storedProviderEndpoint } from "./fileSyncAccess";
 import { readSyncRootFolder } from "./syncRootFolder";
 import { getPimCredentials } from "./pim/pimCredentials";
 import { listPimCalendars, listPimTaskLists } from "./pim/pimService";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * What the phone's account page shows of one account besides its state (plan
@@ -88,7 +89,7 @@ export async function ensureCardRecord(vaultId: string, card: AccountCard): Prom
 async function filesProviderOf(vaultId: string): Promise<SyncProviderId | null> {
   const stored = (await readStoredProvider(vaultId).catch(() => null))?.provider;
   if (stored) return stored as SyncProviderId;
-  const { getVaultEntry } = await import("./vaultRegistry");
+  const { getVaultEntry } = await loadPart(() => import("./vaultRegistry"));
   return ((await getVaultEntry(vaultId).catch(() => null))?.provider as SyncProviderId | undefined) ?? null;
 }
 
@@ -98,15 +99,15 @@ export async function setMobileServiceOff(vaultId: string, card: AccountCard, se
   await saveCloudAccounts(vaultId, (await loadCloudAccounts(vaultId)).map((entry) => (entry.id === record.id ? withServiceOff(entry, service, off) : entry)));
   // The last settings push before the file sync stops, so the other devices learn of it (review finding 4).
   if (service === "files" && off) {
-    const { getActiveVaultEntry } = await import("./vaultRegistry");
+    const { getActiveVaultEntry } = await loadPart(() => import("./vaultRegistry"));
     if ((await getActiveVaultEntry()).id === vaultId) {
       // Said as it is (R8): before the session's first clean listing the push
       // waits, and the settings-only sync that follows sends it.
-      const outcome = await (await import("./syncService")).pushSettingsNow().catch(() => "failed" as const);
+      const outcome = await (await loadPart(() => import("./syncService"))).pushSettingsNow().catch(() => "failed" as const);
       if (outcome !== "pushed" && outcome !== "none") logDiagnostic("sync", `settings push before files off: ${outcome}`);
     }
   }
-  const { applyMobileServiceSwitches } = await import("./serviceSwitches");
+  const { applyMobileServiceSwitches } = await loadPart(() => import("./serviceSwitches"));
   await applyMobileServiceSwitches(vaultId);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("m-pim-changed"));

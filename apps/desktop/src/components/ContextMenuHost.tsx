@@ -5,6 +5,8 @@ import { useImageExplainer } from "@plainva/ui";
 import { useContextMenu, closeContextMenu, type ImageContextTarget } from "../services/contextMenuStore";
 import { insertIntoEditable, deleteEditableSelection, selectAllInEditable } from "@plainva/ui";
 import { toast } from "@plainva/ui";
+import { loadPart } from "@plainva/ui/partLoad";
+import { errorText } from "@plainva/ui";
 
 /**
  * The app's own right-click menu (webview hardening, 2026-07-07). The native
@@ -31,7 +33,7 @@ export function ContextMenuHost() {
   };
   const onSaveImageAs = () => {
     if (!image) return;
-    void saveImageToDisk(image).catch((e) => toast.error(String((e as { message?: string })?.message ?? e)));
+    void saveImageToDisk(image).catch((e) => toast.error(errorText(e)));
   };
   const onCut = () => {
     if (!editable) return;
@@ -164,10 +166,10 @@ async function reencodeToPng(blob: Blob): Promise<Blob> {
 }
 
 async function saveImageToDisk(image: ImageContextTarget): Promise<void> {
-  const { save } = await import("@tauri-apps/plugin-dialog");
+  const { save } = await loadPart(() => import("@tauri-apps/plugin-dialog"));
   const ext = (image.filename.split(".").pop() || "png").toLowerCase();
   const target = await save({ defaultPath: image.filename, filters: [{ name: "Image", extensions: [ext] }] });
   if (!target) return;
-  const { writeFile } = await import("@tauri-apps/plugin-fs");
+  const { writeFile } = await loadPart(() => import("@tauri-apps/plugin-fs"));
   await writeFile(target, await image.loadBytes());
 }

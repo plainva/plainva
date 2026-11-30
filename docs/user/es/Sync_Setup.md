@@ -1,6 +1,6 @@
 # Configurar la sincronización
 
-Última actualización: 2026-11-20
+Última actualización: 2026-11-29
 
 Plainva sincroniza opcionalmente cada vault con un almacenamiento a tu elección — directamente desde la aplicación, sin ningún servicio gestionado por Plainva de por medio: tus datos viajan exclusivamente entre tu equipo y tu propia cuenta/servidor. Esta página recorre la configuración por proveedor.
 
@@ -56,6 +56,8 @@ Particularidad de **Nextcloud**: UN solo formulario cubre archivos **y** calenda
 Las direcciones típicas de servidor (Nextcloud, Koofr, MagentaCLOUD, Storage Box y muchas más) están listadas en [Compatibilidad de sincronización](Sync_Compatibility.md).
 
 **La dirección apunta a la carpeta del vault en sí.** Todo lo que está por debajo pertenece al vault, así que una dirección un nivel más arriba arrastra también las carpetas vecinas. En WebDAV la carpeta forma parte de la dirección del servidor: para mover el vault más adelante, vuelve a conectar la cuenta.
+
+Si el servidor muestra en cada carpeta cualquier cambio que haya debajo (por lo general Nextcloud y ownCloud sin almacenamiento conectado) y la sincronización se ejecuta más de una vez por minuto, en los periodos tranquilos Plainva consulta en muchas sincronizaciones solo la carpeta del vault en lugar de listar todos los archivos. Así se ahorran datos. Un cambio que el servidor no muestre de este modo llega como mucho un minuto más tarde de lo habitual. Las subidas y los borrados siempre esperan a una comparación completa.
 
 Los cambios de contraseña se comprueban primero en todos los servicios afectados protegidos por contraseña. Si se interrumpe el guardado, se conservan los cambios confirmados. Abre la cuenta de nuevo y elige **Continuar guardando**. La operación protegida sigue disponible después de reiniciar. Si han cambiado la vinculación de la cuenta o las credenciales, elige **Verificar de nuevo la contraseña** para comprobar la contraseña actual en los servicios ahora asignados. No se omiten credenciales que falten. El nuevo inicio de sesión del calendario también se utiliza al abrir de nuevo un vault que estaba cerrado.
 

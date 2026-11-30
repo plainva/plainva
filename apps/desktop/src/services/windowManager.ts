@@ -8,6 +8,7 @@ import { isVirtualPath } from "../components/graph/virtualPaths";
 import { heldVaults, releaseHolder } from "./vaultRuntimes";
 import { vaultNestingConflict, vaultNestingMessage } from "./vaultNesting";
 import { detectMac } from "../components/WindowControls";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Opening, focusing and remembering auxiliary windows (multi-window P0).
@@ -361,7 +362,7 @@ export async function openAuxWindow(params: {
   // under this name by an earlier window goes -- the second half of the finding
   // above, for the case where the earlier window was closed by hand.
   if (!params.label) forgetWindowLayout(params.vaultPath, label);
-  const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+  const { WebviewWindow } = await loadPart(() => import("@tauri-apps/api/webviewWindow"));
   const record: AuxWindowRecord = {
     label,
     role: params.role,
@@ -559,7 +560,7 @@ export async function restoreAuxWindows(vaultPath: string): Promise<AuxWindowRec
 
   let monitors: { position: { x: number; y: number }; size: { width: number; height: number } }[] = [];
   try {
-    const { availableMonitors } = await import("@tauri-apps/api/window");
+    const { availableMonitors } = await loadPart(() => import("@tauri-apps/api/window"));
     monitors = await availableMonitors();
   } catch {
     /* no backend (browser/test): restore without the reachability check */
@@ -597,7 +598,7 @@ export async function restoreAuxWindows(vaultPath: string): Promise<AuxWindowRec
 
 /** Brings an existing window forward (dedup / focus routing). */
 export async function focusAuxWindow(label: string): Promise<boolean> {
-  const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+  const { WebviewWindow } = await loadPart(() => import("@tauri-apps/api/webviewWindow"));
   // Asking the backend for a window can THROW, not just answer null (a closing
   // window, a backend that has no window list). Either way the answer for the
   // caller is the same — "not there" — and routing must not explode over it:
@@ -618,7 +619,7 @@ export async function focusAuxWindow(label: string): Promise<boolean> {
 /** Closes one auxiliary window. */
 export async function closeAuxWindow(label: string): Promise<void> {
   const record = open.get(label);
-  const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+  const { WebviewWindow } = await loadPart(() => import("@tauri-apps/api/webviewWindow"));
   const win = await WebviewWindow.getByLabel(label);
   open.delete(label);
   if (record) persistWindows(record.vaultPath);

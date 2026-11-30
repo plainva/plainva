@@ -1,5 +1,6 @@
 import type { CloudServiceId } from "@plainva/ui";
 import type { PhoneConnectRequest } from "./connectForm";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The sign-in of a provider with credentials or keys, service by service
@@ -54,9 +55,9 @@ export async function probeConnectServices(
 /** The phone's real probes, loaded on demand (the sync and calendar modules are large). */
 export async function phoneProbePorts(): Promise<ConnectProbePorts> {
   const [{ listProviderFolders }, { probeCalDav }, { checkMailLogin }] = await Promise.all([
-    import("./syncService"),
-    import("./pim/pimService"),
-    import("@plainva/ui/mail"),
+    loadPart(() => import("./syncService")),
+    loadPart(() => import("./pim/pimService")),
+    loadPart(() => import("@plainva/ui/mail")),
   ]);
   return {
     listFiles: (target) => listProviderFolders(target, ""),

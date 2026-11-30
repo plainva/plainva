@@ -9,13 +9,15 @@ import { bindConflictStore } from "../services/conflictState";
 // of a running calendar is the runtime's, which stays light.
 import { isPimRuntimeReady, leavePimVault } from "../services/pim/pimRuntime";
 import { prefetchDeferredParts } from "../lib/deferredParts";
-const pimServiceModule = () => import("../services/pim/pimService");
+const pimServiceModule = () => loadPart(() => import("../services/pim/pimService"));
 import { startCloudAccountsReconcile } from "../services/cloudAccountsStore";
 import { resumePimOAuthResult } from "../services/pim/pimOAuth";
 import { startMobileMail, stopMobileMail } from "../services/mail/mailRuntime";
 import { healMailAccounts } from "@plainva/ui/mail";
 import { staggerAfterFirstPaint, type BootStagger } from "../services/bootStagger";
 import { settleVaultEndpointConfirmations } from "../services/endpointConfirmationSettle";
+import { loadPart } from "@plainva/ui/partLoad";
+import { errorText } from "@plainva/ui";
 
 /**
  * Where the boot of the active vault stands — what the shell shows while it
@@ -91,11 +93,11 @@ export function useVaultBoot(handlers: VaultBootHandlers): { vault: MobileVault 
         // the steps below run in the order and with the gaps they always had.
         // A load that fails is said as a sync error and tried again (`bootModules.ts`), never left as a silent sync.
         const staggered = loadBootModules({
-          load: () => Promise.all([import("../services/syncService"), pimServiceModule()]),
+          load: () => Promise.all([loadPart(() => import("../services/syncService")), pimServiceModule()]),
           current,
           onFailure: (e) => {
             console.error("[boot] the sync's and the calendars' modules did not load", e);
-            toast.error(`${i18n.t("mobile.syncError")}: ${e instanceof Error ? e.message : String(e)}`);
+            toast.error(`${i18n.t("mobile.syncError")}: ${errorText(e)}`);
           },
         });
         void staggered.then((loaded) => {

@@ -11,6 +11,7 @@ import {
   type OkfRunReport,
   type OkfVersionState,
 } from "../services/okfMigration";
+import { errorText } from "@plainva/ui";
 
 type Step = "scanning" | "summary" | "running" | "report";
 
@@ -53,7 +54,7 @@ export const OkfMigrationModal: React.FC<{
       })
       .catch((e) => {
         if (!alive) return;
-        setScanError(e instanceof Error ? e.message : String(e));
+        setScanError(errorText(e));
         setStep("summary");
       });
     return () => { alive = false; };
@@ -105,7 +106,7 @@ export const OkfMigrationModal: React.FC<{
       }
       onMigrated?.();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setUndoing(false);
     }

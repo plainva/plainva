@@ -1,4 +1,5 @@
 import { guardedExternalOpener } from "@plainva/ui";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The phone's ONE way to hand an address to the system (Sammelplan § 3.138),
@@ -18,7 +19,7 @@ export function openExternalUrl(url: string): Promise<void> {
     // window.open doesn't reliably reach the system browser inside the
     // Capacitor WebView; web links open in the in-app browser instead.
     if (/^https?:/i.test(allowed)) {
-      const { Browser } = await import("@capacitor/browser");
+      const { Browser } = await loadPart(() => import("@capacitor/browser"));
       await Browser.open({ url: allowed });
     } else {
       window.open(allowed, "_blank", "noopener");

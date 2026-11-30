@@ -1,3 +1,4 @@
+
 /**
  * Shared mermaid rendering (read mode + live preview). The mermaid bundle
  * (~1 MB) loads lazily on first use; securityLevel "strict" keeps
@@ -6,6 +7,8 @@
  * while typing inside a fence the caret keeps the block as raw source, so
  * only settled diagram states ever reach the renderer.
  */
+import { errorText } from "../lib/errorText";
+import { isPartLoadFailure, loadPart } from "../lib/partLoad";
 
 export type MermaidResult = { svg: string } | { error: string };
 
@@ -34,12 +37,18 @@ export function renderMermaidDiagram(code: string): Promise<MermaidResult> {
   if (!pending) {
     pending = (async (): Promise<MermaidResult> => {
       try {
-        const mermaid = (await import("mermaid")).default;
+        const mermaid = (await loadPart(() => import("mermaid"))).default;
         mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme });
         const { svg } = await mermaid.render(`mmd-r${++seq}`, code);
         return { svg };
       } catch (e) {
-        return { error: e instanceof Error ? e.message : String(e) };
+        // mermaid that did not load is no answer about this code (review of B1b, round 3): it is said in the app's
+        // words and not kept, so the next drawing loads again.
+        if (isPartLoadFailure(e)) {
+          if (cache.get(key) === pending) cache.delete(key);
+          return { error: errorText(e) };
+        }
+        return { error: errorText(e) };
       }
     })();
     if (cache.size >= CACHE_LIMIT) {
@@ -47,7 +56,10 @@ export function renderMermaidDiagram(code: string): Promise<MermaidResult> {
       if (oldest !== undefined) { cache.delete(oldest); resolvedCache.delete(oldest); }
     }
     cache.set(key, pending);
-    void pending.then((result) => resolvedCache.set(key, result));
+    const kept = pending;
+    void pending.then((result) => {
+      if (cache.get(key) === kept) resolvedCache.set(key, result);
+    });
   }
   return pending;
 }

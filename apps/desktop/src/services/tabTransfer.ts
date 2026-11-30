@@ -1,3 +1,4 @@
+import { loadPart } from "@plainva/ui/partLoad";
 import type { TabItem } from "../hooks/usePaneLayout";
 import type { TextFileShape } from "@plainva/ui";
 
@@ -131,10 +132,11 @@ export async function waitForTabDocument(vault: string, path: string): Promise<T
   }
   throw new Error("The target editor did not become ready");
 }
-export const mainTabTransfers = new TabTransferManager({
+/** The owner's side of a tab move: journal the text, then hand it to the window's editor (exported for its test). */
+export const mainTabTransferPorts: ConstructorParameters<typeof TabTransferManager>[0] = {
   async persist(snapshot) {
     if (snapshot.document) {
-      const { recordDraft } = await import("./draftJournal");
+      const { recordDraft } = await loadPart(() => import("./draftJournal"));
       await recordDraft(snapshot.vaultPath, snapshot.path, snapshot.document.text, 0, `transfer:${snapshot.id}`);
     }
   },
@@ -149,4 +151,5 @@ export const mainTabTransfers = new TabTransferManager({
     }
     throw new Error("The main vault did not become ready");
   },
-});
+};
+export const mainTabTransfers = new TabTransferManager(mainTabTransferPorts);

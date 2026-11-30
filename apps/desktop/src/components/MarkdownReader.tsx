@@ -22,6 +22,7 @@ import { DocIcon, isRenderableDocIcon } from '@plainva/ui';
 import type { DocIconEntry } from '../hooks/useDocumentIcons';
 import { AreaBoundary, ICON } from "@plainva/ui";
 import { deferredPart } from "../lib/deferredParts";
+import { loadPart } from "@plainva/ui/partLoad";
 
 // An embedded database loads its viewer with the first one (performance plan L5).
 const BaseViewer = deferredPart(() => import('./BaseViewer').then((m) => m.BaseViewer));
@@ -355,7 +356,7 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({ content, onOpenP
   React.useEffect(() => {
     if (!hasMath || mathPlugins) return;
     let alive = true;
-    void Promise.all([loadReaderMath(), import("katex/dist/katex.min.css")])
+    void Promise.all([loadReaderMath(), loadPart(() => import("katex/dist/katex.min.css"))])
       .then(([math]) => {
         if (alive) setMathPlugins(math);
       })

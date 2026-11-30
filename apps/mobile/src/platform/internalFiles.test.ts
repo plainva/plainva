@@ -13,7 +13,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const platform = vi.hoisted(() => ({ kind: "ios" }));
 vi.mock("@capacitor/core", () => ({ Capacitor: { getPlatform: () => platform.kind, isNativePlatform: () => platform.kind !== "web" }, registerPlugin: () => ({}) }));
 
-const { moveInternalFilesOutOfDocuments, internalPlace, resetInternalFilesForTests, IOS_INTERNAL_FOLDER } = await import("./internalFiles");
+// A module of the atomic write that does not load, or hangs (review of B1b, round 2).
+const loads = vi.hoisted(() => ({ refuse: null as RegExp | null, hang: false }));
+vi.mock("@plainva/ui/partLoad", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@plainva/ui/partLoad")>();
+  return {
+    ...actual,
+    loadPart: <T,>(load: () => Promise<T>) => {
+      if (loads.refuse && loads.refuse.test(load.toString())) {
+        return loads.hang ? actual.loadPart<T>(() => new Promise<T>(() => undefined)) : Promise.reject(new actual.PartLoadError("failed", new TypeError("Failed to fetch dynamically imported module")));
+      }
+      return actual.loadPart(load);
+    },
+  };
+});
+const { PART_LOAD_TIMEOUT_MS, PartLoadError } = await import("@plainva/ui/partLoad");
+const { moveInternalFilesOutOfDocuments, internalPlace, resetInternalFilesForTests, IOS_INTERNAL_FOLDER, capacitorInternalFolders } = await import("./internalFiles");
 type InternalFolders = import("./internalFiles").InternalFolders;
 
 interface Entry { data: string; mtime: number | null }
@@ -352,3 +367,44 @@ describe("the fourth review: the mark decides, a torn copy stays out, an unknown
   });
 });
 
+
+describe("the atomic write of an app-owned file when its module does not load (review of B1b, round 2)", () => {
+  it("fails to load: the write fails loudly", async () => {
+    expect.hasAssertions();
+    loads.refuse = /atomicFile/;
+    try {
+      await expect(capacitorInternalFolders.writeNew("drafts/v1/a.json", "{}")).rejects.toBeInstanceOf(PartLoadError);
+    } finally {
+      loads.refuse = null;
+    }
+  });
+
+  it("hangs: the write ends after the part load's end, and fails loudly", async () => {
+    expect.hasAssertions();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    loads.refuse = /atomicFile/;
+    loads.hang = true;
+    try {
+      const writing = capacitorInternalFolders.writeNew("drafts/v1/a.json", "{}").catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(PART_LOAD_TIMEOUT_MS + 10);
+      expect(await writing).toBeInstanceOf(PartLoadError);
+    } finally {
+      loads.refuse = null;
+      loads.hang = false;
+      vi.useRealTimers();
+    }
+  });
+
+  it("a joined draft journal whose write fails takes nothing away: the old copy stays for the next start", async () => {
+    expect.hasAssertions();
+    const other = JSON.stringify({ version: 2, entries: [{ notePath: "b.md", text: "other", revision: 1, savedAt: 2, sessionId: "run-2" }] });
+    trees.old.set("drafts/v1/a.json", at(DRAFT_TEXT, 1));
+    trees.new.set("drafts/v1/a.json", at(other, 2));
+    trees.writeNew = async () => {
+      throw new PartLoadError("timeout");
+    };
+    await moveInternalFilesOutOfDocuments(trees).catch(() => undefined);
+    expect(trees.old.get("drafts/v1/a.json")?.data).toBe(DRAFT_TEXT);
+    expect(trees.new.get("drafts/v1/a.json")?.data).toBe(other);
+  });
+});

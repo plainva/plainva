@@ -5,6 +5,7 @@ import { runReminderIntent } from "./services/reminderActions";
 import { useStableHandler } from "@plainva/ui";
 import { receiveNoteLinks } from "./services/noteLinkRoute";
 import type { MobileVault } from "./services/vaultService";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Runs the intents that arrive from outside the app — a launcher shortcut, a
@@ -64,7 +65,7 @@ export function PendingIntentRunner({
   // started the app and no vault is open yet at that moment.
   useEffect(() => {
     const run = () => {
-      void import("./services/widgetService")
+      void loadPart(() => import("./services/widgetService"))
         .then(({ consumeWidgetOpen }) => {
           const target = consumeWidgetOpen();
           if (target) onOpenNote(target.path);

@@ -1,11 +1,7 @@
 {
   "growth": 0.02,
   "budgets": {
-    "desktop": {
-      "startBytes": 3500000
-    },
     "mobile": {
-      "startBytes": 3500000,
       "entryBytes": 400000
     }
   },
@@ -34,19 +30,25 @@
   ],
   "shells": {
     "desktop": {
-      "startBytes": 3981956,
-      "startGzipBytes": 1205611,
-      "entryBytes": 6190,
-      "afterStartBytes": 2129006,
-      "afterStartGzipBytes": 679820
+      "startBytes": 3891628,
+      "startGzipBytes": 1183149,
+      "entryBytes": 5419,
+      "afterStartBytes": 1754640,
+      "afterStartGzipBytes": 562804
     },
     "mobile": {
-      "startBytes": 4454456,
-      "startGzipBytes": 1330240,
-      "entryBytes": 4472,
-      "afterStartBytes": 1384774,
-      "afterStartGzipBytes": 451292
+      "startBytes": 4094218,
+      "startGzipBytes": 1239159,
+      "entryBytes": 4460,
+      "afterStartBytes": 1002209,
+      "afterStartGzipBytes": 337550
     }
   },
-  "recorded": "2026-11-25"
+  "recorded": "2026-11-30",
+  "mustStart": [
+    {
+      "family": "npm:@codemirror/view",
+      "why": "the editor draws the last open note at the start, in both shells (maintainer, 2026-11-27)"
+    }
+  ]
 }

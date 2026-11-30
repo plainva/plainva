@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { rememberSearchSession, revealSetting, taskViewStore, toast, type SettingsSearchHit } from "@plainva/ui";
+import { rememberSearchSession, taskViewStore, toast, type SettingsSearchHit } from "@plainva/ui";
+import { loadPart } from "@plainva/ui/partLoad";
 import i18n from "@plainva/ui/i18n";
 import { COMMAND_PREFIX } from "./lib/searchMode";
 import { connectDevicePimAccount } from "./services/pim/pimService";
@@ -22,6 +23,7 @@ import { startAccountService } from "./services/cloudAccountConnections";
 import { loadAccountCards } from "./services/cloudAccountCards";
 import type { CloudServiceId } from "@plainva/ui";
 import { deferredPart } from "./lib/deferredParts";
+import { errorText } from "@plainva/ui";
 
 // Every screen but the start (the navigator), a note and a folder's list loads when it is first opened (performance
 // plan L5): from the app's own bundle, inside the screen's area (`AdaptiveLayout`), which shows a failed load.
@@ -195,7 +197,19 @@ async function openSettingsHit(hit: SettingsSearchHit, c: RouteContext): Promise
     entry = !card ? { kind: "cloudaccounts", path: "" } : service ? { kind: "accountservice", path: `${service}:${card.key}` } : { kind: "cloudaccount", path: card.key };
   } else entry = settingsAreaEntry(hit.area, c);
   c.push(entry);
-  if (hit.kind !== "page") void revealSetting(() => document, { title: hit.kind === "row" ? hit.title : undefined, cardText: hit.cardText });
+  if (hit.kind !== "page") {
+    // The settings search and its index (about 100 KB) load with the search, not with the start (package B1b). The
+    // highlight of the row is a drawing: if the module cannot load, the page the hit named is open all the same.
+    try {
+      const revealSetting = await loadPart(async () => {
+        const { revealSetting } = await import("@plainva/ui");
+        return revealSetting;
+      });
+      void revealSetting(() => document, { title: hit.kind === "row" ? hit.title : undefined, cardText: hit.cardText });
+    } catch {
+      // the page is open; only the highlight is missing
+    }
+  }
 }
 
 function settingsAreaScreen(path: string, ctx: RouteContext): ReactNode {
@@ -299,8 +313,8 @@ export const PUSHED_ROUTES: Record<NavKind, PushedRoute> = {
       onBack={c.pop}
       // Level 3 (plan "Verbinden", V3): the service page of THIS account.
       onOpenService={(card, service) => c.push({ kind: "accountservice", path: `${service}:${card.key}` })}
-      onAddService={(card, service) => { void startAccountService(card, service).then(first => { if (first) c.push({ kind: screenForService(first), path: "", family: card.family }); }).catch(error => toast.error(error instanceof Error ? error.message : String(error))); }}
-      onReconnectVault={(vaultId) => { void reconnectVault(vaultId).catch(error => toast.error(error instanceof Error ? error.message : String(error))); }}
+      onAddService={(card, service) => { void startAccountService(card, service).then(first => { if (first) c.push({ kind: screenForService(first), path: "", family: card.family }); }).catch(error => toast.error(errorText(error))); }}
+      onReconnectVault={(vaultId) => { void reconnectVault(vaultId).catch(error => toast.error(errorText(error))); }}
       // E7: Gmail through an app password, bound to this card - the IMAP form of the mail screen, inside a run.
       onAppPassword={(card) => {
         void (async () => {
@@ -311,7 +325,7 @@ export const PUSHED_ROUTES: Record<NavKind, PushedRoute> = {
             ...(record.services.mail ? { replacesMailAccountId: record.services.mail.mailAccountId } : {}),
           });
           c.push({ kind: "mailaccounts", path: "", family: "imap" });
-        })().catch(error => toast.error(error instanceof Error ? error.message : String(error)));
+        })().catch(error => toast.error(errorText(error)));
       }}
     />
   ),

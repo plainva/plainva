@@ -3,6 +3,7 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import { externalUrlToOpen, logDiagnostic, toast } from "@plainva/ui";
 import { connectionFailureToast } from "../services/connectionToast";
 import { APP_ID } from "../services/appScheme";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Where a browser sign-in opens (device finding 2026-10-28).
@@ -48,7 +49,7 @@ export async function openSignInPage(url: string, options: SignInPageOptions = {
   // caller goes on at once, as with the browser, and the answer arrives later.
   void WebAuth.start({ url, callbackScheme: APP_ID }).then(
     async ({ url: answer }) => {
-      const { routeAppUrl } = await import("../services/appUrlRoutes");
+      const { routeAppUrl } = await loadPart(() => import("../services/appUrlRoutes"));
       await routeAppUrl(answer);
     },
     async (error: unknown) => {

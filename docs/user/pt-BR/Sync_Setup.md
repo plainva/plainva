@@ -1,6 +1,6 @@
 # Configurar Sincronização
 
-Última revisão: 2026-11-20
+Última revisão: 2026-11-29
 
 O Plainva sincroniza cada vault opcionalmente com um armazenamento de sua escolha — direto do app, sem nenhum serviço administrado pelo Plainva no meio: seus dados trafegam exclusivamente entre seu computador e sua própria conta/servidor. Esta página percorre a configuração por provedor.
 
@@ -56,6 +56,8 @@ Caso especial do **Nextcloud**: UM único formulário cobre arquivos **e** calen
 Endereços de servidor típicos (Nextcloud, Koofr, MagentaCLOUD, Storage Box e muitos outros) estão listados em [Compatibilidade de Sincronização](Sync_Compatibility.md).
 
 **O endereço aponta para a própria pasta do vault.** Tudo que está abaixo dele pertence ao vault, portanto um endereço um nível acima também arrasta as pastas vizinhas. No WebDAV a pasta faz parte do endereço do servidor: para mover o vault mais tarde, conecte a conta novamente.
+
+Se o servidor mostra em cada pasta qualquer alteração abaixo dela (em geral Nextcloud e ownCloud sem armazenamento conectado) e a sincronização roda mais de uma vez por minuto, nos períodos tranquilos o Plainva consulta em muitas sincronizações apenas a pasta do vault em vez de listar todos os arquivos. Isso economiza dados. Uma alteração que o servidor não mostre dessa forma chega no máximo um minuto mais tarde do que o normal. Envios e exclusões sempre aguardam uma comparação completa.
 
 As alterações de senha são verificadas primeiro em todos os serviços afetados protegidos por senha. Se o salvamento for interrompido, as alterações confirmadas são mantidas. Abra a conta novamente e escolha **Continuar salvando**. A operação protegida continua disponível após reiniciar. Se o vínculo da conta ou as credenciais mudaram, escolha **Verificar a senha novamente** para verificar a senha atual nos serviços agora vinculados. Credenciais ausentes não são ignoradas. Um novo login do calendário também é usado ao abrir novamente um vault que estava fechado.
 

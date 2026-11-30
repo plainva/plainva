@@ -60,6 +60,7 @@ import { loadCloudAccounts } from "../services/cloudAccountsStore";
 import { AccountAccessSheet } from "../components/AccountAccessSheet";
 import { AccountCheckSheet } from "../components/AccountCheckSheet";
 import { AppBar } from "../components/AppBar";
+import { errorText } from "@plainva/ui";
 
 /**
  * One account (plan "Verbinden", V2) - the same five sections in the same
@@ -279,7 +280,7 @@ export function CloudAccountDetailScreen({
   /** Section 3's password entry - and "Sign in" of a password account. */
   function openPassword() {
     if (!card || !loginVaultId) return;
-    void ensureCardRecord(loginVaultId, card).then(setPasswordRecord).catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
+    void ensureCardRecord(loginVaultId, card).then(setPasswordRecord).catch((e) => toast.error(errorText(e)));
   }
 
   /** The head's one button, the same act for every provider. */
@@ -369,7 +370,7 @@ export function CloudAccountDetailScreen({
         await removeMobileAccount(loginVaultId, card.record, card);
         onBack();
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(errorText(e));
       }
     })();
   };
@@ -387,7 +388,7 @@ export function CloudAccountDetailScreen({
         await setMobileServiceOff(loginVaultId, card, service, !on);
         reload();
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(errorText(e));
       } finally {
         setBusy(false);
       }

@@ -63,6 +63,8 @@ import {
 } from "../services/vaultTemplates";
 import { AccountMark, SERVICE_ICONS, familyLabel } from "./settings/cloudAccountsShared";
 import { ConnectFieldsCard, ConnectOtherCard, ConnectSummaryCard, ServiceStatusCard, connectValue, failedServiceStatus, type ConnectValues } from "./settings/ConnectSignInStep";
+import { loadPart } from "@plainva/ui/partLoad";
+import { errorText } from "@plainva/ui";
 
 // The freshly authorized (OAuth) / entered (WebDAV, S3) credentials, held in
 // memory until the local vault folder is chosen. refreshToken is mutable so a
@@ -324,12 +326,12 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
       window.dispatchEvent(new CustomEvent("plainva-credentials-saved", { detail: { isNewConnection: true } }));
       // Register the connection as a cloud account (files service) so the new
       // vault gates/greets correctly without visiting the settings first.
-      await import("../services/cloudAccounts")
+      await loadPart(() => import("../services/cloudAccounts"))
         .then((m) => m.refreshCloudAccounts(localDir, null))
         .catch(() => undefined);
       await openVault(localDir);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { LucideIconEntry } from "./lucideIconData";
+import { loadPart } from "../lib/partLoad";
 
 /**
  * The icon set of document icons (ADR 0009), loaded when the first document icon is drawn (performance plan L5):
@@ -12,7 +13,7 @@ const listeners = new Set<() => void>();
 
 export function loadDocIconSet(): Promise<ReadonlyMap<string, LucideIconEntry>> {
   if (icons) return Promise.resolve(icons);
-  loading ??= import("./lucideIconData").then(
+  loading ??= loadPart(() => import("./lucideIconData")).then(
     (module) => {
       icons = module.LUCIDE_ICON_MAP;
       for (const listener of listeners) listener();

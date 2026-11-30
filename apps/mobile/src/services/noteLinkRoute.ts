@@ -5,6 +5,7 @@ import { vaultOps, switchVault, type MobileVault } from "./vaultService";
 import { getActiveVaultEntry, listVaults, type VaultEntry } from "./vaultRegistry";
 import { leaveThen } from "./leaveQuestion";
 import { vaultEntryName } from "./vaultEntryName";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Note links on the phone (F2, ADR 0037).
@@ -31,7 +32,7 @@ export async function activeVaultLinkName(): Promise<string> {
 }
 
 async function confirmSwitch(name: string): Promise<boolean> {
-  const { Dialog } = await import("@capacitor/dialog");
+  const { Dialog } = await loadPart(() => import("@capacitor/dialog"));
   const answer = await Dialog.confirm({
     title: i18n.t("noteLink.switchTitle"),
     message: i18n.t("noteLink.switchMessage", { name }),
@@ -42,7 +43,7 @@ async function confirmSwitch(name: string): Promise<boolean> {
 }
 
 async function confirmOpenHere(vault: string, note: string, ambiguous: boolean): Promise<boolean> {
-  const { Dialog } = await import("@capacitor/dialog");
+  const { Dialog } = await loadPart(() => import("@capacitor/dialog"));
   const answer = await Dialog.confirm({
     title: i18n.t("noteLink.openHereTitle"),
     message: i18n.t(ambiguous ? "noteLink.openHereAmbiguousMessage" : "noteLink.openHereMessage", { vault, note }),

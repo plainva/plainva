@@ -13,6 +13,7 @@ import { toast } from "@plainva/ui";
 import { virtualTabMeta } from "./graph/virtualPaths";
 import { newNoteOpensInNewTab } from "../services/newNoteTab";
 import { FullTextDamageNotice, useSearchDamageNotice } from "./FullTextDamageNotice";
+import { errorText } from "@plainva/ui";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
@@ -190,7 +191,7 @@ export function QuickSwitcher({ isOpen, onClose, onOpenPath, recentPaths = [] }:
       onClose();
     } catch (e) {
       console.error("Failed to create note from switcher", e);
-      toast.error(t("quickSwitcher.createFailed", { error: e instanceof Error ? e.message : String(e) }));
+      toast.error(t("quickSwitcher.createFailed", { error: errorText(e) }));
     }
   };
 

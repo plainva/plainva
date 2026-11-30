@@ -2,7 +2,6 @@ import React, { useEffect, useLayoutEffect, useState, useRef, useCallback, useMe
 import { reportingTo, suggestionRoundEnds, suggestionToSend, type SuggestionToSend } from "@plainva/ui";
 import { BookOpen, Code, Pencil, ArrowLeft, ArrowRight, MoreVertical, Bookmark, Trash2, FoldHorizontal, UnfoldHorizontal, Copy, History, ClipboardCopy, Link2, FolderOpen, FolderTree, Printer, FileDown, ExternalLink, Database, Mail, Paperclip, FileX, FolderInput, MessageSquare, PenLine } from "lucide-react";
 import { printElement } from "../services/printView";
-
 import { EditorView } from '@codemirror/view';
 import { getSettingsStore } from "../services/settingsStore";
 import { templateVaultOf } from "../services/dailyNotes";
@@ -45,7 +44,6 @@ import { Button as UiButton, TextInput } from "@plainva/ui";
 import { IconButton, isCommentThreadOpen, suggestedProperties } from "@plainva/ui";
 import { useAiSession, useCommentThreadAi } from "@plainva/ui/ai";
 import { BasePicker } from "./BasePicker";
-
 import { generateIndexForFolder } from "../services/indexMd";
 import { resolveGoverningBase } from "../services/baseSchema";
 import { useDocumentIcons } from "../hooks/useDocumentIcons";
@@ -96,6 +94,7 @@ import { createSaveRetryTimer, type SaveRetryState } from "../services/saveRetry
 import { adoptLeftNoteSave } from "../services/leftNoteSaves";
 import { leftNoteSaveDue } from "../services/leftNoteSaveDue";
 import { vaultAppName, vaultLabel } from "../services/vaultNames";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Text shown in the composer for a property comment, and the anchor quote.
@@ -577,7 +576,7 @@ export const Editor: React.FC<{
       onOpenPath?.(copy, true);
     } catch (err) {
       console.error("[Editor] duplicate failed", err);
-      toast.error(t("dialogs.createErrorMsg", { error: (err as Error).message }));
+      toast.error(t("dialogs.createErrorMsg", { error: errorText(err) }));
     }
   };
 
@@ -598,7 +597,7 @@ export const Editor: React.FC<{
       await revealItemInDir(`${vaultPath}/${activePath}`);
     } catch (err) {
       console.warn("[Editor] reveal in file manager failed", err);
-      toast.error((err as Error)?.message ?? String(err));
+      toast.error(errorText(err));
     }
   };
 
@@ -611,7 +610,7 @@ export const Editor: React.FC<{
       await openPath(`${vaultPath}/${activePath}`);
     } catch (err) {
       console.warn("[Editor] open in default app failed", err);
-      toast.error((err as Error)?.message ?? String(err));
+      toast.error(errorText(err));
     }
   };
 
@@ -866,7 +865,7 @@ export const Editor: React.FC<{
     const current = () => saveState.isActive();
     // Closing captures the final buffer even before the 400-ms journal timer.
     // Confirmations only clear the draft of this particular editor lifetime.
-    const journal = import("../services/draftJournal").then(async ({ recordDraft }) => {
+    const journal = loadPart(() => import("../services/draftJournal")).then(async ({ recordDraft }) => {
       if (!draftVault) return;
       await recordDraft(draftVault, path, val, revAtSave, saveState.id);
       // Kept there: a left save may give way once the entry is gone (`leftNoteSaveDue`).
@@ -899,7 +898,7 @@ export const Editor: React.FC<{
         dirtyStore.set(path, false, saveState.id);
       }
       if (draftVault) {
-        const { clearDraft } = await import("../services/draftJournal");
+        const { clearDraft } = await loadPart(() => import("../services/draftJournal"));
         await clearDraft(draftVault, path, revAtSave, saveState.id);
         // A draft restored from the journal is in this text now, as on a save.
         const recovered = saveState.recoveredDraft;
@@ -931,7 +930,7 @@ export const Editor: React.FC<{
         // beside a file that is no text —: the snapshot just journaled for it
         // is obsolete as well. Left there, it was offered or kept once more.
         if (draftVault) {
-          const { clearDraft } = await import("../services/draftJournal");
+          const { clearDraft } = await loadPart(() => import("../services/draftJournal"));
           await clearDraft(draftVault, path, revAtSave, saveState.id);
         }
         return;
@@ -987,12 +986,18 @@ export const Editor: React.FC<{
           }
         }
         if (draftVault) {
-          const { clearDraft } = await import("../services/draftJournal");
-          await clearDraft(draftVault, path, revAtSave, saveState.id);
-          const recovered = saveState.recoveredDraft;
-          if (recovered && sameRevision) {
-            await clearDraft(draftVault, path, recovered.revision, recovered.sessionId);
-            saveState.update({ recoveredDraft: null });
+          // The file is written: a journal entry that cannot be cleared now (its module did not load, the journal
+          // refused) is no failed save. It stays, and the next save of this note clears it (review of B1b, round 2).
+          try {
+            const { clearDraft } = await loadPart(() => import("../services/draftJournal"));
+            await clearDraft(draftVault, path, revAtSave, saveState.id);
+            const recovered = saveState.recoveredDraft;
+            if (recovered && sameRevision) {
+              await clearDraft(draftVault, path, recovered.revision, recovered.sessionId);
+              saveState.update({ recoveredDraft: null });
+            }
+          } catch (error) {
+            console.error("Could not clear the journal entry of a saved note", error);
           }
         }
         // No file was touched: no index to refresh, and no "saved" to announce.
@@ -1022,7 +1027,8 @@ export const Editor: React.FC<{
         console.error("Failed to save file", error);
         if (current()) {
           saveFailedVanishedRef.current = isVanishedFileFailure(error);
-          setSaveError(e.message || String(error));
+          // In the app's words (`errorText`): a module that did not load is not the browser's sentence.
+          setSaveError(errorText(error));
           // Tried again by itself (`saveRetry.ts`) — not after a failure that is
           // surely final, and after about five minutes the timer rests until the
           // person types, saves or comes back to the window.
@@ -1055,7 +1061,7 @@ export const Editor: React.FC<{
               && await leftNoteSaveDue(
                 { path, sessionId: saveState.id, revision: revAtSave, journaled: saveState.journaledRevision >= revAtSave, persisted: saveState.persisted },
                 {
-                  newestDraft: () => import("../services/draftJournal").then(({ readDraftStrict }) => readDraftStrict(draftVault, path)),
+                  newestDraft: () => loadPart(() => import("../services/draftJournal")).then(({ readDraftStrict }) => readDraftStrict(draftVault, path)),
                   readTextFile: (p) => vaultAdapter.readTextFile(p),
                 },
               ),
@@ -1103,7 +1109,7 @@ export const Editor: React.FC<{
       const draftPath = activePath;
       const holds = () => saveState.isActive() && loadedPathRef.current === draftPath;
       const snapshot = typeof text === "string" ? text : () => (holds() ? text() : null);
-      void import("../services/draftJournal")
+      void loadPart(() => import("../services/draftJournal"))
         .then(({ writeDraft }) => writeDraft(draftVault, draftPath, snapshot, rev, saveState.id))
         .catch(() => {});
     }
@@ -1201,7 +1207,7 @@ export const Editor: React.FC<{
   // "Export as Markdown…" (issue #6): saved-state copy via the OS save dialog.
   const handleMenuExportMarkdown = () => {
     if (!activePath || !vaultAdapter) return;
-    void import("../services/exportNote")
+    void loadPart(() => import("../services/exportNote"))
       .then(({ exportNoteAsMarkdown }) => exportNoteAsMarkdown(vaultAdapter, activePath))
       .catch((e) => { console.error("[Editor] markdown export failed", e); toast.error(t("editor.exportFailed")); });
   };
@@ -1217,7 +1223,7 @@ export const Editor: React.FC<{
     // `mailbox:` into the sender (E6).
     const text = currentDocText();
     const subject = noteTitleFromPath();
-    void import("@plainva/ui/mail").then(({ noteMailPrefill }) => {
+    void loadPart(() => import("@plainva/ui/mail")).then(({ noteMailPrefill }) => {
       const { to, from } = noteMailPrefill(text);
       window.dispatchEvent(new CustomEvent("plainva-compose-mail", { detail: { subject, markdown: stripFrontmatter(text), to, fromAddress: from } }));
     });
@@ -1770,7 +1776,7 @@ export const Editor: React.FC<{
     if (!vaultAdapter || !activePath) return;
     let picked: string | string[] | null;
     try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
+      const { open } = await loadPart(() => import("@tauri-apps/plugin-dialog"));
       picked = await open({ multiple: true, title: t("editor.attachFile", { defaultValue: "Datei anhängen…" }) });
     } catch (e) {
       console.error("Failed to open the file dialog", e);
@@ -2185,7 +2191,7 @@ export const Editor: React.FC<{
           // editor's own session — a reload of the same note in this pane keeps
           // the session — is lifted into a session of its own first, so the
           // next save cannot take the offer with it.
-          void import("../services/draftJournal").then(async ({ offerDraft }) => {
+          void loadPart(() => import("../services/draftJournal")).then(async ({ offerDraft }) => {
             const draft = await offerDraft(vaultPath, activePath, normalized, saveState.id);
             // A draft is an editor's text. One journalled before the editor
             // stopped holding a note's byte order mark still starts with it;
@@ -2221,7 +2227,7 @@ export const Editor: React.FC<{
         // autosave write "Fehler beim Laden der Datei." to disk — recreating a
         // deleted note with the error message as its body. `loadedPathRef`
         // stays null, which keeps the save path shut.
-        setLoadError(e instanceof Error ? e.message : String(e));
+        setLoadError(errorText(e));
         setContent("");
         setIsLoading(false);
       }
@@ -2252,7 +2258,7 @@ export const Editor: React.FC<{
       const vault = vaultPath, files = vaultAdapter;
       void (async () => {
         if (isOwnerWindow()) {
-          const { clearDraft, releaseLeftoverDrafts, takeLeftoverDrafts } = await import("../services/draftJournal");
+          const { clearDraft, releaseLeftoverDrafts, takeLeftoverDrafts } = await loadPart(() => import("../services/draftJournal"));
           const leftovers = await takeLeftoverDrafts(vault, path);
           for (const [at, draft] of leftovers.entries()) {
             try {
@@ -2415,7 +2421,7 @@ export const Editor: React.FC<{
     saveState.update({ dirty: false });
     dirtyStore.set(from, false, saveState.id);
     if (vaultPath) {
-      void import("../services/draftJournal").then(({ clearDraft }) => clearDraft(vaultPath, from, saveState.revision, saveState.id)).catch(() => {});
+      void loadPart(() => import("../services/draftJournal")).then(({ clearDraft }) => clearDraft(vaultPath, from, saveState.revision, saveState.id)).catch(() => {});
     }
     setVanished(null);
     followMovedFile(from, to, movedOutside);
@@ -2468,7 +2474,7 @@ export const Editor: React.FC<{
       if (identity) knownIdentityRef.current = identity;
     }
     if (vaultPath) {
-      void import("../services/draftJournal").then(({ clearDraft }) => clearDraft(vaultPath, path, saveState.revision, saveState.id)).catch(() => {});
+      void loadPart(() => import("../services/draftJournal")).then(({ clearDraft }) => clearDraft(vaultPath, path, saveState.revision, saveState.id)).catch(() => {});
     }
     triggerFileTreeUpdate([path]);
   });
@@ -2643,7 +2649,7 @@ export const Editor: React.FC<{
         saveState.update({ dirty: false });
         dirtyStore.set(path, false, saveState.id);
         if (vaultPath) {
-          const { clearDraft } = await import("../services/draftJournal");
+          const { clearDraft } = await loadPart(() => import("../services/draftJournal"));
           await clearDraft(vaultPath, path, revision, saveState.id);
         }
         await vaultAdapter.acknowledgeExternalUpdate?.(path);
@@ -2667,7 +2673,7 @@ export const Editor: React.FC<{
           return;
         }
         console.error("[Editor] external update could not be completed", error);
-        if (current()) setSaveError(error instanceof Error ? error.message : String(error));
+        if (current()) setSaveError(errorText(error));
       });
     };
 
@@ -2933,7 +2939,7 @@ export const Editor: React.FC<{
       // The journal's buffer for this note ends with the pane's hold on it: the
       // save just started journals the final text itself (`persistText`).
       const dropVault = vaultPath, dropPath = activePath;
-      if (dropVault && dropPath) void import("../services/draftJournal").then(({ dropDraft }) => dropDraft(dropVault, dropPath, saveState.id)).catch(() => {});
+      if (dropVault && dropPath) void loadPart(() => import("../services/draftJournal")).then(({ dropDraft }) => dropDraft(dropVault, dropPath, saveState.id)).catch(() => {});
       session.view.scrollDOM.removeEventListener("scroll", onScroll);
       if (scrollTimer !== null) window.clearTimeout(scrollTimer);
       if (scrollKey) rememberScrollTop(scrollKey.vault, scrollKey.path, session.view.scrollDOM.scrollTop);
@@ -3098,7 +3104,7 @@ export const Editor: React.FC<{
     // it names (C4/S17) - in the background. A failure there never costs the
     // note or the reply, both are already written; it gets its own word.
     void sendTaskToProviderList({ adapter: vaultAdapter, dbPath, notePath: res.notePath, title, pimRuntime })
-      .catch((error) => toast.warning(error instanceof Error ? error.message : String(error)));
+      .catch((error) => toast.warning(errorText(error)));
   }, [activePath, vaultAdapter, vaultPath, queryService, indexer, pimRuntime, triggerFileTreeUpdate, postWorkspaceComment, openNoteFromComment, t]);
 
   const pendingCommentOperations = usePendingCommentOperations(commentOperations, vaultPath, activePath);
@@ -3424,12 +3430,12 @@ export const Editor: React.FC<{
     }
     // What the journal buffered of this editor goes unwritten: the transfer
     // journals the text itself, below, or the other window takes it.
-    void import("../services/draftJournal").then(({ dropDraft }) => dropDraft(vaultPath, activePath, saveState.id)).catch(() => {});
+    void loadPart(() => import("../services/draftJournal")).then(({ dropDraft }) => dropDraft(vaultPath, activePath, saveState.id)).catch(() => {});
     const finish = async (accepted: boolean) => {
       if (accepted) {
         saveState.update({ dirty: false });
         dirtyStore.set(activePath, false, saveState.id);
-        const { clearDraft } = await import("../services/draftJournal");
+        const { clearDraft } = await loadPart(() => import("../services/draftJournal"));
         await clearDraft(vaultPath, activePath, saveState.revision, saveState.id);
       } else {
         saveState.setTransferFrozen(false);
@@ -3454,7 +3460,7 @@ export const Editor: React.FC<{
         await parkEditorSuggestion(db, { path: activePath, base: proposal.base, copy: proposal.copy, note: proposal.note, savedAt: new Date().toISOString() }, vaultPath);
       }
       const text = proposal ? contentRef.current : session?.view.state.doc.toString() ?? contentRef.current;
-      const { recordDraft } = await import("../services/draftJournal");
+      const { recordDraft } = await loadPart(() => import("../services/draftJournal"));
       await recordDraft(vaultPath, activePath, text, saveState.revision, saveState.id);
       return { document: {
         text, base: saveState.baseInput, shape: saveState.shape, viewMode,
@@ -3516,7 +3522,7 @@ export const Editor: React.FC<{
       saveState.update({ dirty });
       dirtyStore.set(activePath, dirty, saveState.id);
       if (!dirty) {
-        const { clearDraft } = await import("../services/draftJournal");
+        const { clearDraft } = await loadPart(() => import("../services/draftJournal"));
         await clearDraft(vaultPath, activePath, 0, `transfer:${transferId}`);
         saveState.update({ recoveredDraft: null });
       }
@@ -3896,7 +3902,7 @@ export const Editor: React.FC<{
             onClick={() => {
               setDraftOffer(null);
               if (activePath && vaultPath) {
-                void import("../services/draftJournal")
+                void loadPart(() => import("../services/draftJournal"))
                   .then(({ clearDraft }) => clearDraft(vaultPath, activePath, draftOffer!.revision, draftOffer!.sessionId))
                   .catch(() => {});
               }
@@ -4115,10 +4121,10 @@ export const Editor: React.FC<{
           onReviewDecision={(comment) => { void reviewCommentDecision(comment); }}
           onApplySuggestion={(comment) => { void applySuggestion(comment); }}
           onDeclineSuggestion={(comment) => { void declineSuggestion(comment); }}
-          onPromoteToTask={(comment) => { void promoteCommentToTask(comment).catch((error) => toast.error(error instanceof Error ? error.message : String(error))); }}
+          onPromoteToTask={(comment) => { void promoteCommentToTask(comment).catch((error) => toast.error(errorText(error))); }}
           onResolve={(commentId) => { void resolveComment(commentId); }}
-          onRetryPending={commentStoreState?.hasOutbox ? (outboxId) => { void retryWorkspaceComment(outboxId).catch((error) => toast.error(error instanceof Error ? error.message : String(error))); } : undefined}
-          onDiscardPending={commentStoreState?.hasOutbox ? (outboxId) => { void discardWorkspaceComment(outboxId).catch((error) => toast.error(error instanceof Error ? error.message : String(error))); } : undefined}
+          onRetryPending={commentStoreState?.hasOutbox ? (outboxId) => { void retryWorkspaceComment(outboxId).catch((error) => toast.error(errorText(error))); } : undefined}
+          onDiscardPending={commentStoreState?.hasOutbox ? (outboxId) => { void discardWorkspaceComment(outboxId).catch((error) => toast.error(errorText(error))); } : undefined}
           locked={commentsLocked ? { onUnlock: requestCommentUnlock, workspace: commentStoreState?.hasOutbox } : undefined}
           legacyLocked={commentStoreState?.legacyLocked ? { onUnlock: () => window.dispatchEvent(new CustomEvent("plainva-encryption-locked", { detail: { vaultPath, force: true } })) } : undefined}
           muted={commentMute.muted ?? false}

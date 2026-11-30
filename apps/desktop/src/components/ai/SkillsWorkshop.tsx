@@ -51,6 +51,7 @@ import { SkillCompareModal } from "./SkillCompareModal";
 import { SkillImportModal } from "./SkillImportModal";
 import { SkillTestModal } from "./SkillTestModal";
 import { UpkeepCard } from "./UpkeepCard";
+import { errorText } from "@plainva/ui";
 
 /**
  * The skills workshop in the AI tab (plan KI-Harness P3-5, mockup chapter
@@ -238,7 +239,7 @@ export function SkillsWorkshop({ onOpenFile, onRun, review, onReviewOpened }: { 
               setNewOpen(false);
               void pickSkillArchive()
                 .then((picked) => picked && setImporting(picked))
-                .catch((error: unknown) => toast.error(t("ai.workshop.importDialog.failed", { message: error instanceof Error ? error.message : String(error) })));
+                .catch((error: unknown) => toast.error(t("ai.workshop.importDialog.failed", { message: errorText(error) })));
             }}
             data-testid="ai-skills-import"
           >

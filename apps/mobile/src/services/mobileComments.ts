@@ -36,6 +36,7 @@ import { getMobileSettings, updateMobileSettings } from "./mobileSettings";
 import { mobileCommentsMode, mobileSyncDeviceId } from "./mobileSettingsSync";
 import type { MobileVault } from "./vaultService";
 import { mobileCommentWorker } from "./commentWorker";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /** The plain-vault set - what the surface falls back to without a workspace policy. */
 export const MOBILE_COMMENT_CAPABILITIES: readonly WorkspaceCapability[] = BUNDLE_COMMENT_CAPABILITIES;
@@ -43,7 +44,7 @@ export const MOBILE_COMMENT_CAPABILITIES: readonly WorkspaceCapability[] = BUNDL
 export async function listMobilePublicationFeedback(vault: MobileVault, path: string) {
   if (!vault.workspaceState || !vault.workspaceRuntime) return [];
   const [{ listAllMobilePublicationComments }, { findMobileWorkspaceObjectStore }] = await Promise.all([
-    import("./mobileWorkspaceSecurity"), import("./syncService"),
+    loadPart(() => import("./mobileWorkspaceSecurity")), loadPart(() => import("./syncService")),
   ]);
   const store = await findMobileWorkspaceObjectStore(vault.vaultId);
   if (!store) return [];

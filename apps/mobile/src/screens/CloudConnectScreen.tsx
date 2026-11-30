@@ -59,6 +59,7 @@ import { rememberConnectSecrets } from "../services/connectSecrets";
 import { phoneConnectRequest, type ConnectFormValues } from "../services/connectForm";
 import { phoneProbePorts, probeConnectServices, type ProbeState } from "../services/connectProbe";
 import { useLeaveGuard } from "../hooks/useLeaveGuard";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Connecting an account: provider › services › sign in › set up › done, the
@@ -209,7 +210,7 @@ export function CloudConnectScreen({
     const appKey = await dropboxDeviceKey(vaultId);
     await openRun(["files"], { signedIn: false });
     const run = await loadConnectQueue();
-    const { beginOAuth } = await import("../services/oauthService");
+    const { beginOAuth } = await loadPart(() => import("../services/oauthService"));
     await beginOAuth("dropbox", { clientId: appKey, ...(run ? { serviceContext: run.context } : {}), ...(createTemplateId !== undefined ? { createTemplateId } : {}) });
   };
 

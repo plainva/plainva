@@ -108,6 +108,7 @@ const clockNow = (): string => {
 
 export { AiCommandSourceLink, type AiCommandSource } from "./aiCommandSource";
 import type { AiCommandSource } from "./aiCommandSource";
+import { loadPart } from "@plainva/ui/partLoad";
 
 const NOOP_SUBSCRIBE = () => () => {};
 const NULL_STATE = (): AiState | null => null;
@@ -353,7 +354,10 @@ export function useDesktopAi(input: DesktopAiInput) {
         },
         // Asked when a draft is laid down or listed, so the mail module loads then and not with the window.
         mailConnected: async () => {
-          const { listMailAccounts } = await import("@plainva/ui/mail");
+          const { listMailAccounts } = await loadPart(async () => {
+            const { listMailAccounts } = await import("@plainva/ui/mail");
+            return { listMailAccounts };
+          });
           return (await listMailAccounts(vaultPath).catch(() => [])).length > 0;
         },
         // The calendars the event editor offers for a new appointment: shown, not read-only, of an account that is on.

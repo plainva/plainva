@@ -36,6 +36,7 @@ import { currentWindowParams } from "./windowContext";
 import { keptForAWhile } from "./keptForAWhile";
 import { SnapshotBeforeDeleteError, isSnapshotBeforeDeleteError } from "@plainva/core";
 import type { CommentOperation, CommentOperationInput, CommentOperationPhase, CommentPostInput } from "@plainva/core";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /** Label of the window that owns the services. Tauri's own default label. */
 export const OWNER_LABEL = "main";
@@ -1140,8 +1141,8 @@ export function createWindowBus(
  */
 export async function createTauriTransport(): Promise<BusTransport> {
   const [{ emit, emitTo, listen }, { getCurrentWindow }] = await Promise.all([
-    import("@tauri-apps/api/event"),
-    import("@tauri-apps/api/window"),
+    loadPart(() => import("@tauri-apps/api/event")),
+    loadPart(() => import("@tauri-apps/api/window")),
   ]);
   const label = getCurrentWindow().label;
   return {
@@ -1173,8 +1174,14 @@ export function setBusVaultResolver(fn: () => string | null): void {
 /** The bus of this window. One per window, created on first use. */
 export function getWindowBus(): Promise<WindowBus> {
   if (!busPromise)
-    busPromise = createTauriTransport().then((t) =>
-      createWindowBus(t, RPC_TIMEOUT_MS, () => vaultResolver()),
+    busPromise = createTauriTransport().then(
+      (t) => createWindowBus(t, RPC_TIMEOUT_MS, () => vaultResolver()),
+      // Only a bus that came up is kept (review of B1b, round 4): one whose making failed is let go, and the next use
+      // makes it anew.
+      (error: unknown) => {
+        busPromise = null;
+        throw error;
+      },
     );
   return busPromise;
 }

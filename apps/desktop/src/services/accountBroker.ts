@@ -53,6 +53,7 @@ import {
 } from "@plainva/ui";
 import { legacySlot, slot } from "./keychainSlots";
 import { accountCredentialStore } from "./accountCredentialStore";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /** Desktop storage and transport for the shared account broker. Accounts
  * connected through union consent use one stored grant; older per-service
@@ -308,7 +309,7 @@ const brokers = new Map<string, TokenBroker>();
 
 async function adoptLegacyGrant(vaultPath: string, record: CloudAccountRecord, service: CloudServiceId): Promise<boolean> {
   try {
-    const { migrateLegacyAccountGrant } = await import("./accountGrantMigration");
+    const { migrateLegacyAccountGrant } = await loadPart(() => import("./accountGrantMigration"));
     await migrateLegacyAccountGrant(vaultPath, record, service);
     return true;
   } catch {

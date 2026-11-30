@@ -222,6 +222,9 @@ const FULL_LISTING_EVERY_N_CYCLES = 20;
  */
 const FULL_LISTING_MAX_AGE_MS = 10 * 60 * 1000;
 
+/** Milliseconds on a clock no change of the wall clock moves. */
+const monotonicNow = (): number => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
+
 /**
  * Stale-cycle watchdog (defense in depth behind the per-request timeouts): a
  * cycle whose awaited work stops making progress — a platform bridge that
@@ -660,6 +663,8 @@ export class SyncWorker {
   private cyclesSinceFull = 0;
   /** Wall-clock time of the last successful full listing (see FULL_LISTING_MAX_AGE_MS). */
   private lastFullListingAt = 0;
+  /** The same moment on the monotonic clock (`performance.now()`), which no clock change moves. */
+  private lastFullListingMono = 0;
   /**
    * Monotonic cycle generation. Each executeCycle() claims the next value; the
    * watchdog invalidates a stale cycle by bumping it, which turns the zombie's
@@ -711,6 +716,11 @@ export class SyncWorker {
     private readonly options: SyncWorkerOptions = {}
   ) {
     this.target = withPathSpellings(rawTarget);
+    // What a target keeps across restarts lives in the vault's sync state.
+    const repo = stateRepo as Partial<SyncStateRepository> | undefined;
+    if (typeof rawTarget.useSyncMeta === "function" && typeof repo?.readTargetMeta === "function" && typeof repo.writeTargetMeta === "function") {
+      rawTarget.useSyncMeta({ get: (key) => repo.readTargetMeta!(key), set: (key, value) => repo.writeTargetMeta!(key, value) });
+    }
     this.settingsSyncRunner = options.settingsSync;
     this.deletionJournal = options.deletionJournal;
   }
@@ -1699,6 +1709,30 @@ export class SyncWorker {
     return queued;
   }
 
+  /**
+   * Whether this cycle has something to write: a queued operation that is
+   * due, or settings to push. A queue that cannot say counts as one.
+   */
+  private async writesWaiting(): Promise<boolean> {
+    if (this.settingsPushPending) return true;
+    const queue = this.queue as Partial<SyncQueue>;
+    return typeof queue.hasOperationDue === "function" ? await queue.hasOperationDue() : true;
+  }
+
+  /**
+   * Whether the last full listing is `maxAgeMs` old. Measured on both
+   * clocks: the wall clock runs on while the app sleeps in the background
+   * (the monotonic one may not), and the monotonic one runs on when the wall
+   * clock is set back. A wall clock that went back past the last listing
+   * counts as due (plan L7b, finding M-2 of 2026-11-27: the minute of the
+   * WebDAV shortcut must hold whatever the clock does).
+   */
+  private fullListingDue(maxAgeMs: number): boolean {
+    const wall = Date.now() - this.lastFullListingAt;
+    const mono = this.lastFullListingMono > 0 ? monotonicNow() - this.lastFullListingMono : 0;
+    return wall < 0 || wall >= maxAgeMs || mono >= maxAgeMs;
+  }
+
   /** Keeps `remoteView` in step with a listing (see there). */
   private updateRemoteView(result: PullResult, full: boolean): void {
     if (full) this.remoteView.clear();
@@ -2325,12 +2359,30 @@ export class SyncWorker {
       // changed since the last cursor — a single cheap changes.list instead of walking the
       // whole tree every cycle — with a periodic full listing as a safety net. Every other
       // provider (no getStartCursor) always takes the full-listing path, exactly as before.
+      const cadence = this.target.fullListingCadence;
+      // The target may send this cycle to a full listing before any pull
+      // (WebDAV: the vault folder's tag moved, or this device wrote). Asked
+      // whenever a cursor is held, also before a due full listing: its probe
+      // is what that listing is checked against. A question that fails lists
+      // in full.
+      let targetWantsFull = false;
+      if (this.cursor && this.target.shouldListFully) {
+        try {
+          // Anything to write lists first, as every cycle did before: a
+          // cycle on the tag alone writes nothing (`listedNothing`).
+          targetWantsFull = (await this.writesWaiting()) || (await this.target.shouldListFully());
+        } catch (e) {
+          console.warn("[SyncWorker] the target could not tell whether anything changed; listing in full", e);
+          targetWantsFull = true;
+        }
+      }
       const doFullListing =
         !this.cursor ||
-        this.cyclesSinceFull >= FULL_LISTING_EVERY_N_CYCLES ||
+        targetWantsFull ||
+        this.cyclesSinceFull >= (cadence?.cursorPullsBetween ?? FULL_LISTING_EVERY_N_CYCLES) ||
         // Wall-clock safety net: background pauses freeze the cycle counter,
         // so measure real time too (see FULL_LISTING_MAX_AGE_MS).
-        (this.lastFullListingAt > 0 && Date.now() - this.lastFullListingAt >= FULL_LISTING_MAX_AGE_MS);
+        (this.lastFullListingAt > 0 && this.fullListingDue(cadence?.maxAgeMs ?? FULL_LISTING_MAX_AGE_MS));
       let seededCursor: string | undefined;
       if (doFullListing && this.target.getStartCursor) {
         // Fetch the change token BEFORE the listing so the next incremental pull OVERLAPS
@@ -2369,7 +2421,7 @@ export class SyncWorker {
       // `recordQueuedDeletionIntents` belongs to the journal step and goes
       // with it: the deletes it would record are still queued, and the full
       // cycle right after records them before its own journal merge.
-      const writesDeferred = !doFullListing && !!pullResult.needsFullListing;
+      const writesDeferred = !doFullListing && (!!pullResult.needsFullListing || !!pullResult.listedNothing);
       if (!writesDeferred) this.sessionListingClear = true;
 
       // 0b. Deletion journal (P1): merged right after the listing (R8: nothing
@@ -3109,6 +3161,7 @@ export class SyncWorker {
           this.cursor = seededCursor;
           this.cyclesSinceFull = 0;
           this.lastFullListingAt = Date.now();
+          this.lastFullListingMono = monotonicNow();
           // A refused file a whole listing no longer holds is gone remotely.
           for (const path of [...known.keys()]) if (!remotePaths.has(path)) await clearRefused(path);
           if (!deletionMirroringSuspended) {
@@ -3130,6 +3183,11 @@ export class SyncWorker {
       // the change invisible until the periodic safety net.
       if (!doFullListing && pullResult.needsFullListing) {
         console.log("[SyncWorker] cursor pull could not resolve every change; scheduling a full listing");
+        this.cursor = undefined;
+        this.pendingSyncRequest = true;
+      } else if (!doFullListing && pullResult.listedNothing && (await this.writesWaiting())) {
+        // Something to write came in while this cycle asked the tag alone:
+        // it goes out after a full listing, at once.
         this.cursor = undefined;
         this.pendingSyncRequest = true;
       }

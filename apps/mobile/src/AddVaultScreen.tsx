@@ -28,6 +28,7 @@ import { getConnectSecrets, rememberConnectSecrets } from "./services/connectSec
 import { loadConnectQueue, runServices } from "./services/connectQueue";
 import { runConsentScope } from "./services/connectConsent";
 import { trimEndChars } from "@plainva/core";
+import { loadPart } from "@plainva/ui/partLoad";
 
 type ProviderId = MobileSyncProvider["provider"];
 
@@ -414,7 +415,7 @@ export function AddVaultScreen({
         onSignIn={busy ? undefined : connect}
       >
         {!syncPossible(vault) ? needsIndex : review ? (
-          <TransferReviewStep review={review} onOtherFolder={() => { void import("./services/accountVaultTransfer").then((m) => m.transfersSettled()).then(connect); }} />
+          <TransferReviewStep review={review} onOtherFolder={() => { void loadPart(() => import("./services/accountVaultTransfer")).then((m) => m.transfersSettled()).then(connect); }} />
         ) : filesProgress ? (
           <GroupCard>
             <RowList>

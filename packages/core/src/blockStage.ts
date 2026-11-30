@@ -725,14 +725,14 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       }
       return lo;
     };
-    const lazy = lazyAsRead(read.lazy);
+    const lazyLine = lazyAsRead(read.lazy);
     // Behind indented code and blank lines the parser still holds the code: the next line interrupts it.
     const behindIndentedCode = indentedCodeBehind(text, lineStarts, first, last, tokens);
     checkFirst = first;
     checkLast = last;
     checkTokens = tokens;
     checkStates = states;
-    checkLazy = lazy;
+    checkLazy = lazyLine;
     checkBehind = behindIndentedCode;
     // A line that opens a container right behind a paragraph the parser reads as interrupting it: a reading that begins
     // there does not (a table's header on it is text there and a table here). A new item of an open list is none such.
@@ -745,7 +745,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       // A line that begins with U+FEFF: read from there, the parser takes it for a byte order mark and drops it.
       if (text.charCodeAt(lineStarts[index]) === 0xfeff) return false;
       const state = states[index - first];
-      if (lazy(index) || behindIndentedCode[index - first] || interrupting(index)) return false;
+      if (lazyLine(index) || behindIndentedCode[index - first] || interrupting(index)) return false;
       if (state.leaves.length > 0) return false;
       if (!containers) return state.quotes + state.lists + state.footnotes === 0;
       return state.footnotes === 0 && state.lists <= 1 && state.markers >= state.quotes && (state.lists === 0 || (state.itemOfOpen && !state.listBeginsHere));
@@ -769,7 +769,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
         if (isBlankLine(lineText) || state.leaves.length > 1 || behindIndentedCode[index - first] || interrupting(index)) continue;
         const open = state.leaves[0];
         // A lazy line goes on with the paragraph it continues, which a replay opens again; nothing else may start there.
-        if (lazy(index) && open?.type !== "content") continue;
+        if (lazyLine(index) && open?.type !== "content") continue;
         if (!open && state.lists + state.footnotes === 0) continue;
         // A quote open across the line that its own markers do not open again: no replay opens it either.
         if (!open && state.markers < state.quotes) continue;

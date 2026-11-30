@@ -1,6 +1,7 @@
 import { flushGraphStates, flushTaskViewStates } from "@plainva/ui";
 import { foregroundSync } from "./syncService";
 import { pimForegroundSync } from "./pim/pimService";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * What the app does when it changes hands with the operating system.
@@ -32,16 +33,16 @@ export function onAppForeground(): void {
   // Stufe F: the second of the phone's two moments. A remark that arrived while
   // the app was away is noticed on return - the parity catalogue says so
   // plainly rather than promising the desktop's near-immediacy.
-  void import("./commentNotifier").then((m) => m.runMobileCommentNotifications()).catch(() => {});
+  void loadPart(() => import("./commentNotifier")).then((m) => m.runMobileCommentNotifications()).catch(() => {});
   pimForegroundSync();
   // Somebody else may have written into the vault while the app was away —
   // another program in an external folder (P5), the iOS Files app in the
   // app's own one (issue 110, E9). EVERY vault is re-read on return,
   // throttled to once a minute.
-  void import("./vaultService").then((m) => m.rereadVaultOnResume()).catch(() => {});
+  void loadPart(() => import("./vaultService")).then((m) => m.rereadVaultOnResume()).catch(() => {});
   // A note whose save rested after its last retry (`saveRetry.ts`) is tried
   // again now — the drive or the right may be back.
-  void import("./vaultService").then(({ noteSaver }) => noteSaver.wake()).catch(() => {});
+  void loadPart(() => import("./vaultService")).then(({ noteSaver }) => noteSaver.wake()).catch(() => {});
   // ...and so are the remarks (N2): another device's comment file may have
   // arrived through a foreign sync, which no cycle of ours announces. "*" is
   // every note; the open surfaces re-read.
@@ -52,11 +53,11 @@ export function onAppForeground(): void {
   // tick made on it is still waiting (plan Widgets, E7/W5). Redeem FIRST,
   // then write: an order names the snapshot it was made against, so a fresh
   // one would strand every tap made while the app was away.
-  void import("./widgetService").then((m) => m.catchUpWidgets()).catch(() => {});
+  void loadPart(() => import("./widgetService")).then((m) => m.catchUpWidgets()).catch(() => {});
   // What somebody asked the system's assistant for while the app was away
   // (AI harness P4.7): a journal entry, a task, a note to open. Redeemed
   // first, then the list of titles the system may know is written again.
-  void import("./intentService").then((m) => m.catchUpIntents()).catch(() => {});
+  void loadPart(() => import("./intentService")).then((m) => m.catchUpIntents()).catch(() => {});
 }
 
 /**
@@ -72,22 +73,22 @@ export function onAppBackground(): void {
   flushTaskViewStates();
   // Graph pins a person just placed (written 800 ms later otherwise).
   void flushGraphStates();
-  void import("./draftJournal").then(({ flushDrafts }) => flushDrafts()).catch(() => {});
-  void import("./vaultService")
+  void loadPart(() => import("./draftJournal")).then(({ flushDrafts }) => flushDrafts()).catch(() => {});
+  void loadPart(() => import("./vaultService"))
     .then(({ noteSaver }) => noteSaver.flushAll())
     .catch(() => {});
   // The navigation the user is leaving from (P6) — written now, synchronously.
-  void import("./sessionState")
+  void loadPart(() => import("./sessionState"))
     .then(({ flushNavSave }) => flushNavSave())
     .catch(() => {});
-  void import("@plainva/ui/mail")
+  void loadPart(() => import("@plainva/ui/mail"))
     .then(({ releaseMailSessions }) => releaseMailSessions())
     .catch(() => {});
   // Not debounced, unlike the return: Android may kill the process
   // without any further callback, and a widget then carries whatever
   // was last written for as long as the app stays closed.
-  void import("./widgetService").then((m) => m.refreshWidgets()).catch(() => {});
+  void loadPart(() => import("./widgetService")).then((m) => m.refreshWidgets()).catch(() => {});
   // The same for the titles the system's assistant may know: they are read
   // while the app is closed, so they are written as it leaves.
-  void import("./intentService").then((m) => m.refreshIntentDirectory()).catch(() => {});
+  void loadPart(() => import("./intentService")).then((m) => m.refreshIntentDirectory()).catch(() => {});
 }

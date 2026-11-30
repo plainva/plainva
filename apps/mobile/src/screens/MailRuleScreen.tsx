@@ -7,6 +7,7 @@ import { listMailRules, saveMailRules } from "@plainva/ui/mail";
 import { AppBar } from "../components/AppBar";
 import { mConfirm, mPrompt, mSelect } from "../services/mobileDialogs";
 import { mailVaultId } from "../services/mail/mailRuntime";
+import { errorText } from "@plainva/ui";
 
 /**
  * Editing one rule on the phone (S16b).
@@ -40,7 +41,7 @@ export function MailRuleScreen({ ruleId, onBack }: { ruleId: string; onBack: () 
       try {
         await saveMailRules(vaultPath, next);
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(errorText(e));
       }
     },
     [vaultPath]

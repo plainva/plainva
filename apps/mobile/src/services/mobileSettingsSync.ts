@@ -114,6 +114,7 @@ import { isMemberProfileField } from "@plainva/ui";
 import { accountFieldsHeldBack, fillHeldAccountField, restoreAccountsAfterRebuild, settleAccountsAfterRebuild } from "@plainva/ui";
 import { mergePersonalDesignValues } from "@plainva/ui";
 import { mobilePersonalDesign } from "./personalDesign";
+import { loadPart } from "@plainva/ui/partLoad";
 
 const GUARD_VERSION = 1;
 const KEYFILE_PATH = ".plainva/sync/keyfile.json";
@@ -1207,7 +1208,7 @@ export async function prepareMobileSettingsSync(
   }
   // The member lane (M1): resolved once per prepare, like the desktop does per
   // vault. Loaded lazily to keep the workspace module out of this one's imports.
-  const { loadMobileWorkspaceRuntime } = await import("./mobileWorkspaceSecurity");
+  const { loadMobileWorkspaceRuntime } = await loadPart(() => import("./mobileWorkspaceSecurity"));
   const memberId = (await loadMobileWorkspaceRuntime(vault.vaultId).catch(() => null))?.memberId ?? null;
   const runner = new MobileSidebandRunner(vault.vaultId, connectionId, keyfile, sidebandSteps(vault, await deviceId(), memberId));
   if (!ring) return { target: rawTarget, runner };

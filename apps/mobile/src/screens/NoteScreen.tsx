@@ -3,7 +3,7 @@ import { useReaderChrome } from "../hooks/useReaderChrome";
 import { listMobilePublicationFeedback } from "../services/mobileComments";
 import { phoneTemplateVault } from "../services/templateVault";
 import { vaultEntryName } from "../services/vaultEntryName";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Bookmark,
@@ -60,7 +60,8 @@ import { adoptDraft, clearDraft, clearDraftIf, offerDraft, releaseLeftoverDrafts
 import { AreaBoundary, forgetFreshNote, isFreshNote, keepTextBeside, newestConflictCopy } from "@plainva/ui";
 import { NoteConflictCard } from "../components/NoteConflictCard";
 import { ConflictCompareSheet } from "../components/ConflictCompareSheet";
-import { NoteContextSheet, type ContextTab } from "../components/NoteContextSheet";
+import type { ContextTab } from "../components/NoteContextSheet";
+import { deferredPart } from "../lib/deferredParts";
 import { RowActionSheet } from "../components/RowActionSheet";
 import { FolderPickerSheet } from "../components/FolderPickerSheet";
 import { CommentsSheet } from "../components/CommentsSheet";
@@ -75,6 +76,14 @@ import { aiEnabled, focusAiNote, openAiSheet, useMobileAiEnabled } from "../serv
 import { useMobileAiSession } from "../services/ai/mobileAiLoader";
 import { FILE_MOVED_EVENT, type FileMovedDetail } from "../services/fileMoved";
 import { NOTE_HISTORY_EVENT, takeNoteHistoryRequest } from "../services/noteHistoryRequest";
+import { loadPart } from "@plainva/ui/partLoad";
+
+// The note's context (properties, links, history, graph …) opens on a tap, or docks beside a wide note; it is no part
+// of the first picture of a phone (package B1b). It is opened often, so it loads ahead while the app idles after the
+// start, like the frequent screens, and its first opening does not wait. A failed load shows where it stands, and the
+// next opening loads again.
+// Its load failure draws as a section where it stands, as a sheet and docked alike (one part, one component).
+const NoteContextSheet = deferredPart(() => import("../components/NoteContextSheet").then((m) => m.NoteContextSheet), { prefetch: true });
 
 /** A property value as the anchor quote carries it (desktop parity). */
 function propertyValueText(value: unknown): string {
@@ -967,7 +976,10 @@ export function NoteScreen({
       .then(async (record) => {
         let blocks = 0;
         if (record) {
-          const { parkedSuggestionBlocks } = await import("@plainva/ui");
+          const { parkedSuggestionBlocks } = await loadPart(async () => {
+            const { parkedSuggestionBlocks } = await import("@plainva/ui");
+            return { parkedSuggestionBlocks };
+          });
           blocks = parkedSuggestionBlocks(record);
         }
         if (!alive) return;
@@ -983,7 +995,10 @@ export function NoteScreen({
   /** Picks the parked copy up, rebased onto the note as it stands now (C34). */
   const resumeParked = async () => {
     if (!parked || doc === null) return;
-    const { reconcileParkedSuggestion } = await import("@plainva/ui");
+    const { reconcileParkedSuggestion } = await loadPart(async () => {
+      const { reconcileParkedSuggestion } = await import("@plainva/ui");
+      return { reconcileParkedSuggestion };
+    });
     const reconciled = reconcileParkedSuggestion(parked, doc);
     const note = reconciled.orphaned.length > 0
       ? [parked.note, ...reconciled.orphaned].filter((part) => part.trim()).join("\n")
@@ -1052,7 +1067,10 @@ export function NoteScreen({
 
   // The mail module loads when a note is sent, not with the note (performance plan L5).
   const sendViaMailto = async () => {
-    const { buildMailtoUrl } = await import("@plainva/ui/mail");
+    const { buildMailtoUrl } = await loadPart(async () => {
+      const { buildMailtoUrl } = await import("@plainva/ui/mail");
+      return { buildMailtoUrl };
+    });
     const res = buildMailtoUrl(title, noteBody());
     if (res.truncated) toast.info(t("mail.mailtoTruncated"));
     void getPlatformServices().openExternal(res.url).catch(() => toast.error(t("mail.mailtoFailed")));
@@ -1061,7 +1079,10 @@ export function NoteScreen({
   // A reply note brings its recipient and its mailbox (`to:`, `mailbox:`; E6),
   // as on the desktop — the phone opened an empty "To" and the first mailbox.
   const composeMail = async () => {
-    const { noteMailPrefill } = await import("@plainva/ui/mail");
+    const { noteMailPrefill } = await loadPart(async () => {
+      const { noteMailPrefill } = await import("@plainva/ui/mail");
+      return { noteMailPrefill };
+    });
     onComposeMail?.({ subject: title, body: noteBody(), ...noteMailPrefill(doc ?? "") });
   };
 
@@ -1965,7 +1986,7 @@ export function NoteScreen({
 
       {info && !docked && (
         <AreaBoundary area="sheet:noteContext" size="dialog" exit={{ label: t("common.close"), onExit: () => setInfo(null) }}>
-        <NoteContextSheet
+        <Suspense fallback={null}><NoteContextSheet
           canComment={canComment}
           canWrite={workspaceCanWrite}
           commentCounts={propertyCommentCounts}
@@ -1981,7 +2002,7 @@ export function NoteScreen({
           onRestored={readAgain}
           path={path}
           vault={vault}
-        />
+        /></Suspense>
         </AreaBoundary>
       )}
     </div>
@@ -1995,7 +2016,7 @@ export function NoteScreen({
     <div className="m-worksplit">
       {page}
       <AreaBoundary area="pane:noteContext" size="section" exit={{ label: t("common.close"), onExit: () => setInfo(null) }}>
-      <NoteContextSheet
+      <Suspense fallback={null}><NoteContextSheet
         canComment={canComment}
         canWrite={workspaceCanWrite}
         commentCounts={propertyCommentCounts}
@@ -2013,7 +2034,7 @@ export function NoteScreen({
         onRestored={readAgain}
         path={path}
         vault={vault}
-      />
+      /></Suspense>
       </AreaBoundary>
     </div>
   );

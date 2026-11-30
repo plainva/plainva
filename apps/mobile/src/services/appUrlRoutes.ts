@@ -3,6 +3,7 @@ import { deliverNoteLink, logDiagnostic } from "@plainva/ui";
 import { APP_URL } from "./appScheme";
 import { handleOAuthRedirect } from "./oauthService";
 import { handlePimOAuthRedirect } from "./pim/pimOAuth";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Where a URL on the app's own scheme goes (`com.plainva.app://…`, see
@@ -36,7 +37,7 @@ export async function routeAppUrl(url: string): Promise<void> {
   // A tapped widget row (plan Widgets, W3). The URL carries a position, never
   // a path — resolving it belongs to the service that wrote the table.
   if (url.startsWith(`${APP_URL}widget/open/`)) {
-    await import("./widgetService")
+    await loadPart(() => import("./widgetService"))
       .then((m) => m.routeWidgetOpen(url))
       .catch(() => {});
     return;
@@ -44,7 +45,7 @@ export async function routeAppUrl(url: string): Promise<void> {
   // The way back from a sign-in to a remote MCP server (plan KI-Harness P4.5). The native side decides
   // whether it is the answer to what was begun; this only hands it over.
   if (url.startsWith(`${APP_URL}mcp/`)) {
-    await import("./ai/mobileMcpBrowser")
+    await loadPart(() => import("./ai/mobileMcpBrowser"))
       .then((m) => m.handleMcpOAuthRedirect(url))
       .catch(() => {});
     return;

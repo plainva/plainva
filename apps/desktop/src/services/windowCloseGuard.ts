@@ -1,5 +1,6 @@
 import { getWindowBus } from "./windowBus";
 import { currentWindowParams } from "./windowContext";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Unsaved work that would go with the window, or with the vault the window
@@ -84,7 +85,7 @@ function report(): Promise<void> {
 
 async function closeThisWindow(): Promise<void> {
   try {
-    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
     await getCurrentWindow().close();
   } catch {
     /* browser/test: there is no OS window to close */

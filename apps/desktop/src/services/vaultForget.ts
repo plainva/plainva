@@ -8,6 +8,7 @@ import { zipNamePattern } from "./vaultZipBackup";
 import { credentialManager } from "./CredentialManager";
 import { allVaultSlots, vaultSlotIds } from "./keychainSlots";
 import { forgetVaultName } from "./vaultNames";
+import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
 
 /**
  * "Forget this vault" (splash remove dialog, maintainer decision E1
@@ -88,6 +89,11 @@ export async function vaultHasAppData(vaultPath: string): Promise<boolean> {
 export interface ForgetVaultResult {
   ok: boolean;
   errors: string[];
+  /**
+   * A step that a later one depends on failed, so the later one was left out (review of B1b, round 3): the vault
+   * stays in the list, and forgetting it again finishes the work.
+   */
+  kept: boolean;
 }
 
 /**
@@ -161,31 +167,41 @@ export async function forgetIndexDatabases(vaultPath: string): Promise<void> {
  * again (the keychain cannot be enumerated).
  */
 export async function forgetWorkspaceCredentials(vaultPath: string): Promise<void> {
-  const { clearWorkspaceRuntime, clearPublicationRuntimes } = await import(
+  const { clearWorkspaceRuntime, clearPublicationRuntimes } = await loadPart(() => import(
     "./workspaceSecurity/workspaceKeychain"
-  );
+  ));
   let publicationIds: string[] = [];
   const dbPath = await join(await appDataDir(), "index", await indexDbFileName(vaultPath));
+  // A module of the read that did not load (package B1b): the runtime slot is still cleared below, and then the step
+  // fails, so the index database — where the publication ids live — is kept for the next try.
+  let unreadIds: unknown = null;
   if (await exists(dbPath)) {
-    const { TauriDatabaseAdapter } = await import("../adapters/TauriDatabaseAdapter");
-    const { SqlWorkspaceStateStore } = await import("@plainva/core/workspace");
-    const db = new TauriDatabaseAdapter(`sqlite:${dbPath}`);
+    let db: { initialize(): Promise<void>; close(): Promise<void> } | null = null;
     try {
-      await db.initialize();
-      publicationIds = (await new SqlWorkspaceStateStore(db).listPublications()).map(
+      const { TauriDatabaseAdapter } = await loadPart(() => import("../adapters/TauriDatabaseAdapter"));
+      const { SqlWorkspaceStateStore } = await loadPart(async () => {
+        const { SqlWorkspaceStateStore } = await import("@plainva/core/workspace");
+        return { SqlWorkspaceStateStore };
+      });
+      const adapter = new TauriDatabaseAdapter(`sqlite:${dbPath}`);
+      db = adapter;
+      await adapter.initialize();
+      publicationIds = (await new SqlWorkspaceStateStore(adapter).listPublications()).map(
         (record) => record.publicationId
       );
     } catch (e) {
+      if (isPartLoadFailure(e)) unreadIds = e;
       // A vault that never had a workspace has no such table, and a locked DB
       // is somebody else's problem - neither may stop the runtime slot below.
       console.warn("[vaultForget] could not read publication ids", e);
     } finally {
       // Owner-only close: no window holds this vault open at the splash.
-      await db.close().catch(() => {});
+      await db?.close().catch(() => {});
     }
   }
   await clearPublicationRuntimes(vaultPath, publicationIds);
   await clearWorkspaceRuntime(vaultPath);
+  if (unreadIds) throw unreadIds;
 }
 
 export async function forgetVaultData(
@@ -194,12 +210,14 @@ export async function forgetVaultData(
 ): Promise<ForgetVaultResult> {
   forgetTaskViewState(vaultPath);
   const errors: string[] = [];
-  const attempt = async (what: string, fn: () => Promise<void>) => {
+  const attempt = async (what: string, fn: () => Promise<void>): Promise<boolean> => {
     try {
       await fn();
+      return true;
     } catch (e) {
       console.error(`[vaultForget] ${what} failed for ${vaultPath}`, e);
       errors.push(what);
+      return false;
     }
   };
 
@@ -229,17 +247,20 @@ export async function forgetVaultData(
   // The workspace's own device key and the admin key of every publication.
   // Runs BEFORE `index-db`: the publication ids live in that database, and the
   // keychain cannot be enumerated to find a slot whose id is gone.
-  await attempt("workspace-credentials", () => forgetWorkspaceCredentials(vaultPath));
+  const credentialsForgotten = await attempt("workspace-credentials", () => forgetWorkspaceCredentials(vaultPath));
 
   // Index DB in app-data (+ WAL/SHM sidecars). A fresh open of the same path
-  // then starts with a clean index, exactly like a never-seen vault.
-  await attempt("index-db", () => forgetIndexDatabases(vaultPath));
+  // then starts with a clean index, exactly like a never-seen vault. Kept when
+  // the keys above could not all be found: the publication ids live in it, and a
+  // later "forget" reads them from there (review of B1b, round 2).
+  if (credentialsForgotten) await attempt("index-db", () => forgetIndexDatabases(vaultPath));
+  else errors.push("index-db");
 
   // Crash-recovery draft journal (P2.4) — note text snapshots live in
   // app-data and must not survive "forget app data".
   await attempt("draft-journal", async () => {
-    const { removeVaultDrafts } = await import("./draftJournal");
-    const { removeLegacyCommentOperations } = await import("./commentOperationLegacy");
+    const { removeVaultDrafts } = await loadPart(() => import("./draftJournal"));
+    const { removeLegacyCommentOperations } = await loadPart(() => import("./commentOperationLegacy"));
     await removeLegacyCommentOperations(vaultPath);
     await removeVaultDrafts(vaultPath);
   });
@@ -247,7 +268,7 @@ export async function forgetVaultData(
   // AI conversations and the usage ledger (plan KI-Harness P1a) live in
   // app-data per vault, never in the vault — "forget app data" includes them.
   await attempt("ai-conversations", async () => {
-    const { forgetAiVaultData } = await import("./ai/desktopAi");
+    const { forgetAiVaultData } = await loadPart(() => import("./ai/desktopAi"));
     await forgetAiVaultData(vaultPath);
   });
 
@@ -258,11 +279,11 @@ export async function forgetVaultData(
   // provider+folder reanimates `knownEncrypted:true` and the fail-closed guard
   // bricks the sync (maintainer teardown bug, 2026-07-22). Must run BEFORE the
   // settings sweep, which deletes the cloud-account records it reads.
-  await attempt("encryption-state", async () => {
-    const { getActiveConnectionId } = await import("./settingsProfile");
+  const encryptionForgotten = await attempt("encryption-state", async () => {
+    const { getActiveConnectionId } = await loadPart(() => import("./settingsProfile"));
     const connectionId = await getActiveConnectionId(vaultPath);
     if (connectionId) {
-      const { clearConnectionState } = await import("./encryptionManifest");
+      const { clearConnectionState } = await loadPart(() => import("./encryptionManifest"));
       await clearConnectionState(connectionId);
     }
   });
@@ -278,14 +299,18 @@ export async function forgetVaultData(
 
   // Every per-vault settings key — matched by the shared `_<b64(path)>`
   // suffix so future per-vault keys are covered without a registry.
-  await attempt("settings", async () => {
-    const store = await getSettingsStore();
-    const suffix = perVaultStoreSuffix(vaultPath);
-    for (const key of await store.keys()) {
-      if (key.endsWith(suffix)) await store.delete(key);
-    }
-    await store.save();
-  });
+  // The settings hold the cloud-account records the encryption pin is found by: when that step failed they stay, for
+  // the next "forget" to find the pin (review of B1b, round 3).
+  if (encryptionForgotten) {
+    await attempt("settings", async () => {
+      const store = await getSettingsStore();
+      const suffix = perVaultStoreSuffix(vaultPath);
+      for (const key of await store.keys()) {
+        if (key.endsWith(suffix)) await store.delete(key);
+      }
+      await store.save();
+    });
+  } else errors.push("settings");
 
   // Window/layout & view state in localStorage.
   await attempt("local-storage", async () => {
@@ -301,18 +326,22 @@ export async function forgetVaultData(
 
   // Sync credentials of all five providers (keyed per vault in the OS
   // keychain / credentials.bin fallback).
-  await attempt("credentials", async () => {
-    const results = await Promise.allSettled([
-      credentialManager.clearWebDavCredentials(vaultPath),
-      credentialManager.clearDriveCredentials(vaultPath),
-      credentialManager.clearS3Credentials(vaultPath),
-      credentialManager.clearOneDriveCredentials(vaultPath),
-      credentialManager.clearDropboxCredentials(vaultPath),
-    ]);
-    if (results.some((r) => r.status === "rejected")) throw new Error("credential cleanup incomplete");
-  });
+  // The S3 and WebDAV credentials are part of what the connection id is made of (the encryption pin's key): when that
+  // step failed they stay, for the next "forget" to find the pin (review of B1b, round 4).
+  if (encryptionForgotten) {
+    await attempt("credentials", async () => {
+      const results = await Promise.allSettled([
+        credentialManager.clearWebDavCredentials(vaultPath),
+        credentialManager.clearDriveCredentials(vaultPath),
+        credentialManager.clearS3Credentials(vaultPath),
+        credentialManager.clearOneDriveCredentials(vaultPath),
+        credentialManager.clearDropboxCredentials(vaultPath),
+      ]);
+      if (results.some((r) => r.status === "rejected")) throw new Error("credential cleanup incomplete");
+    });
+  } else errors.push("credentials");
 
-  return { ok: errors.length === 0, errors };
+  return { ok: errors.length === 0, errors, kept: !credentialsForgotten || !encryptionForgotten };
 }
 
 /**
@@ -323,12 +352,21 @@ export async function forgetVaultData(
  * folder with the notes is never touched. One function, so the two places
  * cannot come to forget different things.
  */
+/** What the person is told after a "forget" (start screen and settings say the same): one place, one rule. */
+export function forgetNotice(result: ForgetVaultResult): { tone: "info" | "warning"; key: string; what?: string } {
+  if (result.kept) return { tone: "warning", key: "splash.removeForgetKept" };
+  if (result.ok) return { tone: "info", key: "splash.removeForgotten" };
+  return { tone: "warning", key: "splash.removeForgetPartial", what: result.errors.join(", ") };
+}
+
 export async function forgetVaultEverywhere(
   vaultPath: string,
   opts: { deleteZipBackups: boolean },
   removeRecentVault: (vaultPath: string) => Promise<void>,
 ): Promise<ForgetVaultResult> {
   const result = await forgetVaultData(vaultPath, opts);
+  // Forgetting is whole, or it stays repeatable: a vault whose later steps were left out stays in the list.
+  if (result.kept) return result;
   await removeRecentVault(vaultPath);
   forgetVaultName(vaultPath);
   return result;

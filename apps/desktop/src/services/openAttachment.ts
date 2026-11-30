@@ -1,5 +1,6 @@
 import type { IVaultAdapter } from "@plainva/core";
 import { errorText, toast } from "@plainva/ui";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Hand an attachment to the operating system (issue #55).
@@ -19,7 +20,7 @@ export async function openAttachmentExternally(
   adapter?: Pick<IVaultAdapter, "realPath"> | null,
 ): Promise<void> {
   try {
-    const { openPath } = await import("@tauri-apps/plugin-opener");
+    const { openPath } = await loadPart(() => import("@tauri-apps/plugin-opener"));
     // The path is an identity (NFC, ADR 0016); the file may be stored under
     // another spelling, which a byte-exact file system (Linux, Windows) would
     // not find. The adapter knows the stored one.
