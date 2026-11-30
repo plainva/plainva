@@ -64,7 +64,7 @@ import { toHast } from "mdast-util-to-hast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { boundMarkdownInRanges, NOTE_BUDGET, NOTE_READING, overBudgetInlineRanges, READER_READING, noteWeights, restoreBoundedTree, setNoteBudget, unitedRanges, withNoteWeights, type MarkdownReading, type NoteWeights } from "../../src/inlineParseBudget.js";
+import { boundMarkdownInRanges, forgetNoteBlocks, NOTE_BUDGET, NOTE_READING, overBudgetInlineRanges, READER_READING, noteWeights, restoreBoundedTree, setNoteBudget, unitedRanges, withNoteWeights, type MarkdownReading, type NoteWeights } from "../../src/inlineParseBudget.js";
 import { parseMarkdownAst } from "../../src/markdown-parser.js";
 import { extractLinksAndTags } from "../../src/ast-scanner.js";
 import { renameNoteLinks } from "../../src/linkRewrite.js";
@@ -445,9 +445,18 @@ function scanTime(text: string): { with: number; without: number } {
     return fastest;
   };
   // Without the note's budget the scan is forced (an observer): under the bound of `mayReachABudget` it would not run at
-  // all, and the note's weighing would be held to nothing. Both read the parser's blocks of the same text once
-  // (`noteBlocksOf` keeps them): what is compared is what the note's budget does on top of the scan.
-  return { with: best(() => overBudgetInlineRanges(text)), without: best(() => overBudgetInlineRanges(text, {}, WITHOUT_NOTES)) };
+  // all, and the note's weighing would be held to nothing. Each reads the parser's blocks anew (`forgetNoteBlocks`):
+  // what is compared is the whole scan, the block stage in it, with the note's weighing and without.
+  return {
+    with: best(() => {
+      forgetNoteBlocks();
+      overBudgetInlineRanges(text);
+    }),
+    without: best(() => {
+      forgetNoteBlocks();
+      overBudgetInlineRanges(text, {}, WITHOUT_NOTES);
+    }),
+  };
 }
 /** How much longer the scan with the note's budget may take than without it: the weighing reads every character once more. */
 const SCAN_FACTOR = 3;

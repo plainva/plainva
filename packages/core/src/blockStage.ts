@@ -604,7 +604,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     const fromReplay = tokens.filter((token) => token.from < start && (CONTAINER_OF[token.type] === LIST || CONTAINER_OF[token.type] === FOOTNOTE)).sort((a, b) => a.from - b.from);
     if (fromReplay.length !== opened.length) return null;
     fromReplay.forEach((token, k) => (token.from = opened[k].origin));
-    let merged: Token | null = null;
+    let merged: Token[] | null = null;
     if (leaf) {
       // The replayed leaf comes last in the replay: the latest of its kind that begins there.
       let again: Token | undefined;
@@ -612,11 +612,14 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
         if (token.from < start && (token.type === leaf.type || (leaf.type === "content" && token.type === "setextHeading")) && (!again || token.from > again.from)) again = token;
       }
       if (!again || again.to <= start) return null;
-      merged = { type: again.type, from: leaf.from, to: again.to };
+      // Every leaf the replay begins there and the window carries on: a paragraph and the setext heading around it,
+      // once the window holds its underline.
+      const from = again.from;
+      merged = tokens.filter((token) => token.from === from && token.to > start && LEAF_OF[token.type] !== undefined).map((token) => ({ type: token.type, from: leaf.from, to: token.to }));
     }
     // What the replay read before `start` was read before; the containers it opened stay open from `start` on.
     tokens = tokens.filter((token) => token.from >= start || CONTAINER_OF[token.type] !== undefined).map((token) => (token.from < start && CONTAINER_OF[token.type] === QUOTE ? { ...token, from: start } : token));
-    if (merged) tokens.push(merged);
+    if (merged) tokens.push(...merged);
     const lineNumber = 1 + (front.match(/\r\n|\r|\n/g) ?? []).length;
     return { tokens, lazy: (index) => read.lazy[lineNumber + (index - from)] === true };
   };

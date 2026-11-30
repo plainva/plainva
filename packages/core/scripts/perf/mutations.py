@@ -30,7 +30,7 @@ MP = "src/markdown-parser.ts"
 IB = "src/inlineParseBudget.ts"
 # The comparison of windows against the note read whole, first without the forms of the calibration (minutes each);
 # a mutation the quick comparison lets live is run against the whole file. The first red ends the run.
-STAGE = ["test/block-stage.test.ts::windows of|thousands of words|reads on behind|six items|empty line|interrupting", "test/block-stage.test.ts"]
+STAGE = ["test/block-stage.test.ts::windows of|thousands of words|reads on behind|six items|empty line|interrupting|setext heading", "test/block-stage.test.ts"]
 
 # id: (package root, file, old, new, tests, what it breaks)
 M = {
@@ -72,10 +72,11 @@ M = {
     "BS29": (CORE, BS, "  if (quotesOpenedBy(first) !== quotes) return null;", "  if (quoteMarks(first) !== quotes) return null;", STAGE, "a leaf's first line counted its quotes to the first list marker: a table deep in items never cut"),
     "BS30": (CORE, BS, "const REJECTIONS_A_WINDOW = 32;", "const REJECTIONS_A_WINDOW = 1e9;", ["test/inline-parse-budget.test.ts::where a reader would not expect one"], "a window that tries every cut its check turns down: quadratic"),
     "BS31": (CORE, BS, "      const closing = openToItsEnd ? ends + 1 : token.from < lineStarts[ends] ? ends : -1;", "      const closing = ends + 1;", STAGE, "a container that ends within its last line taken to end at the line behind: that line no longer interrupts"),
+    "BS32": (CORE, BS, "      merged = tokens.filter((token) => token.from === from && token.to > start && LEAF_OF[token.type] !== undefined).map((token) => ({ type: token.type, from: leaf.from, to: token.to }));", "      merged = [{ type: again.type, from: leaf.from, to: again.to }];", STAGE, "only one leaf carried on from a replay: the setext heading around its paragraph lost"),
     "BS25": (CORE, BS, "const ok = again !== null && sameFrom(lineStarts[cut], checkTokens, again.tokens, leaf) && sameLines(cut, again);", "const ok = true;", STAGE, "the parser's check off: survives where every rule is exact"),
     # The note's budget over the parser's blocks (`inlineParseBudget.ts`).
     "T1": (CORE, IB, "  if (behind(again, from) === behind(read, 0)) return ranTo;", "  if (behind(again, from) === behind(read, 0)) return end;", ["test/inline-parse-budget.test.ts"], "a line a table read as written takes into its paragraph left out of the run"),
-    "T2": (CORE, IB, "  const cost = BLOCK_STAGE_COST * Math.max(1, noteBudget / NOTE_BUDGET);", "  const cost = BLOCK_STAGE_COST * (noteBudget / NOTE_BUDGET);", ["test/note-budget-pieces.test.ts"], "the block stage's windows shrunk with a smaller note budget"),
+    "T2": (CORE, IB, "  const cost = BLOCK_STAGE_COST * Math.min(DESKTOP_NOTE_BUDGET / NOTE_BUDGET, Math.max(1, noteBudget / NOTE_BUDGET));", "  const cost = BLOCK_STAGE_COST * Math.min(DESKTOP_NOTE_BUDGET / NOTE_BUDGET, noteBudget / NOTE_BUDGET);", ["test/note-budget-pieces.test.ts"], "the block stage's windows shrunk with a smaller note budget"),
     # The bound under which the block stage does not run (`mayReachABudget`).
     "G1": (CORE, IB, "      closing++;\n      special++;", "      closing++;", ["test/budget-reach-bound.test.ts"], "a `]` adds nothing to the bound of a run's cost"),
     "G2": (CORE, IB, "  return most > (held ? noteBudget * (1 - NOTE_HYSTERESIS) : noteBudget);", "  return false;", ["test/budget-reach-bound.test.ts"], "no note reaches the note's budget by the bound"),

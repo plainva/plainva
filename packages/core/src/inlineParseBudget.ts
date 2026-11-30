@@ -1025,8 +1025,9 @@ export interface NoteScan {
  */
 function noteBlocksOf(text: string, lines: readonly ScanLine[], reading: MarkdownReading): NoteBlocks {
   // What a window of the block stage may hold grows with the note's budget: the desktop reads with four times the
-  // phone's. It never shrinks below the phone's: a smaller note budget reads more blocks as text, not fewer blocks.
-  const cost = BLOCK_STAGE_COST * Math.max(1, noteBudget / NOTE_BUDGET);
+  // phone's. It never shrinks below the phone's — a smaller note budget reads more blocks as text, not fewer blocks —
+  // and never grows over the desktop's: with the note's budget off, a line of a hundred megabytes was read in one window.
+  const cost = BLOCK_STAGE_COST * Math.min(DESKTOP_NOTE_BUDGET / NOTE_BUDGET, Math.max(1, noteBudget / NOTE_BUDGET));
   const key = `${reading.tables} ${reading.properties} ${cost}`;
   const known = blocksRead.find((entry) => entry.text === text && entry.key === key);
   if (known) return known.blocks;
@@ -1036,6 +1037,11 @@ function noteBlocksOf(text: string, lines: readonly ScanLine[], reading: Markdow
   return blocks;
 }
 const blocksRead: Array<{ text: string; key: string; blocks: NoteBlocks }> = [];
+
+/** Forgets the blocks read (`noteBlocksOf`): for a measure of the scan that reads them anew (`scripts/perf/note-budget.ts`). */
+export function forgetNoteBlocks(): void {
+  blocksRead.length = 0;
+}
 
 /**
  * `previous`: the stretches an earlier decision on this text read as text,

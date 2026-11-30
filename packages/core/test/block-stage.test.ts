@@ -102,6 +102,21 @@ describe("the block stage: windows against the note read whole", () => {
     expect(found).toEqual([]);
   });
 
+  it("keeps the setext heading around a paragraph of definitions that a window carries on", () => {
+    expect.hasAssertions();
+    // The performance workflow's search (seed 596478, note 5118): a paragraph of definitions cut in a window, its
+    // underline in the next. That window reads a paragraph and the setext heading around it, both from the replay's
+    // start; only the paragraph was kept, and the heading was lost.
+    const found: string[] = [];
+    for (const text of ["a\n\n[x][d0]\n\n[d0]: T0.md\n[d1]: T1.md\n[d2]: T2.md\n[d3]: T3.md\nHeading\n---", "a\n\n[d0]: T0.md\n[d1]: T1.md\n[d2]: T2.md\nHeading\n===\n\nb\n", "> x\n>\n> one\n> two\n> three\n> four\n> ---\n"]) {
+      for (const lines of [2, 3, 4, 5]) {
+        const diff = windowsAgainstWhole(text, NOTE, { lines, cost: Number.POSITIVE_INFINITY });
+        if (diff) found.push(`${JSON.stringify(text.slice(0, 20))}, windows of ${lines}: ${diff}`);
+      }
+    }
+    expect(found).toEqual([]);
+  });
+
   it("opens an item begun on an empty line again as empty", () => {
     expect.hasAssertions();
     // Its content on the next lines, at the column its marker sets: opened again with a word behind the marker, the
