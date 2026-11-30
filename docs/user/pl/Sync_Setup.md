@@ -1,6 +1,6 @@
 # Konfiguracja synchronizacji
 
-Stan na: 2026-11-26
+Stan na: 2026-11-29
 
 Plainva opcjonalnie synchronizuje każdy vault z wybranym przez Ciebie magazynem — bezpośrednio z aplikacji, bez żadnej usługi pośredniczącej prowadzonej przez Plainva: Twoje dane przemieszczają się wyłącznie między Twoim komputerem a Twoim własnym kontem/serwerem. Ta strona prowadzi przez konfigurację dla każdego dostawcy.
 
@@ -56,6 +56,8 @@ Szczególny przypadek **Nextcloud**: JEDEN formularz obsługuje pliki **i** kale
 Typowe adresy serwerów (Nextcloud, Koofr, MagentaCLOUD, Storage Box i wiele innych) znajdziesz w [Zgodności synchronizacji](Sync_Compatibility.md).
 
 **Adres wskazuje na sam folder vaulta.** Wszystko poniżej należy do vaulta, więc adres o poziom za wysoko wciąga również sąsiednie foldery. W WebDAV folder jest częścią adresu serwera — aby przenieść vault później, połącz konto ponownie.
+
+Jeśli serwer pokazuje w każdym folderze każdą zmianę poniżej (zwykle Nextcloud i ownCloud bez podłączonych magazynów), a synchronizacja działa częściej niż raz na minutę, Plainva w spokojnych okresach przy wielu synchronizacjach sprawdza tylko folder vaulta zamiast wyliczać wszystkie pliki. To oszczędza transfer danych. Zmiana, której serwer w ten sposób nie pokazuje, dociera najwyżej minutę później niż zwykle. Wysyłanie i usuwanie zawsze czeka na pełne porównanie.
 
 Zmiany hasła są najpierw sprawdzane we wszystkich objętych zmianą usługach chronionych hasłem. Jeśli zapisywanie zostanie przerwane, potwierdzone zmiany zostają zachowane. Otwórz konto ponownie i wybierz **Kontynuuj zapisywanie**. Chroniona operacja pozostaje dostępna po ponownym uruchomieniu. Jeśli powiązanie konta lub dane logowania uległy zmianie, wybierz **Zweryfikuj hasło ponownie**, aby sprawdzić aktualne hasło w obecnie przypisanych usługach. Brakujące dane logowania nie są pomijane. Nowe logowanie do kalendarza jest też używane przy kolejnym otwarciu wcześniej zamkniętego vaulta.
 

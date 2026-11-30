@@ -511,6 +511,62 @@ Linux the first pass one by one paid for the cold start (11.7 s, 4.6 s the secon
 Hashing 75 attachments in Rust took 14–77 ms. That is the reading of a first index of 3 003 notes,
 the part L2 changes; parsing and writing the index are not in it.
 
+## WebDAV full listings by name (performance plan L7a, 2026-11-27)
+
+Every sync cycle lists the whole vault folder (`PROPFIND`, `Depth: infinity`, by default every 15 s). The request used to carry no body, which RFC 4918 reads as `allprop`: a server answers with every property it keeps. Nextcloud adds the content type, two ids, permissions, a size and, for folders, the tag, time and quota. The sync reads three of them (`resourcetype`, `getetag`, `getlastmodified`), so `WebDavSyncTarget.pull` now asks for those by name (`SLIM_LISTING_BODY`).
+
+**What it reads is what `allprop` gives, or the listing is asked again.** An answer is used only where every entry names its resource type in a 2xx propstat, and every file its entity tag there and its time either way (`slimAnswerComplete`). A half answer is asked again without a body in the same pull, and so is an answer that may be about the body: 400, 415, 422, 501 and a 207 that is no usable listing stop listings by name for as long as the target lives; a 500 stops them only at the second in a row; a 404 is believed only where the question without a body gets one too (a proxy that answers a PROPFIND with a body with 404 would otherwise make the vault folder "missing"). A rate limit (429), a gateway (502, 503, 504) or a lost connection fails the pull as before and leaves listings by name on; so does a 403 on a folder inside the `Depth: 1` walk, which fails as on `main` and is not asked twice. The check of the half answer is why this exists: a file without a tag drops out of the listing, and a file missing from a listing is what mirrors a deletion. `test/sync/webdav-slim-listing.test.ts` compares the two listings on six server stand-ins (with and without times, Nextcloud's extra properties, weak tags, the `Depth: 1` walk) against ten ways of answering, and runs two devices against the half answers.
+
+Measured against the in-memory stand-in (`pnpm exec tsx scripts/perf/webdav-listing-bytes.ts`, fastest of five, this machine). The time is the device's own (request, parse, map), not the server's:
+
+| Files | Stand-in | `allprop` bytes | By name bytes | Saved | `allprop` pull | By name pull |
+|---|---|---|---|---|---|---|
+| 1 000 | Nextcloud's properties | 582 705 | 355 462 | 39 % | 51 ms | 29 ms |
+| 10 000 | Nextcloud's properties | 5 877 718 | 3 589 271 | 39 % | 488 ms | 284 ms |
+| 50 000 | Nextcloud's properties | 29 563 680 | 18 114 275 | 39 % | 2 502 ms | 1 450 ms |
+| 10 000 | only what the sync reads | 3 170 124 | 3 185 427 | 0 % | 284 ms | 278 ms |
+
+A server whose vault folder has a tag is also asked for `oc:permissions` (the mount marks of L7b below); the numbers above include it. A server that already lists only these properties saves nothing (the 200 status of each propstat adds a few bytes). A real Nextcloud answer differs in detail from the stand-in's; measuring one needs a real account.
+
+## WebDAV cycles on the vault folder's tag (performance plan L7b, 2026-11-27)
+
+Where a server has shown that its folder tags follow every change below them, a cycle asks the vault folder's tag alone (`PROPFIND`, `Depth: 0`) and lists in full only when it moved, after this device wrote, and after three cycles on the tag alone or one minute (`fullListingCadence`). The maintainer's decisions of 2026-11-27 bound what this may cost: a foreign change the tag did not show arrives at most one minute later than with a full listing every cycle, measured on the wall clock and the monotonic clock alike (a clock set back counts as due), and nothing is lost on the way. The earlier promise "at most once per device and host" is withdrawn. How the trust is earned, tested again and taken back for good is in `packages/core/src/sync/webdavFolderTags.ts`; in short:
+
+- Trust rests on evidence: three clean pairs of full listings with changes, which together hold an edit, a creation, a deletion and a folder, inside folders, and a change as deep as the vault goes. In a clean pair every folder above every change carries a new tag (the ancestor test), no other folder's tag moved, and no entry carries a mount mark (`oc:permissions` with "M").
+- The evidence is kept for the server it was earned at, in the vault's sync state (`meta`, key `sync-target:webdav-folder-tags:evidence:v1:` followed by the JSON list of origin, encoded vault path and account, so no two servers, paths or accounts meet; evidence under an earlier key is not read; two spellings of the same address, such as `V%61ult` and `Vault`, keep evidence apart and each earns its own, which errs on the safe side), and survives doubts and restarts (decision of the maintainer, 2026-11-28). On top of it every session needs one clean pair of its own, two full listings in a row with or without a change; the mount marks are checked in every listing, and a vault that grows deeper than any change the server has shown right asks for a change down there. A store that cannot be read gives no shortcut; evidence that could not be stored holds for the session only. A server that behaves otherwise later is caught by the same test of every full listing: a proven contradiction empties the evidence and is kept for the whole host.
+- Only a proven contradiction is kept. A folder above a change that kept its tag in the listing is asked again on its own afterwards, with the changed entry: where it still carries the old tag and the entry is still as listed, an honest server cannot explain it, and the contradiction is stored for the host in the vault's sync state (`meta`, key `sync-target:webdav-folder-tags:refuted:v1:<origin>`). It holds across restarts and for every account and path of that vault on that host, not for another vault. Anything else is a doubt: a listing with changes right after a probe that saw the old tag (another device may have saved in between), or a folder that has moved on by the time it is asked again (a listing is not one snapshot). A doubt costs the session's clean pair; the stored evidence (below) stays, and nothing new is stored. A proven contradiction first empties the evidence, then is stored: where storing the contradiction fails, the trust stays gone for as long as the target lives, and after a restart the server has to earn it again from three clean pairs until it is proven wrong once more (a named limit). A store that cannot be read keeps the shortcut off. The trust of a session is never stored.
+- A cycle on the tag alone downloads, deletes, mirrors and writes nothing: no upload, no deletion journal, no settings (`listedNothing`). A cycle with anything to write lists in full first, as every cycle did before (`SyncWorker.writesWaiting`). The conditional writes (`If-Match`) alone would not do: a server whose view is stale checks them against that view, and a change it has not seen yet would be replaced (finding S-1 of 2026-11-27).
+
+Servers whose folder tags follow only the entries right inside a folder (Apache mod_dav, Synology), or a fixed number of levels, or PUTs only, are refuted by the first change the ancestor test covers, mostly while every cycle still lists, so they never get the shortcut. `test/sync/webdav-folder-tags.test.ts` runs nine server stand-ins in a seeded random run of 80 steps, each on two sides of the same history, one with the shortcut and one without, and compares the observing device after every step: no step differs on any kind, and the test allows at most three cycles of difference once per device for the kinds with a gap.
+
+A server that moves its folder tags only some requests after a change is not reliable in this sense and is rightly proven wrong. One corner of the clocks is a named limit: where the monotonic clock stands still while the device sleeps and the wall clock jumps back on waking, the next full listing can come one cycle late.
+
+**How often the delay can recur.** A server whose tags miss some change is proven wrong by the first full listing that shows such a change below a folder whose tag stayed: from then on it lists every cycle. A server that notices changes made past WebDAV only when a folder is listed deeply (Nextcloud external storage checked on access) and does not mark the mount is never proven wrong that way: its tags move with the scan, so each such change is a doubt. Each doubt costs the session's clean pair, and with the evidence kept the trust is back after the next one, so such a change can arrive up to one minute late again and again, as often as it happens (a test runs five in a row on stored evidence, each within the minute). Nextcloud and ownCloud mark such mounts with "M", and a marked mount keeps the shortcut off.
+
+**When it applies.** Measured with the worker itself, two devices on a stand-in with Nextcloud-like tags, 15 s between cycles, 80 cycles after a restart of the observing device with stored evidence (`test/sync/webdav-folder-tags.test.ts`, "numbers"): share of its cycles on the tag alone.
+
+| Session after a restart | Cycles on the tag alone | Full listings before the first |
+|---|---|---|
+| Idle | 72 % | 3 |
+| This device edits a note every two minutes | 61 % | 3 |
+| This device edits a note every minute | 49 % | 3 |
+| Both devices edit, each every two minutes | 61 % | 3 |
+| Both devices edit, every 30 s and every 45 s | 16 % | 5 |
+
+By interval, idle and with an edit here every two minutes (20 minutes each): 5 s 74 % and 70 %, 20 s 63 % and 48 %, 30 s 48 % and 25 %, 45 s 44 % and 30 %, 59 s 45 % and 0 %.
+
+Each own edit costs two full listings (one before the upload, one after it to learn the new tag; `getStartCursor` does not hold the cursor back for the write, since that second listing resets the mark), and every change of the other device one; where something changes nearly every cycle there is nothing to save. The shortcut does not apply at all with a sync interval of a minute or more (every cycle is then a minute after the last full listing; this includes the 5 and 15 minute settings), in a vault with content encryption (`EncryptingSyncTarget` passes none of its parts), on servers whose folder tags do not follow every change (Apache mod_dav, Synology, nginx and the like), and where a mount mark shows.
+
+Idle cycles against the stand-in with Nextcloud's properties and subtree tags, after the trust is earned (twelve cycles, `scripts/perf/webdav-listing-bytes.ts`; it replays the worker's cadence, not the worker):
+
+| Files | Requests per idle cycle | Bytes per idle cycle | A full listing by name every cycle | `allprop` every cycle (before L7a) |
+|---|---|---|---|---|
+| 1 000 | 1.25 | 89 249 | 355 462 | 582 705 |
+| 10 000 | 1.25 | 897 694 | 3 589 271 | 5 877 718 |
+| 50 000 | 1.25 | 4 528 907 | 18 114 275 | 29 563 680 |
+
+At the 15 s default and 10 000 files that is about 0.22 GB an hour instead of 0.86 GB (a listing by name every cycle) or 1.41 GB (`allprop` every cycle). The device's own time per idle cycle falls with the bytes it parses; the server's time is not measured here.
+
 ## Budgets of the performance plan (§ 4), measured 2026-11-10
 
 Core numbers from `pnpm perf:core` (10 000-note fixture, this machine, after L1); bundle numbers

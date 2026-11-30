@@ -1,6 +1,6 @@
 # Sync Setup
 
-Last updated: 2026-11-26
+Last updated: 2026-11-29
 
 Plainva optionally syncs each vault with a storage of your choice — straight from the app, with no Plainva-run service in between: your data travels exclusively between your computer and your own account/server. This page walks through the setup per provider.
 
@@ -56,6 +56,8 @@ The simplest route for self-hosted servers and most cloud storages:
 Typical server addresses (Nextcloud, Koofr, MagentaCLOUD, Storage Box and many more) are listed in [Sync Compatibility](Sync_Compatibility.md).
 
 **The address points at the vault folder itself.** Everything below it belongs to the vault, so an address one level too high pulls the neighbouring folders in as well. With WebDAV the folder is part of the server address — to move the vault later, connect the account again.
+
+If the server shows every change below each folder (usually Nextcloud and ownCloud without connected storage) and sync runs more often than once a minute, Plainva asks only about the vault folder in many syncs during quiet periods instead of listing every file. This saves data. A change the server does not show this way arrives at most a minute later than otherwise. Uploads and deletions always wait for a full comparison.
 
 Password changes are checked with every affected password-protected service first. If saving is interrupted, confirmed changes are retained. Open the account again and choose **Continue saving**. The protected operation remains available after a restart. If the account binding or credentials have changed, choose **Verify password again** to check the current password for the services now assigned to the account. Missing credentials are not skipped. A fresh calendar sign-in is also used when a previously closed vault is next opened.
 
