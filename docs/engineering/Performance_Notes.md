@@ -173,7 +173,7 @@ folder (never their own `dist/`) and reads from each built `index.html` what loa
 first picture: the entry module, every `modulepreload`, the style sheets. It gates start bytes and
 the entry file against `bundle-baseline.json` (growth up to 2 %, which absorbs a dependency's
 patch release; a smaller build passes and asks for `--update`, so the next growth is measured
-from there), prints the plan's budgets (3.5 MB start, 400 KB phone entry) as notes, and checks
+from there), prints the plan's budget for the phone's entry file (400 KB) as a note, and checks
 the `mustNotStart` rules: module families that must not be in the start files, read from the
 source maps (`packages/core/src/ai/`, `packages/ui/src/ai/`, `packages/core/src/import/adapters/`).
 Since package L5 (2026-11-25) none of the three is in the start files of either shell, and each
@@ -580,7 +580,7 @@ Tauri stand-in — a lower bound).
 | Re-reading after a save, p95 | ≤ 15 ms | 7.7–18.2 ms, median 5.5–7.0 ms (48.7 / 42.2 ms before L1) | core gate |
 | Full-text search, 50 hits (median of 6 queries) | ≤ 50 ms | 64–77 ms | core gate |
 | List every task | ≤ 100 ms (after L8) | 550–649 ms (32 046 tasks); 60 ms after L8 (2026-11-25, another machine: 484 ms before) | core gate |
-| Start bytes per shell | ≤ 3.5 MB | desktop 7.49 MB (2.33 MB gzip, 98 files), phone 7.56 MB (2.30 MB gzip, 60 files) — on main of 2026-11-11; after L5 (2026-11-25): desktop 3.98 MB (1.21 MB gzip, 7 files), phone 4.45 MB (1.33 MB gzip, 5 files); shortly after the start 2.13 / 1.38 MB | bundle gate |
+| Start bytes per shell | the state reached (the gate's baseline, growth up to 2 %; maintainer, 2026-11-30) | desktop 7.49 MB (2.33 MB gzip, 98 files), phone 7.56 MB (2.30 MB gzip, 60 files) — on main of 2026-11-11; after L5 (2026-11-25): desktop 3.98 MB (1.21 MB gzip, 7 files), phone 4.45 MB (1.33 MB gzip, 5 files); shortly after the start 2.13 / 1.38 MB; after B1b (2026-11-30): desktop 3.89 MB (1.18 MB gzip, 7 files), phone 4.09 MB (1.24 MB gzip, 5 files); shortly after the start 1.75 / 1.00 MB | bundle gate |
 | Phone entry file | ≤ 400 KB | 1 096 KB (desktop entry 93 KB); after L5: 4 KB (desktop 6 KB) — the start chunk holds the rest | bundle gate |
 | Typing latency p95, ~20 000 lines with tables | ≤ 16 ms | p95 966.2 ms, p50 57.3 ms, max 1275.6 ms over 59 keys (1963 lines, 8 tables) | browser report |
 | Search in the sidebar, typing to first hit (browser) | — | `project` 479 ms, `review meeting` 88 ms, `Müller` 102 ms, `garden` 38 ms | browser report |
@@ -1407,7 +1407,7 @@ Desktop −49 %, phone −44 %. "Shortly after" is what the shell loads once its
 doing anything and the AI switched off (the parts loaded ahead while it idles, and the language's locale file with the English one: they load before the first
 picture, but `index.html` does not name them, so the start bytes leave them out) — measured by the gate since the review of L5, so a
 saving that only moved bytes to a moment later shows as that. The three `mustNotStart` rules hold for the start and
-for that moment, in both shells. Both shells are still over the plan's 3.5 MB: what is left is listed at the end.
+for that moment, in both shells.
 
 **One start chunk.** What the start loads statically was spread over 262 (desktop) and 368 (phone) small chunks
 — whatever other parts shared with it. `scripts/vite/startChunk.mjs` computes the static closure of the shell's
@@ -1556,7 +1556,7 @@ with why skipping it is safe, and fails on a new one. `barrelImports.test.ts` ho
 fails where the plugin's target is another declaration than the entry's. The gate fails when a source module stands
 in more than one chunk of a build (it would run twice, with two copies of its state).
 
-**What is left over the budget.** Measured from the source maps of the start files (source characters, not bytes):
+**What the start holds.** Measured from the source maps of the start files (source characters, not bytes):
 on both shells React (~560 KB), the core's vault, index and query service, YAML and zod (frontmatter), the encrypted
 workspace (~420–660 KB, still reached through `encryptedRemoteGate.ts` at the vault's open on the desktop and
 through the workspace lock of the phone's widgets), the sync's folder identities (`syncStateBinding.ts` reads them
@@ -1565,9 +1565,7 @@ from the target modules) and the PIM cache; on the desktop the mail module's tex
 the note editor is part of the start by design (a note is one of the three screens that stay), with CodeMirror, its
 Markdown and the embedded HTML/CSS/JavaScript grammars; `@codemirror/merge` and parse5 are out of its start since
 the review round (the suggestion mode loads its word diff with the mode; the attachment MIME table and the base64
-helpers stand apart from the mail text). The next steps, after the vault's close path of B2: the workspace's
-document hashing apart from its signing, the folder identities apart from the targets, the workspace lock and status
-apart from the workspace's runtime on the phone.
+helpers stand apart from the mail text).
 
 ## Start bundle, second pass (B1b), 2026-11-27
 

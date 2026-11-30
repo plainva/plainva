@@ -1,11 +1,7 @@
 {
   "growth": 0.02,
   "budgets": {
-    "desktop": {
-      "startBytes": 3500000
-    },
     "mobile": {
-      "startBytes": 3500000,
       "entryBytes": 400000
     }
   },
@@ -34,21 +30,21 @@
   ],
   "shells": {
     "desktop": {
-      "startBytes": 3891051,
-      "startGzipBytes": 1182665,
+      "startBytes": 3891628,
+      "startGzipBytes": 1183149,
       "entryBytes": 5419,
-      "afterStartBytes": 1753318,
-      "afterStartGzipBytes": 562520
+      "afterStartBytes": 1754640,
+      "afterStartGzipBytes": 562804
     },
     "mobile": {
-      "startBytes": 4093424,
-      "startGzipBytes": 1238868,
+      "startBytes": 4094218,
+      "startGzipBytes": 1239159,
       "entryBytes": 4460,
-      "afterStartBytes": 1002222,
-      "afterStartGzipBytes": 337573
+      "afterStartBytes": 1002209,
+      "afterStartGzipBytes": 337550
     }
   },
-  "recorded": "2026-11-29",
+  "recorded": "2026-11-30",
   "mustStart": [
     {
       "family": "npm:@codemirror/view",

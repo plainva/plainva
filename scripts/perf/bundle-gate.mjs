@@ -217,7 +217,7 @@ for (const shell of Object.keys(SHELLS)) {
   }
   const budget = baseline.budgets?.[shell] ?? {};
   console.log(`  ${shell}: start ${mb(now.startBytes)} (${mb(now.startGzipBytes)} gzip) in ${now.files.length} files, entry ${kb(now.entryBytes)}`);
-  console.log(`    baseline start ${mb(was.startBytes)}, entry ${kb(was.entryBytes)}; budget start ${budget.startBytes ? mb(budget.startBytes) : "-"}, entry ${budget.entryBytes ? kb(budget.entryBytes) : "-"}`);
+  console.log(`    baseline start ${mb(was.startBytes)}, entry ${kb(was.entryBytes)}; budget entry ${budget.entryBytes ? kb(budget.entryBytes) : "-"}`);
   const after = now.afterStart;
   if (after) {
     console.log(`    shortly after the start, nobody doing anything: ${mb(after.afterBytes)} (${mb(after.afterGzipBytes)} gzip) in ${after.files.length} files — together ${mb(now.startBytes + after.afterBytes)}`);
