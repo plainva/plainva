@@ -30,7 +30,7 @@ MP = "src/markdown-parser.ts"
 IB = "src/inlineParseBudget.ts"
 # The comparison of windows against the note read whole, first without the forms of the calibration (minutes each);
 # a mutation the quick comparison lets live is run against the whole file. The first red ends the run.
-STAGE = ["test/block-stage.test.ts::windows of|thousands of words|reads on behind|six items", "test/block-stage.test.ts"]
+STAGE = ["test/block-stage.test.ts::windows of|thousands of words|reads on behind|six items|empty line|interrupting", "test/block-stage.test.ts"]
 
 # id: (package root, file, old, new, tests, what it breaks)
 M = {
@@ -71,6 +71,7 @@ M = {
     "BS28": (CORE, BS, "      if (text.charCodeAt(lineStarts[index]) === 0xfeff) return false;\n", "", STAGE, "a line that begins with U+FEFF taken for clean: read from there, the parser drops it"),
     "BS29": (CORE, BS, "  if (quotesOpenedBy(first) !== quotes) return null;", "  if (quoteMarks(first) !== quotes) return null;", STAGE, "a leaf's first line counted its quotes to the first list marker: a table deep in items never cut"),
     "BS30": (CORE, BS, "const REJECTIONS_A_WINDOW = 32;", "const REJECTIONS_A_WINDOW = 1e9;", ["test/inline-parse-budget.test.ts::where a reader would not expect one"], "a window that tries every cut its check turns down: quadratic"),
+    "BS31": (CORE, BS, "      const closing = openToItsEnd ? ends + 1 : token.from < lineStarts[ends] ? ends : -1;", "      const closing = ends + 1;", STAGE, "a container that ends within its last line taken to end at the line behind: that line no longer interrupts"),
     "BS25": (CORE, BS, "const ok = again !== null && sameFrom(lineStarts[cut], checkTokens, again.tokens, leaf) && sameLines(cut, again);", "const ok = true;", STAGE, "the parser's check off: survives where every rule is exact"),
     # The note's budget over the parser's blocks (`inlineParseBudget.ts`).
     "T1": (CORE, IB, "  if (behind(again, from) === behind(read, 0)) return ranTo;", "  if (behind(again, from) === behind(read, 0)) return end;", ["test/inline-parse-budget.test.ts"], "a line a table read as written takes into its paragraph left out of the run"),
@@ -112,13 +113,14 @@ def run(mid: str) -> None:
         return
     restore = lambda *_: target.write_bytes(original)
     previous = signal.signal(signal.SIGINT, lambda *_: (restore(), sys.exit(130)))
+    previous_term = signal.signal(signal.SIGTERM, lambda *_: (restore(), sys.exit(143)))
     results = []
     try:
         target.write_text(source.replace(old, new))
         for test in tests:
             file, _, name = test.partition("::")
             cmd = ["npx", "vitest", "run", file, "--bail=1"] + (["-t", name] if name else [])
-            p = subprocess.run(cmd, cwd=RUNS_FROM[root], capture_output=True, text=True, timeout=1500)
+            p = subprocess.run(cmd, cwd=RUNS_FROM[root], capture_output=True, text=True, timeout=420)
             out = re.sub(r"\x1b\[[0-9;]*m", "", p.stdout + p.stderr)
             m = re.search(r"Tests\s+(.*)", out)
             results.append(f"{test}: {'RED' if p.returncode else 'green'} ({m.group(1).strip() if m else out[-160:].strip()})")
@@ -129,6 +131,7 @@ def run(mid: str) -> None:
     finally:
         restore()
         signal.signal(signal.SIGINT, previous)
+        signal.signal(signal.SIGTERM, previous_term)
     same = target.read_bytes() == original
     print(f"{mid}: {' | '.join(results)} | restored={same} | {what}", flush=True)
 

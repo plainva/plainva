@@ -444,7 +444,10 @@ function scanTime(text: string): { with: number; without: number } {
     }
     return fastest;
   };
-  return { with: best(() => overBudgetInlineRanges(text)), without: best(() => overBudgetInlineRanges(text, undefined, WITHOUT_NOTES)) };
+  // Without the note's budget the scan is forced (an observer): under the bound of `mayReachABudget` it would not run at
+  // all, and the note's weighing would be held to nothing. Both read the parser's blocks of the same text once
+  // (`noteBlocksOf` keeps them): what is compared is what the note's budget does on top of the scan.
+  return { with: best(() => overBudgetInlineRanges(text)), without: best(() => overBudgetInlineRanges(text, {}, WITHOUT_NOTES)) };
 }
 /** How much longer the scan with the note's budget may take than without it: the weighing reads every character once more. */
 const SCAN_FACTOR = 3;

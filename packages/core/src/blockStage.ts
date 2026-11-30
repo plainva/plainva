@@ -873,7 +873,13 @@ function lineStates(text: string, lineStarts: readonly number[], first: number, 
     if (container !== undefined && token.from > lineStarts[first]) states[lineIndex(token.from) - first].opensContainer = true;
     if (container !== undefined && token.to < (last < lineStarts.length ? lineStarts[last] : text.length)) {
       const ends = lineIndex(Math.max(token.from, token.to - 1));
-      if (ends + 1 < last) states[ends + 1 - first].closesContainer = true;
+      // Open to the end of its last line, the next line does not go on with it. Ended within its last line — where an
+      // item or a quote of that line begins, `> 4.` behind `> * 1. > 1.` — that line itself did not: it is the one that
+      // does not go on with every container of the line before.
+      const lineEnd = ends + 1 < lineStarts.length ? lineStarts[ends + 1] : text.length;
+      const openToItsEnd = /^[ \t]*(?:\r\n|\r|\n)?$/.test(text.slice(token.to, lineEnd));
+      const closing = openToItsEnd ? ends + 1 : token.from < lineStarts[ends] ? ends : -1;
+      if (closing > first && closing < last) states[closing - first].closesContainer = true;
     }
     if (token.type === "listItemPrefix" || (container === undefined && !ACROSS.has(token.type))) continue;
     // The lines whose start the token stands across: behind the line it begins on, up to the one it ends on.

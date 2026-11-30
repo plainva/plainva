@@ -87,6 +87,35 @@ describe("the block stage: windows against the note read whole", () => {
     expect(found.slice(0, 3)).toEqual([]);
   }, 600_000);
 
+  it("takes a line that opens a quote while a paragraph is open for interrupting, where containers end within the line before", () => {
+    expect.hasAssertions();
+    // The performance workflow's search (seed 485553, note 900): `> 4.` ends the items and quotes of `> * 1. > 1.`
+    // within its own line, and the line behind it goes on with every container of `> 4.` and opens a quote while its
+    // paragraph is open — the parser reads `5. item` there as text. Those containers were taken to end on the line
+    // behind, which then counted as not interrupting, and a cut there was replayed behind a blank line, as a list.
+    const note = "# T\n\n1. > * 1. > 1. item\n   >      > 2. item\n   >      > 3. item\n     > 4. item\n" + Array.from({ length: 5 }, (_, i) => `   >      > ${i + 5}. item`).join("\n") + "\n\nafter\n";
+    const found: string[] = [];
+    for (const reading of [NOTE, READER]) for (const lines of [2, 3, 5, 8, 13]) {
+      const diff = windowsAgainstWhole(note, reading, { lines, cost: Number.POSITIVE_INFINITY });
+      if (diff) found.push(`windows of ${lines}: ${diff}`);
+    }
+    expect(found).toEqual([]);
+  });
+
+  it("opens an item begun on an empty line again as empty", () => {
+    expect.hasAssertions();
+    // Its content on the next lines, at the column its marker sets: opened again with a word behind the marker, the
+    // item's column is another, and every cut behind it was turned down.
+    const lines = (prefix: string) => Array.from({ length: 12 }, (_, i) => `${prefix}line ${i} [[A]]`).join("\n");
+    const notes = [`# T\n\n-\n${lines("  ")}\n\nafter`, `# T\n\n1.\n${lines("   ")}\n\nafter`, `# T\n\n> -\n${lines(">   ")}\n\nafter`, `# T\n\n- a\n-\n${lines("  ")}\n- b\n\nafter`, `# T\n\n-\n\n${lines("  ")}\n\nafter`];
+    const found: string[] = [];
+    for (const text of notes) for (const lines of [2, 3, 4, 5]) {
+      const diff = windowsAgainstWhole(text, NOTE, { lines, cost: Number.POSITIVE_INFINITY });
+      if (diff) found.push(`${JSON.stringify(text.slice(5, 20))}, windows of ${lines}: ${diff}`);
+    }
+    expect(found).toEqual([]);
+  });
+
   it("reads a table six items and quotes deep to its end, in the product's windows", () => {
     expect.hasAssertions();
     // The table budget's hunt of seed 956860: a note of one table whose header line opens its items and quotes in turn
