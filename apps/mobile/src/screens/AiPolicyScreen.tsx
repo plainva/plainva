@@ -35,6 +35,7 @@ import { MobileRoutinesSection } from "../components/MobileRoutinesSection";
 import { currentMobileAiPolicy, getMobileAiSession } from "../services/ai/mobileAi";
 import { mActions, mPrompt, mSelect, mTargets } from "../services/mobileDialogs";
 import type { MobileVault } from "../services/vaultService";
+import { errorText } from "@plainva/ui";
 
 /**
  * Settings → AI & automation on the phone, VAULT world (plan KI-Harness §13.2):
@@ -101,7 +102,7 @@ export function AiPolicyScreen({
       window.dispatchEvent(new CustomEvent("m-ai-policy-changed"));
       toast.success(t("ai.policy.saved"));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorText(error));
       void load();
     }
   };

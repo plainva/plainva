@@ -8,6 +8,7 @@ import { isLegacyTableQuote } from "@plainva/core/workspace";
 import type { CommentThread } from "@plainva/ui";
 import type { CommentThreadAi } from "@plainva/ui/ai";
 import { CommentAiPending, CommentProvenance, CommentDeliveryState, CommentDecisionConflict, anchorDisplayLabel, authorInitials, Button, buildCommentThreads, CommentBody as SharedCommentBody, CommentCardHead, commentAuthorLabel, composerNames, askDiscard, EmptyState, groupSuggestionRounds, ICON, IconButton, isMachineAuthorId, isCommentThreadOpen, MentionTextArea, namesWithAi, PropertySuggestionDiff, Segmented, SuggestionDiff, toAnchorDisplayHint, toast, useDiscardGuard, type SuggestedProperty } from "@plainva/ui";
+import { errorText } from "@plainva/ui";
 
 /** A top-level comment with the replies hanging off it, in posting order. */
 
@@ -281,7 +282,7 @@ export function WorkspaceCommentsColumn({
       // A refused post used to be an unhandled rejection: the draft stayed and
       // nothing said why (finding 2026-09-03, K6). The draft still stays - it
       // is the person's text - but the reason is now on screen.
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorText(error));
     } finally {
       setBusy(false);
     }

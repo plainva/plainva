@@ -23,7 +23,6 @@ import {
   createWorkspaceRecoveryPackage,
   deserializePersonalWorkspaceRuntime,
   wipeWorkspaceRuntimeSecrets,
-  initializePersonalWorkspaceMigration,
   personalWorkspaceRuntime,
   workspaceDocumentHash,
   loadWorkspacePairingApproval,
@@ -72,6 +71,24 @@ import { WorkspaceQuarantineService, type QuarantineRetryOutcome, type Quarantin
 import type { MobileVault } from "./vaultService";
 import { Capacitor } from "@capacitor/core";
 import { secureCredentialStore } from "../platform/secureStore";
+import { loadPart } from "@plainva/ui/partLoad";
+
+/**
+ * The migration of a vault into its encrypted workspace and its worker (about 240 KB) load when a setup is activated
+ * or resumed — a step the person takes —, not with the workspace lock the start reads (package B1b). A load that fails
+ * or hangs fails the migration step: the runtime the activation stored before it stays, the setup is left
+ * `setup-incomplete`, and the step can be resumed — as when the migration itself fails.
+ */
+async function runWorkspaceMigration(
+  ...args: Parameters<typeof import("@plainva/core/workspace").initializePersonalWorkspaceMigration>
+): ReturnType<typeof import("@plainva/core/workspace").initializePersonalWorkspaceMigration> {
+  // Bounded (`loadPart`); the destructuring form lets the build point the import at the defining module.
+  const initializePersonalWorkspaceMigration = await loadPart(async () => {
+    const { initializePersonalWorkspaceMigration } = await import("@plainva/core/workspace");
+    return initializePersonalWorkspaceMigration;
+  });
+  return initializePersonalWorkspaceMigration(...args);
+}
 
 export interface MobileWorkspaceStatus {
   version: 1;
@@ -178,7 +195,7 @@ export async function persistMobileWorkspaceRuntime(vaultId: string, runtime: Pe
   await Preferences.remove({ key: leavingKey(vaultId) });
   await secureCredentialStore.writeSecret(runtimeKey(vaultId), serializePersonalWorkspaceRuntime(runtime));
   cache.set(vaultId, runtime); locked.delete(vaultId);
-  await saveStatus(vaultId, { version: 1, workspaceId: runtime.workspaceId, fingerprint: runtime.genesis ? (await import("@plainva/core/workspace")).workspaceDocumentHash(runtime.genesis) : "", deviceName: runtime.device.publicIdentity.displayName, phase: "active", lastError: null });
+  await saveStatus(vaultId, { version: 1, workspaceId: runtime.workspaceId, fingerprint: runtime.genesis ? (await loadPart(() => import("@plainva/core/workspace"))).workspaceDocumentHash(runtime.genesis) : "", deviceName: runtime.device.publicIdentity.displayName, phase: "active", lastError: null });
 }
 
 /**
@@ -302,7 +319,7 @@ export async function activatePreparedMobileWorkspace(input: {
   }
   await persistMobileWorkspaceRuntime(input.vaultId, draft.runtime);
   try {
-    const migration = await initializePersonalWorkspaceMigration({
+    const migration = await runWorkspaceMigration({
       store: input.store,
       state: input.state,
       vault: input.vault,
@@ -349,7 +366,7 @@ export async function resumeMobileWorkspaceSetup(input: {
   if (!runtime) throw new Error("workspace-key-bundle-missing");
   const recoveryConfirmedAt = status.recoveryConfirmedAt ?? new Date(0).toISOString();
   try {
-    const migration = await initializePersonalWorkspaceMigration({
+    const migration = await runWorkspaceMigration({
       store: input.store,
       state: input.state,
       vault: input.vault,
@@ -1125,7 +1142,7 @@ export async function lockMobileWorkspace(vaultId: string): Promise<void> {
 
 export async function unlockMobileWorkspace(vaultId: string): Promise<PersonalWorkspaceRuntime | null> {
   locked.delete(vaultId); const runtime = await loadMobileWorkspaceRuntime(vaultId);
-  if (runtime) await saveStatus(vaultId, { version: 1, workspaceId: runtime.workspaceId, fingerprint: (await import("@plainva/core/workspace")).workspaceDocumentHash(runtime.genesis), deviceName: runtime.device.publicIdentity.displayName, phase: "active", lastError: null });
+  if (runtime) await saveStatus(vaultId, { version: 1, workspaceId: runtime.workspaceId, fingerprint: (await loadPart(() => import("@plainva/core/workspace"))).workspaceDocumentHash(runtime.genesis), deviceName: runtime.device.publicIdentity.displayName, phase: "active", lastError: null });
   return runtime;
 }
 

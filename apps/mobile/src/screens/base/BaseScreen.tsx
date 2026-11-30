@@ -129,6 +129,7 @@ import { createPimEvent, listPimAccounts, listPimCalendars } from "../../service
 import { buildEntryPeek } from "./entryPeek";
 import { EntryPeekSheet } from "./EntryPeekSheet";
 import { ChoiceMark } from "../../components/ChoiceMark";
+import { loadPart } from "@plainva/ui/partLoad";
 
 type Row = Record<string, any>;
 
@@ -1062,7 +1063,7 @@ export function BaseScreen({
         await vaultOps.duplicateNote(vault, p);
         requery(config, viewIndex);
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(errorText(e));
       }
     },
     [vault, config, viewIndex, requery],
@@ -1073,7 +1074,7 @@ export function BaseScreen({
       // The shared cascade flow: an entry can be a relation target, and the
       // large-deletion prompts must behave as they do everywhere else.
       const done = await confirmDeleteFile(vault, p, title, t).catch((e: unknown) => {
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(errorText(e));
         return false;
       });
       if (done) {
@@ -1202,7 +1203,7 @@ export function BaseScreen({
         rowSel.clear();
         setPeekPath((cur) => (cur && deleted.includes(cur) ? null : cur));
       },
-      onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+      onError: (e) => toast.error(errorText(e)),
     });
   }, [rowSel, vault, config, viewIndex, requery, t]);
 
@@ -1343,7 +1344,7 @@ export function BaseScreen({
         if (res.anchored) syncSoon();
         if (loaded) requery(loaded.config, viewIndex);
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : t("pim.eventWriteFailed"));
+        toast.error(e instanceof Error ? errorText(e) : t("pim.eventWriteFailed"));
       }
     },
     [entryDateOf, vault, t, loaded, requery, viewIndex],
@@ -1356,7 +1357,7 @@ export function BaseScreen({
   useEffect(() => {
     if (render !== "graph" || !vault.queryService) return;
     let stale = false;
-    void import("@plainva/core").then(({ GraphService }) =>
+    void loadPart(() => import("@plainva/core")).then(({ GraphService }) =>
       new GraphService(vault.queryService!.db).loadGraph().then((g) => {
         if (!stale) setVaultGraph(g);
       }),

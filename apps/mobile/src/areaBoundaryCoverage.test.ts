@@ -160,3 +160,33 @@ describe("every surface of the phone is an area of its own", () => {
     expect(inside(spans, src.lastIndexOf("renderTable()")), "the table view").toBe(true);
   });
 });
+
+/**
+ * A React root of its own (`createRoot`, a block inside the editor) sees no boundary of the app around it: any error
+ * of what it draws — a load failure or a bug — stays in the block only if the root draws an `AreaBoundary` (review of
+ * B1b, round 2, H-7). The shells' entries draw the app-wide boundary and are left out.
+ */
+describe("every React root of its own draws a boundary", () => {
+  it("each root.render of a file that makes a root starts below an AreaBoundary, in both shells", () => {
+    expect.hasAssertions();
+    const root = resolve(__dirname, "../../..");
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) {
+          if (name !== "node_modules" && name !== "e2e") walk(path);
+        } else if (/\.tsx$/.test(name) && !/\.test\.tsx$/.test(name)) files.push(path);
+      }
+    };
+    walk(join(root, "apps/desktop/src"));
+    walk(join(root, "apps/mobile/src"));
+    const roots = files.filter((file) => !/\/main\.tsx$/.test(file) && /\bcreateRoot\(/.test(readFileSync(file, "utf8")));
+    expect(roots.length).toBeGreaterThanOrEqual(3);
+    const bare = roots.filter((file) => {
+      const text = readFileSync(file, "utf8");
+      return [...text.matchAll(/\broot\.render\(/g)].some((match) => !/^\s*(?:<I18nextProvider[^>]*>\s*(?:\{\/\*[\s\S]*?\*\/\}\s*)?)?<AreaBoundary\b/.test(text.slice(match.index! + match[0].length)));
+    });
+    expect(bare.map((file) => relative(root, file))).toEqual([]);
+  });
+});

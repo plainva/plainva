@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { buildNoteEmbedCoreExtension } from '@plainva/ui';
+import { AreaBoundary, buildNoteEmbedCoreExtension } from '@plainva/ui';
 import { I18nextProvider } from 'react-i18next';
 import { VaultContext } from '../contexts/VaultContext';
 import { EmbeddedNote } from './MarkdownReader';
@@ -22,14 +22,17 @@ export function noteEmbedPlugin(contextProps: any, hideSyntax: boolean) {
         const root = createRoot(container);
         root.render(
           <I18nextProvider i18n={contextProps.i18n}>
-            <VaultContext.Provider value={contextProps.vaultContext}>
-              <EmbeddedNote
-                depth={0}
-                target={target}
-                onOpenPath={contextProps.onOpenPath}
-                hostPath={contextProps.hostPath}
-              />
-            </VaultContext.Provider>
+            {/* A root of its own sees no boundary of the editor: any error of the embed stays in the embed. */}
+            <AreaBoundary area="block:noteEmbed" size="section">
+              <VaultContext.Provider value={contextProps.vaultContext}>
+                <EmbeddedNote
+                  depth={0}
+                  target={target}
+                  onOpenPath={contextProps.onOpenPath}
+                  hostPath={contextProps.hostPath}
+                />
+              </VaultContext.Provider>
+            </AreaBoundary>
           </I18nextProvider>
         );
         return () => queueMicrotask(() => root.unmount());

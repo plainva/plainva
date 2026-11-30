@@ -935,7 +935,7 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
         refresh();
         return;
       }
-      if (out.kind === "duplicate") toast.error(out.error instanceof Error ? out.error.message : String(out.error));
+      if (out.kind === "duplicate") toast.error(errorText(out.error));
       const moved = !!moveTo && (moveTo.accountId !== e.accountId || moveTo.calendarId !== e.calendarId);
       const followed = out.blockers.followed;
       const n = followed.length;
@@ -1261,7 +1261,7 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
       try {
         await submitEventForm(timedForm(qc.dayKey, qc.startMin, qc.endMin, { ...v, title }));
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(errorText(e));
       }
     },
     [quickCreate, submitEventForm, timedForm, t]
@@ -1379,7 +1379,7 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
         if (out.kind === "conflict") {
           toast.info(t("pim.eventConflict", { defaultValue: "Der Termin wurde extern geändert — Ansicht aktualisiert." }));
         } else {
-          if (out.kind === "duplicate") toast.error(out.error instanceof Error ? out.error.message : String(out.error));
+          if (out.kind === "duplicate") toast.error(errorText(out.error));
         }
         refreshAfterWrite();
       } catch (error) {
@@ -1589,7 +1589,7 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
           })
         );
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : String(err));
+        toast.error(errorText(err));
       }
     },
     [vaultPath, t, i18n.language]
@@ -2586,7 +2586,7 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
           onSetColor={canEditEvent(peekEvent) ? (hex) => void setEventColor(peekEvent, hex) : undefined}
           onRespond={
             peekEvent.selfResponse
-              ? (r) => void respondToEventAs(peekEvent, r).catch((err) => toast.error(err instanceof Error ? err.message : String(err)))
+              ? (r) => void respondToEventAs(peekEvent, r).catch((err) => toast.error(errorText(err)))
               : undefined
           }
           onBlock={writableAnyCount > 1 ? () => { setPeekEvent(null); setBlockEvent(peekEvent); } : undefined}
@@ -2605,7 +2605,7 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
           onSetColor={canEditEvent(ctxMenu.event) ? (hex) => void setEventColor(ctxMenu.event, hex) : undefined}
           onRespond={
             ctxMenu.event.selfResponse
-              ? (r) => void respondToEventAs(ctxMenu.event, r).catch((err) => toast.error(err instanceof Error ? err.message : String(err)))
+              ? (r) => void respondToEventAs(ctxMenu.event, r).catch((err) => toast.error(errorText(err)))
               : undefined
           }
           onBlock={writableAnyCount > 1 ? () => setBlockEvent(ctxMenu.event) : undefined}

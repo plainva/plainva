@@ -65,6 +65,7 @@ import { MAIL_CHANGED_EVENT, mailVaultId } from "../services/mail/mailRuntime";
 import type { MobileVault } from "../services/vaultService";
 import { createStandardTaskDatabase } from "../services/taskDatabaseCreate";
 import { useTaskDatabaseSetting } from "../hooks/useTaskDatabaseSetting";
+import { errorText } from "@plainva/ui";
 
 /**
  * One service of ONE account (plan "Verbinden", V3 - level 3), the phone's
@@ -120,7 +121,7 @@ export function AccountServiceScreen({
   const toggle = (on: boolean) => {
     if (!card?.recordVaultId) return;
     setBusy(true);
-    void setMobileServiceOff(card.recordVaultId, card, service, !on).then(reload).catch((e) => toast.error(String(e))).finally(() => setBusy(false));
+    void setMobileServiceOff(card.recordVaultId, card, service, !on).then(reload).catch((e) => toast.error(errorText(e))).finally(() => setBusy(false));
   };
   const Icon = service === "files" ? Cloud : service === "calendar" ? CalendarDays : Mail;
   if (missing) return null;
@@ -219,7 +220,7 @@ function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: MobileVault
         if (!(await folderPickAllowed(vaultId, stored))) return;
         setFolderPick(stored);
       })
-      .catch((error) => toast.warning(String(error)))
+      .catch((error) => toast.warning(errorText(error)))
       .finally(() => setBusy(false));
   };
   const state = !on ? t("cloudAccounts.syncStateOff") : paused ? t("cloudAccounts.syncStatePaused") : active ? syncStateLabel(status, t) : t("cloudAccounts.syncStateIdle");
@@ -280,7 +281,7 @@ function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: MobileVault
           onClose={() => setFolderPick(null)}
           onPick={(path) => {
             setFolderPick(null);
-            void changeRemoteFolder(vault, path).then(reload).catch((e) => { if (!isStepNoticeError(e)) toast.warning(String(e)); });
+            void changeRemoteFolder(vault, path).then(reload).catch((e) => { if (!isStepNoticeError(e)) toast.warning(errorText(e)); });
           }}
         />
         </AreaBoundary>

@@ -1,6 +1,7 @@
 import { disable as autostartDisable, enable as autostartEnable, isEnabled as autostartIsEnabled } from "@tauri-apps/plugin-autostart";
 import { invoke } from "@tauri-apps/api/core";
 import i18n from "@plainva/ui/i18n";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Running in the background (S11c).
@@ -59,7 +60,7 @@ export async function onTrayJournal(handler: () => void): Promise<() => void> {
  */
 async function listenToTray(event: string, handler: () => void): Promise<() => void> {
   try {
-    const { listen } = await import("@tauri-apps/api/event");
+    const { listen } = await loadPart(() => import("@tauri-apps/api/event"));
     const unlisten = await listen(event, () => handler());
     return () => {
       try {

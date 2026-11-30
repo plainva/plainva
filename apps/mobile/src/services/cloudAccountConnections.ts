@@ -4,6 +4,7 @@ import type { AccountCard } from "./cloudAccountCards";
 import { loadCloudAccounts, saveCloudAccounts } from "./cloudAccountsStore";
 import { startConnectQueue } from "./connectQueue";
 import { getActiveVaultEntry } from "./vaultRegistry";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /** A legacy derived card is made explicit using its subsystem bindings,
  * never by merging it with another card that happens to have the same label. */
@@ -31,7 +32,7 @@ export async function startAccountService(card: AccountCard, service: CloudServi
   // asked for on the mail screen, bound to this card (E5).
   if (card.family === "google" || card.family === "microsoft") {
     // Loaded when asked: the sign-in pulls the sync and calendar services in.
-    const { beginMobileSignIn, deviceAccess } = await import("./accountSignIn");
+    const { beginMobileSignIn, deviceAccess } = await loadPart(() => import("./accountSignIn"));
     const access = await deviceAccess(card.family, vault.id);
     const mailByPassword = card.family === "google" && service === "mail" && access.ok && !access.access.mail;
     if (!mailByPassword) {
@@ -61,5 +62,5 @@ export async function bindMailToConnection(context: ServiceConnectionContext | u
   if ((await loadCloudAccounts(context.vaultId)).find(r => r.id === record.id)?.services.mail?.mailAccountId !== bindingId) throw new ServiceConnectionError("storageFailed");
   // The mailbox Google refused gives way to the app-password one (E7), with
   // everything the person set on it; filed mails stay notes (review finding 1).
-  if (replacing) await (await import("./mail/mailRuntime")).replaceMobileMailbox(current, bindingId);
+  if (replacing) await (await loadPart(() => import("./mail/mailRuntime"))).replaceMobileMailbox(current, bindingId);
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { getMobileSettings, updateMobileSettings } from "../services/mobileSettings";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The vault's "Checkboxes with a time" switch (Sammelplan § 3.145 no. 1, E3) for
@@ -19,7 +20,7 @@ export function useCheckboxReminders(): { on: boolean; onChange: (on: boolean) =
   const onChange = useCallback((next: boolean) => {
     setOn(next);
     void updateMobileSettings({ remindCheckboxes: next })
-      .then(() => import("../services/reminderScheduler").then((m) => m.rescheduleReminders()))
+      .then(() => loadPart(() => import("../services/reminderScheduler")).then((m) => m.rescheduleReminders()))
       .catch(() => undefined);
   }, []);
   return { on, onChange };

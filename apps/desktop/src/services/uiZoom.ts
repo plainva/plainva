@@ -1,5 +1,6 @@
 import { getSettingsStore } from "./settingsStore";
 import { notifyAppearanceChanged } from "./appearanceSync";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Whole-UI zoom (issue #5 follow-up, a11y): scales EVERYTHING — chrome,
@@ -21,7 +22,7 @@ export function clampUiZoom(v: unknown): number {
 }
 
 async function applyZoom(percent: number): Promise<void> {
-  const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+  const { getCurrentWebviewWindow } = await loadPart(() => import("@tauri-apps/api/webviewWindow"));
   await getCurrentWebviewWindow().setZoom(clampUiZoom(percent) / 100);
 }
 

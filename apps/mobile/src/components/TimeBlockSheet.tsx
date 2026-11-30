@@ -4,6 +4,7 @@ import { Banner, Button, minutesToTime, Segmented, type TaskBlockValues, TextInp
 import { SheetGrip } from "./SheetGrip";
 import { useSheetGuard } from "../hooks/useSheetGuard";
 import { mSelect } from "../services/mobileDialogs";
+import { errorText } from "@plainva/ui";
 
 /**
  * "Block time" for a task on the phone (S24) — the mobile shape of the desktop
@@ -70,7 +71,7 @@ export function TimeBlockSheet({
     setBusy(true);
     setError(null);
     void onSubmit({ dayKey, startTime, durationMinutes }, calendarKey).catch((e: unknown) => {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       setBusy(false);
     });
   };

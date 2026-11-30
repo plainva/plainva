@@ -3,7 +3,7 @@ import { confirmedAccessOf, sameStoredValue, withOwnConfirmedAccess, CONFIRMED_A
 import i18n from "@plainva/ui/i18n";
 import type { TaskListRuntime } from "@plainva/ui";
 // The targets load when a calendar is built or checked (performance plan L5).
-const pimTargets = () => import("./pimTargets");
+const pimTargets = () => loadPart(() => import("./pimTargets"));
 import {
   type IPimTarget,
   type PimAccountRow,
@@ -78,6 +78,7 @@ import {
   startPimRuntime,
   stopPim,
 } from "./pimRuntime";
+import { loadPart } from "@plainva/ui/partLoad";
 
 export {
   getPimCache,
@@ -135,11 +136,11 @@ export async function startPim(vault: MobileVault): Promise<void> {
   wirePendingEventWrites();
   // A sign-in "Remove account" could not delete is tried again first, as on
   // the desktop: it must be gone before anything reads the vault's sign-ins.
-  const { settleOwedAccountSignIns } = await import("../accountBroker");
+  const { settleOwedAccountSignIns } = await loadPart(() => import("../accountBroker"));
   await settleOwedAccountSignIns(vault.vaultId).catch((e) => console.error("[pim] deleting owed sign-ins failed", e));
   // A calendar or mailbox that still signs in on its own hands that sign-in
   // to its card before the calendar starts (account sign-in plan K2).
-  const { migrateVaultGrants } = await import("../accountGrantMigration");
+  const { migrateVaultGrants } = await loadPart(() => import("../accountGrantMigration"));
   await migrateVaultGrants(vault.vaultId).catch((e) => console.error("[pim] moving sign-ins to their accounts failed", e));
   await startPimRuntime(vault, {
     buildTarget: buildTargetFor,
@@ -157,7 +158,7 @@ export async function startPim(vault: MobileVault): Promise<void> {
     onDeviceChanged: () => logDiagnostic("device", "store changed, cycle requested"),
   });
   // A calendar switched off for the vault on another device stands still here too (E3).
-  const { applyCalendarSwitches } = await import("../serviceSwitches");
+  const { applyCalendarSwitches } = await loadPart(() => import("../serviceSwitches"));
   await applyCalendarSwitches(vault.vaultId).catch(() => undefined);
   // Rows of older builds learn their address, then empty duplicates of one
   // Nextcloud go (GitHub issue 174). Not in the connect lane: a restart after an import
@@ -680,7 +681,7 @@ async function retireRemovedCalDavSecret(vaultId: string, accountId: string): Pr
   const url = creds?.kind === "caldav" ? creds.url : typeof row.config.url === "string" ? row.config.url : "";
   const user = creds?.kind === "caldav" ? creds.user : typeof row.config.user === "string" ? row.config.user : "";
   if (!url || !user) return;
-  const { retireCalDavSecret } = await import("../mobileSecretsPort");
+  const { retireCalDavSecret } = await loadPart(() => import("../mobileSecretsPort"));
   await retireCalDavSecret(vaultId, url, user);
 }
 

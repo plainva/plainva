@@ -127,6 +127,7 @@ import { adoptNewBarAreas, BAR_LAYOUT_CHANGED_EVENT, barLayoutKey, WEEK_START_CH
 import { weekStartKey } from "./weekStartVault";
 import { recoverDesktopAccountRepair, repairDesktopAccounts } from "./accountRepair";
 import { announceVaultFeaturesSaved, FEATURES_SAVED_EVENT } from "./vaultFeaturesRelay";
+import { loadPart } from "@plainva/ui/partLoad";
 
 // Per-vault store keys, defined locally to avoid pulling the VaultContext module
 // graph into a service (the same decoupling backupPolicy.ts uses). These MUST
@@ -578,7 +579,7 @@ export async function applyProfileValues(
     // A calendar row the import added beside one of the same Nextcloud, empty,
     // goes before the cards are reconciled (GitHub issue 174).
     if (context.pimRuntime) {
-      const { foldEmptyCalendarDuplicates } = await import("./pim/pimAccounts");
+      const { foldEmptyCalendarDuplicates } = await loadPart(() => import("./pim/pimAccounts"));
       await foldEmptyCalendarDuplicates(context.pimRuntime, vaultPath).catch(reportingTo("pim:empty-duplicates"));
     }
     await repairDesktopAccounts(store, vaultPath, profileAccountMapKey(vaultPath));
@@ -971,9 +972,9 @@ export async function getActiveConnectionId(vaultPath: string): Promise<string |
   const records = await loadCloudAccounts(vaultPath);
   const provider = records.find((r) => r.services.files)?.services.files?.provider;
   if (!provider) return null;
-  const selected = provider === "drive" ? await import("./syncRootFolder").then(({ readDriveDestination }) => readDriveDestination(vaultPath)) : null;
+  const selected = provider === "drive" ? await loadPart(() => import("./syncRootFolder")).then(({ readDriveDestination }) => readDriveDestination(vaultPath)) : null;
   // The accounts' actions load with the first vault that syncs, not with the start (performance plan L5).
-  const root = selected?.id ? `id:${selected.id}` : await import("./cloudAccountsActions").then(({ getSyncRootFolder }) => getSyncRootFolder(vaultPath, provider));
+  const root = selected?.id ? `id:${selected.id}` : await loadPart(() => import("./cloudAccountsActions")).then(({ getSyncRootFolder }) => getSyncRootFolder(vaultPath, provider));
   return connectionIdFor(provider, root);
 }
 

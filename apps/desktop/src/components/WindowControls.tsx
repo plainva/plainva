@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy, Minus, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ICON } from "@plainva/ui";
+import { loadPart } from "@plainva/ui/partLoad";
 
 export const isTauriRuntime = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -22,7 +23,7 @@ export function WindowControls({ divider = true }: { divider?: boolean }) {
   const isMac = detectMac();
   const [maximized, setMaximized] = useState(false);
 
-  const win = () => import("@tauri-apps/api/window").then((m) => m.getCurrentWindow());
+  const win = () => loadPart(() => import("@tauri-apps/api/window")).then((m) => m.getCurrentWindow());
 
   const doMinimize = () => { if (isTauriRuntime) win().then((w) => w.minimize()).catch(console.error); };
   const doToggleMax = () => {

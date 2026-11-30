@@ -1,6 +1,7 @@
 import { AI_SETTINGS_KEY, aiSwitchOf, createAiSessionLoader, type AiSessionLoader, ensureAiIfOn, getPlatformServices, useAiRequested, useLoadedAiSession } from "@plainva/ui";
 import type { AiSession } from "@plainva/ui/ai";
 import { isOwnerWindow } from "../windowContext";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The desktop's AI session, made on demand (performance plan L5): `desktopAi.ts` and the harness behind it are a
@@ -9,7 +10,7 @@ import { isOwnerWindow } from "../windowContext";
  */
 // Made when it is first asked, not while this module loads (moduleInitBoundary.test.ts); every caller asks the same one.
 let made: AiSessionLoader | null = null;
-const loader = (): AiSessionLoader => (made ??= createAiSessionLoader(async () => (isOwnerWindow() ? (await import("./desktopAi")).getDesktopAiSession() : null)));
+const loader = (): AiSessionLoader => (made ??= createAiSessionLoader(async () => (isOwnerWindow() ? (await loadPart(() => import("./desktopAi"))).getDesktopAiSession() : null)));
 export const desktopAiLoader: AiSessionLoader = {
   ensure: () => loader().ensure(),
   session: () => loader().session(),

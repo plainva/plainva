@@ -4,6 +4,7 @@ import { Pin } from "lucide-react";
 import { ICON, IconButton } from "@plainva/ui";
 import { WindowControls, detectMac } from "./WindowControls";
 import { getWindowBus } from "../services/windowBus";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Title bar of an auxiliary window (multi-window P0, extended in P4).
@@ -28,7 +29,7 @@ export function AuxTitleBar({ title, tabs, label, actions, onTitleContextMenu }:
   useEffect(() => {
     void (async () => {
       try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
         setPinned(await getCurrentWindow().isAlwaysOnTop());
       } catch {
         /* browser/test: no OS window to ask */
@@ -41,7 +42,7 @@ export function AuxTitleBar({ title, tabs, label, actions, onTitleContextMenu }:
     setPinned(next);
     void (async () => {
       try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
         await getCurrentWindow().setAlwaysOnTop(next);
       } catch (e) {
         // The OS refused: put the button back rather than lying about the state.

@@ -24,6 +24,7 @@ import {
   type AiSession,
   type AiState,
 } from "@plainva/ui/ai";
+import { errorText } from "@plainva/ui";
 
 /**
  * The three dialogs of "AI & automation" on the desktop (plan KI-Harness
@@ -145,7 +146,7 @@ export function AiKeyDialog({ session, provider, onClose }: { session: AiSession
       })
       // The secure store refused (locked keychain, no space): say so rather
       // than close as if the key were stored. The message never holds the key.
-      .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)))
+      .catch((error: unknown) => toast.error(errorText(error)))
       .finally(() => {
         setKey("");
         setBusy(false);

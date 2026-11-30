@@ -173,7 +173,7 @@ folder (never their own `dist/`) and reads from each built `index.html` what loa
 first picture: the entry module, every `modulepreload`, the style sheets. It gates start bytes and
 the entry file against `bundle-baseline.json` (growth up to 2 %, which absorbs a dependency's
 patch release; a smaller build passes and asks for `--update`, so the next growth is measured
-from there), prints the plan's budgets (3.5 MB start, 400 KB phone entry) as notes, and checks
+from there), prints the plan's budget for the phone's entry file (400 KB) as a note, and checks
 the `mustNotStart` rules: module families that must not be in the start files, read from the
 source maps (`packages/core/src/ai/`, `packages/ui/src/ai/`, `packages/core/src/import/adapters/`).
 Since package L5 (2026-11-25) none of the three is in the start files of either shell, and each
@@ -511,6 +511,62 @@ Linux the first pass one by one paid for the cold start (11.7 s, 4.6 s the secon
 Hashing 75 attachments in Rust took 14–77 ms. That is the reading of a first index of 3 003 notes,
 the part L2 changes; parsing and writing the index are not in it.
 
+## WebDAV full listings by name (performance plan L7a, 2026-11-27)
+
+Every sync cycle lists the whole vault folder (`PROPFIND`, `Depth: infinity`, by default every 15 s). The request used to carry no body, which RFC 4918 reads as `allprop`: a server answers with every property it keeps. Nextcloud adds the content type, two ids, permissions, a size and, for folders, the tag, time and quota. The sync reads three of them (`resourcetype`, `getetag`, `getlastmodified`), so `WebDavSyncTarget.pull` now asks for those by name (`SLIM_LISTING_BODY`).
+
+**What it reads is what `allprop` gives, or the listing is asked again.** An answer is used only where every entry names its resource type in a 2xx propstat, and every file its entity tag there and its time either way (`slimAnswerComplete`). A half answer is asked again without a body in the same pull, and so is an answer that may be about the body: 400, 415, 422, 501 and a 207 that is no usable listing stop listings by name for as long as the target lives; a 500 stops them only at the second in a row; a 404 is believed only where the question without a body gets one too (a proxy that answers a PROPFIND with a body with 404 would otherwise make the vault folder "missing"). A rate limit (429), a gateway (502, 503, 504) or a lost connection fails the pull as before and leaves listings by name on; so does a 403 on a folder inside the `Depth: 1` walk, which fails as on `main` and is not asked twice. The check of the half answer is why this exists: a file without a tag drops out of the listing, and a file missing from a listing is what mirrors a deletion. `test/sync/webdav-slim-listing.test.ts` compares the two listings on six server stand-ins (with and without times, Nextcloud's extra properties, weak tags, the `Depth: 1` walk) against ten ways of answering, and runs two devices against the half answers.
+
+Measured against the in-memory stand-in (`pnpm exec tsx scripts/perf/webdav-listing-bytes.ts`, fastest of five, this machine). The time is the device's own (request, parse, map), not the server's:
+
+| Files | Stand-in | `allprop` bytes | By name bytes | Saved | `allprop` pull | By name pull |
+|---|---|---|---|---|---|---|
+| 1 000 | Nextcloud's properties | 582 705 | 355 462 | 39 % | 51 ms | 29 ms |
+| 10 000 | Nextcloud's properties | 5 877 718 | 3 589 271 | 39 % | 488 ms | 284 ms |
+| 50 000 | Nextcloud's properties | 29 563 680 | 18 114 275 | 39 % | 2 502 ms | 1 450 ms |
+| 10 000 | only what the sync reads | 3 170 124 | 3 185 427 | 0 % | 284 ms | 278 ms |
+
+A server whose vault folder has a tag is also asked for `oc:permissions` (the mount marks of L7b below); the numbers above include it. A server that already lists only these properties saves nothing (the 200 status of each propstat adds a few bytes). A real Nextcloud answer differs in detail from the stand-in's; measuring one needs a real account.
+
+## WebDAV cycles on the vault folder's tag (performance plan L7b, 2026-11-27)
+
+Where a server has shown that its folder tags follow every change below them, a cycle asks the vault folder's tag alone (`PROPFIND`, `Depth: 0`) and lists in full only when it moved, after this device wrote, and after three cycles on the tag alone or one minute (`fullListingCadence`). The maintainer's decisions of 2026-11-27 bound what this may cost: a foreign change the tag did not show arrives at most one minute later than with a full listing every cycle, measured on the wall clock and the monotonic clock alike (a clock set back counts as due), and nothing is lost on the way. The earlier promise "at most once per device and host" is withdrawn. How the trust is earned, tested again and taken back for good is in `packages/core/src/sync/webdavFolderTags.ts`; in short:
+
+- Trust rests on evidence: three clean pairs of full listings with changes, which together hold an edit, a creation, a deletion and a folder, inside folders, and a change as deep as the vault goes. In a clean pair every folder above every change carries a new tag (the ancestor test), no other folder's tag moved, and no entry carries a mount mark (`oc:permissions` with "M").
+- The evidence is kept for the server it was earned at, in the vault's sync state (`meta`, key `sync-target:webdav-folder-tags:evidence:v1:` followed by the JSON list of origin, encoded vault path and account, so no two servers, paths or accounts meet; evidence under an earlier key is not read; two spellings of the same address, such as `V%61ult` and `Vault`, keep evidence apart and each earns its own, which errs on the safe side), and survives doubts and restarts (decision of the maintainer, 2026-11-28). On top of it every session needs one clean pair of its own, two full listings in a row with or without a change; the mount marks are checked in every listing, and a vault that grows deeper than any change the server has shown right asks for a change down there. A store that cannot be read gives no shortcut; evidence that could not be stored holds for the session only. A server that behaves otherwise later is caught by the same test of every full listing: a proven contradiction empties the evidence and is kept for the whole host.
+- Only a proven contradiction is kept. A folder above a change that kept its tag in the listing is asked again on its own afterwards, with the changed entry: where it still carries the old tag and the entry is still as listed, an honest server cannot explain it, and the contradiction is stored for the host in the vault's sync state (`meta`, key `sync-target:webdav-folder-tags:refuted:v1:<origin>`). It holds across restarts and for every account and path of that vault on that host, not for another vault. Anything else is a doubt: a listing with changes right after a probe that saw the old tag (another device may have saved in between), or a folder that has moved on by the time it is asked again (a listing is not one snapshot). A doubt costs the session's clean pair; the stored evidence (below) stays, and nothing new is stored. A proven contradiction first empties the evidence, then is stored: where storing the contradiction fails, the trust stays gone for as long as the target lives, and after a restart the server has to earn it again from three clean pairs until it is proven wrong once more (a named limit). A store that cannot be read keeps the shortcut off. The trust of a session is never stored.
+- A cycle on the tag alone downloads, deletes, mirrors and writes nothing: no upload, no deletion journal, no settings (`listedNothing`). A cycle with anything to write lists in full first, as every cycle did before (`SyncWorker.writesWaiting`). The conditional writes (`If-Match`) alone would not do: a server whose view is stale checks them against that view, and a change it has not seen yet would be replaced (finding S-1 of 2026-11-27).
+
+Servers whose folder tags follow only the entries right inside a folder (Apache mod_dav, Synology), or a fixed number of levels, or PUTs only, are refuted by the first change the ancestor test covers, mostly while every cycle still lists, so they never get the shortcut. `test/sync/webdav-folder-tags.test.ts` runs nine server stand-ins in a seeded random run of 80 steps, each on two sides of the same history, one with the shortcut and one without, and compares the observing device after every step: no step differs on any kind, and the test allows at most three cycles of difference once per device for the kinds with a gap.
+
+A server that moves its folder tags only some requests after a change is not reliable in this sense and is rightly proven wrong. One corner of the clocks is a named limit: where the monotonic clock stands still while the device sleeps and the wall clock jumps back on waking, the next full listing can come one cycle late.
+
+**How often the delay can recur.** A server whose tags miss some change is proven wrong by the first full listing that shows such a change below a folder whose tag stayed: from then on it lists every cycle. A server that notices changes made past WebDAV only when a folder is listed deeply (Nextcloud external storage checked on access) and does not mark the mount is never proven wrong that way: its tags move with the scan, so each such change is a doubt. Each doubt costs the session's clean pair, and with the evidence kept the trust is back after the next one, so such a change can arrive up to one minute late again and again, as often as it happens (a test runs five in a row on stored evidence, each within the minute). Nextcloud and ownCloud mark such mounts with "M", and a marked mount keeps the shortcut off.
+
+**When it applies.** Measured with the worker itself, two devices on a stand-in with Nextcloud-like tags, 15 s between cycles, 80 cycles after a restart of the observing device with stored evidence (`test/sync/webdav-folder-tags.test.ts`, "numbers"): share of its cycles on the tag alone.
+
+| Session after a restart | Cycles on the tag alone | Full listings before the first |
+|---|---|---|
+| Idle | 72 % | 3 |
+| This device edits a note every two minutes | 61 % | 3 |
+| This device edits a note every minute | 49 % | 3 |
+| Both devices edit, each every two minutes | 61 % | 3 |
+| Both devices edit, every 30 s and every 45 s | 16 % | 5 |
+
+By interval, idle and with an edit here every two minutes (20 minutes each): 5 s 74 % and 70 %, 20 s 63 % and 48 %, 30 s 48 % and 25 %, 45 s 44 % and 30 %, 59 s 45 % and 0 %.
+
+Each own edit costs two full listings (one before the upload, one after it to learn the new tag; `getStartCursor` does not hold the cursor back for the write, since that second listing resets the mark), and every change of the other device one; where something changes nearly every cycle there is nothing to save. The shortcut does not apply at all with a sync interval of a minute or more (every cycle is then a minute after the last full listing; this includes the 5 and 15 minute settings), in a vault with content encryption (`EncryptingSyncTarget` passes none of its parts), on servers whose folder tags do not follow every change (Apache mod_dav, Synology, nginx and the like), and where a mount mark shows.
+
+Idle cycles against the stand-in with Nextcloud's properties and subtree tags, after the trust is earned (twelve cycles, `scripts/perf/webdav-listing-bytes.ts`; it replays the worker's cadence, not the worker):
+
+| Files | Requests per idle cycle | Bytes per idle cycle | A full listing by name every cycle | `allprop` every cycle (before L7a) |
+|---|---|---|---|---|
+| 1 000 | 1.25 | 89 249 | 355 462 | 582 705 |
+| 10 000 | 1.25 | 897 694 | 3 589 271 | 5 877 718 |
+| 50 000 | 1.25 | 4 528 907 | 18 114 275 | 29 563 680 |
+
+At the 15 s default and 10 000 files that is about 0.22 GB an hour instead of 0.86 GB (a listing by name every cycle) or 1.41 GB (`allprop` every cycle). The device's own time per idle cycle falls with the bytes it parses; the server's time is not measured here.
+
 ## Budgets of the performance plan (§ 4), measured 2026-11-10
 
 Core numbers from `pnpm perf:core` (10 000-note fixture, this machine, after L1); bundle numbers
@@ -524,7 +580,7 @@ Tauri stand-in — a lower bound).
 | Re-reading after a save, p95 | ≤ 15 ms | 7.7–18.2 ms, median 5.5–7.0 ms (48.7 / 42.2 ms before L1) | core gate |
 | Full-text search, 50 hits (median of 6 queries) | ≤ 50 ms | 64–77 ms | core gate |
 | List every task | ≤ 100 ms (after L8) | 550–649 ms (32 046 tasks); 60 ms after L8 (2026-11-25, another machine: 484 ms before) | core gate |
-| Start bytes per shell | ≤ 3.5 MB | desktop 7.49 MB (2.33 MB gzip, 98 files), phone 7.56 MB (2.30 MB gzip, 60 files) — on main of 2026-11-11; after L5 (2026-11-25): desktop 3.98 MB (1.21 MB gzip, 7 files), phone 4.45 MB (1.33 MB gzip, 5 files); shortly after the start 2.13 / 1.38 MB | bundle gate |
+| Start bytes per shell | the state reached (the gate's baseline, growth up to 2 %; maintainer, 2026-11-30) | desktop 7.49 MB (2.33 MB gzip, 98 files), phone 7.56 MB (2.30 MB gzip, 60 files) — on main of 2026-11-11; after L5 (2026-11-25): desktop 3.98 MB (1.21 MB gzip, 7 files), phone 4.45 MB (1.33 MB gzip, 5 files); shortly after the start 2.13 / 1.38 MB; after B1b (2026-11-30): desktop 3.89 MB (1.18 MB gzip, 7 files), phone 4.09 MB (1.24 MB gzip, 5 files); shortly after the start 1.75 / 1.00 MB | bundle gate |
 | Phone entry file | ≤ 400 KB | 1 096 KB (desktop entry 93 KB); after L5: 4 KB (desktop 6 KB) — the start chunk holds the rest | bundle gate |
 | Typing latency p95, ~20 000 lines with tables | ≤ 16 ms | p95 966.2 ms, p50 57.3 ms, max 1275.6 ms over 59 keys (1963 lines, 8 tables) | browser report |
 | Search in the sidebar, typing to first hit (browser) | — | `project` 479 ms, `review meeting` 88 ms, `Müller` 102 ms, `garden` 38 ms | browser report |
@@ -1351,7 +1407,7 @@ Desktop −49 %, phone −44 %. "Shortly after" is what the shell loads once its
 doing anything and the AI switched off (the parts loaded ahead while it idles, and the language's locale file with the English one: they load before the first
 picture, but `index.html` does not name them, so the start bytes leave them out) — measured by the gate since the review of L5, so a
 saving that only moved bytes to a moment later shows as that. The three `mustNotStart` rules hold for the start and
-for that moment, in both shells. Both shells are still over the plan's 3.5 MB: what is left is listed at the end.
+for that moment, in both shells.
 
 **One start chunk.** What the start loads statically was spread over 262 (desktop) and 368 (phone) small chunks
 — whatever other parts shared with it. `scripts/vite/startChunk.mjs` computes the static closure of the shell's
@@ -1500,7 +1556,7 @@ with why skipping it is safe, and fails on a new one. `barrelImports.test.ts` ho
 fails where the plugin's target is another declaration than the entry's. The gate fails when a source module stands
 in more than one chunk of a build (it would run twice, with two copies of its state).
 
-**What is left over the budget.** Measured from the source maps of the start files (source characters, not bytes):
+**What the start holds.** Measured from the source maps of the start files (source characters, not bytes):
 on both shells React (~560 KB), the core's vault, index and query service, YAML and zod (frontmatter), the encrypted
 workspace (~420–660 KB, still reached through `encryptedRemoteGate.ts` at the vault's open on the desktop and
 through the workspace lock of the phone's widgets), the sync's folder identities (`syncStateBinding.ts` reads them
@@ -1509,9 +1565,135 @@ from the target modules) and the PIM cache; on the desktop the mail module's tex
 the note editor is part of the start by design (a note is one of the three screens that stay), with CodeMirror, its
 Markdown and the embedded HTML/CSS/JavaScript grammars; `@codemirror/merge` and parse5 are out of its start since
 the review round (the suggestion mode loads its word diff with the mode; the attachment MIME table and the base64
-helpers stand apart from the mail text). The next steps, after the vault's close path of B2: the workspace's
-document hashing apart from its signing, the folder identities apart from the targets, the workspace lock and status
-apart from the workspace's runtime on the phone.
+helpers stand apart from the mail text).
+
+## Start bundle, second pass (B1b), 2026-11-27
+
+From the bundle gate against `main` at `e008c1467` (start bytes; "shortly after" with the AI off, as above):
+
+| Shell | | Start | Shortly after | Together |
+|---|---|---|---|---|
+| Desktop | before | 4 017 810 | 1 660 740 | 5 678 550 |
+| Desktop | after | 3 879 896 | 1 752 289 | 5 632 185 |
+| Phone | before | 4 483 509 | 910 923 | 5 394 432 |
+| Phone | after | 4 074 534 | 950 685 | 5 025 219 |
+
+The numbers are CI's (`perf-bundle.json` of the Performance runs `46036946654` and `46067248094`); a run on a
+machine measures the same since the browser's language is fixed (below; the start differs by 3 bytes, the paths of the
+build folder).
+
+**What the gate measured before.** `afterStart.mjs` opened the bundle in a browser with the machine's language. On a
+German machine the app loaded its German locale file (465 942 bytes) and date-fns' German locale (7 517) beside the
+English ones; CI runs in English and never loads them. The baselines of "shortly after" were recorded on such a
+machine (since L5, 2026-11-25), so they stood 0.47 MB above what CI measured, and CI's check of "shortly after" let
+that much growth through without failing — a branch that was red on the machine was green in CI. The two lists of
+files were otherwise the same by name. The page's language is now `en-US` on every machine, and the baselines are
+recorded anew; CI's and a machine's run agree to the byte for "shortly after".
+
+**Every language but English loads its locale file on top of the English one**, which stays as the fallback: German
+adds 465 942 bytes (and date-fns' German locale, 7 517), so a German desktop loads 2.23 MB shortly after the start
+(1 753 318 + 473 459) and a German phone 1.48 MB (1 002 222 + 473 459, with the context sheet loaded ahead). The gate measures English, the cheapest case; the other languages' files differ in size.
+
+**How it was measured.** A build with a plugin that dumps each chunk's modules and the static module graph, then the
+dominator tree of the start's modules from `main.tsx`: a module's "retained" size is what would leave the start if
+its import(s) were made dynamic. That finds the cheap cases — a small import that holds a large module in the start.
+
+**The desktop's editor is part of its start, by decision** (maintainer, 2026-11-27, as on the phone). It was there by
+accident: Vite's preload helper (`\0vite/preload-helper.js`, which every `import()` needs) was taken into the vendor
+group `editor` — a group takes in what its modules depend on, and `@codemirror/language-data` loads the languages by
+`import()` —, so every `import()` of the start imported the whole of CodeMirror (675 KB) for 3.5 KB. Taken out, the
+editor merely loaded a moment later (the gate's vault opens a note) and the first editable note waited one request
+longer. Now `language-data` stands outside the group and `scripts/vite/editorInStart.mjs` names the `editor` chunk in
+`index.html` as a `modulepreload`; `mustStart` in the gate's baseline fails a build whose start lacks CodeMirror.
+
+**Out of the start.** Both shells: the sync targets' folder identities stand in `core/src/sync/targetIdentities.ts`,
+apart from the targets (the vault's open compares them; reading them from the targets carried every target and
+fast-xml-parser into the start). Desktop: S3 and WebDAV load at the open only for a vault that uses one
+(`services/syncXmlTargets.ts`); the emoji catalogue of the `:name` completion loads with the first `:name` (both
+shells, `editorTriggers.ts`). Phone: the note's context sheet (loads with its first opening), the ```tasks block's
+view (with the first block), the settings search's highlight (with a search hit), the workspace migration and its
+worker (when a setup is activated or resumed).
+
+**What loads ahead on the phone, and why.** The context sheet loads ahead in the idle time, like the frequent screens:
+it is opened often, and its first opening should not wait. The ```tasks block's view loads with the first block a note
+shows (a block is rare, and the note around it draws at once). The emoji catalogue loads with the first `:name` typed
+(the list follows the typing anyway). The settings search's highlight loads with a hit (the page it opens draws at
+once; only the mark follows). The workspace migration loads when a setup is activated or resumed (rare, and the step
+shows its progress). S3 and WebDAV still load with every phone vault that syncs: the phone's account password check
+(`apps/mobile/src/services/accountPassword.ts`) builds those targets statically, and the phone's sync service loads
+all targets together; bringing that apart is left for the next pass (the result for the person is the same).
+
+**Why "shortly after" grew.** The desktop's CalDAV calendar target reads XML too; it found the parser in the start
+before and brings it along now, and the gate's vault has a calendar account (+92 KB with fast-xml-parser and
+its helpers, loaded after the first picture instead of before it). On the phone, building blocks the moved parts shared
+with screens that load ahead in the idle time (the tasks and today screens) moved into those screens' chunks (+40 KB).
+Both are bytes after the first picture rather than before it, not copies: the gate finds no module in two chunks
+of either build. The maintainer decided (2026-11-27) that "shortly after" may grow by what leaves the start: its
+baseline is recorded anew, and the gate holds the sum of start and shortly after per shell instead (`growth` over the
+baselines' sum; in CI desktop 5 678 550 → 5 632 185, phone 5 394 432 → 5 025 219 against `main`).
+
+**Why three candidates stay.** zod checks the parsed note (`core/src/markdown-ast.ts`, `metadata.ts`) on every
+note the index reads, and the index reads at the vault's open. The right column's sections draw in the first picture
+whenever the column is open, which a restored layout is. The desktop's settings profile, with the account repair,
+runs at the vault's open (`repairDesktopAccounts` in `settingsProfile.ts`).
+
+**What is left** (source size before minifying, the file is about 0.55 of it): both shells React (~540 KB), the
+editor with its Markdown/HTML/CSS/JavaScript grammars (desktop 675 KB file; phone ~950 KB source, by decision), YAML
+(~190 KB) and zod (~190 KB, through `core/src/markdown-ast.ts` and `metadata.ts`; replacing it is a package of its
+own), the vault, index and query service; on the desktop the right column's sections (databases ~86 KB, journal ~52 KB,
+calendar ~45 KB source) and the settings profile (~110 KB with the account repair); on the phone the encrypted
+workspace's lock and runtime (`mobileWorkspaceSecurity.ts` without the migration, ~150 KB).
+
+**A load that fails or hangs** (the rest of L5). Every dynamic import of both shells and the shared UI goes through
+`loadPart` (`packages/ui/src/lib/partLoad.ts`, imported as `@plainva/ui/partLoad`): a load that has not settled after
+20 s (`PART_LOAD_TIMEOUT_MS`) fails, and a failed one is a `PartLoadError`. `errorText` says the app's sentence ("A part
+of Plainva could not be loaded …") for a `PartLoadError` and for the browsers' own messages ("Failed to fetch
+dynamically imported module …"). The guard `apps/desktop/src/awaitedImports.test.ts` reads every `import(…)` with the
+build's parser, in any form (awaited, `.then`, `Promise.all`, a helper, `void`), and fails on one outside `loadPart`,
+`lazyPart` or `deferredPart`; its only exceptions are the core's (no UI, no `loadPart`): the link resolver of a query
+(a read) and the Node adapter of the tests. A package entry keeps its `const { … } = await import(…)` form inside
+`loadPart(async () => { … })`, so the build still points it at the defining modules.
+
+**Where a load failure is drawn.** A component loaded on demand (`lazyPart`, `deferredPart`) below an `AreaBoundary`
+hands its load failure to that boundary, with the surface's size and way out: a dialog closes with Escape and opens
+anew, a tab offers "close tab", a quiet host only toasts — as on `main`, where the bare `React.lazy` threw to it. Only a
+part with no boundary above it draws the failure itself, as a section ("This area could not be loaded", "Reload it …").
+A failed load is let go by the boundary that showed it (`releaseShownLoadFailure`, after React's own retry), so the
+reload or the surface opened anew loads again. The mail composer and the splash screen's index rebuild have their own
+boundaries; every React root of its own (the editor's embeds and `tasks` blocks, in both shells) draws one for any
+error (`apps/mobile/src/areaBoundaryCoverage.test.ts`). The desktop's 40 components behind React's bare `lazy` are
+`deferredPart`s, as the phone's were; `apps/desktop/src/partLoad.test.tsx` fails on any `lazy(`.
+
+**What the bound costs.** Bringing every dynamic import under `loadPart` (review of B1b, round 2) added the wrapper
+and the import of `@plainva/ui/partLoad` to 111 modules: the desktop start grew from 3 880 691 to 3 891 051 bytes, the
+phone's from 4 075 009 to 4 093 424 (start and shortly after together still fall against `main`: desktop
+5 678 550 → 5 644 369, phone 5 394 432 → 5 095 646, before CI's own measurement).
+
+**A timeout or a load failure on a write takes nothing away** (review of B1b, round 2). A save writes the note even
+when the draft journal's module does not load; an entry that cannot be cleared after the write stays for the next
+save, and is no "not saved". A tab move whose journal does not load fails, and the tab stays editable where it was.
+Forgetting a vault keeps the index database when the key step failed (the publication ids live in it), with the
+runtime slot cleared all the same. A tick from the phone's widget whose module did not load stays in the queue, with
+the snapshot it was made on, and the app says so. An intent whose module fails before it writes waits; one that fails
+after its task note exists is done (a second try would make a second note), and says so. A refused mail whose window
+does not load stays held. The update does not install. The editor's save error and the send queue's notice go through
+`errorText`. Each way is tested for "fails" and "hangs" (`editorSaveRecovery`, `editorTabCapture`, `vaultForgetLoad`,
+`widgetService`, `intentService`, `internalFiles`, `appUpdate`, `sendQueueNotice`, `loadPaths`).
+
+**Rules of the later reviews (B1b, rounds 3 and 4).**
+- An end stops the wait, not the load, and nothing remembers a load that failed or ran out of time: a load kept in a
+  variable (the phone's mail transport, the window bus, mermaid per code) keeps only one that arrived.
+- The end counts only time the app could react in: a timer that fires 250 ms or more late (`PART_LOAD_LATE_MS`; the
+  thread was held, the device slept) starts the wait anew, up to `PART_LOAD_MAX_MS` (120 s) after the load began; and
+  the end waits one turn more, so a module that arrived before the end runs is taken (in a WebView an import's answer
+  is a task, which a held thread leaves waiting behind the timer). A module that arrives only after the end is too
+  late, even when the thread was held less than 250 ms before it: that time is not credited.
+- A failed load takes nothing away, and what it cannot know it does not say: the phone's task reminders planned before
+  stay when their source did not load, appointments are planned as always; forgetting a vault skips each step whose
+  key a failed step still needs (the index database, the settings, the sync credentials) and keeps the vault in the
+  list, so a second "forget" finishes; an intent whose provider module did not load says nothing about the provider.
+  Where holding something was not simply better than `main`, `main`'s behaviour stands (the widget's ticks).
+- Every display of an error goes through `errorText` (`apps/desktop/src/errorDisplay.test.ts`).
 
 ## The mail engine pass for the assistant (B7, 2026-11-26)
 

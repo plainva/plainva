@@ -21,6 +21,7 @@ import {
   type CloudServiceId,
   type ServiceConnectionOutcome,
 } from "@plainva/ui";
+import { loadPart } from "@plainva/ui/partLoad";
 import { AppBar } from "./AppBar";
 import { clearConnectQueue, loadConnectQueue, runServices, skipConnectStep, type ConnectQueue } from "../services/connectQueue";
 import { loadCloudAccounts } from "../services/cloudAccountsStore";
@@ -221,7 +222,7 @@ let summariesShown = 0;
 
 /** Lets go of a destination the files step prepared; loaded on demand, the copy's module is large. */
 async function abandonPrepared(): Promise<"connected" | "released"> {
-  const { abandonPreparedFiles } = await import("../services/accountVaultTransfer");
+  const { abandonPreparedFiles } = await loadPart(() => import("../services/accountVaultTransfer"));
   return abandonPreparedFiles();
 }
 

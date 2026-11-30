@@ -25,6 +25,7 @@ import { enterFlowVault, releaseFlowVault, waitsAtOffer } from "../flowVault";
 import { APP_ID, APP_URL, redirectAddress } from "../appScheme";
 import { openSignInPage } from "../../platform/webAuth";
 import { connectionFailureToast } from "../connectionToast";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /** Stored beside the PKCE verifier, never inferred from the current screen. */
 export interface AccountOAuthContext {
@@ -213,7 +214,7 @@ async function applyReceived(offered?: string): Promise<void> {
       }))) return;
       // The vault was just made the active one for this grant, here or on its
       // offer: its calendar runtime is started rather than waited for.
-      if ((waited || !here) && purpose === "calendar") { const { startPim } = await import("./pimService"); await startPim(await getMobileVault()); }
+      if ((waited || !here) && purpose === "calendar") { const { startPim } = await loadPart(() => import("./pimService")); await startPim(await getMobileVault()); }
     }
     const handler = purposeHandlers.get(purpose);
     if ((purpose === "account" || purpose === "gmail" || purpose === "signin") && !handler) throw new Error("Account sign-in handler is not ready");

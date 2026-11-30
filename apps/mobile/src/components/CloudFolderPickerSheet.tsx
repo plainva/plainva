@@ -4,6 +4,7 @@ import { useSheetGuard } from "../hooks/useSheetGuard";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, CornerLeftUp, Folder, FolderPlus } from "lucide-react";
 import { Banner, Button, ICON, TextInput } from "@plainva/ui";
+import { errorText } from "@plainva/ui";
 
 /**
  * The folder name a typed text stands for. Names only - a slash would create a
@@ -67,7 +68,7 @@ export function CloudFolderPickerSheet({
       setNewName("");
       setPath(next); // descend: the fresh folder is the selection
     } catch (e) {
-      setCreateError(String(e instanceof Error ? e.message : e));
+      setCreateError(errorText(e));
     } finally {
       setCreating(false);
     }
@@ -79,7 +80,7 @@ export function CloudFolderPickerSheet({
     setError(null);
     void listFolders(path)
       .then((l) => { if (!stale) setFolders(l); })
-      .catch((e) => { if (!stale) setError(String(e instanceof Error ? e.message : e)); })
+      .catch((e) => { if (!stale) setError(errorText(e)); })
       .finally(() => { if (!stale) setLoading(false); });
     return () => { stale = true; };
   }, [path, listFolders]);

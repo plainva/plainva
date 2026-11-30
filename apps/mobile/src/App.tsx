@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { newEntries, type NewHandlers, reportingTo, reportVisible, writeNewVault, type TrackWrites } from "@plainva/ui";
+import { loadPart, newEntries, type NewHandlers, reportingTo, reportVisible, writeNewVault, type TrackWrites } from "@plainva/ui";
 import { sandboxNewVaultPorts, writeWithRetry } from "./services/newVaultWrite";
 import { NavBar } from "./components/NavBar";
 import { newInTab, tabTapped } from "./services/tabTap";
@@ -160,7 +160,7 @@ export default function App() {
    */
   useEffect(() => {
     setPlaceProvider(async () => {
-      const { Geolocation } = await import("@capacitor/geolocation");
+      const { Geolocation } = await loadPart(() => import("@capacitor/geolocation"));
       const permitted = await Geolocation.checkPermissions().catch(() => null);
       if (permitted?.location !== "granted") {
         const asked = await Geolocation.requestPermissions({ permissions: ["location"] });

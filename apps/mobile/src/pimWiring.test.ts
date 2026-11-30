@@ -99,7 +99,9 @@ describe("PIM refresh wiring", () => {
     // heavier is handed in by pimService as PimRuntimeWiring.
     const src = read("services/pim/pimRuntime.ts");
     const valueImports = [...src.matchAll(/^import\s+(?!type\s)[^;]*?\sfrom\s+"([^"]+)";/gm)].map((m) => m[1]);
-    expect(valueImports.sort()).toEqual(["../../platform/devicePim", "./taskSyncRuntime", "@plainva/core"]);
+    // `@plainva/ui/partLoad` bounds the scheduler's load (package B1b): a module of its own with no import, not the
+    // shared UI.
+    expect(valueImports.sort()).toEqual(["../../platform/devicePim", "./taskSyncRuntime", "@plainva/core", "@plainva/ui/partLoad"]);
     const lazyImports = new Set([...src.matchAll(/\bimport\("([^"]+)"\)/g)].map((m) => m[1]));
     expect([...lazyImports]).toEqual(["../reminderScheduler"]);
   });

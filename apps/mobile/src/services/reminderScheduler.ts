@@ -21,6 +21,7 @@ import {
 import i18n from "@plainva/ui/i18n";
 import { getMobileSettings } from "./mobileSettings";
 import { getPimCache } from "./pim/pimRuntime";
+import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Mobile reminder scheduler (S10).
@@ -228,7 +229,7 @@ function notificationId(index: number): number {
   return index + 1;
 }
 
-function buildNotification(reminder: PlannedReminder, index: number) {
+function buildNotification(reminder: PlannedReminder, index: number, id = notificationId(index)) {
   const { subject } = reminder;
   const isTask = subject.kind === "task";
   // The body used to be the bare time, which told you WHEN without ever telling
@@ -247,7 +248,7 @@ function buildNotification(reminder: PlannedReminder, index: number) {
     { locale: i18n.language, now: Date.now() }
   );
   return {
-    id: notificationId(index),
+    id,
     title: text.title,
     body: text.body,
     // Android draws the small icon as a silhouette, so the plugin's default
@@ -276,9 +277,16 @@ function buildNotification(reminder: PlannedReminder, index: number) {
   };
 }
 
-async function clearPending(): Promise<void> {
+/**
+ * Cancels what is planned; `keepTasks` leaves the task reminders standing (their source did not load this run) and
+ * answers their ids, which the new plan must not take: a reminder planned with the id of one that stands replaces it.
+ */
+async function clearPending(keepTasks = false): Promise<Set<number>> {
   const pending = await LocalNotifications.getPending();
-  if (pending.notifications.length > 0) await LocalNotifications.cancel(pending);
+  const isTask = (n: { extra?: unknown }) => (n.extra as { kind?: string } | undefined)?.kind === "task";
+  const notifications = keepTasks ? pending.notifications.filter((n) => !isTask(n)) : pending.notifications;
+  if (notifications.length > 0) await LocalNotifications.cancel({ notifications });
+  return new Set(keepTasks ? pending.notifications.filter(isTask).map((n) => n.id) : []);
 }
 
 /**
@@ -368,17 +376,31 @@ async function runOnce(): Promise<void> {
   // "Switched off" only when neither kind of task reminds: with checkbox
   // reminders on, the task count is theirs and nothing is off.
   let taskReason: ReminderReason = settings.remindCheckboxes ? "ok" : "tasksOff";
+  // A source of tasks whose module did not load leaves the task reminders planned before standing.
+  let tasksUnloaded = false;
   if (settings.remindTasks) {
     const tasks = await dueTaskSubjects(now, windowEndTs);
     taskReason = tasks.reason;
+    tasksUnloaded = tasks.unloaded === true;
     subjects.push(...tasks.subjects);
   }
-  if (settings.remindCheckboxes) subjects.push(...(await checkboxSubjects(now, windowEndTs)));
+  if (settings.remindCheckboxes) {
+    const checkboxes = await checkboxSubjects(now, windowEndTs);
+    if (checkboxes === null) tasksUnloaded = true;
+    else subjects.push(...checkboxes);
+  }
 
-  const plan = planReminders(subjects, rule, { now, windowEndTs });
-  await clearPending();
+  const plan = planReminders(tasksUnloaded ? subjects.filter((subject) => subject.kind !== "task") : subjects, rule, { now, windowEndTs });
+  const standing = await clearPending(tasksUnloaded);
   if (plan.reminders.length > 0) {
-    await LocalNotifications.schedule({ notifications: plan.reminders.map(buildNotification) });
+    // The ids of the reminders that stand are not given again: what stands is never written over (review of B1b).
+    let next = 0;
+    const freeId = () => {
+      do next += 1;
+      while (standing.has(next));
+      return next;
+    };
+    await LocalNotifications.schedule({ notifications: plan.reminders.map((reminder, index) => buildNotification(reminder, index, standing.size > 0 ? freeId() : notificationId(index))) });
   }
   const tasksPlanned = plan.reminders.filter((r) => r.subject.kind === "task").length;
   setState({
@@ -406,7 +428,7 @@ async function runOnce(): Promise<void> {
 async function dueTaskSubjects(
   now: number,
   windowEndTs: number
-): Promise<{ subjects: ReminderSubject[]; reason: ReminderReason }> {
+): Promise<{ subjects: ReminderSubject[]; reason: ReminderReason; unloaded?: true }> {
   const db = getMobileSettings().taskDatabase.trim();
   // The task DATABASE, behind its switch. Checkbox tasks have their own
   // switch (`checkboxSubjects`, Sammelplan § 3.145 Nr. 1, decision E3).
@@ -416,7 +438,7 @@ async function dueTaskSubjects(
   // failing leaves this empty and every task reminder simply never happens.
   if (!db) return { subjects: [], reason: "noTaskDb" };
   try {
-    const { getMobileVault, vaultOps } = await import("./vaultService");
+    const { getMobileVault, vaultOps } = await loadPart(() => import("./vaultService"));
     const vault = await getMobileVault();
     if (!vault.queryService) return { subjects: [], reason: "taskDbUnreadable" };
     const config = parseBaseConfig(await vaultOps.read(vault, db));
@@ -432,7 +454,10 @@ async function dueTaskSubjects(
     // a parked "later" replaces the regular moment until it has passed.
     const out = taskReminderSubjects(rows, { now, windowEndTs, snoozes: readTaskSnoozes(vault.vaultId, now) });
     return { subjects: out, reason: hasDueColumn ? "ok" : "taskDueNotDate" };
-  } catch {
+  } catch (error) {
+    // A module that did not load is no "no tasks" (review of B1b, round 4): the task reminders planned before stay,
+    // and the appointments are planned as always.
+    if (isPartLoadFailure(error)) return { subjects: [], reason: "taskDbUnreadable", unloaded: true };
     // A missing or unreadable task database must not cost the appointments —
     // but it must not pass unmentioned either, which is what it used to do.
     return { subjects: [], reason: "taskDbUnreadable" };
@@ -444,14 +469,15 @@ async function dueTaskSubjects(
  * derived anew on every run, so a ticked, deleted or moved line is simply no
  * longer there. One rule with the desktop (`checkboxReminderSubjects`).
  */
-async function checkboxSubjects(now: number, windowEndTs: number): Promise<ReminderSubject[]> {
+async function checkboxSubjects(now: number, windowEndTs: number): Promise<ReminderSubject[] | null> {
   try {
-    const { getMobileVault } = await import("./vaultService");
+    const { getMobileVault } = await loadPart(() => import("./vaultService"));
     const vault = await getMobileVault();
     if (!vault.queryService) return [];
     const notes = await vault.queryService.listTasks();
     return checkboxReminderSubjects(notes, { now, windowEndTs, snoozes: readTaskSnoozes(vault.vaultId, now) });
-  } catch {
+  } catch (error) {
+    if (isPartLoadFailure(error)) return null;
     // An index that cannot answer costs the checkbox reminders of this run,
     // never the appointments; the next change or foreground switch asks again.
     return [];

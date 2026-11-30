@@ -39,6 +39,7 @@ import { AiSetupSheet } from "../components/AiSetupSheet";
 import { getMobileAiSession } from "../services/ai/mobileAi";
 import { PlatformModel } from "../platform/platformModel";
 import { mActions, mConfirm, mPrompt, mSelect } from "../services/mobileDialogs";
+import { errorText } from "@plainva/ui";
 
 /** The system whose own model this phone may offer (plan KI-Harness P2c). */
 function platformOs(): "ios" | "android" | null {
@@ -104,7 +105,7 @@ export function AiSettingsScreen({ onBack }: { onBack: () => void }) {
       if (test.state === "ok") nextAfterProvider();
     } catch (error) {
       // The secure store refused: say so. The message never holds the key.
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(errorText(error));
     }
   };
 

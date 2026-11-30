@@ -4,6 +4,7 @@ import { serializeBaseConfig } from "../base/baseFormat";
 import { APP_LANGUAGES } from "../services/languages";
 import type { VaultTemplateDefinition } from "./types";
 import { buildTemplateNoteContent, interpolateNote, interpolateScaffoldDates } from "./scaffold";
+import { loadPart } from "../lib/partLoad";
 
 /**
  * The starter content of a vault (see `starterFiles.ts` in the core) for a
@@ -68,7 +69,7 @@ export async function recognizeStarterFiles(adapter: StarterRecognitionAdapter):
     }
   }
   // The templates of every language load here, not with the start (performance plan L5).
-  const { getVaultTemplates } = await import("./registry");
+  const { getVaultTemplates } = await loadPart(() => import("./registry"));
   const { files: expected, folders } = expectedStarterFiles(days, present, getVaultTemplates);
   const recognized: Record<string, string> = {};
   for (const entry of entries) {

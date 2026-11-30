@@ -441,7 +441,7 @@ export function GraphScreen({
       toast.info(t("graph.connectDone"));
       setReload((n) => n + 1);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     }
   };
 
@@ -451,7 +451,7 @@ export function GraphScreen({
     try {
       await shareGraphSvg(svg, t("graph.mapTitle"));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     }
   };
 

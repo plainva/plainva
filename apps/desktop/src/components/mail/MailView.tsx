@@ -57,6 +57,7 @@ import {
 import { createTaskInDatabase } from "../../services/taskPromotion";
 import { getConfiguredNoteType } from "../../services/newNote";
 import { sendTaskToProviderList } from "../../services/pim/taskToProvider";
+import { errorText } from "@plainva/ui";
 
 /**
  * Opens the composer — the one the window hosts, through the event the
@@ -845,7 +846,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
           setTotal(cached.length);
           setStale(true);
         } else {
-          setListError(e instanceof Error ? e.message : String(e));
+          setListError(errorText(e));
         }
       } finally {
         if (current()) {

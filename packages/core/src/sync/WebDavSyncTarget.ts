@@ -6,48 +6,10 @@ import { ConditionalWrites, foldsToSameName } from "./conditionalWrite.js";
 import { fetchWithRetry } from "./httpRetry.js";
 import { streamUpload } from "./streamUpload.js";
 import { trimChars, trimEndChars } from "../textScan.js";
-import { folderSegments } from "./folderIdentity.js";
+export { webDavFolderIdentity } from "./targetIdentities.js";
+import { FOLDER_TAGS_EVIDENCE_KEY, FOLDER_TAGS_REFUTED_KEY, FolderTagLedger, type FolderTagEvidence, type FolderTagListing, type Suspect } from "./webdavFolderTags.js";
+import type { SyncMetaStore } from "./ISyncTarget.js";
 
-/**
- * Canonical identity of a WebDAV files root (fourth review of plan
- * "Verbinden", finding 1): scheme and host in lower case, a default port
- * dropped, no trailing slash, segments decoded and NFC. Nextcloud and
- * ownCloud serve the same files under `/remote.php/webdav/` and
- * `/remote.php/dav/files/<user>/`; both become one form, and the owner goes
- * into `account` (lower case: those servers sign in without regard to case,
- * and two spellings of one user are never two targets). Undefined when the
- * address cannot be read - then nothing can be compared.
- */
-export function webDavFolderIdentity(url: string, user?: string): { root: string; account?: string } | undefined {
-  let parsed: URL;
-  try {
-    parsed = new URL(url.trim());
-  } catch {
-    return undefined;
-  }
-  const segments = folderSegments(parsed.pathname).map((segment) => {
-    try {
-      return decodeURIComponent(segment).normalize("NFC");
-    } catch {
-      return segment.normalize("NFC");
-    }
-  });
-  let owner: string | undefined;
-  const at = segments.findIndex((segment) => segment.toLowerCase() === "remote.php");
-  if (at >= 0) {
-    const next = segments[at + 1]?.toLowerCase();
-    if (next === "webdav") {
-      segments.splice(at, 2, "remote.php", "files");
-    } else if (next === "dav" && segments[at + 2]?.toLowerCase() === "files" && segments[at + 3]) {
-      owner = segments[at + 3].toLowerCase();
-      segments.splice(at, 4, "remote.php", "files");
-    }
-  }
-  const login = user?.trim().toLowerCase();
-  const account = login || owner;
-  const root = `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}/${segments.join("/")}`;
-  return account ? { root, account } : { root };
-}
 
 export interface WebDavCredentials {
   url: string;
@@ -65,6 +27,91 @@ export interface WebDavResponse {
   size?: number;
   /** getlastmodified as epoch ms, when the server reports one. */
   modifiedAt?: number;
+  /**
+   * How the entry answered each property the slim listing asks for
+   * (`SLIM_LISTING_PROPS`): "ok" in a 2xx propstat (or one without a status),
+   * "absent" in another propstat (the server says it has none), and missing
+   * where the entry does not name it at all.
+   */
+  answered: Partial<Record<SlimListingProp, "ok" | "absent">>;
+  /** `oc:permissions` from a 2xx propstat (Nextcloud, ownCloud): "M" marks a mount. */
+  permissions?: string;
+}
+
+/**
+ * The properties a full listing needs, and nothing else: `pull` reads the
+ * entity tag and the time of each file and which entries are folders. Asking
+ * for them by name (`<d:prop>`) instead of everything (`allprop`, an empty
+ * body) keeps out what a server adds besides — content types, quota, ids,
+ * permissions, sizes of folders — which on a large vault is most of every
+ * listing (plan L7a).
+ */
+export const SLIM_LISTING_PROPS = ["resourcetype", "getetag", "getlastmodified"] as const;
+export type SlimListingProp = (typeof SLIM_LISTING_PROPS)[number];
+
+export const SLIM_LISTING_BODY =
+  `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop>${SLIM_LISTING_PROPS.map((p) => `<d:${p}/>`).join("")}</d:prop></d:propfind>`;
+
+/**
+ * The same, also asking for `oc:permissions`, whose "M" marks a mount
+ * (external storage, an incoming share): asked only of a server whose vault
+ * folder has a tag, since only such a server can earn the shortcut
+ * (webdavFolderTags.ts). A server without the property answers it in a 404
+ * propstat, or not at all; neither stops the listing.
+ */
+export const SLIM_LISTING_BODY_WITH_MOUNTS =
+  `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop>${SLIM_LISTING_PROPS.map((p) => `<d:${p}/>`).join("")}<oc:permissions/></d:prop></d:propfind>`;
+
+/** Stored evidence, or null for none, an emptied one, or one that does not parse. */
+function parseEvidence(raw: string | null): FolderTagEvidence | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<FolderTagEvidence>;
+    if (!Array.isArray(value.kinds) || typeof value.depth !== "number" || typeof value.pairs !== "number") return null;
+    return { kinds: value.kinds.filter((k): k is string => typeof k === "string"), depth: value.depth, pairs: value.pairs };
+  } catch {
+    return null;
+  }
+}
+
+/** A probe of the vault folder's tag alone. */
+const ROOT_TAG_PROBE_BODY = `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>`;
+
+/** The cursor the target hands the worker while the vault folder's tag is trusted (`getStartCursor`). */
+export const ROOT_TAG_CURSOR = "webdav-root-tag";
+
+/** A slim listing the server refused or answered in part: the listing is asked again with `allprop`, and listings by name stop. */
+const SLIM_INCOMPLETE = Symbol("slim listing incomplete");
+/** A listing by name that got a 500: asked again with `allprop`; listings by name stop only at the second one in a row. */
+const SLIM_FAILED_500 = Symbol("slim listing failed with 500");
+/** A listing by name that got a 404: believed only where the same question without a body gets one too. */
+const SLIM_NOT_FOUND = Symbol("slim listing not found");
+type SlimMiss = typeof SLIM_INCOMPLETE | typeof SLIM_FAILED_500 | typeof SLIM_NOT_FOUND;
+const isSlimMiss = (value: unknown): value is SlimMiss => value === SLIM_INCOMPLETE || value === SLIM_FAILED_500 || value === SLIM_NOT_FOUND;
+
+/**
+ * Answers that can be about the body of a listing by name (finding M-4 of
+ * 2026-11-27): only these, and a 207 that is no usable listing, stop
+ * listings by name. A rate limit (429), a gateway (502, 503, 504) or a lost
+ * connection fails the pull as before and leaves them on.
+ */
+const BODY_DEPENDENT_STATUSES = new Set([400, 415, 422, 501]);
+
+/**
+ * Whether a slim listing says all that `allprop` would for `pull`: every
+ * entry names its resource type in a 2xx propstat, and every file its entity
+ * tag there and its time either way (a time the server says it has not is
+ * what `allprop` would leave out too; a folder's tag and time are not read).
+ * An entity tag only in a failed propstat, or a property left out without a
+ * word, is a half answer: a file without a tag drops out of the listing, and
+ * a file missing from a listing is what mirrors a deletion, so such an answer
+ * is never used.
+ */
+export function slimAnswerComplete(responses: readonly WebDavResponse[]): boolean {
+  return responses.every((r) =>
+    r.answered.resourcetype === "ok" &&
+    (r.isCollection || (r.answered.getetag === "ok" && r.answered.getlastmodified !== undefined)),
+  );
 }
 
 /**
@@ -87,10 +134,24 @@ export function parseMultistatus(xml: string): WebDavResponse[] {
     let isCollection = false;
     let size: number | undefined;
     let modifiedAt: number | undefined;
+    let okEtag: string | undefined;
+    let permissions: string | undefined;
+    const answered: WebDavResponse["answered"] = {};
     const propstats: any[] = Array.isArray(resp?.propstat) ? resp.propstat : [];
     for (const ps of propstats) {
       const prop = ps?.prop;
       if (!prop) continue;
+      // A prop that holds only text names no property (and `in` would throw on it).
+      const named: Record<string, unknown> = typeof prop === "object" ? prop : {};
+      const code = typeof ps?.status === "string" ? /^\s*HTTP\/\S+\s+(\d{3})/i.exec(ps.status)?.[1] : undefined;
+      const ok = code === undefined || code.startsWith("2");
+      for (const name of SLIM_LISTING_PROPS) {
+        if (!(name in named)) continue;
+        if (ok) answered[name] = "ok";
+        else if (answered[name] === undefined) answered[name] = "absent";
+      }
+      if (ok && okEtag === undefined && typeof prop.getetag === "string") okEtag = prop.getetag;
+      if (ok && permissions === undefined && typeof prop.permissions === "string") permissions = prop.permissions;
       if (etag === undefined && typeof prop.getetag === "string") etag = prop.getetag;
       if (size === undefined && typeof prop.getcontentlength === "string" && /^\d+$/.test(prop.getcontentlength)) {
         size = Number(prop.getcontentlength);
@@ -104,7 +165,10 @@ export function parseMultistatus(xml: string): WebDavResponse[] {
         isCollection = true;
       }
     }
-    entries.push({ href, etag, isCollection, ...(size === undefined ? {} : { size }), ...(modifiedAt === undefined ? {} : { modifiedAt }) });
+    // A tag in a 2xx propstat wins over one in a failed propstat (often an
+    // empty `<d:getetag/>` the server says it does not have).
+    if (okEtag !== undefined) etag = okEtag;
+    entries.push({ href, etag, isCollection, answered, ...(permissions === undefined ? {} : { permissions }), ...(size === undefined ? {} : { size }), ...(modifiedAt === undefined ? {} : { modifiedAt }) });
   }
   return entries;
 }
@@ -261,6 +325,9 @@ export class WebDavSyncTarget implements ISyncTarget {
   }
 
   public async push(op: SyncOperation): Promise<PushResult | void> {
+    // Whatever this device writes moves the folder tags: the next cycle
+    // lists in full rather than take the new tag as known.
+    this.wroteSinceListing = true;
     if (op.file_path.includes(".CONFLICT")) {
       return;
     }
@@ -400,6 +467,7 @@ export class WebDavSyncTarget implements ISyncTarget {
    * collection already exists (same tolerance as ensureDir).
    */
   public async createFolder(path: string): Promise<void> {
+    this.wroteSinceListing = true;
     const rel = trimChars(path.replace(/\\/g, "/"), "/");
     if (!rel) return;
     let currentPath = "";
@@ -454,24 +522,321 @@ export class WebDavSyncTarget implements ISyncTarget {
    */
   public allowRootCreation = true;
 
+  /**
+   * Whether full listings ask for `SLIM_LISTING_PROPS` alone. Cleared, for as
+   * long as this target lives, by the first slim listing the server refuses
+   * or answers in part; every listing from then on asks `allprop`, as before.
+   */
+  public slimListing = true;
+
   // WebDAV has no incremental change token: the `cursor` argument from the
   // ISyncTarget contract is intentionally ignored and a full PROPFIND listing is
   // always returned. Deletions are derived by the worker from the listing diff.
-  public async pull(_cursor?: string): Promise<PullResult> {
-    const res = await this.request("PROPFIND", this.creds.url, {
-      headers: {
-        ...this.headers,
-        "Depth": "infinity"
+  public async pull(cursor?: string): Promise<PullResult> {
+    const probedTag = this.probedTag;
+    this.probedTag = undefined;
+    if (cursor !== undefined) {
+      // A cursor pull (plan L7b) lists nothing: `shouldListFully` has just
+      // asked the vault folder's tag and found it where the last full listing
+      // left it. Nothing is downloaded and nothing deleted on its word.
+      if (cursor !== ROOT_TAG_CURSOR || !this.shortcutUsable()) return { etagMap: new Map(), needsFullListing: true };
+      return { etagMap: new Map(), nextCursor: cursor, listedNothing: true };
+    }
+    this.wroteSinceListing = false;
+    this.observed = undefined;
+    const result = await this.listFully();
+    if (this.observed) {
+      const listing = this.observed;
+      this.observed = undefined;
+      const seen = this.folderTags.observe(listing, probedTag);
+      if (seen.kind === "suspect" && (await this.anyProven(seen.suspects))) {
+        this.folderTags.refute();
+        await this.storeContradiction();
+      } else if (this.folderTags.evidenceChanged) {
+        await this.storeEvidence();
       }
+    }
+    return result;
+  }
+
+  /**
+   * Plan L7b: cursor pulls ask the vault folder's tag alone, at most
+   * `cursorPullsBetween` in a row and for at most `maxAgeMs` since the last
+   * full listing; a foreign change the tag did not show arrives at most one
+   * minute later than with a full listing every cycle.
+   */
+  public readonly fullListingCadence = { cursorPullsBetween: 3, maxAgeMs: 60_000 };
+
+  private folderTags = new FolderTagLedger();
+  private metaStore: SyncMetaStore | undefined;
+  private refutationLoaded: Promise<void> | undefined;
+  private wroteSinceListing = false;
+  /** The vault folder's tag a probe saw in this cycle, for the full listing right after it. */
+  private probedTag: string | undefined;
+  /** The last accepted listing as the ledger compares it (set by `listVault`). */
+  private observed: FolderTagListing | undefined;
+
+  public useSyncMeta(store: SyncMetaStore): void {
+    this.metaStore = store;
+    this.refutationLoaded = undefined;
+  }
+
+  private get refutationKey(): string {
+    let host = this.creds.url;
+    try { host = new URL(this.creds.url).origin; } catch { /* keep the URL */ }
+    return FOLDER_TAGS_REFUTED_KEY + host;
+  }
+
+  /**
+   * The key of what this server has shown (webdavFolderTags.ts): the origin,
+   * the vault path and the account. Evidence is about one server as one
+   * account sees one folder there; another path or account earns its own.
+   * A contradiction, by contrast, holds for the whole host
+   * (`refutationKey`): it is the cautious side.
+   */
+  private get evidenceKey(): string {
+    // A JSON list of the parts as the URL has them (the path still encoded):
+    // no two different servers, paths or accounts make the same key, whatever
+    // characters they hold ("%2F", "|"). Evidence stored under an earlier
+    // form of the key is not read; the server earns it again.
+    let parts: string[] = [this.creds.url, this.creds.user];
+    try {
+      const url = new URL(this.creds.url);
+      parts = [url.origin, url.pathname, this.creds.user];
+    } catch { /* keep the URL */ }
+    return FOLDER_TAGS_EVIDENCE_KEY + JSON.stringify(parts);
+  }
+
+  /** Reads, once, whether this host contradicted its folder tags before, and what this server has shown. */
+  private loadRefutation(): Promise<void> {
+    const store = this.metaStore;
+    if (!store) return Promise.resolve();
+    this.refutationLoaded ??= (async () => {
+      try {
+        const refuted = await store.get(this.refutationKey);
+        if (refuted !== null) {
+          if (!this.folderTags.refuted) this.folderTags = new FolderTagLedger(true);
+          return;
+        }
+        const raw = await store.get(this.evidenceKey);
+        const evidence = parseEvidence(raw);
+        // Evidence from the store joins what this session has seen so far; never replaces it.
+        if (evidence && !this.folderTags.refuted && this.folderTags.evidence?.pairs === 0) this.folderTags = new FolderTagLedger(false, evidence);
+      } catch {
+        // A store that cannot be read: no shortcut for as long as this target lives.
+        this.metaStore = undefined;
+      }
+    })();
+    return this.refutationLoaded;
+  }
+
+  /** Keeps what the server has shown; a store that refuses it keeps it for this session only. */
+  private async storeEvidence(): Promise<void> {
+    this.folderTags.evidenceChanged = false;
+    const evidence = this.folderTags.evidence;
+    if (!this.metaStore || !evidence) return;
+    try {
+      await this.metaStore.set(this.evidenceKey, JSON.stringify(evidence));
+    } catch (e) {
+      console.warn("[WebDAV] could not keep what the server's folder tags have shown; it holds for this session only", e);
+    }
+  }
+
+  /**
+   * Asks each suspect's folder and entry again on their own (at most three):
+   * proof where the folder still carries its old tag and the entry is still
+   * as listed. Any other answer, or none, is a doubt.
+   */
+  private async anyProven(suspects: readonly Suspect[]): Promise<boolean> {
+    for (const suspect of suspects.slice(0, 3)) {
+      const folder = await this.askOne(suspect.folder, true);
+      if (folder.kind !== "tag" || folder.tag !== suspect.was) continue;
+      const entry = await this.askOne(suspect.entry, suspect.entryIsFolder);
+      if (suspect.entryTag === null ? entry.kind === "missing" : entry.kind === "tag" && (suspect.entryIsFolder || entry.tag === suspect.entryTag)) return true;
+    }
+    return false;
+  }
+
+  /** One entry asked on its own (`Depth: 0`): its tag, "missing" for a 404, "unknown" for anything else. */
+  private async askOne(path: string, collection: boolean): Promise<{ kind: "tag"; tag: string } | { kind: "missing" } | { kind: "unknown" }> {
+    const url = path === "" ? this.creds.url : this.urlForPath(path) + (collection ? "/" : "");
+    try {
+      const res = await this.request("PROPFIND", url, {
+        headers: { ...this.headers, "Depth": "0", "Content-Type": "application/xml; charset=utf-8" },
+        body: ROOT_TAG_PROBE_BODY,
+      });
+      if (res.status === 404) { discardResponse(res); return { kind: "missing" }; }
+      if (res.status !== 207) { discardResponse(res); return { kind: "unknown" }; }
+      const own = parseMultistatus(await res.text()).filter((e) => e.href !== undefined && trimEndChars(this.relativeHref(e.href), "/") === path);
+      if (own.length !== 1 || own[0]!.answered.getetag !== "ok" || own[0]!.etag === undefined) return { kind: "unknown" };
+      return { kind: "tag", tag: own[0]!.etag };
+    } catch {
+      return { kind: "unknown" };
+    }
+  }
+
+  private async storeContradiction(): Promise<void> {
+    console.warn("[WebDAV] the server's folder tags missed a change; listing in full on every cycle from now on");
+    this.folderTags.evidenceChanged = false;
+    const store = this.metaStore;
+    // The evidence goes first, on its own: should storing the contradiction
+    // fail, a restart finds no evidence either and has to earn the trust from
+    // three clean pairs again, rather than trust the server after two
+    // listings. For as long as this target lives the ledger stays refuted.
+    try {
+      if (!store) throw new Error("no store");
+      await store.set(this.evidenceKey, "");
+    } catch (e) {
+      console.warn("[WebDAV] could not empty what the server's folder tags had shown", e);
+    }
+    try {
+      if (!store) throw new Error("no store");
+      await store.set(this.refutationKey, new Date().toISOString());
+    } catch (e) {
+      console.warn("[WebDAV] could not keep that the folder tags missed a change; no shortcut until the sync starts again", e);
+    }
+  }
+
+  /** Whether a cycle may rest on the vault folder's tag (a store must hold any contradiction across restarts). */
+  private shortcutUsable(): boolean {
+    return this.trustUsable() && !this.wroteSinceListing;
+  }
+
+  private trustUsable(): boolean {
+    return this.metaStore !== undefined && this.refutationLoaded !== undefined && this.folderTags.trusted;
+  }
+
+  /**
+   * Asked right before a full listing. An own write since the last listing
+   * does not hold the cursor back here: the listing that follows is the one
+   * that learns the tag the write left, and resets the mark. A write after
+   * it, in the same cycle, sets the mark again, and the next cycle's
+   * `shouldListFully` lists in full (finding M-2 of the third review: an own
+   * edit cost three full listings where two do).
+   */
+  public async getStartCursor(): Promise<string> {
+    await this.loadRefutation();
+    // An empty cursor is none: the worker lists in full next cycle as well.
+    return this.trustUsable() ? ROOT_TAG_CURSOR : "";
+  }
+
+  public async shouldListFully(): Promise<boolean> {
+    this.probedTag = undefined;
+    await this.loadRefutation();
+    if (!this.shortcutUsable()) return true;
+    const tag = await this.probeRootTag();
+    this.probedTag = tag;
+    return tag === undefined || tag !== this.folderTags.rootTag;
+  }
+
+  /** The vault folder's tag as the server lists it now; undefined for any answer but a plain one. */
+  private async probeRootTag(): Promise<string | undefined> {
+    const res = await this.request("PROPFIND", this.creds.url, {
+      headers: { ...this.headers, "Depth": "0", "Content-Type": "application/xml; charset=utf-8" },
+      body: ROOT_TAG_PROBE_BODY,
     });
+    if (res.status !== 207) {
+      discardResponse(res);
+      return undefined;
+    }
+    // Answered from another place than the last listing: list in full.
+    if (typeof res.url === "string" && res.url) {
+      try {
+        const pathname = new URL(res.url).pathname;
+        if ((pathname.endsWith("/") ? pathname : `${pathname}/`) !== this.basePath) return undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    try {
+      const entries = parseMultistatus(await res.text());
+      const own = entries.filter((e) => e.href !== undefined && this.relativeHref(e.href) === "");
+      if (own.length !== 1 || own[0]!.answered.getetag !== "ok") return undefined;
+      return own[0]!.etag;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** A listing by name got a 500 and the `allprop` one right after it did not: one more 500 stops listings by name. */
+  private slimFailedWith500 = false;
+  /** The last `allprop` listing found no vault folder (404). */
+  private allpropFoundNoFolder = false;
+
+  private async listFully(): Promise<PullResult> {
+    const slim = this.slimListing ? await this.listVault(true) : SLIM_INCOMPLETE;
+    if (!isSlimMiss(slim)) {
+      this.slimFailedWith500 = false;
+      return slim;
+    }
+    // Asked again in the same pull, so the listing says what `allprop` says;
+    // never a listing built from a half answer. An `allprop` listing that
+    // fails as well fails as it always did, and the next pull asks by name
+    // again (the server may just have been down).
+    this.allpropFoundNoFolder = false;
+    const full = await this.listVault(false);
+    if (isSlimMiss(full)) throw new Error("unreachable: an allprop listing is never a miss");
+    if (!this.slimListing) return full;
+    const stop =
+      slim === SLIM_INCOMPLETE ||
+      (slim === SLIM_NOT_FOUND && !this.allpropFoundNoFolder) ||
+      (slim === SLIM_FAILED_500 && this.slimFailedWith500);
+    if (slim === SLIM_FAILED_500) this.slimFailedWith500 = true;
+    if (stop) {
+      this.slimListing = false;
+      console.warn("[WebDAV] the server refused or answered a listing by name in part; listing everything from now on");
+    }
+    return full;
+  }
+
+  private propfindInit(depth: string, slim: boolean): RequestInit {
+    const body = this.folderTags.candidate && depth === "infinity" ? SLIM_LISTING_BODY_WITH_MOUNTS : SLIM_LISTING_BODY;
+    return slim
+      ? { headers: { ...this.headers, "Depth": depth, "Content-Type": "application/xml; charset=utf-8" }, body }
+      : { headers: { ...this.headers, "Depth": depth } };
+  }
+
+  /** The slim listing's answer, or `SLIM_INCOMPLETE` where it cannot be used (`slimAnswerComplete`). */
+  private parseSlim(xml: string): WebDavResponse[] | typeof SLIM_INCOMPLETE {
+    let responses: WebDavResponse[];
+    try {
+      responses = parseMultistatus(xml);
+    } catch {
+      return SLIM_INCOMPLETE;
+    }
+    return slimAnswerComplete(responses) ? responses : SLIM_INCOMPLETE;
+  }
+
+  private async listVault(slim: boolean): Promise<PullResult | SlimMiss> {
+    const init = this.propfindInit("infinity", slim);
+    const res = await this.request("PROPFIND", this.creds.url, init);
     // Before the first href is resolved: a redirect moves the base path, and
     // resolving against the typed URL would put every entry outside the vault.
     this.rememberEffectiveBase(res);
 
     let responses: WebDavResponse[];
-    if (res.ok) {
-      responses = this.parseListing(await res.text());
+    // A listing by name refused for what may be its body is asked again
+    // without one (`BODY_DEPENDENT_STATUSES`, a 500, a 404 that only the
+    // question with a body gets); any other failure fails as it always did.
+    if (slim && BODY_DEPENDENT_STATUSES.has(res.status)) {
+      discardResponse(res);
+      return SLIM_INCOMPLETE;
+    } else if (slim && res.status === 500) {
+      discardResponse(res);
+      return SLIM_FAILED_500;
+    } else if (slim && res.status === 404) {
+      discardResponse(res);
+      return SLIM_NOT_FOUND;
+    } else if (res.ok) {
+      if (slim) {
+        const parsed = this.parseSlim(await res.text());
+        if (parsed === SLIM_INCOMPLETE) return SLIM_INCOMPLETE;
+        responses = parsed;
+      } else {
+        responses = this.parseListing(await res.text());
+      }
     } else if (res.status === 404) {
+      this.allpropFoundNoFolder = true;
       // A vault that has synced before and a folder that is gone: say so
       // instead of reporting an empty remote (finding 2026-09-20).
       if (!this.allowRootCreation) {
@@ -486,7 +851,9 @@ export class WebDavSyncTarget implements ISyncTarget {
       // mod_dav, webdav-server, ...; Nextcloud permits it). Fall back to a
       // breadth-first walk with Depth: 1 — same listing, one request per
       // collection.
-      responses = await this.listByDepthOne();
+      const walked = await this.listByDepthOne(slim);
+      if (isSlimMiss(walked)) return walked;
+      responses = walked;
     } else {
       throw syncHttpError(`WebDAV PROPFIND failed: ${res.status} ${res.statusText}`, res);
     }
@@ -521,6 +888,28 @@ export class WebDavSyncTarget implements ISyncTarget {
     }
 
     console.log(`[WebDAV] PROPFIND ${this.creds.url} -> ${etagMap.size} file(s), ${folders.length} folder(s)`);
+    // What the folder-tag ledger compares (webdavFolderTags.ts): every entry
+    // the listing carries, the vault folder as "". Only a Depth: infinity
+    // listing names the vault folder itself; a walk leaves it out, and such
+    // a server never earns the shortcut.
+    const askedMounts = init.body === SLIM_LISTING_BODY_WITH_MOUNTS;
+    const ledgerFiles = new Map<string, string>();
+    const ledgerFolders = new Map<string, string | undefined>();
+    let mounted = false;
+    let marked = false;
+    for (const resp of responses) {
+      if (!resp.href) continue;
+      const rel = trimEndChars(this.relativeHref(resp.href), "/");
+      const tag = resp.answered.getetag === "ok" ? resp.etag : undefined;
+      if (resp.permissions !== undefined) {
+        marked = true;
+        if (resp.permissions.includes("M")) mounted = true;
+      }
+      if (resp.isCollection) ledgerFolders.set(rel, tag);
+      else if (tag !== undefined) ledgerFiles.set(rel, tag);
+    }
+    this.observed = { files: ledgerFiles, folders: ledgerFolders, mounted: askedMounts || marked ? mounted : undefined };
+
     return { etagMap, folders, mtimeMap };
   }
 
@@ -617,23 +1006,31 @@ export class WebDavSyncTarget implements ISyncTarget {
   /** Device-local folders never worth walking (the worker skips their files anyway). */
   private static readonly SKIPPED_COLLECTIONS = new Set([".plainva", ".git", ".trash", ".obsidian", "node_modules"]);
 
-  private async listByDepthOne(): Promise<WebDavResponse[]> {
+  private async listByDepthOne(slim: boolean): Promise<WebDavResponse[] | SlimMiss> {
     const out: WebDavResponse[] = [];
     const queue: string[] = [""];
     while (queue.length > 0) {
       const rel = queue.shift()!;
       const url = rel ? this.urlForPath(rel) : this.creds.url;
-      const res = await this.request("PROPFIND", url, {
-        headers: {
-          ...this.headers,
-          "Depth": "1"
-        }
-      });
+      const res = await this.request("PROPFIND", url, this.propfindInit("1", slim));
+      // As on the vault folder: only what may be about the body is asked
+      // again without one. A 403 on a folder inside fails as it always did,
+      // and does not send every cycle round twice.
+      if (slim && BODY_DEPENDENT_STATUSES.has(res.status)) { discardResponse(res); return SLIM_INCOMPLETE; }
+      if (slim && res.status === 500) { discardResponse(res); return SLIM_FAILED_500; }
       if (!res.ok) {
         if (res.status === 404) continue;
         throw syncHttpError(`WebDAV PROPFIND failed: ${res.status} ${res.statusText}`, res);
       }
-      for (const resp of this.parseListing(await res.text())) {
+      let level: WebDavResponse[];
+      if (slim) {
+        const parsed = this.parseSlim(await res.text());
+        if (parsed === SLIM_INCOMPLETE) return SLIM_INCOMPLETE;
+        level = parsed;
+      } else {
+        level = this.parseListing(await res.text());
+      }
+      for (const resp of level) {
         if (!resp.href) continue;
         if (!resp.isCollection) {
           out.push(resp);

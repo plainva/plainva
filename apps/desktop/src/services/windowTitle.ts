@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useVaultLabels, vaultFolderLabel } from "./vaultNames";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * What the OS title bar and the taskbar entry say (stage D).
@@ -44,7 +45,7 @@ export function useOsWindowTitle(title: string | null): void {
     if (title === null) return;
     void (async () => {
       try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
         await getCurrentWindow().setTitle(title);
       } catch {
         /* browser/test: no OS window to name */

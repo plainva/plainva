@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import ts from "typescript";
 import { EditorState } from "@codemirror/state";
 import { ConflictError, containsTextChanges, isNotTextFileError, mergeEditorText } from "@plainva/core";
-import { applyTextShape, conflictCopyLabel, createDraftWriter, editorTextOf, isVanishedFileFailure, keepTextBeside, KeepBesideFailedError, openEditorText, readTextShape, writeEditorSave } from "@plainva/ui";
+import { applyTextShape, conflictCopyLabel, createDraftWriter, editorTextOf, errorText, loadPart as realLoadPart, PART_LOAD_TIMEOUT_MS, PartLoadError, isVanishedFileFailure, keepTextBeside, KeepBesideFailedError, openEditorText, readTextShape, writeEditorSave } from "@plainva/ui";
 import { LocalVaultAdapter } from "../../../../packages/core/src/vault/LocalVaultAdapter";
 import { ConflictAwareVaultAdapter } from "../../../../packages/core/src/vault/ConflictAwareVaultAdapter";
 import { SyncStateRepository } from "../../../../packages/core/src/vault/SyncStateRepository";
@@ -61,7 +61,7 @@ beforeEach(async () => {
   resetPendingWritesForTests(); dirtyStore.clearAll();
 });
 afterEach(async () => { vi.restoreAllMocks(); await db.close(); await rm(root, { recursive: true, force: true }); });
-function harness(path = "Note.md", initial = "base\nmiddle\nend") {
+function harness(path = "Note.md", initial = "base\nmiddle\nend", opts: { loadPart?: <T,>(load: () => Promise<T>) => Promise<T> } = {}) {
   const lifetime = new EditorSaveLifetime(root, path, files);
   lifetime.activate(); lifetime.baseInput = initial; lifetime.persisted = initial;
   const session = {
@@ -97,6 +97,9 @@ function harness(path = "Note.md", initial = "base\nmiddle\nend") {
   // A keep beside the file can be held or made to fail.
   const hooks = { beforeKeep: async () => {} };
   const deps = {
+    // The editor loads its modules through loadPart (package B1b); here they are imported as they are, unless a test
+    // makes the journal's load fail or hang.
+    loadPart: opts.loadPart ?? (<T,>(load: () => Promise<T>) => load()), errorText,
     activePath: path, vaultPath: root, vaultAdapter: files, saveState: lifetime, sessionRef, contentRef,
     withPendingWrite, mergeEditorText, containsTextChanges, ConflictError, isNotTextFileError, applyTextShape, editorTextOf, dirtyStore,
     writeEditorSave, KeepBesideFailedError,
@@ -340,6 +343,8 @@ describe("original desktop save completion", () => {
   function restoreDraft(h: ReturnType<typeof harness>, text: string): () => Promise<void> {
     let saving: Promise<void> = Promise.resolve();
     const deps = {
+    // The editor loads its modules through loadPart (package B1b); here they are imported as they are.
+    loadPart: <T,>(load: () => Promise<T>) => load(), errorText,
       draftOffer: { text, savedAt: 1, revision: 9, sessionId: "earlier" }, setDraftOffer: vi.fn(), saveState: h.lifetime, sessionRef: { current: null },
       applyNonViewEdit: (next: string) => { h.edit(next); saving = h.persist(next); },
       withPendingWrite, vaultPath: root, activePath: "Note.md",
@@ -663,5 +668,38 @@ describe("original desktop save completion", () => {
     await expect(h.persist("local\nmiddle\nend")).rejects.toThrow("could not be confirmed");
     expect(h.journals.get(h.lifetime.id)?.text).toBe("local\nmiddle\nend");
     expect(h.lifetime.dirty).toBe(true);
+  });
+});
+
+describe("the save of a note when the draft journal's module does not load (review of B1b, round 2)", () => {
+  it("fails to load: the note is written all the same, and no save error is shown", async () => {
+    expect.hasAssertions();
+    const h = harness("Note.md", "base\nmiddle\nend", { loadPart: () => Promise.reject(new PartLoadError("failed", new TypeError("Failed to fetch dynamically imported module"))) });
+    h.edit("typed\nmiddle\nend");
+    await h.persist("typed\nmiddle\nend");
+    expect(await raw.readTextFile("Note.md")).toBe("typed\nmiddle\nend");
+    expect(h.ui.error.mock.calls.filter(([message]) => message !== null)).toEqual([]);
+    expect(h.lifetime.dirty).toBe(false);
+  });
+
+  it("hangs: the save ends after the part load's end, the note is written, and no save error is shown", async () => {
+    expect.hasAssertions();
+    // The same end as after PART_LOAD_TIMEOUT_MS, on a short clock: real files and a real database run in between.
+    const h = harness("Note.md", "base\nmiddle\nend", { loadPart: <T,>() => realLoadPart<T>(() => new Promise<T>(() => undefined), { timeoutMs: 50 }) });
+    expect(PART_LOAD_TIMEOUT_MS).toBeGreaterThan(50);
+    h.edit("typed\nmiddle\nend");
+    await h.persist("typed\nmiddle\nend");
+    expect(await raw.readTextFile("Note.md")).toBe("typed\nmiddle\nend");
+    expect(h.ui.error.mock.calls.filter(([message]) => message !== null)).toEqual([]);
+  });
+
+  it("a write that fails shows its reason in the app's words, through errorText", async () => {
+    expect.hasAssertions();
+    const h = harness();
+    vi.spyOn(raw, "writeTextFile").mockRejectedValueOnce(new PartLoadError("timeout"));
+    h.edit("typed\nmiddle\nend");
+    await h.persist("typed\nmiddle\nend").catch(() => undefined);
+    expect(h.ui.error).toHaveBeenCalledWith(errorText(new PartLoadError("timeout")));
+    expect(h.ui.error).not.toHaveBeenCalledWith(expect.stringContaining("part load timed out"));
   });
 });

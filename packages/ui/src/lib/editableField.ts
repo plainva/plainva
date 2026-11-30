@@ -11,8 +11,9 @@
 
 // The editor's own "Select all" loads with the first editor a menu stands over (performance plan L5).
 let codeMirror: typeof import("./codeMirrorSelectAll") | null = null;
-const loadCodeMirror = () => import("./codeMirrorSelectAll").then((module) => (codeMirror = module));
+const loadCodeMirror = () => loadPart(() => import("./codeMirrorSelectAll")).then((module) => (codeMirror = module));
 import { markdownToPlainText } from "./markdownToPlainText";
+import { loadPart } from "./partLoad";
 
 export type EditableKind = "input" | "textarea" | "contenteditable";
 

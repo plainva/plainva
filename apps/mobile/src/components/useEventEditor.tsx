@@ -23,6 +23,7 @@ import {
 } from "../services/pim/pimService";
 import { EventEditSheet, type EventEditValues } from "./EventEditSheet";
 import { EventPeekSheet } from "./EventPeekSheet";
+import { errorText } from "@plainva/ui";
 
 /**
  * What opening an appointment means — decided once (N1.3).
@@ -358,7 +359,7 @@ export function useEventEditor({
         toast.info(t("pim.eventConflict"));
         return;
       }
-      if (out.kind === "duplicate") toast.error(out.error instanceof Error ? out.error.message : String(out.error));
+      if (out.kind === "duplicate") toast.error(errorText(out.error));
       const followed = out.blockers.followed;
       const n = followed.length;
       const message = !announce
@@ -409,7 +410,7 @@ export function useEventEditor({
       try {
         const out = await detachPimBlocker(target, values.draft, values.calendarKey, mirrored.source);
         if (out.kind === "conflict") toast.info(t("pim.eventConflict"));
-        else if (out.kind === "duplicate") toast.error(out.error instanceof Error ? out.error.message : String(out.error));
+        else if (out.kind === "duplicate") toast.error(errorText(out.error));
       } catch (err) {
         reportRefused(err, () => void writeTo(target, values));
       }

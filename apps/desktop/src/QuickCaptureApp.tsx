@@ -4,6 +4,7 @@ import { NotebookPen, X } from "lucide-react";
 import { Banner, ICON, IconButton, JournalCaptureField } from "@plainva/ui";
 import { getWindowBus } from "./services/windowBus";
 import { createAttempt } from "./services/attempt";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The quick-capture window of the global shortcut (plan Journal, J7): the
@@ -26,7 +27,7 @@ export function QuickCaptureApp() {
 
   const close = useCallback(async () => {
     try {
-      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
       await getCurrentWindow().close();
     } catch {
       /* no backend (browser/test): nothing to close */

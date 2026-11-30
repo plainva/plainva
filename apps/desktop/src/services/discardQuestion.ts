@@ -1,6 +1,7 @@
 import type { DiscardQuestionHost } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { appConfirm } from "./appDialogs";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The desktop's "Discard your input?" (finding 2026-10-22, Sammelplan 3.139
@@ -26,7 +27,7 @@ export const desktopDiscardHost: DiscardQuestionHost = {
   hold: (question, scope) => {
     let release: (() => void) | null = null;
     let over = false;
-    void import("./windowCloseGuard").then(({ holdWindowClose }) => {
+    void loadPart(() => import("./windowCloseGuard")).then(({ holdWindowClose }) => {
       if (!over) release = holdWindowClose(question, scope?.path);
     });
     return () => {

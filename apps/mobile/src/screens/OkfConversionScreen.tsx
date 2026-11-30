@@ -27,6 +27,7 @@ import {
 import type { OkfJournal } from "../services/okfJournal";
 import { configuredNoteType, noteTypeOf } from "../services/newNote";
 import type { MobileVault } from "../services/vaultService";
+import { errorText } from "@plainva/ui";
 
 /**
  * Converting a vault to the OKF minimum, from the phone (P8).
@@ -92,7 +93,7 @@ export function OkfConversionScreen({ vault, onBack }: { vault: MobileVault; onB
       setScan(result);
       setStep("preview");
     } catch (e) {
-      toast.error(`${t("okf.scanning")} — ${e instanceof Error ? e.message : String(e)}`);
+      toast.error(`${t("okf.scanning")} — ${errorText(e)}`);
       onBack();
     }
   }, [onBack, t, vault]);
@@ -171,7 +172,7 @@ export function OkfConversionScreen({ vault, onBack }: { vault: MobileVault; onB
       setScan(fresh);
       await runPass(fresh, true);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -191,7 +192,7 @@ export function OkfConversionScreen({ vault, onBack }: { vault: MobileVault; onB
       setReport(null);
       await load();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(false);
     }

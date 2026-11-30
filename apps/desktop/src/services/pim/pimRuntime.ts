@@ -14,6 +14,7 @@ import {
 import { assertEndpointConfirmedIn, confirmationEndpoint, formatPimCycle, isEndpointConfirmedIn, isSignedOutSlot, logDiagnostic, markTaskSyncInputChanged } from "@plainva/ui";
 import { getPimCredentials, type PimStoredCredentials } from "./pimCredentials";
 import { buildPimAuthProvider } from "./pimAuth";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * Per-vault PIM runtime: cache repository + pull worker, bound to the vault's
@@ -126,7 +127,7 @@ export function createPimRuntime(opts: {
     // The settings sync's device id: under it the worker records how THIS
     // device reached a password account (GitHub issue 174). Imported lazily,
     // as main.tsx does, to keep the settings profile out of this module's graph.
-    deviceId: () => import("../settingsProfile").then((m) => m.getDeviceId()),
+    deviceId: () => loadPart(() => import("../settingsProfile")).then((m) => m.getDeviceId()),
     // What the status says when every account sits on a dead sign-in (N1/S2):
     // asking again costs a network round and answers the same way every time.
     parkedMessage: i18n.t("pim.signInRequired"),

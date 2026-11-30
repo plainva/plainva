@@ -3,10 +3,9 @@ import { appConfirm, appConfirmOption, dialogStore } from "../services/appDialog
 import { copyDesktopNoteLink } from "../services/noteLinkReceiver";
 import { confirmDeletion, countAffectedFiles } from "../services/deleteConfirm";
 import { requestCascadeDelete } from "../services/cascadeDelete";
-import { EmptyState, ICON, toast, errorText, useSearchPages, Button, MoveBlockedError, moveItemName } from "@plainva/ui";
+import { AreaBoundary, EmptyState, ICON, toast, errorText, useSearchPages, Button, MoveBlockedError, moveItemName } from "@plainva/ui";
 import { meaningActive, useLocalEmbeddings } from "@plainva/ui";
 import { openPath } from "@tauri-apps/plugin-opener";
-
 import { isHiddenPath, isInternalPath, toPathIdentity, VaultQueryService, type SearchOccurrence, type SearchResult } from "@plainva/core";
 import { useVault } from "../contexts/VaultContext";
 import {
@@ -36,7 +35,7 @@ import { flushUnsavedBeforeMove } from "../services/moveFlush";
 import { serializeBaseConfig } from "@plainva/ui";
 // Lazily loaded (P2.9 "wizards"): the creation wizard is a rarely-opened
 // surface and must not sit in the initial bundle.
-const BaseCreateWizard = React.lazy(() => import("./base/BaseCreateWizard").then(m => ({ default: m.BaseCreateWizard })));
+const BaseCreateWizard = deferredPart(() => import("./base/BaseCreateWizard").then((m) => m.BaseCreateWizard));
 import {
   ancestorsOf,
   applyClickSelection,
@@ -55,7 +54,7 @@ import { DEFAULT_FOLDER_SORT, type FolderSort, type SearchSort } from "@plainva/
 import { newNoteOpensInNewTab } from "../services/newNoteTab";
 import { useVaultLabels, vaultAppName } from "../services/vaultNames";
 import { FullTextDamageNotice, useSearchDamageNotice } from "./FullTextDamageNotice";
-import { deferredAiPart } from "../lib/deferredParts";
+import { deferredAiPart, deferredPart } from "../lib/deferredParts";
 
 // Parts of search by meaning: drawn by the harness once it is loaded; nothing before, as while no model is active (performance plan L5).
 const ActiveSemanticCoverage = deferredAiPart("ActiveSemanticCoverage");
@@ -1579,13 +1578,16 @@ export const FileTree: React.FC<{
         />
       )}
       {baseWizardPath && (
-        <React.Suspense fallback={null}>
-          <BaseCreateWizard
-            fileName={baseWizardPath.split("/").pop() ?? baseWizardPath}
-            onCreate={handleWizardCreate}
-            onCancel={() => setBaseWizardPath(null)}
-          />
-        </React.Suspense>
+        // A dialog of its own: if its part does not load, it draws as a dialog that Escape closes, not over the tree.
+        <AreaBoundary area="dialog:baseCreate" size="dialog" exit={{ label: t("common.close"), onExit: () => setBaseWizardPath(null) }}>
+          <React.Suspense fallback={null}>
+            <BaseCreateWizard
+              fileName={baseWizardPath.split("/").pop() ?? baseWizardPath}
+              onCreate={handleWizardCreate}
+              onCancel={() => setBaseWizardPath(null)}
+            />
+          </React.Suspense>
+        </AreaBoundary>
       )}
     </div>
   );

@@ -14,6 +14,7 @@ import { applyIndexChanges } from "../services/fileActions";
 import { appConfirm } from "../services/appDialogs";
 import { notifyFileOps } from "../services/indexMdAutoUpdate";
 import { CascadeDeleteModal } from "./CascadeDeleteModal";
+import { errorText } from "@plainva/ui";
 
 /**
  * App-level host of the cascade deletion flow: every delete entry point calls
@@ -113,7 +114,7 @@ export function CascadeDeleteHost({ onDeleted }: { onDeleted: (paths: string[]) 
         notifyFileOps([{ type: "delete", path: folder, isFolder: true }]);
       } catch (e) {
         console.error("cascade empty-folder delete failed", folder, e);
-        toast.error(d.t("dialogs.deleteErrorMsg", { error: e instanceof Error ? e.message : String(e) }));
+        toast.error(d.t("dialogs.deleteErrorMsg", { error: errorText(e) }));
       }
     }
     finish(result.deleted.length > 0);
@@ -164,7 +165,7 @@ export function CascadeDeleteHost({ onDeleted }: { onDeleted: (paths: string[]) 
         setPlan(p);
       } catch (e) {
         console.error("cascade plan failed", e);
-        toast.error(d.t("dialogs.deleteFailedMsg", { error: e instanceof Error ? e.message : String(e) }));
+        toast.error(d.t("dialogs.deleteFailedMsg", { error: errorText(e) }));
         finish(false);
       }
     })();

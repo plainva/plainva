@@ -2,6 +2,7 @@ import React from 'react';
 import { Modal, Button, ICON, WhatsNewIcon, getWhatsNewBlogUrl, getWhatsNewReleaseNotesUrl } from '@plainva/ui';
 import { useTranslation } from 'react-i18next';
 import { getAppVersion, getLatestWhatsNew } from '../../services/whatsNew';
+import { loadPart } from "@plainva/ui/partLoad";
 
 interface WhatsNewModalProps {
   onClose: () => void;
@@ -45,11 +46,11 @@ export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({ onClose }) => {
 
   const handleOpenBlog = async () => {
     if (!blogUrl) return;
-    const { openExternalUrl } = await import('../../services/openExternal');
+    const { openExternalUrl } = await loadPart(() => import('../../services/openExternal'));
     await openExternalUrl(blogUrl).catch(() => undefined);
   };
   const openUrl = async (url: string) => {
-    const { openExternalUrl } = await import('../../services/openExternal');
+    const { openExternalUrl } = await loadPart(() => import('../../services/openExternal'));
     await openExternalUrl(url).catch(() => undefined);
   };
 

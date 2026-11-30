@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, SettingCard, SettingCardNote, SettingRow, Switch, TextArea, TextInput, toast, InfoTip } from "@plainva/ui";
 import { SIEVE_PORT, setVacation, vacationSupport, type MailAccountConfig } from "@plainva/ui/mail";
+import { errorText } from "@plainva/ui";
 
 /**
  * The out-of-office notice — Settings → E-Mail (S13).
@@ -53,7 +54,7 @@ export function VacationSettings({ vaultPath, account }: { vaultPath: string; ac
           : t("vacation.scriptForeign", { defaultValue: "Das Filterskript enthält einen Abschnitt, den Plainva nicht sicher lesen kann — es wurde nichts geändert." })
       );
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     } finally {
       setBusy(false);
     }

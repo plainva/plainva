@@ -3,6 +3,7 @@ import { writeFile } from "@tauri-apps/plugin-fs";
 import { toast } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import type { CommentBundleFault } from "@plainva/core";
+import { errorText } from "@plainva/ui";
 
 /**
  * A comment file that could not be read (Nachschaerfung, N3).
@@ -67,7 +68,7 @@ export function installCommentFaultReporter(vaultPath: string): () => void {
         void (async () => {
           const target = await save({ defaultPath: `Plainva-Comments-Diagnostics-${new Date().toISOString().slice(0, 10)}.json` });
           if (target) await writeFile(target, new TextEncoder().encode(commentFaultDiagnostics(fresh)));
-        })().catch((error) => toast.error(error instanceof Error ? error.message : String(error)));
+        })().catch((error) => toast.error(errorText(error)));
       },
     });
   };

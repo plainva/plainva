@@ -87,8 +87,22 @@ let tasks: unknown[] = [];
 vi.mock("./dueTasks", () => ({ loadPhoneDueTasks: vi.fn(async () => ({ rows: tasks, dueKey: null, database: true })) }));
 vi.mock("@plainva/ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  toast: { info: (message: string) => void toasts.push(message) },
+  toast: { info: (message: string) => void toasts.push(message), warning: (message: string) => void toasts.push(message) },
 }));
+// A module of a tick that does not load, or hangs (review of B1b, round 2).
+const loads = vi.hoisted(() => ({ refuse: null as RegExp | null, hang: false }));
+vi.mock("@plainva/ui/partLoad", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@plainva/ui/partLoad")>();
+  return {
+    ...actual,
+    loadPart: <T,>(load: () => Promise<T>) => {
+      if (loads.refuse && loads.refuse.test(load.toString())) {
+        return loads.hang ? actual.loadPart<T>(() => new Promise<T>(() => undefined)) : Promise.reject(new actual.PartLoadError("failed", new TypeError("Failed to fetch dynamically imported module")));
+      }
+      return actual.loadPart(load);
+    },
+  };
+});
 
 import { catchUpWidgets, clearWidgets, consumeWidgetOpen, readWidgetRefs, redeemWidgetActions, refreshWidgets, routeWidgetOpen, scheduleWidgetRefresh } from "./widgetService";
 

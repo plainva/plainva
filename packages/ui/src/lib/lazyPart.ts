@@ -1,21 +1,30 @@
-import { createElement, use, type ComponentType } from "react";
+import { createElement, use, useContext, type ComponentType } from "react";
+import { AreaBoundary, InsideAreaBoundary } from "../components/ui/AreaBoundary";
+import { isPartLoadFailure, loadPart, releaseWhenShown } from "./partLoad";
 
 /**
- * A component loaded on demand (performance plan L5), from a chunk of the app's own bundle. Unlike a bare `lazy`,
- * a load that failed is not kept: the next mount — the area's "Try again", the dialog opened anew — loads again.
- * Render it inside `Suspense` and an `AreaBoundary`: the boundary shows the failure where the part stood, never a
- * white surface. A part that was preloaded (`preloadLazyPart`) draws at once, without a frame of its fallback.
+ * A component loaded on demand (performance plan L5), from a chunk of the app's own bundle. Render it inside
+ * `Suspense`. A part that was preloaded (`preloadLazyPart`) draws at once, without a frame of its fallback.
+ *
+ * A load that fails or does not arrive in time (`loadPart`) never reaches the app-wide boundary that replaces the
+ * window (review of B1b, round 1), and never changes a surface that has a boundary of its own (round 2):
+ * - below an `AreaBoundary` the failure goes to that boundary, which knows the area's size and way out — a dialog
+ *   closes with Escape, a tab offers "close tab", a quiet host only toasts, as on `main`;
+ * - with no `AreaBoundary` above (a host beside the shell), the part catches its load failure itself, as a section in
+ *   the app's words with its reload. Any other error of a part goes on to the boundary above, as before.
+ * A failed load is let go once a boundary has met it: the reload, the dialog opened anew, the next mount load again
+ * (a state, not a time).
  */
 type Tracked<T> = Promise<T> & { status?: "pending" | "fulfilled" | "rejected"; value?: T; reason?: unknown };
 
 interface Part {
   component: ComponentType<never>;
   start(): Tracked<ComponentType<never>>;
+  /** Lets a failed load go, so the next render loads again; a load under way or done is kept. */
+  forgetFailure(): void;
 }
 
 const parts = new WeakMap<object, Part>();
-/** How long a failed load stands before the next mount may try again. */
-export const FAILED_LOAD_HELD_MS = 500;
 
 function partOf<P extends object>(load: () => Promise<ComponentType<P>>): Part {
   const known = parts.get(load);
@@ -23,7 +32,9 @@ function partOf<P extends object>(load: () => Promise<ComponentType<P>>): Part {
   let loading: Tracked<ComponentType<P>> | null = null;
   const start = (): Tracked<ComponentType<P>> => {
     if (!loading) {
-      const promise: Tracked<ComponentType<P>> = load();
+      // Bounded and in the app's words (`loadPart`): a load that hangs or fails reaches a boundary as a
+      // `PartLoadError`, never as a fallback that waits for ever (package B1b).
+      const promise: Tracked<ComponentType<P>> = loadPart(load);
       // The status React reads in `use`: a part loaded before is drawn without suspending.
       promise.status = "pending";
       promise.then(
@@ -32,24 +43,33 @@ function partOf<P extends object>(load: () => Promise<ComponentType<P>>): Part {
           promise.value = component;
         },
         (error: unknown) => {
+          // Kept until a boundary has shown it (`releaseWhenShown`): React renders the part again at once and must
+          // meet the same failure, not start a load in a loop.
           promise.status = "rejected";
           promise.reason = error;
-          // Kept for a moment: React renders the part again at once, and the same failure goes to the boundary,
-          // instead of loading again in a loop. The next mount after that — "Try again", the dialog opened anew —
-          // loads again.
-          setTimeout(() => {
+          releaseWhenShown(error, () => {
             if (loading === promise) loading = null;
-          }, FAILED_LOAD_HELD_MS);
+          });
         },
       );
       loading = promise;
     }
     return loading;
   };
-  function LazyPart(props: P) {
+  const forgetFailure = () => {
+    if (loading?.status === "rejected") loading = null;
+  };
+  function LoadedPart(props: P) {
     return createElement(use(start() as Promise<ComponentType<P>>), props);
   }
-  const part: Part = { component: LazyPart as unknown as ComponentType<never>, start: start as unknown as Part["start"] };
+  function LazyPart(props: P) {
+    const inside = useContext(InsideAreaBoundary);
+    const loaded = createElement(LoadedPart as ComponentType<P>, props);
+    // Below a boundary its failure is that boundary's to draw; beside the shell the part draws it itself.
+    if (inside) return loaded;
+    return createElement(AreaBoundary, { area: "part:onDemand", size: "section", only: isPartLoadFailure, children: loaded });
+  }
+  const part: Part = { component: LazyPart as unknown as ComponentType<never>, start: start as unknown as Part["start"], forgetFailure };
   parts.set(load, part);
   return part;
 }
@@ -63,10 +83,11 @@ export function lazyPart<P extends object>(load: () => Promise<ComponentType<P>>
   return partOf(load).component as unknown as ComponentType<P>;
 }
 
-/** Loads a part ahead of its first use; a failure is left to the part itself, which loads again when it mounts. */
+/** Loads a part ahead of its first use; a failure is let go at once, and the part loads again when it mounts. */
 export function preloadLazyPart<P extends object>(load: () => Promise<ComponentType<P>>): Promise<void> {
-  return partOf(load).start().then(
+  const part = partOf(load);
+  return part.start().then(
     () => undefined,
-    () => undefined,
+    () => part.forgetFailure(),
   );
 }

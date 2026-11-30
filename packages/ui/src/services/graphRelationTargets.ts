@@ -1,6 +1,7 @@
 import { flushPendingSave } from "../platform/services";
 import { readFrontmatterPath, updateVaultText, upsertFrontmatterKeys, wikiTargetForPath, type IVaultAdapter, type VaultQueryService } from "@plainva/core";
 import { parseBaseConfig } from "../base/baseFormat";
+import { loadPart } from "../lib/partLoad";
 
 /**
  * Relation options for the connect gesture (P6): dragging note A onto note B
@@ -109,7 +110,10 @@ export async function removeRelationLink(
   targetPath: string,
   propertyKey: string
 ): Promise<number> {
-  const { noteLinkResolver } = await import("@plainva/core");
+  const { noteLinkResolver } = await loadPart(async () => {
+    const { noteLinkResolver } = await import("@plainva/core");
+    return { noteLinkResolver };
+  });
   const linkedNote = noteLinkResolver(await queryService.linkTargets());
   const resolves = (value: string): boolean => {
     const m = value.match(/\[\[([^\]|#]+)/);

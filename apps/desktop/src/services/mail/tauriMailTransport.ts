@@ -1,3 +1,4 @@
+import { loadPart } from "@plainva/ui/partLoad";
 import { invoke } from "@tauri-apps/api/core";
 import { fetch as httpFetch } from "@tauri-apps/plugin-http";
 import type {
@@ -13,6 +14,7 @@ import type {
 } from "@plainva/ui/mail";
 import { setMailPlatform, setMailTokenResolver } from "@plainva/ui/mail";
 import { microsoftAuthFetch } from "../authFetch";
+
 
 /**
  * Desktop half of the mail seam (feinplan G0.1): a thin passthrough to the
@@ -175,7 +177,7 @@ export function registerClientMailPlatform(): void {
     },
   });
   setMailTokenResolver(async (vaultPath, accountId) => async (force: boolean) => {
-    const { getWindowBus } = await import("../windowBus");
+    const { getWindowBus } = await loadPart(() => import("../windowBus"));
     const bus = await getWindowBus();
     return bus.request("mail-token", { vaultPath, accountId, force });
   });

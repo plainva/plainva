@@ -64,6 +64,7 @@ import { claimRefusedSend, holdRefusedSend, readRefusedSend, type RefusedMessage
 import { AppBar } from "../components/AppBar";
 import { AttachPickSheet } from "../components/AttachPickSheet";
 import type { MobileVault } from "../services/vaultService";
+import { errorText } from "@plainva/ui";
 
 export interface MailDraft {
   accountId: string;
@@ -274,7 +275,7 @@ export function MailComposeScreen({ draft, onBack, onDone, onOpenAccounts, vault
       const name = path.split("/").pop() ?? "attachment";
       setAttach((prev) => [...prev, { name, mime: guessAttachmentMime(name), contentBase64: bytesToBase64(bytes) }]);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorText(e));
     }
   };
 
