@@ -1533,6 +1533,18 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
             recordImportResult(result, logicalId, "stale", "older-entry");
             continue;
           }
+          // A slot new and empty for its name (`markNewEmptySlots`) takes only
+          // a password newer than all this device saw under the name: an entry
+          // seen there and not taken (`heldRev`) is no news, whichever of the
+          // two of one revision is the later one (ninth round: an account
+          // repaired away and removed, a new one under its earlier address).
+          if (
+            !atLoss && !previous.tombstone && !entry.tombstone && entry.entryRev <= (previous.heldRev ?? 0) &&
+            !byId.get(logicalId)?.secret && previous.hash === (await pairMark(mark, previous.binding, null))
+          ) {
+            recordImportResult(result, logicalId, "unchanged", "already-current");
+            continue;
+          }
           if (order === 0) {
             const hash = await entryHash(mark, entry);
             // An empty slot here has the mark of no secret: the entry it came

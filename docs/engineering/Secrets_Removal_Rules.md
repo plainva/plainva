@@ -202,7 +202,9 @@ in 6 cells where `main` does not; `main` follows where the branch keeps the
 password in 40 cells of a password typed here earlier, which `main`
 overwrites, and in the decided cells: 6 with the key kept, 14 with it lost.
 
-The decided cells (coordination, 27.11., kept by the eighth review round):
+The decided cells — one named limit of 34 cells (coordination, 27.11.; the
+44 cells of the seventh round less the 16 the document proves, and the 6 of
+the eighth with the key kept, decided alike):
 nothing typed, and the record under the old name proves nothing — a held
 conflict with the key kept, in the cells whose new name holds a tombstone of
 another device, another password, or this device's confirmed removal (3
@@ -356,6 +358,13 @@ through a runtime that went during the read is not whole either.
 An account leaves a device only through an act on that device or through the
 settings profile; a tombstone alone never empties a slot.
 
+A slot new and empty for its name (`markNewEmptySlots`) takes only a value
+newer than all this device saw under the name: an entry it saw there and did
+not take (`heldRev`, a held conflict) is no news for the new account, even
+when the record that held it has left with its account (ninth round,
+"HeldThenNew": an account repaired away and removed, a new one connected
+under its earlier address).
+
 Devices on 0.9.0 and 0.8.7 publish a tombstone they already know unchanged —
 same revision, time and device — and keep no record of a value for an
 account they do not have. A value an updated device puts above their absence
@@ -451,6 +460,15 @@ Each stands with its steps as a fixed case in
   on those devices and types the password there again. Calendar accounts,
   and fleets without a device on 0.9.0, end on the new password.
 
+- The 34 decided cells of the repair table (see "A repair changes the
+  name"): nothing typed in the save that repairs, and the record under the
+  old name proves nothing received — a held conflict, or a tombstone of
+  another device with the key lost. The slot counts as typed and does not
+  follow where `main` follows; in the same cells with a password typed,
+  `main` loses that password in all but the ones whose new name holds
+  nothing, so it does not tell the two apart. Without a proof the device
+  cannot tell them apart either and does for both what keeps a typed
+  password; one password typed on the device heals either.
 - A repair after a lost key, nothing typed, and nothing to prove the
   password received: the document no longer carries the value under the
   old name (a device on 0.9.0 or `main` that repaired first wrote its
@@ -576,4 +594,44 @@ same revision in the same state.
   0.9.0 that takes the current name, gets m4. Statement 5 counts the value
   under the old name for updated devices; the case stands as a fixed case
   with today's outcome in `apps/desktop/src/services/secretsRemovalSearch.test.ts`.
+- **The name taken again while a device lags on the profile (ninth round;
+  open decision).** Steps: an account X with password P1 on three devices;
+  N1 removes X and, in the same gap, adds an account of that user at that
+  server (or repairs another one onto it); D2's profile brings both, D3's
+  not yet. D3 still lists X, so the removal tombstone does not empty its slot
+  (the rule of 25.11.): it publishes P1 above the tombstone as its own. N1
+  and D2 list the new account under that name, and P1 is a newer value for
+  it: the removed account's password reaches the new account there; D3 ends
+  empty once its profile arrives. On `main` D3 applies the tombstone instead,
+  so the case does not arise there — at the price the rule of 25.11. was
+  made against (a listed account emptied by another device's tombstone). The
+  device cannot tell D3's entry from a password typed on D3 for the new
+  account. Ways it could go, for a decision: (a) a tombstone that marks an
+  act of the person ("removed on purpose") empties the slot of a device
+  still listing the account when that slot holds no password typed there
+  since; (b) a name taken again in the gap of a removal begins anew on every
+  device whose profile brings both changes: it takes nothing published above
+  that tombstone until a password is typed for it somewhere. The search of
+  the ninth round finds the class where a device's profile lags or comes
+  before the remover's round. Fixed case with today's outcome
+  ("LagRepublishNewName") in `apps/desktop/src/services/secretsRemovalCases.test.ts`.
 
+- **An account connected at an earlier address of a removed account (ninth
+  round; open decision).** Steps: an account N at server A with password P
+  typed on D0; N repaired to server B (the entry under A stays in the
+  document — a repair infers no removal, decision of 25.11.); then N removed,
+  and in the same gap an account of the same user connected at A (on the
+  remover, or a second account of that user there). The remover takes back
+  what it wrote under earlier addresses only where no account on it has that
+  address; here one has. Another device that lists the new account at A
+  reads P there, as the import reads the old entry of any repaired address
+  once an account here has it (`address-changed-here`). On `main` the repair
+  writes an absence tombstone under A, so the case does not arise there. The
+  search of the ninth round finds 11 seeds of this class without another
+  limit. Ways it could go, for a decision: (a) the take-back of a removal
+  also covers an earlier address where the only account is one new and
+  empty for that name (connected after the removal); a device whose profile
+  brought the new account first and took P keeps it under the rule of 25.11.
+  above; (b) as now: same user, same server, so probably the same password —
+  the account reads it. Fixed case with today's outcome ("EarlierAddress") in
+  `apps/desktop/src/services/secretsRemovalCases.test.ts`.

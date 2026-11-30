@@ -1537,3 +1537,80 @@ describe("the probes of the eighth review round, with the outcome the rules give
     }
   }
 });
+
+describe("the search of the ninth review round: a new account on an earlier address of a removed one", () => {
+  for (const kind of [undefined, "mail" as const]) {
+    it(`HeldThenNew ${kind ?? "calendar"}: a conflict held under a name, the account repaired away and removed, a new empty account under that name; nothing seen there and not taken reaches it, a newer password does`, async () => {
+      remote = null; clock = 0;
+      const X: Row = { id: "x", user: "cora@example.test", kind, at: "a" };
+      const Y: Row = { id: "y", user: "cora@example.test", kind, at: "a" };
+      const n1 = device("N1", "new", [X, K(kind)], 0, "on");
+      const d2 = device("D2", "new", [X, K(kind)], 0, "on");
+      typeInto(n1, "x", "P1"); typeInto(n1, "k", "K");
+      typeInto(d2, "x", "P2");
+      await rr([n1, d2], 3);
+      expect(n1.meta?.entries[idOf(X)]?.heldRev, "N1 saw P2 and did not take it").toBe(1);
+      // On N1, before its next round: repaired away, removed there, and a new account under the old name, its slot empty.
+      repairAll([n1], "x", "b");
+      await removeOnPurpose(n1, "x");
+      n1.rows.push({ ...Y });
+      await leftByProfile(d2, "x");
+      d2.rows.push({ ...Y });
+      await rr([n1, d2], 4);
+      expect([slotOf(n1, "y"), slotOf(d2, "y")], "the removed account's password reaches no new account").toEqual(["empty", "empty"]);
+      typeInto(d2, "y", "Y2");
+      await rr([d2, n1], 4);
+      expect(slotOf(n1, "y"), "a password typed later for the new account reaches it").toBe("Y2");
+    });
+  }
+});
+
+describe("a finding of the ninth review round, with today's outcome: the name taken again while a device lags on the profile", () => {
+  for (const kind of [undefined, "mail" as const]) {
+    it(`LagRepublishNewName ${kind ?? "calendar"}: a device that still lists the removed account publishes its password above the tombstone; the new account under that name takes it elsewhere`, async () => {
+      remote = null; clock = 0;
+      const X: Row = { id: "x", user: "cora@example.test", kind, at: "a" };
+      const Y: Row = { id: "y", user: "cora@example.test", kind, at: "a" };
+      const n1 = device("N1", "new", [X, K(kind)], 0, "on");
+      const d2 = device("D2", "new", [X, K(kind)], 0, "on");
+      const d3 = device("D3", "new", [X, K(kind)], 0, "on");
+      typeInto(n1, "x", "P1"); typeInto(n1, "k", "K");
+      await rr([n1, d2, d3], 3);
+      // N1 removes X and adds an account of that user at that server, empty, in one gap.
+      await removeOnPurpose(n1, "x");
+      n1.rows.push({ ...Y });
+      await leftByProfile(d2, "x"); d2.rows.push({ ...Y });
+      // D3 runs two secrets rounds before its profile brings the change.
+      await rr([n1, d2, d3], 2);
+      expect(docAt(Y, "a"), "D3 still lists X: the tombstone does not empty its slot, it publishes P1 above it").toBe("val(P1) r3 D3");
+      await leftByProfile(d3, "x"); d3.rows.push({ ...Y });
+      await rr([n1, d2, d3], 4);
+      expect([slotOf(n1, "y"), slotOf(d2, "y"), slotOf(d3, "y")], "today: the removed account's password reaches the new account where its profile came first").toEqual(["P1", "P1", "empty"]);
+    });
+  }
+});
+
+describe("a finding of the ninth review round, with today's outcome: an account connected at an earlier address of a removed one", () => {
+  for (const kind of [undefined, "mail" as const]) {
+    it(`EarlierAddress ${kind ?? "calendar"}: the entry a repair left under the earlier address reaches the new account there`, async () => {
+      remote = null; clock = 0;
+      const N: Row = { id: "n", user: "dora@example.test", kind, at: "a" };
+      const M: Row = { id: "m", user: "dora@example.test", kind, at: "a" };
+      const d0 = device("D0", "new", [N, K(kind)], 0, "on");
+      const d1 = device("D1", "new", [N, K(kind)], 0, "on");
+      typeInto(d0, "k", "K");
+      await rr([d0, d1], 3);
+      // D0 types P1 for N at A and repairs N to B; D1 was offline meanwhile and gets both with the profile.
+      typeInto(d0, "n", "P1");
+      await rr([d0], 1);
+      repairAll([d0, d1], "n", "b");
+      await rr([d0, d1], 3);
+      expect(docAt(N, "a"), "the repair leaves the entry under the earlier address").toBe("val(P1) r1 D0");
+      await removeOnPurpose(d0, "n");
+      d0.rows.push({ ...M });
+      await leftByProfile(d1, "n"); d1.rows.push({ ...M });
+      await rr([d0, d1], 4);
+      expect([slotOf(d0, "m"), slotOf(d1, "m")], "today: the device that did not remove reads the removed account's password at the earlier address").toEqual(["empty", "P1"]);
+    });
+  }
+});
