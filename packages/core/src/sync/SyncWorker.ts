@@ -134,6 +134,15 @@ export const TRANSIENT_FAILURES_BEFORE_ERROR = 3;
 export interface SettingsSyncRunner {
   guardBeforeCycle?(target: ISyncTarget, vault: IVaultAdapter): Promise<void>;
   run(target: ISyncTarget, vault: IVaultAdapter): Promise<void>;
+  /**
+   * What this device holds for `run`, as a fingerprint read without the
+   * network and without the keychain (`sidebandLocalState`). The worker keeps
+   * the one taken right before each run that went through; a different one
+   * means the sideband has something to write, and a WebDAV cycle that would
+   * ask the tag alone lists in full and runs it (plan L7b). A runner without
+   * it counts as always having something to write.
+   */
+  localState?(vault: IVaultAdapter): Promise<string>;
 }
 
 function bytesToHex(buffer: ArrayBuffer): string {
@@ -736,6 +745,8 @@ export class SyncWorker {
   /** Enables/disables the profile-sync sideband at runtime (opt-in toggle). */
   public setSettingsSync(runner?: SettingsSyncRunner) {
     this.settingsSyncRunner = runner;
+    // A new runner has run nothing yet: what it would carry waits (plan L7b).
+    this.sidebandStateSent = undefined;
   }
 
   /**
@@ -775,6 +786,38 @@ export class SyncWorker {
     return this.settingsPushPending;
   }
 
+  /**
+   * The sideband fingerprint taken right before the last settings run that
+   * went through (`SettingsSyncRunner.localState`); undefined before the
+   * first one, or when it could not be read.
+   */
+  private sidebandStateSent: string | undefined;
+
+  /** The runner's fingerprint, or undefined when it has none or it cannot be read. */
+  private async readSidebandState(runner: SettingsSyncRunner): Promise<string | undefined> {
+    if (!runner.localState) return undefined;
+    try {
+      return await runner.localState(this.vault);
+    } catch (e) {
+      console.warn("[SyncWorker] the settings sideband's local state could not be read; it counts as waiting", e);
+      return undefined;
+    }
+  }
+
+  /**
+   * Whether the settings sideband has something of this device's to write:
+   * its fingerprint differs from the one taken before the last run that went
+   * through. Read without the network. Where the sideband may not run at all
+   * (a workspace this device may not sync next to), nothing waits for it.
+   */
+  private async sidebandWritesWaiting(): Promise<boolean> {
+    const runner = this.settingsSyncRunner;
+    if (!runner || this.workspaceHalt) return false;
+    const sent = this.sidebandStateSent;
+    if (sent === undefined) return true;
+    return (await this.readSidebandState(runner)) !== sent;
+  }
+
   /** The tail of the settings runs: one at a time, whoever asks - a cycle or `pushSettingsNow`. */
   private settingsChain: Promise<void> = Promise.resolve();
 
@@ -790,7 +833,15 @@ export class SyncWorker {
     // session has shown that the folder holds no workspace this device may
     // not sync next to, and never after one did (R8).
     if (!this.sessionListingClear || this.workspaceHalt) return Promise.resolve();
-    const run = this.settingsChain.then(() => runner.run(this.rawTarget, this.vault));
+    const run = this.settingsChain.then(async () => {
+      // Taken BEFORE the run, kept only once it went through (plan L7b): a
+      // change the run makes itself, or one made while it runs, differs from
+      // it and goes out with the next full cycle - never after the minute.
+      const before = await this.readSidebandState(runner);
+      await runner.run(this.rawTarget, this.vault);
+      // A runner replaced meanwhile has run nothing of its own yet.
+      if (this.settingsSyncRunner === runner) this.sidebandStateSent = before;
+    });
     this.settingsChain = run.catch(() => undefined);
     return run;
   }
@@ -1711,10 +1762,12 @@ export class SyncWorker {
 
   /**
    * Whether this cycle has something to write: a queued operation that is
-   * due, or settings to push. A queue that cannot say counts as one.
+   * due, settings to push, or anything of this device's the settings
+   * sideband would carry (plan L7b). A queue that cannot say counts as one.
    */
   private async writesWaiting(): Promise<boolean> {
     if (this.settingsPushPending) return true;
+    if (await this.sidebandWritesWaiting()) return true;
     const queue = this.queue as Partial<SyncQueue>;
     return typeof queue.hasOperationDue === "function" ? await queue.hasOperationDue() : true;
   }

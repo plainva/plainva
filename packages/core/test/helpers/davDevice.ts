@@ -108,6 +108,8 @@ export async function deviceOn(target: ISyncTarget, options: {
   const file = (p: string) => path.join(root, p);
   return {
     app, repo, queue, indexer, db,
+    /** The worker itself and the adapter below the chain (the sideband's), for tests that attach a settings runner. */
+    worker, raw: backup, target,
     async cycle() {
       await indexer.indexVaultFull();
       await queued;
