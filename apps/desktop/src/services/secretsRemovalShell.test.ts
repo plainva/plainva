@@ -12,7 +12,7 @@ import { calDavSecretBinding, imapSecretBinding, removeAfterSecretsNote, retired
  * the fleets in `secretsRemovalFleet.test.ts`.
  */
 
-const state = vi.hoisted(() => ({ store: new Map<string, unknown>(), slots: new Map<string, unknown>(), refuseRetired: false }));
+const state = vi.hoisted(() => ({ store: new Map<string, unknown>(), slots: new Map<string, unknown>(), refuseRetired: false, refuseKey: "" }));
 vi.mock("@tauri-apps/plugin-http", () => ({ fetch: vi.fn() }));
 vi.mock("./settingsProfile", () => ({ noteAccountRemovedLocally: vi.fn(async () => undefined), getDeviceId: async () => "laptop" }));
 vi.mock("./pim/pimAuth", () => ({ authorizeGooglePim: vi.fn(), authorizeMicrosoftPim: vi.fn(), buildPimAuthProvider: vi.fn() }));
@@ -57,11 +57,15 @@ beforeEach(() => {
   state.store.clear();
   state.slots.clear();
   state.refuseRetired = false;
+  state.refuseKey = "";
   tick = 0;
   setPlatformServices({
     loadSettings: async () => ({
       get: async <T,>(key: string) => (structuredClone(state.store.get(key)) as T | undefined) ?? null,
-      set: async (key: string, value: unknown) => void state.store.set(key, structuredClone(value)),
+      set: async (key: string, value: unknown) => {
+        if (key === state.refuseKey) throw new Error("store refused the list");
+        state.store.set(key, structuredClone(value));
+      },
       delete: async (key: string) => state.store.delete(key),
       keys: async () => [...state.store.keys()],
       save: async () => undefined,
@@ -226,6 +230,75 @@ describe("desktop: a removal whose note for the secrets sync cannot be written d
     const after = await portFor(runtime).exportBundle();
     expect(after.entries[calId("anna")]?.tombstone).toBe(true);
     expect(after.entries[mailId("bert@example.com")]?.tombstone).toBe(true);
+  });
+});
+
+describe("desktop: a removal that fails after its note was written writes no tombstone (review 2026-11-30, ninth round, M1)", () => {
+  // The tombstone of a removal belongs to a removal that took place: the note
+  // counts once the account is gone (`retireSecret`, `pending`). Before, the
+  // next export wrote a tombstone for an account still listed whose slot was
+  // empty, and the password left the document for every other device.
+  const retiredNotes = () =>
+    [...state.store.entries()].filter(([key, value]) => key.startsWith("settingsSyncSecretRetired_") && Object.keys((value as { retired?: object } | null)?.retired ?? (value as object) ?? {}).length > 0);
+  for (const slot of ["a password", "an empty slot"] as const) {
+    it(`an IMAP mailbox with ${slot}: the store refuses the list of mailboxes after the note — the mailbox stays, no note is left, no tombstone goes out`, async () => {
+      state.store.set(mailAccountsKey(VAULT), [mailbox("m2", "bert@example.com")]);
+      state.slots.set(mailSecretKey(VAULT, "m2"), { pass: "B1" });
+      await portFor(null).exportBundle();
+      if (slot === "an empty slot") state.slots.set(mailSecretKey(VAULT, "m2"), { pass: "" });
+      state.refuseKey = mailAccountsKey(VAULT);
+      await expect(removeMailAccountOnPurpose(VAULT, "m2")).rejects.toThrow("store refused the list");
+      state.refuseKey = "";
+      expect((state.store.get(mailAccountsKey(VAULT)) as MailAccountConfig[]).map((row) => row.id), "the mailbox stays").toEqual(["m2"]);
+      expect(retiredNotes(), "the note went with the failed removal").toEqual([]);
+      for (let round = 0; round < 2; round++) {
+        expect((await portFor(null).exportBundle()).entries[mailId("bert@example.com")]?.tombstone, "no tombstone for a mailbox still here").toBeFalsy();
+      }
+      // The same act again, with the store taking it: removed, and the tombstone goes out.
+      await removeMailAccountOnPurpose(VAULT, "m2");
+      expect((await portFor(null).exportBundle()).entries[mailId("bert@example.com")]?.tombstone).toBe(true);
+    });
+
+    it(`a calendar account with ${slot}: deleting the account fails after the note — it stays, no note is left, no tombstone goes out`, async () => {
+      const rows = [calRow("c1", "anna")];
+      let refuse = true;
+      const runtime = calendar(rows, async () => {
+        if (refuse) throw new Error("the index refused");
+      });
+      state.slots.set(pimSecretKey(VAULT, "c1"), { kind: "caldav", url: CAL, user: "anna", pass: "A1" });
+      await portFor(runtime).exportBundle();
+      if (slot === "an empty slot") state.slots.set(pimSecretKey(VAULT, "c1"), { kind: "caldav", url: CAL, user: "anna", pass: "" });
+      await expect(removePimAccount(runtime, VAULT, "c1")).rejects.toThrow("the index refused");
+      expect(rows.map((row) => row.id), "the calendar account stays").toEqual(["c1"]);
+      expect(state.slots.has(pimSecretKey(VAULT, "c1")), "its sign-in stays: it goes after the account").toBe(true);
+      expect(retiredNotes(), "the note went with the failed removal").toEqual([]);
+      for (let round = 0; round < 2; round++) {
+        expect((await portFor(runtime).exportBundle()).entries[calId("anna")]?.tombstone, "no tombstone for an account still here").toBeFalsy();
+      }
+      refuse = false;
+      await removePimAccount(runtime, VAULT, "c1");
+      expect(rows).toEqual([]);
+      expect((await portFor(runtime).exportBundle()).entries[calId("anna")]?.tombstone).toBe(true);
+    });
+  }
+
+  it("both shells take a calendar account out before its sign-in, inside the note (ninth round, H5)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const bodyOf = (file: string) => {
+      const text = readFileSync(resolve(__dirname, file), "utf8");
+      const start = text.indexOf("export async function removePimAccount(");
+      return text.slice(start, text.indexOf("\n}\n", start));
+    };
+    for (const file of ["./pim/pimAccounts.ts", "../../../mobile/src/services/pim/pimService.ts"]) {
+      const body = bodyOf(file);
+      const deleted = body.indexOf("deleteAccount(accountId)");
+      const cleared = body.indexOf("clearPimCredentials(");
+      const noteEnds = body.indexOf("\n  );", body.indexOf("removeAfterSecretsNote("));
+      expect(deleted, `${file}: the account is deleted inside the note`).toBeGreaterThan(-1);
+      expect(deleted, `${file}: inside the note`).toBeLessThan(noteEnds);
+      expect(cleared, `${file}: the sign-in goes after the note, so a failed removal keeps it`).toBeGreaterThan(noteEnds);
+    }
   });
 });
 

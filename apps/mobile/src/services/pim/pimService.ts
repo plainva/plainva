@@ -25,7 +25,7 @@ import { buildPimAuthProvider } from "./pimAuth";
 import { calendarGrantProbe } from "../accountBroker";
 import { loadCloudAccounts, saveCloudAccounts } from "../cloudAccountsStore";
 import { recordConnectOutcome } from "../connectQueue";
-import { adoptedPimConfig, confirmationEndpoint, confirmEndpointsIn, confirmTypedEndpointsIn, adoptPreferenceForCard, droppingOwnConfirmedAccess, ownConfirmedAccessConfig, passwordAccountIdentity, removeAfterSecretsNote, pimPasswordAccesses, samePimPasswordAccount, assertConnectionIdentity, formatPimCycle, logDiagnostic, removeEmptyPasswordDuplicates, ServiceConnectionError, ServiceCheckError, timedDevicePimPort, withAccountCredentialLock, withBoundCard, type ServiceConnectionContext } from "@plainva/ui";
+import { adoptedPimConfig, confirmationEndpoint, confirmEndpointsIn, confirmTypedEndpointsIn, adoptPreferenceForCard, droppingOwnConfirmedAccess, ownConfirmedAccessConfig, passwordAccountIdentity, removeAfterSecretsNote, pimPasswordAccesses, samePimPasswordAccount, assertConnectionIdentity, formatPimCycle, logDiagnostic, removeEmptyPasswordDuplicates, reportingTo, ServiceConnectionError, ServiceCheckError, timedDevicePimPort, withAccountCredentialLock, withBoundCard, type ServiceConnectionContext } from "@plainva/ui";
 import { devicePimPort, isDevicePimSupported, requestDevicePimAccess, type DevicePimStatus } from "../../platform/devicePim";
 import { Capacitor } from "@capacitor/core";
 import { mobileSyncDeviceId, noteAccountRemovedLocally } from "../mobileSettingsSync";
@@ -709,10 +709,13 @@ export async function removePimAccount(accountId: string): Promise<void> {
       // Before the account is gone: the tombstone is keyed on the shared id, and
       // the map that translates the local id lives beside the account (P2).
       await noteAccountRemovedLocally(current.vaultId, "pim", accountId).catch(() => {});
-      await clearPimCredentials(current.vaultId, accountId);
       await current.cache.deleteAccount(accountId);
     },
   );
+  // The sign-in goes after the account, as on the desktop (review 2026-11-30,
+  // ninth round, H5): a removal that fails leaves the account with its
+  // password, never a listed account with an emptied slot.
+  await clearPimCredentials(current.vaultId, accountId).catch(reportingTo("pim:remove-credentials"));
   if ((await runtime.cache.listAccounts()).length === 0) setPimState({ status: "off", message: null });
   pimSyncNow();
 }

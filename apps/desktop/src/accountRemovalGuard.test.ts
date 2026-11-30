@@ -51,7 +51,7 @@ const ALLOWED: ReadonlyArray<readonly [file: string, fragment: string, kind: Kin
   ["packages/ui/src/mail/orphanedMailAccounts.ts", "await removeMailAccountOnPurpose(vaultKey, accountId);", "imap", 1, "remove"],
   ["apps/desktop/src/services/pim/pimAccounts.ts", "await runtime.cache.deleteAccount(accountId);", "caldav", 1, "remove-step"],
   ["apps/desktop/src/services/pim/pimAccounts.ts", "await clearPimCredentials(vaultPath, accountId).catch(reportingTo(\"pim:remove-credentials\"));", "caldav", 1, "remove-step"],
-  ["apps/mobile/src/services/pim/pimService.ts", "await clearPimCredentials(current.vaultId, accountId);", "caldav", 1, "remove-step"],
+  ["apps/mobile/src/services/pim/pimService.ts", "await clearPimCredentials(current.vaultId, accountId).catch(reportingTo(\"pim:remove-credentials\"));", "caldav", 1, "remove-step"],
   ["apps/mobile/src/services/pim/pimService.ts", "await current.cache.deleteAccount(accountId);", "caldav", 1, "remove-step"],
   ["packages/ui/src/mail/mailAccounts.ts", "await removeAfterSecretsNote(note, () => removeMailAccount(vaultPath, accountId));", "imap", 1, "remove-step"],
   // The sinks themselves: a row's slot goes with it, for whichever reason the row goes.

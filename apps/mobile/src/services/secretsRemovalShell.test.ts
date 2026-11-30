@@ -23,6 +23,8 @@ const state = vi.hoisted(() => ({
   /** The runtime starts again while the list is read (`restartPimAfterImport`): another cache afterwards. */
   restartOnRead: false,
   cache: null as unknown,
+  /** A store key whose write fails (a store that refuses the list of mailboxes). */
+  refuseKey: "",
 }));
 vi.mock("./pim/pimService", () => {
   const cacheOfRuntime = () => ({ accountsAfterRebuild: async () => (state.held ? "held" : "settled") });
@@ -50,10 +52,14 @@ beforeEach(() => {
   state.ready = true;
   state.held = false;
   state.restartOnRead = false;
+  state.refuseKey = "";
   setPlatformServices({
     loadSettings: async () => ({
       get: async <T,>(key: string) => (structuredClone(state.store.get(key)) as T | undefined) ?? null,
-      set: async (key: string, value: unknown) => void state.store.set(key, structuredClone(value)),
+      set: async (key: string, value: unknown) => {
+        if (key === state.refuseKey) throw new Error("store refused the list");
+        state.store.set(key, structuredClone(value));
+      },
       delete: async (key: string) => state.store.delete(key),
       keys: async () => [...state.store.keys()],
       save: async () => undefined,
@@ -212,3 +218,43 @@ describe("phone: a removal whose note for the secrets sync cannot be written doe
   });
 });
 
+describe("phone: a removal that fails after its note was written writes no tombstone (review 2026-11-30, ninth round, M1)", () => {
+  // As on the desktop (`apps/desktop/src/services/secretsRemovalShell.test.ts`):
+  // the note counts once the account is gone; a removal that fails takes it back.
+  for (const slot of ["a password", "an empty slot"] as const) {
+    it(`an IMAP mailbox with ${slot}: the store refuses the list of mailboxes after the note — the mailbox stays, no tombstone goes out`, async () => {
+      state.store.set(mailAccountsKey(VAULT), [mailbox("m2", "bert@example.com")]);
+      state.slots.set(mailSecretKey(VAULT, "m2"), { pass: "B1" });
+      await port().exportBundle();
+      if (slot === "an empty slot") state.slots.set(mailSecretKey(VAULT, "m2"), { pass: "" });
+      state.refuseKey = mailAccountsKey(VAULT);
+      await expect(removeMailAccountOnPurpose(VAULT, "m2")).rejects.toThrow("store refused the list");
+      state.refuseKey = "";
+      expect((state.store.get(mailAccountsKey(VAULT)) as MailAccountConfig[]).map((row) => row.id), "the mailbox stays").toEqual(["m2"]);
+      for (let round = 0; round < 2; round++) {
+        expect((await port().exportBundle()).entries[mailId("bert@example.com")]?.tombstone, "no tombstone for a mailbox still here").toBeFalsy();
+      }
+      await removeMailAccountOnPurpose(VAULT, "m2");
+      expect((await port().exportBundle()).entries[mailId("bert@example.com")]?.tombstone).toBe(true);
+    });
+
+    it(`a calendar account with ${slot}: deleting the account fails after the note (as \`removePimAccount\` takes it) — it stays, no tombstone goes out`, async () => {
+      calendars("anna");
+      await port().exportBundle();
+      if (slot === "an empty slot") state.slots.set(pimSecretKey(VAULT, "c1"), { kind: "caldav", url: CAL, user: "anna", pass: "" });
+      // The account first, its sign-in after the note (`apps/mobile/src/services/pim/pimService.ts`).
+      const take = (refuse: boolean) => async () => {
+        if (refuse) throw new Error("the index refused");
+        state.calendars = state.calendars.filter((row) => row.id !== "c1");
+      };
+      await expect(retireCalDavSecret(VAULT, CAL, "anna", take(true))).rejects.toThrow("the index refused");
+      expect(state.calendars.map((row) => row.id), "the calendar account stays").toEqual(["c1"]);
+      for (let round = 0; round < 2; round++) {
+        expect((await port().exportBundle()).entries[calId("anna")]?.tombstone, "no tombstone for an account still here").toBeFalsy();
+      }
+      await retireCalDavSecret(VAULT, CAL, "anna", take(false));
+      state.slots.delete(pimSecretKey(VAULT, "c1"));
+      expect((await port().exportBundle()).entries[calId("anna")]?.tombstone).toBe(true);
+    });
+  }
+});

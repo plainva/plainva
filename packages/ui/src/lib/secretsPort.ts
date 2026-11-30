@@ -107,6 +107,15 @@ export interface SecretsPortMeta {
        */
       heldRev?: number;
       /**
+       * The newest entry seen in the shared document under this name and not
+       * taken — its revision, time and device, never its password (review
+       * 2026-11-30, ninth round, rule 2: seen is an entry, not a revision). A
+       * slot new and empty for the name takes no entry that is not newer than
+       * it (`compareEntryVersion`); one of the same revision it never saw is
+       * news.
+       */
+      heldSeen?: { entryRev: number; updatedAt: string; deviceId: string };
+      /**
        * Taken from the slot after the key of the marks was lost (round
        * twelve, the baseline): what this device holds is taken as unchanged
        * until an import has read the shared document. Until then the record
@@ -234,7 +243,26 @@ export interface SecretsPortMeta {
  * registered that act — or (`withProfile`) an account the settings profile
  * took away because it was removed elsewhere (`noteSecretLeftWithProfile`).
  */
-export type RetiredBinding = SecretBinding & { removedAt?: string; withProfile?: true };
+export type RetiredBinding = SecretBinding & {
+  removedAt?: string;
+  withProfile?: true;
+  /**
+   * Written before "Remove account" took the account out, and cleared once it
+   * did (`retireSecret`): a note still pending after a crash is decided by the
+   * next export on a whole list — the account still listed was never removed,
+   * and the note goes without a tombstone (review 2026-11-30, ninth round, M1).
+   * Until then nothing reads it as a removal.
+   */
+  pending?: true;
+  /**
+   * What this device knew of the removed account under its name — its mark
+   * of having received the password there — is gone (`beginRemovedNames`).
+   * Done once per removal, in the first round that finds the note: what an
+   * import writes for a new account under the name afterwards is that
+   * account's, and stays (review 2026-11-30, ninth round, rule 1).
+   */
+  begun?: true;
+};
 
 /**
  * Where a removal this device wrote stands (`docs/engineering/Secrets_Removal_Rules.md`).
@@ -376,9 +404,29 @@ export async function retireSecret(
 ): Promise<void> {
   await serialized(async () => {
     const meta = cloneMeta(await host.readMeta());
-    meta.retired = { ...(meta.retired ?? {}), [canonicalSecretId(binding)]: { ...binding, removedAt: at } };
+    const id = canonicalSecretId(binding);
+    const before = meta.retired?.[id];
+    // The note counts once the account is gone (review 2026-11-30, ninth
+    // round, M1): the tombstone of a removal belongs to a removal that took
+    // place. Until `remove` ran through, the note says so (`pending`); a
+    // removal that fails takes its note back, and one a crash cut off is
+    // decided by the next export from a whole list (still listed: never
+    // removed).
+    meta.retired = { ...(meta.retired ?? {}), [id]: { ...binding, removedAt: at, ...(remove ? { pending: true as const } : {}) } };
     await host.writeMeta(meta);
-    await remove?.();
+    if (!remove) return;
+    try {
+      await remove();
+    } catch (error) {
+      if (before) meta.retired[id] = before;
+      else delete meta.retired[id];
+      if (Object.keys(meta.retired).length === 0) delete meta.retired;
+      await host.writeMeta(meta);
+      throw error;
+    }
+    const { pending: _pending, ...done } = meta.retired[id]!;
+    meta.retired[id] = done;
+    await host.writeMeta(meta);
   });
 }
 
@@ -454,6 +502,20 @@ function recordImportResult(
   result.entries.push({ logicalId, status, ...(reason ? { reason } : {}) });
   if (status === "error") result.errors.push(logicalId);
   else result[status].push(logicalId);
+}
+
+/**
+ * A record that saw `entry` in the document and did not take it (`heldRev`,
+ * `heldSeen`): unchanged when it saw that entry, or a newer one, already.
+ */
+function seenNotTaken(record: SecretsPortMeta["entries"][string], entry: SecretEntry): SecretsPortMeta["entries"][string] {
+  const newer = !record.heldSeen || compareEntryVersion(entry, record.heldSeen) > 0;
+  if (!newer && entry.entryRev <= (record.heldRev ?? 0)) return record;
+  return {
+    ...record,
+    heldRev: Math.max(record.heldRev ?? 0, entry.entryRev),
+    ...(newer ? { heldSeen: { entryRev: entry.entryRev, updatedAt: entry.updatedAt, deviceId: entry.deviceId } } : {}),
+  };
 }
 
 function compareEntryVersion(
@@ -606,19 +668,6 @@ async function carryRepairedKnowledge(
     if (!former || former === id || heldBy(former, candidate)) continue;
     const known = before.entries[former];
     if (known && (known.alias || known.binding.secretType !== candidate.binding.secretType)) continue;
-    // A name with a removal open in this round (`retired`: removed here, or
-    // taken away by the profile) begins anew under the account repaired onto
-    // it (review 2026-11-27, eighth round, S2): the slot is the identity, not
-    // the name. It inherits nothing — no "received", no version; its own
-    // password goes out above all this device knew under either name, and
-    // an empty slot stays empty (`markNewEmptySlots`) until a newer one comes.
-    if (meta.retired?.[id]) {
-      delete meta.imported[id];
-      const there = before.entries[id];
-      const floor = Math.max(known?.entryRev ?? 0, known?.heldRev ?? 0, before.floors[former] ?? 0, there?.entryRev ?? 0, there?.heldRev ?? 0);
-      if (floor > (meta.floors?.[id] ?? 0)) meta.floors = { ...(meta.floors ?? {}), [id]: floor };
-      continue;
-    }
     // Received needs a proof (review 2026-11-27, seventh and eighth round): a
     // mark of what the sync itself put into the slot or sent from it, made
     // with a key this device still has, or the document. A record after a
@@ -651,6 +700,21 @@ async function carryRepairedKnowledge(
     }
     if (before.imported[former] && !typedHere) meta.imported[id] = true;
     else delete meta.imported[id];
+    // A name with a removal open (`retired`: removed here, or taken away by
+    // the profile) under the account repaired onto it (review 2026-11-27,
+    // eighth round, S2; 2026-11-30, ninth round, rule 1): the slot is the
+    // identity, not the name. What this device knew of the REMOVED account
+    // there is gone (`beginRemovedNames`); the slot keeps its own mark of
+    // having received its password, as above, and follows a change made
+    // elsewhere as before the repair. No version goes along — the record of
+    // the name keeps the removed account's, so no entry of it is taken — and
+    // what this device writes there goes above all it knew under either name.
+    if (removalNoted(meta, id)) {
+      const there = before.entries[id];
+      const floor = Math.max(known?.entryRev ?? 0, known?.heldRev ?? 0, before.floors[former] ?? 0, there?.entryRev ?? 0, there?.heldRev ?? 0);
+      if (floor > (meta.floors?.[id] ?? 0)) meta.floors = { ...(meta.floors ?? {}), [id]: floor };
+      continue;
+    }
     if (!known) continue;
     const floor = Math.max(known.entryRev, known.heldRev ?? 0, before.floors[former] ?? 0);
     if (floor > (meta.floors?.[id] ?? 0)) meta.floors = { ...(meta.floors ?? {}), [id]: floor };
@@ -875,8 +939,9 @@ async function markNewEmptySlots(meta: SecretsPortMeta, candidates: readonly Loc
     const id = candidate.logicalId;
     const record = meta.entries[id];
     if (!record || record.tombstone || isBridgeSecretType(record.binding.secretType)) continue;
-    // Under a name with a removal open, the new account begins anew: nothing received there is its.
-    if (meta.retired?.[id]) delete meta.imported[id];
+    // Under a name with a removal open, what this device knew of the removed
+    // account there is gone already (`beginRemovedNames`); what an import
+    // wrote for the new account since is that account's.
     if (candidate.secret || candidate.signedOutHere) continue;
     const { sinceLoss: _s, unconfirmed: _u, held: _h, moved: _m, ...rest } = record;
     meta.entries[id] = { ...(knowsSlots ? rest : record), hash: await pairMark(mark, record.binding, null) };
@@ -1068,6 +1133,29 @@ function bridgeIdOf(binding: SecretBinding): string | null {
 const openRemoval = (meta: SecretsPortMeta): boolean =>
   Object.entries(meta.removedIds ?? {}).some(([id, state]) => !state.confirmed && !state.yielded && meta.entries[id]?.tombstone === true && meta.entries[id].removal === true);
 
+/** A removal noted under a name that took place (`retired`; a `pending` one is no removal yet). */
+const removalNoted = (meta: SecretsPortMeta, id: string): boolean => !!meta.retired?.[id] && !meta.retired[id].pending;
+
+/**
+ * Erhalten belongs to the slot (review 2026-11-30, ninth round, rule 1): a
+ * removal takes from the name only what this device knew of the REMOVED
+ * account there — its mark of having received the password under that name.
+ * Once per removal, in the first round that finds its note, before anything
+ * else of the round: what an import writes under the name afterwards (a new
+ * account's password taken on a list that was not whole yet), and what a slot
+ * repaired onto the name brings from its old name (`carryRepairedKnowledge`),
+ * are the new account's, and stay. The version the device knew of the removed
+ * account stays in the record of the name: an entry not newer than it is
+ * never taken, and the tombstone goes out above it.
+ */
+function beginRemovedNames(meta: SecretsPortMeta): void {
+  for (const [id, note] of Object.entries(meta.retired ?? {})) {
+    if (note.pending || note.begun) continue;
+    delete meta.imported[id];
+    meta.retired![id] = { ...note, begun: true };
+  }
+}
+
 /** A name "Remove account" tombstoned here opens again when its account is here again (`removedIds`). */
 function openRemovedIds(meta: SecretsPortMeta, candidates: readonly LocalSecretCandidate[]): void {
   if (!meta.removedIds) return;
@@ -1140,6 +1228,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
       const meta = cloneMeta(read);
       await sealSecretsMeta(meta, mark);
       dropLostOldNames(meta, mark);
+      beginRemovedNames(meta);
       // OAuth registrations may still be exposed by an older shell adapter,
       // but the shared port is the final policy boundary for every platform.
       const listed = await readCandidates(host);
@@ -1200,8 +1289,11 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
           binding: candidate.binding,
           secret: candidate.secret,
         };
-        // Typed here over a value of a received slot (not above a tombstone, not a held conflict).
-        const typedOver = !!previous && !previous.tombstone && !previous.held && previous.hash !== hash && !!meta.imported[candidate.logicalId];
+        // Typed here over a value of a received slot (not above a tombstone, not a held conflict) —
+        // not a received password repaired onto a name whose removed account the record still knows
+        // (`carryRepairedKnowledge`, rule 1 of the ninth round): it goes out above that one, as received.
+        const typedOver =
+          !!previous && !previous.tombstone && !previous.held && previous.hash !== hash && !!meta.imported[candidate.logicalId] && !removalNoted(meta, candidate.logicalId);
         // Above a tombstone this device found for an account still here, the
         // password goes out — as this device's entry, so its to take back.
         meta.entries[candidate.logicalId] = {
@@ -1239,7 +1331,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
         meta.removedIds = { ...(meta.removedIds ?? {}), [id]: { at, binding: { ...binding } } };
       };
       const tombstone = (id: string, retired: RetiredBinding) => {
-        const { removedAt, ...removed } = retired;
+        const { removedAt, pending: _pending, begun: _begun, withProfile: _withProfile, ...removed } = retired;
         // The moment of the act, not of this round (review 2026-11-25, second round).
         const at = removedAt ?? stamp;
         let previous = meta.entries[id];
@@ -1331,6 +1423,10 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
         // A list that may not be whole yet cannot say the account is gone.
         if (!ready(removed.service)) continue;
         delete meta.retired![id];
+        // A note whose removal a crash cut off (`pending`): still listed, the
+        // account was never removed — no tombstone, nothing taken back (ninth
+        // round, M1). Gone from the list, the removal took place.
+        if (removed.pending && knownIds.has(id)) continue;
         // Listed again with a password of its own — added again, or another
         // account of that user repaired onto the name — the removal ends: that
         // password goes out above all known under the name. Listed again with
@@ -1340,7 +1436,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
         // account gets its password back). The tombstone is the act's, and the
         // slot listed here holds nothing it could take.
         if (knownIds.has(id) && currentIds.has(id)) continue;
-        const { withProfile: _w, removedAt: _r, ...left } = removed;
+        const { withProfile: _w, removedAt: _r, pending: _p, begun: _b, ...left } = removed;
         if (!removed.withProfile) tombstone(id, removed);
         takenBack.push(left);
       }
@@ -1385,6 +1481,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
       const meta = cloneMeta(originalMeta);
       const sealed = await sealSecretsMeta(meta, mark);
       dropLostOldNames(meta, mark);
+      beginRemovedNames(meta);
       const { candidates, ready } = await readCandidates(host);
       await baselineAfterLoss(meta, candidates, mark, ready);
       const key = await settledKey(mark, bundle, candidates);
@@ -1533,13 +1630,15 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
             recordImportResult(result, logicalId, "stale", "older-entry");
             continue;
           }
-          // A slot new and empty for its name (`markNewEmptySlots`) takes only
-          // a password newer than all this device saw under the name: an entry
-          // seen there and not taken (`heldRev`) is no news, whichever of the
-          // two of one revision is the later one (ninth round: an account
-          // repaired away and removed, a new one under its earlier address).
+          // A slot new and empty for its name (`markNewEmptySlots`) takes no
+          // entry this device saw there and did not take (`heldSeen`), nor one
+          // that is not newer than it: an account repaired away and removed,
+          // a new one under its earlier address (ninth round). Seen is an
+          // entry, not a revision (ninth round, rule 2): an entry of the same
+          // revision this device never saw — typed on a new device, or on
+          // 0.9.0, before its first round — is news, and reaches it.
           if (
-            !atLoss && !previous.tombstone && !entry.tombstone && entry.entryRev <= (previous.heldRev ?? 0) &&
+            !atLoss && !previous.tombstone && !entry.tombstone && !!previous.heldSeen && compareEntryVersion(entry, previous.heldSeen) <= 0 &&
             !byId.get(logicalId)?.secret && previous.hash === (await pairMark(mark, previous.binding, null))
           ) {
             recordImportResult(result, logicalId, "unchanged", "already-current");
@@ -1585,7 +1684,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
               // The same version with another password than the slot holds
               // after a lost key: held here, neither overwritten nor
               // published (round twelve).
-              meta.entries[logicalId] = { ...previous, held: previous.hash, heldRev: Math.max(previous.heldRev ?? 0, entry.entryRev) };
+              meta.entries[logicalId] = { ...seenNotTaken(previous, entry), held: previous.hash };
               recordImportResult(result, logicalId, "rejected", "local-secret-conflict");
               continue;
             } else {
@@ -1748,9 +1847,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
         // Signed out on this device: a password from elsewhere does not sign
         // it in again. Seen, not taken — a sign-in here goes out above it.
         if (candidate.signedOutHere) {
-          if (previous && !previous.tombstone && entry.entryRev > (previous.heldRev ?? 0)) {
-            meta.entries[logicalId] = { ...meta.entries[logicalId]!, heldRev: entry.entryRev };
-          }
+          if (previous && !previous.tombstone) meta.entries[logicalId] = seenNotTaken(meta.entries[logicalId]!, entry);
           recordImportResult(result, logicalId, "unchanged", "signed-out-here");
           continue;
         }
@@ -1761,9 +1858,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
             // Seen and not taken: a password typed here later goes out above
             // it — after a lost key, beside a held slot, or beside this
             // device's own password (round twelve; F73).
-            if (previous && entry.entryRev > (previous.heldRev ?? 0)) {
-              meta.entries[logicalId] = { ...meta.entries[logicalId]!, heldRev: entry.entryRev };
-            }
+            if (previous) meta.entries[logicalId] = seenNotTaken(meta.entries[logicalId]!, entry);
             recordImportResult(result, logicalId, "rejected", "local-secret-conflict");
             continue;
           }
