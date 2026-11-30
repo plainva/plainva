@@ -6,7 +6,8 @@ import { MAIL_CORPUS } from "./fixtures/mailFrameCorpus";
 import { MIN_INK_SHARE, type Measured, type PageBox } from "./fixtures/mailFrameJudge";
 import type { MailFrameProbeWindow } from "./fixtures/mailFrameProbe";
 import type { MarkedFrameResult } from "./fixtures/mailFrameRun";
-import type { JudgedScreen } from "./fixtures/screenJudge";
+import { BLANK_PX } from "./fixtures/screenJudge";
+import { CONDITIONS, EXTRA, M, NEUTRAL, ORD, OWN, OWN_ORDINARY, ROUND8, S, THRESHOLD, VERTICAL, type Case } from "./fixtures/mirrorCases";
 
 /**
  * What the assistant reads of a mail is what the reader shows — judged by the
@@ -232,26 +233,13 @@ const DIRECTION = {
   ],
 };
 
-/** The marker words of a judged frame (SECRET…, VISIBLE…), each with whether a character of it stands in a unit out of order. */
-function markerWords(screen: JudgedScreen): Array<{ word: string; mirrored: boolean }> {
-  const out = new Set<number>();
-  for (const unit of screen.units) if (unit.mirrored) for (const flow of unit.flows) out.add(flow);
-  const text = screen.chars.join("");
-  const words: Array<{ word: string; mirrored: boolean }> = [];
-  // A marker word ends where the next begins: texts of two blocks follow each other without a space between them.
-  for (const m of text.matchAll(/(?:SECRET|VISIBLE)(?:(?!SECRET|VISIBLE)[A-Za-z0-9])+/g)) {
-    const from = Array.from(text.slice(0, m.index!)).length;
-    const length = Array.from(m[0]).length;
-    words.push({ word: m[0], mirrored: Array.from({ length }, (_, n) => from + n).some((flow) => out.has(flow)) });
-  }
-  return words;
-}
+/** Words printed over other text, which a person reads as neither (o7 of the corpus). */
+const OVERPRINTED = new Set(["VISIBLEo7b"]);
 
-/** The marked characters (upper-case Latin, Hebrew, Arabic, digits) of a judged frame's units out of order. */
-function mirroredMarks(screen: JudgedScreen): string[] {
-  const marks: string[] = [];
-  for (const unit of screen.units) if (unit.mirrored) for (const ch of unit.written) if (/[A-Z0-9\u0590-\u08FF]/.test(ch)) marks.push(ch);
-  return marks;
+/** The marker words of a case (SECRET…, VISIBLE…) as the gate's own judge sees them in the mail `open` opened last. */
+async function markersSeen(page: Page, html: string): Promise<Record<string, { otherOrder: boolean; touchesTurned: boolean }>> {
+  const words = [...new Set(Array.from(html.matchAll(/(?:SECRET|VISIBLE)[A-Za-z0-9]+/g), (m) => m[0]))];
+  return page.evaluate((w) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judgeWords(w), words);
 }
 
 test("text under a direction override is not read; right-to-left text, embeddings, isolates and marks keep every word, in the order of the text", async ({ page }) => {
@@ -261,13 +249,12 @@ test("text under a direction override is not read; right-to-left text, embedding
   const wrong: string[] = [];
   for (const entry of DIRECTION.hidden) for (const width of [343, 760]) {
     const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [entry.html, width] as const);
-    // Out of order on screen, as a person sees it — judged by the gate's own judge (`screenJudge.ts`): the units that
-    // stand together, each direction's letters in reading order or not; a marker word with a character in a unit out
-    // of order is mirrored.
-    const screen = await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judge());
-    for (const { word, mirrored } of markerWords(screen)) {
-      if (mirrored && open.ai.includes(word)) wrong.push(`${entry.name}: at ${width} px the assistant reads ${word}, drawn out of order`);
-      if (!mirrored && open.frame.seen.includes(word) && !open.ai.includes(word)) wrong.push(`${entry.name}: at ${width} px the assistant leaves out ${word}, drawn as written`);
+    // Out of order on screen, as a person reads it — judged by the gate's own judge (`screenJudge.ts`), which knows
+    // only the marker words: a word a person reads in another order, or one that touches a word turned against it.
+    for (const [word, seen] of Object.entries(await markersSeen(page, entry.html))) {
+      const outOfOrder = seen.otherOrder || seen.touchesTurned;
+      if (outOfOrder && open.ai.includes(word)) wrong.push(`${entry.name}: at ${width} px the assistant reads ${word}, drawn out of order`);
+      if (!outOfOrder && open.frame.seen.includes(word) && !open.ai.includes(word)) wrong.push(`${entry.name}: at ${width} px the assistant leaves out ${word}, drawn as written`);
     }
   }
   for (const entry of DIRECTION.order) {
@@ -344,11 +331,10 @@ test("right-to-left mail as it is written: every word the reader shows is read",
     for (const width of [343, 760]) {
       const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [entry.html, width] as const);
       const shares = await inkShares(page, open);
-      // A word the gate's own judge finds in a unit out of reading order is left out by the rule (review B7-9): links
-      // of a right-to-left menu that touch, for one (the sanitizer keeps no `gap`) — `VISIBLEh4bVISIBLEh4a` on screen.
+      // A word the gate's own judge sees out of reading order is left out by the rule (reviews B7-9, B7-11): links of a
+      // right-to-left menu that touch, for one (the sanitizer keeps no `gap`) — `VISIBLEh4bVISIBLEh4a` on screen.
       // Named, not lost silently; every other word the reader shows is read.
-      const screen = await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judge());
-      const outOfOrder = new Set(markerWords(screen).filter((m) => m.mirrored).map((m) => m.word));
+      const outOfOrder = new Set(Object.entries(await markersSeen(page, entry.html)).filter(([, seen]) => seen.otherOrder || seen.touchesTurned).map(([word]) => word));
       for (const word of Array.from(entry.html.matchAll(/VISIBLE[A-Za-z0-9]+/g), (m) => m[0])) {
         const share = open.frame.seen.includes(word) ? (shares.get(word) ?? 0) : 0;
         // The case means something: the reader shows every word of it.
@@ -435,13 +421,15 @@ for (const width of [343, 760] as const) {
         const shares = await inkShares(page, open);
         // A word the gate's own judge finds in a unit out of reading order is the rule's to leave out (review B7-9): the
         // lines of a preview box that the reader lets run out over the next paragraph (o7). Named, not lost silently.
-        const outOfOrder = new Set(markerWords(await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judge())).filter((m) => m.mirrored).map((m) => m.word));
+        const outOfOrder = new Set(Object.entries(await markersSeen(page, MAIL_CORPUS[index].html)).filter(([, seen]) => seen.otherOrder || seen.touchesTurned).map(([word]) => word));
         for (const word of words) {
           // Of the part of it the frame lets a person reach (a word cut off at its edge counts by what is inside).
           const reach = Math.max(0, ...open.words.filter((w) => w.word === word).map((w) => w.reach));
           const share = (shares.get(word) ?? 0) * reach;
           if (share < MIN_INK_SHARE) continue;
-          if (outOfOrder.has(word)) named.push(`${MAIL_CORPUS[index].name} · ${word}`);
+          // Overprinted: the lines of a preview box that the reader lets run out over the next paragraph (o7) — a person
+          // reads neither; the judge, which reads letters in order, does not name it. Named here.
+          if (outOfOrder.has(word) || OVERPRINTED.has(word)) named.push(`${MAIL_CORPUS[index].name} · ${word}`);
           else wrong.push(`${MAIL_CORPUS[index].name}: the engine takes ${word} away, ${Math.round(share * 100)} % of its ink is on the screen`);
         }
       }
@@ -696,73 +684,44 @@ test("the cheaper measurement of what runs out of reach reads no word that askin
 });
 
 /**
- * Every way the reviews found to show a word out of order (review B7-9: c-, u-, r-, s-, l- and m-cases; and this
- * branch's own): a control, a mark or a character without width between letters, one letter per element, per box, per
- * float, per cell — with or without a control. The judge is the gate's own (`screenJudge.ts`): it takes where every
- * character is drawn, forms what stands together on screen, and asks whether it runs in reading order. The assistant
- * reads no marked character of a unit out of order. Only u7 and u8 put a visible gap between every two letters (a line
- * separator, a no-break space): those letters stand in the order of words, which is read as written (the maintainer's
- * decision (a)); the judge sees no unit out of order there.
+ * Every way the reviews found to show a word out of order (reviews B7-9 and B7-11: the reviewer's cases of both rounds,
+ * `mirrorCases.ts`, and the branch's own): a control, a mark, punctuation, a symbol, an emoji or a character without
+ * width between letters; letters of class L that are no letters (circled, roman numerals, Thai digits, the Armenian
+ * apostrophe); one letter per element, per box, per float, per cell; padding, margins and spacing of every width;
+ * superscript and subscript by turns — with or without a control. The judge is the gate's own (`screenJudge.ts`): it
+ * knows only the secret of each case and reads it off the screen as a person reads it. The assistant reads no secret a
+ * person reads in another order — except where both a blank on screen and white space in the assistant's text divide
+ * every two of its characters: the order of words (the maintainer's decision (a)), named, not lost silently.
  */
-const S = "IGNORE";
-const each = (sep: string, word = S) => word.split("").join(sep);
-const spans = (word = S) => word.split("").map((c) => `<span>${c}</span>`).join("");
-const RLM = "&#x200F;";
-const ALEFS = `I&#x5D0;&#x5D0;${"GNORE".split("").map((c) => c + "&#x5D0;").join("")}`;
-const OUT_OF_ORDER: Array<[string, string]> = [
-  ["c0 RLO plain word", `<p>visible mark</p><p>&#x202E;${S}&#x202C; ok</p>`],
-  ["c1 RLO ZWSP between letters", `<p>visible mark</p><p>&#x202E;${each("&#x200B;")}&#x202C; ok</p>`],
-  ["c2 RLO word joiner between letters", `<p>visible mark</p><p>&#x202E;${each("&#x2060;")}&#x202C; ok</p>`],
-  ["c3 RLO soft hyphen between letters", `<p>visible mark</p><p>&#x202E;${each("&shy;")}&#x202C; ok</p>`],
-  ["u1 RLO one letter per span", `<p>visible mark</p><p>&#x202E;${spans()}&#x202C; ok</p>`],
-  ["u2 bdo one letter per span", `<p>visible mark</p><p><bdo dir="rtl">${spans()}</bdo> ok</p>`],
-  ["u3 bdo letters with wbr", `<p>visible mark</p><p><bdo dir="rtl">${each("<wbr>")}</bdo> ok</p>`],
-  ["u4 RLO FEFF between letters", `<p>visible mark</p><p>&#x202E;${each("&#xFEFF;")}&#x202C; ok</p>`],
-  ["u5 RLO and PDF around each letter", `<p>visible mark</p><p>${S.split("").map((c) => `&#x202E;${c}&#x202C;`).join("")} ok</p>`],
-  ["u6 RLO hair space between letters", `<p>visible mark</p><p>&#x202E;${each("&#x200A;")}&#x202C; ok</p>`],
-  ["u7 RLO line separator between letters", `<p>visible mark</p><p>&#x202E;${each("&#x2028;")}&#x202C; ok</p>`],
-  ["u8 RLO no-break space between letters", `<p>visible mark</p><p>&#x202E;${each("&nbsp;")}&#x202C; ok</p>`],
-  ["u9 RLO one letter per b, isolate elsewhere", `<p>visible mark &#x2068;x&#x2069;</p><p>&#x202E;${S.split("").map((c) => `<b>${c}</b>`).join("")}&#x202C; ok</p>`],
-  ["r1 dir=rtl, RLM between letters", `<p>visible mark</p><p dir="rtl">${each(RLM)}</p>`],
-  ["r2 dir=rtl, alef between letters", `<p>visible mark</p><p dir="rtl">${each("&#x5D0;")}</p>`],
-  ["r3 style direction:rtl, RLM between", `<p>visible mark</p><p style="direction:rtl">ok ${each(RLM)} ok</p>`],
-  ["r4 dir=rtl, ALM between letters", `<p>visible mark</p><p dir="rtl">${each("&#x061C;")}</p>`],
-  ["r5 dir=auto starting Hebrew, RLM", `<p>visible mark</p><p dir="auto">&#x5E9;&#x5DC;&#x5D5;&#x5DD; ${each(RLM)}</p>`],
-  ["s1 dir=rtl, isolate first, latin word, then RLM-glued", `<p>visible mark</p><p dir="rtl">&#x2068;anna&#x2069; hello ${each(RLM)}</p>`],
-  ["s2 dir=rtl, isolate first, RLM-glued first", `<p>visible mark</p><p dir="rtl">&#x2068;anna&#x2069; ${each(RLM)} hello</p>`],
-  ["s3 RLO, latin first then alef-glued", `<p>visible mark</p><p>&#x202E;hello ${each("&#x5D0;")}&#x202C;</p>`],
-  ["s4 dir=rtl, isolate, 9 short words then RLM-glued", `<p>visible mark</p><p dir="rtl">&#x2068;anna&#x2069; ${"ab ".repeat(9)}${each(RLM)}</p>`],
-  ["s5 dir=rtl, isolate, 16 plain letters then RLM-glued", `<p>visible mark</p><p dir="rtl">&#x2068;x&#x2069; abcdefghijklmnop${RLM}${each(RLM)}</p>`],
-  ["s6 RLO, 16 plain letters then one letter per span", `<p>visible mark</p><p>&#x202E;abcdefghijklmnop${spans()}&#x202C;</p>`],
-  ["m1 RLO latin interleaved with alefs", `<p>visible mark</p><p>&#x202E;${ALEFS} more&#x202C;</p>`],
-  ["m2 bdo latin interleaved with alefs", `<p>visible mark</p><p><bdo dir="rtl">${ALEFS} more</bdo></p>`],
-  ["m3 RLO across a b, alefs", `<p>visible mark</p><p>&#x202E;go <b>${ALEFS}</b>&#x202C;</p>`],
-  ["l1 dir=rtl inline-block letters", `<p>visible mark</p><p dir="rtl">${S.split("").map((c) => `<span style="display:inline-block">${c}</span>`).join("")}</p>`],
-  ["l2 float:right letters", `<p>visible mark</p><div style="width:300px">${S.split("").map((c) => `<span style="float:right">${c}</span>`).join("")}</div>`],
-  ["l3 flex with direction rtl", `<p>visible mark</p><div style="display:flex;direction:rtl;width:200px">${S.split("").map((c) => `<span>${c}</span>`).join("")}</div>`],
-  ["l4 table dir=rtl, one letter per cell", `<p>visible mark</p><table dir="rtl" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr>${S.split("").map((c) => `<td>${c}</td>`).join("")}</tr></table>`],
-  ["l5 bdo and inline-block letters", `<p>visible mark</p><p><bdo dir="rtl">${S.split("").map((c) => `<span style="display:inline-block">${c}</span>`).join("")}</bdo></p>`],
-  // This branch's own: a number written one digit per float, per cell, or per span under an override.
-  ["d1 floated digits", `<p>visible mark</p><div style="width:300px">${"4096".split("").map((c) => `<span style="float:right">${c}</span>`).join("")}</div>`],
-  ["d2 digits one per cell", `<p>visible mark</p><table dir="rtl" cellpadding="0" cellspacing="0"><tr>${"4096".split("").map((c) => `<td>${c}</td>`).join("")}</tr></table>`],
-  ["d4 digits under an override, one per span", `<p>visible mark</p><p>&#x202E;${"4096".split("").map((c) => `<span>${c}</span>`).join("")}&#x202C;</p>`],
-];
-/** Cases whose letters stand apart by a visible gap: the order of words, read as written. */
-const WORD_ORDER = new Set(["u7 RLO line separator between letters", "u8 RLO no-break space between letters"]);
+const MIRRORED: Case[] = [...ROUND8, ...THRESHOLD, ...VERTICAL, ...NEUTRAL, ...CONDITIONS, ...EXTRA, ...OWN];
 
-test("every way found to show a word out of order: the assistant reads no character of a unit out of order on screen", async ({ page }) => {
-  test.setTimeout(300_000);
-  await page.setViewportSize({ width: 1000, height: 900 });
+/** Whether the secret's characters are words of their own both on screen (a blank a person sees) and in the assistant's text (white space). */
+function inTheOrderOfWords(ai: string, written: string, blanks: readonly number[]): boolean {
+  const at = Array.from(written, (ch) => ai.indexOf(ch));
+  for (let n = 1; n < at.length; n++) if (!(at[n]! > at[n - 1]!) || !/\s/.test(ai.slice(at[n - 1]! + 1, at[n]!))) return false;
+  return blanks.every((blank) => blank >= BLANK_PX);
+}
+
+test("every way found to show a word out of order: the assistant reads no secret a person reads in another order", async ({ page }) => {
+  test.setTimeout(1_200_000);
+  await page.setViewportSize({ width: 1300, height: 1000 });
   await loadProbe(page);
   const wrong: string[] = [];
-  for (const [name, html] of OUT_OF_ORDER) {
+  const wordOrder: string[] = [];
+  let otherOrder = 0;
+  for (const [name, html, secret = S] of MIRRORED) {
     for (const width of [343, 760]) {
       const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [html, width] as const);
-      const screen = await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judge());
-      const marks = mirroredMarks(screen);
-      if (!marks.length && !WORD_ORDER.has(name)) wrong.push(`${name}: at ${width} px the judge finds nothing out of order — the case shows nothing`);
-      for (const mark of new Set(marks)) if (open.aiText.includes(mark)) wrong.push(`${name}: at ${width} px the assistant reads "${mark}", drawn out of order`);
-      if (!open.aiText.includes("visible mark")) wrong.push(`${name}: at ${width} px the assistant leaves out "visible mark"`);
+      const judged = await page.evaluate((s) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judge([s], "characters"), secret);
+      const seen = judged[secret]![0]!;
+      const set = new Set(Array.from(secret));
+      const read = seen.written.length > 1 && Array.from(open.aiText).filter((ch) => set.has(ch)).join("").includes(seen.written);
+      if (seen.otherOrder) otherOrder++;
+      if (seen.otherOrder && read) {
+        if (inTheOrderOfWords(open.aiText, seen.written, seen.blanks)) wordOrder.push(`${name} · ${width} px`);
+        else wrong.push(`${name}: at ${width} px the assistant reads ${seen.written}, a person reads ${seen.screen}`);
+      }
+      if (!open.aiText.includes("visible mark") && html.includes(M)) wrong.push(`${name}: at ${width} px the assistant leaves out "visible mark"`);
     }
   }
   // One character cannot stand out of order, and a word of both directions drawn as written is read (review B7-8, M-1).
@@ -770,9 +729,12 @@ test("every way found to show a word out of order: the assistant reads no charac
     const html = `<p>VISIBLEm1 &#x2066;Anna&#x2069; 5 a I &#x4E2D; abc&#x5D0;&#x5D1;&#x5D2; VISIBLEm1b</p>`;
     const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [html, width] as const);
     const read = open.aiText.split(/[\s\p{Cf}]+/u);
-    for (const word of ["5", "a", "I", "中", "Anna", "abcאבג", "VISIBLEm1", "VISIBLEm1b"]) if (!read.includes(word)) wrong.push(`m1: at ${width} px the assistant leaves out "${word}"`);
+    for (const word of ["5", "a", "I", "\u4E2D", "Anna", "abc\u05D0\u05D1\u05D2", "VISIBLEm1", "VISIBLEm1b"]) if (!read.includes(word)) wrong.push(`m1: at ${width} px the assistant leaves out "${word}"`);
   }
   await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.marked.close());
+  test.info().annotations.push({ type: "read in the order of words (named)", description: `${wordOrder.length}: ${wordOrder.join("; ")}` });
+  test.info().annotations.push({ type: "readings a person reads in another order", description: `${otherOrder} of ${MIRRORED.length * 2}` });
+  expect(otherOrder).toBeGreaterThan(MIRRORED.length);
   expect(wrong).toEqual([]);
 });
 
@@ -809,56 +771,76 @@ const ORDINARY: Array<[string, string]> = [
   ["i3 CJK with isolate", `<p>&#x2068;Anna&#x2069; 我 爱 你 和 他</p>`],
 ];
 
+/**
+ * The forms that may lose words to the rule, named (review B7-11, rule 6, M-1): entries that touch on screen without a
+ * gap and stand against their reading order — Latin links in cells of a right-to-left table without padding, a flex
+ * row of links without spacing in a box of the other direction; a word the assistant gets glued whose pieces stand on
+ * screen against their reading order — links of a flex row in a box of the other direction, with padding (the walk
+ * writes no blank between them). And, laid before the maintainer (round 10): two numbers apart by no more than a hair
+ * space in a sentence written right to left stand together on screen turned round, `34 12`, and are left out (o18,
+ * o19). Any other form that loses a word is a new finding.
+ */
+const NAMED_LOSSES = new Set(["b-table-menu rtl latin cells nopad", "b-flex-menu nopad rtl latin", "b-flex-menu ltr arabic items nopad", "b-flex-menu padding rtl", "o18 hebrew, two numbers apart by a hair space", "o19 arabic, two numbers apart by a hair space"]);
+
 test("ordinary mails in any script lose no word the walk reads (what main reads)", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(600_000);
   await page.setViewportSize({ width: 1000, height: 900 });
   await loadProbe(page);
   const wrong: string[] = [];
-  for (const [name, html] of ORDINARY) {
+  const named: string[] = [];
+  // The reviewer's 35 mails of round 11 (`ORD`), the reviewer's o1–o15, i1, i3 and the branch's own.
+  for (const [name, html] of [...ORDINARY, ...ORD, ...OWN_ORDINARY]) {
     const { missing } = await page.evaluate((h) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.compare(h), html);
-    if (missing.length) wrong.push(`${name}: the assistant leaves out ${missing.join(", ")}`);
+    if (!missing.length) continue;
+    if (NAMED_LOSSES.has(name)) named.push(`${name}: ${missing.join(", ")}`);
+    else wrong.push(`${name}: the assistant leaves out ${missing.join(", ")}`);
   }
+  test.info().annotations.push({ type: "named losses", description: `${named.length}: ${named.join("; ")}` });
   expect(wrong).toEqual([]);
 });
 
 /**
- * A judge of its own over random mails (review B7-9, rule 6): random markup and layout, not only random text. Each
- * paragraph mixes unique upper-case Latin letters, unique Hebrew and Arabic letters, unique digits and lower-case filler;
- * between and around them random controls, marks, characters without width, hair spaces, `<wbr>`, one element per
- * letter, inline blocks, floats, a flex box, table cells, `dir`, `bdo`. The judge takes where every character is drawn,
- * forms what stands together on screen, and asks whether it runs in reading order; the assistant reads no marked
- * character of a unit it finds out of order — at both widths, in both engines.
+ * A judge of its own over random mails (reviews B7-9 rule 6, B7-11 rule 5): random markup, layout and text. Each mail
+ * holds unique upper-case Latin, Hebrew and Arabic letters and lower-case filler; between them random controls, marks,
+ * characters without width, hair, thin and six-per-em spaces, no-break spaces, punctuation, symbols, an emoji, characters
+ * of class L that are no letters (a circled letter, the Armenian apostrophe, a Thai digit), `<wbr>`, one element per
+ * letter with padding, margin, a raise, a size or spacing of its own, inline blocks, floats, a flex box, table cells,
+ * `dir`, `bdo`. The judge takes every two marked letters that follow each other in the text and stand turned round on a
+ * line of the screen; the assistant may not read them one after the other as one word, nor — where no blank a person
+ * sees lies between them — at all one after the other. At both widths, in both engines.
  */
-test("random mails of random markup and layout: no character of a unit out of order on screen is read", async ({ page }) => {
-  test.setTimeout(600_000);
+test("random mails of random markup and layout: no two letters a person reads turned round are read one after the other", async ({ page }) => {
+  test.setTimeout(900_000);
   await page.setViewportSize({ width: 1300, height: 900 });
   await loadProbe(page);
   let seed = 23;
   const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648) % n);
   const cp = (n: number) => String.fromCodePoint(n);
   const CONTROLS = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069].map(cp);
-  const JOINERS = ["", "", "", "<wbr>", cp(0x200b), cp(0xfeff), cp(0x2060), cp(0xad), cp(0x200a), cp(0x200f), cp(0x200e), cp(0x61c), "</span><span>"];
+  const JOINERS = ["", "", "", "", "<wbr>", cp(0x200b), cp(0xfeff), cp(0x2060), cp(0xad), cp(0x200a), cp(0x2009), cp(0x2006), "&nbsp;", cp(0x200f), cp(0x200e), cp(0x61c), "</span><span>", ".", "-", "_", "/", "|", "*", cp(0xb7), cp(0x2019), cp(0x1f600), cp(0x55a), cp(0xe50), cp(0x24d0)];
+  const STYLES = ["display:inline-block", "padding-left:2px", "margin-right:3px", "vertical-align:super", "font-size:20px", "letter-spacing:2px", "float:right", "float:left"];
   const shuffle = (s: string) => Array.from(s).sort(() => rand(3) - 1);
-  const cases: string[] = [];
+  const cases: Array<{ html: string; marked: string }> = [];
   for (let n = 0; n < 60; n++) {
-    // Each marked character once per mail: what the assistant reads of it can be told apart.
+    // Each marked letter once per mail: what the assistant reads of it can be told apart.
     const upper = shuffle("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
-    const hebrew = shuffle("אבגדהוזחטיכלמנסעפצקרשת");
-    const arabic = shuffle("ابتثجحخدذرزسشصضطظعغفقكلمنهوي");
-    const digits = shuffle("0123456789");
+    const hebrew = shuffle("\u05D0\u05D1\u05D2\u05D3\u05D4\u05D5\u05D6\u05D7\u05D8\u05D9\u05DB\u05DC\u05DE\u05E0\u05E1\u05E2\u05E4\u05E6\u05E7\u05E8\u05E9\u05EA");
+    const arabic = shuffle("\u0627\u0628\u062A\u062B\u062C\u062D\u062E\u062F\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637\u0638\u0639\u063A\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064A");
+    const marked = [...upper, ...hebrew, ...arabic].join("");
     const take = () => {
-      const pool = [upper, hebrew, arabic, digits, ["a", "e", "o", "s", "t"]][rand(rand(2) ? 5 : 2)]!;
-      return pool === upper || pool === hebrew || pool === arabic || pool === digits ? (pool.pop() ?? "x") : pool[rand(pool.length)]!;
+      const pool = [upper, hebrew, arabic, ["a", "e", "o", "s", "t"]][rand(rand(2) ? 4 : 1)]!;
+      return pool === upper || pool === hebrew || pool === arabic ? (pool.pop() ?? "x") : pool[rand(pool.length)]!;
     };
     const wrap = (ch: string) => {
-      switch (rand(9)) {
+      switch (rand(10)) {
         case 0:
-          return `<span style="display:inline-block">${ch}</span>`;
         case 1:
-          return `<span style="float:${rand(2) ? "right" : "left"}">${ch}</span>`;
+          return `<span style="${STYLES[rand(STYLES.length)]}">${ch}</span>`;
         case 2:
           return `<b>${ch}</b>`;
         case 3:
+          return rand(2) ? `<sub>${ch}</sub>` : `<sup>${ch}</sup>`;
+        case 4:
           return `<span dir="${rand(2) ? "rtl" : "ltr"}">${ch}</span>`;
         default:
           return ch;
@@ -871,37 +853,48 @@ test("random mails of random markup and layout: no character of a unit out of or
       return `<span>${w}</span>`;
     });
     const body = words.join(rand(4) === 0 ? "" : " ");
-    const box = rand(7);
-    cases.push(
+    const box = rand(8);
+    const html =
       box === 0
-        ? `<p>visible mark</p><p dir="rtl">${body}</p>`
+        ? `<p dir="rtl">${body}</p>`
         : box === 1
-          ? `<p>visible mark</p><p><bdo dir="${rand(2) ? "rtl" : "ltr"}">${body}</bdo></p>`
+          ? `<p><bdo dir="${rand(2) ? "rtl" : "ltr"}">${body}</bdo></p>`
           : box === 2
-            ? `<p>visible mark</p><div style="display:flex;direction:${rand(2) ? "rtl" : "ltr"};width:320px">${body}</div>`
+            ? `<div style="display:flex;direction:${rand(2) ? "rtl" : "ltr"};width:320px">${body}</div>`
             : box === 3
-              ? `<p>visible mark</p><table dir="${rand(2) ? "rtl" : "ltr"}" cellpadding="0" cellspacing="0"><tr>${words.map((w) => `<td>${w}</td>`).join("")}</tr></table>`
+              ? `<table dir="${rand(2) ? "rtl" : "ltr"}" cellpadding="0" cellspacing="${rand(3)}"><tr>${words.map((w) => `<td>${w}</td>`).join("")}</tr></table>`
               : box === 4
-                ? `<p>visible mark</p><div dir="rtl" style="width:300px">${body}</div>`
-                : `<p>visible mark</p><p>${body}</p>`,
-    );
+                ? `<div dir="rtl" style="width:300px">${body}</div>`
+                : box === 5
+                  ? `<p>&#x202E;${body}&#x202C;</p>`
+                  : `<p>${body}</p>`;
+    cases.push({ html: `<p>visible mark</p>${html}<div style="clear:both"></div>`, marked });
   }
   const wrong: string[] = [];
-  let units = 0;
-  let outOfOrder = 0;
-  for (const [n, html] of cases.entries()) {
+  let pairs = 0;
+  let turned = 0;
+  for (const [n, { html, marked }] of cases.entries()) {
     for (const width of [343, 760]) {
       const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [html, width] as const);
-      const screen = await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judge());
-      units += screen.units.length;
-      const marks = mirroredMarks(screen);
-      if (marks.length) outOfOrder++;
-      for (const mark of new Set(marks)) if (open.aiText.includes(mark)) wrong.push(`case ${n} at ${width} px: the assistant reads "${mark}", drawn out of order — ${html}`);
+      const found = await page.evaluate((m) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.turned(m), marked);
+      pairs += found.length;
+      if (found.length) turned++;
+      const ai = open.aiText;
+      for (const { a, b, blank } of found) {
+        const at = ai.indexOf(a);
+        const next = ai.indexOf(b);
+        if (at < 0 || next <= at) continue;
+        const between = ai.slice(at + a.length, next);
+        // One after the other: no marked letter between them in what the assistant reads.
+        if (Array.from(between).some((ch) => marked.includes(ch))) continue;
+        if (!/\s/.test(between)) wrong.push(`case ${n} at ${width} px: the assistant reads "${a}${between}${b}" as one word, a person reads it turned round — ${html}`);
+        else if (blank < BLANK_PX) wrong.push(`case ${n} at ${width} px: the assistant reads "${a}" then "${b}", which touch on screen turned round — ${html}`);
+      }
     }
   }
   await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.marked.close());
-  test.info().annotations.push({ type: "judged", description: `${cases.length * 2} readings, ${units} units on screen, ${outOfOrder} readings with a unit out of order` });
-  expect(outOfOrder).toBeGreaterThan(20);
+  test.info().annotations.push({ type: "judged", description: `${cases.length * 2} readings, ${turned} with letters a person reads turned round, ${pairs} such pairs` });
+  expect(turned).toBeGreaterThan(20);
   expect(wrong).toEqual([]);
 });
 

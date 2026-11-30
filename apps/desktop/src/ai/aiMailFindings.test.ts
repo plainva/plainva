@@ -329,6 +329,31 @@ describe("\"Send again\" after a failure, with a mail past the budget (review B7
   });
 });
 
+describe("a failure after the mail was read, with a mail past the budget (review B7-11, H-2)", () => {
+  it("offers no \"Send again\" — the turn did its work — and the mark stays where the person asked", async () => {
+    expect.hasAssertions();
+    engine.impl = async () => ({ text: TOO_LONG_TO_CHECK_BODY, links: [], truncated: false, finding: "too_long_to_check" });
+    const vault = mailVault();
+    // The tool ran and marked its answer; then the next request fails (the network).
+    const { s, fake } = await session([turn({ calls: [viaDispatch("c1", "read_mail", { message: HANDLE, question: "What does it say?" })] }), [{ type: "failed", code: "network", message: "offline" }]], vault);
+    answering(s, () => "always");
+    const first = await s.send("What does Anna's mail say?");
+    expect(first?.kind).toBe("failed");
+    expect(fake.sent).toHaveLength(2);
+    const record = s.getState().active!;
+    expect(results(record).map((part) => part.finding)).toEqual(["too_long_to_check"]);
+    expect(mailTooLongSinceAsked(record)).toBe(true);
+    // Nothing to send again: the mail was read, and asking anew is the person's next question, not a retry.
+    expect(s.retryable()).toBeNull();
+    expect(await s.retryLast()).toBeNull();
+    expect(fake.sent).toHaveLength(2);
+    // Kept as it was: saved and loaded again, the mark is there.
+    const loaded = await vault.host.conversations.load(record.id);
+    expect(mailTooLongSinceAsked(loaded)).toBe(true);
+    engine.impl = null;
+  });
+});
+
 describe("a stop of the person reaches the mail check (review B7-8, M-2)", () => {
   it("hands the run's signal to the measurement, which ends with the stop", async () => {
     expect.hasAssertions();

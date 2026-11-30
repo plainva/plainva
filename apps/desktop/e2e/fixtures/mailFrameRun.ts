@@ -1,4 +1,3 @@
-import { judgeScreen, type JudgedScreen } from "./screenJudge";
 import { inkCounts, judgeFrame, markMode, markWords, MARKER, measureFrame, scrollToWord, type FrameSeen, type MarkedWord, type Measured, type PageBox } from "./mailFrameJudge";
 
 /** The parts of the mail code the run needs — the branch's, or another version's for the expectations. */
@@ -98,12 +97,15 @@ export async function openMarked(api: MailFrameApi, html: string, width: number,
 }
 
 let lastOpened: { api: MailFrameApi; doc: string; width: number } | null = null;
-/** The order on screen of the mail `openMarked` opened last, judged in a frame of its own as the reader shows it (`screenJudge.ts`). */
-export async function lastJudgedScreen(): Promise<JudgedScreen> {
-  if (!lastOpened) return { units: [], chars: [] };
+/**
+ * The mail `openMarked` opened last, in a frame of its own as the reader shows it — without the marks the ink judge
+ * puts round its words, which change how a flex box lays it out — for the gate's own judge (`screenJudge.ts`).
+ */
+export async function inLastOpened<T>(look: (frame: HTMLIFrameElement) => T): Promise<T | null> {
+  if (!lastOpened) return null;
   const frame = await openFrame(lastOpened.api, lastOpened.doc, lastOpened.width);
   try {
-    return await judgeScreen(frame);
+    return look(frame);
   } finally {
     frame.remove();
   }

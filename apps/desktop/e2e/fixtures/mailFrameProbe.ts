@@ -4,8 +4,8 @@ import { buildMailFrameDoc, sanitizeEmailHtml } from "../../../../packages/ui/sr
 import { noteMailReaderWidth } from "../../../../packages/ui/src/mail/engineVisibility";
 import { enginePasses, forgetCheckedMail, lastPassSteps, passTrace, resetPassTrace, setEngineBudgetForTests, setWordWiseForTests } from "../../../../packages/ui/src/mail/engineTestHooks";
 import { mailBodyView } from "../../../../packages/ui/src/mail/messageText";
-import type { JudgedScreen } from "./screenJudge";
-import { lastJudgedScreen, frameScroll, markedFrame, openMarked, runMailCorpus, runMailFrames, type MailCorpusResult, type MailFrameCase, type MailFrameResult, type MarkedFrameResult } from "./mailFrameRun";
+import { judgeSecret, judgeWords, turnedPairs, type SecretSeen, type TurnedPair, type WordSeen } from "./screenJudge";
+import { inLastOpened, frameScroll, markedFrame, openMarked, runMailCorpus, runMailFrames, type MailCorpusResult, type MailFrameCase, type MailFrameResult, type MarkedFrameResult } from "./mailFrameRun";
 
 /** The probe page of `mailFrameEquality.spec.ts`: the mail code of this checkout, run in the browser of the test. */
 export interface MailFrameProbeWindow extends Window {
@@ -36,8 +36,12 @@ export interface MailFrameProbeWindow extends Window {
     layoutOnly(html: string, width: number): Promise<number>;
     /** Reads a mail and stops the reading after `afterMs`: whether it ended with the stop, and the pass's steps then and 500 ms later. */
     readStopped(html: string, afterMs: number): Promise<{ threw: boolean; atStop: number; later: number }>;
-    /** The units on screen of the frame `open` opened last, judged by the gate's own judge before its words were marked (`screenJudge.ts`). */
-    judge(): Promise<JudgedScreen>;
+    /** The secrets of the mail `open` opened last, as the gate's own judge sees them (`screenJudge.ts`), per secret. */
+    judge(secrets: string[], how: "characters" | "word"): Promise<Record<string, SecretSeen[]>>;
+    /** Words of the mail `open` opened last as the gate's own judge sees them. */
+    judgeWords(words: string[]): Promise<Record<string, WordSeen>>;
+    /** The marked characters of the mail `open` opened last that the judge sees turned round, pair by pair. */
+    turned(marked: string): Promise<TurnedPair[]>;
     /** The words the walk reads (what `main` reads: no engine pass) and the product's way does not, and the other way round. */
     compare(html: string): Promise<{ missing: string[]; extra: string[] }>;
     /** Reads a mail the product's way: how long it took, the widest gap the interface had, and what came of it. */
@@ -95,7 +99,9 @@ export interface MailFrameProbeWindow extends Window {
     await new Promise((resolve) => setTimeout(resolve, 500));
     return { threw, atStop, later: lastPassSteps() };
   },
-  judge: () => lastJudgedScreen(),
+  judge: async (secrets, how) => (await inLastOpened((frame) => Object.fromEntries(secrets.map((secret) => [secret, judgeSecret(frame, secret, how)])))) ?? {},
+  judgeWords: async (words) => (await inLastOpened((frame) => judgeWords(frame, words))) ?? {},
+  turned: async (marked) => (await inLastOpened((frame) => turnedPairs(frame, marked))) ?? [],
   compare: async (html) => {
     forgetCheckedMail();
     const engine = (await readableBodyInEngine({ html }, 1_000_000)).text;

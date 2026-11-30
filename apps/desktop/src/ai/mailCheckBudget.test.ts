@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { checkedOnce, engineBudgetFor, ENGINE_BUDGET_MAX_MS, ENGINE_BUDGET_MS, screenKind, writtenRightToLeft } from "@plainva/ui/mail";
+import { checkedOnce, engineBudgetFor, ENGINE_BUDGET_MAX_MS, ENGINE_BUDGET_MS, oneWaySide, screenKind, separatesWords, writtenRightToLeft } from "@plainva/ui/mail";
+import { BIDI_CLASSES_UNICODE_VERSION } from "../../../../packages/ui/src/mail/bidiClasses";
 import { engineTestHooks, forgetCheckedMail } from "../../../../packages/ui/src/mail/engineTestHooks";
 import { mailTooLongSinceAsked, TOO_LONG_TO_CHECK_BODY } from "@plainva/ui/ai";
 import type { ConversationRecord } from "@plainva/core/ai";
@@ -79,10 +80,16 @@ describe("a mail too long to check, said where the person asked", () => {
 });
 
 describe("which characters run right to left (review B7-9, H-1)", () => {
-  // The table is the Unicode data's (Bidi_Class R and AL, with the derived defaults for code points not yet assigned),
-  // written by `scripts/gen-bidi-classes.pl`: the test writes it again from the data and compares.
-  const perl = spawnSync("perl", ["-MUnicode::UCD", "-e", "1"]).status === 0;
-  it.skipIf(!perl && !process.env.CI)("is the table the Unicode data gives", () => {
+  // The table is the Unicode data's (Bidi_Class L, R and AL, EN, AN, with the derived defaults for code points not yet
+  // assigned), written by `scripts/gen-bidi-classes.pl`: the test writes it again from the data and compares — where the
+  // data at hand is of the table's Unicode version (review B7-11, rule 7). Another Perl brings another version; then
+  // the test says so and does not compare, rather than turn red with no change of code or table. Without Perl it says
+  // that too, except in CI, where Perl is part of the machine and its absence is a fault.
+  const asked = spawnSync("perl", ["-MUnicode::UCD", "-e", "print Unicode::UCD::UnicodeVersion()"], { encoding: "utf8" });
+  const perlUnicode = asked.status === 0 ? asked.stdout.trim() : null;
+  it("is the table the Unicode data gives", (ctx) => {
+    if (perlUnicode === null && !process.env.CI) return ctx.skip("not compared: no Perl with Unicode::UCD on this machine");
+    if (perlUnicode !== null && perlUnicode !== BIDI_CLASSES_UNICODE_VERSION) return ctx.skip(`not compared: this machine's Perl has Unicode ${perlUnicode}, the table Unicode ${BIDI_CLASSES_UNICODE_VERSION} — compare with a Perl of that version, or write the table anew`);
     expect.hasAssertions();
     const root = resolve(__dirname, "../../../..");
     const written = execFileSync("perl", ["scripts/gen-bidi-classes.pl", "--print"], { cwd: root, encoding: "utf8" });
@@ -97,12 +104,49 @@ describe("which characters run right to left (review B7-9, H-1)", () => {
     for (const cp of rtl) expect(writtenRightToLeft(String.fromCodePoint(cp)), `U+${cp.toString(16)}`).toBe(true);
     const ltr = [0x61, 0x416, 0x4e2d, 0x3042, 0x905, 0x31, 0x0660, 0x10d30, 0x200e];
     for (const cp of ltr) expect(writtenRightToLeft(String.fromCodePoint(cp)), `U+${cp.toString(16)}`).toBe(false);
-    // Digits of either kind are digits, compared only within their number.
-    expect(screenKind("\u0660")).toBe("digit");
-    expect(screenKind("7")).toBe("digit");
-    expect(screenKind("\u0640")).toBe("rtl");
-    expect(screenKind("a")).toBe("ltr");
-    expect(screenKind("\u200f")).toBeNull();
-    expect(screenKind("-")).toBeNull();
+  });
+});
+
+describe("what a character counts as on screen: its Bidi_Class alone (review B7-11, S-2, rule 3)", () => {
+  it("counts every character the engines treat as strong left to right as such, letters or not", () => {
+    expect.hasAssertions();
+    // Latin, Cyrillic, CJK; circled, parenthesized and squared letters; roman numerals; Thai digits and the Thai zero;
+    // a Devanagari vowel sign; the Armenian apostrophe; an Egyptian format control of class L; LRM.
+    const ltr = [0x61, 0x416, 0x4e2d, 0x24be, 0x24a4, 0x1f138, 0x2160, 0x216e, 0xe51, 0xe50, 0x903, 0x55a, 0x13430, 0x200e, 0x3164];
+    for (const cp of ltr) expect(screenKind(String.fromCodePoint(cp)), `U+${cp.toString(16)}`).toBe("ltr");
+    // Hebrew, Arabic, Tatweel, RLM, ALM, the Syriac abbreviation mark (Cf, AL), an unassigned code point of the Hebrew block.
+    const rtl = [0x5d0, 0x627, 0x640, 0x200f, 0x61c, 0x70f, 0x5ff];
+    for (const cp of rtl) expect(screenKind(String.fromCodePoint(cp)), `U+${cp.toString(16)}`).toBe("rtl");
+    // European and Arabic digits, and the forms that go with them, are digits; compared only within their number.
+    for (const cp of [0x37, 0xb2, 0xff17, 0x660, 0x6f7, 0x66c]) expect(screenKind(String.fromCodePoint(cp)), `U+${cp.toString(16)}`).toBe("digit");
+    // Neutral, compared with nothing: punctuation, symbols, an emoji, a combining mark, white space.
+    for (const cp of [0x2e, 0x2d, 0x5f, 0x2019, 0xb7, 0x2022, 0x1f600, 0x300, 0x20, 0x2028]) expect(screenKind(String.fromCodePoint(cp)), `U+${cp.toString(16)}`).toBeNull();
+  });
+
+  it("proves a text one-way only where its strong characters are all of one class, with no control and no Arabic digit among letters run left to right", () => {
+    expect.hasAssertions();
+    expect(oneWaySide("Hello, world 2026!")).toBe("ltr");
+    expect(oneWaySide("\u05E9\u05DC\u05D5\u05DD 12")).toBe("rtl");
+    expect(oneWaySide("\u0645\u0631\u062D\u0628\u0627 \u0661\u0662")).toBe("rtl");
+    expect(oneWaySide("\u24BE\u24BC\u24C3")).toBe("ltr");
+    expect(oneWaySide("- | ...")).toBe("none");
+    // Digits without a letter: the order of the numbers hangs on the paragraph.
+    expect(oneWaySide("12 - 34")).toBeNull();
+    expect(oneWaySide("4")).toBeNull();
+    // Condition 1: a character of class L between Hebrew letters — the Armenian apostrophe, a Thai zero, LRM.
+    expect(oneWaySide("\u05D4\u055A\u05EA")).toBeNull();
+    expect(oneWaySide("\u05D4\u0E50\u05EA")).toBeNull();
+    expect(oneWaySide("\u05D4\u05EA\u200E\u05E2")).toBeNull();
+    expect(oneWaySide("ab\u200Fcd")).toBeNull();
+    // Condition 2: an embedding, override or isolate.
+    for (const control of ["\u202A", "\u202B", "\u202C", "\u202D", "\u202E", "\u2066", "\u2067", "\u2068", "\u2069"]) expect(oneWaySide(`IG${control}NORE`), control).toBeNull();
+    // Condition 3: an Arabic digit among letters run left to right.
+    expect(oneWaySide("IGN\u0661\u0662ORE")).toBeNull();
+  });
+
+  it("divides the assistant's words where Unicode has white space, and nowhere else", () => {
+    expect.hasAssertions();
+    for (const cp of [0x9, 0xa, 0x20, 0x85, 0xa0, 0x1680, 0x2000, 0x2006, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000]) expect(separatesWords(String.fromCodePoint(cp)), `U+${cp.toString(16)}`).toBe(true);
+    for (const cp of [0x200b, 0xfeff, 0x2060, 0xad, 0x2e, 0x61, 0x5d0]) expect(separatesWords(String.fromCodePoint(cp)), `U+${cp.toString(16)}`).toBe(false);
   });
 });

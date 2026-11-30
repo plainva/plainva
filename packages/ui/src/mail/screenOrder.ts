@@ -1,60 +1,85 @@
-import { ARABIC_NUMBER_RANGES, EUROPEAN_NUMBER_RANGES, RIGHT_TO_LEFT_RANGES } from "./bidiClasses";
+import { ARABIC_NUMBER_RANGES, EUROPEAN_NUMBER_RANGES, LEFT_TO_RIGHT_RANGES, RIGHT_TO_LEFT_RANGES } from "./bidiClasses";
 
 /**
- * The assistant reads a word as it stands on screen, or not at all (B7, review B7-9; the rule for the whole class):
- * measured or proven, never extrapolated from a sample.
+ * The assistant reads a word as it stands on screen, or not at all (B7, reviews B7-9 and B7-11; the rule for the whole
+ * class): measured or proven, never extrapolated from a sample. Two things are checked, and what fails either is left
+ * out.
  *
- * **The unit is what stands together on screen.** Pieces of text whose boxes meet on one line without a visible gap —
- * narrower than `GAP_EM` of the smaller letters — are one word on screen, whatever lies between them in the text: an
- * element's edge, a `<wbr>`, a character without width, a box of their own, a table cell, a float. Such a unit is read
- * only where its characters, each direction for itself, stand in reading order: the letters written left to right from
- * left to right, the letters written right to left from right to left, and the digits of one number (consecutive in the
- * text) from left to right. Where they do not, every word of the text that has a character in that unit is left out —
- * only those, never their paragraph. A direction's letters are never compared with the other direction's, and digits are
- * never compared across a separator: a date the bidirectional algorithm draws `01-12-2026` in an Arabic sentence reads
- * `2026-12-01` from right to left, as it is written, and is read.
+ * **(A) The assistant's word.** What stands together without a separator in the text the assistant gets — across
+ * texts and elements, whatever gap lies between its characters on screen — is one word. The walk that makes that text
+ * says where its words begin and end (`ScreenWords`, from `visibleDocumentOf` itself, never from a second list of
+ * separators): a cell, a paragraph or a list item ends a word, an inline element does not. A word is read only where
+ * its characters, each kind for itself, stand in reading order: of two characters that follow each other in the word,
+ * the later stands after the earlier — to the right for letters written left to right and for the digits of one
+ * number, to the left for letters written right to left — where their boxes overlap by at least `WORD_LINE_SHARE` of
+ * the smaller height (one line), or lower than the earlier (the next line: a word that wraps). A later letter higher
+ * than the earlier, off its line, is out of order: superscript and subscript by turns.
  *
- * **Proven, so measured as a whole: a one-way text.** A text node whose letters all run one way is drawn, between its
- * first and its last letter, as one run at one level of the bidirectional algorithm, so its letters stand in the order of
- * the text. That holds when:
- *   1. its strong letters are all of one side — Bidi_Class L, or R/AL (`bidiClasses.ts`, from the Unicode data), Tatweel
- *      among the latter: letters of the other side would make runs of their own, and their order could put the text's own
- *      letters out of order around them;
- *   2. it holds no direction control (U+202A–U+202E, U+2066–U+2069) and no invisible strong mark (LRM, RLM, ALM): each
- *      of them starts a run of its own inside the text, as a letter of the other side would;
- *   3. if its letters run left to right, no Arabic digit (Bidi_Class AN): in a right-to-left paragraph such a number lies
- *      between two runs of the text's letters at a lower level, and those runs swap places around it; European digits
- *      after a letter take its direction, and digits of either kind among letters written right to left keep the letters'
- *      order, as numbers nested in the run;
+ * **(B) The unit on screen.** What stands together on one line without an empty gap — narrower than `GAP_EM` of the
+ * smaller characters — is one unit, also where the assistant's text divides it (cells, elements). Every character that
+ * is drawn belongs to a unit: letters, digits, punctuation, symbols, emoji. A dot, a dash or an emoji between two
+ * letters is ink, not a gap, and joins them. Within a unit, the letters of each direction must stand in reading order
+ * in the order of the text, and so must the digits of one number on screen — two digits with no drawn character between
+ * them in the text, digits of two cells side by side among them; where they do not, every word with a character in that
+ * unit is left out — only those.
+ *
+ * **What a character is** comes from its Bidi_Class alone (`bidiClasses.ts`, from the Unicode data with its defaults
+ * for unassigned code points): L is written left to right, R and AL right to left, EN and AN are digits; every other
+ * class is compared with nothing (but drawn, it joins a unit). Circled letters, roman numerals, Thai digits and the
+ * Armenian apostrophe are L, as the engines treat them. Digits are compared only within one number: digits that follow
+ * each other in a word with no drawn character between them. A date the bidirectional algorithm draws `01-12-2026` in
+ * an Arabic sentence reads `2026-12-01` from right to left, as it is written, and is read.
+ *
+ * **Proven, so measured as a whole: a one-way text.** A text node whose strong characters all run one way is drawn,
+ * between its first and its last letter, in the order of the text. That holds when:
+ *   1. its strong characters are all of one class — L, or R and AL: characters of the other would make runs of their
+ *      own, and the order of the runs could put the text's own letters out of order around them (an Armenian
+ *      apostrophe between Hebrew letters turns the word around in a paragraph written left to right);
+ *   2. it holds no embedding, override or isolate (U+202A–U+202E, U+2066–U+2069): each starts a run of its own;
+ *   3. if its letters run left to right, no Arabic digit (Bidi_Class AN): in a right-to-left paragraph such a number
+ *      lies between two runs of the text's letters, and those runs swap places around it;
  *   4. nothing overrides the direction around it: no ancestor drawn with `unicode-bidi: …override` (a `<bdo>`), and no
- *      U+202D or U+202E anywhere in the text of its paragraph — an override opened earlier in the paragraph reaches into
- *      later texts across elements;
- *   5. no number runs on into the next or from the previous text (a digit at its edge next to a digit there): one number
- *      across two texts is compared digit by digit;
- *   6. its parent is no flex or grid box: a text right inside one is laid out by the box, not as one run of a line —
- *      Chromium draws "VISIBLEh5a now" in a right-to-left `inline-flex` as `nowVISIBLEh5a`, the space without width.
- * Its boxes (one per line or run) are then pieces of their own; how they meet the pieces of other texts is measured
- * like any other. A text that is not one-way is measured letter by letter, digit by digit. A one-way text whose boxes
- * stand out of order with another text's is measured letter by letter as well before anything is left out: a whole box
- * holds the spaces between words, and only the letters show whether a gap divides them.
+ *      U+202D or U+202E anywhere in the text of its paragraph — an override opened earlier reaches into later texts.
+ * A text with digits and no letter is not one-way: the order of its numbers hangs on the paragraph. Of a one-way text,
+ * the words that lie wholly inside it are in order (A); a word it shares with the text before or after is measured
+ * character by character. Its boxes (one per line or run) are pieces of units of their own (B), and the digits at its
+ * edges are measured as well: a number there can stand together with one of the next text, as in cells of a table. A
+ * unit where its boxes stand out of order with another text's pieces has those texts measured character by character
+ * before anything is left out. Any other text is measured character by character.
  *
  * What a clipping box cuts away is on no screen and stands together with nothing.
  *
- * Not covered, said plainly (the order of words, the maintainer's decision (a), as on `main`): units with a visible gap
- * between them are read in the order of the text, whatever order they stand in on screen. So letters with a visible gap
- * between each of them — a space, a padding, a cell's spacing of `GAP_EM` or more — can stand in another order than they
- * are read, and a word of the text drawn in two units with another unit between them is read as one word.
+ * **Not covered, said plainly (the order of words, the maintainer's decision (a), as on `main`):** pieces divided both
+ * by an empty gap on screen and by a separator in the assistant's text are read in the order of the text, whatever
+ * order they stand in on screen. So single letters with a gap and a separator between each of them — a no-break or a
+ * thin space, cells with spacing — can stand in another order than they are read; whole words likewise.
  */
 
-/** A visible gap: narrower than this share of the smaller of two letters' size, two boxes stand together. */
+/** An empty gap: narrower than this share of the smaller of two characters' size, two boxes stand together (B). */
 export const GAP_EM = 0.12;
 /**
  * Why 0.12 em (measured 29.11. in Playwright's Chromium and WebKit, the reader's sheet, 12, 14 and 16 px): boxes of
- * touching letters lie 0 px apart in Chromium and overlap by 1 px in WebKit, which rounds them to whole pixels; a space
- * or a no-break space leaves 3.2–4.2 px in Chromium and 2–4 px in WebKit, a thin space 2.0–2.7 and 1–2 px, a hair space
- * 1.2–1.6 and 0–1 px, a character without width (ZWSP, FEFF, WJ, a soft hyphen, `<wbr>`) nothing. 0.12 em — 1.44,
- * 1.68 and 1.92 px — lies above every hair space and below every space in both engines.
+ * touching characters lie 0 px apart in Chromium and overlap by 1 px in WebKit, which rounds them to whole pixels; a
+ * space or a no-break space leaves 3.2–4.2 px in Chromium and 2–4 px in WebKit, a six-per-em space 2.3 and 2 px, a thin
+ * space 2.0–2.7 and 1–2 px, a hair space 1.2–1.6 and 0–1 px, a character without width nothing. 0.12 em — 1.44, 1.68 and
+ * 1.92 px — lies above every hair space and below every space and six-per-em space in both engines; a thin space falls
+ * on either side in WebKit, by its rounding.
  */
+/** Two characters of one word stand on one line where their boxes overlap by at least this share of the smaller (A). */
+export const WORD_LINE_SHARE = 0.5;
+/**
+ * Why a half (measured 30.11. in Playwright's Chromium and WebKit, the reader's sheet, alike in both): the glyph boxes of
+ * two lines set solid (`line-height: 1`) overlap by 26 % of their height, at `line-height: 0.9` by 34 % — a long word
+ * that wraps there goes on to the next line, lower; a letter in `<sub>` and one in `<sup>` overlap by 37 %, so they are
+ * not one line — but the later is higher than the earlier, or lower and the next higher again, which is out of order;
+ * a letter lifted by `vertical-align: super` and a plain one overlap by 70 %, one line, compared side by side.
+ */
+/** Two pieces stand on one line of a unit where their boxes overlap by at least this share of the smaller (B). */
+const UNIT_LINE_SHARE = 0.5;
+/** How far a later letter's middle may lie behind an earlier one's and still stand after it: kerning, not a letter. */
+const MIDDLE_SLACK_PX = 0.5;
+/** How much two whole boxes may run into each other and still stand in order: anti-aliasing and kerning, not a letter. */
+const ORDER_SLACK_PX = 1;
 
 /** A box in the frame's document, in CSS pixels. */
 export interface ScreenBox {
@@ -68,6 +93,15 @@ export interface ScreenBox {
 export interface ScreenText {
   text: Text;
   lines: readonly ScreenBox[];
+}
+
+/**
+ * How the walk joins the texts into the assistant's words: `shown[k]` whether text `k` stands in the assistant's text
+ * at all, `next[k]` the text whose first character follows text `k`'s last in the same word, or -1.
+ */
+export interface ScreenWords {
+  shown: readonly boolean[];
+  next: readonly number[];
 }
 
 type Side = "ltr" | "rtl";
@@ -85,65 +119,78 @@ function inRanges(ranges: readonly number[], cp: number): boolean {
   return false;
 }
 
-function classOf(ranges: readonly number[]): string {
-  let out = "";
-  for (let i = 0; i < ranges.length; i += 2) out += `\\u{${ranges[i]!.toString(16)}}-\\u{${ranges[i + 1]!.toString(16)}}`;
-  return `[${out}]`;
-}
-const RTL_ANY = new RegExp(classOf(RIGHT_TO_LEFT_RANGES), "gu");
-const ARABIC_NUMBER = new RegExp(classOf(ARABIC_NUMBER_RANGES), "u");
-const LETTER = /\p{L}/u;
-const FORMAT = /\p{Cf}/u;
-const DIRECTION_CONTROL = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/;
+/** Embeddings, overrides and isolates (condition 2). */
+const DIRECTION_CONTROL = /[\u202A-\u202E\u2066-\u2069]/;
 const OVERRIDE = /[\u202D\u202E]/;
-/** What divides the words of a text (a word here is what is left out together): white space, not the zero-width FEFF. */
-const SEPARATOR = /[\t\n\v\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/;
+const FORMAT = /\p{Cf}/u;
+/** What divides the assistant's words inside a text: the characters of Unicode's White_Space (not the zero-width FEFF). */
+const WHITE = /[\t\n\v\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/;
 
-/** Whether a character is written right to left (Bidi_Class R or AL, from the Unicode data: `bidiClasses.ts`). */
+/** Whether a character is written right to left (Bidi_Class R or AL). */
 export function writtenRightToLeft(ch: string): boolean {
   return inRanges(RIGHT_TO_LEFT_RANGES, ch.codePointAt(0)!);
 }
 
-/** What a character counts as on screen: a letter of one side, a digit, or nothing compared (neutral, mark, format). */
+/** What a character counts as on screen, by its Bidi_Class: L, R/AL, a digit (EN, AN), or nothing compared. */
 export function screenKind(ch: string): Kind | null {
-  if (FORMAT.test(ch)) return null;
   const cp = ch.codePointAt(0)!;
   if (inRanges(EUROPEAN_NUMBER_RANGES, cp) || inRanges(ARABIC_NUMBER_RANGES, cp)) return "digit";
   if (inRanges(RIGHT_TO_LEFT_RANGES, cp)) return "rtl";
-  return LETTER.test(ch) ? "ltr" : null;
+  if (inRanges(LEFT_TO_RIGHT_RANGES, cp)) return "ltr";
+  return null;
 }
 
-const isDigit = (ch: string | undefined) => ch !== undefined && ch !== "" && screenKind(ch) === "digit";
-/** The last character of a text, a surrogate pair whole. */
-function lastCharacter(data: string): string {
-  if (data.length >= 2 && /[\uDC00-\uDFFF]/.test(data[data.length - 1]!)) return data.slice(-2);
-  return data.slice(-1);
+/** Whether a character divides the assistant's words (White_Space). */
+export function separatesWords(ch: string): boolean {
+  return WHITE.test(ch);
 }
 
-/** One piece on screen: a letter, a digit, or a whole box of a one-way text. */
-interface Piece {
-  k: number;
-  /** Where in its text (for a letter or digit). */
-  at: number;
-  end: number;
-  kind: Kind | null;
-  /** A box of a one-way text: its letters are all `kind`, in the text's order. */
-  whole: boolean;
-  box: ScreenBox;
-  size: number;
-}
-
-/** The one side of a text's letters, if it is one-way in itself (conditions 1–3), else null. */
-function oneWaySide(data: string): Side | null | "none" {
+/** The one class of a text's strong characters, if it is one-way in itself (conditions 1–3); "none" without any. */
+export function oneWaySide(data: string): Side | null | "none" {
   if (DIRECTION_CONTROL.test(data)) return null;
-  RTL_ANY.lastIndex = 0;
-  const rtl = RTL_ANY.test(data);
-  RTL_ANY.lastIndex = 0;
-  const ltr = LETTER.test(rtl ? data.replace(RTL_ANY, "") : data);
-  if (rtl && ltr) return null;
-  if (rtl) return "rtl";
-  if (ltr) return ARABIC_NUMBER.test(data) ? null : "ltr";
-  return "none";
+  let side: Side | null = null;
+  let arabicDigit = false;
+  for (const ch of data) {
+    const cp = ch.codePointAt(0)!;
+    if (cp < 0x80) {
+      // The common case without a table: ASCII letters are L, its digits EN, the rest neutral.
+      if ((cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a)) {
+        if (side === "rtl") return null;
+        side = "ltr";
+      }
+      continue;
+    }
+    if (inRanges(ARABIC_NUMBER_RANGES, cp)) arabicDigit = true;
+    else if (inRanges(RIGHT_TO_LEFT_RANGES, cp)) {
+      if (side === "ltr") return null;
+      side = "rtl";
+    } else if (inRanges(LEFT_TO_RIGHT_RANGES, cp)) {
+      if (side === "rtl") return null;
+      side = "ltr";
+    }
+  }
+  if (side === "ltr" && arabicDigit) return null;
+  // Digits without a letter: the order of its numbers hangs on the paragraph, and each may meet the next text's (B).
+  if (side === null && (arabicDigit || hasDigit(data))) return null;
+  return side ?? "none";
+}
+
+function hasDigit(data: string): boolean {
+  for (const ch of data) if (screenKind(ch) === "digit") return true;
+  return false;
+}
+
+/** The digits at the start and at the end of a text, past white space and format characters (B). */
+function edgeDigits(data: string): { lead: [number, number] | null; tail: [number, number] | null } {
+  let from = 0;
+  while (from < data.length && (WHITE.test(data[from]!) || FORMAT.test(data[from]!))) from++;
+  let to = from;
+  while (to < data.length && screenKind(data[to]!) === "digit") to++;
+  let end = data.length;
+  while (end > to && (WHITE.test(data[end - 1]!) || FORMAT.test(data[end - 1]!))) end--;
+  let start = end;
+  while (start > to && screenKind(data[start - 1]!) === "digit") start--;
+  return { lead: to > from ? [from, to] : null, tail: end > start ? [start, end] : null };
 }
 
 function paragraphOf(text: Text, win: Window, known: Map<Element, Element>): Element | null {
@@ -181,9 +228,10 @@ function overriddenAround(text: Text, win: Window, known: Map<Element, boolean>)
   return answer;
 }
 
+/** The first box of a character that has one: any width, so a letter narrowed by negative letter-spacing is still placed. */
 function firstBox(range: Range, win: Window): ScreenBox | null {
   for (const r of Array.from(range.getClientRects())) {
-    if (r.width > 0.5 && r.height > 0) return { left: r.left + win.scrollX, top: r.top + win.scrollY, right: r.right + win.scrollX, bottom: r.bottom + win.scrollY };
+    if (r.width > 0 && r.height > 0) return { left: r.left + win.scrollX, top: r.top + win.scrollY, right: r.right + win.scrollX, bottom: r.bottom + win.scrollY };
   }
   return null;
 }
@@ -210,28 +258,42 @@ class Groups {
 }
 
 const CELL = 64;
-/** How much two boxes may run into each other and still stand in order: anti-aliasing and kerning, not a letter. */
-const ORDER_SLACK_PX = 1;
 
-const sameLine = (a: ScreenBox, b: ScreenBox) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) >= 0.5 * Math.min(a.bottom - a.top, b.bottom - b.top);
+const overlapOf = (a: ScreenBox, b: ScreenBox) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+const heightOf = (a: ScreenBox, b: ScreenBox) => Math.min(a.bottom - a.top, b.bottom - b.top);
+const middleX = (a: ScreenBox) => (a.left + a.right) / 2;
+const middleY = (a: ScreenBox) => (a.top + a.bottom) / 2;
 
-/**
- * Whether `later` (later in the text) stands after `earlier` in the reading order of `kind`. A letter is placed by its
- * middle; a whole box of a one-way text must lie wholly beyond the other piece.
- */
-function inOrder(earlier: Piece, later: Piece, kind: Kind): boolean {
+/** Whether `later` stands after `earlier` in the reading of `kind`, by their middles (one line). */
+function afterOnLine(earlier: ScreenBox, later: ScreenBox, kind: Kind): boolean {
+  return kind === "rtl" ? middleX(later) <= middleX(earlier) + MIDDLE_SLACK_PX : middleX(later) >= middleX(earlier) - MIDDLE_SLACK_PX;
+}
+
+/** (A) Whether the later of two characters of one word stands after the earlier: on its line, or on a line below. */
+function readOnAfter(earlier: ScreenBox, later: ScreenBox, kind: Kind): boolean {
+  if (overlapOf(earlier, later) >= WORD_LINE_SHARE * heightOf(earlier, later)) return afterOnLine(earlier, later, kind);
+  return middleY(later) > middleY(earlier);
+}
+
+/** A character drawn on screen, or a whole box of a one-way text. */
+interface Piece {
+  k: number;
+  /** Where in its text (for a character). */
+  at: number;
+  end: number;
+  kind: Kind | null;
+  /** A box of a one-way text: its letters are all `kind`, in the text's order. */
+  whole: boolean;
+  box: ScreenBox;
+  size: number;
+}
+
+/** (B) Whether `later` (later in the text) stands after `earlier`: a letter by its middle, a whole box wholly beyond. */
+function inUnitOrder(earlier: Piece, later: Piece, kind: Kind): boolean {
   if (earlier.whole || later.whole) {
     return kind === "rtl" ? later.box.right <= earlier.box.left + ORDER_SLACK_PX : later.box.left >= earlier.box.right - ORDER_SLACK_PX;
   }
-  const a = (earlier.box.left + earlier.box.right) / 2;
-  const b = (later.box.left + later.box.right) / 2;
-  return kind === "rtl" ? b <= a + 0.5 : b >= a - 0.5;
-}
-
-/** Digits of one number: next to each other in the text, within one text or across the edge of two that follow. */
-function oneNumber(a: Piece, b: Piece, texts: readonly ScreenText[]): boolean {
-  if (a.k === b.k) return b.at === a.end;
-  return b.k === a.k + 1 && a.end === texts[a.k]!.text.data.length && b.at === 0;
+  return afterOnLine(earlier.box, later.box, kind);
 }
 
 /**
@@ -269,47 +331,116 @@ function cut(a: ScreenBox, b: ScreenBox): ScreenBox | null {
   return box.right > box.left && box.bottom > box.top ? box : null;
 }
 
-/** The pieces of every text: a one-way text by its boxes, every other one letter by letter; only what its clips let show. */
-async function piecesOf(texts: readonly ScreenText[], whole: readonly (Side | "none" | null)[], doc: Document, win: Window, sizes: readonly number[], clips: readonly (ScreenBox | null | "none")[], step: () => Promise<void>): Promise<Piece[]> {
+/** One word of the assistant's text: its parts, each a stretch of one text, in the order of the text. */
+type Word = Array<{ k: number; from: number; to: number }>;
+
+/** The assistant's words over all texts (A), and per text its parts as [from, to, word] in order. */
+function wordsOf(texts: readonly ScreenText[], words: ScreenWords): { list: Word[]; parts: Array<Array<[number, number, number]>> } {
+  const list: Word[] = [];
+  const parts: Array<Array<[number, number, number]>> = texts.map(() => []);
+  const open = new Int32Array(texts.length).fill(-1);
+  const before = new Int32Array(texts.length).fill(-1);
+  for (let k = 0; k < texts.length; k++) {
+    const next = words.next[k]!;
+    if (next > k) before[next] = k;
+  }
+  for (let k = 0; k < texts.length; k++) {
+    const data = texts[k]!.text.data;
+    let at = 0;
+    while (at < data.length) {
+      while (at < data.length && WHITE.test(data[at]!)) at++;
+      if (at >= data.length) break;
+      let to = at;
+      while (to < data.length && !WHITE.test(data[to]!)) to++;
+      const carried = at === 0 && before[k]! >= 0 ? open[before[k]!]! : -1;
+      const id = carried >= 0 ? carried : list.push([]) - 1;
+      list[id]!.push({ k, from: at, to });
+      parts[k]!.push([at, to, id]);
+      if (to === data.length && words.next[k]! > k) open[k] = id;
+      at = to;
+    }
+  }
+  return { list, parts };
+}
+
+/** The word of text `k` that holds position `at` (its parts are in order), or -1. */
+function wordAt(parts: ReadonlyArray<readonly [number, number, number]>, at: number): number {
+  let lo = 0;
+  let hi = parts.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const [from, to, id] = parts[mid]!;
+    if (at < from) hi = mid - 1;
+    else if (at >= to) lo = mid + 1;
+    else return id;
+  }
+  return -1;
+}
+
+/** Every drawn character of `text` between `from` and `to`, with its box as its clip lets it show. */
+async function charactersOf(k: number, text: Text, from: number, to: number, doc: Document, win: Window, size: number, clip: ScreenBox | "none", step: () => Promise<void>): Promise<Piece[]> {
   const out: Piece[] = [];
   const range = doc.createRange();
-  for (let k = 0; k < texts.length; k++) {
-    const { text, lines } = texts[k]!;
-    const side = whole[k];
-    const size = sizes[k]!;
-    const clip = clips[k]!;
-    if (clip === null) continue;
-    const shown = (box: ScreenBox) => (clip === "none" ? box : cut(box, clip));
-    if (side) {
-      for (const line of lines) {
-        const box = shown(line);
-        if (box) out.push({ k, at: 0, end: text.data.length, kind: side === "none" ? null : side, whole: true, box, size });
-      }
-      await step();
-      continue;
+  const data = text.data;
+  let at = from;
+  let seen = 0;
+  while (at < to) {
+    const cp = data.codePointAt(at)!;
+    const length = cp > 0xffff ? 2 : 1;
+    const ch = data.slice(at, at + length);
+    if (!WHITE.test(ch)) {
+      range.setStart(text, at);
+      range.setEnd(text, at + length);
+      const drawn = firstBox(range, win);
+      const box = drawn && (clip === "none" ? drawn : cut(drawn, clip));
+      // A character the engine draws without width — part of a ligature, a format character — has no place of its own.
+      if (box) out.push({ k, at, end: at + length, kind: screenKind(ch), whole: false, box, size });
     }
-    const data = text.data;
-    let at = 0;
-    let seen = 0;
-    for (const ch of data) {
-      const kind = screenKind(ch);
-      if (kind) {
-        range.setStart(text, at);
-        range.setEnd(text, at + ch.length);
-        const drawn = firstBox(range, win);
-        const box = drawn && shown(drawn);
-        // A letter the engine draws without width — part of a ligature — has no place of its own: its neighbours place it.
-        if (box) out.push({ k, at, end: at + ch.length, kind, whole: false, box, size });
-      }
-      at += ch.length;
-      if (++seen % 64 === 0) await step();
-    }
-    await step();
+    at += length;
+    if (++seen % 64 === 0) await step();
   }
   return out;
 }
 
-/** Joins the pieces that stand together on one line without a visible gap. */
+/** Appends one by one: a spread of a text's every character overflows the stack (a word of 300,000 letters). */
+function append(to: Piece[], from: readonly Piece[]): void {
+  for (const piece of from) to.push(piece);
+}
+
+/** The first of a text's characters (in order) at or after `at`. */
+function firstAtOrAfter(pieces: readonly Piece[], at: number): number {
+  let lo = 0;
+  let hi = pieces.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (pieces[mid]!.at < at) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** (A) Whether the characters of one word stand in reading order, each kind for itself; digits within one number. */
+function wordInOrder(characters: readonly Piece[]): boolean {
+  const last: Partial<Record<Kind, ScreenBox>> = {};
+  let digit: ScreenBox | null = null;
+  for (const piece of characters) {
+    const kind = piece.kind;
+    if (kind === "digit") {
+      if (digit && !readOnAfter(digit, piece.box, "digit")) return false;
+      digit = piece.box;
+      continue;
+    }
+    // A drawn character that is no digit ends a number.
+    digit = null;
+    if (!kind) continue;
+    const before = last[kind];
+    if (before && !readOnAfter(before, piece.box, kind)) return false;
+    last[kind] = piece.box;
+  }
+  return true;
+}
+
+/** (B) Joins the pieces that stand together on one line without an empty gap. */
 async function unitsOf(pieces: readonly Piece[], step: () => Promise<void>): Promise<Groups> {
   const groups = new Groups(pieces.length);
   const cells = new Map<string, number[]>();
@@ -327,7 +458,7 @@ async function unitsOf(pieces: readonly Piece[], step: () => Promise<void>): Pro
         if (!cell) cells.set(key, (cell = []));
         for (const j of cell) {
           const other = pieces[j]!;
-          if (!sameLine(box, other.box)) continue;
+          if (overlapOf(box, other.box) < UNIT_LINE_SHARE * heightOf(box, other.box)) continue;
           const gap = Math.max(box.left, other.box.left) - Math.min(box.right, other.box.right);
           if (gap < GAP_EM * Math.min(size, other.size)) groups.join(i, j);
         }
@@ -339,8 +470,8 @@ async function unitsOf(pieces: readonly Piece[], step: () => Promise<void>): Pro
   return groups;
 }
 
-/** The units whose pieces stand out of order, each as the list of its piece indexes. */
-async function outOfOrder(pieces: readonly Piece[], groups: Groups, texts: readonly ScreenText[], step: () => Promise<void>): Promise<number[][]> {
+/** (B) The units whose letters stand out of order, each as the list of its piece indexes. */
+async function unitsOutOfOrder(pieces: readonly Piece[], groups: Groups, step: () => Promise<void>): Promise<number[][]> {
   const units = new Map<number, number[]>();
   for (let i = 0; i < pieces.length; i++) {
     const root = groups.root(i);
@@ -353,21 +484,26 @@ async function outOfOrder(pieces: readonly Piece[], groups: Groups, texts: reado
   for (const unit of units.values()) {
     if (unit.length > 1) {
       let wrong = false;
-      // Per kind, the pieces just before: one letter or digit, or every box of the one-way text before.
-      const last: Partial<Record<Kind, Piece[]>> = {};
+      // Per direction, the pieces just before: one letter, or every box of the one-way text before.
+      const last: Partial<Record<Side, Piece[]>> = {};
       for (const i of unit) {
         const piece = pieces[i]!;
         const kind = piece.kind;
-        if (!kind) continue;
+        if (kind === "digit") {
+          // A digit and the drawn character just before it in the text, a digit in the same unit: one number on screen.
+          const before = pieces[i - 1];
+          if (before && before.kind === "digit" && !before.whole && groups.root(i - 1) === groups.root(i) && !inUnitOrder(before, piece, "digit")) wrong = true;
+          if (wrong) break;
+          continue;
+        }
+        if (kind !== "ltr" && kind !== "rtl") continue;
         const before = last[kind];
-        // Two boxes of one one-way text stand in order by the proof; a digit is compared only within its number.
+        // Two boxes of one one-way text stand in order by the proof.
         if (before && before[0]!.whole && piece.whole && before[0]!.k === piece.k) {
           before.push(piece);
           continue;
         }
-        if (before && (kind !== "digit" || oneNumber(before[before.length - 1]!, piece, texts))) {
-          if (before.some((earlier) => !inOrder(earlier, piece, kind))) wrong = true;
-        }
+        if (before && before.some((earlier) => !inUnitOrder(earlier, piece, kind))) wrong = true;
         last[kind] = [piece];
         if (wrong) break;
       }
@@ -378,20 +514,21 @@ async function outOfOrder(pieces: readonly Piece[], groups: Groups, texts: reado
   return bad;
 }
 
-/** The word of `data` around `at..end`: up to the separators on either side. */
-function wordAround(data: string, at: number, end: number): [number, number] {
-  let from = at;
-  while (from > 0 && !SEPARATOR.test(data[from - 1]!)) from--;
-  let to = end;
-  while (to < data.length && !SEPARATOR.test(data[to]!)) to++;
-  return [from, to];
-}
-
 /**
  * The words of the texts that stand on screen out of reading order, per text (index into `texts`), as ranges of the
- * text's own characters. `step` gives the interface its turn and asks for a stop.
+ * text's own characters. `words` says how the walk joins the texts into the assistant's words; without it, every two
+ * texts that follow each other without white space at their edges count as one word (more is measured, never less).
+ * `step` gives the interface its turn and asks for a stop.
  */
-export async function wordsOutOfOrder(texts: readonly ScreenText[], doc: Document, win: Window, step: () => Promise<void>): Promise<Map<number, Array<[number, number]>>> {
+export async function wordsOutOfOrder(texts: readonly ScreenText[], doc: Document, win: Window, step: () => Promise<void>, words?: ScreenWords): Promise<Map<number, Array<[number, number]>>> {
+  const joined = words ?? {
+    shown: texts.map(() => true),
+    next: texts.map((t, k) => {
+      const following = texts[k + 1]?.text.data;
+      const data = t.text.data;
+      return following && !WHITE.test(data[data.length - 1]!) && !WHITE.test(following[0]!) ? k + 1 : -1;
+    }),
+  };
   const paragraphs = new Map<Element, Element>();
   const overrides = new Map<Element, boolean>();
   const paragraphOverrides = new Map<Element, boolean>();
@@ -408,7 +545,6 @@ export async function wordsOutOfOrder(texts: readonly ScreenText[], doc: Documen
     sizes.push(size ?? 16);
     clips.push(clipOf(text, win, clipped));
     let side = oneWaySide(text.data);
-    if (side && parent && /flex|grid/.test(win.getComputedStyle(parent).display)) side = null;
     if (side && overriddenAround(text, win, overrides)) side = null;
     if (side) {
       const paragraph = paragraphOf(text, win, paragraphs);
@@ -421,53 +557,100 @@ export async function wordsOutOfOrder(texts: readonly ScreenText[], doc: Documen
     whole.push(side);
     await step();
   }
-  // Condition 5: a number across the edge of two texts is measured digit by digit in both.
-  for (let k = 0; k + 1 < texts.length; k++) {
-    const a = texts[k]!.text.data;
-    const b = texts[k + 1]!.text.data;
-    if (isDigit(lastCharacter(a)) && isDigit(String.fromCodePoint(b.codePointAt(0) ?? 32))) {
-      whole[k] = null;
-      whole[k + 1] = null;
+  const { list, parts } = wordsOf(texts, joined);
+  // Each text's characters, measured once where they are needed: every one of a text that is not one-way.
+  const measured = new Map<number, Piece[]>();
+  const charactersIn = async (k: number): Promise<Piece[]> => {
+    let known = measured.get(k);
+    if (!known) {
+      const clip = clips[k]!;
+      const text = texts[k]!.text;
+      measured.set(k, (known = clip === null ? [] : await charactersOf(k, text, 0, text.data.length, doc, win, sizes[k]!, clip, step)));
     }
-  }
+    return known;
+  };
   const hidden = new Map<number, Array<[number, number]>>();
   const hide = (k: number, from: number, to: number) => {
     let list = hidden.get(k);
     if (!list) hidden.set(k, (list = []));
+    const previous = list[list.length - 1];
+    if (previous && from >= previous[0] && to <= previous[1]) return;
     list.push([from, to]);
   };
-  for (let round = 0; round < 2; round++) {
-    const pieces = await piecesOf(texts, whole, doc, win, sizes, clips, step);
-    const groups = await unitsOf(pieces, step);
-    const bad = await outOfOrder(pieces, groups, texts, step);
-    if (round === 0) {
-      // A whole box out of order: its text is measured letter by letter, and the units are found again.
-      let again = false;
-      for (const unit of bad) {
-        for (const i of unit) {
-          const piece = pieces[i]!;
-          if (piece.whole && whole[piece.k] !== null) {
-            whole[piece.k] = null;
-            again = true;
-          }
-        }
+  const left = new Set<number>();
+  const leaveOut = (id: number) => {
+    if (left.has(id)) return;
+    left.add(id);
+    for (const part of list[id]!) hide(part.k, part.from, part.to);
+  };
+  // (A) Every word of the assistant's text that is not proven in order: in more than one text, or in a text measured
+  // character by character.
+  for (let id = 0; id < list.length; id++) {
+    const word = list[id]!;
+    if (word.length === 1 && whole[word[0]!.k]) continue;
+    if (!word.some((part) => joined.shown[part.k])) continue;
+    const characters: Piece[] = [];
+    for (const part of word) {
+      if (whole[part.k]) {
+        const clip = clips[part.k]!;
+        if (clip !== null) append(characters, await charactersOf(part.k, texts[part.k]!.text, part.from, part.to, doc, win, sizes[part.k]!, clip, step));
+      } else {
+        const all = await charactersIn(part.k);
+        for (let n = firstAtOrAfter(all, part.from); n < all.length && all[n]!.end <= part.to; n++) characters.push(all[n]!);
       }
-      if (again) continue;
     }
+    if (!wordInOrder(characters)) leaveOut(id);
+    if (id % 64 === 63) await step();
+  }
+  // (B) The units on screen: a one-way text by its boxes, any other one character by character. A unit out of order
+  // with whole boxes in it has their texts measured character by character, and the units are found again.
+  for (let round = 0; ; round++) {
+    const pieces: Piece[] = [];
+    for (let k = 0; k < texts.length; k++) {
+      const clip = clips[k]!;
+      if (clip === null) continue;
+      const side = whole[k];
+      if (side) {
+        const data = texts[k]!.text.data;
+        // A number at the start of the text, its boxes, a number at its end: in the order of the text. The digits at its
+        // edges are measured: they may stand together on screen with a number of the text before or after (cells).
+        const { lead, tail } = edgeDigits(data);
+        if (lead) append(pieces, await charactersOf(k, texts[k]!.text, lead[0], lead[1], doc, win, sizes[k]!, clip, step));
+        for (const line of texts[k]!.lines) {
+          const box = clip === "none" ? line : cut(line, clip);
+          if (box) pieces.push({ k, at: 0, end: data.length, kind: side === "none" ? null : side, whole: true, box, size: sizes[k]! });
+        }
+        if (tail) append(pieces, await charactersOf(k, texts[k]!.text, tail[0], tail[1], doc, win, sizes[k]!, clip, step));
+      } else append(pieces, await charactersIn(k));
+      await step();
+    }
+    const groups = await unitsOf(pieces, step);
+    const bad = await unitsOutOfOrder(pieces, groups, step);
+    let again = false;
     for (const unit of bad) {
       for (const i of unit) {
         const piece = pieces[i]!;
-        const data = texts[piece.k]!.text.data;
-        // A piece inside the word left out just before is left out with it (the letters of a word come in order).
-        const list = hidden.get(piece.k);
-        const previous = list?.[list.length - 1];
-        if (previous && piece.at >= previous[0] && piece.end <= previous[1]) continue;
-        if (piece.whole) hide(piece.k, 0, data.length);
-        else hide(piece.k, ...wordAround(data, piece.at, piece.end));
+        if (piece.whole && whole[piece.k]) {
+          whole[piece.k] = null;
+          again = true;
+        }
+      }
+    }
+    if (again && round < 4) continue;
+    for (const unit of bad) {
+      for (const i of unit) {
+        const piece = pieces[i]!;
+        if (piece.whole) {
+          for (const [, , id] of parts[piece.k]!) leaveOut(id);
+          continue;
+        }
+        const id = wordAt(parts[piece.k]!, piece.at);
+        if (id >= 0) leaveOut(id);
       }
       await step();
     }
     break;
   }
+  for (const list of hidden.values()) list.sort((a, b) => a[0] - b[0]);
   return hidden;
 }

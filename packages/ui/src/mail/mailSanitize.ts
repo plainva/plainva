@@ -1,6 +1,7 @@
 import createDOMPurify from "dompurify";
 import { keptMailStyle, MailShaper, ownsLineHeight, visibleDocumentOf, WHITE_SHEET, type MarkupReader, type ShapeState, type VisibleDocument } from "@plainva/core";
-import { blanked, EngineBudgetError, engineHiddenWords, engineWidths, type EngineHidden } from "./engineVisibility";
+import { blanked, EngineBudgetError, engineHiddenWords, engineWidths, type EngineHidden, type WalkWords } from "./engineVisibility";
+import { separatesWords } from "./screenOrder";
 import { engineTestHooks } from "./engineTestHooks";
 import { domReader, treeAccess, type TreeAccess } from "./mailTree";
 
@@ -337,7 +338,7 @@ function makePass(raw: string): Pass {
             if (!body || !walked.shows) return walked;
             // Throws where the engine cannot finish: the caller reads nothing then (fail closed). `null` only where
             // there is no layout engine at all (a test runner), and the walk's reading stands.
-            const hidden = await checkedOnce(buildMailFrameDoc(markup(false), { canvas: null }), widths, signal);
+            const hidden = await checkedOnce(buildMailFrameDoc(markup(false), { canvas: null }), widths, signal, () => walkWords(read, reader, body, canvas()));
             if (!hidden || hidden.parents.size === 0) return walked;
             return visibleDocumentOf(body, withoutHiddenWords(read, reader, body, hidden), { canvas: canvas() });
           })();
@@ -368,7 +369,7 @@ interface SharedCheck {
   settled: boolean;
 }
 const checked = new Map<string, SharedCheck>();
-export function checkedOnce(frameDoc: string, widths: readonly number[], signal?: AbortSignal): Promise<EngineHidden | null> {
+export function checkedOnce(frameDoc: string, widths: readonly number[], signal?: AbortSignal, words?: () => WalkWords): Promise<EngineHidden | null> {
   engineTestHooks.forgetChecked = forgetChecked;
   if (signal?.aborted) return Promise.reject(signal.reason);
   const key = `${widths.join(",")}\n${frameDoc}`;
@@ -379,7 +380,7 @@ export function checkedOnce(frameDoc: string, widths: readonly number[], signal?
   } else {
     const stop = new AbortController();
     engineTestHooks.checks++;
-    const reading = engineHiddenWords(frameDoc, widths, undefined, stop.signal);
+    const reading = engineHiddenWords(frameDoc, widths, undefined, stop.signal, words?.());
     const made: SharedCheck = { reading, stop, waiting: 0, settled: false };
     shared = made;
     checked.set(key, made);
@@ -441,8 +442,21 @@ function forgetChecked(): void {
  * parent's own text is the same. Where it is not the same, all of that parent's own words count as hidden: in doubt,
  * the assistant reads less, never what nobody saw.
  */
-function withoutHiddenWords(read: TreeAccess, reader: MarkupReader<Node>, body: Node, hidden: EngineHidden): MarkupReader<Node> {
+function textPlaces(read: TreeAccess, body: Node) {
   const paths = new Map<Node, string | null>();
+  /** Per parent, where each element child stands among its element children: counted once, not per child (5,000 paragraphs). */
+  const indexes = new Map<Node, Map<Node, number>>();
+  const indexOf = (parent: Node, element: Node): number => {
+    let known = indexes.get(parent);
+    if (!known) {
+      known = new Map();
+      const siblings = read.childNodes(parent);
+      let index = 0;
+      for (let i = 0; i < siblings.length; i++) if (read.nodeType(siblings[i]!) === 1) known.set(siblings[i]!, index++);
+      indexes.set(parent, known);
+    }
+    return known.get(element) ?? -1;
+  };
   const pathOf = (element: Node): string | null => {
     if (element === body) return "";
     const known = paths.get(element);
@@ -452,10 +466,8 @@ function withoutHiddenWords(read: TreeAccess, reader: MarkupReader<Node>, body: 
     if (parent) {
       const above = pathOf(parent);
       if (above !== null) {
-        let index = 0;
-        const siblings = read.childNodes(parent);
-        for (let i = 0; i < siblings.length && siblings[i] !== element; i++) if (read.nodeType(siblings[i]!) === 1) index++;
-        path = above === "" ? String(index) : `${above}/${index}`;
+        const index = indexOf(parent, element);
+        if (index >= 0) path = above === "" ? String(index) : `${above}/${index}`;
       }
     }
     paths.set(element, path);
@@ -479,6 +491,11 @@ function withoutHiddenWords(read: TreeAccess, reader: MarkupReader<Node>, body: 
     }
     return own;
   };
+  return { pathOf, ownOf };
+}
+
+function withoutHiddenWords(read: TreeAccess, reader: MarkupReader<Node>, body: Node, hidden: EngineHidden): MarkupReader<Node> {
+  const { pathOf, ownOf } = textPlaces(read, body);
   return {
     kind: (node) => reader.kind(node),
     children: (node) => reader.children(node),
@@ -496,6 +513,67 @@ function withoutHiddenWords(read: TreeAccess, reader: MarkupReader<Node>, body: 
       return blanked(text, entry.hidden, own.starts.get(node) ?? 0);
     },
   };
+}
+
+/** Marks around each text in `walkWords`: characters of the private use area, which no step of the walk folds. */
+const WALK_OPEN = "\uF8F0";
+const WALK_MID = "\uF8F1";
+const WALK_CLOSE = "\uF8F2";
+const WALK_DIGIT = 0xf8e0;
+
+/**
+ * How the walk joins the texts of the sanitized tree into the assistant's words (B7, review B7-11, rule 1): the same
+ * walk the assistant's text comes from (`visibleDocumentOf`, with the same canvas), once more with each text marked.
+ * Two texts are one word where nothing stands between them in what it writes — no blank, no line, no cell's blank, no
+ * list marker — and neither has white space at that edge. A text the walk leaves out (unseen, too small, too faint)
+ * is in no word, and the texts on either side of it can be.
+ */
+function walkWords(read: TreeAccess, reader: MarkupReader<Node>, body: Node | null, canvas: typeof WHITE_SHEET | null): WalkWords {
+  const shown = new Map<string, number[]>();
+  const glued = new Set<string>();
+  if (!body) return { shown, glued };
+  const { pathOf, ownOf } = textPlaces(read, body);
+  const nodes: Node[] = [];
+  const marked: MarkupReader<Node> = {
+    kind: (node) => reader.kind(node),
+    children: (node) => reader.children(node),
+    attribute: (node, name) => reader.attribute(node, name),
+    ...(reader.heldBack ? { heldBack: (node: Node) => reader.heldBack!(node) } : {}),
+    text: (node) => {
+      const id = nodes.push(node) - 1;
+      let digits = "";
+      for (const d of id.toString(16)) digits += String.fromCharCode(WALK_DIGIT + parseInt(d, 16));
+      return WALK_OPEN + digits + WALK_MID + reader.text(node) + WALK_CLOSE;
+    },
+  };
+  const out = visibleDocumentOf(body, marked, { canvas }).text;
+  let gap = "";
+  let at = 0;
+  let before: { end: string; last: string } | null = null;
+  for (;;) {
+    const open = out.indexOf(WALK_OPEN, at);
+    if (open < 0) break;
+    const mid = out.indexOf(WALK_MID, open);
+    const close = out.indexOf(WALK_CLOSE, mid);
+    if (mid < 0 || close < 0) break;
+    gap += out.slice(at, open);
+    let id = 0;
+    for (let i = open + 1; i < mid; i++) id = id * 16 + (out.charCodeAt(i) - WALK_DIGIT);
+    const content = out.slice(mid + 1, close);
+    at = close + 1;
+    const node = nodes[id];
+    const parent = node ? read.parentNode(node) : null;
+    const path = parent ? pathOf(parent) : null;
+    if (!node || !parent || path === null || content === "") continue;
+    const start = ownOf(parent).starts.get(node) ?? 0;
+    let starts = shown.get(path);
+    if (!starts) shown.set(path, (starts = []));
+    starts.push(start);
+    if (before && gap === "" && !separatesWords(before.last) && !separatesWords(content[0]!)) glued.add(`${before.end}>${path}:${start}`);
+    before = { end: `${path}:${start + read.text(node).length}`, last: content[content.length - 1]! };
+    gap = "";
+  }
+  return { shown, glued };
 }
 
 /**

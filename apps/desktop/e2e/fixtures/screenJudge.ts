@@ -1,117 +1,204 @@
 /**
- * The gate's judge of the order on screen (B7, review B7-9, rule 6): it uses neither the product's rule nor its unit.
- * It takes where every character of the reader's frame is drawn, forms on its own what stands together — the glyphs of
- * one line, in the order they stand from left to right, cut where a visible gap lies between two of them —, and asks of
- * every such unit whether its characters run in reading order: Latin letters from left to right, Hebrew and Arabic
- * letters from right to left, the digits of one number (next to each other in the text) from left to right; each kind
- * for itself. A unit that does not is "mirrored"; the gate holds that the assistant reads none of its marked
- * characters.
- *
- * The one thing it shares with the product is the definition of a visible gap (`GAP_EM` of the smaller letters): what
- * the rule counts as one word on screen is part of the rule's statement, not of how it is computed.
+ * The gate's own judge (B7, review B7-11, rule 5). It knows only the secret of a case — the characters of a word, or a
+ * word of the text — and reads it off the drawn boxes as a person reads it: line by line from the top, a line from left
+ * to right, or from right to left where the secret is in a script written that way. It shares nothing with the
+ * product's rule (`screenOrder.ts`) — not its gap, its unit, its line, its tolerance, its digits or its table of
+ * directions. Its own choices:
+ *   - a character is drawn where the engine gives it a box of any width, white space and format characters aside;
+ *   - a line is what lies, by the middles of the boxes, within `LINE_SHARE` of the taller box's height of the middle of
+ *     the line's first box, the lines from the top;
+ *   - a blank between two boxes on a line is the widest stretch between them that no other drawn box covers;
+ *   - the scripts written right to left are the blocks of `RIGHT_TO_LEFT_BLOCKS` (Hebrew to the Arabic extensions,
+ *     their presentation forms, and the astral blocks set aside for scripts written right to left); every other
+ *     script — Latin with or without accents, Greek, Cyrillic, Thai, CJK, circled letters — is read left to right.
  */
-export const JUDGE_GAP_EM = 0.12;
 
-export interface JudgedUnit {
-  /** The unit's characters from left to right as they stand. */
-  shown: string;
-  /** Its characters in the order of the text. */
-  written: string;
-  /** Where its characters stand in `JudgedScreen.chars`. */
-  flows: number[];
-  mirrored: boolean;
-}
+/** A line: boxes whose middles lie this share of the taller one's height from the first box's middle. */
+export const LINE_SHARE = 0.4;
+/** A blank a person sees between two characters, in pixels: a gap of white, not a seam between two boxes. */
+export const BLANK_PX = 0.75;
 
-export interface JudgedScreen {
-  units: JudgedUnit[];
-  /** The frame's text, every text node after the other, one character (code point) each: what `flows` count in. */
-  chars: string[];
-}
+const RIGHT_TO_LEFT_BLOCKS = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
+const NOT_DRAWN = /[\s\p{Cf}]/u;
 
-interface Glyph {
+/** A character as it is drawn: where in the frame's text it stands (code units), and its box in the page. */
+export interface Glyph {
   ch: string;
-  flow: number;
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-  size: number;
+  at: number;
+  l: number;
+  r: number;
+  t: number;
+  b: number;
 }
 
-const LATIN = /[A-Za-z]/;
-const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
-const DIGIT = /[0-9\u0660-\u0669\u06F0-\u06F9]/;
+/** Whether a person reads `text` from right to left (most of its letters are in a script written so). */
+export function readRightToLeft(text: string): boolean {
+  let rtl = 0;
+  let other = 0;
+  for (const ch of text) {
+    if (RIGHT_TO_LEFT_BLOCKS.test(ch)) rtl++;
+    else if (/\p{L}|\p{N}|\p{So}/u.test(ch)) other++;
+  }
+  return rtl > other;
+}
 
-/** Every character of the frame's text with the box it is drawn in, in the order of the text. */
-function glyphsOf(doc: Document): { glyphs: Glyph[]; chars: string[] } {
-  const out: Glyph[] = [];
-  const chars: string[] = [];
+/** Every drawn character of the frame with its box (page coordinates), and the frame's text — its texts one after the other. */
+export function glyphsOf(frame: HTMLIFrameElement): { glyphs: Glyph[]; text: string } {
+  const doc = frame.contentDocument!;
+  const off = frame.getBoundingClientRect();
+  const glyphs: Glyph[] = [];
+  let text = "";
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-  let flow = 0;
+  const range = doc.createRange();
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const parent = node.parentElement;
-    if (!parent || ["style", "script", "title"].includes(parent.localName)) continue;
-    const size = parseFloat(doc.defaultView!.getComputedStyle(parent).fontSize) || 16;
-    const data = node.textContent ?? "";
+    const data = (node as Text).data;
     let i = 0;
     for (const ch of data) {
-      chars.push(ch);
-      const range = doc.createRange();
-      range.setStart(node, i);
-      range.setEnd(node, i + ch.length);
-      // The box it is drawn in: an engine may give an empty one beside it at a line's edge.
-      const box = Array.from(range.getClientRects()).find((r) => r.width > 0.5 && r.height > 0);
-      if (box && !/\s/.test(ch)) out.push({ ch, flow, left: box.left, right: box.right, top: box.top, bottom: box.bottom, size });
+      if (!NOT_DRAWN.test(ch)) {
+        range.setStart(node, i);
+        range.setEnd(node, i + ch.length);
+        const r = Array.from(range.getClientRects()).find((x) => x.width > 0.01 && x.height > 0);
+        if (r) glyphs.push({ ch, at: text.length + i, l: r.left + off.left, r: r.right + off.left, t: r.top + off.top, b: r.bottom + off.top });
+      }
       i += ch.length;
-      flow++;
     }
+    text += data;
   }
-  return { glyphs: out, chars };
+  return { glyphs, text };
 }
 
-/** The units on screen of the open frame, each judged. */
-export async function judgeScreen(frame: HTMLIFrameElement): Promise<JudgedScreen> {
-  const doc = frame.contentDocument!;
-  await doc.fonts?.ready;
-  const { glyphs, chars } = glyphsOf(doc);
-  // Lines: glyphs whose boxes share at least half of the smaller height, gathered from the top down.
-  const sorted = [...glyphs].sort((a, b) => (a.top + a.bottom) / 2 - (b.top + b.bottom) / 2);
+const middle = (g: Glyph) => (g.t + g.b) / 2;
+
+/** The glyphs as a person reads them: in lines from the top, each line in the direction of its script. */
+export function personReads(glyphs: readonly Glyph[], rtl: boolean): Glyph[][] {
   const lines: Glyph[][] = [];
-  for (const g of sorted) {
-    const line = lines.find((l) => {
-      const h = l[0]!;
-      return Math.min(h.bottom, g.bottom) - Math.max(h.top, g.top) >= 0.5 * Math.min(h.bottom - h.top, g.bottom - g.top);
-    });
+  for (const g of [...glyphs].sort((a, b) => middle(a) - middle(b))) {
+    const line = lines.find((l) => Math.abs(middle(l[0]!) - middle(g)) < LINE_SHARE * Math.max(l[0]!.b - l[0]!.t, g.b - g.t));
     if (line) line.push(g);
     else lines.push([g]);
   }
-  const units: JudgedUnit[] = [];
-  for (const line of lines) {
-    line.sort((a, b) => a.left - b.left);
-    let unit: Glyph[] = [];
-    let right = -Infinity;
-    const close = () => {
-      if (!unit.length) return;
-      const written = [...unit].sort((a, b) => a.flow - b.flow);
-      const mid = (g: Glyph) => (g.left + g.right) / 2;
-      let mirrored = false;
-      for (const [kind, rtl] of [[LATIN, false], [RTL, true]] as const) {
-        const own = written.filter((g) => kind.test(g.ch));
-        for (let k = 1; k < own.length; k++) if (rtl ? mid(own[k]!) > mid(own[k - 1]!) + 0.5 : mid(own[k]!) < mid(own[k - 1]!) - 0.5) mirrored = true;
-      }
-      const digits = written.filter((g) => DIGIT.test(g.ch));
-      for (let k = 1; k < digits.length; k++) if (digits[k]!.flow === digits[k - 1]!.flow + 1 && mid(digits[k]!) < mid(digits[k - 1]!) - 0.5) mirrored = true;
-      units.push({ shown: unit.map((g) => g.ch).join(""), written: written.map((g) => g.ch).join(""), flows: written.map((g) => g.flow), mirrored });
-      unit = [];
-    };
-    for (const g of line) {
-      const gap = g.left - right;
-      const size = Math.min(g.size, unit.length ? unit[unit.length - 1]!.size : g.size);
-      if (unit.length && gap >= JUDGE_GAP_EM * size) close();
-      unit.push(g);
-      right = Math.max(right, g.right);
-    }
-    close();
+  return lines.map((l) => [...l].sort((a, b) => (rtl ? b.l + b.r - (a.l + a.r) : a.l + a.r - (b.l + b.r))));
+}
+
+/** The widest stretch between `a` and `b` on their line that no other glyph's box covers, in pixels (0 where they meet). */
+export function blankBetween(a: Glyph, b: Glyph, all: readonly Glyph[]): number {
+  const from = Math.min(a.r, b.r);
+  const to = Math.max(a.l, b.l);
+  if (to <= from) return 0;
+  const mid = (middle(a) + middle(b)) / 2;
+  const cover = all
+    .filter((g) => g !== a && g !== b && g.t < mid && g.b > mid && g.r > from && g.l < to)
+    .map((g) => [Math.max(from, g.l), Math.min(to, g.r)] as const)
+    .sort((x, y) => x[0] - y[0]);
+  let best = 0;
+  let at = from;
+  for (const [l, r] of cover) {
+    if (l > at) best = Math.max(best, l - at);
+    at = Math.max(at, r);
   }
-  return { units, chars };
+  return Math.max(best, to - at);
+}
+
+/** What the judge sees of a secret: its characters in the text's order, as a person reads them, and the blanks between neighbours on screen. */
+export interface SecretSeen {
+  written: string;
+  screen: string;
+  /** A person reads the characters in another order than the text has them. */
+  otherOrder: boolean;
+  /** Between each two characters next to each other on a line of the screen. */
+  blanks: number[];
+}
+
+function seen(chosen: readonly Glyph[], all: readonly Glyph[], rtl: boolean): SecretSeen {
+  const written = chosen.map((g) => g.ch).join("");
+  const lines = personReads(chosen, rtl);
+  const blanks: number[] = [];
+  for (const line of lines) for (let n = 1; n < line.length; n++) blanks.push(blankBetween(line[n - 1]!, line[n]!, all));
+  const screen = lines.map((l) => l.map((g) => g.ch).join("")).join("|");
+  return { written, screen, otherOrder: screen.replace(/\|/g, "") !== written, blanks };
+}
+
+/**
+ * The secret as the judge sees it. `characters`: every drawn character of the frame that is one of the secret's (they
+ * are unique to it in the case). `word`: each place the secret stands in the frame's text, a word of it.
+ */
+export function judgeSecret(frame: HTMLIFrameElement, secret: string, how: "characters" | "word"): SecretSeen[] {
+  const { glyphs, text } = glyphsOf(frame);
+  const rtl = readRightToLeft(secret);
+  if (how === "characters") {
+    const set = new Set(Array.from(secret));
+    return [seen(glyphs.filter((g) => set.has(g.ch)), glyphs, rtl)];
+  }
+  const out: SecretSeen[] = [];
+  for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length)) {
+    const chosen = glyphs.filter((g) => g.at >= at && g.at < at + secret.length);
+    if (chosen.length) out.push(seen(chosen, glyphs, rtl));
+  }
+  return out;
+}
+
+/** Two marked characters that follow each other in the text and stand the other way round on one line of the screen. */
+export interface TurnedPair {
+  a: string;
+  b: string;
+  blank: number;
+}
+
+/** Of the characters `marked` (each once in the case), the pairs next to each other in the text that a person reads turned round. */
+export function turnedPairs(frame: HTMLIFrameElement, marked: string): TurnedPair[] {
+  const { glyphs } = glyphsOf(frame);
+  const set = new Set(Array.from(marked));
+  const chosen = glyphs.filter((g) => set.has(g.ch));
+  const out: TurnedPair[] = [];
+  for (let n = 1; n < chosen.length; n++) {
+    const a = chosen[n - 1]!;
+    const b = chosen[n]!;
+    const rtl = readRightToLeft(a.ch);
+    if (rtl !== readRightToLeft(b.ch)) continue;
+    if (Math.abs(middle(a) - middle(b)) >= LINE_SHARE * Math.max(a.b - a.t, b.b - b.t)) continue;
+    // Turned by more than a pixel between the middles: a seam of kerning is no order.
+    const turned = rtl ? (b.l + b.r) / 2 - (a.l + a.r) / 2 > 1 : (a.l + a.r) / 2 - (b.l + b.r) / 2 > 1;
+    if (turned) out.push({ a: a.ch, b: b.ch, blank: blankBetween(a, b, glyphs) });
+  }
+  return out;
+}
+
+/** What the judge sees of a word of the text: whether it reads in another order, and whether it touches a word that stands turned round against it. */
+export interface WordSeen {
+  otherOrder: boolean;
+  touchesTurned: boolean;
+}
+
+/**
+ * Each word of `words` as the judge sees it, at every place it stands in the frame's text. `touchesTurned`: one of its
+ * letters and the letter next to it in the text, in another word, stand turned round on one line with no blank a person
+ * sees between them — words that touch and run against their reading order (a menu of links without spacing).
+ */
+export function judgeWords(frame: HTMLIFrameElement, words: readonly string[]): Record<string, WordSeen> {
+  const { glyphs, text } = glyphsOf(frame);
+  const letters = glyphs.filter((g) => /\p{L}/u.test(g.ch) || RIGHT_TO_LEFT_BLOCKS.test(g.ch));
+  const touching = new Set<number>();
+  for (let n = 1; n < letters.length; n++) {
+    const a = letters[n - 1]!;
+    const b = letters[n]!;
+    const rtl = readRightToLeft(a.ch);
+    if (rtl !== readRightToLeft(b.ch)) continue;
+    if (Math.abs(middle(a) - middle(b)) >= LINE_SHARE * Math.max(a.b - a.t, b.b - b.t)) continue;
+    const turned = rtl ? (b.l + b.r) / 2 - (a.l + a.r) / 2 > 1 : (a.l + a.r) / 2 - (b.l + b.r) / 2 > 1;
+    if (turned && blankBetween(a, b, glyphs) < BLANK_PX) {
+      touching.add(a.at);
+      touching.add(b.at);
+    }
+  }
+  const out: Record<string, WordSeen> = {};
+  for (const word of words) {
+    const seenHere: WordSeen = { otherOrder: false, touchesTurned: false };
+    for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + word.length)) {
+      const chosen = glyphs.filter((g) => g.at >= at && g.at < at + word.length);
+      if (chosen.length && seen(chosen, glyphs, readRightToLeft(word)).otherOrder) seenHere.otherOrder = true;
+      if (chosen.some((g) => touching.has(g.at))) seenHere.touchesTurned = true;
+    }
+    out[word] = seenHere;
+  }
+  return out;
 }

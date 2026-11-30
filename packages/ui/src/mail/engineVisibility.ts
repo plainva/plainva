@@ -1,9 +1,9 @@
 import { engineTestHooks } from "./engineTestHooks";
 import { applyFrameFit } from "./frameFit";
 import { mailReaderWidths } from "./readerWidth";
-import { wordsOutOfOrder } from "./screenOrder";
+import { wordsOutOfOrder, type ScreenWords } from "./screenOrder";
 
-export { GAP_EM, screenKind, writtenRightToLeft } from "./screenOrder";
+export { GAP_EM, oneWaySide, screenKind, separatesWords, WORD_LINE_SHARE, writtenRightToLeft } from "./screenOrder";
 export { forgetMailReaderFrame, forgetMailReaderWidth, mailReaderWidth, mailReaderWidths, noteMailReaderWidth, READER_WIDTHS_MEASURED } from "./readerWidth";
 
 /**
@@ -603,7 +603,37 @@ function cachedPath(element: Element, body: Element, known: PathCache): string |
 
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
-async function hiddenAt(frameDoc: string, width: number, out: EngineHidden, pace: Pace): Promise<void> {
+/**
+ * How the walk joins the texts of the sanitized tree into the assistant's words (`walkWords` in `mailSanitize`), by
+ * place — a text's parent's path from the body and where the text starts or ends in that parent's own text, as the
+ * engine's answer finds texts. `shown`: per path, where the texts of it that stand in the assistant's text start;
+ * `glued`: `path:end>path:start` for two texts whose edges stand together in one word.
+ */
+export interface WalkWords {
+  shown: ReadonlyMap<string, readonly number[]>;
+  glued: ReadonlySet<string>;
+}
+
+/** The walk's words for the frame's texts: two texts side by side in the tree may be one text in the frame. */
+function screenWordsOf(texts: ReadonlyArray<{ text: Text; path: string; offset: number }>, walk: WalkWords): ScreenWords {
+  const byStart = new Map<string, number>();
+  const byEnd = new Map<string, number>();
+  texts.forEach(({ text, path, offset }, k) => {
+    byStart.set(`${path}:${offset}`, k);
+    byEnd.set(`${path}:${offset + text.data.length}`, k);
+  });
+  const next = texts.map(() => -1);
+  for (const key of walk.glued) {
+    const cut = key.indexOf(">");
+    const a = byEnd.get(key.slice(0, cut));
+    const b = byStart.get(key.slice(cut + 1));
+    if (a !== undefined && b !== undefined && b > a) next[a] = b;
+  }
+  const shown = texts.map(({ text, path, offset }) => (walk.shown.get(path) ?? []).some((start) => start >= offset && start < offset + text.data.length));
+  return { shown, next };
+}
+
+async function hiddenAt(frameDoc: string, width: number, out: EngineHidden, pace: Pace, walk?: WalkWords): Promise<void> {
   const frame = await openFrame(frameDoc, width, pace.signal, pace);
   if (!frame) throw new Error("the mail's frame did not load");
   try {
@@ -649,7 +679,7 @@ async function hiddenAt(frameDoc: string, width: number, out: EngineHidden, pace
     // A word is read as it stands on screen or not at all (B7, review B7-9): the units that stand together on screen,
     // out of reading order, are left out (`screenOrder.ts`). Units with a visible gap between them are read in the
     // order of the text (review B7-5, the maintainer's decision (a), as on `main`).
-    const outOfOrder = await wordsOutOfOrder(texts, doc, win, () => pace.step());
+    const outOfOrder = await wordsOutOfOrder(texts, doc, win, () => pace.step(), walk && screenWordsOf(texts, walk));
     for (let k = 0; k < texts.length; k++) {
       const { text, path, offset, lines } = texts[k]!;
       const overridden = outOfOrder.get(k) ?? [];
@@ -730,7 +760,7 @@ async function hiddenAt(frameDoc: string, width: number, out: EngineHidden, pace
  * The words the engine hides of a reader frame document (`buildMailFrameDoc`), at every reader width; null where
  * there is no engine to ask. Between steps the interface gets its turn.
  */
-export async function engineHiddenWords(frameDoc: string, widths: readonly number[] = engineWidths(), budgetMs: number = engineBudgetFor(frameDoc, widths), signal?: AbortSignal): Promise<EngineHidden | null> {
+export async function engineHiddenWords(frameDoc: string, widths: readonly number[] = engineWidths(), budgetMs: number = engineBudgetFor(frameDoc, widths), signal?: AbortSignal, walk?: WalkWords): Promise<EngineHidden | null> {
   // No layout engine at all — the one place the walk's reading stands (a test runner; no runtime of the app).
   if (!hasLayoutEngine()) return null;
   if (!document.body) throw new Error("no document to lay the mail out in");
@@ -739,7 +769,7 @@ export async function engineHiddenWords(frameDoc: string, widths: readonly numbe
   engineTestHooks.lastSteps = () => pace.steps;
   engineTestHooks.passes++;
   for (const width of widths) {
-    await hiddenAt(frameDoc, width, out, pace);
+    await hiddenAt(frameDoc, width, out, pace, walk);
     await pace.step();
   }
   for (const entry of out.parents.values()) entry.hidden.sort((a, b) => a[0] - b[0]);
