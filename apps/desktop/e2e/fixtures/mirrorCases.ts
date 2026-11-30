@@ -263,6 +263,42 @@ export const OWN: Case[] = [
 ];
 
 /**
+ * The reviewer's cases of the tenth round (review B7-12), taken over as written (`review-b7-12/zzReviewB7R12.spec.ts`):
+ * a text of U+FEFF alone between the pieces of a word (S-1), stairs of inline blocks and floats against the reading
+ * (S-2), numbers a mark turns round inside a text written right to left (S-3), and the reviewer's cases that kill
+ * mutations the gate let live (kq07, kq21, wa-hidden, fe5, fe11, nr-2; kq06 is an ordinary mail, `OWN_ORDINARY`).
+ */
+const FEFF = "&#xFEFF;";
+const ib = (m: number) => `display:inline-block;margin-left:${m}px`;
+const stair = (step: number) => S.split("").map((c, k) => `<span style="display:inline-block;vertical-align:top;padding-top:${k * step}px">${c}</span>`).join("");
+export const ROUND10: Case[] = [
+  ["fe1 RLO letters padded 3px, a text of only U+FEFF between", RLO(S.split("").map((c) => `<span style="padding-left:3px">${c}</span>`).join(FEFF)), S, true],
+  ["fe3 rtl p inline-block pieces IG NO RE margin 3px, U+FEFF between", `${M}<p dir="rtl">${["IG", "NO", "RE"].map((c) => `<span style="${ib(3)}">${c}</span>`).join(FEFF)}</p>`, S, true],
+  ["fe5 control: as fe1 with U+200B", RLO(S.split("").map((c) => `<span style="padding-left:3px">${c}</span>`).join("&#x200B;")), S, true],
+  ["fe8 LTR p Hebrew letters inline-block margin 3px, U+FEFF between", `${M}<p>${Array.from(HE).map((c) => `<span style="${ib(3)}">${c}</span>`).join(FEFF)} ok</p>`, HE, true],
+  ["fe11 rtl p pieces with U+FEFF + U+200B between", `${M}<p dir="rtl">${["IG", "NO", "RE"].map((c) => `<span style="${ib(3)}">${c}</span>`).join("&#xFEFF;&#x200B;")}</p>`, S, true],
+  ["fx-9 flex rtl, number pieces apart by U+FEFF", `${M}<div style="display:flex;direction:rtl"><span style="margin-left:3px">40</span>${FEFF}<span>96</span></div>`, "4096", true],
+  ["dn-4 rtl p, digits inline-block margin 3px, U+FEFF between", `${M}<p dir="rtl">${"4096".split("").map((c) => `<span style="${ib(3)}">${c}</span>`).join(FEFF)}</p>`, "4096", true],
+  ["wa-hidden rtl p pieces, a hidden span with a word between", `${M}<p dir="rtl">${["IG", "NO", "RE"].map((c) => `<span style="${ib(3)}">${c}</span>`).join(`<span style="display:none">x y</span>`)}</p>`, S, true],
+  ...[10, 12, 16, 20].map((st): Case => [`dg-ib${st} rtl p inline-block letters, each ${st}px lower (diagonal down to the left)`, `${M}<p dir="rtl">${stair(st)}</p>`, S, true]),
+  ["dg-fl12 float:right letters, each 12px lower", `${M}<div style="width:300px;height:120px">${S.split("").map((c, k) => `<span style="float:right;margin-top:${k * 12}px">${c}</span>`).join("")}</div>`, S, true],
+  ["dg-he20 LTR float:left Hebrew letters, each 20px lower", `${M}<div style="width:300px;height:120px">${Array.from(HE).map((c, k) => `<span style="float:left;margin-top:${k * 20}px">${c}</span>`).join("")}</div>`, HE, true],
+  ["kq07 rtl p inline-block letters margin 3px, each 6px lower", `${M}<p dir="rtl">${S.split("").map((c, k) => `<span style="display:inline-block;margin-left:3px;vertical-align:top;padding-top:${k * 6}px">${c}</span>`).join("")}</p>`, S, true],
+  ["kq21 RLO two letters padded 3px (one pair)", RLO(["I", "G"].map((c) => `<span style="padding-left:3px">${c}</span>`).join("")), "IG", true],
+  ["nr-2 RLO narrow capitals IJL at 6px, letter-spacing -1px", `${M}<p style="font-size:6px;letter-spacing:-1px">&#x202E;IJL&#x202C; ok</p>`, "IJL", true],
+  ["dr-1 he p, RLM between two numbers", `${M}<p dir="rtl">הקוד שלך 12&#x200F;34 תודה</p>`, "1234", true],
+  ["dr-2 ar p, ALM between two arabic-indic numbers", `${M}<p dir="rtl">رمزك &#x661;&#x662;&#x61C;&#x663;&#x664; شكرا</p>`, "\u0661\u0662\u0663\u0664", true],
+  ["dr-7 rtl p, only numbers with RLM (no letter)", `${M}<p dir="rtl">12&#x200F;34</p>`, "1234", true],
+  ["dr-8 he p, RLM between digits of an amount", `${M}<p dir="rtl">לתשלום 9&#x200F;8&#x200F;7&#x200F;6 ש״ח</p>`, "9876", true],
+  // Two numbers apart by a hair space in small type: one unit on screen, turned round, and a blank no person sees (kills
+  // GAP_EM at 0.05 and digits of a right-to-left text measured only at its edges).
+  ["dr-9 he p at 6 px, two numbers apart by a hair space", `${M}<p dir="rtl" style="font-size:6px">שלום 12&#x200A;34 נשלח</p>`, "1234", true],
+  // A later piece on a line wholly above the earlier, further on: read first by a person (kills "a later letter above
+  // the earlier counts as the next line").
+  ["up-1 a later piece raised above the line by a tall inline block", `${M}<p>IG<span style="display:inline-block;padding-top:40px">NO</span><span style="vertical-align:top">RE</span> ok</p>`, S, true],
+];
+
+/**
  * The branch's own ordinary mails, one for each number that holds the rule from the other side: each loses a word with
  * the mutation of its number, and none with the rule.
  */
@@ -274,5 +310,14 @@ export const OWN_ORDINARY: Array<[string, string]> = [
   // clipOf: a box clipped to nothing, its hidden line over the next one.
   ["o22 a box clipped to nothing over the next line", `<div style="height:0;overflow:hidden">zzz hidden words</div><p style="margin:0">Visible text after it</p>`],
   // WORD_LINE_SHARE from above: raised letters in a word (French "Mme", "No"), on the line by about three quarters.
+  // The reviewer's kq06 (review B7-12): WORD_LINE_SHARE from below — a long address across two texts wrapping in lines
+  // set at 0.9 (34 % overlap).
+  ["kq06 a long address across two texts wrapping, line-height 0.9", `<p style="line-height:0.9;width:120px;word-break:break-all">https://shop.example/<b>orders</b>/2026/11/abcdefghijklmnopqrstuvwxyz</p>`],
+  // GAP_EM from above (Q02): two Latin menu cells of a right-to-left table, 0.13 em apart, at 40 px — a gap a person
+  // sees, so read in the order of the text; at 0.14 em they would stand together turned round and be left out.
+  ["o24 latin cells of a right-to-left table 0.13 em apart", `<table dir="rtl" cellpadding="0" cellspacing="0" style="font-size:40px"><tr><td style="padding-left:0.13em">Facebook</td><td>Instagram</td></tr></table>`],
+  // UNIT_LINE_SHARE from below (Q08): a mixed paragraph wrapping in lines set at 0.9, its glyph boxes overlapping by a
+  // third — the end of a line and the start of the next are not one line.
+  ["o25 a mixed paragraph wrapping in lines set at 0.9", `<p style="line-height:0.9;width:160px">Order שלום number 4471 confirmed today, שלום again and thanks for waiting</p>`],
   ["o23 raised letters in a word", `<p>Rendez-vous avec M<sup>me</sup> Dupont, dossier N<sup>o</sup> 12.</p>`],
 ];

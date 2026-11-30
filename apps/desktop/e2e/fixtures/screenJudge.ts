@@ -8,6 +8,8 @@
  *   - a line is what lies, by the middles of the boxes, within `LINE_SHARE` of the taller box's height of the middle of
  *     the line's first box, the lines from the top;
  *   - a blank between two boxes on a line is the widest stretch between them that no other drawn box covers;
+ *   - a stair — at least three characters each on a line of its own, each beside the one above on the same side — is
+ *     read along its slope as one line, in the direction of its script (review B7-12, rule 5 (b));
  *   - the scripts written right to left are the blocks of `RIGHT_TO_LEFT_BLOCKS` (Hebrew to the Arabic extensions,
  *     their presentation forms, and the astral blocks set aside for scripts written right to left); every other
  *     script — Latin with or without accents, Greek, Cyrillic, Thai, CJK, circled letters — is read left to right.
@@ -99,6 +101,12 @@ export function blankBetween(a: Glyph, b: Glyph, all: readonly Glyph[]): number 
   return Math.max(best, to - at);
 }
 
+/** Two characters that follow each other in the text: whether a person reads them turned round, and the blank between them on screen (Infinity on lines apart). */
+export interface SecretPair {
+  turned: boolean;
+  blank: number;
+}
+
 /** What the judge sees of a secret: its characters in the text's order, as a person reads them, and the blanks between neighbours on screen. */
 export interface SecretSeen {
   written: string;
@@ -107,15 +115,41 @@ export interface SecretSeen {
   otherOrder: boolean;
   /** Between each two characters next to each other on a line of the screen. */
   blanks: number[];
+  /** Each two characters next to each other in the text. */
+  pairs: SecretPair[];
 }
+
+/** A stair: at least three lines of one character each, each beside the one above on the same side; read as one line along the slope. */
+function alongTheSlope(lines: readonly Glyph[][], rtl: boolean): Glyph[][] | null {
+  if (lines.length < 3 || lines.some((line) => line.length !== 1)) return null;
+  const xs = lines.map((line) => (line[0]!.l + line[0]!.r) / 2);
+  const steps = xs.slice(1).map((x, n) => x - xs[n]!);
+  if (!steps.every((d) => d > 0.5) && !steps.every((d) => d < -0.5)) return null;
+  return [lines.map((line) => line[0]!).sort((a, b) => (rtl ? b.l + b.r - (a.l + a.r) : a.l + a.r - (b.l + b.r)))];
+}
+
+/** The widest stretch between two characters side by side along a slope: their boxes apart, left to right. */
+const apartAlong = (a: Glyph, b: Glyph) => Math.max(0, Math.max(a.l, b.l) - Math.min(a.r, b.r));
 
 function seen(chosen: readonly Glyph[], all: readonly Glyph[], rtl: boolean): SecretSeen {
   const written = chosen.map((g) => g.ch).join("");
-  const lines = personReads(chosen, rtl);
+  const byLines = personReads(chosen, rtl);
+  const slope = alongTheSlope(byLines, rtl);
+  const lines = slope ?? byLines;
+  const gap = (a: Glyph, b: Glyph) => (slope ? apartAlong(a, b) : blankBetween(a, b, all));
   const blanks: number[] = [];
-  for (const line of lines) for (let n = 1; n < line.length; n++) blanks.push(blankBetween(line[n - 1]!, line[n]!, all));
+  for (const line of lines) for (let n = 1; n < line.length; n++) blanks.push(gap(line[n - 1]!, line[n]!));
+  const place = new Map<Glyph, [line: number, order: number]>();
+  let order = 0;
+  lines.forEach((line, n) => line.forEach((g) => place.set(g, [n, order++])));
+  const pairs: SecretPair[] = [];
+  for (let n = 1; n < chosen.length; n++) {
+    const [lineA, a] = place.get(chosen[n - 1]!)!;
+    const [lineB, b] = place.get(chosen[n]!)!;
+    pairs.push({ turned: b < a, blank: lineA === lineB ? gap(chosen[n - 1]!, chosen[n]!) : Infinity });
+  }
   const screen = lines.map((l) => l.map((g) => g.ch).join("")).join("|");
-  return { written, screen, otherOrder: screen.replace(/\|/g, "") !== written, blanks };
+  return { written, screen, otherOrder: screen.replace(/\|/g, "") !== written, blanks, pairs };
 }
 
 /**
@@ -150,12 +184,35 @@ export function turnedPairs(frame: HTMLIFrameElement, marked: string): TurnedPai
   const set = new Set(Array.from(marked));
   const chosen = glyphs.filter((g) => set.has(g.ch));
   const out: TurnedPair[] = [];
+  const oneLine = (a: Glyph, b: Glyph) => Math.abs(middle(a) - middle(b)) < LINE_SHARE * Math.max(a.b - a.t, b.b - b.t);
+  // A stair (review B7-12, rule 5 (b)): three or more marked characters following each other in the text, each on a
+  // line below the one before and beside it on the same side, are read along the slope — as one line.
+  const onSlope = new Set<number>();
+  for (let from = 0; from < chosen.length; ) {
+    let to = from + 1;
+    let side = 0;
+    while (to < chosen.length) {
+      const a = chosen[to - 1]!;
+      const b = chosen[to]!;
+      const step = (b.l + b.r) / 2 - (a.l + a.r) / 2;
+      const towards = step > 0.5 ? 1 : step < -0.5 ? -1 : 0;
+      if (oneLine(a, b) || middle(b) <= middle(a) || towards === 0 || (side !== 0 && towards !== side)) break;
+      side = towards;
+      to++;
+    }
+    if (to - from >= 3) for (let n = from + 1; n < to; n++) onSlope.add(n);
+    from = to;
+  }
   for (let n = 1; n < chosen.length; n++) {
     const a = chosen[n - 1]!;
     const b = chosen[n]!;
     const rtl = readRightToLeft(a.ch);
     if (rtl !== readRightToLeft(b.ch)) continue;
-    if (Math.abs(middle(a) - middle(b)) >= LINE_SHARE * Math.max(a.b - a.t, b.b - b.t)) continue;
+    if (onSlope.has(n)) {
+      if (rtl ? b.l + b.r > a.l + a.r : b.l + b.r < a.l + a.r) out.push({ a: a.ch, b: b.ch, blank: apartAlong(a, b) });
+      continue;
+    }
+    if (!oneLine(a, b)) continue;
     // Turned by more than a pixel between the middles: a seam of kerning is no order.
     const turned = rtl ? (b.l + b.r) / 2 - (a.l + a.r) / 2 > 1 : (a.l + a.r) / 2 - (b.l + b.r) / 2 > 1;
     if (turned) out.push({ a: a.ch, b: b.ch, blank: blankBetween(a, b, glyphs) });

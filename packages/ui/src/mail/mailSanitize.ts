@@ -1,7 +1,7 @@
 import createDOMPurify from "dompurify";
 import { keptMailStyle, MailShaper, ownsLineHeight, visibleDocumentOf, WHITE_SHEET, type MarkupReader, type ShapeState, type VisibleDocument } from "@plainva/core";
-import { blanked, EngineBudgetError, engineHiddenWords, engineWidths, type EngineHidden, type WalkWords } from "./engineVisibility";
-import { separatesWords } from "./screenOrder";
+import { blanked, EngineBudgetError, engineHiddenWords, engineWidths, type EngineHidden, type WalkText, type WalkWords } from "./engineVisibility";
+import { separatesWords, WHITE_SPACE_CLASS } from "./screenOrder";
 import { engineTestHooks } from "./engineTestHooks";
 import { domReader, treeAccess, type TreeAccess } from "./mailTree";
 
@@ -126,8 +126,8 @@ interface Pass {
 
 /** Elements whose text a reader never shows as words of the mail (the sanitizer takes most of them away). */
 const NOT_WORDS = new Set(["STYLE", "SCRIPT", "NOSCRIPT", "TEMPLATE", "TITLE", "XMP", "NOEMBED", "NOFRAMES", "IFRAME"]);
-/** Blanks, no-break spaces and the characters of no width: a spacer cell's `&nbsp;` is no word. */
-const NO_WORD = /^[\s\u200b-\u200d\u2060\u00ad]*$/;
+/** Blanks, no-break spaces and the characters of no width: a spacer cell's `&nbsp;` is no word (White_Space from `screenOrder.ts`). */
+const NO_WORD = new RegExp(`^[${WHITE_SPACE_CLASS}\\u200b-\\u200d\\u2060\\u00ad\\ufeff]*$`);
 
 /** Whether words stand anywhere inside an element of the tree being sanitized (`ShapeAccess.holdsText`). */
 function holdsText(node: Node): boolean {
@@ -530,8 +530,8 @@ const WALK_DIGIT = 0xf8e0;
  */
 function walkWords(read: TreeAccess, reader: MarkupReader<Node>, body: Node | null, canvas: typeof WHITE_SHEET | null): WalkWords {
   const shown = new Map<string, number[]>();
-  const glued = new Set<string>();
-  if (!body) return { shown, glued };
+  const order: WalkText[] = [];
+  if (!body) return { shown, order };
   const { pathOf, ownOf } = textPlaces(read, body);
   const nodes: Node[] = [];
   const marked: MarkupReader<Node> = {
@@ -569,11 +569,13 @@ function walkWords(read: TreeAccess, reader: MarkupReader<Node>, body: Node | nu
     let starts = shown.get(path);
     if (!starts) shown.set(path, (starts = []));
     starts.push(start);
-    if (before && gap === "" && !separatesWords(before.last) && !separatesWords(content[0]!)) glued.add(`${before.end}>${path}:${start}`);
-    before = { end: `${path}:${start + read.text(node).length}`, last: content[content.length - 1]! };
+    const glued = !!before && gap === "" && !separatesWords(before.last) && !separatesWords(content[0]!);
+    const end = `${path}:${start + read.text(node).length}`;
+    order.push({ start: `${path}:${start}`, end, glued });
+    before = { end, last: content[content.length - 1]! };
     gap = "";
   }
-  return { shown, glued };
+  return { shown, order };
 }
 
 /**

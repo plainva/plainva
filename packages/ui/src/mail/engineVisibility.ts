@@ -1,7 +1,7 @@
 import { engineTestHooks } from "./engineTestHooks";
 import { applyFrameFit } from "./frameFit";
 import { mailReaderWidths } from "./readerWidth";
-import { wordsOutOfOrder, type ScreenWords } from "./screenOrder";
+import { onlyWhiteSpace, WHITE_SPACE_CLASS, wordsOutOfOrder, type ScreenWords } from "./screenOrder";
 
 export { GAP_EM, oneWaySide, screenKind, separatesWords, WORD_LINE_SHARE, writtenRightToLeft } from "./screenOrder";
 export { forgetMailReaderFrame, forgetMailReaderWidth, mailReaderWidth, mailReaderWidths, noteMailReaderWidth, READER_WIDTHS_MEASURED } from "./readerWidth";
@@ -188,12 +188,15 @@ interface Word {
   boxes: Box[];
 }
 
+/** Runs of characters that are not White_Space (`screenOrder.ts`). */
+const NOT_WHITE_RUNS = new RegExp(`[^${WHITE_SPACE_CLASS}]+`, "g");
+
 /** The words of a text, as the engine of this device separates them (CJK into its words, not one line). */
 function wordsOf(data: string): Array<{ index: number; word: string }> {
   const Segmenter = (Intl as unknown as { Segmenter?: new (locale?: string, options?: { granularity: string }) => { segment(text: string): Iterable<{ segment: string; index: number }> } }).Segmenter;
-  if (!Segmenter) return Array.from(data.matchAll(/\S+/g), (m) => ({ index: m.index!, word: m[0] }));
+  if (!Segmenter) return Array.from(data.matchAll(NOT_WHITE_RUNS), (m) => ({ index: m.index!, word: m[0] }));
   const out: Array<{ index: number; word: string }> = [];
-  for (const part of new Segmenter(undefined, { granularity: "word" }).segment(data)) if (/\S/.test(part.segment)) out.push({ index: part.index, word: part.segment });
+  for (const part of new Segmenter(undefined, { granularity: "word" }).segment(data)) if (!onlyWhiteSpace(part.segment)) out.push({ index: part.index, word: part.segment });
   return out;
 }
 
@@ -389,7 +392,7 @@ async function coveringPictures(doc: Document, win: Window, pictures: readonly H
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (++n % 64 === 0) await step();
     if (node.nodeType === 3) {
-      if (!/\S/.test((node as Text).data)) continue;
+      if (onlyWhiteSpace((node as Text).data)) continue;
       range.selectNodeContents(node);
       for (const r of Array.from(range.getClientRects())) {
         if (r.width <= 0 || r.height <= 0) continue;
@@ -603,18 +606,30 @@ function cachedPath(element: Element, body: Element, known: PathCache): string |
 
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
+/** A text the walk writes, by place (`path:offset` of its start and end in its parent's own text), and whether its first
+ * character stands in one word with the last of the text the walk wrote before it. */
+export interface WalkText {
+  start: string;
+  end: string;
+  glued: boolean;
+}
+
 /**
  * How the walk joins the texts of the sanitized tree into the assistant's words (`walkWords` in `mailSanitize`), by
  * place — a text's parent's path from the body and where the text starts or ends in that parent's own text, as the
  * engine's answer finds texts. `shown`: per path, where the texts of it that stand in the assistant's text start;
- * `glued`: `path:end>path:start` for two texts whose edges stand together in one word.
+ * `order`: the texts the walk writes, in the order it writes them.
  */
 export interface WalkWords {
   shown: ReadonlyMap<string, readonly number[]>;
-  glued: ReadonlySet<string>;
+  order: readonly WalkText[];
 }
 
-/** The walk's words for the frame's texts: two texts side by side in the tree may be one text in the frame. */
+/**
+ * The walk's words for the frame's texts: two texts side by side in the tree may be one text in the frame. What the
+ * walk glues into one word stays one word across every text the measurement does not take (review B7-12, rule 1: from
+ * A>X and X>B follows A>B) — a text of U+FEFF alone, one under an element the measurement leaves aside.
+ */
 function screenWordsOf(texts: ReadonlyArray<{ text: Text; path: string; offset: number }>, walk: WalkWords): ScreenWords {
   const byStart = new Map<string, number>();
   const byEnd = new Map<string, number>();
@@ -623,11 +638,16 @@ function screenWordsOf(texts: ReadonlyArray<{ text: Text; path: string; offset: 
     byEnd.set(`${path}:${offset + text.data.length}`, k);
   });
   const next = texts.map(() => -1);
-  for (const key of walk.glued) {
-    const cut = key.indexOf(">");
-    const a = byEnd.get(key.slice(0, cut));
-    const b = byStart.get(key.slice(cut + 1));
-    if (a !== undefined && b !== undefined && b > a) next[a] = b;
+  /** The last measured text of the word the walk is in, or -1. */
+  let last = -1;
+  for (const { start, end, glued } of walk.order) {
+    if (!glued) last = -1;
+    const a = byStart.get(start);
+    const b = byEnd.get(end);
+    if (last >= 0 && a !== undefined && a > last) next[last] = a;
+    // A text the measurement takes carries the word on; one it does not take is passed through.
+    if (b !== undefined) last = b;
+    else if (a !== undefined) last = a;
   }
   const shown = texts.map(({ text, path, offset }) => (walk.shown.get(path) ?? []).some((start) => start >= offset && start < offset + text.data.length));
   return { shown, next };
@@ -665,7 +685,7 @@ async function hiddenAt(frameDoc: string, width: number, out: EngineHidden, pace
       if (!parent) continue;
       const start = offsets.get(parent) ?? 0;
       offsets.set(parent, start + text.data.length);
-      if (NOT_WORDS.has(parent.localName) || !/\S/.test(text.data)) continue;
+      if (NOT_WORDS.has(parent.localName) || onlyWhiteSpace(text.data)) continue;
       const path = elementPath(parent, body, pathCache);
       if (path === null) continue;
       const range = doc.createRange();

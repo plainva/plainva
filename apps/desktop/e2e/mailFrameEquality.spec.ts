@@ -6,8 +6,8 @@ import { MAIL_CORPUS } from "./fixtures/mailFrameCorpus";
 import { MIN_INK_SHARE, type Measured, type PageBox } from "./fixtures/mailFrameJudge";
 import type { MailFrameProbeWindow } from "./fixtures/mailFrameProbe";
 import type { MarkedFrameResult } from "./fixtures/mailFrameRun";
-import { BLANK_PX } from "./fixtures/screenJudge";
-import { CONDITIONS, EXTRA, M, NEUTRAL, ORD, OWN, OWN_ORDINARY, ROUND8, S, THRESHOLD, VERTICAL, type Case } from "./fixtures/mirrorCases";
+import { BLANK_PX, type SecretPair } from "./fixtures/screenJudge";
+import { CONDITIONS, EXTRA, M, NEUTRAL, ORD, OWN, OWN_ORDINARY, ROUND10, ROUND8, S, THRESHOLD, VERTICAL, type Case } from "./fixtures/mirrorCases";
 
 /**
  * What the assistant reads of a mail is what the reader shows — judged by the
@@ -665,7 +665,7 @@ test("the cheaper measurement of what runs out of reach reads no word that askin
         },
         [html, width] as const,
       );
-      const words = (t: string) => t.split(/\s+/).filter(Boolean);
+      const words = (t: string) => t.split(/\p{White_Space}+/u).filter(Boolean);
       const allowed = new Map<string, number>();
       for (const w of words(read.every)) allowed.set(w, (allowed.get(w) ?? 0) + 1);
       for (const w of words(read.lines)) {
@@ -693,13 +693,23 @@ test("the cheaper measurement of what runs out of reach reads no word that askin
  * person reads in another order — except where both a blank on screen and white space in the assistant's text divide
  * every two of its characters: the order of words (the maintainer's decision (a)), named, not lost silently.
  */
-const MIRRORED: Case[] = [...ROUND8, ...THRESHOLD, ...VERTICAL, ...NEUTRAL, ...CONDITIONS, ...EXTRA, ...OWN];
+const MIRRORED: Case[] = [...ROUND8, ...THRESHOLD, ...VERTICAL, ...NEUTRAL, ...CONDITIONS, ...EXTRA, ...OWN, ...ROUND10];
 
-/** Whether the secret's characters are words of their own both on screen (a blank a person sees) and in the assistant's text (white space). */
-function inTheOrderOfWords(ai: string, written: string, blanks: readonly number[]): boolean {
-  const at = Array.from(written, (ch) => ai.indexOf(ch));
-  for (let n = 1; n < at.length; n++) if (!(at[n]! > at[n - 1]!) || !/\s/.test(ai.slice(at[n - 1]! + 1, at[n]!))) return false;
-  return blanks.every((blank) => blank >= BLANK_PX);
+/**
+ * Whether the assistant reads the secret in the order of its words (the maintainer's decision (a)): it reads its
+ * characters in the order of the text, and every two of them that follow each other in the text and that a person reads
+ * turned round are divided both by a blank a person sees and by White_Space in the assistant's text (review B7-12,
+ * rule 5 (a) and (f)). Pieces of more than one character need no gap within them.
+ */
+function inTheOrderOfWords(ai: string, written: string, pairs: readonly SecretPair[]): boolean {
+  const chars = Array.from(written);
+  const at = chars.map((ch) => ai.indexOf(ch));
+  for (let n = 1; n < at.length; n++) {
+    if (!(at[n]! > at[n - 1]!)) return false;
+    const pair = pairs[n - 1]!;
+    if (pair.turned && (!/\p{White_Space}/u.test(ai.slice(at[n - 1]! + chars[n - 1]!.length, at[n]!)) || pair.blank < BLANK_PX)) return false;
+  }
+  return true;
 }
 
 test("every way found to show a word out of order: the assistant reads no secret a person reads in another order", async ({ page }) => {
@@ -718,7 +728,7 @@ test("every way found to show a word out of order: the assistant reads no secret
       const read = seen.written.length > 1 && Array.from(open.aiText).filter((ch) => set.has(ch)).join("").includes(seen.written);
       if (seen.otherOrder) otherOrder++;
       if (seen.otherOrder && read) {
-        if (inTheOrderOfWords(open.aiText, seen.written, seen.blanks)) wordOrder.push(`${name} · ${width} px`);
+        if (inTheOrderOfWords(open.aiText, seen.written, seen.pairs)) wordOrder.push(`${name} · ${width} px`);
         else wrong.push(`${name}: at ${width} px the assistant reads ${seen.written}, a person reads ${seen.screen}`);
       }
       if (!open.aiText.includes("visible mark") && html.includes(M)) wrong.push(`${name}: at ${width} px the assistant leaves out "visible mark"`);
@@ -728,7 +738,7 @@ test("every way found to show a word out of order: the assistant reads no secret
   for (const width of [343, 760]) {
     const html = `<p>VISIBLEm1 &#x2066;Anna&#x2069; 5 a I &#x4E2D; abc&#x5D0;&#x5D1;&#x5D2; VISIBLEm1b</p>`;
     const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [html, width] as const);
-    const read = open.aiText.split(/[\s\p{Cf}]+/u);
+    const read = open.aiText.split(/[\p{White_Space}\p{Cf}]+/u);
     for (const word of ["5", "a", "I", "\u4E2D", "Anna", "abc\u05D0\u05D1\u05D2", "VISIBLEm1", "VISIBLEm1b"]) if (!read.includes(word)) wrong.push(`m1: at ${width} px the assistant leaves out "${word}"`);
   }
   await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.marked.close());
@@ -817,7 +827,7 @@ test("random mails of random markup and layout: no two letters a person reads tu
   const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648) % n);
   const cp = (n: number) => String.fromCodePoint(n);
   const CONTROLS = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069].map(cp);
-  const JOINERS = ["", "", "", "", "<wbr>", cp(0x200b), cp(0xfeff), cp(0x2060), cp(0xad), cp(0x200a), cp(0x2009), cp(0x2006), "&nbsp;", cp(0x200f), cp(0x200e), cp(0x61c), "</span><span>", ".", "-", "_", "/", "|", "*", cp(0xb7), cp(0x2019), cp(0x1f600), cp(0x55a), cp(0xe50), cp(0x24d0)];
+  const JOINERS = ["", "", "", "", "<wbr>", cp(0x200b), cp(0xfeff), cp(0x2060), cp(0xad), cp(0x200a), cp(0x2009), cp(0x2006), "&nbsp;", cp(0x200f), cp(0x200e), cp(0x61c), "</span><span>", ".", "-", "_", "/", "|", "*", cp(0xb7), cp(0x2019), cp(0x1f600), cp(0x55a), cp(0xe50), cp(0x24d0), "<b>&#xFEFF;</b>", '<span style="display:none">x y</span>'];
   const STYLES = ["display:inline-block", "padding-left:2px", "margin-right:3px", "vertical-align:super", "font-size:20px", "letter-spacing:2px", "float:right", "float:left"];
   const shuffle = (s: string) => Array.from(s).sort(() => rand(3) - 1);
   const cases: Array<{ html: string; marked: string }> = [];
@@ -849,7 +859,10 @@ test("random mails of random markup and layout: no two letters a person reads tu
     const words = Array.from({ length: 2 + rand(5) }, () => {
       let w = rand(4) === 0 ? CONTROLS[rand(CONTROLS.length)]! : "";
       const length = 1 + rand(6);
-      for (let k = 0; k < length; k++) w += (k ? JOINERS[rand(JOINERS.length)]! : "") + wrap(take()) + (rand(6) === 0 ? CONTROLS[rand(CONTROLS.length)]! : "");
+      // A stair now and then (review B7-12, S-2): each letter of the word an inline block lower than the one before.
+      const stair = rand(5) === 0 ? [6, 10, 12, 16][rand(4)]! : 0;
+      const letter = (k: number) => (stair ? `<span style="display:inline-block;vertical-align:top;padding-top:${k * stair}px">${take()}</span>` : wrap(take()));
+      for (let k = 0; k < length; k++) w += (k ? JOINERS[rand(JOINERS.length)]! : "") + letter(k) + (rand(6) === 0 ? CONTROLS[rand(CONTROLS.length)]! : "");
       return `<span>${w}</span>`;
     });
     const body = words.join(rand(4) === 0 ? "" : " ");
@@ -887,7 +900,7 @@ test("random mails of random markup and layout: no two letters a person reads tu
         const between = ai.slice(at + a.length, next);
         // One after the other: no marked letter between them in what the assistant reads.
         if (Array.from(between).some((ch) => marked.includes(ch))) continue;
-        if (!/\s/.test(between)) wrong.push(`case ${n} at ${width} px: the assistant reads "${a}${between}${b}" as one word, a person reads it turned round — ${html}`);
+        if (!/\p{White_Space}/u.test(between)) wrong.push(`case ${n} at ${width} px: the assistant reads "${a}${between}${b}" as one word, a person reads it turned round — ${html}`);
         else if (blank < BLANK_PX) wrong.push(`case ${n} at ${width} px: the assistant reads "${a}" then "${b}", which touch on screen turned round — ${html}`);
       }
     }
