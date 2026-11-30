@@ -1,6 +1,6 @@
 # Configurer la synchronisation
 
-Dernière mise à jour : 2026-11-20
+Dernière mise à jour : 2026-11-29
 
 Plainva synchronise facultativement chaque vault avec un stockage de votre choix — directement depuis l'application, sans aucun service intermédiaire géré par Plainva : vos données circulent exclusivement entre votre ordinateur et votre propre compte/serveur. Cette page vous guide dans la configuration selon le fournisseur.
 
@@ -56,6 +56,8 @@ Particularité **Nextcloud** : UN seul formulaire couvre les fichiers **et** le 
 Les adresses de serveur typiques (Nextcloud, Koofr, MagentaCLOUD, Storage Box et bien d'autres) sont listées dans [Compatibilité de synchronisation](Sync_Compatibility.md).
 
 **L'adresse pointe sur le dossier du vault lui-même.** Tout ce qui se trouve en dessous appartient au vault ; une adresse un niveau trop haut y entraîne donc aussi les dossiers voisins. Avec WebDAV, le dossier fait partie de l'adresse du serveur : pour déplacer le vault plus tard, reconnectez le compte.
+
+Si le serveur signale sur chaque dossier toute modification en dessous (en général Nextcloud et ownCloud sans stockage connecté) et que la synchronisation tourne plus d’une fois par minute, Plainva, pendant les périodes calmes, n’interroge lors de nombreuses synchronisations que le dossier du vault au lieu de lister tous les fichiers. Cela économise des données. Une modification que le serveur ne signale pas ainsi arrive au plus une minute plus tard que d’habitude. Les envois et les suppressions attendent toujours une comparaison complète.
 
 Les changements de mot de passe sont d’abord vérifiés auprès de tous les services concernés protégés par mot de passe. Si l’enregistrement est interrompu, les modifications confirmées sont conservées. Rouvre le compte et choisis **Poursuivre l’enregistrement**. L’opération protégée reste disponible après un redémarrage. Si le rattachement du compte ou les identifiants ont changé, choisis **Vérifier à nouveau le mot de passe** pour vérifier le mot de passe actuel auprès des services désormais rattachés. Les identifiants manquants ne sont pas ignorés. Une nouvelle connexion au calendrier est aussi utilisée lors de la prochaine ouverture d’un vault précédemment fermé.
 
