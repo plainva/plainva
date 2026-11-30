@@ -1,7 +1,10 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { NOTE_BUDGET, overBudgetInlineRanges, setNoteBudget, type BoundedRange } from "../src/inlineParseBudget.ts";
 import { definitionReachOf, parseMarkdownTree, type MarkdownTreeNode } from "../src/markdown-parser.ts";
-import { BLOCKS, HEAVY, noteOfBlocks } from "../scripts/perf/noteBlocks.ts";
+import { BLOCKS, HEAVY, noteOfBlocks, REVIEW_BLOCKS } from "../scripts/perf/noteBlocks.ts";
+
+/** The blocks of the budget's tests and those of the fourth and fifth reviews' comparisons (fences and HTML at every depth). */
+const POOL = [...BLOCKS, ...REVIEW_BLOCKS];
 
 /**
  * A stand-in changes nothing outside itself. A stretch the note's budget reads
@@ -118,7 +121,7 @@ describe("the note's tree outside what it reads as text", () => {
       let read = 0;
       for (let trial = 0; trial < 96; trial++) {
         const r = random(seed * 7_919 + trial);
-        const mid = Array.from({ length: 2 + Math.floor(r() * 8) }, () => BLOCKS[Math.floor(r() * BLOCKS.length)]);
+        const mid = Array.from({ length: 2 + Math.floor(r() * 8) }, () => POOL[Math.floor(r() * POOL.length)]);
         // The heavy block first, in the middle or last, and a second one at the end in every other note.
         const at = trial % 3 === 0 ? 0 : trial % 3 === 1 ? mid.length >> 1 : mid.length;
         const blocks = [...mid.slice(0, at), HEAVY(1), ...mid.slice(at), ...(trial % 2 === 0 ? [HEAVY(2)] : [])];

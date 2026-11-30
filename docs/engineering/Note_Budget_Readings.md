@@ -26,14 +26,21 @@ one character for each of its own, which keep every place where it is.)
 the note is read never stands in a stretch read as text: the line of a `---`
 nothing closes, which sets the whole note's reading, is never read as text, as
 a properties block is not, and a fence, an HTML block or a comment stays one
-block with all it holds open. The budget's blocks are the parser's: a fence
-ends where the parser ends it — one in no list item at its closing line,
-whatever stands between, one behind an item's marker also where a line leaves
-the item —, and where the scan cannot know which (a fence or HTML that runs on,
-indented where a list item may be open, or behind a quote's or an item's
-marker), it cuts nothing from there to the note's end: no blank line ends a
-block there, no heading is one of its own, and since it does not know there
-what is code either, every line weighs what it weighs as text. Outside the stretches read as text
+block with all it holds open. The budget's blocks are the parser's own: its
+block stage — micromark's document and flow tokenizers without the inline
+stage — read in windows (`blockStage.ts`) gives the paragraphs, the tables
+with their rows, the fences, the headings, and the lines where a block or a
+piece of one may begin. Nothing rebuilds what the parser decides about
+containers, lazy lines or the end of a fence or an HTML block. A window ends at
+a line nothing the parser holds open crosses, or behind a replay of what is
+open there, which the parser's own reading has to confirm before it is used;
+`block-stage.test.ts` holds the windows to the note read in one, on random
+notes of every block in nested containers and on the forms of the
+calibration, and the performance workflow searches on with a new seed each
+run. Where no window holds a line (a single line of megabytes), the rest of
+the note from there is one part read as written, not read for links. The
+stage runs only where some budget may read part of a note as text
+(`mayReachABudget`, an upper bound from the text alone). Outside the stretches read as text
 (and the places of the next rule) the note's tree is the tree of the note read
 whole, node for node, by kind, both ends and depth;
 `note-budget-trees.test.ts` holds that for notes of every building block
@@ -129,15 +136,19 @@ read in pieces, the whole note.
 | Why | From what size | Index (links) | Tags | Tasks | Headings, block ids | Rename | What the user sees | What helps |
 |---|---|---|---|---|---|---|---|---|
 | A paragraph over the inline budget, as on `main` | 5 478 characters at the least (`SMALLEST_UNREAD_CHARS`: a paragraph of `]`); prose from about 0.9 MB | none of it | outside a block read as text from the note's tree, inside one from its piece's tree, each once; the tag rule over raw characters is not used | found: the line scan (`taskScan.ts`) reads no tree | none of it | leaves its links; counts each link-shaped target that its resolver leads to the renamed note, with the links it could not rewrite (`unreadLinksTo`) | the strip "Part of this note is shown as text, and its links are not read." (warning) and its ⓘ; after a rename the warning "Renamed — but links could not be checked and updated" | blank lines in it, or the note split into smaller notes |
-| A unit of a block read as text heavier than a piece may weigh (`PIECE_SHARE`, half the note's budget) that cannot be cut: no list at its outermost level, or one item only (a quote of one paragraph, a list under one item, one paragraph) | over the note's budget, so on the phone from 41 KB (dense tables) to 2.4 MB, on the desktop four times that | none of it | none: no tag rather than a wrong one (the tag rule over raw characters read `#include` in code as a tag) | found: the line scan | none of it | as above | as above | blank lines in it (outside the quote: a line `>` keeps one quote one paragraph), or the note split into smaller notes |
+| A unit of a block read as text heavier than a piece may weigh (`PIECE_SHARE`, half the note's budget) that cannot be cut: no list at its outermost level, or one item only (a quote of one paragraph, a list under one item, one paragraph) | over the note's budget, so on the phone from 41 KB (dense tables) to 2.4 MB, on the desktop four times that | none of it | none: no tag rather than a wrong one (the tag rule over raw characters read `#include` in code as a tag) | found: the line scan | none of it | as above | as above | blank lines in it (in a quote a line `>` as well), or the note split into smaller notes |
 | Behind an unclosed `---` in the first line | as either above: in this mode a list is no list, so a unit is not cut at its items | — | — | — | — | — | — | the same; or the `---` closed |
-| A table over the table budget whose rows hold more links than its reading can keep | rows read alone hold what each finds to the note's end: each Markdown link, address or mail address of a row weighs 250 beyond the row read as text, a wiki link 30 (`NOTE_ROW_FACT_WEIGHT`, `NOTE_ROW_WIKI_WEIGHT`); on the phone a table of rows with three Markdown links from about 21 000 rows | none of it | none | found: the line scan | none of it | as above | as above | the table split into smaller notes |
+| A table over the table budget whose rows hold more links than its reading can keep | rows read alone hold what each finds to the note's end: each Markdown link, address or mail address of a row weighs 250 beyond the row read as text, a wiki link 100 (`NOTE_ROW_FACT_WEIGHT`, `NOTE_ROW_WIKI_WEIGHT`); on the phone a table of rows with three Markdown links from about 21 000 rows | none of it | none | found: the line scan | none of it | as above | as above | the table split into smaller notes |
 | Where a definition the reading does not see may change the brackets (the rule above) | a note over its budget with a `]:` outside the part — a definition, a footnote, or the characters `]:` anywhere, in code too | none from the first bracket that asks for a label, to the end of its paragraph (or of the bracket alone, rule 4) | only those that read alike (rule 6) | found: the line scan | as its reading gives them: a heading's text with a reference reads it as written (outline, search, anchor) | as above | the ⓘ of the strip names `]:` and what it costs | the note split into smaller notes, or no `]:` outside the part |
 
 A rename plans from the backlinks, which hold no link of a part not read. So
-it also reads every note of at least `SMALLEST_UNREAD_CHARS` characters (a
-file's size in bytes is never less) that the backlinks do not name
-(`notesThatMayNameUnread`); no search narrows them, since a link may write its
+it also reads the notes the backlinks do not name that the index knows to have
+such a part (`notesThatMayNameUnread`, the table `note_unread`: a row per note
+with the hash of the text it was read from, the reading and the budget); until
+that table holds a counting row for every note of at least
+`SMALLEST_UNREAD_CHARS` characters (a file's size in bytes is never less) —
+an index from before it, a note an older build saved, the other shell's
+budget —, every such note. No search narrows them, since a link may write its
 target in ways no phrase of the name finds (`Note%20\(1\).md`, an entity,
 `%4eame`). A note under its budget has no such part, and one in which no
 link-shaped target anywhere leads to the renamed note has none that does: for

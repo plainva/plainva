@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""
+Mutations of the note's budget and the block stage: one change at a time in
+the working tree of packages/core, the tests that hold the rule run against
+it, the file put back byte for byte after each (also on an error or ^C).
+
+Every rule of the block stage's windows (`src/blockStage.ts`) has one here:
+the comparison of the windows against the note read whole
+(`test/block-stage.test.ts`) must turn red for each — by a difference, or by a
+cut the parser's own check does not take. A rule no test kills is not proven.
+
+    python3 scripts/perf/mutations.py            # every mutation
+    python3 scripts/perf/mutations.py BS1 S4a    # these
+
+Run it through the machine lock: bash scripts/heavy-lock.sh python3 ...
+"""
+import pathlib
+import re
+import signal
+import subprocess
+import sys
+
+CORE = pathlib.Path(__file__).resolve().parents[2]
+UI = CORE.parent / "ui"
+DESKTOP = CORE.parent.parent / "apps" / "desktop"
+BS = "src/blockStage.ts"
+LR = "src/linkRewrite.ts"
+WS = "src/wikiLinkSyntax.ts"
+MP = "src/markdown-parser.ts"
+IB = "src/inlineParseBudget.ts"
+# The comparison of windows against the note read whole, first without the forms of the calibration (minutes each);
+# a mutation the quick comparison lets live is run against the whole file. The first red ends the run.
+STAGE = ["test/block-stage.test.ts::windows of|thousands of words|reads on behind|six items", "test/block-stage.test.ts"]
+
+# id: (package root, file, old, new, tests, what it breaks)
+M = {
+    "B0": (CORE, BS, "const WINDOW_LINES = 1_000;", "const WINDOW_LINES = 1_000;", STAGE, "none: the baseline is green"),
+    # A clean line, where a window may end and a block or a piece begin.
+    "BS1": (CORE, BS, "      if (state.leaves.length > 0) return false;\n      if (!containers)", "      if (!containers)", STAGE, "clean although a leaf stands open across the line"),
+    "BS2": (CORE, BS, "if (lazy(index) || behindIndentedCode[index - first] || interrupting(index)) return false;", "if (behindIndentedCode[index - first] || interrupting(index)) return false;", STAGE, "clean although the parser read the line as lazy"),
+    "BS3": (CORE, BS, "if (lazy(index) || behindIndentedCode[index - first] || interrupting(index)) return false;", "if (lazy(index) || interrupting(index)) return false;", STAGE, "clean behind indented code"),
+    "BS4": (CORE, BS, "if (lazy(index) || behindIndentedCode[index - first] || interrupting(index)) return false;", "if (lazy(index) || behindIndentedCode[index - first]) return false;", STAGE, "clean although the line interrupts a paragraph with a container"),
+    "BS5": (CORE, BS, "state.markers >= state.quotes", "true", STAGE, "clean although its markers do not open its quotes again"),
+    "BS6": (CORE, BS, "state.lists <= 1 &&", "", STAGE, "clean in two lists"),
+    "BS7": (CORE, BS, "return state.footnotes === 0 && ", "return ", STAGE, "clean in a footnote"),
+    "BS8": (CORE, BS, "(state.lists === 0 || (state.itemOfOpen && !state.listBeginsHere))", "true", STAGE, "clean in a list whose item it does not begin"),
+    # A cut by a replay.
+    "BS9": (CORE, BS, '        if (lazy(index) && open?.type !== "content") continue;\n', "", STAGE, "a lazy line cut where no paragraph goes on"),
+    "BS10": (CORE, BS, "return quoteMarks(delimiter) === quotes ? first + delimiter : null;", "return first;", STAGE, "a table replayed without its delimiter row"),
+    "BS11": (CORE, BS, 'if (leaf.type === "codeFenced" || leaf.type === "htmlFlow") return first;', 'if (leaf.type === "codeFenced" || leaf.type === "htmlFlow") return "";', STAGE, "a fence or HTML not replayed"),
+    "BS12": (CORE, BS, "return mayDelimitOrUnderline(between) ? null : first + between;", "return mayDelimitOrUnderline(between) ? null : first;", STAGE, "a paragraph replayed without the line before the cut"),
+    "BS13": (CORE, BS, "return mayDelimitOrUnderline(between) ? null : first + between;", "return mayDelimitOrUnderline(between) ? null : between;", STAGE, "a paragraph replayed without its first line"),
+    "BS14": (CORE, BS, 'replay += `${prefix}x\\n${prefix.replace(/[^>\\t ]/g, " ").trimEnd()}\\n`;', "replay += `${prefix}x\\n`;", STAGE, "an item replayed without the blank line behind its word"),
+    "BS15": (CORE, BS, 'replay += `${prefix}x\\n${prefix.replace(/[^>\\t ]/g, " ").trimEnd()}\\n`;', "replay += \"\";", STAGE, "an item not replayed"),
+    "BS16": (CORE, BS, "    if (opened[k].line === leafLine) continue;\n", "", STAGE, "a leaf on its item's first line replayed behind a second opener"),
+    "BS17": (CORE, BS, "    if (k + 1 < opened.length && opened[k + 1].line === opened[k].line) continue;\n", "", STAGE, "items opened on one line replayed once each"),
+    "BS18": (CORE, BS, "const front = first > 0 ? unclosed + replay : replay;", "const front = replay;", STAGE, "a window behind an unclosed `---` read without it"),
+    "BS19": (CORE, BS, '        if (open?.type === "table" && ', '        if (false && open?.type === "table" && ', STAGE, "a table cut at its header or delimiter row"),
+    "BS20": (CORE, BS, '        if (open?.type === "content" && open.from >= start && ', '        if (false && open?.type === "content" && open.from >= start && ', STAGE, "a paragraph replayed whose first line interrupted, or stood behind indented code"),
+    "BS21": (CORE, BS, "    if (opened[k].empty) {", "    if (false) {", STAGE, "an item begun on an empty line replayed with a word"),
+    "BS22": (CORE, BS, "const contentAt = blanksAfter(text, item.to);", "const contentAt = item.to;", STAGE, "an item replayed without the blanks behind its marker"),
+    "BS23": (CORE, BS, "prefix.replace(/[^>\\t ]/g, \" \")", "prefix.replace(/[^>]/g, \" \")", STAGE, "the blank line of a replay with its tabs made blanks"),
+    "BS24": (CORE, BS, "    if (open) behind[index - first] = 1;\n    if (!isBlankLine(line)) open = false;", "    if (isBlankLine(line)) continue;\n    if (open) behind[index - first] = 1;\n    open = false;", STAGE, "the blank lines behind indented code taken for clean"),
+    "BS26": (CORE, BS, "const MIN_WINDOW_LINES = 5;", "const MIN_WINDOW_LINES = 1;", STAGE, "a window over its share ends behind its first line: none to cut at"),
+    "BS27": (CORE, BS, "const MIN_WINDOW_LINES = 5;", "const MIN_WINDOW_LINES = 4;", STAGE, "a window too short for a cut and its three lines ahead"),
+    "Q1": (CORE, BS, "  if (text.charCodeAt(at) === 0x3c) return -1;\n", "", STAGE, "a line of thousands of attributes of an open tag read with its blanks as `x`"),
+    "Q2": (CORE, BS, "  if (rule) return -1;\n", "", STAGE, "a thematic break or a delimiter row of thousands read with its blanks as `x`"),
+    "Q3": (CORE, BS, "const QUIET_KEPT = 7;", "const QUIET_KEPT = 6;", STAGE, "the blank of a heading's opening `###### ` read as `x`"),
+    "Q4": (CORE, BS, "      let end = to;\n      while (end > quiet && (text.charCodeAt(end - 1) === 0x20 || text.charCodeAt(end - 1) === 0x09)) end--;\n", "      const end = to;\n", STAGE, "the blanks at a line's end read as `x`: a cell behind a row's last pipe"),
+    "Q5": (CORE, BS, "  const quiet = Number.isFinite(most) ? quieted : (slice: string) => slice;", "  const quiet = (slice: string) => slice;", ["test/note-budget-found.test.ts"], "no line stood in: a window of a line of thousands of words over its bound"),
+    "BS28": (CORE, BS, "      if (text.charCodeAt(lineStarts[index]) === 0xfeff) return false;\n", "", STAGE, "a line that begins with U+FEFF taken for clean: read from there, the parser drops it"),
+    "BS29": (CORE, BS, "  if (quotesOpenedBy(first) !== quotes) return null;", "  if (quoteMarks(first) !== quotes) return null;", STAGE, "a leaf's first line counted its quotes to the first list marker: a table deep in items never cut"),
+    "BS30": (CORE, BS, "const REJECTIONS_A_WINDOW = 32;", "const REJECTIONS_A_WINDOW = 1e9;", ["test/inline-parse-budget.test.ts::where a reader would not expect one"], "a window that tries every cut its check turns down: quadratic"),
+    "BS25": (CORE, BS, "const ok = again !== null && sameFrom(lineStarts[cut], checkTokens, again.tokens, leaf) && sameLines(cut, again);", "const ok = true;", STAGE, "the parser's check off: survives where every rule is exact"),
+    # The note's budget over the parser's blocks (`inlineParseBudget.ts`).
+    "T1": (CORE, IB, "  if (behind(again, from) === behind(read, 0)) return ranTo;", "  if (behind(again, from) === behind(read, 0)) return end;", ["test/inline-parse-budget.test.ts"], "a line a table read as written takes into its paragraph left out of the run"),
+    "T2": (CORE, IB, "  const cost = BLOCK_STAGE_COST * Math.max(1, noteBudget / NOTE_BUDGET);", "  const cost = BLOCK_STAGE_COST * (noteBudget / NOTE_BUDGET);", ["test/note-budget-pieces.test.ts"], "the block stage's windows shrunk with a smaller note budget"),
+    # The bound under which the block stage does not run (`mayReachABudget`).
+    "G1": (CORE, IB, "      closing++;\n      special++;", "      closing++;", ["test/budget-reach-bound.test.ts"], "a `]` adds nothing to the bound of a run's cost"),
+    "G2": (CORE, IB, "  return most > (held ? noteBudget * (1 - NOTE_HYSTERESIS) : noteBudget);", "  return false;", ["test/budget-reach-bound.test.ts"], "no note reaches the note's budget by the bound"),
+    "G3": (CORE, IB, "    if (code === 0x0d && text.charCodeAt(at + 1) === 0x0a) continue;\n", "", ["test/budget-reach-bound.test.ts"], "`\\r\\n` ends two lines, the second blank: a run cut at every line"),
+    "G4": (CORE, IB, "  if (reading.tables && /[|:][ \\t]*-|-[ \\t]*[|:]/.test(text)) return true;\n", "", ["test/budget-reach-bound.test.ts"], "a table does not reach the bound"),
+    "G5": (CORE, IB, "    most += W.block + (isBlank(line.text) ? code : Math.max(code, W.heading + noteLineCost(text, line.from, line.to)));", "    most += isBlank(line.text) ? 0 : noteLineCost(text, line.from, line.to);", ["test/budget-reach-bound.test.ts"], "a line weighed as text alone, not as the dearest kind it can be"),
+    # S-3: what a part not read may name.
+    "S3a": (CORE, LR, '      if (next === ":" && footnoteLabelEndsAt(stretch, at)) continue;\n', "", ["test/link-rewrite.test.ts"], "a footnote's definition gives a destination"),
+    "S3b": (CORE, WS, "    if (target <= LONGEST_LINK_TARGET) shapes.push(", "    if (target >= 0) shapes.push(", ["test/wiki-link-syntax.test.ts"], "every shape cut out, however long (quadratic)"),
+    "S3c": (CORE, WS, "    else if (code === VERTICAL_BAR) bar = i > from && text.charCodeAt(i - 1) === BACKSLASH_CODE ? i - 1 : i;", "    else if (code === VERTICAL_BAR) bar = i;", ["test/wiki-link-syntax.test.ts"], "a bar behind a backslash ends the target behind the backslash"),
+    "S3d": (CORE, LR, "const DESTINATIONS_A_PARSE = 200;", "const DESTINATIONS_A_PARSE = 1e9;", ["test/note-budget-found.test.ts"], "every destination of a part not read in one parse"),
+    # S-4: pictures of a mail in a part not read.
+    "S4a": (UI, "src/lib/remoteImages.ts", "        if (!literal(at) && !kept.has(at)) removeBang(at);", "        if (!literal(at) && false) removeBang(at);", ["src/lib/remoteImages.test.ts"], "no picture of a part not read made harmless"),
+    "S4b": (UI, "src/lib/remoteImages.ts", "        if (!literal(at) && !kept.has(at)) removeBang(at);", "        if (!literal(at)) removeBang(at);", ["src/lib/remoteImages.test.ts"], "a picture shown harmless made a link as well"),
+    # M-2: links of rows in code.
+    "M2": (CORE, MP, '      if (next && !next.children && next.type !== "text") return null;\n', "", ["test/note-budget-fences.test.ts"], "a row's link in code joins the tree"),
+    # The weights (from round five's mut5.py).
+    "W5": (CORE, IB, "    if (weighsBlock) weight += W.block;", "    if (block.weight === 0) weight += W.block;", ["test/note-budget.test.ts"], "a block weighed where the budget may cut one, not where the parser reads one"),
+    "W4": (CORE, IB, "export const NOTE_ROW_WIKI_WEIGHT = 100;", "export const NOTE_ROW_WIKI_WEIGHT = 30;", ["test/note-budget-found.test.ts::many wiki links a row"], "a row's wiki links weighed as fitted to three a row"),
+    "D3": (CORE, LR, "const escaped = destinations.filter(({ raw }) => /[\\\\&<]/.test(raw));\n  for (const { at, raw } of destinations) if (!/[\\\\&<]/.test(raw)) take(at, raw);", "const escaped: typeof destinations = [];\n  for (const { at, raw } of destinations) take(at, raw);", ["test/link-rewrite.test.ts"], "every destination read as written"),
+    "D4": (CORE, LR, "const at = group[(node.position.start.line - 1) / 2]?.at;", "const at = group[(node.position.start.line + 1) / 2]?.at;", ["test/link-rewrite.test.ts"], "a parsed destination given the place of another"),
+}
+
+# The tests of packages/ui run from the desktop app, which holds them.
+RUNS_FROM = {CORE: CORE, UI: DESKTOP}
+
+
+def run(mid: str) -> None:
+    root, path, old, new, tests, what = M[mid]
+    target = root / path
+    original = target.read_bytes()
+    source = original.decode()
+    if source.count(old) != 1:
+        print(f"{mid}: PATTERN {source.count(old)} times ({what})", flush=True)
+        return
+    restore = lambda *_: target.write_bytes(original)
+    previous = signal.signal(signal.SIGINT, lambda *_: (restore(), sys.exit(130)))
+    results = []
+    try:
+        target.write_text(source.replace(old, new))
+        for test in tests:
+            file, _, name = test.partition("::")
+            cmd = ["npx", "vitest", "run", file, "--bail=1"] + (["-t", name] if name else [])
+            p = subprocess.run(cmd, cwd=RUNS_FROM[root], capture_output=True, text=True, timeout=1500)
+            out = re.sub(r"\x1b\[[0-9;]*m", "", p.stdout + p.stderr)
+            m = re.search(r"Tests\s+(.*)", out)
+            results.append(f"{test}: {'RED' if p.returncode else 'green'} ({m.group(1).strip() if m else out[-160:].strip()})")
+            if p.returncode:
+                break
+    except subprocess.TimeoutExpired:
+        results.append("TIMEOUT")
+    finally:
+        restore()
+        signal.signal(signal.SIGINT, previous)
+    same = target.read_bytes() == original
+    print(f"{mid}: {' | '.join(results)} | restored={same} | {what}", flush=True)
+
+
+for mid in sys.argv[1:] or list(M):
+    run(mid)

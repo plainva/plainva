@@ -162,17 +162,16 @@ for (const [shell, budget] of SHELLS) {
       }, 300 * SECONDS);
     }
 
-    it("a quote is read again once split into several quotes by empty lines; on the phone a line `>` does not split it", () => {
+    it("a quote is read again once split by empty lines, or by lines `>`", () => {
       expect.hasAssertions();
-      // The handbook named blank lines as what helps a long quote (review of L14, 2026-11-26, M5): a line `>` is a
-      // blank line inside the quote, and the quote stays one paragraph too heavy for a piece; only a wholly empty line
-      // splits it into several quotes.
+      // The handbook names blank lines as what helps a long quote (review of L14, 2026-11-26, M5). A line `>` is a blank
+      // line inside the quote: each paragraph behind one is a piece the parser reads alone as in the note (its quote
+      // marker opens the quote again, `blockStage.ts`), on the phone as well, and so is each quote behind an empty line.
       setNoteBudget(budget);
       const quote = (n: number, every: number) => Array.from({ length: n }, (_, i) => `> quoted ${i} [[Target]] words${i % every === every - 1 ? "\n>" : ""}`).join("\n");
       const n = Math.ceil(fewest((k) => `# Big\n\n${quote(k, 1e9)}\n`, (text) => readAsTextParts(text).unread.length > 0) * 1.1);
-      // On the phone a line `>` does not help (on the desktop, whose pieces may weigh four times as much, the quote's
-      // paragraphs then fit a piece).
-      if (shell === "phone") expect(readAsTextParts(`# Big\n\n${quote(n, 100)}\n`).unread.length, "split by lines `>`").toBeGreaterThan(0);
+      expect(readAsTextParts(`# Big\n\n${quote(n, 1e9)}\n`).unread.length, "one paragraph").toBeGreaterThan(0);
+      expect(readAsTextParts(`# Big\n\n${quote(n, 100)}\n`).unread, "split by lines `>`").toEqual([]);
       expect(readAsTextParts(`# Big\n\n${quote(n, 100).replace(/\n>\n/g, "\n\n")}\n`).unread, "split by empty lines").toEqual([]);
     }, 300 * SECONDS);
 

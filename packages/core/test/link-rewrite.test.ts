@@ -653,6 +653,14 @@ describe("unreadLinksTo: what a part not read may name", () => {
     for (const text of ["[t](Note%20\\(1\\).md)", "[t](<Note \\(1\\).md>)", "[t](NoTE%20%28%31%29.MD \"ti\")", "[t](./Note&#32;%28%31&#41;)", "[t](<%4eote (1)>)"]) {
       expect(unreadLinksTo(text, whole(text), named("note (1)")), text).toBe(1);
     }
+    // Across a line end of every kind the parser reads: `\n`, `\r\n`, and a `\r` alone (old Mac files).
+    for (const end of ["\n", "\r\n", "\r"]) {
+      for (const text of [`> [t](${end}> a.md)`, `> [t](${end}> <a.md>)`, `[r]:${end}  a.md`, `> [t${end}> x](a.md)`]) {
+        expect(unreadLinksTo(text, whole(text), named("a")), JSON.stringify(text)).toBe(1);
+      }
+      const broken = `[t](<a${end}.md>)`;
+      expect(unreadLinksTo(broken, whole(broken), named("a")), JSON.stringify(end)).toBe(0);
+    }
     expect(unreadLinksTo("[t](G%72&ouml;%C3%9Fe&#32;%78.md)", whole("x"), named("größe x"))).toBe(0);
     const entity = "[t](G%72&ouml;%C3%9Fe&#32;%78.md)";
     expect(unreadLinksTo(entity, whole(entity), named("größe x"))).toBe(1);

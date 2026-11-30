@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vitest";
+import { lineStartsOf, readNoteBlocks } from "../src/blockStage.ts";
+import { mixedNote, NOTE, READER, rng, windowsAgainstWhole } from "../scripts/perf/blockStageNotes.ts";
+import { NOTE_FORMS } from "../scripts/perf/note-budget.ts";
+import { shapeTable } from "../scripts/perf/table-budget.ts";
+
+/**
+ * The block stage reads a note in windows, which it cuts and opens again by
+ * rules of its own (`blockStage.ts`). Those rules are the one thing there that
+ * is not the parser: each is held to the note read in one window. For random
+ * notes — every block of the budget's tests and of the review's comparison,
+ * in containers drawn freely one into the other (a quote in an item in a
+ * quote, a footnote with a list, fences and HTML at every depth, tabs, lazy
+ * lines anywhere; `blockStageNotes.ts`) — the windows give the same leaves,
+ * the same item starts and the same facts of every line as the whole note.
+ * The windows are kept to a few lines, so that each note is cut hundreds of
+ * times, and to the product's on the forms of the budget's calibration. The
+ * performance workflow searches on with a new seed each run
+ * (`block-stage-search.ts`).
+ */
+
+describe("the block stage: windows against the note read whole", () => {
+  for (const lines of [2, 3, 5, 8]) {
+    it(`gives the leaves and line facts of the whole note, in windows of ${lines} lines`, () => {
+      expect.hasAssertions();
+      const r = rng(4242 + lines);
+      const found: string[] = [];
+      for (let k = 0; k < 150; k++) {
+        const text = mixedNote(r);
+        const diff = windowsAgainstWhole(text, r() < 0.25 ? READER : NOTE, { lines, cost: Number.POSITIVE_INFINITY });
+        if (diff) found.push(`note ${k}: ${diff}`);
+      }
+      expect(found.slice(0, 3)).toEqual([]);
+    }, 300_000);
+  }
+
+  // The structures no window holds, which `main` reads no further either: a single line of hundreds of kilobytes, a
+  // paragraph whose every line is lazy across dozens of quote levels (`blockStage.ts`, and the review's answer to the
+  // draft of 29.11.).
+  const NAMED = new Set(["quotedepth", "sentences", "xwords"]);
+  /** A form's note of 2 500 units, or as many as stay under 1.5 MB: read in one window, a note of dense tables holds gigabytes. */
+  const sized = (make: (n: number) => string): string => {
+    let n = 2_500;
+    let text = `---\ntitle: T\n---\n\n# Title\n\n${make(n)}\n`;
+    while (text.length > 1_500_000 && n > 10) text = `---\ntitle: T\n---\n\n# Title\n\n${make((n = Math.floor(n / 2)))}\n`;
+    return text;
+  };
+
+  it("gives them in the product's windows, on the forms of the budget's calibration, and reads every form to its end", () => {
+    expect.hasAssertions();
+    const found: string[] = [];
+    // The product's windows, and windows held to a twentieth of what they may hold: replays then run through many
+    // windows of a list item, a footnote and a quote, and a rule that loses what it opened ends the reading early.
+    for (const cost of [undefined, 1_600_000]) {
+      for (const [form, make] of Object.entries(NOTE_FORMS)) {
+        const text = sized(make);
+        const diff = windowsAgainstWhole(text, NOTE, cost === undefined ? {} : { cost });
+        if (diff) found.push(`${form} (${cost ?? "product"}): ${diff}`);
+        const readTo = readNoteBlocks(text, lineStartsOf(text), NOTE, cost === undefined ? {} : { cost }).readTo;
+        if (readTo < text.length && !NAMED.has(form)) found.push(`${form} (${cost ?? "product"}): read to ${readTo} of ${text.length}`);
+      }
+    }
+    expect(found).toEqual([]);
+  }, 900_000);
+
+  it("reads a line of thousands of words as written, whatever it stands in and however it begins", () => {
+    expect.hasAssertions();
+    // Under a bound the stage reads the blanks of such a line as `x` (`quietFrom`); the note read in one window without
+    // a bound reads them as written. Every start a block hangs on, in every container, and the lines around it.
+    const words = (n: number) => Array.from({ length: n }, (_, i) => (i % 97 === 0 ? "[[A]]" : i % 89 === 0 ? "a|b" : "word")).join(" ");
+    const long = words(2_500);
+    const starts = ["", "- ", "* ", "1. ", "12) ", "- [ ] ", "> ", "> > ", "> - ", "- > ", "    ", "  ", "\t", "# ", "### ", "###### ", "> ###### ", "#nospace ", "```js ", "~~~ ", "| ", "a | ", "|x| ", "*em* ", "**", "_ _ ", "- - ", "= ", "-- x ", "1.x ", "-x ", "\\[ ", "& ", "<", "<div ", "[^1]: ", "[d]: ", "[[A]] "];
+    const after = ["", "  ", "\t", " |", " ---", " ```", " -->", " </pre>", " ?>", " ]]>"];
+    const around = ["para [[A]]", "- item", "> quote", "```", "| a | b |\n|---|---|", "<!--", "<pre>", "    code", "", "---", "===", "|---|---|", "1. one\n   ```"];
+    const r = rng(2525);
+    const found: string[] = [];
+    for (let k = 0; k < 400; k++) {
+      const pick = <T,>(list: readonly T[]) => list[Math.floor(r() * list.length)];
+      // Lines a block hangs on as a whole: a thematic break and a delimiter row of thousands, an open tag of thousands of
+      // attributes, a header row whose last cell ends in blanks.
+      const specials = [`${"_ ".repeat(2_500)}`, `| ${"h | ".repeat(2_500)}\n| ${"--- | ".repeat(2_500)}`, `<x${' a="1"'.repeat(2_500)}>`, `| ${long} |   \n|---|`, `> | ${long} |  \n> |---|`];
+      const line = r() < 0.25 ? pick(specials) : `${pick(starts)}${long}${pick(after)}`;
+      const text = `# T\n\n${pick(around)}\n${r() < 0.5 ? "\n" : ""}${line}\n${r() < 0.5 ? "\n" : ""}${pick(around)}\n${pick(around)}\n\n${mixedNote(r)}\n`;
+      const diff = windowsAgainstWhole(text, r() < 0.25 ? READER : NOTE, { lines: 3 + Math.floor(r() * 6), cost: 32_000_000 });
+      if (diff) found.push(`note ${k}: ${JSON.stringify(text.slice(0, 120))}: ${diff}`);
+    }
+    expect(found.slice(0, 3)).toEqual([]);
+  }, 600_000);
+
+  it("reads a table six items and quotes deep to its end, in the product's windows", () => {
+    expect.hasAssertions();
+    // The table budget's hunt of seed 956860: a note of one table whose header line opens its items and quotes in turn
+    // (`> - > - > - | h |`). Its quotes counted to the first list marker only, no line of it was cut, and the window
+    // reached its bound: the whole note was read as written.
+    for (const [name, rows] of [["gen:956860:11", 961], ["gen:956860:30", 58], ["gen:956860:100", 1796]] as const) {
+      const text = shapeTable(name, rows);
+      expect(readNoteBlocks(text, lineStartsOf(text), NOTE, {}).readTo, name).toBe(text.length);
+      expect(windowsAgainstWhole(text, NOTE, {}), name).toBeNull();
+    }
+  }, 300_000);
+
+  it("reads on behind a line that a reading holds alone and a window of the product's does not", () => {
+    expect.hasAssertions();
+    // A line of 232 KB of words between short paragraphs and lists (the performance workflow's note `gen:936455:27`):
+    // a window that began on it held that line alone, had no line to be cut at, and the reading ended in front of it —
+    // the rest of the note one part, read as text.
+    const words = "x ".repeat(116_000);
+    for (const around of ["para [[A]]", "[[[[[[[[", "- item [[B]]\n  - [x] done", "> quote [[C]]"]) {
+      const text = `# T\n\n${around}\n\n${words}\n\n${around}\n\n${around}\n\n${words}\n${around}\n\nlast [[D]]\n`;
+      const read = readNoteBlocks(text, lineStartsOf(text), NOTE, {});
+      expect(read.readTo, around).toBe(text.length);
+      expect(windowsAgainstWhole(text, NOTE, {}), around).toBeNull();
+    }
+  }, 300_000);
+});

@@ -1,5 +1,5 @@
 {
-  "measured": "2026-11-25, branch feature/l14-note-memory against main 07d3ee30a (the note's budget off, its own paragraph and table budgets kept): main = the most units the shell's readers of main read under the heap, or the most main reads formatted where its paragraph budget reads the form as text before; branch = the most units the note's budget reads with no block as text; ratio = main / branch",
+  "measured": "2026-11-25, branch feature/l14-note-memory against main 07d3ee30a (the note's budget off, its own paragraph and table budgets kept): main = the most units the shell's readers of main read under the heap, or the most main reads formatted where its paragraph budget reads the form as text before; branch = the most units the note's budget reads with no block as text; ratio = main / branch; 2026-11-30: the thresholds of the parser's block boundaries (L14, round six) — on the phone tablewiki and the new forms tablewiki10 and tablecols20 (main measured), on the desktop footdefs, mailthread and tablewiki (main as measured, the safe side at 1.13 kept), tablewiki10 and tablecols20 on their safe side at 1.13",
   "shells": {
     "phone": {
       "heap": 128,
@@ -277,8 +277,8 @@
         },
         "tablewiki": {
           "main": 62101,
-          "branch": 47887,
-          "ratio": 1.3
+          "branch": 34425,
+          "ratio": 1.8
         },
         "tablewww": {
           "main": 32901,
@@ -289,6 +289,16 @@
           "main": 33146,
           "branch": 21429,
           "ratio": 1.55
+        },
+        "tablewiki10": {
+          "main": 33610,
+          "branch": 17270,
+          "ratio": 1.95
+        },
+        "tablecols20": {
+          "main": 16512,
+          "branch": 9971,
+          "ratio": 1.66
         }
       }
     },
@@ -559,7 +569,7 @@
         },
         "footdefs": {
           "main": 265879,
-          "branch": 235291,
+          "branch": 20054,
           "ratio": 1.13,
           "lowerBound": true
         },
@@ -583,7 +593,7 @@
         },
         "mailthread": {
           "main": 37011,
-          "branch": 32753,
+          "branch": 32292,
           "ratio": 1.13,
           "lowerBound": true
         },
@@ -611,7 +621,7 @@
         },
         "tablewiki": {
           "main": 216224,
-          "branch": 191349,
+          "branch": 137628,
           "ratio": 1.13,
           "lowerBound": true
         },
@@ -624,6 +634,18 @@
         "tablemail": {
           "main": 96846,
           "branch": 85704,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "tablewiki10": {
+          "main": 78050,
+          "branch": 69070,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "tablecols20": {
+          "main": 45063,
+          "branch": 39878,
           "ratio": 1.13,
           "lowerBound": true
         }

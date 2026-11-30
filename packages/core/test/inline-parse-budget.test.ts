@@ -494,9 +494,11 @@ describe("where a table ends", () => {
     for (const row of ["", "    a | b", "> q | y", "# h | x", "- x | y", "-", "1.", "2. a | b", "***", "```", "~~~ | b", "[^1]: a | b", "<div>|", "<!-- c | b", "<divx>"]) {
       expect(rowsOf(`| h | h |\n|---|---|\n| a | b |\n${row}\n| z | z |\n`), JSON.stringify(row)).toBe(2);
     }
-    // A table over the budget behind such a line is weighed from its own header.
+    // Behind a list item the rows of a second table go on with the item's paragraph, lazily: the parser reads no table
+    // there, and no budget weighs one (the budget's blocks are the parser's, `blockStage.ts`).
     const behind = `| h |\n|---|\n- x\n${over("a")}`;
-    expect(overBudgetInlineRanges(behind)).toEqual([{ from: behind.indexOf("| h |", 4), to: behind.length - 1, table: true }]);
+    expect(tablesOf(parseMarkdownTree(behind))).toHaveLength(1);
+    expect(overBudgetInlineRanges(behind)).toEqual([]);
   });
 
   it("weighs a table the parser reads where a reader would not expect one", () => {
@@ -517,7 +519,8 @@ describe("where a table ends", () => {
       expect(small.length, before).toBe(1);
       // The header, the delimiter and both rows.
       expect(small[0][1] - small[0][0], before).toBe(3);
-      const ranges = overBudgetInlineRanges(text);
+      // In linear time: a replay of the table that never reads as the note was once tried at each of its rows (37 s).
+      const ranges = within(10 * SECONDS, () => overBudgetInlineRanges(text));
       expect(ranges.length, before).toBeGreaterThan(0);
       expect(ranges[ranges.length - 1].to, before).toBe(text.length - 1);
       expect(typesOf(parseMarkdownTree(text)), before).not.toContain("table");

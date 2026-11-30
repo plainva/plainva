@@ -814,14 +814,14 @@ const DESTINATIONS_A_PARSE = 200;
 function rawDestinationAt(text: string, at: number): string | null {
   let i = at;
   while (text[i] === " " || text[i] === "\t") i++;
-  if (text[i] === "\r") i++;
-  if (text[i] === "\n") {
-    i++;
+  // One line end — `\n`, `\r\n` or a `\r` alone, as the parser reads them — and the markers of the next line's start.
+  if (text[i] === "\r" || text[i] === "\n") {
+    i += text[i] === "\r" && text[i + 1] === "\n" ? 2 : 1;
     while (i < text.length && /[ \t>]/.test(text[i])) i++;
   }
   const start = i;
   if (text[i] === "<") {
-    for (i++; i < text.length && text[i] !== "\n" && text[i] !== "<"; i++) {
+    for (i++; i < text.length && text[i] !== "\n" && text[i] !== "\r" && text[i] !== "<"; i++) {
       if (text[i] === "\\") i++;
       else if (text[i] === ">") return text.slice(start, i + 1);
     }

@@ -139,10 +139,12 @@ describe("what of a note is read as text (L14)", () => {
     expect.hasAssertions();
     const items = (n: number, tag: string) => Array.from({ length: n }, (_, i) => `- item ${tag}${i} [[Note ${i}]]`).join("\n");
     let n = 500;
-    while (!readAsTextParts(`# T\n\n${items(n, "a")}\n\n${items(n, "b")}\n`).ranges.some((range) => range.block)) n += 100;
-    const two = (extra: string) => `# T\n\n${items(n, "a")}\n\n${items(n, "b").replace("- item b7 ", `- item b7 ${extra}`)}\n`;
+    // A paragraph between the two lists: behind a blank line alone, an item goes on with the list before it, and the
+    // parser reads one list — one block of the budget.
+    while (!readAsTextParts(`# T\n\n${items(n, "a")}\n\nbetween\n\n${items(n, "b")}\n`).ranges.some((range) => range.block)) n += 100;
+    const two = (extra: string) => `# T\n\n${items(n, "a")}\n\nbetween\n\n${items(n, "b").replace("- item b7 ", `- item b7 ${extra}`)}\n`;
     const chosen = (text: string, previous?: ReturnType<typeof readAsTextParts>["ranges"]) =>
-      // Each block's beginning and length: two blocks with only a blank line between them are one range (both lists end alike).
+      // Each block's beginning and length (both lists end alike).
       readAsTextParts(text, undefined, previous).ranges.filter((range) => range.block).map((range) => `${text.slice(range.from, range.from + 9)}… ${range.to - range.from}`);
     const first = readAsTextParts(two(""));
     const typed = two("[[x]] [[y]] [[z]] ");

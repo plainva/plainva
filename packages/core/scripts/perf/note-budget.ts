@@ -195,6 +195,10 @@ export const NOTE_FORMS: Record<string, (n: number) => string> = {
   tablewiki: (n) => tableOfRows(n, "[[A]] [[A]] [[A]]"),
   tablewww: (n) => tableOfRows(n, "www.x.com www.x.com www.x.com"),
   tablemail: (n) => tableOfRows(n, "a@b.co a@b.co a@b.co"),
+  // Rows of ten wiki links, and of twenty columns of one each (review of L14, round five: at the edge of the weights
+  // fitted to three links a row, a rename ran the phone out of 128 MB, and the index as well for twenty columns).
+  tablewiki10: (n) => tableOfRows(n, Array.from({ length: 10 }, () => "[[A]]").join(" ")),
+  tablecols20: (n) => `|${" h |".repeat(20)}\n|${"---|".repeat(20)}\n${Array.from({ length: n }, (_, i) => `| p${i} [[A]] |${" [[A]] |".repeat(19)}`).join("\n")}`,
 };
 
 /** One table of `n` rows of two cells, the first with `cells` between a number and a word. */
@@ -206,7 +210,7 @@ function tableOfRows(n: number, cells: string): string {
  * The forms added after the hunt's notes `gen:<seed>:<k>` were first named: such a note is drawn from the forms before
  * them, so that a note the hunt once found stays the same note; the hunt draws from every form (`mix:<seed>:<k>`).
  */
-const LATER_FORMS = new Set(["quotedepth", "mailthread", "shortlinks", "refslinked", "bracketparas", "tablemd", "tablewiki", "tablewww", "tablemail"]);
+const LATER_FORMS = new Set(["quotedepth", "mailthread", "shortlinks", "refslinked", "bracketparas", "tablemd", "tablewiki", "tablewww", "tablemail", "tablewiki10", "tablecols20"]);
 
 const wrap = (body: string) => `---\ntitle: T\n---\n\n# Title\n\n${body}\n`;
 

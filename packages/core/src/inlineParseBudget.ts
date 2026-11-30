@@ -50,6 +50,7 @@
 
 import { frontmatterSpan, opensUnclosedProperties } from "./frontmatter-block.js";
 import { readerWikiLink, readerWikiLinkLead } from "./readerWikiLink.js";
+import { BLOCK_STAGE_COST, LEAF_ATX_HEADING, LEAF_FENCED_CODE, LEAF_PARAGRAPH, LEAF_SETEXT_HEADING, LEAF_TABLE, LEAF_TABLE_ROW, LINE_BLOCK_START, LINE_PIECE_START, readNoteBlocks, type NoteBlocks } from "./blockStage.js";
 
 /** The most `inlineParseCost` a stretch may have and still be parsed as Markdown. */
 export const INLINE_PARSE_BUDGET = 15_000_000;
@@ -256,80 +257,6 @@ function fenceOpening(line: string): Fence | null {
   return { marker, length, indent };
 }
 
-/** Whether `line` closes `fence`: at most three blanks, the same character at least as often, then only blanks. */
-function closesFence(line: string, fence: Fence): boolean {
-  if (indentOf(line) > 3) return false;
-  const start = textStart(line);
-  let end = start;
-  while (line[end] === fence.marker) end++;
-  return end - start >= fence.length && isBlank(line.slice(end));
-}
-
-/**
- * The line behind its block quote markers, each `>` with at most three blanks
- * before it and one after it — four blanks make indented code, or text that
- * continues a paragraph.
- */
-function peelQuotes(line: string): { depth: number; content: string } {
-  let at = 0;
-  let depth = 0;
-  for (;;) {
-    let k = at;
-    let blanks = 0;
-    while (line[k] === " " && blanks < 4) {
-      k++;
-      blanks++;
-    }
-    if (blanks > 3 || line[k] !== ">") return { depth, content: line.slice(at) };
-    k++;
-    if (line[k] === " " || line.charCodeAt(k) === 0x09) k++;
-    at = k;
-    depth++;
-  }
-}
-
-/** A list item's first line: where its marker stands, whether it is ordered and with which number, where its content starts. */
-interface ItemStart {
-  indent: number;
-  ordered: boolean;
-  first: boolean;
-  content: number;
-}
-
-/**
- * The list item a line opens, with something written behind the marker (an
- * empty item opens nothing inside a paragraph). Columns as CommonMark counts
- * them: content begins behind the marker and up to four blanks, and behind
- * one blank where five or more follow (then the content is indented code).
- */
-function itemStart(line: string): ItemStart | null {
-  const indent = indentOf(line);
-  let at = textStart(line);
-  let ordered = false;
-  let first = false;
-  const ch = line[at];
-  if (ch === "-" || ch === "+" || ch === "*") {
-    at++;
-  } else if (ch !== undefined && ch >= "0" && ch <= "9") {
-    const digits = at;
-    while (line[at] !== undefined && line[at] >= "0" && line[at] <= "9") at++;
-    if (at - digits > 9 || (line[at] !== "." && line[at] !== ")")) return null;
-    ordered = true;
-    first = Number(line.slice(digits, at)) === 1;
-    at++;
-  } else {
-    return null;
-  }
-  const markerEnd = indent + (at - textStart(line));
-  let blanks = 0;
-  while (line[at] === " " || line.charCodeAt(at) === 0x09) {
-    blanks++;
-    at++;
-  }
-  if (blanks === 0 || at >= line.length) return null;
-  return { indent, ordered, first, content: markerEnd + (blanks > 4 ? 1 : blanks) };
-}
-
 /** An ATX heading: at most three blanks, one to six `#`, then a blank or the end. */
 function isAtxHeading(line: string): boolean {
   if (indentOf(line) > 3) return false;
@@ -379,32 +306,6 @@ export function interruptsParagraph(content: string, containers = true): boolean
   if (/^(?:-[ \t]*){3,}$/.test(text) && !/^-+[ \t]*$/.test(text)) return true;
   // A footnote definition is a container of its own, and it may interrupt a paragraph (micromark's GFM footnotes).
   return containers && (text[0] === ">" || /^(?:[-+*]|1[.)])[ \t]+[^ \t]/.test(text) || /^\[\^(?:\\[^]|[^\]\\ \t])+\]:/.test(text));
-}
-
-/**
- * Whether a line behind the markers of the blocks a table stands in
- * (`exactRow`) ends the table, as the table parser reads it: a
- * blank line, indented code, a quote, a heading, a fence, a list item (empty
- * or not, numbered from anything), a thematic break, a footnote, an HTML
- * block. Every other line is a row of the table, with or without a pipe —
- * `bar` under a table is a row of one cell. Exact, not generous, in both
- * directions: a row the scan ends too early escapes the table's weight, and
- * one it reads on too far escapes the measure of the paragraph it is in. The
- * test "ends a table where the table parser ends it" holds it against the
- * parser line by line.
- */
-function endsTable(row: string, indent = indentOf(row), containers = true): boolean {
-  if (isBlank(row) || indent > 3) return true;
-  const start = textStart(row);
-  // A row that starts with a pipe or a letter starts no block: the common row is asked nothing more.
-  const first = row.charCodeAt(start);
-  if (first === 0x7c || (first >= 0x41 && first <= 0x5a) || (first >= 0x61 && first <= 0x7a)) return false;
-  const text = row.slice(start);
-  if (isAtxHeading(text) || fenceOpening(text)) return true;
-  if (/^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(text)) return true;
-  // Where the parser opens no blocks within blocks (`opensNoContainers`), a quote, a list item and a footnote are text, and rows.
-  if (containers && (text[0] === ">" || /^(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(text) || /^\[\^(?:\\[^]|[^\]\\ \t])+\]:/.test(text))) return true;
-  return opensHtmlBlock(text);
 }
 
 /**
@@ -468,71 +369,6 @@ export function tableLineStart(line: string, first: boolean, containers = true):
     return { depth, at, prefix };
   }
 }
-
-/**
- * Where a line of a table starts behind the markers of the blocks it stands
- * in (`prefix`, from `tableLineStart` on its header: -1 a quote marker, n >= 0
- * the n columns of a list item's or a footnote's content), and how far its
- * text is indented behind them, in columns as CommonMark counts them: a tab
- * to the next multiple of four, and a tab right behind a `>` gives one column
- * to the marker and the rest to the indent. `null` where the line leaves one
- * of the blocks: a quote without its marker, an item less indented than its
- * content (such a line is lazy, and a lazy line ends a table).
- */
-/** The column behind `line[at]`, standing at `column`: a tab runs to the next multiple of four. */
-function columnAfter(line: string, at: number, column: number): number {
-  return line.charCodeAt(at) === 0x09 ? column + 4 - (column % 4) : column + 1;
-}
-
-function exactRow(line: string, prefix: readonly number[]): { at: number; indent: number } | null {
-  let at = 0;
-  let column = 0;
-  // The column the content of the innermost block starts at.
-  let content = 0;
-  // Each step to the right written out (`columnAfter`), not a closure: the scan asks this of every row.
-  for (const need of prefix) {
-    if (need < 0) {
-      let blanks = 0;
-      while (line[at] === " " && blanks < 3) {
-        column = columnAfter(line, at++, column);
-        blanks++;
-      }
-      if (line[at] !== ">") return null;
-      column = columnAfter(line, at++, column);
-      content = column;
-      if (line[at] === " " || line[at] === "\t") {
-        content = column + 1;
-        column = columnAfter(line, at++, column);
-      }
-    } else {
-      // The item's content starts `need` columns behind where its marker's block began.
-      const from = content;
-      while (column < from + need && (line[at] === " " || line[at] === "\t")) column = columnAfter(line, at++, column);
-      if (column < from + need) return isBlank(line.slice(at)) ? { at, indent: 0 } : null;
-      content = from + need;
-    }
-  }
-  const start = at;
-  while (line[at] === " " || line[at] === "\t") column = columnAfter(line, at++, column);
-  return { at: start, indent: column - content };
-}
-
-/** The cells of a table line as the table parser counts them (`tableRowParts`). A header without a pipe has one: `a` over `|-` is a table. */
-function tableCells(line: string): number {
-  // A header of a lone `|` has no cell (a row of one has one): the parser reads no table there.
-  if (trimBlanks(line) === "|") return 0;
-  return tableRowParts(line, 0, line.length).cells;
-}
-
-/** `text` without the blanks and tabs at either end: the only white space Markdown's blocks know (`String.trim` also takes a no-break space, the parser does not). */
-const trimBlanks = (text: string): string => {
-  // A loop, not `/[ \t]+$/`: that pattern tries every blank of a long run against the end, in the square of the run.
-  let from = 0;
-  let to = text.length;
-  while (from < to && (text[from] === " " || text[from] === "\t")) from++;
-  while (to > from && (text[to - 1] === " " || text[to - 1] === "\t")) to--;
-  return text.slice(from, to);
-};
 
 /**
  * A table's delimiter row: cells of `-` with an optional `:` on either side.
@@ -1117,32 +953,6 @@ function partsCost(parts: TableRowParts, columns: number): number {
  */
 export const TABLE_READ_BUDGET = 6_970_000;
 
-/** An HTML block of tags (CommonMark's sixth and seventh kind): it ends at a blank line. */
-const HTML_ENDS_AT_BLANK = /$^/;
-/** An HTML block that ended on the line just read. */
-const HTML_ENDED = /^$/;
-
-/**
- * The HTML block `text` (a line behind its block markers) opens, by what ends
- * it: the line that holds the closing marker of a script, a comment, a
- * processing instruction, a declaration or CDATA — which may be the opening
- * line itself, then `HTML_ENDED` — or a blank line for a block of tags.
- * `null` for a line that opens none.
- */
-function htmlBlockOpening(text: string): RegExp | null {
-  const kinds: Array<[RegExp, RegExp, number]> = [
-    [/^<(?:script|pre|style|textarea)(?:[ \t>]|$)/i, /<\/(?:script|pre|style|textarea)>/i, 1],
-    [/^<!--/, /-->/, 4],
-    [/^<\?/, /\?>/, 2],
-    [/^<!\[CDATA\[/, /\]\]>/, 9],
-    [/^<![A-Za-z]/, />/, 2],
-  ];
-  for (const [opens, ends, from] of kinds) {
-    if (opens.test(text)) return ends.test(text.slice(from)) ? HTML_ENDED : ends;
-  }
-  return opensHtmlBlock(text) ? HTML_ENDS_AT_BLANK : null;
-}
-
 /**
  * Which parser a text is weighed for: the parsers that read a note differ in
  * what they read, and a stretch weighed for one may cost another more. The
@@ -1163,17 +973,6 @@ export interface MarkdownReading {
 export const NOTE_READING: MarkdownReading = { tables: true, properties: true };
 export const READER_READING: MarkdownReading = { tables: true, properties: false };
 export const COMMONMARK_READING: MarkdownReading = { tables: false, properties: false };
-
-/** Whether `line` may be a table's delimiter row: it holds a `-` and a `|` or a `:` (`delimiterRowCells` asks the rest). */
-const mayDelimit = (line: string): boolean => line.includes("-") && (line.includes("|") || line.includes(":"));
-
-/** Whether the last character of `line` before its blanks is one a thematic break or a heading's underline ends in. */
-function endsInRuleCharacter(line: string): boolean {
-  let at = line.length - 1;
-  while (at >= 0 && (line[at] === " " || line[at] === "\t")) at--;
-  const ch = line[at];
-  return ch === "-" || ch === "*" || ch === "_" || ch === "=";
-}
 
 /** Ranges of two readings as one: in order, overlapping ones joined, a table's flag kept. */
 export function unitedRanges(...lists: BoundedRange[][]): BoundedRange[] {
@@ -1209,36 +1008,34 @@ export interface NoteScan {
   /** The blocks read as text, in text order, blocks with only blank lines between them joined. */
   blocks: BoundedRange[];
   lines: ScanLine[];
-  /** What each line is to the note's budget (`LINE_CODE`, `LINE_BREAK`, `LINE_HEADING`, 0 for text). */
+  /** What each line is to the note's budget (`LINE_CODE`, `LINE_HEADING`, 0 for text). */
   kinds: Uint8Array;
+  /** Where a block or a piece may begin, by the parser's blocks (`LINE_BLOCK_START`, `LINE_PIECE_START` of `blockStage.ts`). */
+  facts: Uint8Array;
   /** What each line weighs to the note's budget; a table's weight stands on its header. */
   weights: Float64Array;
-  /** Whether the note has blocks within blocks (`opensNoContainers`). */
-  containers: boolean;
-  /** The first line from which the scan is not sure of the parser's blocks, or -1: nothing is cut from there on. */
-  held: number;
   /** The paragraphs over the inline budget, read as written by their own budget. */
   inline: BoundedRange[];
 }
 
-/** A line whose only block markers are `>`, each with at most one blank behind it, and no blank before its text. */
-const PLAIN_START = /^(?:>[ \t]?)*/;
-
-/** Where a line's text starts behind every blank and `>` in front of it: generous, for a table whose blocks the scan does not follow. */
-const behindMarkers = (line: string): number => {
-  let at = 0;
-  while (line[at] === " " || line[at] === "\t" || line[at] === ">") at++;
-  return at;
-};
-
 /**
- * Where a table row starts in `line` (`overBudgetInlineRanges`): exact, behind
- * the quotes of the header (`prefix`) with the indent as the parser counts
- * it; generous, behind every blank and `>`.
+ * The parser's blocks of `text` (`readNoteBlocks`), the last two texts kept:
+ * the index, the note source and the reading view of one version of a note,
+ * and a parse and the reading of its facts, read its blocks once.
  */
-function rowStart(line: string, exact: boolean, prefix: readonly number[], containers: boolean): { at: number; indent: number } | null {
-  return exact ? exactRow(line, prefix) : { at: containers ? behindMarkers(line) : textStart(line), indent: 0 };
+function noteBlocksOf(text: string, lines: readonly ScanLine[], reading: MarkdownReading): NoteBlocks {
+  // What a window of the block stage may hold grows with the note's budget: the desktop reads with four times the
+  // phone's. It never shrinks below the phone's: a smaller note budget reads more blocks as text, not fewer blocks.
+  const cost = BLOCK_STAGE_COST * Math.max(1, noteBudget / NOTE_BUDGET);
+  const key = `${reading.tables} ${reading.properties} ${cost}`;
+  const known = blocksRead.find((entry) => entry.text === text && entry.key === key);
+  if (known) return known.blocks;
+  const blocks = readNoteBlocks(text, lines.map((line) => line.from), { tables: reading.tables, properties: reading.properties }, { cost });
+  blocksRead.unshift({ text, key, blocks });
+  blocksRead.length = Math.min(blocksRead.length, 2);
+  return blocks;
 }
+const blocksRead: Array<{ text: string; key: string; blocks: NoteBlocks }> = [];
 
 /**
  * `previous`: the stretches an earlier decision on this text read as text,
@@ -1246,388 +1043,114 @@ function rowStart(line: string, exact: boolean, prefix: readonly number[], conta
  * (`NOTE_HYSTERESIS`). Every reader of facts decides from the text alone.
  *
  * The stretches of `text` a parser would spend more than the budget on:
- * paragraphs (runs of lines without a blank line, fenced code and table rows
- * left out), single table rows, and whole tables. In text order, never
- * overlapping; empty for every note a person writes. `observe` hears every
- * table and run the scan weighs, also in a text too short to reach a budget.
+ * paragraphs and headings, single table rows, whole tables, and the blocks the
+ * note's budget reads as text. In text order, never overlapping; empty for
+ * every note a person writes. `observe` hears every table and paragraph
+ * weighed, also in a text too short to reach a budget.
  *
- * A table and a paragraph are measured each by its own rule, and neither may
- * hide lines from the other: a table read where the parser reads a
- * paragraph would split the paragraph's measure, one missed would escape
- * the table's weight. Where the scan is sure of the blocks — a table at the
- * start of a line or behind quote markers only, outside a list and a
- * footnote, starting a paragraph or interrupting one in the same quote —
- * it follows the table parser exactly (`endsTable`) and the table's lines
- * leave the paragraph measure. Everywhere else (a list item, a footnote, a
- * line that may continue a paragraph lazily) it weighs a table generously,
- * over every line that could be one of its rows, and measures the same
- * lines as paragraph text as well.
+ * The blocks are the parser's own (`noteBlocksOf`): its leaves give the
+ * paragraphs, the tables with their rows, the fenced code and the headings,
+ * and where a block or a piece of one may begin. Nothing here rebuilds what
+ * the parser decides about containers, lazy lines or the end of a block.
  */
 export function overBudgetInlineRanges(text: string, observe?: InlineScanObserver, reading: MarkdownReading = NOTE_READING, previous?: readonly BoundedRange[]): BoundedRange[] {
   // Nothing in a text this short can reach the paragraph budget — but a short
   // table can reach its own: the reading view fills each row to the header's
   // columns, and 4 KB of header and rows of `|` make a million cells. A table
   // needs a delimiter row, and every delimiter row holds a `-` next to a `|` or a `:`, blanks between allowed.
-  if (!observe && text.length * text.length <= INLINE_PARSE_BUDGET && !/[|:][ \t]*-|-[ \t]*[|:]/.test(text)) return [];
+  if (!observe && !mayReachABudget(text, reading, previous)) return [];
   const ranges: BoundedRange[] = [];
   // The rows weighed in the scan before this one stay at hand; the rest go.
   rowsWeighedBefore = rowsWeighed;
   rowsWeighed = new Map();
   const lines = splitLines(text);
-  const containers = !(reading.properties && opensNoContainers(text));
-  let run: { from: number; to: number; first: number; last: number } | null = null;
-  const flush = () => {
-    if (run) {
-      observe?.run?.(run.first, run.last);
-      if (exceedsInlineParseBudget(text, run.from, run.to)) ranges.push({ from: run.from, to: run.to });
-    }
-    run = null;
-  };
-  /**
-   * The table whose header row is `lines[index]`, if one starts there: its
-   * last line, and what it weighs. A table may stand in a quote, a list item
-   * or a footnote, and may follow a paragraph line directly (it interrupts
-   * the paragraph). `exact`: its rows are the lines behind it inside the same
-   * blocks that begin no other block (`endsTable`), with or without a pipe.
-   * Otherwise its rows are every line behind it that begins no other block
-   * behind all its blanks and `>`. Over the budget its lines are read as
-   * written behind their markers, which stay as they are: the quote or list
-   * around the table stays a quote or a list.
-   */
-  const tableAt = (index: number, exact: boolean): number => {
-    if (index + 1 >= lines.length) return -1;
-    const header = lines[index];
-    const head = tableLineStart(header.text, true, containers);
-    const rest = header.text.slice(head.at);
-    const delimiter = lines[index + 1];
-    // Exact: behind the quotes of the header, the indent as the parser counts it; generous: behind every blank and `>` (`rowStart`).
-    const under = rowStart(delimiter.text, exact, head.prefix, containers);
-    if (!under) return -1;
-    const delimiterCells = under.indent > 3 ? null : delimiterRowCells(delimiter.text.slice(under.at));
-    if (exact) {
-      // A heading, a fence, an HTML block or a thematic break is no table's header, and neither is a line under one that opens a list item or the like (`- |-`).
-      // A line that may underline a heading, or an empty list item that may be text, is left to the generous reading.
-      if (endsTable(rest, indentOf(rest), containers) || /^(?:=+|-+)[ \t]*$/.test(rest) || endsTable(delimiter.text.slice(under.at), under.indent, containers) || tableCells(rest) !== delimiterCells) return -1;
-    } else {
-      // Any line may be one, read behind its block markers or with them: the parser reads `-` behind indented code as a header.
-      if (isBlank(header.text) || delimiterCells === null) return -1;
-      if (tableCells(rest) !== delimiterCells && tableCells(header.text.slice(behindMarkers(header.text))) !== delimiterCells) return -1;
-    }
-    const content: BoundedRange[] = [
-      { from: header.from + head.at, to: header.to },
-      { from: delimiter.from + under.at, to: delimiter.to },
-    ];
-    const headerParts = rememberedRowParts(text, content[0].from, content[0].to);
-    let cost = partsCost(headerParts, 0) + tableMarkerCost(header.text.slice(0, head.at));
-    // What the table weighs to the note's budget: what stays of each row once the table is resolved (`noteTableRowCost`).
-    let noteCost = noteTableRowCost(headerParts, 0, header.text.slice(0, head.at));
-    // Read row by row (over the table budget), what each row's reading finds is held to the note's end: its links.
-    let held = heldOfRow(text, content[0].from, content[0].to, headerParts);
-    const costly: BoundedRange[] = [];
-    if (exceedsInlineParseBudget(text, content[0].from, content[0].to)) costly.push(content[0]);
-    let last = index + 1;
-    for (let at = index + 2; at < lines.length; at++) {
-      const line = lines[at];
-      const start = rowStart(line.text, exact, head.prefix, containers);
-      if (!start) break;
-      const row = line.text.slice(start.at);
-      // A deeper quote, a list item, a heading, indented code and the like end the table; a line without a pipe does not.
-      if (endsTable(row, start.indent, containers)) break;
-      const range = { from: line.from + start.at, to: line.to };
-      content.push(range);
-      const parts = rememberedRowParts(text, range.from, range.to);
-      cost += partsCost(parts, delimiterCells ?? 0) + tableMarkerCost(line.text.slice(0, start.at));
-      noteCost += noteTableRowCost(parts, delimiterCells ?? 0, line.text.slice(0, start.at));
-      held += heldOfRow(text, range.from, range.to, parts);
-      if (exceedsInlineParseBudget(text, range.from, range.to)) costly.push(range);
-      last = at;
-    }
-    observe?.table?.(index, last, exact, cost);
-    // The note's budget weighs a table the scan reads exactly by its own weight; read as written, by what text costs.
-    // At most a share of its own weight (`NOTE_TABLE_SHARE`): a note of one table the table budget reads as a table
-    // is never read as text for the note's budget, whatever stands around it in a few lines.
-    if (exact) tablesRead.set(index, { last, cost: cost > TABLE_READ_BUDGET ? -1 : Math.min(noteCost, cost * NOTE_TABLE_SHARE), peak: cost, held });
-    if (cost > TABLE_READ_BUDGET) {
-      // One range where only blanks, line ends and markers that are no markup lie between two lines.
-      // Read as written, the table is a paragraph, and the lines behind it
-      // that end a table but not a paragraph continue it — indented code, a
-      // lone tag, a numbered item from 2, an empty item — or underline it as
-      // a heading (`---`, `===`). They are read as written with it, so the
-      // paragraph stays text and nothing becomes a heading.
-      const depth = containers ? peelQuotes(header.text).depth : 0;
-      for (let at = last + 1; at < lines.length; at++) {
-        const line = lines[at];
-        const peeled = containers ? peelQuotes(line.text) : { depth: 0, content: line.text };
-        if (peeled.depth > depth || interruptsParagraph(peeled.content, containers)) break;
-        content.push({ from: line.from + line.text.length - peeled.content.length, to: line.to });
-      }
-      for (const range of content) {
-        const previous = ranges[ranges.length - 1];
-        const between = previous && previous.to <= range.from ? text.slice(previous.to, range.from) : null;
-        // Rows joined only across a line end: the markers between two rows of a table in a quote or list stay as they are.
-        if (previous && between !== null && previous.from >= content[0].from && /^[ \t]*\r?\n$/.test(between)) previous.to = range.to;
-        else ranges.push({ ...range, table: true });
-      }
-    } else {
-      ranges.push(...costly);
-    }
-    return last;
-  };
-  let fence: Fence | null = null;
-  // Whether a list item may be open at the current line (`itemMaybeOpen`), whether the line before was blank, and
-  // the first line from which the scan is not sure of the parser's blocks (`heldFrom`, below).
-  let itemMaybeOpen = false;
-  // The content column of the list item opened last in the note itself (no quote), while it is surely open: -1 where
-  // none is known. Behind a blank line, a line less indented than its content leaves it.
-  let lastItem = -1;
-  let afterBlank = true;
-  let heldFrom = -1;
-  // What the note's budget needs of the scan (`noteBudgetRanges`): the tables read exactly, by their header line;
-  // the lines of fenced code; the blank lines that end a block; the lines of headings.
+  // The blocks as the parser reads them (`blockStage.ts`): its leaves, and where a block or a piece may begin.
+  const read = noteBlocksOf(text, lines, reading);
+  const { leaves, count, lineFacts } = read;
+  const lineOf = (at: number) => lineAt(lines, at);
+  // What the note's budget needs of the blocks (`noteBudgetRanges`): the tables, by their header line; the lines of
+  // fenced code; the lines of headings.
   const tablesRead = new Map<number, { last: number; cost: number; peak: number; held: number }>();
   const lineKinds = new Uint8Array(lines.length);
-  // The list the current run stands in: where the content of its last item
-  // begins, and where its ordered items stand. `null` outside a list.
-  // Declared through a cast, so that the type checker does not narrow it to `null` for the reads in the loop.
-  let list = null as { depth: number; content: number; orderedIndent: number | null } | null;
-  /**
-   * Whether `item` begins a new item where it stands, rather than continue
-   * the paragraph before it. Outside a list, a bulleted item does, and an
-   * ordered one starting at 1, with at most three blanks in front. Inside one,
-   * so does an item no deeper than the last item's content plus three — an
-   * ordered one only beside an ordered item before it, or starting at 1. A
-   * line at another quote depth than the list is read as outside it.
-   */
-  const opensItem = (item: ItemStart, depth: number): boolean => {
-    if (!list || list.depth !== depth) return item.indent <= 3 && (!item.ordered || item.first);
-    if (item.indent > list.content + 3) return false;
-    if (!item.ordered) return true;
-    return item.first || item.indent === list.orderedIndent;
-  };
-  /**
-   * The quote depth of a line that starts plainly — behind quote markers
-   * only, each with at most one blank after it, its text not a list item or
-   * a footnote — or -1. Such a line stands in no list item and no footnote.
-   */
-  const plainDepth = (line: string): number => {
-    // Without blocks within blocks every line stands in the note itself; four blanks make it code or lazy text.
-    if (!containers) return indentOf(line) > 3 ? -1 : 0;
-    // Most lines start with a letter or another character no block marker starts with: plain, in no quote.
-    const first = line.charCodeAt(0);
-    if (first > 0x7f || (first >= 0x41 && first <= 0x5a) || (first >= 0x61 && first <= 0x7a) || first === 0x7c || first === 0x23) return 0;
-    const marks = PLAIN_START.exec(line)![0];
-    const head = tableLineStart(line, true);
-    if (head.at !== marks.length || head.prefix.some((need) => need >= 0)) return -1;
-    const content = line.slice(marks.length);
-    if (itemStart(content) || /^\[\^(?:\\[^]|[^\]\\ \t])+\]:/.test(content)) return -1;
-    return head.depth;
-  };
-  /**
-   * The quote depth of a line that opens a list item (or items, one in the
-   * other, and quotes in them: `> - > - |h|`), without a tab or a footnote
-   * among its markers, its first marker behind at most three blanks and none
-   * behind more than four, so that nothing among them is indented code — or
-   * -1. Such a line opens the item wherever it stands, unless it is an
-   * ordered item other than 1 under a paragraph, which is text of the
-   * paragraph. Its later lines are held to its markers by `exactRow`.
-   */
-  const itemDepth = (line: string): number => {
-    if (!containers) return -1;
-    const marks = PLAIN_START.exec(line)![0];
-    const content = line.slice(marks.length);
-    const head = tableLineStart(line, true);
-    if (!head.prefix.some((need) => need >= 0)) return -1;
-    const markers = line.slice(0, head.at);
-    if (/\t/.test(markers) || /\[\^/.test(markers) || /^[ \t]*\[\^/.test(content) || indentOf(content) > 3) return -1;
-    // More than four blanks behind a marker make the item's content indented code, and so do more than three in front of a quote's.
-    if (/(?:^|[ >])(?:[-+*]|\d{1,9}[.)]) {5,}/.test(markers) || /> {5,}/.test(markers)) return -1;
-    // Under a paragraph every item the line opens interrupts it, the inner ones as well: an ordered one opens only as `1` (not `01`, not `2`), or the line is text of the paragraph.
-    if (run && /(?:^|[^\d])(?!1[.)])\d{1,9}[.)]/.test(markers)) return -1;
-    return head.depth;
-  };
-  /**
-   * What the lines so far say about the blocks of the next one: -2 after a
-   * blank line (or at the start), the quote depth of the line before where
-   * the scan is sure of its blocks, -1 where it is not. A line is sure of its
-   * blocks where it starts plainly (`plainDepth`) and the line before was sure
-   * at no more quote depth — after a deeper quote, a list item, indented code,
-   * a fence or anything the scan does not follow, a line may continue those
-   * blocks lazily, and no table starts on such a line.
-   */
-  let chain = -2;
-  // The last line of the latest table weighed generously: its lines are measured as paragraph text as well.
-  let tableUntil = -1;
-  // The HTML block open at the current line, by what ends it; `null` where none is (`htmlBlockOpening`).
-  let html: RegExp | null = null;
-  // The properties block is YAML, read by its own reader: nothing in it opens a fence, an HTML block or a table.
-  const propertiesEnd = reading.properties ? (frontmatterSpan(text)?.end ?? 0) : 0;
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index];
-    if (line.to <= propertiesEnd) continue;
-    const wasBlank = afterBlank;
-    afterBlank = isBlank(line.text);
-    if (fence) {
-      // A line of the fence is code; one that leaves the item the fence stands in is not (it is read, and weighed, as
-      // what it is: a note of list items with fences, each left by a line with a link, weighed those lines as code and
-      // ran the index out of 128 MB at the edge — the edge search of the performance workflow, round four of L14).
-      lineKinds[index] = LINE_CODE;
-      // A line less indented than a fence in a list item leaves the item, and the fence with it. A fence in no item
-      // ends at its closing line alone, whatever stands between (review of L14, round four: a fence indented by two,
-      // its code written from the margin, a blank line in it — the scan ended it at the code, the parser held it).
-      if (fence.item && !afterBlank && indentOf(line.text) < fence.indent) {
-        lineKinds[index] = 0;
-        fence = null;
-      } else if (closesFence(fence.item ? line.text.slice(Math.min(textStart(line.text), fence.indent)) : line.text, fence)) {
-        flush();
-        fence = null;
-        chain = -1;
-        continue;
-      }
-    }
-    if (isBlank(line.text)) {
-      // A blank line ends a block of the note's budget, except in fenced code and in HTML that runs on to its end (a comment, a script).
-      if (!fence && (!html || html === HTML_ENDS_AT_BLANK)) lineKinds[index] = LINE_BREAK;
-      flush();
-      list = null;
-      // A blank line ends an HTML block of tags; one of a comment, a script and the like runs on to its end.
-      if (html === HTML_ENDS_AT_BLANK) html = null;
-      chain = fence || html ? -1 : -2;
+  for (let k = 0; k < count; k++) {
+    const kind = leaves[3 * k];
+    const from = leaves[3 * k + 1];
+    const to = leaves[3 * k + 2];
+    if (kind === LEAF_FENCED_CODE) {
+      for (let index = lineOf(from), last = lineOf(Math.max(from, to - 1)); index <= last; index++) lineKinds[index] = LINE_CODE;
       continue;
     }
-    // Inside HTML a fence is HTML.
-    if (!fence && !html) {
-      const opening = fenceOpening(line.text);
-      if (opening) {
-        lineKinds[index] = LINE_CODE;
-        flush();
-        list = null;
-        // From the margin a fence ends every list item; indented where an item may be open, it may stand in the
-        // item, close a fence of the item the scan did not see, or open one of its own — the scan is not sure of the
-        // parser's blocks from here on, and the note's budget cuts nothing after it (`heldFrom`).
-        // Indented as deep as the content of the item surely open, it stands in that item: it ends where the item does.
-        const inLast = containers && opening.indent > 0 && lastItem >= 0 && opening.indent >= lastItem;
-        const unsure: boolean = containers && opening.indent > 0 && itemMaybeOpen && !inLast;
-        if (unsure && heldFrom < 0) heldFrom = index;
-        if (opening.indent === 0) {
-          itemMaybeOpen = false;
-          lastItem = -1;
-        }
-        fence = inLast ? { ...opening, indent: lastItem, item: true } : { ...opening, item: unsure };
-        chain = -1;
-        continue;
-      }
-    }
-    // Inside fenced code and HTML the scan is not sure of the blocks: a table
-    // there is weighed generously (one the parser reads as code costs it
-    // nothing, and one read as written inside code is given back as it stood).
-    // Lines in HTML are measured as paragraph text as well; fenced code is not.
-    if (!fence && !html) {
-      const markers = line.text.includes("<") ? tableLineStart(line.text, true, containers).at : 0;
-      html = line.text.includes("<") ? htmlBlockOpening(line.text.slice(markers)) : null;
-      // HTML that runs on to its end, behind a quote's or an item's marker or indented where an item may be open,
-      // ends with its container in the parser and at its end marker in the scan: not sure from here on.
-      if (containers && html && html !== HTML_ENDS_AT_BLANK && (markers > 0 || (itemMaybeOpen && indentOf(line.text) > 0)) && heldFrom < 0) heldFrom = index;
-    } else if (html && html !== HTML_ENDS_AT_BLANK && html.test(line.text)) html = HTML_ENDED;
-    const plain: number = fence || html ? -1 : plainDepth(line.text);
-    // Behind a blank line a line from the margin ends every list item, unless it opens one (or is no plain line at all).
-    if (containers && wasBlank && !fence && indentOf(line.text) === 0) itemMaybeOpen = !html && plain < 0;
-    if (containers && wasBlank && !fence && lastItem >= 0 && indentOf(line.text) < lastItem) lastItem = -1;
-    // A table needs a delimiter row under its header: every other line is asked nothing more (the scan's cost for an ordinary note).
-    const candidate = reading.tables && index > tableUntil && index + 1 < lines.length && mayDelimit(lines[index + 1].text);
-    const opensItemHere = !candidate || fence || html || plain >= 0 ? -1 : itemDepth(line.text);
-    if (html === HTML_ENDED) html = null;
-    const depthHere = plain >= 0 ? plain : opensItemHere;
-    const sure = depthHere >= 0 && (chain === -2 || (chain >= 0 && chain <= depthHere));
-    // Behind a list item the next line may continue it lazily.
-    chain = plain >= 0 && (chain === -2 || (chain >= 0 && chain <= plain)) ? plain : -1;
-    if (candidate) {
-      // Sure of the blocks: a table starts here, or interrupts the paragraph before it in the same quote, as the table parser reads it.
-      if (sure) {
-        const last = tableAt(index, true);
-        if (last >= 0) {
-          flush();
-          list = null;
-          index = last;
-          continue;
-        }
-      }
-      // Where the scan is not sure, or the exact reading finds no table: the parser has quirks of its own (`-` behind indented code is a header).
-      tableUntil = Math.max(tableUntil, tableAt(index, false));
-    }
-    if (fence) continue;
-    // Inside a run, a heading and a list item begin inline content of their
-    // own: the paragraph before them ends there. Read behind the quote markers.
-    const { depth, content } = containers ? peelQuotes(line.text) : { depth: 0, content: line.text };
-    if (isBlank(content)) {
-      // A quote line with nothing behind its markers ends the paragraph in the quote.
-      flush();
-      list = null;
+    if (kind === LEAF_ATX_HEADING) lineKinds[lineOf(from)] = LINE_HEADING;
+    // A paragraph and a heading are what the inline stage reads, each on its own: measured by the paragraph budget.
+    if (kind === LEAF_PARAGRAPH || kind === LEAF_ATX_HEADING || kind === LEAF_SETEXT_HEADING) {
+      const first = lineOf(from);
+      const last = lineOf(Math.max(from, to - 1));
+      observe?.run?.(first, last);
+      if (exceedsInlineParseBudget(text, lines[first].from, lines[last].to)) ranges.push({ from: lines[first].from, to: lines[last].to });
       continue;
     }
-    if (isAtxHeading(content)) {
-      // Inside HTML that runs on, a line that looks like a heading is HTML: no block of the note's budget starts there.
-      if (!html) lineKinds[index] = LINE_HEADING;
-      flush();
-      list = null;
-      run = { from: line.from, to: line.to, first: index, last: index };
-      flush();
+    if (kind !== LEAF_TABLE || !reading.tables) continue;
+    // A table: its header, its delimiter row and its body rows, as the parser read them, each behind the markers of its line.
+    const rows: Array<{ from: number; to: number }> = [];
+    for (let r = k + 1; r < count && leaves[3 * r + 1] < to; r++) if (leaves[3 * r] === LEAF_TABLE_ROW) rows.push({ from: leaves[3 * r + 1], to: leaves[3 * r + 2] });
+    if (rows.length < 2) continue;
+    const prefixOf = (row: { from: number }) => text.slice(lines[lineOf(row.from)].from, row.from);
+    const delimiterCells = delimiterRowCells(text.slice(rows[1].from, rows[1].to)) ?? 0;
+    const headerParts = rememberedRowParts(text, rows[0].from, rows[0].to);
+    let cost = partsCost(headerParts, 0) + tableMarkerCost(prefixOf(rows[0]));
+    // What the table weighs to the note's budget: what stays of each row once the table is resolved (`noteTableRowCost`).
+    let noteCost = noteTableRowCost(headerParts, 0, prefixOf(rows[0]));
+    // Read row by row (over the table budget), what each row's reading finds is held to the note's end: its links.
+    let held = heldOfRow(text, rows[0].from, rows[0].to, headerParts);
+    const costly: BoundedRange[] = [];
+    if (exceedsInlineParseBudget(text, rows[0].from, rows[0].to)) costly.push({ from: rows[0].from, to: rows[0].to });
+    // The body rows weigh as the header does; the delimiter row is the table's own syntax, weighed with its cells.
+    for (const row of rows.slice(2)) {
+      const parts = rememberedRowParts(text, row.from, row.to);
+      cost += partsCost(parts, delimiterCells) + tableMarkerCost(prefixOf(row));
+      noteCost += noteTableRowCost(parts, delimiterCells, prefixOf(row));
+      held += heldOfRow(text, row.from, row.to, parts);
+      if (exceedsInlineParseBudget(text, row.from, row.to)) costly.push({ from: row.from, to: row.to });
+    }
+    const first = lineOf(from);
+    const last = lineOf(Math.max(from, to - 1));
+    observe?.table?.(first, last, true, cost);
+    // The note's budget weighs a table by its own weight, at most a share of it (`NOTE_TABLE_SHARE`): a note of one
+    // table the table budget reads as a table is never read as text for the note's budget, whatever stands around it.
+    tablesRead.set(first, { last, cost: cost > TABLE_READ_BUDGET ? -1 : Math.min(noteCost, cost * NOTE_TABLE_SHARE), peak: cost, held });
+    if (cost <= TABLE_READ_BUDGET) {
+      ranges.push(...costly);
       continue;
     }
-    // A thematic break, or a heading's underline below a paragraph, ends the paragraph; the underline belongs to its heading.
-    if (endsInRuleCharacter(content) && /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|-+[ \t]*|=+[ \t]*)$/.test(content) && (run || !/^ {0,3}(?:-[ \t]*|=+[ \t]*)$/.test(content))) {
-      if (run) {
-        run.to = line.to;
-        run.last = index;
-      }
-      flush();
-      list = null;
-      continue;
+    // Over its budget the table is read as written: its rows one range where only a line end lies between two (the
+    // markers of a table in a quote or a list stay as they are, between ranges of their own). What the parser makes of the lines behind it then is asked of the
+    // parser (`behindTableAsText`): where they would read otherwise behind its text, they are read as written with it.
+    const runsTo = behindTableAsText(text, lines, read, reading, rows, last);
+    // The lines it runs on to start behind the markers the table's rows stand behind, as its rows do.
+    if (runsTo > rows[rows.length - 1].to) {
+      const kept = Math.min(prefixOf(rows[rows.length - 1]).length, keptMarkers(text, lines[last + 1].from, lines[last + 1].to));
+      rows.push({ from: lines[last + 1].from + kept, to: runsTo });
     }
-    const item = containers ? itemStart(content) : null;
-    if (item) itemMaybeOpen = true;
-    if (item && opensItem(item, depth)) {
-      flush();
-      list = { depth, content: item.content, orderedIndent: item.ordered ? item.indent : list?.depth === depth ? list.orderedIndent : null };
-      lastItem = depth === 0 && !content.slice(0, item.content).includes("\t") ? item.content : -1;
-      // A fence behind the item's marker is code to its closing line in the item, or until a line leaves the item.
-      const inItem = depth === 0 && !html && !content.slice(0, item.content).includes("\t") ? fenceOpening(content.slice(item.content)) : null;
-      if (inItem) {
-        lineKinds[index] = LINE_CODE;
-        fence = { ...inItem, indent: item.content, item: true };
-        chain = -1;
-        continue;
-      }
-    }
-    if (run) {
-      run.to = line.to;
-      run.last = index;
-    } else {
-      run = { from: line.from, to: line.to, first: index, last: index };
+    for (const row of rows) {
+      const previousRange = ranges[ranges.length - 1];
+      const between = previousRange && previousRange.to <= row.from ? text.slice(previousRange.to, row.from) : null;
+      if (previousRange?.table && between !== null && /^[ \t]*(?:\r\n|\r|\n)$/.test(between)) previousRange.to = row.to;
+      else ranges.push({ from: row.from, to: row.to, table: true });
     }
   }
-  flush();
-  // Where the scan is not sure of the parser's blocks, the note's budget cuts nothing to the note's end: no blank line
-  // ends a block there, no heading is one of its own (the rule of `Note_Budget_Readings.md`, "A stand-in changes
-  // nothing outside itself": the budget's blocks are the parser's, and where the scan cannot know them, a block runs on).
-  // Nor does it know there what is code: a line the scan holds for code may be text to the parser — its fence and the
-  // parser's run apart behind a fence it cannot place — so every line weighs what it weighs as text, the heavier
-  // (review of L14, round four: 784 units of footnotes, definitions and forty linked items behind a fence indented by
-  // one, the items weighed as code, and the phone's index ran out of 128 MB at the edge the budget read formatted).
-  if (heldFrom >= 0) {
-    for (let index = heldFrom; index < lines.length; index++) {
-      const kind = lineKinds[index];
-      if (kind === LINE_BREAK || (kind === LINE_CODE && isBlank(lines[index].text))) lineKinds[index] = LINE_HELD_BREAK;
-      else if (kind === LINE_CODE) lineKinds[index] = 0;
-      else if (kind === LINE_HEADING) lineKinds[index] = LINE_HELD_HEADING;
-    }
+  // Where the parser's blocks could not be read (`NoteBlocks.readTo`): a structure no window of the block stage holds,
+  // which the parse of the whole note would not hold either. From the start of its line the rest is read as written.
+  if (read.readTo < text.length) {
+    const from = lines[lineOf(read.readTo)].from;
+    while (ranges.length > 0 && ranges[ranges.length - 1].from >= from) ranges.pop();
+    ranges.push({ from, to: text.length });
   }
-  // A table weighed generously overlaps the runs measured over the same lines: one range where they meet.
   ranges.sort((x, y) => x.from - y.from);
   // Then the note's budget, over the blocks the stretches above leave: the heaviest are read as text until the note is in it.
   if (reading.notes !== false && text.length > NOTE_SCAN_FROM) {
     const weights = new Float64Array(lines.length);
-    const blocks = noteBudgetRanges(text, lines, lineKinds, tablesRead, ranges, reading, weights, observe, previous);
-    observe?.blocks?.({ blocks, lines, kinds: lineKinds, weights, containers, held: heldFrom, inline: ranges.filter((range) => !range.table) });
+    const blocks = noteBudgetRanges(text, lines, lineKinds, lineFacts, tablesRead, ranges, reading, weights, observe, previous);
+    observe?.blocks?.({ blocks, lines, kinds: lineKinds, facts: lineFacts, weights, inline: ranges.filter((range) => !range.table) });
     if (blocks.length > 0) {
       ranges.push(...blocks);
       ranges.sort((x, y) => x.from - y.from);
@@ -1635,11 +1158,11 @@ export function overBudgetInlineRanges(text: string, observe?: InlineScanObserve
   }
   const merged: BoundedRange[] = [];
   for (const range of ranges) {
-    const previous = merged[merged.length - 1];
-    if (previous && range.from < previous.to) {
-      previous.to = Math.max(previous.to, range.to);
-      if (range.table) previous.table = true;
-      if (range.block) previous.block = true;
+    const previousRange = merged[merged.length - 1];
+    if (previousRange && range.from < previousRange.to) {
+      previousRange.to = Math.max(previousRange.to, range.to);
+      if (range.table) previousRange.table = true;
+      if (range.block) previousRange.block = true;
     } else {
       merged.push({ ...range });
     }
@@ -1647,19 +1170,134 @@ export function overBudgetInlineRanges(text: string, observe?: InlineScanObserve
   return merged;
 }
 
-/** What a line is to the note's budget (`noteBudgetRanges`), where it is not text (0): a line of fenced code, a blank line that ends a block, a heading. */
-const LINE_CODE = 1;
-const LINE_BREAK = 2;
-const LINE_HEADING = 3;
-/** A heading where the scan is not sure of the blocks around it: it weighs as a heading, and is no block of its own. */
-const LINE_HELD_HEADING = 4;
 /**
- * A blank line where the scan is not sure of the blocks around it: it ends no block of the note's budget, and weighs
- * what a block the parser may begin behind it weighs (`W.block`). Weighed as a line of code, a note of 3 264 list items
- * with fences between paragraphs, held as one block, weighed a block less a blank line, and its index ran out of
- * 128 MB at the edge (the edge search of the performance workflow, round four of L14).
+ * Whether any budget may read part of `text` as text — false only where none
+ * can, so that the block stage (`noteBlocksOf`) runs for no note a person
+ * writes. Three upper bounds, from the text alone:
+ *
+ * - No paragraph, heading or table row over the paragraph budget: none of them
+ *   spans a blank line, and each `]`, `*`, `_` or `~` adds to the cost of a
+ *   stretch at most its distance from the stretch's start, twice for a run of
+ *   `*`, `_` or `~` (`inlineParseCost`). So a run of lines without a blank one
+ *   whose count of those characters times its length is within the budget
+ *   (and whose `]` are within `MAX_CLOSING_BRACKETS`) holds none over it.
+ * - No table: a table needs a delimiter row, and every delimiter row holds a
+ *   `-` next to a `|` or a `:`, blanks between allowed.
+ * - No block read as text for the note's budget: every line weighed as the
+ *   dearest kind it can be — a heading's weight on its text's, or a line of
+ *   code — and as a block of its own. Within the budget so, the note is in it
+ *   however the parser reads its blocks; with blocks an earlier decision read as
+ *   text (`previous`), within a tenth under it (`NOTE_HYSTERESIS`).
  */
-const LINE_HELD_BREAK = 5;
+export function mayReachABudget(text: string, reading: MarkdownReading = NOTE_READING, previous?: readonly BoundedRange[]): boolean {
+  if (text.length * text.length <= INLINE_PARSE_BUDGET && !/[|:][ \t]*-|-[ \t]*[|:]/.test(text)) return false;
+  if (reading.tables && /[|:][ \t]*-|-[ \t]*[|:]/.test(text)) return true;
+  // The runs of lines without a blank one.
+  let runFrom = 0;
+  let special = 0;
+  let closing = 0;
+  const runOver = (to: number) => closing > MAX_CLOSING_BRACKETS || special * (to - runFrom) > INLINE_PARSE_BUDGET;
+  let lineStart = 0;
+  let blankSoFar = true;
+  for (let at = 0; at <= text.length; at++) {
+    const code = at < text.length ? text.charCodeAt(at) : 0x0a;
+    // A line ends at `\n`, `\r` or `\r\n` (one end).
+    if (code === 0x0d && text.charCodeAt(at + 1) === 0x0a) continue;
+    if (code === 0x0a || code === 0x0d) {
+      if (blankSoFar) {
+        if (runOver(lineStart)) return true;
+        runFrom = at + 1;
+        special = 0;
+        closing = 0;
+      }
+      lineStart = at + 1;
+      blankSoFar = true;
+      continue;
+    }
+    if (code !== 0x20 && code !== 0x09) blankSoFar = false;
+    if (code === 0x5d) {
+      closing++;
+      special++;
+    } else if (code === 0x2a || code === 0x5f || code === 0x7e) special += 2;
+  }
+  if (runOver(text.length)) return true;
+  if (reading.notes === false || text.length <= NOTE_SCAN_FROM) return false;
+  let most = 0;
+  for (const line of splitLines(text)) {
+    const code = line.to - line.from + W.codeLine;
+    most += W.block + (isBlank(line.text) ? code : Math.max(code, W.heading + noteLineCost(text, line.from, line.to)));
+  }
+  const held = (previous ?? []).some((range) => range.block);
+  return most > (held ? noteBudget * (1 - NOTE_HYSTERESIS) : noteBudget);
+}
+
+/** How many characters of the line `text[from, to)` are blanks and quote markers. */
+function keptMarkers(text: string, from: number, to: number): number {
+  let at = from;
+  while (at < to && (text[at] === " " || text[at] === "\t" || text[at] === ">")) at++;
+  return at - from;
+}
+
+/**
+ * Where the lines behind a table read as written stop reading otherwise than
+ * in the note: its text is a paragraph of stand-ins, and a line the parser
+ * read as a block of its own behind the table may continue that paragraph or
+ * underline it (indented code, a lone tag, an item numbered from 2, `===`).
+ * The parser is asked: the block the table stands in, from the line where it
+ * begins (`LINE_BLOCK_START`) to the next such line behind a blank line, is
+ * read again with the table's rows standing in. The lines the paragraph of
+ * stand-ins takes behind the table are read as written with it, where the
+ * leaves behind that paragraph are those of the note; otherwise the run goes
+ * on to the end of that block.
+ */
+function behindTableAsText(text: string, lines: ScanLine[], read: NoteBlocks, reading: MarkdownReading, rows: ReadonlyArray<{ from: number; to: number }>, tableLast: number): number {
+  const end = rows[rows.length - 1].to;
+  if (tableLast + 1 >= lines.length || isBlank(lines[tableLast + 1].text)) return end;
+  let first = lineAt(lines, rows[0].from);
+  while (first > 0 && !(read.lineFacts[first] & LINE_BLOCK_START)) first--;
+  let stop = tableLast + 1;
+  while (stop < lines.length && !(isBlank(lines[stop - 1].text) && read.lineFacts[stop] & LINE_BLOCK_START)) stop++;
+  const from = lines[first].from;
+  const to = stop < lines.length ? lines[stop].from : text.length;
+  const pieces: string[] = [text.slice(from, rows[0].from)];
+  let at = rows[0].from;
+  for (const row of rows) {
+    pieces.push(text.slice(at, row.from));
+    standInKeepingLineEnds(text, row.from, row.to, pieces);
+    at = row.to;
+  }
+  pieces.push(text.slice(at, to));
+  const probe = pieces.join("");
+  const starts = splitLines(probe).map((line) => line.from);
+  // From the note's first line, the properties block is read as in the note.
+  const again = readNoteBlocks(probe, starts, { tables: reading.tables, properties: reading.properties && first === 0 });
+  // The paragraph (or heading) the table's text is in the probe, and where it ends: the lines it takes behind the
+  // table are read as written with it.
+  let ranTo = end;
+  for (let k = 0; k < again.count; k++) {
+    const kind = again.leaves[3 * k];
+    if (kind !== LEAF_PARAGRAPH && kind !== LEAF_SETEXT_HEADING) continue;
+    if (again.leaves[3 * k + 1] + from <= rows[0].from && again.leaves[3 * k + 2] + from >= end) ranTo = Math.max(end, again.leaves[3 * k + 2] + from);
+  }
+  const behind = (blocks: { leaves: Int32Array; count: number }, base: number) => {
+    const out: string[] = [];
+    for (let k = 0; k < blocks.count; k++) {
+      const leafFrom = blocks.leaves[3 * k + 1] + base;
+      if (leafFrom >= ranTo && leafFrom < to) out.push(`${blocks.leaves[3 * k]}:${leafFrom}:${blocks.leaves[3 * k + 2] + base}`);
+    }
+    return out.join(" ");
+  };
+  // Behind it the blocks are those of the note: the run ends with that paragraph.
+  if (behind(again, from) === behind(read, 0)) return ranTo;
+  // To the last line that is no blank line in front of the next block.
+  let last = stop - 1;
+  while (last > 0 && isBlank(lines[last].text)) last--;
+  return lines[last].to;
+}
+
+/** What a line is to the note's budget (`noteBudgetRanges`), where it is not text (0): a line of fenced code, a heading. */
+const LINE_CODE = 1;
+const LINE_HEADING = 3;
 
 /**
  * The most a whole note may weigh and still be read as it is written, in the
@@ -1780,8 +1418,13 @@ export const NOTE_LINK_WEIGHT = 1400;
  * (review of L14, round four).
  */
 export const NOTE_ROW_FACT_WEIGHT = 250;
-/** What a wiki link in such a row weighs: its node is a few fields (`main` reads 62 728 rows of three under 128 MB). */
-export const NOTE_ROW_WIKI_WEIGHT = 30;
+/**
+ * What a wiki link in such a row weighs: its node and what the index and a rename read of it. At 30, fitted to rows of
+ * three, a table of ten a row ran the phone's index and a rename out of 128 MB at the edge, twenty columns of one each
+ * as well (review of L14, round five); at 100 every one of them, of three, ten and twenty a row, is read at its edge,
+ * one row over it and at three times it by the index, the note source and a rename under 128 MB (2026-11-30).
+ */
+export const NOTE_ROW_WIKI_WEIGHT = 100;
 
 /** What reading the row `text[from, to)` alone holds to the note's end: its Markdown links, its addresses and its wiki links. */
 function heldOfRow(text: string, from: number, to: number, parts: TableRowParts): number {
@@ -2133,7 +1776,7 @@ function noteLineCost(text: string, from: number, to: number): number {
  * already reads as written, its stretches, by what text costs. The choice
  * depends on the text alone, so every device makes the same.
  */
-function noteBudgetRanges(text: string, lines: ScanLine[], kinds: Uint8Array, tables: Map<number, { last: number; cost: number; peak: number; held: number }>, ranges: BoundedRange[], reading: MarkdownReading, weights: Float64Array, observe?: InlineScanObserver, previous?: readonly BoundedRange[]): BoundedRange[] {
+function noteBudgetRanges(text: string, lines: ScanLine[], kinds: Uint8Array, facts: Uint8Array, tables: Map<number, { last: number; cost: number; peak: number; held: number }>, ranges: BoundedRange[], reading: MarkdownReading, weights: Float64Array, observe?: InlineScanObserver, previous?: readonly BoundedRange[]): BoundedRange[] {
   const properties = reading.properties ? frontmatterSpan(text) : null;
   // A `---` in the first line that nothing closes sets how the parser reads the whole note (no blocks within blocks):
   // its line is never read as text, as a properties block is not. Stood in with the block behind it, it was gone from
@@ -2146,39 +1789,45 @@ function noteBudgetRanges(text: string, lines: ScanLine[], kinds: Uint8Array, ta
   let total = 0;
   let written = 0;
   let heaviestTable = 0;
-  // Whether a blank line ended the block before the current line, and the characters of the blank lines since;
-  // whether the last line that was no blank line was indented by four blanks or more.
-  let deepBefore = false;
+  // Whether a blank line stands between the current line and the last that was none, and the characters of the blank
+  // lines since; whether the last block is a heading.
   let broken = false;
   let blankChars = 0;
   const close = () => {
     if (block) blocks.push(block);
     block = null;
   };
-  const add = (index: number, from: number, to: number, weight: number, asText: number, headings = false, lastIndex = index) => {
-    // A block whose first line is indented, behind a blank line, may stand in the list item or the footnote of the
-    // block before it — an item's second paragraph, indented code in it, a fence in it across a blank line: it is
-    // part of that block, so that every block begins where a parser reading it alone reads what it reads in the note
-    // (`readAsTextParts`). Behind a heading nothing continues; there it is a block of its own.
-    // So is a block behind a line that may be indented code (four blanks or more): micromark holds the code open
-    // across the blank line, and the next line is read as interrupting it — `2.` opens no list there, `[a]: b` is
-    // no definition. A heading is read alike either way.
-    const previous = blocks[blocks.length - 1];
-    if (!block && broken && previous && !previous.headings && (text.charCodeAt(from) === 0x20 || text.charCodeAt(from) === 0x09 || (deepBefore && !headings))) {
-      block = blocks.pop()!;
-      block.asText += blankChars;
-      headings = false;
-    }
+  /**
+   * Whether a block of the note's budget begins at the line `index`: where the
+   * parser holds nothing open across its start (`LINE_BLOCK_START`), behind a
+   * blank line, at a heading of the note itself and behind one. Read as text,
+   * a block is one line of stand-ins: begun there, it is a paragraph of its
+   * own, and what follows it reads as in the note (`readAsTextParts`). An item's
+   * second paragraph, indented code in an item, a fence across a blank line are
+   * part of the block before them; so is everything behind indented code across
+   * a blank line, which the parser holds open.
+   */
+  const startsBlock = (index: number, heading: boolean): boolean => (facts[index] & LINE_BLOCK_START) !== 0 && (block === null || broken || heading || (block as NoteBlock | null)?.headings === true);
+  // What a block weighs (`W.block`) is the parser's work for a block of the text, as the weights were calibrated: one for
+  // each stretch behind a blank line — but a line indented behind one, or behind a line that may be indented code,
+  // which goes on with what stands before it — and one where headings and other lines meet. Where the budget may cut
+  // a block of its own (`startsBlock`) is the parser's question, apart from that: a loose list is one block of the
+  // budget and weighs a block for each item, a run of headings a block of the budget each and weighs one.
+  let lastHeadings: boolean | null = null;
+  let deepBefore = false;
+  const add = (index: number, from: number, to: number, weight: number, asText: number, headings = false) => {
+    const indented = text.charCodeAt(from) === 0x20 || text.charCodeAt(from) === 0x09;
+    const weighsBlock = lastHeadings === null || (broken ? !(lastHeadings === false && (indented || (deepBefore && !headings))) : lastHeadings !== headings);
+    if (block && (startsBlock(index, headings) || (block as NoteBlock).headings !== headings)) close();
+    if (block) block.asText += blankChars;
     broken = false;
     blankChars = 0;
-    if (block && block.headings !== headings) close();
-    if (!block) {
-      block = { from, to, weight: 0, asText: 0, headings };
-      weight += W.block;
-    }
+    if (!block) block = { from, to, weight: 0, asText: 0, headings };
+    if (weighsBlock) weight += W.block;
+    lastHeadings = headings;
+    deepBefore = indentOf(lines[lineAt(lines, Math.max(from, to - 1))].text) >= 4;
     total += weight;
     weights[index] += weight;
-    deepBefore = indentOf(lines[lastIndex].text) >= 4;
     block.to = to;
     block.weight += weight;
     block.asText += asText;
@@ -2187,18 +1836,16 @@ function noteBudgetRanges(text: string, lines: ScanLine[], kinds: Uint8Array, ta
     const line = lines[index];
     if (line.to <= propertiesEnd) continue;
     const kind = kinds[index];
-    if (kind === LINE_BREAK) {
-      close();
+    if (kind !== LINE_CODE && isBlank(line.text)) {
       broken = true;
       blankChars += line.to - line.from + 1;
       continue;
     }
     // A block read as text is one line of stand-ins: it weighs its characters.
     const asText = line.to - line.from + 1;
-    // An indented heading may stand in a list item: it stays in the block around it, so that every block begins where
-    // the note itself does (`readAsTextParts`).
-    if (kind === LINE_HEADING && text.charCodeAt(line.from) !== 0x20 && text.charCodeAt(line.from) !== 0x09) {
-      // Headings are blocks of their own, read as text last: the outline and the links to them hang on them.
+    // A heading of the note itself is a block of its own, read as text last: the outline and the links to them hang on
+    // them. One in a list item or a quote stays in the block around it.
+    if (kind === LINE_HEADING && facts[index] & LINE_BLOCK_START) {
       add(index, line.from, line.to, W.heading + noteLineCost(text, line.from, line.to), asText, true);
       continue;
     }
@@ -2208,7 +1855,7 @@ function noteBudgetRanges(text: string, lines: ScanLine[], kinds: Uint8Array, ta
       const end = lines[table.last].to;
       const written = end - line.from + W.textLine * (table.last - index + 1) + table.held;
       if (table.cost >= 0) heaviestTable = Math.max(heaviestTable, table.peak);
-      add(index, line.from, end, table.cost < 0 ? written : table.cost, end - line.from + 1, false, table.last);
+      add(index, line.from, end, table.cost < 0 ? written : table.cost, end - line.from + 1);
       index = table.last;
       continue;
     }
@@ -2220,11 +1867,7 @@ function noteBudgetRanges(text: string, lines: ScanLine[], kinds: Uint8Array, ta
       add(index, line.from, line.to, line.to - line.from + W.textLine + markerCost(text, line.from, line.to), asText);
       continue;
     }
-    if (kind === LINE_HELD_BREAK) {
-      add(index, line.from, line.to, line.to - line.from + W.block, asText);
-      continue;
-    }
-    add(index, line.from, line.to, kind === LINE_CODE ? line.to - line.from + W.codeLine : noteLineCost(text, line.from, line.to) + (kind === LINE_HELD_HEADING ? W.heading : 0), asText);
+    add(index, line.from, line.to, kind === LINE_CODE ? line.to - line.from + W.codeLine : noteLineCost(text, line.from, line.to), asText);
   }
   close();
   // The peak of the heaviest table while it is resolved, on top of what stays: it is there whichever blocks are read as text.
@@ -2353,114 +1996,6 @@ export interface ReadAsTextParts {
   behindUnclosedProperties?: boolean;
 }
 
-/** Whether `content` (a line behind its quote markers) is a thematic break: `- - -` opens no list item. */
-const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-
-/**
- * Where the lines `[first, last]` of a unit of a block read as text can be
- * cut so that each part, read alone, is read as in the note: at the items of
- * its outermost list. The unit must begin with an item at most three blanks in
- * (behind the quote markers it stands in); a cut is an item of the same
- * kind at the same place and depth, outside fenced code and HTML — bulleted
- * items interrupt whatever stands before them, an ordered one only continues
- * its list, so the cuts of an ordered list end at the first line of the
- * list's own level that is no item of it. Fenced code and HTML are followed
- * generously: an opening that may stand in an item stops the cuts until it
- * closes, which only ever makes a part larger. `null` where the unit is no
- * list.
- */
-function listCuts(lines: ScanLine[], first: number, last: number): number[] | null {
-  const head = peelQuotes(lines[first].text);
-  // An item may stand up to three blanks in (`  - [x] done …`); its siblings may stand anywhere from none to three, short
-  // of its content (review of L14, 2026-11-26: a list indented by two was never cut, and lost its links from 3 500 items).
-  const item = indentOf(head.content) <= 3 && !THEMATIC_BREAK.test(head.content) ? itemStart(head.content) : null;
-  if (!item) return null;
-  const delimiterOf = (content: string): string => content[/^\d*/.exec(content)![0].length];
-  const delimiter = item.ordered ? delimiterOf(head.content) : null;
-  // Fenced code and HTML at the list's own level stop the cuts until they end; inside an item — indented to its
-  // content, or behind its marker — they end with the item, at the next cut, and only their own lines are theirs.
-  let fence: Fence | null = null;
-  let html: RegExp | null = null;
-  let inner: { fence: Fence | null; html: RegExp | null } = { fence: null, html: null };
-  let content = item.content;
-  const opensInner = (text: string) => {
-    inner = { fence: fenceOpening(text), html: null };
-    if (!inner.fence && text.includes("<")) {
-      const kind = htmlBlockOpening(text.slice(textStart(text)));
-      if (kind && kind !== HTML_ENDED) inner.html = kind;
-    }
-  };
-  opensInner(head.content.slice(atColumn(head.content, item.content)));
-  let inList = true;
-  const cuts: number[] = [];
-  for (let at = first + 1; at <= last; at++) {
-    const peeled = peelQuotes(lines[at].text);
-    const text = peeled.content;
-    if (fence) {
-      if (closesFence(text, fence)) fence = null;
-      continue;
-    }
-    if (html) {
-      if (html === HTML_ENDS_AT_BLANK ? isBlank(text) : html.test(text)) html = null;
-      continue;
-    }
-    if (isBlank(text)) {
-      if (inner.html === HTML_ENDS_AT_BLANK) inner.html = null;
-      continue;
-    }
-    // A line of the item: its fence and its HTML go on, end, or begin here.
-    if (peeled.depth === head.depth && indentOf(text) >= content) {
-      const own = text.slice(atColumn(text, content));
-      if (inner.fence) {
-        if (closesFence(own, inner.fence)) inner.fence = null;
-      } else if (inner.html) {
-        if (inner.html !== HTML_ENDS_AT_BLANK && inner.html.test(own)) inner.html = null;
-      } else opensInner(own);
-      continue;
-    }
-    // Less indented than the item's content, a line ends the item's fence or HTML and the item with them — no lazy
-    // text continues either: what follows stands at the list's level, outside the list.
-    const ended = inner.fence !== null || inner.html !== null;
-    inner = { fence: null, html: null };
-    const opening = fenceOpening(text);
-    if (opening) {
-      fence = opening;
-      inList = false;
-      continue;
-    }
-    if (indentOf(text) <= 3 && text.includes("<")) {
-      const kind = htmlBlockOpening(text.slice(textStart(text)));
-      if (kind && kind !== HTML_ENDED) {
-        html = kind;
-        inList = false;
-        continue;
-      }
-    }
-    if (peeled.depth !== head.depth || indentOf(text) > 3) {
-      if (ended) inList = false;
-      continue;
-    }
-    const next = THEMATIC_BREAK.test(text) ? null : itemStart(text);
-    if (next && (item.ordered ? next.ordered && delimiterOf(text) === delimiter && inList : !next.ordered)) {
-      cuts.push(at);
-      content = next.content;
-      opensInner(text.slice(atColumn(text, next.content)));
-    } else if (!next || next.ordered !== item.ordered) inList = false;
-  }
-  return cuts;
-}
-
-/** Where in `line` its column `column` begins, its blanks and tabs counted as CommonMark counts them (a tab to the next multiple of four). */
-function atColumn(line: string, column: number): number {
-  let at = 0;
-  let col = 0;
-  while (col < column && at < line.length) {
-    col = line.charCodeAt(at) === 0x09 ? col + 4 - (col % 4) : col + 1;
-    at++;
-  }
-  return at;
-}
-
 /** The index of the first of `lines` that ends at or after `at`. */
 function lineAt(lines: ScanLine[], at: number): number {
   let lo = 0;
@@ -2479,9 +2014,10 @@ function lineAt(lines: ScanLine[], at: number): number {
  * into units, each beginning where the note itself does — behind a blank line
  * at the start of its line, at a heading and behind one (`noteBudgetRanges`
  * keeps an indented block with the block before it) —, a unit heavier than a
- * piece may weigh into the items of its outermost list (`listCuts`); the units
- * and items follow each other into pieces up to that weight. What cannot be
- * cut that small is unread. Linear in the note, from the scan alone: no parse.
+ * piece is cut where the parser lets a piece begin (`LINE_PIECE_START`: an
+ * item of its outermost list, a line of a quote); the units and cuts follow
+ * each other into pieces up to that weight. What cannot be cut that small is
+ * unread. Linear in the note: the parser's block stage, no inline parse.
  */
 export function readAsTextParts(text: string, reading: MarkdownReading = NOTE_READING, previous?: readonly BoundedRange[]): ReadAsTextParts {
   if (previous) return scannedParts(text, reading, previous);
@@ -2498,6 +2034,8 @@ let lastParts: { text: string; key: string; parts: ReadAsTextParts } | null = nu
 
 function scannedParts(text: string, reading: MarkdownReading, previous?: readonly BoundedRange[]): ReadAsTextParts {
   let scan: NoteScan | null = null;
+  // Where no budget can read anything as text, nothing is (`mayReachABudget`): no block stage, no scan.
+  if (!mayReachABudget(text, reading, previous)) return { ranges: [], pieces: [], unread: [] };
   const ranges = overBudgetInlineRanges(text, text.length > NOTE_SCAN_FROM && reading.notes !== false ? { blocks: (found) => (scan = found) } : undefined, reading, previous);
   const found = scan as NoteScan | null;
   if (!found || found.blocks.length === 0) return { ranges, pieces: [], unread: ranges.filter((range) => !range.table && !range.block) };
@@ -2505,7 +2043,6 @@ function scannedParts(text: string, reading: MarkdownReading, previous?: readonl
   // the inline budget are unread as well, and join it at the end.
   const unread: BoundedRange[] = [];
   const pieces: ReadPiece[] = [];
-  const { lines, kinds, weights } = found;
   const limit = pieceShare * noteBudget;
   const gather = Math.min(limit, PIECE_GATHER_SHARE * noteBudget);
   const leaveUnread = (from: number, to: number) => {
@@ -2513,24 +2050,29 @@ function scannedParts(text: string, reading: MarkdownReading, previous?: readonl
     if (last && onlyBlanksBetween(text, last.to, from)) last.to = Math.max(last.to, to);
     else unread.push({ from, to });
   };
-  // Behind an unclosed `---` the parser reads no blocks within blocks: a list is no list there, and a unit is not cut.
-  // Where the scan is not sure of the parser's blocks (`heldFrom`), a unit is not cut at its items either: the items the
-  // cuts follow may stand in the parser's code (review of L14, round four).
-  const cutsOf = (from: number, to: number) => (found.containers && (found.held < 0 || to < found.held) ? listCuts(lines, from, to) : null);
+  // Where a piece read alone reads as in the note (`LINE_PIECE_START`): the parser holds open across the line only the
+  // quotes its own markers open and one list whose item it begins. A unit heavier than a piece is cut there.
+  const { lines, kinds, weights, facts } = found;
+  const cutsOf = (from: number, to: number): number[] => {
+    const cuts: number[] = [];
+    for (let at = from + 1; at <= to; at++) if (facts[at] & LINE_PIECE_START && !(kinds[at] !== LINE_CODE && isBlank(lines[at].text))) cuts.push(at);
+    return cuts;
+  };
   for (const block of found.blocks) {
     const first = lineAt(lines, block.from);
     let last = first;
     while (last + 1 < lines.length && lines[last + 1].from < block.to) last++;
-    // The units: [first line, last line, weight].
+    // The units: [first line, last line, weight]. Each begins where a block of the note's budget may (`noteBudgetRanges`).
     const units: Array<[number, number, number]> = [];
-    const indented = (at: number) => lines[at].text.charCodeAt(0) === 0x20 || lines[at].text.charCodeAt(0) === 0x09;
-    const heading = (at: number) => kinds[at] === LINE_HEADING && !indented(at);
-    // As `noteBudgetRanges` reads it: behind a line that may be indented code, the next block is part of the one before.
-    let deep = false;
+    const heading = (at: number) => kinds[at] === LINE_HEADING && (facts[at] & LINE_BLOCK_START) !== 0;
+    let blankBefore = false;
     for (let at = first; at <= last; at++) {
-      if (isBlank(lines[at].text) && kinds[at] !== LINE_CODE && kinds[at] !== LINE_HELD_BREAK) continue;
-      const starts = units.length === 0 || (kinds[at - 1] === LINE_BREAK && !indented(at) && !deep) || heading(at - 1) || heading(at);
-      deep = indentOf(lines[at].text) >= 4;
+      if (kinds[at] !== LINE_CODE && isBlank(lines[at].text)) {
+        blankBefore = true;
+        continue;
+      }
+      const starts = units.length === 0 || ((facts[at] & LINE_BLOCK_START) !== 0 && (blankBefore || heading(at - 1) || heading(at)));
+      blankBefore = false;
       if (starts) units.push([at, at, weights[at]]);
       else {
         const unit = units[units.length - 1];
@@ -2555,12 +2097,12 @@ function scannedParts(text: string, reading: MarkdownReading, previous?: readonl
       }
     };
     for (const [from, to, weight] of units) {
-      if (weight <= limit && !(piecesApart && cutsOf(from, to)?.length)) {
+      if (weight <= limit && !(piecesApart && cutsOf(from, to).length)) {
         take(from, to, weight);
         continue;
       }
       const cuts = cutsOf(from, to);
-      if (!cuts) {
+      if (cuts.length === 0) {
         flush();
         leaveUnread(lines[from].from, lines[to].to);
         continue;
@@ -2580,7 +2122,7 @@ function scannedParts(text: string, reading: MarkdownReading, previous?: readonl
     }
     flush();
   }
-  return { ranges, pieces, unread: unitedRanges(unread, found.inline).map(({ from, to }) => ({ from, to })), ...(found.containers ? {} : { behindUnclosedProperties: true }) };
+  return { ranges, pieces, unread: unitedRanges(unread, found.inline).map(({ from, to }) => ({ from, to })), ...(reading.properties && opensUnclosedProperties(text) ? { behindUnclosedProperties: true } : {}) };
 }
 
 /** Whether the place `at` lies in one of `ranges` (in text order, apart), found by halving. */

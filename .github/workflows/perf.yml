@@ -145,6 +145,38 @@ jobs:
       - name: The tables of seed 956860 under a capped heap
         run: pnpm --filter @plainva/core perf:tables -- --hunt 200 --seed 956860 --minutes 20
 
+  blocks:
+    name: Block stage search
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Generated notes of a seed drawn anew on every run, every block of the
+      # note budget's tests in containers nested freely, read by the block
+      # stage in windows of a few lines against the same note read in one
+      # (scripts/perf/block-stage-search.ts). The windows' cuts and replays are
+      # the one thing there that is not the parser; a note they read otherwise
+      # names its seed and number in the run's summary. Five minutes on a
+      # push, twenty on the daily run and by hand.
+      - name: Windows against the note read whole
+        run: pnpm --filter @plainva/core exec tsx scripts/perf/block-stage-search.ts --minutes ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 20 || 5 }}
+
   # Whether this push changes what the note budget's check measures: the modules `note-budget.ts`
   # reads, the calibration, the dependencies (every change of the lockfile) and their patches, this file
   # (scripts/perf/note-budget-inputs.mjs).

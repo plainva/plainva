@@ -67,6 +67,40 @@ export const BLOCKS: readonly string[] = [
 ];
 
 /** A heavy block, read as text at most budgets: a list of sixty linked items with inline syntax. */
+/**
+ * The blocks of the review's own tree comparison (rounds four and five of the review of the note's budget): blocks
+ * that hang together over blank lines, fences and HTML the parser holds open longer than a scan of lines would,
+ * fences behind quote markers with lines in them that look like blocks, and the lines that once held a note
+ * together. Every block of `BLOCKS` and of these is drawn by the block stage's comparison (`block-stage.test.ts`).
+ */
+export const REVIEW_BLOCKS: readonly string[] = [
+  "- a [[A]]\n\n- b [x](x.md)\n\n- c #t", "1. one [[A]]\n\n2. two [x](x.md)\n\n3. three", "3. three [[A]]\n\n4. four",
+  "- a\n\n  para [[A]] [x](x.md)\n\n      code [[NotA]]", "[^f]: a [[A]]\n\n    second [x](x.md)\n\n    third",
+  "> a [[A]]\nlazy [x](x.md)", "para [[A]]\n---", "para [x](x.md)\n===", "> # H\n> [x\n> # H2\n> y](u.md)",
+  "<div>\n\n[[A]] [x](x.md)\n\n</div>", "<custom-tag>\n[[NotA]]\n</custom-tag>\n\n[[A]]", "<!--\n\n[[NotA]]\n\n-->\n\n[[A]]",
+  "<pre>\n\n[[NotA]]\n\n</pre>", "<script>\n\nvar a = '[[NotA]]';\n\n</script>", "<?php\n\n[[NotA]]\n\n?>",
+  "<![CDATA[\n\n[[NotA]]\n\n]]>", "<!DOCTYPE x\n\n[[NotA]]\n>", "~~~\n\n[[NotA]]\n\n~~~", "- ```\n\n  [[NotA]]\n\n  ```",
+  "> ```\n>\n> [[NotA]]\n>\n> ```", "    code a\n\n    code [[NotA]]", "$$\n\n[[A]]\n\n$$", "> [!note]\n>\n> callout [[A]]",
+  "# H\npara right under [[A]]", "# H\n| a | b |\n|---|---|\n| [[A]] | c |", "| a | b |\n|---|---|\n| [[A]] | c |\nlazy row [x](x.md)",
+  "text\n| a | b |\n|---|---|\n| [[A]] | c |", "[d]:\n<x.md>\n\n[t][d] [[A]]", "- item\n\n      indented code [[NotA]]\n\n- next [[A]]",
+  "1) a\n\n2) b [[A]]", "- [ ] t\n\n  - [x] sub [[A]]", "> q\n>\n> - item [[A]]\n>\n>   more", "\t- tab item [[A]]\n\n\t  cont",
+  "```\nunclosed fence [[NotA]]", "<!-- unclosed comment [[NotA]]", "para ending in two spaces  \n[[A]]", "Term\n: def [[A]]",
+  "***\n[[A]]", "- - -\n[[A]]", "  # indented heading [[A]]", "#nospace [[A]]", "## H ##\n[[A]]",
+  // round 4: fences and HTML the parser may hold open longer than the scan
+  "  ```\ncode\n\n[[NotA]] more\n  ```", " ```\nx\n\ny [[NotA]]\n ```", "   ~~~\na\n\nb [[NotA]]\n   ~~~", "  ```\nunclosed\n\n[[NotA]]",
+  "  <!--\nx\n\n[[NotA]]\n-->", "  <div>\nx\n\n[[A]]", "> ```\n> a\n\n[[A]]", "  ````\n```\n\n[[NotA]]\n  ````", "```\n  ```\n\n[[NotA]]\n```",
+  "  ```js\n  a\nb\n\nc [[NotA]]\n  ```", "- item\n  ```\ncode\n\n[[A]]\n  ```", "1. one\n   ```\n   a\n\n  b [[NotA]]\n   ```", "  <pre>\na\n\n[[NotA]]\n</pre>",
+  "  <script>\nx\n\n[[NotA]]\n</script>", "\t```\nnot a fence\n\n[[A]]",
+  // round 5: fences the scan does not follow (behind `>`), lines in them that look like blocks, held triggers
+  "> ```python\n> # comment [[NotA]]\n> x = 1\n> ```", "> [!note]\n> ```\n> # c [[NotA]] #nt\n> y\n> ```", "> - ```\n>   # c [[NotA]]\n>   z\n>   ```",
+  "> ```\n> | a | b |\n> |---|---|\n> | [[NotA]] | c |\n> ```", "> ```\n> - item [[NotA]]\n> - two\n> ```", "- a\n  - b\n    ```\n    - x [[NotA]]\n    # y [[NotA]]\n    ```",
+  "> <!-- c -->\n\n[[A]]", "- i\n\n  <!-- c -->\n\npara [[A]]", "~~~~\n~~~\n# h [[NotA]]\n~~~~", "```\n\t# tab [[NotA]]\n```",
+  "<details>\n<summary>s</summary>\n\n# H [[A]]\n\n</details>", "> ```\n> code\n>\n> # after blank [[NotA]]\n> ```", ">> ```\n>> # deep [[NotA]]\n>> ```",
+  "| a | b |\n|---|---|\n| c | d |\n- after [[A]]", "- l\n| a | b |\n|---|---|\n| [[A]] | c |", "[d]:\n  x.md\n  \"title\"\n\n[t][d] [[A]]",
+  "[^f]: a\n    ```\n    # c [[NotA]]\n    ```", ">     code [[NotA]]\n> # h [[A]]", "> ```\n> ## h1 [[NotA]]\n> ### h2\n> ```\n\n> # real [[A]]",
+  "1. a\n   > ```\n   > # c [[NotA]]\n   > ```", "> ```\n> # c [[NotA]]", "- > ```\n  > # c [[NotA]]\n  > ```",
+];
+
 export const HEAVY = (k: number): string => Array.from({ length: 60 }, (_, i) => `- item ${k}.${i} **b** _c_ \`d\` [[Other${i}]] <e> &amp; ~~s~~ words #h${i % 4}`).join("\n");
 
 

@@ -702,7 +702,8 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "memory. Every phone shows the same parts of a note formatted, every " +
       "desktop the same. A part shown as text is read for its facts in pieces " +
       "on both shells, the whole note; a part too heavy for a piece and not cut " +
-      "(one paragraph, a list under one item) is not read for its links and " +
+      "(one paragraph, a list under one item), and the rest of a note behind a " +
+      "single line of megabytes, is not read for its links and " +
       "tags - on the phone at a smaller size than on the desktop, since a " +
       "piece's share is of each shell's budget (a single long paragraph from " +
       "about 250 KB on the phone, 360 KB on the desktop, where the paragraph " +
@@ -713,8 +714,9 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "definition a part does not see may change its brackets, both read " +
       "nothing there, by one rule (docs/engineering/Note_Budget_Readings.md). " +
       "What is filed from a mail makes every picture from the web a link on " +
-      "both, in a part not read as well.",
-    verified: "2026-11-27",
+      "both; in a part not read, every picture whose address is not one on " +
+      "the device.",
+    verified: "2026-11-30",
   },
   {
     id: "print-note",

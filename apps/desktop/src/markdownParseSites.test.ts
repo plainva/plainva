@@ -36,6 +36,8 @@ const ALLOWED = new Map<string, string>([
   ["packages/core/src/markdown-parser.ts", "the parse itself: every place counted in the text it was given"],
   // Held below: what it hands its renderer has no mark, and its headings are looked up by the line the source map names.
   ["apps/desktop/src/components/MarkdownReader.tsx", "the reading view's renderer, fed with the text prepareReaderSource() prepared"],
+  // Its places are those of the text it was given: its windows begin at lines `lineStartsOf` counts behind a mark.
+  ["packages/core/src/blockStage.ts", "the note's budget's block stage: micromark's document and flow tokenizers without the inline stage, in windows"],
 ]);
 
 describe("Markdown is parsed in one place, which counts in the text it was given", () => {

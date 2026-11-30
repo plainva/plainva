@@ -1157,19 +1157,40 @@ alone under its header (`readRowLinks`), and what each row's reading finds is he
 Weighed as its text alone, a table of rows with three Markdown links was read so up to 56 000 rows on
 the phone, and its index ran out of 128 MB from about 27 000 (as on `main`, which ran out as well; the
 fourth review of L14). A Markdown link, an address or a mail address in such a row weighs 250 beyond
-the row (`NOTE_ROW_FACT_WEIGHT`), a wiki link 30 (`NOTE_ROW_WIKI_WEIGHT`, its node is a few fields).
-Calibrated with the forms `tablemd`, `tablewiki`, `tablewww` and `tablemail` (one table, three of each
-in a row): on the phone read so up to 21 270, 47 887, 21 270 and 21 429 rows, where `main` reads 26 254,
-62 101, 32 901 and 33 146 (1.23, 1.30, 1.55, 1.55); a larger table is a part not read (the warning
-strip), where `main` ran the index out of memory. The edge search draws them as well.
+the row (`NOTE_ROW_FACT_WEIGHT`), a wiki link 100 (`NOTE_ROW_WIKI_WEIGHT`). Calibrated with the forms
+`tablemd`, `tablewiki`, `tablewww` and `tablemail` (one table, three of each in a row): on the phone read
+so up to 21 270, 34 425, 21 270 and 21 429 rows, where `main` reads 26 254, 62 101, 32 901 and 33 146
+(1.23, 1.80, 1.55, 1.55); a larger table is a part not read (the warning strip). A wiki link weighed 30 until
+2026-11-30, fitted to three a row; at that weight a table of ten a row (`tablewiki10`) and one of twenty
+columns of one each (`tablecols20`) ran the phone's index and a rename out of 128 MB at the edge (fifth
+review of L14), and `tablewiki`'s index took 22 s there. At 100 the three forms are read at the edge
+and at three times it by the index, the note source and a rename under 128 MB, and by those and the
+reading view under 512 MB on the desktop; on the phone `main` reads `tablewiki10` up to 33 610 rows and
+`tablecols20` up to 16 512, the budget formatted up to 17 270 and 9 971. A rename of a note that
+rewrites a million links (`tablewiki10` at three times its edge, before the new weight) ran out of
+128 MB as text as well: what a rename holds grows with the links it rewrites, whatever is read as text.
+The edge search draws the tables as well.
 
-**Where the scan holds the blocks together (2026-11-29).** Behind a fence or HTML whose end the scan
-cannot know, it cuts nothing to the note's end, and it does not know what is code there either: its
-fence and the parser's may run apart. So every line there weighs what it weighs as text, a blank line
-what a block weighs. Weighed as code, 784 units of footnotes, definitions and forty linked items each
-behind a fence indented by one (1.5 MB, found by the edge search) weighed 25.7 M and were read formatted,
-and the phone's index ran out of 128 MB; weighed as text, the note is read formatted up to 60 units,
-where `main` reads 100 and runs out at 200. A larger such note is one part not read from that fence on.
+**The parser's blocks (2026-11-30).** Until round five of the review of L14 a scan of lines rebuilt
+what the parser decides about blocks — fences, HTML, containers, lazy lines — and where it could not
+know, it held the rest of the note together; behind a fence in a quote it read code as Markdown, and a
+comment in an item made the rest of a note one part not read. The budget now takes its blocks from the
+parser's own block stage (`blockStage.ts`): micromark's document and flow tokenizers without the inline
+stage, run in windows of at most `BLOCK_STAGE_COST` (32 MB of what the stage holds on the phone, four
+times that on the desktop). A window ends at a line nothing open crosses, or behind a replay of what is
+open there — a table's head and delimiter row, a fence's or an HTML block's opening line, a paragraph's
+first line and the line before, the list items and footnotes around — and the parser's reading of the
+replay must agree with the window before it is used. A window over its bound holds five lines at least
+where they are cheap (a cut needs a line behind the first and three ahead). A line of thousands of words
+has the blanks behind its start read as `x` by the stage (the table parser makes a token of every word
+while it asks whether a line is a header row: a line of 232 KB of words between paragraphs, found by the
+hunt, ran the phone's stage out of 128 MB); its markers, its start, its pipes and its trailing blanks are
+kept, and a line of rule characters alone or one that begins with `<` is not touched. Where no window
+holds a line — a line of megabytes without a blank — the rest of the note is one part read as written.
+The stage runs only where some budget may read part of the note as text (`mayReachABudget`): in the test
+vaults 42 of 1 268 and 25 of 1 021 notes, each because it holds a line that may be a table's delimiter
+row. `block-stage.test.ts` holds the windows to the note read in one; the performance workflow searches
+on with a new seed on every push (five minutes) and daily (twenty).
 
 **The comparison with `main` at its threshold (2026-11-29).** `--check` also asks that the app's reader
 needs no more heap at a form's threshold than `main`'s; on the runner it failed once for `bigtables` (the

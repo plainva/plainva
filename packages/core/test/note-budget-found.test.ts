@@ -13,8 +13,8 @@ const CORE = new URL("..", import.meta.url).pathname;
 
 afterAll(() => setNoteBudget(NOTE_BUDGET));
 
-const underHeap = (note: string, units: number) => {
-  for (const parse of ["index", "tree"]) {
+const underHeap = (note: string, units: number, parses: readonly string[] = ["index", "tree"]) => {
+  for (const parse of parses) {
     const run = spawnSync(process.execPath, ["--max-old-space-size=128", "--import", "tsx", "scripts/perf/note-budget.ts", "--child", note, String(units), "1", parse, "bounded"], { cwd: CORE, encoding: "utf8", timeout: 240_000 });
     expect(run.status, `${parse}: ${(run.stderr ?? "").slice(-300)}`).toBe(0);
     expect(run.stdout).toMatch(/^ok \d+/m);
@@ -30,6 +30,22 @@ describe("notes the performance workflow's hunt found", () => {
       expect.hasAssertions();
       underHeap(note, 0);
     }, 300_000);
+  }
+});
+
+describe("tables of many wiki links a row", () => {
+  // Review of L14, round five (M-1): at the weight fitted to three wiki links a row, a table of ten a row and one of
+  // twenty columns of one each ran the phone's index and a rename out of 128 MB at the edge of the note's budget. A
+  // rename holds more of each link than the index: it is read as well, at the edge and at three times it.
+  for (const form of ["tablewiki10", "tablecols20"]) {
+    it(`${form}: at the edge of the note's budget, and at three times it, read by the index, the note source and a rename under 128 MB`, () => {
+      expect.hasAssertions();
+      setNoteBudget(NOTE_BUDGET);
+      const most = readAsItIs(form);
+      expect(most).toBeGreaterThan(0);
+      underHeap(form, most, ["index", "tree", "rename"]);
+      underHeap(form, 3 * most, ["index", "tree", "rename"]);
+    }, 600_000);
   }
 });
 
