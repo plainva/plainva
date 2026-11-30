@@ -122,7 +122,7 @@ describe("the block stage: windows against the note read whole", () => {
     // Its content on the next lines, at the column its marker sets: opened again with a word behind the marker, the
     // item's column is another, and every cut behind it was turned down.
     const lines = (prefix: string) => Array.from({ length: 12 }, (_, i) => `${prefix}line ${i} [[A]]`).join("\n");
-    const notes = [`# T\n\n-\n${lines("  ")}\n\nafter`, `# T\n\n1.\n${lines("   ")}\n\nafter`, `# T\n\n> -\n${lines(">   ")}\n\nafter`, `# T\n\n- a\n-\n${lines("  ")}\n- b\n\nafter`, `# T\n\n-\n\n${lines("  ")}\n\nafter`];
+    const notes = [`# T\n\n-   \n${lines("  ")}\n\nafter`, `# T\n\n1.  \t\n${lines("   ")}\n\nafter`, `# T\n\n-\n${lines("  ")}\n\nafter`, `# T\n\n1.\n${lines("   ")}\n\nafter`, `# T\n\n> -\n${lines(">   ")}\n\nafter`, `# T\n\n- a\n-\n${lines("  ")}\n- b\n\nafter`, `# T\n\n-\n\n${lines("  ")}\n\nafter`];
     const found: string[] = [];
     for (const text of notes) for (const lines of [2, 3, 4, 5]) {
       const diff = windowsAgainstWhole(text, NOTE, { lines, cost: Number.POSITIVE_INFINITY });
@@ -148,8 +148,7 @@ describe("the block stage: windows against the note read whole", () => {
     // A line of 232 KB of words between short paragraphs and lists (the performance workflow's note `gen:936455:27`):
     // a window that began on it held that line alone, had no line to be cut at, and the reading ended in front of it —
     // the rest of the note one part, read as text.
-    const words = "x ".repeat(116_000);
-    for (const around of ["para [[A]]", "[[[[[[[[", "- item [[B]]\n  - [x] done", "> quote [[C]]"]) {
+    for (const words of ["x ".repeat(116_000)]) for (const around of ["para [[A]]", "[[[[[[[[", "- item [[B]]\n  - [x] done", "> quote [[C]]"]) {
       const text = `# T\n\n${around}\n\n${words}\n\n${around}\n\n${around}\n\n${words}\n${around}\n\nlast [[D]]\n`;
       const read = readNoteBlocks(text, lineStartsOf(text), NOTE, {});
       expect(read.readTo, around).toBe(text.length);

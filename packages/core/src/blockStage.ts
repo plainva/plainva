@@ -249,13 +249,6 @@ const LINE_MOST_SHARE = 3.5;
  */
 const REJECTIONS_A_WINDOW = 32;
 
-/**
- * The fewest lines a window holds where the lines behind its first are cheap
- * (`readNoteBlocks`): a cut needs a line behind the first and the three it
- * looks ahead to.
- */
-const MIN_WINDOW_LINES = 5;
-
 const extensionsOf = new Map<string, unknown[]>();
 
 /** The micromark extensions of the parse `reading` stands for, and of a window behind the note's start (no properties block). */
@@ -376,9 +369,11 @@ function leafReplay(text: string, leaf: Token, line: number, quotes: number): st
     // Read behind the replay, `line` itself may be a delimiter row or an underline: so would it be there.
     if (mayDelimitOrUnderline(lineOf(text, line))) return null;
     if (before <= lineStartOf(text, leaf.from)) return first;
-    // Behind the first line, a line that may be a delimiter row or an underline would make a table or a heading of them.
+    // Behind the first line, a line that may be a delimiter row or an underline would make a table or a heading of
+    // them in the note: no cut behind it. The replay is the first line alone — the line before the cut changes nothing
+    // of what the window reads (a mutation that dropped it lived through every comparison, 2026-11-30).
     const between = lineOf(text, before);
-    return mayDelimitOrUnderline(between) ? null : first + between;
+    return mayDelimitOrUnderline(between) ? null : first;
   }
   return null;
 }
@@ -695,10 +690,8 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
         break;
       }
       const added = lineCost(text, lineStarts[last], lineEndOf(last), blankBefore);
-      // Over its share a window ends — but it holds five lines at least, the four behind its first where they are
-      // cheap: a window of fewer has no line to be cut at, and one long line alone between paragraphs ended the
-      // reading in front of it (`gen:936455:27`, a line of 232 KB of words).
-      if (cost >= share && !(last - first < MIN_WINDOW_LINES && added < share / 8)) break;
+      // Over its share a window ends.
+      if (cost >= share) break;
       cost += added;
       blankBefore = isBlankLine(line);
       last++;
@@ -751,7 +744,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       if (lazyLine(index) || behindIndentedCode[index - first] || interrupting(index)) return false;
       if (state.leaves.length > 0) return false;
       if (!containers) return state.quotes + state.lists + state.footnotes === 0;
-      return state.footnotes === 0 && state.lists <= 1 && state.markers >= state.quotes && (state.lists === 0 || (state.itemOfOpen && !state.listBeginsHere));
+      return state.footnotes === 0 && state.lists <= 1 && (state.lists === 0 || (state.itemOfOpen && !state.listBeginsHere));
     };
     let cut = -1;
     let leaf: Token | null = null;

@@ -1236,8 +1236,7 @@ stage, run in windows of at most `BLOCK_STAGE_COST` (32 MB of what the stage hol
 times that on the desktop). A window ends at a line nothing open crosses, or behind a replay of what is
 open there — a table's head and delimiter row, a fence's or an HTML block's opening line, a paragraph's
 first line and the line before, the list items and footnotes around — and the parser's reading of the
-replay must agree with the window before it is used. A window over its bound holds five lines at least
-where they are cheap (a cut needs a line behind the first and three ahead). A line of thousands of words
+replay must agree with the window before it is used. A line of thousands of words
 has the blanks behind its start read as `x` by the stage (the table parser makes a token of every word
 while it asks whether a line is a header row: a line of 232 KB of words between paragraphs, found by the
 hunt, ran the phone's stage out of 128 MB); its markers, its start, its pipes and its trailing blanks are

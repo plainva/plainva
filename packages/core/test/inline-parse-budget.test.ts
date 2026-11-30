@@ -3,6 +3,7 @@ import { prepareReaderSource } from "../src/noteSource.js";
 import { describe, expect, it } from "vitest";
 import { within } from "./helpers/timeBudget.js";
 import {
+  forgetNoteBlocks,
   boundMarkdownForParse,
   exceedsInlineParseBudget,
   INLINE_PARSE_BUDGET,
@@ -520,7 +521,11 @@ describe("where a table ends", () => {
       // The header, the delimiter and both rows.
       expect(small[0][1] - small[0][0], before).toBe(3);
       // In linear time: a replay of the table that never reads as the note was once tried at each of its rows (37 s).
-      const ranges = within(10 * SECONDS, () => overBudgetInlineRanges(text));
+      const ranges = within(10 * SECONDS, () => {
+        // Each run reads the blocks anew: the faster of two runs read them from the first one's.
+        forgetNoteBlocks();
+        return overBudgetInlineRanges(text);
+      });
       expect(ranges.length, before).toBeGreaterThan(0);
       expect(ranges[ranges.length - 1].to, before).toBe(text.length - 1);
       expect(typesOf(parseMarkdownTree(text)), before).not.toContain("table");

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { afterAll, describe, expect, it } from "vitest";
-import { NOTE_BUDGET, overBudgetInlineRanges, setNoteBudget } from "../src/inlineParseBudget.ts";
+import { NOTE_BUDGET, overBudgetInlineRanges, readAsTextParts, setNoteBudget } from "../src/inlineParseBudget.ts";
 import { NOTE_FORMS, readAsItIs } from "../scripts/perf/note-budget.ts";
 
 const CORE = new URL("..", import.meta.url).pathname;
@@ -69,22 +69,38 @@ describe("notes the edge search found", () => {
 
 describe("a rename of a note whose part not read holds many link-shaped targets", () => {
   // Review of L14, round four (the pure forms at the edge): a rename read the destinations of a part not read in one
-  // parse beside the note's tree, and took a footnote's definition for one — a quote of lines with three Markdown links
-  // and footnote definitions of such lines, one unit over the edge, ran it out of 128 MB.
-  const line = (i: number) => `p${i} [x](x.md) [x](x.md) [x](x.md) end`;
-  const notes: Record<string, string> = {
-    "a quote": `# Note\n\n${Array.from({ length: 3_634 }, (_, i) => `> ${line(i)}`).join("\n")}\n`,
-    "footnote definitions": `# Note\n\n${Array.from({ length: 2_576 }, (_, i) => `[^${i}]: ${line(i)}`).join("\n\n")}\n`,
+  // parse beside the note's tree. A destination written as it is read needs no parse; one with a character reference
+  // does (`x&#46;md` is `x.md`). A quote of one paragraph of such links, one line over the edge where it is not read,
+  // ran the rename out of 128 MB in one parse; read two hundred at a time, it is renamed — and ten times as long.
+  const line = (i: number) => `p${i} [x](x&#46;md) [x](x&#46;md) [x](x&#46;md) end`;
+  const quote = (n: number) => `# Note\n\n${Array.from({ length: n }, (_, i) => `> ${line(i)}`).join("\n")}\n`;
+  /** The quote one line over the edge where it is not read (the edge moves with the weights). */
+  const overTheEdge = (): number => {
+    setNoteBudget(NOTE_BUDGET);
+    const unread = (n: number) => readAsTextParts(quote(n)).unread.length > 0;
+    let lo = 1;
+    let hi = 64;
+    while (!unread(hi)) [lo, hi] = [hi, hi * 2];
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (unread(mid)) hi = mid;
+      else lo = mid;
+    }
+    return hi;
   };
-  for (const [name, note] of Object.entries(notes)) {
-    it(`${name}: is renamed under 128 MB`, () => {
-      expect.hasAssertions();
-      const code = `const lr = await import(${JSON.stringify(new URL("../src/linkRewrite.ts", import.meta.url).pathname)}); let text = ""; for await (const chunk of process.stdin) text += chunk; const r = lr.renameNoteLinks(text, new Map([["x", "y"]])); console.log("ok " + r.renamed + " " + r.unplaced);`;
+  it("is renamed under 128 MB, and says what it left there", () => {
+    expect.hasAssertions();
+    const edge = overTheEdge();
+    for (const n of [edge, 10 * edge]) {
+      const note = quote(n);
+      expect(readAsTextParts(note).unread.length, "a part is not read").toBeGreaterThan(0);
+      const code = `const lr = await import(${JSON.stringify(new URL("../src/linkRewrite.ts", import.meta.url).pathname)}); let text = ""; for await (const chunk of process.stdin) text += chunk; const r = lr.renameNoteLinks(text, new Map([["x.md", "y.md"]])); console.log("ok " + r.renamed + " " + r.unplaced);`;
       const run = spawnSync(process.execPath, ["--max-old-space-size=128", "--import", "tsx", "--input-type=module", "-e", code], { cwd: CORE, encoding: "utf8", timeout: 240_000, input: note });
       expect(run.status, (run.stderr ?? "").slice(-300)).toBe(0);
-      expect(run.stdout).toMatch(/^ok \d+ \d+/m);
-    }, 300_000);
-  }
+      // Every link of the part not read is counted as left: three a line.
+      expect(run.stdout).toMatch(new RegExp(`^ok \\d+ ${3 * n}$`, "m"));
+    }
+  }, 600_000);
 });
 
 /**
