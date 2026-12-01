@@ -13,6 +13,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      least_heap:
+        description: "Only measure the noise of the comparison with main at the threshold (least-heap-ab.ts)"
+        type: boolean
+        default: false
   # Daily on main: the searches for tables and notes the budgets miss run
   # there (and by hand), through, without a push cancelling them (`tables`,
   # `notes` below); a push runs the two gates and, where it changes what the
@@ -103,7 +108,7 @@ jobs:
 
   tables:
     name: Table budget search
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.least_heap
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -177,6 +182,39 @@ jobs:
       - name: Windows against the note read whole
         run: pnpm --filter @plainva/core exec tsx scripts/perf/block-stage-search.ts --minutes ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 20 || 5 }}
 
+  # By hand only (`least_heap`): the noise of the check's comparison with `main` at a form's threshold, where the check
+  # runs — the least heap of each reader in steps of 2 MB, `main` twice (A/A) and the app (A/B), ten times each, in
+  # turns in one job (scripts/perf/least-heap-ab.ts). Raw numbers in the run's summary; it never fails.
+  least-heap:
+    name: Least heap A/A and A/B (${{ matrix.form }})
+    if: github.event_name == 'workflow_dispatch' && inputs.least_heap
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        form: [html, tables2, ticks, angles, maths, bigtables, prose, items, quotes]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Least heap of main and the app, in turns
+        run: pnpm --filter @plainva/core exec tsx scripts/perf/least-heap-ab.ts --form ${{ matrix.form }} --reps 10
+
   # Whether this push changes what the note budget's check measures: the modules `note-budget.ts`
   # reads, the calibration, the dependencies (every change of the lockfile) and their patches, this file
   # (scripts/perf/note-budget-inputs.mjs).
@@ -217,7 +255,7 @@ jobs:
 
   notes:
     name: Note budget search (${{ matrix.shell }})
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.least_heap
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -259,7 +297,7 @@ jobs:
   notes-check:
     name: Note budget check (${{ matrix.shell }}, ${{ matrix.group }}/${{ matrix.groups }})
     needs: note-budget-inputs
-    if: needs.note-budget-inputs.outputs.changed == 'true'
+    if: needs.note-budget-inputs.outputs.changed == 'true' && !inputs.least_heap
     runs-on: ubuntu-latest
     # The desktop reads notes four times the phone's under 512 MB: one form there can take half an hour.
     timeout-minutes: 120
