@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NEW_ITEM_ORDER, ROW_ACTION_IDS } from "@plainva/ui";
+import ts from "typescript";
+import { code, enclosing, Facts, parseCss } from "./test-sourceFacts";
 import { sourceFile, sourceTexts } from "./test-sourceTree";
 
 /**
@@ -17,9 +19,15 @@ import { sourceFile, sourceTexts } from "./test-sourceTree";
  * 4. No modal without the `Modal` primitive, no menu without `MenuSurface`,
  *    no bar with an action the row's menu does not know (E5).
  *
- * Source scans, like the phone's: the guard reads what a file SAYS, so a new
+ * Source scans, like the phone's: the guard reads what a file DOES, so a new
  * surface that copies a pattern instead of reading the list fails here, not
- * on a device weeks later.
+ * on a device weeks later. Since stability plan R18 (S17) the questions are
+ * asked of the syntax tree (`test-sourceFacts.ts`) — which function is called,
+ * which element is drawn with which attribute — and of a file together with
+ * its own parts, so a line break, two props in another order, a renamed local
+ * or a component moved into a file of its own leave them green. What is still
+ * read as text is a lint over EVERY file (a class, a role, a listener in every
+ * spelling it takes), with its own test of what it sees and what it does not.
  */
 const DESKTOP = "apps/desktop/src";
 const MOBILE = "apps/mobile/src";
@@ -28,7 +36,18 @@ const UI = "packages/ui/src";
 // Each file is read once, however many checks look at it, and the desktop's
 // components come from the scan guards' shared snapshot (test-sourceTree.ts):
 // three checks used to walk and read all of them again (Befunde 2026-09-24, Z2).
-const read = (base: string, rel: string) => sourceFile(`${base}/${rel}`);
+/** What a surface (and its own parts) does — see test-sourceFacts.ts. */
+const at = (base: string, rel: string, alone = false): Facts => code(`${base}/${rel}`, { alone });
+/** The object literal a member stands in, normalized — for a rule about two members of one object. */
+const normalizeParent = (p: { node: ts.Node; file: ts.SourceFile }): string => p.node.parent.getText(p.file).replace(/\s+/g, " ");
+
+/** The local functions of a surface that build their list from a shared builder (whatever they are called). */
+function buildersOf(facts: Facts, shared: string): string[] {
+  return facts
+    .declarations()
+    .filter((d) => d.init.calls(shared))
+    .map((d) => d.name);
+}
 const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/[^\n]*/g, "$1");
 
 let surfaces: Array<{ rel: string; src: string }> | undefined;
@@ -49,85 +68,116 @@ describe("one action list per row kind (E2)", () => {
   ];
 
   it.each(consumers)("%s is what both shells read", (builder, desktop, mobile) => {
-    expect(stripComments(read(DESKTOP, desktop))).toContain(builder + "(");
-    expect(stripComments(read(MOBILE, mobile))).toContain(builder + "(");
+    expect(at(DESKTOP, desktop).calls(builder), desktop).toBe(true);
+    expect(at(MOBILE, mobile).calls(builder), mobile).toBe(true);
   });
 
   it("the desktop mail bar is the list's bulk subset, not a second list", () => {
-    const src = stripComments(read(DESKTOP, "components/mail/MailView.tsx"));
-    const bar = src.slice(src.indexOf("<SelectionBar"), src.indexOf("</SelectionBar>"));
-    expect(bar).toContain("<RowActionList");
-    expect(bar).toContain("a.bulk");
-    // No hand-written button beside the list: every entry of the bar comes from it.
-    expect(bar.match(/<Button\b/g)?.length ?? 0).toBe(1);
+    const bars = at(DESKTOP, "components/mail/MailView.tsx").elementsOf("SelectionBar");
+    expect(bars.length).toBeGreaterThan(0);
+    for (const bar of bars.map((b) => b.inside())) {
+      expect(bar.renders("RowActionList")).toBe(true);
+      // The bar keeps the entries the list marks for it.
+      expect(bar.uses("bulk")).toBe(true);
+      // No hand-written button beside the list: every entry of the bar comes from it.
+      expect(bar.elementsOf("Button").length).toBe(1);
+    }
   });
 
   it("the desktop mail context menu and the task row menu read the list through the boundary", () => {
     for (const rel of ["components/mail/MailView.tsx", "components/tasks/TasksView.tsx"]) {
-      const src = stripComments(read(DESKTOP, rel));
-      expect(src).toContain("<RowActionList");
+      expect(at(DESKTOP, rel).renders("RowActionList"), rel).toBe(true);
     }
   });
 
   it("the file menu renders its row section from the list, not from props one by one", () => {
-    const src = stripComments(read(DESKTOP, "components/FileContextMenu.tsx"));
-    expect(src).toContain("rowList.map(");
+    const menu = at(DESKTOP, "components/FileContextMenu.tsx");
+    // The list the row's actions are built into, whatever the variable is called…
+    const lists = buildersOf(menu, "fileRowActions");
+    expect(lists.length, "the menu builds its row list from fileRowActions").toBeGreaterThan(0);
+    // …is mapped into menu items.
+    const maps = menu.callsOf("map").filter((c) => lists.some((l) => c.callee === `${l}.map`) && c.inside().renders("MenuItem"));
+    expect(maps.length).toBeGreaterThan(0);
     // The place actions (new here, refresh, restore, index) may stay hand-written; a
-    // ROW verb may not — none of the list's verbs appears as a literal MenuItem label.
-    const rowSection = src.slice(src.indexOf("const rowList"));
+    // ROW verb may not — none of the list's verbs is a literal MenuItem label in
+    // what is returned next to the list.
+    const rowSection = new Facts(maps.map((m) => ({ rel: m.rel, file: m.file, node: enclosing(m.node, ts.isReturnStatement) ?? m.node })));
     for (const key of ["common.rename", "fileTree.duplicate", "fileTree.moveTo", "fileTree.copyPath", "fileTree.versionHistory", "conflict.resolveAction", "editor.revealInTree", "fileTree.openNewTab"]) {
-      expect(rowSection, `${key} rendered by hand in FileContextMenu`).not.toContain(`t("${key}"`);
+      expect(rowSection.calls("t", key), `${key} rendered by hand in FileContextMenu`).toBe(false);
     }
   });
 
   it("the phone's swipes are subsets of the same list", () => {
     // One swipe definition for every list of vault rows (plan Rückmeldungen
     // 2026-10-24, E8): the file list, Recent and Bookmarks all call `swipeFor`.
-    const rows = stripComments(read(MOBILE, "lib/useFileRowSheet.tsx"));
-    expect(rows).toMatch(/rowActionsFor\(target, kind\)\.filter\(\(a\) => a\.swipe\)/);
-    expect(rows).toMatch(/pickRowActions\(rowActionsFor\(target, "folder"\), \["rename", "delete"\]\)/);
+    const rows = at(MOBILE, "lib/useFileRowSheet.tsx");
+    const lists = buildersOf(rows, "fileRowActions");
+    expect(lists.length, "the hook builds its rows from fileRowActions").toBeGreaterThan(0);
+    const fromList = (c: { args: readonly ts.Expression[] } | undefined, at = 0) => {
+      const arg = c?.args[at];
+      return !!arg && ts.isCallExpression(arg) && ts.isIdentifier(arg.expression) && lists.includes(arg.expression.text);
+    };
+    // A note's and a database's swipe: the `swipe` subset of that list.
+    expect(
+      rows.callsOf("filter").some((c) => {
+        const target = (c.node.expression as ts.PropertyAccessExpression).expression;
+        return ts.isCallExpression(target) && ts.isIdentifier(target.expression) && lists.includes(target.expression.text) && c.inside().uses("swipe");
+      }),
+    ).toBe(true);
+    // A folder's: the two its sheet ends with, picked from the same list.
+    expect(rows.callsOf("pickRowActions").some((c) => fromList(c) && c.argsMatch(undefined, '["rename", "delete"]') && c.args[0] && /"folder"/.test(c.text))).toBe(true);
     for (const rel of ["screens/BrowseScreen.tsx", "screens/RecentScreen.tsx", "BookmarksScreen.tsx"]) {
-      const src = stripComments(read(MOBILE, rel));
-      expect(src, rel).not.toMatch(/<SwipeRow\s+actions=\{\[/);
-      expect(src, rel).toContain("swipeFor(");
+      const screen = at(MOBILE, rel);
+      // No swipe written into the row by hand.
+      expect(screen.elementsOf("SwipeRow").filter((e) => e.has("actions", /^\[/)).map((e) => `${e.rel}:${e.line}`), rel).toEqual([]);
+      expect(screen.calls("swipeFor"), rel).toBe(true);
     }
     // Every task list of the phone reads the one task-row hook (E1).
-    const tasks = stripComments(read(MOBILE, "components/useTaskRowActions.tsx"));
-    expect(tasks).toMatch(/taskRowActions\(t, a\)\.map/);
+    const tasks = at(MOBILE, "components/useTaskRowActions.tsx");
+    expect(tasks.callsOf("map").some((c) => /^taskRowActions\(/.test(c.callee))).toBe(true);
   });
 
   it("the id catalog is complete: every builder id is listed, every listed id is buildable", () => {
-    const shared = stripComments(read(UI, "lib/rowActions.ts"));
+    const shared = at(UI, "lib/rowActions.ts", true);
     for (const [kind, ids] of Object.entries(ROW_ACTION_IDS)) {
-      for (const id of ids) expect(shared, `${kind}.${id}`).toContain(`id: "${id}"`);
+      for (const id of ids) expect(shared.property("id", id), `${kind}.${id}`).toBe(true);
     }
   });
 });
 
 describe('one "New …" catalog (E4)', () => {
   it("the palette's create group is the catalog", () => {
-    const registry = stripComments(read(UI, "services/commandRegistry.ts"));
-    expect(registry).toContain("NEW_ITEM_ORDER.map((id) => newCommand(id, newHandlersOf(d)))");
-    expect(registry).not.toMatch(/group: "create"[^\n]*titleKey: "common\.newNote"/);
+    const registry = at(UI, "services/commandRegistry.ts");
+    // Every entry of the catalog, in its order, becomes a command.
+    expect(registry.callsOf("NEW_ITEM_ORDER.map").some((c) => c.inside().calls("newCommand"))).toBe(true);
+    // No "New note" command written by hand into the create group.
+    const handWritten = registry.propertiesOf("group").filter((g) => /^"create"$/.test(g.value.getText(g.file)) && /titleKey: "common\.newNote"/.test(normalizeParent(g)));
+    expect(handWritten.map((g) => `${g.rel}:${g.line}`)).toEqual([]);
   });
 
   it("the sidebar menu, the ribbon and the phone's FAB read it", () => {
-    const shell = stripComments(read(DESKTOP, "AppShell.tsx"));
-    expect(shell).toContain("newEntries(t, newHandlers)");
-    const ribbon = stripComments(read(DESKTOP, "components/AppRibbon.tsx"));
-    for (const id of ["note", "folder", "base", "daily"]) expect(ribbon).toContain(`NEW_ITEMS.${id}.titleKey`);
-    const app = stripComments(read(MOBILE, "App.tsx"));
-    expect(app).toContain("newEntries(t, newHandlers)");
-    // Nobody lists a "New …" entry by hand any more.
-    expect(app).not.toContain('t("mobile.newNote")');
-    expect(shell).not.toContain("t('sidebar.newNote'");
+    const shell = at(DESKTOP, "AppShell.tsx");
+    expect(shell.calls("newEntries")).toBe(true);
+    // The ribbon labels its four create buttons with the catalog's titles.
+    const ribbon = at(DESKTOP, "components/AppRibbon.tsx");
+    const titles = ribbon.callsOf("t").filter((c) => c.args[0] !== undefined && /^NEW_ITEMS\b.*\.titleKey$/.test(c.args[0].getText(c.file)));
+    for (const id of ["note", "folder", "base", "daily"]) {
+      expect(titles.some((c) => new RegExp(`^NEW_ITEMS(?:\\.${id}|\\["${id}"\\])\\.titleKey$`).test(c.args[0].getText(c.file).replace(/\s+/g, ""))), id).toBe(true);
+    }
+    const app = at(MOBILE, "App.tsx");
+    expect(app.calls("newEntries")).toBe(true);
+    // Nobody lists a "New …" entry by hand any more — in the shell files
+    // themselves, where the menus are built. (A part of the shell may still say
+    // "New note" on a button of its own: the empty split pane does.)
+    expect(at(MOBILE, "App.tsx", true).calls("t", "mobile.newNote")).toBe(false);
+    expect(at(DESKTOP, "AppShell.tsx", true).calls("t", "sidebar.newNote")).toBe(false);
   });
 
   it("a term and a task are made where they live, on both shells", () => {
-    expect(stripComments(read(DESKTOP, "components/pimcal/CalendarView.tsx"))).toContain('consumePendingNew("event"');
-    expect(stripComments(read(DESKTOP, "components/tasks/TasksView.tsx"))).toContain('consumePendingNew("task"');
-    expect(stripComments(read(MOBILE, "screens/TodayScreen.tsx"))).toContain('consumePendingNew("event"');
-    expect(stripComments(read(MOBILE, "screens/TasksScreen.tsx"))).toContain('consumePendingNew("task"');
+    expect(at(DESKTOP, "components/pimcal/CalendarView.tsx").calls("consumePendingNew", "event")).toBe(true);
+    expect(at(DESKTOP, "components/tasks/TasksView.tsx").calls("consumePendingNew", "task")).toBe(true);
+    expect(at(MOBILE, "screens/TodayScreen.tsx").calls("consumePendingNew", "event")).toBe(true);
+    expect(at(MOBILE, "screens/TasksScreen.tsx").calls("consumePendingNew", "task")).toBe(true);
   });
 
   it("the catalog's order is the one both shells show", () => {
@@ -166,16 +216,22 @@ describe("every desktop list that can be empty says so (E3)", () => {
   ];
 
   it.each(listSurfaces)("%s renders EmptyState", (rel) => {
-    expect(stripComments(read(DESKTOP, rel))).toContain("<EmptyState");
+    expect(at(DESKTOP, rel).renders("EmptyState")).toBe(true);
   });
 
   it("no list surface paints its own faint centred sentence instead", () => {
-    // The pattern every hand-rolled empty state used: a muted, centred div
+    // The pattern every hand-rolled empty state used: a muted, centred element
     // around one translated sentence. Where it survives it is a list that
     // forgot the primitive.
+    // Each listed surface by itself: a part a surface has moved into a file of
+    // its own is checked where it renders EmptyState above. (The table view of
+    // a database, a part of BaseViewer, still paints one such row; recorded as
+    // a finding of R18, not changed here.)
     for (const rel of listSurfaces) {
-      const src = stripComments(read(DESKTOP, rel));
-      expect(src, rel).not.toMatch(/color: ['"]var\(--text-muted\)['"],[^}]*textAlign: ['"]center['"][^}]*\}\s*\}>\s*\{t\(/);
+      const faint = at(DESKTOP, rel, true)
+        .elementsWith({ style: (v) => /\bcolor: ["']var\(--text-muted\)["']/.test(v) && /\btextAlign: ["']center["']/.test(v) })
+        .filter((e) => ts.isJsxElement(e.node) && e.node.children.some((c) => ts.isJsxExpression(c) && !!c.expression && ts.isCallExpression(c.expression) && c.expression.expression.getText(e.file) === "t"));
+      expect(faint.map((e) => `${e.rel}:${e.line}`), rel).toEqual([]);
     }
   });
 });
@@ -199,20 +255,23 @@ describe("modal, menu and bar grammar (E5)", () => {
     "components/pimcal/QuickCreatePopover.tsx": "anchored at the dragged slot; its scrim is the calendar's own",
   };
 
+  /** Whether a surface draws a dialog or an overlay of its own (the role, or the overlay classes). */
+  const buildsOwnDialog = (rel: string): boolean =>
+    at(DESKTOP, rel, true).elementsWith({ role: "dialog" }).length > 0 ||
+    at(DESKTOP, rel, true).elementsWith({ className: /^pv-overlay$|^pv-palette-overlay/ }).length > 0;
+
   it("no modal without Modal: a dialog outside the primitive is an anchored surface with a reason", () => {
     const offenders: string[] = [];
-    for (const { rel, src } of desktopSurfaces()) {
+    for (const { rel } of desktopSurfaces()) {
       if (rel.startsWith("components/ui/")) continue;
-      const own = /role="dialog"/.test(src) || /className="pv-overlay"|className="pv-palette-overlay/.test(src);
-      if (own && !(rel in anchoredDialogs)) offenders.push(rel);
+      if (buildsOwnDialog(rel) && !(rel in anchoredDialogs)) offenders.push(rel);
     }
     expect(offenders, "wrap it in <Modal> or name why it must be anchored").toEqual([]);
   });
 
   it("keeps the anchored-dialog list honest (no stale entries)", () => {
     for (const rel of Object.keys(anchoredDialogs)) {
-      const src = stripComments(read(DESKTOP, rel));
-      expect(/role="dialog"|className="pv-overlay"|className="pv-palette-overlay/.test(src), `${rel} no longer builds its own dialog — drop it from the list`).toBe(true);
+      expect(buildsOwnDialog(rel), `${rel} no longer builds its own dialog — drop it from the list`).toBe(true);
     }
   });
 
@@ -273,11 +332,7 @@ describe("modal, menu and bar grammar (E5)", () => {
     sourceTexts([DESKTOP, MOBILE, UI], "css")
       // A theme's decoration is not in the way of a press (pointer-events: none).
       .filter(({ rel }) => !rel.startsWith(`${UI}/themes/`))
-      .flatMap(({ rel, text }) =>
-        [...text.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
-          ([, selector, body]): [string, string, string] => [rel, selector.trim(), body],
-        ),
-      );
+      .flatMap(({ rel, text }) => parseCss(text).map((r): [string, string, string] => [rel, r.selectors.join(", "), r.body]));
   const DRAWS_CATCHER = /(?<![\w.-])pv-click-catch(?![\w-])/;
   const CATCHER_PRIMITIVE = `${UI}/components/ui/ClickCatch.tsx`;
 
@@ -308,10 +363,10 @@ describe("modal, menu and bar grammar (E5)", () => {
       if (rel !== CATCHER_PRIMITIVE && DRAWS_CATCHER.test(stripComments(text))) drawnElsewhere.push(rel);
     }
     expect(drawnElsewhere, "use <ClickCatch>: it carries the layer and hears what the catcher does not get").toEqual([]);
-    const primitive = stripComments(sourceFile(CATCHER_PRIMITIVE));
-    expect(primitive).toMatch(DRAWS_CATCHER);
-    expect(primitive).toContain("useOutsidePress(");
-    expect(primitive, "the catcher's layer is the class's").not.toMatch(/zIndex|style=/);
+    const primitive = code(CATCHER_PRIMITIVE, { alone: true });
+    expect(stripComments(sourceFile(CATCHER_PRIMITIVE))).toMatch(DRAWS_CATCHER);
+    expect(primitive.calls("useOutsidePress")).toBe(true);
+    expect(primitive.uses("zIndex") || primitive.elementsWith({ style: true }).length > 0, "the catcher's layer is the class's").toBe(false);
   });
 
   /**
@@ -397,30 +452,34 @@ describe("modal, menu and bar grammar (E5)", () => {
       `${UI}/styles/ui.css: .pv-suggest-band`,
     ]);
     const inMarkup = sourceTexts([DESKTOP, MOBILE, UI], "shipped")
-      .filter(({ text }) => /containerType\s*:/.test(stripComments(text)))
+      .filter(({ rel, text }) => /containerType/.test(text) && code(rel, { alone: true }).property("containerType"))
       .map(({ rel }) => rel);
     expect(inMarkup).toEqual([
       // The month grid alone — never the widget, whose day menu is a menu.
       `${DESKTOP}/components/CalendarWidget.tsx`,
     ]);
     // …and the head that used to be one says how wide it is by itself.
-    expect(stripComments(read(DESKTOP, "components/BaseViewer.tsx"))).toMatch(/data-narrow=\{narrowHead/);
+    expect(at(DESKTOP, "components/BaseViewer.tsx").elementsWith({ "data-narrow": true }).length).toBeGreaterThan(0);
   });
 
   it("no context menu opens anything but a menu surface", () => {
     // A file that handles the context-menu gesture either shows a MenuSurface
     // (directly or through one of the menu components) or only forwards the
     // gesture to a parent that does. What it may not do is build a menu.
-    const menuBearers = /MenuSurface|FileContextMenu|TabContextMenu|TableContextMenu|EventContextMenu|GraphMapMenus|DropdownMenu|BlockMenu|ContextMenuHost/;
+    const menuBearers = ["MenuSurface", "FileContextMenu", "TabContextMenu", "TableContextMenu", "EventContextMenu", "GraphMapMenus", "DropdownMenu", "BlockMenu", "ContextMenuHost"];
     expect(desktopSurfaces().length, "desktop surfaces are read").toBeGreaterThan(0);
     for (const { rel, src } of desktopSurfaces()) {
-      if (!/onContextMenu=/.test(src)) continue;
-      const bearsMenu = menuBearers.test(src);
+      if (!src.includes("onContextMenu")) continue;
+      const surface = code(`${DESKTOP}/${rel}`, { alone: true });
+      const handlers = surface.elementsWith({ onContextMenu: true });
+      if (handlers.length === 0) continue;
+      const bearsMenu = menuBearers.some((name) => surface.uses(name));
       // A no-op handler (`() => {}`) is a prop of a tab strip that owns no menu in that window.
       // A directly forwarded callback prop needs no wrapper lambda either
       // (AuxTitleBar -> AuxApp -> TabContextMenu is the same menu boundary).
-      const forwardsOnly = /onContextMenu=\{on[A-Z]\w*\}/.test(src)
-        || /onContextMenu=\{[^}]*(preventDefault|props\.|on[A-Z]\w*\?\.|on[A-Z]\w*\(|\(\) => \{\})/.test(src);
+      const forwardsOnly = handlers.some((e) =>
+        e.has("onContextMenu", (v) => /^on[A-Z]\w*$/.test(v) || /preventDefault|props\.|on[A-Z]\w*\?\.|on[A-Z]\w*\(|^\(\) => \{\s*\}$/.test(v)),
+      );
       expect(bearsMenu || forwardsOnly, `${rel} handles the context-menu gesture without a menu surface`).toBe(true);
     }
   });
