@@ -39,6 +39,7 @@ import type { McpCheck, McpSkillAdd } from "./mcpRuntime";
 import { aiFailureText } from "./aiSettingsModel";
 import { skillView } from "./aiSkills";
 import { SKILL_TOOL_NAMES } from "./vaultTools";
+import { formatDate, formatDateTime } from "../lib/dateTimeFormat";
 
 /**
  * The skills workshop (plan KI-Harness P3-5, mockup chapter 12): one model
@@ -202,7 +203,7 @@ function scriptFacts(t: Translate, entry: InstructionEntry, language: string): A
 
   const origin = [t("ai.workshop.originPath", { path: source.root })];
   if (approval) {
-    const when = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(new Date(approval.at));
+    const when = formatDateTime(approval.at, { language });
     origin.push(t(`ai.workshop.approvedHow.${approval.how}`, { when }));
     // Its files are the approved ones, and still it waits: the approval is not this device's.
     if (entry.status === "new") origin.push(t("ai.scripts.notThisDevice"));
@@ -316,7 +317,7 @@ function serverSkillFacts(t: Translate, entry: InstructionEntry, language: strin
   const name = skill?.name || nameOf(source);
   const origin = [t("ai.workshop.server.origin", { server: server.label }), t("ai.workshop.server.address", { uri: server.uri })];
   if (approval) {
-    const when = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(new Date(approval.at));
+    const when = formatDateTime(approval.at, { language });
     origin.push(t(`ai.workshop.approvedHow.${approval.how}`, { when }));
   } else {
     origin.push(t("ai.workshop.neverApproved"));
@@ -398,7 +399,7 @@ export function serverSkillRowDescription(t: Translate, entry: InstructionEntry,
 
 /** The line under one server's skills: when its list was read, and what stands in the way. */
 export function serverSkillGroupNote(t: Translate, group: AiServerSkills, language: string): string {
-  const when = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(new Date(group.at));
+  const when = formatDateTime(group.at, { language });
   return [
     group.failed ? t("ai.workshop.server.listFailed", { when }) : t("ai.workshop.server.listAt", { when }),
     group.clipped ? t("ai.workshop.server.clipped") : null,
@@ -446,7 +447,7 @@ export function approvalFacts(t: Translate, entry: InstructionEntry, language: s
   else {
     origin.push(t("ai.workshop.originPath", { path: source.root || source.id }));
     if (approval) {
-      const when = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(new Date(approval.at));
+      const when = formatDateTime(approval.at, { language });
       origin.push(t(`ai.workshop.approvedHow.${approval.how}`, { when }));
       if (approval.from) origin.push(t("ai.workshop.importedFrom", { label: approval.from.label }));
     } else {
@@ -568,7 +569,7 @@ export function skillTestOverview(t: Translate, records: readonly SkillTestRecor
   if (!records.length) return { summary: t("ai.workshop.test.never"), hint: null };
   const newest = records.reduce((a, b) => (a.at >= b.at ? a : b));
   const all = skillTestSummary(records.flatMap((record) => record.scenarios));
-  const when = new Intl.DateTimeFormat(language, { dateStyle: "medium" }).format(new Date(newest.at));
+  const when = formatDate(newest.at, "medium", { language });
   const other = plan ? records.filter((record) => record.providerId !== plan.choice.providerId || record.model !== plan.choice.model).length : 0;
   return {
     summary: t("ai.workshop.test.last", { when, passed: all.passed, total: all.passed + all.failed }),
@@ -625,7 +626,7 @@ export function skillTestGroups(t: Translate, entries: readonly InstructionEntry
     if (!record || (ids && !ids.includes(record.id))) continue;
     const app = appSkillOf(record.id);
     const summary = skillTestSummary(record.scenarios);
-    const when = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(new Date(record.at));
+    const when = formatDateTime(record.at, { language });
     const used = summary.costUsd !== undefined ? t("ai.workshop.test.cost", { cost: money.format(summary.costUsd), tokens: number.format(summary.tokens) }) : t("ai.workshop.test.tokens", { tokens: number.format(summary.tokens) });
     groups.push({
       id: record.id,

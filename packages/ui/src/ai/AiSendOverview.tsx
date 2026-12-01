@@ -33,6 +33,7 @@ import { useSensitiveKinds } from "./sensitiveKinds";
 import { appSkillOf } from "./appSkills";
 import { scriptToolLabel } from "./scriptsWorkshop";
 import type { ReplayRefusal, RunSnapshotStates } from "./runReplay";
+import { formatDateTime } from "../lib/dateTimeFormat";
 
 /**
  * A past run's snapshot as its opened line shows it (plan KI-Harness P9-2,
@@ -170,7 +171,7 @@ export function AiSendOverview({ manifest, growth = [], onSend, onCancel, onLeav
   const skillTitle = useSkillTitle();
   const number = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language]);
   const money = useMemo(() => new Intl.NumberFormat(i18n.language, { style: "currency", currency: "USD", maximumFractionDigits: 4 }), [i18n.language]);
-  const when = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }), [i18n.language]);
+  const when = useMemo(() => ({ format: (date: Date) => formatDateTime(date, { language: i18n.language }) }), [i18n.language]);
   /** When a run was asked, in the reader's language; a date that does not read stays as it was stored. */
   const askedAt = (iso: string) => {
     const date = new Date(iso);

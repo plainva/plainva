@@ -1,6 +1,7 @@
 import type { AcpCommand, AcpConfigOption, AcpConfigValue, AcpPermissionOption, AcpToolKind } from "@plainva/core/ai";
 import type { AcpAuthProblem, AcpSessionEvent, AcpSessionProblem, AcpThreadItem, AiAcpAgent } from "./acpSession";
 import type { AcpSessionEntry } from "./acpStores";
+import { formatDate, formatDateTime } from "../lib/dateTimeFormat";
 
 /**
  * An external agent's session as a person reads it (plan KI-Harness P4.6):
@@ -247,7 +248,7 @@ export function agentOptionsInOrder(options: readonly AcpPermissionOption[]): Ac
 /** One session of the vault's log in a line. */
 export function agentSessionLine(t: T, entry: AcpSessionEntry, language: string): string {
   const at = new Date(entry.at);
-  const when = Number.isNaN(at.getTime()) ? "" : new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(at);
+  const when = Number.isNaN(at.getTime()) ? "" : formatDateTime(at, { language });
   return sentenceString(t, "ai.agent.sessionLine", { when, agent: entry.label, turns: entry.turns, proposed: entry.proposed + entry.created, direct: entry.direct });
 }
 
@@ -255,7 +256,7 @@ export function agentSessionLine(t: T, entry: AcpSessionEntry, language: string)
 export function agentSeenText(t: T, agent: AiAcpAgent, language: string): string {
   if (!agent.seen) return t("ai.agent.settings.unseen");
   const at = new Date(agent.seen.at);
-  const when = Number.isNaN(at.getTime()) ? "" : new Intl.DateTimeFormat(language, { dateStyle: "medium" }).format(at);
+  const when = Number.isNaN(at.getTime()) ? "" : formatDate(at, "medium", { language });
   return sentenceString(t, "ai.agent.settings.seen", { when, proposed: agent.seen.proposed, direct: agent.seen.direct });
 }
 

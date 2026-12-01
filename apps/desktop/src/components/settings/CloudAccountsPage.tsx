@@ -52,6 +52,7 @@ import {
   accessLineText,
   isOwnClientRejected,
   standardAccessAvailable,
+  formatTime,
 } from "@plainva/ui";
 import { filesCarrier, findCloudAccountByRef, logDiagnostic } from "@plainva/ui";
 import { useVault } from "../../contexts/VaultContext";
@@ -101,6 +102,7 @@ import { AccessUnavailableError, deviceAccess, readDeviceAccess, saveDeviceAcces
 import { oauthErrorText } from "../../services/oauthLoopback";
 import { foldDuplicateMailboxes, listMailAccounts, mailboxDuplicateEntries, replacementMailAddress, type MailboxDuplicateEntry } from "@plainva/ui/mail";
 import { AccountMark, SERVICE_ICONS, ServiceChip, accountDisplayName, accountTitle, familyLabel, serviceLabel } from "./cloudAccountsShared";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * The "Cloud-Konten" vault area (mockup screens 1 + 4): the ONE place where
@@ -1019,7 +1021,7 @@ export const CloudAccountsPage: React.FC<{
             onUseStandard={() => void switchToStandard(detail)}
             onSignInAgain={() => headSignIn(detail)}
             onAppPassword={() => setGmailPasswordFor(detail.id)}
-            onChecked={(rows) => setLastChecks((prev) => new Map(prev).set(detail.id, { time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), ok: rows.every((entry) => entry.state === "ok") }))}
+            onChecked={(rows) => setLastChecks((prev) => new Map(prev).set(detail.id, { time: formatTime(new Date(), { language: i18n.language }), ok: rows.every((entry) => entry.state === "ok") }))}
             onClose={() => setChecking(null)}
           />
         )}

@@ -23,6 +23,7 @@ import {
 import type { McpAddProblem } from "./mcpRuntime";
 import type { AiMcpServer } from "./mcpSession";
 import type { McpAuditEntry } from "./mcpStores";
+import { formatDateTime } from "../lib/dateTimeFormat";
 
 /**
  * External tools in the settings and in a conversation (plan KI-Harness
@@ -328,13 +329,12 @@ export function externalOverviewLines(t: T, more: readonly string[], servers: re
 
 /** The log of calls of a vault, newest first, as lines. */
 export function externalAuditLines(t: T, entries: readonly McpAuditEntry[], serverId: string, locale: string): { key: string; text: string }[] {
-  const time = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" });
   return entries
     .filter((entry) => entry.server === serverId)
     .slice(-30)
     .reverse()
     .map((entry, index) => {
       const at = new Date(entry.at);
-      return { key: `${entry.at}-${index}`, text: `${Number.isNaN(at.getTime()) ? entry.at : time.format(at)} · ${entry.tool} · ${t(`ai.ext.outcome.${entry.outcome}`)}` };
+      return { key: `${entry.at}-${index}`, text: `${Number.isNaN(at.getTime()) ? entry.at : formatDateTime(at, { language: locale })} · ${entry.tool} · ${t(`ai.ext.outcome.${entry.outcome}`)}` };
     });
 }

@@ -41,6 +41,7 @@ import { AreaBoundary,
   type ServiceCheck,
   confirmEndpointsIn,
   type UnconfirmedEndpoint,
+  formatTime,
 } from "@plainva/ui";
 import { restartSyncIfActive } from "../services/syncService";
 import { restartPimAccountAfterLogin } from "../services/pim/pimService";
@@ -61,6 +62,7 @@ import { AccountAccessSheet } from "../components/AccountAccessSheet";
 import { AccountCheckSheet } from "../components/AccountCheckSheet";
 import { AppBar } from "../components/AppBar";
 import { errorText } from "@plainva/ui";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * One account (plan "Verbinden", V2) - the same five sections in the same
@@ -585,7 +587,7 @@ export function CloudAccountDetailScreen({
               onSignInAgain={() => { setChecking(false); headSignIn(); }}
               onAppPassword={() => { setChecking(false); onAppPassword(card); }}
               onOpenService={(service) => { setChecking(false); onOpenService(card, service); }}
-              onChecked={(rows: ServiceCheck[]) => { lastChecks.set(card.key, { time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), ok: rows.every((row) => row.state === "ok") }); }}
+              onChecked={(rows: ServiceCheck[]) => { lastChecks.set(card.key, { time: formatTime(new Date(), { language: i18n.language }), ok: rows.every((row) => row.state === "ok") }); }}
               onClose={() => setChecking(false)}
             />
             </AreaBoundary>

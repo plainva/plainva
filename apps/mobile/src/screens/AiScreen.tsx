@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { History, SquarePen } from "lucide-react";
-import { GroupCard, ICON, IconButton, Row, RowList, SectionLabel } from "@plainva/ui";
+import { GroupCard, ICON, IconButton, Row, RowList, SectionLabel, formatDate } from "@plainva/ui";
 import { AiConversation, AiSessionContext, openWriteLines, openWritesCount, startAiConversation, useOpenProposals, type OpenWriteLine } from "@plainva/ui/ai";
 import type { ConversationSummary } from "@plainva/core/ai";
 import { AppBar } from "../components/AppBar";
@@ -101,7 +101,7 @@ function AiStartPage({ onHistory }: { onHistory: (view?: AiHistoryView) => void 
   const { t, i18n } = useTranslation();
   const session = getMobileAiSession();
   const { waiting, lines, recent, hasVault } = useAiStartRows();
-  const when = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" });
+  const when = { format: (at: Date | number) => formatDate(at, "medium", { language: i18n.language }) };
   if (!hasVault) return null;
   return (
     <div className="m-ai-start" data-testid="ai-start">
