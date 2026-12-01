@@ -133,6 +133,20 @@ export const ROUND_SEVEN_BLOCKS: readonly string[] = [
   `\`\`\`\n${Array.from({ length: 40 }, (_, i) => `> > line ${i} [[N${i}]]`).join("\n")}\n\`\`\``,
   `> <div>\n${Array.from({ length: 30 }, (_, i) => `> > > x ${i} [[N${i}]]`).join("\n")}`,
   `> ~~~\n${Array.from({ length: 30 }, (_, i) => `> > ${i % 3 ? ">" : ""} y ${i} #t${i}`).join("\n")}\n> ~~~`,
+  // Headings right behind a quote, an item, a numbered item, a table, code, HTML, a paragraph, a setext heading, and in
+  // front of a quote and an item — tight and with blank lines (the note of such pairs was read as one block, 2026-12-01).
+  ...[
+    (i: number) => `# H${i}\n> quote [[A${i}]] #a${i}`,
+    (i: number) => `# H${i}\n- item [[A${i}]] #a${i}`,
+    (i: number) => `## H${i}\n1. item [[A${i}]] #a${i}`,
+    (i: number) => `### H${i}\n| a | b |\n|---|---|\n| [[A${i}]] | #a${i} |`,
+    (i: number) => `# H${i}\n\`\`\`\ncode ${i}\n\`\`\``,
+    (i: number) => `# H${i}\n<div>[[A${i}]]</div>`,
+    (i: number) => `# H${i}\ntext [[A${i}]] #a${i}`,
+    (i: number) => `# H${i}\ntext ${i}\n===`,
+    (i: number) => `> q ${i}\n# H${i}\ntext [[A${i}]]`,
+    (i: number) => `- i ${i}\n# H${i}\n- item [[A${i}]]`,
+  ].flatMap((make) => [Array.from({ length: 12 }, (_, i) => make(i)).join("\n"), Array.from({ length: 12 }, (_, i) => make(i)).join("\n\n")]),
 ];
 
 

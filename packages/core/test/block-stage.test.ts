@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { lineStartsOf, readNoteBlocks } from "../src/blockStage.ts";
+import { lineStartsOf, readNoteBlocks, sameLine, type LineState } from "../src/blockStage.ts";
 import { mixedNote, NOTE, READER, rng, windowsAgainstWhole } from "../scripts/perf/blockStageNotes.ts";
 import { NOTE_FORMS } from "../scripts/perf/note-budget.ts";
 import { shapeTable } from "../scripts/perf/table-budget.ts";
@@ -306,4 +307,38 @@ describe("the block stage's bound of work", () => {
       expect({ exhausted: stats.exhausted, regrows: stats.regrows <= Math.ceil(Math.log2(n / lines)) + 1, lines: stats.lines <= 16 * (n + lines) }, `${lines}`).toEqual({ exhausted: 0, regrows: true, lines: true });
     }
   });
+});
+
+describe("the check's comparison of a line", () => {
+  it("tells two readings of a line apart that differ in its laziness alone, or in any one thing that stands across it", () => {
+    expect.hasAssertions();
+    // The gap laziness holds: an item opened again as deep, its content at another column — alike in every count of
+    // what stands across the line, the line part of the item in one reading and a lazy line of its paragraph in the
+    // other. No note found it (2 000 searched, review of L14, 2026-12-01): the comparison is held here, by hand.
+    const state: LineState = { leaves: [], quotes: 1, lists: 1, footnotes: 0, markers: 1, itemOfOpen: true, listBeginsHere: false, paragraphBefore: false, opensContainer: false, closesContainer: false };
+    const read = (over: Partial<LineState> = {}, lazy = false, behindCode = false) => ({ state: { ...state, ...over }, lazy, behindCode });
+    expect(sameLine(read(), read())).toBe(true);
+    expect(sameLine(read({}, true), read())).toBe(false);
+    expect(sameLine(read({}, false, true), read())).toBe(false);
+    const changed: Array<Partial<LineState>> = [{ quotes: 2 }, { lists: 2 }, { footnotes: 1 }, { markers: 0 }, { itemOfOpen: false }, { listBeginsHere: true }, { paragraphBefore: true }, { opensContainer: true }, { closesContainer: true }];
+    for (const over of changed) expect(sameLine(read(over), read()), JSON.stringify(over)).toBe(false);
+  });
+});
+
+describe("the block stage's reading of a line of thousands of words", () => {
+  it("holds little more than the line itself where it reads the line's blanks as `x`", () => {
+    expect.hasAssertions();
+    // Its blanks stood in for by a pattern, a line of words of 8.8 MB took the stage 111 MB more than the note itself,
+    // and a note of sentences on one line ran the desktop's index out of 512 MB (performance workflow, 2026-12-01).
+    // Through the line's character codes it takes a few MB: under 64 MB the stage reads such a note to its end.
+    const script = [
+      `import { lineStartsOf, readNoteBlocks } from "./src/blockStage.ts";`,
+      `const body = Array.from({ length: 400000 }, (_, i) => "word" + (i % 10) + " plain text here").join(" ");`,
+      `const text = "---\\ntitle: T\\n---\\n\\n# Title\\n\\n" + body + "\\n";`,
+      `const read = readNoteBlocks(text, lineStartsOf(text), { tables: true, properties: true }, { cost: 128_000_000 });`,
+      `console.log(read.readTo === text.length ? "read" : "ended at " + read.readTo);`,
+    ].join("\n");
+    const run = spawnSync(process.execPath, ["--max-old-space-size=64", "--import", "tsx", "--input-type=module", "-e", script], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", timeout: 120_000 });
+    expect({ status: run.status, out: run.stdout.trim() }, run.stderr.slice(-400)).toEqual({ status: 0, out: "read" });
+  }, 180_000);
 });

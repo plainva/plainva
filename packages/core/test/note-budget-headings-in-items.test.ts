@@ -78,3 +78,34 @@ describe("a heading an item opens on its line, under the note's budget", () => {
     }, 120 * SECONDS);
   }
 });
+
+describe("a heading right behind a quote, an item or a numbered item, under the note's budget", () => {
+  // `# H` behind `> quote` without a blank line: the parser marks the line lazy (it does not go on with the quote), but
+  // it ends the paragraph and begins a block of its own. Read as a lazy line, it was no block's start: the note's budget
+  // read such a note as one block from its first quote on, its headings with it — one heading left of 4 984 pairs
+  // (157 KB, phone), where `main` reads them all under 128 MB and the same note with blank lines kept its outline.
+  const count = (text: string) => {
+    let headings = 0;
+    const walk = (node: { type: string; children?: unknown[] }) => {
+      if (node.type === "heading") headings++;
+      for (const child of (node.children ?? []) as Array<{ type: string; children?: unknown[] }>) walk(child);
+    };
+    walk(parseMarkdownAst(text, { preserveObsidianSyntax: true }) as never);
+    return headings;
+  };
+  const FORMS: Record<string, (i: number) => string> = {
+    "a quote": (i) => `# H${i}\n> quote [[A${i}]] #a${i}`,
+    "an item": (i) => `# H${i}\n- item [[A${i}]] #a${i}`,
+    "a numbered item": (i) => `## H${i}\n1. item [[A${i}]] #a${i}`,
+  };
+  for (const [form, make] of Object.entries(FORMS)) {
+    it(`keeps as many headings written tight as with blank lines, behind ${form}, on the phone`, () => {
+      setNoteBudget(NOTE_BUDGET);
+      const tight = Array.from({ length: 6_000 }, (_, i) => make(i)).join("\n") + "\n";
+      const apart = Array.from({ length: 6_000 }, (_, i) => make(i)).join("\n\n") + "\n";
+      expect(readAsTextParts(tight).ranges.some((range) => range.block)).toBe(true);
+      const [kept, keptApart] = [count(tight), count(apart)];
+      expect({ same: kept === keptApart, most: kept > 3_000 }, `${kept} of 6 000, ${keptApart} with blank lines`).toEqual({ same: true, most: true });
+    }, 120 * SECONDS);
+  }
+});

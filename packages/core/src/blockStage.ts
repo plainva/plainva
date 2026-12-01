@@ -157,8 +157,9 @@ const CHAR_COST = 2;
  * A header row of `a|` read 0.34 MB under 128 MB, about 750 bytes a pipe.
  */
 function pipesIn(text: string, from: number, to: number): number {
+  // Within the line: a search of the text from the line on would run to the note's end on every line without a pipe.
   let pipes = 0;
-  for (let at = text.indexOf("|", from); at >= 0 && at < to; at = text.indexOf("|", at + 1)) pipes++;
+  for (let at = from; at < to; at++) if (text.charCodeAt(at) === 0x7c) pipes++;
   return pipes;
 }
 
@@ -220,8 +221,8 @@ function quietFrom(text: string, from: number, to: number): number {
   // one, and its paragraph lost its underline (review of L14, 2026-12-01). Not a line with `]:` among its first 1 000
   // characters (a label ends within 999 characters, on its first line or a later one), nor one behind a line that ends
   // in `]:` (the destination on the next line).
-  const colon = text.indexOf("]:", from);
-  if (colon >= 0 && colon < at + 1_000) return -1;
+  const colon = text.slice(from, Math.min(end, at + 1_002)).indexOf("]:");
+  if (colon >= 0) return -1;
   let back = from - 1;
   if (text.charCodeAt(back) === 0x0a) back--;
   if (text.charCodeAt(back) === 0x0d) back--;
@@ -229,6 +230,26 @@ function quietFrom(text: string, from: number, to: number): number {
   if (back >= 1 && text.charCodeAt(back) === 0x3a && text.charCodeAt(back - 1) === 0x5d) return -1;
   const start = at + QUIET_KEPT;
   return start < end && wordsIn(text, start, end) >= QUIET_WORDS ? start : -1;
+}
+
+/** The characters a line's blanks are stood in for at a time (`quieted`). */
+const QUIET_PIECE = 8_192;
+const quietCodes = new Uint16Array(QUIET_PIECE);
+
+/**
+ * `text[from, to)` with its blanks and tabs as `x`, through its character
+ * codes. A replacement by a pattern holds a part for every blank it replaces
+ * until it ends: a line of words of 8.8 MB took 111 MB more than its own text
+ * to read, a line of sentences of 7.7 MB 72 MB more, and a note of sentences
+ * on one line ran the desktop's index out of 512 MB (2026-12-01, the
+ * performance workflow's check). Through the codes it takes nothing more.
+ */
+function blanksAsX(text: string, from: number, to: number): string {
+  for (let at = from; at < to; at++) {
+    const code = text.charCodeAt(at);
+    quietCodes[at - from] = code === 0x20 || code === 0x09 ? 0x78 : code;
+  }
+  return String.fromCharCode.apply(null, quietCodes.subarray(0, to - from) as unknown as number[]);
 }
 
 /** `text` with the blanks of each of its lines that may stand in as `x` (`quietFrom`) stood in: the same length. */
@@ -244,7 +265,8 @@ function quieted(text: string): string {
       let end = to;
       while (end > quiet && (text.charCodeAt(end - 1) === 0x20 || text.charCodeAt(end - 1) === 0x09)) end--;
       out ??= [];
-      out.push(text.slice(done, quiet), text.slice(quiet, end).replace(/[ \t]/g, "x"));
+      out.push(text.slice(done, quiet));
+      for (let at = quiet; at < end; at += QUIET_PIECE) out.push(blanksAsX(text, at, Math.min(end, at + QUIET_PIECE)));
       done = end;
     }
     from = to + (text.charCodeAt(to) === 0x0d && text.charCodeAt(to + 1) === 0x0a ? 2 : 1);
@@ -589,7 +611,7 @@ function sameFrom(at: number, a: readonly Token[], b: readonly Token[], leaf: To
 }
 
 /** What stands across the start of a line in a window's reading (`lineState`). */
-interface LineState {
+export interface LineState {
   leaves: Token[];
   quotes: number;
   lists: number;
@@ -603,6 +625,43 @@ interface LineState {
   opensContainer: boolean;
   /** A container open on the line before ends there: this line does not go on with every container of that one. */
   closesContainer: boolean;
+}
+
+/**
+ * Whether a paragraph goes on across the start of a line the parser marks as
+ * lazy (`parser.lazy`): it marks every line that does not go on with every
+ * container of the line before, also one that ends the paragraph and begins a
+ * block of its own (`# H` behind `> quote`). Such a line is lazy only where
+ * the paragraph goes on; read as lazy, a heading behind a quote, an item or a
+ * numbered item was no block's start, and the note's budget read a note of
+ * such pairs as one block, its headings with it (review of L14, 2026-12-01).
+ */
+function paragraphGoesOn(state: LineState): boolean {
+  return state.leaves.some((leaf) => leaf.type === "content");
+}
+
+/** A line as one reading reads it: what stands across its start, whether it is lazy, and whether indented code stands open behind it. */
+export interface LineRead {
+  state: LineState;
+  lazy: boolean;
+  behindCode: boolean;
+}
+
+/**
+ * Whether two readings read a line alike: the window's and the check's of a
+ * replay. Laziness is compared on its own: two readings alike in every count
+ * of what stands across a line differ in it where an item opened again by the
+ * replay stands as deep, but with its content at another column — a line
+ * indented to the one is part of the item, to the other a lazy line of its
+ * paragraph (2 000 notes searched gave no such line: the replay opens items
+ * again with their prefixes as written, `containerReplay`; the comparison
+ * holds it should one ever differ).
+ */
+export function sameLine(a: LineRead, b: LineRead): boolean {
+  const x = a.state;
+  const y = b.state;
+  if (x.leaves.length !== y.leaves.length || x.quotes !== y.quotes || x.lists !== y.lists || x.footnotes !== y.footnotes || x.markers !== y.markers || x.itemOfOpen !== y.itemOfOpen || x.listBeginsHere !== y.listBeginsHere || x.paragraphBefore !== y.paragraphBefore || x.opensContainer !== y.opensContainer || x.closesContainer !== y.closesContainer) return false;
+  return a.lazy === b.lazy && a.behindCode === b.behindCode;
 }
 
 /**
@@ -734,10 +793,9 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     const states = lineStates(text, lineStarts, cut, checkLast, again.tokens);
     const behind = indentedCodeBehind(text, lineStarts, cut, checkLast, again.tokens);
     for (let index = cut + 1; index < checkLast; index++) {
-      const a = checkStates[index - checkFirst];
-      const b = states[index - cut];
-      if (a.leaves.length !== b.leaves.length || a.quotes !== b.quotes || a.lists !== b.lists || a.footnotes !== b.footnotes || a.markers !== b.markers || a.itemOfOpen !== b.itemOfOpen || a.listBeginsHere !== b.listBeginsHere || a.paragraphBefore !== b.paragraphBefore || a.opensContainer !== b.opensContainer || a.closesContainer !== b.closesContainer) return false;
-      if (checkLazy(index) !== lazyAsRead(again.lazy)(index) || checkBehind[index - checkFirst] !== behind[index - cut]) return false;
+      const window = { state: checkStates[index - checkFirst], lazy: checkLazy(index), behindCode: checkBehind[index - checkFirst] === 1 };
+      const replayed = { state: states[index - cut], lazy: lazyAsRead(again.lazy)(index) && paragraphGoesOn(states[index - cut]), behindCode: behind[index - cut] === 1 };
+      if (!sameLine(window, replayed)) return false;
     }
     return true;
   };
@@ -835,7 +893,8 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       }
       return lo;
     };
-    const lazyLine = lazyAsRead(tokensRead.lazy);
+    const lazyRaw = lazyAsRead(tokensRead.lazy);
+    const lazyLine = (index: number): boolean => lazyRaw(index) && paragraphGoesOn(states[index - first]);
     // Behind indented code and blank lines the parser still holds the code: the next line interrupts it.
     const behindIndentedCode = indentedCodeBehind(text, lineStarts, first, last, tokens);
     checkFirst = first;
