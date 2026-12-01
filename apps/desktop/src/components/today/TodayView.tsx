@@ -1,46 +1,42 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CalendarClock, CalendarDays, ChevronLeft, ChevronRight, FileText, ListTodo, Plus, Sun } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileText, Plus } from "lucide-react";
 import type { JournalEntry, PimEventRow, TaskBoxState } from "@plainva/core";
 import { resolveTaskOrdinal, setChecklistTaskPriority, setChecklistTaskState, updateVaultText, type ChecklistMutationResult } from "@plainva/core";
 import {
   applyTaskDueChanges,
   Button,
-  Chip,
   DateJumpPicker,
   DateJumpPopover,
   DateJumpTrigger,
-  DocIcon,
-  doneTasksOnDay,
+  DayLine,
+  DayNames,
+  DayQuietLine,
   dueTimeOf,
   DuePicker,
   EmptyState,
   errorText,
   existingDailyNoteDays,
   fileRowActions,
-  GroupCard,
   ICON,
   IconButton,
   isOpenState,
-  JournalDaySection,
+  JournalCaptureField,
+  JournalDayList,
   journalRowActions,
   loadImageBlob,
   MenuItem,
   MenuLabel,
   MenuSurface,
   minutesToHHMM,
-  newEntries,
   noteDisplayName,
   plannerRowCaps,
-  Row,
   RowActionList,
-  RowList,
   SectionLabel,
   setDbTaskPriority,
   setPendingSearchJump,
   shiftDayKey,
   TaskCheckButton,
-  TaskDoneFold,
   taskDueFailureText,
   taskDueMovedText,
   taskJumpTerm,
@@ -48,7 +44,6 @@ import {
   TaskStateIcon,
   TaskTitle,
   toast,
-  useDoneFold,
   useJournalActions,
   useJournalDay,
   useJournalDayKey,
@@ -59,7 +54,6 @@ import {
   type JournalDay,
   type JournalRowCaps,
   type JournalWriteFailure,
-  type NewHandlers,
   type PlannerRow,
   type TaskDueChange,
   type TaskPriority,
@@ -70,11 +64,11 @@ import { journalFailureKey, readJournalHeading, useJournalFiles } from "../../ho
 import { useCheckboxReminders } from "../../hooks/useCheckboxReminders";
 import { useWikiResolver } from "../../hooks/useWikiResolver";
 import { applyIndexChanges } from "../../services/fileActions";
+import { requestCascadeDelete } from "../../services/cascadeDelete";
 import { openExternalUrl as openUrl } from "../../services/openExternal";
 import { openLink } from "../../services/openLink";
 import { tickNoteTask, toggleTaskDone, writeTaskNote } from "../../services/taskCompletion";
-import { DropdownMenu } from "../DropdownMenu";
-import { JournalCaptureDialog } from "../journal/JournalCaptureDialog";
+import { JournalCaptureInline } from "../journal/JournalCaptureDialog";
 import { useTodayData } from "./useTodayData";
 
 const NO_ANCHOR = { current: null };
@@ -89,29 +83,39 @@ export interface TodayViewProps {
   onOpenEvent: (dayKey: string, event: PimEventRow) => void;
   /** The journal stream of all days. */
   onOpenJournal: () => void;
-  /** "New task": the task view takes the request. */
-  onNewTask?: () => void;
-  /** "New event" for a day: the calendar takes the request; absent without a calendar. */
+  /** "New event" for a day: the calendar takes the request; absent without a calendar account. */
   onNewEvent?: (dayKey: string) => void;
-  /** The capture dialog's kind switch: the task view takes what was typed. */
+  /** The capture's named exit: the task view takes what was typed. */
   onHandoverTask?: (text: string) => void;
-  /** The task view on its Today list — what is due and late, across both sources. */
-  onOpenTasks?: () => void;
-  /** Deletes a note through the app's own dialog; absent where the window has none. */
-  onDeletePath?: (path: string) => void;
 }
 
 /**
- * "Today" as a tab (plan C5; Funktionsplan F1, mockup M10): one day on one
- * surface — its appointments and what is due in the one order both shells
- * agree on (`buildDayAgenda`), the notes edited on it, its journal and its
- * daily note. The phone's Today screen is the same day from the same blocks
- * (`dayOverview.ts`); a narrow pane stacks the two columns.
- *
- * The day moves with the arrows or the date picker (the journal's and the
- * calendar's); the tab keeps its day while it stays open.
+ * The view's dates and times, formatted in one place (so the shared formatter of plan O2 replaces one block).
  */
-export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent, onOpenJournal, onNewTask, onNewEvent, onHandoverTask, onOpenTasks, onDeletePath }: TodayViewProps) {
+function useTodayFormats(language: string) {
+  return useMemo(() => {
+    const time = new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit" });
+    const head = new Intl.DateTimeFormat(language, { weekday: "long", day: "numeric", month: "long" });
+    const short = new Intl.DateTimeFormat(language, { day: "numeric", month: "short" });
+    return {
+      time: (ms: number) => time.format(new Date(ms)),
+      headDate: (date: Date) => head.format(date),
+      shortDate: (date: Date) => short.format(date),
+    };
+  }, [language]);
+}
+
+/**
+ * "Today" as a tab (plan C5; Funktionsplan F1, mockup M10 — built after the mockup, maintainer 2026-12-01): one day
+ * on one surface — its appointments and what is due in the one order both shells agree on (`buildDayAgenda`), the
+ * notes edited on it, its journal with the capture line under it, and its daily note. The phone's Today screen is
+ * the same day from the same blocks (`dayOverview.ts`); the desktop draws it as M10 does: two columns parted by a
+ * rule, flat dense lines (`DayLine`), no cards. A narrow pane stacks the two columns.
+ *
+ * The day moves with the arrows or the date picker (the journal's and the calendar's). Without a day picked the view
+ * follows the diary's day over midnight; a picked day stays.
+ */
+export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent, onOpenJournal, onNewEvent, onHandoverTask }: TodayViewProps) {
   const { t, i18n } = useTranslation();
   const { vaultPath, vaultAdapter, queryService, indexer, pimRuntime, triggerFileTreeUpdate, fileTreeVersion } = useVault();
   // The DIARY's day, not the calendar's (as on the phone): at 01:30 with a
@@ -123,24 +127,15 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
   const dayKey = picked ?? diaryToday;
   const date = dateOfDayKey(dayKey);
   const weekStart = useWeekStartDay();
-  const timeFormat = useMemo(() => new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" }), [i18n.language]);
-  const timeLabel = useCallback((ms: number) => timeFormat.format(new Date(ms)), [timeFormat]);
-  const longDate = useMemo(() => new Intl.DateTimeFormat(i18n.language, { day: "numeric", month: "long", year: "numeric" }), [i18n.language]);
-  const data = useTodayData(dayKey, calendarToday, diaryToday, timeLabel);
-  const dayEvents = data.agenda.filter((i) => i.kind === "event");
-  const dayTasks = data.agenda.filter((i) => i.kind === "task");
-  // What was finished on the day, folded under Due — as on the phone.
-  const doneOnDay = useMemo(
-    () => doneTasksOnDay(data.tasks.rows, dayKey, dayKey === diaryToday && calendarToday > dayKey ? calendarToday : dayKey),
-    [data.tasks.rows, dayKey, diaryToday, calendarToday],
-  );
-  const [doneOpen, toggleDone] = useDoneFold();
+  const formats = useTodayFormats(i18n.language);
+  const data = useTodayData(dayKey, calendarToday, diaryToday, formats.time);
+  const dayEvents = data.agenda.filter((i): i is Extract<typeof i, { kind: "event" }> => i.kind === "event");
+  const dayTasks = data.agenda.filter((i): i is Extract<typeof i, { kind: "task" }> => i.kind === "task");
 
   const [jumpOpen, setJumpOpen] = useState(false);
   const jumpRef = useRef<HTMLButtonElement>(null);
-  const [newOpen, setNewOpen] = useState(false);
-  const newRef = useRef<HTMLButtonElement>(null);
-  const [capturing, setCapturing] = useState(false);
+  const captureRef = useRef<HTMLTextAreaElement>(null);
+  const dueRef = useRef<HTMLElement>(null);
   const goTo = (key: string) => {
     setJumpOpen(false);
     setPicked(key === diaryToday ? null : key);
@@ -151,7 +146,6 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
     (dates: Date[]) => (data.daily && vaultAdapter ? existingDailyNoteDays(dates, { folder: data.daily.folder, format: data.daily.format }, (p) => vaultAdapter.exists(p)) : Promise.resolve(new Set<string>())),
     [data.daily, vaultAdapter],
   );
-  const headDate = new Intl.DateTimeFormat(i18n.language, { weekday: "long", day: "numeric", month: "long" }).format(date);
 
   // ---------------------------------------------------------------- tasks
   const deps = useCallback(
@@ -164,9 +158,24 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
     if (term) setPendingSearchJump({ path: row.path, term });
     onOpenPath(row.path, newTab);
   }, [onOpenPath]);
+  // A ticked task leaves the list; the focus that stood in it goes to the line that takes its place, or to the
+  // section when none is left — never to the page (review of c5, round 1).
+  const [focusAfterTick, setFocusAfterTick] = useState<{ id: string; index: number } | null>(null);
+  useEffect(() => {
+    if (!focusAfterTick || dayTasks.some((i) => i.task.id === focusAfterTick.id)) return;
+    setFocusAfterTick(null);
+    // Only a focus that was in the list, or went with the line: a focus elsewhere (the capture line) stays.
+    const active = document.activeElement;
+    if (active && active !== document.body && !dueRef.current?.contains(active)) return;
+    const boxes = dueRef.current?.querySelectorAll<HTMLElement>("[data-testid='today-task-toggle']") ?? [];
+    const next = boxes[Math.min(focusAfterTick.index, boxes.length - 1)];
+    (next ?? dueRef.current)?.focus();
+  }, [dayTasks, focusAfterTick]);
+
   /** A tick moves between open and done only; each source the way it is stored. */
-  const tick = useCallback((row: PlannerRow) => {
+  const tick = useCallback((row: PlannerRow, index = -1) => {
     if (!vaultAdapter) return;
+    if (index >= 0) setFocusAfterTick({ id: row.id, index });
     const done = isOpenState(row.state);
     void (async () => {
       try {
@@ -263,7 +272,7 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
       row,
       {
         open: (r) => openTask(r),
-        toggle: tick,
+        toggle: (r) => tick(r, dayTasks.findIndex((i) => i.task.id === r.id)),
         due: (r) => setDueTarget({ anchorRef: anchorAt(at), row: r }),
         priority: (r) => setPriorityMenu({ at, row: r }),
         state: (r) => setStateMenu({ at, row: r }),
@@ -304,17 +313,6 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
     await mutateLine(row, (fresh, ordinal) => setChecklistTaskState(fresh, ordinal, state));
   };
 
-  /**
-   * A row's menu, by mouse or by keyboard: Shift+F10 and the menu key fire the
-   * same `contextmenu` on the focused row, without a pointer position — then
-   * the menu opens at the row.
-   */
-  const menuAt = (e: ReactMouseEvent<HTMLElement>): { x: number; y: number } => {
-    e.preventDefault();
-    if (e.clientX !== 0 || e.clientY !== 0) return { x: e.clientX, y: e.clientY };
-    const r = e.currentTarget.getBoundingClientRect();
-    return { x: r.left + 24, y: r.bottom - 4 };
-  };
 
   // Links in a task's title open their note (E3), read from the note the task stands in.
   const titleLinks = useMemo(() => ({
@@ -325,53 +323,41 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
   }), [queryService, vaultAdapter, onOpenPath, t]);
   const linkLookup = useWikiResolver();
 
-  const taskRow = (row: PlannerRow, overdue: boolean, keyPrefix = "") => {
+  /**
+   * A task as M10 draws it: its box, its title (links open their note), and after the title the time it is due on
+   * the shown day, or — late — the day it was due, in the warning tone. The date is changed from the line's menu.
+   */
+  const taskLine = (row: PlannerRow, overdue: boolean, index: number) => {
     const closed = !isOpenState(row.state);
     const caps = (at: { x: number; y: number }) => capsOf(row, at);
-    const openMenu = (at: { x: number; y: number }) => setRowMenu({ at, caps: caps(at) });
-    const canMove = caps({ x: 0, y: 0 }).due !== undefined;
+    const tag = !row.due
+      ? undefined
+      : row.due !== dayKey
+        ? formats.shortDate(dateOfDayKey(row.due))
+        : row.dueMinutes !== null && row.dueMinutes !== undefined
+          ? minutesToHHMM(row.dueMinutes)
+          : undefined;
     return (
-      <Row
-        key={keyPrefix + row.id}
-        icon={<TaskCheckButton state={row.state} label={closed ? t("tasks.open") : t("tasks.done")} onToggle={() => tick(row)} disabled={row.source === "database" && !data.tasks.databaseTickable} testId="today-task-toggle" />}
-        onClick={() => openTask(row)}
-        onContextMenu={(e: ReactMouseEvent<HTMLElement>) => openMenu(menuAt(e))}
-        controls
-        data-testid="today-task-row"
+      <DayLine
+        key={row.id}
+        testId="today-task-row"
         data-source={row.source}
         data-state={row.state}
         data-overdue={overdue ? "true" : undefined}
-        subtitle={
-          <>
-            {row.due && (
-              <Chip
-                size="sm"
-                tone={overdue ? "warning" : undefined}
-                icon={canMove ? <CalendarClock size={ICON.meta} /> : undefined}
-                testId="today-task-due"
-                onClick={canMove ? (e?: ReactMouseEvent) => setDueTarget({ anchorRef: { current: (e?.currentTarget as HTMLElement | undefined) ?? null }, row }) : undefined}
-              >
-                {row.due !== dayKey || row.dueMinutes === null
-                  ? t("pim.dueOn", { date: longDate.format(dateOfDayKey(row.due)) })
-                  : t("pim.dueAt", { time: minutesToHHMM(row.dueMinutes) })}
-              </Chip>
-            )}
-            {row.source === "note" && <Chip size="sm" tone="muted">{noteDisplayName(row.noteTitle ?? row.path)}</Chip>}
-          </>
-        }
-        title={
-          <span className={closed ? "pv-planner-closed" : undefined}>
-            {row.source === "database" ? noteDisplayName(row.title) : <TaskTitle text={row.title} notePath={row.path} links={titleLinks} linkLookup={linkLookup} />}
-          </span>
-        }
-        wrap
+        leadKind="control"
+        lead={<TaskCheckButton state={row.state} label={closed ? t("tasks.open") : t("tasks.done")} onToggle={() => tick(row, index)} disabled={row.source === "database" && !data.tasks.databaseTickable} testId="today-task-toggle" />}
+        title={row.source === "database" ? noteDisplayName(row.title) : <TaskTitle text={row.title} notePath={row.path} links={titleLinks} linkLookup={linkLookup} />}
+        tag={tag}
+        tagTone={overdue ? "warning" : "quiet"}
+        done={closed}
+        onActivate={() => openTask(row)}
+        onMenu={(at) => setRowMenu({ at, caps: caps(at) })}
       />
     );
   };
 
   // ---------------------------------------------------------- edited notes
   const [fileMenu, setFileMenu] = useState<{ at: { x: number; y: number }; path: string } | null>(null);
-  const folderOf = (path: string) => path.split("/").slice(0, -1).join("/") || t("mobile.vaultRoot");
 
   // ---------------------------------------------------------------- journal
   const files = useJournalFiles();
@@ -404,27 +390,19 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
   const loadImage = useMemo(() => (vaultAdapter ? (p: string) => loadImageBlob(vaultAdapter, p) : undefined), [vaultAdapter]);
   const journalLinks = useMemo(() => ({ ...titleLinks, onOpenTag: onOpenJournal }), [titleLinks, onOpenJournal]);
 
-  // ------------------------------------------------------------------- new
-  /** "New …" for THIS day, from the one catalog (`newCatalog.ts`). */
-  const newHandlers: NewHandlers = {
-    journal: () => setCapturing(true),
-    daily: () => onOpenDaily(date),
-    ...(onNewTask ? { task: onNewTask } : {}),
-    ...(onNewEvent ? { event: () => onNewEvent(dayKey) } : {}),
-  };
-
   const dailyName = data.dailyPath ? data.dailyPath.replace(/\.md$/i, "") : "";
   return (
     <div className="pv-today" data-testid="today-view" data-day={dayKey}>
       <div className="pv-today-head">
         <h2 className="pv-today-title">{t("mobile.tabToday")}</h2>
-        <span className="pv-today-date" data-testid="today-date">{headDate}</span>
+        <span className="pv-today-date" data-testid="today-date">{formats.headDate(date)}</span>
         <span className="pv-today-spacer" />
         <IconButton label={t("today.prevDay")} onClick={() => goTo(shiftDayKey(dayKey, -1))} data-testid="today-prev">
           <ChevronLeft size={ICON.ui} />
         </IconButton>
         <DateJumpTrigger
-          label={<><CalendarDays size={ICON.ui} /> {t("today.pickDay")}</>}
+          className="pv-datejump-trigger--pill"
+          label={t("today.pickDay")}
           open={jumpOpen}
           onClick={() => setJumpOpen((o) => !o)}
           tip={t("journal.jumpToDay")}
@@ -434,17 +412,10 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
         <IconButton label={t("today.nextDay")} onClick={() => goTo(shiftDayKey(dayKey, 1))} data-testid="today-next">
           <ChevronRight size={ICON.ui} />
         </IconButton>
-        <Button
-          ref={newRef}
-          variant="primary"
-          size="sm"
-          icon={<Plus size={ICON.ui} />}
-          aria-haspopup="menu"
-          aria-expanded={newOpen}
-          onClick={() => setNewOpen((o) => !o)}
-          data-testid="today-new"
-        >
-          {t("sidebar.new")}
+        {/* "+ Entry" (mockup M10): a journal entry for the shown day, written in the line under the day's journal —
+            the one capture surface, embedded; the button takes the cursor there. */}
+        <Button variant="primary" size="sm" icon={<Plus size={ICON.ui} />} onClick={() => captureRef.current?.focus()} data-testid="today-new">
+          {t("journal.newEntry")}
         </Button>
       </div>
       <DateJumpPopover open={jumpOpen} anchorRef={jumpRef} onClose={() => setJumpOpen(false)} ariaLabel={t("journal.jumpToDay")} testId="today-jump-picker">
@@ -461,155 +432,127 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
           testId="today-jump-grid"
         />
       </DateJumpPopover>
-      <DropdownMenu
-        open={newOpen}
-        anchorRef={newRef}
-        onClose={() => setNewOpen(false)}
-        align="right"
-        ariaLabel={t("sidebar.new")}
-        items={newEntries(t, newHandlers).flatMap((g, gi) => [
-          ...(gi > 0 ? (["separator"] as const) : []),
-          ...g.items.map((it) => ({ id: it.id, label: it.label, icon: <it.icon size={ICON.ui} />, onSelect: it.run })),
-        ])}
-      />
 
       <div className="pv-today-scroll">
         <div className="pv-today-cols">
           <div className="pv-today-col" data-testid="today-col-day">
-            <SectionLabel end={dayEvents.length > 0 ? dayEvents.length : undefined}>{t("mobile.todayEvents")}</SectionLabel>
-            {dayEvents.length === 0 ? (
-              <EmptyState
-                className="pv-today-empty"
-                testId="today-events-empty"
-                action={onNewEvent ? <Button variant="secondary" size="sm" onClick={() => onNewEvent(dayKey)}>{t("pim.newEvent")}</Button> : undefined}
+            <section className="pv-today-sec" data-testid="today-events">
+              <SectionLabel
+                end={onNewEvent ? (
+                  <IconButton label={t("pim.newEvent")} onClick={() => onNewEvent(dayKey)} data-testid="today-new-event">
+                    <Plus size={ICON.ui} />
+                  </IconButton>
+                ) : undefined}
               >
-                {t("mobile.todayNoEvents")}
-              </EmptyState>
-            ) : (
-              <GroupCard>
-                <RowList>
-                  {dayEvents.map((item) => (
-                    <Row
+                {t("mobile.todayEvents")}
+              </SectionLabel>
+              {dayEvents.length === 0 ? (
+                <EmptyState className="pv-today-empty" testId="today-events-empty">{t("mobile.todayNoEvents")}</EmptyState>
+              ) : (
+                dayEvents.map((item) => {
+                  const row = data.eventRows.get(item.event.uid);
+                  return (
+                    <DayLine
                       key={item.event.uid}
-                      data-testid="today-event"
-                      icon={<CalendarDays className="pv-today-accent" size={ICON.ui} />}
-                      onClick={() => {
-                        const row = data.eventRows.get(item.event.uid);
-                        if (row) onOpenEvent(dayKey, row);
-                      }}
-                      subtitle={
-                        <>
-                          <Chip size="sm">{item.event.allDay ? t("pim.allDay") : item.event.timeLabel}</Chip>
-                          {item.event.location ? <Chip size="sm">{item.event.location}</Chip> : null}
-                        </>
-                      }
+                      testId="today-event"
+                      lead={item.event.allDay ? t("pim.allDay") : item.event.timeLabel}
+                      bar={(row && data.calendarColors.get(`${row.accountId} ${row.calendarId}`)) || "var(--accent-color)"}
                       title={item.event.title}
-                      wrap
+                      tag={item.event.location || undefined}
+                      onActivate={() => { if (row) onOpenEvent(dayKey, row); }}
                     />
-                  ))}
-                </RowList>
-              </GroupCard>
-            )}
+                  );
+                })
+              )}
+            </section>
 
-            <SectionLabel end={dayTasks.length > 0 ? dayTasks.length : undefined}>{t("mobile.todayDue")}</SectionLabel>
-            {/* This section answers for the chosen day; the task view's lists go
-                further (upcoming, inbox, done). A row, because it leads there — as on the phone. */}
-            {onOpenTasks && (
-              <GroupCard>
-                <RowList>
-                  <Row data-testid="today-open-planner" icon={<ListTodo size={ICON.ui} />} title={t("tasks.plannerOpenToday")} onClick={onOpenTasks} />
-                </RowList>
-              </GroupCard>
-            )}
-            {/* Empty says so even when the fold below holds what was finished, as on the phone. */}
-            {dayTasks.length === 0 && <EmptyState className="pv-today-empty" testId="today-due-empty">{t("mobile.todayNoDue")}</EmptyState>}
-            {(dayTasks.length > 0 || doneOnDay.length > 0) && (
-              <GroupCard>
-                <RowList>
-                  {dayTasks.map((item) => taskRow(item.task, item.overdue))}
-                  {doneOnDay.length > 0 && <TaskDoneFold count={doneOnDay.length} open={doneOpen} onToggle={toggleDone} />}
-                  {doneOpen && doneOnDay.map((row) => taskRow(row, false, "done:"))}
-                </RowList>
-              </GroupCard>
-            )}
+            <section className="pv-today-sec" data-testid="today-due" ref={dueRef} tabIndex={-1} aria-label={t("mobile.todayDue")}>
+              <SectionLabel>{t("mobile.todayDue")}</SectionLabel>
+              {dayTasks.length === 0 ? (
+                <EmptyState className="pv-today-empty" testId="today-due-empty">{t("mobile.todayNoDue")}</EmptyState>
+              ) : (
+                dayTasks.map((item, index) => taskLine(item.task, item.overdue, index))
+              )}
+            </section>
 
-            <SectionLabel>{t("mobile.todayEdited")}</SectionLabel>
-            {data.edited.length === 0 ? (
-              <EmptyState className="pv-today-empty" testId="today-edited-empty">{t("mobile.todayNothing")}</EmptyState>
-            ) : (
-              <GroupCard>
-                <RowList>
-                  {data.edited.map((n) => {
-                    const icon = data.docIcons.get(n.path);
-                    const openMenu = (at: { x: number; y: number }) => setFileMenu({ at, path: n.path });
-                    return (
-                      <Row
-                        key={n.path}
-                        data-testid="today-edited"
-                        icon={icon ? <DocIcon color={icon.color} icon={icon.icon} size={ICON.ui} /> : <FileText className="pv-today-accent" size={ICON.ui} />}
-                        onClick={() => onOpenPath(n.path, false)}
-                        onContextMenu={(e: ReactMouseEvent<HTMLElement>) => openMenu(menuAt(e))}
-                        subtitle={
-                          <>
-                            <Chip size="sm">{folderOf(n.path)}</Chip>
-                            <Chip size="sm">{timeFormat.format(new Date(n.editedAt))}</Chip>
-                          </>
-                        }
-                        title={n.title}
-                        wrap
-                      />
-                    );
-                  })}
-                </RowList>
-              </GroupCard>
-            )}
+            <section className="pv-today-sec" data-testid="today-edited-sec">
+              <SectionLabel>{t("mobile.todayEdited")}</SectionLabel>
+              {data.edited.length === 0 ? (
+                <EmptyState className="pv-today-empty" testId="today-edited-empty">{t("mobile.todayNothing")}</EmptyState>
+              ) : (
+                <DayNames
+                  testId="today-edited-line"
+                  items={data.edited.map((n) => ({
+                    key: n.path,
+                    label: n.title,
+                    testId: "today-edited",
+                    onOpen: () => onOpenPath(n.path, false),
+                    onMenu: (at) => setFileMenu({ at, path: n.path }),
+                  }))}
+                />
+              )}
+            </section>
           </div>
 
           <div className="pv-today-col" data-testid="today-col-notes">
-            <JournalDaySection
-              day={day}
-              todayKey={diaryToday}
-              actions={journalActions}
-              links={journalLinks}
-              loadImage={loadImage}
-              onCapture={() => setCapturing(true)}
-              onOpenAll={onOpenJournal}
-              onOpenEntry={showInNote}
-              onMenu={(target, entry, at) => setJournalMenu({ at, caps: journalActions.capsOf(target, entry) })}
-            />
-
-            <SectionLabel>{t("mobile.todayDailyCard")}</SectionLabel>
-            <GroupCard>
-              <RowList>
-                <Row
-                  data-testid="today-daily"
-                  icon={<Sun size={ICON.ui} />}
-                  title={dailyName}
-                  subtitle={
-                    data.daily ? (
-                      <Chip size="sm" tone="muted">
-                        {data.daily.template
-                          ? `${t("mobile.todayFromTemplate", { name: noteDisplayName(data.daily.template) })} · ${t("mobile.todayInFolder", { folder: data.daily.folder })}`
-                          : t("mobile.todayInFolder", { folder: data.daily.folder })}
-                      </Chip>
-                    ) : undefined
-                  }
-                  end={<span className="pv-today-dailyaction" data-testid={data.dailyExists ? "today-daily-open" : "today-daily-create"}>{data.dailyExists ? t("mobile.open") : t("mobile.create")}</span>}
-                  onClick={() => onOpenDaily(date)}
+            <section className="pv-today-sec" data-testid="journal-day-section">
+              <SectionLabel>{t("journal.sectionTitle")}</SectionLabel>
+              {day.entries.length === 0 ? (
+                <EmptyState className="pv-today-empty" testId="today-journal-empty">{t("journal.sideEmpty")}</EmptyState>
+              ) : (
+                <JournalDayList
+                  dense
+                  headless
+                  days={[day]}
+                  todayKey={diaryToday}
+                  links={journalLinks}
+                  loadImage={loadImage}
+                  onToggleTask={journalActions.toggle}
+                  onOpenNote={() => undefined}
+                  onOpenEntry={showInNote}
+                  onMenu={(target, entry, at) => setJournalMenu({ at, caps: journalActions.capsOf(target, entry) })}
+                  editing={journalActions.editing}
+                  renderEditor={(d, entry) => (
+                    <JournalCaptureField
+                      testId="journal-edit"
+                      autoFocus
+                      time={entry.time}
+                      value={journalActions.editing?.text ?? ""}
+                      onChange={(text) => journalActions.setEditing((draft) => (draft ? { ...draft, text } : draft))}
+                      asTask={journalActions.editing?.asTask ?? false}
+                      onAsTask={(asTask) => journalActions.setEditing((draft) => (draft ? { ...draft, asTask } : draft))}
+                      onCancel={() => journalActions.setEditing(null)}
+                      onSubmit={() => journalActions.saveEdit(d, entry)}
+                      extras={<Button variant="ghost" size="sm" onClick={() => journalActions.setEditing(null)}>{t("common.cancel")}</Button>}
+                    />
+                  )}
                 />
-              </RowList>
-            </GroupCard>
+              )}
+              {data.daily && (
+                <JournalCaptureInline
+                  dayKey={dayKey}
+                  inputRef={captureRef}
+                  onSaved={journal.refresh}
+                  onHandoverTask={onHandoverTask}
+                />
+              )}
+            </section>
+
+            <section className="pv-today-sec" data-testid="today-daily-sec">
+              <SectionLabel>{t("mobile.todayDailyCard")}</SectionLabel>
+              <DayQuietLine
+                testId="today-daily"
+                text={dailyName}
+                action={data.daily ? {
+                  label: data.dailyExists ? t("mobile.open") : t("mobile.create"),
+                  onClick: () => onOpenDaily(date),
+                  testId: data.dailyExists ? "today-daily-open" : "today-daily-create",
+                } : undefined}
+              />
+            </section>
           </div>
         </div>
       </div>
-
-      {capturing && (
-        <JournalCaptureDialog
-          date={date}
-          onClose={() => setCapturing(false)}
-          onHandoverTask={onHandoverTask ? (text) => { setCapturing(false); onHandoverTask(text); } : undefined}
-        />
-      )}
 
       <DateJumpPopover open={dueTarget !== null} anchorRef={dueTarget?.anchorRef ?? NO_ANCHOR} onClose={() => setDueTarget(null)} ariaLabel={t("tasks.dueChange")} testId="today-due-picker">
         {dueTarget && (
@@ -665,7 +608,8 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
           <RowActionList build={(tt) => fileRowActions(tt, {
             openNewTab: () => onOpenPath(fileMenu.path, true),
             ...(onOpenInSplit ? { openSplitRight: () => onOpenInSplit(fileMenu.path) } : {}),
-            ...(onDeletePath ? { delete: () => onDeletePath(fileMenu.path) } : {}),
+            // The app's one deletion flow (the cascade host of this window), as from the file tree.
+            delete: () => void requestCascadeDelete({ paths: [fileMenu.path] }),
           })}>
             {(a) => (
               <MenuItem key={a.id} icon={<a.icon size={ICON.ui} />} danger={a.danger} data-testid={`today-file-${a.id}`} onSelect={a.run}>

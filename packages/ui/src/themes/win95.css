@@ -786,6 +786,26 @@
   border-bottom: 1px solid #808080;
   box-shadow: 0 1px 0 #FFFFFF;
 }
+/* Two panes of one window are parted by an etched line; a line that acts is a list item with the navy selection. */
+[data-theme-name="win95"] .pv-today-col {
+  border-color: #808080;
+}
+[data-theme-name="win95"] .pv-dayline {
+  border-radius: 0;
+}
+[data-theme-name="win95"] .pv-dayline--acts:focus-visible {
+  outline: 1px dotted #000000;
+  background: #000080;
+  color: #FFFFFF;
+}
+[data-theme-name="win95"] .pv-dayline-bar,
+[data-theme-name="win95"] .pv-dayline-tag--warning {
+  border-radius: 0;
+}
+[data-theme-name="win95"] .pv-daynames-item {
+  color: #0000FF;
+  text-decoration: underline;
+}
 
 /* Journal card wall: raised tiles, the way 95 drew a list item. */
 [data-theme-name="win95"] .pv-journal-card {

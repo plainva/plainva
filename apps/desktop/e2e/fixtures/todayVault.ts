@@ -3,7 +3,7 @@
 /**
  * The vault of today.spec.ts (plan C5): one day — the test clock's Wednesday,
  * 2026-11-11 — with what the Today view puts together. A calendar account with
- * an all-day conference, a stand-up and a review; a note with a checkbox due
+ * an all-day conference, a stand-up and a review (and a series that runs twice on Thursday); a note with a checkbox due
  * today, one late from Monday, one due tomorrow and one finished today; the
  * day's daily note with two journal entries; a roadmap edited this morning.
  *
@@ -48,6 +48,9 @@ export function installTodayVault(): void {
     ev('ev-conf', 'Conference day', at(11, 0), at(12, 0), true),
     ev('ev-standup', 'Weekly review', at(11, 9), at(11, 9, 30), false, 'Room 2'),
     ev('ev-plan', 'Week planning', at(11, 14), at(11, 15)),
+    // Two occurrences of one series on Thursday: each opens its own preview.
+    ev('ev-series', 'Evening run', at(12, 18), at(12, 19)),
+    ev('ev-series', 'Evening run', at(12, 20), at(12, 21)),
   ];
   (window as any).__todayEvents = events;
 

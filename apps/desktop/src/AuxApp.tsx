@@ -11,6 +11,7 @@ import { AuxTitleBar } from "./components/AuxTitleBar";
 import { AuxPane } from "./components/AuxPane";
 import { PaneTabStrip } from "./components/PaneTabStrip";
 import { TabContextMenu } from "./components/TabContextMenu";
+import { CascadeDeleteHost } from "./components/CascadeDeleteHost";
 import { TemplatePickerModal } from "./components/TemplatePickerModal";
 import { isVirtualPath } from "./components/graph/virtualPaths";
 import { useVault } from "./contexts/VaultContext";
@@ -607,6 +608,9 @@ export function AuxApp() {
         </AreaBoundary>
       )}
       <AreaBoundary area="dialog:tabTransfer" size="dialog">{tabTransfer.modal}</AreaBoundary>
+      {/* Every delete entry point of this window (Today's edited notes, the graph) asks the cascade host, as in the
+          central window: without one here a request waited for ever (review of c5, round 1). */}
+      <AreaBoundary area="dialog:cascadeDelete" size="dialog"><CascadeDeleteHost onDeleted={(paths) => { for (const p of paths) closeTabsByPrefix(p); }} /></AreaBoundary>
     </div>
   );
 }

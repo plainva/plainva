@@ -61,6 +61,25 @@ describe("loadDayDueTasks", () => {
     expect(tasks.completion).not.toBeNull();
   });
 
+  it("keeps each entry's repeat, mirror and provider marks with ITS path, not its name (two notes of one name)", async () => {
+    const tasks = await loadDayDueTasks({
+      taskDatabase: "Tasks.base",
+      readTextFile: async () => dbText,
+      query: {
+        queryDatabaseFiles: async () => [
+          { "file.path": "Work/Pay.md", "file.name": "Pay", due: "2026-11-11", done: false, plainva: JSON.stringify({ repeat: { freq: "weekly" } }) },
+          { "file.path": "Home/Pay.md", "file.name": "Pay", due: "2026-11-11", done: false, plainva: { pim: { uid: "p1", recurring: true } } },
+          { "file.path": "Home/Call.md", "file.name": "Call", due: "2026-11-11", done: false },
+        ],
+        listTasks: async () => [],
+      },
+    });
+    const byPath = new Map(tasks.rows.map((r) => [r.path, r]));
+    expect(byPath.get("Work/Pay.md")).toMatchObject({ repeats: true, mirrored: false });
+    expect(byPath.get("Home/Pay.md")).toMatchObject({ repeats: false, mirrored: true, repeatsAtProvider: true });
+    expect(byPath.get("Home/Call.md")).toMatchObject({ repeats: false, mirrored: false });
+  });
+
   it("keeps the checkboxes when the database cannot be read, and says a database is set", async () => {
     const tasks = await loadDayDueTasks({
       taskDatabase: "Tasks.base",
@@ -158,8 +177,10 @@ describe("the day's keys", () => {
 
   it("reads a key as its local midnight, and the day's window is 25 hours on the long day", () => {
     expect(dateOfDayKey("2026-11-11").getTime()).toBe(at("2026-11-11", 0));
-    const { start } = dayWindow("2026-10-25");
+    const { start, end } = dayWindow("2026-10-25");
     expect(start).toBe(at("2026-10-25", 0));
+    expect(end).toBe(at("2026-10-26", 0));
+    expect(end - start).toBe(25 * 3_600_000);
   });
 });
 
@@ -179,6 +200,9 @@ describe("taskJumpTerm", () => {
   it("lands a checkbox at its line by the line's own text, and a database entry nowhere in particular", () => {
     const note: PlannerRow = { id: "n", source: "note", path: "Plan.md", title: "Send", due: null, dueMinutes: null, state: "open", priority: 0, tags: [], line: { ordinal: 0, text: "Send #draft 📅 2026-11-11" } };
     expect(taskJumpTerm(note)).toContain("Send");
+    // The line's own text, not the title: a tag in the middle stays in the term, so the jump finds the line as it stands.
+    const middle: PlannerRow = { ...note, title: "Call Anke back", line: { ordinal: 1, text: "Call #work Anke back 📅 2026-11-11" } };
+    expect(taskJumpTerm(middle)).toContain("Call #work Anke");
     expect(taskJumpTerm({ ...note, source: "database", line: undefined })).toBeNull();
     expect(taskJumpTerm({ ...note, line: undefined })).toBeNull();
   });

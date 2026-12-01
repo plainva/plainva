@@ -74,24 +74,32 @@ const state = vi.hoisted(() => ({
   tasks: [] as unknown[],
   edited: [] as Array<{ path: string; title: string; editedAt: number }>,
   existing: new Set<string>(),
+  taskDatabase: "",
+  files: new Map<string, string>(),
+  dbRows: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("../hooks/usePimTick", () => ({ usePimTick: () => 0 }));
 vi.mock("../hooks/useCheckboxReminders", () => ({ useCheckboxReminders: () => false }));
 vi.mock("../components/TaskDueSheet", () => ({ TaskDueSheet: () => null }));
 vi.mock("../services/taskDueAction", () => ({ announceTaskDue: vi.fn(), moveTaskDueOnPhone: vi.fn() }));
-vi.mock("../services/pim/pimService", () => ({ listShownPimEvents: vi.fn(async () => state.events) }));
+vi.mock("../services/pim/pimService", () => ({ listShownPimEvents: vi.fn(async () => state.events), pimSyncNow: vi.fn() }));
 vi.mock("../services/mobileSettings", () => ({
-  getMobileSettings: () => ({ dailyFolder: "Journal", dailyFormat: "YYYY-MM-DD", dailyTemplate: "", taskDatabase: "" }),
+  getMobileSettings: () => ({ dailyFolder: "Journal", dailyFormat: "YYYY-MM-DD", dailyTemplate: "", taskDatabase: state.taskDatabase }),
 }));
-vi.mock("../services/dueTasks", async () => {
-  const ui = await import("@plainva/ui");
-  return {
-    loadPhoneDueTasks: vi.fn(async () => ({ rows: ui.dueTaskRows({ notes: state.tasks as TaskRecord[] }), dueKey: null, database: false, databaseTickable: false })),
-    tickPhoneDueTask: vi.fn(async () => ({ changed: true })),
-    taskJumpTerm: () => null,
-  };
-});
+// The lifted loader runs for real (review of c5, round 1, M-6): `loadPhoneDueTasks` → `loadDayDueTasks`, with the
+// phone's settings, its reads and its index. Only the writes and the syncs behind a tick stand in.
+vi.mock("../services/vaultService", () => ({
+  vaultOps: {
+    read: async (_vault: unknown, path: string) => {
+      const text = state.files.get(path);
+      if (text === undefined) throw new Error(`missing ${path}`);
+      return text;
+    },
+  },
+}));
+vi.mock("../services/syncService", () => ({ syncSoon: vi.fn() }));
+vi.mock("../services/taskCompletionAction", () => ({ setTaskDone: vi.fn() }));
 vi.mock("../lib/usePullToRefresh", () => ({ usePullToRefresh: () => null, refreshVaultAction: vi.fn() }));
 vi.mock("../lib/useLinkTargetLookup", () => ({ useLinkTargetLookup: () => () => true }));
 vi.mock("../components/RowActionSheet", () => ({ RowActionSheet: () => null }));
@@ -133,6 +141,8 @@ function vault(): MobileVault {
     vaultId: "v1",
     files: { exists: vi.fn(async (p: string) => state.existing.has(p)) },
     queryService: {
+      listTasks: vi.fn(async () => state.tasks),
+      queryDatabaseFiles: vi.fn(async () => state.dbRows),
       getDocumentIcons: vi.fn(async () => new Map()),
       listNotesModifiedBetween: vi.fn(async (start: number, end: number) => state.edited.filter((n) => n.editedAt >= start && n.editedAt < end)),
     },
@@ -230,5 +240,43 @@ describe("the phone's Today screen", () => {
       "pv-grouplabel: Edited on this day",
       "m-hint: Nothing was edited on this day.",
     ]);
+  });
+
+  it("reads the task database the phone's settings name, through the lifted loader", async () => {
+    state.events = [];
+    state.tasks = [];
+    state.edited = [];
+    state.existing = new Set();
+    state.taskDatabase = "Tasks.base";
+    state.files = new Map([["Tasks.base", ["columns:", "  due:", "    input: date", "  done:", "    input: checkbox", "views:", "  - type: table", "    name: All"].join("\n")]]);
+    state.dbRows = [{ "file.path": "Tasks/Call.md", "file.name": "Call", due: "2026-11-11", done: false }];
+    try {
+      const host = await render();
+      expect([...host.querySelectorAll("[data-testid='today-task-row']")].map((r) => (r.textContent ?? "").replace(/\s+/g, " ").trim())).toEqual([expect.stringContaining("Call")]);
+    } finally {
+      state.taskDatabase = "";
+      state.files = new Map();
+      state.dbRows = [];
+    }
+  });
+
+  it("follows the diary's day over midnight while no day is picked, as the desktop's Today does", async () => {
+    state.events = [];
+    state.tasks = [];
+    state.edited = [];
+    state.existing = new Set();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 10, 11, 23, 59));
+      const host = await render();
+      expect(host.querySelector("[data-testid='journal-stub']")?.textContent).toBe("2026-11-11");
+      vi.setSystemTime(new Date(2026, 10, 12, 0, 1));
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(host.querySelector("[data-testid='journal-stub']")?.textContent).toBe("2026-11-12");
+      expect(readScreen(host)[0]).toBe("h4: Daily note · November 12, 2026");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

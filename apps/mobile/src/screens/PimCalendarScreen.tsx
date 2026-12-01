@@ -4,7 +4,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, Diamond, Link2, ListChecks, Ref
 import { SheetGrip } from "../components/SheetGrip";
 import { haptics } from "../services/haptics";
 import { AreaBoundary, chunkWeeks, dayRangeLabel, formatClockTime, formatHourMark, formatMinuteOfDay, eventDayKeys, existingDailyNoteDays, layoutSpanningEvents, buildContiguousDays, Button, DateJumpPicker, EmptyState, eventColorVars, eventStateClass, eventStateLabelKey, eventVisualState, ICON, IconButton, blockHeightPx, layoutDayEvents, minutesInDay, nextLaneStartMin, minutesToPx, pxToMinutes, Segmented, snapMinutes, startOfMonth, useWeekStartDay, buildMonthCells, isoWeekLabel, isoWeeksForCells, useShowWeekNumbers, weekNumbersShown, WeekNumbersToggle, buildWeekCells, toast, Chip, loadBaseOverlay, overlayCandidates, overlayKey, type OverlayCandidate, type OverlayEntry , partitionStatus, statusLabel, ScrollEdge, fillAllDayRoom, planAllDayRows, CalendarSyncNotice, hiddenBeyondDots, syncProblemsFor, dueRowsByDay, isOpenState, setPendingSearchJump, TaskStateIcon, errorText, type PlannerRow } from "@plainva/ui";
-import { CALENDAR_GOTO_EVENT, consumePendingCalendarDay } from "@plainva/ui";
+import { addLocalDays, CALENDAR_GOTO_EVENT, consumePendingCalendarDay, localDayEnd, msAtDayMinute } from "@plainva/ui";
 import type { PimEventRow, PimSyncProblem } from "@plainva/core";
 import { isoOf } from "../lib/dates";
 import { usePullToRefresh } from "../lib/usePullToRefresh";
@@ -78,7 +78,6 @@ function storedView(): PimView {
 /** The hour gutter, one value for the header, the all-day strip and the grid. */
 const GUTTER_PX = 44;
 const PX_PER_HOUR = 40;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function PimCalendarScreen({
   onSearch,
@@ -215,7 +214,7 @@ export function PimCalendarScreen({
   const rangeStart = useMemo(() => new Date(days[0].getFullYear(), days[0].getMonth(), days[0].getDate()).getTime(), [days]);
   const rangeEnd = useMemo(() => {
     const last = days[days.length - 1];
-    return new Date(last.getFullYear(), last.getMonth(), last.getDate()).getTime() + DAY_MS;
+    return localDayEnd(last);
   }, [days]);
 
   const reload = useCallback(() => {
@@ -441,7 +440,7 @@ export function PimCalendarScreen({
       return;
     }
     const step = view === "3day" ? 3 : view === "week" ? 7 : view === "agenda" ? 30 : 1;
-    setAnchor((d) => new Date(d.getTime() + dir * step * DAY_MS));
+    setAnchor((d) => addLocalDays(d, dir * step));
   };
 
   const colorOf = (e: PimEventRow) => e.color || calColor.get(`${e.accountId} ${e.calendarId}`) || "var(--accent-color)";
@@ -1077,7 +1076,7 @@ export function PimCalendarScreen({
             {days.map((day) => {
               const key = isoOf(day);
               const dayStartMs = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-              const dayEndMs = dayStartMs + DAY_MS;
+              const dayEndMs = localDayEnd(day);
               const all = byDay.get(key) ?? [];
               const timed = all.filter((e) => !e.allDay);
               const clamped = timed.map((e) => ({ ev: e, startMs: Math.max(e.start.ts, dayStartMs), endMs: Math.min(Math.max(e.end.ts, e.start.ts + 1), dayEndMs) }));
@@ -1092,7 +1091,7 @@ export function PimCalendarScreen({
                     if ((ev.target as HTMLElement).closest("[data-testid='pim-event'], [data-testid='pim-overlay-entry'], [data-testid='pim-task']")) return;
                     const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
                     const min = snapMinutes(pxToMinutes(ev.clientY - rect.top, PX_PER_HOUR), 30);
-                    editor.openCreate(dayStartMs + min * 60_000);
+                    editor.openCreate(msAtDayMinute(dayStartMs, min));
                   }}
                   style={{ flex: 1, minWidth: 0, position: "relative", borderLeft: "1px solid var(--border-color-light)" }}
                 >

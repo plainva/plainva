@@ -1,7 +1,9 @@
 import { Suspense } from "react";
 import { useTranslation } from "react-i18next";
-import { AreaBoundary, EmptyState, requestCalendarDay, requestCalendarNewEventDay, requestNew } from "@plainva/ui";
+import { AreaBoundary, EmptyState, requestCalendarDay, requestCalendarNewEventDay, requestNew, toast } from "@plainva/ui";
 import { useDailyNoteAction } from "../hooks/useDailyNoteAction";
+import { useCloudServices } from "../hooks/useCloudServices";
+import { useVault } from "../contexts/VaultContext";
 import { COMPARISON_PREFIX } from "../services/comparisonWindow";
 const ComparisonWindow = deferredPart(() => import("./ComparisonWindow").then((m) => m.ComparisonWindow));
 import { AI_TAB_PATH, CALENDAR_TAB_PATH, COMMENTS_TAB_PATH, GRAPH_TAB_PATH, JOURNAL_TAB_PATH, MAIL_TAB_PATH, TASKS_TAB_PATH, TODAY_TAB_PATH, tabAreaName } from "./graph/virtualPaths";
@@ -44,6 +46,9 @@ export function AuxPane({ path, onCloseTab, isActivePane, onOpenPath, onOpenInSp
   const { t } = useTranslation();
   const fallback = <EmptyState>{t("common.loading")}</EmptyState>;
   const openDailyHere = useDailyNoteAction((p) => onOpenPath(p));
+  // "New event" only with a calendar account, as in the central window (review of c5, round 1).
+  const { vaultPath, pimRuntime } = useVault();
+  const cloudServices = useCloudServices(vaultPath, pimRuntime);
 
   // One boundary per tab, as in the central window (stability plan R3).
   return (
@@ -77,12 +82,16 @@ export function AuxPane({ path, onCloseTab, isActivePane, onOpenPath, onOpenInSp
             onOpenPath(CALENDAR_TAB_PATH);
           }}
           onOpenJournal={() => onOpenPath(JOURNAL_TAB_PATH)}
-          onOpenTasks={() => onOpenPath(TASKS_TAB_PATH)}
-          onNewEvent={(dayKey) => {
+          onNewEvent={cloudServices.calendar ? (dayKey) => {
             requestCalendarDay(dayKey);
             requestCalendarNewEventDay(dayKey);
             onOpenPath(CALENDAR_TAB_PATH);
             requestNew("event");
+          } : undefined}
+          onHandoverTask={(text) => {
+            onOpenPath(TASKS_TAB_PATH);
+            requestNew("task", text);
+            toast.info(t("journal.handoverTask"));
           }}
         />
       ) : path === AI_TAB_PATH ? (

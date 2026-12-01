@@ -8,7 +8,7 @@ import { TaskDueSheet } from "../components/TaskDueSheet";
 import { useCheckboxReminders } from "../hooks/useCheckboxReminders";
 import { announceTaskDue, moveTaskDueOnPhone } from "../services/taskDueAction";
 import { loadPhoneDueTasks, taskJumpTerm, tickPhoneDueTask, type PhoneDueTasks } from "../services/dueTasks";
-import { buildDayAgenda, dateOfDayKey, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, minutesToHHMM, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, GroupCard, ICON, isOpenState, journalToday, RowList, Row, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
+import { buildDayAgenda, dateOfDayKey, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, minutesToHHMM, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, atLocalMinutes, GroupCard, ICON, isOpenState, journalToday, RowList, Row, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
 import { SheetGrip } from "../components/SheetGrip";
 import { isoOf } from "../lib/dates";
 import { listShownPimEvents } from "../services/pim/pimService";
@@ -81,7 +81,11 @@ export function TodayScreen({
   // What is late is asked of the CALENDAR: a due date is a calendar date. On
   // the diary's today, the due section leads with it (`dueTasksForDay`).
   const calendarToday = useTodayKey();
-  const [selectedIso, setSelectedIso] = useState(todayIso);
+  // A day picked stays; without one the screen follows the diary's day over midnight, as the desktop's Today does
+  // (review of c5, round 1).
+  const [pickedIso, setPickedIso] = useState<string | null>(null);
+  const selectedIso = pickedIso ?? todayIso;
+  const setSelectedIso = (key: string) => setPickedIso(key === todayIso ? null : key);
   const [jumpOpen, setJumpOpen] = useState(false);
   // Counts jumps, so the strip scrolls to the picked day after each one — a tap
   // on the strip itself does not move it under the finger.
@@ -273,11 +277,11 @@ export function TodayScreen({
    * from a tapped slot: 09:00 on the SELECTED day, not "now" — on any day but
    * today, "now" would land the event on the wrong date entirely.
    */
-  const newEventStart = () => dayWindow(selectedIso).start + 9 * 60 * 60_000;
+  const newEventStart = () => atLocalMinutes(selectedIso, 9 * 60);
   // "New term" from the FAB or the palette (Design-Runde E4): the shell opened
   // this tab and parked the request; the editor opens for the selected day —
   // once it knows the writable calendars, or it would find none (E28).
-  useEffect(() => consumePendingNew("event", () => editor.openCreate(dayWindow(selectedIso).start + 9 * 60 * 60_000), editor.ready), [editor, selectedIso]);
+  useEffect(() => consumePendingNew("event", () => editor.openCreate(atLocalMinutes(selectedIso, 9 * 60)), editor.ready), [editor, selectedIso]);
   // An appointment the assistant drafted and the user opened (AI harness P5-6): the same sheet, with its fields filled
   // in. It waits while a sheet or a preview is open — that one reads its fields once — and opens when it is gone.
   useEffect(() => consumeEventSeed((parked) => editor.openCreateWith(parked), editor.ready && editor.idle), [editor]);
@@ -325,9 +329,7 @@ export function TodayScreen({
     void vault.files.exists(dailyPath).then((yes) => {
       if (!stale) setDailyExists(yes);
     });
-    const [y, m, d] = selectedIso.split("-").map(Number);
-    const start = new Date(y, m - 1, d).getTime();
-    const end = start + 24 * 60 * 60 * 1000;
+    const { start, end } = dayWindow(selectedIso);
     if (vault.queryService) {
       void vault.queryService.listNotesModifiedBetween(start, end).then((rows) => {
         if (!stale) setEdited(notesEditedOnDay(rows, dailyPath));

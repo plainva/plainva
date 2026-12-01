@@ -40,7 +40,9 @@ export function TodayJournalSection({ vault, bump, dayKey, onOpenNote, onOpenJou
   const { path, date, entries, refresh } = useJournalDay({ vaultKey: vault.vaultId, dayKey, settings, readTextFile, version: bump });
   const day: JournalDay = useMemo(() => ({ key: dayKey, date, path, entries }), [dayKey, date, path, entries]);
   const [sheet, setSheet] = useState<{ title: string; caps: JournalRowCaps } | null>(null);
-  const [capture, setCapture] = useState(false);
+  // The day the open capture writes into is the one it was opened for: over midnight the screen may follow the
+  // new day, the sheet does not (review of c5, round 1).
+  const [capture, setCapture] = useState<Date | null>(null);
 
   // An own write — from here, the capture sheet or the journal screen — names its note.
   useEffect(() => onJournalWrite((changed) => { if (changed === path) refresh(); }), [path, refresh]);
@@ -78,7 +80,7 @@ export function TodayJournalSection({ vault, bump, dayKey, onOpenNote, onOpenJou
         enterSubmits={false}
         links={links}
         loadImage={loadImage}
-        onCapture={() => setCapture(true)}
+        onCapture={() => setCapture(date)}
         onOpenAll={onOpenJournal}
         onOpenEntry={(target, entry) => { if (rowPress.clicked()) showInNote(target, entry); }}
         onMenu={(target, entry) => setSheet({ title: sheetTitle(entry), caps: actions.capsOf(target, entry) })}
@@ -91,11 +93,11 @@ export function TodayJournalSection({ vault, bump, dayKey, onOpenNote, onOpenJou
         })}
       />
       {capture && (
-        <AreaBoundary area="sheet:journalCapture" size="dialog" exit={{ label: t("common.close"), onExit: () => setCapture(false) }}>
+        <AreaBoundary area="sheet:journalCapture" size="dialog" exit={{ label: t("common.close"), onExit: () => setCapture(null) }}>
         <JournalCaptureSheet
-          date={date}
-          onClose={() => setCapture(false)}
-          onSwitchToTask={(text) => { setCapture(false); requestNew("task", text); onOpenTasks?.(); }}
+          date={capture}
+          onClose={() => setCapture(null)}
+          onSwitchToTask={(text) => { setCapture(null); requestNew("task", text); onOpenTasks?.(); }}
           vault={vault}
         />
         </AreaBoundary>

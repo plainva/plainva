@@ -19,8 +19,17 @@ export interface CalendarEventRef {
 }
 
 let pendingDay: string | null = null;
-let pendingEvent: CalendarEventRef | null = null;
-let pendingNewEventDay: string | null = null;
+let pendingEvent: { ref: CalendarEventRef; at: number } | null = null;
+let pendingNewEventDay: { day: string; at: number } | null = null;
+
+/**
+ * How long a parked appointment preview or "new event on this day" waits for the calendar (review of c5, round 1):
+ * a request the calendar never took — it failed to load, or it was not opened after all — goes stale, so a later
+ * "New event" from the palette starts now and not on a day asked for long ago, and a preview never opens out of the
+ * blue when its appointment turns up later.
+ */
+export const CALENDAR_REQUEST_TTL_MS = 10_000;
+const fresh = (at: number) => Date.now() - at <= CALENDAR_REQUEST_TTL_MS;
 
 /**
  * Shows a day; with `event`, also that appointment's preview once the calendar
@@ -29,7 +38,8 @@ let pendingNewEventDay: string | null = null;
  */
 export function requestCalendarDay(dayKey: string, opts: { event?: CalendarEventRef } = {}): void {
   pendingDay = dayKey;
-  pendingEvent = opts.event ?? null;
+  // A day without an appointment drops an earlier request for one: it never opens a preview of another time.
+  pendingEvent = opts.event ? { ref: opts.event, at: Date.now() } : null;
   window.dispatchEvent(new CustomEvent(CALENDAR_GOTO_EVENT, { detail: { dayKey } }));
 }
 
@@ -43,7 +53,7 @@ export function consumePendingCalendarDay(): string | null {
 export function consumePendingCalendarEvent(): CalendarEventRef | null {
   const v = pendingEvent;
   pendingEvent = null;
-  return v;
+  return v && fresh(v.at) ? v.ref : null;
 }
 
 /**
@@ -52,11 +62,11 @@ export function consumePendingCalendarEvent(): CalendarEventRef | null {
  * day at 09:00 — the phone's Today screen does the same — instead of now.
  */
 export function requestCalendarNewEventDay(dayKey: string): void {
-  pendingNewEventDay = dayKey;
+  pendingNewEventDay = { day: dayKey, at: Date.now() };
 }
 
 export function takePendingNewEventDay(): string | null {
   const v = pendingNewEventDay;
   pendingNewEventDay = null;
-  return v;
+  return v && fresh(v.at) ? v.day : null;
 }

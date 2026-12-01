@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { PimEventRow, TaskRecord } from "@plainva/core";
+import { pendingEventWrites } from "@plainva/ui";
 
 /**
- * The desktop's Today view (plan C5, mockup M10), rendered against a vault of
- * its own: the same day the phone's Today screen shows (`TodayScreen.test.tsx`
- * pins that one with the same fixture), laid out in the mockup's two columns.
- * The clock is the test clock's Wednesday, 2026-11-11, 10:30, Europe/Berlin.
+ * The desktop's Today view (plan C5), built after mockup M10 (maintainer, 2026-12-01): rendered against a vault of
+ * its own. The clock is the test clock's Wednesday, 2026-11-11, 10:30, Europe/Berlin.
+ *
+ * What the user guide says the view does has a test here, each possibility on its own (review of c5, round 1); and
+ * every action and section is tried on a day that is NOT today, checking that exactly that day arrives.
  */
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -43,88 +45,139 @@ const state = vi.hoisted(() => ({
   tasks: [] as unknown[],
   edited: [] as Array<{ path: string; title: string; editedAt: number }>,
   files: new Map<string, string>(),
-  written: [] as Array<{ path: string; text: string }>,
+  captured: [] as Array<{ text: string; task: boolean; date?: Date }>,
+  deleted: [] as string[][],
+  taskDatabase: null as string | null,
+  dbRows: [] as Array<Record<string, unknown>>,
+  toggled: [] as unknown[],
+  editsAsked: [] as Array<[number, number]>,
 }));
 
-const vault = vi.hoisted(() => ({
-  vaultPath: "/vaults/one",
-  fileTreeVersion: 0,
-  indexer: null,
-  triggerFileTreeUpdate: () => undefined,
-  vaultAdapter: {
-    exists: async (p: string) => state.files.has(p),
-    readTextFile: async (p: string) => {
-      const text = state.files.get(p);
-      if (text === undefined) throw new Error(`missing ${p}`);
-      return text;
+function makeVault(name: string) {
+  return {
+    vaultPath: `/vaults/${name}`,
+    fileTreeVersion: 0,
+    indexer: null,
+    triggerFileTreeUpdate: () => undefined,
+    vaultAdapter: {
+      exists: async (p: string) => state.files.has(p),
+      readTextFile: async (p: string) => {
+        const text = state.files.get(p);
+        if (text === undefined) throw new Error(`missing ${p}`);
+        return text;
+      },
+      writeTextFile: async (p: string, text: string) => {
+        state.files.set(p, text);
+        // The index follows the note: a ticked checkbox is done.
+        state.tasks = (state.tasks as TaskRecord[]).map((t) => (t.path === p && text.includes(`- [x] ${t.text}`) ? ({ ...t, state: "done", done: true } as TaskRecord) : t));
+      },
     },
-    writeTextFile: async (p: string, text: string) => { state.files.set(p, text); state.written.push({ path: p, text }); },
-  },
-  queryService: {
-    listNotesModifiedBetween: async (start: number, end: number) => state.edited.filter((n) => n.editedAt >= start && n.editedAt < end),
-    getDocumentIcons: async () => new Map(),
-    listTasks: async () => state.tasks,
-    queryDatabaseFiles: async () => [],
-    listNotes: async () => [],
-  },
-  pimRuntime: {
-    cache: {
-      listEvents: async (start: number, end: number) => (state.events as PimEventRow[]).filter((e) => e.start.ts < end && e.end.ts > start),
-      listAccounts: async () => [{ id: "acc", enabled: true }],
-      listCalendars: async () => [{ accountId: "acc", id: "cal", selected: true }],
+    queryService: {
+      listNotesModifiedBetween: async (start: number, end: number) => {
+        state.editsAsked.push([start, end]);
+        return state.edited.filter((n) => n.editedAt >= start && n.editedAt < end);
+      },
+      getDocumentIcons: async () => new Map(),
+      listTasks: async () => state.tasks,
+      queryDatabaseFiles: async () => state.dbRows,
+      listNotes: async () => [],
     },
-    worker: { triggerImmediate: async () => undefined },
-  },
-}));
+    pimRuntime: {
+      cache: {
+        listEvents: async (start: number, end: number) => (state.events as PimEventRow[]).filter((e) => e.start.ts < end && e.end.ts > start),
+        listAccounts: async () => [{ id: "acc", enabled: true }],
+        listCalendars: async () => [{ accountId: "acc", id: "cal", selected: true, color: "#2a9d8f" }],
+      },
+      worker: { triggerImmediate: async () => undefined },
+    },
+  };
+}
+const vaultRef = vi.hoisted(() => ({ current: null as unknown }));
 
-vi.mock("../../contexts/VaultContext", () => ({ useVault: () => vault }));
+vi.mock("../../contexts/VaultContext", () => ({ useVault: () => vaultRef.current, attachmentFolderKey: (v: string) => `attachments_${v}` }));
 vi.mock("../../services/dailyNotes", () => ({ readDailyNoteConfig: async () => ({ folder: "Journal", format: "YYYY-MM-DD", template: "", templateFolder: "Templates", noteType: "" }) }));
-vi.mock("../../services/taskDatabase", () => ({ getTaskDatabasePath: async () => null }));
+vi.mock("../../services/taskDatabase", () => ({ getTaskDatabasePath: async () => state.taskDatabase }));
+vi.mock("../../services/pim/calendarColors", () => ({ loadCalendarColors: async () => ({}) }));
+vi.mock("../../services/settingsStore", () => ({ getSettingsStore: async () => ({ get: async () => null }) }));
+vi.mock("../../services/cascadeDelete", () => ({ requestCascadeDelete: async (req: { paths: string[] }) => { state.deleted.push(req.paths); return true; } }));
+vi.mock("../../services/taskCompletion", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/taskCompletion")>();
+  return {
+    ...actual,
+    toggleTaskDone: async (deps: unknown, path: string, done: boolean) => { state.toggled.push({ deps, path, done }); return {}; },
+  };
+});
 vi.mock("../../hooks/useJournal", () => ({
   readJournalHeading: async () => "Journal",
   useJournalFiles: () => null,
   journalFailureKey: () => "journal.failed",
+  useJournalCapture: () => async (input: { text: string; task: boolean; date?: Date }) => {
+    state.captured.push(input);
+    return { path: "x", entry: {} };
+  },
 }));
 vi.mock("../../hooks/useCheckboxReminders", () => ({ useCheckboxReminders: () => null }));
 vi.mock("../../hooks/useWikiResolver", () => ({ useWikiResolver: () => () => true }));
 vi.mock("../../services/fileActions", () => ({ applyIndexChanges: async () => ({ leftBehind: [] }) }));
 vi.mock("../../services/openExternal", () => ({ openExternalUrl: async () => undefined }));
 vi.mock("../../services/openLink", () => ({ openLink: async () => undefined }));
-vi.mock("../journal/JournalCaptureDialog", () => ({
-  JournalCaptureDialog: ({ date }: { date: Date }) => <div data-testid="capture-stub">{date.toDateString()}</div>,
-}));
 
 const { TodayView } = await import("./TodayView");
 
 const mounted: Array<{ root: Root; host: HTMLDivElement }> = [];
+beforeEach(() => {
+  vaultRef.current = makeVault("one");
+  state.captured = [];
+  state.deleted = [];
+  state.toggled = [];
+  state.editsAsked = [];
+  state.taskDatabase = null;
+  state.dbRows = [];
+});
 afterEach(async () => {
   for (const { root, host } of mounted.splice(0)) { await act(async () => root.unmount()); host.remove(); }
-  state.written = [];
+  pendingEventWrites.clear();
+  vi.useRealTimers();
 });
-const settle = () => act(async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0)); });
+const settle = () => act(async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); });
 
 async function mount(props: Partial<Parameters<typeof TodayView>[0]> = {}) {
   const handlers = {
     onOpenPath: vi.fn(),
+    onOpenInSplit: vi.fn(),
     onOpenDaily: vi.fn(),
     onOpenEvent: vi.fn(),
     onOpenJournal: vi.fn(),
-    onOpenTasks: vi.fn(),
-    onNewTask: vi.fn(),
     onNewEvent: vi.fn(),
+    onHandoverTask: vi.fn(),
     ...props,
   };
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
   mounted.push({ root, host });
-  await act(async () => { root.render(<TodayView {...handlers} />); });
+  const render = () => act(async () => { root.render(<TodayView {...handlers} />); });
+  await render();
   await settle();
-  return { host, handlers };
+  return { host, handlers, render };
 }
-const all = (host: HTMLElement, testId: string) => [...host.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)];
+const all = (host: ParentNode, testId: string) => [...host.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)];
 const text = (el: Element | null | undefined) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 const click = (el: Element) => act(async () => { (el as HTMLElement).click(); });
+const menu = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 0, clientY: 0 })); });
+const menuIds = (prefix: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid^="${prefix}"]`)].map((el) => el.dataset.testid);
+async function type(input: HTMLTextAreaElement, value: string) {
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const enter = (input: HTMLElement) => act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+async function goToNextDay(host: HTMLElement) {
+  await click(all(host, "today-next")[0]!);
+  await settle();
+}
 
 function fullDay() {
   state.events = [
@@ -132,8 +185,11 @@ function fullDay() {
     event("a", "Standup", at("2026-11-11", 9), false, "Room 2"),
     event("c", "Conference", at("2026-11-11", 0), true),
     event("d", "Fair", at("2026-11-10", 0), true),
+    // Two occurrences of one series on the 12th.
+    event("s", "Series", at("2026-11-12", 18)),
+    event("s", "Series", at("2026-11-12", 20)),
   ];
-  // The fair runs three days: the cache returns it for the 11th as well.
+  // The fair runs three days: the cache returns it for the 11th and 12th as well.
   (state.events[3] as { end: { ts: number } }).end = { ts: at("2026-11-13", 0) };
   state.tasks = [
     checkbox(0, "Send draft 📅 2026-11-11", "2026-11-11"),
@@ -141,105 +197,331 @@ function fullDay() {
     checkbox(2, "Tomorrow thing 📅 2026-11-12", "2026-11-12"),
     checkbox(3, "Finished thing 📅 2026-11-11", "2026-11-11", "done"),
   ];
+  (state.tasks[0] as { dueTime?: string }).dueTime = "12:00";
   state.edited = [
     { path: "Journal/2026-11-11.md", title: "2026-11-11", editedAt: at("2026-11-11", 8) },
     { path: "Projects/Roadmap.md", title: "Roadmap", editedAt: at("2026-11-11", 9, 15) },
+    { path: "Ideas.md", title: "Ideas", editedAt: at("2026-11-11", 9, 0) },
     { path: "Old.md", title: "Old", editedAt: at("2026-11-10", 23) },
+    { path: "Next.md", title: "Next", editedAt: at("2026-11-12", 10) },
   ];
   state.files = new Map([
-    ["Journal/2026-11-11.md", "# Wednesday\n\n## Journal\n\n- 08:40 Checked the offer\n- 10:15 Sorted screenshots\n"],
+    ["Journal/2026-11-11.md", "# Wednesday\n\n## Journal\n\n- 10:15 Sorted screenshots\n- 08:40 Checked the offer\n"],
+    ["Journal/2026-11-12.md", "# Thursday\n\n## Journal\n\n- 07:30 Train was late\n"],
     ["Projects/Plan.md", "# Plan\n\n- [ ] Send draft 📅 2026-11-11\n- [ ] Late thing 📅 2026-11-09\n- [ ] Tomorrow thing 📅 2026-11-12\n- [x] Finished thing 📅 2026-11-11 ✅ 2026-11-11\n"],
   ]);
 }
 
-describe("the desktop's Today view", () => {
-  it("lays the day out as M10 does: the day on the left, what is written about it on the right", async () => {
+describe("the desktop's Today view, as M10 draws it", () => {
+  it("puts the day on the left and what is written about it on the right, in flat lines", async () => {
     fullDay();
     const { host } = await mount();
     expect(text(host.querySelector(".pv-today-title"))).toBe("Today");
     expect(text(all(host, "today-date")[0])).toBe("Wednesday, November 11");
+    expect(text(all(host, "today-new")[0])).toBe("Journal entry");
     const left = all(host, "today-col-day")[0]!;
     const right = all(host, "today-col-notes")[0]!;
-    expect([...left.querySelectorAll(".pv-grouplabel")].map(text)).toEqual(["Appointments4", "Due2", "Edited on this day"]);
-    expect(all(left, "today-event").map(text)).toEqual(["ConferenceAll day", "FairAll day", "Standup09:00 AMRoom 2", "Review02:00 PM"]);
-    expect(all(left, "today-task-row").map((r) => `${r.dataset.overdue ?? "-"} ${text(r)}`)).toEqual([
-      "true Late thingdue November 9, 2026Plan",
-      "- Send draftdue November 11, 2026Plan",
-    ]);
-    // The edit log leaves the day's own daily note out, and another day's notes.
-    expect(all(left, "today-edited").map(text)).toEqual([expect.stringContaining("Roadmap")]);
-    // Right: the journal of the day, then its daily note.
-    expect(all(right, "journal-entry").map(text)).toEqual([expect.stringContaining("Sorted screenshots"), expect.stringContaining("Checked the offer")]);
-    expect(text(all(right, "today-daily")[0])).toContain("Journal/2026-11-11");
-    expect(all(right, "today-daily-open")).toHaveLength(1);
+    // No counters: the mockup has none.
+    expect([...left.querySelectorAll(".pv-grouplabel")].map(text)).toEqual(["Appointments", "Due", "Edited on this day"]);
+    expect([...right.querySelectorAll(".pv-grouplabel")].map(text)).toEqual(["Journal", "Daily note"]);
+    expect(host.querySelectorAll(".pv-card")).toHaveLength(0);
+    // Appointments: the time first, the calendar's colour as a stroke, the title, the place after it.
+    expect(all(left, "today-event").map(text)).toEqual(["All dayConference", "All dayFair", "09:00 AMStandupRoom 2", "02:00 PMReview"]);
+    expect(all(left, "today-event")[2]!.querySelector<HTMLElement>(".pv-dayline-bar")!.style.getPropertyValue("--evt-color")).toBe("#2a9d8f");
+    // Due: what is late first with its date as a warning tag, then today's with its time.
+    const tasks = all(left, "today-task-row");
+    expect(tasks.map((r) => `${r.dataset.overdue ?? "-"} ${text(r)}`)).toEqual(["true Late thingNov 9", "- Send draft12:00"]);
+    expect(tasks[0]!.querySelector(".pv-dayline-tag--warning")).not.toBeNull();
+    expect(tasks[1]!.querySelector(".pv-dayline-tag--quiet")).not.toBeNull();
+    // Edited: one line of names, without the day's own daily note and without another day's notes.
+    expect(text(all(left, "today-edited-line")[0])).toBe("Roadmap·Ideas");
+    // The journal of the day, the oldest entry on top, then the capture line.
+    expect(all(right, "journal-entry").map(text)).toEqual(["08:40 AMChecked the offer", "10:15 AMSorted screenshots"]);
+    expect(all(right, "today-capture-input")).toHaveLength(1);
+    // The daily note as a quiet line: its path and the one action.
+    expect(text(all(right, "today-daily")[0])).toBe("Journal/2026-11-11·Open");
   });
 
-  it("says so for an empty day without a daily note, section by section", async () => {
+  it("says so for an empty day without a daily note, every section on its own", async () => {
     state.events = [];
     state.tasks = [];
     state.edited = [];
     state.files = new Map();
     const { host } = await mount();
-    expect(text(all(host, "today-events-empty")[0])).toBe("No appointments on this day.New event");
+    expect(text(all(host, "today-events-empty")[0])).toBe("No appointments on this day.");
     expect(text(all(host, "today-due-empty")[0])).toBe("Nothing due on this day.");
     expect(text(all(host, "today-edited-empty")[0])).toBe("Nothing was edited on this day.");
-    expect(all(host, "today-daily-create")).toHaveLength(1);
+    expect(text(all(host, "today-journal-empty")[0])).toBe("No entries for this day yet.");
+    expect(text(all(host, "today-daily")[0])).toBe("Journal/2026-11-11·Create");
   });
+});
 
-  it("moves through the days with the arrows; late tasks stay on today", async () => {
-    fullDay();
-    const { host, handlers } = await mount();
-    await click(all(host, "today-next")[0]!);
-    await settle();
-    expect(all(host, "today-view")[0]!.dataset.day).toBe("2026-11-12");
-    expect(text(all(host, "today-date")[0])).toBe("Thursday, November 12");
-    expect(all(host, "today-task-row").map(text)).toEqual([expect.stringContaining("Tomorrow thing")]);
-    expect(all(host, "today-event").map(text)).toEqual([expect.stringContaining("Fair")]);
-    // An appointment opens on the day the view shows, not on today.
-    await click(all(host, "today-event")[0]!);
-    expect(handlers.onOpenEvent).toHaveBeenCalledWith("2026-11-12", expect.objectContaining({ uid: "d" }));
-    expect(all(host, "today-daily-create")).toHaveLength(1);
-    await click(all(host, "today-prev")[0]!);
-    await click(all(host, "today-prev")[0]!);
-    await settle();
-    expect(all(host, "today-view")[0]!.dataset.day).toBe("2026-11-10");
-    expect(all(host, "today-task-row")).toHaveLength(0);
-  });
-
-  it("ticks a checkbox in its note, opens a task at its line, and hands an appointment to the calendar", async () => {
-    fullDay();
-    const { host, handlers } = await mount();
-    const send = all(host, "today-task-row").find((r) => text(r).startsWith("Send draft"))!;
-    await click(send.querySelector('[data-testid="today-task-toggle"]')!);
-    await settle();
-    expect(state.files.get("Projects/Plan.md")).toMatch(/- \[x\] Send draft 📅 2026-11-11 ✅ 2026-11-11/);
-    await click(send);
-    expect(handlers.onOpenPath).toHaveBeenCalledWith("Projects/Plan.md", false);
-    await click(all(host, "today-event").find((r) => text(r).startsWith("Standup"))!);
-    expect(handlers.onOpenEvent).toHaveBeenCalledWith("2026-11-11", expect.objectContaining({ uid: "a", start: { ts: at("2026-11-11", 9) } }));
-  });
-
-  it("offers each row's menu by right click and by keyboard, built from the shared row actions", async () => {
+describe("the day it shows arrives everywhere — tried on a day that is not today", () => {
+  it("lists that day's appointments, due tasks, edited notes and journal, and its daily note", async () => {
     fullDay();
     const { host } = await mount();
+    await goToNextDay(host);
+    expect(all(host, "today-view")[0]!.dataset.day).toBe("2026-11-12");
+    expect(text(all(host, "today-date")[0])).toBe("Thursday, November 12");
+    expect(all(host, "today-event").map(text)).toEqual(["All dayFair", "06:00 PMSeries", "08:00 PMSeries"]);
+    // What is late stays on today; only that day's tasks show.
+    expect(all(host, "today-task-row").map(text)).toEqual(["Tomorrow thing"]);
+    expect(text(all(host, "today-edited-line")[0])).toBe("Next");
+    expect(state.editsAsked[state.editsAsked.length - 1]).toEqual([at("2026-11-12", 0), at("2026-11-13", 0)]);
+    expect(all(host, "journal-entry").map(text)).toEqual(["07:30 AMTrain was late"]);
+    expect(text(all(host, "today-daily")[0])).toBe("Journal/2026-11-12·Open");
+  });
+
+  it("opens an appointment — the second occurrence of a series too — on that day", async () => {
+    fullDay();
+    const { host, handlers } = await mount();
+    await goToNextDay(host);
+    await click(all(host, "today-event")[2]!);
+    expect(handlers.onOpenEvent).toHaveBeenCalledWith("2026-11-12", expect.objectContaining({ uid: "s", start: { ts: at("2026-11-12", 20) } }));
+    await click(all(host, "today-event")[0]!);
+    expect(handlers.onOpenEvent).toHaveBeenLastCalledWith("2026-11-12", expect.objectContaining({ uid: "d" }));
+  });
+
+  it("makes a new appointment on that day", async () => {
+    fullDay();
+    const { host, handlers } = await mount();
+    await goToNextDay(host);
+    await click(all(host, "today-new-event")[0]!);
+    expect(handlers.onNewEvent).toHaveBeenCalledWith("2026-11-12");
+  });
+
+  it("offers no new appointment without a calendar account", async () => {
+    fullDay();
+    const { host } = await mount({ onNewEvent: undefined });
+    expect(all(host, "today-new-event")).toHaveLength(0);
+  });
+
+  it("opens or creates that day's daily note from its line", async () => {
+    fullDay();
+    const { host, handlers } = await mount();
+    await goToNextDay(host);
+    await click(all(host, "today-daily-open")[0]!);
+    expect((vi.mocked(handlers.onOpenDaily).mock.calls[0]![0] as Date).getTime()).toBe(at("2026-11-12", 0));
+    await goToNextDay(host);
+    await click(all(host, "today-daily-create")[0]!);
+    expect((vi.mocked(handlers.onOpenDaily).mock.calls[1]![0] as Date).getTime()).toBe(at("2026-11-13", 0));
+  });
+
+  it("writes a journal entry into that day from the capture line, as a task too, and \"Journal entry\" takes the cursor there", async () => {
+    fullDay();
+    const { host } = await mount();
+    await goToNextDay(host);
+    await click(all(host, "today-new")[0]!);
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(input);
+    // The line says where the entry lands.
+    expect(text(all(host, "today-capture-target")[0])).toContain("2026-11-12");
+    await type(input, "Called the landlord");
+    await click(all(host, "today-capture-task")[0]!);
+    await enter(input);
+    await settle();
+    expect(state.captured).toHaveLength(1);
+    expect(state.captured[0]).toMatchObject({ text: "Called the landlord", task: true });
+    expect(state.captured[0]!.date!.getTime()).toBe(at("2026-11-12", 0));
+    // Saved, the line empties and stays for the next entry.
+    expect((all(host, "today-capture-input")[0] as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("hands what was typed to the tasks view through the capture's named exit", async () => {
+    fullDay();
+    const { host, handlers } = await mount();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await type(input, "Book the train");
+    await click(all(host, "today-capture-handover")[0]!);
+    expect(handlers.onHandoverTask).toHaveBeenCalledWith("Book the train");
+  });
+});
+
+describe("a day being read", () => {
+  it("shows none of the previous day's appointments while the next day's are read", async () => {
+    fullDay();
+    const { host } = await mount();
+    expect(all(host, "today-event").length).toBeGreaterThan(0);
+    const v = vaultRef.current as ReturnType<typeof makeVault>;
+    const listEvents = v.pimRuntime.cache.listEvents;
+    v.pimRuntime.cache.listEvents = (start: number, end: number) => (start >= at("2026-11-12", 0) ? new Promise<never>(() => undefined) : listEvents(start, end));
+    await goToNextDay(host);
+    expect(all(host, "today-view")[0]!.dataset.day).toBe("2026-11-12");
+    expect(all(host, "today-event")).toHaveLength(0);
+  });
+});
+
+describe("over midnight", () => {
+  it("follows the new day without a picked day, keeps a picked one, and the capture writes into the day it was begun for", async () => {
+    fullDay();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 11, 23, 59));
+    const { host } = await mount();
+    expect(all(host, "today-view")[0]!.dataset.day).toBe("2026-11-11");
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await type(input, "Late thought");
+    vi.setSystemTime(new Date(2026, 10, 12, 0, 1));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await settle();
+    // The view follows the diary's day …
+    expect(all(host, "today-view")[0]!.dataset.day).toBe("2026-11-12");
+    // … the text begun before midnight stays with its day, and says so.
+    expect(text(all(host, "today-capture-target")[0])).toContain("2026-11-11");
+    await enter(all(host, "today-capture-input")[0]!);
+    await settle();
+    expect(state.captured[0]!.date!.getTime()).toBe(at("2026-11-11", 0));
+  });
+
+  it("keeps a day that was picked", async () => {
+    fullDay();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 11, 23, 59));
+    const { host } = await mount();
+    await click(all(host, "today-prev")[0]!);
+    await settle();
+    vi.setSystemTime(new Date(2026, 10, 12, 0, 1));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await settle();
+    expect(all(host, "today-view")[0]!.dataset.day).toBe("2026-11-10");
+  });
+});
+
+describe("the writes on their way (issue 119's class)", () => {
+  const ref = { accountId: "acc", calendarId: "cal", uid: "a" };
+  it("drops an appointment that is being deleted, at once and without a network", async () => {
+    fullDay();
+    const { host } = await mount();
+    expect(all(host, "today-event").map(text)).toContain("09:00 AMStandupRoom 2");
+    await act(async () => { pendingEventWrites.begin({ kind: "delete", ref }); });
+    await settle();
+    expect(all(host, "today-event").map(text)).not.toContain("09:00 AMStandupRoom 2");
+  });
+
+  it("shows a changed appointment as it was changed", async () => {
+    fullDay();
+    const { host } = await mount();
+    await act(async () => { pendingEventWrites.begin({ kind: "update", ref, patch: { title: "Standup moved" } }); });
+    await settle();
+    expect(all(host, "today-event").map(text)).toContain("09:00 AMStandup movedRoom 2");
+  });
+
+  it("shows an appointment that is being created", async () => {
+    fullDay();
+    const { host } = await mount();
+    await act(async () => { pendingEventWrites.begin({ kind: "create", row: event("plainva-new", "Dentist", at("2026-11-11", 16)) }); });
+    await settle();
+    expect(all(host, "today-event").map(text)).toContain("04:00 PMDentist");
+  });
+});
+
+describe("tasks, notes and menus", () => {
+  it("ticks a checkbox in its note and moves the focus to the next task", async () => {
+    fullDay();
+    const { host, handlers } = await mount();
     const late = all(host, "today-task-row").find((r) => text(r).startsWith("Late thing"))!;
-    await act(async () => { late.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 0, clientY: 0 })); });
-    const ids = [...document.querySelectorAll<HTMLElement>('[data-testid^="today-ctx-"]')].map((el) => el.dataset.testid);
-    expect(ids).toEqual(["today-ctx-open", "today-ctx-toggle", "today-ctx-due", "today-ctx-priority", "today-ctx-state"]);
+    const box = late.querySelector<HTMLElement>('[data-testid="today-task-toggle"]')!;
+    await act(async () => { box.focus(); });
+    await click(box);
+    await settle();
+    expect(state.files.get("Projects/Plan.md")).toMatch(/- \[x\] Late thing 📅 2026-11-09 ✅ 2026-11-11/);
+    // The box is the line's own control: the tick does not open the task as well.
+    expect(handlers.onOpenPath).not.toHaveBeenCalled();
+    expect(all(host, "today-task-row").map(text)).toEqual(["Send draft12:00"]);
+    expect(document.activeElement).toBe(all(host, "today-task-toggle")[0]);
+  });
+
+  it("moves the focus to the section when the last task is ticked", async () => {
+    fullDay();
+    state.tasks = [state.tasks[0]];
+    const { host } = await mount();
+    const box = all(host, "today-task-toggle")[0]!;
+    await act(async () => { box.focus(); });
+    await click(box);
+    await settle();
+    expect(all(host, "today-task-row")).toHaveLength(0);
+    expect(document.activeElement).toBe(all(host, "today-due")[0]);
+  });
+
+  it("opens a task at its line, and an edited note by its name", async () => {
+    fullDay();
+    const { host, handlers } = await mount();
+    await click(all(host, "today-task-row").find((r) => text(r).startsWith("Send draft"))!);
+    expect(handlers.onOpenPath).toHaveBeenCalledWith("Projects/Plan.md", false);
+    await click(all(host, "today-edited").find((b) => text(b) === "Ideas")!);
+    expect(handlers.onOpenPath).toHaveBeenLastCalledWith("Ideas.md", false);
+  });
+
+  it("offers a task's menu by right click and by keyboard, built from the shared row actions", async () => {
+    fullDay();
+    const { host } = await mount();
+    await menu(all(host, "today-task-row").find((r) => text(r).startsWith("Late thing"))!);
+    expect(menuIds("today-ctx-")).toEqual(["today-ctx-open", "today-ctx-toggle", "today-ctx-due", "today-ctx-priority", "today-ctx-state"]);
     await act(async () => { document.querySelector<HTMLElement>('[data-testid="today-ctx-state"]')!.click(); });
     await act(async () => { document.querySelector<HTMLElement>('[data-testid="today-state-progress"]')!.click(); });
     await settle();
     expect(state.files.get("Projects/Plan.md")).toContain("- [/] Late thing");
   });
 
-  it("makes new things for the day it shows, from the one catalog", async () => {
+  it("offers an edited note's menu — open, new tab, split, delete — and deletes through the app's one flow", async () => {
     fullDay();
     const { host, handlers } = await mount();
-    await click(all(host, "today-next")[0]!);
-    await click(all(host, "today-new")[0]!);
-    const labels = [...document.querySelectorAll('[role="menuitem"]')].map(text);
-    expect(labels).toEqual(["Journal entry", "Daily Note", "+ New task", "New event"]);
-    await act(async () => { ([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => text(el) === "New event")!).click(); });
-    expect(handlers.onNewEvent).toHaveBeenCalledWith("2026-11-12");
+    await menu(all(host, "today-edited").find((b) => text(b) === "Roadmap")!);
+    expect(menuIds("today-file-")).toEqual(["today-file-open", "today-file-openNewTab", "today-file-openSplitRight", "today-file-delete"]);
+    await act(async () => { document.querySelector<HTMLElement>('[data-testid="today-file-openNewTab"]')!.click(); });
+    expect(handlers.onOpenPath).toHaveBeenCalledWith("Projects/Roadmap.md", true);
+    await menu(all(host, "today-edited").find((b) => text(b) === "Roadmap")!);
+    await act(async () => { document.querySelector<HTMLElement>('[data-testid="today-file-delete"]')!.click(); });
+    await settle();
+    expect(state.deleted).toEqual([["Projects/Roadmap.md"]]);
+  });
+
+  it("offers a journal entry's menu on its line", async () => {
+    fullDay();
+    const { host } = await mount();
+    await menu(all(host, "journal-entry")[0]!);
+    expect(menuIds("journal-ctx-").length).toBeGreaterThan(0);
+  });
+
+  it("ticks a database task with the database's own date column, so a repeating one keeps its rhythm", async () => {
+    fullDay();
+    state.tasks = [];
+    state.taskDatabase = "Tasks.base";
+    state.files.set("Tasks.base", ["columns:", "  due:", "    input: date", "  done:", "    input: checkbox", "views:", "  - type: table", "    name: All"].join("\n"));
+    state.dbRows = [{ "file.path": "Tasks/Pay.md", "file.name": "Pay", due: "2026-11-11", done: false, plainva: JSON.stringify({ repeat: { freq: "weekly" } }) }];
+    const { host } = await mount();
+    await click(all(host, "today-task-toggle")[0]!);
+    await settle();
+    expect(state.toggled).toEqual([expect.objectContaining({ path: "Tasks/Pay.md", done: true, deps: expect.objectContaining({ dueKey: "due" }) })]);
+  });
+
+  it("reads the tasks again when the vault's files changed", async () => {
+    fullDay();
+    const { host, render } = await mount();
+    state.tasks = [...state.tasks, checkbox(4, "Fresh one 📅 2026-11-11", "2026-11-11")];
+    (vaultRef.current as { fileTreeVersion: number }).fileTreeVersion = 1;
+    vaultRef.current = { ...(vaultRef.current as object) };
+    await render();
+    await settle();
+    expect(all(host, "today-task-row").map(text)).toContain("Fresh one");
+  });
+});
+
+describe("another vault in the same window", () => {
+  it("shows no line of the old vault while the new one is read, and opens nothing of it", async () => {
+    fullDay();
+    const { host, handlers, render } = await mount();
+    expect(all(host, "today-event").length).toBeGreaterThan(0);
+    const pending = new Promise<never>(() => undefined);
+    const two = makeVault("two");
+    two.queryService.listNotesModifiedBetween = () => pending;
+    two.queryService.listTasks = () => pending;
+    two.pimRuntime.cache.listEvents = () => pending;
+    vaultRef.current = two;
+    await render();
+    await settle();
+    expect(all(host, "today-event")).toHaveLength(0);
+    expect(all(host, "today-task-row")).toHaveLength(0);
+    expect(all(host, "today-edited")).toHaveLength(0);
+    expect(handlers.onOpenPath).not.toHaveBeenCalled();
   });
 });

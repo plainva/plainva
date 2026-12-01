@@ -281,10 +281,8 @@ describe("the AI button is introduced into every stored rail, once", () => {
     expect(isAreaVisible(rail(), "ai")).toBe(false);
   });
 
-  it("a rail that arrives with the settings sync and predates it gets it too, after the sync", async () => {
-    storeValues[barLayoutKey("ribbon", VAULT)] = { order: NINE, visibleCount: 9 };
-    await adoptNewBarAreas(VAULT);
-    // Another device, an older Plainva, writes its rail into the vault's settings; the sync brings it here.
+  it("a rail that arrives with the settings sync from a device that never knew it gets it, once, after the sync", async () => {
+    // Nothing was introduced on this device yet: the rail predates the buttons.
     storeValues[barLayoutKey("ribbon", VAULT)] = { order: NINE, visibleCount: 5 };
     const announced = vi.fn();
     window.addEventListener(BAR_LAYOUT_CHANGED_EVENT, announced);
@@ -293,6 +291,22 @@ describe("the AI button is introduced into every stored rail, once", () => {
     expect(visibleAreas(rail())).toEqual(["new", "open", "palette", "ai", "today", "journal", "tasks"]);
     // The rail on screen re-reads it.
     expect(announced).toHaveBeenCalled();
+  });
+
+  it("never shows again what an older device dropped from the rail after it was introduced — hidden stays hidden (c5 review, M-5)", async () => {
+    storeValues[barLayoutKey("ribbon", VAULT)] = { order: NINE, visibleCount: 9 };
+    await adoptNewBarAreas(VAULT);
+    // The user hides both …
+    await saveBarLayout("ribbon", VAULT, { order: [...NINE.slice(0, 9), "ai", "today", ...NINE.slice(9)], visibleCount: 9 });
+    expect(isAreaVisible(rail(), "today")).toBe(false);
+    // … a device on 0.9.0 (no "today") or older (no "ai") writes its rail back through the sync, without the ids …
+    storeValues[barLayoutKey("ribbon", VAULT)] = { order: NINE, visibleCount: 9 };
+    await adoptNewBarAreas(VAULT);
+    await adoptNewBarAreas(VAULT);
+    // … and the next starts keep both hidden.
+    expect(isAreaVisible(rail(), "ai")).toBe(false);
+    expect(isAreaVisible(rail(), "today")).toBe(false);
+    expect(visibleAreas(rail())).toEqual(NINE.slice(0, 9));
   });
 });
 

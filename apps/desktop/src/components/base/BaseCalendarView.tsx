@@ -18,13 +18,13 @@ import {
   useWeekStartDay,
   weekdayShortNames,
   type CalendarCursor,
-  pendingEventWrites,
+  useShownEventRange,
 } from "@plainva/ui";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { CalendarRange, ChevronLeft, ChevronRight } from "lucide-react";
 import { useVault } from "../../contexts/VaultContext";
-import { loadEventBackdrop, type BackdropDay } from "../../services/pim/eventBackdrop";
+import { bucketBackdrop, type BackdropDay } from "../../services/pim/eventBackdrop";
 import { useCardPointerDrag } from "./useCardPointerDrag";
 import { DragGhost, OPEN_SPLIT_TARGET, SplitDropZone } from "./baseViewerShared";
 import { usePageWheel } from "../pimcal/pageWheel";
@@ -83,25 +83,12 @@ export function BaseCalendarView({
   // holds. Off by default and device-local: it is a way of looking, not part of
   // the view's configuration, and it must never be mistaken for its rows.
   const [showEvents, setShowEvents] = React.useState(false);
-  const [backdrop, setBackdrop] = React.useState<Map<string, BackdropDay>>(new Map());
-  // A write on its way changes the backdrop too (issue 119).
-  const [writesTick, setWritesTick] = React.useState(0);
-  React.useEffect(() => pendingEventWrites.subscribe(() => setWritesTick((v) => v + 1)), []);
-  React.useEffect(() => {
-    let alive = true;
-    if (!showEvents || !pimRuntime) {
-      setBackdrop(new Map());
-      return;
-    }
-    void loadEventBackdrop(pimRuntime, anchorDate.getFullYear(), anchorDate.getMonth())
-      .then((m) => {
-        if (alive) setBackdrop(m);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [showEvents, pimRuntime, anchorDate, writesTick]);
+  // The month's appointments, read the one way every calendar surface reads them: the cache with the writes on their
+  // way, again on a sync that wrote and on every write that begins, settles or is refused (issue 119, c5 review).
+  const backdropFrom = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1).getTime();
+  const backdropTo = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 1).getTime();
+  const backdropRead = useShownEventRange(showEvents ? pimRuntime?.cache ?? null : null, backdropFrom, backdropTo);
+  const backdrop = React.useMemo<Map<string, BackdropDay>>(() => bucketBackdrop(backdropRead.rows), [backdropRead.rows]);
 
   // The entry title and the day cell already communicate name and date — the
   // extra lines show the remaining enabled properties, skipping empty values

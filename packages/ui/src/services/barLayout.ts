@@ -467,8 +467,10 @@ async function adoptInStore(store: BarStore, vaultPath: string | null): Promise<
             record(id);
             continue;
           }
-          // Hidden on purpose after it was introduced: the user's choice stays.
-          if (at >= 0 && known) continue;
+          // Introduced once already: whatever became of it since is the user's — hidden on purpose, or dropped by a
+          // device on an older version that rewrote the arrangement through the settings sync without knowing the id
+          // (review of c5, round 1, M-5). It is never made visible again; `sanitizeAreaOrder` keeps it, hidden.
+          if (known) continue;
           if (at >= 0) order.splice(at, 1);
           const before = order.indexOf(predecessor);
           const index = before >= 0 && before < count ? before + 1 : Math.min(count, order.length);

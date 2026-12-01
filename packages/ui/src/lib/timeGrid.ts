@@ -129,9 +129,24 @@ export function startOfDayMs(ms: number): number {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 }
 
-/** Minutes from the given day's local midnight, clamped to [0, 1440]. */
+/**
+ * Minute of the given day by the wall clock, clamped to [0, 1440]: before the
+ * day's local midnight is 0, from the next day's midnight on is 1440. Read off
+ * the clock, not as elapsed time — on a day the clock changes a 14:00
+ * appointment still sits at the 14:00 line of the grid (c5 review 2026-12-01).
+ */
 export function minutesInDay(ms: number, dayStartMs: number): number {
-  return Math.max(0, Math.min(DAY_MINUTES, Math.round((ms - dayStartMs) / 60000)));
+  if (ms <= dayStartMs) return 0;
+  const start = new Date(dayStartMs);
+  if (ms >= new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1).getTime()) return DAY_MINUTES;
+  const d = new Date(ms);
+  return Math.max(0, Math.min(DAY_MINUTES, d.getHours() * 60 + d.getMinutes() + Math.round((d.getSeconds() * 1000 + d.getMilliseconds()) / 60000)));
+}
+
+/** The instant of minute `minutes` (0..1440) of the day starting at `dayStartMs`, by the wall clock; 1440 is the next day's midnight. */
+export function msAtDayMinute(dayStartMs: number, minutes: number): number {
+  const start = new Date(dayStartMs);
+  return new Date(start.getFullYear(), start.getMonth(), start.getDate(), 0, minutes).getTime();
 }
 
 /** Snap a minute value to the nearest `step` (default 15), clamped to the day. */

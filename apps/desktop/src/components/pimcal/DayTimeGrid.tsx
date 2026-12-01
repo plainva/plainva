@@ -4,7 +4,7 @@ import { CheckSquare, Diamond, Link2, MapPin, Repeat, Square } from "lucide-reac
 import { Button, ICON, blockHeightPx, formatHourMark, formatMinuteOfDay, formatMinuteRange, layoutDayEvents, layoutSpanningEvents, minutesInDay, minutesToPx, moveEventMinutes, nextLaneStartMin, fillAllDayRoom, planAllDayRows, pxToMinutes, resizeEventEndMinutes, snapMinutes } from "@plainva/ui";
 import { eventColorVars, eventStateClass, eventVisualState, partitionStatus, statusLabel } from "@plainva/ui";
 import type { PimEventRow } from "@plainva/core";
-import { localIsoKey } from "@plainva/ui";
+import { localDayEnd, localIsoKey, msAtDayMinute } from "@plainva/ui";
 import { eventDayKeys, eventDisplayTitle, formatTimeRange } from "../../services/pim/calendarModel";
 import type { DueTask } from "../../services/pim/taskOverlay";
 import type { OverlayEntry } from "@plainva/ui";
@@ -29,7 +29,6 @@ const MIN_BLOCK_PX = 16;
 const DRAG_THRESHOLD_PX = 4;
 /** A drag under one snap step (15 min) and without a column change is a click. */
 const MOVE_SNAP = 15;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const RESIZE_HANDLE_PX = 7;
 
 /** One all-day bar lane: the bar plus the gap under it. */
@@ -170,7 +169,7 @@ export function DayTimeGrid(props: DayTimeGridProps) {
   const perDay = useMemo(() => {
     return days.map((day) => {
       const dayStartMs = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-      const dayEndMs = dayStartMs + DAY_MS;
+      const dayEndMs = localDayEnd(day);
       const key = localIsoKey(day);
       const all = byDay.get(key) ?? [];
       const allDay = all.filter((e) => e.allDay);
@@ -365,10 +364,10 @@ export function DayTimeGrid(props: DayTimeGridProps) {
     suppressClickRef.current = true; // a real drag happened; swallow the click
     if (d.mode === "resize") {
       const originStart = perDay[d.originCol]?.dayStartMs ?? 0;
-      onEventResize(d.ev, originStart + d.curEndMin * 60000);
+      onEventResize(d.ev, msAtDayMinute(originStart, d.curEndMin));
     } else {
       const dayStartMs = perDay[d.curCol]?.dayStartMs ?? perDay[d.originCol]?.dayStartMs ?? 0;
-      onEventMove(d.ev, dayStartMs + d.curStartMin * 60000, dayStartMs + d.curEndMin * 60000);
+      onEventMove(d.ev, msAtDayMinute(dayStartMs, d.curStartMin), msAtDayMinute(dayStartMs, d.curEndMin));
     }
   };
 

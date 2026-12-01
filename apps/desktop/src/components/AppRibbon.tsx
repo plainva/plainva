@@ -181,8 +181,8 @@ export function AppRibbon(props: AppRibbonProps) {
   };
 
   const bottom: RibbonAction[] = [
-    { key: "help", label: t("shortcuts.showShortcuts", { defaultValue: "Tastaturkürzel anzeigen" }), icon: <HelpCircle size={ICON.head} />, run: props.onShortcuts },
-    { key: "settings", label: t("shortcuts.openSettings", { defaultValue: "Einstellungen öffnen" }), icon: <Settings size={ICON.head} />, run: props.onSettings },
+    { key: "help", label: t("shortcuts.showShortcuts", { defaultValue: "Tastaturkürzel anzeigen" }), icon: <HelpCircle size={ICON.head} />, run: props.onShortcuts, testId: "ribbon-help" },
+    { key: "settings", label: t("shortcuts.openSettings", { defaultValue: "Einstellungen öffnen" }), icon: <Settings size={ICON.head} />, run: props.onSettings, testId: "ribbon-settings" },
   ];
 
   const shown = useMemo(
@@ -289,15 +289,33 @@ export function AppRibbon(props: AppRibbonProps) {
         borderRight: "1px solid var(--border-color-light)",
       }}
     >
-      {shown.map((id) => renderAction(catalog[id] as RibbonAction, true))}
-      {/* Last of the top group, quiet: the way to arrange the rail itself
-          (finding 2026-09-22). It was reachable only by right-clicking one of
-          the buttons, which is a gesture one has to know about first. */}
-      {renderAction(
-        { key: "arrange", label: t("bars.arrange", { defaultValue: "Leisten anpassen …" }), icon: <SlidersHorizontal size={ICON.head} />, run: openBarSettings, testId: "ribbon-arrange" },
-        false,
-      )}
-      <span style={{ flex: 1 }} />
+      {/* The areas scroll in their own column when the window is shorter than the rail (review of c5, round 1,
+          M-4): help and settings below them stay in reach at any height — the rail had no answer to a short window,
+          and every area more pushed "Settings" under its end. */}
+      <div
+        data-testid="ribbon-areas"
+        style={{
+          flex: "1 1 auto",
+          minHeight: 0,
+          width: "100%",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: "var(--space-1)",
+          overflowY: "auto",
+          overflowX: "hidden",
+          scrollbarWidth: "none",
+        }}
+      >
+        {shown.map((id) => renderAction(catalog[id] as RibbonAction, true))}
+        {/* Last of the top group, quiet: the way to arrange the rail itself
+            (finding 2026-09-22). It was reachable only by right-clicking one of
+            the buttons, which is a gesture one has to know about first. */}
+        {renderAction(
+          { key: "arrange", label: t("bars.arrange", { defaultValue: "Leisten anpassen …" }), icon: <SlidersHorizontal size={ICON.head} />, run: openBarSettings, testId: "ribbon-arrange" },
+          false,
+        )}
+      </div>
       {bottom.map((a) => renderAction(a, false))}
 
       {menuAt && (

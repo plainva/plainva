@@ -41,7 +41,7 @@ import { compareDueTasks, loadTaskOverlay, type DueTask } from "../../services/p
 import { tickNoteTask, toggleTaskDone } from "../../services/taskCompletion";
 import type { TaskCompletionModel } from "../../services/taskDatabase";
 import { usePageWheel } from "./pageWheel";
-import { calendarDay, consumePendingNew, checkboxJumpTerm, setPendingSearchJump, TaskStateIcon, CALENDAR_GOTO_EVENT, consumeEventSeed, consumePendingCalendarDay, consumePendingCalendarEvent, eventFormFromSeed, takePendingNewEventDay, type CalendarEventRef } from "@plainva/ui";
+import { addLocalDays, localDayEnd, calendarDay, consumePendingNew, checkboxJumpTerm, setPendingSearchJump, TaskStateIcon, CALENDAR_GOTO_EVENT, consumeEventSeed, consumePendingCalendarDay, consumePendingCalendarEvent, eventFormFromSeed, takePendingNewEventDay, CALENDAR_REQUEST_TTL_MS, type CalendarEventRef } from "@plainva/ui";
 import { isAuthorizationFailure, runCalendarBlocks } from "../../services/pim/blockCalendars";
 import { eventColorVars, eventStateClass, eventStateLabelKey, eventVisualState } from "@plainva/ui";
 import { applyIndexChanges } from "../../services/fileActions";
@@ -84,8 +84,6 @@ import { QuickCreatePopover, type QuickCreateValues } from "./QuickCreatePopover
 /** One month-grid bar lane: the bar itself plus the gap under it. */
 const MONTH_BAR_H = 18;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 interface CalendarViewProps {
   onOpenPath: (path: string, newTab?: boolean) => void;
   /** Whether this pane is the focused one — only then does the calendar publish
@@ -102,7 +100,6 @@ const VIEW_MODE_KEY = "plainva-calendar-view";
 
 type CalViewMode = "day" | "3day" | "week" | "month" | "agenda";
 const ALL_VIEW_MODES: CalViewMode[] = ["day", "3day", "week", "month", "agenda"];
-const DAY_MS_LOCAL = 24 * 60 * 60 * 1000;
 const AGENDA_DAYS = 60;
 
 /* draftToRow / sameEventRef live in @plainva/ui since S24 — both shells write
@@ -233,19 +230,19 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
     // selected week, the month grid, or the rolling agenda range (today .. +60d).
     if (viewMode === "day" || viewMode === "3day") {
       const dd = buildContiguousDays(selectedDate, viewMode === "3day" ? 3 : 1);
-      return { cells: [] as Date[], gridDays: dd, rangeStartTs: dd[0].getTime(), rangeEndTs: dd[dd.length - 1].getTime() + DAY_MS };
+      return { cells: [] as Date[], gridDays: dd, rangeStartTs: dd[0].getTime(), rangeEndTs: localDayEnd(dd[dd.length - 1]) };
     }
     if (viewMode === "week") {
       const wk = buildWeekCells(selectedDate, weekStartDay);
-      return { cells: [] as Date[], gridDays: wk, rangeStartTs: wk[0].getTime(), rangeEndTs: wk[6].getTime() + DAY_MS };
+      return { cells: [] as Date[], gridDays: wk, rangeStartTs: wk[0].getTime(), rangeEndTs: localDayEnd(wk[6]) };
     }
     if (viewMode === "agenda") {
       const today = new Date();
       const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-      return { cells: [] as Date[], gridDays: [] as Date[], rangeStartTs: start.getTime(), rangeEndTs: start.getTime() + AGENDA_DAYS * DAY_MS_LOCAL };
+      return { cells: [] as Date[], gridDays: [] as Date[], rangeStartTs: start.getTime(), rangeEndTs: addLocalDays(start, AGENDA_DAYS).getTime() };
     }
     const grid = buildMonthCells(viewDate, weekStartDay);
-    return { cells: grid, gridDays: [] as Date[], rangeStartTs: grid[0].getTime(), rangeEndTs: grid[grid.length - 1].getTime() + DAY_MS };
+    return { cells: grid, gridDays: [] as Date[], rangeStartTs: grid[0].getTime(), rangeEndTs: localDayEnd(grid[grid.length - 1]) };
   }, [viewMode, viewDate, selectedDate, weekStartDay]);
   // A new series is drawn by its occurrences in this window until a sync lists
   // it, and a hidden calendar draws nothing from the overlay either (issue 119).
@@ -274,17 +271,17 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
   }, []);
   // An appointment a day surface asked to see (plan C5): its preview opens
   // once the calendar has read the day.
-  const [peekRequest, setPeekRequest] = useState<CalendarEventRef | null>(null);
+  const [peekRequest, setPeekRequest] = useState<(CalendarEventRef & { at: number }) | null>(null);
   useEffect(() => {
     applyDay(consumePendingCalendarDay());
     // Only a request that is there: an effect that runs twice (React's strict
     // mode) must not take back on its second run what its first one took.
     const parked = consumePendingCalendarEvent();
-    if (parked) setPeekRequest(parked);
+    if (parked) setPeekRequest({ ...parked, at: Date.now() });
     const onGoto = (e: Event) => {
       applyDay((e as CustomEvent).detail?.dayKey);
       const event = consumePendingCalendarEvent();
-      if (event) setPeekRequest(event);
+      if (event) setPeekRequest({ ...event, at: Date.now() });
     };
     window.addEventListener(CALENDAR_GOTO_EVENT, onGoto);
     return () => window.removeEventListener(CALENDAR_GOTO_EVENT, onGoto);
@@ -711,7 +708,7 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
         return;
       }
       const step = viewMode === "3day" ? 3 : viewMode === "week" ? 7 : 1;
-      const next = new Date(selectedDate.getTime() + dir * step * DAY_MS_LOCAL);
+      const next = addLocalDays(selectedDate, dir * step);
       setSelectedDay(calendarDay(next));
       setViewDate(startOfMonth(next));
     },
@@ -1509,6 +1506,11 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
 
   useEffect(() => {
     if (!peekRequest) return;
+    // A request whose appointment did not turn up in time goes stale: it never opens later out of the blue.
+    if (Date.now() - peekRequest.at > CALENDAR_REQUEST_TTL_MS) {
+      setPeekRequest(null);
+      return;
+    }
     const hit = events.find((e) => e.accountId === peekRequest.accountId && e.calendarId === peekRequest.calendarId && e.uid === peekRequest.uid && e.start.ts === peekRequest.startTs);
     if (!hit) return;
     setPeekRequest(null);

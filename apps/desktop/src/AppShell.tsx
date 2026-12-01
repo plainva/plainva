@@ -1971,11 +1971,8 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
                           onOpenDaily={(d) => void handleOpenDailyNote(d)}
                           onOpenEvent={openCalendarEvent}
                           onOpenJournal={() => openView(JOURNAL_TAB_PATH)}
-                          onNewTask={newHandlers.task}
                           onNewEvent={cloudServices.calendar ? newEventOnDay : undefined}
                           onHandoverTask={handoverToTasks}
-                          onOpenTasks={() => openView(TASKS_TAB_PATH)}
-                          onDeletePath={(p) => void handleDeleteFile(p)}
                         />
                       </Suspense>
                     ) : path === AI_TAB_PATH ? (

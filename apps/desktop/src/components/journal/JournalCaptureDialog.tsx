@@ -1,49 +1,29 @@
-import { useEffect, useRef, useState, type ClipboardEvent } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { NotebookPen } from "lucide-react";
-import { Button, ICON, JournalCaptureField, Modal, useDiscardGuard, PlaceStampButton, VoiceMemoButton, buildDailyNotePath, errorText, importAttachment, journalToday, toast, voiceMemoFileName, type VoiceMemoResult } from "@plainva/ui";
+import { Button, ICON, JournalCaptureField, Modal, useDiscardGuard, PlaceStampButton, VoiceMemoButton, buildDailyNotePath, dateOfDayKey, errorText, importAttachment, journalToday, toast, voiceMemoFileName, type VoiceMemoResult } from "@plainva/ui";
 import { attachmentFolderKey, useVault } from "../../contexts/VaultContext";
 import { useJournalCapture } from "../../hooks/useJournal";
 import { readDailyNoteConfig } from "../../services/dailyNotes";
 import { getSettingsStore } from "../../services/settingsStore";
 
 /**
- * "Journal entry" on the desktop (plan Journal, J4): one field, one Enter. The
- * daily note neither has to be open nor has to exist.
- *
- * A task needs the task database and the provider list the tasks view already
- * holds, so this dialog builds no second task form: the named exit under the
- * field hands what was typed to that view and closes. It used to be a
- * `Segmented` labelled "Journal | Task", which drew a navigation as a mode
- * switch and collided with the "As a task" chip below it (finding 2026-09-22).
- *
- * The text is only dropped once the entry EXISTS — a capture that fails keeps
- * what was typed.
+ * What the desktop's capture does, whatever hosts it — the dialog below and the line embedded in "Today" (mockup
+ * M10): the text, the task chip, the target note, a voice memo, a place, a pasted picture, and the save. One way to
+ * write a journal entry (finding 2026-09-22): the embedded line is this same form in another frame, with the same
+ * field, the same Enter rule, the same placeholder and the same task chip.
  */
-export function JournalCaptureDialog({
-  initialText = "",
-  date,
-  onClose,
-  onHandoverTask,
-}: {
-  initialText?: string;
-  /** The day the entry goes to; today when omitted. */
-  date?: Date;
-  onClose: () => void;
-  /** Switches the kind: the tasks view takes over with the typed text. A window without that view offers no kinds. */
-  onHandoverTask?: (text: string) => void;
-}) {
+export function useJournalCaptureForm({ initialText = "", date, onSaved }: { initialText?: string; date: Date | null; onSaved: () => void }) {
   const { t } = useTranslation();
   const { vaultPath, vaultAdapter, indexer, triggerFileTreeUpdate } = useVault();
   const capture = useJournalCapture();
   const [value, setValue] = useState(initialText);
-  // What is typed — or was handed over and not yet saved — is asked about (finding 2026-10-22).
-  const close = useDiscardGuard(value.trim() !== "", onClose);
   const [asTask, setAsTask] = useState(false);
   const [busy, setBusy] = useState(false);
   const [target, setTarget] = useState<{ name: string; exists: boolean; folder: string } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const day = date ?? null;
+  const day = date;
+  const dayStamp = day ? day.getTime() : null;
 
   // Which daily note this goes to, and whether it has to be created first.
   useEffect(() => {
@@ -51,21 +31,20 @@ export function JournalCaptureDialog({
     let alive = true;
     void (async () => {
       const config = await readDailyNoteConfig(vaultPath);
-      const { fullPath, dateStr } = buildDailyNotePath(day ?? journalToday(), config.format || "YYYY-MM-DD", config.folder);
+      const { fullPath, dateStr } = buildDailyNotePath(dayStamp !== null ? new Date(dayStamp) : journalToday(), config.format || "YYYY-MM-DD", config.folder);
       const exists = await vaultAdapter.exists(fullPath);
       if (alive) setTarget({ name: dateStr, exists, folder: config.folder });
     })().catch(() => undefined);
     return () => { alive = false; };
-  }, [vaultPath, vaultAdapter, day]);
+  }, [vaultPath, vaultAdapter, dayStamp]);
 
   const submit = () => {
     if (busy || !value.trim()) return;
     setBusy(true);
     void capture({ text: value, task: asTask, date: day ?? undefined })
-      .then((saved) => { if (saved) onClose(); })
+      .then((saved) => { if (saved) onSaved(); })
       .finally(() => setBusy(false));
   };
-
 
   /**
    * A voice memo goes the way every attachment goes: into the attachment
@@ -91,7 +70,6 @@ export function JournalCaptureDialog({
       toast.error(errorText(error));
     }
   };
-
 
   /**
    * The place goes on its own line at the end (plan Journal-Erweiterungen,
@@ -130,6 +108,47 @@ export function JournalCaptureDialog({
     })();
   };
 
+  const targetLine = target && t(target.exists ? "journal.target" : "journal.targetNew", { name: target.name });
+  const extras = (
+    <>
+      <VoiceMemoButton disabled={busy} onRecorded={onRecorded} />
+      <PlaceStampButton disabled={busy} onStamped={onPlace} />
+    </>
+  );
+  return { value, setValue, asTask, setAsTask, busy, inputRef, submit, onPaste, targetLine, extras };
+}
+
+/**
+ * "Journal entry" on the desktop (plan Journal, J4): one field, one Enter. The
+ * daily note neither has to be open nor has to exist.
+ *
+ * A task needs the task database and the provider list the tasks view already
+ * holds, so this dialog builds no second task form: the named exit under the
+ * field hands what was typed to that view and closes. It used to be a
+ * `Segmented` labelled "Journal | Task", which drew a navigation as a mode
+ * switch and collided with the "As a task" chip below it (finding 2026-09-22).
+ *
+ * The text is only dropped once the entry EXISTS — a capture that fails keeps
+ * what was typed.
+ */
+export function JournalCaptureDialog({
+  initialText = "",
+  date,
+  onClose,
+  onHandoverTask,
+}: {
+  initialText?: string;
+  /** The day the entry goes to; today when omitted. */
+  date?: Date;
+  onClose: () => void;
+  /** Switches the kind: the tasks view takes over with the typed text. A window without that view offers no kinds. */
+  onHandoverTask?: (text: string) => void;
+}) {
+  const { t } = useTranslation();
+  const form = useJournalCaptureForm({ initialText, date: date ?? null, onSaved: onClose });
+  // What is typed — or was handed over and not yet saved — is asked about (finding 2026-10-22).
+  const close = useDiscardGuard(form.value.trim() !== "", onClose);
+
   return (
     <Modal
       onClose={close}
@@ -137,34 +156,85 @@ export function JournalCaptureDialog({
       icon={<NotebookPen size={ICON.head} />}
       size="md"
       testId="journal-capture-dialog"
-      initialFocusRef={inputRef}
+      initialFocusRef={form.inputRef}
       footer={
         <>
-          <Button variant="ghost" onClick={close} disabled={busy}>{t("common.cancel")}</Button>
-          <Button variant="primary" onClick={submit} disabled={busy || !value.trim()} data-testid="journal-capture-save">{t("journal.save")}</Button>
+          <Button variant="ghost" onClick={close} disabled={form.busy}>{t("common.cancel")}</Button>
+          <Button variant="primary" onClick={form.submit} disabled={form.busy || !form.value.trim()} data-testid="journal-capture-save">{t("journal.save")}</Button>
         </>
       }
     >
-      <div className="pv-journal-dialog" onPaste={onPaste}>
+      <div className="pv-journal-dialog" onPaste={form.onPaste}>
         <JournalCaptureField
-          inputRef={inputRef}
-          value={value}
-          onChange={setValue}
-          asTask={asTask}
-          onAsTask={setAsTask}
-          onSubmit={submit}
-          onHandover={onHandoverTask && (() => onHandoverTask(value))}
-          disabled={busy}
+          inputRef={form.inputRef}
+          value={form.value}
+          onChange={form.setValue}
+          asTask={form.asTask}
+          onAsTask={form.setAsTask}
+          onSubmit={form.submit}
+          onHandover={onHandoverTask && (() => onHandoverTask(form.value))}
+          disabled={form.busy}
           rows={3}
-          target={target && t(target.exists ? "journal.target" : "journal.targetNew", { name: target.name })}
-          extras={
-            <>
-              <VoiceMemoButton disabled={busy} onRecorded={onRecorded} />
-              <PlaceStampButton disabled={busy} onStamped={onPlace} />
-            </>
-          }
+          target={form.targetLine}
+          extras={form.extras}
         />
       </div>
     </Modal>
+  );
+}
+
+/**
+ * The capture as a line in a day surface ("Today", mockup M10): the same form as the dialog, embedded, for the day
+ * the surface shows. What is typed belongs to the day it was begun for — over midnight the surface may follow the new
+ * day, the text does not — and the line says where it lands. Saved, it empties and stays for the next entry.
+ */
+export function JournalCaptureInline({
+  dayKey,
+  onHandoverTask,
+  onSaved,
+  inputRef,
+}: {
+  /** The day the surface shows, `YYYY-MM-DD`. */
+  dayKey: string;
+  onHandoverTask?: (text: string) => void;
+  onSaved?: () => void;
+  inputRef?: Ref<HTMLTextAreaElement>;
+}) {
+  const [begunFor, setBegunFor] = useState<string | null>(null);
+  const key = begunFor ?? dayKey;
+  const date = useMemo(() => dateOfDayKey(key), [key]);
+  const form = useJournalCaptureForm({
+    date,
+    onSaved: () => {
+      form.setValue("");
+      form.setAsTask(false);
+      setBegunFor(null);
+      onSaved?.();
+    },
+  });
+  useImperativeHandle(inputRef, () => form.inputRef.current as HTMLTextAreaElement, [form.inputRef]);
+  const onChange = (text: string) => {
+    form.setValue(text);
+    // The day is taken when the first character is typed and let go when the field is empty again.
+    if (text.trim() === "") setBegunFor(null);
+    else if (begunFor === null) setBegunFor(dayKey);
+  };
+  return (
+    <div className="pv-journal-inline" onPaste={form.onPaste} data-day={key}>
+      <JournalCaptureField
+        testId="today-capture"
+        inputRef={form.inputRef}
+        value={form.value}
+        onChange={onChange}
+        asTask={form.asTask}
+        onAsTask={form.setAsTask}
+        onSubmit={form.submit}
+        onHandover={onHandoverTask && (() => { const text = form.value; onChange(""); onHandoverTask(text); })}
+        disabled={form.busy}
+        rows={1}
+        target={form.targetLine}
+        extras={form.extras}
+      />
+    </div>
   );
 }

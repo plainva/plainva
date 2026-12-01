@@ -96,7 +96,8 @@ describe("the desktop watch of created events (issue 119)", () => {
     expect(calendarView).toContain("const attempt: PimEventCreate = nextTry();");
     expect(read("../../mobile/src/components/useEventEditor.tsx")).toContain("void createPimEvent(values.calendarKey, nextTry())");
     expect(read("components/CalendarWidget.tsx")).toContain("const offWrites = pendingEventWrites.subscribe(onChanged);");
-    expect(read("components/base/BaseCalendarView.tsx")).toMatch(/pendingEventWrites\.subscribe\(\(\) => setWritesTick[\s\S]*\[showEvents, pimRuntime, anchorDate, writesTick\]/);
+    // The database backdrop reads through the one hook that follows the writes and a sync (review of c5, round 1).
+    expect(read("components/base/BaseCalendarView.tsx")).toMatch(/useShownEventRange\(showEvents \? pimRuntime\?\.cache/);
     expect(read("../../mobile/src/screens/base/BaseScreen.tsx")).toContain("[showEvents, calMonth, pimTick]");
     expect(read("../../mobile/src/screens/TodayScreen.tsx")).toContain("[selectedIso, bump, pimTick, i18nInstance.language]");
   });
