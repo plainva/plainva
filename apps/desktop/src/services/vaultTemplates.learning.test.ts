@@ -66,7 +66,7 @@ describe("new tour learning material", () => {
         const task = tasks.find(t => t.effort === 120)!;
         const statusKey = Object.keys(taskConfig.columns).find(k => taskConfig.columns[k].input === "status")!;
         const doneKey = Object.keys(taskConfig.columns).find(k => taskConfig.columns[k].input === "checkbox")!;
-        const statusOptions = taskConfig.columns[statusKey].options;
+        const statusOptions = taskConfig.columns[statusKey].options!;
         const doneStatus = statusOptions[statusOptions.length - 1].value;
         await adapter.writeTextFile(task["file.path"], upsertFrontmatterKeys(await adapter.readTextFile(task["file.path"]), { [doneKey]: true, [statusKey]: doneStatus }));
         await indexer.indexVaultFull();

@@ -1,4 +1,5 @@
 import { usePimTick } from "../../hooks/usePimTick";
+import { activeIn, patchView, withColumn, type ViewPatch } from "@plainva/ui";
 import { BaseConfigChangeRefusedError, composeLineage, lineageBetween, readContentBinary, reportingTo, type ViewLineage, type ViewsChange } from "@plainva/ui";
 import { AreaBoundary, baseDateProperty, clampRating, clampRatingMax, DEFAULT_RATING_GLYPH, FILE_DAY, isReadOnlyDateColumn, pinboardCache } from "@plainva/ui";
 import { useCallback, useEffect, useMemo, useState, useRef, useSyncExternalStore, type ReactNode } from "react";
@@ -627,11 +628,10 @@ export function BaseScreen({
         toast.error(t("mobile.propertyWriteFailed", { message: errorText(e) }));
       }
       mutateConfig((cfg) => {
-        if (!cfg.columns || Array.isArray(cfg.columns)) cfg.columns = {};
-        cfg.columns[name] = { ...cfg.columns[name], input };
-        if (!Array.isArray(cfg.views) || cfg.views.length === 0) cfg.views = [{ type: view.type }];
-        const i = Math.min(viewIndex, cfg.views.length - 1);
-        cfg.views[i] = { ...cfg.views[i], [kind === "date" ? "dateField" : "groupBy"]: name };
+        // Through the shared view edits (R16): a database without views gets one of the type shown.
+        const fallback = { type: view.type };
+        const withCol = withColumn(cfg, name, (col) => ({ ...col, input }));
+        Object.assign(cfg, patchView(withCol, activeIn(withCol, viewIndex, fallback), { [kind === "date" ? "dateField" : "groupBy"]: name }, { fallback }).config);
       });
     })();
   };
@@ -1257,13 +1257,9 @@ export function BaseScreen({
   const patchActiveView = useCallback(
     (patch: Record<string, unknown>) => {
       if (!config || !loaded) return;
-      const next = JSON.parse(JSON.stringify(config));
-      const v = Array.isArray(next.views) ? next.views[viewIndex] : null;
-      if (!v) return;
-      for (const [k, val] of Object.entries(patch)) {
-        if (val === undefined) delete v[k];
-        else v[k] = val;
-      }
+      if (!Array.isArray(config.views) || !config.views[viewIndex]) return;
+      // Through the shared view edits (R16).
+      const next = patchView(config, viewIndex, patch as ViewPatch).config;
       setLoaded({ config: next, stem: loaded.stem });
       void persistConfig(next, config);
     },

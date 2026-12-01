@@ -142,7 +142,7 @@ describe("defineBase — board tint, gallery cover, sub-items, new-item folder",
     // The KEYS stay stable and portable — only the header is localized.
     expect(back.columns.parent).toMatchObject({ input: "relation", relationLimit: "one" });
     expect(back.columns.subitems).toMatchObject({ reverseOf: { base: "Aufgaben.base", property: "parent" } });
-    expect(back._obsidian.properties["note.parent"].displayName).toBe("Übergeordnet");
+    expect((back._obsidian.properties as Record<string, { displayName?: unknown }>)["note.parent"].displayName).toBe("Übergeordnet");
   });
 });
 

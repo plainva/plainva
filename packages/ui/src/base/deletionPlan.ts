@@ -1,6 +1,6 @@
 import {
   baseByRef,
-  createMemberLookup,
+  createDeletionMemberLookup,
   isBasePath,
   loadBaseInfos,
   normBasePath,
@@ -145,7 +145,7 @@ export async function buildDeletionPlan(deps: DeletionPlanDeps, targetPaths: str
   const noteTargets = targets.filter((p) => !isBasePath(p));
 
   const bases = baseTargets.length > 0 || noteTargets.length > 0 ? await loadBaseInfos(deps) : [];
-  const membersOf = createMemberLookup(deps);
+  const membersOf = createDeletionMemberLookup(deps);
 
   const groups: CascadeGroup[] = [];
   const grouped = new Set<string>(); // every element lands in exactly one group

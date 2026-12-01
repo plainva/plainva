@@ -10,6 +10,7 @@ import {
   rebaseBaseConfigText,
   serializeBaseConfig,
   writeBaseConfigChange,
+  type BaseConfig,
 } from "@plainva/ui";
 
 // Finding B20 (0.9.0 defect list): a database view change wrote the copy of
@@ -344,7 +345,7 @@ describe("lists both sides changed: entry by entry, the order the screen's (B20)
     const mine = JSON.parse(JSON.stringify(shown));
     mine.columns.status.options = [mine.columns.status.options[2], mine.columns.status.options[0], mine.columns.status.options[1]];
     const made = rebaseBaseConfigText(shown, mine, serializeBaseConfig(theirs));
-    expect(made.config.columns.status.options.map((o: any) => o.value)).toEqual(["Done", "Waiting", "Open", "Doing"]);
+    expect(made.config.columns.status.options?.map((o) => o.value)).toEqual(["Done", "Waiting", "Open", "Doing"]);
   });
 
   it("a card the file pinned stays pinned when the screen reorders the pinboard", () => {
@@ -353,7 +354,7 @@ describe("lists both sides changed: entry by entry, the order the screen's (B20)
     const theirs = withView(start, "Cards", { pinboardOrder: ["A.md", "B.md", "C.md"], pinboardPinned: ["D.md"] });
     const mine = withView(start, "Cards", { pinboardOrder: ["B.md", "A.md"] });
     const made = rebaseBaseConfigText(start, mine, serializeBaseConfig(theirs));
-    const cards = made.config.views.find((v: any) => v.name === "Cards");
+    const cards = made.config.views.find((v) => v.name === "Cards")!;
     expect(cards.pinboardOrder).toEqual(["B.md", "C.md", "A.md"]);
     expect(cards.pinboardPinned).toEqual(["D.md"]);
   });
@@ -506,7 +507,7 @@ describe("a view the screen never named is found as itself, never as an equal vi
     const next = JSON.parse(JSON.stringify(held));
     next.views[0].sort = sortBy("note.status");
     const made = rebaseBaseConfigText(held, next, file);
-    const byName = (n: string) => made.config.views.find((v: any) => String(v.name) === n);
+    const byName = (n: string) => made.config.views.find((v) => String(v.name) === n)!;
     expect(byName("Table").sort).toEqual(sortBy("note.status"));
     expect(byName("Table Kopie").sort).toBeUndefined();
     expect(made.placeOf[0]).toBe(made.config.views.indexOf(byName("Table")));
@@ -632,7 +633,8 @@ describe("a filter both sides changed is the user's, never a rule merged from bo
 
 describe("an empty database file (B20)", () => {
   it("takes a change from a screen that never had a config, and adds it to a file written meanwhile", () => {
-    const next = { views: [{ type: "table", sort: sortBy("note.a") }] };
+    // A screen that never had a config makes one of views alone.
+    const next = { views: [{ type: "table", sort: sortBy("note.a") }] } as BaseConfig;
     expect(loadBaseConfigText(rebaseBaseConfigText(null, next, "").text).views[0].sort).toEqual(sortBy("note.a"));
     const made = rebaseBaseConfigText(null, next, ["views:", "  - type: cards", "    name: Elsewhere", ""].join("\n"));
     expect(made.config.views.map((v: any) => v.type).sort()).toEqual(["gallery", "table"]);

@@ -71,8 +71,8 @@ export async function loadBaseInfos(deps: BaseDataDeps): Promise<BaseInfo[]> {
   const out: BaseInfo[] = [];
   for (const path of await deps.listBaseFilePaths()) {
     try {
-      const config: any = parseBaseConfig(await deps.readTextFile(path));
-      const columns: Record<string, any> = config?.columns ?? {};
+      const config = parseBaseConfig(await deps.readTextFile(path));
+      const columns = config.columns ?? {};
       const relations: BaseInfo["relations"] = [];
       const reverseTargets: string[] = [];
       for (const [key, col] of Object.entries(columns)) {
@@ -84,7 +84,7 @@ export async function loadBaseInfos(deps: BaseDataDeps): Promise<BaseInfo[]> {
           reverseTargets.push(col.reverseOf.base);
         }
       }
-      const views: any[] = Array.isArray(config?.views) ? config.views : [];
+      const views = Array.isArray(config.views) ? config.views : [];
       const subItemsProperty =
         views.map((v) => (typeof v?.subItemsProperty === "string" ? v.subItemsProperty : "")).find(Boolean) || null;
       out.push({
@@ -122,19 +122,23 @@ export interface BaseMembers {
   rows: Array<{ path: string; title: string }>;
 }
 
-/**
- * Cached membership lookup. Deliberately strips the per-view property filters:
- * a note belongs to the DATABASE, not to whichever view happens to show it —
- * the same rule the cascade deletion uses.
- */
-export function createMemberLookup(deps: BaseDataDeps): (base: BaseInfo) => Promise<BaseMembers> {
+/** Answers whether a note is a member of a base, and which notes are, once per base. */
+export type MemberLookup = (base: BaseInfo) => Promise<BaseMembers>;
+
+/** The query a membership runs: the data source without the views' property filters. */
+function databaseScope(config: unknown): unknown {
+  return stripPropertyFilters(config);
+}
+
+/** A cached lookup that runs the query `scopeOf` makes of each base. */
+function memberLookup(deps: BaseDataDeps, scopeOf: (config: unknown) => unknown): MemberLookup {
   const cache = new Map<string, BaseMembers>();
   return async (base: BaseInfo) => {
     const cached = cache.get(base.path);
     if (cached) return cached;
     let rows: Array<{ path: string; title: string }>;
     try {
-      rows = (await deps.queryDatabaseFiles(stripPropertyFilters(base.config))).map((r) => {
+      rows = (await deps.queryDatabaseFiles(scopeOf(base.config))).map((r) => {
         const path = normBasePath(r["file.path"] ?? r.path);
         const title = r["file.name"] ?? r.title;
         return { path, title: (title == null ? "" : String(title)) || noteDisplayName(path) };
@@ -146,4 +150,28 @@ export function createMemberLookup(deps: BaseDataDeps): (base: BaseInfo) => Prom
     cache.set(base.path, entry);
     return entry;
   };
+}
+
+/**
+ * Which notes a cascade deletion counts as a database's own rows (and where
+ * else a row is a member): the data source WITHOUT the per-view property
+ * filters — a note belongs to the DATABASE, not to whichever view happens to
+ * show it. This is what decides what may be deleted along with a database;
+ * the note's database bar has its own lookup (`createDisplayMemberLookup`),
+ * so a change to what the bar shows never changes what is deleted (R16).
+ */
+export function createDeletionMemberLookup(deps: BaseDataDeps): MemberLookup {
+  return memberLookup(deps, databaseScope);
+}
+
+/**
+ * Which databases a note is shown as a member of: the note's database bar
+ * and section (`buildNoteDatabaseContext`) and the database that governs a
+ * note's properties on the phone. Today the same rule as the deletion — so a
+ * database whose only filter is on a property, or that has none, holds every
+ * note of the vault; the overhaul of the bar (C2) changes it HERE, and only
+ * here (R16).
+ */
+export function createDisplayMemberLookup(deps: BaseDataDeps): MemberLookup {
+  return memberLookup(deps, databaseScope);
 }

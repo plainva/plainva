@@ -347,6 +347,8 @@ export * from "./base/pinboardDraftLedger";
 export * from "./base/newItemPrefill";
 export * from "./base/pinboardSweep";
 export * from "./base/baseConfigChange";
+export * from "./base/baseConfigTypes";
+export * from "./base/baseViewEdits";
 export * from "./base/propertyModel";
 export * from "./base/calendarRange";
 export * from "./base/fileDay";

@@ -76,7 +76,7 @@ describe("baseRelations config mutators", () => {
     const next = removeReverseColumnFromConfig(cfg, "aufgaben");
     expect(next._obsidian.properties["note.aufgaben"]).toBeUndefined();
     // Other raw entries (Obsidian extras) stay untouched.
-    expect(next._obsidian.properties["note.projekt"].displayName).toBe("Projekt");
+    expect((next._obsidian.properties as Record<string, { displayName?: unknown }>)["note.projekt"].displayName).toBe("Projekt");
   });
 
   it("retargets reverseOf pointers after a source-property rename, null when unaffected", () => {
@@ -230,9 +230,9 @@ describe("setColumnDisplayName (naming fix)", () => {
       views: [{ type: "table", name: "All" }],
     };
     const withName = setColumnDisplayName(cfg, "parent", "Übergeordnetes Element");
-    expect(withName._obsidian.properties["note.parent"].displayName).toBe("Übergeordnetes Element");
+    expect((withName._obsidian.properties as Record<string, { displayName?: unknown }>)["note.parent"].displayName).toBe("Übergeordnetes Element");
     const round = parseBaseConfig(serializeBaseConfig(withName));
-    expect(round._obsidian.properties["note.parent"].displayName).toBe("Übergeordnetes Element");
+    expect((round._obsidian.properties as Record<string, { displayName?: unknown }>)["note.parent"].displayName).toBe("Übergeordnetes Element");
     expect(round.columns.parent).toMatchObject({ input: "relation", relationBase: "Self.base", relationLimit: "one" });
   });
 
@@ -255,8 +255,8 @@ describe("enableSubItemsConfig (naming fix)", () => {
     expect(config.columns.subitems).toEqual({ reverseOf: { base: "Self.base", property: "parent" } });
     // headers are the localized labels, keys stay stable/portable
     const round = parseBaseConfig(serializeBaseConfig(config));
-    expect(round._obsidian.properties["note.parent"].displayName).toBe("Parent item");
-    expect(round._obsidian.properties["note.subitems"].displayName).toBe("Sub-items");
+    expect((round._obsidian.properties as Record<string, { displayName?: unknown }>)["note.parent"].displayName).toBe("Parent item");
+    expect((round._obsidian.properties as Record<string, { displayName?: unknown }>)["note.subitems"].displayName).toBe("Sub-items");
     expect(round.columns.parent.relationBase).toBe("Self.base");
   });
 

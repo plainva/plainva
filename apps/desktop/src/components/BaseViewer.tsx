@@ -13,6 +13,7 @@ import { Database, Trash2,
 import { PLAINVA_NAMESPACE_KEY, updateVaultText } from "@plainva/core";
 import { type WorkspaceCommentRecord } from "@plainva/core/workspace";
 import { AreaBoundary, deletePropertyFromConfig, EmptyState, ICON, renamePropertyInConfig, Modal, MenuSurface, MenuItem, MenuLabel, MenuSeparator, SelectionBar, useRowSelection, checkboxSelectionMode, bulkSetProperty, fillMissingProperty, notesMissingProperty, convertDateColumns, convertDateValue, dateInputSwitch, dateSwitchLosesTime, renamePropertyAcrossNotes, removePropertyAcrossNotes, renameRefusedText, notesCarryingProperty, computedFieldKind, isLargeBulkChange, BULK_SETTABLE_INPUTS } from "@plainva/ui";
+import { activeIn, addView as addViewEdit, duplicateView as duplicateViewEdit, moveView as moveViewEdit, patchAllViews, patchView, removeView as removeViewEdit, renameView as renameViewEdit, setViewOrder, setViewSort, setViewSummary, setViewType as setViewTypeEdit, setViewWidth, updateView, withColumn, withDateColumn, type ViewPatch } from "@plainva/ui";
 import { BaseConfigChangeRefusedError, composeLineage, lineageBetween, type ViewLineage, type ViewsChange, buildPropertyCommentCells, errorText, findPropertyCommentThread, parseBaseConfig, propertyAliasResolver, requestCommentJump, serializeBaseConfig, loadBaseConfigText, useStableHandler, writeBaseConfigChange } from "@plainva/ui";
 import { buildProposedCells, decideProposedCells, listProposedCells, proposalColumns, proposedBy, proposedCellComments, proposedOutcomeWords, ProposedValuesBar, readTextShape, withProposedValue, type ProposedCell } from "@plainva/ui";
 import { FillPlanBody, FillProgressBanner, inferColumnType, useAiModule, useAiSession, useBaseAi, type FillPlan } from "@plainva/ui";
@@ -661,7 +662,11 @@ export function BaseViewer({
 
   // --- Multiple views (Notion-style, point 5) ---
   const ensureViews = (cfg: any): any[] => ensureViewsShared(cfg, currentViewType);
-  const clampIdx = (views: any[]) => Math.max(0, Math.min(activeViewIndex, views.length - 1));
+  // View changes go through the shared view edits (`baseViewEdits`, R16): a
+  // database without views holds one of the type the desktop shows, and a
+  // stale active index is kept within the views.
+  const viewEdit = { fallback: { type: currentViewType } };
+  const activeAt = (cfg: any) => activeIn(cfg, activeViewIndex, viewEdit.fallback);
 
   // The query reads views[0] for sort and config.filters for filtering, so hand
   // it the active view AND merge that view's per-view property filters with the
@@ -1032,63 +1037,40 @@ export function BaseViewer({
 
   const addView = (type: string) => {
     if (!dbConfig) return;
-    const views = [...ensureViews(dbConfig)];
-    views.push({ type, name: defaultViewName(t, type) });
-    setActiveViewIndex(views.length - 1);
-    void saveConfig({ ...dbConfig, views }, { views: { add: views.length - 1 } });
+    const edit = addViewEdit(dbConfig, { type, name: defaultViewName(t, type) }, viewEdit);
+    setActiveViewIndex(edit.active);
+    void saveConfig(edit.config, { views: edit.change });
   };
   // The name comes from the inline rename input in the view tabs — native
   // window.prompt is unreliable in WebView2 (plan W6).
   const renameView = (i: number, name: string) => {
     if (!dbConfig) return;
-    const views = ensureViews(dbConfig);
-    const next = views.map((v: any, idx: number) => (idx === i ? { ...v, name: name.trim() || undefined } : v));
-    void saveConfig({ ...dbConfig, views: next });
+    void saveConfig(renameViewEdit(dbConfig, i, name, viewEdit).config);
   };
   const duplicateView = (i: number) => {
     if (!dbConfig) return;
-    const views = ensureViews(dbConfig);
-    const copy = JSON.parse(JSON.stringify(views[i]));
-    copy.name = `${viewLabel(t, views[i])} ${t("database.copySuffix", "Kopie")}`;
-    const next = [...views];
-    next.splice(i + 1, 0, copy);
-    setActiveViewIndex(i + 1);
-    void saveConfig({ ...dbConfig, views: next }, { views: { add: i + 1 } });
+    const edit = duplicateViewEdit(dbConfig, i, `${viewLabel(t, ensureViews(dbConfig)[i])} ${t("database.copySuffix", "Kopie")}`, viewEdit);
+    setActiveViewIndex(edit.active);
+    void saveConfig(edit.config, { views: edit.change });
   };
   /** Set or clear a column footer on the ACTIVE view (Obsidian-native). */
   const setSummary = (col: string, name: string | null) => {
     if (!dbConfig) return;
-    const views = ensureViews(dbConfig);
-    const next = [...views];
-    const view = { ...(next[activeViewIndex] ?? {}) };
-    const sums = { ...(view.summaries ?? {}) };
-    if (name) sums[col] = name;
-    else delete sums[col];
-    if (Object.keys(sums).length > 0) view.summaries = sums;
-    else delete view.summaries;
-    next[activeViewIndex] = view;
-    void saveConfig({ ...dbConfig, views: next });
+    void saveConfig(setViewSummary(dbConfig, activeAt(dbConfig), col, name, viewEdit).config);
   };
   const deleteView = (i: number) => {
     if (!dbConfig) return;
-    const views = ensureViews(dbConfig);
-    if (views.length <= 1) return; // always keep at least one view
-    const next = views.filter((_: any, idx: number) => idx !== i);
-    setActiveViewIndex((prev) => Math.max(0, Math.min(prev >= i ? prev - 1 : prev, next.length - 1)));
-    void saveConfig({ ...dbConfig, views: next }, { views: { remove: i } });
+    const edit = removeViewEdit(dbConfig, i, activeViewIndex, viewEdit);
+    if (!edit) return; // always keep at least one view
+    setActiveViewIndex(edit.active);
+    void saveConfig(edit.config, { views: edit.change });
   };
   const reorderView = (from: number, to: number) => {
-    if (from === to || !dbConfig) return;
-    const views = [...ensureViews(dbConfig)];
-    const [moved] = views.splice(from, 1);
-    views.splice(to, 0, moved);
-    setActiveViewIndex((prev) => {
-      if (prev === from) return to;
-      if (from < prev && to >= prev) return prev - 1;
-      if (from > prev && to <= prev) return prev + 1;
-      return prev;
-    });
-    void saveConfig({ ...dbConfig, views }, { views: { move: [from, to] } });
+    if (!dbConfig) return;
+    const edit = moveViewEdit(dbConfig, from, to, activeViewIndex, viewEdit);
+    if (!edit) return;
+    setActiveViewIndex(edit.active);
+    void saveConfig(edit.config, { views: edit.change });
   };
 
   // --- Table column order/width persistence (views[i].order / views[i].widths) ---
@@ -1098,41 +1080,23 @@ export function BaseViewer({
   };
   const reorderColumns = (cols: string[]) => {
     setVisibleColumns(cols);
-    if (dbConfig) {
-      const base = Array.isArray(dbConfig.views) && dbConfig.views.length > 0 ? dbConfig.views : [{ type: currentViewType }];
-      const i0 = Math.min(activeViewIndex, base.length - 1);
-      const views = base.map((v: any, i: number) => (i === i0 ? { ...v, order: cols } : v));
-      void saveConfig({ ...dbConfig, views });
-    }
+    if (dbConfig) void saveConfig(setViewOrder(dbConfig, activeAt(dbConfig), cols, viewEdit).config);
   };
   const persistColumnWidth = (col: string, finalW: number) => {
     if (!dbConfig) return;
-    const views = [...ensureViews(dbConfig)];
-    const i = clampIdx(views);
-    const prevW = views[i].widths && typeof views[i].widths === "object" ? views[i].widths : {};
-    views[i] = { ...views[i], widths: { ...prevW, [col]: finalW } };
-    void saveConfig({ ...dbConfig, views });
+    void saveConfig(setViewWidth(dbConfig, activeAt(dbConfig), col, finalW, viewEdit).config);
   };
 
   // Persist board grouping / gallery cover per view (point 3) so they survive reloads.
   const setBoardGroupByPersisted = (col: string) => {
     setBoardGroupBy(col);
     if (!dbConfig) return;
-    const views = [...ensureViews(dbConfig)];
-    const i = clampIdx(views);
-    views[i] = { ...views[i], groupBy: col };
-    void saveConfig({ ...dbConfig, views });
+    void saveConfig(patchView(dbConfig, activeAt(dbConfig), { groupBy: col }, viewEdit).config);
   };
   const setCoverImagePersisted = (col: string | null) => {
     setCoverImageProperty(col);
     if (!dbConfig) return;
-    const views = [...ensureViews(dbConfig)];
-    const i = clampIdx(views);
-    const nv = { ...views[i] };
-    if (col) nv.coverImage = col;
-    else delete nv.coverImage;
-    views[i] = nv;
-    void saveConfig({ ...dbConfig, views });
+    void saveConfig(patchView(dbConfig, activeAt(dbConfig), { coverImage: col || undefined }, viewEdit).config);
   };
 
   /** The layout a view keeps beside the database's config - its type, its columns, its grouping, its cover - as the config says it. */
@@ -1546,14 +1510,11 @@ export function BaseViewer({
     const name = rawName.trim();
     if (!name || !dbConfig) return;
     if (name.startsWith("file.") || name.startsWith("formula.") || availableColumns.includes(name)) return;
-    const newConfig = JSON.parse(JSON.stringify(dbConfig));
-    if (!newConfig.columns || Array.isArray(newConfig.columns)) newConfig.columns = {};
-    newConfig.columns[name] = input && input !== "text" ? { input } : {};
-    const views = [...ensureViews(newConfig)];
-    const i = clampIdx(views);
-    const baseOrder: string[] = Array.isArray(views[i].order) && views[i].order.length > 0 ? views[i].order : visibleColumns;
-    views[i] = { ...views[i], order: [...baseOrder.filter((c: string) => c !== name), name] };
-    newConfig.views = views;
+    const withCol = withColumn(dbConfig, name, () => (input && input !== "text" ? { input } : {}));
+    const newConfig = updateView(withCol, activeAt(withCol), (v) => {
+      const baseOrder: string[] = Array.isArray(v.order) && v.order.length > 0 ? v.order : visibleColumns;
+      return { ...v, order: [...baseOrder.filter((c: string) => c !== name), name] };
+    }, viewEdit).config;
     setVisibleColumns((prev) => (prev.includes(name) ? prev : [...prev, name]));
     void saveConfig(newConfig);
     // A fresh relation needs its target/cardinality/show-on right away — open
@@ -1802,12 +1763,7 @@ export function BaseViewer({
     }
     setVisibleColumns(newCols);
 
-    if (dbConfig) {
-      const views = [...ensureViews(dbConfig)];
-      const i = clampIdx(views);
-      views[i] = { ...views[i], order: newCols };
-      void saveConfig({ ...dbConfig, views });
-    }
+    if (dbConfig) void saveConfig(setViewOrder(dbConfig, activeAt(dbConfig), newCols, viewEdit).config);
   };
 
   const setViewType = (type: string) => {
@@ -1881,7 +1837,7 @@ export function BaseViewer({
   };
 
   const applyRequirement = async (selectedColumn: string, isNew: boolean, requiredType: string, targetViewType: string, dateInput?: "date" | "datetime") => {
-    const newConfig = dbConfig ? JSON.parse(JSON.stringify(dbConfig)) : {};
+    let newConfig = dbConfig ? JSON.parse(JSON.stringify(dbConfig)) : {};
     if (!newConfig.columns || Array.isArray(newConfig.columns)) newConfig.columns = {};
 
     const resolvedInput = requiredType.includes("date") ? (dateInput || "date") : "select";
@@ -1893,9 +1849,8 @@ export function BaseViewer({
     // Persist the chosen field as the active date field for calendar/timeline so it is
     // remembered in the .base and does not have to be re-selected every time.
     if (targetViewType === "calendar" || targetViewType === "timeline") {
-      if (!Array.isArray(newConfig.views) || newConfig.views.length === 0) newConfig.views = [{ type: targetViewType }];
-      const i = Math.min(activeViewIndex, newConfig.views.length - 1);
-      newConfig.views[i] = { ...newConfig.views[i], dateField: selectedColumn };
+      const fallback = { type: targetViewType };
+      newConfig = patchView(newConfig, activeIn(newConfig, activeViewIndex, fallback), { dateField: selectedColumn }, { fallback }).config;
     }
 
     if (isNew) {
@@ -1931,11 +1886,9 @@ export function BaseViewer({
     setCurrentViewType(type);
     const configToUse = overrideConfig || dbConfig;
     if (configToUse) {
-      const newConfig = JSON.parse(JSON.stringify(configToUse));
-      if (!Array.isArray(newConfig.views) || newConfig.views.length === 0) newConfig.views = [{}];
-      const i = Math.min(activeViewIndex, newConfig.views.length - 1);
-      newConfig.views[i] = { ...newConfig.views[i], type };
-      void saveConfig(newConfig);
+      // A database without views gets one of the type chosen.
+      const fallback = {};
+      void saveConfig(setViewTypeEdit(configToUse, activeIn(configToUse, activeViewIndex, fallback), type, { fallback }).config);
     }
   };
 
@@ -1951,12 +1904,7 @@ export function BaseViewer({
 
   const setSortRules = (rules: { property: string; direction: "ASC" | "DESC" }[]) => {
     if (!dbConfig) return;
-    const newConfig = JSON.parse(JSON.stringify(dbConfig));
-    if (!Array.isArray(newConfig.views) || newConfig.views.length === 0) newConfig.views = [{ type: currentViewType }];
-    const i = Math.min(activeViewIndex, newConfig.views.length - 1);
-    if (rules.length > 0) newConfig.views[i].sort = rules.map((r) => ({ property: r.property, direction: r.direction }));
-    else delete newConfig.views[i].sort;
-    void saveConfig(newConfig);
+    void saveConfig(setViewSort(dbConfig, activeAt(dbConfig), rules, viewEdit).config);
   };
 
   // Table header sort: clicking a header makes that column the PRIMARY rule and
@@ -2290,9 +2238,7 @@ export function BaseViewer({
       parentItem: t("database.parentItem", "Übergeordnetes Element"),
       subItems: t("database.subItems", "Unterelemente"),
     });
-    const nc = withCols;
-    nc.views = ensureViews(nc).map((v: any) => ({ ...v, subItemsProperty: parentProperty }));
-    void saveConfig(nc);
+    void saveConfig(patchAllViews(withCols, { subItemsProperty: parentProperty }, activeViewIndex, viewEdit).config);
   };
 
   // OFF / property switch: the view key changes on ALL views (database-global,
@@ -2300,25 +2246,13 @@ export function BaseViewer({
   // regular column mechanisms, see the panel hint).
   const setSubItemsProperty = (col: string | null) => {
     if (!dbConfig) return;
-    const nc = JSON.parse(JSON.stringify(dbConfig));
-    nc.views = ensureViews(nc).map((v: any) => {
-      const nv = { ...v };
-      if (col) nv.subItemsProperty = col;
-      else delete nv.subItemsProperty;
-      return nv;
-    });
-    void saveConfig(nc);
+    void saveConfig(patchAllViews(dbConfig, { subItemsProperty: col || undefined }, activeViewIndex, viewEdit).config);
   };
 
   // Per-view date display format (plan W2/P12, decision F2): default | long | iso | relative.
   const setDateFormat = (fmt: string) => {
     if (!dbConfig) return;
-    const newConfig = JSON.parse(JSON.stringify(dbConfig));
-    if (!Array.isArray(newConfig.views) || newConfig.views.length === 0) newConfig.views = [{ type: currentViewType }];
-    const i = Math.min(activeViewIndex, newConfig.views.length - 1);
-    if (fmt && fmt !== "default") newConfig.views[i].dateFormat = fmt;
-    else delete newConfig.views[i].dateFormat;
-    void saveConfig(newConfig);
+    void saveConfig(patchView(dbConfig, activeAt(dbConfig), { dateFormat: fmt && fmt !== "default" ? fmt : undefined }, viewEdit).config);
   };
 
   // The name comes from the board's inline input (plan W6, no window.prompt).
@@ -2354,14 +2288,14 @@ export function BaseViewer({
       const byKey = new Map<string, any>(col.options.map((o: any) => [optKey(o), o]));
       const keys = reorderShown(col.options.map(optKey), orderedKeys.filter((k) => byKey.has(k)));
       nc.columns[boardGroupBy] = { ...col, options: keys.map((k) => byKey.get(k)) };
+      void saveConfig(nc);
     } else {
-      if (!Array.isArray(nc.views) || nc.views.length === 0) nc.views = [{ type: currentViewType }];
-      const vi = Math.min(activeViewIndex, nc.views.length - 1);
-      const stored = Array.isArray(nc.views[vi]?.boardColumnOrder) ? (nc.views[vi].boardColumnOrder as unknown[]).map(String) : [];
       // A column hidden by the search that was never saved stays where it stood (B17).
-      nc.views[vi] = { ...nc.views[vi], boardColumnOrder: boardOrderAfterMove(stored, orderedKeys, wholeOrder) };
+      void saveConfig(updateView(dbConfig, activeAt(dbConfig), (v) => {
+        const stored = Array.isArray(v.boardColumnOrder) ? (v.boardColumnOrder as unknown[]).map(String) : [];
+        return { ...v, boardColumnOrder: boardOrderAfterMove(stored, orderedKeys, wholeOrder) };
+      }, viewEdit).config);
     }
-    void saveConfig(nc);
   };
 
   // ── Putting an entry in the calendar (S19, plan P9b) ─────────────────────
@@ -2514,16 +2448,7 @@ export function BaseViewer({
   // Persist the active date field for calendar/timeline in the .base view config.
   const setDateField = (col: string) => {
     if (!dbConfig) return;
-    const newConfig = JSON.parse(JSON.stringify(dbConfig));
-    if (!Array.isArray(newConfig.views) || newConfig.views.length === 0) newConfig.views = [{ type: currentViewType }];
-    const vi = Math.min(activeViewIndex, newConfig.views.length - 1);
-    newConfig.views[vi].dateField = col;
-    if (!newConfig.columns || Array.isArray(newConfig.columns)) newConfig.columns = {};
-    const existing = newConfig.columns[col]?.input;
-    if (existing !== "date" && existing !== "datetime") {
-      newConfig.columns[col] = { ...newConfig.columns[col], input: "date" };
-    }
-    void saveConfig(newConfig);
+    void saveConfig(withDateColumn(patchView(dbConfig, activeAt(dbConfig), { dateField: col }, viewEdit).config, col));
   };
 
   // Switch the active date field(s) between date-only and date & time. Switching the
@@ -2598,20 +2523,8 @@ export function BaseViewer({
   // Optional end-date field for the timeline (empty string clears it).
   const setEndDateField = (col: string) => {
     if (!dbConfig) return;
-    const newConfig = JSON.parse(JSON.stringify(dbConfig));
-    if (!Array.isArray(newConfig.views) || newConfig.views.length === 0) newConfig.views = [{ type: currentViewType }];
-    const vi = Math.min(activeViewIndex, newConfig.views.length - 1);
-    if (col) {
-      newConfig.views[vi].endField = col;
-      if (!newConfig.columns || Array.isArray(newConfig.columns)) newConfig.columns = {};
-      const existing = newConfig.columns[col]?.input;
-      if (existing !== "date" && existing !== "datetime") {
-        newConfig.columns[col] = { ...newConfig.columns[col], input: "date" };
-      }
-    } else {
-      delete newConfig.views[vi].endField;
-    }
-    void saveConfig(newConfig);
+    const edited = patchView(dbConfig, activeAt(dbConfig), { endField: col || undefined }, viewEdit).config;
+    void saveConfig(col ? withDateColumn(edited, col) : edited);
   };
 
   // Per-view options (graph P8, board color mode WP3): keys live on the active
@@ -2619,14 +2532,7 @@ export function BaseViewer({
   // saveConfig. `undefined` deletes a key so defaults stay unwritten.
   const patchActiveView = (patch: Record<string, unknown>) => {
     if (!dbConfig) return;
-    const newConfig = JSON.parse(JSON.stringify(dbConfig));
-    if (!Array.isArray(newConfig.views) || newConfig.views.length === 0) newConfig.views = [{ type: currentViewType }];
-    const vi = Math.min(activeViewIndex, newConfig.views.length - 1);
-    for (const [key, value] of Object.entries(patch)) {
-      if (value === undefined) delete newConfig.views[vi][key];
-      else newConfig.views[vi][key] = value;
-    }
-    void saveConfig(newConfig);
+    void saveConfig(patchView(dbConfig, activeAt(dbConfig), patch as ViewPatch, viewEdit).config);
   };
 
   // Collapsed swimlanes (issue #83, P6): per file, app-side like the active view.

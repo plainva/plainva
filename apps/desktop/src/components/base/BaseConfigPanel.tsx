@@ -6,7 +6,7 @@ import { Select, type SelectOption } from "../Select";
 import { DatabaseSourceConfig } from "../DatabaseSourceConfig";
 import { baseInputTypeOptions, defaultViewName } from "./baseViewerShared";
 import { BASE_CONFIG_AREAS, baseConfigArea, baseViewTypeMeta, columnsForBaseSelector, ICON, offeredViewTypes, TextInput, type BaseConfigAreaId } from "@plainva/ui";
-import { ColumnSummarySelect, useFilterRuleDraft } from "@plainva/ui";
+import { activeIn, ColumnSummarySelect, setViewFilters, useFilterRuleDraft } from "@plainva/ui";
 import { baseFilterCatalog, baseFilterKind, baseFilterOperators, baseFilterOpLabels, MetadataFilterValue, type BaseFilterField } from "@plainva/ui";
 import {
   addGroupWithRule,
@@ -677,17 +677,16 @@ export function BaseConfigPanel({
   // "Diese Notiz" contextFilters stay base-global. The filterExpr mutators only
   // touch `.filters`, so pointing them at the active view object scopes them per
   // view unchanged.
-  const viewOf = (cfg: any) => {
-    const views = Array.isArray(cfg.views) ? cfg.views : (cfg.views = []);
-    const idx = Math.max(0, Math.min(activeViewIndex, views.length - 1));
-    return views[idx] && typeof views[idx] === "object" ? views[idx] : (views[idx] = {});
+  // Through the shared view edits (R16): a database without views gets an
+  // empty one for its filters.
+  const activeViewFilters = (cfg: any, fn: (view: any) => unknown) => {
+    const fallback = {};
+    return setViewFilters(cfg, activeIn(cfg, activeViewIndex, fallback), (view) => {
+      fn(view);
+    }, { fallback }).config;
   };
-  /** Apply a filterExpr mutator to the ACTIVE view of a config copy and save. */
-  const mutateViewFilters = (fn: (view: any) => any) =>
-    onMutateFilters((cfg) => {
-      fn(viewOf(cfg));
-      return cfg;
-    });
+  /** Apply a filterExpr mutator to the ACTIVE view and save. */
+  const mutateViewFilters = (fn: (view: any) => any) => onMutateFilters((cfg) => activeViewFilters(cfg, fn));
   const activeView = dbConfig?.views?.[Math.max(0, Math.min(activeViewIndex, (dbConfig?.views?.length ?? 1) - 1))] ?? {};
 
   // Property-filter model (plan Base-Filtergruppen P9): top logic over loose
@@ -1367,7 +1366,7 @@ export function BaseConfigPanel({
                     if (rule.value === SELF_MARKER && rule.column) {
                       // Convert a per-view rule into a base-global context filter:
                       // remove from the active view, add to the config's contextFilters.
-                      onMutateFilters((cfg) => { removeFilterEntry(viewOf(cfg), entry.ref); return addContextFilter(cfg, rule.column); });
+                      onMutateFilters((cfg) => addContextFilter(activeViewFilters(cfg, (v) => { removeFilterEntry(v, entry.ref); }), rule.column));
                       setEditingKey(null);
                       return;
                     }
@@ -1428,7 +1427,7 @@ export function BaseConfigPanel({
                       onChange={(rule) => {
                         if (rule.value === SELF_MARKER && rule.column) {
                           // Convert a per-view group rule into a base-global context filter.
-                          onMutateFilters((cfg) => { removeGroupRule(viewOf(cfg), entry.ref, item.idx); return addContextFilter(cfg, rule.column); });
+                          onMutateFilters((cfg) => addContextFilter(activeViewFilters(cfg, (v) => { removeGroupRule(v, entry.ref, item.idx); }), rule.column));
                           setEditingKey(null);
                           return;
                         }

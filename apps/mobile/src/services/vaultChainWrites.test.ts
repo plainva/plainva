@@ -537,8 +537,8 @@ describe("a database screen's change lands on the file as it lies there, at an o
     const own = loadBaseConfigText(await raw.readTextFile(copy)).views[0];
     expect(file.order).toEqual(["file.name", "status"]);
     expect(own.order).toEqual(["file.name", "status"]);
-    expect(file.sort[0].direction).toBe("DESC");
-    expect(own.sort[0].direction).toBe("ASC");
+    expect(file.sort?.[0].direction).toBe("DESC");
+    expect(own.sort?.[0].direction).toBe("ASC");
   });
 
   it("at an open conflict a change the user's own version has no place for lands in the file alone", async () => {
@@ -571,7 +571,7 @@ describe("a database screen's change lands on the file as it lies there, at an o
     expect(await chain.getConflictSession(BASE)).toBeNull();
     const now = loadBaseConfigText(await raw.readTextFile(BASE)).views[0];
     expect(now.order).toEqual(["file.name", "status"]);
-    expect(now.sort[0].direction).toBe("DESC");
+    expect(now.sort?.[0].direction).toBe("DESC");
   });
 });
 

@@ -8,6 +8,7 @@ import { useSettingsState } from "../../hooks/useSettingsState";
 import { listPimAccounts, pimTaskListRuntime } from "../../services/pim/pimService";
 import { FolderPickerSheet } from "../../components/FolderPickerSheet";
 import { AreaBoundary, ColumnSummarySelect, useFilterRuleDraft, type ViewsChange } from "@plainva/ui";
+import { addView as addViewEdit, duplicateView as duplicateViewEdit, moveView as moveViewEdit, moveViewSortRule, patchAllViews, removeView as removeViewEdit, renameView as renameViewEdit, setViewFilters, setViewOrder, updateView, type ViewEdit } from "@plainva/ui";
 import { baseFilterCatalog, baseFilterKind, baseFilterOperators, baseFilterOpLabels, MetadataFilterValue, Select, stripPropertyFilters, type BaseFilterField } from "@plainva/ui";
 import type { MobileVault } from "../../services/vaultService";
 import { addFilterRules, useAiModule, inferColumnType, type BaseAi } from "@plainva/ui";
@@ -263,21 +264,12 @@ export function BaseConfigSheet({
         parentItem: t("database.parentItem"),
         subItems: t("database.subItems"),
       });
-      Object.assign(cfg, withCols);
       // The key changes on ALL views: the hierarchy is a property of the
       // database, not of one way of looking at it (desktop rule).
-      if (Array.isArray(cfg.views)) cfg.views = cfg.views.map((v: any) => ({ ...v, subItemsProperty: parentProperty }));
+      Object.assign(cfg, patchAllViews(withCols, { subItemsProperty: parentProperty }, viewIndex).config);
     });
   const setSubItemsProperty = (col: string | null) =>
-    onMutate((cfg) => {
-      if (!Array.isArray(cfg.views)) return;
-      cfg.views = cfg.views.map((v: any) => {
-        const next = { ...v };
-        if (col) next.subItemsProperty = col;
-        else delete next.subItemsProperty;
-        return next;
-      });
-    });
+    applyViewEdit((cfg) => patchAllViews(cfg, { subItemsProperty: col || undefined }, viewIndex));
   // Pre-selected top logic while the view has no filter yet (desktop pattern).
   const [emptyLogic, setEmptyLogic] = useState<"all" | "any">("all");
   // Data-source editing (R3.7): folder/tag clauses in filters.and/or —
@@ -329,16 +321,28 @@ export function BaseConfigSheet({
   const shown = order.filter((c) => !c.startsWith("file."));
   const hidden = columnsPool.filter((c) => !shown.includes(c));
 
-  const mutateView = (fn: (v: any) => void) =>
+  /**
+   * A view change made by the shared view edits (R16), applied to the
+   * screen's working copy; answers what it did (`null`: nothing to do).
+   */
+  const applyViewEdit = (make: (cfg: any) => ViewEdit | null): ViewEdit | null => {
+    const edit = make(config);
+    if (!edit) return null;
     onMutate((cfg) => {
-      const target = cfg.views[viewIndex];
-      if (target) fn(target);
-    });
+      const made = make(cfg);
+      if (made) Object.assign(cfg, made.config);
+    }, edit.change);
+    return edit;
+  };
+  /** The active view as `fn` changes a copy of it (nothing where the database holds no view there). */
+  const mutateView = (fn: (v: any) => void) =>
+    applyViewEdit((cfg) => updateView(cfg, viewIndex, (v) => {
+      const copy = JSON.parse(JSON.stringify(v));
+      fn(copy);
+      return copy;
+    }));
 
-  const setOrder = (next: string[]) =>
-    mutateView((v) => {
-      v.order = ["file.name", ...next];
-    });
+  const setOrder = (next: string[]) => applyViewEdit((cfg) => setViewOrder(cfg, viewIndex, ["file.name", ...next]));
 
   const moveColumn = (col: string, delta: -1 | 1) => {
     const idx = shown.indexOf(col);
@@ -366,19 +370,14 @@ export function BaseConfigSheet({
   const moveSortRule = (idx: number, delta: -1 | 1) => {
     const to = idx + delta;
     if (to < 0 || to >= sortRules.length) return;
-    mutateView((v) => {
-      const [moved] = v.sort.splice(idx, 1);
-      v.sort.splice(to, 0, moved);
-    });
+    applyViewEdit((cfg) => moveViewSortRule(cfg, viewIndex, idx, to));
   };
 
   const filterModel = buildUIFilterModel(view);
   const filterLogic: "all" | "any" = filterModel.hasEntries ? filterModel.topLogic : emptyLogic;
   const setFilterLogic = (to: "all" | "any") => {
     if (filterModel.hasEntries) {
-      mutateView((v) => {
-        Object.assign(v, moveTopFilterEntries(v, to));
-      });
+      applyViewEdit((cfg) => setViewFilters(cfg, viewIndex, (v) => moveTopFilterEntries(v, to)));
     } else setEmptyLogic(to);
   };
   const simpleRules = filterModel.entries.filter((e) => e.kind === "rule") as Array<{
@@ -403,17 +402,11 @@ export function BaseConfigSheet({
         options: filterFields.map((field) => ({ value: field.column, label: field.label })),
       });
       if (col === null) return;
-      mutateView((v) => {
-        Object.assign(
-          v,
-          addGroupWithRule(
-            v,
-            "all",
-            serializePropertyFilter({ column: col, op: "notEmpty", value: "" }),
-            filterLogic,
-          ),
-        );
-      });
+      applyViewEdit((cfg) =>
+        setViewFilters(cfg, viewIndex, (v) =>
+          addGroupWithRule(v, "all", serializePropertyFilter({ column: col, op: "notEmpty", value: "" }), filterLogic),
+        ),
+      );
     })();
   };
 
@@ -425,13 +418,8 @@ export function BaseConfigSheet({
       });
       const name = value?.trim();
       if (cancelled || !name) return;
-      onMutate(
-        (cfg) => {
-          cfg.views.push({ type: "table", name, order: ["file.name", ...shown.map((c) => c)] });
-        },
-        { add: views.length },
-      );
-      onSelectView(views.length);
+      const edit = applyViewEdit((cfg) => addViewEdit(cfg, { type: "table", name, order: ["file.name", ...shown.map((c) => c)] }));
+      if (edit) onSelectView(edit.active);
     })();
   };
 
@@ -444,38 +432,21 @@ export function BaseConfigSheet({
       });
       const name = value?.trim();
       if (cancelled || !name) return;
-      mutateView((v) => {
-        v.name = name;
-      });
+      applyViewEdit((cfg) => renameViewEdit(cfg, viewIndex, name));
     })();
   };
 
   // Desktop parity (E2): duplicate inserts a deep copy right after the
   // source view and selects it; reorder moves the view within the file.
   const duplicateView = () => {
-    const copy = JSON.parse(JSON.stringify(view));
-    copy.name = `${String(view.name || viewTypeLabel(view.type ?? "table"))} ${t("database.copySuffix")}`;
-    onMutate(
-      (cfg) => {
-        cfg.views.splice(viewIndex + 1, 0, copy);
-      },
-      { add: viewIndex + 1 },
-    );
-    onSelectView(viewIndex + 1);
+    const name = `${String(view.name || viewTypeLabel(view.type ?? "table"))} ${t("database.copySuffix")}`;
+    const edit = applyViewEdit((cfg) => duplicateViewEdit(cfg, viewIndex, name));
+    if (edit) onSelectView(edit.active);
   };
 
   const moveView = (idx: number, delta: -1 | 1) => {
-    const to = idx + delta;
-    if (to < 0 || to >= views.length) return;
-    onMutate(
-      (cfg) => {
-        const [moved] = cfg.views.splice(idx, 1);
-        cfg.views.splice(to, 0, moved);
-      },
-      { move: [idx, to] },
-    );
-    if (idx === viewIndex) onSelectView(to);
-    else if (to === viewIndex) onSelectView(idx);
+    const edit = applyViewEdit((cfg) => moveViewEdit(cfg, idx, idx + delta, viewIndex));
+    if (edit && edit.active !== viewIndex) onSelectView(edit.active);
   };
 
   const deleteView = () => {
@@ -488,13 +459,8 @@ export function BaseConfigSheet({
         confirmLabel: t("common.delete"),
       });
       if (!ok) return;
-      onMutate(
-        (cfg) => {
-          cfg.views.splice(viewIndex, 1);
-        },
-        { remove: viewIndex },
-      );
-      onSelectView(Math.max(0, viewIndex - 1));
+      const edit = applyViewEdit((cfg) => removeViewEdit(cfg, viewIndex, viewIndex));
+      if (edit) onSelectView(edit.active);
     })();
   };
 

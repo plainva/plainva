@@ -1,6 +1,7 @@
 import { applyTextShape, editorTextOf, readTextShape, updateVaultText, type TextFileUpdate, type TextUpdateFiles } from "@plainva/core";
 import { fromPropId, parseBaseConfig, serializeBaseConfig, toPropId } from "./baseFormat";
 import { migrateFiltersToPerView } from "./filterExpr";
+import type { BaseConfig } from "./baseConfigTypes";
 import { fittingLineage, type ViewLineage } from "./viewLineage";
 // Which view is which, as the screens say it: part of this building block's interface.
 export * from "./viewLineage";
@@ -91,19 +92,19 @@ export class BaseConfigChangeRefusedError extends Error {
 /** The text each config was read from or written as: the first, cheapest look whether the file is still that text. */
 const textOf = new WeakMap<object, string>();
 
-function remember(config: any, text: string): void {
+function remember(config: unknown, text: string): void {
   if (config && typeof config === "object") textOf.set(config, text);
 }
 
 /** What both shells make of a `.base` text when they open it. */
-export function loadBaseConfigText(text: string): any {
+export function loadBaseConfigText(text: string): BaseConfig {
   const config = migrateFiltersToPerView(parseBaseConfig(text));
   // Remembered without its shape (a byte order mark, CRLF): the change compares texts as the serializer writes them.
   remember(config, editorTextOf(text));
   return config;
 }
 
-function isPlainObject(v: unknown): v is Record<string, any> {
+function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Date);
 }
 
@@ -234,7 +235,7 @@ function isEmptyContainer(v: unknown): boolean {
  * a view's last `plainva` key, the last property) — reads as emptied: what was
  * in it goes, what `theirs` added to it since stays.
  */
-function merge3(base: any, ours: any, theirs: any, place: Place = null): any {
+function merge3(base: unknown, ours: unknown, theirs: unknown, place: Place = null): unknown {
   if (same(ours, base)) return theirs;
   if (same(theirs, base)) return ours;
   if (place !== null && WHOLE_PLACES.has(place)) return ours;
@@ -242,8 +243,8 @@ function merge3(base: any, ours: any, theirs: any, place: Place = null): any {
   if (!isPlainObject(ours) || !isPlainObject(theirs)) return ours;
   const b = isPlainObject(base) ? base : {};
   const entities = place !== null && ENTITY_PLACES.has(place);
-  const out: Record<string, any> = {};
-  const has = (o: Record<string, any>, k: string) => o[k] !== undefined;
+  const out: Record<string, unknown> = {};
+  const has = (o: Record<string, unknown>, k: string) => o[k] !== undefined;
   const keys = [...Object.keys(ours), ...Object.keys(theirs).filter((k) => !(k in ours))];
   for (const k of keys) {
     if (has(ours, k) && has(theirs, k)) { out[k] = merge3(b[k], ours[k], theirs[k], below(place, k)); continue; }
@@ -265,7 +266,7 @@ function merge3(base: any, ours: any, theirs: any, place: Place = null): any {
   return out;
 }
 
-function viewName(v: any): string | null {
+function viewName(v: unknown): string | null {
   return isPlainObject(v) && v.name != null && String(v.name) !== "" ? String(v.name) : null;
 }
 
@@ -273,12 +274,12 @@ function viewName(v: any): string | null {
 const FILE_WIDE_ON_VIEW = ["fileIconColor", "newItemFolder", "newItemTemplate", "taskList", "contextFilters"];
 
 /** A view as compared for identity: without its name, and without what the file keeps on its first view for the whole file. */
-function comparable(v: any): any {
+function comparable(v: unknown): unknown {
   if (!isPlainObject(v)) return v;
-  const c: Record<string, any> = { ...v };
+  const c: Record<string, unknown> = { ...v };
   delete c.name;
   if (isPlainObject(c._obsidian)) {
-    const raw: Record<string, any> = { ...c._obsidian };
+    const raw: Record<string, unknown> = { ...c._obsidian };
     delete raw.name;
     if (isPlainObject(raw.plainva)) {
       const pv = { ...raw.plainva };
@@ -303,7 +304,7 @@ function comparable(v: any): any {
  * what is left is added (in `next`) or removed (in `shown`): a view added and
  * another renamed in one change are no edit of each other.
  */
-function pairViews(shown: any[], next: any[], shownRead: any[], nextRead: any[]): number[] {
+function pairViews(shown: unknown[], next: unknown[], shownRead: unknown[], nextRead: unknown[]): number[] {
   const pair = new Array<number>(next.length).fill(-1);
   const taken = new Set<number>();
   const take = (j: number, i: number) => { pair[j] = i; taken.add(i); };
@@ -351,7 +352,7 @@ function pairViews(shown: any[], next: any[], shownRead: any[], nextRead: any[])
  * none where the screen never gave one); `read` the same views read back
  * through the serializer, comparable with the file's.
  */
-function findInFile(named: any[], read: any[], current: any[]): number[] {
+function findInFile(named: unknown[], read: unknown[], current: unknown[]): number[] {
   const found = new Array<number>(read.length).fill(-1);
   const taken = new Set<number>();
   const take = (i: number, k: number) => { found[i] = k; taken.add(k); };
@@ -379,7 +380,7 @@ function findInFile(named: any[], read: any[], current: any[]): number[] {
   // 2. By a name that is unique on both sides — unless a view the file holds
   // under another name, claimed by none, is equal to it: then the file may
   // have renamed it and given its name to another, and neither is certain.
-  const count = (list: any[], name: string) => list.filter((v) => viewName(v) === name).length;
+  const count = (list: unknown[], name: string) => list.filter((v) => viewName(v) === name).length;
   const unclear = new Set<number>();
   const certain = (i: number, k: number) => {
     if (current.some((_, o) => o !== k && !taken.has(o) && equal(i, o))) { unclear.add(i); return; }
@@ -430,21 +431,21 @@ function findInFile(named: any[], read: any[], current: any[]): number[] {
  * ("Gallery", "Gallery 2"), so a move here hands it another name nobody gave
  * it — no rename to set on the file.
  */
-function keepUnnamed(shownNamed: any, shownRead: any, nextNamed: any, nextRead: any): any {
+function keepUnnamed(shownNamed: unknown, shownRead: unknown, nextNamed: unknown, nextRead: unknown): unknown {
   if (viewName(shownNamed) !== null || viewName(nextNamed) !== null || !isPlainObject(nextRead) || !isPlainObject(shownRead)) return nextRead;
-  const out: Record<string, any> = { ...nextRead, name: shownRead.name };
+  const out: Record<string, unknown> = { ...nextRead, name: shownRead.name };
   if (isPlainObject(nextRead._obsidian)) out._obsidian = { ...nextRead._obsidian, name: isPlainObject(shownRead._obsidian) ? shownRead._obsidian.name : shownRead.name };
   return out;
 }
 
 interface ViewsMerged {
-  views: any[];
+  views: unknown[];
   /** Where each of `next`'s views stands in `views` (`-1`: not there). */
   placeOf: number[];
 }
 
 /** The views of the file now, with the screen's change to its views applied. */
-function mergeViews(shownNamed: any[], shownRead: any[], nextNamed: any[], nextRead: any[], current: any[], lineage?: number[]): ViewsMerged {
+function mergeViews(shownNamed: unknown[], shownRead: unknown[], nextNamed: unknown[], nextRead: unknown[], current: unknown[], lineage?: readonly number[]): ViewsMerged {
   // The screen said which view is which (a view deleted here and one added
   // under its name are two views): taken as it says. Otherwise judged from the views.
   const pair = lineage ?? pairViews(shownNamed, nextNamed, shownRead, nextRead);
@@ -499,7 +500,7 @@ function mergeViews(shownNamed: any[], shownRead: any[], nextNamed: any[], nextR
   const movedAtAll = movedAmong(pair.filter((i) => i >= 0));
 
   // What each of `next`'s views becomes; `null` where it is not written.
-  const made: Array<{ view: any; at: number } | null> = nextRead.map((n, j) => {
+  const made: Array<{ view: unknown; at: number } | null> = nextRead.map((n, j) => {
     const i = pair[j];
     if (i < 0) return { view: n, at: -1 };
     const c = inFile[i];
@@ -518,14 +519,14 @@ function mergeViews(shownNamed: any[], shownRead: any[], nextNamed: any[], nextR
     else if (unclaimed) refuse(i);
   });
 
-  const out: any[] = [];
+  const out: unknown[] = [];
   if (reordered) {
     // The screen's order; views only the file has (added elsewhere) after them, in the file's order.
     for (const m of made) if (m) out.push(m.view);
     current.forEach((c, ci) => { if (!known.has(ci)) out.push(c); });
   } else {
     // The file's order: its views, each as changed here; a view removed here is left out.
-    const byCurrent = new Map<number, any>();
+    const byCurrent = new Map<number, unknown>();
     for (const m of made) if (m && m.at >= 0) byCurrent.set(m.at, m.view);
     current.forEach((c, ci) => {
       if (removed.has(ci)) return;
@@ -561,12 +562,14 @@ function mergeViews(shownNamed: any[], shownRead: any[], nextNamed: any[], nextR
 }
 
 /** The properties a config knows, by bare name: each is an entry under `properties` and, with settings, one under `columns`. */
-function propertiesOf(cfg: any): Set<string> {
+function propertiesOf(cfg: unknown): Set<string> {
   const ids = (m: unknown) => (isPlainObject(m) ? Object.keys(m) : []);
+  const c = isPlainObject(cfg) ? cfg : {};
+  const raw = isPlainObject(c._obsidian) ? c._obsidian : {};
   return new Set([
-    ...ids(cfg?.properties).map(fromPropId),
-    ...ids(cfg?._obsidian?.properties).map(fromPropId),
-    ...ids(cfg?.columns),
+    ...ids(c.properties).map(fromPropId),
+    ...ids(raw.properties).map(fromPropId),
+    ...ids(c.columns),
   ]);
 }
 
@@ -576,7 +579,7 @@ function propertiesOf(cfg: any): Set<string> {
  * both, whatever the other side set on it meanwhile — it does not come back
  * half.
  */
-function withoutRemovedProperties(rest: Record<string, any>, shownRead: any, nextRead: any): Record<string, any> {
+function withoutRemovedProperties(rest: Record<string, unknown>, shownRead: unknown, nextRead: unknown): Record<string, unknown> {
   const kept = propertiesOf(nextRead);
   const gone = [...propertiesOf(shownRead)].filter((p) => !kept.has(p));
   if (gone.length === 0) return rest;
@@ -593,8 +596,8 @@ function withoutRemovedProperties(rest: Record<string, any>, shownRead: any, nex
   return out;
 }
 
-const viewsOf = (cfg: any): any[] => (isPlainObject(cfg) && Array.isArray(cfg.views) ? cfg.views : []);
-const unchangedPlaces = (cfg: any): number[] => viewsOf(cfg).map((_, j) => j);
+const viewsOf = (cfg: unknown): unknown[] => (isPlainObject(cfg) && Array.isArray(cfg.views) ? cfg.views : []);
+const unchangedPlaces = (cfg: unknown): number[] => viewsOf(cfg).map((_, j) => j);
 
 /** What the screen says about its change beside the configs. */
 export interface BaseConfigChangeOptions {
@@ -604,7 +607,7 @@ export interface BaseConfigChangeOptions {
 
 /** A database change applied to a file's text. */
 export interface BaseConfigRebased {
-  config: any;
+  config: BaseConfig;
   text: string;
   /** Whether the change was merged with what the file holds (it was not the text the screen loaded or wrote). */
   merged: boolean;
@@ -621,7 +624,7 @@ export interface BaseConfigRebased {
  * serializer before they are compared with the file. Where the file is what
  * the screen loaded or last wrote, `next` is written as it is.
  */
-export function rebaseBaseConfigText(shownGiven: any, next: any, currentText: string, { lineage }: BaseConfigChangeOptions = {}): BaseConfigRebased {
+export function rebaseBaseConfigText(shownGiven: BaseConfig | null | undefined, next: BaseConfig, currentText: string, { lineage }: BaseConfigChangeOptions = {}): BaseConfigRebased {
   // A screen that never had a config (an empty `.base`) showed a database without views.
   const shown = isPlainObject(shownGiven) ? shownGiven : loadBaseConfigText("");
   const unchanged = (): BaseConfigRebased => {
@@ -644,11 +647,12 @@ export function rebaseBaseConfigText(shownGiven: any, next: any, currentText: st
   const s = isPlainObject(shownRead) ? shownRead : {};
   const n = isPlainObject(nextRead) ? nextRead : {};
   const c = isPlainObject(current) ? current : {};
-  const strip = (cfg: Record<string, any>) => {
+  const strip = (cfg: Record<string, unknown>) => {
     const { views: _views, ...rest } = cfg;
     return rest;
   };
-  const rest = withoutRemovedProperties(merge3(strip(s), strip(n), strip(c), ""), s, n);
+  // Three maps merged are a map (`merge3` hands back one of them or their merge).
+  const rest = withoutRemovedProperties(merge3(strip(s), strip(n), strip(c), "") as Record<string, unknown>, s, n);
   // Which view is which is told by the screen's own objects (an untouched view
   // is the same object, or equal data), where reading back kept their number.
   const sameCount = viewsOf(shown).length === viewsOf(s).length && viewsOf(next).length === viewsOf(n).length;
@@ -656,7 +660,7 @@ export function rebaseBaseConfigText(shownGiven: any, next: any, currentText: st
   const merged: ViewsMerged = same(viewsOf(n), viewsOf(s))
     ? { views: viewsOf(c), placeOf: findInFile(sameCount ? viewsOf(shown) : viewsOf(s), viewsOf(s), viewsOf(c)) }
     : mergeViews(sameCount ? viewsOf(shown) : viewsOf(s), viewsOf(s), sameCount ? viewsOf(next) : viewsOf(n), viewsOf(n), viewsOf(c), told);
-  const config: Record<string, any> = {};
+  const config: Record<string, unknown> = {};
   let placed = false;
   for (const k of Object.keys(n)) {
     if (k === "views") { config.views = merged.views; placed = true; }
@@ -664,9 +668,11 @@ export function rebaseBaseConfigText(shownGiven: any, next: any, currentText: st
   }
   for (const k of Object.keys(rest)) if (!(k in config)) config[k] = rest[k];
   if (!placed) config.views = merged.views;
-  const text = serializeBaseConfig(config);
-  remember(config, text);
-  return { config, text, placeOf: merged.placeOf, merged: true };
+  // Made of the screen's config and the file's, key by key: a config of the same shape.
+  const rebased = config as BaseConfig;
+  const text = serializeBaseConfig(rebased);
+  remember(rebased, text);
+  return { config: rebased, text, placeOf: merged.placeOf, merged: true };
 }
 
 /** The config writes in flight, per storage and path: one after the other. */
@@ -674,7 +680,7 @@ const inFlight = new WeakMap<object, Map<string, Promise<unknown>>>();
 
 /** What a database change did: the config the FILE now holds, where `next`'s views stand in it, and the write. */
 export interface BaseConfigWritten {
-  config: any;
+  config: BaseConfig;
   placeOf: number[];
   update: TextFileUpdate;
 }
@@ -689,7 +695,7 @@ class FileUnsettled extends Error {}
 const settle = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Whether a config holds anything a file could have lost: a view, or any key. */
-function holdsAnything(cfg: any): boolean {
+function holdsAnything(cfg: unknown): boolean {
   if (!isPlainObject(cfg)) return false;
   return viewsOf(cfg).length > 0 || Object.keys(isPlainObject(cfg._obsidian) ? cfg._obsidian : {}).some((k) => k !== "views");
 }
@@ -718,7 +724,7 @@ function holdsAnything(cfg: any): boolean {
  * next one must read the file only once that one is written — or it would
  * take the change before for one undone elsewhere.
  */
-export function writeBaseConfigChange(files: TextUpdateFiles, path: string, shown: any, next: any, options: BaseConfigChangeOptions = {}): Promise<BaseConfigWritten> {
+export function writeBaseConfigChange(files: TextUpdateFiles, path: string, shown: BaseConfig | null | undefined, next: BaseConfig, options: BaseConfigChangeOptions = {}): Promise<BaseConfigWritten> {
   let byPath = inFlight.get(files);
   if (!byPath) inFlight.set(files, (byPath = new Map()));
   const before = byPath.get(path) ?? Promise.resolve();
@@ -738,7 +744,7 @@ export function writeBaseConfigChange(files: TextUpdateFiles, path: string, show
   return run;
 }
 
-async function writeOnce(files: TextUpdateFiles, path: string, shown: any, next: any, options: BaseConfigChangeOptions): Promise<BaseConfigWritten> {
+async function writeOnce(files: TextUpdateFiles, path: string, shown: BaseConfig | null | undefined, next: BaseConfig, options: BaseConfigChangeOptions): Promise<BaseConfigWritten> {
   // The text the screen knows: the one it loaded or last wrote.
   let knownText: string | undefined;
   const known = () => (knownText ??= (isPlainObject(shown) ? textOf.get(shown) : undefined) ?? serializeBaseConfig(isPlainObject(shown) ? shown : loadBaseConfigText("")));
