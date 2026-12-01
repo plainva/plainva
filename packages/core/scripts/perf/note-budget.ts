@@ -353,9 +353,50 @@ async function editorParse(text: string): Promise<void> {
   if (!ensureSyntaxTree(state, state.doc.length, 600_000)) throw new Error("the editor's parse did not finish");
 }
 
+/**
+ * The index's and the tree's reading in its stages, each stage's end marked
+ * with the heap V8 holds then (`stage <name> <ms> <used MB> <live MB>`): for the
+ * diagnosis of what a reader holds at its peak (`least-heap-ab.ts --stages`,
+ * with `--trace-gc`). `PLAINVA_HEAP_STAGES=live` collects the garbage at each
+ * mark (`--expose-gc`) for what stays alive, which moves the peak itself.
+ */
+function stagedChild(text: string, parse: string, bounded: boolean): void {
+  const live = process.env.PLAINVA_HEAP_STAGES === "live" && typeof globalThis.gc === "function";
+  const mb = (bytes: number) => (bytes / 1048576).toFixed(1);
+  const mark = (stage: string) => {
+    const used = process.memoryUsage().heapUsed;
+    if (live) globalThis.gc!();
+    console.log(`stage ${stage} ${Math.round(performance.now())} ${mb(used)} ${live ? mb(process.memoryUsage().heapUsed) : "-"}`);
+  };
+  mark("note");
+  const reading = bounded ? NOTE_READING : WITHOUT_NOTES;
+  if (!bounded && parse === "tree") setNoteBudget(Number.MAX_SAFE_INTEGER);
+  // The scan the parse begins with (`overBudgetInlineRanges`), alone: the parse reads it back from what it keeps.
+  overBudgetInlineRanges(text, undefined, reading);
+  mark("scan");
+  if (parse === "index") {
+    const ast = parseMarkdownAst(text, bounded ? { preserveObsidianSyntax: true } : { preserveObsidianSyntax: true, reading });
+    mark("parse");
+    if (bounded) extractLinksAndTags(ast, text);
+    else extractLinksAndTags(ast);
+    mark("facts");
+  } else {
+    analyzeNoteSource(text);
+    mark("tree");
+  }
+  // What the scan keeps for the next reading of the same note.
+  forgetNoteBlocks();
+  mark("forgotten");
+}
+
 async function child(name: string, n: number, scale: number, parse: string, bounded: boolean): Promise<void> {
   const text = noteOf(name, n, scale);
   const started = performance.now();
+  if (process.env.PLAINVA_HEAP_STAGES && (parse === "index" || parse === "tree")) {
+    stagedChild(text, parse, bounded);
+    console.log(`ok ${Math.round(performance.now() - started)}`);
+    return;
+  }
   if (parse === "editor") await editorParse(text);
   else if (bounded) asTheAppReads[parse as keyof typeof asTheAppReads](text);
   else withoutNoteBudget[parse as keyof typeof withoutNoteBudget](text);
@@ -430,6 +471,33 @@ function leastHeap(name: string, n: number, parse: string, bounded: boolean): nu
 }
 
 /**
+ * The check's step "no more than main" for one reader (`--check`, and the
+ * diagnosis `least-heap-ab.ts` beside it): main's least heap among `HEAPS`
+ * (the note's budget off), then the app's reader at the threshold under that
+ * heap, at most five runs. `tries`: each run of the app's, and why it failed.
+ */
+export function noMoreThanMain(form: string, n: number, parse: string): { least: number; own: boolean; tries: string[] } {
+  const least = leastHeap(form, n, parse, false);
+  const kept = heapMb;
+  heapMb = least;
+  const tries: string[] = [];
+  try {
+    // Close to its heap's end V8 varies, and at the threshold the app's reader runs main's way (nothing is read as
+    // text): no step more than main means it reads the note under main's least heap in one of five runs — one that
+    // needed more would fail all five. (On the runner's Node, where main's reader passed five of five, the app's
+    // passed two of five on the same path; locally both pass five of five.)
+    for (let k = 0; k < 5 && least > 0; k++) {
+      const run = passes(form, n, true, 1, [parse]);
+      tries.push(run.ok ? "ok" : run.why);
+      if (run.ok) break;
+    }
+  } finally {
+    heapMb = kept;
+  }
+  return { least, own: tries.includes("ok"), tries };
+}
+
+/**
  * Whether the scan of the note's budget costs its note no more than the scan
  * without it, in time: the note far over its budget scanned with and without
  * the note's budget, the faster of three runs each.
@@ -463,7 +531,7 @@ const SCAN_FACTOR = 3;
 const SCAN_SLACK_MS = 30;
 
 /** The shell named by `--shell` (the phone unless named): its heap, its readers and its note budget, for this run. */
-function useShell(args: string[]): { name: string; calibration: ShellCalibration } {
+export function useShell(args: string[]): { name: string; calibration: ShellCalibration } {
   const name = args.includes("--shell") ? args[args.indexOf("--shell") + 1] : "phone";
   const calibration = shellsCalibrated()[name];
   if (!calibration) throw new Error(`no shell ${name} in noteBudgetShells.json`);
@@ -496,15 +564,7 @@ function check(args: string[]): boolean {
     // under the least heap main's reader reads it under — where memory is short, on the phone's 128 MB.
     const more: string[] = [];
     for (const parse of heapMb <= HEAP_MB ? shellParses : []) {
-      const least = leastHeap(form, n, parse, false);
-      const kept = heapMb;
-      heapMb = least;
-      // Close to its heap's end V8 varies, and at the threshold the app's reader runs main's way (nothing is read as
-      // text): no step more than main means it reads the note under main's least heap in one of five runs — one that
-      // needed more would fail all five. (On the runner's Node, where main's reader passed five of five, the app's
-      // passed two of five on the same path; locally both pass five of five.)
-      const own = least > 0 && [0, 1, 2, 3, 4].some(() => passes(form, n, true, 1, [parse]).ok);
-      heapMb = kept;
+      const { least, own } = noMoreThanMain(form, n, parse);
       if (!own) more.push(`${parse} needs more than ${least} MB`);
     }
     // Three and ten times as large, at most the 10 MB the note's budget is measured for.

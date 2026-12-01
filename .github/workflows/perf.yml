@@ -18,6 +18,10 @@ on:
         description: "Only measure the noise of the comparison with main at the threshold (least-heap-ab.ts)"
         type: boolean
         default: false
+      least_heap_jobs:
+        description: "With least_heap: the jobs, a JSON list of {form, args} (least-heap-ab.ts); empty: the nine forms, A/A and A/B, ten rounds"
+        type: string
+        default: ""
   # Daily on main: the searches for tables and notes the budgets miss run
   # there (and by hand), through, without a push cancelling them (`tables`,
   # `notes` below); a push runs the two gates and, where it changes what the
@@ -186,14 +190,14 @@ jobs:
   # runs — the least heap of each reader in steps of 2 MB, `main` twice (A/A) and the app (A/B), ten times each, in
   # turns in one job (scripts/perf/least-heap-ab.ts). Raw numbers in the run's summary; it never fails.
   least-heap:
-    name: Least heap A/A and A/B (${{ matrix.form }})
+    name: Least heap (${{ matrix.job.form }} ${{ matrix.job.args }})
     if: github.event_name == 'workflow_dispatch' && inputs.least_heap
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        form: [html, tables2, ticks, angles, maths, bigtables, prose, items, quotes]
+        job: ${{ fromJSON(inputs.least_heap_jobs || '[{"form":"html","args":"--reps 10"},{"form":"tables2","args":"--reps 10"},{"form":"ticks","args":"--reps 10"},{"form":"angles","args":"--reps 10"},{"form":"maths","args":"--reps 10"},{"form":"bigtables","args":"--reps 10"},{"form":"prose","args":"--reps 10"},{"form":"items","args":"--reps 10"},{"form":"quotes","args":"--reps 10"}]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -213,7 +217,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Least heap of main and the app, in turns
-        run: pnpm --filter @plainva/core exec tsx scripts/perf/least-heap-ab.ts --form ${{ matrix.form }} --reps 10
+        env:
+          FORM: ${{ matrix.job.form }}
+          ARGS: ${{ matrix.job.args }}
+        # ARGS is split into words on purpose: flags only (least-heap-ab.ts).
+        run: pnpm --filter @plainva/core exec tsx scripts/perf/least-heap-ab.ts --form "$FORM" $ARGS
 
   # Whether this push changes what the note budget's check measures: the modules `note-budget.ts`
   # reads, the calibration, the dependencies (every change of the lockfile) and their patches, this file
