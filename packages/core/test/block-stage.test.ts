@@ -161,6 +161,37 @@ describe("the block stage: windows against the note read whole", () => {
     }
   }, 300_000);
 
+  it("never throws where a replay its check let through reads otherwise in the next window, and reads the note as read whole", () => {
+    expect.hasAssertions();
+    // The review of 2026-12-01 (S-3): definitions with their titles on the next lines, a setext heading under them, at
+    // the end of a window behind a long stretch without a place to cut. The check read the replay up to the end of the
+    // window it cut; the next window read further, the replay read otherwise there, and the stage threw — every reader
+    // of the note, and the index's whole pass. The window that cut is read again without the cut.
+    const unit = (k: number) => `[d${k}]: <D ${k}.md> "t"\n  E${k}.md\n  'title'\nUse [ref][d${k}] and [e${k}] [[L${k}]]\nSetext ${k + 1} [[L${k + 1}]]\n  ---`;
+    const leaves = (blocks: { leaves: Int32Array; count: number }) => Array.from(blocks.leaves.subarray(0, 3 * blocks.count)).join(",");
+    const notes: string[] = [];
+    for (const reps of [1, 3]) for (let pad = 960; pad <= 1010; pad++) for (const sep of ["\n", "\n\n"]) {
+      notes.push(`${Array.from({ length: pad }, (_, i) => `pad ${i}`).join("\n")}\n\n${Array.from({ length: reps }, (_, k) => unit(44574 + 2 * k)).join(sep)}\n\nend [[Last]]\n\n| a | b |\n|---|---|\n| 1 | [[InTable]] |\n`);
+    }
+    for (let pad = 1; pad <= 40; pad += 3) {
+      const heavy = Array.from({ length: pad }, (_, i) => `p${i} ${"word ".repeat(2_000)}`).join("\n\n");
+      notes.push(`${heavy}\n\n${unit(44574)}\n\n${heavy}\n`);
+    }
+    const found: string[] = [];
+    for (const text of notes) {
+      const starts = lineStartsOf(text);
+      const whole = readNoteBlocks(text, starts, NOTE, { lines: starts.length + 1, cost: Number.POSITIVE_INFINITY });
+      try {
+        const read = readNoteBlocks(text, starts, NOTE, {});
+        if (read.readTo !== text.length || leaves(read) !== leaves(whole)) found.push(`${text.length}: read to ${read.readTo}, leaves ${leaves(read) === leaves(whole) ? "same" : "differ"}`);
+      } catch (error) {
+        found.push(`${text.length}: threw ${(error as Error).message}`);
+      }
+    }
+    expect(notes.length).toBe(218);
+    expect(found).toEqual([]);
+  }, 300_000);
+
   it("reads on behind a line that a reading holds alone and a window of the product's does not", () => {
     expect.hasAssertions();
     // A line of 232 KB of words between short paragraphs and lists (the performance workflow's note `gen:936455:27`):

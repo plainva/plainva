@@ -673,8 +673,14 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     }
     return true;
   };
+  // The windows read before this one, each as it began (`taken`): where a replay its check let through reads otherwise
+  // in the window it begins, the window that cut is read again without the cut (`untaken`) — and so on back, where
+  // that window, grown, reads its own replay otherwise.
+  const taken: Array<{ first: number; replay: string; pending: Token | null; reopened: Opener[]; startFacts: number; count: number }> = [];
+  const untaken = new Map<number, Set<number>>();
   while (first < lineStarts.length) {
     const start = lineStarts[first];
+    const turnedDown = untaken.get(first);
     // A window ends after `want` lines, or once what its reading may hold reaches its share (`lineCost`).
     // In proportion to the lines it reads against the product's window: one window for the whole note reads it whole.
     const share = Number.isFinite(most) ? Math.min(most, WINDOW_COST * (want / WINDOW_LINES)) : Number.POSITIVE_INFINITY;
@@ -705,7 +711,25 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     const whole = end >= text.length;
     const front = first > 0 ? unclosed + replay : replay;
     const read = windowTokens(front, first, last, reopened, pending);
-    if (!read) throw new Error("block stage: a replay the check let through read otherwise");
+    if (!read) {
+      // The check read the replay up to the end of the window it cut, this window reads further: the cut was not safe.
+      // The window before is read again with the cut turned down. Its window holds no replay of its own to lose: the
+      // first window reads none.
+      stats.rejected++;
+      const before = taken.pop();
+      if (!before) {
+        readTo = pending ? Math.min(start, pending.from) : start;
+        for (let index = 0; index < lineStarts.length; index++) if (lineStarts[index] >= lineStartOf(text, readTo)) lineFacts[index] = LINE_UNKNOWN;
+        break;
+      }
+      const set = untaken.get(before.first) ?? new Set<number>();
+      set.add(first);
+      untaken.set(before.first, set);
+      ({ first, replay, pending, reopened, startFacts } = before);
+      store.count = before.count;
+      want = windowLines;
+      continue;
+    }
     // The items the replay opened again keep their first lines for the windows behind this one.
     for (const opener of reopened) openers.set(opener.origin, opener);
     const tokens = read.tokens;
@@ -753,6 +777,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     if (!whole) {
       windowRejected = 0;
       for (let index = last - 4; index > first && cut < 0 && windowRejected < REJECTIONS_A_WINDOW; index--) {
+        if (turnedDown?.has(index)) continue;
         const at = lineStarts[index];
         if (cleanAt(index, true)) {
           if (!agrees(index, "", [], null)) continue;
@@ -793,7 +818,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     // begins (what follows it may run on into that line), and the reading ends there.
     let endsHere = false;
     if (!whole && cut < 0 && tooLong) {
-      for (let index = last - 1; index > first && cut < 0; index--) if (cleanAt(index, false)) cut = index;
+      for (let index = last - 1; index > first && cut < 0; index--) if (!turnedDown?.has(index) && cleanAt(index, false)) cut = index;
       endsHere = cut >= 0;
     }
     if (!whole && cut < 0) {
@@ -810,6 +835,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     }
     stats.windows++;
     if (leaf || next !== "") stats.replays++;
+    taken.push({ first, replay, pending, reopened, startFacts, count: store.count });
     const until = whole ? last : cut;
     const untilAt = whole ? text.length : lineStarts[cut];
     // The leaves of the window up to its cut, and the facts of its lines.

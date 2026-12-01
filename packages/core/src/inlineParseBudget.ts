@@ -1066,6 +1066,38 @@ export function forgetNoteBlocks(): void {
  * the parser decides about containers, lazy lines or the end of a block.
  */
 export function overBudgetInlineRanges(text: string, observe?: InlineScanObserver, reading: MarkdownReading = NOTE_READING, previous?: readonly BoundedRange[]): BoundedRange[] {
+  try {
+    const ranges = scanRanges(text, observe, reading, previous);
+    if (failedReading === text) failedReading = null;
+    return ranges;
+  } catch (error) {
+    readingFailed(text, error);
+    return [{ from: 0, to: text.length, block: true }];
+  }
+}
+
+/**
+ * The note an inner error of the budget's reading left unread, the last one:
+ * every reader of it reads it whole as text, as one part not read
+ * (`overBudgetInlineRanges`, `readAsTextParts`) — the editor and the reading
+ * view show it so with their notice, a rename counts and reports what in it
+ * looks like a link — and the index keeps it as a note it could not parse
+ * (`VaultIndexer`). Nothing of it is read otherwise than the note, and no
+ * reader of another note is touched.
+ */
+let failedReading: string | null = null;
+
+/** Whether the budget's reading of `text` met an inner error, and reads it whole as text (`failedReading`). */
+export function budgetReadingFailed(text: string): boolean {
+  return failedReading === text;
+}
+
+function readingFailed(text: string, error: unknown): void {
+  failedReading = text;
+  console.error("[note budget] could not read the note's blocks; the whole note is read as text, as a part not read", error);
+}
+
+function scanRanges(text: string, observe: InlineScanObserver | undefined, reading: MarkdownReading, previous: readonly BoundedRange[] | undefined): BoundedRange[] {
   // Nothing in a text this short can reach the paragraph budget — but a short
   // table can reach its own: the reading view fills each row to the header's
   // columns, and 4 KB of header and rows of `|` make a million cells. A table
@@ -2032,13 +2064,26 @@ function lineAt(lines: ScanLine[], at: number): number {
  * unread. Linear in the note: the parser's block stage, no inline parse.
  */
 export function readAsTextParts(text: string, reading: MarkdownReading = NOTE_READING, previous?: readonly BoundedRange[]): ReadAsTextParts {
-  if (previous) return scannedParts(text, reading, previous);
+  if (previous) return partsOrWhole(text, () => scannedParts(text, reading, previous));
   // The index parses a note and then reads its facts: one scan for both.
   const key = `${noteBudget} ${pieceShare} ${piecesApart} ${weightsVersion} ${reading.tables} ${reading.properties} ${reading.notes}`;
   if (lastParts && lastParts.text === text && lastParts.key === key) return lastParts.parts;
-  const parts = scannedParts(text, reading);
+  const parts = partsOrWhole(text, () => scannedParts(text, reading));
   lastParts = { text, key, parts };
   return parts;
+}
+
+/** The parts `read` finds, or — where the budget's reading met an inner error — the whole note as one part read as text, unread (`failedReading`). */
+function partsOrWhole(text: string, read: () => ReadAsTextParts): ReadAsTextParts {
+  let parts: ReadAsTextParts | null = null;
+  if (failedReading === text) failedReading = null;
+  try {
+    parts = read();
+  } catch (error) {
+    readingFailed(text, error);
+  }
+  if (parts && !budgetReadingFailed(text)) return parts;
+  return { ranges: [{ from: 0, to: text.length, block: true }], pieces: [], unread: [{ from: 0, to: text.length }] };
 }
 
 /** The last note `readAsTextParts` read, and what it found: one entry, so that a parse and the reading of its facts share a scan. */

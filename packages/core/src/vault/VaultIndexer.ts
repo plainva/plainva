@@ -21,6 +21,7 @@ import { segmentedIndexText } from "./spacelessText.js";
 import { fullTextRowOf, INSERT_FULL_TEXT_ROW } from "../db/fullTextRows.js";
 import { fillNoteTasks, noteTasksStatement } from "../db/noteTasks.js";
 import { fillNoteUnread, noteUnreadStatement } from "../db/noteUnread.js";
+import { budgetReadingFailed } from "../inlineParseBudget.js";
 import { INDEX_REMOVED_TABLE } from "../sync/owedToRemote.js";
 import { indexChangeMark, indexChangedSince, noteIndexChange, trimIndexChanges } from "../db/indexChanges.js";
 
@@ -1414,6 +1415,10 @@ export class VaultIndexer {
       // text (`inlineParseBudget.ts`, L14). Until L14 a note with one line over 10 000 characters lost its links, its
       // tags and its properties here altogether.
       const ast = parseMarkdownAst(content, { preserveObsidianSyntax: true });
+      // A note whose budget reading met an inner error is read whole as text (`budgetReadingFailed`): it is kept as a
+      // note the parse could not read, below — its text searchable, its row in the table of notes with a part not
+      // read, so that a rename reads it — and the pass goes on with the others.
+      if (budgetReadingFailed(content)) throw new Error("the note's budget reading met an inner error");
       // With the note: the links and tags of the blocks the parse budget reads as text, read in pieces as a rename reads them (`forEachReadPiece`).
       const extracted = extractLinksAndTags(ast, content);
       const links: any[] = extracted.links;

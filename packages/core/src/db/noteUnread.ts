@@ -44,7 +44,14 @@ export { NOTE_UNREAD_GOES_WITH_ITS_FILE, NOTE_UNREAD_TABLE, UNREAD_READING } fro
 /** Whether `content` has a part not read for links, under the note budget in force: what a rename would find. */
 export function noteHasUnreadPart(content: string): boolean {
   if (content.length < SMALLEST_UNREAD_CHARS) return false;
-  return notReadForLinks(content).length > 0;
+  try {
+    return notReadForLinks(content).length > 0;
+  } catch (error) {
+    // A note the budget could not read may have such a part: a rename reads it itself. The row is written either way —
+    // in the index's catch of a note it could not parse as well, whose pass goes on with the other notes.
+    console.warn("[noteUnread] could not read the note for its parts not read; a rename reads it", error);
+    return true;
+  }
 }
 
 /**
