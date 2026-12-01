@@ -12,6 +12,7 @@ import { DEFAULT_NOTE_TYPE, DEFAULT_DAILY_NOTE_TYPE } from "../../contexts/Vault
 import { DEFAULT_BACKUP_RETENTION, DEFAULT_JOURNAL_HEADING, type OkfVersionState } from "@plainva/core";
 import type { FolderTemplateRule, TypeTemplateRule } from "@plainva/ui";
 import { DEFAULT_ZIP_KEEP } from "../../services/backupPolicy";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * The remaining VAULT-world settings pages (redesign 2026-07-18, P2):
@@ -409,7 +410,7 @@ export const JournalPage: React.FC<JournalPageProps> = (p) => {
             value={String(clampBoundary(p.dayEndsAt))}
             options={DAY_END_CHOICES.map((minutes) => ({
               value: String(minutes),
-              label: minutes === 0 ? t("settings.dayEndsAtMidnight") : boundaryLabel(minutes),
+              label: minutes === 0 ? t("settings.dayEndsAtMidnight") : boundaryLabel(minutes, i18n.language),
             }))}
             onChange={(next) => p.onDayEndsAt(clampBoundary(Number(next)))}
             data-testid="day-ends-at"

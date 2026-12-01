@@ -8,6 +8,7 @@ import { captureVocabularyOf, parseTaskCapture, type CaptureBrick, type CaptureR
 import { describeRule } from "../lib/taskRecurrence";
 import { CARET_KEYS, useInlineSuggest } from "./InlineSuggest";
 import { useWeekStartDay } from "./ui/useWeekStartDay";
+import { formatDayKey, formatMinuteOfDay } from "../lib/dateTimeFormat";
 
 /**
  * The capture field of the tasks view (plan Aufgaben-Oberfläche, B2), shared by
@@ -69,11 +70,10 @@ export function TaskCaptureField({ value, onChange, todayKey, onSubmit, onCancel
 
   const label = (brick: CaptureBrick): string => {
     if (brick.kind === "date" && result.due) {
-      const [y, m, d] = result.due.split("-").map(Number);
-      return new Intl.DateTimeFormat(i18n.language, { weekday: "short", day: "2-digit", month: "2-digit" }).format(new Date(y, m - 1, d));
+      return formatDayKey(result.due, "weekdayDayMonthNumeric", { language: i18n.language });
     }
     if (brick.kind === "time" && result.minutes !== null) {
-      return new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" }).format(new Date(2000, 0, 1, Math.floor(result.minutes / 60), result.minutes % 60));
+      return formatMinuteOfDay(result.minutes, { language: i18n.language });
     }
     if (brick.kind === "priority") {
       return `${t("tasks.priority")}: ${t(result.priority === 1 ? "tasks.priorityHigh" : result.priority === 2 ? "tasks.priorityMedium" : "tasks.priorityLow")}`;

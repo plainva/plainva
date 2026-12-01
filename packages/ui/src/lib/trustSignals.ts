@@ -6,6 +6,7 @@ import {
   type OkfTrustLevel,
   type OkfTrustSignals,
 } from "@plainva/core";
+import { formatDate, formatDateTime } from "./dateTimeFormat";
 
 /**
  * OKF 0.2 trust signals, read for the two shells (OKF v0.2 plan, P3a).
@@ -119,9 +120,6 @@ export function formatStampDate(at: string, locale: string): string {
     ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
     : new Date(raw);
   if (Number.isNaN(d.getTime())) return raw;
-  try {
-    return new Intl.DateTimeFormat(locale || undefined, dateOnly ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" }).format(d);
-  } catch {
-    return raw;
-  }
+  const language = locale || "en";
+  return dateOnly ? formatDate(d, "medium", { language }) : formatDateTime(d, { language });
 }

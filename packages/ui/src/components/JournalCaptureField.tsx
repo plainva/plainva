@@ -8,6 +8,7 @@ import { ShortcutHints } from "./ui/ShortcutHints";
 import { ICON } from "../lib/iconSizes";
 import { useMinuteClock } from "../hooks/useMinuteClock";
 import { CARET_KEYS, useInlineSuggest } from "./InlineSuggest";
+import { useDateTimeFormat } from "../hooks/useDateTimeFormat";
 
 /**
  * The capture field of the journal (plan Journal, J4), shared by both shells:
@@ -63,13 +64,14 @@ export interface JournalCaptureFieldProps {
 export function JournalCaptureField({
   value, onChange, asTask, onAsTask, onSubmit, onCancel, enterSubmits = true, autoFocus, disabled, rows = 2, placeholder, time, target, hint, onHandover, extras, inputRef, testId = "journal-capture",
 }: JournalCaptureFieldProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const now = useMinuteClock();
+  const fmt = useDateTimeFormat();
   const hintId = useId();
   // An entry's own time is "as written" (`9:05`, `14:05:30`); shown and stamped is the minute.
   const [hours, minutes] = (time ?? now).split(":").map(Number);
   const clock = `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
-  const shown = new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" }).format(new Date(2000, 0, 1, hours, minutes));
+  const shown = fmt.minuteOfDay(hours * 60 + minutes);
   // Where there is a physical keyboard the hint is a chain of unbreakable
   // key/word pairs; a soft keyboard has none of those keys and gets a sentence.
   const defaultHint = enterSubmits

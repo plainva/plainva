@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CalendarDays } from "lucide-react";
-import { Banner, Button, ICON, calendarDay, nextDueDate, type RepeatFreq, type RepeatFrom, type RepeatRule, Segmented, TextInput } from "@plainva/ui";
+import { Banner, Button, ICON, calendarDay, nextDueDate, type RepeatFreq, type RepeatFrom, type RepeatRule, Segmented, TextInput, formatDate } from "@plainva/ui";
 import { SheetGrip } from "./SheetGrip";
 import { useSheetGuard } from "../hooks/useSheetGuard";
 import { errorText } from "@plainva/ui";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * Repetition of a task on the phone (S24) — the mobile shape of the desktop's
@@ -53,12 +54,7 @@ export function RepeatTaskSheet({
   const n = Math.max(1, Math.floor(Number(interval) || 0));
   const preview = nextDueDate({ freq, interval: n, from }, currentDue ?? null, calendarDay());
   const previewLabel = preview
-    ? new Date(`${preview}T00:00:00`).toLocaleDateString(undefined, {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      })
+    ? formatDate(new Date(`${preview}T00:00:00`), "weekdayDayMonth", { language: i18n.language, year: true })
     : null;
 
   const freqLabel: Record<RepeatFreq, string> = {

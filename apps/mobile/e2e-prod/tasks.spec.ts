@@ -253,7 +253,7 @@ test("the planner: Today with Overdue on top, Upcoming by day, Inbox, All and Do
     await expect(plannerRow(today, "Drucker einrichten")).toHaveAttribute("data-source", "note");
     await expect(plannerRow(today, "Zahnarzt anrufen").getByTestId("task-priority-flag")).toHaveAttribute("data-priority", "1");
     // Inside a day the day is the heading; a row adds only its time.
-    await expect(plannerRow(today, "Angebot schicken")).toContainText("02:00 PM");
+    await expect(plannerRow(today, "Angebot schicken")).toContainText("14:00");
     await expect(plannerRow(today, "Drucker einrichten").locator(".pv-planner-source")).toHaveText("Haushalt");
     await expect(page.getByTestId("task-planner-list")).not.toContainText("Bericht schreiben");
 
@@ -357,7 +357,7 @@ test("quick capture: New task from another tab opens the sheet, what it read sho
     await quick.getByRole("button", { name: "Time…", exact: true }).click();
     await sheet.getByTestId("task-capture-time").fill("16:45");
     await expect(input).toHaveValue("Order weekly planners tomorrow !! 16:45");
-    await expect(bricks.getByTestId("task-capture-brick-time")).toHaveText("04:45 PM");
+    await expect(bricks.getByTestId("task-capture-brick-time")).toHaveText("16:45");
     await sheet.getByTestId("task-capture-submit").click();
 
     await expect(sheet).toHaveCount(0);
@@ -375,7 +375,7 @@ test("quick capture: New task from another tab opens the sheet, what it read sho
     await page.getByTestId("tasks-list-upcoming").click();
     const monday = page.getByTestId("task-planner-section-day").filter({ hasText: "Monday, September 21" });
     await expect(rowTitles(monday)).toHaveText(["Order weekly planners"]);
-    await expect(monday.getByTestId("task-planner-row")).toContainText("04:45 PM");
+    await expect(monday.getByTestId("task-planner-row")).toContainText("16:45");
     await expect(monday.getByTestId("task-priority-flag")).toHaveAttribute("data-priority", "2");
 
     // "+ New task" in All, and Enter saves: date, time, tag and rhythm in one line.
@@ -384,7 +384,7 @@ test("quick capture: New task from another tab opens the sheet, what it read sho
     await expect(sheet).toBeVisible();
     await input.fill("Call the plumber today 9:30 #home daily");
     await expect(bricks.getByTestId("task-capture-brick-date")).toHaveText("Sun, 09/20");
-    await expect(bricks.getByTestId("task-capture-brick-time")).toHaveText("09:30 AM");
+    await expect(bricks.getByTestId("task-capture-brick-time")).toHaveText("09:30");
     await expect(bricks.getByTestId("task-capture-brick-tag")).toHaveText("#home");
     await expect(bricks.getByTestId("task-capture-brick-repeat")).toBeVisible();
     await input.press("Enter");
@@ -398,7 +398,7 @@ test("quick capture: New task from another tab opens the sheet, what it read sho
     await page.getByTestId("tasks-list-today").click();
     const today = page.getByTestId("task-planner-section-today");
     await expect(rowTitles(today)).toHaveText(["Call the plumber"]);
-    await expect(plannerRow(today, "Call the plumber")).toContainText("09:30 AM");
+    await expect(plannerRow(today, "Call the plumber")).toContainText("09:30");
     await expect(plannerRow(today, "Call the plumber")).toContainText("Repeat");
 
     // A line without a title saves nothing and says why; Cancel closes.

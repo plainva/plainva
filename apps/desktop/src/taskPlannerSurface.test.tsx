@@ -119,7 +119,7 @@ describe("a task's date is the way to change it (W2)", () => {
     const chips = all(host, "task-planner-due");
     // Late and Locked show their date; Timed shows its time; Plain has nothing to show inside its day.
     expect(chips.map((chip) => chip.tagName)).toEqual(["BUTTON", "SPAN", "BUTTON"]);
-    expect(chips.map((chip) => chip.textContent?.slice(0, 5))).toEqual(["09/23", "09/30", "02:00"]);
+    expect(chips.map((chip) => chip.textContent?.slice(0, 5))).toEqual(["09/23", "09/30", "14:00"]);
     await act(async () => chips[0].click());
     expect(onDue.mock.calls[0][0].id).toBe("late");
     expect(onDue.mock.calls[0][1]).toBe(chips[0]);

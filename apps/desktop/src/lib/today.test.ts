@@ -75,9 +75,9 @@ describe("journalDay", () => {
 
 describe("boundaryLabel", () => {
   it("reads as a clock", () => {
-    expect(boundaryLabel(0)).toBe("00:00");
-    expect(boundaryLabel(4 * 60)).toBe("04:00");
-    expect(boundaryLabel(150)).toBe("02:30");
+    expect(boundaryLabel(0, "de")).toBe("00:00");
+    expect(boundaryLabel(4 * 60, "en")).toBe("04:00");
+    expect(boundaryLabel(150, "de")).toBe("02:30");
   });
 
   it("offers midnight and every half hour to six", () => {

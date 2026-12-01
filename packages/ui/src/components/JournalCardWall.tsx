@@ -11,6 +11,7 @@ import { Rating } from "./ui/Rating";
 import { cx } from "./ui/cx";
 import { IconButton } from "./ui/IconButton";
 import { TaskBoxGlyph } from "./TaskCheckButton";
+import { formatDate } from "../lib/dateTimeFormat";
 
 /**
  * The journal as a wall of cards (plan Journal-Erweiterungen, X5/E4).
@@ -166,8 +167,7 @@ export function JournalCardWall({ days, todayKey, loadMedia, onToggleTask, onOpe
   const columnCount = pinboardColumnCount(width, cardWidth, GAP);
 
   const heading = (day: JournalDay): string => {
-    const year = day.key.slice(0, 4) !== todayKey.slice(0, 4) ? ({ year: "numeric" } as const) : {};
-    const date = new Intl.DateTimeFormat(i18n.language, { weekday: "long", day: "numeric", month: "long", ...year }).format(day.date);
+    const date = formatDate(day.date, "weekdayDayMonthLong", { language: i18n.language, year: day.key.slice(0, 4) !== todayKey.slice(0, 4) });
     return day.key === todayKey ? `${t("journal.today")} · ${date}` : date;
   };
 
