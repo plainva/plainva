@@ -823,7 +823,8 @@
         "deny": "No permitir"
       },
       "checking": "Comprobando qué palabras del mensaje puedes ver…",
-      "tooLongToCheck": "Este mensaje es demasiado largo para comprobar a tiempo qué palabras suyas puedes ver, así que el asistente no leyó nada de su texto. Puedes leerlo en el lector de correo."
+      "tooLongToCheck": "Este mensaje es demasiado largo para comprobar a tiempo qué palabras suyas puedes ver, así que el asistente no leyó nada de su texto. Puedes leerlo en el lector de correo.",
+      "checkFailed": "Plainva no pudo terminar de comprobar qué palabras de este mensaje puedes ver, así que el asistente no leyó nada de su texto. El error queda anotado en el diagnóstico (Acerca de y diagnóstico). Puedes leer el mensaje en el lector de correo."
     },
     "reading": {
       "searches_one": "{{count}} búsqueda en el correo",

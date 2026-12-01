@@ -1,7 +1,8 @@
 import createDOMPurify from "dompurify";
 import { keptMailStyle, MailShaper, ownsLineHeight, visibleDocumentOf, WHITE_SHEET, type MarkupReader, type ShapeState, type VisibleDocument } from "@plainva/core";
-import { blanked, EngineBudgetError, engineHiddenWords, engineWidths, type EngineHidden, type WalkText, type WalkWords } from "./engineVisibility";
-import { separatesWords, WHITE_SPACE_CLASS } from "./screenOrder";
+import { loadPart } from "../lib/partLoad";
+import { blanked, EngineBudgetError, engineWidths, type EngineHidden, type WalkText, type WalkWords } from "./engineShared";
+import { separatesWords, WHITE_SPACE_CLASS } from "./whiteSpace";
 import { engineTestHooks } from "./engineTestHooks";
 import { domReader, treeAccess, type TreeAccess } from "./mailTree";
 
@@ -380,7 +381,9 @@ export function checkedOnce(frameDoc: string, widths: readonly number[], signal?
   } else {
     const stop = new AbortController();
     engineTestHooks.checks++;
-    const reading = engineHiddenWords(frameDoc, widths, undefined, stop.signal, words?.());
+    // The pass loads with the assistant's first question, not with the reader (review B7-13, rule 6). A load that fails
+    // is a failure of the check like any other: the mail is held back, and it is said so.
+    const reading = loadPart(() => import("./engineVisibility")).then(({ engineHiddenWords }) => engineHiddenWords(frameDoc, widths, undefined, stop.signal, words?.()));
     const made: SharedCheck = { reading, stop, waiting: 0, settled: false };
     shared = made;
     checked.set(key, made);

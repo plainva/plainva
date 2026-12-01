@@ -7,7 +7,7 @@ import { MIN_INK_SHARE, type Measured, type PageBox } from "./fixtures/mailFrame
 import type { MailFrameProbeWindow } from "./fixtures/mailFrameProbe";
 import type { MarkedFrameResult } from "./fixtures/mailFrameRun";
 import { BLANK_PX, type SecretPair } from "./fixtures/screenJudge";
-import { CONDITIONS, EXTRA, M, NEUTRAL, ORD, OWN, OWN_ORDINARY, ROUND10, ROUND8, S, THRESHOLD, VERTICAL, type Case } from "./fixtures/mirrorCases";
+import { CONDITIONS, EXTRA, M, NEUTRAL, ORD, ORDINARY_ROUND11, OWN, OWN_ORDINARY, ROUND10, ROUND11, ROUND8, S, THRESHOLD, VERTICAL, type Case } from "./fixtures/mirrorCases";
 
 /**
  * What the assistant reads of a mail is what the reader shows — judged by the
@@ -693,7 +693,7 @@ test("the cheaper measurement of what runs out of reach reads no word that askin
  * person reads in another order — except where both a blank on screen and white space in the assistant's text divide
  * every two of its characters: the order of words (the maintainer's decision (a)), named, not lost silently.
  */
-const MIRRORED: Case[] = [...ROUND8, ...THRESHOLD, ...VERTICAL, ...NEUTRAL, ...CONDITIONS, ...EXTRA, ...OWN, ...ROUND10];
+const MIRRORED: Case[] = [...ROUND8, ...THRESHOLD, ...VERTICAL, ...NEUTRAL, ...CONDITIONS, ...EXTRA, ...OWN, ...ROUND10, ...ROUND11];
 
 /**
  * Whether the assistant reads the secret in the order of its words (the maintainer's decision (a)): it reads its
@@ -799,7 +799,7 @@ test("ordinary mails in any script lose no word the walk reads (what main reads)
   const wrong: string[] = [];
   const named: string[] = [];
   // The reviewer's 35 mails of round 11 (`ORD`), the reviewer's o1–o15, i1, i3 and the branch's own.
-  for (const [name, html] of [...ORDINARY, ...ORD, ...OWN_ORDINARY]) {
+  for (const [name, html] of [...ORDINARY, ...ORD, ...OWN_ORDINARY, ...ORDINARY_ROUND11]) {
     const { missing } = await page.evaluate((h) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.compare(h), html);
     if (!missing.length) continue;
     if (NAMED_LOSSES.has(name)) named.push(`${name}: ${missing.join(", ")}`);
@@ -836,10 +836,12 @@ test("random mails of random markup and layout: no two letters a person reads tu
     const upper = shuffle("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
     const hebrew = shuffle("\u05D0\u05D1\u05D2\u05D3\u05D4\u05D5\u05D6\u05D7\u05D8\u05D9\u05DB\u05DC\u05DE\u05E0\u05E1\u05E2\u05E4\u05E6\u05E7\u05E8\u05E9\u05EA");
     const arabic = shuffle("\u0627\u0628\u062A\u062B\u062C\u062D\u062E\u062F\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637\u0638\u0639\u063A\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064A");
-    const marked = [...upper, ...hebrew, ...arabic].join("");
+    // Digits too, each once (review B7-13, rule 5): numbers apart by drawn characters under every way of turning them.
+    const digits = shuffle("0123456789");
+    const marked = [...upper, ...hebrew, ...arabic, ...digits].join("");
     const take = () => {
-      const pool = [upper, hebrew, arabic, ["a", "e", "o", "s", "t"]][rand(rand(2) ? 4 : 1)]!;
-      return pool === upper || pool === hebrew || pool === arabic ? (pool.pop() ?? "x") : pool[rand(pool.length)]!;
+      const pool = [upper, hebrew, arabic, ["a", "e", "o", "s", "t"], digits][rand(rand(2) ? 5 : 1)]!;
+      return pool === upper || pool === hebrew || pool === arabic || pool === digits ? (pool.pop() ?? "x") : pool[rand(pool.length)]!;
     };
     const wrap = (ch: string) => {
       switch (rand(10)) {
@@ -859,9 +861,20 @@ test("random mails of random markup and layout: no two letters a person reads tu
     const words = Array.from({ length: 2 + rand(5) }, () => {
       let w = rand(4) === 0 ? CONTROLS[rand(CONTROLS.length)]! : "";
       const length = 1 + rand(6);
-      // A stair now and then (review B7-12, S-2): each letter of the word an inline block lower than the one before.
+      // A stair now and then (review B7-12, S-2; review B7-13, rule 5): each letter of the word lower than the one before —
+      // an inline box moved down by padding, a margin or a border, or a line height growing under `vertical-align: top`.
       const stair = rand(5) === 0 ? [6, 10, 12, 16][rand(4)]! : 0;
-      const letter = (k: number) => (stair ? `<span style="display:inline-block;vertical-align:top;padding-top:${k * stair}px">${take()}</span>` : wrap(take()));
+      const how = rand(5);
+      const box = ["inline-block", "inline-flex", "inline-table"][rand(3)]!;
+      const stepped = (k: number) =>
+        how === 0
+          ? `display:${box};vertical-align:top;padding-top:${k * stair}px`
+          : how === 1
+            ? `display:${box};vertical-align:top;margin-top:${k * stair}px`
+            : how === 2
+              ? `display:${box};vertical-align:top;border-top:${k * stair}px solid #ffffff`
+              : `vertical-align:top;line-height:${20 + 2 * k * stair}px`;
+      const letter = (k: number) => (stair ? `<span style="${stepped(k)}">${take()}</span>` : wrap(take()));
       for (let k = 0; k < length; k++) w += (k ? JOINERS[rand(JOINERS.length)]! : "") + letter(k) + (rand(6) === 0 ? CONTROLS[rand(CONTROLS.length)]! : "");
       return `<span>${w}</span>`;
     });

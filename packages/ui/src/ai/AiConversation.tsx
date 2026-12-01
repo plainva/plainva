@@ -221,11 +221,21 @@ function MailChecking() {
 
 /** Whether a tool's answer since the last question carries Plainva's finding that a mail was too long to check (review B7-8, S-3: the mark, never a search in the text). */
 export function mailTooLongSinceAsked(record: ConversationRecord | null): boolean {
+  return mailFindingSinceAsked(record, "too_long_to_check");
+}
+
+/** Whether a tool's answer since the last question carries Plainva's finding that the check of a mail failed (review B7-13, rule 4). */
+export function mailCheckFailedSinceAsked(record: ConversationRecord | null): boolean {
+  return mailFindingSinceAsked(record, "check_failed");
+}
+
+/** Whether a tool's answer since the last question carries this finding of Plainva's — by its mark, never by a search in the text. */
+function mailFindingSinceAsked(record: ConversationRecord | null, finding: "too_long_to_check" | "check_failed"): boolean {
   if (!record) return false;
   const turns = record.conversation.turns;
   let last = turns.length - 1;
   while (last >= 0 && !(turns[last]!.role === "user" && turns[last]!.parts.some((part) => part.type === "text" && !("context" in part && part.context)))) last--;
-  return turns.slice(Math.max(0, last)).some((turn) => turn.parts.some((part) => part.type === "tool_result" && part.finding === "too_long_to_check"));
+  return turns.slice(Math.max(0, last)).some((turn) => turn.parts.some((part) => part.type === "tool_result" && part.finding === finding));
 }
 
 export function AiWorkingLine({ here }: { here: boolean }) {
@@ -995,6 +1005,12 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
         {!live && mailTooLongSinceAsked(active) && (
           <p className="pv-ai-overview-hint" role="status" data-testid="ai-mail-too-long">
             {t("ai.mail.tooLongToCheck")}
+          </p>
+        )}
+        {/* The check of a mail failed (review B7-13, rule 4): the assistant read none of it, and it is said as a failure of the check. */}
+        {!live && mailCheckFailedSinceAsked(active) && (
+          <p className="pv-ai-overview-hint" role="status" data-testid="ai-mail-check-failed">
+            {t("ai.mail.checkFailed")}
           </p>
         )}
         {/* A skill reads its instructions before anything goes (Befunde 06.11., B6): the conversation says it is on its way. */}

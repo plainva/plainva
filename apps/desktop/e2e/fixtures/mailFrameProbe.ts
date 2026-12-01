@@ -1,7 +1,7 @@
 import { readableBody, readableBodyInEngine } from "../../../../packages/ui/src/ai/quarantineText";
 import { applyFrameFit } from "../../../../packages/ui/src/mail/frameFit";
 import { buildMailFrameDoc, sanitizeEmailHtml } from "../../../../packages/ui/src/mail/mailSanitize";
-import { noteMailReaderWidth } from "../../../../packages/ui/src/mail/engineVisibility";
+import { noteMailReaderWidth } from "../../../../packages/ui/src/mail/engineShared";
 import { enginePasses, forgetCheckedMail, lastPassSteps, passTrace, resetPassTrace, setEngineBudgetForTests, setWordWiseForTests } from "../../../../packages/ui/src/mail/engineTestHooks";
 import { mailBodyView } from "../../../../packages/ui/src/mail/messageText";
 import { judgeSecret, judgeWords, turnedPairs, type SecretSeen, type TurnedPair, type WordSeen } from "./screenJudge";

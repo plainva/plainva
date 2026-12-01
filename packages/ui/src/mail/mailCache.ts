@@ -1,6 +1,7 @@
 import type { IDatabaseAdapter } from "@plainva/core";
 import type { MailEnvelope, MailMessage } from "./types";
 import { formatMessageIds, threadFields } from "./threading";
+import { shownEnvelope, shownMessage } from "./shownMail";
 
 /**
  * Offline reading for mail (mail feinplan, cache stage; lifted to the shared
@@ -276,7 +277,8 @@ export async function cachedEnvelopes(
      WHERE account = ? AND mailbox = ? ORDER BY date_ts DESC LIMIT ?`,
     [account, mailbox, limit]
   );
-  return rows.map((r) => ({
+  // A copy written before the text was shown without what steers direction reads as it is shown now (S-3, `shownMail.ts`).
+  return rows.map((r) => shownEnvelope({
     id: r.id,
     subject: r.subject,
     from: r.sender,
@@ -327,7 +329,7 @@ export async function cachedMessage(
   try {
     const stored = JSON.parse(rows[0].payload) as Partial<StoredBody> | null;
     // Another form - an older reader's reading - is a miss like a corrupt row.
-    return stored?.format === MAIL_BODY_FORMAT && stored.message ? stored.message : null;
+    return stored?.format === MAIL_BODY_FORMAT && stored.message ? shownMessage(stored.message) : null;
   } catch {
     return null; // a corrupt row is a cache miss, never an error
   }

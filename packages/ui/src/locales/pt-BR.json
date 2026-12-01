@@ -823,7 +823,8 @@
         "deny": "Não permitir"
       },
       "checking": "Verificando quais palavras da mensagem você vê…",
-      "tooLongToCheck": "Esta mensagem é longa demais para verificar a tempo quais palavras dela você vê, então o assistente não leu nada do texto dela. Você pode lê-la no leitor de e-mail."
+      "tooLongToCheck": "Esta mensagem é longa demais para verificar a tempo quais palavras dela você vê, então o assistente não leu nada do texto dela. Você pode lê-la no leitor de e-mail.",
+      "checkFailed": "O Plainva não conseguiu concluir a verificação de quais palavras desta mensagem você vê, então o assistente não leu nada do texto dela. O erro foi registrado no diagnóstico (Sobre e diagnóstico). Você pode ler a mensagem no leitor de e-mail."
     },
     "reading": {
       "searches_one": "{{count}} pesquisa no e-mail",

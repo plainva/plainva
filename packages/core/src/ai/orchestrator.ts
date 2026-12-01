@@ -79,7 +79,7 @@ export interface ToolOutcome {
 }
 
 /** What Plainva found about a mail it was asked to read: too long to check in time, or not displayable safely. */
-export type ToolFinding = "too_long_to_check" | "unreadable";
+export type ToolFinding = "too_long_to_check" | "check_failed" | "unreadable";
 
 export interface ToolExecutor {
   execute(tool: ToolManifest, args: unknown, call: ToolCallPart, signal?: AbortSignal): Promise<ToolOutcome>;

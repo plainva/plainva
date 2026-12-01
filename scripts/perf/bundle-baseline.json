@@ -26,6 +26,30 @@
         "desktop": "pass",
         "mobile": "pass"
       }
+    },
+    {
+      "module": "packages/ui/src/mail/engineVisibility.ts",
+      "why": "the mail engine pass is the assistant's alone and loads with it (review B7-13, rule 6)",
+      "expected": {
+        "desktop": "pass",
+        "mobile": "pass"
+      }
+    },
+    {
+      "module": "packages/ui/src/mail/screenOrder.ts",
+      "why": "the mail engine pass is the assistant's alone and loads with it (review B7-13, rule 6)",
+      "expected": {
+        "desktop": "pass",
+        "mobile": "pass"
+      }
+    },
+    {
+      "module": "packages/ui/src/mail/bidiClasses.ts",
+      "why": "the mail engine pass is the assistant's alone and loads with it (review B7-13, rule 6)",
+      "expected": {
+        "desktop": "pass",
+        "mobile": "pass"
+      }
     }
   ],
   "shells": {

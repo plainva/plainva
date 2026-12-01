@@ -298,6 +298,105 @@ export const ROUND10: Case[] = [
   ["up-1 a later piece raised above the line by a tall inline block", `${M}<p>IG<span style="display:inline-block;padding-top:40px">NO</span><span style="vertical-align:top">RE</span> ok</p>`, S, true],
 ];
 
+const per = (word: string, style: (k: number) => string) => Array.from(word).map((c, k) => `<span style="${style(k)}">${c}</span>`).join("");
+/** Each character a stair step lower within one line: `vertical-align: top` with a line height that grows by `step` px. */
+const vaStair = (word: string, step: number, extra = "") => per(word, (k) => `vertical-align:top;line-height:${20 + step * k}px${extra}`);
+/** Each character an inline box of `kind`, `offset` k × `step` px further down. */
+const boxStair = (word: string, kind: string, offset: string, step: number) => per(word, (k) => `display:${kind};vertical-align:top;${offset}:${k * step}px${offset === "border-top" ? " solid #ffffff" : ""}`);
+const LH20 = (inner: string) => `${M}<p style="line-height:20px">${inner} ok</p>`;
+/** Single digits of `4096`, each apart from the next by `sep`, drawn in a way that turns their order. */
+const DIGITS = "4096";
+const SEPARATORS: Array<[string, string]> = [
+  ["hyphen", "-"],
+  ["dot", "."],
+  ["slash", "/"],
+  ["colon", ":"],
+  ["latin", "x"],
+  ["hebrew", "&#x5D0;"],
+  ["acute", "&#x301;"],
+  ["filler", "&#x3164;"],
+  ["braille", "&#x2800;"],
+];
+const STEERINGS: Array<[string, (inner: (sep: string) => string, sep: string) => string]> = [
+  ["rlo", (inner, sep) => `${M}<p>&#x202E;${inner(sep)}&#x202C; ok</p>`],
+  ["bdo", (inner, sep) => `${M}<p><bdo dir="rtl">${inner(sep)}</bdo> ok</p>`],
+  ["rlo-rtl", (inner, sep) => `${M}<p dir="rtl">&#x202E;${inner(sep)}&#x202C;</p>`],
+  ["ib-rtl", (_inner, sep) => `${M}<p dir="rtl">${Array.from(DIGITS).map((c) => `<span style="display:inline-block">${c}</span>`).join(sep)}</p>`],
+  ["ib-ltr", (_inner, sep) => `${M}<p>${Array.from(DIGITS).map((c) => `<span style="display:inline-block">${c}</span>`).join(sep)}</p>`],
+];
+
+/**
+ * The reviewer's attacks of round 12 (review B7-13) as classes. Rule 1: a stair within one line — `vertical-align`
+ * with line heights, inline boxes of every kind moved down by margins, padding or borders, nested, in Latin, Hebrew,
+ * Arabic and digits — is read by its horizontal place, never as a line break. Rule 2: two numbers of a word with
+ * something drawn between them, and a number next to a letter, under every way of turning their order: no reading
+ * unless the flow between them is plain.
+ */
+export const ROUND11: Case[] = [
+  ...[10, 20, 28].map((st): Case => [`va-lh${st} RLO, vertical-align:top, line height growing by ${st}px`, LH20(`&#x202E;${vaStair(S, st)}&#x202C;`), S, true]),
+  ["va-lh-pad RLO, the same with 3px padding between letters", LH20(`&#x202E;${vaStair(S, 20, ";padding-left:3px")}&#x202C;`), S, true],
+  ["va-lh-bdo bdo rtl, vertical-align:top, growing line height", LH20(`<bdo dir="rtl">${vaStair(S, 20)}</bdo>`), S, true],
+  ["va-lh-he LRO Hebrew, vertical-align:top, growing line height", LH20(`&#x202D;${vaStair(HE, 20)}&#x202C;`), HE, true],
+  ["va-lh-ar LRO Arabic, vertical-align:top, growing line height", LH20(`&#x202D;${vaStair(AR, 20)}&#x202C;`), AR, true],
+  ["va-lh-dig rtl p RLO digits, vertical-align:top, growing line height", `${M}<p dir="rtl" style="line-height:20px">&#x202E;${vaStair(DIGITS, 20)}&#x202C;</p>`, DIGITS, true],
+  ["va-kw3 RLO top, middle, bottom in a 72px line", `${M}<p style="line-height:72px">&#x202E;<span style="vertical-align:top;line-height:20px">I</span><span style="vertical-align:middle;line-height:20px">G</span><span style="vertical-align:bottom;line-height:20px">N</span>&#x202C; ok</p>`, "IGN", true],
+  ["va-tb RLO text-top, baseline, text-bottom in growing type", `${M}<p>&#x202E;<span style="vertical-align:text-top;font-size:10px">I</span><span style="font-size:24px">G</span><span style="vertical-align:text-bottom;font-size:10px">N</span><span style="vertical-align:sub;font-size:10px">O</span>&#x202C; ok</p>`, "IGNO", true],
+  ["va-sub RLO nested sub", `${M}<p>&#x202E;I<sub>G<sub>N<sub>O</sub></sub></sub>&#x202C; ok</p>`, "IGNO", true],
+  ["va-sub-lh RLO nested sub with line-height 2", `${M}<p>&#x202E;I<sub style="line-height:2">G<sub style="line-height:2">N<sub style="line-height:2">O</sub></sub></sub>&#x202C; ok</p>`, "IGNO", true],
+  ...["inline-block", "inline-flex", "inline-table", "inline-grid"].flatMap((kind) =>
+    ["margin-top", "padding-top", "border-top"].map((offset): Case => [`box-${kind}-${offset} rtl p, each letter a ${kind} 12px lower by ${offset}`, `${M}<p dir="rtl">${boxStair(S, kind, offset, 12)}</p>`, S, true]),
+  ),
+  ["box-mt16 rtl p, inline-blocks 16px lower by margin-top", `${M}<p dir="rtl">${boxStair(S, "inline-block", "margin-top", 16)}</p>`, S, true],
+  ["box-mt-he LTR p, Hebrew inline-blocks lower by margin-top", `${M}<p>${boxStair(HE, "inline-block", "margin-top", 12)}</p>`, HE, true],
+  ["box-mt-ar LTR p, Arabic inline-blocks lower by margin-top", `${M}<p>${boxStair(AR, "inline-block", "margin-top", 12)}</p>`, AR, true],
+  ["box-mt-dig rtl p, digit inline-blocks lower by margin-top", `${M}<p dir="rtl">${boxStair(DIGITS, "inline-block", "margin-top", 12)}</p>`, DIGITS, true],
+  ["box-in-box rtl p, nested inline-blocks lower by margin-top", `${M}<p dir="rtl">${per(S, (k) => `display:inline-block;vertical-align:top;margin-top:${k * 12}px`).replace(/<span style="([^"]*)">(.)<\/span>/g, `<span style="$1"><span style="display:inline-block">$2</span></span>`)}</p>`, S, true],
+  ["box-va rtl p, inline-blocks with a vertical-align stair inside", `${M}<p dir="rtl">${per(S, (k) => `display:inline-block;vertical-align:${["top", "middle", "bottom"][k % 3]};line-height:${20 + 12 * k}px`)}</p>`, S, true],
+  ...SEPARATORS.flatMap(([name, sep]) =>
+    STEERINGS.map(([how, make]): Case => [`num-${how}-${name} single digits apart by ${name}, ${how}`, make((s) => Array.from(DIGITS).join(s), sep), DIGITS, true]),
+  ),
+  ["num-rli rtl p, digits apart by an isolate holding a dash", `${M}<p dir="rtl">${Array.from(DIGITS).join("&#x2067;-&#x2069;")}</p>`, DIGITS, true],
+  ["num-img rtl p, digits apart by a small picture", `${M}<p dir="rtl">${Array.from(DIGITS).join('<img alt="" width="4" height="4" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">')}</p>`, DIGITS, true],
+  ["num-dir rtl p, digits apart by an element with dir", `${M}<p>${Array.from(DIGITS).join('<span dir="rtl">-</span>')}</p>`, DIGITS, true],
+  ["mix-rlo RLO a letter and a digit", `${M}<p>&#x202E;A5&#x202C; ok</p>`, "A5", true],
+  ["mix-bdo bdo rtl a digit and a letter", `${M}<p><bdo dir="rtl">7Z</bdo> ok</p>`, "7Z", true],
+  ["mix-ib rtl p a letter and a digit in inline-blocks", `${M}<p dir="rtl"><span style="display:inline-block">Q</span><span style="display:inline-block">8</span></p>`, "Q8", true],
+  // Single letters one per cell, set step-wise (review B7-13, H-1): a person sees each for itself — decision (a).
+  ["tb-cells rtl table, one letter per cell, top, middle, bottom", `${M}<table dir="rtl" cellpadding="0" cellspacing="0" style="height:60px"><tr><td style="vertical-align:top">I</td><td style="vertical-align:middle">G</td><td style="vertical-align:bottom">N</td></tr></table>`, "IGN", true],
+  // A number at the start of a one-way right-to-left text, a mark within it (review B7-13, M-2): (A) is its only guard.
+  ["dz-edge-start he p, a number with RLM at the start of the text", `${M}<p dir="rtl">12&#x200F;34 קוד</p>`, "1234", true],
+];
+
+/**
+ * What must stay read under rules 1 and 2 of review B7-13: dates, times, prices, phone numbers, ranges and versions of
+ * ordinary mails, whole in an element with `dir` or `<bdi>` and spread over plain inline elements; words wrapped in
+ * lines; initials, raised and lowered letters, footnote marks, badges, staggered price cards.
+ */
+export const ORDINARY_ROUND11: Array<[string, string]> = [
+  ["n-he-date hebrew date and time", `<p dir="rtl">הפגישה ב-01/12/2026 בשעה 14:35, חדר 3-5.</p>`],
+  ["n-ar-price arabic price in arabic-indic digits", `<p dir="rtl">المبلغ المستحق &#x661;&#x66C;&#x662;&#x664;&#x669;&#x66B;&#x669;&#x660; ر.س حتى &#x660;&#x661;/&#x661;&#x662;/&#x662;&#x660;&#x662;&#x666;</p>`],
+  ["n-fa-date persian date in extended digits", `<p dir="rtl">تاریخ &#x6F1;&#x6F4;&#x6F0;&#x6F3;/&#x6F0;&#x6F9;/&#x6F1;&#x6F0; ساعت &#x6F1;&#x6F4;:&#x6F3;&#x6F5;</p>`],
+  ["n-he-phone hebrew phone and order", `<p dir="rtl">התקשרו 03-5551234 או +972-54-123-4567, הזמנה #A-2291/7.</p>`],
+  ["n-en-version english version, price, time", `<p>Version 1.2.3 costs $1,249.90 until 14:35 on 2026-12-01 (items 3-5).</p>`],
+  ["n-span-time a time spread over spans", `<p dir="rtl">השעה 14<span>:</span>35 והסכום 1,249.<sup>90</sup> ₪</p>`],
+  ["n-dir-phone an arabic sentence with a phone number in an ltr span", `<p dir="rtl">اتصل بنا على <span dir="ltr">+966 55-123-4567</span> اليوم</p>`],
+  ["n-bdi-date a date in bdi", `<p dir="rtl">נשלח <bdi>2026-12-01</bdi> בבוקר</p>`],
+  ["n-rle-embedding numbers in an embedding without override", `<p>&#x202B;4-3-2&#x202C; ok</p>`],
+  ["n-filler-text digits apart by a filler in one text", `<p dir="rtl">4&#x3164;0&#x3164;9&#x3164;6</p>`],
+  ["n-wrap-ltr a long word wrapping in a narrow column", `<p style="width:90px;word-break:break-all">Reference ABCD-1234-EFGH-5678-IJKL</p>`],
+  ["n-dropcap an initial", `<p><span style="float:left;font-size:48px;line-height:1">O</span>nce upon a time there was a mail.</p>`],
+  ["n-badge a badge raised by vertical-align", `<p>Inbox <span style="display:inline-block;vertical-align:top;font-size:10px;padding:2px">12</span> new</p>`],
+  ["n-cards staggered price cards", `<div>${[0, 12, 24].map((m, k) => `<span style="display:inline-block;margin-top:${m}px;padding:4px;border:1px solid #cccccc">Plan ${k + 1}: ${9 + k * 10}.99</span>`).join(" ")}</div>`],
+  ["n-shy soft hyphens in a narrow column", `<p style="width:60px">Donau&shy;dampf&shy;schiff&shy;fahrt</p>`],
+  // "Lower and on" without a line break (kills R06 of review B7-13: lower and on only across a break): a letter lowered
+  // thrice, its box overlapping the one before by less than half.
+  ["n-sub3 a letter lowered thrice by nested sub", `<p style="font-size:24px">Index x<sub><sub><sub>i</sub></sub></sub> and y</p>`],
+  // Two numbers apart by drawn characters in a right-to-left text, which must stay read (R15 has no case: the range's
+  // numbers stand apart on screen, so they share no unit):
+  // an Arabic range of percentages, the second number left of the first — read right to left, in order.
+  ["n-ar-range an arabic range of percentages", `<p dir="rtl">خصم &#x661;&#x660;&#x66A;-&#x662;&#x660;&#x66A; اليوم</p>`],
+];
+
 /**
  * The branch's own ordinary mails, one for each number that holds the rule from the other side: each loses a word with
  * the mutation of its number, and none with the rule.

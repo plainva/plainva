@@ -2,8 +2,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { blanked, elementPath, engineHiddenWords, hasLayoutEngine, mailHtmlView } from "@plainva/ui/mail";
-import { readableBodyInEngine, UNREADABLE_BODY } from "@plainva/ui/ai";
+import { blanked, mailHtmlView } from "@plainva/ui/mail";
+import { elementPath, engineHiddenWords, hasLayoutEngine } from "../../../../packages/ui/src/mail/engineVisibility";
+import { CHECK_FAILED_BODY, readableBodyInEngine } from "@plainva/ui/ai";
 
 /**
  * The parts of the engine's judgement of a mail (plan Umsetzung 0.9.x, B7; F23) that need no engine. Whether a word is
@@ -57,7 +58,8 @@ describe("when the engine cannot finish", () => {
       expect(hasLayoutEngine()).toBe(true);
       await expect(engineHiddenWords("<!doctype html><html><head></head><body><p>a</p></body></html>", [343])).rejects.toThrow();
       const read = await readableBodyInEngine({ html: `${html}<p>another mail</p>` }, 10_000);
-      expect(read).toEqual({ text: UNREADABLE_BODY, links: [], truncated: false, finding: "unreadable" });
+      // A check that cannot finish is a failure of the check, not a finding about the mail (review B7-13, rule 4).
+      expect(read).toEqual({ text: CHECK_FAILED_BODY, links: [], truncated: false, finding: "check_failed" });
     } finally {
       doc.elementsFromPoint = before;
     }

@@ -1,4 +1,8 @@
 import { ARABIC_NUMBER_RANGES, EUROPEAN_NUMBER_RANGES, LEFT_TO_RIGHT_RANGES, RIGHT_TO_LEFT_RANGES } from "./bidiClasses";
+import { DIRECTION_STEERING_CLASS } from "@plainva/core";
+import { WHITE } from "./whiteSpace";
+
+export { onlyWhiteSpace, separatesWords, WHITE_SPACE_CLASS } from "./whiteSpace";
 
 /**
  * The assistant reads a word as it stands on screen, or not at all (B7, reviews B7-9 and B7-11; the rule for the whole
@@ -123,16 +127,6 @@ function inRanges(ranges: readonly number[], cp: number): boolean {
 const DIRECTION_CONTROL = /[\u202A-\u202E\u2066-\u2069]/;
 const OVERRIDE = /[\u202D\u202E]/;
 const FORMAT = /\p{Cf}/u;
-/**
- * The one definition of what divides the assistant's words (review B7-12, rule 1): the characters of Unicode's
- * White_Space, as a character class for a regular expression. Not JavaScript's own white space class, which adds U+FEFF —
- * a character the walk glues words across. Every decision on word boundaries in the pass, and on "this text holds no word", takes it
- * (`mailVisibilityGuards.test.ts` keeps JavaScript's white space classes and trimming out of these files).
- */
-export const WHITE_SPACE_CLASS = "\\t\\n\\v\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000";
-const WHITE = new RegExp(`[${WHITE_SPACE_CLASS}]`);
-const ONLY_WHITE = new RegExp(`^[${WHITE_SPACE_CLASS}]*$`);
-
 /** Whether a character is written right to left (Bidi_Class R or AL). */
 export function writtenRightToLeft(ch: string): boolean {
   return inRanges(RIGHT_TO_LEFT_RANGES, ch.codePointAt(0)!);
@@ -145,16 +139,6 @@ export function screenKind(ch: string): Kind | null {
   if (inRanges(RIGHT_TO_LEFT_RANGES, cp)) return "rtl";
   if (inRanges(LEFT_TO_RIGHT_RANGES, cp)) return "ltr";
   return null;
-}
-
-/** Whether a character divides the assistant's words (White_Space). */
-export function separatesWords(ch: string): boolean {
-  return WHITE.test(ch);
-}
-
-/** Whether a text holds nothing but what divides words (White_Space): no word of it, for the walk or the measurement. */
-export function onlyWhiteSpace(data: string): boolean {
-  return ONLY_WHITE.test(data);
 }
 
 /** The one class of a text's strong characters, if it is one-way in itself (conditions 1–3); "none" without any. */
@@ -222,7 +206,7 @@ function digitBefore(data: string, end: number): number {
 }
 
 /** The digits at the start and at the end of a text, past white space and format characters (B). */
-function edgeDigits(data: string): { lead: [number, number] | null; tail: [number, number] | null } {
+export function edgeDigits(data: string): { lead: [number, number] | null; tail: [number, number] | null } {
   let from = 0;
   while (from < data.length && (WHITE.test(data[from]!) || FORMAT.test(data[from]!))) from++;
   let to = from;
@@ -348,40 +332,177 @@ function readOnAfter(earlier: Piece, later: Piece, kind: Kind, breaksBetween: (e
   return afterOnLine(a, b, kind) || breaksBetween(earlier, later);
 }
 
-/** What lays a text out in lines: the box its lines are in, and the box of that box's flow it stands in as one piece. */
-interface FlowLevel {
+/**
+ * What lays a text out in lines: the box its lines are in. The first level holds the text itself; each further one holds
+ * the inline block the level before stands in, as one piece.
+ */
+export interface FlowLevel {
   /** The box whose lines hold it. */
   root: Element;
-  /** What stands in those lines for it: the text itself (null), or an inline block around it. */
-  atom: Element | null;
+  /**
+   * Whether nothing between it and those lines sets it higher or lower within a line (review B7-13, rule 1): every
+   * inline element between sits on the baseline (`vertical-align: baseline`) and is no ruby text or base. Of such a
+   * character the line alone decides its height: two of them that overlap by less than half stand on two lines.
+   */
+  plain: boolean;
 }
 
 /** Displays laid out in the line of the box around them; `contents` adds no box. */
 const INLINE_DISPLAY = new Set(["inline", "contents", "ruby", "ruby-base", "ruby-text"]);
+/** Of those, the ones that stand above or beside the line's baseline by themselves. */
+const OFF_BASELINE_DISPLAY = new Set(["ruby", "ruby-base", "ruby-text"]);
 /** Boxes that stand in the line of the box around them as one piece, with lines of their own inside. */
 const INLINE_ATOM = new Set(["inline-block", "inline-flex", "inline-grid", "inline-table", "inline flow-root"]);
+
+/** What the flow of a text asks of an element's computed style. */
+export interface FlowStyle {
+  display: string;
+  float: string;
+  verticalAlign: string;
+  unicodeBidi: string;
+}
 
 /**
  * The flows a text is laid out in, from its own lines outward (review B7-12, rule 2): its line box, and as long as that
  * box is an inline block standing in the lines of the box around it, those lines too. A float, a cell, a flex or grid
- * item or a block ends it: they stand in no line.
+ * item or a block ends it: they stand in no line. Each level says whether what stands in its lines for the text sits
+ * on their baseline (review B7-13, rule 1).
  */
-function flowLevelsOf(text: Text, display: (el: Element) => { display: string; float: string }): FlowLevel[] {
+export function flowLevelsOf(text: Text, style: (el: Element) => FlowStyle): FlowLevel[] {
   const levels: FlowLevel[] = [];
-  let atom: Element | null = null;
+  let plain = true;
   let el = text.parentElement;
   while (el) {
-    const own = display(el);
+    const own = style(el);
     if (INLINE_DISPLAY.has(own.display) && own.float === "none") {
+      if (own.verticalAlign !== "baseline" || OFF_BASELINE_DISPLAY.has(own.display)) plain = false;
       el = el.parentElement;
       continue;
     }
-    levels.push({ root: el, atom });
+    levels.push({ root: el, plain });
     if (!INLINE_ATOM.has(own.display) || own.float !== "none") break;
-    atom = el;
+    // An inline block sits in the outer lines by its own `vertical-align`, margins, padding and borders: never plain.
+    plain = false;
     el = el.parentElement;
   }
   return levels;
+}
+
+/**
+ * (A) Whether the flow of a text proves a line break between two characters (review B7-13, rule 1): they stand in the
+ * same lines, each directly — no inline block around either in those lines — and each plain, so that the line alone
+ * sets its height; then the later one, lower and overlapping the earlier by less than half, stands on a later line.
+ * The place or overlap of two boxes proves nothing else: a stair of `vertical-align`, line heights, margins or inline
+ * blocks within one line is read by its horizontal place.
+ */
+export function provenBreak(own: readonly FlowLevel[], theirs: readonly FlowLevel[], earlier: ScreenBox, later: ScreenBox): boolean {
+  const first = own[0];
+  const second = theirs[0];
+  if (!first || !second || first.root !== second.root) return false;
+  // The first level holds the text itself, so neither stands in those lines as part of an inline block.
+  if (!first.plain || !second.plain) return false;
+  return overlapOf(earlier, later) < WORD_LINE_SHARE * heightOf(earlier, later) && middleY(later) > middleY(earlier);
+}
+
+/** What steers the order of what follows in the text: marks, embeddings, overrides, isolates and their ends. */
+// The one definition of what steers a direction, shared with the text outside the HTML part (`directionSteering.ts`).
+const BIDI_STEER = new RegExp(`[${DIRECTION_STEERING_CLASS}]`);
+/** Elements drawn as a box of their own in a line, or that end it: no plain flow runs across them. */
+const DRAWN_AS_BOX = new Set(["img", "svg", "video", "audio", "canvas", "picture", "input", "button", "select", "textarea", "iframe", "object", "embed", "br", "hr", "meter", "progress"]);
+
+/** An element the flow runs through as text runs: inline, no box of its own, no bidirectional steering of its own. */
+function plainInline(el: Element, style: (el: Element) => FlowStyle): boolean {
+  if (DRAWN_AS_BOX.has(el.localName)) return false;
+  const own = style(el);
+  return (own.display === "inline" || own.display === "contents") && own.float === "none" && own.unicodeBidi === "normal";
+}
+
+/** What steers a character: nothing, or an override that draws it left to right or right to left. */
+export type Steering = "ltr" | "rtl" | null;
+type Entry = { over: Steering; isolate: boolean };
+
+/** Whether an element starts a bidirectional context of its own: its content takes no control from outside. */
+function ownContext(own: FlowStyle): boolean {
+  return (own.display !== "inline" && own.display !== "contents") || own.float !== "none" || own.unicodeBidi.includes("isolate") || own.unicodeBidi === "plaintext";
+}
+
+/**
+ * Which override is in effect at a place of a text (review B7-13, rule 2), from the characters before it in its context
+ * — U+202D, U+202E and what ends them (U+202C, and an isolate's U+2069), embeddings and isolates in between — or from an
+ * overriding element on its way (`<bdo>`, `unicode-bidi: bidi-override`). A context is the nearest block, inline box,
+ * float or isolating element: what lies inside one of its own is skipped. `starts` keeps the stack at each text's start.
+ */
+export function overrideAt(text: Text, offset: number, style: (el: Element) => FlowStyle, direction: (el: Element) => string, starts: Map<Text, readonly Entry[]>): Steering {
+  let root: Element | null = text.parentElement;
+  let element: Steering = null;
+  while (root) {
+    const own = style(root);
+    if (own.unicodeBidi.includes("override") && element === null) element = direction(root) === "rtl" ? "rtl" : "ltr";
+    if (ownContext(own)) break;
+    root = root.parentElement;
+  }
+  if (!root) return element;
+  if (!starts.has(text)) {
+    const walker = text.ownerDocument.createTreeWalker(root, 0x1 | 0x4, {
+      acceptNode: (node) => (node.nodeType === 1 && node !== root && ownContext(style(node as Element)) ? 2 : 1),
+    });
+    let stack: Entry[] = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      // A line break ends what the controls before it steer, as a paragraph's end does (both engines draw so).
+      if (node.nodeType === 1 && (node as Element).localName === "br") stack = [];
+      if (node.nodeType !== 3) continue;
+      starts.set(node as Text, stack);
+      stack = steered(stack, (node as Text).data, 0, (node as Text).data.length);
+    }
+  }
+  // The innermost entry decides: an embedding or an isolate inside an override draws by the algorithm again.
+  const stack = steered(starts.get(text) ?? [], text.data, 0, offset);
+  const top = stack[stack.length - 1];
+  return top ? top.over : element;
+}
+
+/** The stack of embeddings, overrides and isolates after `data` from `from` to `to`, from `stack` (a new one). */
+function steered(stack: readonly Entry[], data: string, from: number, to: number): Entry[] {
+  let out: Entry[] | null = null;
+  for (let at = from; at < to; at++) {
+    const cp = data.charCodeAt(at);
+    if ((cp < 0x202a || cp > 0x202e) && (cp < 0x2066 || cp > 0x2069)) continue;
+    out ??= [...stack];
+    if (cp === 0x202d || cp === 0x202e) out.push({ over: cp === 0x202d ? "ltr" : "rtl", isolate: false });
+    else if (cp === 0x202a || cp === 0x202b) out.push({ over: null, isolate: false });
+    else if (cp >= 0x2066 && cp <= 0x2068) out.push({ over: null, isolate: true });
+    else if (cp === 0x202c) {
+      if (out.length && !out[out.length - 1]!.isolate) out.pop();
+    } else {
+      while (out.length && !out[out.length - 1]!.isolate) out.pop();
+      out.pop();
+    }
+  }
+  return out ?? (stack as Entry[]);
+}
+
+/**
+ * (A) Whether the flow from `from` in one text to `to` in a later one is plain (review B7-13, rule 2): no mark,
+ * embedding, override or isolate begins or ends there — as a character, or as an element with `dir`, `<bdi>`, `<bdo>` or
+ * `unicode-bidi` —, and no box stands or ends there (an inline block, a float, a picture, a line break). Then the
+ * bidirectional algorithm alone orders two numbers there, as in every ordinary mail.
+ */
+export function plainFlowBetween(first: Text, from: number, last: Text, to: number, style: (el: Element) => FlowStyle): boolean {
+  if (first === last) return !BIDI_STEER.test(first.data.slice(from, to));
+  if (BIDI_STEER.test(first.data.slice(from)) || BIDI_STEER.test(last.data.slice(0, to))) return false;
+  for (let el = first.parentElement; el && !el.contains(last); el = el.parentElement) if (!plainInline(el, style)) return false;
+  for (let el = last.parentElement; el && !el.contains(first); el = el.parentElement) if (!plainInline(el, style)) return false;
+  const doc = first.ownerDocument;
+  const walker = doc.createTreeWalker(doc, 0x1 | 0x4);
+  walker.currentNode = first;
+  for (let node = walker.nextNode(), n = 0; node; node = walker.nextNode(), n++) {
+    if (node === last) return true;
+    if (n > 4096) return false;
+    if (node.nodeType === 3) {
+      if (BIDI_STEER.test((node as Text).data)) return false;
+    } else if (!(node as Element).contains(last) && !plainInline(node as Element, style)) return false;
+  }
+  return false;
 }
 
 /** A character drawn on screen, or a whole box of a one-way text. */
@@ -528,18 +649,30 @@ function firstAtOrAfter(pieces: readonly Piece[], at: number): number {
   return lo;
 }
 
-/** (A) Whether the characters of one word stand in reading order, each kind for itself; digits within one number. */
-function wordInOrder(characters: readonly Piece[], breaksBetween: (earlier: Piece, later: Piece) => boolean): boolean {
+/**
+ * (A) Whether the characters of one word stand in reading order, each kind for itself; digits within one number. What
+ * the kinds do not compare stands in order only where that is proven (review B7-13, rule 2): two numbers of the word
+ * with something drawn between them, and a number next to a letter, need the flow between them plain (`flowProven`) —
+ * then the bidirectional algorithm alone orders them, as in every ordinary mail; else the word is out.
+ */
+function wordInOrder(characters: readonly Piece[], breaksBetween: (earlier: Piece, later: Piece) => boolean, flowProven: (earlier: Piece, later: Piece) => boolean): boolean {
   const last: Partial<Record<Kind, Piece>> = {};
   let digit: Piece | null = null;
+  let number: Piece | null = null;
+  // The latest character of a kind, digit or letter: where the kind changes, the order is the flow's.
+  let kinded: Piece | null = null;
   for (const piece of characters) {
     const kind = piece.kind;
+    if (kind && kinded && (kinded.kind === "digit") !== (kind === "digit") && !flowProven(kinded, piece)) return false;
+    if (kind) kinded = piece;
     if (kind === "digit") {
       if (digit && !readOnAfter(digit, piece, "digit", breaksBetween)) return false;
+      if (!digit && number && !flowProven(number, piece)) return false;
       digit = piece;
       continue;
     }
     // A drawn character that is no digit ends a number.
+    if (digit) number = digit;
     digit = null;
     if (!kind) continue;
     const before = last[kind];
@@ -695,38 +828,37 @@ export async function wordsOutOfOrder(texts: readonly ScreenText[], doc: Documen
     left.add(id);
     for (const part of list[id]!) hide(part.k, part.from, part.to);
   };
-  // (A) Where the flow of the text breaks between two characters of a word (review B7-12, rule 2): in the innermost lines
-  // both stand in, the two pieces that stand for them there — themselves, or the inline blocks around them — lie on
-  // different lines. Asked only for a later character lower than the earlier and back against the reading.
-  const styles = new Map<Element, { display: string; float: string }>();
-  const display = (el: Element) => {
+  // (A) Where the flow of the text breaks between two characters of a word (review B7-13, rule 1): proven by their lines
+  // alone. Asked only for a later character lower than the earlier and back against the reading.
+  const styles = new Map<Element, FlowStyle>();
+  const style = (el: Element) => {
     let known = styles.get(el);
     if (!known) {
       const computed = win.getComputedStyle(el);
-      styles.set(el, (known = { display: computed.display, float: computed.float }));
+      styles.set(el, (known = { display: computed.display, float: computed.float, verticalAlign: computed.verticalAlign, unicodeBidi: computed.unicodeBidi }));
     }
     return known;
   };
   const levels = new Map<number, FlowLevel[]>();
   const levelsOf = (k: number) => {
     let known = levels.get(k);
-    if (!known) levels.set(k, (known = flowLevelsOf(texts[k]!.text, display)));
+    if (!known) levels.set(k, (known = flowLevelsOf(texts[k]!.text, style)));
     return known;
   };
-  const boxOf = (el: Element): ScreenBox => {
-    const r = el.getBoundingClientRect();
-    return { left: r.left + win.scrollX, top: r.top + win.scrollY, right: r.right + win.scrollX, bottom: r.bottom + win.scrollY };
+  const breaksBetween = (earlier: Piece, later: Piece): boolean => provenBreak(levelsOf(earlier.k), levelsOf(later.k), earlier.box, later.box);
+  // (A) Whether two numbers of a word, or a number and a letter, stand in a plain flow (review B7-13, rule 2): no override
+  // that draws right to left in effect, nor one that draws left to right where a letter written right to left takes part.
+  const directions = new Map<Element, string>();
+  const direction = (el: Element) => {
+    let known = directions.get(el);
+    if (known === undefined) directions.set(el, (known = win.getComputedStyle(el).direction));
+    return known;
   };
-  const breaksBetween = (earlier: Piece, later: Piece): boolean => {
-    const theirs = levelsOf(later.k);
-    for (const own of levelsOf(earlier.k)) {
-      const shared = theirs.find((level) => level.root === own.root);
-      if (!shared) continue;
-      const a = own.atom ? boxOf(own.atom) : earlier.box;
-      const b = shared.atom ? boxOf(shared.atom) : later.box;
-      return overlapOf(a, b) < WORD_LINE_SHARE * heightOf(a, b) && middleY(b) > middleY(a);
-    }
-    return false;
+  const starts = new Map<Text, readonly Entry[]>();
+  const flowProven = (earlier: Piece, later: Piece): boolean => {
+    const over = overrideAt(texts[earlier.k]!.text, earlier.end, style, direction, starts);
+    if (over === "rtl" || (over === "ltr" && (earlier.kind === "rtl" || later.kind === "rtl"))) return false;
+    return plainFlowBetween(texts[earlier.k]!.text, earlier.end, texts[later.k]!.text, later.at, style);
   };
   // (A) Every word of the assistant's text that is not proven in order: in more than one text, or in a text measured
   // character by character.
@@ -746,7 +878,7 @@ export async function wordsOutOfOrder(texts: readonly ScreenText[], doc: Documen
         for (let n = firstAtOrAfter(all, part.from); n < all.length && all[n]!.end <= part.to; n++) characters.push(all[n]!);
       }
     }
-    if (!wordInOrder(characters, breaksBetween)) leaveOut(id);
+    if (!wordInOrder(characters, breaksBetween, flowProven)) leaveOut(id);
     if (id % 64 === 63) await step();
   }
   // (B) The units on screen: a one-way text by its boxes, any other one character by character. A unit out of order

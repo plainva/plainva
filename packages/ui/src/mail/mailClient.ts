@@ -11,6 +11,7 @@ import type {
   RawImapEnvelope,
 } from "./types";
 import { threadFields } from "./threading";
+import { shownEnvelope, shownEnvelopePage, shownMessage } from "./shownMail";
 import { base64Bytes, decodeHeaderBlock, decodeWords, headerAddresses, parseHeaders, previewFromBodyPrefix } from "./net/mime";
 import { MAIL_BULK_LIMIT, type MailBulkAction, type MailBulkResult } from "./bulkActions";
 import { readVacation, vacationSupport, writeVacation, type VacationState } from "./vacation";
@@ -85,7 +86,8 @@ export async function listEnvelopes(
   // The mailbox answered: from now on it is a working account on every device,
   // never an entry a failed setup left behind (finding 2026-09-24).
   void markMailAccountFetched(vaultPath, account);
-  return page;
+  // Shown and read the same way, without what steers direction (S-3, `shownMail.ts`).
+  return shownEnvelopePage(page);
 }
 
 /**
@@ -155,9 +157,9 @@ export function openingLine(headBase64: string, bodyBase64: string): string {
 }
 
 export async function fetchMessage(vaultPath: string, account: MailAccountConfig, mailbox: string, id: string): Promise<MailMessage> {
-  if (mailAccountKind(account) === "microsoft") return graphFetchMessage(vaultPath, account, mailbox, id);
+  if (mailAccountKind(account) === "microsoft") return shownMessage(await graphFetchMessage(vaultPath, account, mailbox, id));
   const { headLines, ...m } = await withMailCredentials(vaultPath, account, credential => mailTransport().fetchMessage(credential, { mailbox, uid: Number(id) }));
-  return { ...m, ...headAsThePhoneReadsIt(headLines, m), id: String(m.uid) };
+  return shownMessage({ ...m, ...headAsThePhoneReadsIt(headLines, m), id: String(m.uid) });
 }
 
 /** Raw RFC822 bytes, base64 (the ".eml beilegen" capture). */
@@ -360,9 +362,9 @@ export async function setMailRules(
 
 /** Server-side flagged filter (not limited to the currently loaded page). */
 export async function listFlaggedEnvelopes(vaultPath: string, account: MailAccountConfig, mailbox: string): Promise<MailEnvelope[]> {
-  if (mailAccountKind(account) === "microsoft") return graphListFlaggedEnvelopes(vaultPath, account, mailbox);
+  if (mailAccountKind(account) === "microsoft") return (await graphListFlaggedEnvelopes(vaultPath, account, mailbox)).map(shownEnvelope);
   const page = await withMailCredentials(vaultPath, account, credential => mailTransport().listFlaggedEnvelopes(credential, { mailbox, limit: 200 }));
-  return page.map(toEnvelope);
+  return page.map(toEnvelope).map(shownEnvelope);
 }
 
 /** Moves a message to another mailbox (move, or delete = move to Trash). */
@@ -379,7 +381,7 @@ export async function searchEnvelopes(
   mailbox: string,
   query: string
 ): Promise<MailEnvelope[]> {
-  if (mailAccountKind(account) === "microsoft") return graphSearchEnvelopes(vaultPath, account, mailbox, query);
+  if (mailAccountKind(account) === "microsoft") return (await graphSearchEnvelopes(vaultPath, account, mailbox, query)).map(shownEnvelope);
   const page = await withMailCredentials(vaultPath, account, credential => mailTransport().searchEnvelopes(credential, { mailbox, query, limit: 200 }));
-  return page.map(toEnvelope);
+  return page.map(toEnvelope).map(shownEnvelope);
 }

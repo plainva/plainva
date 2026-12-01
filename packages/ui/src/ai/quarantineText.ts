@@ -1,6 +1,7 @@
 import { checkWebUrl, webAddressesIn } from "@plainva/core/ai";
 import { mailBodyView } from "../mail/messageText";
-import { EngineBudgetError } from "../mail/engineVisibility";
+import { EngineBudgetError } from "../mail/engineShared";
+import { reportBackground } from "../services/backgroundErrors";
 
 /**
  * A stranger's text as a reader in quarantine takes it (plan KI-Harness
@@ -16,7 +17,7 @@ export interface ReadableBody {
   /** The text is the beginning of something longer. */
   truncated: boolean;
   /** Plainva's own finding instead of the content (B7, review B7-8, S-3): `text` is then the fixed sentence for the model. */
-  finding?: "too_long_to_check" | "unreadable";
+  finding?: "too_long_to_check" | "check_failed" | "unreadable";
 }
 
 const LINKS_MAX = 60;
@@ -73,6 +74,13 @@ export const UNREADABLE_BODY = "[Plainva could not display this message safely a
 export const TOO_LONG_TO_CHECK_BODY = "[This message is too long for Plainva to check in time which of its words the reader shows, so none of its content is given here. The person can read it in the mail reader.]";
 
 /**
+ * What the assistant reads of a message whose check failed (review B7-13, rule 4): the check broke, nothing is known
+ * about the message. Nothing of its content is given; the person reads it in the mail reader, and the failure goes into
+ * the diagnostics.
+ */
+export const CHECK_FAILED_BODY = "[Plainva's check of which words of this message the reader shows failed, so none of its content is given here. This says nothing about the message itself; the person can read it in the mail reader.]";
+
+/**
  * `readableBody`, with what the reader shows judged by the engine of this device too (plan Umsetzung 0.9.x, B7;
  * F23): words that only the place of other boxes hides — run out of their box and painted over, or off the frame's
  * edge — are not read. What the assistant reads of a mail comes from here.
@@ -89,10 +97,11 @@ export async function readableBodyInEngine(input: { html?: string | null; text?:
     // Stopped by the person (B7): nothing is read, and the stop goes on to the run.
     if (signal?.aborted) throw error;
     // The engine could not say what the reader shows (B7, review): nothing of it is read — never the walk's reading in
-    // its stead. A mail too long to check in time is said as that, not as one that cannot be shown safely.
-    return error instanceof EngineBudgetError
-      ? { text: TOO_LONG_TO_CHECK_BODY, links: [], truncated: false, finding: "too_long_to_check" }
-      : { text: UNREADABLE_BODY, links: [], truncated: false, finding: "unreadable" };
+    // its stead. A mail too long to check in time is said as that; a check that broke (it threw, or its part did not
+    // load) is said as a failure of the check, not as a finding about the mail, and is reported (review B7-13, rule 4).
+    if (error instanceof EngineBudgetError) return { text: TOO_LONG_TO_CHECK_BODY, links: [], truncated: false, finding: "too_long_to_check" };
+    reportBackground("ai:mail-check", error);
+    return { text: CHECK_FAILED_BODY, links: [], truncated: false, finding: "check_failed" };
   }
   const body = cut(shown.text.trim(), max);
   return { text: body.text, links: checkedLinks(shown.links), truncated: body.truncated };

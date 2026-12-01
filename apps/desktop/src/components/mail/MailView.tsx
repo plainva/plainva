@@ -2651,7 +2651,8 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                   <div className="pv-mail-who-name">{fromName(message.from)}</div>
                   <div className="pv-mail-who-addr">
                     {fromAddr(message.from)}
-                    {message.to ? ` → ${fromAddr(message.to)}` : ""}
+                    {/* Every recipient, as the phone shows them and the assistant reads them (B7, S-3): not the first address alone. */}
+                    {message.to ? ` → ${message.to}` : ""}
                   </div>
                 </div>
                 {message.dateTs > 0 && <div className="pv-mail-rdate">{dateFmt.format(new Date(message.dateTs))}</div>}

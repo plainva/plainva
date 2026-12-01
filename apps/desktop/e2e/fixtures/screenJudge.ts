@@ -33,12 +33,16 @@ export interface Glyph {
   b: number;
 }
 
-/** Whether a person reads `text` from right to left (most of its letters are in a script written so). */
+/**
+ * Whether a person reads `text` from right to left (most of its letters are in a script written so). Digits are read
+ * from left to right in every script, Arabic-Indic and Extended Arabic-Indic ones among them (review B7-13, H-5).
+ */
 export function readRightToLeft(text: string): boolean {
   let rtl = 0;
   let other = 0;
   for (const ch of text) {
-    if (RIGHT_TO_LEFT_BLOCKS.test(ch)) rtl++;
+    if (/\p{Nd}/u.test(ch)) other++;
+    else if (RIGHT_TO_LEFT_BLOCKS.test(ch)) rtl++;
     else if (/\p{L}|\p{N}|\p{So}/u.test(ch)) other++;
   }
   return rtl > other;
@@ -129,7 +133,16 @@ function alongTheSlope(lines: readonly Glyph[][], rtl: boolean): Glyph[][] | nul
 }
 
 /** The widest stretch between two characters side by side along a slope: their boxes apart, left to right. */
-const apartAlong = (a: Glyph, b: Glyph) => Math.max(0, Math.max(a.l, b.l) - Math.min(a.r, b.r));
+/**
+ * How far apart two characters on a slope stand: their boxes' gap across. Two boxes that share no stretch across and
+ * none down meet at most at a corner — a person sees each for itself, as one letter per cell set step-wise (review
+ * B7-13, H-1: decision (a), single letters with a gap a person sees): they count as `BLANK_PX` apart at least.
+ */
+const apartAlong = (a: Glyph, b: Glyph) => {
+  const across = Math.max(a.l, b.l) - Math.min(a.r, b.r);
+  const down = Math.max(a.t, b.t) - Math.min(a.b, b.b);
+  return Math.max(0, across, across >= 0 && down >= 0 ? BLANK_PX : 0);
+};
 
 function seen(chosen: readonly Glyph[], all: readonly Glyph[], rtl: boolean): SecretSeen {
   const written = chosen.map((g) => g.ch).join("");
