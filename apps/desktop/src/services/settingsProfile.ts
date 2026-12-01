@@ -128,6 +128,7 @@ import { weekStartKey } from "./weekStartVault";
 import { recoverDesktopAccountRepair, repairDesktopAccounts } from "./accountRepair";
 import { announceVaultFeaturesSaved, FEATURES_SAVED_EVENT } from "./vaultFeaturesRelay";
 import { loadPart } from "@plainva/ui/partLoad";
+import { sidebandLocalState } from "@plainva/core";
 
 // Per-vault store keys, defined locally to avoid pulling the VaultContext module
 // graph into a service (the same decoupling backupPolicy.ts uses). These MUST
@@ -1049,6 +1050,11 @@ class DesktopSidebandRunner implements SettingsSyncRunner {
     }
   }
 
+  /** The fingerprint the worker compares before a cycle on the tag alone (plan L7b). */
+  localState(vault: IVaultAdapter): Promise<string> {
+    return this.steps.localState(vault);
+  }
+
   async run(target: ISyncTarget, vault: IVaultAdapter): Promise<void> {
     if (this.keyfileStep) await this.keyfileStep.run(target, vault);
     // Decided PER CYCLE, not once when the vault opened — the same fix the phone
@@ -1240,6 +1246,8 @@ interface DesktopSidebandSteps {
   profile(raw: IVaultAdapter): Promise<SettingsSyncStep | null>;
   secrets(): Promise<SecretsSyncStep | null>;
   comments(raw: IVaultAdapter): Promise<CommentsSyncStep | null>;
+  /** What the steps would carry from here, without the network or the keychain (plan L7b). */
+  localState(raw: IVaultAdapter): Promise<string>;
 }
 
 /**
@@ -1342,6 +1350,23 @@ function desktopSidebandSteps(vaultPath: string, deviceId: string, context: Desk
           }
         },
       });
+    },
+    async localState(raw: IVaultAdapter): Promise<string> {
+      // Plan L7b: a WebDAV cycle that asks the tag alone runs no sideband, so
+      // the worker compares this fingerprint to learn whether anything of this
+      // device's waits. The profile as it would be exported, every file under
+      // `.plainva/sync/` but the deletion journal and the manifest, and a
+      // requested cleanup. Never the keychain: a password typed for an account that
+      // already exists is the named limit (Performance_Notes, L7b).
+      const store = await getSettingsStore();
+      let profile: Record<string, unknown> | null = null;
+      if (await isSettingsSyncEnabled(vaultPath, store)) {
+        const port = createDesktopProfilePort(vaultPath, context);
+        const values = await port.exportValues();
+        profile = port.normalizeValues?.(values) ?? values;
+      }
+      const legacyCleanup = (await store.get<boolean>(legacyCleanupRequestedKey(vaultPath))) === true;
+      return sidebandLocalState(raw, { profile, requests: { legacyCleanup } });
     },
     async comments(raw: IVaultAdapter): Promise<CommentsSyncStep | null> {
       // Not opt-in, unlike the profile and the secrets: a comment is content

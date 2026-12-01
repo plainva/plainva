@@ -115,6 +115,7 @@ import { accountFieldsHeldBack, fillHeldAccountField, restoreAccountsAfterRebuil
 import { mergePersonalDesignValues } from "@plainva/ui";
 import { mobilePersonalDesign } from "./personalDesign";
 import { loadPart } from "@plainva/ui/partLoad";
+import { sidebandLocalState } from "@plainva/core";
 
 const GUARD_VERSION = 1;
 const KEYFILE_PATH = ".plainva/sync/keyfile.json";
@@ -886,6 +887,11 @@ class MobileSidebandRunner implements SettingsSyncRunner {
     }
   }
 
+  /** The fingerprint the worker compares before a cycle on the tag alone (plan L7b). */
+  localState(vault: IVaultAdapter): Promise<string> {
+    return this.steps.localState(vault);
+  }
+
   async run(target: ISyncTarget, vault: IVaultAdapter): Promise<void> {
     await this.keyfile.run(target, vault);
     // Decided PER CYCLE, not once when the worker was built. It used to be
@@ -1024,6 +1030,8 @@ interface SidebandSteps {
   profile(vault: IVaultAdapter): Promise<SettingsSyncStep | null>;
   secrets(): Promise<SecretsSyncStep | null>;
   comments(vault: IVaultAdapter): Promise<CommentsSyncStep | null>;
+  /** What the steps would carry from here, without the network or the keychain (plan L7b). */
+  localState(vault: IVaultAdapter): Promise<string>;
 }
 
 /**
@@ -1180,6 +1188,23 @@ function sidebandSteps(vault: MobileVault, device: string, memberId: string | nu
           }
         },
       });
+    },
+    async localState(raw: IVaultAdapter): Promise<string> {
+      // Plan L7b, as on the desktop: a WebDAV cycle that asks the tag alone
+      // runs no sideband, so the worker compares this fingerprint to learn
+      // whether anything of this device's waits. The profile as it would be
+      // exported, every file under `.plainva/sync/` but the deletion journal
+      // and the manifest, and a requested cleanup. Never the keychain: a password
+      // typed for an account that already exists is the named limit
+      // (Performance_Notes, L7b).
+      let profile: Record<string, unknown> | null = null;
+      if (await isMobileSettingsSyncEnabled(vaultId)) {
+        const port = createMobileProfilePort(vault, memberId);
+        const values = await port.exportValues();
+        profile = port.normalizeValues?.(values) ?? values;
+      }
+      const legacyCleanup = (await (await settingsStore()).get<boolean>(legacyCleanupRequestedKey(vaultId))) === true;
+      return sidebandLocalState(raw, { profile, requests: { legacyCleanup } });
     },
   };
 }
