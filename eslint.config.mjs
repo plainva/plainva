@@ -99,9 +99,11 @@ const plainvaPlugin = {
         };
         const shownByCall = (node) => {
           // A JSX child, or a value handed to i18next (`t("…", { time: … })`).
+          // A JSX attribute is not shown as such: `initialStartTime={…}` or a
+          // time input's `value` take the machine "HH:mm" on purpose.
           const parent = node.parent;
           if (!parent) return false;
-          if (parent.type === "JSXExpressionContainer") return true;
+          if (parent.type === "JSXExpressionContainer") return parent.parent?.type !== "JSXAttribute";
           if (parent.type === "Property" && parent.value === node && parent.parent.type === "ObjectExpression") {
             const call = parent.parent.parent;
             if (call && call.type === "CallExpression" && call.arguments.includes(parent.parent)) {

@@ -129,6 +129,8 @@ describe("date/time formatter guard", () => {
     expect(await lint(`import { format } from "date-fns";\nexport const a = (d: Date) => format(d, "yyyy-MM-dd");`)).toEqual([]);
     expect(await lint(`import { format } from "date-fns";\nexport const a = (d: Date) => format(d, "HH:mm");`)).toEqual([]);
     expect(await lint(`import { minutesToTime } from "@plainva/ui";\nexport const value = (m: number) => ({ startTime: minutesToTime(m) });`)).toEqual([]);
+    // A machine "HH:mm" handed to a prop (a time input's start value) is no shown text.
+    expect(await lint(`import { minutesToTime } from "@plainva/ui";\nexport const A = ({ m }: { m: number }) => <input type="time" defaultValue={minutesToTime(m)} />;`)).toEqual([]);
     expect(await lint(`export const a = (n: number) => n.toLocaleString("de");`)).toEqual([]);
     expect(await lint(`export const a = (d: Date) => d.toISOString();`)).toEqual([]);
   });
