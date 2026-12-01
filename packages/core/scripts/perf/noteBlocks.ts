@@ -101,6 +101,41 @@ export const REVIEW_BLOCKS: readonly string[] = [
   "1. a\n   > ```\n   > # c [[NotA]]\n   > ```", "> ```\n> # c [[NotA]]", "- > ```\n  > # c [[NotA]]\n  > ```",
 ];
 
+/** A long line without a blank: a picture pasted as a `data:` address. */
+const pasted = (n: number) => `![](data:image/png;base64,${"iVBORw0KGgo".repeat(Math.ceil(n / 11)).slice(0, n)})`;
+
+/**
+ * Forms the reviews read otherwise in pieces or windows (2026-12-01): a heading in a list item, a numbered item or a
+ * footnote with its lines indented below (four blanks or a tab); a long line without a blank in a paragraph, an item
+ * and a quote; definitions with their titles on the next lines in front of a setext heading; a long stretch without a
+ * blank line.
+ */
+export const ROUND_SEVEN_BLOCKS: readonly string[] = [
+  "- ### Standup\n    - talked to [[Alice 7]] about #project7\n    - follow up with [[Bob 7]]",
+  "- ### Standup\n\t- talked to [[Alice 8]] about #project8\n\t- follow up with [[Bob 8]]",
+  "1. # Head [[A]]\n    Text [[B]] #t",
+  "- - # Head\n    Text [[B]]",
+  "10) ## Step [[A]]\n\n    Paragraph [[B]] #t",
+  "[^1]: # Head\n    Text [[B]]",
+  "- ### H\n    | a | b |\n    |---|---|\n    | [[c]] | d |",
+  `para [[A]] ${pasted(3000)} after [[B]]`,
+  `- item [[A]]\n  ${pasted(3000)}\n  after [[B]]`,
+  `> quote [[A]]\n> ${pasted(3000)}\n> after [[B]]`,
+  '[d1]: <D 1.md> "t"\n  E1.md\n  \'title\'\nUse [ref][d1] and [e1] [[L1]]\nSetext [[L2]]\n  ---',
+  Array.from({ length: 60 }, (_, i) => `line ${i} [[N${i}]] #t${i}`).join("\n"),
+  // An item from 2 on right behind a paragraph of an item, a heading behind its marker, an indented paragraph under it.
+  "- list para [[A]]\n10)    ## H [[B]]\n\n    indented para [[C]] #t",
+  "- a\n- ### H ^blk\n    - b [[B]] #t\n\n2) after [[C]]",
+  // Fenced code and HTML blocks whose lines carry more quote markers than the quotes open across them: the markers are
+  // the leaf's text (a note of an HTML block of thousands of `> | a |` lines once ended its reading in front of it, and
+  // the stage regrew one window without end).
+  `<pre>\n${Array.from({ length: 40 }, (_, i) => `  > | ${i} | [[N${i}]] | words |`).join("\n")}\n</pre>`,
+  `\`\`\`\n${Array.from({ length: 40 }, (_, i) => `> > line ${i} [[N${i}]]`).join("\n")}\n\`\`\``,
+  `> <div>\n${Array.from({ length: 30 }, (_, i) => `> > > x ${i} [[N${i}]]`).join("\n")}`,
+  `> ~~~\n${Array.from({ length: 30 }, (_, i) => `> > ${i % 3 ? ">" : ""} y ${i} #t${i}`).join("\n")}\n> ~~~`,
+];
+
+
 export const HEAVY = (k: number): string => Array.from({ length: 60 }, (_, i) => `- item ${k}.${i} **b** _c_ \`d\` [[Other${i}]] <e> &amp; ~~s~~ words #h${i % 4}`).join("\n");
 
 

@@ -671,4 +671,16 @@ describe("unreadLinksTo: what a part not read may name", () => {
       expect(unreadLinksTo(text, whole(text), named("a")), text).toBe(0);
     }
   });
+  it("names an embed as the note read whole names it, and an escaped `!` in front of a wiki link none", () => {
+    expect.hasAssertions();
+    // The resolver reads both alike; what the rename reports and what the note read whole has name the same kind.
+    const kinds = (text: string) => {
+      const found: string[] = [];
+      unreadLinksTo(text, whole(text), (target, type) => (found.push(`${target} ${type}`), false));
+      return found;
+    };
+    expect(kinds("see ![[a]] and [[b]] and \\![[c]]")).toEqual(["a embed", "b wikilink", "c wikilink"]);
+    const read = extractLinksAndTags(parseMarkdownAst("see ![[a]] and [[b]]", { preserveObsidianSyntax: true })).links.map((link) => `${link.target} ${link.type}`);
+    expect(read).toEqual(["a embed", "b wikilink"]);
+  });
 });

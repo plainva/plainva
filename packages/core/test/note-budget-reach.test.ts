@@ -4,6 +4,7 @@ import { parseMarkdownAst } from "../src/markdown-parser.ts";
 import { extractLinksAndTags } from "../src/ast-scanner.ts";
 import { readNoteLinks, renameNoteLinks } from "../src/linkRewrite.ts";
 import { convertWikilinksToMarkdownLinks } from "../src/okf-index.ts";
+import { sweep } from "./sweep.ts";
 
 /**
  * Notes over their budget in which a part read alone does not see a
@@ -86,7 +87,7 @@ function judged(note: string, budget: number) {
 
 for (const [name, { shells, make }] of Object.entries(NOTES)) {
   for (const shell of shells) {
-    it(`${name}, on the ${shell}: no link and no rename the note read whole does not have`, () => {
+    (shell === "desktop" ? sweep : it)(`${name}, on the ${shell}: no link and no rename the note read whole does not have`, () => {
       expect.hasAssertions();
       const note = make(shell);
       const { head, whole, parts } = judged(note, shell === "phone" ? NOTE_BUDGET : DESKTOP_NOTE_BUDGET);

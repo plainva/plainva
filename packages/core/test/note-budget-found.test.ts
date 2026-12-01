@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { afterAll, describe, expect, it } from "vitest";
 import { NOTE_BUDGET, overBudgetInlineRanges, readAsTextParts, setNoteBudget } from "../src/inlineParseBudget.ts";
 import { NOTE_FORMS, readAsItIs } from "../scripts/perf/note-budget.ts";
+import { sweep } from "./sweep.ts";
 
 const CORE = new URL("..", import.meta.url).pathname;
 
@@ -26,7 +27,7 @@ describe("notes the performance workflow's hunt found", () => {
   // note behind them: `:12`, `:27` and `:13` paragraphs of references and blocks of definitions, `gen:382803:4` a
   // definition beside a paragraph of megabytes.
   for (const note of ["gen:936455:12", "gen:936455:27", "gen:936455:13", "gen:382803:4"]) {
-    it(`${note} is read by the phone's index and note source under 128 MB`, () => {
+    (note === "gen:936455:12" ? it : sweep)(`${note} is read by the phone's index and note source under 128 MB`, () => {
       expect.hasAssertions();
       underHeap(note, 0);
     }, 300_000);
@@ -38,7 +39,7 @@ describe("tables of many wiki links a row", () => {
   // twenty columns of one each ran the phone's index and a rename out of 128 MB at the edge of the note's budget. A
   // rename holds more of each link than the index: it is read as well, at the edge and at three times it.
   for (const form of ["tablewiki10", "tablecols20"]) {
-    it(`${form}: at the edge of the note's budget, and at three times it, read by the index, the note source and a rename under 128 MB`, () => {
+    sweep(`${form}: at the edge of the note's budget, and at three times it, read by the index, the note source and a rename under 128 MB`, () => {
       expect.hasAssertions();
       setNoteBudget(NOTE_BUDGET);
       const most = readAsItIs(form);
@@ -49,7 +50,7 @@ describe("tables of many wiki links a row", () => {
   }
   // The note budget's check on the runner (2026-11-30): three wiki links a row at ten times the edge, 344 000 rows read
   // as text. The scan kept every row it weighed for the next, 60 MB, and the index ran out of 128 MB.
-  it("tablewiki: at ten times its edge, read by the index and the note source under 128 MB", () => {
+  sweep("tablewiki: at ten times its edge, read by the index and the note source under 128 MB", () => {
     expect.hasAssertions();
     setNoteBudget(NOTE_BUDGET);
     const most = readAsItIs("tablewiki");

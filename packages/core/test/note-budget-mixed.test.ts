@@ -1,9 +1,10 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect } from "vitest";
 import { DESKTOP_NOTE_BUDGET, NOTE_BUDGET, overBudgetInlineRanges, readAsTextParts, setNoteBudget, type BoundedRange } from "../src/inlineParseBudget.ts";
 import { parseMarkdownAst } from "../src/markdown-parser.ts";
 import { extractLinksAndTags } from "../src/ast-scanner.ts";
 import { readNoteLinks, renameNoteLinks } from "../src/linkRewrite.ts";
 import { analyzeNoteSource } from "../src/noteSource.ts";
+import { sweep } from "./sweep.ts";
 
 /**
  * Every reading of a note over its budget against the same note read whole,
@@ -139,7 +140,7 @@ function facts(note: string) {
 for (const [shell, budget, notes] of [["phone", NOTE_BUDGET, 6], ["desktop", DESKTOP_NOTE_BUDGET, 1]] as const) {
   describe(`a note read in part formatted, in part in pieces, in part not at all, on the ${shell}`, () => {
     for (const unread of [false, true]) {
-      it(`reads as the note read whole outside what it does not read${unread ? " (with a part not read)" : ""}`, () => {
+      sweep(`reads as the note read whole outside what it does not read${unread ? " (with a part not read)" : ""}`, () => {
         expect.hasAssertions();
         for (let seed = 1; seed <= notes; seed++) {
           const note = noteOf(seed + (unread ? 100 : 0), budget, unread);

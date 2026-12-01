@@ -18,6 +18,7 @@ import { unified } from "unified";
 import { within } from "./helpers/timeBudget.js";
 import { shapeTable } from "../scripts/perf/table-budget.ts";
 import { NOTE_FORMS } from "../scripts/perf/note-budget.ts";
+import { sweep } from "./sweep.ts";
 
 const SECONDS = 1000;
 const CORE = new URL("..", import.meta.url).pathname;
@@ -40,7 +41,7 @@ const textsOf = (node: MarkdownTreeNode, into: string[] = []): string[] => {
 };
 
 describe("the note's budget (L14)", () => {
-  it("reads every note under a capped heap, however large: words, lists, many short blocks", () => {
+  sweep("reads every note under a capped heap, however large: words, lists, many short blocks", () => {
     // Each of these ran a parse out of 128 MB with nothing else in the note,
     // on main as well: a paragraph of 1.5 MB of one-letter words (GFM's table
     // parser read the line as a header row, a piece a word), a list of 20 000
@@ -217,7 +218,7 @@ describe("the note's budget (L14)", () => {
     tags: data.tags.map((tag) => `${tag.source} ${tag.name}`).sort(),
   });
 
-  it("lists the links, tags and tasks of random notes over the budget as a parse without the budget does, each link once", () => {
+  sweep("lists the links, tags and tasks of random notes over the budget as a parse without the budget does, each link once", () => {
     for (const seed of [11, 23, 37, 51]) {
       const text = mixedNote(seed, 12_000);
       const ranges = overBudgetInlineRanges(text);
@@ -307,7 +308,7 @@ describe("the note's budget (L14)", () => {
     }
   });
 
-  it("reads every calibrated form of each shell formatted up to no more than main reads under its heap, and no earlier than calibrated", () => {
+  sweep("reads every calibrated form of each shell formatted up to no more than main reads under its heap, and no earlier than calibrated", () => {
     expect.hasAssertions();
     // `noteBudgetShells.json`: per shell, main's limit under the shell's heap and readers per form, and the ratio of the
     // calibration (2026-11-25). Every ratio keeps 1.13 or more (main's limit is known to some 5 to 8 %). At main's limit
@@ -358,7 +359,7 @@ describe("the note's budget (L14)", () => {
     }
   }, 300 * SECONDS);
 
-  it("lists every link of 100 000 items of links and of embeds under 128 MB, and names a paragraph of them unread", () => {
+  sweep("lists every link of 100 000 items of links and of embeds under 128 MB, and names a paragraph of them unread", () => {
     expect.hasAssertions();
     // Twenty-five times the threshold of the forms of links: the blocks read as text are read in pieces by the parser
     // itself (`forEachReadPiece`), each let go before the next, all of them — every link is listed, nothing is

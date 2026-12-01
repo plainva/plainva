@@ -3,6 +3,7 @@ import { lineStartsOf, readNoteBlocks } from "../src/blockStage.ts";
 import { mixedNote, NOTE, READER, rng, windowsAgainstWhole } from "../scripts/perf/blockStageNotes.ts";
 import { NOTE_FORMS } from "../scripts/perf/note-budget.ts";
 import { shapeTable } from "../scripts/perf/table-budget.ts";
+import { sweep } from "./sweep.ts";
 
 /**
  * The block stage reads a note in windows, which it cuts and opens again by
@@ -46,7 +47,7 @@ describe("the block stage: windows against the note read whole", () => {
     return text;
   };
 
-  it("gives them in the product's windows, on the forms of the budget's calibration, and reads every form to its end", () => {
+  sweep("gives them in the product's windows, on the forms of the budget's calibration, and reads every form to its end", () => {
     expect.hasAssertions();
     const found: string[] = [];
     // The product's windows, and windows held to a twentieth of what they may hold: replays then run through many
@@ -54,16 +55,14 @@ describe("the block stage: windows against the note read whole", () => {
     for (const cost of [undefined, 1_600_000]) {
       for (const [form, make] of Object.entries(NOTE_FORMS)) {
         const text = sized(make);
-        const diff = windowsAgainstWhole(text, NOTE, cost === undefined ? {} : { cost });
+        const diff = windowsAgainstWhole(text, NOTE, { cost, mayEnd: NAMED.has(form) });
         if (diff) found.push(`${form} (${cost ?? "product"}): ${diff}`);
-        const readTo = readNoteBlocks(text, lineStartsOf(text), NOTE, cost === undefined ? {} : { cost }).readTo;
-        if (readTo < text.length && !NAMED.has(form)) found.push(`${form} (${cost ?? "product"}): read to ${readTo} of ${text.length}`);
       }
     }
     expect(found).toEqual([]);
   }, 900_000);
 
-  it("reads a line of thousands of words as written, whatever it stands in and however it begins", () => {
+  sweep("reads a line of thousands of words as written, whatever it stands in and however it begins", () => {
     expect.hasAssertions();
     // Under a bound the stage reads the blanks of such a line as `x` (`quietFrom`); the note read in one window without
     // a bound reads them as written. Every start a block hangs on, in every container, and the lines around it.
@@ -192,6 +191,49 @@ describe("the block stage: windows against the note read whole", () => {
     expect(found).toEqual([]);
   }, 300_000);
 
+  it("reads on behind a pasted picture of megabytes, in a paragraph, an item, a quote and the properties", () => {
+    expect.hasAssertions();
+    // The review of 2026-12-01 (S-2): a line without a blank cost 64 bytes a character; a picture of 0.5 MB filled a
+    // window alone, the window found no cut and could not grow, and the rest of the note was not read — on top of the
+    // note, its properties with it. `main` reads such a picture of 58 MB under 128 MB. A character costs what the stage
+    // holds for it, and a window without a cut grows up to what a reading of the note may hold.
+    const picture = (n: number) => `![](data:image/png;base64,${"iVBORw0KGgoAAAANSUhEUgAA".repeat(Math.ceil(n / 24)).slice(0, n)})`;
+    const diary = Array.from({ length: 300 }, (_, i) => `Day ${i}: met [[Person ${i % 40}]] about #day${i % 7}.`).join("\n\n");
+    const found: string[] = [];
+    for (const size of [600_000, 1_500_000, 4_000_000]) {
+      const notes = {
+        paragraph: `# T\n\n${diary}\n\n${picture(size)}\n\n${diary}\n`,
+        item: `# T\n\n${diary}\n\n- ${picture(size)}\n- after [[A]]\n\n${diary}\n`,
+        quote: `# T\n\n${diary}\n\n> ${picture(size)}\n> after [[A]]\n\n${diary}\n`,
+        "under the properties": `---\ntitle: Trip\ntags: [travel]\n---\n${picture(size)}\n\n${diary}\n`,
+        "a property": `---\ntitle: Trip\ncover: "data:image/png;base64,${"A".repeat(size)}"\n---\n\n${diary}\n`,
+      };
+      for (const [where, text] of Object.entries(notes)) {
+        // Each window that meets the picture reads on behind it and cuts there: no window reads it again and grows.
+        const stats = { windows: 0, replays: 0, regrows: 0, rejected: 0, passes: 0, lines: 0, exhausted: 0 };
+        const read = readNoteBlocks(text, lineStartsOf(text), NOTE, { stats });
+        if (read.readTo !== text.length) found.push(`${where}, ${size}: read to ${read.readTo} of ${text.length}`);
+        if (stats.regrows > 0) found.push(`${where}, ${size}: ${stats.regrows} windows grew around the picture`);
+        const diff = windowsAgainstWhole(text, NOTE, {});
+        if (diff) found.push(`${where}, ${size}: ${diff.slice(0, 200)}`);
+      }
+    }
+    expect(found).toEqual([]);
+  }, 300_000);
+
+  it("ends the reading in front of a table's header row of more cells than a reading holds, a named limit", () => {
+    expect.hasAssertions();
+    // The table parser makes a token of every cell of a line it asks to be a header row: a row of `a|` of 0.36 MB ran
+    // one window out of 128 MB (2026-12-01). Its pipes weigh as words; the reading ends in front of such a row, and the
+    // note says the rest is not read. (The note's parse with the note's budget off reads such a row as text up to
+    // 25 MB: a limit of the block stage, named in `Note_Budget_Readings.md`.)
+    const text = `# T\n\npara [[A]]\n\n|${"a|".repeat(250_000)}\n|---|\n\nafter [[B]]\n`;
+    const read = readNoteBlocks(text, lineStartsOf(text), NOTE, {});
+    const row = text.indexOf("|a|");
+    expect(read.readTo).toBeGreaterThan(text.indexOf("para [[A]]"));
+    expect(read.readTo).toBeLessThanOrEqual(row);
+  });
+
   it("reads on behind a line that a reading holds alone and a window of the product's does not", () => {
     expect.hasAssertions();
     // A line of 232 KB of words between short paragraphs and lists (the performance workflow's note `gen:936455:27`):
@@ -204,4 +246,64 @@ describe("the block stage: windows against the note read whole", () => {
       expect(windowsAgainstWhole(text, NOTE, {}), around).toBeNull();
     }
   }, 300_000);
+});
+
+describe("the block stage's bound of work", () => {
+  const rows = (n: number, line: (i: number) => string) => Array.from({ length: n }, (_, i) => line(i)).join("\n");
+  // Fenced code and HTML blocks whose lines carry more quote markers than the quotes open across them: the parser opens
+  // no container in such a leaf, the markers are its text. The note of the hunt (`<pre>` above a quoted table of
+  // thousands of rows, 422 KB) had no line the stage would cut at: its reading ended in front of the HTML block, and
+  // the window, held by what one reading may hold, was grown again and again to the same line — without end
+  // (review of L14, 2026-12-01: the commit's hook ran 95 minutes on it).
+  const CASES: Record<string, string> = {
+    "an HTML block of quoted table rows": `# T\n\n<pre>\n\n* > | a | b | c |\n  > |---|---|---|\n${rows(20_000, (i) => `  > | ${i} | [[n${i}]] | some words |`)}\n\nend [[Last]]\n`,
+    "fenced code of quoted lines": `# T\n\n\`\`\`\n${rows(20_000, (i) => `> > line ${i} [[N${i}]] and some more words`)}\n\`\`\`\n\nend\n`,
+    "an HTML block in a quote, its lines quoted deeper": `# T\n\n> <div>\n${rows(20_000, (i) => `> > > x ${i} [[N${i}]] and some more words`)}\n\nend\n`,
+  };
+  // Each weighs more than one reading may hold (3.5 times a window's most): a window reads none of them whole.
+  const fresh = () => ({ windows: 0, replays: 0, regrows: 0, rejected: 0, passes: 0, lines: 0, exhausted: 0 });
+
+  for (const [name, text] of Object.entries(CASES)) {
+    it(`reads ${name} to its end in windows, as the note read whole, each line a few times`, () => {
+      expect.hasAssertions();
+      const n = lineStartsOf(text).length;
+      for (const [reading, lines] of [[NOTE, 3], [READER, 6]] as const) {
+        const stats = fresh();
+        expect(windowsAgainstWhole(text, reading, { lines, cost: 32_000_000, stats }), `${lines}`).toBeNull();
+        // Counted, not timed: the lines of every window read, each reading counted.
+        expect({ exhausted: stats.exhausted, few: stats.lines <= 16 * (n + lines) }, `${lines}`).toEqual({ exhausted: 0, few: true });
+      }
+    }, 300_000);
+  }
+
+  it("reads the blanks of a line a definition may stand on as written, under a bound as in the note read whole", () => {
+    expect.hasAssertions();
+    // Read as `x`, the blanks of `[d]: [[A]] word …` made a definition of a line that is none — its destination followed
+    // by more than a title —, and the paragraph lost its underline: a heading whole, two paragraphs in windows (seed
+    // 2525, note 301 of the test above). A label may span lines, and the destination stand on the line behind.
+    const words = Array.from({ length: 2_500 }, () => "word").join(" ");
+    const forms = [`[d]: [[A]] ${words}`, `[label\nover]: [[A]] ${words}`, `[d]:\n[[A]] ${words}`, `[d]:\nhttp://x.org ${words}`, `- [d]: x ${words}`, `> [d]: x ${words}`];
+    const found: string[] = [];
+    for (const form of forms) for (const under of ["===", "---"]) for (const lines of [2, 3, 5]) {
+      const text = `# T\n\npara [[P]]\n\n${form}\n${under}\n\nafter [[B]]\n`;
+      const diff = windowsAgainstWhole(text, NOTE, { lines, cost: 32_000_000 });
+      if (diff) found.push(`${JSON.stringify(form.slice(0, 20))} ${under} ${lines}: ${diff.slice(0, 200)}`);
+    }
+    expect(found).toEqual([]);
+  });
+
+  it("grows a window held by what one reading may hold no more than its lines double up to the note's, and ends there", () => {
+    expect.hasAssertions();
+    // With a most of 10 000 bytes a window of the HTML block reaches what one reading may hold (3.5 times its most)
+    // within a few lines, and no line of it can be cut at: the window grows while growing reads further, then the stage
+    // gives up there — the rest of the note unread, its blocks unknown — instead of reading the same window again.
+    const text = CASES["an HTML block of quoted table rows"];
+    const n = lineStartsOf(text).length;
+    for (const lines of [3, 6, 1_000]) {
+      const stats = fresh();
+      const read = readNoteBlocks(text, lineStartsOf(text), NOTE, { lines, cost: 10_000, stats });
+      expect(read.readTo, `${lines}`).toBeLessThan(text.length);
+      expect({ exhausted: stats.exhausted, regrows: stats.regrows <= Math.ceil(Math.log2(n / lines)) + 1, lines: stats.lines <= 16 * (n + lines) }, `${lines}`).toEqual({ exhausted: 0, regrows: true, lines: true });
+    }
+  });
 });

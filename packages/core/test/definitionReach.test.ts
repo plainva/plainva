@@ -3,6 +3,7 @@ import { definitionReach, fixedTag, type DefinitionReach } from "../src/definiti
 import { parseMarkdownAst } from "../src/markdown-parser.ts";
 import { readNoteLinks } from "../src/linkRewrite.ts";
 import { findInlineTags } from "../src/tagRule.ts";
+import { sweep } from "./sweep.ts";
 
 /**
  * The rule of `definitionReach.ts` itself, without a budget and without
@@ -135,7 +136,7 @@ function disagreements(a: Read, b: Read): string[] {
 
 describe("the places a definition elsewhere may change", () => {
   for (const obsidian of [false, true]) {
-    it(`reads every place it calls fixed alike under every set of definitions (${obsidian ? "the index's" : "a rename's"} parse)`, () => {
+    sweep(`reads every place it calls fixed alike under every set of definitions (${obsidian ? "the index's" : "a rename's"} parse)`, () => {
       expect.hasAssertions();
       let compared = 0;
       let opened = 0;

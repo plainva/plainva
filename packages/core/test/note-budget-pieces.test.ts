@@ -6,6 +6,7 @@ import { extractFrontmatter } from "../src/metadata-extractor.ts";
 import { readNoteLinks, renameNoteLinks } from "../src/linkRewrite.ts";
 import { analyzeNoteSource, planBlockLink, selectNoteFragment } from "../src/noteSource.ts";
 import { within } from "./helpers/timeBudget.js";
+import { sweep } from "./sweep.ts";
 
 /**
  * A block the note's budget reads as text is read for its facts in pieces by
@@ -187,7 +188,7 @@ describe("a block read as text is read for its facts in pieces, as the note read
     expect(got.source).toBe(want.source);
   });
 
-  it("reads 300 random notes of every construct, joined with and without blank lines, as the note read whole", () => {
+  sweep("reads 300 random notes of every construct, joined with and without blank lines, as the note read whole", () => {
     expect.hasAssertions();
     const pieces = ["# Heading [[A]]", "- item [[B]] #tag", "- [ ] task [[C|alias]] due ^b1", "  - nested [[B2]]", "    - deeper [[B3]] #deep", "> quote *em* [[D#h]]", "> [!note]\n> callout [x](E.md)", "```js\nconst a = '[[F]]';\n```", "| a | b |\n|---|---|\n| [[G\\|g]] | `c` |", "Text with ![[img.png]] and https://x.org and <b>html</b> &amp; **bold**", "1. ordered ^blk", "2. second [[O2]]", "    indented [[H]]", "  continued [[H2]]", "<!-- c [[I]] -->", "<!--\n[[I2]]", "-->", "<div>", "</div>", "Para [^1] with `code [[J]]`\n\n[^1]: note [[K]]", "[^2]: foot [[K2]]", "[ref]: Old.md", "[use [[R]]][ref]", "---", "$x$ and $$y$$", "a `b\n[[L]] c`", "```", "~~~", "* * *", "- ```", "- > ```", "Setext [[S]]\n===", "+ plus [[P]]", "3) paren [[Q]]", "\t- tabbed [[T]]", "#tag-only #two", "- [x] done [[Old]] ^id-x"];
     let seed = 7;
@@ -393,7 +394,7 @@ describe("a stretch read as text with many callout markers", () => {
     }
   }, 120 * SECONDS);
 
-  it("cuts a list whose items stand up to three blanks in at its items, as the note read whole reads them", () => {
+  sweep("cuts a list whose items stand up to three blanks in at its items, as the note read whole reads them", () => {
     expect.hasAssertions();
     // `  - [x] done …`, the form of a list moved in by two (review of L14, 2026-11-26): never cut, it lost every link
     // from 3 500 items on the phone, where `main` read 7 194. The list begins with an item moved in, some later ones not.

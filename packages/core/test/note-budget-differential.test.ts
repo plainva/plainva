@@ -3,7 +3,10 @@ import { NOTE_BUDGET, PIECE_SHARE, overBudgetInlineRanges, readAsTextParts, setN
 import { parseMarkdownAst } from "../src/markdown-parser.ts";
 import { extractLinksAndTags } from "../src/ast-scanner.ts";
 import { readNoteLinks, renameNoteLinks } from "../src/linkRewrite.ts";
-import { BLOCKS, noteOfBlocks } from "../scripts/perf/noteBlocks.ts";
+import { analyzeNoteSource } from "../src/noteSource.ts";
+import { extractFrontmatter } from "../src/metadata-extractor.ts";
+import { BLOCKS, noteOfBlocks, REVIEW_BLOCKS, ROUND_SEVEN_BLOCKS } from "../scripts/perf/noteBlocks.ts";
+import { sweep } from "./sweep.ts";
 
 /**
  * Small notes of building blocks, each read with budgets that make part of it
@@ -18,7 +21,14 @@ import { BLOCKS, noteOfBlocks } from "../scripts/perf/noteBlocks.ts";
  *    is read (`NoteLinks.unread`);
  * 3. a rename is the note read whole's byte for byte, except where nothing is
  *    read, where the note's own text stays;
- * 4. no tag the note read whole does not have.
+ * 4. the tags, the headings, the block ids and the properties are the note
+ *    read whole's, both ways: one more is a finding, and so is one fewer,
+ *    unless it stands where nothing is read (review of L14, 2026-12-01: a
+ *    heading in a list item lost most of a journal's links and tags, and no
+ *    part was said to be unread).
+ *
+ * Blocks are joined by blank lines, and in every third note by line ends
+ * alone, so that a block read as text stands right beside the next.
  *
  * The blocks are those a reading in parts may read otherwise than the note
  * whole: references and the definitions they need in every kind of block,
@@ -35,6 +45,7 @@ afterAll(() => {
 });
 
 const SECONDS = 1000;
+const POOL = [...BLOCKS, ...REVIEW_BLOCKS, ...ROUND_SEVEN_BLOCKS];
 const RENAMES = new Map([
   ["x.md", "y.md"],
   ["A", "B"],
@@ -56,16 +67,31 @@ function weightOf(note: string): number {
 }
 
 const inAny = (ranges: readonly BoundedRange[], at: number) => ranges.some((range) => range.from <= at && at < range.to);
+const meets = (ranges: readonly BoundedRange[], from: number, to: number) => ranges.some((range) => range.from < Math.max(to, from + 1) && from < range.to);
 
 function facts(note: string) {
   const read = readNoteLinks(note);
+  const ast = parseMarkdownAst(note, { preserveObsidianSyntax: true });
+  const source = analyzeNoteSource(note);
+  const properties = extractFrontmatter(ast);
   return {
     unread: read.unread,
     links: read.links.map((link) => ({ at: link.start, key: `${link.type} ${link.target} ${link.start}-${link.end} ${link.targetStart}-${link.targetEnd} label=${link.inLabel} table=${link.inTable}` })),
     renamed: renameNoteLinks(note, RENAMES).content,
-    tags: extractLinksAndTags(parseMarkdownAst(note, { preserveObsidianSyntax: true }), note).tags.map((tag) => tag.name),
+    tags: extractLinksAndTags(ast, note).tags.map((tag) => tag.name),
+    // A heading's text may hold a place nothing is read in (a reference whose definition the piece did not see): it is
+    // the note read whole's wherever its range meets none.
+    headings: source.headings.map((heading) => ({ at: heading.from, to: heading.to, key: `${heading.level} ${heading.text} ${heading.from}-${heading.to}` })),
+    blockIds: source.blocks.map((block) => ({ at: block.markerFrom, to: block.markerTo, key: `${block.id} ${block.from}-${block.to} ${block.markerFrom}` })),
+    properties: JSON.stringify(properties.success ? properties.data : null),
   };
 }
+
+/** Whether `#name` stands in a part nothing is read in: a tag there may be missing. */
+const tagUnread = (note: string, unread: readonly BoundedRange[], name: string) => {
+  for (let at = note.indexOf(`#${name}`); at >= 0; at = note.indexOf(`#${name}`, at + 1)) if (inAny(unread, at)) return true;
+  return false;
+};
 
 /** What the reading at the budget `mode` holds that the note read whole does not: one line a finding. */
 function findings(note: string, mode: string): { found: string[]; parts: { pieces: number; unread: number } } {
@@ -96,6 +122,14 @@ function findings(note: string, mode: string): { found: string[]; parts: { piece
       if (at < 0) found.push(`a tag the note read whole does not have: ${tag}`);
       else left.splice(at, 1);
     }
+    for (const tag of left) if (!tagUnread(note, head.unread, tag)) found.push(`a tag lost without a word: ${tag}`);
+    for (const kind of ["headings", "blockIds"] as const) {
+      const wholeKeys = new Set(whole[kind].map((fact) => fact.key));
+      const headKeys = new Set(head[kind].map((fact) => fact.key));
+      for (const fact of head[kind]) if (!wholeKeys.has(fact.key) && !meets(head.unread, fact.at, fact.to)) found.push(`${kind}: one the note read whole does not have: ${fact.key}`);
+      for (const fact of whole[kind]) if (!headKeys.has(fact.key) && !meets(head.unread, fact.at, fact.to)) found.push(`${kind}: one lost without a word: ${fact.key}`);
+    }
+    if (head.properties !== whole.properties && !inAny(head.unread, 0)) found.push(`the properties differ: ${head.properties.slice(0, 120)} for ${whole.properties.slice(0, 120)}`);
     return { found, parts: { pieces: parts.pieces.length, unread: head.unread.length } };
   } finally {
     setPieceShare(PIECE_SHARE);
@@ -104,17 +138,18 @@ function findings(note: string, mode: string): { found: string[]; parts: { piece
 }
 
 describe("a note of building blocks read in parts against the note read whole", () => {
-  for (const seed of [7, 11]) {
-    it(`reads what it reads as the note read whole, and says where it does not (seed ${seed})`, () => {
+  // Seeds 7 and 11 of 160 notes each are sweeps; seed 5 of 32 notes, every wrapping twice, holds the rule in the hooks.
+  for (const [seed, trials, test] of [[7, 160, sweep], [11, 160, sweep], [5, 32, it]] as const) {
+    test(`reads what it reads as the note read whole, and says where it does not (seed ${seed})`, () => {
       expect.hasAssertions();
       const covered = { readings: 0, pieces: 0, unread: 0 };
       const wrappings = new Set<number>();
-      for (let trial = 0; trial < 160; trial++) {
+      for (let trial = 0; trial < trials; trial++) {
         const r = random(seed * 100_003 + trial);
-        const blocks = Array.from({ length: 2 + Math.floor(r() * 9) }, () => BLOCKS[Math.floor(r() * BLOCKS.length)]);
+        const blocks = Array.from({ length: 2 + Math.floor(r() * 9) }, () => POOL[Math.floor(r() * POOL.length)]);
         const wrap = trial % 16;
         wrappings.add(wrap);
-        const note = noteOfBlocks(blocks, wrap);
+        const note = noteOfBlocks(trial % 3 === 2 ? [blocks.join("\n")] : blocks, wrap);
         for (const mode of ["apart", "0.15", "0.3", "0.5", "0.7", "0.9"]) {
           const { found, parts } = findings(note, mode);
           covered.readings++;

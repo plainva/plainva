@@ -26,7 +26,6 @@ import {
   tableReadCost,
   tableRowParts,
   COMMONMARK_READING,
-  interruptsParagraph,
   READER_READING,
   readAsTextParts,
   type MarkdownReading,
@@ -42,6 +41,7 @@ import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { sweep } from "./sweep.ts";
 
 /**
  * The parse budget (open-items plan 3.133 no. 4): a line of 100 000 `]` held
@@ -683,7 +683,7 @@ describe("where a table ends", () => {
     expect(overBudgetInlineRanges(text)).toHaveLength(1);
   });
 
-  it("weighs a table at least as much as the parsers make of it, over generated tables (the gauge)", () => {
+  sweep("weighs a table at least as much as the parsers make of it, over generated tables (the gauge)", () => {
     // The weight models the parsers; every place it reads otherwise was a
     // hole a review found (`WWW.`, the lone pipe, the wide header, rows of
     // words). Here the weight of each generated table is held against what
@@ -1036,24 +1036,9 @@ describe("where a table ends", () => {
     expect(lighter).toEqual([]);
   }, 120 * SECONDS);
 
-  it("ends a paragraph where the parser ends it, line by line", () => {
-    // Behind a table read as written, a line that ends the paragraph stays
-    // its own block, and every other line is read as written with the table.
-    // A footnote definition ends a paragraph (micromark's GFM footnotes): the
-    // scan read it as text of the table, and the reference above the table
-    // lost its note.
-    const lines = ["[^1]: n", "[^a\\]b]: x", "[^a\\\\]: x", "[^1]:", "  [^1]: n", "    [^1]: n", "[^ 1]: n", "[x]: u", "<div>", "<b>", "</div>", "<!-- c", "<?x", "<!X", "<![CDATA[", "    c", "\tc", "1. a", "1) a", "2. a", "01. a", "- a", "+ a", "* a", "-", "1.", "***", "---", "- - -", "___", "===", "# h", "#h", "```", "~~~", "> q", "| a |", "$$", "\\- a", "*a*", "a", "", " ", "-a", "<script>", "<pre", "<style>"];
-    const parserEnds = (line: string): boolean | null => {
-      const first = rawTree(`x\n${line}\n`).children![0] as { type: string; position: { end: { line: number } } };
-      // A heading's underline or a delimiter row makes something else of the line before: no paragraph to end.
-      if (first.type !== "paragraph") return null;
-      return first.position.end.line === 1;
-    };
-    for (const line of lines) {
-      const verdict = parserEnds(line);
-      if (verdict === null) expect(interruptsParagraph(line), JSON.stringify(line)).toBe(false);
-      else expect(interruptsParagraph(line), JSON.stringify(line)).toBe(verdict);
-    }
+  it("keeps a footnote definition behind a table over its budget its own block", () => {
+    // A footnote definition ends a paragraph (micromark's GFM footnotes): behind a table read as written, the scan read
+    // it as text of the table, and the reference above the table lost its note.
     // Behind a table over its budget, the definition keeps its place, and the reference above the table its note.
     const dense = `|${"a|".repeat(16)}`;
     const count = Math.ceil((1.2 * TABLE_READ_BUDGET) / tableReadCost(dense, 0, dense.length));

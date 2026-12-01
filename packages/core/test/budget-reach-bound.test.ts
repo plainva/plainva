@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DESKTOP_NOTE_BUDGET, INLINE_PARSE_BUDGET, mayReachABudget, NOTE_BUDGET, NOTE_READING, overBudgetInlineRanges, READER_READING, setNoteBudget, type BoundedRange, type MarkdownReading } from "../src/inlineParseBudget.ts";
 import { mixedNote, rng } from "../scripts/perf/blockStageNotes.ts";
 import { NOTE_FORMS } from "../scripts/perf/note-budget.ts";
+import { sweep } from "./sweep.ts";
 
 /**
  * The block stage runs only for a note where some budget may read a part as
@@ -23,7 +24,7 @@ const forced = (text: string, reading: MarkdownReading, previous?: readonly Boun
 
 describe("the bound under which no budget reads anything as text", () => {
   for (const [shell, budget] of [["phone", NOTE_BUDGET], ["desktop", DESKTOP_NOTE_BUDGET]] as const) {
-    it(`holds on the ${shell} for every form of the calibration, at every size up to its edge and beyond`, () => {
+    sweep(`holds on the ${shell} for every form of the calibration, at every size up to its edge and beyond`, () => {
       expect.hasAssertions();
       setNoteBudget(budget);
       const wrong: string[] = [];
@@ -69,6 +70,26 @@ describe("the bound under which no budget reads anything as text", () => {
     }
     expect(wrong.slice(0, 3)).toEqual([]);
   }, 600_000);
+
+  it("weighs a line that may be a heading as one: a note of short headings reaches the budget where its headings do", () => {
+    expect.hasAssertions();
+    // A heading weighs what the parser holds for a heading of its own (`W.heading`), far over its few characters. A note
+    // of short headings, each over the note budget's line cost by that weight alone, reaches the budget where no line
+    // of it weighs much as text — the bound weighs each line at least as a heading would (review of L14, 2026-12-01).
+    setNoteBudget(NOTE_BUDGET);
+    const wrong: string[] = [];
+    for (const line of ["# h", "## a", "###### x [[A]]", "# #t", "#"]) {
+      let reached = false;
+      for (let n = 64; n <= 1 << 20 && !reached; n = Math.ceil(n * 1.25)) {
+        const text = Array.from({ length: n }, () => line).join("\n\n");
+        if (forced(text, NOTE_READING).length === 0) continue;
+        reached = true;
+        if (!mayReachABudget(text, NOTE_READING)) wrong.push(`${line} × ${n}`);
+      }
+      expect(reached, line).toBe(true);
+    }
+    expect(wrong).toEqual([]);
+  }, 300_000);
 
   it("counts a run of lines across `\\r\\n` as one, and ends it only at a blank line", () => {
     expect.hasAssertions();

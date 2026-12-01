@@ -733,7 +733,8 @@ export interface LinkShapedTarget {
   /** Where the link's shape begins in the text. */
   at: number;
   target: string;
-  type: "wikilink" | "markdown-link";
+  /** An embed where `!` stands in front of the `[[` (not escaped), as the note read whole names it. */
+  type: "wikilink" | "embed" | "markdown-link";
 }
 
 /**
@@ -753,7 +754,7 @@ export function linkShapedTargets(content: string, ranges: readonly BoundedRange
   for (const range of ranges) {
     const stretch = content.slice(range.from, range.to);
     // A wiki link as its own construct reads one, from every `[[` (`wikiLinkShapes`): no search for the form decides.
-    for (const { at, target } of wikiLinkShapes(content, range.from, range.to)) if (target) found.push({ at, target, type: "wikilink" });
+    for (const { at, target } of wikiLinkShapes(content, range.from, range.to)) if (target) found.push({ at, target, type: content[at - 1] === "!" && content[at - 2] !== "\\" ? "embed" : "wikilink" });
     // A destination stands behind `](` or behind a definition's `]:`. Every `]:` is taken, wherever it stands and
     // however its label runs (across lines, behind any markers), but a footnote's (`[^n]:`): its label holds no
     // bracket but behind a backslash, so the nearest open bracket in front is where it begins, and what follows a

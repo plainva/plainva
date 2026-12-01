@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { NOTE_BUDGET, overBudgetInlineRanges, setNoteBudget, type BoundedRange } from "../src/inlineParseBudget.ts";
 import { definitionReachOf, parseMarkdownTree, type MarkdownTreeNode } from "../src/markdown-parser.ts";
 import { BLOCKS, HEAVY, noteOfBlocks, REVIEW_BLOCKS } from "../scripts/perf/noteBlocks.ts";
+import { sweep } from "./sweep.ts";
 
 /** The blocks of the budget's tests and those of the fourth and fifth reviews' comparisons (fences and HTML at every depth). */
 const POOL = [...BLOCKS, ...REVIEW_BLOCKS];
@@ -116,7 +117,7 @@ function differences(note: string, budget: number): { found: string[]; ranges: n
 
 describe("the note's tree outside what it reads as text", () => {
   for (const seed of [3, 17]) {
-    it(`is the tree of the note read whole, node for node (seed ${seed})`, () => {
+    sweep(`is the tree of the note read whole, node for node (seed ${seed})`, () => {
       expect.hasAssertions();
       let read = 0;
       for (let trial = 0; trial < 96; trial++) {

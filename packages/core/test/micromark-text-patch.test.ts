@@ -10,6 +10,7 @@ import { NASTY_TABLES } from "./gfmTableCorpus.ts";
 import { wikiLinkSyntax } from "../src/wikiLinkSyntax.ts";
 import { parseMarkdownAst, parseMarkdownTree } from "../src/markdown-parser.ts";
 import { within } from "./helpers/timeBudget.js";
+import { sweep } from "./sweep.ts";
 
 /**
  * micromark's text initializer merges the adjacent `data` events of a text
@@ -126,7 +127,7 @@ describe("the patch of micromark's text initializer", () => {
   });
 
   for (const build of ["", "dev/"]) {
-    it(`gives every event of the corpus as the original does (${build || "lib/"})`, async () => {
+    sweep(`gives every event of the corpus as the original does (${build || "lib/"})`, async () => {
       expect.hasAssertions();
       const patched = await parserOf(build, false);
       const oracle = await parserOf(build, true);

@@ -40,7 +40,7 @@ import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified, type PluggableList } from "unified";
-import { opensUnclosedProperties } from "./frontmatter-block.js";
+import { frontmatterSpan, opensUnclosedProperties } from "./frontmatter-block.js";
 import { remarkWikiLinks } from "./wikiLinkSyntax.js";
 
 /** What a parse reads, as far as its blocks go: tables (GFM) and a properties block. */
@@ -138,7 +138,28 @@ function lineCost(text: string, from: number, to: number, blankBefore: boolean):
   const item = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(text.slice(at, Math.min(to, at + 12)));
   const quiet = quietFrom(text, from, to);
   const words = wordsIn(text, at + 1, quiet >= 0 ? quiet : to);
-  return 1024 + 64 * (to - from) + 1024 * quotes + 800 * words + (item || blankBefore ? 8192 : 0);
+  return 1024 + CHAR_COST * (to - from) + 1024 * quotes + 800 * (words + pipesIn(text, at, to)) + (item || blankBefore ? 8192 : 0);
+}
+
+/**
+ * What the stage holds for a character of a line beyond its words and pipes
+ * (bytes): measured under 128 MB (2026-12-01), one window read a line without
+ * a blank up to 61 MB (`data:` pictures, `[[x]]`, `` `x` ``, `<b>`, `&amp;`)
+ * and up to 122 MB of letters alone — about 2 bytes and 1. A character was
+ * weighed 64 before: a pasted picture of 0.5 MB filled a window alone, and the
+ * reading of the note ended there, where `main` read pictures of 58 MB.
+ */
+const CHAR_COST = 2;
+
+/**
+ * How many pipes `text[from, to)` holds: the table parser makes a token of
+ * every cell while it asks whether a line is a header row, as of every word.
+ * A header row of `a|` read 0.34 MB under 128 MB, about 750 bytes a pipe.
+ */
+function pipesIn(text: string, from: number, to: number): number {
+  let pipes = 0;
+  for (let at = text.indexOf("|", from); at >= 0 && at < to; at = text.indexOf("|", at + 1)) pipes++;
+  return pipes;
 }
 
 /** How many words of `text[from, to)` end in a blank or a tab. */
@@ -171,9 +192,10 @@ const QUIET_KEPT = 7;
  * last pipe they would be a cell). Not a line of rule characters, pipes and
  * colons alone (a thematic break, an underline, a delimiter row are made of
  * them and blanks), and not one whose text begins with `<` (an open tag of
- * HTML holds blanks between its attributes).
- * Exact for every leaf, item and fact of a line: held by the comparison of
- * windows against the note read whole (`block-stage.test.ts`).
+ * HTML holds blanks between its attributes), and not a line a link reference
+ * definition may stand on, its blanks parting a destination from a title.
+ * Held for every leaf, item and fact of a line by the comparison of windows
+ * against the note read whole (`block-stage.test.ts`).
  */
 function quietFrom(text: string, from: number, to: number): number {
   let end = to;
@@ -193,6 +215,18 @@ function quietFrom(text: string, from: number, to: number): number {
     at += marker[0].length;
   }
   if (text.charCodeAt(at) === 0x3c) return -1;
+  // A link reference definition's blanks part its destination from its title and from what follows it: read as `x`,
+  // a line that is none (`[d]: [[A]] word …`, its blank behind the destination followed by more than a title) became
+  // one, and its paragraph lost its underline (review of L14, 2026-12-01). Not a line with `]:` among its first 1 000
+  // characters (a label ends within 999 characters, on its first line or a later one), nor one behind a line that ends
+  // in `]:` (the destination on the next line).
+  const colon = text.indexOf("]:", from);
+  if (colon >= 0 && colon < at + 1_000) return -1;
+  let back = from - 1;
+  if (text.charCodeAt(back) === 0x0a) back--;
+  if (text.charCodeAt(back) === 0x0d) back--;
+  while (back >= 0 && (text.charCodeAt(back) === 0x20 || text.charCodeAt(back) === 0x09)) back--;
+  if (back >= 1 && text.charCodeAt(back) === 0x3a && text.charCodeAt(back - 1) === 0x5d) return -1;
   const start = at + QUIET_KEPT;
   return start < end && wordsIn(text, start, end) >= QUIET_WORDS ? start : -1;
 }
@@ -230,7 +264,7 @@ function quieted(text: string): string {
  */
 function lineAloneCost(text: string, from: number, to: number): number {
   const quiet = quietFrom(text, from, to);
-  return 1024 + 16 * (to - from) + 800 * wordsIn(text, from + 1, quiet >= 0 ? quiet : to);
+  return 1024 + CHAR_COST * (to - from) + 800 * (wordsIn(text, from + 1, quiet >= 0 ? quiet : to) + pipesIn(text, from, to));
 }
 /**
  * The most one line may hold, as a multiple of a window's most: on the phone
@@ -248,6 +282,24 @@ const LINE_MOST_SHARE = 3.5;
  * code — was tried at each of its thousands of rows (37 s for 27 KB).
  */
 const REJECTIONS_A_WINDOW = 32;
+
+/** The lines a window reads behind a heavy line, so that it may cut behind it: the cut is looked for from `last - 4` back. */
+const CUT_MARGIN = 5;
+
+/**
+ * The most lines the stage reads for a note, as a multiple of its lines and
+ * of a window's: every pass of the window loop makes progress — a window
+ * taken moves the start on, a window grown reads more lines than before at
+ * the same start, a cut turned down is never taken again at that start — so
+ * the loop ends after at most n² passes for a note of n lines. Measured
+ * (2026-12-01) over the search's notes, the comparisons' and the tests', the
+ * stage read at most a few times each line; a reading that reaches this bound
+ * ends there, its rest unread (`exhausted`), and every comparison counts it.
+ * A note of 422 KB once regrew one window without end: a window held by what
+ * one reading may hold was grown again and again, each time to the same line
+ * (review of L14, 2026-12-01).
+ */
+const STAGE_WORK = 64;
 
 const extensionsOf = new Map<string, unknown[]>();
 
@@ -351,7 +403,11 @@ const quotesOpenedBy = (line: string): number => {
  * carry the leaf's quotes.
  */
 function leafReplay(text: string, leaf: Token, line: number, quotes: number): string | null {
-  if (leaf.type !== "content" && quoteMarks(lineOf(text, line)) !== quotes) return null;
+  // In fenced code and an HTML block the parser opens no container: a line's markers beyond the quotes open across it
+  // are the leaf's text (an HTML block of thousands of `> | a |` lines had no line to cut at, and the note's reading
+  // ended in front of it).
+  const marks = quoteMarks(lineOf(text, line));
+  if (leaf.type === "codeFenced" || leaf.type === "htmlFlow" ? marks < quotes : leaf.type !== "content" && marks !== quotes) return null;
   const first = lineOf(text, leaf.from);
   // The leaf's first line is read again with the items it opens itself (`containerReplay` leaves them to it): its
   // quotes are those in front of its leaf, between its list markers as well (`> - > - | h |`).
@@ -507,6 +563,12 @@ export interface BlockStageStats {
   replays: number;
   regrows: number;
   rejected: number;
+  /** Every window the stage weighed, read or not: taken, grown, turned down, or where it gave up. */
+  passes: number;
+  /** The lines of every window it read, counted again for each reading. */
+  lines: number;
+  /** Readings that reached the stage's bound of work (`STAGE_WORK`) and ended there. */
+  exhausted: number;
 }
 
 /**
@@ -548,7 +610,7 @@ interface LineState {
  * budget counts them: CRLF, CR, LF, a byte order mark left out).
  */
 export function readNoteBlocks(text: string, lineStarts: readonly number[], reading: BlockReading, window: { lines?: number; cost?: number; stats?: BlockStageStats } = {}): NoteBlocks {
-  const stats = window.stats ?? { windows: 0, replays: 0, regrows: 0, rejected: 0 };
+  const stats = window.stats ?? { windows: 0, replays: 0, regrows: 0, rejected: 0, passes: 0, lines: 0, exhausted: 0 };
   // The tests read with windows of a few lines, and with one window for the whole note, its measure.
   const windowLines = window.lines ?? WINDOW_LINES;
   const most = window.cost ?? BLOCK_STAGE_COST;
@@ -582,6 +644,12 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
   // A `---` on the first line that nothing closes: the parser's attempt at a properties block there leaves it reading
   // no containers anywhere in the note (`- a` and `> b` are text). Every later window reads that line in front.
   const unclosed = reading.properties && opensUnclosedProperties(text) ? lineOf(text, lineStarts[0]) : "";
+  // A properties block the first window holds whole, up to the line behind its closing fence, however long it is and
+  // whatever a line of it costs: read up to a line within it, the parser takes its opening fence for a thematic break,
+  // and the properties would fall into what a later line leaves unread.
+  const properties = reading.properties ? frontmatterSpan(text) : null;
+  let propertiesTo = 0;
+  if (properties) while (propertiesTo < lineStarts.length && lineStarts[propertiesTo] < properties.end) propertiesTo++;
   /**
    * The tokens of the window of lines `from` to `to` read behind `front`: the
    * list items and footnotes the replay opened (`opened`) where they began in
@@ -678,48 +746,70 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
   // that window, grown, reads its own replay otherwise.
   const taken: Array<{ first: number; replay: string; pending: Token | null; reopened: Opener[]; startFacts: number; count: number }> = [];
   const untaken = new Map<number, Set<number>>();
+  const work = STAGE_WORK * (lineStarts.length + windowLines);
+  let read = 0;
+  // From `start` on, the note's blocks are unknown: from where the leaf open across it begins, if one is.
+  const giveUp = (start: number) => {
+    readTo = pending ? Math.min(start, pending.from) : start;
+    for (let index = 0; index < lineStarts.length; index++) if (lineStarts[index] >= lineStartOf(text, readTo)) lineFacts[index] = LINE_UNKNOWN;
+  };
   while (first < lineStarts.length) {
     const start = lineStarts[first];
+    stats.passes++;
     const turnedDown = untaken.get(first);
     // A window ends after `want` lines, or once what its reading may hold reaches its share (`lineCost`).
     // In proportion to the lines it reads against the product's window: one window for the whole note reads it whole.
-    const share = Number.isFinite(most) ? Math.min(most, WINDOW_COST * (want / WINDOW_LINES)) : Number.POSITIVE_INFINITY;
+    // A window that found no line to cut at grows over its most, up to what reading the note at once may hold where
+    // `main` reads it whole (`LINE_MOST_SHARE`): the rest of a note is left unread only where no reading could hold it.
+    const share = Number.isFinite(most) ? Math.min(want > windowLines ? LINE_MOST_SHARE * most : most, WINDOW_COST * (want / WINDOW_LINES)) : Number.POSITIVE_INFINITY;
     let last = first;
     let cost = 0;
+    // The line up to which the window reads on behind a heavy line.
+    let heavyTo = -1;
     let blankBefore = true;
     let tooLong = false;
-    while (last < lineStarts.length && last - first < want) {
+    const holdTo = first === 0 ? propertiesTo : 0;
+    while (last < lineStarts.length && (last - first < want || last < holdTo)) {
       const line = text.slice(lineStarts[last], lineEndOf(last));
       // A line no reading can hold is not read: the window ends in front of it, and the reading at the latest there.
-      if (lineAloneCost(text, lineStarts[last], lineEndOf(last)) >= LINE_MOST_SHARE * most) {
+      if (last >= holdTo && lineAloneCost(text, lineStarts[last], lineEndOf(last)) >= LINE_MOST_SHARE * most) {
         tooLong = true;
         break;
       }
       const added = lineCost(text, lineStarts[last], lineEndOf(last), blankBefore);
-      // Over its share a window ends.
-      if (cost >= share) break;
+      // Over its share a window ends — not right behind a line that costs half its share or more: it reads on to where it
+      // may cut behind that line (the cut is looked for from its fifth line from the end), so that the next window does
+      // not read the line again (a pasted picture of megabytes was read in five windows). Never over what one reading
+      // may hold.
+      if (last > first && last >= holdTo && (cost + added > LINE_MOST_SHARE * most || (cost >= share && last > heavyTo))) break;
+      if (added >= share / 2) heavyTo = last + CUT_MARGIN;
       cost += added;
       blankBefore = isBlankLine(line);
       last++;
     }
     if (tooLong && last === first) {
-      readTo = pending ? Math.min(start, pending.from) : start;
-      for (let index = 0; index < lineStarts.length; index++) if (lineStarts[index] >= lineStartOf(text, readTo)) lineFacts[index] = LINE_UNKNOWN;
+      giveUp(start);
+      break;
+    }
+    read += last - first;
+    stats.lines += last - first;
+    if (read > work) {
+      stats.exhausted++;
+      giveUp(start);
       break;
     }
     const end = last < lineStarts.length ? lineStarts[last] : text.length;
     const whole = end >= text.length;
     const front = first > 0 ? unclosed + replay : replay;
-    const read = windowTokens(front, first, last, reopened, pending);
-    if (!read) {
+    const tokensRead = windowTokens(front, first, last, reopened, pending);
+    if (!tokensRead) {
       // The check read the replay up to the end of the window it cut, this window reads further: the cut was not safe.
       // The window before is read again with the cut turned down. Its window holds no replay of its own to lose: the
       // first window reads none.
       stats.rejected++;
       const before = taken.pop();
       if (!before) {
-        readTo = pending ? Math.min(start, pending.from) : start;
-        for (let index = 0; index < lineStarts.length; index++) if (lineStarts[index] >= lineStartOf(text, readTo)) lineFacts[index] = LINE_UNKNOWN;
+        giveUp(start);
         break;
       }
       const set = untaken.get(before.first) ?? new Set<number>();
@@ -732,7 +822,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     }
     // The items the replay opened again keep their first lines for the windows behind this one.
     for (const opener of reopened) openers.set(opener.origin, opener);
-    const tokens = read.tokens;
+    const tokens = tokensRead.tokens;
     // The window's lines from its second on: what stands across each, and whether the parser read it as lazy.
     const states = lineStates(text, lineStarts, first, last, tokens);
     const lineIndexIn = (at: number): number => {
@@ -745,7 +835,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       }
       return lo;
     };
-    const lazyLine = lazyAsRead(read.lazy);
+    const lazyLine = lazyAsRead(tokensRead.lazy);
     // Behind indented code and blank lines the parser still holds the code: the next line interrupts it.
     const behindIndentedCode = indentedCodeBehind(text, lineStarts, first, last, tokens);
     checkFirst = first;
@@ -822,15 +912,18 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       endsHere = cut >= 0;
     }
     if (!whole && cut < 0) {
-      if (cost < most && !tooLong) {
+      // A window grows while growing may read further: up to the note's end and to what one reading may hold — at
+      // either, a window as large as this one reads the same lines again (a note of 422 KB once regrew one window
+      // without end, held by what one reading may hold). So a window grows at most log2 of its most lines a time.
+      const wantMost = Math.max(lineStarts.length - first, Number.isFinite(most) ? Math.ceil((LINE_MOST_SHARE * most * WINDOW_LINES) / WINDOW_COST) : 0);
+      if (cost < LINE_MOST_SHARE * most && !tooLong && want < wantMost) {
         stats.regrows++;
-        want *= 2;
+        want = Math.min(2 * want, wantMost);
         continue;
       }
       // No window holds what stands open here: from this window's start the note is one part, its blocks unknown —
       // from where the leaf open across it begins, if one is (it is known to begin there, not where it ends).
-      readTo = pending ? Math.min(start, pending.from) : start;
-      for (let index = 0; index < lineStarts.length; index++) if (lineStarts[index] >= lineStartOf(text, readTo)) lineFacts[index] = LINE_UNKNOWN;
+      giveUp(start);
       break;
     }
     stats.windows++;

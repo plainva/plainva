@@ -50,7 +50,7 @@
 
 import { frontmatterSpan, opensUnclosedProperties } from "./frontmatter-block.js";
 import { readerWikiLink, readerWikiLinkLead } from "./readerWikiLink.js";
-import { BLOCK_STAGE_COST, LEAF_ATX_HEADING, LEAF_FENCED_CODE, LEAF_PARAGRAPH, LEAF_SETEXT_HEADING, LEAF_TABLE, LEAF_TABLE_ROW, LINE_BLOCK_START, LINE_PIECE_START, readNoteBlocks, type NoteBlocks } from "./blockStage.js";
+import { BLOCK_STAGE_COST, LEAF_ATX_HEADING, LEAF_FENCED_CODE, LEAF_PARAGRAPH, LEAF_SETEXT_HEADING, LEAF_TABLE, LEAF_TABLE_ROW, LINE_BLOCK_START, LINE_PIECE_START, lineStartsOf as stageLineStarts, readNoteBlocks, type NoteBlocks } from "./blockStage.js";
 
 /** The most `inlineParseCost` a stretch may have and still be parsed as Markdown. */
 export const INLINE_PARSE_BUDGET = 15_000_000;
@@ -222,91 +222,6 @@ const indentOf = (line: string): number => {
   }
   return column;
 };
-
-/** Where a line's text starts behind its blanks. */
-const textStart = (line: string): number => {
-  let at = 0;
-  while (line[at] === " " || line.charCodeAt(at) === 0x09) at++;
-  return at;
-};
-
-interface Fence {
-  marker: "`" | "~";
-  length: number;
-  indent: number;
-  /**
-   * Whether the fence may stand in a list item, and so ends at a line less
-   * indented than `indent` (the item's content, or the fence's own blanks where
-   * the scan does not know the item): set only where an item may be open.
-   */
-  item?: boolean;
-}
-
-/** The fence a line opens: at most three blanks, three or more backticks or tildes; a backtick fence's info has no backtick. */
-function fenceOpening(line: string): Fence | null {
-  const indent = indentOf(line);
-  if (indent > 3) return null;
-  const start = textStart(line);
-  const marker = line[start];
-  if (marker !== "`" && marker !== "~") return null;
-  let end = start;
-  while (line[end] === marker) end++;
-  const length = end - start;
-  if (length < 3) return null;
-  if (marker === "`" && line.indexOf("`", end) >= 0) return null;
-  return { marker, length, indent };
-}
-
-/** An ATX heading: at most three blanks, one to six `#`, then a blank or the end. */
-function isAtxHeading(line: string): boolean {
-  if (indentOf(line) > 3) return false;
-  let at = textStart(line);
-  const start = at;
-  while (line[at] === "#") at++;
-  const marks = at - start;
-  return marks >= 1 && marks <= 6 && (at === line.length || line[at] === " " || line.charCodeAt(at) === 0x09);
-}
-
-/** The tag names of HTML blocks that begin with any tag of that name (CommonMark's sixth kind). */
-const HTML_BLOCK_NAMES = new Set(
-  ("address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset " +
-    "h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td tfoot th thead title tr track ul").split(" "),
-);
-
-/** An open or closing tag with nothing but blanks behind it (CommonMark's seventh kind of HTML block). */
-const LONE_TAG = /^(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$/;
-
-/** Whether `text`, a line behind its blanks, opens an HTML block. */
-function opensHtmlBlock(text: string, loneTag = true): boolean {
-  if (text[0] !== "<") return false;
-  if (/^<(?:script|pre|style|textarea)(?:[ \t>]|$)/i.test(text)) return true;
-  if (text.startsWith("<!--") || text.startsWith("<?") || text.startsWith("<![CDATA[") || /^<![A-Za-z]/.test(text)) return true;
-  const named = /^<\/?([A-Za-z][A-Za-z0-9]*)(?:[ \t>]|\/>|$)/.exec(text);
-  if (named && HTML_BLOCK_NAMES.has(named[1].toLowerCase())) return true;
-  // A lone tag opens a block of its own only where no paragraph is open: it cannot interrupt one.
-  return loneTag && LONE_TAG.test(text);
-}
-
-/**
- * Whether `content` (a line behind the quote markers of the paragraph before
- * it) ends that paragraph, as the parser reads it: a heading, a fence, a
- * thematic break of `*`, `_` or `- - -`, an HTML block of the first six kinds,
- * and — where the parser opens blocks within blocks — a list item with
- * something written in it, numbered from 1 if numbered, and a footnote
- * definition. The test "ends a paragraph where the parser ends it" holds it
- * against the parser line by line. Every other line
- * continues the paragraph, and `---` or `===` underlines it as a heading.
- */
-export function interruptsParagraph(content: string, containers = true): boolean {
-  if (isBlank(content)) return true;
-  if (indentOf(content) > 3) return false;
-  const text = content.slice(textStart(content));
-  if (isAtxHeading(text) || fenceOpening(text) || opensHtmlBlock(text, false)) return true;
-  if (/^(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(text)) return true;
-  if (/^(?:-[ \t]*){3,}$/.test(text) && !/^-+[ \t]*$/.test(text)) return true;
-  // A footnote definition is a container of its own, and it may interrupt a paragraph (micromark's GFM footnotes).
-  return containers && (text[0] === ">" || /^(?:[-+*]|1[.)])[ \t]+[^ \t]/.test(text) || /^\[\^(?:\\[^]|[^\]\\ \t])+\]:/.test(text));
-}
 
 /**
  * Whether the parser opens no quote, list item or footnote anywhere in
@@ -1007,6 +922,8 @@ export interface InlineScanObserver {
   note?: (total: number) => void;
   /** The blocks the note's budget reads as text, with the lines the scan read them from (`readAsTextParts`). */
   blocks?: (scan: NoteScan) => void;
+  /** How many checks `standInsApart` made for the ranges it was given among the note's blocks: never more than twice both. */
+  standIns?: (checks: number, ranges: number, blocks: number) => void;
 }
 
 /** What the scan of a note over its budget leaves for the reading of its blocks read as text (`readAsTextParts`). */
@@ -1124,7 +1041,10 @@ function scanRanges(text: string, observe: InlineScanObserver | undefined, readi
       for (let index = lineOf(from), last = lineOf(Math.max(from, to - 1)); index <= last; index++) lineKinds[index] = LINE_CODE;
       continue;
     }
-    if (kind === LEAF_ATX_HEADING) lineKinds[lineOf(from)] = LINE_HEADING;
+    // A heading of the note itself: in front of its marks on its line stand blanks only. One a list item, a quote or a
+    // footnote opens on its line (`- ### Standup`) is read in the block around it (review of L14, 2026-12-01: its
+    // item's lines below, read alone, were indented code).
+    if (kind === LEAF_ATX_HEADING && onlyBlanksBetween(text, lines[lineOf(from)].from, from)) lineKinds[lineOf(from)] = LINE_HEADING;
     // A paragraph and a heading are what the inline stage reads, each on its own: measured by the paragraph budget.
     if (kind === LEAF_PARAGRAPH || kind === LEAF_ATX_HEADING || kind === LEAF_SETEXT_HEADING) {
       const first = lineOf(from);
@@ -1862,6 +1782,8 @@ function noteBudgetRanges(text: string, lines: ScanLine[], kinds: Uint8Array, fa
   const add = (index: number, from: number, to: number, weight: number, asText: number, headings = false) => {
     const indented = text.charCodeAt(from) === 0x20 || text.charCodeAt(from) === 0x09;
     const weighsBlock = lastHeadings === null || (broken ? !(lastHeadings === false && (indented || (deepBefore && !headings))) : lastHeadings !== headings);
+    // Where headings and other lines meet, the parser begins a block: a heading of the note's own stands on a line it
+    // begins one on, and so does the line behind it (no container stands across either, neither is lazy).
     if (block && (startsBlock(index, headings) || (block as NoteBlock).headings !== headings)) close();
     if (block) block.asText += blankChars;
     broken = false;
@@ -1969,7 +1891,106 @@ function noteBudgetRanges(text: string, lines: ScanLine[], kinds: Uint8Array, fa
     if (previous && onlyBlanksBetween(text, previous.to, range.from)) previous.to = range.to;
     else joined.push(range);
   }
-  return joined;
+  return standInsApart(text, lines, facts, joined, blocks, reading, observe);
+}
+
+/** The lines read around a stand-in for the check of `standInsApart`: up to a blank line, at most this many. */
+const BESIDE_LINES = 64;
+
+/**
+ * The ranges read as text, each grown over the block beside it until its
+ * stand-in — one paragraph of stand-ins — changes nothing of how the lines
+ * beside it are read (review of L14, 2026-12-01: a stand-in behind which
+ * `10)` went on as its text, ate the item, and the paragraph indented under
+ * it became code). Checked with the parser's block stage, as the windows are:
+ * the lines in front of the range from the line the parser begins a block on,
+ * and the lines behind it up to a blank line, each read with the stand-in
+ * beside them and without it, give the same leaves, and the stand-in is a
+ * paragraph of its own.
+ */
+function standInsApart(text: string, lines: ScanLine[], facts: Uint8Array, ranges: BoundedRange[], blocks: ReadonlyArray<{ from: number; to: number }>, reading: MarkdownReading, observe?: InlineScanObserver): BoundedRange[] {
+  if (ranges.length === 0) return ranges;
+  let checks = 0;
+  const stage = { tables: reading.tables, properties: false };
+  const standIn = STAND_IN.repeat(8);
+  const leavesOf = (slice: string, shift: number): string[] => {
+    const starts = stageLineStarts(slice);
+    const read = readNoteBlocks(slice, starts, stage, { lines: starts.length + 1, cost: Number.POSITIVE_INFINITY });
+    const out: string[] = [];
+    for (let k = 0; k < read.count; k++) out.push(`${read.leaves[3 * k]}:${read.leaves[3 * k + 1] + shift}:${read.leaves[3 * k + 2] + shift}`);
+    return out;
+  };
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((leaf, k) => leaf === b[k]);
+  // The stand-in a paragraph of its own: one leaf over it, and every other leaf as read without it.
+  const apart = (alone: string[], beside: string[], own: string) => same(alone, beside.filter((leaf) => leaf !== own));
+  const lineIndexAt = (at: number) => lineAt(lines, at);
+  const fitsAfter = (range: BoundedRange): boolean => {
+    checks++;
+    let next = lineIndexAt(range.to) + 1;
+    if (next >= lines.length || isBlank(lines[next].text)) return true;
+    let last = next;
+    while (last + 1 < lines.length && last - next < BESIDE_LINES && !isBlank(lines[last + 1].text)) last++;
+    const stretch = text.slice(lines[next].from, lines[last].to);
+    return apart(leavesOf(stretch, 0), leavesOf(`${standIn}\n${stretch}`, -(standIn.length + 1)), `${LEAF_PARAGRAPH}:${-(standIn.length + 1)}:${-1}`);
+  };
+  const fitsBefore = (range: BoundedRange): boolean => {
+    checks++;
+    const at = lineIndexAt(range.from);
+    if (at === 0 || isBlank(lines[at - 1].text)) return true;
+    let first = at - 1;
+    while (first > 0 && at - first < BESIDE_LINES && !(facts[first] & LINE_BLOCK_START)) first--;
+    if (!(facts[first] & LINE_BLOCK_START)) return false;
+    const stretch = text.slice(lines[first].from, lines[at - 1].to);
+    return apart(leavesOf(stretch, 0), leavesOf(`${stretch}\n${standIn}`, 0), `${LEAF_PARAGRAPH}:${stretch.length + 1}:${stretch.length + 1 + standIn.length}`);
+  };
+  // The block of the budget that holds `at`, or the nearest behind (`ahead`) or in front of it.
+  const blockAround = (at: number, ahead: boolean): { from: number; to: number } | null => {
+    let lo = 0;
+    let hi = blocks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (blocks[mid].to <= at) lo = mid + 1;
+      else hi = mid;
+    }
+    if (ahead) return lo < blocks.length ? blocks[lo] : null;
+    return lo < blocks.length && blocks[lo].from <= at ? blocks[lo] : lo > 0 ? blocks[lo - 1] : null;
+  };
+  // In text order, each range grows over the blocks in front of it up to the range before, and over those behind it:
+  // every check either takes in a block no range took in before or ends the range's growth on that side, so the
+  // checks are at most twice the blocks and the ranges (`observe.standIns`), however the ranges lie.
+  const out: BoundedRange[] = [];
+  const touches = (previous: BoundedRange | undefined, from: number) => previous !== undefined && (previous.to >= from || onlyBlanksBetween(text, previous.to, from));
+  for (const original of ranges) {
+    let range: BoundedRange;
+    if (touches(out[out.length - 1], original.from)) {
+      // Within or right behind the range before: what stands in front of it was checked there.
+      range = out.pop()!;
+      if (original.to <= range.to) {
+        out.push(range);
+        continue;
+      }
+      range.to = original.to;
+    } else {
+      range = { ...original };
+      while (!fitsBefore(range)) {
+        const before = blockAround(lines[lineIndexAt(range.from) - 1].from, false);
+        if (!before || before.from >= range.from) break;
+        if (touches(out[out.length - 1], before.from)) {
+          range.from = out.pop()!.from;
+          break;
+        }
+        range.from = before.from;
+      }
+    }
+    while (!fitsAfter(range)) {
+      const after = blockAround(lines[lineIndexAt(range.to) + 1].from, true);
+      if (!after || after.to <= range.to) break;
+      range.to = after.to;
+    }
+    out.push(range);
+  }
+  observe?.standIns?.(checks, ranges.length, blocks.length);
+  return out;
 }
 
 /**
