@@ -47,9 +47,10 @@ describe("device clock sync", () => {
   });
 
   it("runs on a pinned test device, never on the machine's region", () => {
+    const cycle = (format: Intl.DateTimeFormat) => (format.resolvedOptions() as { hourCycle?: string }).hourCycle;
     expect((globalThis as { __plainvaRealDateTimeFormat?: unknown }).__plainvaRealDateTimeFormat).toBeTypeOf("function");
-    expect(new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle).toBe("h23");
+    expect(cycle(new Intl.DateTimeFormat(undefined, { hour: "numeric" }))).toBe("h23");
     // A caller that names its locale is left alone.
-    expect(new Intl.DateTimeFormat("en-US", { hour: "numeric" }).resolvedOptions().hourCycle).toBe("h12");
+    expect(cycle(new Intl.DateTimeFormat("en-US", { hour: "numeric" }))).toBe("h12");
   });
 });
