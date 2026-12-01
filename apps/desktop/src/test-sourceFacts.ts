@@ -168,6 +168,8 @@ export class Facts {
   constructor(
     /** The roots the questions are asked of, with their files. */
     readonly roots: ReadonlyArray<{ rel: string; file: ts.SourceFile; node: ts.Node }>,
+    /** The facts these are a part of (a file's, for an element or a branch): names bound there still count here. */
+    readonly parent?: Facts,
   ) {}
 
   /** Repository-relative paths of the files these facts were read from. */
@@ -187,7 +189,7 @@ export class Facts {
       node,
       file,
       line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
-      inside: () => new Facts([{ rel, file, node }]),
+      inside: () => new Facts([{ rel, file, node }], this),
       ...extra,
     };
     // Lazy: most facts are never printed.
@@ -259,7 +261,24 @@ export class Facts {
 
   /** Every call of a function or method by that name (`foo`, `a.foo`, or a pattern over the dotted callee). */
   callsOf(name: string | RegExp): CallFact[] {
-    return this.idx.calls.filter((c) => nameMatches(name, c.node.expression));
+    if (typeof name !== "string") return this.idx.calls.filter((c) => nameMatches(name, c.node.expression));
+    // A name also answers through the locals it is bound to in these files
+    // (`const { name: local } = …`, `import { name as local }`): a renamed alias
+    // is still the same function.
+    const [head, ...rest] = name.split(".");
+    const tail = rest.length ? `.${rest.join(".")}` : "";
+    const wanted = [name, ...this.aliasesOf(head).map((a) => `${a}${tail}`)];
+    return this.idx.calls.filter((c) => wanted.some((w) => nameMatches(w, c.node.expression)));
+  }
+
+  /**
+   * The locals a name is bound to anywhere in the files of these facts, under
+   * another spelling: `const { name: local } = …` and `import { name as local }`.
+   */
+  aliasesOf(name: string): string[] {
+    const out = new Set<string>();
+    for (const file of new Set(this.roots.map((r) => r.file))) for (const local of aliasTable(file).get(name) ?? []) out.add(local);
+    return [...out];
   }
 
   /** Whether the function is called; with matchers, with arguments that answer them. */
@@ -326,7 +345,7 @@ export class Facts {
 
   /** The facts of the subtrees that answer the predicate (e.g. one element and what it holds). */
   within(nodes: ReadonlyArray<Located>): Facts {
-    return new Facts(nodes.map((n) => ({ rel: n.rel, file: n.file, node: n.node })));
+    return new Facts(nodes.map((n) => ({ rel: n.rel, file: n.file, node: n.node })), this);
   }
 
   /** The facts of each function (declaration, arrow, method) that answers the predicate. */
@@ -335,7 +354,7 @@ export class Facts {
     for (const { rel, file, node: root } of this.roots) {
       const visit = (node: ts.Node) => {
         if (ts.isFunctionLike(node) && "body" in node && node.body) {
-          const f = new Facts([{ rel, file, node }]);
+          const f = new Facts([{ rel, file, node }], this);
           if (test(f)) out.push(f);
         }
         ts.forEachChild(node, visit);
@@ -349,7 +368,7 @@ export class Facts {
   conditionals(): Array<{ test: Facts; then: Facts; else: Facts | null; at: Located }> {
     const out: Array<{ test: Facts; then: Facts; else: Facts | null; at: Located }> = [];
     for (const { rel, file, node: root } of this.roots) {
-      const one = (node: ts.Node) => new Facts([{ rel, file, node }]);
+      const one = (node: ts.Node) => new Facts([{ rel, file, node }], this);
       const visit = (node: ts.Node) => {
         if (ts.isConditionalExpression(node)) out.push({ test: one(node.condition), then: one(node.whenTrue), else: one(node.whenFalse), at: this.located(rel, file, node) });
         else if (ts.isIfStatement(node)) out.push({ test: one(node.expression), then: one(node.thenStatement), else: node.elseStatement ? one(node.elseStatement) : null, at: this.located(rel, file, node) });
@@ -368,7 +387,7 @@ export class Facts {
     for (const { rel, file, node: root } of this.roots) {
       const visit = (node: ts.Node) => {
         if (ts.isVariableDeclaration(node) && node.initializer) {
-          out.push({ name: normalize(node.name, file), init: new Facts([{ rel, file, node: node.initializer }]), at: this.located(rel, file, node) });
+          out.push({ name: normalize(node.name, file), init: new Facts([{ rel, file, node: node.initializer }], this), at: this.located(rel, file, node) });
         }
         ts.forEachChild(node, visit);
       };
@@ -409,6 +428,116 @@ export class Facts {
       visit(root);
     }
     return out;
+  }
+
+  /**
+   * What a caller names a field of a hook's (or any call's) result: the local a
+   * destructuring binds it to (`const { swipeFor: s } = useRows()` → `s`) and
+   * `kit.field` for a result kept whole (`const kit = useRows()` → `kit.swipeFor`).
+   * The field is the hook's contract; the locals are the caller's own.
+   */
+  fieldNames(hook: string, field: string): string[] {
+    const out = new Set<string>(this.bindings(hook, field));
+    for (const kit of this.bindings(hook)) {
+      out.add(`${kit}.${field}`);
+      // `const { field: x } = kit` later on.
+      for (const d of this.declarations()) {
+        const decl = d.at.node as ts.VariableDeclaration;
+        if (d.init.text !== kit || !ts.isObjectBindingPattern(decl.name)) continue;
+        for (const el of decl.name.elements) {
+          const key = el.propertyName ? el.propertyName.getText(d.at.file) : el.name.getText(d.at.file);
+          if (key === field && ts.isIdentifier(el.name)) out.add(el.name.text);
+        }
+      }
+    }
+    return [...out];
+  }
+
+  /** Every call of a hook's field, by whatever name the caller gives it (see `fieldNames`). */
+  fieldCalls(hook: string, field: string): CallFact[] {
+    const names = new Set(this.fieldNames(hook, field));
+    return this.idx.calls.filter((c) => names.has(c.callee));
+  }
+
+  /**
+   * What a function hands out under a field name: the value of `field` in every
+   * object literal it returns (a `return {…}` or an arrow's `({…})` body), with a
+   * local followed to its initializer. This is the hook's side of the contract:
+   * `return { onPointerUp: up }` and `return { onPointerUp }` answer alike.
+   */
+  returned(field: string): Facts[] {
+    const out: Facts[] = [];
+    const decls = this.declarations();
+    for (const { rel, file, node: root } of this.roots) {
+      const take = (obj: ts.ObjectLiteralExpression) => {
+        for (const p of obj.properties) {
+          if (!p.name || p.name.getText(file) !== field) continue;
+          const value = ts.isPropertyAssignment(p) ? p.initializer : ts.isShorthandPropertyAssignment(p) ? p.name : ts.isMethodDeclaration(p) ? p : undefined;
+          if (!value) continue;
+          if (ts.isIdentifier(value)) {
+            const d = decls.find((x) => x.name === value.text);
+            if (d) {
+              out.push(d.init);
+              continue;
+            }
+            // A function declaration by that name.
+            let fn: ts.Node | undefined;
+            ts.forEachChild(file, function find(n: ts.Node): void {
+              if (!fn && ts.isFunctionDeclaration(n) && n.name?.text === value.text) fn = n;
+              else ts.forEachChild(n, find);
+            });
+            if (fn) {
+              out.push(new Facts([{ rel, file, node: fn }], this));
+              continue;
+            }
+          }
+          out.push(new Facts([{ rel, file, node: value }], this));
+        }
+      };
+      const visit = (n: ts.Node) => {
+        let e: ts.Node | undefined;
+        if (ts.isReturnStatement(n) && n.expression) e = n.expression;
+        else if (ts.isArrowFunction(n) && !ts.isBlock(n.body)) e = n.body;
+        while (e && (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isSatisfiesExpression(e))) e = e.expression;
+        if (e && ts.isObjectLiteralExpression(e)) take(e);
+        // `return [state, { onPointerUp, … }]`: the object of a returned tuple.
+        else if (e && ts.isArrayLiteralExpression(e)) for (const el of e.elements) if (ts.isObjectLiteralExpression(el)) take(el);
+        ts.forEachChild(n, visit);
+      };
+      visit(root);
+    }
+    return out;
+  }
+
+  /**
+   * The local names the translation function goes by in these files: `t`,
+   * whatever `useTranslation()` hands out as `t`, an import of `t`, and a
+   * parameter typed as a translate function (`TFunction`, `Translate…`, or a
+   * `(key…) => string` signature). A question about a translation key goes
+   * through these, never through the spelling `t`: renaming the local is
+   * harmless.
+   */
+  translators(): Set<string> {
+    if (this.translatorNames) return this.translatorNames;
+    const names = new Set<string>();
+    for (const r of new Map(this.roots.map((x) => [x.file, x])).values()) for (const n of translatorsOf(r.rel, r.file)) names.add(n);
+    return (this.translatorNames = names);
+  }
+  private translatorNames?: Set<string>;
+
+  /** Every translation call (`t(key, …)`, `i18n.t(key)`), with a first argument that answers the matcher when one is given. */
+  translations(key?: Matcher): CallFact[] {
+    const names = this.translators();
+    return this.idx.calls.filter((c) => {
+      const callee = c.node.expression;
+      const isT = (ts.isIdentifier(callee) && names.has(callee.text)) || (ts.isPropertyAccessExpression(callee) && callee.name.text === "t");
+      return isT && (key === undefined || c.argsMatch(key));
+    });
+  }
+
+  /** Whether the code shows the translation key (`t("key")`), however its translate function is called locally. */
+  translates(key: Matcher): boolean {
+    return this.translations(key).length > 0;
   }
 
   /**
@@ -482,6 +611,60 @@ export class Facts {
     }
     return undefined;
   }
+}
+
+const aliasTables = new WeakMap<ts.SourceFile, Map<string, string[]>>();
+
+/** Per file: name -> the locals it is bound to under another spelling (`{ name: local }`, `import { name as local }`). */
+function aliasTable(file: ts.SourceFile): Map<string, string[]> {
+  let table = aliasTables.get(file);
+  if (table) return table;
+  table = new Map();
+  const add = (name: string, local: string) => {
+    if (name === local) return;
+    const list = table!.get(name) ?? [];
+    if (!list.includes(local)) list.push(local);
+    table!.set(name, list);
+  };
+  const visit = (n: ts.Node) => {
+    if (ts.isBindingElement(n) && n.propertyName && ts.isIdentifier(n.name)) add(n.propertyName.getText(file), n.name.text);
+    if (ts.isImportSpecifier(n) && n.propertyName) add(n.propertyName.text, n.name.text);
+    ts.forEachChild(n, visit);
+  };
+  visit(file);
+  aliasTables.set(file, table);
+  return table;
+}
+
+const translatorTables = new WeakMap<ts.SourceFile, Set<string>>();
+
+/** Per file: the local names its translate function goes by (see `Facts.translators`). */
+function translatorsOf(rel: string, file: ts.SourceFile): Set<string> {
+  let names = translatorTables.get(file);
+  if (names) return names;
+  const whole = new Facts([{ rel, file, node: file }]);
+  names = new Set<string>(["t", ...whole.bindings("useTranslation", "t"), ...whole.bindings("getFixedT")]);
+  // `const tr = i18n.t.bind(i18n)` / `const tr = i18n.t`.
+  for (const d of whole.declarations()) if (/^\w+(\.\w+)*\.t(\.bind\(.*\))?$/.test(d.init.text)) names.add(d.name);
+  // Type aliases of a translate function (`type RowActionT = (key: string, …) => string`).
+  const tTypes = new Set<string>();
+  ts.forEachChild(file, (n) => {
+    if (ts.isTypeAliasDeclaration(n) && /^(TFunction|Translate\w*)\b|^\(\s*\w+\s*:\s*string\b[^)]*\)\s*=>\s*string\b/.test(n.type.getText(file))) tTypes.add(n.name.text);
+  });
+  const found = names;
+  const visit = (n: ts.Node) => {
+    if (ts.isImportSpecifier(n) && (n.propertyName ?? n.name).text === "t") found.add(n.name.text);
+    if ((ts.isParameter(n) || ts.isPropertySignature(n) || ts.isBindingElement(n)) && ts.isIdentifier(n.name)) {
+      const type = "type" in n && n.type ? n.type.getText(file) : "";
+      if (/^(TFunction|Translate\w*|typeof t)\b/.test(type) || tTypes.has(type) || /^\(\s*(key|k|_|s)\b[^)]*\)\s*=>\s*string/.test(type)) found.add(n.name.text);
+      // `{ t: tr }` out of a props object or `useTranslation()`.
+      if (ts.isBindingElement(n) && n.propertyName && ts.isIdentifier(n.propertyName) && n.propertyName.text === "t") found.add(n.name.text);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(file);
+  translatorTables.set(file, names);
+  return names;
 }
 
 /** The nearest ancestor of a node (the node itself included) that answers the test. */

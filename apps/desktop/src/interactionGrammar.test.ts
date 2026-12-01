@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NEW_ITEM_ORDER, ROW_ACTION_IDS } from "@plainva/ui";
 import ts from "typescript";
-import { code, enclosing, Facts, parseCss } from "./test-sourceFacts";
+import { code, enclosing, Facts, parseCss, snippet } from "./test-sourceFacts";
 import { sourceFile, sourceTexts } from "./test-sourceTree";
 
 /**
@@ -103,7 +103,7 @@ describe("one action list per row kind (E2)", () => {
     // what is returned next to the list.
     const rowSection = new Facts(maps.map((m) => ({ rel: m.rel, file: m.file, node: enclosing(m.node, ts.isReturnStatement) ?? m.node })));
     for (const key of ["common.rename", "fileTree.duplicate", "fileTree.moveTo", "fileTree.copyPath", "fileTree.versionHistory", "conflict.resolveAction", "editor.revealInTree", "fileTree.openNewTab"]) {
-      expect(rowSection.calls("t", key), `${key} rendered by hand in FileContextMenu`).toBe(false);
+      expect(rowSection.translates(key), `${key} rendered by hand in FileContextMenu`).toBe(false);
     }
   });
 
@@ -130,7 +130,8 @@ describe("one action list per row kind (E2)", () => {
       const screen = at(MOBILE, rel);
       // No swipe written into the row by hand.
       expect(screen.elementsOf("SwipeRow").filter((e) => e.has("actions", /^\[/)).map((e) => `${e.rel}:${e.line}`), rel).toEqual([]);
-      expect(screen.calls("swipeFor"), rel).toBe(true);
+      // The hook's `swipeFor`, whatever the screen calls it locally.
+      expect(screen.fieldCalls("useFileRowSheet", "swipeFor").length > 0 || screen.calls("swipeFor"), rel).toBe(true);
     }
     // Every task list of the phone reads the one task-row hook (E1).
     const tasks = at(MOBILE, "components/useTaskRowActions.tsx");
@@ -160,7 +161,7 @@ describe('one "New …" catalog (E4)', () => {
     expect(shell.calls("newEntries")).toBe(true);
     // The ribbon labels its four create buttons with the catalog's titles.
     const ribbon = at(DESKTOP, "components/AppRibbon.tsx");
-    const titles = ribbon.callsOf("t").filter((c) => c.args[0] !== undefined && /^NEW_ITEMS\b.*\.titleKey$/.test(c.args[0].getText(c.file)));
+    const titles = ribbon.translations().filter((c) => c.args[0] !== undefined && /^NEW_ITEMS\b.*\.titleKey$/.test(c.args[0].getText(c.file)));
     for (const id of ["note", "folder", "base", "daily"]) {
       expect(titles.some((c) => new RegExp(`^NEW_ITEMS(?:\\.${id}|\\["${id}"\\])\\.titleKey$`).test(c.args[0].getText(c.file).replace(/\s+/g, ""))), id).toBe(true);
     }
@@ -169,8 +170,8 @@ describe('one "New …" catalog (E4)', () => {
     // Nobody lists a "New …" entry by hand any more — in the shell files
     // themselves, where the menus are built. (A part of the shell may still say
     // "New note" on a button of its own: the empty split pane does.)
-    expect(at(MOBILE, "App.tsx", true).calls("t", "mobile.newNote")).toBe(false);
-    expect(at(DESKTOP, "AppShell.tsx", true).calls("t", "sidebar.newNote")).toBe(false);
+    expect(at(MOBILE, "App.tsx", true).translates("mobile.newNote")).toBe(false);
+    expect(at(DESKTOP, "AppShell.tsx", true).translates("sidebar.newNote")).toBe(false);
   });
 
   it("a term and a task are made where they live, on both shells", () => {
@@ -228,9 +229,11 @@ describe("every desktop list that can be empty says so (E3)", () => {
     // a database, a part of BaseViewer, still paints one such row; recorded as
     // a finding of R18, not changed here.)
     for (const rel of listSurfaces) {
-      const faint = at(DESKTOP, rel, true)
+      const surface = at(DESKTOP, rel, true);
+      const said = new Set<ts.Node>(surface.translations().map((c) => c.node));
+      const faint = surface
         .elementsWith({ style: (v) => /\bcolor: ["']var\(--text-muted\)["']/.test(v) && /\btextAlign: ["']center["']/.test(v) })
-        .filter((e) => ts.isJsxElement(e.node) && e.node.children.some((c) => ts.isJsxExpression(c) && !!c.expression && ts.isCallExpression(c.expression) && c.expression.expression.getText(e.file) === "t"));
+        .filter((e) => ts.isJsxElement(e.node) && e.node.children.some((c) => ts.isJsxExpression(c) && !!c.expression && said.has(c.expression)));
       expect(faint.map((e) => `${e.rel}:${e.line}`), rel).toEqual([]);
     }
   });
@@ -370,11 +373,34 @@ describe("modal, menu and bar grammar (E5)", () => {
   });
 
   /**
-   * A listener for a press at the document or the window, in any spelling a
-   * file writes it: the element is the document, the window, or a document
-   * reached from an element (`doc`, `ownerDocument`).
+   * A listener for a press at the document or the window, however a file
+   * writes it: the receiver is the document, the window, an element's
+   * `ownerDocument`, or a local that holds one of them (whatever it is called).
+   * Read from the syntax tree, so a line break, optional chaining or a renamed
+   * local changes nothing.
    */
-  const HEARS_A_PRESS = /\b(?:document|window|doc|ownerDocument)\s*\??\.\s*addEventListener\(\s*["'`](?:mousedown|pointerdown|touchstart)["'`]/;
+  const PRESSES = /^(mousedown|pointerdown|touchstart)$/;
+  const AT_THE_TOP = /^(document|window|ownerDocument|defaultView)$/;
+  function hearsAPress(f: Facts): boolean {
+    return f.callsOf("addEventListener").some((c) => {
+      if (!c.argsMatch(PRESSES)) return false;
+      const callee = c.node.expression;
+      if (!ts.isPropertyAccessExpression(callee)) return false;
+      // The receiver IS the document or the window: named so, or a local
+      // initialised with one (`const doc = el.ownerDocument`), followed through
+      // locals — an element made BY the document is not the document.
+      const isTop = (n: ts.Expression, depth: number): boolean => {
+        while (ts.isNonNullExpression(n) || ts.isParenthesizedExpression(n) || ts.isAsExpression(n)) n = n.expression;
+        if (ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || n.operatorToken.kind === ts.SyntaxKind.BarBarToken)) return isTop(n.left, depth) || isTop(n.right, depth);
+        const last = ts.isPropertyAccessExpression(n) ? n.name.text : ts.isIdentifier(n) ? n.text : "";
+        if (AT_THE_TOP.test(last)) return true;
+        if (!ts.isIdentifier(n) || depth === 0) return false;
+        const name = n.text;
+        return f.declarations().some((d) => d.name === name && isTop(d.init.roots[0].node as ts.Expression, depth - 1));
+      };
+      return isTop(callee.expression, 3);
+    });
+  }
   /**
    * What listens for a press at the document or the window, and why that is
    * not a surface being left. The list only ever shrinks.
@@ -403,7 +429,7 @@ describe("modal, menu and bar grammar (E5)", () => {
     // the shared package are read.
     const listening: string[] = [];
     for (const { rel, text } of sourceTexts([DESKTOP, MOBILE, UI], "shipped")) {
-      if (HEARS_A_PRESS.test(stripComments(text))) listening.push(rel);
+      if (text.includes("addEventListener") && hearsAPress(code(rel, { alone: true }))) listening.push(rel);
     }
     expect(
       listening.filter((rel) => !(rel in listensForAnotherReason)),
@@ -418,18 +444,20 @@ describe("modal, menu and bar grammar (E5)", () => {
     for (const heard of [
       'document.addEventListener("mousedown", onDoc);',
       "window.addEventListener('pointerdown', onDown, true);",
-      'doc.addEventListener("touchstart", onTouch, { passive: true });',
+      'const doc = view.dom.ownerDocument; doc.addEventListener("touchstart", onTouch, { passive: true });',
+      'const page = view.dom.ownerDocument; page.addEventListener("touchstart", onTouch, { passive: true });',
       "el.ownerDocument.addEventListener(`mousedown`, onDown);",
       'el.ownerDocument?.addEventListener("pointerdown", onDown, true);',
       'document\n      .addEventListener("mousedown", onDown);',
-    ]) expect(heard, heard).toMatch(HEARS_A_PRESS);
+    ]) expect(hearsAPress(snippet(heard, "ts")), heard).toBe(true);
     for (const fine of [
       'el.addEventListener("mousedown", (e) => e.preventDefault());',
       'document.addEventListener("keydown", onKey);',
       'window.addEventListener("pointerup", done, true);',
       'document.removeEventListener("mousedown", onDoc);',
       'window.addEventListener("click", suppress, { capture: true, once: true });',
-    ]) expect(fine, fine).not.toMatch(HEARS_A_PRESS);
+      'const box = view.dom; box.addEventListener("pointerdown", onDown);',
+    ]) expect(hearsAPress(snippet(fine, "ts")), fine).toBe(false);
   });
 
   it("what opens menus and popovers is no size container", () => {

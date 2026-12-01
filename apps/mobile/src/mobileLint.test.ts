@@ -312,7 +312,7 @@ describe("the app bar is the only header", () => {
     // A ⋮ is an IconButton drawing MoreVertical; what it opens is its press
     // handler — written inline or as a local function of the surface.
     const opensSettings = (f: Facts) =>
-      f.property("kind", "settings") || f.uses("onOpenSettings") || f.calls("t", "settings.title") || f.uses("sectionSettings");
+      f.property("kind", "settings") || f.uses("onOpenSettings") || f.translates("settings.title") || f.uses("sectionSettings");
     const offenders: string[] = [];
     for (const file of screens) {
       const rel = relative(SRC, file).replace(/\\/g, "/");
@@ -917,7 +917,7 @@ describe("the tablet navigator can be folded away", () => {
     // A tool, not a destination: no `m-tab`, so no label to clip at 76px.
     expect(toggles.every((e) => e.has("className", "m-railtool"))).toBe(true);
     // Its accessible name is the desktop's own wording — one phrase per act.
-    expect(toggles.some((e) => e.inside().calls("t", "titlebar.toggleLeftSidebar"))).toBe(true);
+    expect(toggles.some((e) => e.inside().translates("titlebar.toggleLeftSidebar"))).toBe(true);
 
     // Nowhere else. An app bar carrying the same switch is per-route, and the
     // route that forgets it is the defect this rule exists to prevent.
@@ -998,11 +998,11 @@ describe("every view of a database offers its entry actions", () => {
     // The rule from 2026-08-13: a gesture nobody can see is not a feature. And
     // it is FIRST, because it changes what the list does, not what the row does.
     // The entry sheet: the one that offers opening the entry.
-    const entrySheets = screen().elementsOf("RowActionSheet").map((e) => e.inside()).filter((f) => f.calls("t", "database.entryOpen"));
+    const entrySheets = screen().elementsOf("RowActionSheet").map((e) => e.inside()).filter((f) => f.translates("database.entryOpen"));
     expect(entrySheets.length).toBeGreaterThan(0);
     for (const sheet of entrySheets) {
-      const selectAt = sheet.callsOf("t").filter((c) => c.argsMatch("mobile.selectMany")).map((c) => c.node.pos);
-      const openAt = sheet.callsOf("t").filter((c) => c.argsMatch("database.entryOpen")).map((c) => c.node.pos);
+      const selectAt = sheet.translations().filter((c) => c.argsMatch("mobile.selectMany")).map((c) => c.node.pos);
+      const openAt = sheet.translations().filter((c) => c.argsMatch("database.entryOpen")).map((c) => c.node.pos);
       expect(selectAt.length).toBeGreaterThan(0);
       expect(Math.min(...selectAt)).toBeLessThan(Math.min(...openAt));
     }
@@ -1172,7 +1172,7 @@ describe("editing an event keeps what it did not touch", () => {
   it("asks which occurrences before touching a series", () => {
     expect(editor().uses("seriesMaster")).toBe(true);
     expect(editor().calls("pimSeriesMaster")).toBe(true);
-    expect(editor().calls("t", "pim.seriesThis")).toBe(true);
+    expect(editor().translates("pim.seriesThis")).toBe(true);
   });
 });
 
@@ -1249,7 +1249,7 @@ describe("a meeting note is created the same way everywhere", () => {
   });
 
   it("offers the meeting note from the event menu", () => {
-    expect(editor().calls("t", "pim.meetingNote")).toBe(true);
+    expect(editor().translates("pim.meetingNote")).toBe(true);
     expect(editor().calls("openMeetingNoteFor")).toBe(true);
   });
 
@@ -1462,7 +1462,7 @@ describe("mail can file a draft and narrow the list", () => {
     expect(M("screens/mail/mailListView.ts").uses("isEmptyByFilter")).toBe(true);
     const screen = M("screens/MailListScreen.tsx");
     expect(
-      screen.conditionals().some((c) => c.test.uses("isEmptyByFilter") && c.then.calls("t") && c.then.saysExactly("mail.noUnread") && c.then.saysExactly("mail.noAttachmentMatches")),
+      screen.conditionals().some((c) => c.test.uses("isEmptyByFilter") && c.then.translations().length > 0 && c.then.saysExactly("mail.noUnread") && c.then.saysExactly("mail.noAttachmentMatches")),
     ).toBe(true);
   });
 
@@ -1535,7 +1535,7 @@ describe("the composer offers Send by the shared decision", () => {
     const closed = screen().elementsWith({ disabled: (v) => negates(v, name) && waitsForFiles(v) });
     expect(closed.map((e) => e.tag).sort()).toEqual(["Button", "IconButton"]);
     // The hint says why, in a branch of its own…
-    const hints = screen().conditionals().filter((c) => negates(c.test.text, name) && c.then.elementsWith({ className: /\bm-hint\b/ }).some((e) => e.inside().calls("t", "mail.noSmtpHint")));
+    const hints = screen().conditionals().filter((c) => negates(c.test.text, name) && c.then.elementsWith({ className: /\bm-hint\b/ }).some((e) => e.inside().translates("mail.noSmtpHint")));
     expect(hints.length).toBeGreaterThan(0);
     // …and only once the accounts are read: before that "cannot send" is not
     // known yet, and the hint would flash up on every opening. The branch also
@@ -1928,7 +1928,7 @@ describe("mail files, says and deletes carefully", () => {
     const screen = M("screens/MailMessageScreen.tsx");
     expect(screen.calls("undoMoveToTrash")).toBe(true);
     // Deleting FROM Trash cannot be taken back, so it still asks.
-    expect(screen.calls("t", "mail.deleteForeverConfirm")).toBe(true);
+    expect(screen.translates("mail.deleteForeverConfirm")).toBe(true);
     // Delete left the header: a destructive action beside the back arrow is a
     // mis-tap waiting to happen.
     expect(screen.elementsWith({ "data-testid": "mail-message-menu" }).length).toBeGreaterThan(0);
@@ -1954,7 +1954,7 @@ describe("mail files, says and deletes carefully", () => {
     expect(note.calls("onComposeMail")).toBe(true);
     // The note as a FILE on the draft, so the composer needs no second trip
     // through the picker.
-    expect(note.calls("t", "mail.sendNoteAsAttachment")).toBe(true);
+    expect(note.translates("mail.sendNoteAsAttachment")).toBe(true);
     expect(note.callsOf("onComposeMail").some((c) => c.inside().property("attachments", /^\[.+\]$/))).toBe(true);
   });
 });
@@ -2139,7 +2139,7 @@ describe("the folder sheet leaves a hand-written overview alone", () => {
       expect(opts.propertiesOf("overview").every((p) => /!== null\b/.test(p.text) && /!== "manual"/.test(p.text)), "no overview entry for an unknown or hand-written index").toBe(true);
       expect(opts.property("overviewExists", /=== "managed"$/)).toBe(true);
     }
-    expect(U("lib/rowActions.ts", true).conditionals().some((c) => c.test.uses("overviewExists") && c.then.calls("t", "indexMd.refreshOverview"))).toBe(true);
+    expect(U("lib/rowActions.ts", true).conditionals().some((c) => c.test.uses("overviewExists") && c.then.translates("indexMd.refreshOverview"))).toBe(true);
   });
 });
 
@@ -2173,7 +2173,7 @@ describe("a hold on a mail row opens its sheet, and the sheet names selecting", 
 
   it("select-several is the sheet's first entry, before the row's own actions", () => {
     const names = builder();
-    const select = screen().callsOf("t").filter((c) => c.argsMatch("mobile.selectMany"));
+    const select = screen().translations().filter((c) => c.argsMatch("mobile.selectMany"));
     expect(select.length).toBeGreaterThan(0);
     const list = ancestorOf(select[0].node, ts.isArrayLiteralExpression) as ts.ArrayLiteralExpression | undefined;
     expect(list, "select-several is an entry of the sheet's list").toBeTruthy();
@@ -2330,7 +2330,7 @@ describe("the vault map can be acted on", () => {
     expect(screen().calls("findRelationOptions")).toBe(true);
     expect(screen().calls("writeRelationLink")).toBe(true);
     // And warns before replacing a single-value relation, as the desktop does.
-    expect(screen().calls("t", "graph.connectLimitTitle")).toBe(true);
+    expect(screen().translates("graph.connectLimitTitle")).toBe(true);
   });
 
   it("makes selection a mode, because a phone has no modifier key", () => {
@@ -2497,7 +2497,7 @@ function readsOf(scope: Facts, tail: string): Array<{ rel: string; node: ts.Node
 
 /** Whether an element shows that translation as its own text: a child `{t(key)}`. */
 function showsKey(e: ElementFact, key: string): boolean {
-  return ts.isJsxElement(e.node) && e.node.children.some((c) => ts.isJsxExpression(c) && !!c.expression && factsOf(e, c.expression).calls("t", key) && ts.isCallExpression(c.expression));
+  return ts.isJsxElement(e.node) && e.node.children.some((c) => ts.isJsxExpression(c) && !!c.expression && factsOf(e, c.expression).translates(key) && ts.isCallExpression(c.expression));
 }
 
 /** Whether an element carries that class (a literal class list, or an expression naming it). */
@@ -2584,7 +2584,7 @@ describe("the .base graph is level with the vault map", () => {
     const g = M("screens/base/MobileBaseGraph.tsx");
     expect(withClass(g, "m-zoomers").length).toBeGreaterThan(0);
     expect(withClass(g, "m-glegend").length).toBeGreaterThan(0);
-    expect(g.calls("t", "graph.zoomFit")).toBe(true);
+    expect(g.translates("graph.zoomFit")).toBe(true);
   });
 });
 
@@ -2606,7 +2606,7 @@ describe("the vault detail screen", () => {
     // four places: a meta line of the card is built from both readings…
     const metas = withClass(screen, "m-statcard-meta");
     expect(
-      metas.some((m) => fedBy(screen, m.inside(), (f) => f.calls("t", "mobile.lastSync")) && fedBy(screen, m.inside(), (f) => f.calls("t", "mobile.pendingCount"))),
+      metas.some((m) => fedBy(screen, m.inside(), (f) => f.translates("mobile.lastSync")) && fedBy(screen, m.inside(), (f) => f.translates("mobile.pendingCount"))),
       "the last run and the waiting count are not one line of the card",
     ).toBe(true);
     // …and the HEADLINE is the state (N4.3), not the provider, which is the
@@ -2616,7 +2616,7 @@ describe("the vault detail screen", () => {
     expect(heads.some((h) => fedBy(screen, h.inside(), (f) => f.calls("syncStateLabel")))).toBe(true);
     for (const h of heads) expect(fedBy(screen, h.inside(), (f) => f.uses("PROVIDER_LABELS")), `${h.rel}:${h.line} heads with the provider`).toBe(false);
     // The reading appeared twice: once inside the line, once as a loose hint.
-    expect(screen.callCount("t", "mobile.lastSync")).toBe(1);
+    expect(screen.translations("mobile.lastSync").length).toBe(1);
   });
 
   it("gives the chain and the report their own destinations", () => {
@@ -2627,9 +2627,9 @@ describe("the vault detail screen", () => {
     // opens to ask one question (E3). Both are rows with a chevron now.
     expect(screen.mentions("vault-sync-chain")).toBe(true);
     expect(screen.mentions("vault-sync-diagnostics")).toBe(true);
-    expect(withClass(screen, "m-chain-step").length + screen.callCount("t", "settingsSync.diagLastCheck")).toBe(0);
+    expect(withClass(screen, "m-chain-step").length + screen.translations("settingsSync.diagLastCheck").length).toBe(0);
     expect(withClass(chain, "m-chain-step").length).toBeGreaterThan(0);
-    expect(diagnostics.calls("t", "settingsSync.diagLastCheck")).toBe(true);
+    expect(diagnostics.translates("settingsSync.diagLastCheck")).toBe(true);
     // The waiting queue is a list of operations: it belongs with the report.
     expect(screen.renders("QueuePeek")).toBe(false);
     expect(diagnostics.renders("QueuePeek")).toBe(true);
@@ -2638,14 +2638,14 @@ describe("the vault detail screen", () => {
 
   it("groups the actions and keeps the destructive ones apart", () => {
     const screen = detail();
-    expect(screen.calls("t", "mobile.vaultGroupConnection")).toBe(true);
+    expect(screen.translates("mobile.vaultGroupConnection")).toBe(true);
     // The vault's own rows (rename, export, its sync) since the settings plan
     // of 2026-10-29 (E11): the archive went to Backup & versioning.
-    expect(screen.calls("t", "settings.sectionVault")).toBe(true);
+    expect(screen.translates("settings.sectionVault")).toBe(true);
     // Deleting the vault belongs to the danger group, not to the row that also
     // offers restoring files.
     const danger = screen.elementsOf("GroupCard").filter((g) => g.has("tone", "danger"));
-    expect(danger.some((g) => g.inside().calls("t", "mobile.vaultDelete"))).toBe(true);
+    expect(danger.some((g) => g.inside().translates("mobile.vaultDelete"))).toBe(true);
   });
 
   it("carries its actions as rows, not as a stack of full-width buttons", () => {
@@ -2656,7 +2656,7 @@ describe("the vault detail screen", () => {
     // diagnostics block of the sync page carry their own buttons — N4 answers
     // those, so the count is taken from the page this step owns: the one that
     // offers "use this vault".
-    const uses = screen.callsOf("t").filter((c) => c.argsMatch("mobile.vaultUse"));
+    const uses = screen.translations().filter((c) => c.argsMatch("mobile.vaultUse"));
     expect(uses.length).toBeGreaterThan(0);
     for (const use of uses) {
       const page = enclosing(use.node, ts.isReturnStatement);
@@ -2753,7 +2753,7 @@ describe("the graph surface", () => {
   it("says what the map holds, and calls it what the target picture calls it", () => {
     const s = screen();
     const subtitles = s.elementsOf("AppBar").map((b) => attrValue(b, "subtitle")).filter((v): v is Facts => v !== null);
-    expect(subtitles.some((v) => fedBy(s, v, (f) => f.calls("t", "graph.edgeCount")))).toBe(true);
+    expect(subtitles.some((v) => fedBy(s, v, (f) => f.translates("graph.edgeCount")))).toBe(true);
   });
 
   it("carries ONE magnifier over the filter field", () => {
@@ -2803,7 +2803,7 @@ describe("empty states", () => {
       const surface = M(file);
       expect(surface.mentions("mobile.comingSoon"), `${file} still promises later`).toBe(false);
       expect(surface.mentions(testId), `${file} has no retry`).toBe(true);
-      expect(surface.calls("t", "mobile.needsIndex")).toBe(true);
+      expect(surface.translates("mobile.needsIndex")).toBe(true);
     }
   });
 
@@ -2834,7 +2834,7 @@ describe("empty states", () => {
       ["screens/CleanupScreen.tsx", "graph.cleanupNoOrphans"],
       ["components/VersionsPanel.tsx", "versions.empty"],
     ] as const) {
-      const states = M(file).elementsOf("EmptyState").filter((e) => e.inside().calls("t", key));
+      const states = M(file).elementsOf("EmptyState").filter((e) => e.inside().translates(key));
       expect(states.length, `${file}: the empty state saying ${key} is gone`).toBeGreaterThan(0);
       for (const s of states) expect(s.has("action"), `${s.rel}:${s.line} offers an action on a success`).toBe(false);
     }
@@ -2855,7 +2855,7 @@ describe("empty states", () => {
     // the surfaces that were still carrying the finding.
     const tasks = M("screens/TasksScreen.tsx");
     const taskSubtitles = tasks.elementsOf("AppBar").map((b) => attrValue(b, "subtitle")).filter((v): v is Facts => v !== null);
-    expect(taskSubtitles.some((v) => fedBy(tasks, v, (f) => f.calls("t", "tasks.openCount")) && fedBy(tasks, v, (f) => f.calls("t", "tasks.dueCount")))).toBe(true);
+    expect(taskSubtitles.some((v) => fedBy(tasks, v, (f) => f.translates("tasks.openCount")) && fedBy(tasks, v, (f) => f.translates("tasks.dueCount")))).toBe(true);
 
     // The calendar's period is a BUTTON (the date jump, plan Kalender
     // 2026-09-10, P3) BETWEEN the arrows that move it (feedback 2026-10-29).
@@ -2882,7 +2882,7 @@ describe("empty states", () => {
     expect(calSubtitles.some((v) => fedBy(cal, v, (f) => withClass(f, "m-pimbar-period").length > 0)), "the period is the app bar's subtitle again").toBe(false);
     expect(cal.uses("CalendarCog"), "a toolbar shortcut into the settings").toBe(false);
 
-    expect(M("screens/ImportWizardScreen.tsx").calls("t", "mobile.stepOf")).toBe(true);
+    expect(M("screens/ImportWizardScreen.tsx").translates("mobile.stepOf")).toBe(true);
   });
 
   it("counts in every plural category the language has", () => {
@@ -3230,16 +3230,16 @@ describe("the settings surfaces", () => {
     // as its second line.
     const subtitles = screen.elementsWith({ subtitle: true }).map((e) => attrValue(e, "subtitle")!);
     for (const key of ["settings.rebuildIndexDesc", "settings.deletedFilesDesc"]) {
-      expect(subtitles.some((v) => v.calls("t", key)), `${key} is a second line`).toBe(false);
+      expect(subtitles.some((v) => v.translates(key)), `${key} is a second line`).toBe(false);
     }
     expect(screen.uses("step3Hint") || screen.mentions("step3Hint")).toBe(false);
-    expect(screen.elementsWith({ title: true }).some((e) => attrValue(e, "title")!.calls("t", "settings.rebuildIndexAction"))).toBe(true);
+    expect(screen.elementsWith({ title: true }).some((e) => attrValue(e, "title")!.translates("settings.rebuildIndexAction"))).toBe(true);
     // The one thing the second line is good for here: that it is running.
     expect(
       screen.elementsWith({ subtitle: true }).some((e) => {
         const v = e.attr("subtitle")!.initializer;
         const x = v && ts.isJsxExpression(v) ? v.expression : undefined;
-        return !!x && ts.isConditionalExpression(x) && factsOf(e, x.whenTrue).calls("t", "settings.rebuildIndexRunning");
+        return !!x && ts.isConditionalExpression(x) && factsOf(e, x.whenTrue).translates("settings.rebuildIndexRunning");
       }),
     ).toBe(true);
   });
@@ -3263,10 +3263,11 @@ describe("the security area", () => {
     // Unlocking is part of the STATUS, so it sits with it and above the area
     // switch rather than below it. The order on the page is the rule.
     const page = M("screens/SecurityAreaScreen.tsx", true);
-    const status = firstCall(page, "t", "workspaceSecurity.currentStatus");
-    expect(status).toBeGreaterThan(-1);
+    const statusAt = page.translations("workspaceSecurity.currentStatus").map(startOf);
+    expect(statusAt.length, "the page shows its status").toBeGreaterThan(0);
+    const status = Math.min(...statusAt);
     const after = (xs: number[]) => xs.filter((x) => x > status).sort((a, b) => a - b)[0] ?? -1;
-    const unlock = after(page.callsOf("t").filter((c) => c.argsMatch("workspaceSecurity.unlock")).map(startOf));
+    const unlock = after(page.translations().filter((c) => c.argsMatch("workspaceSecurity.unlock")).map(startOf));
     // The way into the second level (settings plan 2026-10-29, E12) replaced the tab strip.
     const areaSwitch = after(page.stringsWhere(/^security-open-/).map(startOf));
     expect(unlock).toBeGreaterThan(-1);
@@ -3446,8 +3447,8 @@ describe("managing shares from the phone", () => {
     for (const h of handlers) {
       // The question carries the cloud-copy sentence AND the vault's name: both
       // are things people read too late if they stand under the row instead.
-      expect(h.calls("t", "workspaceSecurity.decommissionConfirm")).toBe(true);
-      expect(h.calls("t", "workspaceSecurity.decommissionTypeName")).toBe(true);
+      expect(h.translates("workspaceSecurity.decommissionConfirm")).toBe(true);
+      expect(h.translates("workspaceSecurity.decommissionTypeName")).toBe(true);
       const asked = firstCall(h, "mPrompt");
       const done = firstCall(h, "leaveWorkspaceStep", undefined, "decommission");
       expect(asked).toBeGreaterThan(-1);
@@ -3555,7 +3556,7 @@ describe("managing shares from the phone", () => {
     // Bounded by the section — from its heading to the next heading — not a
     // character window: the publish affordance may well sit above this block,
     // and a window would answer for rows that still do nothing.
-    const headings = s.elementsOf("SectionLabel").filter((h) => h.inside().calls("t", "workspaceSecurity.publications"));
+    const headings = s.elementsOf("SectionLabel").filter((h) => h.inside().translates("workspaceSecurity.publications"));
     expect(headings.length, "publication section not found").toBeGreaterThan(0);
     expect(
       headings.some((h) => sectionAfter(h).elementsWith({ onClick: true }).length > 0),
@@ -3603,7 +3604,7 @@ describe("a day surface answers the day", () => {
   it("shows two named sections with counters instead of one mixed list", () => {
     // Each section's heading carries its own counter.
     for (const key of ["mobile.todayEvents", "mobile.todayDue"]) {
-      const heads = today().elementsOf("SectionLabel").filter((e) => e.inside().calls("t", key));
+      const heads = today().elementsOf("SectionLabel").filter((e) => e.inside().translates(key));
       expect(heads.length, `no section headed ${key}`).toBeGreaterThan(0);
       expect(heads.every((e) => e.has("end")), `${key} has no counter`).toBe(true);
     }
@@ -3615,15 +3616,15 @@ describe("a day surface answers the day", () => {
     // Not gated on there being anything: an empty day is an answer. Whatever
     // the list is called, the appointments' heading stands behind no
     // condition about how long a list is.
-    const heads = today().elementsOf("SectionLabel").filter((e) => e.inside().calls("t", "mobile.todayEvents"));
+    const heads = today().elementsOf("SectionLabel").filter((e) => e.inside().translates("mobile.todayEvents"));
     const gatedOnLength = heads.filter((h) =>
       today()
         .conditionals()
         .some((c) => /\.length\b/.test(c.test.text) && c.then.roots.some((r) => r.node.pos <= h.node.pos && h.node.end <= r.node.end && r.rel === h.rel)),
     );
     expect(gatedOnLength.map((h) => `${h.rel}:${h.line}`)).toEqual([]);
-    expect(today().calls("t", "mobile.todayNoEvents")).toBe(true);
-    expect(today().calls("t", "mobile.todayNoDue")).toBe(true);
+    expect(today().translates("mobile.todayNoEvents")).toBe(true);
+    expect(today().translates("mobile.todayNoDue")).toBe(true);
   });
 
   it("offers creating an appointment from an empty day, when one can be created", () => {
@@ -3946,7 +3947,8 @@ describe("a picked provider family survives the hand-over (S0a)", () => {
     ).toBe(true);
 
     const oauth = M("services/oauthService.ts");
-    expect(oauth.property("scope", "extras.scope"), "the consent page must carry the scope").toBe(true);
+    // The scope a run asked for (a member of the request's extras, whatever the parameter is called).
+    expect(oauth.property("scope", /^\w+\.scope$/), "the consent page must carry the scope").toBe(true);
     // Microsoft issues for the scope asked at the EXCHANGE, not the one on the
     // consent page — redeeming with the default would silently narrow again.
     expect(oauth.property("scope", /^\w+\.extras\.scope$/), "the exchange must redeem the same scope").toBe(true);
@@ -3954,7 +3956,12 @@ describe("a picked provider family survives the hand-over (S0a)", () => {
     expect(M("services/accountVaultTransfer.ts").calls("bindRunTokenToAccount"), "the prepared destination must bind its token before activation").toBe(true);
 
     const pim = M("screens/PimAccountsScreen.tsx");
-    expect(pim.calls("addViaAccountToken"), "a covered calendar must connect without a second consent").toBe(true);
+    // A step of the screen (whatever it is called) that checks the run's account
+    // token covers the calendar, takes it, and adds the account with it.
+    expect(
+      pim.functionsWhere((f) => f.calls("accountTokenCovers") && f.calls("getAccountToken") && f.calls("addPimAccount")).length,
+      "a covered calendar must connect without a second consent",
+    ).toBeGreaterThan(0);
     expect(pim.property("refreshToken", ""), "the shared calendar credential carries no token of its own").toBe(true);
   });
 
@@ -4470,7 +4477,7 @@ describe("a name the phone invents follows the app's language (issue 105)", () =
       .map((f) => [f, M(`services/${f}`, true)] as const);
 
   it("the new note takes its name from the catalog", () => {
-    expect(M("services/vaultService.ts", true).calls("t", "mobile.newNoteName")).toBe(true);
+    expect(M("services/vaultService.ts", true).translates("mobile.newNoteName")).toBe(true);
   });
 
   it("no service builds a user-visible name out of a German word", () => {
@@ -4550,7 +4557,7 @@ describe("the system's assistant reaches the app on the phone (AI harness P4.7)"
     // …and the run it is asked in may use the web tools.
     expect(s.propertiesOf("webTools").some((p) => p.value.getText(p.file) === "true" && (p.node.parent as ts.ObjectLiteralExpression).properties.some((q) => q.name?.getText(p.file) === "recipient"))).toBe(true);
     // One gate: the directory asks the core's rules, it does not read a rule itself.
-    expect(s.callsOf("gateDecision").some((c) => c.args[0] !== undefined && ts.isCallExpression(c.args[0]) && c.args[0].expression.getText(c.file) === "effectivePolicy" && new Facts([{ rel: c.rel, file: c.file, node: c.args[0] }]).calls("notePolicyFrom"))).toBe(true);
+    expect(s.callsOf("gateDecision").some((c) => c.args[0] !== undefined && ts.isCallExpression(c.args[0]) && s.callsOf("effectivePolicy").some((e) => e.node === c.args[0]) && s.callsOf("notePolicyFrom").some((n) => c.args[0].pos <= n.node.pos && n.node.end <= c.args[0].end))).toBe(true);
   });
 
   it("writes what was dictated through the paths the app's own surfaces use", () => {

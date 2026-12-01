@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import ts from "typescript";
+import { closureOf, code, Facts } from "../../desktop/src/test-sourceFacts";
 import { Row, setAreaVisible, type AreaOrder } from "@plainva/ui";
 import { AreasSheet } from "./components/AreasSheet";
 import { CHOICE_BEAT_MS } from "./components/ChoiceMark";
@@ -333,6 +334,27 @@ function sources(): Array<readonly [string, string]> {
   return out;
 }
 
+/**
+ * A file of the phone and its own parts, as a syntax tree (stability plan R18:
+ * questions name components, props and keys, never locals). See
+ * apps/desktop/src/test-sourceFacts.ts.
+ */
+const M = (rel: string, alone = false): Facts => code(`apps/mobile/src/${rel}`, { alone });
+/** The facts of one node of a file the facts were read from. */
+function sub(f: Facts, node: ts.Node): Facts {
+  const root = f.roots.find((r) => r.file === node.getSourceFile()) ?? f.roots[0];
+  return new Facts([{ rel: root.rel, file: root.file, node }]);
+}
+/** The code a handler attribute runs: inline, or the local function it names. */
+function handlerOf(f: Facts, value: ts.Node | undefined): Facts[] {
+  const expr = value && ts.isJsxExpression(value) ? value.expression : value;
+  if (!expr) return [];
+  if (ts.isIdentifier(expr)) return f.declarations().filter((d) => d.name === expr.text).map((d) => d.init);
+  return [sub(f, expr)];
+}
+/** The files (relative to src/) a surface is made of: itself and its own parts. */
+const partsOf = (rel: string) => closureOf(`apps/mobile/src/${rel}`).map((f) => f.slice("apps/mobile/src/".length));
+
 interface ListCall { file: string; fn: string; title: string; props: Set<string> }
 
 /** Every call of the three list dialogs, with its title key and the options it passes. */
@@ -351,8 +373,15 @@ function listCalls(): ListCall[] {
             const name = p.name?.getText(sf) ?? "";
             props.add(name);
             if (name === "title" && ts.isPropertyAssignment(p)) {
-              const text = p.initializer.getText(sf);
-              title = /^t\("([^"]+)"/.exec(text)?.[1] ?? text;
+              // A translated title by its key (whatever the translate function
+              // is called locally); a title computed by the surface's own code
+              // as "<computed>", so renaming that code does not change the
+              // entry it is listed under.
+              const init = p.initializer;
+              const first = ts.isCallExpression(init) ? init.arguments[0] : undefined;
+              title = first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))
+                ? first.text
+                : "<computed>";
             }
           }
         }
@@ -376,26 +405,26 @@ describe("one row grammar for the sheets of 2026-09-22", () => {
   const converted = ["components/SortSheet.tsx", "components/AreasSheet.tsx", "screens/NavBarScreen.tsx"];
 
   it.each(converted)("%s builds its rows from Row/RowList, not by hand", (rel) => {
-    const src = readFileSync(join(SRC, rel), "utf8");
-    expect(src).toContain("<RowList>");
-    expect(src).not.toMatch(/className=\{?["'`][^"'`]*\bm-row\b/);
+    const surface = M(rel);
+    expect(surface.renders("RowList")).toBe(true);
+    expect(surface.elementsWith({ className: /(^|[\s`"'])m-row(?![\w-])/ }).map((e) => `${e.rel}:${e.line}`)).toEqual([]);
   });
 
   it.each(converted)("%s draws no tick of its own — the shared Row draws the one of a current place", (rel) => {
-    const src = readFileSync(join(SRC, rel), "utf8");
-    expect(src).not.toMatch(/<Check\b/);
+    expect(M(rel).renders("Check")).toBe(false);
   });
 
   /** The choice surfaces among them: their chosen row wears the ChoiceMark. */
   const choices = ["components/SortSheet.tsx", "components/MobileDialogHost.tsx"];
 
   it.each(choices)("%s marks a choice with ChoiceMark", (rel) => {
-    const src = readFileSync(join(SRC, rel), "utf8");
-    expect(src).toMatch(/<ChoiceMark\b/);
+    expect(M(rel).renders("ChoiceMark")).toBe(true);
   });
 });
 
 describe("one spelling for a choice", () => {
+  // Stays a text lint over every file (R18): the class may stand in any
+  // string, template or class list, and every one of them is a hand-drawn mark.
   it("spells the mark of a choice in ONE place", () => {
     // Round for one, square for several (E21): a file that writes the class by
     // hand can pick the wrong one — a multiple choice wore the ring, and a
@@ -411,32 +440,49 @@ describe("a place to go carries no mark (E20)", () => {
   /** Lists of places the user GOES to. They wear Row's `current`, never a mark. */
   const navigation = ["components/AreasSheet.tsx", "screens/VaultsScreen.tsx"];
 
+  /** Whether a part of the code wears a mark of a choice: the mark class, ChoiceMark or a tick. */
+  const wearsMark = (f: Facts) => f.mentions("m-slotmark") || f.renders("ChoiceMark") || f.renders("Check");
+
   it.each(navigation)("%s shows where you are with current, not with a mark", (rel) => {
-    const src = readFileSync(join(SRC, rel), "utf8");
-    expect(src).toMatch(/\bcurrent=\{/);
-    expect(src).not.toMatch(/m-slotmark|<ChoiceMark\b|<Check\b/);
+    const surface = M(rel);
+    expect(surface.elementsWith({ current: true }).length).toBeGreaterThan(0);
+    expect(wearsMark(surface)).toBe(false);
   });
 
   it("the view list of the configure sheet is a target list", () => {
-    const src = readFileSync(join(SRC, "screens/base/BaseConfigSheet.tsx"), "utf8");
-    const at = src.indexOf('activeArea === "views" && (');
-    expect(at).toBeGreaterThan(-1);
-    const block = src.slice(at, src.indexOf("activeArea ===", at + 30));
-    expect(block).toMatch(/\bcurrent=\{i === viewIndex\}/);
-    expect(block).not.toMatch(/m-slotmark|<ChoiceMark\b/);
+    const sheet = M("screens/base/BaseConfigSheet.tsx");
+    // The area that lists the views (whatever the state that picks the area is called).
+    // (Only the branches that draw something: the sheet's title asks the same question.)
+    const views = sheet.conditionals().filter((c) => /=== "views"$|^"views" ===/.test(c.test.text) && c.then.elementsOf(/./).length > 0).map((c) => c.then);
+    expect(views.length).toBeGreaterThan(0);
+    for (const block of views) {
+      // Each view row says whether it is the one shown — a comparison, not a mark.
+      const rows = block.elementsWith({ current: true });
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((r) => { const v = r.attr("current")!.initializer; return !!v && ts.isJsxExpression(v) && !!v.expression && ts.isBinaryExpression(v.expression) && v.expression.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken; })).toBe(true);
+      expect(block.mentions("m-slotmark") || block.renders("ChoiceMark")).toBe(false);
+    }
   });
 
   it("the search sort sheet holds until Done (E21)", () => {
-    // It closed on every tap — against SortSheet's own contract.
-    const src = readFileSync(join(SRC, "screens/SearchScreen.tsx"), "utf8");
-    const at = src.indexOf("const chooseSort");
-    expect(src.slice(at, src.indexOf("};", at))).not.toContain("setSortSheet(false)");
+    // It closed on every tap — against SortSheet's own contract: what a pick
+    // does must not set the state that shows the sheet to false.
+    const search = M("screens/SearchScreen.tsx");
+    const gates = search.gatesOf("SortSheet").map((g) => g.setter);
+    expect(gates.length, "the sort sheet is shown by a state of the screen").toBeGreaterThan(0);
+    const choose = search.elementsOf("SortSheet").flatMap((e) => handlerOf(search, e.attr("onChoose")?.initializer));
+    expect(choose.length).toBeGreaterThan(0);
+    expect(choose.some((h) => gates.some((g) => h.calls(g, "false")))).toBe(false);
   });
 
   it("backlinks are ordered in the sort sheet, not with chips (E21)", () => {
-    const src = readFileSync(join(SRC, "components/NoteContextSheet.tsx"), "utf8");
-    expect(src).toContain('testId="backlinks-sort-sheet"');
-    expect(src).not.toMatch(/<Chip\b[^>]*chooseBacklinkSort/);
+    const sheet = M("components/NoteContextSheet.tsx");
+    const sorts = sheet.elementsOf("SortSheet").filter((e) => e.has("testId", "backlinks-sort-sheet"));
+    expect(sorts.length).toBeGreaterThan(0);
+    // No chip picks the order by the same step the sort sheet takes.
+    const step = sorts.flatMap((e) => { const v = e.attr("onChoose")?.initializer; return v && ts.isJsxExpression(v) && v.expression && ts.isIdentifier(v.expression) ? [v.expression.text] : []; });
+    const chips = sheet.elementsOf("Chip").filter((c) => step.some((name) => c.inside().uses(name)));
+    expect(chips.map((c) => `${c.rel}:${c.line}`)).toEqual([]);
   });
 });
 
@@ -461,13 +507,16 @@ describe("every list sheet says which kind it is (E20)", () => {
   ];
 
   it.each(KIND)("%s: %s is %s", (file, title, fn) => {
-    const hits = calls.filter((c) => c.file === file && c.title === title);
+    // In the file or one of its own parts (a step moved out of it stays its step).
+    const own = partsOf(file);
+    const hits = calls.filter((c) => own.includes(c.file) && c.title === title);
     expect(hits.length, `no call titled ${title} in ${file}`).toBeGreaterThan(0);
     expect(hits.map((c) => c.fn)).toEqual(hits.map(() => fn));
   });
 
   it("moving a mail lists its own folder as 'here' instead of dropping it", () => {
-    const moves = calls.filter((c) => c.file === "screens/MailListScreen.tsx" && c.title === "mail.moveTo");
+    const own = partsOf("screens/MailListScreen.tsx");
+    const moves = calls.filter((c) => own.includes(c.file) && c.title === "mail.moveTo");
     expect(moves.length).toBeGreaterThan(0);
     expect(moves.every((c) => c.props.has("here"))).toBe(true);
   });
@@ -484,7 +533,8 @@ describe("every list sheet says which kind it is (E20)", () => {
    * action, or a choice that now shows its value.
    */
   const NO_VALUE: Record<string, string> = {
-    "screens/base/BaseScreen.tsx|columnLabel(col)":
+    // The bulk edit's two pickers, titled by the column's label.
+    "screens/base/BaseScreen.tsx|<computed>":
       "bulk edit of several rows: they may disagree, so no one value is in force; the column pick before it says 'mixed'",
   };
 
