@@ -188,13 +188,16 @@ describe("the desktop's Today view", () => {
 
   it("moves through the days with the arrows; late tasks stay on today", async () => {
     fullDay();
-    const { host } = await mount();
+    const { host, handlers } = await mount();
     await click(all(host, "today-next")[0]!);
     await settle();
     expect(all(host, "today-view")[0]!.dataset.day).toBe("2026-11-12");
     expect(text(all(host, "today-date")[0])).toBe("Thursday, November 12");
     expect(all(host, "today-task-row").map(text)).toEqual([expect.stringContaining("Tomorrow thing")]);
     expect(all(host, "today-event").map(text)).toEqual([expect.stringContaining("Fair")]);
+    // An appointment opens on the day the view shows, not on today.
+    await click(all(host, "today-event")[0]!);
+    expect(handlers.onOpenEvent).toHaveBeenCalledWith("2026-11-12", expect.objectContaining({ uid: "d" }));
     expect(all(host, "today-daily-create")).toHaveLength(1);
     await click(all(host, "today-prev")[0]!);
     await click(all(host, "today-prev")[0]!);

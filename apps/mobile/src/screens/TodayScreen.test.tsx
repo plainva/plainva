@@ -208,6 +208,8 @@ describe("the phone's Today screen", () => {
     expect(edited.some((t) => t.includes("Roadmap"))).toBe(true);
     expect(edited.some((t) => t.includes("Ideas"))).toBe(true);
     expect(edited.some((t) => t.includes("Old"))).toBe(false);
+    // The day's own daily note has its card; the log does not list it a second time.
+    expect(edited.some((t) => t.includes("2026-11-11"))).toBe(false);
     expect(host.querySelector("[data-overdue='true']")?.textContent).toContain("Late thing");
   });
 
