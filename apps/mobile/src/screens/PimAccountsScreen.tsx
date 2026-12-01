@@ -3,7 +3,7 @@ import { devicePermissionKey } from "../services/pim/devicePermission";
 import { devicePimAuthorization, isDevicePimSupported, openDevicePimSettings, type DevicePimStatus } from "../platform/devicePim";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronRight, Circle, Plus } from "lucide-react";
-import { AreaBoundary, accountInputProps, AccountFailureNote, Banner, Button, calendarTargetForFamily, foldMachineText, reviewDuplicatePimRows, familyLabel, GroupCard, ICON, listTemplates, MEETING_TEMPLATE_TOKENS, minutesToTime, reminderDiagnosis, Row, RowList, SectionLabel, SettingField, Switch, TextInput, toast, type CloudProviderFamily, InfoTip, pimAccountFailure, pimProviderName, travelsWithVault } from "@plainva/ui";
+import { AreaBoundary, accountInputProps, AccountFailureNote, Banner, Button, calendarTargetForFamily, foldMachineText, reviewDuplicatePimRows, familyLabel, GroupCard, ICON, listTemplates, MEETING_TEMPLATE_TOKENS, reminderDiagnosis, Row, RowList, SectionLabel, SettingField, Switch, TextInput, toast, type CloudProviderFamily, InfoTip, pimAccountFailure, pimProviderName, travelsWithVault, formatDateTime, formatTime, formatMinuteOfDay } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { accessProblemKey, isGoogleAuthorizationCancelled, serviceConnectionMessage, type AccessFamily, type AccessResolution } from "@plainva/ui";
 import { getReminderState, subscribeReminderState } from "../services/reminderScheduler";
@@ -266,7 +266,7 @@ export function PimAccountsScreen({
 
   const allDayLabel = useCallback(
     (days: number, at: number) =>
-      t(days > 0 ? "reminders.allDayEvening" : "reminders.allDayMorning", { time: minutesToTime(at) }),
+      t(days > 0 ? "reminders.allDayEvening" : "reminders.allDayMorning", { time: formatMinuteOfDay(at, { language: i18n.language }) }),
     [t]
   );
 
@@ -310,7 +310,7 @@ export function PimAccountsScreen({
       minutes: allDayAt,
       suggestions: HOUR_CHIPS,
       preview: (d, m) =>
-        t(d > 0 ? "reminders.previewEventBefore" : "reminders.previewEventDay", { time: minutesToTime(m) }),
+        t(d > 0 ? "reminders.previewEventBefore" : "reminders.previewEventDay", { time: formatMinuteOfDay(m, { language: i18n.language }) }),
     });
     if (picked === null) return;
     saveReminder({ reminderAllDayLeadDays: picked.day, reminderAllDayAtMinutes: picked.minutes }, () => {
@@ -333,7 +333,7 @@ export function PimAccountsScreen({
       minutes: taskAt,
       suggestions: HOUR_CHIPS,
       preview: (d, m) =>
-        t(d > 0 ? "reminders.previewDueBefore" : "reminders.previewDueDay", { time: minutesToTime(m) }),
+        t(d > 0 ? "reminders.previewDueBefore" : "reminders.previewDueDay", { time: formatMinuteOfDay(m, { language: i18n.language }) }),
     });
     if (picked === null) return;
     saveReminder({ reminderTaskLeadDays: picked.day, reminderTaskAtMinutes: picked.minutes }, () => {
@@ -348,7 +348,7 @@ export function PimAccountsScreen({
    * which is exactly how the two shells drift apart.
    */
   const diagnosis = reminderDiagnosis(reminderState, (ts) =>
-    new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" }).format(new Date(ts)),
+    formatTime(new Date(ts), { language: i18n.language }),
   );
   const reminderDiagnosisLine = reminderState.denied
     ? t("reminders.denied")
@@ -358,7 +358,7 @@ export function PimAccountsScreen({
 
   const taskTimeLabel = useCallback(
     (days: number, at: number) =>
-      t(days > 0 ? "reminders.previewDueBefore" : "reminders.previewDueDay", { time: minutesToTime(at) }),
+      t(days > 0 ? "reminders.previewDueBefore" : "reminders.previewDueDay", { time: formatMinuteOfDay(at, { language: i18n.language }) }),
     [t],
   );
 
@@ -949,7 +949,7 @@ export function PimAccountsScreen({
         {reminderState.truncatedFrom !== null ? (
           <Banner kind="warning" rounded>
             {t("reminders.truncated", {
-              date: new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }).format(new Date(reminderState.truncatedFrom)),
+              date: formatDateTime(new Date(reminderState.truncatedFrom), { language: i18n.language }),
             })}
           </Banner>
         ) : null}

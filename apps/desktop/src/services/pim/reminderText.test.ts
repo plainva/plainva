@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reminderText, type ReminderTextLabels, type ReminderTextSubject } from "@plainva/ui";
+import { reminderText, setDeviceClock, type ReminderTextLabels, type ReminderTextSubject } from "@plainva/ui";
 
 /**
  * What a reminder says. The finding this covers is not a crash: on the phone a
@@ -65,12 +65,13 @@ describe("reminderText", () => {
     expect(out.title).toBe("Ohne Titel");
   });
 
-  it("formats the time in the given locale", () => {
+  it("formats the time in the given language and the device's clock", () => {
     const at = new Date(2026, 7, 21, 14, 5).getTime();
-    const en = reminderText(subject({ startTs: at }), { ...L, kindEvent: "Appointment" }, {
-      locale: "en-US",
-      now: NOW,
-    });
-    expect(en.body).toBe("Appointment · 02:05 PM");
+    const en = () => reminderText(subject({ startTs: at }), { ...L, kindEvent: "Appointment" }, { locale: "en-US", now: NOW });
+    setDeviceClock({ hourCycle: "h23" });
+    expect(en().body).toBe("Appointment · 14:05");
+    setDeviceClock({ hourCycle: "h12" });
+    expect(en().body).toMatch(/^Appointment · 2:05\sPM$/);
+    setDeviceClock(null);
   });
 });

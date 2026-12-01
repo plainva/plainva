@@ -2,6 +2,7 @@ import { isLocalStoreBusy, isRequestSendFailure, type PimSyncProblem } from "@pl
 import { classifyAuthError } from "../lib/authErrors";
 import { withoutUrlPaths } from "../services/pimCycleReport";
 import { unconfirmedEndpointInText } from "../lib/endpointConfirmation";
+import { formatDateTime, formatTime } from "../lib/dateTimeFormat";
 
 /**
  * The line above the calendar (plan Befunde 2026-10-06, K1).
@@ -72,14 +73,7 @@ export function syncProblemSince(since: number, locale: string, now: number): st
   const then = new Date(since);
   const today = new Date(now);
   const sameDay = then.getFullYear() === today.getFullYear() && then.getMonth() === today.getMonth() && then.getDate() === today.getDate();
-  const options: Intl.DateTimeFormatOptions = sameDay
-    ? { hour: "2-digit", minute: "2-digit" }
-    : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
-  try {
-    return new Intl.DateTimeFormat(locale, options).format(then);
-  } catch {
-    return new Intl.DateTimeFormat("en", options).format(then);
-  }
+  return sameDay ? formatTime(then, { language: locale }) : formatDateTime(then, { language: locale, date: "dayMonth" });
 }
 
 /**

@@ -15,6 +15,7 @@ import {
   nextOccurrenceOf,
   peekAttendees,
   seriesRecurrenceOf,
+  formatDate,
 } from "@plainva/ui";
 import { parseRRule, type PimAttendeeStatus, type PimEventRow, type PimRecurrence } from "@plainva/core";
 import { EventContextMenu, type EventContextMenuProps } from "./EventContextMenu";
@@ -117,7 +118,7 @@ export function EventPeek({
 
   const repeatLabel = recurrence ? describeRecurrence(recurrence, t, i18n.language) : null;
   const nextLabel = next
-    ? new Date(next.start.ts).toLocaleDateString(i18n.language, { day: "numeric", month: "long" })
+    ? formatDate(next.start.ts, "dayMonthLong", { language: i18n.language })
     : null;
 
   return (
