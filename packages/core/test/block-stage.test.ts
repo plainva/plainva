@@ -117,6 +117,24 @@ describe("the block stage: windows against the note read whole", () => {
     expect(found).toEqual([]);
   });
 
+  it("cuts at no line that begins with U+FEFF", () => {
+    expect.hasAssertions();
+    // A byte order mark inside a note is a character of its line; read from there, the parser takes it for a mark and
+    // drops it, and `  - | a |` is an item there and text in the note (the search of the windows, 2026-11-30).
+    const notes = [
+      "# T\n\n1. one\n   ```js\n   x\n   ```\n\n\uFEFF  - | a | b |\n    |---|---|\n    | p0 | c |\n    | p1 | d |\n\nafter\n",
+      "para [[A]]\n- item\n\n\uFEFF-\t1. > [d]:\n   > <x.md>\n\t   >\n\t   > [t][d] [[A]]\n\n\nTerm\n",
+      "a\n\n\uFEFF  - x\n    - y\n    - z\n\nb\n",
+      "a\n\n\uFEFF> q\n> r\n> s\n\nb\n",
+    ];
+    const found: string[] = [];
+    for (const text of notes) for (const reading of [NOTE, READER]) for (const lines of [2, 3, 4, 5]) {
+      const diff = windowsAgainstWhole(text, reading, { lines, cost: Number.POSITIVE_INFINITY });
+      if (diff) found.push(`${JSON.stringify(text.slice(0, 16))}, windows of ${lines}: ${diff}`);
+    }
+    expect(found).toEqual([]);
+  });
+
   it("opens an item begun on an empty line again as empty", () => {
     expect.hasAssertions();
     // Its content on the next lines, at the column its marker sets: opened again with a word behind the marker, the

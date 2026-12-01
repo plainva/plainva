@@ -47,6 +47,15 @@ describe("tables of many wiki links a row", () => {
       underHeap(form, 3 * most, ["index", "tree", "rename"]);
     }, 600_000);
   }
+  // The note budget's check on the runner (2026-11-30): three wiki links a row at ten times the edge, 344 000 rows read
+  // as text. The scan kept every row it weighed for the next, 60 MB, and the index ran out of 128 MB.
+  it("tablewiki: at ten times its edge, read by the index and the note source under 128 MB", () => {
+    expect.hasAssertions();
+    setNoteBudget(NOTE_BUDGET);
+    const most = readAsItIs("tablewiki");
+    expect(most).toBeGreaterThan(0);
+    underHeap("tablewiki", 10 * most);
+  }, 600_000);
 });
 
 describe("notes the edge search found", () => {

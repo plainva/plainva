@@ -30,7 +30,7 @@ MP = "src/markdown-parser.ts"
 IB = "src/inlineParseBudget.ts"
 # The comparison of windows against the note read whole, first without the forms of the calibration (minutes each);
 # a mutation the quick comparison lets live is run against the whole file. The first red ends the run.
-STAGE = ["test/block-stage.test.ts::windows of|thousands of words|reads on behind|six items|empty line|interrupting|setext heading", "test/block-stage.test.ts"]
+STAGE = ["test/block-stage.test.ts::windows of|thousands of words|reads on behind|six items|empty line|interrupting|setext heading|U\\+FEFF", "test/block-stage.test.ts"]
 
 # id: (package root, file, old, new, tests, what it breaks)
 M = {
@@ -90,6 +90,7 @@ M = {
     # M-2: links of rows in code.
     "M2": (CORE, MP, '      if (next && !next.children && next.type !== "text") return null;\n', "", ["test/note-budget-fences.test.ts"], "a row's link in code joins the tree"),
     # The weights (from round five's mut5.py).
+    "R1": (CORE, IB, "const ROWS_REMEMBERED = 20_000;", "const ROWS_REMEMBERED = 1e9;", ["test/note-budget-found.test.ts::at ten times its edge"], "every row a scan weighed kept for the next"),
     "W5": (CORE, IB, "    if (weighsBlock) weight += W.block;", "    if (block.weight === 0) weight += W.block;", ["test/note-budget.test.ts"], "a block weighed where the budget may cut one, not where the parser reads one"),
     "W4": (CORE, IB, "export const NOTE_ROW_WIKI_WEIGHT = 100;", "export const NOTE_ROW_WIKI_WEIGHT = 30;", ["test/note-budget-found.test.ts::many wiki links a row"], "a row's wiki links weighed as fitted to three a row"),
     "D3": (CORE, LR, "const escaped = destinations.filter(({ raw }) => /[\\\\&<]/.test(raw));\n  for (const { at, raw } of destinations) if (!/[\\\\&<]/.test(raw)) take(at, raw);", "const escaped: typeof destinations = [];\n  for (const { at, raw } of destinations) take(at, raw);", ["test/link-rewrite.test.ts"], "every destination read as written"),

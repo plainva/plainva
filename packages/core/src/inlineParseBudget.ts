@@ -870,6 +870,12 @@ function lowerIs(text: string, at: number, lower: string): boolean {
  */
 let rowsWeighed = new Map<string, TableRowParts>();
 let rowsWeighedBefore = new Map<string, TableRowParts>();
+/**
+ * The most rows a scan keeps for the next (`rememberedRowParts`): a table of 344 000 rows of wiki links kept 60 MB
+ * of them, and the index of the phone ran out of 128 MB beside the note's text and its parse (`tablewiki` at ten
+ * times its edge). The rows behind are weighed as before, without being kept.
+ */
+const ROWS_REMEMBERED = 20_000;
 
 /** `tableRowParts(text, from, to)`, from the latest two scans where the row was weighed there. */
 function rememberedRowParts(text: string, from: number, to: number): TableRowParts {
@@ -878,7 +884,7 @@ function rememberedRowParts(text: string, from: number, to: number): TableRowPar
   let parts = rowsWeighed.get(key);
   if (parts === undefined) {
     parts = rowsWeighedBefore.get(key) ?? tableRowParts(text, from, to);
-    rowsWeighed.set(key, parts);
+    if (rowsWeighed.size < ROWS_REMEMBERED) rowsWeighed.set(key, parts);
   }
   return parts;
 }
