@@ -8317,6 +8317,12 @@
     "trayEntry": "Entrée de journal",
     "shareToJournal": "Vers le journal"
   },
+  "today": {
+    "open": "Ouvrir Aujourd'hui",
+    "prevDay": "Jour précédent",
+    "nextDay": "Jour suivant",
+    "pickDay": "Date …"
+  },
   "quickCapture": {
     "section": "Capture rapide globale",
     "enable": "Capturer de partout avec un raccourci à l'échelle du système",

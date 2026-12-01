@@ -8151,6 +8151,12 @@
     "trayEntry": "Journal-Eintrag",
     "shareToJournal": "Ins Journal"
   },
+  "today": {
+    "open": "Heute öffnen",
+    "prevDay": "Vorheriger Tag",
+    "nextDay": "Nächster Tag",
+    "pickDay": "Datum …"
+  },
   "quickCapture": {
     "section": "Globale Schnellerfassung",
     "enable": "Von überall mit einem systemweiten Tastenkürzel erfassen",

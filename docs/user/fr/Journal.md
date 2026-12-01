@@ -1,6 +1,6 @@
 # Journal
 
-Dernière mise à jour : 2026-11-02
+Dernière mise à jour : 2026-12-01
 
 Le journal est le moyen le plus rapide de noter quelque chose sans ouvrir de note : une pensée, un appel téléphonique, une ligne sur la journée. Chaque entrée est une simple ligne de liste avec une heure — `- 14:05 Le routeur est au sous-sol` — sous un titre de la **note quotidienne d'aujourd'hui**. Il n'y a ni nouveau format de fichier ni base de données : les entrées vivent dans vos notes quotidiennes, lisibles dans n'importe quel éditeur et compatibles avec les plugins de journal d'Obsidian (Thino, Knomo).
 
@@ -31,6 +31,14 @@ Le champ ne fait qu'une chose : une entrée de journal. En dessous, **Créer plu
 Chaque entrée a un menu (clic droit ou **⋯** sur le bureau ; **⋯**, un appui long ou un balayage sur le téléphone) : **Modifier** change le texte sur place et garde l'heure, **Copier** copie le texte, **Transformer en tâche** ajoute la case à cocher et **Retransformer en entrée** la retire, **Afficher dans la note** saute à la ligne, **Supprimer** retire l'entrée — avec **Annuler** dans l'avis qui suit.
 
 Les entrées d'un jour donné apparaissent aussi là où vous regardez ce jour : comme section **Journal** de la barre latérale droite du bureau (pour le jour de la note quotidienne ouverte, sinon aujourd'hui) et, sur le téléphone, sur l'écran **Aujourd'hui** pour le jour choisi. Dans la barre latérale, c'est une section comme les autres : elle se replie, s'en souvient, peut être masquée et démarre fermée. Ses lignes tiennent sur une ligne : on n'y manipule rien, chaque ligne commence au même bord, et une tâche porte une marque discrète à droite plutôt qu'une case (cochez-la dans le flux ou dans la note). Le crayon du titre ouvre le champ habituel **Entrée de journal** pour ce jour précis, et **Tous les jours** mène au flux.
+
+## Aujourd'hui sur l'ordinateur
+
+**Aujourd'hui** réunit une journée sur une seule surface : un onglet sur l'ordinateur, un écran à part sur le téléphone ([Application mobile](Mobile_App.md#aujourdhui)). On l'ouvre depuis la barre d'actions de gauche (le soleil) ou la palette de commandes (**Ouvrir Aujourd'hui**). L'en-tête nomme le jour ; les flèches mènent à la veille et au lendemain, **Date …** ouvre le sélecteur de date (les jours avec une note quotidienne sont marqués, **Aujourd'hui** vous ramène) et **Nouveau** crée une entrée de journal, la note quotidienne, une tâche ou un rendez-vous pour le jour affiché.
+
+À gauche se trouvent les **Rendez-vous** du jour (ceux de toute la journée d'abord, puis par heure), ce qui est **À échéance** ce jour-là — aujourd'hui aussi ce qui est en retard, sa date dans la couleur d'avertissement — et les notes **Modifiées ce jour-là**. À droite se trouvent le **Journal** du jour, avec le crayon pour une nouvelle entrée et **Tous les jours**, et sa **Note quotidienne**, à ouvrir ou à créer. Dans un panneau étroit, les deux colonnes passent l'une sous l'autre. Une section qui n'a rien pour ce jour le dit au lieu de disparaître.
+
+La case devant une tâche la coche ; sa date ouvre le sélecteur de date ; un clic sur la tâche l'ouvre, une case à cocher à sa ligne. Le clic droit — ou Maj+F10 sur une ligne — ouvre le menu de la ligne : **Modifier l'échéance**, priorité et état ; la déplacer dans la base de données, sa répétition et le blocage de temps restent pour l'instant dans la vue Tâches. Un rendez-vous ouvre le calendrier à son jour avec son aperçu. Chaque fenêtre montre le jour de son propre vault.
 
 ## Comment une entrée est enregistrée
 

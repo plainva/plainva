@@ -1,6 +1,6 @@
 # Journal
 
-Last updated: 2026-11-02
+Last updated: 2026-12-01
 
 The journal is the quick way to write something down without opening a note: a thought, a phone call, a line about the day. Every entry is a plain list line with a time — `- 14:05 Router is in the basement` — under a heading of **today's daily note**. There is no new file format and no database: the entries live in your daily notes, readable in any editor and compatible with the journal plugins of Obsidian (Thino, Knomo).
 
@@ -31,6 +31,14 @@ The field has one job: a journal entry. Below it, **Create a task instead** hand
 Each entry has a menu (right-click or **⋯** on the desktop; **⋯**, a long press or a swipe on the phone): **Edit** changes the text in place and keeps the time, **Copy** copies the text, **Turn into a task** adds the checkbox and **Turn back into an entry** removes it, **Show in the note** jumps to the line, **Delete** removes the entry — with **Undo** in the notice that follows.
 
 The entries of a single day also appear where you look at that day: as the **Journal** section of the desktop's right sidebar (for the open daily note's day, otherwise today), and on the phone's **Today** screen for the selected day. In the sidebar it is a section like any other — it collapses, remembers that, can be hidden, and starts closed. Its rows are one line each: nothing is operated there, every row begins on the same edge, and a task carries a quiet mark on the right instead of a box (tick it in the stream or in the note). The pen in the heading opens the ordinary **Journal entry** field for exactly that day, and **All days** leads to the stream.
+
+## Today on the desktop
+
+**Today** puts one day on one surface — on the desktop as a tab, on the phone as its own screen ([Mobile app](Mobile_App.md#today)). Open it from the left action rail (the sun) or the command palette (**Open Today**). The head names the day; the arrows go to the day before and after, **Date …** opens the date picker (days with a daily note are marked, **Today** brings you back), and **New** creates a journal entry, the daily note, a task or an appointment for the day you are looking at.
+
+On the left stand the day's **Appointments** (all-day ones first, then by the clock), what is **Due** on it — on today what is late as well, its date in the warning colour — and the notes **Edited on this day**. On the right stand the **Journal** of the day, with the pen for a new entry and **All days**, and its **Daily note**, to open or create. A narrow pane puts the two columns one under the other. A section that has nothing for the day says so instead of disappearing.
+
+The box in front of a task ticks it off; its date opens the date picker; a click on the task opens it, a checkbox at its line. Right click — or Shift+F10 on a row — opens the row's menu: **Change due date**, priority and state; moving it into the database, its repeat and blocking time stay in the Tasks view for now. An appointment opens the calendar on its day with its preview. Every window shows the day of its own vault.
 
 ## How an entry is stored
 

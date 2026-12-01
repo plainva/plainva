@@ -1,3 +1,4 @@
+import type { PimEventRow } from "@plainva/core";
 import { useWindowBookmarks } from "./hooks/useWindowBookmarks";
 import { useTabTransferSource, useTabTransferTarget } from "./hooks/useTabTransfer";
 import { COMPARISON_PREFIX } from "./services/comparisonWindow";
@@ -38,6 +39,7 @@ const loadSeriesExpansion = () => loadPart(() => import("./services/pim/seriesEx
 const MailView = deferredPart(() => import('./components/mail/MailView').then((m) => m.MailView));
 const CommentsOverview = deferredPart(() => import('./components/comments/CommentsOverview').then((m) => m.CommentsOverview));
 const JournalView = deferredPart(() => import('./components/journal/JournalView').then((m) => m.JournalView));
+const TodayView = deferredPart(() => import('./components/today/TodayView').then((m) => m.TodayView));
 const AiTabView = deferredPart(() => import('./components/ai/AiTabView').then((m) => m.AiTabView));
 const AiCompanion = deferredPart(() => import('./components/ai/AiCompanion').then((m) => m.AiCompanion));
 const McpPairing = deferredPart(() => import('./components/ai/McpPairing').then((m) => m.McpPairing));
@@ -45,7 +47,7 @@ const McpPlanDialog = deferredPart(() => import('./components/ai/McpPlanDialog')
 const LearnDialogs = deferredPart(() => import('./components/ai/LearnDialogs').then((m) => m.LearnDialogs));
 const VaultFindReplaceModal = deferredPart(() => import('./components/VaultFindReplaceModal').then((m) => m.VaultFindReplaceModal));
 const JournalCaptureDialog = deferredPart(() => import('./components/journal/JournalCaptureDialog').then((m) => m.JournalCaptureDialog));
-import { GRAPH_TAB_PATH, TASKS_TAB_PATH, CALENDAR_TAB_PATH, MAIL_TAB_PATH, COMMENTS_TAB_PATH, JOURNAL_TAB_PATH, AI_TAB_PATH, isVirtualPath, tabAreaName } from "./components/graph/virtualPaths";
+import { GRAPH_TAB_PATH, TASKS_TAB_PATH, CALENDAR_TAB_PATH, MAIL_TAB_PATH, COMMENTS_TAB_PATH, JOURNAL_TAB_PATH, TODAY_TAB_PATH, AI_TAB_PATH, isVirtualPath, tabAreaName } from "./components/graph/virtualPaths";
 // The AI (performance plan L5): its host and its surfaces load once the AI was asked for, never with the start.
 const AiSelectionMenu = deferredPart(() => import("./components/ai/AiSelectionButton").then((m) => m.AiSelectionMenu));
 const DesktopAiHost = deferredPart(() => import("./components/ai/DesktopAiHost").then((m) => m.DesktopAiHost));
@@ -54,7 +56,7 @@ import { AiCommandSourceLink } from "./components/ai/aiCommandSource";
 import { DESKTOP_AI_ABSENT, sameAiReport } from "./components/ai/aiAbsent";
 import type { DesktopAiReport } from "./components/ai/DesktopAiHost";
 import { startDesktopAiIfOn, useDesktopAiRequested } from "./services/ai/desktopAiLoader";
-import { commentLockState, requestCalendarDay, requestCommentJump, type CommentNotificationNote } from "@plainva/ui";
+import { commentLockState, requestCalendarDay, requestCalendarNewEventDay, requestCommentJump, type CommentNotificationNote } from "@plainva/ui";
 // A database opens in a tab of its own: its viewer loads with the first one (performance plan L5).
 const BaseViewer = deferredPart(() => import("./components/BaseViewer").then((m) => m.BaseViewer), { prefetch: true });
 import { CascadeDeleteHost } from "./components/CascadeDeleteHost";
@@ -353,9 +355,9 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
   // The user's sidebar choice is global. Full-surface/non-note tabs temporarily
   // close it because their context panels have no useful active document; that
   // temporary state must not overwrite what comes back for the next note.
-  const tabKindOf = (p: string | null): "editor" | "base" | "graph" | "tasks" | "calendar" | "mail" | "comments" | "journal" | "ai" =>
-    p === GRAPH_TAB_PATH ? "graph" : p === TASKS_TAB_PATH ? "tasks" : p === CALENDAR_TAB_PATH ? "calendar" : p === MAIL_TAB_PATH ? "mail" : p === COMMENTS_TAB_PATH ? "comments" : p === JOURNAL_TAB_PATH ? "journal" : p === AI_TAB_PATH ? "ai" : p?.toLowerCase().endsWith(".base") ? "base" : "editor";
-  const rightCollapsedFor = (kind: "editor" | "base" | "graph" | "tasks" | "calendar" | "mail" | "comments" | "journal" | "ai"): boolean => {
+  const tabKindOf = (p: string | null): "editor" | "base" | "graph" | "tasks" | "calendar" | "mail" | "comments" | "journal" | "today" | "ai" =>
+    p === GRAPH_TAB_PATH ? "graph" : p === TASKS_TAB_PATH ? "tasks" : p === CALENDAR_TAB_PATH ? "calendar" : p === MAIL_TAB_PATH ? "mail" : p === COMMENTS_TAB_PATH ? "comments" : p === JOURNAL_TAB_PATH ? "journal" : p === TODAY_TAB_PATH ? "today" : p === AI_TAB_PATH ? "ai" : p?.toLowerCase().endsWith(".base") ? "base" : "editor";
+  const rightCollapsedFor = (kind: "editor" | "base" | "graph" | "tasks" | "calendar" | "mail" | "comments" | "journal" | "today" | "ai"): boolean => {
     if (kind !== "editor") return true;
     return localStorage.getItem(windowStateKey("plainva-right-sidebar-collapsed")) === "1";
   };
@@ -1315,6 +1317,19 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
     requestNew("task", text);
     toast.info(t("journal.handoverTask"));
   });
+  // The Today view (plan C5) opens an appointment where its preview and editor
+  // live: the calendar, on its day, with the preview of that occurrence.
+  const openCalendarEvent = useStableHandler((dayKey: string, e: PimEventRow) => {
+    requestCalendarDay(dayKey, { event: { accountId: e.accountId, calendarId: e.calendarId, uid: e.uid, startTs: e.start.ts } });
+    openView(CALENDAR_TAB_PATH);
+  });
+  // "New event" for the day the Today view shows: the calendar's quick create on that day.
+  const newEventOnDay = useStableHandler((dayKey: string) => {
+    requestCalendarDay(dayKey);
+    requestCalendarNewEventDay(dayKey);
+    openView(CALENDAR_TAB_PATH);
+    requestNew("event");
+  });
   // "Journal entry" next to it (plan Journal, J4) opens the capture dialog.
   const trayJournal = useStableHandler(() => setJournalCapture((open) => open ?? { text: "" }));
   useEffect(() => {
@@ -1408,6 +1423,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
       openMail: () => openView(MAIL_TAB_PATH),
       openComments: () => openView(COMMENTS_TAB_PATH),
       openJournal: () => openView(JOURNAL_TAB_PATH),
+      openToday: () => openView(TODAY_TAB_PATH),
       openAi: ai.enabled ? ai.openCompanion : undefined,
       runAiSkill: ai.enabled ? ai.runSkill : undefined,
       aiSkills: ai.enabled ? ai.skills : undefined,
@@ -1598,6 +1614,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
         onOpenMail={cloudServices.mail ? () => openView(MAIL_TAB_PATH) : undefined}
         onOpenComments={() => openView(COMMENTS_TAB_PATH)}
         onOpenJournal={() => openView(JOURNAL_TAB_PATH)}
+        onOpenToday={() => openView(TODAY_TAB_PATH)}
         onOpenAi={ai.enabled ? ai.openCompanion : undefined}
         aiWaiting={aiWaiting}
         aiAttention={aiAttention}
@@ -1944,6 +1961,21 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
                         <JournalView
                           onOpenPath={(p, newTab) => openTab(i, p, newTab ?? false)}
                           onHandoverTask={handoverToTasks}
+                        />
+                      </Suspense>
+                    ) : path === TODAY_TAB_PATH ? (
+                      <Suspense fallback={<div style={{ padding: "2rem", color: "var(--text-muted)" }}>{t("splash.initializing", "Lade...")}</div>}>
+                        <TodayView
+                          onOpenPath={(p, newTab) => openTab(i, p, newTab ?? false)}
+                          onOpenInSplit={(p) => openInOtherPane(i, p)}
+                          onOpenDaily={(d) => void handleOpenDailyNote(d)}
+                          onOpenEvent={openCalendarEvent}
+                          onOpenJournal={() => openView(JOURNAL_TAB_PATH)}
+                          onNewTask={newHandlers.task}
+                          onNewEvent={cloudServices.calendar ? newEventOnDay : undefined}
+                          onHandoverTask={handoverToTasks}
+                          onOpenTasks={() => openView(TASKS_TAB_PATH)}
+                          onDeletePath={(p) => void handleDeleteFile(p)}
                         />
                       </Suspense>
                     ) : path === AI_TAB_PATH ? (

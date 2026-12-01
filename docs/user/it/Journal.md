@@ -1,6 +1,6 @@
 # Diario
 
-Ultimo aggiornamento: 2026-11-02
+Ultimo aggiornamento: 2026-12-01
 
 Il diario è il modo rapido per annotare qualcosa senza aprire una nota: un pensiero, una telefonata, una riga sulla giornata. Ogni voce è una normale riga di elenco con un orario — `- 14:05 Il router è in cantina` — sotto un'intestazione della **nota giornaliera di oggi**. Non c'è un nuovo formato di file né un database: le voci vivono nelle tue note giornaliere, leggibili in qualsiasi editor e compatibili con i plugin di diario di Obsidian (Thino, Knomo).
 
@@ -31,6 +31,14 @@ Il campo fa una cosa sola: una voce di diario. Sotto, **Crea invece un'attività
 Ogni voce ha un menu (clic destro o **⋯** al desktop; **⋯**, una pressione prolungata o uno scorrimento al telefono): **Modifica** cambia il testo sul posto e mantiene l'orario, **Copia** copia il testo, **Trasforma in attività** aggiunge la casella di controllo e **Ritrasforma in voce** la rimuove, **Mostra nella nota** salta alla riga, **Elimina** rimuove la voce — con **Annulla** nell'avviso che segue.
 
 Le voci di un singolo giorno compaiono anche dove guardi quel giorno: come sezione **Diario** nella barra laterale destra del desktop (per il giorno della nota giornaliera aperta, altrimenti oggi) e sul telefono nella schermata **Oggi** per il giorno scelto. Nella barra laterale è una sezione come le altre: si chiude, se lo ricorda, si può nascondere e parte chiusa. Le sue righe stanno su una riga: lì non si usa nulla, ogni riga inizia dallo stesso bordo e un'attività porta un segno discreto a destra invece di una casella (spuntala nel flusso o nella nota). La matita nell'intestazione apre il consueto campo **Voce di diario** per quel giorno, e **Tutti i giorni** porta al flusso.
+
+## Oggi sul desktop
+
+**Oggi** mette un giorno su un'unica superficie: sul desktop come scheda, sul telefono come schermata propria ([App mobile](Mobile_App.md#oggi)). Si apre dalla barra delle azioni a sinistra (il sole) o dalla tavolozza dei comandi (**Apri Oggi**). L'intestazione nomina il giorno; le frecce vanno al giorno prima e dopo, **Data …** apre il selettore della data (i giorni con una nota giornaliera sono segnati, **Oggi** ti riporta indietro) e **Nuovo** crea una voce di diario, la nota giornaliera, un'attività o un appuntamento per il giorno che stai guardando.
+
+A sinistra ci sono gli **Appuntamenti** del giorno (prima quelli di tutto il giorno, poi in ordine di orario), ciò che è **In scadenza** — oggi anche ciò che è in ritardo, con la data nel colore di avviso — e le note **Modificate in questo giorno**. A destra ci sono il **Diario** del giorno, con la matita per una nuova voce e **Tutti i giorni**, e la sua **Nota giornaliera**, da aprire o creare. In un riquadro stretto le due colonne stanno una sotto l'altra. Una sezione senza nulla per quel giorno lo dice invece di sparire.
+
+La casella davanti a un'attività la spunta; la sua data apre il selettore della data; un clic sull'attività la apre, una casella di controllo alla sua riga. Il clic destro — o Maiusc+F10 su una riga — apre il menu della riga: **Cambia scadenza**, priorità e stato; spostarla nel database, la ripetizione e il blocco del tempo restano per ora nella vista Attività. Un appuntamento apre il calendario nel suo giorno con la sua anteprima. Ogni finestra mostra il giorno del proprio vault.
 
 ## Come viene salvata una voce
 

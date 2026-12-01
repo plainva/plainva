@@ -1,7 +1,7 @@
 import { useId, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { settingNotSaved } from "../services/settingNotSaved";
 import { useTranslation } from "react-i18next";
-import { CalendarDays, Command, HelpCircle, SlidersHorizontal, ListChecks, Mail, MessageSquare, NotebookText, Search, Settings, Sparkles, Waypoints, ArrowUp, EyeOff, Settings as SettingsIcon, SquareArrowOutUpRight } from "lucide-react";
+import { CalendarDays, Command, HelpCircle, SlidersHorizontal, ListChecks, Mail, MessageSquare, NotebookText, Search, Sun, Settings, Sparkles, Waypoints, ArrowUp, EyeOff, Settings as SettingsIcon, SquareArrowOutUpRight } from "lucide-react";
 import {
   ICON,
   MenuSurface,
@@ -17,7 +17,7 @@ import {
   NEW_ITEMS,
 } from "@plainva/ui";
 import { useVault } from "../contexts/VaultContext";
-import { CALENDAR_TAB_PATH, COMMENTS_TAB_PATH, GRAPH_TAB_PATH, JOURNAL_TAB_PATH, MAIL_TAB_PATH, TASKS_TAB_PATH } from "./graph/virtualPaths";
+import { CALENDAR_TAB_PATH, COMMENTS_TAB_PATH, GRAPH_TAB_PATH, JOURNAL_TAB_PATH, MAIL_TAB_PATH, TASKS_TAB_PATH, TODAY_TAB_PATH } from "./graph/virtualPaths";
 import {
   BAR_LAYOUT_CHANGED_EVENT,
   openBarSettings,
@@ -71,6 +71,8 @@ export interface AppRibbonProps {
   onOpenComments: () => void;
   /** The journal stream (plan Journal, J5) - like comments it hangs on the vault, not on an account. */
   onOpenJournal: () => void;
+  /** "Today": one day on one surface (plan C5); absent in a test that does not ask for it. */
+  onOpenToday?: () => void;
   /**
    * The AI companion (plan KI-Harness §19.1). Absent while the per-device
    * switch "Plainva AI (Beta)" is off — the rail then has no such button.
@@ -168,6 +170,10 @@ export function AppRibbon(props: AppRibbonProps) {
       : {}),
     comments: { key: "comments", label: t("comments.commentOverview", { defaultValue: "Offene Kommentare" }), icon: <MessageSquare size={ICON.head} />, run: props.onOpenComments, testId: "ribbon-comments", windowPath: COMMENTS_TAB_PATH },
     journal: { key: "journal", label: t("journal.open", { defaultValue: "Journal öffnen" }), icon: <NotebookText size={ICON.head} />, run: props.onOpenJournal, testId: "ribbon-journal", windowPath: JOURNAL_TAB_PATH },
+    // The phone's Today wears the sun in its bar; the desktop's button is the same surface.
+    ...(props.onOpenToday
+      ? { today: { key: "today", label: t("today.open", { defaultValue: "Heute öffnen" }), icon: <Sun size={ICON.head} />, run: props.onOpenToday, testId: "ribbon-today", windowPath: TODAY_TAB_PATH } }
+      : {}),
     palette: { key: "palette", label: t("palette.title", { defaultValue: "Befehls-Palette" }), icon: <Command size={ICON.head} />, run: props.onCommandPalette },
     ...(props.onOpenAi
       ? { ai: { key: "ai", label: props.aiWaiting ? `${t("ai.ask")} · ${t("ai.waitingCount", { count: props.aiWaiting })}` : props.aiAttention ? `${t("ai.ask")} · ${t("ai.waitingSomething")}` : t("ai.ask"), icon: <Sparkles size={ICON.head} />, run: props.onOpenAi, testId: "ribbon-ai", count: props.aiWaiting ?? 0, dot: !props.aiWaiting && Boolean(props.aiAttention) } }
@@ -182,7 +188,7 @@ export function AppRibbon(props: AppRibbonProps) {
   const shown = useMemo(
     () => (visibleAreas(layout) as RibbonId[]).filter((id) => catalog[id] !== undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [layout, props.onOpenCalendar, props.onOpenMail, props.onOpenAi, props.aiWaiting, props.aiAttention],
+    [layout, props.onOpenCalendar, props.onOpenMail, props.onOpenToday, props.onOpenAi, props.aiWaiting, props.aiAttention],
   );
 
   /** Which slot the pointer currently sits over (the rail is vertical). */

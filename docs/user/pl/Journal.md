@@ -1,6 +1,6 @@
 # Dziennik
 
-Stan na: 2026-11-02
+Stan na: 2026-12-01
 
 Dziennik to szybki sposób na zapisanie czegoś bez otwierania notatki: myśl, telefon, zdanie o dniu. Każdy wpis to zwykły wiersz listy z godziną — `- 14:05 Router stoi w piwnicy` — pod nagłówkiem **dzisiejszej notatki dziennej**. Nie ma nowego formatu pliku ani bazy danych: wpisy żyją w Twoich notatkach dziennych, czytelne w dowolnym edytorze i zgodne z wtyczkami Obsidian do prowadzenia dziennika (Thino, Knomo).
 
@@ -31,6 +31,14 @@ Pole robi jedno: wpis dziennika. Pod nim **Utwórz zamiast tego zadanie** przeka
 Każdy wpis ma menu (kliknięcie prawym przyciskiem lub **⋯** na komputerze; **⋯**, długie przytrzymanie lub przesunięcie na telefonie): **Edytuj** zmienia tekst na miejscu i zachowuje godzinę, **Kopiuj** kopiuje tekst, **Zamień na zadanie** dodaje pole wyboru, a **Zamień z powrotem na wpis** je usuwa, **Pokaż w notatce** przeskakuje do wiersza, **Usuń** usuwa wpis — z **Cofnij** w komunikacie, który następuje potem.
 
 Wpisy jednego dnia widać też tam, gdzie patrzysz na ten dzień: jako sekcję **Dziennik** w prawym panelu na komputerze (dla dnia otwartej notatki dziennej, inaczej dziś) i w telefonie na ekranie **Dziś** dla wybranego dnia. W panelu to sekcja jak każda inna: zwija się, pamięta to, można ją ukryć i startuje zamknięta. Jej wiersze mają jedną linię: nic się tam nie obsługuje, każdy wiersz zaczyna się przy tej samej krawędzi, a zadanie nosi z prawej spokojny znak zamiast pola wyboru (odhaczysz je w strumieniu albo w notatce). Ołówek w nagłówku otwiera zwykłe pole **Wpis dziennika** dokładnie dla tego dnia, a **Wszystkie dni** prowadzi do strumienia.
+
+## Dzisiaj na komputerze
+
+**Dzisiaj** zbiera jeden dzień na jednej powierzchni — na komputerze jako kartę, na telefonie jako osobny ekran ([Aplikacja mobilna](Mobile_App.md#dzisiaj)). Otwierasz go z lewego paska akcji (słońce) albo z palety poleceń (**Otwórz Dzisiaj**). Nagłówek podaje dzień; strzałki prowadzą do dnia poprzedniego i następnego, **Data …** otwiera wybór daty (dni z notatką dzienną są oznaczone, **Dzisiaj** wraca), a **Nowy** tworzy wpis dziennika, notatkę dzienną, zadanie albo spotkanie na oglądany dzień.
+
+Po lewej stoją **Spotkania** dnia (najpierw całodniowe, potem według godziny), to, co ma tego dnia **Termin** — dzisiaj także zaległe, z datą w kolorze ostrzeżenia — oraz notatki **Edytowane tego dnia**. Po prawej stoją **Dziennik** dnia, z ołówkiem do nowego wpisu i **Wszystkie dni**, oraz jego **Notatka dzienna** do otwarcia lub utworzenia. W wąskim panelu obie kolumny stoją jedna pod drugą. Sekcja bez niczego na ten dzień mówi o tym, zamiast znikać.
+
+Pole przed zadaniem odhacza je; jego data otwiera wybór daty; kliknięcie zadania otwiera je, pole wyboru w jego wierszu. Prawy przycisk myszy — albo Shift+F10 na wierszu — otwiera menu wiersza: **Zmień termin**, priorytet i stan; przeniesienie do bazy danych, powtarzanie i blokowanie czasu zostają na razie w widoku Zadań. Spotkanie otwiera kalendarz w swoim dniu z podglądem. Każde okno pokazuje dzień własnego vaultu.
 
 ## Jak wpis jest przechowywany
 

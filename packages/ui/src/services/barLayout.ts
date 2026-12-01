@@ -59,7 +59,10 @@ export type BarId = "ribbon" | "leftTabs" | "leftSections" | "rightSections" | "
  * Nine visible instead of twelve, and every one of the three stays in the
  * ＋ menu, the palette and on its shortcut. New installations only: an
  * arrangement somebody made is never overwritten. */
-export const RIBBON_AREA_IDS = ["new", "open", "palette", "ai", "journal", "tasks", "calendar", "mail", "graph", "comments", "newFolder", "newBase", "daily"] as const;
+/* "today" (plan C5) stands before the journal: the day surface first, the
+ * stream of all days after it — the phone's bar has the same order. It is
+ * introduced like the AI button: the way into a new surface. */
+export const RIBBON_AREA_IDS = ["new", "open", "palette", "ai", "today", "journal", "tasks", "calendar", "mail", "graph", "comments", "newFolder", "newBase", "daily"] as const;
 export const LEFT_TAB_IDS = ["files", "tags", "databases"] as const;
 export const LEFT_SECTION_IDS = ["recents", "bookmarks"] as const;
 /** `journal` follows `calendar`: it is the calendar's day written out, and it
@@ -122,12 +125,14 @@ export const BAR_DEFS: BarDef[] = [
     // Ten, of which the AI button (fourth, beside the palette — Ctrl+J and
     // Ctrl+P are siblings) only appears while the per-device AI switch is on:
     // the nine visible buttons of 2026-09-22 stay what a rail without AI shows.
-    spec: { known: RIBBON_AREA_IDS, defaultVisibleCount: 10 },
+    // Eleven since "today" (plan C5): the three behind the line stay behind it.
+    spec: { known: RIBBON_AREA_IDS, defaultVisibleCount: 11 },
     areas: [
       { id: "new", labelKey: "common.newNote", icon: FilePlus },
       { id: "open", labelKey: "editor.openFile", icon: Search },
       { id: "palette", labelKey: "palette.title", icon: Command },
       { id: "ai", labelKey: "ai.ask", icon: Sparkles },
+      { id: "today", labelKey: "today.open", icon: Sun },
       { id: "journal", labelKey: "journal.open", icon: NotebookText },
       { id: "tasks", labelKey: "tasks.openTasks", icon: ListChecks },
       // ONE source for this glyph: the rail used to render CalendarDays here
@@ -381,7 +386,8 @@ type BarStore = Awaited<ReturnType<typeof getSettingsStore>>;
  */
 const ADOPTIONS: { bar: BarId; after: Record<string, string>; introduce?: readonly string[] }[] = [
   // The AI button (plan KI-Harness P1a) beside the palette — Ctrl+J beside Ctrl+P — and introduced (Befunde 06.11., B1, E3).
-  { bar: "ribbon", after: { newFolder: "new", newBase: "newFolder", comments: "mail", journal: "comments", ai: "palette" }, introduce: ["ai"] },
+  // "Today" (plan C5) before the journal, after the AI button — introduced, so an arrangement made before it shows it once.
+  { bar: "ribbon", after: { newFolder: "new", newBase: "newFolder", comments: "mail", journal: "comments", ai: "palette", today: "ai" }, introduce: ["ai", "today"] },
   // The AI dock (plan KI-Harness §19.1, dress B) closes the column; it shows only while the AI is on.
   // Related notes (P2b-4) follow the backlinks: what is linked, then what is close and not yet linked.
   { bar: "rightSections", after: { journal: "calendar", ai: "properties", related: "backlinks" } },

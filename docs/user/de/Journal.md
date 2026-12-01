@@ -1,6 +1,6 @@
 # Journal
 
-Stand: 2026-11-02
+Stand: 2026-12-01
 
 Das Journal ist der schnelle Weg, etwas festzuhalten, ohne eine Notiz zu öffnen: ein Gedanke, ein Telefonat, eine Zeile zum Tag. Jeder Eintrag ist eine gewöhnliche Listenzeile mit Uhrzeit — `- 14:05 Router steht im Keller` — unter einer Überschrift der **heutigen Tagesnotiz**. Es gibt kein neues Dateiformat und keine Datenbank: Die Einträge leben in Deinen Tagesnotizen, lesbar in jedem Editor und verträglich mit den Journal-Plugins von Obsidian (Thino, Knomo).
 
@@ -31,6 +31,14 @@ Das Feld hat eine Aufgabe: einen Journal-Eintrag. Darunter übergibt **Stattdess
 Jeder Eintrag hat ein Menü (Rechtsklick oder **⋯** am Desktop; **⋯**, langer Druck oder Wischen am Telefon): **Bearbeiten** ändert den Text an Ort und Stelle und behält die Uhrzeit, **Kopieren** kopiert den Text, **In Aufgabe umwandeln** setzt das Kästchen und **Wieder zum Eintrag machen** nimmt es weg, **In der Notiz zeigen** springt zur Zeile, **Löschen** entfernt den Eintrag — mit **Rückgängig** im Hinweis danach.
 
 Die Einträge eines einzelnen Tages stehen auch dort, wo Du diesen Tag ansiehst: als Bereich **Journal** in der rechten Seitenleiste des Desktops (für den Tag der geöffneten Tagesnotiz, sonst heute) und am Telefon auf dem Bildschirm **Heute** für den gewählten Tag. In der Seitenleiste ist er ein Bereich wie jeder andere — er klappt zu, merkt sich das, lässt sich ausblenden und ist anfangs zugeklappt. Seine Zeilen sind einzeilig: Dort wird nichts bedient, jede Zeile beginnt an derselben Kante, und eine Aufgabe trägt statt eines Kästchens ein ruhiges Zeichen rechts (abhaken im Strom oder in der Notiz). Der Stift in der Überschrift öffnet das gewohnte Feld **Journal-Eintrag** für genau diesen Tag, und **Alle Tage** führt zum Strom.
+
+## Heute am Desktop
+
+**Heute** zeigt einen Tag auf einer Fläche — am Desktop als Tab, am Telefon als eigener Bildschirm ([Mobile App](Mobile_App.md#heute)). Du öffnest es über die linke Aktionsleiste (die Sonne) oder die Befehlspalette (**Heute öffnen**). Der Kopf nennt den Tag; die Pfeile gehen zum Tag davor und danach, **Datum …** öffnet die Datumswahl (Tage mit Tagesnotiz sind markiert, **Heute** bringt Dich zurück), und **Neu** legt für den angezeigten Tag einen Journal-Eintrag, die Tagesnotiz, eine Aufgabe oder einen Termin an.
+
+Links stehen die **Termine** des Tags (ganztägige zuerst, dann nach der Uhrzeit), was an ihm **Fällig** ist — heute auch das Überfällige, sein Datum in der Warnfarbe — und die Notizen, die **An diesem Tag bearbeitet** wurden. Rechts stehen das **Journal** des Tags, mit dem Stift für einen neuen Eintrag und **Alle Tage**, und seine **Tagesnotiz** zum Öffnen oder Erstellen. In einem schmalen Bereich stehen die beiden Spalten untereinander. Ein Abschnitt ohne Inhalt für den Tag sagt das, statt zu verschwinden.
+
+Das Kästchen vor einer Aufgabe hakt sie ab; ihr Datum öffnet die Datumswahl; ein Klick auf die Aufgabe öffnet sie, eine Checkbox an ihrer Zeile. Rechtsklick — oder Umschalt+F10 auf einer Zeile — öffnet das Menü der Zeile: **Fälligkeit ändern**, Priorität und Zustand; in die Datenbank verschieben, Wiederholung und Zeit blocken bleiben vorerst in der Aufgaben-Ansicht. Ein Termin öffnet den Kalender an seinem Tag mit seiner Vorschau. Jedes Fenster zeigt den Tag seines eigenen Vaults.
 
 ## Wie ein Eintrag gespeichert wird
 

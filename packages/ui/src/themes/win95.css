@@ -781,6 +781,12 @@
   background: #800000;
 }
 
+/* Today (plan C5): a window's toolbar sits on a ruled line above its content. */
+[data-theme-name="win95"] .pv-today-head {
+  border-bottom: 1px solid #808080;
+  box-shadow: 0 1px 0 #FFFFFF;
+}
+
 /* Journal card wall: raised tiles, the way 95 drew a list item. */
 [data-theme-name="win95"] .pv-journal-card {
   border-radius: 0;

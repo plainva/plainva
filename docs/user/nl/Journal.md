@@ -1,6 +1,6 @@
 # Journaal
 
-Laatst bijgewerkt: 2026-11-02
+Laatst bijgewerkt: 2026-12-01
 
 Het journaal is de snelle manier om iets vast te leggen zonder een notitie te openen: een gedachte, een telefoongesprek, een regel over de dag. Elk item is een gewone lijstregel met een tijdstip — `- 14:05 Router staat in de kelder` — onder een kop van de **dagnotitie van vandaag**. Er is geen nieuw bestandsformaat en geen database: de items leven in je dagnotities, leesbaar in elke editor en verenigbaar met de journaal-plugins van Obsidian (Thino, Knomo).
 
@@ -31,6 +31,14 @@ Het veld doet één ding: een journaalitem. Eronder geeft **In plaats daarvan ee
 Elk item heeft een menu (rechtsklik of **⋯** op de desktop; **⋯**, een lange druk of een veegbeweging op de telefoon): **Bewerken** wijzigt de tekst ter plekke en behoudt de tijd, **Kopiëren** kopieert de tekst, **Omzetten in een taak** voegt het selectievakje toe en **Weer omzetten in een item** verwijdert het weer, **Tonen in de notitie** springt naar de regel, **Verwijderen** verwijdert het item — met **Ongedaan maken** in de melding die daarna volgt.
 
 De items van één dag staan ook waar je die dag bekijkt: als sectie **Journaal** in de rechter zijbalk van de desktop (voor de dag van de geopende dagnotitie, anders vandaag) en op de telefoon op het scherm **Vandaag** voor de gekozen dag. In de zijbalk is het een sectie als elke andere: hij klapt dicht, onthoudt dat, kan verborgen worden en begint gesloten. De regels zijn één regel hoog: daar bedien je niets, elke regel begint op dezelfde rand, en een taak draagt rechts een rustig teken in plaats van een vakje (afvinken doe je in de stroom of in de notitie). Het potlood in de kop opent het gewone veld **Journaalitem** voor precies die dag, en **Alle dagen** leidt naar de stroom.
+
+## Vandaag op de desktop
+
+**Vandaag** zet één dag op één oppervlak — op de desktop als tabblad, op de telefoon als eigen scherm ([Mobiele app](Mobile_App.md#vandaag)). Je opent het via de actiebalk links (de zon) of het opdrachtenpalet (**Vandaag openen**). De kop noemt de dag; de pijlen gaan naar de dag ervoor en erna, **Datum …** opent de datumkiezer (dagen met een dagnotitie zijn gemarkeerd, **Vandaag** brengt je terug) en **Nieuw** maakt een journaalitem, de dagnotitie, een taak of een afspraak voor de dag die je bekijkt.
+
+Links staan de **Afspraken** van de dag (eerst die van de hele dag, dan op tijd), wat op die dag **Vervalt** — vandaag ook wat te laat is, de datum in de waarschuwingskleur — en de notities die **Bewerkt op deze dag** zijn. Rechts staan het **Journaal** van de dag, met de pen voor een nieuw item en **Alle dagen**, en de **Dagnotitie**, om te openen of aan te maken. In een smal paneel staan de twee kolommen onder elkaar. Een sectie zonder iets voor die dag zegt dat, in plaats van te verdwijnen.
+
+Het vakje voor een taak vinkt haar af; haar datum opent de datumkiezer; een klik op de taak opent haar, een selectievakje op zijn regel. Rechtsklikken — of Shift+F10 op een rij — opent het menu van de rij: **Vervaldatum wijzigen**, prioriteit en status; naar de database verplaatsen, herhaling en tijd blokkeren blijven voorlopig in de takenweergave. Een afspraak opent de agenda op haar dag met haar voorbeeld. Elk venster toont de dag van zijn eigen vault.
 
 ## Hoe een item wordt opgeslagen
 

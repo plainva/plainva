@@ -1,16 +1,8 @@
 import {
-  checkboxJumpTerm,
-  dueTaskRows,
-  isMirroredNamespace,
-  isRecurringAtProviderNamespace,
+  loadDayDueTasks,
   noteTaskTick,
-  parseBaseConfig,
-  repeatFromNamespace,
-  resolveTaskCompletionModel,
-  taskDbDueKey,
-  taskDbRows,
   tickCompletes,
-  type PlannerDbMeta,
+  type DayDueTasks,
   type PlannerRow,
 } from "@plainva/ui";
 import { getMobileSettings } from "./mobileSettings";
@@ -21,67 +13,21 @@ import { vaultOps, type MobileVault } from "./vaultService";
 
 /**
  * The tasks a day surface of the phone shows — the Today screen, the calendar,
- * the widgets — loaded once, from both sources (TestFlight, build 136): the
- * task database when one is set, and the checkboxes in notes. Which of them
- * belong to a day is `dueTasksForDay`'s answer, the same the planner's Today
- * list gives.
- *
- * Each source is best-effort on its own: an unreadable database costs its
- * rows, not the checkboxes, and the other way round — a day surface that
- * empties because one of two sources failed tells nobody anything.
+ * the widgets — loaded once, from both sources. The loading itself is the one
+ * both shells share (`loadDayDueTasks`, plan C5); the phone hands in its
+ * settings, its index and its reads.
  */
-export interface PhoneDueTasks {
-  rows: PlannerRow[];
-  /** The task database's date column, for a surface that moves a database task's day. */
-  dueKey: string | null;
-  /** A task database is set for this vault. */
-  database: boolean;
-  /**
-   * The database can say "done" (it has a completion model). Without one a
-   * tick on a database entry writes nothing, so its box is no control — as on
-   * the task screen and in the desktop's calendar.
-   */
-  databaseTickable: boolean;
-}
+export type PhoneDueTasks = DayDueTasks;
 
-/** Where the search jump lands for a task: a checkbox at its line, by the line's own text. */
-export function taskJumpTerm(row: PlannerRow): string | null {
-  // The raw line, not the title: the title drops tags and Tasks fields from
-  // the middle of the text, and what is left need not stand in the note.
-  return row.source === "note" && row.line ? checkboxJumpTerm(row.line.text) : null;
-}
+/** Where the search jump lands for a task — shared with the desktop's Today view. */
+export { taskJumpTerm } from "@plainva/ui";
 
-export async function loadPhoneDueTasks(vault: MobileVault): Promise<PhoneDueTasks> {
-  const service = vault.queryService;
-  const db = getMobileSettings().taskDatabase.trim();
-  if (!service) return { rows: [], dueKey: null, database: db !== "", databaseTickable: false };
-  const fromDatabase = async () => {
-    if (!db) return null;
-    try {
-      const config = parseBaseConfig(await vaultOps.read(vault, db));
-      const raw = (await service.queryDatabaseFiles(config)) as Record<string, unknown>[];
-      const meta = new Map<string, PlannerDbMeta>();
-      for (const row of raw) {
-        const ns = row["plainva"];
-        meta.set(String(row["file.path"] ?? ""), {
-          repeats: repeatFromNamespace(ns) !== null,
-          mirrored: isMirroredNamespace(ns),
-          repeatsAtProvider: isRecurringAtProviderNamespace(ns),
-        });
-      }
-      const completion = resolveTaskCompletionModel(config);
-      return { rows: taskDbRows(raw, config, completion), meta, dueKey: taskDbDueKey(config), tickable: completion !== null };
-    } catch {
-      return null;
-    }
-  };
-  const [database, notes] = await Promise.all([fromDatabase(), service.listTasks().catch(() => [])]);
-  return {
-    rows: dueTaskRows({ database: database?.rows, databaseMeta: (path) => database?.meta.get(path), notes }),
-    dueKey: database?.dueKey ?? null,
-    database: db !== "",
-    databaseTickable: database?.tickable ?? false,
-  };
+export function loadPhoneDueTasks(vault: MobileVault): Promise<PhoneDueTasks> {
+  return loadDayDueTasks({
+    taskDatabase: getMobileSettings().taskDatabase,
+    readTextFile: (path) => vaultOps.read(vault, path),
+    query: vault.queryService ?? null,
+  });
 }
 
 /**

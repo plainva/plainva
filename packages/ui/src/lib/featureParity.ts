@@ -1245,24 +1245,23 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-10-29",
   },
   {
-    id: "today-day-view",
-    title: "Today: one screen for a day - its daily note, appointments, due tasks, journal and the notes edited on it",
+    id: "today-task-row-planner-actions",
+    title: "Today: a due task's menu also moves it into the database, sets its repeat and blocks time for it",
     area: "platform",
     kind: "gap",
     desktop: "partial",
     desktopReason:
-      "The phone's Today screen puts a day together on one surface: the day strip, the " +
-      "daily note card, the day's appointments and what is due in one order " +
-      "(buildDayAgenda, dueTasksForDay), the journal of the day and the notes edited " +
-      "on it. The desktop has each part elsewhere - the daily note from the sidebar " +
-      "calendar and the ribbon, the appointments in the calendar's Day and Agenda views, " +
-      "what is due in the task view's Today list, the journal in its sidebar section - " +
-      "but no surface that shows them together, and no list of the notes edited on a " +
-      "day. Found in the bug-clearing round (2026-11-01) as an asymmetry nobody had " +
-      "written down. Meant to close with a desktop Today view built from the same " +
-      "shared blocks; listed in the maintainer's open-items plan (Sammelplan § 3.171 Nr. 6).",
+      "The desktop's Today view (plan C5) builds a task row's menu from the shared " +
+      "plannerRowCaps and taskRowActions and carries out tick, due date, priority and " +
+      "state itself. Move into the database, repeat and block time stay in the task " +
+      "view: there they hang on its own state (the full checkbox record, the provider " +
+      "lists, the writable calendars, the repeat and time-block dialogs), and a second " +
+      "copy in the Today view would drift from it. The phone's Today screen has all " +
+      "seven through useTaskRowActions. Meant to close by lifting the task view's ways " +
+      "into one desktop hook both views use, as the phone did; reported with C5 " +
+      "(2026-12-01) for the maintainer's open-items plan.",
     mobile: "yes",
-    verified: "2026-11-02",
+    verified: "2026-12-01",
   },
   {
     id: "window-bounds-restore",

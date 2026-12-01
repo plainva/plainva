@@ -1644,11 +1644,11 @@ describe("today answers the whole day", () => {
     // boundary set they are still yesterday's at 01:30.
     // A day picked past the strip in the jump sheet (issue 153) becomes its centre;
     // until then, and after "Today", the centre is the diary's today.
-    expect(screen).toMatch(/buildDayStrip\(stripCenter \? dateOfKey\(stripCenter\) : journalToday\(\), \d+, \d+\)/);
+    expect(screen).toMatch(/buildDayStrip\(stripCenter \? dateOfDayKey\(stripCenter\) : journalToday\(\), \d+, \d+\)/);
     expect(screen).toMatch(/<DateJumpPicker/);
     // A day view whose future is one day long cannot answer "what does next
     // week look like" — the old strip ran -27..+1.
-    const m = /buildDayStrip\(stripCenter \? dateOfKey\(stripCenter\) : journalToday\(\), \d+, (\d+)\)/.exec(screen);
+    const m = /buildDayStrip\(stripCenter \? dateOfDayKey\(stripCenter\) : journalToday\(\), \d+, (\d+)\)/.exec(screen);
     expect(Number(m?.[1] ?? 0)).toBeGreaterThan(1);
   });
 });

@@ -1,6 +1,6 @@
 # Diario
 
-Última actualización: 2026-11-02
+Última actualización: 2026-12-01
 
 El diario es la forma rápida de anotar algo sin abrir una nota: un pensamiento, una llamada, una línea sobre el día. Cada entrada es una línea de lista normal con una hora — `- 14:05 El router está en el sótano` — bajo un encabezado de la **nota diaria de hoy**. No hay ningún formato de archivo nuevo ni una base de datos: las entradas viven en tus notas diarias, legibles en cualquier editor y compatibles con los plugins de diario de Obsidian (Thino, Knomo).
 
@@ -31,6 +31,14 @@ El campo hace una sola cosa: una entrada de diario. Debajo, **Crear una tarea en
 Cada entrada tiene un menú (clic derecho o **⋯** en el escritorio; **⋯**, una pulsación larga o un deslizamiento en el teléfono): **Editar** cambia el texto en su sitio y conserva la hora, **Copiar** copia el texto, **Convertir en tarea** añade la casilla y **Volver a convertir en entrada** la quita, **Mostrar en la nota** salta a la línea, **Eliminar** quita la entrada — con **Deshacer** en el aviso que sigue.
 
 Las entradas de un día concreto también aparecen donde miras ese día: como sección **Diario** en la barra lateral derecha del escritorio (para el día de la nota diaria abierta, si no, hoy) y en el móvil en la pantalla **Hoy** para el día elegido. En la barra lateral es una sección como cualquier otra: se pliega, lo recuerda, se puede ocultar y empieza cerrada. Sus filas ocupan una línea: allí no se maneja nada, todas empiezan en el mismo borde y una tarea lleva una marca discreta a la derecha en lugar de una casilla (márcala en el flujo o en la nota). El lápiz del encabezado abre el campo habitual **Entrada de diario** para ese mismo día, y **Todos los días** lleva al flujo.
+
+## Hoy en el escritorio
+
+**Hoy** reúne un día en una sola superficie: en el escritorio como pestaña, en el teléfono como pantalla propia ([App móvil](Mobile_App.md#hoy)). Se abre desde la barra de acciones de la izquierda (el sol) o desde la paleta de comandos (**Abrir Hoy**). La cabecera nombra el día; las flechas van al día anterior y al siguiente, **Fecha …** abre el selector de fecha (los días con nota diaria están marcados, **Hoy** te devuelve) y **Nuevo** crea una entrada de diario, la nota diaria, una tarea o una cita para el día que estás viendo.
+
+A la izquierda están las **Citas** del día (primero las de todo el día, luego por hora), lo que **Vence** ese día —hoy también lo atrasado, con su fecha en el color de aviso— y las notas **Editadas este día**. A la derecha están el **Diario** del día, con el lápiz para una entrada nueva y **Todos los días**, y su **Nota diaria**, para abrirla o crearla. En un panel estrecho las dos columnas quedan una debajo de la otra. Una sección sin nada para ese día lo dice en lugar de desaparecer.
+
+La casilla delante de una tarea la marca como hecha; su fecha abre el selector de fecha; un clic en la tarea la abre, una casilla en su línea. El clic derecho —o Mayús+F10 sobre una fila— abre el menú de la fila: **Cambiar vencimiento**, prioridad y estado; moverla a la base de datos, su repetición y bloquear tiempo siguen por ahora en la vista de Tareas. Una cita abre el calendario en su día con su vista previa. Cada ventana muestra el día de su propio vault.
 
 ## Cómo se guarda una entrada
 

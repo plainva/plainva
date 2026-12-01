@@ -8151,6 +8151,12 @@
     "trayEntry": "Journaalitem",
     "shareToJournal": "Naar het Journaal"
   },
+  "today": {
+    "open": "Vandaag openen",
+    "prevDay": "Vorige dag",
+    "nextDay": "Volgende dag",
+    "pickDay": "Datum …"
+  },
   "quickCapture": {
     "section": "Globale snelle invoer",
     "enable": "Overal vastleggen met een systeembrede sneltoets",

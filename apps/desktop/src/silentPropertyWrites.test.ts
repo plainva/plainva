@@ -488,6 +488,11 @@ const STRETCHES: Stretch[] = [
     how: "the note through writeDbNote, which says it; the database's own file through the catch here", says: [/writeNote: writeDbNote,?\s*\}/, /toast\.error\(errorText\(e\)\)/],
   },
   {
+    file: "apps/desktop/src/components/today/TodayView.tsx", at: "const setPriority = async (", span: 1700, calls: { setDbTaskPriority: 1 },
+    how: "the note's write (writeTaskNote throws) and the database's own file both land in the catch here, which says it with the reason",
+    says: [/writeNote: async \(path, mutate\) => \{ await writeTaskNote\(deps\(\), path, mutate\); \}/, SAID],
+  },
+  {
     file: "apps/mobile/src/components/useTaskRowActions.tsx", at: "const pickPriority = useCallback(", span: 2400, calls: { setDbTaskPriority: 1 },
     how: "the note through writeDbNote, which says it; the database's own file through the catch here", says: [/writeNote: writeDbNote \}/, /toast\.error\(errorText\(e\)\)/],
   },
@@ -587,6 +592,10 @@ const STRETCHES: Stretch[] = [
   {
     file: "apps/desktop/src/components/pimcal/CalendarView.tsx", at: "const toggleTaskFromCalendar = useCallback(", span: 1900, calls: { toggleTaskDone: 1 },
     how: "a message with the reason, and the row goes back to what the note says", says: [SAID, /done: task\.done, state: task\.state \} : x\)\)\);/, /tasks\.repeatFailed/],
+  },
+  {
+    file: "apps/desktop/src/components/today/TodayView.tsx", at: "const tick = useCallback(", span: 1400, calls: { toggleTaskDone: 1 },
+    how: "a message with the reason, as in the task view; a successor that failed has its own sentence", says: [SAID, /tasks\.repeatFailed/],
   },
   {
     file: "apps/mobile/src/services/taskCompletionAction.ts", at: "async function setTaskDoneLocked(", span: 2600, calls: { [set]: 3, writeNextOccurrenceNote: 1 },

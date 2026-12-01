@@ -41,7 +41,7 @@ import { compareDueTasks, loadTaskOverlay, type DueTask } from "../../services/p
 import { tickNoteTask, toggleTaskDone } from "../../services/taskCompletion";
 import type { TaskCompletionModel } from "../../services/taskDatabase";
 import { usePageWheel } from "./pageWheel";
-import { calendarDay, consumePendingNew, checkboxJumpTerm, setPendingSearchJump, TaskStateIcon, CALENDAR_GOTO_EVENT, consumeEventSeed, consumePendingCalendarDay, eventFormFromSeed } from "@plainva/ui";
+import { calendarDay, consumePendingNew, checkboxJumpTerm, setPendingSearchJump, TaskStateIcon, CALENDAR_GOTO_EVENT, consumeEventSeed, consumePendingCalendarDay, consumePendingCalendarEvent, eventFormFromSeed, takePendingNewEventDay, type CalendarEventRef } from "@plainva/ui";
 import { isAuthorizationFailure, runCalendarBlocks } from "../../services/pim/blockCalendars";
 import { eventColorVars, eventStateClass, eventStateLabelKey, eventVisualState } from "@plainva/ui";
 import { applyIndexChanges } from "../../services/fileActions";
@@ -272,9 +272,20 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
     const [y, m] = key.split("-").map(Number);
     setViewDate(new Date(y, (m ?? 1) - 1, 1));
   }, []);
+  // An appointment a day surface asked to see (plan C5): its preview opens
+  // once the calendar has read the day.
+  const [peekRequest, setPeekRequest] = useState<CalendarEventRef | null>(null);
   useEffect(() => {
     applyDay(consumePendingCalendarDay());
-    const onGoto = (e: Event) => applyDay((e as CustomEvent).detail?.dayKey);
+    // Only a request that is there: an effect that runs twice (React's strict
+    // mode) must not take back on its second run what its first one took.
+    const parked = consumePendingCalendarEvent();
+    if (parked) setPeekRequest(parked);
+    const onGoto = (e: Event) => {
+      applyDay((e as CustomEvent).detail?.dayKey);
+      const event = consumePendingCalendarEvent();
+      if (event) setPeekRequest(event);
+    };
     window.addEventListener(CALENDAR_GOTO_EVENT, onGoto);
     return () => window.removeEventListener(CALENDAR_GOTO_EVENT, onGoto);
   }, [applyDay]);
@@ -740,9 +751,11 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
     () =>
       consumePendingNew("event", () => {
         const now = new Date();
-        const startMin = Math.min(23 * 60, Math.ceil((now.getHours() * 60 + now.getMinutes()) / 30) * 30);
+        // From a chosen day (the Today view): 09:00 on it, as the phone's Today screen does.
+        const onDay = takePendingNewEventDay();
+        const startMin = onDay ? 9 * 60 : Math.min(23 * 60, Math.ceil((now.getHours() * 60 + now.getMinutes()) / 30) * 30);
         setQuickCreate({
-          dayKey: calendarDay(now),
+          dayKey: onDay ?? calendarDay(now),
           startMin,
           endMin: Math.min(24 * 60, startMin + 60),
           anchor: { x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight / 3) },
@@ -1493,6 +1506,14 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
     if (isPendingEventUid(e.uid)) return;
     setPeekEvent(e);
   }, []);
+
+  useEffect(() => {
+    if (!peekRequest) return;
+    const hit = events.find((e) => e.accountId === peekRequest.accountId && e.calendarId === peekRequest.calendarId && e.uid === peekRequest.uid && e.start.ts === peekRequest.startTs);
+    if (!hit) return;
+    setPeekRequest(null);
+    requestPreview(hit);
+  }, [peekRequest, events, requestPreview]);
 
   const requestDelete = useCallback(
     (e: PimEventRow) => {
