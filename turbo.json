@@ -33,9 +33,11 @@
       "dependsOn": [
         "^build"
       ],
-      "passThroughEnv": [
-        "PLAINVA_TEST_WORKERS",
+      "env": [
         "PLAINVA_TEST_SCOPE"
+      ],
+      "passThroughEnv": [
+        "PLAINVA_TEST_WORKERS"
       ]
     },
     "typecheck": {
