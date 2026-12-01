@@ -78,15 +78,26 @@ describe("the bound under which no budget reads anything as text", () => {
     // of it weighs much as text — the bound weighs each line at least as a heading would (review of L14, 2026-12-01).
     setNoteBudget(NOTE_BUDGET);
     const wrong: string[] = [];
-    for (const line of ["# h", "## a", "###### x [[A]]", "# #t", "#"]) {
-      let reached = false;
-      for (let n = 64; n <= 1 << 20 && !reached; n = Math.ceil(n * 1.25)) {
-        const text = Array.from({ length: n }, () => line).join("\n\n");
-        if (forced(text, NOTE_READING).length === 0) continue;
-        reached = true;
-        if (!mayReachABudget(text, NOTE_READING)) wrong.push(`${line} × ${n}`);
+    // Between blank lines, right under each other, and in turn with a line of text, each at the fewest lines that reach
+    // the budget: the bound weighs a block for every line, the scan one for a run of headings, so that the heading's own
+    // weight shows only where headings and text meet on every line, and only just over the budget (a bound that weighed
+    // no heading came to 95 % of such a note's weight and lived through notes a quarter over the budget).
+    for (const line of ["# h", "###### x [[A]]", "# #t", "# h\nx", "## a [[A]]\ntext #t"]) for (const between of ["\n\n", "\n"]) {
+      const note = (n: number) => Array.from({ length: n }, () => line).join(between);
+      let below = 1;
+      let n = 1_024;
+      while (n <= 1 << 20 && forced(note(n), NOTE_READING).length === 0) {
+        below = n;
+        n = Math.ceil(n * 1.25);
       }
-      expect(reached, line).toBe(true);
+      expect(n <= 1 << 20, line).toBe(true);
+      // The fewest lines that reach the budget: between the last that does not and the first that does.
+      while (n - below > 1) {
+        const mid = (n + below) >> 1;
+        if (forced(note(mid), NOTE_READING).length > 0) n = mid;
+        else below = mid;
+      }
+      if (!mayReachABudget(note(n), NOTE_READING)) wrong.push(`${line} × ${n} ${JSON.stringify(between)}`);
     }
     expect(wrong).toEqual([]);
   }, 300_000);
