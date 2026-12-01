@@ -858,7 +858,7 @@ test("change due date with quick choices and a time: Next week at 10:00 lands in
     await expect(sheet).toHaveCount(0);
     await expect.poll(() => readFile(page, "Aufgaben/Steuer abgeben.md")).toBe(tax("2026-09-21T10:00"));
     // The notice names day and time, and Undo puts the value back as it stood.
-    const moved = page.locator(".pv-toast").filter({ hasText: /New due date: Mon, 09\/21, 10:00\sAM/ });
+    const moved = page.locator(".pv-toast").filter({ hasText: /New due date: Mon, 09\/21, 10:00(?!\s?[AP]M)/ });
     await moved.locator(".pv-toast-action").click();
     await expect.poll(() => readFile(page, "Aufgaben/Steuer abgeben.md")).toBe(tax("2026-09-25"));
 
