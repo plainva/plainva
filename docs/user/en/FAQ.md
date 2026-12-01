@@ -1,6 +1,6 @@
 # FAQ & Troubleshooting
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-12-01
 
 Answers to the most common questions — from Obsidian compatibility to conflict files and backups.
 
@@ -133,6 +133,10 @@ Plainva honors your system's "reduce motion" setting. If transitions and effects
 ### How do I change the language?
 
 **Settings → App → Appearance → Language**; on the phone **Settings → Appearance → Language**. Plainva speaks ten languages: English, German, Spanish, French, Italian, Japanese, Dutch, Polish, Portuguese (Brazil) and Simplified Chinese.
+
+### Why does Plainva show 2:05 PM instead of 14:05 (or the other way round)?
+
+Times of day follow your device: if your computer or phone is set to the 24-hour clock, Plainva shows 14:05 in every language; if it is set to 12 hours, 2:05 PM. Day and month names and the order of a date follow the app language. Change the clock in your system's date and time settings; Plainva picks it up the next time you return to the app; on Linux it follows the region of your time format (`LC_TIME`) after a restart of Plainva — the 24-hour switch of the desktop's panel clock is not read. What is written into your notes (`HH:mm` in journal entries and due dates) stays in 24-hour form.
 
 ### "Check for Updates" finds nothing
 

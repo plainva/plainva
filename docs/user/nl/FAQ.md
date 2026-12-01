@@ -1,6 +1,6 @@
 # FAQ & probleemoplossing
 
-Laatst bijgewerkt: 2026-11-26
+Laatst bijgewerkt: 2026-12-01
 
 Antwoorden op de meest gestelde vragen — van Obsidian-compatibiliteit tot conflictbestanden en back-ups.
 
@@ -133,6 +133,10 @@ Plainva respecteert de systeeminstelling "beweging verminderen". Als overgangen 
 ### Hoe verander ik de taal?
 
 **Instellingen → App → Uiterlijk → Taal**; op de telefoon **Instellingen → Uiterlijk → Taal**. Plainva spreekt tien talen: Engels, Duits, Spaans, Frans, Italiaans, Japans, Nederlands, Pools, Portugees (Brazilië) en vereenvoudigd Chinees.
+
+### Waarom toont Plainva 2:05 PM in plaats van 14:05 (of andersom)?
+
+Tijden volgen je apparaat: staat je computer of telefoon op de 24-uursklok, dan toont Plainva in elke taal 14:05; bij 12 uur 2:05 p.m. Namen van dagen en maanden en de volgorde van een datum volgen de taal van de app. Wijzig de klok in de datum- en tijdinstellingen van je systeem; Plainva neemt hem over zodra je terugkeert naar de app; op Linux volgt Plainva na een herstart de regio van je tijdnotatie (`LC_TIME`) — de 24-uursschakelaar van de paneelklok van de desktop wordt niet gelezen. Wat in je notities wordt geschreven (`HH:mm` in journaalitems en vervaldatums) blijft in 24-uursnotatie.
 
 ### "Controleren op updates" vindt niets
 
