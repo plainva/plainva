@@ -34,7 +34,8 @@
         "^build"
       ],
       "passThroughEnv": [
-        "PLAINVA_TEST_WORKERS"
+        "PLAINVA_TEST_WORKERS",
+        "PLAINVA_TEST_SCOPE"
       ]
     },
     "typecheck": {

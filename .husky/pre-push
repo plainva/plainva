@@ -19,4 +19,5 @@
 # Lint and typecheck first, then the test suites ONE AFTER ANOTHER: a few suites
 # boot a large module graph in `beforeAll`, and next to three other suites they
 # ran past their hook timeouts although nothing was wrong (2026-09-28).
-pnpm turbo run lint typecheck --filter="...[origin/main]" && pnpm turbo run test --filter="...[origin/main]" --concurrency=1
+# Tests that take half a minute or more alone (`sweep`, packages/core/test/sweep.ts) run in CI only.
+pnpm turbo run lint typecheck --filter="...[origin/main]" && PLAINVA_TEST_SCOPE=hook pnpm turbo run test --filter="...[origin/main]" --concurrency=1

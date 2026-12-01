@@ -87,13 +87,29 @@ M = {
     # S-4: pictures of a mail in a part not read.
     "S4a": (UI, "src/lib/remoteImages.ts", "        if (!literal(at) && !kept.has(at)) removeBang(at);", "        if (!literal(at) && false) removeBang(at);", ["src/lib/remoteImages.test.ts"], "no picture of a part not read made harmless"),
     "S4b": (UI, "src/lib/remoteImages.ts", "        if (!literal(at) && !kept.has(at)) removeBang(at);", "        if (!literal(at)) removeBang(at);", ["src/lib/remoteImages.test.ts"], "a picture shown harmless made a link as well"),
-    # M-2: links of rows in code.
-    "M2": (CORE, MP, '      if (next && !next.children && next.type !== "text") return null;\n', "", ["test/note-budget-fences.test.ts"], "a row's link in code joins the tree"),
     # The weights (from round five's mut5.py).
     "R1": (CORE, IB, "const ROWS_REMEMBERED = 20_000;", "const ROWS_REMEMBERED = 1e9;", ["test/note-budget-found.test.ts::at ten times its edge"], "every row a scan weighed kept for the next"),
     "W5": (CORE, IB, "    if (weighsBlock) weight += W.block;", "    if (block.weight === 0) weight += W.block;", ["test/note-budget.test.ts"], "a block weighed where the budget may cut one, not where the parser reads one"),
     "W4": (CORE, IB, "export const NOTE_ROW_WIKI_WEIGHT = 100;", "export const NOTE_ROW_WIKI_WEIGHT = 30;", ["test/note-budget-found.test.ts::many wiki links a row"], "a row's wiki links weighed as fitted to three a row"),
     "D3": (CORE, LR, "const escaped = destinations.filter(({ raw }) => /[\\\\&<]/.test(raw));\n  for (const { at, raw } of destinations) if (!/[\\\\&<]/.test(raw)) take(at, raw);", "const escaped: typeof destinations = [];\n  for (const { at, raw } of destinations) take(at, raw);", ["test/link-rewrite.test.ts"], "every destination read as written"),
+    # Round seven (review of 2026-12-01).
+    "O2": (CORE, BS, "      if (checkLazy(index) !== lazyAsRead(again.lazy)(index) || checkBehind[index - checkFirst] !== behind[index - cut]) return false;", "      if (checkBehind[index - checkFirst] !== behind[index - cut]) return false;", STAGE, "the check no longer compares lazy lines"),
+    "O4": (CORE, IB, "Math.max(code, W.heading + noteLineCost(text, line.from, line.to))", "Math.max(code, noteLineCost(text, line.from, line.to))", ["test/budget-reach-bound.test.ts::short headings"], "the bound weighs no line as a heading"),
+    "R4a": (CORE, BS, "      const before = taken.pop();", "      const before = taken.pop() && undefined;", ["test/block-stage.test.ts::never throws"], "a cut the next window cannot read ends the reading instead of the window read again"),
+    "R4b": (CORE, IB, "    readingFailed(text, error);\n    return [{ from: 0, to: text.length, block: true }];", "    throw error;", ["test/budget-reading-net.test.ts"], "an inner error of the budget's reading goes up to its reader"),
+    "R4c": (CORE, "src/vault/VaultIndexer.ts", "      if (budgetReadingFailed(content)) throw new Error(\"the note's budget reading met an inner error\");", "", ["test/budget-reading-net.test.ts"], "a note the budget could not read indexed as if read"),
+    "R4d": (CORE, "src/db/noteUnread.ts", "    return notReadForLinks(content).length > 0;\n  } catch (error) {", "    return notReadForLinks(content).length > 0;\n  } finally {", ["test/budget-reading-net.test.ts"], "the table's own reading throws on in the index's catch"),
+    "R2a": (CORE, IB, "if (kind === LEAF_ATX_HEADING && onlyBlanksBetween(text, lines[lineOf(from)].from, from)) lineKinds", "if (kind === LEAF_ATX_HEADING) lineKinds", ["test/note-budget-headings-in-items.test.ts"], "a heading an item opens on its line read as one of the note's own"),
+    "R2c": (CORE, IB, "  return standInsApart(text, lines, facts, joined, blocks, reading);", "  return joined;", ["test/note-budget-headings-in-items.test.ts", "test/note-budget-differential.test.ts"], "a stand-in that changes how the lines beside it are read"),
+    "R3a": (CORE, BS, "const CHAR_COST = 2;", "const CHAR_COST = 64;", ["test/block-stage.test.ts::pasted picture", "test/note-budget-long-lines.test.ts"], "a character weighed 64 bytes: a pasted picture of half a megabyte ends the reading"),
+    "R3b": (CORE, BS, "      if (cost < LINE_MOST_SHARE * most && !tooLong) {", "      if (cost < most && !tooLong) {", ["test/block-stage.test.ts::pasted picture"], "a window without a cut grows only up to its most"),
+    "R3c": (CORE, BS, "      if (added >= share / 2) heavyTo = last + CUT_MARGIN;", "", ["test/block-stage.test.ts::pasted picture"], "a window ends right behind a heavy line, and the next reads it again"),
+    "R3d": (CORE, BS, "+ pipesIn(text, from, to));\n}", ");\n}", ["test/block-stage.test.ts::header row of more cells"], "a line's pipes weigh nothing alone: a header row of a million cells read in one window"),
+    "M3": (CORE, BS, "    const holdTo = first === 0 ? propertiesTo : 0;", "    const holdTo = 0;", STAGE, "a properties block longer than the first window read as a thematic break"),
+    "W1": (CORE, BS, "!tooLong && want < wantMost) {", "!tooLong) {", ["test/block-stage.test.ts::bound of work"], "a window held by what one reading may hold grows again and again (the hook of 2026-12-01)"),
+    "L1": (CORE, BS, 'leaf.type === "codeFenced" || leaf.type === "htmlFlow" ? marks < quotes : leaf.type !== "content" && marks !== quotes', 'leaf.type !== "content" && marks !== quotes', ["test/block-stage.test.ts::bound of work"], "fenced code and HTML blocks with more quote markers than quotes have no line to cut at"),
+    "Q4": (CORE, BS, "  if (colon >= 0 && colon < at + 1_000) return -1;\n", "", ["test/block-stage.test.ts::bound of work"], "a definition's line read with its blanks as `x`"),
+    "Q5": (CORE, BS, "  if (back >= 1 && text.charCodeAt(back) === 0x3a && text.charCodeAt(back - 1) === 0x5d) return -1;\n", "", ["test/block-stage.test.ts::bound of work"], "a definition's destination on the next line read with its blanks as `x`"),
     "D4": (CORE, LR, "const at = group[(node.position.start.line - 1) / 2]?.at;", "const at = group[(node.position.start.line + 1) / 2]?.at;", ["test/link-rewrite.test.ts"], "a parsed destination given the place of another"),
 }
 
