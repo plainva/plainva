@@ -140,6 +140,38 @@ export function installPageDate({ testMs, realMs }) {
   globalThis.Date = TestDate;
 }
 
+/**
+ * The hour cycle of the test "device" (interface plan O2). The app reads the
+ * system's 12/24-hour setting natively and falls back to the runtime's region
+ * (`Intl` without a locale) where nothing native answers — in a vitest worker
+ * and in a Playwright page, that is the machine's or the browser's region, and
+ * a run would show 14:05 on one machine and 2:05 PM on the next. So the tests
+ * pin it like the clock and the zone: 24 hours, unless a test says otherwise.
+ */
+export const TEST_HOUR_CYCLE = "h23";
+
+/**
+ * Gives `Intl.DateTimeFormat` without a locale the pinned hour cycle. Runs in
+ * Node (scripts/vitest-shared-setup.mjs) and in the page (the clocked `test`
+ * fixtures, via addInitScript), so it refers to nothing outside itself. A
+ * caller that names a locale or an hour cycle of its own is left alone.
+ */
+export function pinDefaultHourCycle(cycle) {
+  if (globalThis.__plainvaRealDateTimeFormat) return;
+  const Real = Intl.DateTimeFormat;
+  const pin = (locales, options) => {
+    if (locales !== undefined) return options;
+    if (options && (options.hourCycle !== undefined || options.hour12 !== undefined)) return options;
+    return { ...(options || {}), hourCycle: cycle };
+  };
+  const Pinned = new Proxy(Real, {
+    construct: (target, args) => Reflect.construct(target, [args[0], pin(args[0], args[1])]),
+    apply: (target, self, args) => Reflect.apply(target, self, [args[0], pin(args[0], args[1])]),
+  });
+  Object.defineProperty(globalThis, "__plainvaRealDateTimeFormat", { value: Real, configurable: true });
+  Intl.DateTimeFormat = Pinned;
+}
+
 /** Puts the page's real Date back, before Playwright's clock takes over. */
 export function releasePageDate() {
   const Real = globalThis.__plainvaRealDate;

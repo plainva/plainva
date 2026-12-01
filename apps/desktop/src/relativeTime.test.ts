@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { absoluteTimeLabel, authorHue, authorInitials, relativeTimeLabel } from "@plainva/ui";
+import { authorHue, authorInitials, formatRelative } from "@plainva/ui";
+
+const relativeTimeLabel = (iso: string, language: string, now: number) => formatRelative(iso, { language, now });
 
 /**
  * The time and the chip on a comment card (K3). Both are derived, never
  * stored - so what has to hold is that the derivation is stable and speaks the
  * app language.
  */
-describe("relativeTimeLabel", () => {
+describe("formatRelative (the comment card's time)", () => {
   const NOW = Date.parse("2026-09-03T12:00:00.000Z");
 
   it("speaks in the given language and switches to a date after a week", () => {
@@ -21,7 +23,6 @@ describe("relativeTimeLabel", () => {
   it("never throws on a bad locale or a bad timestamp", () => {
     expect(relativeTimeLabel("2026-09-03T11:00:00.000Z", "no-such-locale-xx", NOW)).toBe("1 hour ago");
     expect(relativeTimeLabel("not a date", "en", NOW)).toBe("not a date");
-    expect(absoluteTimeLabel("not a date", "en")).toBe("not a date");
   });
 });
 

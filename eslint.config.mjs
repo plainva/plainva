@@ -60,6 +60,94 @@ const plainvaPlugin = {
         };
       },
     },
+    "date-time-through-formatter": {
+      meta: {
+        type: "problem",
+        docs: {
+          description:
+            "Every date and time a person reads goes through packages/ui/src/lib/dateTimeFormat.ts (interface plan O2): the app language's words, the device's 12/24-hour setting, one shape per purpose. A place that writes (a file name, a template, a value for a field, text for the assistant) says so in a disable comment with its reason.",
+        },
+        schema: [],
+        messages: {
+          intl: "'{{what}}' formats a date or time of its own. Use formatDate/formatTime/formatDateTime/formatRelative from @plainva/ui (lib/dateTimeFormat.ts): the language's words, the device's 12/24-hour clock. A value that is written, not shown: disable this rule on the line with the reason after '--'.",
+          locale: "'{{what}}' formats a date in the runtime's or a caller's own way, and never with the device's 12/24-hour setting. Use formatDate/formatTime/formatDateTime from @plainva/ui (lib/dateTimeFormat.ts).",
+          dateFns: "date-fns '{{what}}' with a pattern that is not a fixed numeric machine format (e.g. \"yyyy-MM-dd\", \"HH:mm\"). For display use @plainva/ui's formatter; for a file name or a template, disable this rule on the line with the reason after '--'.",
+          clock: "'{{what}}' makes a fixed 24-hour \"HH:mm\" value; shown to a person it ignores the device's 12/24-hour setting. Show it through formatMinuteOfDay from @plainva/ui.",
+        },
+      },
+      create(context) {
+        const DATE_FNS_FORMATS = new Set(["format", "formatDistance", "formatDistanceStrict", "formatDistanceToNow", "formatDistanceToNowStrict", "formatRelative", "intlFormat", "intlFormatDistance", "lightFormat"]);
+        // Value helpers of the shared UI that make a fixed "HH:mm" for fields and files.
+        const CLOCK_VALUES = new Set(["minutesToHHMM", "minutesToTime"]);
+        const MACHINE_PATTERN = /^[yMdHhms\-:T._/ ]+$/;
+        const dateFnsLocals = new Map();
+        const services = context.sourceCode.parserServices;
+        const checker = services && services.program ? services.program.getTypeChecker() : null;
+        const isIntl = (callee, name) =>
+          callee.type === "MemberExpression" && !callee.computed && callee.object.type === "Identifier" && callee.object.name === "Intl" && callee.property.type === "Identifier" && callee.property.name === name;
+        const onlyAsksTheRuntime = (node) =>
+          // `new Intl.DateTimeFormat().resolvedOptions()` reads a zone or a region; it formats nothing.
+          node.parent && node.parent.type === "MemberExpression" && node.parent.object === node && !node.parent.computed && node.parent.property.name === "resolvedOptions";
+        const isDate = (expr) => {
+          if (expr.type === "NewExpression" && expr.callee.type === "Identifier" && expr.callee.name === "Date") return true;
+          if (!checker || !services.esTreeNodeToTSNodeMap) return false;
+          const tsNode = services.esTreeNodeToTSNodeMap.get(expr);
+          if (!tsNode) return false;
+          const type = checker.getNonNullableType(checker.getTypeAtLocation(tsNode));
+          const named = (t) => checker.typeToString(t) === "Date";
+          return type.isUnion() ? type.types.every(named) : named(type);
+        };
+        const shownByCall = (node) => {
+          // A JSX child, or a value handed to i18next (`t("…", { time: … })`).
+          const parent = node.parent;
+          if (!parent) return false;
+          if (parent.type === "JSXExpressionContainer") return true;
+          if (parent.type === "Property" && parent.value === node && parent.parent.type === "ObjectExpression") {
+            const call = parent.parent.parent;
+            if (call && call.type === "CallExpression" && call.arguments.includes(parent.parent)) {
+              const c = call.callee;
+              return (c.type === "Identifier" && c.name === "t") || (c.type === "MemberExpression" && !c.computed && c.property.name === "t");
+            }
+          }
+          return false;
+        };
+        const check = (node) => {
+          const callee = node.callee;
+          if ((isIntl(callee, "DateTimeFormat") || isIntl(callee, "RelativeTimeFormat")) && !onlyAsksTheRuntime(node)) {
+            context.report({ node, messageId: "intl", data: { what: `Intl.${callee.property.name}` } });
+          }
+        };
+        return {
+          ImportDeclaration(node) {
+            if (typeof node.source.value !== "string" || !/^date-fns(\/|$)/.test(node.source.value) || node.importKind === "type") return;
+            for (const spec of node.specifiers) {
+              if (spec.type === "ImportSpecifier" && spec.importKind !== "type" && DATE_FNS_FORMATS.has(spec.imported.name)) dateFnsLocals.set(spec.local.name, spec.imported.name);
+            }
+          },
+          NewExpression: check,
+          CallExpression(node) {
+            check(node);
+            const callee = node.callee;
+            if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier") {
+              const name = callee.property.name;
+              if (name === "toLocaleDateString" || name === "toLocaleTimeString") {
+                context.report({ node, messageId: "locale", data: { what: name } });
+              } else if (name === "toLocaleString" && isDate(callee.object)) {
+                context.report({ node, messageId: "locale", data: { what: "Date.toLocaleString" } });
+              }
+            }
+            if (callee.type === "Identifier" && dateFnsLocals.has(callee.name)) {
+              const pattern = node.arguments[1];
+              const machine = pattern && pattern.type === "Literal" && typeof pattern.value === "string" && MACHINE_PATTERN.test(pattern.value);
+              if (!machine) context.report({ node, messageId: "dateFns", data: { what: dateFnsLocals.get(callee.name) } });
+            }
+            if (callee.type === "Identifier" && CLOCK_VALUES.has(callee.name) && shownByCall(node)) {
+              context.report({ node, messageId: "clock", data: { what: callee.name } });
+            }
+          },
+        };
+      },
+    },
     "no-top-level-imported-static-read": {
       meta: {
         type: "problem",
@@ -310,6 +398,39 @@ export default tseslint.config(
     },
     rules: {
       "@typescript-eslint/no-floating-promises": "error",
+    },
+  },
+  {
+    // One formatter for every date and time a person reads (interface plan
+    // O2, findings T6 and X4): the app language's words, the device's 12/24
+    // hours. Shells and shared UI; the formatter itself is the one place that
+    // may call Intl. Typed, to tell a Date's toLocaleString from a number's.
+    files: [
+      "packages/ui/src/**/*.{ts,tsx}",
+      "apps/desktop/src/**/*.{ts,tsx}",
+      "apps/mobile/src/**/*.{ts,tsx}",
+    ],
+    ignores: [
+      "**/*.test.{ts,tsx}",
+      "**/*.spec.{ts,tsx}",
+      "packages/ui/src/lib/dateTimeFormat.ts",
+      // PENDING — the mail and AI-conversation surfaces another branch is
+      // rebuilding (phase B, B7); they move onto the formatter once it has
+      // landed, and this list goes. dateTimeFormatGuard.test.ts holds it.
+      "apps/desktop/src/components/mail/MailView.tsx",
+      "apps/desktop/src/components/ai/AiTabView.tsx",
+      "apps/mobile/src/screens/MailListScreen.tsx",
+      "apps/mobile/src/screens/MailMessageScreen.tsx",
+      "packages/ui/src/ai/AiConversation.tsx",
+      "packages/ui/src/ai/aiSession.ts",
+      "packages/ui/src/ai/routineView.ts",
+    ],
+    languageOptions: {
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+    },
+    plugins: { plainva: plainvaPlugin },
+    rules: {
+      "plainva/date-time-through-formatter": "error",
     },
   },
 );
