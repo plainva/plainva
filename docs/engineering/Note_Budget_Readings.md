@@ -37,8 +37,15 @@ open there, which the parser's own reading has to confirm before it is used;
 `block-stage.test.ts` holds the windows to the note read in one, on random
 notes of every block in nested containers and on the forms of the
 calibration, and the performance workflow searches on with a new seed each
-run. Where no window holds a line (a single line of megabytes), the rest of
-the note from there is one part read as written, not read for links. The
+run, and counts a difference, an early end, an exception or a reading that
+reaches the stage's bound of work as a finding. The check is load-bearing: a
+replay the windows' own rules let through is used only where the parser's
+reading of it agrees. Where no window holds a line — one over 3.5 times what a
+window may hold, about 56 MB of characters on the phone and 224 MB on the
+desktop (2 bytes a character, its words and its pipes 800 bytes each, so a
+table's header row of some 50 000 to 140 000 cells on the phone, as its cells hold blanks or not) — the rest
+of the note from there is one part read as written, not read for links.
+Behind every shorter line the reading goes on. The
 stage runs only where some budget may read part of a note as text
 (`mayReachABudget`, an upper bound from the text alone). Outside the stretches read as text
 (and the places of the next rule) the note's tree is the tree of the note read

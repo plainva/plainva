@@ -29,11 +29,12 @@
  * are those of the note read whole: `block-stage.test.ts` holds the two to
  * each other over random notes, and is the measure of every rule here.
  *
- * What no window can hold — a single line of hundreds of kilobytes, a
- * paragraph whose every line is lazy across dozens of quote levels — ends the
- * reading: from the last window's start on the note is one part the budget
- * cannot cut (`NoteBlocks.readTo`). `main` runs out of its heap on the same
- * notes.
+ * What no window can hold — a single line over 3.5 times a window's most
+ * (`lineAloneCost`: about 56 MB of characters on the phone, a table's header
+ * row of some 50 000 to 140 000 cells), a paragraph whose every line is lazy
+ * across dozens of quote levels — ends the reading: from the last window's
+ * start on the note is one part the budget cannot cut (`NoteBlocks.readTo`).
+ * Every loop of the stage is bounded by its note (`STAGE_WORK`).
  */
 import { parse, preprocess } from "micromark";
 import remarkFrontmatter from "remark-frontmatter";
