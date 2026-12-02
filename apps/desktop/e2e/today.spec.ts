@@ -30,7 +30,7 @@ test('the rail opens the day as a tab, drawn as M10 draws it', async ({ page }) 
   await expect(view.getByTestId('today-date')).toHaveText('Wednesday, November 11');
   await expect(view.getByTestId('today-new')).toHaveText('Entry');
   // Appointments: the time first, then the title.
-  await expect(view.getByTestId('today-event')).toHaveText([/^All day\s*Conference day/, /^09:00 AM\s*Weekly review\s*Room 2/, /^02:00 PM\s*Week planning/]);
+  await expect(view.getByTestId('today-event')).toHaveText([/^All day\s*Conference day/, /^09:00\s*Weekly review\s*Room 2/, /^14:00\s*Week planning/]);
   // Due (M10): today's with its time first, then the late one with its date.
   await expect(view.getByTestId('today-task-row')).toHaveText([/Send the draft to Anke\s*12:00/, /Prepare the old-tech topic\s*Nov 9/]);
   await expect(view.getByTestId('today-task-row').last()).toHaveAttribute('data-overdue', 'true');
@@ -185,10 +185,10 @@ test('an appointment opens the calendar on its day with its preview — the seco
   await page.keyboard.press('Escape');
   await page.locator('[data-pv-tab]', { hasText: 'Today' }).first().click();
   await view.getByTestId('today-next').click();
-  await expect(view.getByTestId('today-event')).toHaveText([/^06:00 PM\s*Evening run/, /^08:00 PM\s*Evening run/]);
+  await expect(view.getByTestId('today-event')).toHaveText([/^18:00\s*Evening run/, /^20:00\s*Evening run/]);
   await view.getByTestId('today-event').nth(1).click();
   await expect(page.getByTestId('event-peek')).toBeVisible({ timeout: 15000 });
-  await expect(page.getByTestId('event-peek')).toContainText('8:00');
+  await expect(page.getByTestId('event-peek')).toContainText('20:00');
 });
 
 test('"New event" starts the calendar\'s quick create on the shown day at 09:00', async ({ page }) => {
