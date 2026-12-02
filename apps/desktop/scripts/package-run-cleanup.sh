@@ -17,18 +17,29 @@
 #     a warning in the log, never a failure, and the caller keeps its status.
 # Another Plainva on the same machine carries no marker and is not a descendant:
 # it is never touched.
+#
+# Sourced on Linux and on macOS (bash 3.2 there): run_end_pids,
+# run_remove_tree and run_marked_pids use nothing newer. The two readers of
+# /proc ($PLAINVA_PROC_ROOT, for the tests) return at once and without a word
+# on a system without it (macOS), and stay silent when a process ends between
+# listing and reading. run_tree_pids needs bash 4 (an associative array) and
+# runs on Linux only (package-start-linux.sh).
+proc_root="${PLAINVA_PROC_ROOT:-/proc}"
 
 # The processes whose environment names a start under $1 (a path prefix).
 # Unreadable environments (another user's processes) are skipped.
 run_marked_pids() {
   local prefix="$1" env_file p content
-  for env_file in /proc/[0-9]*/environ; do
-    p="${env_file#/proc/}"
+  [ -d "$proc_root" ] || return 0
+  for env_file in "$proc_root"/[0-9]*/environ; do
+    [ -e "$env_file" ] || continue
+    p="${env_file#"$proc_root"/}"
     p="${p%/environ}"
     [ "$p" = "$$" ] && continue
     # Read whole, not piped into `grep -q`: under pipefail an early grep
-    # would turn a match into a failure of tr.
-    content="$(tr '\0' '\n' <"$env_file" 2>/dev/null)" || continue
+    # would turn a match into a failure of tr. The redirection sits in a group
+    # with its own 2>/dev/null: a process that ended meanwhile says nothing.
+    content="$({ tr '\0' '\n' <"$env_file"; } 2>/dev/null)" || continue
     case $'\n'"$content" in *$'\n'"PLAINVA_START_RUN=$prefix"*) echo "$p" ;; esac
   done
   true
@@ -38,11 +49,13 @@ run_marked_pids() {
 # a child that loses its parent is still in the list.
 run_tree_pids() {
   local root="$1" stat p q
+  [ -d "$proc_root" ] || return 0
   local -A parent_of=()
-  for stat in /proc/[0-9]*/stat; do
-    p="${stat#/proc/}"
+  for stat in "$proc_root"/[0-9]*/stat; do
+    [ -e "$stat" ] || continue
+    p="${stat#"$proc_root"/}"
     p="${p%/stat}"
-    q="$(cat "$stat" 2>/dev/null)" || continue
+    q="$({ cat "$stat"; } 2>/dev/null)" || continue
     q="${q##*) }"
     set -- $q
     parent_of[$p]="${2:-}"
@@ -55,8 +68,8 @@ run_tree_pids() {
       q="${parent_of[$q]:-}"
     done
   done
-  printf '%s\n' "${found[@]}"
-  [ -d "/proc/$root" ] && echo "$root"
+  [ "${#found[@]}" -gt 0 ] && printf '%s\n' "${found[@]}"
+  [ -d "$proc_root/$root" ] && echo "$root"
   true
 }
 

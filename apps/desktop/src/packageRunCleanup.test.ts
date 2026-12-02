@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -117,4 +117,48 @@ describe.skipIf(!linux)("package-start-linux.sh: ending one start", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 60_000);
+});
+
+// The readers of /proc are sourced on macOS too, which has none: they return
+// at once and without a word there, and stay silent when a process ends
+// between listing and reading. $PLAINVA_PROC_ROOT stands in for /proc.
+describe.skipIf(!linux)("package-run-cleanup.sh: reading the processes", () => {
+  const read = (root: string, call: string) => {
+    const result = spawnSync("bash", ["-c", `. "${join(scripts, "package-run-cleanup.sh")}"; ${call}`], {
+      env: { ...process.env, PLAINVA_PROC_ROOT: root },
+      encoding: "utf8",
+    });
+    return { status: result.status, out: result.stdout, err: result.stderr };
+  };
+
+  it("finds a marked process and a process tree in the folder it is given", () => {
+    const root = mkdtempSync(join(tmpdir(), "proc-"));
+    try {
+      for (const [pid, parent] of [[10, 1], [11, 10], [12, 11], [20, 1]]) {
+        mkdirSync(join(root, String(pid)));
+        writeFileSync(join(root, String(pid), "stat"), `${pid} (a (b) c) S ${parent} 0 0\n`);
+        writeFileSync(join(root, String(pid), "environ"), pid === 12 ? "HOME=/x\0PLAINVA_START_RUN=/work/run-1\0" : "HOME=/x\0");
+      }
+      expect(read(root, "run_marked_pids /work/")).toEqual({ status: 0, out: "12\n", err: "" });
+      expect(read(root, "run_tree_pids 10").out.split("\n").filter(Boolean).sort()).toEqual(["10", "11", "12"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("returns at once and without a word where there is no /proc, or a process ends while it reads", () => {
+    const root = mkdtempSync(join(tmpdir(), "proc-"));
+    try {
+      const missing = join(root, "none");
+      expect(read(missing, "run_marked_pids /work/; run_tree_pids 10")).toEqual({ status: 0, out: "", err: "" });
+      // Listed, then gone: the entries point at nothing.
+      mkdirSync(join(root, "30"));
+      symlinkSync(join(root, "gone-environ"), join(root, "30", "environ"));
+      symlinkSync(join(root, "gone-stat"), join(root, "30", "stat"));
+      expect(read(root, "run_marked_pids /work/; run_tree_pids 31")).toEqual({ status: 0, out: "", err: "" });
+      expect(read(join(root, "empty"), "run_marked_pids /work/")).toEqual({ status: 0, out: "", err: "" });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
