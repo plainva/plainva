@@ -385,8 +385,8 @@ describe("a leaf whose kind its end decides", () => {
 describe("a line the parser marks lazy", () => {
   // Behind an empty quote line the parser marks the next line lazy, though nothing it goes on with is open; the mark
   // changes how it reads the lines below (`>` and then `      code`: the next line's list holds a fence in the note, a
-  // paragraph alone). Such a line begins a block or a piece only where the parser, asked, reads from it alone as in
-  // the note; the heading behind a quote does (review of L14, round seven).
+  // paragraph alone). Such a line indented as code begins no block and no piece; the heading behind a quote begins
+  // both (review of L14, round seven).
   const facts = (text: string) => Array.from(readNoteBlocks(text, lineStartsOf(text), NOTE).lineFacts);
 
   it("begins nothing where read alone the lines below it read otherwise", () => {
