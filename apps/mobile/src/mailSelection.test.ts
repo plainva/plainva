@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import ts from "typescript";
+import { code, enclosing } from "@plainva/ui/testing/sourceFacts";
 
 /**
  * Selection in "All inboxes" (plan P1, open-items plan 3.110 no. 1).
@@ -18,37 +17,51 @@ import { describe, expect, it } from "vitest";
  * selection across mailboxes cannot do (move, spam, delete: each needs a
  * folder of ONE mailbox) the bar does not offer there, as on the desktop.
  */
-const src = readFileSync(
-  join(dirname(fileURLToPath(import.meta.url)), "screens", "MailListScreen.tsx"),
-  "utf8",
-);
+const src = code("apps/mobile/src/screens/MailListScreen.tsx");
+const gatedOnMerged = (f: typeof src, at: Parameters<typeof src.conditionsOf>[0]) => f.conditionsOf(at).some((c) => c.test.uses("unified") && c.holds === false);
+
 
 describe("mail selection in the unified inbox", () => {
   it("holds the merged list's rows by their address", () => {
-    expect(src).toContain("if (unified) for (const m of unifiedRows) out.set(m.id, m);");
+    // In the merged view the selectable rows are the merged list's, keyed by the row's address.
+    const held = src.conditionals().filter((c) => c.test.uses("unified") && c.then.callsOf(/(^|\.)set$/).some((call) => call.argsMatch((key) => /\.id$/.test(key))));
+    expect(held.length, `the merged list's rows are held by their id when the merged view is on — ${src.where}`).toBeGreaterThan(0);
     // No selection id of its own any more: that was where the open account was
     // put in front of an address.
-    expect(src).not.toMatch(/\bselId\b/);
+    expect(src.usesOf("selId").map((u) => u.where), "a selection id of its own puts the open account in front of an address").toEqual([]);
   });
 
   it("can be started from the sheet and from the context menu there too", () => {
-    expect(src).toContain("useLongPress<string>((id) => setRowSheet(id))");
-    const sheet = src.slice(src.indexOf("{rowSheet && (() => {"));
-    expect(sheet).not.toMatch(/\.\.\.\(unified\s*\?\s*\[\]\s*:/);
-    expect(src).not.toContain("if (!unified) setSelection(new Set([m.id]));");
+    const press = src.callsOf("useLongPress");
+    expect(press.some((c) => c.args.length > 0 && c.argsMatch((handler) => /\bsetRowSheet\(/.test(handler))), `a hold opens the row's sheet — ${src.where}`).toBe(true);
+    // The sheet offers the same entries in the merged list: nothing in the function that draws it is `unified ? [] : …`.
+    const sheet = src.element({}, "RowActionSheet");
+    const fn = src.within([{ rel: sheet.rel, file: sheet.file, node: enclosing(sheet.node, ts.isFunctionLike) ?? sheet.node }]);
+    const dropped = fn.conditionals().filter((c) => c.test.uses("unified") && (c.then.text === "[]" || c.else?.text === "[]"));
+    expect(dropped.map((c) => c.at.where), "the sheet of a row offers the same entries in the merged list, none of them removed there").toEqual([]);
+    // A selection started from a row (`setSelection(new Set([…]))`) is not held back by the merged view.
+    const starts = src.callsOf("setSelection").filter((c) => c.argsMatch((arg) => arg.startsWith("new Set(")) && gatedOnMerged(src, c));
+    expect(starts.map((c) => c.where), "a selection can be started in the merged list too").toEqual([]);
   });
 
   it("offers in the merged list only what works across mailboxes", () => {
-    const bar = src.slice(src.indexOf('className="m-selectbar m-selectbar--mail"'));
-    const gated = bar.slice(bar.indexOf("{!unified && ("));
-    expect(gated.indexOf("bulkMove")).toBeGreaterThan(-1);
-    expect(gated.indexOf("bulkDelete")).toBeGreaterThan(-1);
+    const bar = src.element({ className: "m-selectbar m-selectbar--mail" }).inside();
+    const moves = [...bar.usesOf("bulkMove"), ...bar.usesOf("bulkDelete")];
+    expect(moves.length, "the selection bar still offers move and delete").toBeGreaterThanOrEqual(2);
+    for (const use of moves) {
+      expect(gatedOnMerged(src, use), `move and delete need a folder of ONE mailbox, so the bar does not offer them in the merged list — ${use.where}`).toBe(true);
+    }
     // Read and unread stand before the gate.
-    expect(bar.indexOf("onClick={bulkSeen}")).toBeLessThan(bar.indexOf("{!unified && ("));
+    const seen = bar.usesOf("bulkSeen");
+    expect(seen.length, "the selection bar offers read and unread").toBeGreaterThan(0);
+    for (const use of seen) expect(gatedOnMerged(src, use), `read and unread work across mailboxes, so they stand outside the gate — ${use.where}`).toBe(false);
   });
 
   it("acts per account and folder read off each row, never off the screen", () => {
-    expect(src).toMatch(/groupByOrigin\(ids, accountById\)/);
-    expect(src).not.toMatch(/bulkTargets\(/);
+    const grouped = src.callsOf("groupByOrigin");
+    expect(grouped.length, `a bulk action groups the rows by their origin — ${src.where}`).toBeGreaterThan(0);
+    // Every grouping looks the account of each row up: one bulk action that did not would act on the open folder.
+    expect(grouped.filter((c) => !(c.args.length >= 2 && c.argsMatch(undefined, (lookup) => /account/i.test(lookup)))).map((c) => c.where), "every bulk action looks the account of each row up instead of acting on the open account").toEqual([]);
+    expect(src.usesOf("bulkTargets").map((u) => u.where), "the targets of a bulk action are read off each row, not off the screen").toEqual([]);
   });
 });

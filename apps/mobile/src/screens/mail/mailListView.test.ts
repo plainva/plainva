@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import ts from "typescript";
+import { code } from "@plainva/ui/testing/sourceFacts";
 import { mailListView } from "./mailListView";
 
 const base = {
@@ -58,15 +57,16 @@ describe("mail list view", () => {
     // The bug was not the rule but the SECOND rule: the screen rendered one
     // list and questioned another. Keeping the decisions in one place is what
     // makes them impossible to disagree again — so the screen must ask.
-    const screen = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), "..", "MailListScreen.tsx"),
-      "utf8",
-    );
-    expect(screen).toContain("mailListView({");
-    expect(screen).toContain("view.isEmpty");
-    expect(screen).toContain("view.showsLoadMore");
-    expect(screen).not.toMatch(/rows\.length === 0 && !loading/);
-    expect(screen).not.toMatch(/!searching && rows\.length < total/);
+    const screen = code("apps/mobile/src/screens/MailListScreen.tsx");
+    expect(screen.calls("mailListView"), `the screen asks mailListView — ${screen.where}`).toBe(true);
+    // The empty state stands where the view says the list is empty, the button where it says there is more.
+    const empty = screen.elementsOf("EmptyState").filter((e) => screen.conditionsOf(e).some((c) => c.holds && c.test.uses("isEmpty")));
+    expect(empty.length, "the screen draws its empty state where view.isEmpty says so").toBeGreaterThan(0);
+    const more = screen.elementsOf("Button").filter((e) => screen.conditionsOf(e).some((c) => c.holds && c.test.uses("showsLoadMore")));
+    expect(more.length, "the screen draws its load-more button where view.showsLoadMore says so").toBeGreaterThan(0);
+    // ... and decides neither itself: no branch that draws something on a count of `rows` of its own.
+    const own = screen.conditionals().filter((c) => c.test.uses("rows") && c.test.uses("length") && (c.then.elementsOf(/./).length > 0 || (c.else?.elementsOf(/./).length ?? 0) > 0));
+    expect(own.map((c) => `${c.at.where}: ${c.test.text}`), "the screen draws nothing on a count of its own: emptiness and paging are mailListView's").toEqual([]);
   });
 });
 
@@ -174,18 +174,44 @@ describe("search hits", () => {
   });
 
   it("the screen keeps the hits in a list of their own", () => {
-    const screen = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), "..", "MailListScreen.tsx"),
-      "utf8",
-    );
+    const screen = code("apps/mobile/src/screens/MailListScreen.tsx");
+    // The hits are kept by the function that runs the search (the one that remembers the question).
+    // Every function around it answers too, so the innermost is the one.
+    const searches = screen.functionsWhere((f) => f.calls("keepMailSearch") && f.calls("setSearchRows")).sort((a, b) => a.roots[0].node.end - a.roots[0].node.pos - (b.roots[0].node.end - b.roots[0].node.pos));
+    expect(searches.length, `a function runs the search and keeps it — ${screen.where}`).toBeGreaterThan(0);
+    const search = searches[0];
     // Not into the folder's list ...
-    // The hits are named by their address like every row (plan P1).
-    expect(screen).not.toMatch(/setRows\((hits|listed)\)[\s\S]{0,80}keepMailSearch/);
-    expect(screen).toMatch(/const listed = addressRows\(hits, [^)]*\);\s+setSearchRows\(listed\)/);
+    expect(search.callsOf("setRows").map((c) => c.where), "the hits are not written into the folder's list: a reload of the folder would replace them").toEqual([]);
+    // The hits are named by their address like every row (plan P1), and go to their own list.
+    const listed = search.bindings("addressRows");
+    expect(
+      search.callsOf("setSearchRows").some((c) => c.argsMatch((arg) => listed.includes(arg))),
+      `the hits, named by their address, go to the list of their own — ${search.where}`,
+    ).toBe(true);
     // ... and the view is handed both, instead of a list chosen at the call site.
-    expect(screen).toMatch(/rows,\s+searchRows,\s+flaggedRows,/);
-    expect(screen).not.toMatch(/rows: flaggedRows \?\? rows/);
+    const call = screen.callsOf("mailListView");
+    expect(call.length, "the screen asks mailListView once").toBe(1);
+    const handed = call[0].inside();
+    for (const name of ["rows", "searchRows", "flaggedRows"]) expect(handed.propertiesOf(name).length, `the view is handed ${name} — ${call[0].where}`).toBe(1);
+    expect(handed.propertiesOf("rows").filter((p) => handed.within([{ rel: p.rel, file: p.file, node: p.value }]).uses("flaggedRows")).map((p) => p.where), "the folder's rows are not swapped for the flagged list at the call site").toEqual([]);
     // The merged view offers no search, like it offers no flagged filter.
-    expect(screen).toMatch(/searchOpen && !unified && \(/);
+    const field = screen.element({ "data-testid": "mail-search" });
+    const conds = screen.conditionsOf(field);
+    // Whether the test of a condition, where it holds as `holds`, says the name is on (`on`) or off.
+    const says = (c: (typeof conds)[number], name: string, on: boolean): boolean => {
+      const parts: ts.Node[] = [];
+      const split = (n: ts.Node, op: ts.SyntaxKind) => {
+        while (ts.isParenthesizedExpression(n)) n = n.expression;
+        if (ts.isBinaryExpression(n) && n.operatorToken.kind === op) { split(n.left, op); split(n.right, op); } else parts.push(n);
+      };
+      // Where a test holds, all of its `&&` parts hold; where it fails, the whole `||` fails, so each part does.
+      split(c.test.roots[0].node, c.holds ? ts.SyntaxKind.AmpersandAmpersandToken : ts.SyntaxKind.BarBarToken);
+      return parts.some((part) => {
+        let negated = false;
+        while (ts.isPrefixUnaryExpression(part) && part.operator === ts.SyntaxKind.ExclamationToken) { negated = !negated; part = part.operand; while (ts.isParenthesizedExpression(part)) part = part.expression; }
+        return ts.isIdentifier(part) && part.text === name && (c.holds ? !negated : negated) === on;
+      });
+    };
+    expect(conds.some((c) => says(c, "searchOpen", true)) && conds.some((c) => says(c, "unified", false)), `the search field stands only where the search is open and the view is not merged — ${field.where}`).toBe(true);
   });
 });

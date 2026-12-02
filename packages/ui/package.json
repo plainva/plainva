@@ -15,7 +15,8 @@
     "./styles/base-colors.css": "./src/styles/base-colors.css",
     "./mail": "./src/mail/index.ts",
     "./ai": "./src/ai/index.ts",
-    "./testing": "./src/testing/index.ts"
+    "./testing": "./src/testing/index.ts",
+    "./testing/sourceFacts": "./src/testing/test-sourceFacts.ts"
   },
   "description": "Shell-independent UI layer shared by the Plainva app shells: pure helpers, view-models and React primitives.",
   "license": "AGPL-3.0-only",

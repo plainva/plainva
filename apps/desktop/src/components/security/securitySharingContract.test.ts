@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { code } from "@plainva/ui/testing/sourceFacts";
 
 const page = readFileSync(new URL("./SecuritySharingPage.tsx", import.meta.url), "utf8");
 const dialog = readFileSync(new URL("./WorkspaceGovernanceDialog.tsx", import.meta.url), "utf8");
@@ -45,18 +46,23 @@ describe("security centre: what the source still wires (source guard, not behavi
     expect(page).toContain('area === "members"');
     expect(page).toContain('area === "devices"');
     // Second level: SecurityNav replaces the settings left column (SettingsNav).
-    const modal = readFileSync(new URL("../SettingsModal.tsx", import.meta.url), "utf8");
-    expect(modal).toContain("SecurityNav");
-    expect(modal).toContain("inSecurityLevel2");
-    const nav = readFileSync(new URL("../settings/SecurityNav.tsx", import.meta.url), "utf8");
-    expect(nav).toContain("SECURITY_AREA_GROUPS");
-    expect(nav).toContain("workspaceSecurity.overview");
+    // The two rails stand in place of each other: one condition decides which is drawn.
+    const modal = code("apps/desktop/src/components/SettingsModal.tsx");
+    const secondLevel = modal.elementsOf("SecurityNav");
+    const firstLevelRail = modal.elementsOf("SettingsNav");
+    expect(secondLevel.length, `the settings modal draws the security rail — ${modal.where}`).toBeGreaterThan(0);
+    expect(firstLevelRail.length, `the settings modal draws the settings rail — ${modal.where}`).toBeGreaterThan(0);
+    const swapped = modal.conditionsOf(secondLevel[0]).some((a) => modal.conditionsOf(firstLevelRail[0]).some((b) => a.test.text === b.test.text && a.holds !== b.holds));
+    expect(swapped, `SecurityNav replaces SettingsNav under one condition, never beside it — ${secondLevel[0].where} against ${firstLevelRail[0].where}`).toBe(true);
+    const nav = code("apps/desktop/src/components/settings/SecurityNav.tsx");
+    expect(nav.uses("SECURITY_AREA_GROUPS"), `the second level lists the areas from the shared catalog — ${nav.where}`).toBe(true);
+    expect(nav.translates("workspaceSecurity.overview"), `the second level offers the way back to the overview — ${nav.where}`).toBe(true);
     // Both rails render through the one rail with the settings search on top
     // (Sammelplan § 3.169 Nr. 2): the second level kept no search of its own.
-    expect(nav).toContain("<SettingsRail");
-    const firstLevel = readFileSync(new URL("../settings/SettingsNav.tsx", import.meta.url), "utf8");
-    expect(firstLevel).toContain("<SettingsRail");
-    expect(firstLevel).not.toContain("searchSettings(");
+    expect(nav.renders("SettingsRail"), `the second level renders through the one rail — ${nav.where}`).toBe(true);
+    const firstLevel = code("apps/desktop/src/components/settings/SettingsNav.tsx");
+    expect(firstLevel.renders("SettingsRail"), `the first level renders through the one rail — ${firstLevel.where}`).toBe(true);
+    expect(firstLevel.callsOf("searchSettings").map((c) => c.where), "the first level keeps no search of its own: the rail has it").toEqual([]);
     // Member rotation depth (future vs full) still routes through the gateway.
     // Since P5 it arrives as the mode a labelled choice produced, not as two
     // differently coloured buttons whose difference was explained afterwards.

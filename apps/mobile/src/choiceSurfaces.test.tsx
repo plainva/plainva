@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import ts from "typescript";
-import { closureOf, code, Facts } from "../../desktop/src/test-sourceFacts";
+import { code, Facts, literalOf, SHELLS, valueOf } from "@plainva/ui/testing/sourceFacts";
 import { Row, setAreaVisible, type AreaOrder } from "@plainva/ui";
 import { AreasSheet } from "./components/AreasSheet";
 import { CHOICE_BEAT_MS } from "./components/ChoiceMark";
@@ -337,7 +337,7 @@ function sources(): Array<readonly [string, string]> {
 /**
  * A file of the phone and its own parts, as a syntax tree (stability plan R18:
  * questions name components, props and keys, never locals). See
- * apps/desktop/src/test-sourceFacts.ts.
+ * packages/ui/src/testing/test-sourceFacts.ts.
  */
 const M = (rel: string, alone = false): Facts => code(`apps/mobile/src/${rel}`, { alone });
 /** The facts of one node of a file the facts were read from. */
@@ -352,10 +352,28 @@ function handlerOf(f: Facts, value: ts.Node | undefined): Facts[] {
   if (ts.isIdentifier(expr)) return f.declarations().filter((d) => d.name === expr.text).map((d) => d.init);
   return [sub(f, expr)];
 }
-/** The files (relative to src/) a surface is made of: itself and its own parts. */
-const partsOf = (rel: string) => closureOf(`apps/mobile/src/${rel}`).map((f) => f.slice("apps/mobile/src/".length));
+/**
+ * The files (relative to src/) a list dialog of a surface may stand in: the
+ * file and its own parts (a dialog step moved into a part stays its step, the
+ * inventory names that move as harmless) — never more than the tool allows,
+ * and a shell (App.tsx) alone (R18-1, S-1).
+ */
+const partsOf = (rel: string) => {
+  const full = `apps/mobile/src/${rel}`;
+  const files = SHELLS.includes(full) ? [full] : code(full, { parts: true }).files;
+  return files.map((f) => f.slice("apps/mobile/src/".length));
+};
+/** A property name by value (`a`, `"a"`, `["a"]`). */
+const nameKey = (n: ts.PropertyName | undefined): string => {
+  if (!n) return "";
+  if (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return n.text;
+  if (ts.isComputedPropertyName(n)) { const v = literalOf(n.expression); return typeof v === "string" ? v : ""; }
+  return "";
+};
+/** `x`, `(x)`, `x as T`, `x satisfies T` → x. */
+const bare = (n: ts.Expression): ts.Expression => (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isSatisfiesExpression(n) || ts.isNonNullExpression(n) ? bare(n.expression) : n);
 
-interface ListCall { file: string; fn: string; title: string; props: Set<string> }
+interface ListCall { file: string; line: number; fn: string; title: string; props: Set<string> }
 
 /** Every call of the three list dialogs, with its title key and the options it passes. */
 function listCalls(): ListCall[] {
@@ -365,27 +383,27 @@ function listCalls(): ListCall[] {
     const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
     const visit = (node: ts.Node) => {
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ["mSelect", "mTargets", "mActions"].includes(node.expression.text)) {
-        const arg = node.arguments[0];
+        const arg = node.arguments[0] ? bare(node.arguments[0]) : undefined;
         const props = new Set<string>();
         let title = "";
         if (arg && ts.isObjectLiteralExpression(arg)) {
           for (const p of arg.properties) {
-            const name = p.name?.getText(sf) ?? "";
+            const name = nameKey(p.name);
             props.add(name);
             if (name === "title" && ts.isPropertyAssignment(p)) {
               // A translated title by its key (whatever the translate function
-              // is called locally); a title computed by the surface's own code
-              // as "<computed>", so renaming that code does not change the
-              // entry it is listed under.
-              const init = p.initializer;
-              const first = ts.isCallExpression(init) ? init.arguments[0] : undefined;
-              title = first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))
-                ? first.text
-                : "<computed>";
+              // is called locally); a title computed by a call as `callee(…)` —
+              // the function that names it is the contract, its arguments are
+              // the surface's locals; anything else as "<computed>".
+              const init = bare(p.initializer);
+              const translators = code(`apps/mobile/src/${file}`).translators();
+              const isT = ts.isCallExpression(init) && ((ts.isIdentifier(init.expression) && translators.has(init.expression.text)) || (ts.isPropertyAccessExpression(init.expression) && init.expression.name.text === "t"));
+              const key = isT ? literalOf(init.arguments[0]) : undefined;
+              title = typeof key === "string" ? key : ts.isCallExpression(init) ? `${valueOf(init.expression, sf)}(…)` : "<computed>";
             }
           }
         }
-        calls.push({ file, fn: node.expression.text, title, props });
+        calls.push({ file, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, fn: node.expression.text, title, props });
       }
       ts.forEachChild(node, visit);
     };
@@ -406,19 +424,24 @@ describe("one row grammar for the sheets of 2026-09-22", () => {
 
   it.each(converted)("%s builds its rows from Row/RowList, not by hand", (rel) => {
     const surface = M(rel);
-    expect(surface.renders("RowList")).toBe(true);
-    expect(surface.elementsWith({ className: /(^|[\s`"'])m-row(?![\w-])/ }).map((e) => `${e.rel}:${e.line}`)).toEqual([]);
+    expect(surface.renders("RowList"), `${rel} builds its rows from RowList — ${surface.where}`).toBe(true);
+    // A class list that carries the token `m-row` (in a string or a template's text, whatever its quotes) is a hand-built row.
+    const byHand = surface.elementsWith({ className: true }).filter((e) => {
+      const init = e.attr("className")?.initializer;
+      return !!init && sub(surface, init).stringsWhere(/(^|\s)m-row(\s|$)/).length > 0;
+    });
+    expect(byHand.map((e) => `${e.where}: className with m-row`), `${rel} builds no row by hand (class m-row): rows come from Row/RowList`).toEqual([]);
   });
 
   it.each(converted)("%s draws no tick of its own — the shared Row draws the one of a current place", (rel) => {
-    expect(M(rel).renders("Check")).toBe(false);
+    expect(M(rel).elementsOf("Check").map((e) => e.where), `${rel} draws no tick of its own (Check): the shared Row draws the one of a current place`).toEqual([]);
   });
 
   /** The choice surfaces among them: their chosen row wears the ChoiceMark. */
   const choices = ["components/SortSheet.tsx", "components/MobileDialogHost.tsx"];
 
   it.each(choices)("%s marks a choice with ChoiceMark", (rel) => {
-    expect(M(rel).renders("ChoiceMark")).toBe(true);
+    expect(M(rel).renders("ChoiceMark"), `${rel} marks a choice with ChoiceMark — ${M(rel).where}`).toBe(true);
   });
 });
 
@@ -445,22 +468,27 @@ describe("a place to go carries no mark (E20)", () => {
 
   it.each(navigation)("%s shows where you are with current, not with a mark", (rel) => {
     const surface = M(rel);
-    expect(surface.elementsWith({ current: true }).length).toBeGreaterThan(0);
-    expect(wearsMark(surface)).toBe(false);
+    expect(surface.elementsWith({ current: true }).length, `${rel} shows where you are with Row's current — ${surface.where}`).toBeGreaterThan(0);
+    expect(wearsMark(surface), `${rel} wears no mark of a choice (m-slotmark, ChoiceMark, Check): a place to go is no choice — ${surface.where}`).toBe(false);
   });
 
   it("the view list of the configure sheet is a target list", () => {
     const sheet = M("screens/base/BaseConfigSheet.tsx");
     // The area that lists the views (whatever the state that picks the area is called).
     // (Only the branches that draw something: the sheet's title asks the same question.)
-    const views = sheet.conditionals().filter((c) => /=== "views"$|^"views" ===/.test(c.test.text) && c.then.elementsOf(/./).length > 0).map((c) => c.then);
-    expect(views.length).toBeGreaterThan(0);
+    const asksViews = (t: Facts) => {
+      const n = t.roots[0].node;
+      return ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken && (literalOf(n.left) === "views" || literalOf(n.right) === "views");
+    };
+    const views = sheet.conditionals().filter((c) => asksViews(c.test) && c.then.elementsOf(/./).length > 0).map((c) => c.then);
+    expect(views.length, `the configure sheet draws a views area (… === "views") — ${sheet.where}`).toBeGreaterThan(0);
     for (const block of views) {
       // Each view row says whether it is the one shown — a comparison, not a mark.
       const rows = block.elementsWith({ current: true });
-      expect(rows.length).toBeGreaterThan(0);
-      expect(rows.every((r) => { const v = r.attr("current")!.initializer; return !!v && ts.isJsxExpression(v) && !!v.expression && ts.isBinaryExpression(v.expression) && v.expression.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken; })).toBe(true);
-      expect(block.mentions("m-slotmark") || block.renders("ChoiceMark")).toBe(false);
+      expect(rows.length, `each view row says whether it is the one shown (current) — ${block.where}`).toBeGreaterThan(0);
+      const notCompared = rows.filter((r) => { const v = r.attr("current")!.initializer; return !(!!v && ts.isJsxExpression(v) && !!v.expression && ts.isBinaryExpression(v.expression) && v.expression.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken); });
+      expect(notCompared.map((r) => r.where), "a view row's current is a comparison with the view shown").toEqual([]);
+      expect(block.mentions("m-slotmark") || block.renders("ChoiceMark"), `the view list wears no mark of a choice — ${block.where}`).toBe(false);
     }
   });
 
@@ -469,20 +497,21 @@ describe("a place to go carries no mark (E20)", () => {
     // does must not set the state that shows the sheet to false.
     const search = M("screens/SearchScreen.tsx");
     const gates = search.gatesOf("SortSheet").map((g) => g.setter);
-    expect(gates.length, "the sort sheet is shown by a state of the screen").toBeGreaterThan(0);
+    expect(gates.length, `the sort sheet is shown by a state of the screen — ${search.where}`).toBeGreaterThan(0);
     const choose = search.elementsOf("SortSheet").flatMap((e) => handlerOf(search, e.attr("onChoose")?.initializer));
-    expect(choose.length).toBeGreaterThan(0);
-    expect(choose.some((h) => gates.some((g) => h.calls(g, "false")))).toBe(false);
+    expect(choose.length, `the sort sheet gets an onChoose — ${search.where}`).toBeGreaterThan(0);
+    const closes = choose.flatMap((h) => gates.flatMap((g) => h.callsOf(g).filter((c) => c.argsMatch("false"))));
+    expect(closes.map((c) => `${c.where}: ${c.text}`), "a pick in the search sort sheet does not close it: it holds until Done").toEqual([]);
   });
 
   it("backlinks are ordered in the sort sheet, not with chips (E21)", () => {
     const sheet = M("components/NoteContextSheet.tsx");
     const sorts = sheet.elementsOf("SortSheet").filter((e) => e.has("testId", "backlinks-sort-sheet"));
-    expect(sorts.length).toBeGreaterThan(0);
+    expect(sorts.length, `the backlinks are ordered in a SortSheet (testId backlinks-sort-sheet) — ${sheet.where}`).toBeGreaterThan(0);
     // No chip picks the order by the same step the sort sheet takes.
     const step = sorts.flatMap((e) => { const v = e.attr("onChoose")?.initializer; return v && ts.isJsxExpression(v) && v.expression && ts.isIdentifier(v.expression) ? [v.expression.text] : []; });
     const chips = sheet.elementsOf("Chip").filter((c) => step.some((name) => c.inside().uses(name)));
-    expect(chips.map((c) => `${c.rel}:${c.line}`)).toEqual([]);
+    expect(chips.map((c) => c.where), "no chip picks the backlinks' order by the step the sort sheet takes").toEqual([]);
   });
 });
 
@@ -510,21 +539,21 @@ describe("every list sheet says which kind it is (E20)", () => {
     // In the file or one of its own parts (a step moved out of it stays its step).
     const own = partsOf(file);
     const hits = calls.filter((c) => own.includes(c.file) && c.title === title);
-    expect(hits.length, `no call titled ${title} in ${file}`).toBeGreaterThan(0);
-    expect(hits.map((c) => c.fn)).toEqual(hits.map(() => fn));
+    expect(hits.length, `a list dialog titled ${title} stands in ${file} or its own parts (${own.join(", ")})`).toBeGreaterThan(0);
+    expect(hits.filter((c) => c.fn !== fn).map((c) => `${c.file}:${c.line}: ${c.fn}`), `the list titled ${title} is a ${fn}`).toEqual([]);
   });
 
   it("moving a mail lists its own folder as 'here' instead of dropping it", () => {
     const own = partsOf("screens/MailListScreen.tsx");
     const moves = calls.filter((c) => own.includes(c.file) && c.title === "mail.moveTo");
-    expect(moves.length).toBeGreaterThan(0);
-    expect(moves.every((c) => c.props.has("here"))).toBe(true);
+    expect(moves.length, `moving a mail lists its folders (mail.moveTo) — ${own.join(", ")}`).toBeGreaterThan(0);
+    expect(moves.filter((c) => !c.props.has("here")).map((c) => `${c.file}:${c.line}`), "moving a mail lists its own folder as 'here'").toEqual([]);
   });
 
   it("the database views beyond the strip know which one is shown", () => {
     const views = calls.filter((c) => c.title === "database.views");
-    expect(views.length).toBeGreaterThan(0);
-    expect(views.every((c) => c.props.has("current"))).toBe(true);
+    expect(views.length, "the database views beyond the strip are a list dialog (database.views)").toBeGreaterThan(0);
+    expect(views.filter((c) => !c.props.has("current")).map((c) => `${c.file}:${c.line}`), "the database views beyond the strip know which one is shown (current)").toEqual([]);
   });
 
   /**
@@ -532,16 +561,26 @@ describe("every list sheet says which kind it is (E20)", () => {
    * says why no single value is in force; everything else is a target, an
    * action, or a choice that now shows its value.
    */
-  const NO_VALUE: Record<string, string> = {
-    // The bulk edit's two pickers, titled by the column's label.
-    "screens/base/BaseScreen.tsx|<computed>":
-      "bulk edit of several rows: they may disagree, so no one value is in force; the column pick before it says 'mixed'",
+  const NO_VALUE: Record<string, { reason: string; count: number }> = {
+    // The bulk edit's two pickers, titled by the column's label (`columnLabel(…)`).
+    // The count holds the place: a third picker titled the same way is a new
+    // choice without a value and needs its own reason (R18-1, loosening 7).
+    "screens/base/BaseScreen.tsx|columnLabel(…)": {
+      reason: "bulk edit of several rows: they may disagree, so no one value is in force; the column pick before it says 'mixed'",
+      count: 2,
+    },
   };
 
   it("every mSelect without a value carries its reason", () => {
-    const unvalued = calls.filter((c) => c.fn === "mSelect" && !c.props.has("value")).map((c) => `${c.file}|${c.title}`);
-    const unexplained = unvalued.filter((key) => !NO_VALUE[key]);
+    const unvaluedCalls = calls.filter((c) => c.fn === "mSelect" && !c.props.has("value"));
+    const unvalued = unvaluedCalls.map((c) => `${c.file}|${c.title}`);
+    const unexplained = unvaluedCalls.filter((c) => !NO_VALUE[`${c.file}|${c.title}`]).map((c) => `${c.file}:${c.line}: mSelect titled ${c.title}`);
     expect(unexplained, "a choice shows its value, or it is mTargets/mActions — or it gets a reason here").toEqual([]);
+    const miscounted = Object.entries(NO_VALUE)
+      .map(([key, { count }]) => ({ key, count, found: unvaluedCalls.filter((c) => `${c.file}|${c.title}` === key) }))
+      .filter((x) => x.found.length > 0 && x.found.length !== x.count)
+      .map((x) => `${x.key}: ${x.found.length} unvalued mSelect (${x.found.map((c) => `${c.file}:${c.line}`).join(", ")}), the reason covers ${x.count}`);
+    expect(miscounted, "each reason covers exactly the unvalued choices it was written for").toEqual([]);
     const stale = Object.keys(NO_VALUE).filter((key) => !unvalued.includes(key));
     expect(stale, "remove stale entries").toEqual([]);
   });

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { code, Facts, styles } from "../../desktop/src/test-sourceFacts";
+import { code, Facts, literalOf, styles, valueOf } from "@plainva/ui/testing/sourceFacts";
 
 /**
  * One gesture, one meaning — actually (S22).
@@ -19,13 +19,13 @@ import { code, Facts, styles } from "../../desktop/src/test-sourceFacts";
  * questions name contracts — the hooks, the fields they hand out, test ids,
  * translation keys — never the locals of the file under test (stability plan
  * R18), so a renamed variable, a line break or props in another order leave
- * them green. See apps/desktop/src/test-sourceFacts.ts.
+ * them green. See packages/ui/src/testing/test-sourceFacts.ts.
  */
 
 const SRC = fileURLToPath(new URL(".", import.meta.url));
 const LOCALES = join(SRC, "..", "..", "..", "packages", "ui", "src", "locales");
 const read = (...p: string[]) => readFileSync(join(SRC, ...p), "utf8");
-/** A file of the phone and its own parts. */
+/** A file of the phone, asked alone (R18-1, S-1: a question is as local as the pin it replaces). */
 const M = (rel: string, alone = false): Facts => code(`apps/mobile/src/${rel}`, { alone });
 
 /** The facts of one node of a file the facts were read from. */
@@ -39,7 +39,7 @@ function draws(f: Facts, names: string[]): boolean {
   return f.roots.some((r) => {
     let hit = false;
     const visit = (n: ts.Node) => {
-      if (ts.isJsxExpression(n) && n.expression && (ts.isJsxElement(n.parent) || ts.isJsxFragment(n.parent)) && names.includes(n.expression.getText(r.file).replace(/\s+/g, ""))) hit = true;
+      if (ts.isJsxExpression(n) && n.expression && (ts.isJsxElement(n.parent) || ts.isJsxFragment(n.parent)) && names.includes(String(valueOf(n.expression, r.file)))) hit = true;
       ts.forEachChild(n, visit);
     };
     visit(r.node);
@@ -50,23 +50,12 @@ function draws(f: Facts, names: string[]): boolean {
 /**
  * How a file reaches a field a hook hands out, whatever its locals are called:
  * `kit.field` for `const kit = hook(…)`, and the local of `const { field: x } = kit`
- * or `const { field } = hook(…)`.
+ * or `const { field } = hook(…)` (the tool's `fieldNames`).
  */
-function hookField(f: Facts, hook: string, field: string): string[] {
-  const out = new Set<string>(f.bindings(hook, field));
-  for (const kit of f.bindings(hook)) {
-    out.add(`${kit}.${field}`);
-    for (const d of f.declarations()) {
-      const decl = d.at.node as ts.VariableDeclaration;
-      if (d.init.text !== kit || !ts.isObjectBindingPattern(decl.name)) continue;
-      for (const el of decl.name.elements) {
-        const key = el.propertyName ? el.propertyName.getText(d.at.file) : el.name.getText(d.at.file);
-        if (key === field && ts.isIdentifier(el.name)) out.add(el.name.text);
-      }
-    }
-  }
-  return [...out];
-}
+const hookField = (f: Facts, hook: string, field: string): string[] => f.fieldNames(hook, field);
+
+/** Whether a statement leaves: `return`, or a block that ends in one. */
+const exits = (n: ts.Node): boolean => ts.isReturnStatement(n) || (ts.isBlock(n) && n.statements.length > 0 && exits(n.statements[n.statements.length - 1]));
 
 /** The code a handler attribute runs: inline, or the local function it names. */
 function handlerOf(f: Facts, value: ts.Node | undefined): Facts[] {
@@ -88,33 +77,33 @@ describe("holding a row means the same on every kind of row", () => {
 
   it("a note row opens its sheet, like a folder and a database already did", () => {
     const holds = browse.callsOf("useLongPress");
-    expect(holds.length, "the rows are held through useLongPress").toBeGreaterThan(0);
+    expect(holds.length, `the rows are held through useLongPress — ${browse.where}`).toBeGreaterThan(0);
     for (const hold of holds) {
       const done = hold.args[0] ? sub(browse, hold.args[0]) : null;
       expect(!!done && sheetSetters().some((s) => done.calls(s)), `${hold.rel}:${hold.line}: the press must open the sheet`).toBe(true);
       // Holding must not silently begin a selection any more.
-      expect(done!.calls("onSelectMany"), "holding must not silently begin a selection any more").toBe(false);
+      expect(done!.calls("onSelectMany"), `${hold.where}: holding must not silently begin a selection any more`).toBe(false);
     }
   });
 
   it("selecting several is the sheet's first entry, and it is named", () => {
     // The sheet: what the state behind the grip shows.
     const gate = browse.gatesOf("SheetGrip")[0];
-    expect(gate, "the row sheet is shown by a state of the hook").toBeTruthy();
-    const sheets = browse.conditionals().filter((c) => c.test.text === gate.value && c.then.renders("SheetGrip")).map((c) => c.then);
-    expect(sheets.length).toBeGreaterThan(0);
+    expect(gate, `the row sheet is shown by a state of the hook — ${browse.where}`).toBeTruthy();
+    const sheets = browse.conditionals().filter((c) => valueOf(c.test.roots[0].node) === gate.value && c.then.renders("SheetGrip")).map((c) => c.then);
+    expect(sheets.length, `the row sheet is drawn under its state (${gate.value}) — ${browse.where}`).toBeGreaterThan(0);
     for (const sheet of sheets) {
       const many = sheet.elementsWith({ "data-testid": "sheet-select-many" });
-      expect(many.length, "the entry must exist").toBeGreaterThan(0);
+      expect(many.length, `the row sheet offers sheet-select-many — ${sheet.where}`).toBeGreaterThan(0);
       const openAt = sheet.translations("mobile.sheetOpen").map((c) => c.node.pos);
-      expect(Math.min(...many.map((m) => m.node.pos)), "and it must come before opening the row").toBeLessThan(Math.min(...openAt));
-      expect(many.some((m) => m.inside().translates("mobile.selectMany"))).toBe(true);
-      expect(many.some((m) => m.inside().calls("onSelectMany")), "it must actually start the selection").toBe(true);
+      expect(Math.min(...many.map((m) => m.node.pos)) < Math.min(...openAt), `selecting several comes before opening the row (mobile.sheetOpen) — ${many[0].where}`).toBe(true);
+      expect(many.some((m) => m.inside().translates("mobile.selectMany")), `the entry is named mobile.selectMany — ${many[0].where}`).toBe(true);
+      expect(many.some((m) => m.inside().calls("onSelectMany")), `the entry actually starts the selection (onSelectMany) — ${many[0].where}`).toBe(true);
     }
     // The file list hands its selection to the sheet: `onSelectMany` sets a state of the list.
     const setters = list.bindings("useState", 1);
     const handed = list.propertiesOf("onSelectMany").filter((p) => setters.some((s) => p.inside().calls(s)));
-    expect(handed.length, "the file list hands its selection to the sheet").toBeGreaterThan(0);
+    expect(handed.length, `the file list hands its selection to the sheet (onSelectMany sets a state of the list) — ${list.where}`).toBeGreaterThan(0);
   });
 
   it("is named in every language", () => {
@@ -136,16 +125,31 @@ describe("a task row can be held too", () => {
   /** Whether a press handler starts the hook's row press and shows the hook's sheet. */
   const pressesForSheet = (f: Facts, handler: Facts) =>
     hookField(f, HOOK, "startRowPress").some((start) => handler.callsOf(start).some((c) => hookField(f, HOOK, "setTaskSheet").some((set) => c.inside().calls(set))));
+  /**
+   * The functions a screen opens a task with: what it hands the hook as `open`
+   * (the hook's contract; the sheet's "Open" entry runs it) — a named local, or
+   * the functions an inline arrow calls.
+   */
+  const openersHandedTo = (f: Facts): string[] =>
+    f.callsOf(HOOK).flatMap((c) => {
+      const options = c.args[0];
+      if (!options || !ts.isObjectLiteralExpression(options)) return [];
+      return sub(f, options).propertiesOf("open").filter((p) => p.node.parent === options).flatMap((p) => {
+        const v = ts.isShorthandPropertyAssignment(p.node) ? p.node.name : p.value;
+        if (ts.isIdentifier(v)) return [v.text];
+        return sub(f, v).callsOf(/./).map((x) => x.callee);
+      });
+    });
 
   it("both kinds of task row open the same sheet", () => {
     // The row's actions sat visibly ON it, so it deliberately had no sheet —
     // which left one list where holding did nothing.
-    expect(kit.gatesOf("RowActionSheet").length, "the hook holds the sheet's state").toBeGreaterThan(0);
+    expect(kit.gatesOf("RowActionSheet").length, `the hook holds the state that shows RowActionSheet — ${kit.where}`).toBeGreaterThan(0);
     const rows = tasks.elementsWith({ onPointerDown: true }).filter((e) => handlerOf(tasks, e.attr("onPointerDown")!.initializer).some((h) => pressesForSheet(tasks, h)));
-    expect(rows.length, "the note-derived rows and the database rows").toBe(2);
-    expect(kit.renders("RowActionSheet")).toBe(true);
+    expect(rows.map((r) => r.where), "the note-derived rows and the database rows (two) are held into the hook's sheet (startRowPress … setTaskSheet)").toHaveLength(2);
+    expect(kit.renders("RowActionSheet"), `the hook draws RowActionSheet — ${kit.where}`).toBe(true);
     // The screen draws what the hook built.
-    expect(draws(tasks, hookField(tasks, HOOK, "element"))).toBe(true);
+    expect(draws(tasks, hookField(tasks, HOOK, "element")), `the tasks tab draws the hook's element — ${tasks.where}`).toBe(true);
   });
 
   it("a press that starts on the row's own controls is left alone", () => {
@@ -154,27 +158,37 @@ describe("a task row can be held too", () => {
     const leftAlone = kit
       .conditionals()
       .filter((c) => c.test.calls("closest", "button,a,input,select,textarea,label"))
-      .some((c) => ts.isReturnStatement(c.then.roots[0].node) || /^\{?\s*return;?\s*\}?$/.test(c.then.text));
-    expect(leftAlone).toBe(true);
+      .some((c) => exits(c.then.roots[0].node));
+    expect(leftAlone, `a press on the row's own controls (closest("button,a,input,select,textarea,label")) returns before the hold starts — ${kit.where}`).toBe(true);
   });
 
   it("a task under Today → Due opens the same sheet and the same swipe (E1)", () => {
     const today = M("screens/TodayScreen.tsx");
-    expect(today.calls(HOOK)).toBe(true);
-    const rows = today.elementsWith({ onPointerDown: true }).filter((e) => handlerOf(today, e.attr("onPointerDown")!.initializer).some((h) => pressesForSheet(today, h)));
-    expect(rows.length).toBeGreaterThan(0);
-    // A tap opens, unless the hold already consumed the gesture.
+    expect(today.calls(HOOK), `Today takes its Due rows from ${HOOK} — ${today.where}`).toBe(true);
+    // The Due row, by its test id.
+    const row = today.element({ "data-testid": "today-task-row" });
+    const press = handlerOf(today, row.attr("onPointerDown")?.initializer);
+    expect(press.some((h) => pressesForSheet(today, h)), `holding the Due row opens the hook's sheet (startRowPress … setTaskSheet) — ${row.where}`).toBe(true);
+    // A tap opens the task — through the function the screen hands the hook as
+    // `open` (the one the sheet's "Open" entry runs) — and only when the hold
+    // did not already consume the gesture.
+    const opens = openersHandedTo(today);
+    expect(opens.length, `Today hands the hook a function to open a task (open) — ${today.where}`).toBeGreaterThan(0);
+    const tap = handlerOf(today, row.attr("onClick")?.initializer);
+    const opening = tap.flatMap((h) => opens.flatMap((o) => h.callsOf(o)));
+    expect(opening.length, `a tap on the Due row opens the task through the hook's open (${opens.join(", ")}) — ${row.where}`).toBeGreaterThan(0);
     const clicked = hookField(today, HOOK, "rowPress").map((r) => `${r}.clicked`);
-    expect(today.conditionals().some((c) => clicked.some((k) => c.test.calls(k)) && c.then.callsOf(/./).length > 0)).toBe(true);
-    expect(draws(today, hookField(today, HOOK, "element"))).toBe(true);
+    const unguarded = opening.filter((c) => !today.conditionsOf(c).some((k) => k.holds && clicked.some((name) => k.test.calls(name))));
+    expect(unguarded.map((c) => `${c.where}: ${c.text}`), "the tap opens the task only where rowPress.clicked() holds — the hold may have consumed the gesture").toEqual([]);
+    expect(draws(today, hookField(today, HOOK, "element")), `Today draws the hook's element — ${today.where}`).toBe(true);
   });
 
   it("a tap still opens, and is not swallowed by the hold", () => {
     const clicked = hookField(tasks, HOOK, "rowPress").map((r) => `${r}.clicked`);
     expect(
-      tasks.conditionals().filter((c) => clicked.some((k) => c.test.calls(k))).length,
-      "the two rows of 'All' and the planner row must check whether the hold already consumed the gesture",
-    ).toBe(3);
+      tasks.conditionals().filter((c) => clicked.some((k) => c.test.calls(k))).map((c) => c.at.where),
+      "the two rows of 'All' and the planner row must check whether the hold already consumed the gesture (rowPress.clicked())",
+    ).toHaveLength(3);
   });
 
   it("a planner row is held and swiped like the rows of 'All'", () => {
@@ -182,15 +196,20 @@ describe("a task row can be held too", () => {
     // the hold and the swipe are handed in, so Today and Inbox do not become
     // the one place where a row can only be tapped.
     const planners = tasks.elementsOf("TaskPlannerList");
-    expect(planners.length).toBeGreaterThan(0);
+    expect(planners.length, `the planner lists draw their rows through TaskPlannerList — ${tasks.where}`).toBeGreaterThan(0);
     for (const planner of planners) {
       const props = handlerOf(tasks, planner.attr("rowProps")?.initializer);
       const held = props.flatMap((p) => p.propertiesOf("onPointerDown")).some((p) => pressesForSheet(tasks, p.inside()));
-      expect(held, "the planner row is held into the same sheet").toBe(true);
+      expect(held, `the planner row is held into the same sheet (rowProps.onPointerDown) — ${planner.where}`).toBe(true);
       // The swipe takes the `swipe` part of the sheet's list (24.10.), not all of it.
       const wrap = handlerOf(tasks, planner.attr("wrapRow")?.initializer);
       const swipes = hookField(tasks, HOOK, "swipeActions");
-      expect(wrap.some((w) => w.elementsOf("SwipeRow").some((s) => s.has("actions", (v) => swipes.some((name) => v.startsWith(`${name}(`))))), "the planner row swipes the swipe list").toBe(true);
+      const swipesList = (s: { attr(name: string): { initializer?: ts.Node } | undefined }) => {
+        const init = s.attr("actions")?.initializer;
+        const expr = init && ts.isJsxExpression(init) ? init.expression : init;
+        return !!expr && ts.isCallExpression(expr) && swipes.includes(String(valueOf(expr.expression)));
+      };
+      expect(wrap.some((w) => w.elementsOf("SwipeRow").some(swipesList)), `the planner row (wrapRow) swipes the hook's swipe list — ${planner.where}`).toBe(true);
     }
   });
 });
@@ -228,43 +247,50 @@ describe("a horizontal drag on a calendar page means paging", () => {
   const cal = M("screens/PimCalendarScreen.tsx");
   const base = M("screens/base/BaseScreen.tsx");
   const css = () => styles("apps/mobile/src/mobile.css");
-  const pager = (f: Facts) => f.elementsWith({ className: /(^|[\s`"'])m-pager(?![\w-])/ });
+  /** Elements whose class list carries the token `m-pager` (in a string or a template's text, whatever its quotes). */
+  const pager = (f: Facts) =>
+    f.elementsWith({ className: true }).filter((e) => {
+      const init = e.attr("className")?.initializer;
+      return !!init && sub(f, init).stringsWhere(/(^|\s)m-pager(\s|$)/).length > 0;
+    });
 
   it("the calendar area pages through the same step as its arrows", () => {
     const swipes = cal.callsOf("usePageSwipe");
-    expect(swipes.length).toBeGreaterThan(0);
+    expect(swipes.length, `the calendar pages through usePageSwipe — ${cal.where}`).toBeGreaterThan(0);
     for (const s of swipes) {
       const step = s.args[0];
-      expect(!!step && ts.isIdentifier(step), "the page swipe takes the arrows' step function").toBe(true);
+      expect(!!step && ts.isIdentifier(step), `the page swipe takes the arrows' step function — ${s.where}`).toBe(true);
       // The arrows call that very step.
       for (const icon of ["ChevronLeft", "ChevronRight"]) {
         const arrows = cal.elementsWith({ onClick: true }).filter((e) => e.inside().renders(icon));
-        expect(arrows.some((a) => a.has("onClick", (v) => v.includes(`${(step as ts.Identifier).text}(`))), `the ${icon} arrow takes the same step`).toBe(true);
+        const same = arrows.some((a) => handlerOf(cal, a.attr("onClick")?.initializer).some((h) => h.calls((step as ts.Identifier).text)));
+        expect(same, `the ${icon} arrow takes the same step as the page swipe (${(step as ts.Identifier).text}) — ${s.where}`).toBe(true);
       }
     }
-    expect(pager(cal).length).toBeGreaterThan(0);
+    expect(pager(cal).length, `the calendar area carries the m-pager class — ${cal.where}`).toBeGreaterThan(0);
   });
 
   it("the database calendar pages through the same step as its head", () => {
     const swipes = base.callsOf("usePageSwipe");
-    expect(swipes.length).toBeGreaterThan(0);
-    expect(swipes.every((s) => !!s.args[0] && sub(base, s.args[0]).calls("stepCursor"))).toBe(true);
+    expect(swipes.length, `the database calendar pages through usePageSwipe — ${base.where}`).toBeGreaterThan(0);
+    expect(swipes.filter((s) => !(!!s.args[0] && sub(base, s.args[0]).calls("stepCursor"))).map((s) => s.where), "the database calendar's page swipe steps with the shared stepCursor").toEqual([]);
     // The head's arrows step with the same shared rule.
-    expect(base.elementsWith({ onClick: (v) => /\bstepCursor\(/.test(v) }).length).toBeGreaterThanOrEqual(2);
-    expect(pager(base).length).toBeGreaterThan(0);
+    const arrows = base.elementsWith({ onClick: true }).filter((e) => handlerOf(base, e.attr("onClick")?.initializer).some((h) => h.calls("stepCursor")));
+    expect(arrows.length, `the head's arrows (two) step with the shared stepCursor — ${base.where}`).toBeGreaterThanOrEqual(2);
+    expect(pager(base).length, `the database calendar carries the m-pager class — ${base.where}`).toBeGreaterThan(0);
   });
 
   it("the paging surface hands the vertical axis to the scroller", () => {
-    expect(css().decl(".m-pager", "touch-action")).toBe("pan-y");
+    expect(css().decl(".m-pager", "touch-action"), `the paging surface hands the vertical axis to the scroller — ${css().where(".m-pager", "touch-action")}`).toBe("pan-y");
   });
 
   it("…and so does every scroller INSIDE it (finding 2026-09-19)", () => {
     // A scroll container re-enables panning for its content, so the pager's own
     // `pan-y` does not reach a drag that starts in the time grid. Zero
     // specificity on purpose: a handle's `touch-action: none` must still win.
-    expect(css().decl(":where(.m-pager *)", "touch-action")).toBe("pan-y");
-    expect(css().decl(".m-pager [data-no-page-swipe]", "touch-action")).toBe("auto");
-    expect(css().decl(".m-pager [data-no-page-swipe] *", "touch-action")).toBe("auto");
+    expect(css().decl(":where(.m-pager *)", "touch-action"), "every scroller inside the pager hands the vertical axis on — apps/mobile/src/mobile.css :where(.m-pager *)").toBe("pan-y");
+    expect(css().decl(".m-pager [data-no-page-swipe]", "touch-action"), `a part that opts out of paging keeps its own gestures — ${css().where(".m-pager [data-no-page-swipe]", "touch-action")}`).toBe("auto");
+    expect(css().decl(".m-pager [data-no-page-swipe] *", "touch-action"), `…and so does everything inside it — ${css().where(".m-pager [data-no-page-swipe] *", "touch-action")}`).toBe("auto");
   });
 
   it("a cancel is not a release, and the end reads no coordinates", () => {
@@ -274,19 +300,19 @@ describe("a horizontal drag on a calendar page means paging", () => {
     const handler = (name: string) => { const v = hook.returned(name)[0]; return v ? { init: v } : undefined; };
     const cancel = handler("onPointerCancel");
     const up = handler("onPointerUp");
-    expect(cancel && up, "the hook hands out both handlers").toBeTruthy();
-    const endsWith = (f: Facts, flag: "true" | "false") => f.callsOf(/./).filter((c) => c.callee !== "useCallback" && c.args.length === 1 && c.args[0].getText() === flag);
-    const cancelEnds = endsWith(cancel!.init, "false");
-    const upEnds = endsWith(up!.init, "true");
-    expect(cancelEnds.length).toBeGreaterThan(0);
-    expect(upEnds.length).toBeGreaterThan(0);
+    expect(cancel && up, `the hook hands out onPointerCancel and onPointerUp — ${hook.where}`).toBeTruthy();
+    const endsWith = (f: Facts, flag: boolean) => f.callsOf(/./).filter((c) => c.callee !== "useCallback" && c.args.length === 1 && literalOf(c.args[0], c.file) === flag);
+    const cancelEnds = endsWith(cancel!.init, false);
+    const upEnds = endsWith(up!.init, true);
+    expect(cancelEnds.length, `a cancel ends the gesture WITHOUT paging (end(false)) — ${cancel!.init.where}`).toBeGreaterThan(0);
+    expect(upEnds.length, `a release ends the gesture with paging (end(true)) — ${up!.init.where}`).toBeGreaterThan(0);
     // Both end through the same function…
     const finisher = cancelEnds[0].callee;
-    expect(upEnds.some((c) => c.callee === finisher)).toBe(true);
+    expect(upEnds.some((c) => c.callee === finisher), `cancel and release end through the same function (${finisher}) — ${upEnds[0].where}`).toBe(true);
     // …and the distance is the last MOVE's; an end event's clientX is zero on a cancel.
     const finish = hook.declarations().find((d) => d.name === finisher);
-    expect(finish, "the end is a function of the hook").toBeTruthy();
-    expect(finish!.init.uses("clientX")).toBe(false);
+    expect(finish, `the end (${finisher}) is a function of the hook — ${hook.where}`).toBeTruthy();
+    expect(finish!.init.usesOf("clientX").map((u) => u.where), "the end reads no coordinates (clientX): the distance is the last move's").toEqual([]);
   });
 
   it("one gesture engine: the page swipe and the swipe row share the dead zone", () => {
@@ -303,7 +329,7 @@ describe("a horizontal drag on a calendar page means paging", () => {
           s.importClause.namedBindings.elements.some((e) => (e.propertyName ?? e.name).text === "SWIPE_SLOP"),
       );
     };
-    expect(importsSlop("lib/usePageSwipe.ts")).toBe(true);
-    expect(importsSlop("components/SwipeRow.tsx")).toBe(true);
+    expect(importsSlop("lib/usePageSwipe.ts"), "the page swipe takes its dead zone from gestureConstants (SWIPE_SLOP) — apps/mobile/src/lib/usePageSwipe.ts").toBe(true);
+    expect(importsSlop("components/SwipeRow.tsx"), "the swipe row takes its dead zone from gestureConstants (SWIPE_SLOP) — apps/mobile/src/components/SwipeRow.tsx").toBe(true);
   });
 });

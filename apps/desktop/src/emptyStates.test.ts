@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sourceFile, sourceTexts, type SourceText } from "./test-sourceTree";
+import ts from "typescript";
+import { code } from "@plainva/ui/testing/sourceFacts";
 
 /**
  * The empty-state duty, on the desktop (S18).
@@ -77,13 +79,27 @@ describe("an error is not \"there is nothing here\"", () => {
 
   for (const [parts, testId] of SURFACES) {
     it(`${parts[parts.length - 1]} says it could not look`, () => {
-      const text = stripComments(read(...parts));
-      expect(text, `${parts.join("/")} has no error branch`).toMatch(new RegExp(`data-testid="${testId}"`));
-      // The reason comes from the shared reader, not from `.message` — a Tauri
-      // error arrives as a STRING and `.message` on it renders as nothing
-      // (issue #46 round, `errorText`).
-      expect(text, `${parts.join("/")} does not read the error`).toMatch(/errorText\(/);
-      expect(text, `${parts.join("/")} has no sentence`).toMatch(/common\.loadFailed/);
+      // Each surface is asked as the file it is (the pin was the file), by what
+      // the error branch IS: an element with its test id that is drawn under a
+      // condition and says the shared sentence, and the shared reader of the
+      // reason somewhere in the file.
+      const f = code([SRC, ...parts].join("/"));
+      const branch = f.elementsWith({ "data-testid": testId });
+      expect(branch.length, `${parts.join("/")} has no error branch (${testId}) — ${f.where}`).toBeGreaterThan(0);
+      for (const el of branch) {
+        // ... and only when there is an error: the condition reads the very
+        // value the sentence reports (`{ message: <error> }`).
+        const [sentence] = el.inside().translations("common.loadFailed");
+        const reason = sentence?.args[1] ? sentence.inside().propertiesOf("message")[0]?.value : undefined;
+        const reasonName = reason && ts.isIdentifier(reason) ? reason.text : undefined;
+        expect(reasonName, `the sentence says why: { message: <the error> } — ${el.where}`).toBeTruthy();
+        expect(f.conditionsOf(el).some((c) => c.holds && c.test.uses(reasonName!)), `the error branch is drawn only when there is an error (${reasonName}) — ${el.where}`).toBe(true);
+        // The reason comes from the shared reader, not from `.message` — a Tauri
+        // error arrives as a STRING and `.message` on it renders as nothing
+        // (issue #46 round, `errorText`).
+        expect(el.inside().translates("common.loadFailed"), `${parts.join("/")} has no sentence in its error branch — ${el.where}`).toBe(true);
+      }
+      expect(f.calls("errorText"), `${parts.join("/")} does not read the error through errorText — ${f.where}`).toBe(true);
     });
   }
 
@@ -100,28 +116,33 @@ describe("an error is not \"there is nothing here\"", () => {
 
 describe("an empty view offers the action its surface can keep", () => {
   it("defines the .base empty state once, with the create action", () => {
-    const viewer = stripComments(read("components", "BaseViewer.tsx"));
-    expect(viewer).toMatch(/data-testid="base-empty-new"/);
-    expect(viewer).toMatch(/database\.emptyView/);
+    const viewer = code(`${SRC}/components/BaseViewer.tsx`);
+    const action = viewer.element({ "data-testid": "base-empty-new" });
     // The action must reach the same creation path as the toolbar button —
     // a second way to make an entry would drift from the first.
-    expect(viewer).toMatch(/createNewItem\(null\)/);
+    expect(action.inside().calls("createNewItem", "null"), `the empty state's button creates through createNewItem(null) — ${action.where}`).toBe(true);
+    expect(
+      viewer.elementsOf("EmptyState").filter((e) => e.inside().translates("database.emptyView")).length,
+      `the empty view says database.emptyView in an EmptyState — ${viewer.where}`,
+    ).toBeGreaterThan(0);
+    const [toolbar] = viewer.callsOf("createNewItem").filter((c) => !action.inside().callsOf("createNewItem").some((a) => a.node === c.node));
+    expect(toolbar, `another path creates an entry too, and it is the same createNewItem — ${viewer.where}`).toBeDefined();
   });
 
   it("keeps no second copy of that sentence in the views", () => {
     // Five views each had their own bare EmptyState. One definition means a
     // later change (an icon, a wording, the action) lands everywhere at once.
-    const strays: string[] = [];
-    for (const { rel, text } of sourcesUnder("components/base")) {
-      if (/database\.emptyView/.test(stripComments(text))) strays.push(rel);
-    }
-    expect(strays, strays.join("\n")).toEqual([]);
+    const views = sourcesUnder("components/base").map((f) => `${SRC}/${f.rel}`);
+    expect(views.length, "the views of the .base surface are found").toBeGreaterThan(5);
+    const strays = code(views).stringsWhere(/database\.emptyView/).map((s) => s.where);
+    expect(strays, "the .base views do not say the empty-view sentence themselves; BaseViewer does, once").toEqual([]);
   });
 
   it("leaves the table its own row on purpose", () => {
     // The header line IS the schema: with no entries, reading the columns is
     // worth more than a button sitting above an empty grid. Named here so the
     // exception stays a decision instead of becoming an oversight.
-    expect(stripComments(read("components", "base", "BaseTableView.tsx"))).toMatch(/database\.noMatchingFiles/);
+    const table = code(`${SRC}/components/base/BaseTableView.tsx`);
+    expect(table.stringsWhere("database.noMatchingFiles").length, `the table keeps its own no-match row — ${table.where}`).toBeGreaterThan(0);
   });
 });

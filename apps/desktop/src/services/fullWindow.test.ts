@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { code, type Facts } from "@plainva/ui/testing/sourceFacts";
 import { parseWindowParams, buildWindowQuery, isOwnerWindow, resetWindowParamsForTest, windowStateKey, windowStatePrefix } from "./windowContext";
 
 /**
@@ -24,6 +25,13 @@ import { parseWindowParams, buildWindowQuery, isOwnerWindow, resetWindowParamsFo
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = join(HERE, "..");
 const read = (rel: string) => readFileSync(join(SRC, rel), "utf8");
+const APP_SHELL = "apps/desktop/src/AppShell.tsx";
+/** Whether the file asks the owner window to run `run`, however it holds the capability (`capabilities.deferToOwner(…)`, a local of it, a destructured one). */
+function defers(f: Facts, run: string): boolean {
+  const named = /(^|\.)deferToOwner$/;
+  const locals = f.declarations().filter((d) => named.test(d.init.text)).map((d) => d.name);
+  return f.calls(named, run) || [...locals, ...f.aliasesOf("deferToOwner")].some((local) => f.calls(local, run));
+}
 const CAPS = join(HERE, "..", "..", "src-tauri", "capabilities");
 const clientCaps = JSON.parse(readFileSync(join(CAPS, "auxiliary-window.json"), "utf8"));
 const ownerCaps = JSON.parse(readFileSync(join(CAPS, "default.json"), "utf8"));
@@ -77,13 +85,18 @@ describe("full second window", () => {
  */
 describe("runs that stay with the central window", () => {
   it("hands the vault-wide runs over from the client shell", () => {
-    const shell = read("AppShell.tsx");
+    const shell = code(APP_SHELL);
     // Both events, one listener block: index.md sweep and manual backup.
-    expect(shell).toContain('defer("update-indexes")');
-    expect(shell).toContain('defer("backup")');
+    expect(defers(shell, "update-indexes"), `the client shell hands the index.md sweep to the owner — ${shell.where}`).toBe(true);
+    expect(defers(shell, "backup"), `the client shell hands the manual backup to the owner — ${shell.where}`).toBe(true);
     // …and the local run is switched off in the same window, otherwise it
     // would happen twice.
-    expect(shell).toContain("if (capabilities.deferToOwner) return; // handed over above");
+    const sweeps = shell.callsOf("updateAllManagedIndexes");
+    expect(sweeps.length, `the index.md sweep is run from one place — ${sweeps.map((c) => c.where).join(", ")}`).toBe(1);
+    expect(
+      shell.conditionsOf(sweeps[0]).some((c) => c.test.uses("deferToOwner") && c.holds === false),
+      `the local index.md sweep runs only in a window that does not defer it, or it would happen twice — ${sweeps[0].where}`,
+    ).toBe(true);
   });
 
   it("does not leave the vault switcher as a dead command", () => {
@@ -91,7 +104,11 @@ describe("runs that stay with the central window", () => {
     // command that silently did nothing. Since stage D every window has its own
     // vault line, so the command closes THIS window's vault and lands on the
     // chooser instead of asking the central window to switch for everyone.
-    expect(read("AppShell.tsx")).toContain("switchVault: () => capabilities.closeVault?.()");
+    const shell = code(APP_SHELL);
+    const switchers = shell.propertiesOf("switchVault");
+    expect(switchers.length, `the shell hands the palette one switchVault — ${shell.where}`).toBe(1);
+    const closes = shell.within([{ rel: switchers[0].rel, file: switchers[0].file, node: switchers[0].value }]);
+    expect(closes.calls(/(^|\.)closeVault$/), `the palette's vault switcher closes THIS window's vault instead of asking the central window — ${switchers[0].where}`).toBe(true);
   });
 
   it("keeps every clock out of the shared shell", () => {
@@ -101,9 +118,10 @@ describe("runs that stay with the central window", () => {
     // vault would notify the same appointment twice, and a vault held open for
     // another window would have a sync worker and an indexer but no clock, so
     // its appointments would never fire at all.
-    const shell = read("AppShell.tsx");
-    expect(shell).not.toContain("ReminderHost");
-    expect(shell).not.toContain("startReminderScheduler");
+    const shell = code(APP_SHELL);
+    for (const name of ["ReminderHost", "startReminderScheduler"]) {
+      expect(shell.usesOf(name).map((u) => u.where), `the shared shell mounts no clock (${name}): it runs in every window`).toEqual([]);
+    }
   });
 
   it("runs the reminder clock once per open vault, in the central window", () => {
@@ -117,8 +135,10 @@ describe("runs that stay with the central window", () => {
   it("is the client that defers, never the central window", () => {
     // If the owner ever carried `deferToOwner` it would ask ITSELF and the run
     // would never happen.
-    expect(read("FullApp.tsx")).toContain("deferToOwner:");
-    expect(read("App.tsx")).not.toContain("deferToOwner:");
+    const client = code("apps/desktop/src/FullApp.tsx");
+    expect(client.property("deferToOwner"), `the client window carries deferToOwner — ${client.where}`).toBe(true);
+    const owner = code("apps/desktop/src/App.tsx");
+    expect(owner.propertiesOf("deferToOwner").map((p) => p.where), "the central window never carries deferToOwner: it would ask itself and the run would never happen").toEqual([]);
   });
 });
 
@@ -167,17 +187,18 @@ describe("window state", () => {
     // The failure mode is silent and one-directional: a call site that writes
     // the unscoped key from a second window changes the CENTRAL window's
     // sidebar, and only that window's user notices.
-    const shell = read("AppShell.tsx");
+    const shell = code(APP_SHELL);
+    const raw = shell.callsOf(/(^|\.)localStorage\.(getItem|setItem)$/);
     for (const key of [
       "plainva-left-sidebar-width",
       "plainva-right-sidebar-width",
       "plainva-left-sidebar-collapsed",
       "plainva-right-sidebar-collapsed",
     ]) {
-      expect(shell, `${key} must go through windowStateKey`).not.toContain(`localStorage.getItem("${key}")`);
-      expect(shell, `${key} must go through windowStateKey`).not.toContain(`localStorage.setItem("${key}"`);
+      expect(raw.filter((c) => c.argsMatch(key)).map((c) => c.where), `${key} must go through windowStateKey: a raw key written from a second window moves the central window's sidebar`).toEqual([]);
     }
-    expect(read("components/RightSidebar.tsx")).toContain("windowStateKey(");
+    const panel = code("apps/desktop/src/components/RightSidebar.tsx");
+    expect(panel.calls("windowStateKey"), `the right sidebar scopes its open sections to its window — ${panel.where}`).toBe(true);
   });
 });
 
@@ -247,15 +268,18 @@ describe("which vault a window shows", () => {
  */
 describe("opening a second window", () => {
   it("offers the command and does not call the opener directly", () => {
-    const shell = read("AppShell.tsx");
-    expect(shell).toContain("openSecondWindow:");
-    expect(shell).toContain('new CustomEvent("plainva-open-full-window")');
+    const shell = code(APP_SHELL);
+    const doors = shell.propertiesOf("openSecondWindow");
+    expect(doors.length, `the shell offers the command to the palette once — ${shell.where}`).toBe(1);
+    const door = shell.within([{ rel: doors[0].rel, file: doors[0].file, node: doors[0].value }]);
+    expect(door.calls("CustomEvent", "plainva-open-full-window"), `the command travels as an event, so a client window asks the window that may open one — ${doors[0].where}`).toBe(true);
+    expect(door.calls("openFullWindow"), `the command must not call the opener directly: a client has no permission to create a window — ${doors[0].where}`).toBe(false);
   });
 
   it("opens it in the central window and defers from a client", () => {
-    const shell = read("AppShell.tsx");
-    expect(shell).toContain("openFullWindow({ vaultPath: forVault })");
-    expect(shell).toContain('defer("new-window")');
+    const shell = code(APP_SHELL);
+    expect(shell.calls("openFullWindow", (arg) => /\bvaultPath\b/.test(arg)), `the central window opens the second window for the vault asked for — ${shell.where}`).toBe(true);
+    expect(defers(shell, "new-window"), `a client window defers opening a window to the central one — ${shell.where}`).toBe(true);
   });
 
   it("offers the same door on the vault chooser", () => {

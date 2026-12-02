@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-import { code, type Facts } from "./test-sourceFacts";
+import { closureOf, code, Facts, MAX_PARTS, SHELLS, valueOf } from "@plainva/ui/testing/sourceFacts";
 
 /**
  * Every desktop dialog that holds what the person types asks before it closes
@@ -14,9 +14,14 @@ import { code, type Facts } from "./test-sourceFacts";
  * `unsaved={…}` to it or closes through `useDiscardGuard(…)`, or stands below
  * with the reason a close loses nothing typed. Read from their syntax trees
  * (stability plan R18), so the layout of a call or the name of a local does
- * not decide the answer.
+ * not decide the answer. Each question asks the file it names by itself; only
+ * where the inventory calls a move into an own part harmless (the surfaces
+ * without a Modal) does it ask the file with its own parts.
  */
-const fileFacts = (rel: string, alone = true) => code(rel, { alone });
+/** A file by itself. */
+const fileFacts = (rel: string) => code(rel);
+/** A file with its own parts — where moving the guard into a part is harmless; a shell or a surface with many parts by itself. */
+const withParts = (rel: string) => (SHELLS.includes(rel) || closureOf(rel).length > MAX_PARTS + 1 ? code(rel) : code(rel, { parts: true }));
 /** The locals a local function assigns `<ref>.current` from — the refs it writes. */
 function refsWrittenBy(f: Facts): string[] {
   const out: string[] = [];
@@ -28,6 +33,27 @@ function refsWrittenBy(f: Facts): string[] {
     visit(root.node);
   }
   return out;
+}
+/** Whether the facts read `<ref>.current`. */
+function readsCurrent(f: Facts, ref: string): boolean {
+  return f.usesOf("current").some((u) => ts.isPropertyAccessExpression(u.node.parent) && u.node.parent.name === u.node && ts.isIdentifier(u.node.parent.expression) && u.node.parent.expression.text === ref);
+}
+/** The setter of each `const [value, setter] = useState(…)`. */
+function stateSetters(f: Facts): string[] {
+  return f.declarations().flatMap((d) => {
+    const node = d.at.node;
+    if (!ts.isVariableDeclaration(node) || !ts.isArrayBindingPattern(node.name) || !d.init.calls("useState")) return [];
+    const s = node.name.elements[1];
+    return s && ts.isBindingElement(s) && ts.isIdentifier(s.name) ? [s.name.text] : [];
+  });
+}
+/** `<x>.trim() !== ""` (or `!= ''`), however the empty string is written. */
+function isNonEmptyTrim(n: ts.Node | undefined): boolean {
+  if (!n || !ts.isBinaryExpression(n)) return false;
+  const op = n.operatorToken.kind;
+  if (op !== ts.SyntaxKind.ExclamationEqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsToken) return false;
+  const left = n.left;
+  return ts.isCallExpression(left) && left.arguments.length === 0 && ts.isPropertyAccessExpression(left.expression) && left.expression.name.text === "trim" && valueOf(n.right) === "";
 }
 const here = dirname(fileURLToPath(import.meta.url));
 const ui = join(here, "../../../packages/ui/src");
@@ -50,12 +76,14 @@ describe("dialog guard coverage", () => {
     readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]));
   const FIELD = /^(TextInput|TextArea|GrowingField|MentionTextArea|JournalCaptureField|TaskCaptureField|PropertyNameInput|SearchField|ChipField|input|textarea)$/;
   const root = join(here, "../../..");
-  // A file that draws a Modal element and a field element (the text is only a quick filter).
+  // A file that draws a Modal element and a field element, JSX or createElement (the text is only a quick filter).
   const dialogs = [...walk(here), ...walk(ui)]
     .filter((f) => f.endsWith(".tsx") && !f.includes(".test."))
     .map((f) => [relative(root, f).split(sep).join("/"), readFileSync(f, "utf8")] as const)
-    .filter(([, src]) => src.includes("<Modal"))
+    .filter(([, src]) => src.includes("Modal"))
     .filter(([rel]) => fileFacts(rel).elementsOf("Modal").length > 0 && fileFacts(rel).elementsOf(FIELD).length > 0);
+  // Where a dialog's Modal and field stand: for the message.
+  const modalAt = (rel: string) => fileFacts(rel).elementsOf("Modal")[0].where;
 
   it("finds the dialogs it is about", () => {
     expect(dialogs.map(([f]) => f)).toEqual(
@@ -67,8 +95,8 @@ describe("dialog guard coverage", () => {
     it(`${f} asks before a close takes what was typed`, () => {
       const facts = fileFacts(f);
       const guarded = facts.elementsWith({ unsaved: true }).length > 0 || facts.calls("useDiscardGuard");
-      expect(guarded || f in DIALOGS_WITHOUT_TYPED_INPUT, `${f} draws a dialog with a field and neither guards it nor says why not`).toBe(true);
-      expect(guarded && f in DIALOGS_WITHOUT_TYPED_INPUT, `${f} is guarded now: take it off the exemption list`).toBe(false);
+      expect(guarded || f in DIALOGS_WITHOUT_TYPED_INPUT, `a dialog with a field passes unsaved={…} to its Modal or closes through useDiscardGuard, or says here why a close loses nothing typed — ${modalAt(f)}`).toBe(true);
+      expect(guarded && f in DIALOGS_WITHOUT_TYPED_INPUT, `a guarded dialog comes off the exemption list — ${modalAt(f)}`).toBe(false);
     });
   }
 
@@ -82,7 +110,8 @@ describe("dialog guard coverage", () => {
   ];
   for (const f of NON_MODAL_SURFACES) {
     it(`${f} asks before it drops typed text`, () => {
-      expect(fileFacts(`apps/desktop/src/${f}`, false).calls("useDiscardGuard")).toBe(true);
+      const surface = withParts(`apps/desktop/src/${f}`);
+      expect(surface.calls("useDiscardGuard"), `a surface that holds typed text without a Modal asks through useDiscardGuard — ${surface.where}`).toBe(true);
     });
   }
 
@@ -90,67 +119,88 @@ describe("dialog guard coverage", () => {
     // The editor hears the column's draft state into a ref (through whatever
     // handler it hands as `onDraftChange`) and asks on that ref before the
     // toggle closes the column.
-    const editor = fileFacts("apps/desktop/src/components/Editor.tsx", false);
-    const handed = editor.elementsOf("WorkspaceCommentsColumn").flatMap((e) => {
+    const editor = fileFacts("apps/desktop/src/components/Editor.tsx");
+    const columns = editor.elementsOf("WorkspaceCommentsColumn");
+    expect(columns.map((c) => c.where), "the editor draws the comments column — apps/desktop/src/components/Editor.tsx").not.toEqual([]);
+    const handed = columns.flatMap((e) => {
       const v = e.attr("onDraftChange")?.initializer;
       return v && ts.isJsxExpression(v) && v.expression && ts.isIdentifier(v.expression) ? [v.expression.text] : [];
     });
-    expect(handed.length, "the editor hands the column a draft handler").toBeGreaterThan(0);
+    expect(handed, `the editor hands the column a draft handler as onDraftChange — ${columns[0].where}`).not.toEqual([]);
     const refs = editor.declarations().filter((d) => handed.includes(d.name)).flatMap((d) => refsWrittenBy(d.init));
-    expect(refs.length, "the handler keeps the draft state in a ref").toBeGreaterThan(0);
-    expect(editor.conditionals().some((c) => refs.some((r) => c.test.text.includes(`${r}.current`)))).toBe(true);
+    expect(refs, `the draft handler (${handed.join(", ")}) keeps the draft state in a ref — ${columns[0].where}`).not.toEqual([]);
+    const asking = editor.conditionals().filter((c) => refs.some((r) => readsCurrent(c.test, r)));
+    expect(asking.map((c) => c.at.where), `a condition of the editor reads ${refs.map((r) => `${r}.current`).join("/")} — apps/desktop/src/components/Editor.tsx`).not.toEqual([]);
     // The column reports its own draft state through that prop.
-    expect(fileFacts("apps/desktop/src/components/workspace/WorkspaceCommentsColumn.tsx", false).callsOf("onDraftChange").length).toBeGreaterThan(0);
+    const column = fileFacts("apps/desktop/src/components/workspace/WorkspaceCommentsColumn.tsx");
+    expect(column.callsOf("onDraftChange").map((c) => c.where), "the column reports its draft state through onDraftChange — apps/desktop/src/components/workspace/WorkspaceCommentsColumn.tsx").not.toEqual([]);
     // The phone's sheet is also closed from outside (a card that jumps into the text).
-    expect(fileFacts("apps/mobile/src/screens/NoteScreen.tsx", false).calls("leaveGuarded", "comment-compose")).toBe(true);
+    const note = fileFacts("apps/mobile/src/screens/NoteScreen.tsx");
+    expect(note.calls("leaveGuarded", "comment-compose"), `the phone closes the comment sheet through leaveGuarded("comment-compose") — ${note.where}`).toBe(true);
   });
 
   it("a comment being written is held for its note, so the pane's own changes ask (data-safety D5); the phone asks through its sheet guard", () => {
     // The column holds its draft for the note it stands beside: the guard is
     // registered with the `notePath` prop as its path…
-    const column = fileFacts("apps/desktop/src/components/workspace/WorkspaceCommentsColumn.tsx", false);
-    expect(column.callsOf("useDiscardGuard").some((c) => c.args.some((a) => ts.isObjectLiteralExpression(a) && /\bpath: notePath\b/.test(a.getText(c.file))))).toBe(true);
+    const column = fileFacts("apps/desktop/src/components/workspace/WorkspaceCommentsColumn.tsx");
+    const guards = column.callsOf("useDiscardGuard");
+    expect(
+      guards.some((c) => c.args.some((a) => ts.isObjectLiteralExpression(a) && new Facts([{ rel: c.rel, file: c.file, node: a }]).property("path", "notePath"))),
+      `the column's useDiscardGuard is registered with { path: notePath } — ${guards.map((g) => g.where).join(", ") || column.where}`,
+    ).toBe(true);
     // …and the editor hands it the open note.
-    expect(fileFacts("apps/desktop/src/components/Editor.tsx", false).elementsOf("WorkspaceCommentsColumn").some((e) => e.has("notePath", /\bactivePath\b/))).toBe(true);
+    const columns = fileFacts("apps/desktop/src/components/Editor.tsx").elementsOf("WorkspaceCommentsColumn");
+    expect(
+      columns.some((e) => {
+        const v = e.attr("notePath")?.initializer;
+        return !!v && new Facts([{ rel: e.rel, file: e.file, node: v }]).uses("activePath");
+      }),
+      `the editor hands the column notePath from activePath — ${columns.map((c) => c.where).join(", ") || "apps/desktop/src/components/Editor.tsx"}`,
+    ).toBe(true);
     // The wrapper around the pane mutators is the one door; none of them sets the layout itself.
-    const layout = fileFacts("apps/desktop/src/hooks/usePaneLayout.ts", false);
-    expect(layout.calls("askHeldWorkAt")).toBe(true);
+    const layout = fileFacts("apps/desktop/src/hooks/usePaneLayout.ts");
+    expect(layout.calls("askHeldWorkAt"), `the pane layout asks about held work — ${layout.where}`).toBe(true);
     // The door: a local function that asks about held work and then sets the layout state.
-    const pairs = layout.declarations().filter((d) => d.init.calls("useState")).map((d) => (d.at.node as ts.VariableDeclaration).name).filter(ts.isArrayBindingPattern);
-    const setters = pairs.flatMap((b) => { const s = b.elements[1]; return s && ts.isBindingElement(s) ? [s.name.getText()] : []; });
+    const setters = stateSetters(layout);
     const doors = layout.declarations().filter((d) => d.init.calls("askHeldWorkAt")).map((d) => d.name);
     const layoutSetters = setters.filter((s) => layout.declarations().some((d) => doors.includes(d.name) && d.init.calls(s)));
-    expect(doors.length, "the pane layout has one door that asks").toBeGreaterThan(0);
-    expect(layoutSetters.length, "the door sets the layout").toBeGreaterThan(0);
+    expect(doors, `the pane layout has one door that asks (a local calling askHeldWorkAt) — ${layout.where}`).not.toEqual([]);
+    expect(layoutSetters, `the door (${doors.join(", ")}) sets the layout state — ${layout.where}`).not.toEqual([]);
     const unasked = ["closeTabsByPrefix", "renameTabPrefix", "toggleTabPinned", "focusPane"];
     for (const name of ["openTab", "openInFocusedPane", "openInOtherPane", "openPathInSplit", "navigateTab", "selectTab", "closeTab", "closeTabsBulk", "moveTabTo", "splitEditorWithTab"]) {
       expect(unasked).not.toContain(name);
       // What the hook hands out under that name (its contract), whatever the local is called.
       const body = layout.returned(name)[0];
-      expect(body, `${name} is gone from the pane layout`).toBeDefined();
-      expect(doors.some((door) => body!.calls(door)), `${name} must change the layout through the door`).toBe(true);
-      expect(layoutSetters.some((s) => body!.calls(s)), `${name} must not set the layout directly`).toBe(false);
+      expect(body, `the pane layout hands out ${name} — ${layout.where}`).toBeDefined();
+      expect(doors.some((door) => body!.calls(door)), `${name} changes the layout through the door (${doors.join(", ")}) — ${body!.where}`).toBe(true);
+      expect(layoutSetters.some((s) => body!.calls(s)), `${name} does not set the layout state directly (${layoutSetters.join(", ")}) — ${body!.where}`).toBe(false);
     }
     // Phone: the comment sheet asks before it closes over a typed comment.
+    const sheet = fileFacts("apps/mobile/src/components/CommentsSheet.tsx");
     expect(
-      fileFacts("apps/mobile/src/components/CommentsSheet.tsx", false).calls("useSheetGuard", "comment-compose", /^\w+\.trim\(\) !== ""$/),
+      sheet.callsOf("useSheetGuard").some((c) => c.args.length >= 2 && valueOf(c.args[0]) === "comment-compose" && isNonEmptyTrim(c.args[1])),
+      `the phone's comment sheet guards itself as useSheetGuard("comment-compose", <text>.trim() !== "") — ${sheet.callsOf("useSheetGuard").map((c) => c.where).join(", ") || sheet.where}`,
     ).toBe(true);
   });
 
   it("a substitute token typed in the review of an external tool is reported to both shells' close guard", () => {
     // `reportSecretTyped` and `secretTyped` are the review hook's contract.
-    expect(fileFacts("packages/ui/src/ai/AiExternalReview.tsx", false).calls("reportSecretTyped")).toBe(true);
+    const review = fileFacts("packages/ui/src/ai/AiExternalReview.tsx");
+    expect(review.calls("reportSecretTyped"), `the review reports a typed substitute token — ${review.where}`).toBe(true);
     for (const rel of ["apps/desktop/src/components/settings/ExternalToolsDialogs.tsx", "apps/mobile/src/components/ExternalToolsSheets.tsx"]) {
-      const f = fileFacts(rel, false);
+      const f = fileFacts(rel);
       // The typed token is part of what the close guard asks about.
       const guards = [...f.callsOf("useDiscardGuard"), ...f.callsOf("useSheetGuard")];
-      expect(guards.some((c) => c.inside().uses("secretTyped")), rel).toBe(true);
+      expect(guards.some((c) => c.inside().uses("secretTyped")), `the close guard (useDiscardGuard/useSheetGuard) reads secretTyped — ${guards.map((g) => g.where).join(", ") || f.where}`).toBe(true);
     }
   });
 
   it("the desktop registers the question in every window and in the tests", () => {
-    expect(fileFacts("apps/desktop/src/main.tsx").calls("installDiscardQuestion")).toBe(true);
-    expect(fileFacts("apps/desktop/src/services/discardQuestionInstall.ts").calls("registerDiscardQuestion", "desktopDiscardHost")).toBe(true);
-    expect(fileFacts("apps/desktop/src/test-setup.ts").calls("registerDiscardQuestion", "desktopDiscardHost")).toBe(true);
+    const main = fileFacts("apps/desktop/src/main.tsx");
+    expect(main.calls("installDiscardQuestion"), `every window installs the discard question — ${main.where}`).toBe(true);
+    for (const rel of ["apps/desktop/src/services/discardQuestionInstall.ts", "apps/desktop/src/test-setup.ts"]) {
+      const f = fileFacts(rel);
+      expect(f.calls("registerDiscardQuestion", "desktopDiscardHost"), `registerDiscardQuestion(desktopDiscardHost) — ${f.where}`).toBe(true);
+    }
   });
 });

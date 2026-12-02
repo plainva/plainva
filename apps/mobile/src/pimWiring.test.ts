@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { code, Facts } from "../../desktop/src/test-sourceFacts";
+import { code, Facts, valueOf } from "@plainva/ui/testing/sourceFacts";
 
 /**
  * The PIM cycle is asked for wherever the app can be out of date (plan
@@ -22,19 +22,11 @@ import { code, Facts } from "../../desktop/src/test-sourceFacts";
  */
 const M = (rel: string, alone = false) => code(`apps/mobile/src/${rel}`, { alone });
 
-/** A function of a file by its declared name: `function f`, or `const f = () => …`. */
+/** A function of a file by its declared name (the name is the module's export, its contract): `function f`, or `const f = () => …`. */
 function fnNamed(f: Facts, name: string): Facts {
-  const out: Facts[] = [];
-  for (const root of f.roots) {
-    const visit = (n: ts.Node) => {
-      if (ts.isFunctionDeclaration(n) && n.name?.text === name && n.body) out.push(new Facts([{ rel: root.rel, file: root.file, node: n }]));
-      ts.forEachChild(n, visit);
-    };
-    visit(root.node);
-  }
-  for (const d of f.declarations()) if (d.name === name) out.push(d.init);
-  expect(out.length, `${name} is missing`).toBeGreaterThan(0);
-  return out[0];
+  const found = f.declarations().filter((d) => d.name === name);
+  expect(found.length, `${name} is a function of ${f.where}`).toBeGreaterThan(0);
+  return found[0].init;
 }
 
 /** Screens that render PIM data and are therefore stale on arrival. */
@@ -47,9 +39,9 @@ const PIM_SCREENS = [
 describe("PIM refresh wiring", () => {
   it("returning to the app triggers a PIM cycle", () => {
     const body = fnNamed(M("services/appLifecycle.ts", true), "onAppForeground");
-    expect(body.calls("pimForegroundSync")).toBe(true);
+    expect(body.calls("pimForegroundSync"), `returning to the app starts a PIM cycle (pimForegroundSync in onAppForeground) — ${body.where}`).toBe(true);
     // Next to the file sync, not instead of it — the two cycles are separate.
-    expect(body.calls("foregroundSync")).toBe(true);
+    expect(body.calls("foregroundSync"), `returning to the app still starts the file sync next to it — ${body.where}`).toBe(true);
   });
 
   it("the shell still hands the resume to it", () => {
@@ -59,13 +51,20 @@ describe("PIM refresh wiring", () => {
     // when the app becomes active.
     const app = M("App.tsx");
     const listeners = app.callsOf("addListener").filter((c) => c.argsMatch("appStateChange"));
-    expect(listeners.length).toBeGreaterThan(0);
-    expect(listeners.some((l) => l.inside().conditionals().some((c) => c.test.uses("isActive") && c.then.calls("onAppForeground")))).toBe(true);
+    expect(listeners.length, `the shell listens to appStateChange — ${app.where}`).toBeGreaterThan(0);
+    // The call runs where `isActive` holds — as `if (isActive) …`, `isActive && …` or after an early return.
+    const resumes = listeners.flatMap((l) => l.inside().callsOf("onAppForeground"));
+    expect(resumes.length, `the app-state listener calls onAppForeground — ${listeners[0].where}`).toBeGreaterThan(0);
+    expect(
+      resumes.some((r) => app.conditionsOf(r).some((c) => c.test.uses("isActive") && c.holds)),
+      `onAppForeground runs when the app becomes active (under isActive) — ${resumes[0].where}`,
+    ).toBe(true);
   });
 
   for (const [file, what] of PIM_SCREENS) {
     it(`opening ${what} triggers a PIM cycle`, () => {
-      expect(M(file).calls("pimForegroundSync")).toBe(true);
+      const screen = M(file);
+      expect(screen.calls("pimForegroundSync"), `opening ${what} starts a PIM cycle (pimForegroundSync) — ${screen.where}`).toBe(true);
     });
   }
 
@@ -78,30 +77,30 @@ describe("PIM refresh wiring", () => {
     const screen = M("screens/PimCalendarScreen.tsx");
     // The status, whatever it is called here: the store the shared PIM status is read from.
     const statuses = screen.bindings("useSyncExternalStore").filter((name) => screen.declarations().some((d) => d.name === name && d.init.uses("getPimStatus")));
-    expect(statuses.length, "the screen reads the PIM status store").toBeGreaterThan(0);
+    expect(statuses.length, `the screen reads the PIM status store (useSyncExternalStore with getPimStatus) — ${screen.where}`).toBeGreaterThan(0);
     // The reload: the local step that reads the sync problems from the cache.
     const reloads = screen.declarations().filter((d) => d.init.calls("listSyncProblems")).map((d) => d.name);
-    expect(reloads.length, "a reload step reads the sync problems").toBeGreaterThan(0);
+    expect(reloads.length, `a reload step reads the sync problems (listSyncProblems) — ${screen.where}`).toBeGreaterThan(0);
     // An effect runs it again whenever the cycle's state changes…
     const onStatus = screen.callsOf("useEffect").filter((c) => {
       const deps = c.args[1];
-      return !!deps && ts.isArrayLiteralExpression(deps) && deps.elements.some((e) => statuses.some((s) => e.getText() === `${s}.status`)) && reloads.some((r) => c.args[0] && new Facts([{ rel: c.rel, file: c.file, node: c.args[0] }]).calls(r));
+      return !!deps && ts.isArrayLiteralExpression(deps) && deps.elements.some((e) => statuses.some((s) => valueOf(e) === `${s}.status`)) && reloads.some((r) => c.args[0] && new Facts([{ rel: c.rel, file: c.file, node: c.args[0] }]).calls(r));
     });
-    expect(onStatus.length, "the reload must hang on the cycle's state").toBeGreaterThan(0);
+    expect(onStatus.length, `an effect runs the reload again whenever the cycle's state (<status>.status) changes — ${screen.where}`).toBeGreaterThan(0);
     // …and when the page becomes visible again.
     const visible = screen.callsOf("addEventListener").filter((c) => c.argsMatch("visibilitychange"));
-    expect(visible.length).toBeGreaterThan(0);
+    expect(visible.length, `the calendar listens to visibilitychange — ${screen.where}`).toBeGreaterThan(0);
     const handlers = visible.flatMap((c) => {
       const h = c.args[1];
       if (!h) return [];
       if (ts.isIdentifier(h)) return screen.declarations().filter((d) => d.name === h.text).map((d) => d.init);
       return [new Facts([{ rel: c.rel, file: c.file, node: h }])];
     });
-    expect(handlers.some((h) => reloads.some((r) => h.calls(r)))).toBe(true);
+    expect(handlers.some((h) => reloads.some((r) => h.calls(r))), `the page becoming visible runs the reload — ${visible[0].where}`).toBe(true);
     // What it reads then includes who is not being synced — for the shared line,
     // which offers the retry through the shared trigger.
     const notices = screen.elementsOf("CalendarSyncNotice");
-    expect(notices.some((n) => n.has("onRetry", "pimSyncNow") && n.has("problems"))).toBe(true);
+    expect(notices.some((n) => n.has("onRetry", "pimSyncNow") && n.has("problems")), `the shared sync line gets the problems and retries through pimSyncNow — ${screen.where}`).toBe(true);
   });
 
   it("the foreground trigger also replans the reminders", () => {
@@ -111,16 +110,16 @@ describe("PIM refresh wiring", () => {
     // the rolling reminder window slid and the OS may have dropped what was
     // scheduled.
     const body = fnNamed(M("services/pim/pimRuntime.ts", true), "pimForegroundSync");
-    expect(body.uses("rescheduleReminders")).toBe(true);
-    expect(body.calls("triggerImmediate")).toBe(true);
+    expect(body.uses("rescheduleReminders"), `the foreground trigger replans the reminders (rescheduleReminders) — ${body.where}`).toBe(true);
+    expect(body.calls("triggerImmediate"), `the foreground trigger starts the cycle at once (triggerImmediate) — ${body.where}`).toBe(true);
   });
 
   it("the throttle is its own, not shared with the file sync", () => {
     const runtime = M("services/pim/pimRuntime.ts", true);
     // A shared counter would let either cycle suppress the other; they cost
     // different things and answer to different triggers.
-    expect(runtime.uses("PIM_FOREGROUND_THROTTLE_MS")).toBe(true);
-    expect(runtime.uses("lastForegroundSyncAt")).toBe(false);
+    expect(runtime.uses("PIM_FOREGROUND_THROTTLE_MS"), `the PIM cycle has its own throttle (PIM_FOREGROUND_THROTTLE_MS) — ${runtime.where}`).toBe(true);
+    expect(runtime.usesOf("lastForegroundSyncAt").map((u) => u.where), "the PIM runtime does not share the file sync's throttle clock (lastForegroundSyncAt)").toEqual([]);
   });
 
   it("the runtime loads without the sign-ins, the provider clients and the shared UI", () => {
@@ -147,7 +146,7 @@ describe("PIM refresh wiring", () => {
     visit(file);
     // `@plainva/ui/partLoad` bounds the scheduler's load (package B1b): a module of its own with no import, not the
     // shared UI.
-    expect([...new Set(valueImports)].sort()).toEqual(["../../platform/devicePim", "./taskSyncRuntime", "@plainva/core", "@plainva/ui/partLoad"]);
-    expect([...lazyImports]).toEqual(["../reminderScheduler"]);
+    expect([...new Set(valueImports)].sort(), "the runtime imports only the core, the device trigger, the task-sync runtime and partLoad — apps/mobile/src/services/pim/pimRuntime.ts").toEqual(["../../platform/devicePim", "./taskSyncRuntime", "@plainva/core", "@plainva/ui/partLoad"]);
+    expect([...lazyImports], "the runtime loads only the reminder scheduler lazily — apps/mobile/src/services/pim/pimRuntime.ts").toEqual(["../reminderScheduler"]);
   });
 });

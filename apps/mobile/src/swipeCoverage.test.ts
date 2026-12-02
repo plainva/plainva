@@ -1,23 +1,37 @@
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-import { code, enclosing, Facts } from "../../desktop/src/test-sourceFacts";
+import { code, enclosing, Facts, literalOf, type ElementFact } from "@plainva/ui/testing/sourceFacts";
 
-/** A file of the phone and its own parts (stability plan R18: questions to the syntax tree, see apps/desktop/src/test-sourceFacts.ts). */
+/** A file of the phone (stability plan R18: questions to the syntax tree, see packages/ui/src/testing/test-sourceFacts.ts). */
 const M = (rel: string, alone = false): Facts => code(`apps/mobile/src/${rel}`, { alone });
 /** The facts of one node of a file the facts were read from. */
 function sub(f: Facts, node: ts.Node): Facts {
   const root = f.roots.find((r) => r.file === node.getSourceFile()) ?? f.roots[0];
   return new Facts([{ rel: root.rel, file: root.file, node }]);
 }
-/** The nearest SwipeRow element around a node, if any. */
-const swipeAround = (node: ts.Node) =>
-  enclosing(node.parent, (n) => (ts.isJsxElement(n) && n.openingElement.tagName.getText() === "SwipeRow") || (ts.isJsxSelfClosingElement(n) && n.tagName.getText() === "SwipeRow")) as ts.JsxElement | undefined;
+/** The nearest SwipeRow element (JSX or createElement) around a node, if any. */
+const swipeAround = (f: Facts, node: ts.Node): ElementFact | undefined =>
+  f
+    .elementsOf("SwipeRow")
+    .filter((s) => s.node !== node && s.node.pos <= node.pos && node.end <= s.node.end)
+    .sort((x, y) => y.node.pos - x.node.pos)[0];
 /** The value of a SwipeRow's `actions`, as an expression. */
-const actionsOf = (row: ts.JsxElement | ts.JsxSelfClosingElement): ts.Expression | undefined => {
-  const opening = ts.isJsxElement(row) ? row.openingElement : row;
-  const a = opening.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText() === "actions") as ts.JsxAttribute | undefined;
-  return a?.initializer && ts.isJsxExpression(a.initializer) ? a.initializer.expression : undefined;
+const actionsOf = (row: ElementFact): ts.Expression | undefined => {
+  const init = row.attr("actions")?.initializer;
+  if (!init) return undefined;
+  return ts.isJsxExpression(init) ? init.expression : (init as ts.Expression);
 };
+/** A property name by value (`a`, `"a"`, `["a"]`). */
+const nameKey = (n: ts.PropertyName | undefined): string | undefined => {
+  if (!n) return undefined;
+  if (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return n.text;
+  if (ts.isComputedPropertyName(n)) { const v = literalOf(n.expression); return typeof v === "string" ? v : undefined; }
+  return undefined;
+};
+/** The key of an object member, by value. */
+const keyOf = (p: ts.ObjectLiteralElementLike) => nameKey(p.name);
+/** Whether a call is a `.map(…)` (`xs.map`, `xs?.map`, `xs["map"]`). */
+const isMap = (n: ts.Node) => ts.isCallExpression(n) && ((ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "map") || (ts.isElementAccessExpression(n.expression) && literalOf(n.expression.argumentExpression) === "map"));
 
 /** The modules whose row hooks hand out swipe lists, by hook name. */
 const ROW_HOOKS: Record<string, string> = { useFileRowSheet: "lib/useFileRowSheet.tsx", useTaskRowActions: "components/useTaskRowActions.tsx" };
@@ -34,7 +48,7 @@ function isSwipeList(f: Facts, expr: ts.Node, depth = 3): boolean {
   const here = sub(f, expr);
   if (here.callsOf("filter").some((c) => c.args[0] !== undefined && sub(f, c.args[0]).uses("swipe"))) return true;
   if (here.calls("pickRowActions")) return true;
-  if (here.callsOf("mailRowActions").some((c) => { const o = c.args[1]; return !!o && ts.isObjectLiteralExpression(o) && o.properties.length > 0 && o.properties.every((p) => p.name?.getText() === "delete"); })) return true;
+  if (here.callsOf("mailRowActions").some((c) => { const o = c.args[1]; return !!o && ts.isObjectLiteralExpression(o) && o.properties.length > 0 && o.properties.every((p) => keyOf(p) === "delete"); })) return true;
   if (depth === 0) return false;
   // Follow the functions it calls: local ones, and those a row hook hands out.
   const hooks = Object.entries(ROW_HOOKS).filter(([hook]) => f.calls(hook));
@@ -56,28 +70,17 @@ function isSwipeList(f: Facts, expr: ts.Node, depth = 3): boolean {
 function fieldOfCall(f: Facts, hook: string, callee: string): string | undefined {
   for (const kit of f.bindings(hook)) if (callee.startsWith(`${kit}.`)) return callee.slice(kit.length + 1);
   for (const d of f.declarations()) {
-    const decl = d.at.node as ts.VariableDeclaration;
-    if (!ts.isObjectBindingPattern(decl.name) || !(d.init.calls(hook) || f.bindings(hook).includes(d.init.text))) continue;
+    const decl = d.at.node;
+    if (!ts.isVariableDeclaration(decl) || !ts.isObjectBindingPattern(decl.name) || !(d.init.calls(hook) || f.bindings(hook).includes(d.init.text))) continue;
     for (const el of decl.name.elements) {
-      if (ts.isIdentifier(el.name) && el.name.text === callee) return el.propertyName ? el.propertyName.getText(d.at.file) : el.name.text;
+      if (ts.isIdentifier(el.name) && el.name.text === callee) return el.propertyName ? nameKey(el.propertyName) : el.name.text;
     }
   }
   return undefined;
 }
 
-/** Every call a row hook's field makes from this file: `kit.field(…)` or a destructured local. */
-function hookFieldCalls(f: Facts, hook: string, field: string) {
-  const names = new Set<string>(f.bindings(hook, field));
-  for (const kit of f.bindings(hook)) {
-    names.add(`${kit}.${field}`);
-    for (const d of f.declarations()) {
-      const decl = d.at.node as ts.VariableDeclaration;
-      if (d.init.text !== kit || !ts.isObjectBindingPattern(decl.name)) continue;
-      for (const el of decl.name.elements) if ((el.propertyName ?? el.name).getText() === field && ts.isIdentifier(el.name)) names.add(el.name.text);
-    }
-  }
-  return f.callsOf(/./).filter((c) => names.has(c.callee));
-}
+/** Every call a row hook's field makes from this file: `kit.field(…)` or a destructured local (the tool's `fieldCalls`). */
+const hookFieldCalls = (f: Facts, hook: string, field: string) => f.fieldCalls(hook, field);
 
 /**
  * Every list row that has a row action can be swiped (round 3, R1.2).
@@ -100,26 +103,26 @@ describe("a row with an action can be swiped", () => {
     // the message inside a conversation. Each must stand inside a SwipeRow —
     // however long the action list above it grows.
     const rows = mail.elementsWith({ "aria-selected": true });
-    expect(rows.length, "the three conversation branches are gone").toBeGreaterThanOrEqual(3);
+    expect(rows.length, `the three conversation branches each draw a row with aria-selected — ${mail.where}`).toBeGreaterThanOrEqual(3);
     for (const id of ["mail-thread-row", "mail-thread-message"]) {
-      expect(rows.some((r) => r.has("data-testid", id)), `${id}: anchor gone`).toBe(true);
+      expect(rows.some((r) => r.has("data-testid", id)), `the conversation branch ${id} is still drawn — ${mail.where}`).toBe(true);
     }
-    const bare = rows.filter((r) => !swipeAround(r.node)).map((r) => `${r.rel}:${r.line}`);
-    expect(bare, "a branch renders a bare row — it is not swipeable").toEqual([]);
+    const bare = rows.filter((r) => !swipeAround(mail, r.node)).map((r) => `${r.where}: a row outside a SwipeRow`);
+    expect(bare, "every branch of the conversation view stands in a SwipeRow — a bare row is not swipeable").toEqual([]);
   });
 
   it("means the WHOLE conversation on a conversation row (E3b)", () => {
     const mail = M("screens/MailListScreen.tsx");
-    const row = mail.elementsWith({ "data-testid": "mail-thread-row" })[0];
-    expect(row, "the conversation row is gone").toBeTruthy();
-    const swipe = swipeAround(row.node)!;
-    const acts = actionsOf(swipe);
-    expect(acts, "the conversation row has no swipe list").toBeTruthy();
+    const row = mail.element({ "data-testid": "mail-thread-row" });
+    const swipe = swipeAround(mail, row.node);
+    expect(swipe, `the conversation row stands in a SwipeRow — ${row.where}`).toBeTruthy();
+    const acts = actionsOf(swipe!);
+    expect(acts, `the conversation row's SwipeRow has a swipe list — ${swipe!.where}`).toBeTruthy();
     // Its delete acts on the conversation's messages, through a step of the screen…
     const deletes = sub(mail, acts!).propertiesOf("delete").flatMap((p) => p.inside().callsOf(/./)).filter((c) => sub(mail, c.node).uses("messages"));
-    expect(deletes.length, "a swipe on a conversation acts on one message").toBeGreaterThan(0);
+    expect(deletes.length, `the conversation's swipe delete acts on all its messages — ${swipe!.where}`).toBeGreaterThan(0);
     const step = mail.declarations().find((d) => d.name === deletes[0].callee);
-    expect(step, "the conversation's delete is a step of the screen").toBeTruthy();
+    expect(step, `the conversation's delete is a step of the screen (${deletes[0].callee}) — ${deletes[0].where}`).toBeTruthy();
     // …which goes through the single-message path per message rather than
     // restating the trash rules a second time: it awaits the function a single
     // row's `delete` calls.
@@ -128,7 +131,7 @@ describe("a row with an action can be swiped", () => {
       .filter((p) => !(acts!.pos <= p.node.pos && p.node.end <= acts!.end))
       .flatMap((p) => p.inside().callsOf(/./).map((c) => c.callee));
     const awaited = step!.init.callsOf(/./).filter((c) => ts.isAwaitExpression(c.node.parent));
-    expect(awaited.some((c) => single.includes(c.callee))).toBe(true);
+    expect(awaited.some((c) => single.includes(c.callee)), `the conversation's delete awaits the single-message delete for each message — ${step!.at.where}`).toBe(true);
   });
 
   it("covers folder and database rows in the file list", () => {
@@ -138,8 +141,8 @@ describe("a row with an action can be swiped", () => {
     // swipe asks the shared row hook for that kind, inside the list's map.
     for (const kind of ["folder", "base"]) {
       const swipes = hookFieldCalls(browse, "useFileRowSheet", "swipeFor").filter((c) => c.argsMatch(undefined, kind));
-      const inList = swipes.filter((c) => !!swipeAround(c.node) && !!enclosing(c.node, (n) => ts.isCallExpression(n) && n.expression.getText().endsWith(".map")));
-      expect(inList.length, `the ${kind} row is not swipeable`).toBeGreaterThan(0);
+      const inList = swipes.filter((c) => !!swipeAround(browse, c.node) && !!enclosing(c.node, isMap));
+      expect(inList.length, `the ${kind} rows of the file list swipe the shared row hook's swipeFor(…, "${kind}") inside the list's map — ${browse.where}`).toBeGreaterThan(0);
     }
   });
 
@@ -149,9 +152,9 @@ describe("a row with an action can be swiped", () => {
     for (const file of ["screens/RecentScreen.tsx", "BookmarksScreen.tsx"]) {
       const screen = M(file);
       const rows = screen.elementsOf("SwipeRow");
-      expect(rows.length, `${file}: the rows are not swipeable`).toBeGreaterThan(0);
+      expect(rows.length, `the rows of ${file} are swipeable — ${screen.where}`).toBeGreaterThan(0);
       const viaHook = hookFieldCalls(screen, "useFileRowSheet", "swipeFor").filter((c) => c.args.length === 2 && rows.some((r) => r.node.pos <= c.node.pos && c.node.end <= r.node.end));
-      expect(viaHook.length, `${file}: the swipe is not the shared row grammar`).toBeGreaterThan(0);
+      expect(viaHook.length, `the swipe of ${file} is the shared row hook's swipeFor(target, kind) — ${rows[0].where}`).toBeGreaterThan(0);
     }
   });
 
@@ -160,53 +163,59 @@ describe("a row with an action can be swiped", () => {
     // would have been a second definition of what the row can do rather than a
     // second route to the first. Now both come from `rowActions`.
     const tasks = M("screens/TasksScreen.tsx");
-    expect(tasks.calls("useTaskRowActions")).toBe(true);
+    expect(tasks.calls("useTaskRowActions"), `the tasks tab takes its rows' actions from useTaskRowActions — ${tasks.where}`).toBe(true);
     // The two lists of "All" (database tasks, note tasks): a map whose rows
     // swipe the `swipe` part of their sheet's list — the hook's swipe list.
     // Until 24.10. it took the whole list — six slots, wider than the row,
     // which pushed the row off the screen with nothing left to swipe back
     // (TestFlight, build 139).
     const swipeCalls = hookFieldCalls(tasks, "useTaskRowActions", "swipeActions");
-    const lists = tasks.callsOf("map").filter((m) => swipeCalls.some((c) => m.node.pos <= c.node.pos && c.node.end <= m.node.end && !!swipeAround(c.node)));
-    expect(lists.length, "the database task and the note task rows are not swipeable").toBeGreaterThanOrEqual(2);
+    const lists = tasks.callsOf("map").filter((m) =>
+      swipeCalls.some((c) => {
+        const row = swipeAround(tasks, c.node);
+        return m.node.pos <= c.node.pos && c.node.end <= m.node.end && !!row && actionsOf(row) === c.node;
+      }),
+    );
+    expect(lists.length, `the database task and the note task rows each swipe the hook's swipeActions inside their map — ${tasks.where}`).toBeGreaterThanOrEqual(2);
     // No row swipes its whole sheet: every swipe row of the screen is handed a swipe list.
-    const whole = tasks.elementsOf("SwipeRow").filter((r) => { const a = actionsOf(r.node); return !a || !isSwipeList(tasks, a); });
-    expect(whole.map((r) => `${r.rel}:${r.line}`), "a task row swipes its whole sheet").toEqual([]);
+    const whole = tasks.elementsOf("SwipeRow").filter((r) => { const a = actionsOf(r); return !a || !isSwipeList(tasks, a); });
+    expect(whole.map((r) => `${r.where}: ${actionsOf(r) ? sub(tasks, actionsOf(r)!).text.slice(0, 80) : "no actions"}`), "a task row swipes the swipe part of its sheet's list, never the whole sheet").toEqual([]);
     // One definition: both lists come from `taskRowActions`, the swipe keeps
     // what is marked `swipe`, the sheet is the whole list plus "open" — in
     // the hook every task list of the phone reads (E1, 2026-10-24).
     const kit = M("components/useTaskRowActions.tsx", true);
     // What the hook hands out as `swipeActions` (its contract), whatever the local is called.
     const swipeDef = kit.returned("swipeActions")[0];
-    expect(swipeDef, "the hook hands out a swipe list").toBeTruthy();
-    expect(swipeDef!.calls("taskRowActions")).toBe(true);
-    expect(isSwipeList(kit, swipeDef!.roots[0].node, 0)).toBe(true);
+    expect(swipeDef, `the hook hands out a swipe list as swipeActions — ${kit.where}`).toBeTruthy();
+    expect(swipeDef!.calls("taskRowActions"), `the hook's swipe list is built on taskRowActions — ${swipeDef!.where}`).toBe(true);
+    expect(isSwipeList(kit, swipeDef!.roots[0].node, 0), `the hook's swipe list keeps only what is marked swipe — ${swipeDef!.where}`).toBe(true);
     // The sheet spreads the WHOLE row list (a local built on taskRowActions) after "open".
-    const wholeLists = kit.declarations().filter((d) => d.name !== "swipeActions" && d.init.calls("taskRowActions") && !isSwipeList(kit, d.init.roots[0].node, 0)).map((d) => d.name);
+    const swipeNode = swipeDef!.roots[0].node;
+    const wholeLists = kit.declarations().filter((d) => d.init.roots[0].node !== swipeNode && d.init.calls("taskRowActions") && !isSwipeList(kit, d.init.roots[0].node, 0)).map((d) => d.name);
     const sheetSpreads = kit.elementsOf("RowActionSheet").flatMap((e) => {
       const a = e.attr("actions")?.initializer;
       const expr = a && ts.isJsxExpression(a) ? a.expression : undefined;
       return expr && ts.isArrayLiteralExpression(expr) ? expr.elements.filter(ts.isSpreadElement) : [];
     });
-    expect(sheetSpreads.some((sp) => wholeLists.some((w) => sub(kit, sp).calls(w)))).toBe(true);
+    expect(sheetSpreads.some((sp) => wholeLists.some((w) => sub(kit, sp).calls(w))), `the row sheet spreads the whole list built on taskRowActions — ${kit.where}`).toBe(true);
   });
 
   it("covers a task under Today → Due, with the tasks tab's own list (E1)", () => {
     const today = M("screens/TodayScreen.tsx");
-    expect(today.calls("useTaskRowActions")).toBe(true);
-    const row = today.elementsWith({ "data-testid": "today-task-row" })[0];
-    expect(row, "the Due row is gone").toBeTruthy();
-    const swipe = swipeAround(row.node);
-    expect(swipe, "the Due row is not swipeable").toBeTruthy();
-    // It swipes the hook's swipe list, for the caps the hook computes for the row.
-    const call = hookFieldCalls(today, "useTaskRowActions", "swipeActions").find((c) => swipe!.pos <= c.node.pos && c.node.end <= swipe!.end);
-    expect(call, "the Due row swipes another list").toBeTruthy();
+    expect(today.calls("useTaskRowActions"), `Today takes its Due rows' actions from useTaskRowActions — ${today.where}`).toBe(true);
+    const row = today.element({ "data-testid": "today-task-row" });
+    const swipe = swipeAround(today, row.node);
+    expect(swipe, `the Due row stands in a SwipeRow — ${row.where}`).toBeTruthy();
+    // Its SwipeRow's actions ARE the hook's swipe list, for the caps the hook computes for the row.
+    const acts = actionsOf(swipe!);
+    const call = hookFieldCalls(today, "useTaskRowActions", "swipeActions").find((c) => c.node === acts);
+    expect(call, `the Due row's SwipeRow swipes the hook's swipeActions(…) — ${swipe!.where}`).toBeTruthy();
     const arg = call!.args[0];
     const caps = hookFieldCalls(today, "useTaskRowActions", "capsOf");
-    const fromCaps = ts.isIdentifier(arg)
+    const fromCaps = !!arg && (ts.isIdentifier(arg)
       ? today.declarations().some((d) => d.name === arg.text && caps.some((c) => d.init.roots[0].node === c.node))
-      : caps.some((c) => c.node === arg);
-    expect(fromCaps).toBe(true);
+      : caps.some((c) => c.node === arg));
+    expect(fromCaps, `the Due row's swipe list is built from the hook's capsOf(row) — ${call!.where}`).toBe(true);
   });
 
   it("hands every swipe row a swipe list, never a whole sheet", () => {
@@ -215,16 +224,18 @@ describe("a row with an action can be swiped", () => {
     // The conversation row builds its list for the swipe alone: the only
     // capability it hands over is deleting the whole conversation.
     let seen = 0;
+    const bad: string[] = [];
     // The home screen's full lists (E8, 2026-10-24) swipe their rows like the file list.
     for (const file of ["screens/TasksScreen.tsx", "screens/TodayScreen.tsx", "screens/BrowseScreen.tsx", "screens/JournalScreen.tsx", "screens/MailListScreen.tsx", "screens/RecentScreen.tsx", "BookmarksScreen.tsx"]) {
       const screen = M(file, true);
       for (const row of screen.elementsOf("SwipeRow")) {
-        const acts = actionsOf(row.node);
+        const acts = actionsOf(row);
         seen++;
-        expect(!!acts && isSwipeList(screen, acts), `${file}:${row.line}: a swipe row takes an unfiltered list: ${acts?.getText().slice(0, 80)}`).toBe(true);
+        if (!acts || !isSwipeList(screen, acts)) bad.push(`${row.where}: ${acts ? sub(screen, acts).text.slice(0, 80) : "no actions"}`);
       }
     }
-    expect(seen, "the swipe rows were not found").toBeGreaterThanOrEqual(12);
+    expect(bad, "every swipe row takes a swipe list (filtered for swipe, picked by name, or built for the swipe), never a whole sheet").toEqual([]);
+    expect(seen, "the swipe rows of the seven list screens are found (at least twelve)").toBeGreaterThanOrEqual(12);
   });
 
   it("keeps the destructive action last and within three slots", async () => {
