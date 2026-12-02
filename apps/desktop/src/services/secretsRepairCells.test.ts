@@ -249,6 +249,10 @@ function expectedVersion(old: Old, fresh: New, known: number): { rev: number; de
   const sameAtB = fresh === "same password" && !afterLoss;
   if (sameAtB) return { rev: 5, device: "N3" };
   if (settledValue && !tombAtB) return old === "received" ? { rev: 3, device: "N2" } : { rev: 1, device: "D" };
+  // Above a tombstone of another device the slot's password, not typed in the save that repairs it, goes
+  // out one revision above that tombstone (revision 6), not above the floor of the old name — the
+  // revision a password a device on 0.9.0 sends there reaches as well (eleventh round, "M3").
+  if (fresh === "foreign tombstone") return { rev: 6 + 1, device: "D" };
   return { rev: known + 1, device: "D" };
 }
 /**
@@ -691,6 +695,49 @@ for (const kind of ["calendar", "mail"] as const) {
       d.slots.set("x", "P8");
       const out = await exportOnly(d);
       expect(out.entries[idOf(kind, b)], "above revision 3, known under a").toMatchObject({ secret: { pass: "P8" }, entryRev: 4 });
+    });
+
+    it("a listed slot meets a tombstone of another device while the floor of its repair is above it: the unchanged password goes out one revision above the tombstone and what was seen there, as on main; typed since, above the floor (eleventh round, \"M3\")", async () => {
+      const { d, x } = await setUp(kind, "typed, saw a newer one", "other password");
+      const b = { ...x, at: "b" as At };
+      await round(d);
+      await round(d);
+      expect(d.slots.get("x"), "typed here: kept against Q").toBe("P1");
+      const seen = doc.entries[idOf(kind, b)]!;
+      expect(seen, "the document keeps the other password under b").toMatchObject({ secret: { pass: "Q" }, entryRev: 5 });
+      // A device on 0.9.0 repaired away from b: the tombstone of an absence, one above what it knew there,
+      // below the floor this device carried from a (revision 9).
+      put(kind, b, { rev: 6, device: "V" });
+      await round(d);
+      expect(d.slots.get("x"), "a tombstone empties no listed slot").toBe("P1");
+      const out = await exportOnly(d);
+      expect(out.entries[idOf(kind, b)], "one above the tombstone, not above the floor").toMatchObject({ secret: { pass: "P1" }, entryRev: 7, deviceId: "D" });
+      await round(d);
+      d.slots.set("x", "P8");
+      expect((await exportOnly(d)).entries[idOf(kind, b)], "typed since: above the floor of a").toMatchObject({ secret: { pass: "P8" }, entryRev: 10, deviceId: "D" });
+    });
+
+    it("a listed slot meets a tombstone of another device, then a newer password it does not take: its own goes out above that one, as on main (eleventh round, \"M3\")", async () => {
+      for (const main of [false, true]) {
+        onMain = main;
+        try {
+          clock = 0;
+          doc = { format: "plainva-secrets", version: 1, bundleRev: 0, updatedAt: now(), entries: {} };
+          const x: Row = { id: "x", user: "cora@example.com", at: "a" };
+          const d: Device = { kind, rows: [{ ...x }], slots: new Map(), keyring: new Map(), meta: null };
+          d.slots.set("x", "P1");
+          await round(d);
+          // A device on 0.9.0 left a; another device typed Q2 above that, which this device does not take.
+          put(kind, x, { rev: 6, device: "V" });
+          await importOnly(d, idOf(kind, x));
+          put(kind, x, { rev: 8, device: "N5", pass: "Q2" });
+          await importOnly(d, idOf(kind, x));
+          expect(d.slots.get("x"), `${main ? "main" : "here"}: typed here, kept`).toBe("P1");
+          expect((await exportOnly(d)).entries[idOf(kind, x)], `${main ? "main" : "here"}: above the revision seen`).toMatchObject({ secret: { pass: "P1" }, entryRev: 9, deviceId: "D" });
+        } finally {
+          onMain = false;
+        }
+      }
     });
 
     it("received with no version to carry, offline after the repair, then typed: the password goes out above the revision seen under the new name (eighth review round, M3)", async () => {

@@ -55,7 +55,7 @@ devices that never saw each other — the merge keeps.
 
 | Kind | Written by | Revision | Time |
 |---|---|---|---|
-| Value (a password) | the device whose slot holds it, at its next round | one above all it knows of the name, and above every revision its slot knew under a name it had before a repair (`floors`) | that round |
+| Value (a password) | the device whose slot holds it, at its next round | one above all it knows of the name, and above every revision its slot knew under a name it had before a repair (`floors`); above a tombstone of another device, the password the slot held when it met that tombstone and has not changed since goes one above the tombstone and what the device saw under the name, not above the floor (see "Above a tombstone of another device") | that round |
 | Removal tombstone | "Remove account" on an updated device | one above all the device knew of the name when the account was removed (the revisions it saw and did not take, and the floor of a repair, included) | when the device registered the act |
 | Taking-back tombstone | an updated device whose account was removed (on it, or elsewhere and brought by the profile), for an entry it wrote for that account itself (by its device id, above a tombstone too) or carried to a new name by a repair (`moved`) — under the account's name and under every earlier address of the same user that no account on it has any more; never for an entry it only received | one above its value | that round |
 | Absence tombstone of an older device | 0.9.0 (current types) and 0.8.7 (old types), when an account is missing from their list | one above their record | that round |
@@ -68,12 +68,72 @@ therefore never infers anything from a tombstone's origin.
 There is no "held" tombstone any more: a tombstone for an account still on a
 device never keeps that device's password back (statement 4).
 
+### Above a tombstone of another device
+
+A tombstone of another device for an account still listed here empties
+nothing (the rule of 25.11.): the password the slot holds goes out above it
+as this device's own. When that is the password the slot held when it met
+the tombstone — found in the listed slot by an import (`slotMark`), or
+brought onto the name unchanged by a repair (`keptMark`) — and it has not
+changed since, it goes out one revision above the tombstone and above what
+the device saw under that name and did not take, as on `main`; not above
+the floor of another name. A password typed since, or typed in the save
+that repaired the account onto the name, goes out above the floor as well
+(rule R). Removal tombstones and absence tombstones look the same in the
+document, so the rule is the same for both.
+
+Why (search seed 106922, "M3" of the review rounds; the maintainer decided
+on 2026-12-01 that it is fixed, not a named limit): a device on 0.9.0 writes
+the tombstone of an absence under the name an account leaves at every
+repair. With the floor, every updated device listing the account sent its
+password one revision above the floor at each repair away and back — above
+the revision a device away during both repairs comes back with. A password
+typed on that device while it was away gave way to an older one, where on
+`main` it ties and its later time wins. On `main` the device away keeps its
+password exactly when the revision it comes back with reaches the highest
+one the others wrote meanwhile; where it lies below (a fleet in which the
+others wrote more, "the part main shares" below), it loses it on `main` as
+well, and here too. Fixed cases: "M3" in
+`apps/desktop/src/services/secretsRemovalCases.test.ts`, with and without a
+device on 0.9.0, D2's key kept or lost, calendar and mailbox, against
+`main`; "the part main shares" ends as on `main`.
+
+The revision alone does not reach the rest of the situation. Where the
+others wrote more than the device away comes back with (two repairs away
+and back, or a fleet whose devices sent more), `main` does not win the
+document either: the device away keeps its password on `main` because `main`
+counts every password after a repair as typed there and takes nothing under
+the new name. This branch carries "received" over a repair ("received
+belongs to the slot"), and a password typed over a received one keeps
+following a change made elsewhere. So a password typed over one whose
+"received" only a repair carried here (`carriedReceived`, with the mark of
+what the sync last left in the slot — the carried password, or one taken
+there since) is typed here, as on `main`: it does not follow a change made
+elsewhere. The slot still follows while nothing is typed over it, which
+`main` does not. The mark is not set where the record under the old name is
+a tombstone of another device (a device on 0.9.0 that repaired first): on
+`main` that tombstone emptied the slot, which received its password anew
+under the new name and follows a change made elsewhere after a password
+typed over it (search seeds 101637 and 103443; fixed case "a slot under a
+name a device on 0.9.0 left a tombstone of an absence under"). After a lost key such a slot is typed here too
+(`baselineAfterLoss`): a password typed between the loss and the next round
+cannot be told from the one held, and on `main` it stays. The cost, the
+same as on `main`: with nothing typed after the loss, a password typed later
+on another device no longer reaches that slot. The fixed case "the whole
+situation" in `secretsRemovalCases.test.ts` runs a device on 0.9.0 at each
+place of the fleet, two of them, one on 0.8.7 beside, one or two repairs
+away and back, the password typed before, between and after them, over a
+password typed or only received there, with no key lost, the key of the
+device away or of another device lost, calendar and mailbox, each against
+`main`: no device and not the document ends without the password where
+`main` has it.
+
 ## What each act writes
 
 | Act on a device | Its own slot | What the device writes into the document |
 |---|---|---|
 | A password is typed (or changes) | holds the password | a value, at its next round |
-| "Remove account" | row and slot go, in the same line as the secrets rounds (`retireSecret`), and only once the removal is written for the secrets sync (`removeAfterSecretsNote`): a removal whose note cannot be written — the code that writes it did not load, the store refused — does not happen, and the dialog says so. The note counts once the account is gone (ninth round, M1): it is written as pending, and a removal that fails after it (the store refuses the list of mailboxes, the index refuses to delete the calendar account) takes it back; one a crash cut off is decided by the next export on a whole list — the account still listed was never removed, and the note goes without a tombstone. Both shells delete the account before its sign-in, so a failed removal keeps account and password (H5) | a removal tombstone under the current name, and under the old name a device up to 0.8.7 holds it by when this device knows that name for this account and no other account here can mean it; if it knows nothing of the name, nothing yet (the removal is noted, see below); and taking-back tombstones for what it published under an earlier address |
+| "Remove account" | row and slot go, in the same line as the secrets rounds (`retireSecret`), and only once the removal is written for the secrets sync (`removeAfterSecretsNote`): a removal whose note cannot be written — the code that writes it did not load, the store refused — does not happen, and the dialog says so. The note counts once the account is gone (ninth round, M1): it is written as pending, and a removal that fails after it (the store refuses the list of mailboxes, the index refuses to delete the calendar account) takes it back; one a crash cut off is decided by the next export on a whole list: an account listed under the name counts as never removed, and the note goes without a tombstone — also when that account is one added again, or a second account of that user at that server (named limit: after such a crash the removed account's password is not tombstoned, where a removal that ran through tombstones it under a name listed again with an empty slot). Both shells delete the account before its sign-in, so a failed removal keeps account and password (H5); a crash between the two leaves the sign-in in the keychain under the id of an account that no longer exists, on the desktop and on the phone alike (named limit: no account lists it, so the sync never sends it) | a removal tombstone under the current name, and under the old name a device up to 0.8.7 holds it by when this device knows that name for this account and no other account here can mean it; if it knows nothing of the name, nothing yet (the removal is noted, see below); and taking-back tombstones for what it published under an earlier address |
 | "Sign out on this device", or removing the stored password in Settings › Stored access for a vault still in use | the slot keeps the sign-out mark | nothing |
 | An address repaired (same row, another server; here or by the profile) | unchanged | the password under the new name, with what the slot knew under the old one (see "A repair changes the name"); nothing under the old one — a repair made on 0.9.0 before the update gets that version's tombstone under the old one (see "Across an update") |
 | Two rows merged or folded | the kept row keeps its slot | nothing |
@@ -94,7 +154,14 @@ record of the secrets sync). Three things go along, each by its own rule:
   open removal of another account there (below) — unless the slot holds another password than the one
   the sync last left in it: that one was typed in the save that repaired it,
   and is typed here, as on `main`, which carried nothing (rule R, fifth and
-  sixth review round; "R4edit", "Rtomb", "Rloss"). Received needs a proof
+  sixth review round; "R4edit", "Rtomb", "Rloss") — except onto the name of
+  an account removed in the same gap whose password this device had received
+  there: there it keeps that name's mark and follows a change made elsewhere,
+  as on `main`, where "received" is the name's (eleventh round: without it a
+  password typed later on another device reached every device but this one,
+  where `main` gives it to all). A password typed later over one whose
+  "received" a repair carried is typed here, as on `main`
+  (`carriedReceived`, see "Above a tombstone of another device"). Received needs a proof
   (seventh and eighth round): a mark of what the sync itself put into the
   slot or sent from it, made with a key this device still has — the
   password it confirmed, sent or took in (`hash` of a settled record), the
@@ -117,7 +184,9 @@ record of the secrets sync). Three things go along, each by its own rule:
 - **The floor**: every revision the slot knew under the old name (its entry,
   the revisions it saw there and did not take). A password typed after the
   repair, or a removal, goes out above it and above all the device knows of
-  the new name (`floors`).
+  the new name (`floors`). Not a password the slot brings unchanged onto a
+  tombstone of another device: it goes out one revision above that
+  tombstone (`keptMark`, "Above a tombstone of another device" below).
 - **The version** (revision, time, device) of the entry the slot holds goes
   along only from a settled password: not a tombstone, not a record of a
   lost key, not held, not waiting to be confirmed. It goes nowhere the new
@@ -134,12 +203,21 @@ record of the secrets sync). Three things go along, each by its own rule:
   every revision seen there. What is typed here goes out as a new value
   above the floor, after the import decided it ("M1loss").
 
-A removal takes from a name only what this device knew of the REMOVED
-account there (ninth round, rule 1: received belongs to the slot). Once per
-removal (`retired`: "Remove account" here, or the profile took the account
-away), in the first round that finds its note and before anything else of
-that round, the mark of having received the removed account's password under
-its name goes (`beginRemovedNames`, the note keeps `begun`). Nothing else is
+A removal takes the mark of having received the password under its name —
+and only when no account listed on this device holds a password there any
+more (ninth round, rule 1: received belongs to the slot; tenth round, S1).
+Once per removal (`retired`: "Remove account" here, or the profile took the
+account away), in the first round that finds its note on a whole list of its
+kind and before anything else of that round, the mark goes
+(`beginRemovedNames`, the note keeps `begun`). A second account of that user
+at that server still listed with its password (the twin), or an account added
+again whose password was typed here, keeps the mark and follows a change made
+elsewhere, as on `main` (tenth round, S1 and H2: a password typed later on
+another device reaches it). Kept with no such account left, the mark would
+go with an account added again under the name and repaired onto another one
+before its password came (`carryRepairedKnowledge`), and a password typed on
+it after a lost key would give way to an older one (search seed 100655;
+`main` carries nothing over a repair). Nothing else is
 taken, then or later: what an import writes under the name afterwards — a
 new account's password taken on a list that was not whole yet — is the new
 account's, and an account repaired onto the name keeps its slot's own mark
@@ -156,14 +234,23 @@ connected anew, an account repaired onto the name, and every slot on a
 record a version without notes wrote — stays empty (`markNewEmptySlots`, S3):
 the record of the name says the slot holds nothing, so the import does not
 fill it from the document, and a newer password from elsewhere still reaches
-it. Only a
+it. Not while another account listed here holds a password under the name
+(tenth round, rule 3): the record is then that slot's, and the mark of no
+password would make its unchanged password a change — a new revision of this
+device for nothing, which put the name above a password typed meanwhile on a
+device that had not seen it (a second account of that user at that server,
+connected on every device: on `main` the password typed later reached every
+device, here none). The new slot stays empty, as on `main`, until a password
+under the name changes. Only a
 slot the sync knew under that name (its note), on a whole list, is filled
 again when it was emptied outside the port — and only such a slot takes the
 password of the version it knew after a lost key (round twelve), on a record
 this version wrote; on one of a version without notes, as that version did.
 A password typed here over one received keeps following a change made
 elsewhere under the same name, as in every version since 0.8.7; a repair
-carries it as typed (`typedOver`). Fixed cases: "a name
+carries it as typed (`typedOver`). Not over one whose "received" only a
+repair carried here (`carriedReceived`): that one is typed here, as on
+`main` ("Above a tombstone of another device", eleventh round). Fixed cases: "a name
 with a removal open begins anew" and "received belongs to the slot" in
 `apps/desktop/src/services/secretsRemovalCases.test.ts`; each runs the same
 steps a second time on the port of `main` and fails where a device ends
@@ -190,10 +277,10 @@ revision the new name had seen (`heldRev`).
 | Old name (the record this device had) ↓ / new name → | nothing | the slot's password | another password | tombstone of another device | this device's removal (open or confirmed) |
 |---|---|---|---|---|---|
 | nothing (listed, nothing in any round) | typed; nothing else; a new value | typed; that record's version | typed; above all known | typed; above the tombstone | typed; above its tombstone, the removal ends |
-| a password received | received; old version; floor | received; that record's version; floor | received; old version, the other one counts as seen; floor | received; above the tombstone and the floor | received; above its tombstone and the floor, the removal ends |
-| a password typed here | typed; old version; floor | typed; that record's version; floor | typed; old version, the other one counts as seen; floor | typed; above the tombstone and the floor | typed; above its tombstone and the floor, the removal ends |
-| a record of a lost key (or held, or waiting to be confirmed) | as it was; floor; received: waits for the document, typed: a new value above it | as it was; floor; received: waits for the document, typed: above all known | as it was; floor; received: waits for the document, typed: above all known | as it was; above the tombstone and the floor | as it was; above its tombstone and the floor |
-| a tombstone of another device (the account was still here) | as it was; floor; received: waits for the document, typed: a new value above it | as it was; that record's version | as it was; floor; received: waits for the document, typed: above all known | as it was; above the tombstone and the floor | as it was; above its tombstone and the floor |
+| a password received | received; old version; floor | received; that record's version; floor | received; old version, the other one counts as seen; floor | received; above the tombstone, not the floor; typed in the save: above the floor too | received; above its tombstone and the floor, the removal ends |
+| a password typed here | typed; old version; floor | typed; that record's version; floor | typed; old version, the other one counts as seen; floor | typed; above the tombstone, not the floor; typed in the save: above the floor too | typed; above its tombstone and the floor, the removal ends |
+| a record of a lost key (or held, or waiting to be confirmed) | as it was; floor; received: waits for the document, typed: a new value above it | as it was; floor; received: waits for the document, typed: above all known | as it was; floor; received: waits for the document, typed: above all known | as it was; received, proven by the document: above the tombstone, not the floor; otherwise above the floor too | as it was; above its tombstone and the floor |
+| a tombstone of another device (the account was still here) | as it was; floor; received: waits for the document, typed: a new value above it | as it was; that record's version | as it was; floor; received: waits for the document, typed: above all known | as it was; above the tombstone, not the floor; typed in the save: above the floor too | as it was; above its tombstone and the floor |
 | this device's removal (the account came back) | typed; floor; a new value above it | typed; that record's version | typed; above all known | typed; above the tombstone and the floor | typed; above its tombstone and the floor |
 
 "Received" means the slot follows a newer password from another device under
@@ -541,17 +628,6 @@ Each stands with its steps as a fixed case in
   repair carries it, it counts as typed (`typedOver`), so N1 keeps P4 when
   N2 types P5 after the next repair. `main` ends with P4 too (it carries
   nothing over a repair, so every password there counts as typed after one).
-- Two devices that each lost the key of their marks, in one search seed
-  (106922, ninth round): D3 types b13, loses its key, repairs b away and
-  back in one gap, typing b14 in between; D2 lost its key twice and gets the
-  repairs through the profile. On D3 the two repairs cancel out, and the
-  port sees a lost key and b14 under an unchanged name: the baseline of
-  round twelve takes b14 as unchanged, and because b13 was typed over a
-  received password the slot still follows (`typedOver`). D2 can prove
-  nothing after its losses and sends its older b6 as its own above all it
-  knew (the limit "A repair after a lost key" above). D3 then takes b6 over
-  b14; on `main` D3 keeps b14. Two named limits in a row, both need a lost
-  key on two devices.
 
 ## Checks that decide nothing on their own
 
@@ -611,14 +687,12 @@ mutation of that round has a case in
   that name is what the export writes above (`previous.entryRev`,
   `previous.heldRev`); the floor adds the old name's revisions, which the
   record does not have.
-- **`markNewEmptySlots` in the import.** Every import runs in a round whose
-  export ran the same marking a moment before on the same list; the import
-  marks again only so it does not hang on that order.
 - **The note of the slot in the refill of a slot emptied outside the port**
-  (`meta.slotNames?.[here.slot] === logicalId`). A slot without that note on a
-  whole list is new to the name, and `markNewEmptySlots` has given its record
-  the mark of no password, so the refill's own test of the record fails
-  first; on a list not whole the refill is not reached (`ready`).
+  (`meta.slotNames?.[here.slot] === logicalId`, mutation `emptiedAnySlot`,
+  tenth round). `noteSlotNames` runs earlier in the same import and notes
+  every slot of a whole list under the name it is listed under now; on a
+  whole list the condition is always true there, and on a list not whole the
+  refill is not reached (`ready`).
 
 One choice no test can tell either: **an absence tombstone never goes above
 a revision seen and held** (`heldRev`, H1 of the fifth review round); it goes
@@ -653,18 +727,17 @@ same revision in the same state.
 ## Findings outside these rules
 
 - **A password typed on a device that lagged yields to a higher revision it
-  never saw (review 2026-11-26, fourth round, M3; open decision).** A value
+  never saw (review 2026-11-26, fourth round, M3; on `main` in every version
+  since 0.8.7, not a decision of this branch).** A value
   goes out one revision above all its device knew; a device that missed P2
   and P3 and types NEW writes it at revision 2, and P3 at revision 3 wins
   everywhere, on the device that typed NEW too. Every version since 0.8.7
   decides so under one name ("R4editCtl"). Typed in the save that repairs the
   address, NEW is typed here and stays on that device, as on 0.9.0 (rule R,
-  "R4edit"); the other devices keep P3. Two ways the case without a repair
-  could go, for a decision: (b) a value typed here goes out above every
-  revision the document holds, so the lagging device's NEW beats a P3 it
-  never saw, everywhere; (c) a slot that goes out changed is typed here from
-  then on, so the device that typed NEW keeps it and the others keep P3, as
-  in the case with a repair. Fixed cases in
+  "R4edit"); the other devices keep P3. The same holds for a device away
+  while an account is repaired away and back, where the others wrote more
+  than it comes back with ("the part main shares" of "M3", see "Above a
+  tombstone of another device"): it ends as on `main`. Fixed cases in
   `apps/desktop/src/services/secretsRemovalCases.test.ts`.
 - **Two accounts with one name on a device (on `main` as well).** Two rows of
   one mailbox under different ids — connected twice, or a user changed on
@@ -686,7 +759,15 @@ same revision in the same state.
   under the old name for updated devices; the case stands as a fixed case
   with today's outcome in `apps/desktop/src/services/secretsRemovalSearch.test.ts`.
 - **The name taken again while a device lags on the profile (ninth round;
-  open decision).** Steps: an account X with password P1 on three devices;
+  a named limit, decided by the maintainer on 2026-12-01: no way below is
+  built).** In short: an account created again without a password gets the
+  old password on the other devices and keeps it until someone types a new
+  one, where on `main` it stays empty; a new password typed on a device set
+  up fresh, before its first round, does not arrive on the other devices,
+  where on `main` it does; typed on a device that already took part, it
+  arrives everywhere. The limit is exactly that wide: a case of the search
+  counted here is shown by a switch that takes away its cause, and anything
+  wider is a fault, not this limit. Steps: an account X with password P1 on three devices;
   N1 removes X and, in the same gap, adds an account of that user at that
   server (or repairs another one onto it); D2's profile brings both, D3's
   not yet. D3 still lists X, so the removal tombstone does not empty its slot
@@ -697,30 +778,44 @@ same revision in the same state.
   so the case does not arise there — at the price the rule of 25.11. was
   made against (a listed account emptied by another device's tombstone). The
   device cannot tell D3's entry from a password typed on D3 for the new
-  account. Ways it could go, for a decision: (a) a tombstone that marks an
+  account. What follows (probe SPLIT of the tenth review round,
+  `how=lagRepublish`): with nothing typed later, N1 and D2 end with P1 for
+  the new account, where on `main` it stays empty; a password typed for it on
+  a new device before that device's first round stays on that device alone,
+  and the document keeps P1, where on `main` it reaches every device; one typed on a
+  device that already took part arrives everywhere. Ways that were
+  considered and are not built: (a) a tombstone that marks an
   act of the person ("removed on purpose") empties the slot of a device
   still listing the account when that slot holds no password typed there
   since; (b) a name taken again in the gap of a removal begins anew on every
   device whose profile brings both changes: it takes nothing published above
   that tombstone until a password is typed for it somewhere. The search of
   the ninth round finds the class where a device's profile lags or comes
-  before the remover's round. Fixed case with today's outcome
-  ("LagRepublishNewName") in `apps/desktop/src/services/secretsRemovalCases.test.ts`.
+  before the remover's round. Fixed cases with today's outcome
+  ("LagRepublishNewName", with a password typed later on a new device and on
+  one that took part, each against `main`) in
+  `apps/desktop/src/services/secretsRemovalCases.test.ts`.
   The search of the tenth round finds a variant where the republish is a
   carry (seed 302422): D0 holds a password it typed after a lost key; in the
-  round after another device repaired the account onto a name, D0 carries
-  it there above the floor of the old name (revision 3,
-  `carryRepairedKnowledge`). In the same gap the remover, whose calendar
-  list was not whole, knew revision 1 of that name, removed the account and
-  added it again with a typed password, which went out at revision 2. The
-  higher revision wins; the remover keeps its typed password beside it
-  (`local-secret-conflict`: the open decision M3 above), and the devices that
-  only received get the removed account's password for the new one. On
-  `main` the carry has no floor, so it goes out at revision 2 and the new
-  password, at revision 3, wins.
+  round after another device repaired the account onto a name whose removal
+  D0 had noted, D0 carries it there through the branch for a name with a
+  removal open (`carryRepairedKnowledge`, `removalNoted`), above a floor of
+  the old name's and the name's own revisions (revision 3). In the same gap
+  the remover, whose calendar list was not whole, knew revision 1 of that
+  name, removed the account and added it again with a typed password, which
+  went out at revision 2. The higher revision wins; the remover keeps its
+  typed password beside it (`local-secret-conflict`: the case on `main`
+  above), and the devices that only received get the removed account's
+  password for the new one. The floor does not decide it (review of the
+  tenth round): without it the two entries meet at one revision, and D0's
+  clock, three hours ahead, wins the tie. On `main` the same seed ends with
+  no finding (search of the eleventh round, run on the port of `main`).
 
 - **An account connected at an earlier address of a removed account (ninth
-  round; open decision).** Steps: an account N at server A with password P
+  round; a named limit, decided by the maintainer on 2026-12-01: no way below
+  is built).** In short: an account connected again without a password gets,
+  on another device, the password that last held there; on `main` it stays
+  empty. Steps: an account N at server A with password P
   typed on D0; N repaired to server B (the entry under A stays in the
   document — a repair infers no removal, decision of 25.11.); then N removed,
   and in the same gap an account of the same user connected at A (on the
@@ -731,10 +826,11 @@ same revision in the same state.
   once an account here has it (`address-changed-here`). On `main` the repair
   writes an absence tombstone under A, so the case does not arise there. The
   search of the ninth round finds 11 seeds of this class without another
-  limit. Ways it could go, for a decision: (a) the take-back of a removal
+  limit. Ways that were considered and are not built: (a) the take-back of a removal
   also covers an earlier address where the only account is one new and
   empty for that name (connected after the removal); a device whose profile
   brought the new account first and took P keeps it under the rule of 25.11.
   above; (b) as now: same user, same server, so probably the same password —
-  the account reads it. Fixed case with today's outcome ("EarlierAddress") in
+  the account reads it. Fixed cases with today's outcome ("EarlierAddress",
+  and the same steps on `main`) in
   `apps/desktop/src/services/secretsRemovalCases.test.ts`.

@@ -143,6 +143,15 @@ export interface SecretsPortMeta {
        */
       slotMark?: string;
       /**
+       * A tombstone of another device under the name a slot was repaired
+       * onto, the slot bringing a password it had not typed in that save: the
+       * mark of that password (`carryRepairedKnowledge`). Unlike `slotMark`
+       * it says nothing about having received it; it only lets the export
+       * send that password above this tombstone as it sends one the
+       * tombstone found in a listed slot (eleventh round, "M3").
+       */
+      keptMark?: string;
+      /**
        * A password typed here over one this device had received: under the
        * same name it still follows a change made elsewhere, as in every
        * version since 0.8.7; a repair carries it as typed here (review
@@ -217,6 +226,19 @@ export interface SecretsPortMeta {
    */
   floors?: Record<string, number>;
   /**
+   * Names whose mark of having received the slot's password (`imported`) a
+   * repair carried there (`carryRepairedKnowledge`), with the mark of the
+   * password the sync last left in the slot (carried, or taken there since).
+   * The slot follows a newer password from elsewhere there, as received; a
+   * password typed over it is typed here, as on `main`, which counts every
+   * password after a repair as typed there and takes none under the new name
+   * (eleventh round, "M3"). Not set where the record under the old name is a
+   * tombstone of another device: on `main` that tombstone emptied the slot,
+   * and the slot received its password anew under the new name. It goes with
+   * the mark of having received, and a later repair sets it anew.
+   */
+  carriedReceived?: Record<string, string>;
+  /**
    * Set by the first export of a version that writes every removal as a note
    * (`retired`), once it compared the lists of every kind. A record without it
    * was last written by a version that told a removal by comparing lists —
@@ -255,11 +277,12 @@ export type RetiredBinding = SecretBinding & {
    */
   pending?: true;
   /**
-   * What this device knew of the removed account under its name — its mark
-   * of having received the password there — is gone (`beginRemovedNames`).
-   * Done once per removal, in the first round that finds the note: what an
-   * import writes for a new account under the name afterwards is that
-   * account's, and stays (review 2026-11-30, ninth round, rule 1).
+   * The mark of having received the password under the removed account's
+   * name was decided (`beginRemovedNames`): gone, unless an account still
+   * listed here holds a password there. Done once per removal, in the first
+   * round that finds the note on a whole list of its kind: what an import
+   * writes for a new account under the name afterwards is that account's,
+   * and stays (review 2026-11-30, ninth round, rule 1; 2026-12-01, S1).
    */
   begun?: true;
 };
@@ -375,6 +398,7 @@ const cloneMeta = (source: SecretsPortMeta | null): SecretsPortMeta => ({
   ...(source?.removedIds ? { removedIds: Object.fromEntries(Object.entries(source.removedIds).map(([id, state]) => [id, { ...state }])) } : {}),
   ...(source?.slotNames ? { slotNames: { ...source.slotNames } } : {}),
   ...(source?.floors ? { floors: { ...source.floors } } : {}),
+  ...(source?.carriedReceived ? { carriedReceived: { ...source.carriedReceived } } : {}),
   ...(source?.notesRemovals ? { notesRemovals: true as const } : {}),
   ...(source?.comparedKinds ? { comparedKinds: [...source.comparedKinds] } : {}),
   ...(source?.settled ? { settled: source.settled } : {}),
@@ -410,8 +434,8 @@ export async function retireSecret(
     // round, M1): the tombstone of a removal belongs to a removal that took
     // place. Until `remove` ran through, the note says so (`pending`); a
     // removal that fails takes its note back, and one a crash cut off is
-    // decided by the next export from a whole list (still listed: never
-    // removed).
+    // decided by the next export from a whole list (still listed under its
+    // name: never removed).
     meta.retired = { ...(meta.retired ?? {}), [id]: { ...binding, removedAt: at, ...(remove ? { pending: true as const } : {}) } };
     await host.writeMeta(meta);
     if (!remove) return;
@@ -698,13 +722,24 @@ async function carryRepairedKnowledge(
       // every version since 0.8.7) proves nothing about having received it (eighth round, H2).
       typedHere = !!known && !!candidate.secret && (!!known.typedOver || left === null || left !== (await pairMark(mark, known.binding, candidate.secret)));
     }
-    if (before.imported[former] && !typedHere) meta.imported[id] = true;
-    else delete meta.imported[id];
+    // Typed in the save that repairs it onto the name of an account removed in
+    // the same gap, whose password this device had received there: the slot
+    // goes on following a change made elsewhere under that name, as on `main`,
+    // where "received" is the name's (eleventh round, rule 2: a password typed
+    // later on another device reaches it wherever it reaches it on `main`).
+    if (before.imported[former] && !typedHere) {
+      meta.imported[id] = true;
+      // Not from a tombstone of another device under the old name: on `main` that
+      // tombstone emptied the slot, and the slot received its password anew under
+      // the new name (`carriedReceived`, eleventh round).
+      if (!known?.tombstone) meta.carriedReceived = { ...(meta.carriedReceived ?? {}), [id]: await pairMark(mark, candidate.binding, candidate.secret) };
+    } else if (!(typedHere && removalNoted(meta, id) && before.imported[id])) delete meta.imported[id];
     // A name with a removal open (`retired`: removed here, or taken away by
     // the profile) under the account repaired onto it (review 2026-11-27,
     // eighth round, S2; 2026-11-30, ninth round, rule 1): the slot is the
-    // identity, not the name. What this device knew of the REMOVED account
-    // there is gone (`beginRemovedNames`); the slot keeps its own mark of
+    // identity, not the name. The removed account's mark of having received
+    // there is gone unless an account still listed here holds a password
+    // there (`beginRemovedNames`); the slot keeps its own mark of
     // having received its password, as above, and follows a change made
     // elsewhere as before the repair. No version goes along — the record of
     // the name keeps the removed account's, so no entry of it is taken — and
@@ -721,6 +756,10 @@ async function carryRepairedKnowledge(
     const here = before.entries[id];
     const slotMarkHere = candidate.secret ? await pairMark(mark, candidate.binding, candidate.secret) : null;
     const seen = Math.max(known.heldRev ?? 0, here?.entryRev ?? 0, here?.heldRev ?? 0);
+    // Onto a tombstone of another device, a password the slot brings and was
+    // not typed in this save goes out above that tombstone only, as one a
+    // tombstone found in a listed slot (`keptMark`, eleventh round, "M3").
+    if (here?.tombstone && !here.removal && slotMarkHere && !typedHere) meta.entries[id] = { ...here, keptMark: slotMarkHere };
     if (known.tombstone || lost || known.sinceLoss || known.held || known.unconfirmed) {
       // No version to carry: a password only received never goes out as a
       // new value above a newer one (seventh round, M1). It waits for the
@@ -939,10 +978,17 @@ async function markNewEmptySlots(meta: SecretsPortMeta, candidates: readonly Loc
     const id = candidate.logicalId;
     const record = meta.entries[id];
     if (!record || record.tombstone || isBridgeSecretType(record.binding.secretType)) continue;
-    // Under a name with a removal open, what this device knew of the removed
-    // account there is gone already (`beginRemovedNames`); what an import
+    // Under a name with a removal open, the removed account's mark of having
+    // received there is decided already (`beginRemovedNames`); what an import
     // wrote for the new account since is that account's.
     if (candidate.secret || candidate.signedOutHere) continue;
+    // The record is the name's, not the slot's: while another account listed
+    // here holds a password under the name, the record speaks for that slot,
+    // and the mark of no password would make its unchanged password a change
+    // — a new revision of this device for nothing, above a password typed
+    // meanwhile on a device that had not seen the name (tenth review round,
+    // rule 3: a second account of that user at that server).
+    if (candidates.some((other) => other !== candidate && other.logicalId === id && other.secret)) continue;
     const { sinceLoss: _s, unconfirmed: _u, held: _h, moved: _m, ...rest } = record;
     meta.entries[id] = { ...(knowsSlots ? rest : record), hash: await pairMark(mark, record.binding, null) };
   }
@@ -976,6 +1022,9 @@ function noteSlotNames(meta: SecretsPortMeta, candidates: readonly LocalSecretCa
     if ((ready.all && !names.has(id) && !meta.retired?.[id]) || (record && record.entryRev >= meta.floors![id])) delete meta.floors![id];
   }
   if (meta.floors && Object.keys(meta.floors).length === 0) delete meta.floors;
+  // A mark carried by a repair goes with the mark of having received (`carriedReceived`).
+  for (const id of Object.keys(meta.carriedReceived ?? {})) if (!meta.imported[id]) delete meta.carriedReceived![id];
+  if (meta.carriedReceived && Object.keys(meta.carriedReceived).length === 0) delete meta.carriedReceived;
 }
 
 /**
@@ -1063,6 +1112,13 @@ async function baselineAfterLoss(meta: SecretsPortMeta, candidates: readonly Loc
     if (!candidate && candidates.some((item) => meta.slotNames?.[item.slot] === id)) continue;
     const slot = candidate ? await pairMark(mark, candidate.binding, candidate.secret) : await pairMark(mark, record.binding, null);
     meta.entries[id] = { ...record, ...(hashLost ? { hash: slot } : {}), ...(heldLost ? { held: slot } : {}), sinceLoss: true };
+    // A slot whose mark of having received only a repair carried here may hold
+    // a password typed since: typed here, as on `main` after a repair
+    // (`carriedReceived`; eleventh round, "M3" with the key lost).
+    if (meta.carriedReceived?.[id]) {
+      delete meta.imported[id];
+      delete meta.carriedReceived[id];
+    }
     changed = true;
   }
   return changed;
@@ -1137,21 +1193,26 @@ const openRemoval = (meta: SecretsPortMeta): boolean =>
 const removalNoted = (meta: SecretsPortMeta, id: string): boolean => !!meta.retired?.[id] && !meta.retired[id].pending;
 
 /**
- * Erhalten belongs to the slot (review 2026-11-30, ninth round, rule 1): a
- * removal takes from the name only what this device knew of the REMOVED
- * account there — its mark of having received the password under that name.
- * Once per removal, in the first round that finds its note, before anything
- * else of the round: what an import writes under the name afterwards (a new
- * account's password taken on a list that was not whole yet), and what a slot
- * repaired onto the name brings from its old name (`carryRepairedKnowledge`),
- * are the new account's, and stay. The version the device knew of the removed
- * account stays in the record of the name: an entry not newer than it is
- * never taken, and the tombstone goes out above it.
+ * Erhalten belongs to the slot (review 2026-11-30, ninth round, rule 1;
+ * 2026-12-01, tenth round, S1): a removal takes the mark of having received
+ * the password under its name only when no account listed here holds a
+ * password there any more — the mark was the removed account's slot's. An
+ * account of the same name that is still listed with its password (a second
+ * account of that user at that server, or one added again whose password was
+ * typed here) keeps the mark and follows a change made elsewhere, as on
+ * `main`. Decided once per removal, in the first round that finds its note on
+ * a whole list of its kind, before anything else of the round: what an
+ * import writes under the name afterwards, and what a slot repaired onto the
+ * name brings from its old name (`carryRepairedKnowledge`), are the new
+ * account's, and stay — the mark of the removed account never reaches a new
+ * account over a repair. The version the device knew of the removed account
+ * stays in the record of the name: an entry not newer than it is never
+ * taken, and the tombstone goes out above it.
  */
-function beginRemovedNames(meta: SecretsPortMeta): void {
+function beginRemovedNames(meta: SecretsPortMeta, candidates: readonly LocalSecretCandidate[], ready: ListsReady): void {
   for (const [id, note] of Object.entries(meta.retired ?? {})) {
-    if (note.pending || note.begun) continue;
-    delete meta.imported[id];
+    if (note.pending || note.begun || !ready(note.service)) continue;
+    if (!candidates.some((candidate) => candidate.logicalId === id && candidate.secret)) delete meta.imported[id];
     meta.retired![id] = { ...note, begun: true };
   }
 }
@@ -1228,7 +1289,6 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
       const meta = cloneMeta(read);
       await sealSecretsMeta(meta, mark);
       dropLostOldNames(meta, mark);
-      beginRemovedNames(meta);
       // OAuth registrations may still be exposed by an older shell adapter,
       // but the shared port is the final policy boundary for every platform.
       const listed = await readCandidates(host);
@@ -1236,6 +1296,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
       const candidates = listed.candidates.filter((candidate) =>
         isShareableSecretType(candidate.binding.secretType)
       );
+      beginRemovedNames(meta, candidates, ready);
       await baselineAfterLoss(meta, candidates, mark, ready);
       // The key of the marks was lost while marks of it were here: said in
       // the diagnostics, every round until an import has read the document.
@@ -1278,7 +1339,20 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
         // The revision only moves when the secret actually changed — otherwise
         // two devices would ping-pong revisions on every cycle.
         const changed = !previous || previous.tombstone || !!previous.held || previous.hash !== hash;
-        const entryRev = changed || !previous ? Math.max(previous?.entryRev ?? 0, previous?.heldRev ?? 0, floorOf(meta, candidate.logicalId)) + 1 : previous.entryRev;
+        // Above a tombstone of another device, the password the slot held
+        // when it met it — found there (`slotMark`) or brought by a repair
+        // (`keptMark`), not typed since — goes out one revision above the
+        // tombstone and what this device saw under the name, as on `main`;
+        // not above the floor of another name (eleventh round, "M3": a device
+        // on 0.9.0 writes the tombstone of an absence at each repair, and a
+        // floor raised every device's password above the revision a device
+        // away while the account went away and back comes back with). A
+        // password typed since goes out above the floor (rule R).
+        const kept =
+          !!previous?.tombstone &&
+          ((!!previous.keptMark && previous.keptMark === hash) ||
+            (!!previous.slotMark && previous.slotMark === (await pairMark(mark, previous.binding, candidate.secret))));
+        const entryRev = changed || !previous ? Math.max(previous?.entryRev ?? 0, previous?.heldRev ?? 0, kept ? 0 : floorOf(meta, candidate.logicalId)) + 1 : previous.entryRev;
         const updatedAt = changed || !previous ? stamp : previous.updatedAt;
         // An unconfirmed baseline goes out just below the version it knew.
         const below = !changed && !!previous?.unconfirmed;
@@ -1292,8 +1366,15 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
         // Typed here over a value of a received slot (not above a tombstone, not a held conflict) —
         // not a received password repaired onto a name whose removed account the record still knows
         // (`carryRepairedKnowledge`, rule 1 of the ninth round): it goes out above that one, as received.
-        const typedOver =
-          !!previous && !previous.tombstone && !previous.held && previous.hash !== hash && !!meta.imported[candidate.logicalId] && !removalNoted(meta, candidate.logicalId);
+        const overReceived = !!previous && !previous.tombstone && !previous.held && previous.hash !== hash && !!meta.imported[candidate.logicalId];
+        // Typed over a password whose mark of having been received only a repair carried here
+        // (`carriedReceived`): typed here, as on `main` (eleventh round, "M3": a device away while
+        // the account was repaired away and back kept its typed password on `main`, here it followed
+        // an older one sent again above the absence tombstones of a device on 0.9.0).
+        const carried = meta.carriedReceived?.[candidate.logicalId];
+        const overCarried = overReceived && carried !== undefined && carried !== hash;
+        if (overCarried) delete meta.imported[candidate.logicalId];
+        const typedOver = overReceived && !overCarried && !removalNoted(meta, candidate.logicalId);
         // Above a tombstone this device found for an account still here, the
         // password goes out — as this device's entry, so its to take back.
         meta.entries[candidate.logicalId] = {
@@ -1425,7 +1506,10 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
         delete meta.retired![id];
         // A note whose removal a crash cut off (`pending`): still listed, the
         // account was never removed — no tombstone, nothing taken back (ninth
-        // round, M1). Gone from the list, the removal took place.
+        // round, M1). Listed is by name: an account added again under it, or a
+        // second account of that name, counts as never removed as well (a
+        // named limit, docs/engineering/Secrets_Removal_Rules.md). Gone from
+        // the list, the removal took place.
         if (removed.pending && knownIds.has(id)) continue;
         // Listed again with a password of its own — added again, or another
         // account of that user repaired onto the name — the removal ends: that
@@ -1481,8 +1565,8 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
       const meta = cloneMeta(originalMeta);
       const sealed = await sealSecretsMeta(meta, mark);
       dropLostOldNames(meta, mark);
-      beginRemovedNames(meta);
       const { candidates, ready } = await readCandidates(host);
+      beginRemovedNames(meta, candidates, ready);
       await baselineAfterLoss(meta, candidates, mark, ready);
       const key = await settledKey(mark, bundle, candidates);
       const afterLoss = Object.values(meta.entries).some((entry) => entry.sinceLoss);
@@ -1903,6 +1987,10 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
           meta.imported[logicalId] = true;
           // Read under its old name (`oldNameId`): the account's exact name was written with it.
           if (viaOldName) meta.imported[candidate.logicalId] = true;
+          // What the sync left in a slot whose mark of having received a repair carried (`carriedReceived`).
+          if (meta.carriedReceived?.[candidate.logicalId] !== undefined) {
+            meta.carriedReceived[candidate.logicalId] = await pairMark(mark, candidate.binding, entry.secret);
+          }
           await rememberEntry(logicalId, entry, viaOldName);
           if (viaOldName) await recordCurrent(candidate, entry);
           successfulSlots.add(candidate.slot);
