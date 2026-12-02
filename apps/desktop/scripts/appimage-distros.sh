@@ -20,8 +20,19 @@
 # token). The images float (:latest, :stable); the summary names the digest
 # each one resolved to.
 #
+# Preparing a distribution (pulling its image, reading its package sources,
+# installing what the probe needs) is tried up to four times with a growing
+# pause: a package mirror that does not answer once is common (openSUSE
+# Tumbleweed in the 0.9.1 rehearsal). When it still fails, the distribution
+# counts as failed, but the log says what is true — "could not prepare …" —
+# and never "the AppImage failed on …": what did not answer was the package
+# source, not the AppImage. No distribution is skipped.
+#
 # Usage: appimage-distros.sh <file.AppImage>   (needs docker)
 # Exit: 0 when every distribution passed, 1 otherwise (all are run).
+# For its own test (appimageDistros.test.ts) the table can be replaced with a
+# file of the same lines (PLAINVA_APPIMAGE_DISTROS) and the pause shortened
+# (PLAINVA_PREPARE_PAUSE, seconds per attempt; default 20).
 set -uo pipefail
 
 appimage="${1:?usage: appimage-distros.sh <file.AppImage>}"
@@ -43,6 +54,15 @@ distributions=(
   "Debian stable without Enchant|debian:stable|$apt_base|"
 )
 
+if [ -n "${PLAINVA_APPIMAGE_DISTROS:-}" ]; then
+  mapfile -t distributions <"$PLAINVA_APPIMAGE_DISTROS"
+fi
+pause="${PLAINVA_PREPARE_PAUSE:-20}"
+attempts=4
+# The exit status of the container script when a preparation step failed every
+# time (EX_TEMPFAIL); the probe never ends with it.
+not_prepared=75
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cp "$appimage" "$work/app.AppImage"
@@ -54,13 +74,18 @@ cp "$here/appimage-distro-probe.sh" "$work/probe.sh"
   echo "| Distribution | Image |"
   echo "|---|---|"
 } >> "$summary"
+pulled=()
 for entry in "${distributions[@]}"; do
   IFS='|' read -r name image _ _ <<<"$entry"
-  if docker pull -q "$image" >/dev/null; then
-    digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")"
-  else
-    digest="(pull failed)"
-  fi
+  digest="(pull failed)"
+  for ((try = 1; try <= attempts; try++)); do
+    if docker pull -q "$image" >/dev/null; then
+      digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")"
+      pulled+=("$image")
+      break
+    fi
+    [ "$try" -lt "$attempts" ] && sleep $((pause * try))
+  done
   echo "| $name | \`$digest\` |" >> "$summary"
 done
 {
@@ -70,13 +95,32 @@ done
 } >> "$summary"
 
 failed=()
+unprepared=()
 for entry in "${distributions[@]}"; do
   IFS='|' read -r name image base dictionary <<<"$entry"
   echo "::group::$name ($image)"
   : > "$work/summary"
+  if [[ " ${pulled[*]} " != *" $image "* ]]; then
+    unprepared+=("$name")
+    echo "::error::could not prepare $name: its image $image could not be pulled ($attempts attempts)"
+    echo "::endgroup::"
+    echo "| $name | **not prepared** — image not pulled | | | | |" >> "$summary"
+    continue
+  fi
   {
     echo 'set -euo pipefail'
-    echo "$base"
+    # A preparation step: retried; when it fails every time, the container ends
+    # with $not_prepared and the step is named.
+    echo 'prepare() {'
+    echo '  local what="$1" command="$2" try'
+    echo "  for ((try = 1; try <= $attempts; try++)); do"
+    echo '    if bash -c "$command"; then return 0; fi'
+    echo "    if [ \"\$try\" -lt $attempts ]; then echo \"::warning::$name: \$what failed (attempt \$try of $attempts), trying again\"; sleep \$(($pause * try)); fi"
+    echo '  done'
+    echo "  echo \"::error::could not prepare $name: \$what failed $attempts times (its package source did not answer or refused)\""
+    echo "  exit $not_prepared"
+    echo '}'
+    echo "prepare 'reading the package sources and installing the base packages' $(printf '%q' "$base")"
     if [ -z "$dictionary" ]; then
       echo 'for so in libenchant-2.so.2 libhunspell-1.7.so.0; do'
       echo '  if ls /usr/lib*/"$so" /usr/lib/*/"$so" >/dev/null 2>&1; then echo "::error::$so is installed"; exit 1; fi'
@@ -84,24 +128,34 @@ for entry in "${distributions[@]}"; do
     fi
     echo "bash /probe/probe.sh /probe/app.AppImage '$name, no dictionary' no"
     if [ -n "$dictionary" ]; then
-      echo "$dictionary"
+      echo "prepare 'installing the dictionary' $(printf '%q' "$dictionary")"
       echo "bash /probe/probe.sh /probe/app.AppImage '$name, hunspell de_DE' yes"
     fi
   } > "$work/run.sh"
-  if docker run --rm -v "$work:/probe" -e GITHUB_STEP_SUMMARY=/probe/summary "$image" bash /probe/run.sh; then
-    status=0
-  else
-    status=1
+  status=0
+  docker run --rm -v "$work:/probe" -e GITHUB_STEP_SUMMARY=/probe/summary "$image" bash /probe/run.sh || status=$?
+  if [ "$status" -eq "$not_prepared" ]; then
+    unprepared+=("$name")
+  elif [ "$status" -ne 0 ]; then
     failed+=("$name")
     echo "::error::the AppImage failed on $name"
   fi
   cat "$work/summary" >> "$summary"
   echo "::endgroup::"
-  [ "$status" -eq 0 ] || echo "| $name | **failed** — see the log | | | | |" >> "$summary"
+  if [ "$status" -eq "$not_prepared" ]; then
+    echo "| $name | **not prepared** — a package source did not answer; see the log | | | | |" >> "$summary"
+  elif [ "$status" -ne 0 ]; then
+    echo "| $name | **failed** — see the log | | | | |" >> "$summary"
+  fi
 done
 
+if [ "${#unprepared[@]}" -gt 0 ]; then
+  echo "::error::could not prepare (not a verdict on the AppImage): ${unprepared[*]}"
+fi
 if [ "${#failed[@]}" -gt 0 ]; then
   echo "::error::the AppImage failed on: ${failed[*]}"
+fi
+if [ "${#failed[@]}" -gt 0 ] || [ "${#unprepared[@]}" -gt 0 ]; then
   exit 1
 fi
 echo "The AppImage started on all ${#distributions[@]} distributions."

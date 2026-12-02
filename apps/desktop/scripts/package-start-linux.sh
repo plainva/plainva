@@ -15,14 +15,19 @@
 # On failure it says which of these went wrong — never started, ended early
 # (with its exit code), running under another name, no window (with the
 # windows that were there) — and prints the last lines of the program's
-# output. Only processes of this start are ended, by their PID; another
-# Plainva on the same machine is never touched.
+# output. Only processes of this start are ended, by their PID: the started
+# command and all its descendants (WebKitGTK's web and network processes too),
+# waited for until they are gone (package-run-cleanup.sh); another Plainva on
+# the same machine is never touched. Ending them never changes the verdict.
 #
 # Usage: package-start-linux.sh <label> <output-log> <command> [args...]
 set -uo pipefail
 
 label="$1" log="$2"
 shift 2
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=package-run-cleanup.sh
+. "$here/package-run-cleanup.sh"
 main=plainva-desktop
 timeout_s="${PLAINVA_START_TIMEOUT:-45}"
 
@@ -52,15 +57,17 @@ ours() {
   done
 }
 
-# Ends the processes of this start; never a PID that was already collected.
+# Ends the processes of this start — the command and every descendant, not
+# only the ones named plainva-desktop — and waits until they are gone; never a
+# PID that was already collected. What a collected command left behind carries
+# the start's marker and is ended by check-package-entry.sh.
 stop() {
-  local p
-  for p in $(ours); do kill "$p" 2>/dev/null; done
   if [ "$reaped" = 0 ]; then
-    kill "$pid" 2>/dev/null
+    run_end_pids $(run_tree_pids "$pid")
     wait "$pid" 2>/dev/null
     reaped=1
   fi
+  return 0
 }
 
 fail() {
