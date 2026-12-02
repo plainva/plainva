@@ -123,3 +123,107 @@ test("the formatting bar never covers the docked editing toolbar, in any of the 
   }
   if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: test.info().outputPath("selection-bar-docked-mobile.png") });
 });
+
+/**
+ * The bar's place over every kind of selection in the reader (review of
+ * 03.12., G2–G4): below the LAST line of a selection over several lines, in
+ * the text and over two rows of a table; gone while the selection is scrolled
+ * out of view; at the bottom of the screen above the room the system's menu
+ * takes over the selection, not on it; and for a whole line with its break,
+ * below that line, not the next one.
+ */
+test("the reader's bar follows the last line, leaves room for the system's menu and goes with the selection", async ({ page }) => {
+  await page.addLocatorHandler(page.getByTestId("whats-new-sheet"), async () => page.getByTestId("whats-new-close").click());
+  await page.addInitScript(() => {
+    globalThis.localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off" }));
+  });
+  const note = "# Lagen\n\n| Ware | Preis |\n| --- | --- |\n| Brotlaib | 3 |\n| Milchkanne | 2 |\n\n" + Array.from({ length: 40 }, (_, i) => `Zeile${i} hat ein paar Worte.`).join("\n\n") + "\n";
+  await page.goto("/");
+  await waitForVaultDirectory(page);
+  await page.evaluate(async (data) => {
+    const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+    await fs.writeFile({ path: "vault/Lagen.md", data, directory: "DATA" as never, encoding: "utf8" as never, recursive: true });
+  }, note);
+  await page.reload();
+  await expect(page.locator("#root > *").first()).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: /^Lagen / }).first().click();
+  await expect(page.locator(".m-editor .cm-content")).toContainText("Zeile0", { timeout: 20_000 });
+  const bar = page.getByTestId("read-selection-bar");
+  const barBox = async () => (await bar.boundingBox())!;
+
+  /** Selects from the start of one text to the end of another (or to an offset), returns the boxes of both ends' lines. */
+  const selectSpan = (from: string, to: string, opts: { press?: boolean; endAtNextLineStart?: boolean; scrollTo?: number } = {}) =>
+    page.locator(".m-editor .cm-content").evaluate((el, [from, to, opts]) => {
+      const find = (text: string) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const node = walker.currentNode, at = node.textContent?.indexOf(text) ?? -1;
+          if (at >= 0 && !/\d/.test(node.textContent![at + text.length] ?? "")) return { node, at };
+        }
+        throw new Error(`no "${text}"`);
+      };
+      const a = find(from);
+      if (opts.scrollTo !== undefined) {
+        const scroller = el.closest(".cm-scroller") as HTMLElement;
+        const probe = document.createRange(); probe.setStart(a.node, a.at); probe.setEnd(a.node, a.at + from.length);
+        scroller.scrollTop += probe.getBoundingClientRect().bottom - opts.scrollTo;
+      }
+      const b = find(to);
+      if (opts.press) a.node.parentElement!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+      else (el as HTMLElement).focus({ preventScroll: true });
+      const range = document.createRange();
+      range.setStart(a.node, a.at);
+      if (opts.endAtNextLineStart) {
+        // The start of the line after the one that holds `to`.
+        const line = (b.node.parentElement as HTMLElement).closest(".cm-line")!;
+        const next = line.nextElementSibling!;
+        range.setStart(a.node, 0);
+        range.setEnd(next, 0);
+      } else range.setEnd(b.node, b.at + to.length);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+      const box = (node: Node, at: number, len: number) => { const r = document.createRange(); r.setStart(node, at); r.setEnd(node, at + len); const x = r.getBoundingClientRect(); return { top: x.top, bottom: x.bottom }; };
+      return { first: box(a.node, a.at, from.length), last: box(b.node, b.at, to.length) };
+    }, [from, to, opts] as const);
+
+  // G3: several lines of text — below the last one.
+  let span = await selectSpan("Zeile3", "Zeile5");
+  await expect(bar).toBeVisible();
+  await expect.poll(async () => (await barBox()).y).toBeGreaterThanOrEqual(span.last.bottom + 28);
+
+  // G3: over two rows of a table — below the second row.
+  span = await selectSpan("Brotlaib", "Milchkanne", { press: true });
+  await expect(bar).toBeVisible();
+  await expect.poll(async () => (await barBox()).y).toBeGreaterThanOrEqual(span.last.bottom + 28);
+
+  // G4: a whole line with its break — below that line, not the next one.
+  span = await selectSpan("Zeile7", "Zeile7", { endAtNextLineStart: true });
+  await expect(bar).toBeVisible();
+  await expect.poll(async () => {
+    const y = (await barBox()).y;
+    return y >= span.last.bottom + 28 && y <= span.last.bottom + 28 + 12;
+  }).toBe(true);
+
+  // G3: scrolled out of view, the bar goes; back in view, it comes back.
+  span = await selectSpan("Zeile9", "Zeile9");
+  await expect(bar).toBeVisible();
+  const scroller = page.locator(".m-editor .cm-scroller");
+  await scroller.evaluate((el, by) => { el.scrollTop += by; }, Math.round(span.last.bottom) + 200);
+  await expect(bar).toBeHidden();
+  await scroller.evaluate((el, by) => { el.scrollTop -= by; }, Math.round(span.last.bottom) + 200);
+  await expect(bar).toBeVisible();
+
+  // G2: at the bottom of the screen there is no room below: the bar stands
+  // above the room the system's menu takes over the selection.
+  const viewport = page.viewportSize()!;
+  // CodeMirror draws what is near the view: bring the line into it first.
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  await scroller.evaluate((el) => { el.scrollTop += 700; });
+  await expect(page.locator(".m-editor .cm-line").filter({ hasText: /^Zeile20 / })).toHaveCount(1);
+  span = await selectSpan("Zeile20", "Zeile20", { scrollTo: viewport.height - 30 });
+  await expect(bar).toBeVisible();
+  await expect.poll(async () => {
+    const b = await barBox();
+    return b.y + b.height <= span.first.top - 56;
+  }).toBe(true);
+});

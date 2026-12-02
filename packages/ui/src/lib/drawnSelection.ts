@@ -23,9 +23,18 @@ import type { SelectionToolbarPosition } from "../components/SelectionToolbar";
  */
 export const SELECTION_HANDLE_CLEARANCE = 28;
 
-/** The anchor of a touch bar: the bottom moved past the selection handles. */
+/**
+ * Room above a touch selection for the platform's menu (Android's text
+ * toolbar, about 48 dp, the iOS callout). Where there is no room below, the
+ * touch bar stands above that menu, not on it (review of 03.12., G2: at the
+ * bottom of the screen the bar went back above the selection, where the
+ * system's menu lies).
+ */
+export const SELECTION_MENU_CLEARANCE = 56;
+
+/** The anchor of a touch bar: the bottom past the selection handles, the top past the system's menu. */
 export function touchSelectionAnchor(box: { left: number; top: number; bottom: number }) {
-  return { left: box.left, top: box.top, bottom: box.bottom + SELECTION_HANDLE_CLEARANCE };
+  return { left: box.left, top: box.top - SELECTION_MENU_CLEARANCE, bottom: box.bottom + SELECTION_HANDLE_CLEARANCE };
 }
 
 export interface DrawnSelection {

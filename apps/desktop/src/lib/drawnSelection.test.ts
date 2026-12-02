@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { readDrawnSelection, touchSelectionAnchor, visibleRangeText, watchDrawnSelection, widgetRoot, SELECTION_HANDLE_CLEARANCE } from "@plainva/ui";
+import { readDrawnSelection, touchSelectionAnchor, visibleRangeText, watchDrawnSelection, widgetRoot, SELECTION_HANDLE_CLEARANCE, SELECTION_MENU_CLEARANCE } from "@plainva/ui";
 
 /**
  * A selection that touches drawn content in the phone's reader (GitHub issue
@@ -108,8 +108,8 @@ describe("readDrawnSelection", () => {
       const { root, inner } = content();
       select(inner.firstChild!, 0, inner.firstChild!, 9);
       const anchor = readDrawnSelection(root)?.position.getAnchor?.();
-      expect(anchor).toEqual({ left: 30, top: 100, bottom: 140 + SELECTION_HANDLE_CLEARANCE });
-      expect(touchSelectionAnchor({ left: 1, top: 2, bottom: 3 })).toEqual({ left: 1, top: 2, bottom: 3 + SELECTION_HANDLE_CLEARANCE });
+      expect(anchor).toEqual({ left: 30, top: 100 - SELECTION_MENU_CLEARANCE, bottom: 140 + SELECTION_HANDLE_CLEARANCE });
+      expect(touchSelectionAnchor({ left: 1, top: 2, bottom: 3 })).toEqual({ left: 1, top: 2 - SELECTION_MENU_CLEARANCE, bottom: 3 + SELECTION_HANDLE_CLEARANCE });
     } finally { restore(); }
   });
 
