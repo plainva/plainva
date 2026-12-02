@@ -324,7 +324,7 @@ const CUT_MARGIN = 5;
  */
 const STAGE_WORK = 64;
 
-/** How many lines behind a line the parser marks lazy the check of a start there reads it alone (`readsAloneAlike`). */
+/** How many lines behind a line the parser marks lazy the check of a start there reads it alone (`readsAloneAlike`); at most three: a window keeps the facts of lines four in front of its end. */
 const ALONE_LINES = 2;
 
 const extensionsOf = new Map<string, unknown[]>();
@@ -838,43 +838,6 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     readTo = pending ? Math.min(start, pending.from) : start;
     for (let index = 0; index < lineStarts.length; index++) if (lineStarts[index] >= lineStartOf(text, readTo)) lineFacts[index] = LINE_UNKNOWN;
   };
-  /**
-   * A line the parser marks lazy that is not read so (nothing it goes on with is open) is asked of the parser itself:
-   * read alone from there, the line and the `ALONE_LINES` behind it give the leaves and line states a reading gives
-   * that begins up to `ALONE_LINES` lines before it, behind a blank line where one stands there. The mark can change
-   * how the parser reads the line behind it (`>` and then `      code`: the next line's list holds a fence in the note,
-   * text alone). Any other such line begins no block and no piece — a form no rule here knows falls to the safe side
-   * (review of L14, round seven: a piece begun on such a line read `[[NotA]]` in a fence as a link, and a rename wrote
-   * into the fence). Read from the text, not from a window: windows of every size give the same answer.
-   */
-  const alikeAlone = new Map<number, boolean>();
-  const readsAloneAlike = (index: number): boolean => {
-    const known = alikeAlone.get(index);
-    if (known !== undefined) return known;
-    let from = index;
-    while (from > 0 && index - from < ALONE_LINES && !isBlankLine(text.slice(lineStarts[from - 1], lineStarts[from]))) from--;
-    const stop = Math.min(lineStarts.length, index + ALONE_LINES + 1);
-    const to = stop < lineStarts.length ? lineStarts[stop] : text.length;
-    const before = readWindow(quiet(text.slice(lineStarts[from], to)), lineStarts[from], reading, from === 0);
-    const alone = readWindow(quiet(text.slice(lineStarts[index], to)), lineStarts[index], reading, index === 0);
-    const at = lineStarts[index];
-    const through = stop - 1 > index ? lineStarts[stop - 1] : to;
-    const own = (list: readonly Token[]) => list.filter((token) => (LEAF_OF[token.type] !== undefined || token.type === "listItemPrefix") && token.from >= at && token.from < through).map((token) => `${token.type}:${token.from}:${Math.min(token.to, through)}`).sort().join(" ");
-    let alike = own(before.tokens) === own(alone.tokens);
-    if (alike) {
-      const contextStates = lineStates(text, lineStarts, from, stop, before.tokens);
-      const aloneStates = lineStates(text, lineStarts, index, stop, alone.tokens);
-      const lazyBefore = (line: number) => before.lazy[1 + (line - from)] === true;
-      const lazyAlone = (line: number) => alone.lazy[1 + (line - index)] === true;
-      for (let line = index + 1; alike && line < stop - 1; line++) {
-        const a = contextStates[line - from];
-        const b = aloneStates[line - index];
-        alike = sameLine({ state: a, lazy: lazyBefore(line) && paragraphGoesOn(a), behindCode: false }, { state: b, lazy: lazyAlone(line) && paragraphGoesOn(b), behindCode: false });
-      }
-    }
-    alikeAlone.set(index, alike);
-    return alike;
-  };
   while (first < lineStarts.length) {
     const start = lineStarts[first];
     stats.passes++;
@@ -968,6 +931,39 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     };
     const lazyRaw = lazyAsRead(tokensRead.lazy);
     const lazyLine = (index: number): boolean => lazyRaw(index) && paragraphGoesOn(states[index - first]);
+    /**
+     * A line the parser marks lazy that is not read so (nothing it goes on with is open) is asked of the parser
+     * itself: read alone from there, the line and the `ALONE_LINES` behind it give the leaves and line states the
+     * window gives them. The mark can change how the parser reads the line behind it (`>` and then `      code`: the
+     * next line's list holds a fence in the note, text alone). Any other such line begins no block and no piece
+     * (review of L14, round seven: a piece begun on such a line read `[[NotA]]` in a fence as a link, and a rename
+     * wrote into the fence). The window is the context, with the containers open across the line — read from the
+     * text alone they are not, and a line in an item behind an HTML block read otherwise for that alone (seed 58,
+     * note 741). Every line whose facts a window keeps stands four lines or more in front of its end
+     * (`last - 4`), so the lines compared are the window's, whatever its size.
+     */
+    const alikeAlone = new Map<number, boolean>();
+    const readsAloneAlike = (index: number): boolean => {
+      const known = alikeAlone.get(index);
+      if (known !== undefined) return known;
+      const stop = Math.min(last, index + ALONE_LINES + 1);
+      const to = stop < lineStarts.length ? lineStarts[stop] : text.length;
+      const alone = readWindow(quiet(text.slice(lineStarts[index], to)), lineStarts[index], reading, index === 0);
+      const at = lineStarts[index];
+      const through = stop - 1 > index ? lineStarts[stop - 1] : to;
+      const own = (list: readonly Token[]) => list.filter((token) => (LEAF_OF[token.type] !== undefined || token.type === "listItemPrefix") && token.from >= at && token.from < through).map((token) => `${token.type}:${token.from}:${Math.min(token.to, through)}`).sort().join(" ");
+      let alike = own(tokens) === own(alone.tokens);
+      if (alike) {
+        const aloneStates = lineStates(text, lineStarts, index, stop, alone.tokens);
+        const lazyAlone = (line: number) => alone.lazy[1 + (line - index)] === true;
+        for (let line = index + 1; alike && line < stop - 1; line++) {
+          const b = aloneStates[line - index];
+          alike = sameLine({ state: states[line - first], lazy: lazyLine(line), behindCode: false }, { state: b, lazy: lazyAlone(line) && paragraphGoesOn(b), behindCode: false });
+        }
+      }
+      alikeAlone.set(index, alike);
+      return alike;
+    };
     // Behind indented code and blank lines the parser still holds the code: the next line interrupts it.
     const behindIndentedCode = indentedCodeBehind(text, lineStarts, first, last, tokens);
     checkFirst = first;
@@ -989,7 +985,8 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       const state = states[index - first];
       if (lazyLine(index) || behindIndentedCode[index - first] || interrupting(index)) return false;
       if (state.leaves.length > 0) return false;
-      if (lazyRaw(index) && !readsAloneAlike(index)) return false;
+      // A blank line begins nothing the parser could read otherwise alone; a piece never begins on one.
+      if (lazyRaw(index) && !isBlankLine(text.slice(lineStarts[index], lineEndOf(index))) && !readsAloneAlike(index)) return false;
       if (!containers) return state.quotes + state.lists + state.footnotes === 0;
       return state.footnotes === 0 && state.lists <= 1 && (state.lists === 0 || (state.itemOfOpen && !state.listBeginsHere));
     };
