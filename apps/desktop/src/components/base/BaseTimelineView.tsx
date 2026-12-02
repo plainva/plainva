@@ -20,6 +20,7 @@ import {
   windowDays,
   type TimelineScale,
   type TimelineWindow,
+  formatDate,
 } from "@plainva/ui";
 import React from "react";
 import { useTranslation } from "react-i18next";
@@ -312,7 +313,7 @@ export function BaseTimelineView({
   const rangeLabel =
     days.length === 0
       ? ""
-      : `${new Date(`${days[0]}T00:00:00`).toLocaleDateString(locale, { day: "numeric", month: "short" })} – ${new Date(`${days[days.length - 1]}T00:00:00`).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })}`;
+      : `${formatDate(new Date(`${days[0]}T00:00:00`), "dayMonth", { language: locale })} – ${formatDate(new Date(`${days[days.length - 1]}T00:00:00`), "dayMonth", { language: locale, year: true })}`;
 
 
   return (
@@ -351,10 +352,10 @@ export function BaseTimelineView({
                   return (
                     <div key={key} data-testid={`tl-day-${key}`} style={{ padding: "0.3rem 0.2rem", textAlign: "center", fontSize: "var(--text-xs)", color: key === todayKey ? "var(--accent-color)" : "var(--text-muted)", fontWeight: key === todayKey ? 700 : 400, background: weekend ? "var(--surface-container-low)" : "transparent" }}>
                       {timelineWindow.scale === "quarter" ? (
-                        d.getDate() === 1 || days[0] === key ? d.toLocaleDateString(locale, { month: "short" }) : d.getDate() % 7 === 1 ? String(d.getDate()) : ""
+                        d.getDate() === 1 || days[0] === key ? formatDate(d, "month", { language: locale }) : d.getDate() % 7 === 1 ? String(d.getDate()) : ""
                       ) : (
                         <>
-                          <div style={{ textTransform: "uppercase", opacity: 0.7 }}>{d.toLocaleDateString(locale, { weekday: "short" })}</div>
+                          <div style={{ textTransform: "uppercase", opacity: 0.7 }}>{formatDate(d, "weekday", { language: locale })}</div>
                           <div>{d.getDate()}</div>
                         </>
                       )}

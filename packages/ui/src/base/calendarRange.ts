@@ -14,6 +14,7 @@
 
 import { startOfWeek, type WeekStartDay } from "../lib/calendarGrid";
 import { calendarDay } from "../lib/today";
+import { formatMinuteOfDay } from "../lib/dateTimeFormat";
 
 export type CalendarRangeKind = "month" | "week" | "day";
 
@@ -111,10 +112,10 @@ export function minutesOf(value: unknown): number | undefined {
   return m ? Number(m[1]) * 60 + Number(m[2]) : undefined;
 }
 
-/** `HH:MM` for display, or "" when the entry names no time. */
-export function timeLabel(value: unknown): string {
+/** The entry's time of day in the device's clock, or "" when the entry names no time. */
+export function timeLabel(value: unknown, language: string): string {
   const min = minutesOf(value);
-  return min === undefined ? "" : `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
+  return min === undefined ? "" : formatMinuteOfDay(min, { language });
 }
 
 /**

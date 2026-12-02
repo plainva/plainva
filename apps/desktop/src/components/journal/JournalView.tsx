@@ -9,6 +9,7 @@ import {
   type JournalShape,
   useDiscardGuard, journalEditDirty, useJournalActions, useJournalDayKey, useJournalFeed, useWeekStartDay,
   type JournalDay, type JournalFeedSettings, type JournalRowCaps, type JournalWriteFailure,
+  formatDate,
 } from "@plainva/ui";
 import { useVault } from "../../contexts/VaultContext";
 import { openLink } from "../../services/openLink";
@@ -144,7 +145,7 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
   // Until the vault's settings are read there is nothing to judge: no "empty" in between.
   const loading = feed.loading || !settings;
   const empty = !loading && days.length === 0;
-  const monthLabel = new Intl.DateTimeFormat(i18n.language, { month: "long", year: "numeric" }).format(new Date(Number(todayKey.slice(0, 4)), Number(todayKey.slice(5, 7)) - 1, 1));
+  const monthLabel = formatDate(new Date(Number(todayKey.slice(0, 4)), Number(todayKey.slice(5, 7)) - 1, 1), "monthYear", { language: i18n.language });
 
   return (
     <div className="pv-journal-view" data-testid="journal-view">
@@ -218,7 +219,7 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
             <RowList>
               <Row
                 icon={<Sun size={ICON.ui} />}
-                title={t("journal.dailyCard", { date: new Intl.DateTimeFormat(i18n.language, { weekday: "long", day: "numeric", month: "long" }).format(journalToday()) })}
+                title={t("journal.dailyCard", { date: formatDate(journalToday(), "weekdayDayMonthLong", { language: i18n.language }) })}
                 end={<ChevronRight size={ICON.ui} />}
                 onClick={() => onOpenPath(buildDailyNotePath(journalToday(), settings.format, settings.folder).fullPath, false)}
                 data-testid="journal-daily-card"

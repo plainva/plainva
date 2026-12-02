@@ -19,6 +19,7 @@ import { GroupCard, Row, RowList, SectionLabel } from "./ui/GroupedRows";
 import { IconButton } from "./ui/IconButton";
 import { DayLine } from "./ui/DayLine";
 import { TaskBoxGlyph } from "./TaskCheckButton";
+import { formatDate } from "../lib/dateTimeFormat";
 
 /**
  * The days of the journal stream (plan Journal, J5), drawn the same way in both
@@ -232,7 +233,7 @@ export function JournalDayList({ days, todayKey, links, loadImage, onToggleTask,
   // there: it says where a line written after midnight goes, which is a fact
   // about NOW, not about a day three weeks back.
   const boundary = useDayBoundaryMinutes();
-  const boundaryNote = boundary > 0 ? t("journal.untilBoundary", { time: boundaryLabel(boundary) }) : null;
+  const boundaryNote = boundary > 0 ? t("journal.untilBoundary", { time: boundaryLabel(boundary, locale) }) : null;
 
   /** The day's rating, where the vault rates days at all. */
   const moodOf = (day: JournalDay) =>
@@ -246,8 +247,7 @@ export function JournalDayList({ days, todayKey, links, loadImage, onToggleTask,
     );
 
   const heading = (day: JournalDay): string => {
-    const year = day.key.slice(0, 4) !== todayKey.slice(0, 4) ? ({ year: "numeric" } as const) : {};
-    const date = new Intl.DateTimeFormat(locale, compact || slim ? { weekday: "short", day: "2-digit", month: "2-digit", ...year } : { weekday: "long", day: "numeric", month: "long", ...year }).format(day.date);
+    const date = formatDate(day.date, compact || slim ? "weekdayDayMonthNumeric" : "weekdayDayMonthLong", { language: locale, year: day.key.slice(0, 4) !== todayKey.slice(0, 4) });
     const name = day.key === todayKey ? t("journal.today") : day.key === yesterdayKey ? t("journal.yesterday") : null;
     return name ? `${name} · ${date}` : date;
   };

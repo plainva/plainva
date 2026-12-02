@@ -86,15 +86,6 @@ export function addLocalDays(date: Date, days: number): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds());
 }
 
-/**
- * Calendar days from the day of `from` to the day of `to` (negative when `to`
- * is earlier). Two local midnights differ by 23, 24 or 25 hours a day, so the
- * rounded quotient is exact.
- */
-export function calendarDaysBetween(from: Date, to: Date): number {
-  return Math.round((localDayStart(to) - localDayStart(from)) / 86_400_000);
-}
-
 /** Epoch ms of `minutes` past local midnight on the day `iso`, by the wall clock (09:00 is 09:00 on a short day too). */
 export function atLocalMinutes(iso: string, minutes: number): number {
   const [y, m, d] = iso.split("-").map(Number);

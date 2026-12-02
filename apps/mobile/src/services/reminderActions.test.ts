@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@plainva/ui", () => ({ toast: { info: vi.fn(), error: vi.fn() } }));
-vi.mock("@plainva/ui/i18n", () => ({ default: { t: (k: string) => k } }));
+const said = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn() }));
+// The real formatter and snooze moment; the toast and the parked moment are watched.
+vi.mock("@plainva/ui", async (importOriginal) => ({ ...(await importOriginal<typeof import("@plainva/ui")>()), toast: said, snoozeTask: vi.fn() }));
+vi.mock("@plainva/ui/i18n", () => ({ default: { language: "de", t: (k: string, o?: { time?: string }) => (o?.time ? `${k}: ${o.time}` : k) } }));
+vi.mock("./reminderScheduler", () => ({ rescheduleReminders: vi.fn(async () => {}) }));
+vi.mock("./mobileSettings", () => ({ getMobileSettings: () => ({ reminderTaskAtMinutes: 5 }) }));
+vi.mock("./vaultService", () => ({ getMobileVault: async () => ({ vaultId: "v1" }), vaultOps: {} }));
+vi.mock("./syncService", () => ({ syncSoon: vi.fn() }));
 vi.mock("./pim/pimService", () => ({ getPimCache: () => null, openMeetingNoteFor: vi.fn() }));
 vi.mock("./taskCompletionAction", () => ({ setTaskDone: vi.fn(async () => ({ changed: true })) }));
 
@@ -24,5 +30,15 @@ describe("a tapped reminder (feedback round 2026-09-01, M4)", () => {
       { openNote, openCalendar: vi.fn() }
     );
     expect(openNote).toHaveBeenCalledWith("Aufgaben/T.md");
+  });
+
+  it("'later' says when it reminds again: the weekday and the clock time whole (review c1-1, S-1)", async () => {
+    // Monday 9 November 2026, 13:05 in the test zone: an hour later is 14:05, tomorrow at 00:05 Tuesday.
+    vi.setSystemTime(new Date(2026, 10, 9, 13, 5));
+    const task = { kind: "task" as const, uid: "Aufgaben/T.md", accountId: "", calendarId: "", startTs: 0 };
+    await runReminderIntent({ ...task, action: "later1h" }, { openNote: vi.fn(), openCalendar: vi.fn() });
+    expect(said.info).toHaveBeenLastCalledWith("reminders.snoozedUntil: Mo., 14:05");
+    await runReminderIntent({ ...task, action: "laterTomorrow" }, { openNote: vi.fn(), openCalendar: vi.fn() });
+    expect(said.info).toHaveBeenLastCalledWith("reminders.snoozedUntil: Di., 00:05");
   });
 });

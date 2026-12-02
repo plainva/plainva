@@ -74,6 +74,8 @@ import {
   pimSyncNow,
   restartPimAccountAfterLogin,
   runtime,
+  awaitPimRuntimeAgain,
+  pimRuntimeNotComing,
   setPimState,
   startPimRuntime,
   stopPim,
@@ -364,7 +366,14 @@ function wirePendingEventWrites(): void {
 export function restartPimAfterImport(vault: MobileVault): Promise<void> {
   const restart = withAccountCredentialLock(`pim-connect:${vault.vaultId}`, async () => {
     stopPim();
-    await startPim(vault);
+    // The same vault's runtime is on its way again: its appointment reminders stand until it is up.
+    awaitPimRuntimeAgain();
+    try {
+      await startPim(vault);
+    } catch (e) {
+      pimRuntimeNotComing();
+      throw e;
+    }
   }).finally(() => { if (pendingRestart === settled) pendingRestart = null; });
   // What a connection awaits never rejects: a failed restart is the caller's
   // to report, and the connection then says "not started" on its own.

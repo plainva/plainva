@@ -13,6 +13,7 @@ import {
   type ReminderRunState,
   type ReminderSubject,
   addLocalDays,
+  formatTime,
 } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import type { PimCacheRepository } from "@plainva/core";
@@ -365,7 +366,7 @@ export function nextLine(subjects: readonly ReminderSubject[], now: number): str
   if (!next) return i18n.t("background.trayNoNext");
   const time = next.allDay
     ? i18n.t("reminders.allDayBody")
-    : new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" }).format(new Date(next.startTs));
+    : formatTime(next.startTs, { language: i18n.language });
   return i18n.t("background.trayNext", { title: next.title || i18n.t("pim.untitledEvent"), time });
 }
 

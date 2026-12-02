@@ -42,11 +42,9 @@ export const ALLOWED = {
   "packages/ui/src/ai/routineView.ts": { count: 1, why: "the rounded difference of two local midnights" },
   "packages/ui/src/ai/vaultTools.ts": { count: 1, why: "a limit on a range's length, with half a day of slack" },
   "packages/ui/src/base/dependencies.ts": { count: 1, why: "difference of two parsed UTC dates" },
-  "packages/ui/src/base/propertyModel.ts": { count: 2, why: "the rounded difference of two local midnights" },
   "packages/ui/src/graph/vaultMapScene.ts": { count: 4, why: "durations: how old a note is" },
   "packages/ui/src/lib/accountProfile.ts": { count: 1, why: "duration: how long a removed account is remembered" },
-  "packages/ui/src/lib/dayAgenda.ts": { count: 1, why: "calendarDaysBetween: the rounded difference of two local midnights (23, 24 or 25 hours a day)" },
-  "packages/ui/src/lib/relativeTime.ts": { count: 4, why: "a label of elapsed time ('9 hours ago', '2 days ago'): numeric 'yesterday' there means 24 to 36 hours ago — it says how long ago, it sorts nothing onto a day" },
+  "packages/ui/src/lib/dateTimeFormat.ts": { count: 5, why: "a label of elapsed time ('9 hours ago', '2 days ago') — it says how long ago, it sorts nothing onto a day; and calendarDaysBetween: the difference of two UTC day numbers" },
   "packages/ui/src/lib/systemIntents.ts": { count: 3, why: "duration: clock slack for a handed-over intent" },
   "packages/ui/src/lib/zipBackup.ts": { count: 2, why: "duration: backup interval, and its check" },
   "packages/ui/src/pim/calendarForm.ts": { count: 1, why: "the rounded difference of two local midnights" },
@@ -54,7 +52,6 @@ export const ALLOWED = {
   "packages/ui/src/pim/eventChanges.ts": { count: 1, why: "the rounded difference of two local midnights" },
   "packages/ui/src/pim/eventWrite.ts": { count: 3, why: "the sync horizon (the same as PimWorker's), a duration from now" },
   "packages/ui/src/pim/taskReminders.ts": { count: 2, why: "a day of slack each way in a pre-filter; the reminder's own moment is a local day (localDayMoment)" },
-  "packages/ui/src/services/dynamicDate.ts": { count: 1, why: "the rounded difference of two local midnights" },
 };
 
 /**
@@ -82,7 +79,8 @@ function sources(dir, out = []) {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) {
-      if (name === "node_modules" || name === "dist" || name === "testing" || name === "__tests__") continue;
+      // `__fixtures__` holds frozen copies of earlier code that tests compare against; never imported by the app.
+      if (name === "node_modules" || name === "dist" || name === "testing" || name === "__tests__" || name === "__fixtures__") continue;
       sources(path, out);
     } else if (/\.(ts|tsx)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name) && !name.endsWith(".d.ts")) out.push(path);
   }

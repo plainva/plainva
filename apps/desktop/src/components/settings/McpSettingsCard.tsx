@@ -2,11 +2,12 @@ import { Fragment, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Package, Trash2 } from "lucide-react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { Button, ICON, IconButton, SettingCardNote, SettingRow, Switch, toast } from "@plainva/ui";
+import { Button, ICON, IconButton, SettingCardNote, SettingRow, Switch, toast, formatDateTime } from "@plainva/ui";
 import { type AiSession } from "@plainva/ui/ai";
 import { appConfirm } from "../../services/appDialogs";
 import { claudeCodeCommand, mcpClientConfig, mcpRevoke, mcpSetWrites, mcpStatus, mcpWritePackage, type McpAuditEntry, type McpStatus } from "../../services/ai/mcpBridge";
 import { errorText } from "@plainva/ui";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * Settings → AI & automation → "AI apps on this computer" (plan KI-Harness
@@ -64,7 +65,7 @@ export function McpSettingsRows({ session, enabled, resting = false }: { session
     folders.length === 0 ? t("ai.mcp.noFolders") : folders.map((f) => (f === "" ? t("ai.mcp.wholeVault") : f)).join(", ");
   const when = (at: string) => {
     const secs = Number(at);
-    return Number.isFinite(secs) && secs > 0 ? new Date(secs * 1000).toLocaleString() : "—";
+    return Number.isFinite(secs) && secs > 0 ? formatDateTime(secs * 1000, { language: i18n.language }) : "—";
   };
   const helper = status?.helperPath ?? null;
 

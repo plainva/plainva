@@ -102,6 +102,9 @@ const BUDGET: Record<string, Counts> = {
   // status-bar glyph change colour with the theme, which is the opposite of
   // what a brand mark should do (plan Mobile-Feedback, P1).
   "services/reminderScheduler.ts": { hex: 1 },
+  // The frozen copy of main's planner that reminderAwaitedRuntime.test.ts compares with: the same
+  // notification tint as above, never drawn by the app (review c1-2, rule 1).
+  "__fixtures__/reminderSchedulerMain.ts": { hex: 1 },
   /**
    * mobile.css. The font-size count is the REAL one (42) since N0.3 — it stood
    * at 50 with 42 in the tree, i.e. eight free slots for new raw values; N5.1
@@ -1071,7 +1074,7 @@ describe("the week starts on the same day everywhere", () => {
      */
     const screen = stripComments(readFileSync(join(SRC, "screens/PimCalendarScreen.tsx"), "utf8"));
     const grid = screen.slice(screen.indexOf('data-testid="pim-timegrid"'));
-    expect(grid, "a day column with no date on it").toMatch(/weekday: "short", day: "numeric"/);
+    expect(grid, "a day column with no date on it").toMatch(/"weekdayDay"/);
     expect(screen, "no place for an all-day event").toMatch(/e\.allDay/);
     expect(grid).toMatch(/data-testid="pim-allday-strip"/);
     // Pinned with the header and held to the desktop's five rows (wish

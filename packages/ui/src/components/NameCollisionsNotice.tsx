@@ -9,6 +9,7 @@ import { Button } from "./ui/Button";
 import { GroupCard, Row, RowList } from "./ui/GroupedRows";
 import { InfoTip } from "./ui/InfoTip";
 import { cx } from "./ui/cx";
+import { formatDateTime } from "../lib/dateTimeFormat";
 
 /**
  * "Same name, two files" (finding 2026-11-03): ONE surface for both shells.
@@ -108,7 +109,7 @@ export function NameCollisionsNotice({ cases, confirm, onResolve, className }: N
     if (!copy) return "";
     const size = copy.size === null ? "" : formatByteSize(copy.size);
     if (copy.modifiedMs === null) return size;
-    const date = new Date(copy.modifiedMs).toLocaleString(i18n.language, { dateStyle: "short", timeStyle: "short" });
+    const date = formatDateTime(copy.modifiedMs, { language: i18n.language });
     return t("sync.collisionFacts", { size, date });
   };
 

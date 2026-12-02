@@ -8,6 +8,7 @@ import { Button } from "./ui/Button";
 import { GroupCard, Row, RowList, SectionLabel } from "./ui/GroupedRows";
 import { ICON } from "../lib/iconSizes";
 import { errorText } from "../lib/errorText";
+import { formatDateTime } from "../lib/dateTimeFormat";
 
 export interface DriveDestinationSession {
   currentPath: string;
@@ -64,7 +65,7 @@ export function DriveDestinationDialog({ session, onSave, onClose }: {
     } catch (failure) { setError(errorText(failure)); }
     finally { setSaving(false); }
   };
-  const date = (value?: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString(i18n.language) : "";
+  const date = (value?: string) => value ? formatDateTime(value, { language: i18n.language }) : "";
   const rows = (preview: DriveFolderPreview, limit?: number) => preview.items.slice(0, limit).map(item => (
     <Row key={item.id} wrap icon={item.folder ? <Folder size={ICON.ui} /> : <File size={ICON.ui} />}
       title={item.name} subtitle={date(item.modifiedTime)}

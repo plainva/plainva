@@ -1,6 +1,6 @@
 import { usePimTick } from "../hooks/usePimTick";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { AreaBoundary, consumePendingNew, consumeEventSeed, getPlatformServices } from "@plainva/ui";
+import { AreaBoundary, consumePendingNew, consumeEventSeed, getPlatformServices, formatDate, formatTime, formatMinuteOfDay, useDateTimeFormat } from "@plainva/ui";
 import { useTranslation } from "react-i18next";
 import { CalendarClock, CalendarDays, ChevronDown, FileText, ListTodo, Trash2 } from "lucide-react";
 import { doneTasksOnDay, dueTimeOf, errorText, noteDisplayName, setPendingSearchJump, TaskCheckButton, TaskDoneFold, taskDueMovedText, TaskTitle, toast, useDoneFold, useTodayKey, type DuePick, type PlannerRow, type TaskDueChange } from "@plainva/ui";
@@ -8,7 +8,7 @@ import { TaskDueSheet } from "../components/TaskDueSheet";
 import { useCheckboxReminders } from "../hooks/useCheckboxReminders";
 import { announceTaskDue, moveTaskDueOnPhone } from "../services/taskDueAction";
 import { loadPhoneDueTasks, taskJumpTerm, tickPhoneDueTask, type PhoneDueTasks } from "../services/dueTasks";
-import { buildDayAgenda, dateOfDayKey, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, minutesToHHMM, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, atLocalMinutes, GroupCard, ICON, isOpenState, journalToday, RowList, Row, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
+import { buildDayAgenda, dateOfDayKey, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, atLocalMinutes, GroupCard, ICON, isOpenState, journalToday, RowList, Row, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
 import { SheetGrip } from "../components/SheetGrip";
 import { isoOf } from "../lib/dates";
 import { listShownPimEvents } from "../services/pim/pimService";
@@ -66,6 +66,8 @@ export function TodayScreen({
   onOpenNote: (path: string) => void;
 }) {
   const { t, i18n: i18nInstance } = useTranslation();
+  // The device's clock: the appointments' times below are made again when it changes (interface plan O2).
+  const { hourCycle } = useDateTimeFormat();
   // Both directions (redesign § 3.6). It used to end at TOMORROW, which made
   // the surface a review tool: you could see what you had done and not what is
   // coming. Two weeks each way fits a month of context without an endless rail.
@@ -255,7 +257,7 @@ export function TodayScreen({
                   {/* Its own day: late, or — before the day boundary — the calendar's today. */}
                   {row.due !== selectedIso || row.dueMinutes === null
                     ? t("pim.dueOn", { date: longDate.format(new Date(dy, dm - 1, dd)) })
-                    : t("pim.dueAt", { defaultValue: "fällig {{time}}", time: minutesToHHMM(row.dueMinutes) })}
+                    : t("pim.dueAt", { defaultValue: "fällig {{time}}", time: formatMinuteOfDay(row.dueMinutes, { language: i18nInstance.language }) })}
                 </Chip>
               )}
               {/* A checkbox says which note it lives in, as in the planner. */}
@@ -352,9 +354,8 @@ export function TodayScreen({
     void (async () => {
       const { start, end } = dayWindow(selectedIso);
       const rows = await listShownPimEvents(start, end).catch(() => []);
-      // The rows the day lists, read as the desktop's Today view reads them (plan C5).
-      const timeOf = new Intl.DateTimeFormat(i18nInstance.language, { hour: "2-digit", minute: "2-digit" });
-      const { events, rowByUid } = dayAgendaEvents(rows, (ms) => timeOf.format(new Date(ms)));
+      // The rows the day lists, read as the desktop's Today view reads them (plan C5); times through the one formatter.
+      const { events, rowByUid } = dayAgendaEvents(rows, (ms) => formatTime(new Date(ms), { language: i18nInstance.language }));
 
       if (!stale) {
         setDayEventItems(events);
@@ -364,7 +365,7 @@ export function TodayScreen({
     return () => {
       stale = true;
     };
-  }, [selectedIso, bump, pimTick, i18nInstance.language]);
+  }, [selectedIso, bump, pimTick, i18nInstance.language, hourCycle]);
 
   // What is due: both sources — the task database and the checkboxes in notes
   // — the way the planner's Today list reads them (TestFlight, build 136: a
@@ -383,18 +384,14 @@ export function TodayScreen({
     };
   }, [vault, bump, dueTick]);
 
-  const weekday = new Intl.DateTimeFormat(i18nInstance.language, { weekday: "short" });
-  const longDate = new Intl.DateTimeFormat(i18nInstance.language, { day: "numeric", month: "long", year: "numeric" });
-  const timeOf = new Intl.DateTimeFormat(i18nInstance.language, { hour: "2-digit", minute: "2-digit" });
+  const weekday = { format: (at: Date | number) => formatDate(at, "weekday", { language: i18nInstance.language }) };
+  const longDate = { format: (at: Date | number) => formatDate(at, "long", { language: i18nInstance.language }) };
+  const timeOf = { format: (at: Date | number) => formatTime(at, { language: i18nInstance.language }) };
   const [sy, sm, sd] = selectedIso.split("-").map(Number);
   const selectedDate = new Date(sy, sm - 1, sd);
   /* The bar says WHICH day is selected (N5.1): the strip shows the choice as a
      highlight, and a highlight cannot say "Sonntag, 2. August". */
-  const barDate = new Intl.DateTimeFormat(i18nInstance.language, {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  }).format(selectedDate);
+  const barDate = formatDate(selectedDate, "weekdayDayMonthLong", { language: i18nInstance.language });
 
   const folderOf = (path: string) => {
     const dir = path.split("/").slice(0, -1).join("/");

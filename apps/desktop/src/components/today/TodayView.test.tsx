@@ -228,7 +228,7 @@ describe("the desktop's Today view, as M10 draws it", () => {
     expect([...right.querySelectorAll(".pv-grouplabel")].map(text)).toEqual(["Journal", "Daily note"]);
     expect(host.querySelectorAll(".pv-card")).toHaveLength(0);
     // Appointments: the time first, the calendar's colour as a stroke, the title, the place after it.
-    expect(all(left, "today-event").map(text)).toEqual(["All dayConference", "All dayFair", "09:00 AMStandupRoom 2", "02:00 PMReview"]);
+    expect(all(left, "today-event").map(text)).toEqual(["All dayConference", "All dayFair", "09:00StandupRoom 2", "14:00Review"]);
     expect(all(left, "today-event")[2]!.querySelector<HTMLElement>(".pv-dayline-bar")!.style.getPropertyValue("--evt-color")).toBe("#2a9d8f");
     // Due: what is late first with its date as a warning tag, then today's with its time.
     const tasks = all(left, "today-task-row");
@@ -239,7 +239,7 @@ describe("the desktop's Today view, as M10 draws it", () => {
     // Edited: one line of names, without the day's own daily note and without another day's notes.
     expect(text(all(left, "today-edited-line")[0])).toBe("Roadmap·Ideas");
     // The journal of the day, the oldest entry on top, then the capture line.
-    expect(all(right, "journal-entry").map(text)).toEqual(["08:40 AMChecked the offer", "10:15 AMSorted screenshots"]);
+    expect(all(right, "journal-entry").map(text)).toEqual(["08:40Checked the offer", "10:15Sorted screenshots"]);
     expect(all(right, "today-capture-input")).toHaveLength(1);
     // The daily note as a quiet line: its path and the one action.
     expect(text(all(right, "today-daily")[0])).toBe("Journal/2026-11-11·Open");
@@ -404,12 +404,12 @@ describe("the day it shows arrives everywhere — tried on a day that is not tod
     await goToNextDay(host);
     expect(all(host, "today-view")[0]!.dataset.day).toBe("2026-11-12");
     expect(text(all(host, "today-date")[0])).toBe("Thursday, November 12");
-    expect(all(host, "today-event").map(text)).toEqual(["All dayFair", "06:00 PMSeries", "08:00 PMSeries"]);
+    expect(all(host, "today-event").map(text)).toEqual(["All dayFair", "18:00Series", "20:00Series"]);
     // What is late stays on today; only that day's tasks show.
     expect(all(host, "today-task-row").map(text)).toEqual(["Tomorrow thing"]);
     expect(text(all(host, "today-edited-line")[0])).toBe("Next");
     expect(state.editsAsked[state.editsAsked.length - 1]).toEqual([at("2026-11-12", 0), at("2026-11-13", 0)]);
-    expect(all(host, "journal-entry").map(text)).toEqual(["07:30 AMTrain was late"]);
+    expect(all(host, "journal-entry").map(text)).toEqual(["07:30Train was late"]);
     expect(text(all(host, "today-daily")[0])).toBe("Journal/2026-11-12·Open");
   });
 
@@ -588,7 +588,7 @@ describe("a sync that wrote to the cache", () => {
     state.events = [...state.events, event("synced", "Dentist", at("2026-11-11", 16))];
     await act(async () => { window.dispatchEvent(new CustomEvent("plainva-pim-changed")); });
     await settle();
-    expect(all(host, "today-event").map(text)).toContain("04:00 PMDentist");
+    expect(all(host, "today-event").map(text)).toContain("16:00Dentist");
   });
 });
 
@@ -597,10 +597,10 @@ describe("the writes on their way (issue 119's class)", () => {
   it("drops an appointment that is being deleted, at once and without a network", async () => {
     fullDay();
     const { host } = await mount();
-    expect(all(host, "today-event").map(text)).toContain("09:00 AMStandupRoom 2");
+    expect(all(host, "today-event").map(text)).toContain("09:00StandupRoom 2");
     await act(async () => { pendingEventWrites.begin({ kind: "delete", ref }); });
     await settle();
-    expect(all(host, "today-event").map(text)).not.toContain("09:00 AMStandupRoom 2");
+    expect(all(host, "today-event").map(text)).not.toContain("09:00StandupRoom 2");
   });
 
   it("shows a changed appointment as it was changed", async () => {
@@ -608,7 +608,7 @@ describe("the writes on their way (issue 119's class)", () => {
     const { host } = await mount();
     await act(async () => { pendingEventWrites.begin({ kind: "update", ref, patch: { title: "Standup moved" } }); });
     await settle();
-    expect(all(host, "today-event").map(text)).toContain("09:00 AMStandup movedRoom 2");
+    expect(all(host, "today-event").map(text)).toContain("09:00Standup movedRoom 2");
   });
 
   it("shows an appointment that is being created", async () => {
@@ -616,7 +616,7 @@ describe("the writes on their way (issue 119's class)", () => {
     const { host } = await mount();
     await act(async () => { pendingEventWrites.begin({ kind: "create", row: event("plainva-new", "Dentist", at("2026-11-11", 16)) }); });
     await settle();
-    expect(all(host, "today-event").map(text)).toContain("04:00 PMDentist");
+    expect(all(host, "today-event").map(text)).toContain("16:00Dentist");
   });
 });
 

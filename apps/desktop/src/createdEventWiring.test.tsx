@@ -99,7 +99,7 @@ describe("the desktop watch of created events (issue 119)", () => {
     // The database backdrop reads through the one hook that follows the writes and a sync (review of c5, round 1).
     expect(read("components/base/BaseCalendarView.tsx")).toMatch(/useShownEventRange\(showEvents \? pimRuntime\?\.cache/);
     expect(read("../../mobile/src/screens/base/BaseScreen.tsx")).toContain("[showEvents, calMonth, pimTick]");
-    expect(read("../../mobile/src/screens/TodayScreen.tsx")).toContain("[selectedIso, bump, pimTick, i18nInstance.language]");
+    expect(read("../../mobile/src/screens/TodayScreen.tsx")).toContain("[selectedIso, bump, pimTick, i18nInstance.language, hourCycle]");
   });
 
   it("AppShell runs the hook with the vault, its runtime and the expansion it loads on demand", () => {

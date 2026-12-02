@@ -17,6 +17,7 @@ import { noteDisplayName } from "./noteTitle";
 import type { PlannerRow, PlannerSection, TaskState } from "./taskPlanner";
 import { plannerRowsFromTasks, plannerTaskId } from "./taskPlannerRows";
 import type { PlannerRowDisplay } from "../components/TaskPlannerList";
+import { formatDayKey } from "./dateTimeFormat";
 
 /**
  * A Tasks query's result as the planner draws it (plan Tasks-Abfragen, T3):
@@ -58,13 +59,9 @@ export interface TasksQueryErrorView {
   errors: TasksQueryLineNote[];
 }
 
-const dayFormat = (locale: string, withYear: boolean) =>
-  new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long", ...(withYear ? { year: "numeric" } : {}) });
-
 /** A day key as a heading or in a sentence: "Wednesday, 4 November" (with the year outside this one). */
 export function tasksQueryDayText(day: string, locale: string, today: string, alwaysYear = false): string {
-  const [y, m, d] = day.split("-").map(Number);
-  return dayFormat(locale, alwaysYear || day.slice(0, 4) !== today.slice(0, 4)).format(new Date(y, m - 1, d));
+  return formatDayKey(day, "weekdayDayMonthLong", { language: locale, year: alwaysYear || day.slice(0, 4) !== today.slice(0, 4) });
 }
 
 const STATUS_TYPE_KEY: Record<string, string> = {

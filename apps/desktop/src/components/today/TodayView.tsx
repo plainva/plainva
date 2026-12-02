@@ -28,7 +28,9 @@ import {
   MenuItem,
   MenuLabel,
   MenuSurface,
-  minutesToHHMM,
+  formatDate,
+  formatMinuteOfDay,
+  formatTime,
   noteDisplayName,
   plannerRowCaps,
   RowActionList,
@@ -93,19 +95,16 @@ export interface TodayViewProps {
 }
 
 /**
- * The view's dates and times, formatted in one place (so the shared formatter of plan O2 replaces one block).
+ * The view's dates and times, through the app's one formatter (plan O2, `dateTimeFormat.ts`): appointments, what is due
+ * and the dates read alike, in the app's language and the device's clock (c5 review, round 3, rule 8; H-5).
  */
 function useTodayFormats(language: string) {
-  return useMemo(() => {
-    const time = new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit" });
-    const head = new Intl.DateTimeFormat(language, { weekday: "long", day: "numeric", month: "long" });
-    const short = new Intl.DateTimeFormat(language, { day: "numeric", month: "short" });
-    return {
-      time: (ms: number) => time.format(new Date(ms)),
-      headDate: (date: Date) => head.format(date),
-      shortDate: (date: Date) => short.format(date),
-    };
-  }, [language]);
+  return useMemo(() => ({
+    time: (ms: number) => formatTime(ms, { language }),
+    minute: (minute: number) => formatMinuteOfDay(minute, { language }),
+    headDate: (date: Date) => formatDate(date, "weekdayDayMonthLong", { language }),
+    shortDate: (date: Date) => formatDate(date, "dayMonth", { language }),
+  }), [language]);
 }
 
 /**
@@ -342,7 +341,7 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
       : row.due !== dayKey
         ? formats.shortDate(dateOfDayKey(row.due))
         : row.dueMinutes !== null && row.dueMinutes !== undefined
-          ? minutesToHHMM(row.dueMinutes)
+          ? formats.minute(row.dueMinutes)
           : undefined;
     return (
       <DayLine
