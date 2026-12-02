@@ -79,6 +79,7 @@ describe("reminders when the vault's module does not load (review of B1b, round 
       settings.taskDatabase = source === "task database" ? "Tasks.base" : "";
       settings.remindCheckboxes = source === "checkbox tasks";
       settings.remindEvents = true;
+      pim.cache = { listEvents: async () => [] };
       notifications.getPending.mockResolvedValue({ notifications: planned } as never);
       loads.refuse = /vaultService/;
       await rescheduleReminders();
@@ -88,6 +89,7 @@ describe("reminders when the vault's module does not load (review of B1b, round 
       notifications.cancel.mockClear();
       await rescheduleReminders();
       expect(cancelled()).toEqual(expect.arrayContaining([7, 8]));
+      pim.cache = null;
     });
   }
 
@@ -127,6 +129,24 @@ describe("reminders when the vault's module does not load (review of B1b, round 
     expect(scheduled).not.toContain(3);
     expect(cancelled()).toEqual([2]);
     expect(new Set(scheduled).size).toBe(scheduled.length);
+    pim.cache = null;
+  });
+
+  it("the account cache is not up yet (the device's clock answered first): the appointments planned before stay", async () => {
+    expect.hasAssertions();
+    // Interface plan O2, review c1-1 rule 2: a run cancels only what it sets again in the same go.
+    pim.cache = null;
+    settings.remindEvents = true;
+    settings.remindCheckboxes = true;
+    notifications.getPending.mockResolvedValue({ notifications: planned } as never);
+    await rescheduleReminders();
+    expect(cancelled()).not.toContain(8);
+    expect(cancelled()).toContain(7);
+    // Once the cache is up, the appointments are planned anew.
+    pim.cache = { listEvents: async () => [] };
+    notifications.cancel.mockClear();
+    await rescheduleReminders();
+    expect(cancelled()).toEqual(expect.arrayContaining([7, 8]));
     pim.cache = null;
   });
 });
