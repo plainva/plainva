@@ -46,9 +46,9 @@ describe("a property written on the phone", () => {
         const before = files.get(path) ?? "";
         const after = change(before);
         if (after !== null) files.set(path, after);
-        return { before, after: after ?? before };
+        return { before, text: after ?? before, changed: after !== null && after !== before, conflict: null };
       },
-    } as PropertyWriteAdapter;
+    };
     await writeNoteProperty(adapter, "Trip.md", "rating", 4);
     expect(budgetReadingFailed(`${head}${body}`)).toBe(true);
     expect(files.get("Trip.md")).toBe(`---\ntitle: Trip\nstatus: open\ntags: [travel, work]\nrating: 4\n---\n${body}`);
