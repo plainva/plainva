@@ -82,6 +82,15 @@ that repaired the account onto the name, goes out above the floor as well
 (rule R). Removal tombstones and absence tombstones look the same in the
 document, so the rule is the same for both.
 
+Such a kept password goes out with the time of the tombstone it answers, not
+its own: it is no change, only the answer that the account is still here. At
+the same revision a password typed elsewhere meanwhile is newer and wins. On
+`main` every device wrote its value at each repair, and a password typed
+after it went out a revision above; here the device that repaired and typed
+and a device sending its unchanged password again only after the repair back
+met at the same revision, and the later time of the unchanged one took the
+place of the typed one (generator seed 98 of the fixed search block).
+
 Why (search seed 106922, "M3" of the review rounds; the maintainer decided
 on 2026-12-01 that it is fixed, not a named limit): a device on 0.9.0 writes
 the tombstone of an absence under the name an account leaves at every
@@ -336,6 +345,44 @@ B from b to a — each carry their own: a is B's name now, but it was A's. What
 each slot carries is read as the record stood before any of them moved. An
 entry carried with its version is this device's to take back (`moved`) until
 it takes a newer password under that name or one is typed there.
+
+### The revisions of a repair
+
+`main` writes, at a repair, the tombstone of an absence under the old name
+(one above what the device knew there) and the slot's password under the new
+name (one above what it knew there). This version writes neither — a repair
+infers no removal (the rule of 25.11.), and an unchanged password keeps its
+version — but it counts both revisions, so a password typed on this device
+after a repair goes out as high as on `main` (eleventh round, "the device
+that repaired types afterwards", search seeds 603901 and 600816):
+
+- The old name keeps the revision of that tombstone (`repairRevs`): one above
+  the record this device had there, where that record was a password, and
+  one above the revision `main` gave the password there when an earlier
+  repair brought the slot to that name (`repairValues`): `main` wrote it
+  anew there, this version kept its version. Away and back more than once,
+  each trip adds the two revisions `main` adds.
+- Under the new name the floor is what `main` had there before its write: the
+  record there, its revisions seen, and the revision of a tombstone this
+  device's own earlier repair away from that name would have written. A
+  password typed in the save that repairs, or written as a new value at the
+  first export, goes out one above it — the revision `main` gives it. Where
+  the password goes along unchanged (`moved`), or the record still there holds
+  it (back on a name it left), `main` wrote it anew at that next revision, so
+  the floor is that revision and the next password typed here goes above it.
+- A slot listed again under a name it left with a repair without a carry
+  (another account of that user holds the name it came from, or the account
+  was added there anew) gets the same floor (`relistRepairedNames`).
+- No tombstone is written and nothing is taken from another device; a password
+  sent unchanged above a tombstone of another device keeps the rule of
+  "Above a tombstone of another device" (one above that tombstone, with that
+  tombstone's time).
+
+Without this, a device on 0.9.0 that wrote both revisions climbed above a
+password typed on an updated device after the repair, before that device saw
+the round of the device on 0.9.0, and the password gave way to an older one,
+where on `main` it stays. Fixed cases: "the device that repaired types
+afterwards" in `apps/desktop/src/services/secretsRemovalCases.test.ts`.
 
 The floor holds over a chain of repairs (c to a to b: what the slot knew
 under c is a floor under b), and it stays while a removal of its name is
@@ -726,6 +773,16 @@ same revision in the same state.
 
 ## Findings outside these rules
 
+- **Open, eleventh round: an earlier repair, then away and back with a
+  device on 0.8.7 whose profile comes late.** In the fixed search block "repaired
+  away and back while a device is away" (`secretsRemovalCases.test.ts`),
+  seed 73: the account was repaired once on every device, then repaired away
+  and back twice while two devices on 0.8.7 get the profile late; the oldest
+  password overwrites the one typed on the device that repaired and the one
+  typed on the device away, where `main` keeps both. In a wider run of the
+  same block 30 of 2 000 scenarios end so, each with an earlier repair, 28
+  with a device on 0.8.7, 2 with only a device on 0.9.0 whose profile comes
+  late. Not yet traced to its cause; recorded with today's outcome.
 - **A password typed on a device that lagged yields to a higher revision it
   never saw (review 2026-11-26, fourth round, M3; on `main` in every version
   since 0.8.7, not a decision of this branch).** A value

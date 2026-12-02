@@ -239,6 +239,25 @@ export interface SecretsPortMeta {
    */
   carriedReceived?: Record<string, string>;
   /**
+   * Names a slot left with a repair, with the revision the tombstone of an
+   * absence `main` writes there would have had (one above what this device
+   * knew of the name). No tombstone is written (a repair infers no removal);
+   * the revision is counted, so a slot repaired back onto the name goes on
+   * above it, as on `main` (`carryRepairedKnowledge`, eleventh round). Dropped
+   * once the name is listed again, or the record under it reaches it.
+   */
+  repairRevs?: Record<string, number>;
+  /**
+   * Names a slot came to with a repair, with the revision `main` gave its
+   * password there (one above what this device knew of the name): `main`
+   * writes it anew, this version keeps the version it had. A repair away from
+   * the name counts the tombstone of an absence one above it (`repairRevs`),
+   * as `main` writes it above its own value (eleventh round: away and back
+   * more than once). Dropped once the slot leaves the name, or the record
+   * under it reaches it.
+   */
+  repairValues?: Record<string, number>;
+  /**
    * Set by the first export of a version that writes every removal as a note
    * (`retired`), once it compared the lists of every kind. A record without it
    * was last written by a version that told a removal by comparing lists —
@@ -399,6 +418,8 @@ const cloneMeta = (source: SecretsPortMeta | null): SecretsPortMeta => ({
   ...(source?.slotNames ? { slotNames: { ...source.slotNames } } : {}),
   ...(source?.floors ? { floors: { ...source.floors } } : {}),
   ...(source?.carriedReceived ? { carriedReceived: { ...source.carriedReceived } } : {}),
+  ...(source?.repairRevs ? { repairRevs: { ...source.repairRevs } } : {}),
+  ...(source?.repairValues ? { repairValues: { ...source.repairValues } } : {}),
   ...(source?.notesRemovals ? { notesRemovals: true as const } : {}),
   ...(source?.comparedKinds ? { comparedKinds: [...source.comparedKinds] } : {}),
   ...(source?.settled ? { settled: source.settled } : {}),
@@ -680,7 +701,7 @@ async function carryRepairedKnowledge(
   deviceId: string,
 ): Promise<Set<string>> {
   const waits = new Set<string>();
-  const before = { entries: { ...meta.entries }, imported: { ...meta.imported }, floors: { ...(meta.floors ?? {}) } };
+  const before = { entries: { ...meta.entries }, imported: { ...meta.imported }, floors: { ...(meta.floors ?? {}) }, repairRevs: { ...(meta.repairRevs ?? {}) }, repairValues: { ...(meta.repairValues ?? {}) } };
   // A name another account here held already before this round — or one whose
   // slot this device has no note of — is that account's.
   const heldBy = (former: string, candidate: LocalSecretCandidate) =>
@@ -722,6 +743,38 @@ async function carryRepairedKnowledge(
       // every version since 0.8.7) proves nothing about having received it (eighth round, H2).
       typedHere = !!known && !!candidate.secret && (!!known.typedOver || left === null || left !== (await pairMark(mark, known.binding, candidate.secret)));
     }
+    // The revisions of a repair, as `main` counts them (eleventh round, the
+    // device that repaired types afterwards): `main` writes the tombstone of an
+    // absence under the old name, one above what it knew there, and the slot's
+    // password under the new name, one above what it knew there. This version
+    // writes neither (a repair infers no removal; an unchanged password keeps
+    // its version), but counts both: the old name keeps the revision of that
+    // tombstone (`repairRevs`), and a password typed on this device after the
+    // repair goes out above the revision `main` gave the slot under the new
+    // name (`floors`). Without it, a device on 0.9.0 that wrote both climbed
+    // above a password typed here after the repair, and that password gave way
+    // to an older one, where on `main` it stays. A password that goes out as a
+    // new value at the first export gets the revision `main` gave it; one that
+    // keeps its version (`moved`, below) leaves that revision to the next
+    // password typed here.
+    const thereBefore = before.entries[id];
+    const leftRev = Math.max(thereBefore?.entryRev ?? 0, thereBefore?.heldRev ?? 0, before.repairRevs[id] ?? 0);
+    // Back on a name it left with a repair, `main` finds its own tombstone there
+    // and writes the password anew: the next one typed goes above that.
+    const keepsOldRecord =
+      before.repairRevs[id] !== undefined && !!thereBefore && !thereBefore.tombstone && !!candidate.secret &&
+      thereBefore.hash === (await pairMark(mark, candidate.binding, candidate.secret));
+    const repairFloor = keepsOldRecord ? leftRev + 1 : leftRev;
+    if (repairFloor > (meta.floors?.[id] ?? 0)) meta.floors = { ...(meta.floors ?? {}), [id]: repairFloor };
+    if (known && !known.tombstone) {
+      // Above the password `main` wrote under the name when the slot came to it (`repairValues`).
+      const absence = Math.max(known.entryRev, known.heldRev ?? 0, before.repairValues[former] ?? 0) + 1;
+      if (absence > (meta.repairRevs?.[former] ?? 0)) meta.repairRevs = { ...(meta.repairRevs ?? {}), [former]: absence };
+    }
+    if (meta.repairValues?.[former] !== undefined) delete meta.repairValues[former];
+    if (meta.repairRevs?.[id] !== undefined) delete meta.repairRevs[id];
+    // `main` writes the slot's password under the new name one above what it knew there.
+    if (candidate.secret && leftRev + 1 > (thereBefore?.entryRev ?? 0)) meta.repairValues = { ...(meta.repairValues ?? {}), [id]: leftRev + 1 };
     // Typed in the save that repairs it onto the name of an account removed in
     // the same gap, whose password this device had received there: the slot
     // goes on following a change made elsewhere under that name, as on `main`,
@@ -796,6 +849,7 @@ async function carryRepairedKnowledge(
       ...(seen > 0 ? { heldRev: seen } : {}),
       moved: true,
     };
+    if (candidate.secret && !typedHere && leftRev + 1 > (meta.floors?.[id] ?? 0)) meta.floors = { ...(meta.floors ?? {}), [id]: leftRev + 1 };
   }
   return waits;
 }
@@ -1001,6 +1055,28 @@ async function markNewEmptySlots(meta: SecretsPortMeta, candidates: readonly Loc
  * lists were all whole: a slot a list leaves out for a round is still here
  * (`ListsReady`).
  */
+/**
+ * A slot listed again under a name this device left with a repair, without a
+ * carry onto it (another account here holds the name it came from, or it was
+ * added there anew): `main` found its own tombstone of an absence there and
+ * writes the password anew above it. What this device writes there goes
+ * above that revision (`repairRevs`); a password unchanged from the record
+ * still there leaves it to the next one typed (eleventh round).
+ */
+async function relistRepairedNames(meta: SecretsPortMeta, candidates: readonly LocalSecretCandidate[], ready: ListsReady, mark: SecretsMarker): Promise<void> {
+  for (const candidate of candidates) {
+    const id = candidate.logicalId;
+    const rev = meta.repairRevs?.[id];
+    if (rev === undefined || !isShareableSecretType(candidate.binding.secretType) || !ready(candidate.binding.service)) continue;
+    const record = meta.entries[id];
+    const unchanged = !!record && !record.tombstone && !!candidate.secret && record.hash === (await pairMark(mark, candidate.binding, candidate.secret));
+    const floor = unchanged ? rev + 1 : rev;
+    if (floor > (meta.floors?.[id] ?? 0)) meta.floors = { ...(meta.floors ?? {}), [id]: floor };
+    delete meta.repairRevs![id];
+  }
+  if (meta.repairRevs && Object.keys(meta.repairRevs).length === 0) delete meta.repairRevs;
+}
+
 function noteSlotNames(meta: SecretsPortMeta, candidates: readonly LocalSecretCandidate[], ready: ListsReady, waits: ReadonlySet<string> = new Set()): void {
   const slots = new Set<string>();
   for (const candidate of candidates) {
@@ -1025,6 +1101,12 @@ function noteSlotNames(meta: SecretsPortMeta, candidates: readonly LocalSecretCa
   // A mark carried by a repair goes with the mark of having received (`carriedReceived`).
   for (const id of Object.keys(meta.carriedReceived ?? {})) if (!meta.imported[id]) delete meta.carriedReceived![id];
   if (meta.carriedReceived && Object.keys(meta.carriedReceived).length === 0) delete meta.carriedReceived;
+  // The revision of a repair's tombstone goes once the record under the name reaches it (`repairRevs`).
+  for (const [id, rev] of Object.entries(meta.repairRevs ?? {})) if ((meta.entries[id]?.entryRev ?? 0) >= rev) delete meta.repairRevs![id];
+  if (meta.repairRevs && Object.keys(meta.repairRevs).length === 0) delete meta.repairRevs;
+  // The revision `main` gave a password a repair brought goes the same way (`repairValues`).
+  for (const [id, rev] of Object.entries(meta.repairValues ?? {})) if ((meta.entries[id]?.entryRev ?? 0) >= rev) delete meta.repairValues![id];
+  if (meta.repairValues && Object.keys(meta.repairValues).length === 0) delete meta.repairValues;
 }
 
 /**
@@ -1305,6 +1387,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
       const lostRecords = Object.values(meta.entries).filter((entry) => entry.sinceLoss && !entry.held).length;
       if (lostRecords > 0) logDiagnosticCounted("settings-sync", `secrets: ${lostRecords} record(s) made with a lost mark key, restored from the shared document`);
       const forDocument = await carryRepairedKnowledge(meta, candidates, mark, ready, null, deviceId);
+      await relistRepairedNames(meta, candidates, ready, mark);
       if (forDocument.size > 0) waiting = true;
       await carryOldKnowledge(meta, candidates, mark, ready);
       await markNewEmptySlots(meta, candidates, ready, mark, forDocument);
@@ -1353,7 +1436,12 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
           ((!!previous.keptMark && previous.keptMark === hash) ||
             (!!previous.slotMark && previous.slotMark === (await pairMark(mark, previous.binding, candidate.secret))));
         const entryRev = changed || !previous ? Math.max(previous?.entryRev ?? 0, previous?.heldRev ?? 0, kept ? 0 : floorOf(meta, candidate.logicalId)) + 1 : previous.entryRev;
-        const updatedAt = changed || !previous ? stamp : previous.updatedAt;
+        // A kept password answers the tombstone with that tombstone's time, not its own: at the
+        // same revision a password typed elsewhere meanwhile is newer and wins, as on `main`, where
+        // every device wrote its value at each repair and the typed one went out a revision above
+        // (eleventh round, the device that repaired types afterwards: a device sending its password
+        // again, unchanged, after a repair back took the place of one typed on the repairer).
+        const updatedAt = kept ? previous!.updatedAt : changed || !previous ? stamp : previous.updatedAt;
         // An unconfirmed baseline goes out just below the version it knew.
         const below = !changed && !!previous?.unconfirmed;
         entries[candidate.logicalId] = {

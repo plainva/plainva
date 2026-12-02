@@ -2354,6 +2354,106 @@ describe("one case for each guard a mutation of the tenth review round survived 
   }
 });
 
+describe("the device that repaired types afterwards (eleventh round, way (a)): a repair counts its revisions as main does, without a tombstone", () => {
+  for (const kind of [undefined, "mail" as const]) {
+    it(`${kind ?? "calendar"}, search seed 603901: a device on 0.9.0 whose profile lags writes its tombstone of an absence and the password anew after the repairs; NEW typed on the device that repaired, before it saw that, stays as on main`, async () => {
+      const run = async (onMain: boolean, lag: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const X: Row = { id: "x", user: "nina@example.test", kind, at: "a" };
+        const n0 = device("N0", k("new"), [X, K(kind)], 0, "on");
+        const d1 = device("D1", k("new"), [X, K(kind)], 0, "on");
+        const v = device("V", "v090", [X, K(kind)], 0, "on");
+        const fleet = [n0, d1, v];
+        typeInto(d1, "x", "P1"); typeInto(d1, "k", "K");
+        await rr(fleet, 3);
+        // N0 repairs X away and back, a round after each; D1 follows each step, V only when its profile arrives.
+        for (const to of ["b", "a"] as const) {
+          repairAll([n0, d1], "x", to);
+          await rr([n0, d1], 1);
+          if (!lag) { repairAll([v], "x", to); await rr([v], 1); }
+        }
+        if (lag) for (const to of ["b", "a"] as const) { repairAll([v], "x", to); await rr([v], 1); }
+        typeInto(n0, "x", "NEW");
+        await rr([n0], 1);
+        await rr(fleet, 6);
+        return [...fleet.map((d) => slotOf(d, "x")), docAt(X, "a")];
+      };
+      for (const lag of [true, false]) {
+        const onMain = await run(true, lag);
+        const here = await run(false, lag);
+        expect(onMain[0], `${lag ? "V lags" : "V in step"}: on main N0 keeps NEW`).toBe("NEW");
+        expect(noWorseThanMain(here, onMain, "NEW"), `${lag ? "V lags" : "V in step"}: here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
+        expect(here[here.length - 1], `${lag ? "V lags" : "V in step"}: the document`).toContain("val(NEW)");
+      }
+    });
+    it(`${kind ?? "calendar"}, search seed 600816: a slot listed again under a name the device left with a repair, without a carry (another account of that user holds the name it came from), goes on above the revision of that name's tombstone of an absence, as on main`, async () => {
+      const run = async (onMain: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const M: Row = { id: "m", user: "carl@example.test", kind, at: "a" };
+        const M2: Row = { id: "m2", user: "carl@example.test", kind, at: "b" };
+        const n0 = device("N0", k("new"), [M, K(kind)], 0, "on");
+        const d1 = device("D1", k("new"), [M, K(kind)], -3 * 3600_000, "on");
+        const fleet = [n0, d1];
+        typeInto(d1, "m", "M1"); typeInto(d1, "k", "K");
+        await rr(fleet, 3);
+        repairAll(fleet, "m", "b");
+        await rr(fleet, 3);
+        typeInto(d1, "m", "M2PW");
+        await rr(fleet, 3);
+        // N0 connects a second account of that user at b, and is away while D1 repairs M back to a.
+        n0.rows.push({ ...M2 });
+        await rr([n0], 1);
+        // D1 has lost its key when it repairs M back (as in the seed): its password goes out above the floor there.
+        d1.keyring.delete(SECRETS_MARK_KEY_SLOT);
+        repairAll(fleet, "m", "a");
+        await rr([d1], 2);
+        typeInto(n0, "m", "NEW");
+        await rr([n0], 1);
+        await rr(fleet, 6);
+        return [...fleet.map((d) => slotOf(d, "m")), docAt(M, "a")];
+      };
+      const onMain = await run(true);
+      const here = await run(false);
+      expect(onMain[0], "on main N0 keeps NEW").toBe("NEW");
+      expect(noWorseThanMain(here, onMain, "NEW"), `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
+    });
+    it(`${kind ?? "calendar"}, search seed 600816 as drawn: N0, away while the account is repaired away and back twice, types at the second name; a second account of that user takes that name on N0 before the repair back reaches it — what N0 typed goes on above the revision of the name it left, as on main (\`relistRepairedNames\`)`, async () => {
+      const run = async (onMain: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const M: Row = { id: "m", user: "carl@example.test", kind, at: "a" };
+        const M2: Row = { id: "m2", user: "carl@example.test", kind, at: "b" };
+        const n0 = device("N0", k("new"), [M, K(kind)], 0, "on");
+        const d1 = device("D1", k("new"), [M, K(kind)], -3 * 3600_000, "on");
+        const fleet = [n0, d1];
+        typeInto(d1, "m", "M1"); typeInto(d1, "k", "K");
+        await rr(fleet, 3);
+        repairAll(fleet, "m", "b");
+        typeInto(d1, "m", "M11");
+        await rr(fleet, 3);
+        // N0 is away: D1 repairs M away and back twice, a round after each; N0 types at b meanwhile.
+        for (const to of ["a", "b", "a", "b"] as const) { repairAll([d1], "m", to); await rr([d1], 1); }
+        typeInto(n0, "m", "NEW");
+        // D1, its key lost, repairs M back to a; N0 connects a second account of the user at b, then follows.
+        d1.keyring.delete(SECRETS_MARK_KEY_SLOT);
+        repairAll([d1], "m", "a");
+        await rr([d1], 2);
+        n0.rows.push({ ...M2 });
+        repairAll([n0], "m", "a");
+        await rr(fleet, 6);
+        return [...fleet.map((d) => slotOf(d, "m")), docAt(M, "a")];
+      };
+      const onMain = await run(true);
+      const here = await run(false);
+      // On main N0 loses NEW to D1's older M11 (r7, from its repairs); here it keeps it, and D1 ends as on main.
+      expect(onMain.slice(0, 2), "main").toEqual(["M11", "M11"]);
+      expect(here.slice(0, 2), `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual(["NEW", "M11"]);
+    });
+  }
+});
+
 describe("\"M3\" of the review rounds (search seed 106922): a device away while an account is repaired away and back, with a device on 0.9.0 in the fleet", () => {
   for (const kind of [undefined, "mail" as const]) {
     const outcome = async (onMain: boolean, d2Loses = true, d3Loses = true, d1Old = true) => {
@@ -2508,5 +2608,248 @@ describe("\"M3\" of the review rounds (search seed 106922): a device away while 
       expect(await outcome(false)).toEqual(await outcome(true));
       expect((await outcome(false)).slots).toEqual(["P1", "P1", "P1"]);
     });
+  }
+});
+
+describe("the price of the third part and the mark a repair carries (eleventh round, conditions 2 and 3)", () => {
+  /** Three devices; the account is repaired a → b on every device first, then N0 types a new password. */
+  const priced = async (onMain: boolean, kind: "mail" | undefined, loseKey: boolean, typeAfterLoss: boolean) => {
+    remote = null; clock = 0;
+    const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+    const X: Row = { id: "x", user: "ella@example.test", kind, at: "a" };
+    const n0 = device("N0", k("new"), [X, K(kind)], 0, "on");
+    const n1 = device("N1", k("new"), [X, K(kind)], 0, "on");
+    const d = device("D", k("new"), [X, K(kind)], 0, "on");
+    const fleet = [n0, n1, d];
+    typeInto(n0, "x", "OLD"); typeInto(n0, "k", "K");
+    await rr(fleet, 3);
+    repairAll(fleet, "x", "b");
+    await rr(fleet, 3);
+    if (loseKey) d.keyring.delete(SECRETS_MARK_KEY_SLOT);
+    typeInto(n0, "x", "NEW");
+    if (typeAfterLoss) typeInto(d, "x", "MINE");
+    await rr(fleet, 6);
+    return [...fleet.map((dev) => slotOf(dev, "x")), docAt(X, "b").replace(/ r\d+ \w+$/, "")];
+  };
+  for (const kind of [undefined, "mail" as const]) {
+    it(`${kind ?? "calendar"}: the price — a device that only received its password before a repair, loses its key and types nothing, no longer takes a password typed later elsewhere; it keeps the old one, as on main and 0.9.0`, async () => {
+      // What the user sees on D: the account keeps the old password. Changed at the server too, the account on D
+      // fails to sign in and asks for the password, as on 0.9.0; typing it once there mends it.
+      expect(await priced(false, kind, true, false)).toEqual(["NEW", "NEW", "OLD", "val(NEW)"]);
+      expect(await priced(true, kind, true, false)).toEqual(["NEW", "OLD", "OLD", "val(NEW)"]);
+      // Without the lost key the branch still delivers it, where main does not (the slot follows, `carriedReceived`).
+      expect(await priced(false, kind, false, false)).toEqual(["NEW", "NEW", "NEW", "val(NEW)"]);
+      expect(await priced(true, kind, false, false)).toEqual(["NEW", "OLD", "OLD", "val(NEW)"]);
+      // What the third part protects: typed on D after the lost key, it stays there, as on main.
+      expect((await priced(false, kind, true, true))[2]).toBe("MINE");
+      expect((await priced(true, kind, true, true))[2]).toBe("MINE");
+    });
+  }
+
+  /**
+   * The mark (`carriedReceived`) over a device's life: N0 types P1, D receives it, the account is repaired
+   * a → b; then `between` runs, then N0 types NEW. D follows NEW where it typed nothing, and keeps what it
+   * typed over the mark, as on main.
+   */
+  const life = async (onMain: boolean, kind: "mail" | undefined, between: (fleet: Device[], d: Device) => Promise<void>, typeOnD: boolean) => {
+    remote = null; clock = 0;
+    const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+    const X: Row = { id: "x", user: "finn@example.test", kind, at: "a" };
+    const n0 = device("N0", k("new"), [X, K(kind)], 0, "on");
+    const d = device("D", k("new"), [X, K(kind)], 0, "on");
+    const v = device("V", "v090", [X, K(kind)], 0, "on");
+    const o = device("O", "v087", [X, K(kind)], 0, "on");
+    const fleet = [n0, d, v, o];
+    typeInto(n0, "x", "P1"); typeInto(n0, "k", "K");
+    await rr(fleet, 3);
+    repairAll(fleet, "x", "b");
+    await rr(fleet, 3);
+    const marked = !onMain && d.meta?.carriedReceived?.[idOf(at(X, "b"))] !== undefined;
+    await between(fleet, d);
+    if (typeOnD) { typeInto(d, "x", "MINE"); await rr([d], 1); }
+    typeInto(n0, "x", "NEW");
+    await rr(fleet, 6);
+    return { marked, slots: fleet.map((dev) => slotOf(dev, "x")), mark: onMain ? undefined : d.meta?.carriedReceived?.[idOf(at(X, d.rows.find((r) => r.id === "x")?.at ?? "b"))] };
+  };
+  const lives: Array<[string, (fleet: Device[], d: Device) => Promise<void>]> = [
+    ["a restart (every store read back from what was written)", async (fleet, d) => {
+      d.meta = JSON.parse(JSON.stringify(d.meta));
+      await rr(fleet, 2);
+    }],
+    ["a second repair, b → c, on every device", async (fleet) => {
+      repairAll(fleet, "x", "c");
+      await rr(fleet, 3);
+    }],
+    ["a device on 0.9.0 typing the password anew in between", async (fleet) => {
+      typeInto(fleet[2], "x", "V2");
+      await rr(fleet, 3);
+    }],
+    ["a device on 0.8.7 typing the password anew in between", async (fleet) => {
+      typeInto(fleet[3], "x", "O2");
+      await rr(fleet, 3);
+    }],
+  ];
+  for (const kind of [undefined, "mail" as const]) {
+    for (const [name, between] of lives) {
+      it(`${kind ?? "calendar"}: the mark lives through ${name}: D follows a password typed later elsewhere, and keeps one typed over it, as on main`, async () => {
+        const follows = await life(false, kind, between, false);
+        expect(follows.marked, "the repair set the mark").toBe(true);
+        expect(follows.slots[1], "D follows NEW").toBe("NEW");
+        const typed = await life(false, kind, between, true);
+        const typedOnMain = await life(true, kind, between, true);
+        expect(typedOnMain.slots[1], "on main D keeps MINE").toBe("MINE");
+        expect(typed.slots[1], `here ${typed.slots.join("/")}, main ${typedOnMain.slots.join("/")}`).toBe("MINE");
+        expect(noWorseThanMain(typed.slots, typedOnMain.slots, "MINE")).toEqual([]);
+      });
+    }
+    it(`${kind ?? "calendar"}: the mark goes with a lost key: the slot counts as typed then, as on main`, async () => {
+      const lost = await life(false, kind, async (fleet, d) => {
+        d.keyring.delete(SECRETS_MARK_KEY_SLOT);
+        await rr(fleet, 2);
+      }, false);
+      expect(lost.marked).toBe(true);
+      expect(lost.mark, "no mark after the loss").toBeUndefined();
+      expect(lost.slots[1], "D keeps P1, as on main").toBe("P1");
+      const onMain = await life(true, kind, async (fleet, d) => {
+        d.keyring.delete(SECRETS_MARK_KEY_SLOT);
+        await rr(fleet, 2);
+      }, false);
+      expect(onMain.slots[1]).toBe("P1");
+    });
+    it(`${kind ?? "calendar"}: the mark does not outlive "Remove account": an account connected again under the name on D follows a password typed later elsewhere, also over one typed there before (where main keeps the earlier one there)`, async () => {
+      const again = async (onMain: boolean, typeOnD: boolean) => life(onMain, kind, async (fleet, d) => {
+        const [n0] = fleet;
+        await removeOnPurpose(n0, "x");
+        for (const other of fleet.slice(1)) await leftByProfile(other, "x");
+        await rr(fleet, 3);
+        expect(onMain || d.meta?.carriedReceived === undefined || Object.keys(d.meta.carriedReceived).length === 0, "the mark went with the account").toBe(true);
+        for (const dev of fleet) dev.rows.push({ id: "x", user: "finn@example.test", kind, at: "b" });
+        typeInto(n0, "x", "Q");
+        await rr(fleet, 3);
+      }, typeOnD);
+      const follows = await again(false, false);
+      expect(follows.mark, "no mark on the account connected again").toBeUndefined();
+      expect(follows.slots[1]).toBe("NEW");
+      // MINE, typed on D before NEW was typed on N0, gives way to the later one: under a name a removal took
+      // place under, a password typed over a received one begins anew and follows (`removalNoted`, tenth round,
+      // H2). Main does so for a calendar; for a mailbox it keeps the earlier MINE on D, and NEW never reaches it.
+      // No device loses a password main keeps.
+      const typed = await again(false, true);
+      const typedOnMain = await again(true, true);
+      expect(typed.mark, "no mark on the account connected again").toBeUndefined();
+      expect(typedOnMain.slots[1]).toBe(kind === "mail" ? "MINE" : "NEW");
+      expect(typed.slots.slice(0, 2), `main ${typedOnMain.slots.join("/")}`).toEqual(["NEW", "NEW"]);
+      expect(typed.slots.slice(2), "the devices on 0.9.0 and 0.8.7 end as on main").toEqual(typedOnMain.slots.slice(2));
+      expect(noWorseThanMain(typed.slots, typedOnMain.slots, "NEW")).toEqual([]);
+    });
+  }
+});
+
+describe("without an earlier repair the branch is main (eleventh round, condition 4): a device loses its key while another types", () => {
+  // The four cases of the key-loss probe without a repair before it, for a calendar and a mailbox: eight in all.
+  for (const kind of [undefined, "mail" as const]) {
+    for (const typedOver of [true, false]) {
+      for (const typesAfter of [true, false]) {
+        it(`${kind ?? "calendar"}: D3 ${typedOver ? "typed over what it received" : "never typed"}, loses its key, ${typesAfter ? "types B14 before its next round" : "types nothing"}; N0 types X — every device and the document as on main`, async () => {
+          const run = async (onMain: boolean) => {
+            remote = null; clock = 0;
+            const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+            const B: Row = { id: "b", user: "gina@example.test", kind, at: "a" };
+            const d0 = device("D0", k("new"), [B, K(kind)], 0, "on");
+            const d1 = device("D1", k("new"), [B, K(kind)], 0, "on");
+            const d3 = device("D3", k("new"), [B, K(kind)], 0, "on");
+            const fleet = [d0, d1, d3];
+            typeInto(d0, "b", "B2"); typeInto(d0, "k", "K");
+            await rr(fleet, 3);
+            if (typedOver) { typeInto(d3, "b", "B13"); await rr(fleet, 3); }
+            d3.keyring.delete(SECRETS_MARK_KEY_SLOT);
+            typeInto(d0, "b", "X");
+            if (typesAfter) typeInto(d3, "b", "B14");
+            await rr(fleet, 6);
+            return [...fleet.map((d) => slotOf(d, "b")), docAt(B, "a").replace(/ r\d+ \w+$/, "")];
+          };
+          expect(await run(false)).toEqual(await run(true));
+        });
+      }
+    }
+  }
+});
+
+describe("the search block \"repaired away and back while a device is away\" with a fixed seed (eleventh round, way (a), rule 7)", () => {
+  /** A small deterministic generator (mulberry32): the same scenarios on every run. */
+  const prng = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  type Plan = {
+    kind?: "mail"; others: Kind[]; lag: boolean[]; earlier: boolean; awayTypedOver: boolean; loss: "none" | "away" | "other";
+    trips: number; typeWhen: number; awayTypes: boolean; repairerTypes: boolean; typist: number;
+  };
+  const planOf = (seed: number): Plan => {
+    const r = prng(seed);
+    const pick = <T,>(xs: T[]) => xs[Math.floor(r() * xs.length)];
+    const count = r() < 0.5 ? 1 : 2;
+    const others = Array.from({ length: count }, () => pick<Kind>(["new", "v090", "v090", "v087"]));
+    const trips = r() < 0.3 ? 2 : 1;
+    return {
+      kind: r() < 0.5 ? undefined : "mail", others, lag: others.map(() => r() < 0.5), earlier: r() < 0.4, awayTypedOver: r() < 0.5,
+      loss: pick(["none", "none", "none", "away", "other"] as const), trips, typeWhen: Math.floor(r() * (2 * trips + 1)),
+      awayTypes: r() < 0.6, repairerTypes: r() < 0.5, typist: Math.floor(r() * (count + 2)),
+    };
+  };
+  /** R repairs the account away and back while A is away; devices with a lagging profile get the repairs after. */
+  const play = async (plan: Plan, onMain: boolean) => {
+    remote = null; clock = 0;
+    const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+    const X: Row = { id: "x", user: "hugo@example.test", kind: plan.kind, at: "a" };
+    const rep = device("R", k("new"), [X, K(plan.kind)], 0, "on");
+    const others = plan.others.map((old, i) => device(`O${i}`, k(old), [X, K(plan.kind)], 0, "on"));
+    const away = device("A", k("new"), [X, K(plan.kind)], 0, "on");
+    const fleet = [rep, ...others, away];
+    const last = new Map<Device, string>();
+    let n = 0;
+    const type = (d: Device) => { const p = `T${++n}`; typeInto(d, "x", p); last.set(d, p); };
+    type(fleet[plan.typist]); typeInto(rep, "k", "K");
+    await rr(fleet, 3);
+    let home: At = "a";
+    if (plan.earlier) { repairAll(fleet, "x", "b"); await rr(fleet, 3); home = "b"; }
+    if (plan.awayTypedOver) { type(away); await rr([away], 1); }
+    if (plan.loss === "away") away.keyring.delete(SECRETS_MARK_KEY_SLOT);
+    if (plan.loss === "other") fleet.find((d) => d !== away && d.kind === "new")?.keyring.delete(SECRETS_MARK_KEY_SLOT);
+    const steps: At[] = [];
+    for (let t = 0; t < plan.trips; t++) steps.push(home === "a" ? "b" : "a", home);
+    const inStep = [rep, ...others.filter((_, i) => !plan.lag[i])];
+    const lagging = others.filter((_, i) => plan.lag[i]);
+    let stepNo = 0;
+    const maybeType = () => { if (plan.awayTypes && stepNo++ === plan.typeWhen) type(away); };
+    maybeType();
+    for (const to of steps) { repairAll(inStep, "x", to); await rr(inStep, 1); maybeType(); }
+    if (plan.repairerTypes) { type(rep); await rr([rep], 1); }
+    for (const to of steps) { repairAll(lagging, "x", to); await rr(lagging, 1); }
+    repairAll([away], "x", home);
+    await rr(fleet, 6);
+    return fleet.map((d) => ({ slot: slotOf(d, "x"), typed: last.get(d) }));
+  };
+  for (const [from, count] of [[1, 60], [61, 60]] as const) {
+    it(`scenarios ${from}–${from + count - 1}: no device ends without the password it typed last where main keeps it`, async () => {
+      const worse: string[] = [];
+      for (let seed = from; seed < from + count; seed++) {
+        const plan = planOf(seed);
+        const here = await play(plan, false);
+        const onMain = await play(plan, true);
+        here.forEach((h, i) => {
+          if (h.typed && onMain[i].slot === h.typed && h.slot !== h.typed) worse.push(`seed ${seed} device ${i}: ${h.slot} where main keeps ${h.typed} (${JSON.stringify(plan)})`);
+        });
+      }
+      // Open (eleventh round, recorded with today's outcome): an earlier repair, then away and back twice with
+      // two devices on 0.8.7 whose profile comes late — the oldest password overwrites the one typed on the
+      // device that repaired and on the device away, where main keeps them (seed 73; in a wider run of the
+      // same block, 30 of 2 000 scenarios, each with an earlier repair, 28 with a device on 0.8.7).
+      const open = new Set([73]);
+      expect(worse.filter((line) => !open.has(Number(/^seed (\d+)/.exec(line)![1])))).toEqual([]);
+      expect(worse.filter((line) => open.has(Number(/^seed (\d+)/.exec(line)![1]))).length).toBe(from === 61 ? 2 : 0);
+    }, 120_000);
   }
 });
