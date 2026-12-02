@@ -9,10 +9,10 @@
 //! answer (`packages/ui/src/lib/dateTimeFormat.ts`). Read-only, no state.
 //!
 //! The answer is either the hour cycle itself, where the system has a setting
-//! of its own (Windows' short time, macOS' 24-hour switch), or the region the
-//! system formats times in (`LC_TIME` on Linux, the region on macOS), which the
-//! page turns into an hour cycle through `Intl`. Neither: the page keeps its
-//! own guess.
+//! of its own (Windows' short time; macOS' hour pattern, which carries its
+//! 24-hour switch), or the region the system formats times in (`LC_TIME` on
+//! Linux), which the page turns into an hour cycle through `Intl`. Neither: the
+//! page keeps its own guess.
 
 use serde::Serialize;
 
@@ -25,15 +25,17 @@ pub struct DeviceClock {
     pub region: Option<String>,
 }
 
-/// Reads a time pattern ("HH:mm", "h:mm tt", "H.mm"), skipping quoted literals.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+/// Reads a time pattern ("HH:mm", "h:mm tt", "H.mm", "a K:mm"), skipping quoted
+/// literals: `H` and `k` count 24 hours, `h` and `K` 12. The hour decides, not a
+/// day period, which may be "a", "tt" or "B".
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
 pub fn cycle_of_pattern(pattern: &str) -> Option<&'static str> {
     let mut quoted = false;
     for c in pattern.chars() {
         match c {
             '\'' => quoted = !quoted,
-            'H' if !quoted => return Some("h23"),
-            'h' if !quoted => return Some("h12"),
+            'H' | 'k' if !quoted => return Some("h23"),
+            'h' | 'K' if !quoted => return Some("h12"),
             _ => {}
         }
     }
@@ -65,20 +67,20 @@ fn read() -> DeviceClock {
     DeviceClock { hour_cycle: cycle_of_pattern(&pattern), region: None }
 }
 
+/// macOS asks the system as the iPhone does (`DeviceClockPlugin.swift`): the
+/// hour skeleton "j" for the person's current locale, which carries the
+/// "24-hour time" switch and a region set apart from the language
+/// (`en_US@rg=dezzzz`). No preference keys of its own are read. Never run on a
+/// Mac (interface plan O2): compiled in CI only.
 #[cfg(target_os = "macos")]
 fn read() -> DeviceClock {
-    use objc2_foundation::{ns_string, NSUserDefaults};
-    // The "24-hour time" switch of the system settings, kept in the global domain
-    // that the standard defaults search; unset means "as the region says".
-    let defaults = NSUserDefaults::standardUserDefaults();
-    if defaults.boolForKey(ns_string!("AppleICUForce24HourTime")) {
-        return DeviceClock { hour_cycle: Some("h23"), region: None };
-    }
-    if defaults.boolForKey(ns_string!("AppleICUForce12HourTime")) {
-        return DeviceClock { hour_cycle: Some("h12"), region: None };
-    }
-    let region = defaults.stringForKey(ns_string!("AppleLocale")).map(|value| value.to_string());
-    DeviceClock { hour_cycle: None, region }
+    use objc2_foundation::{ns_string, NSDateFormatter, NSLocale};
+    // The locale that follows the system settings while the app runs.
+    let locale = NSLocale::autoupdatingCurrentLocale();
+    // SAFETY: a class method with a constant template, no options and a live locale.
+    #[allow(unused_unsafe)]
+    let pattern = unsafe { NSDateFormatter::dateFormatFromTemplate_options_locale(ns_string!("j"), 0, Some(&locale)) };
+    DeviceClock { hour_cycle: pattern.and_then(|p| cycle_of_pattern(&p.to_string())), region: None }
 }
 
 /// Linux has no system-wide 12/24-hour switch: the hour cycle is the time
@@ -114,6 +116,10 @@ mod tests {
         // A quoted literal is no field: "'h'" in a pattern is the letter, not the hour.
         assert_eq!(cycle_of_pattern("'h' HH:mm"), Some("h23"));
         assert_eq!(cycle_of_pattern("mm:ss"), None);
+        // ICU's other two hour fields, and a flexible day period (Taiwan "Bh").
+        assert_eq!(cycle_of_pattern("a K:mm"), Some("h12"));
+        assert_eq!(cycle_of_pattern("kk:mm"), Some("h23"));
+        assert_eq!(cycle_of_pattern("Bh"), Some("h12"));
     }
 
     #[test]
