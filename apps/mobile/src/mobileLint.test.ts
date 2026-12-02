@@ -2473,7 +2473,8 @@ describe("today answers the whole day", () => {
     const [center, , ahead] = strip.args;
     const c = center ? g2Plain(center) : undefined;
     expect(!!c && ts.isConditionalExpression(c), `the centre is decided by whether a day is picked (a ?: ) — ${strip.where}`).toBe(true);
-    // `picked ? dateOfKey(picked) : journalToday()`, or the same negated: the branch taken while the test holds.
+    // `picked ? <day of>(picked) : journalToday()`, or the same negated: the branch taken while the test holds.
+    // The conversion is asked by what it is handed (the picked key itself), not by its name (c5 renamed it).
     const cond = c as ts.ConditionalExpression;
     let negated = false;
     let test: ts.Node = g2Plain(cond.condition);
@@ -2482,7 +2483,9 @@ describe("today answers the whole day", () => {
       test = g2Plain(test.operand);
     }
     const [picked, fallback] = negated ? [cond.whenFalse, cond.whenTrue] : [cond.whenTrue, cond.whenFalse];
-    expect(g2IsCallOf(strip, picked, "dateOfKey"), `the centre is the picked day, dateOfKey(…), while one is picked — ${strip.where}`).toBe(true);
+    const p = g2Plain(picked);
+    const convertsPicked = ts.isCallExpression(p) && p.arguments.length >= 1 && normalize(g2Plain(p.arguments[0]), strip.file) === normalize(test, strip.file);
+    expect(convertsPicked, `the centre is the picked day (a conversion of the picked key, e.g. dateOfDayKey(…)) while one is picked — ${strip.where}`).toBe(true);
     expect(g2IsCallOf(strip, fallback, "journalToday"), `the centre falls back to the diary's today, journalToday() — ${strip.where}`).toBe(true);
     expect(s.renders("DateJumpPicker"), `Today offers the date jump — ${s.where}`).toBe(true);
     // A day view whose future is one day long cannot answer "what does next

@@ -8483,6 +8483,13 @@
     "trayEntry": "Wpis dziennika",
     "shareToJournal": "Do dziennika"
   },
+  "today": {
+    "open": "Otwórz Dzisiaj",
+    "prevDay": "Poprzedni dzień",
+    "nextDay": "Następny dzień",
+    "pickDay": "Data …",
+    "newEntry": "Wpis"
+  },
   "quickCapture": {
     "section": "Globalne szybkie zapisywanie",
     "enable": "Zapisuj z dowolnego miejsca systemowym skrótem klawiszowym",

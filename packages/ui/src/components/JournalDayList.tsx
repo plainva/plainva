@@ -17,6 +17,7 @@ import { Button } from "./ui/Button";
 import { cx } from "./ui/cx";
 import { GroupCard, Row, RowList, SectionLabel } from "./ui/GroupedRows";
 import { IconButton } from "./ui/IconButton";
+import { DayLine } from "./ui/DayLine";
 import { TaskBoxGlyph } from "./TaskCheckButton";
 import { formatDate } from "../lib/dateTimeFormat";
 
@@ -70,6 +71,12 @@ export interface JournalDayListProps {
    * names no mood property, and then nothing is drawn.
    */
   onSetMood?: (day: JournalDay, value: number) => void;
+  /**
+   * The dense lines of a day surface (mockup M10, Today on the desktop): the day's entries as `DayLine`s, the OLDEST
+   * on top — the day read as it went —, the time as the line's first column, a task entry's box before its text. No
+   * card and no "more" button: the menu opens by right click, Shift+F10 or the menu key on the line.
+   */
+  dense?: boolean;
 }
 
 /** Entries longer than this are folded; "More" opens them. */
@@ -206,13 +213,18 @@ function EntryBody({ entry, notePath, links, loadImage }: { entry: JournalEntry;
   );
 }
 
+/** The day as it went: the earliest entry first; two of one minute in the order the note has them. */
+function oldestFirst(entries: readonly JournalEntry[]): JournalEntry[] {
+  return [...entries].sort((a, b) => a.seconds - b.seconds || a.line - b.line);
+}
+
 /** The entry's minute as `HH:mm` — what `<time>` wants, whatever way the note spells it (`9:05`, `14:05:30`). */
 function clockOf(entry: Pick<JournalEntry, "seconds">): string {
   const two = (n: number) => String(n).padStart(2, "0");
   return `${two(Math.floor(entry.seconds / 3600))}:${two(Math.floor(entry.seconds / 60) % 60)}`;
 }
 
-export function JournalDayList({ days, todayKey, links, loadImage, onToggleTask, onOpenNote, onOpenEntry, onMenu, onSetMood, editing, renderEditor, wrapRow, rowProps, headless, compact, slim }: JournalDayListProps) {
+export function JournalDayList({ days, todayKey, links, loadImage, onToggleTask, onOpenNote, onOpenEntry, onMenu, onSetMood, editing, renderEditor, wrapRow, rowProps, headless, compact, slim, dense }: JournalDayListProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const yesterdayKey = addDaysToKey(todayKey, -1);
@@ -239,6 +251,47 @@ export function JournalDayList({ days, todayKey, links, loadImage, onToggleTask,
     const name = day.key === todayKey ? t("journal.today") : day.key === yesterdayKey ? t("journal.yesterday") : null;
     return name ? `${name} · ${date}` : date;
   };
+
+  if (dense) {
+    return (
+      <div className="pv-journal-dense" data-testid="journal-days">
+        {days.map((day) => (
+          <section key={day.path} data-testid="journal-day" data-day={day.key}>
+            {oldestFirst(day.entries).map((entry) => {
+              const key = `${entry.line}:${entry.source[0]}`;
+              if (editing && editing.path === day.path && editing.line === entry.line && renderEditor) {
+                return <div key={key} className="pv-journal-editing" data-testid="journal-entry-editing">{renderEditor(day, entry)}</div>;
+              }
+              const closed = entry.task === "done" || entry.task === "cancelled";
+              return (
+                <DayLine
+                  key={key}
+                  testId="journal-entry"
+                  data-task={entry.task ?? undefined}
+                  lead={<time className="pv-journal-time" dateTime={clockOf(entry)}>{formatJournalTime(entry, locale)}</time>}
+                  title={
+                    <>
+                      {entry.task && (
+                        <span className="pv-journal-box">
+                          <IconButton label={closed ? t("tasks.open") : t("tasks.done")} onClick={() => onToggleTask(day, entry)} data-testid="journal-entry-toggle">
+                            <TaskBoxGlyph state={entry.task} size={ICON.ui} />
+                          </IconButton>
+                        </span>
+                      )}
+                      <EntryBody entry={entry} notePath={day.path} links={links} loadImage={loadImage} />
+                    </>
+                  }
+                  done={closed}
+                  onActivate={() => onOpenEntry(day, entry)}
+                  onMenu={(at) => onMenu(day, entry, at)}
+                />
+              );
+            })}
+          </section>
+        ))}
+      </div>
+    );
+  }
 
   if (slim) {
     return (

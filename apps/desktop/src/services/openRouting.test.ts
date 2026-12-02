@@ -50,6 +50,19 @@ describe("asking the owner where content should be drawn", () => {
     expect(handled).toBe(true);
   });
 
+  it("tells the caller when another window shows it, so a request that waits for this window is given back (c5 review, round 3, rule 4)", async () => {
+    busForTest = { request: async () => ({ where: "owner" }) };
+    let drawnHere = 0;
+    let elsewhere = 0;
+    routeOpenThroughOwner("plainva://tasks", () => drawnHere++, { from: "full-1", onElsewhere: () => elsewhere++ });
+    await settle();
+    expect([drawnHere, elsewhere]).toEqual([0, 1]);
+    busForTest = { request: async () => ({ where: "caller" }) };
+    routeOpenThroughOwner("plainva://tasks", () => drawnHere++, { from: "full-1", onElsewhere: () => elsewhere++ });
+    await settle();
+    expect([drawnHere, elsewhere]).toEqual([1, 1]);
+  });
+
   it("draws it here when nobody has it", async () => {
     busForTest = { request: async () => ({ where: "caller" }) };
     let drawnHere = 0;

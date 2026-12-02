@@ -229,8 +229,9 @@ describe("migration of the three places that carried an arrangement before", () 
     await saveBarLayoutAsDefault("ribbon", { order: ["mail"], visibleCount: 1 });
     storeValues["ribbonOrder"] = { top: ["palette", "new"] };
     await migrateLegacyBarLayouts(VAULT);
-    // The one thing a start adds is the AI button, once (Befunde 06.11., E3); the legacy order changes nothing.
-    expect(visibleAreas(await loadBarLayout("ribbon", VAULT))).toEqual(["mail", "ai"]);
+    // The saved choice already names the AI button and Today (behind the line): they stay as they stand (c5 review,
+    // round 2: visible stays visible, hidden stays hidden); the legacy order changes nothing.
+    expect(visibleAreas(await loadBarLayout("ribbon", VAULT))).toEqual(["mail"]);
     setSpy.mockClear();
     await migrateLegacyBarLayouts(VAULT);
     expect(setSpy).not.toHaveBeenCalled();
@@ -240,8 +241,10 @@ describe("migration of the three places that carried an arrangement before", () 
   it("does nothing when there is nothing to migrate, but remember that the defaults show the AI button", async () => {
     setSpy.mockClear();
     await migrateLegacyBarLayouts(VAULT);
-    // Only the protocol: no arrangement is written where none was stored.
-    expect(setSpy.mock.calls.map(([key]) => key)).toEqual(["barLayoutIntroduced"]);
+    // Only the protocol and what this device shows (c5 review, round 3, rule 2: the seen arrangement is the default it
+    // inherits): no arrangement is written where none was stored.
+    expect(setSpy.mock.calls.map(([key]) => key)).toEqual(["barLayoutIntroduced", "barLayoutSeen"]);
+    expect(Object.keys(storeValues).filter((k) => k.startsWith("barLayout_") || k.startsWith("barLayoutDefault_"))).toEqual([]);
     setSpy.mockClear();
     await migrateLegacyBarLayouts(VAULT);
     expect(setSpy).not.toHaveBeenCalled();
@@ -259,38 +262,80 @@ describe("the AI button is introduced into every stored rail, once", () => {
     await adoptNewBarAreas(VAULT);
     expect(rail().order.indexOf("ai")).toBe(rail().order.indexOf("palette") + 1);
     expect(isAreaVisible(rail(), "ai")).toBe(true);
-    expect(rail().visibleCount).toBe(10);
+    // Today (plan C5) is introduced the same way, right behind it.
+    expect(rail().order.indexOf("today")).toBe(rail().order.indexOf("ai") + 1);
+    expect(rail().visibleCount).toBe(11);
   });
 
   it("a rail whose palette is hidden gets it at the end of its visible part", async () => {
     storeValues[barLayoutKey("ribbon", VAULT)] = { order: ["new", "open", "journal", "palette", ...NINE.filter((id) => !["new", "open", "journal", "palette"].includes(id))], visibleCount: 3 };
     await adoptNewBarAreas(VAULT);
-    expect(visibleAreas(rail())).toEqual(["new", "open", "journal", "ai"]);
+    expect(visibleAreas(rail())).toEqual(["new", "open", "journal", "ai", "today"]);
   });
 
-  it("a rail where an earlier start put it hidden at the end gets it visible — once; hidden again, it stays hidden", async () => {
+  it("a rail that already names it keeps it as it stands — hidden at the end stays hidden, on a device without a protocol too", async () => {
     storeValues[barLayoutKey("ribbon", VAULT)] = { order: [...NINE, "ai"], visibleCount: 9 };
-    await adoptNewBarAreas(VAULT);
-    expect(isAreaVisible(rail(), "ai")).toBe(true);
-    // The user hides it: the next start, and every one after, keeps that.
-    await saveBarLayout("ribbon", VAULT, { order: [...NINE, "ai"], visibleCount: 9 });
     await adoptNewBarAreas(VAULT);
     await adoptNewBarAreas(VAULT);
     expect(isAreaVisible(rail(), "ai")).toBe(false);
+    // "today", which the rail does not name, is introduced.
+    expect(isAreaVisible(rail(), "today")).toBe(true);
   });
 
-  it("a rail that arrives with the settings sync and predates it gets it too, after the sync", async () => {
-    storeValues[barLayoutKey("ribbon", VAULT)] = { order: NINE, visibleCount: 9 };
-    await adoptNewBarAreas(VAULT);
-    // Another device, an older Plainva, writes its rail into the vault's settings; the sync brings it here.
+  it("a rail that arrives with the settings sync from a device that never knew it gets it, once, after the sync", async () => {
+    // Nothing was introduced on this device yet: the rail predates the buttons.
     storeValues[barLayoutKey("ribbon", VAULT)] = { order: NINE, visibleCount: 5 };
     const announced = vi.fn();
     window.addEventListener(BAR_LAYOUT_CHANGED_EVENT, announced);
     await adoptNewBarAreas(VAULT);
     window.removeEventListener(BAR_LAYOUT_CHANGED_EVENT, announced);
-    expect(visibleAreas(rail())).toEqual(["new", "open", "palette", "ai", "journal", "tasks"]);
+    expect(visibleAreas(rail())).toEqual(["new", "open", "palette", "ai", "today", "journal", "tasks"]);
     // The rail on screen re-reads it.
     expect(announced).toHaveBeenCalled();
+  });
+
+  /**
+   * An older device rewrites the rail through the settings sync without the ids it does not know and keeps its number
+   * of visible areas (c5 review, round 2, S-2). Visible stays visible, hidden stays hidden, nothing slides in: the
+   * reviewer's seven rows, each against "nothing lost, nothing appears, the order holds".
+   */
+  const FULL = ["new", "open", "palette", "ai", "today", "journal", "tasks", "calendar", "mail", "graph", "comments", "newFolder", "newBase", "daily"];
+  const arranged = (hide: string[]) => {
+    const visible = FULL.slice(0, 11).filter((id) => !hide.includes(id));
+    return { order: [...visible, ...hide, ...FULL.slice(11)], visibleCount: visible.length };
+  };
+  const rewrite = (before: { order: string[]; visibleCount: number }, drop: string[]) => ({ order: before.order.filter((id) => !drop.includes(id)), visibleCount: before.visibleCount });
+  const PRE_090 = ["ai", "today"];
+  const V090 = ["today"];
+  for (const [n, hide, drop, label] of [
+    [1, [], PRE_090, "both visible, a device before 0.9.0 writes back — the visible AI button stays visible"],
+    [2, ["ai"], PRE_090, "the AI button hidden, a device before 0.9.0 writes back"],
+    [3, ["today"], PRE_090, "Today hidden, a device before 0.9.0 writes back"],
+    [4, [], V090, "both visible, a device on 0.9.0 writes back"],
+    [5, ["ai"], V090, "the AI button hidden, a device on 0.9.0 writes back"],
+    [6, ["today"], V090, "Today hidden, a device on 0.9.0 writes back"],
+  ] as const) {
+    it(`row ${n}: ${label} — nothing lost, nothing appears, the order holds`, async () => {
+      const before = arranged([...hide]);
+      storeValues[barLayoutKey("ribbon", VAULT)] = before;
+      await adoptNewBarAreas(VAULT);
+      expect(rail()).toEqual(before);
+      storeValues[barLayoutKey("ribbon", VAULT)] = rewrite(before, [...drop]);
+      await adoptNewBarAreas(VAULT);
+      await adoptNewBarAreas(VAULT);
+      expect(visibleAreas(rail())).toEqual(visibleAreas(before));
+      expect(rail().order).toEqual(before.order);
+    });
+  }
+
+  it("row 7: a new device (no protocol) takes a rail with both hidden from the sync as it stands", async () => {
+    const before = arranged(["ai", "today"]);
+    storeValues[barLayoutKey("ribbon", VAULT)] = before;
+    await adoptNewBarAreas(VAULT);
+    await adoptNewBarAreas(VAULT);
+    expect(visibleAreas(rail())).toEqual(visibleAreas(before));
+    expect(isAreaVisible(rail(), "ai")).toBe(false);
+    expect(isAreaVisible(rail(), "today")).toBe(false);
   });
 });
 
@@ -313,10 +358,10 @@ describe("an action added by an app update", () => {
 
     const stored = storeValues[barLayoutDefaultKey("ribbon")] as { order: string[]; visibleCount: number };
     expect(stored.order.slice(0, 3)).toEqual(["new", "newFolder", "newBase"]);
-    expect(stored.order.slice(-5)).toEqual(["mail", "comments", "journal", "palette", "ai"]);
+    expect(stored.order.slice(-6)).toEqual(["mail", "comments", "journal", "palette", "ai", "today"]);
     // Grown with them: appended at the end they would exist but be hidden, and
     // the update would look like it did nothing.
-    expect(stored.visibleCount).toBe(13);
+    expect(stored.visibleCount).toBe(14);
     expect(visibleAreas(stored)).toContain("newBase");
     expect(visibleAreas(stored)).toContain("comments");
     expect(visibleAreas(stored)).toContain("journal");
@@ -338,7 +383,7 @@ describe("an action added by an app update", () => {
     expect(stored.order.indexOf("comments")).toBe(stored.order.indexOf("mail") + 1);
     // The journal (plan Journal, J5) follows the overview it arrives with.
     expect(stored.order.indexOf("journal")).toBe(stored.order.indexOf("comments") + 1);
-    expect(stored.visibleCount).toBe(13);
+    expect(stored.visibleCount).toBe(14);
     expect(visibleAreas(stored)).toContain("comments");
     expect(visibleAreas(stored)).toContain("journal");
   });
@@ -352,8 +397,8 @@ describe("an action added by an app update", () => {
     await migrateLegacyBarLayouts(null);
 
     const stored = storeValues[barLayoutDefaultKey("ribbon")] as { order: string[]; visibleCount: number };
-    expect(stored.order.slice(-4)).toEqual(["comments", "journal", "palette", "ai"]);
-    expect(stored.visibleCount).toBe(13);
+    expect(stored.order.slice(-5)).toEqual(["comments", "journal", "palette", "ai", "today"]);
+    expect(stored.visibleCount).toBe(14);
   });
 
   it("puts the AI button beside the command palette, visible only where the palette is", async () => {
@@ -367,7 +412,9 @@ describe("an action added by an app update", () => {
     await migrateLegacyBarLayouts(null);
     const stored = storeValues[barLayoutDefaultKey("ribbon")] as { order: string[]; visibleCount: number };
     expect(stored.order.indexOf("ai")).toBe(stored.order.indexOf("palette") + 1);
-    expect(stored.visibleCount).toBe(13);
+    // "Today" (plan C5) follows the AI button, introduced the same way.
+    expect(stored.order.indexOf("today")).toBe(stored.order.indexOf("ai") + 1);
+    expect(stored.visibleCount).toBe(14);
 
     // The palette hidden: the AI button is the way into a feature (Befunde 06.11., B1, E3) — it stands at the end of
     // the visible part instead of behind its hidden neighbour.
@@ -378,8 +425,8 @@ describe("an action added by an app update", () => {
     storeValues["barLayoutIntroduced"] = {};
     await migrateLegacyBarLayouts(null);
     const hidden = storeValues[barLayoutDefaultKey("ribbon")] as { order: string[]; visibleCount: number };
-    expect(hidden.visibleCount).toBe(4);
-    expect(visibleAreas(hidden)).toEqual(["new", "open", "daily", "ai"]);
+    expect(hidden.visibleCount).toBe(5);
+    expect(visibleAreas(hidden)).toEqual(["new", "open", "daily", "ai", "today"]);
   });
 
   it("counts an id that follows the last visible action as visible", async () => {
@@ -393,7 +440,7 @@ describe("an action added by an app update", () => {
     expect(visibleAreas(stored)).toEqual(["calendar", "journal"]);
   });
 
-  it("leaves them hidden when the action they follow is hidden — all but the AI button", async () => {
+  it("leaves them hidden when the action they follow is hidden — all but the introduced ones (AI, Today)", async () => {
     storeValues[barLayoutDefaultKey("ribbon")] = {
       order: ["open", "daily", "new", "graph", "tasks", "calendar", "mail", "comments", "palette"],
       visibleCount: 2, // only "open" and "daily" are visible
@@ -402,19 +449,23 @@ describe("an action added by an app update", () => {
     await migrateLegacyBarLayouts(null);
 
     const stored = storeValues[barLayoutDefaultKey("ribbon")] as { order: string[]; visibleCount: number };
-    expect(stored.visibleCount).toBe(3);
-    expect(visibleAreas(stored)).toEqual(["open", "daily", "ai"]);
+    expect(stored.visibleCount).toBe(4);
+    expect(visibleAreas(stored)).toEqual(["open", "daily", "ai", "today"]);
   });
 
   it("runs harmlessly on every start once the ids are stored", async () => {
     storeValues[barLayoutDefaultKey("ribbon")] = {
-      order: ["new", "newFolder", "newBase", "open", "daily", "graph", "tasks", "calendar", "mail", "comments", "journal", "palette", "ai"],
+      order: ["new", "newFolder", "newBase", "open", "daily", "graph", "tasks", "calendar", "mail", "comments", "journal", "palette", "ai", "today"],
       visibleCount: 4,
     };
-    // The AI button was introduced on this device before; hidden since, it stays hidden.
-    storeValues["barLayoutIntroduced"] = { [barLayoutDefaultKey("ribbon")]: ["ai"] };
+    // The AI button and Today were introduced on this device before; hidden since, they stay hidden.
+    storeValues["barLayoutIntroduced"] = { [barLayoutDefaultKey("ribbon")]: ["ai", "today"] };
     setSpy.mockClear();
 
+    await migrateLegacyBarLayouts(null);
+    // The first start keeps what it saw (the measure for an older device's rewrite) and changes no arrangement.
+    expect(setSpy.mock.calls.map(([key]) => key)).toEqual(["barLayoutSeen"]);
+    setSpy.mockClear();
     await migrateLegacyBarLayouts(null);
 
     // Nothing new to adopt -> nothing written, so a user who hid them keeps them hidden.

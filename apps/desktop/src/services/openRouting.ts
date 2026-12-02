@@ -16,7 +16,7 @@ import { getWindowBus } from "./windowBus";
 export function routeOpenThroughOwner(
   path: string,
   openHere: () => void,
-  opts: { from?: string | null; newWindow?: boolean } = {},
+  opts: { from?: string | null; newWindow?: boolean; onElsewhere?: () => void } = {},
 ): boolean {
   void (async () => {
     try {
@@ -27,6 +27,7 @@ export function routeOpenThroughOwner(
         newWindow: opts.newWindow,
       });
       if (result.where === "caller") openHere();
+      else opts.onElsewhere?.();
     } catch (e) {
       // No bus (browser/test) or the owner did not answer: showing it here is
       // the honest fallback — worse than a duplicate is a dead click.

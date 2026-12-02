@@ -4,6 +4,8 @@ import { dirname, join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { closureOf, code, Facts, MAX_PARTS, SHELLS, valueOf } from "@plainva/ui/testing/sourceFacts";
+import { loadParser } from "../../../scripts/guards/dayArithmetic.mjs";
+import { CAPTURE_DELEGATES, CAPTURE_EXEMPT, captureGuardFindings, componentsOf } from "../../../scripts/guards/captureGuards.mjs";
 
 /**
  * Every desktop dialog that holds what the person types asks before it closes
@@ -57,6 +59,10 @@ function isNonEmptyTrim(n: ts.Node | undefined): boolean {
 }
 const here = dirname(fileURLToPath(import.meta.url));
 const ui = join(here, "../../../packages/ui/src");
+const repoRoot = join(here, "../../..");
+// The parser the build uses, loaded alone (all of vite would double the guard's memory).
+const parseSync = await loadParser(repoRoot);
+
 
 const DIALOGS_WITHOUT_TYPED_INPUT: Record<string, string> = {
   "apps/desktop/src/components/HailingFrequenciesModal.tsx": "an easter egg: a line to try, kept after a miss so the next try can change it - not work",
@@ -114,6 +120,43 @@ describe("dialog guard coverage", () => {
       expect(surface.calls("useDiscardGuard"), `a surface that holds typed text without a Modal asks through useDiscardGuard — ${surface.where}`).toBe(true);
     });
   }
+
+  // An embedded capture or edit is counted like a dialog (c5 review, rounds 2 and 3, rule 3), in BOTH shells: every
+  // component that draws such a field asks before its text goes — or stands in `CAPTURE_EXEMPT` with a reason a test
+  // proves. The same reading runs from the phone's package (apps/mobile/src/captureGuardCoverage.test.ts), so a change
+  // in either shell runs it in that shell's pre-commit.
+  it("every capture and edit field of both shells asks before its text goes", () => {
+    const { found, unguarded, delegatesDrawn } = captureGuardFindings(repoRoot, parseSync as never, { delegates: CAPTURE_DELEGATES, exempt: CAPTURE_EXEMPT });
+    expect(found).toEqual(expect.arrayContaining([
+      "apps/desktop/src/components/journal/JournalCaptureDialog.tsx::JournalCaptureInline",
+      "apps/desktop/src/components/today/TodayView.tsx::TodayView",
+      "apps/desktop/src/components/journal/JournalView.tsx::JournalView",
+      "apps/mobile/src/components/TodayJournalSection.tsx::TodayJournalSection",
+      "apps/mobile/src/screens/JournalScreen.tsx::JournalScreen",
+    ]));
+    expect(unguarded, "a capture or edit field drops typed text without asking").toEqual([]);
+    expect(delegatesDrawn, "a delegate that draws no field any more").toEqual(Object.keys(CAPTURE_DELEGATES));
+    for (const id of Object.keys(CAPTURE_EXEMPT)) expect(found, `${id} draws no capture field any more`).toContain(id);
+  });
+
+  it("each exemption's reason is a test that runs", () => {
+    for (const [id, reason] of Object.entries(CAPTURE_EXEMPT)) {
+      const [file, test] = reason.split(" :: ");
+      expect(readFileSync(join(repoRoot, file!), "utf8"), `${id}: the test that proves it`).toContain(`it("${test}"`);
+    }
+  });
+
+  it("sees a guard only where the hook is called — not in a comment, a string or under another name", () => {
+    const guarded = (code: string) => componentsOf(code, "probe.tsx", parseSync as never)[0]!.guarded;
+    expect(guarded("export function A() { useDiscardGuard(true, f); return <JournalCaptureField />; }")).toBe(true);
+    expect(guarded("import { useLeaveGuard as hold } from './x'; export function A() { hold('a', true, 'm'); return <JournalCaptureField />; }")).toBe(true);
+    expect(guarded("export function A() { /* useDiscardGuard(true) */ return <JournalCaptureField />; }")).toBe(false);
+    expect(guarded("export function A() { const s = 'useLeaveGuard('; return <JournalCaptureField />; }")).toBe(false);
+    expect(guarded("export const A = () => { return <Modal unsaved={x}><JournalCaptureField /></Modal>; };")).toBe(true);
+    // Holding the draft is not asking about it: only the three guard hooks count.
+    expect(guarded("export function A() { const actions = useJournalActions({}); return <JournalCaptureField value={actions.editing?.text} />; }")).toBe(false);
+    expect(guarded("export function A() { useState(''); useEffect(f); return <JournalCaptureField />; }")).toBe(false);
+  });
 
   it("the comments column's toggle in the editor asks over a typed remark, on the phone too", () => {
     // The editor hears the column's draft state into a ref (through whatever

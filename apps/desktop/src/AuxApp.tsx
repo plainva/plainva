@@ -11,6 +11,7 @@ import { AuxTitleBar } from "./components/AuxTitleBar";
 import { AuxPane } from "./components/AuxPane";
 import { PaneTabStrip } from "./components/PaneTabStrip";
 import { TabContextMenu } from "./components/TabContextMenu";
+import { CascadeDeleteHost } from "./components/CascadeDeleteHost";
 import { TemplatePickerModal } from "./components/TemplatePickerModal";
 import { isVirtualPath } from "./components/graph/virtualPaths";
 import { useVault } from "./contexts/VaultContext";
@@ -226,8 +227,8 @@ export function AuxApp() {
    * that knows every window and the central window's tabs.
    */
   const openPath = useCallback(
-    (paneIndex: number, next: string) => {
-      routeOpenThroughOwner(next, () => openTab(paneIndex, next, false), { from: label });
+    (paneIndex: number, next: string, then?: () => void, onKeep?: () => void) => {
+      routeOpenThroughOwner(next, () => openTab(paneIndex, next, false, then, onKeep), { from: label, onElsewhere: onKeep });
     },
     [label, openTab],
   );
@@ -495,7 +496,7 @@ export function AuxApp() {
                       path={path}
                       onCloseTab={() => closeTab(i, pane.activeIndex)}
                       isActivePane={isActivePane}
-                      onOpenPath={(p) => openPath(i, p)}
+                      onOpenPath={(p, then, onKeep) => openPath(i, p, then, onKeep)}
                       onOpenInSplit={(p) => openInOtherPane(i, p)}
                       onToggleBookmark={toggleBookmark}
                       isBookmarked={bookmarks.some((b) => b.type === "file" && b.path === path)}
@@ -607,6 +608,9 @@ export function AuxApp() {
         </AreaBoundary>
       )}
       <AreaBoundary area="dialog:tabTransfer" size="dialog">{tabTransfer.modal}</AreaBoundary>
+      {/* Every delete entry point of this window (Today's edited notes, the graph) asks the cascade host, as in the
+          central window: without one here a request waited for ever (review of c5, round 1). */}
+      <AreaBoundary area="dialog:cascadeDelete" size="dialog"><CascadeDeleteHost onDeleted={(paths) => { for (const p of paths) closeTabsByPrefix(p); }} /></AreaBoundary>
     </div>
   );
 }

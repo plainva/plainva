@@ -811,6 +811,14 @@ const STRETCHES: Stretch[] = [
       handled("the database's own file: a failure is said through errorText", (h) => h.callsOf("toast.error").some((t) => !!t.args[0] && factsAt(t, t.args[0]).calls("errorText"))),
     ],
   })),
+  {
+    file: "apps/desktop/src/components/today/TodayView.tsx", at: "setPriority", calls: { setDbTaskPriority: 1 },
+    how: "the note's write (writeTaskNote throws) and the database's own file both land in the catch here, which says it with the reason",
+    claims: [
+      ["the note's write is handed in as writeNote and goes through writeTaskNote, which throws into this catch", (c) => c.s.propertiesOf("writeNote").some((p) => factsAt(p, ts.isShorthandPropertyAssignment(p.node) ? p.node.name : p.value).calls("writeTaskNote"))],
+      P_SAID,
+    ],
+  },
   { file: "packages/ui/src/lib/taskRecurrence.ts", at: "writeRepeatRule", calls: { [set]: 1, [del]: 1 }, how: "thrown on to the caller of writeRepeatRule", claims: [THROWN_ON], passesOn: ["writeRepeatRule"] },
   { file: "apps/desktop/src/components/tasks/TasksView.tsx", at: "<RepeatTaskModal", calls: { writeRepeatRule: 1 }, how: "inside the mutation handed to writeDbNote, which says it", claims: [IN_SAYING_WRITE()] },
   { file: "apps/mobile/src/components/useTaskRowActions.tsx", at: "<RepeatTaskSheet", calls: { writeRepeatRule: 1 }, how: "inside the mutation handed to writeDbNote, which says it", claims: [IN_SAYING_WRITE()] },
@@ -866,6 +874,7 @@ const STRETCHES: Stretch[] = [
   },
   { file: "apps/desktop/src/services/taskCompletion.ts", at: "spawnNextOccurrence", calls: { [set]: 2, [del]: 1, writeNextOccurrenceNote: 1 }, how: "thrown on to toggleTaskDoneLocked, listed above", claims: [THROWN_ON], passesOn: ["spawnNextOccurrence"] },
   { file: "apps/desktop/src/components/tasks/TasksView.tsx", at: "toggleDbRowDone", calls: { toggleTaskDone: 1 }, how: "a message with the reason; a successor that failed has its own sentence", claims: [P_SAID, P_REPEAT] },
+  { file: "apps/desktop/src/components/today/TodayView.tsx", at: "tick", calls: { toggleTaskDone: 1 }, how: "a message with the reason, as in the task view; a successor that failed has its own sentence", claims: [P_SAID, P_REPEAT] },
   {
     file: "apps/desktop/src/components/pimcal/CalendarView.tsx", at: "toggleTaskFromCalendar", calls: { toggleTaskDone: 1 },
     how: "a message with the reason, and the row goes back to what the note says",

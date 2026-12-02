@@ -112,13 +112,17 @@ describe("the desktop watch of created events (issue 119)", () => {
       expect(stop.some((name) => widget.calls(name)), `the sidebar calendar stops listening when the effect ends — ${sub.where}`).toBe(true);
       expect(reloads(widget, sub.args[0]), `the overlay's change moves the state the calendar loads with — ${sub.where}`).toBe(true);
     }
-    // The base calendar: the callback moves a tick, and the effect that loads the backdrop depends on it.
+    // The base calendar: its backdrop reads through the one shared hook that
+    // follows the overlay and a sync (useShownEventRange, c5 review round 1),
+    // handed the runtime's cache where events are shown — read with its direction.
     const baseCalendar = code(`${D}components/base/BaseCalendarView.tsx`);
-    const [subscribe] = baseCalendar.callsOf("pendingEventWrites.subscribe");
-    expect(subscribe, `the base calendar listens to the overlay — ${baseCalendar.where}`).toBeDefined();
-    const tick = tickOf(baseCalendar, subscribe.args[0]);
-    expect(tick, `the overlay's callback moves a state value — ${subscribe.where}`).toBeTruthy();
-    expect(depsOfEffectCalling(baseCalendar, "loadEventBackdrop").some((deps) => deps.includes(tick!)), `the effect that loads the backdrop depends on ${tick} — ${baseCalendar.where}`).toBe(true);
+    const ranges = baseCalendar.callsOf("useShownEventRange");
+    expect(ranges.length, `the base calendar reads its backdrop through useShownEventRange — ${baseCalendar.where}`).toBeGreaterThan(0);
+    for (const range of ranges) {
+      const source = range.args[0] ? baseCalendar.within([{ rel: range.rel, file: range.file, node: range.args[0] }]) : undefined;
+      const fromCache = !!source && source.conditionals().some((c) => c.test.uses("showEvents") && c.then.uses("cache"));
+      expect(fromCache, `the backdrop reads the runtime's cache where events are shown (showEvents ? …cache : …) — ${range.where}`).toBe(true);
+    }
     // The phone: the effects that load appointments depend on the tick the runtime moves.
     for (const [file, loader] of [[`${M}screens/base/BaseScreen.tsx`, "listShownPimEvents"], [`${M}screens/TodayScreen.tsx`, "listShownPimEvents"]]) {
       const f = code(file);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { sameStoredValue, type PimEventDraft, type PimEventRow } from "@plainva/core";
 
 /**
@@ -489,4 +489,55 @@ export function useShownEvents(
     () => applyPendingEventWrites(rows, writes, startTs !== undefined && endTs !== undefined ? { startTs, endTs } : undefined, shownCalendar),
     [rows, writes, startTs, endTs, shownCalendar],
   );
+}
+
+/** The window event each shell sends when a sync wrote to the calendar cache: the desktop's runtime and the phone's. */
+export const PIM_CACHE_CHANGED_EVENTS = ["plainva-pim-changed", "m-pim-changed"] as const;
+
+/**
+ * The one way a surface shows the appointments of a range (review of c5, round 1; issue 119's class): it reads
+ * `listShownEvents` — the cache with the writes on their way laid over it — and reads again on BOTH signals: a sync
+ * that wrote to the cache (`PIM_CACHE_CHANGED_EVENTS`) and every change of the writes on their way (`store`). An
+ * appointment being created, changed or deleted therefore stands right from the first moment, without a network.
+ *
+ * Rows are kept with the cache and the range they were read for: while another day or another vault is read, the
+ * old rows are not shown under it (`null` cache: nothing). `refresh` reads again when it changes (a window regaining
+ * focus, a vault's file tree).
+ */
+export function useShownEventRange(
+  cache: ShownEventsCache | null | undefined,
+  startTs: number,
+  endTs: number,
+  opts: { store?: PendingEventWrites; refresh?: unknown } = {},
+): { rows: ShownEventRow[]; ready: boolean } {
+  const store = opts.store ?? pendingEventWrites;
+  const [tick, setTick] = useState(0);
+  const [read, setRead] = useState<{ cache: ShownEventsCache; startTs: number; endTs: number; rows: ShownEventRow[] } | null>(null);
+  useEffect(() => {
+    const bump = () => setTick((v) => v + 1);
+    const off = store.subscribe(bump);
+    for (const name of PIM_CACHE_CHANGED_EVENTS) window.addEventListener(name, bump);
+    return () => {
+      off();
+      for (const name of PIM_CACHE_CHANGED_EVENTS) window.removeEventListener(name, bump);
+    };
+  }, [store]);
+  useEffect(() => {
+    if (!cache) return;
+    let alive = true;
+    void listShownEvents(cache, startTs, endTs, store)
+      .then((rows) => {
+        if (alive) setRead({ cache, startTs, endTs, rows });
+      })
+      .catch(() => {
+        // A failed read empties nothing (c5 review, round 2, rule 7): the rows of this range stay as they were, as the
+        // calendar keeps its own; a range never read before shows none.
+        if (alive) setRead((prev) => (prev && prev.cache === cache && prev.startTs === startTs && prev.endTs === endTs ? prev : { cache, startTs, endTs, rows: [] }));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [cache, startTs, endTs, store, tick, opts.refresh]);
+  const current = !!cache && read !== null && read.cache === cache && read.startTs === startTs && read.endTs === endTs;
+  return useMemo(() => ({ rows: current ? read!.rows : [], ready: current }), [current, read]);
 }

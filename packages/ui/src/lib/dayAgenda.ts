@@ -57,11 +57,39 @@ export interface DayAgendaOptions {
   diaryToday?: string;
 }
 
-/** Epoch-ms window of one local ISO day — the range a cache query needs. */
+/**
+ * Epoch-ms window of one local ISO day — the range a cache query needs: from
+ * the day's local midnight to the next day's. Never "start plus 24 hours": the
+ * days a clock changes are 23 or 25 hours long (finding c5 review 2026-12-01).
+ */
 export function dayWindow(iso: string): { start: number; end: number } {
   const [y, m, d] = iso.split("-").map(Number);
-  const start = new Date(y, (m ?? 1) - 1, d ?? 1).getTime();
-  return { start, end: start + 24 * 60 * 60 * 1000 };
+  return { start: new Date(y, (m ?? 1) - 1, d ?? 1).getTime(), end: new Date(y, (m ?? 1) - 1, (d ?? 1) + 1).getTime() };
+}
+
+/** Local midnight at the start of the day of `date`. */
+export function localDayStart(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+/** Local midnight at the end of the day of `date` — the next day's start. */
+export function localDayEnd(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
+}
+
+/**
+ * `date` moved by `days` calendar days at the same wall-clock time — a step by
+ * days, never by multiples of 24 hours (which land on the wrong day across a
+ * clock change when the time is near midnight).
+ */
+export function addLocalDays(date: Date, days: number): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds());
+}
+
+/** Epoch ms of `minutes` past local midnight on the day `iso`, by the wall clock (09:00 is 09:00 on a short day too). */
+export function atLocalMinutes(iso: string, minutes: number): number {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, (m ?? 1) - 1, d ?? 1, Math.floor(minutes / 60), minutes % 60).getTime();
 }
 
 /**

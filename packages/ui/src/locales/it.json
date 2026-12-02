@@ -8317,6 +8317,13 @@
     "trayEntry": "Voce di diario",
     "shareToJournal": "Nel diario"
   },
+  "today": {
+    "open": "Apri Oggi",
+    "prevDay": "Giorno precedente",
+    "nextDay": "Giorno successivo",
+    "pickDay": "Data …",
+    "newEntry": "Voce"
+  },
   "quickCapture": {
     "section": "Cattura rapida globale",
     "enable": "Cattura da qualsiasi punto con una scorciatoia di sistema",

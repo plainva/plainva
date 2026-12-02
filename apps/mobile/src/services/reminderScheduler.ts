@@ -17,6 +17,7 @@ import {
   type ReminderRunState,
   type ReminderSubject,
   reportingTo,
+  addLocalDays,
 } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { getMobileSettings } from "./mobileSettings";
@@ -362,7 +363,7 @@ async function runOnce(): Promise<void> {
     taskTimedLeadMinutes: settings.reminderTaskTimedLead,
   };
   const now = Date.now();
-  const windowEndTs = now + WINDOW_DAYS * 86_400_000;
+  const windowEndTs = addLocalDays(new Date(now), WINDOW_DAYS).getTime();
   const subjects: ReminderSubject[] = [];
 
   const cache = getPimCache();

@@ -36,7 +36,23 @@ export interface JournalActionsDeps {
   onShowInNote: (day: Pick<JournalDay, "path">, entry: JournalEntry) => void;
 }
 
-export interface JournalEditDraft { path: string; line: number; text: string; asTask: boolean }
+export interface JournalEditDraft {
+  path: string;
+  line: number;
+  text: string;
+  asTask: boolean;
+  /** What the entry held when the edit began — an edit that changed nothing loses nothing when it goes. */
+  original?: { text: string; asTask: boolean };
+}
+
+/**
+ * Whether an open edit holds something the entry does not (c5 review, round 2: typed text never goes unasked; round
+ * 3: a changed chip is a change, whitespace around the text alone is not — the save trims it).
+ */
+export function journalEditDirty(draft: JournalEditDraft | null): boolean {
+  if (!draft) return false;
+  return !draft.original || draft.text.trim() !== draft.original.text.trim() || draft.asTask !== draft.original.asTask;
+}
 
 export interface JournalActions {
   editing: JournalEditDraft | null;
@@ -80,7 +96,7 @@ export function useJournalActions(deps: JournalActionsDeps): JournalActions {
     isTask: entry.task !== null,
     done: entry.task === "done" || entry.task === "cancelled",
     toggle: () => toggle(day, entry),
-    edit: () => setEditing({ path: day.path, line: entry.line, text: entry.text, asTask: entry.task !== null }),
+    edit: () => setEditing({ path: day.path, line: entry.line, text: entry.text, asTask: entry.task !== null, original: { text: entry.text, asTask: entry.task !== null } }),
     copy: () => {
       void navigator.clipboard.writeText(entry.text).then(() => toast.info(t("journal.copied"))).catch((error) => toast.error(errorText(error)));
     },

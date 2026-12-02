@@ -1,6 +1,6 @@
 # O app mobile
 
-Última atualização: 2026-11-24
+Última atualização: 2026-12-01
 
 O Plainva também está disponível como aplicativo para Android e iOS. Ele funciona com os mesmos arquivos Markdown, o mesmo formato **OKF** e o mesmo mecanismo de sincronização do app de desktop — seu vault permanece idêntico nos dois mundos.
 
@@ -82,6 +82,8 @@ A seção do meio reúne o que normalmente fica em duas áreas separadas: primei
 Uma tarefa em **Vence** faz tudo o que faz na área Tarefas: pressione e segure para abrir o menu dela — **Abrir**, **Concluídas**, **Mover para o banco**, **Bloquear tempo**, **Alterar vencimento**, **Definir prioridade** e o restante — ou deslize para a esquerda para ver as três mais frequentes. Abaixo das tarefas, **Concluídas (3)** recolhe o que foi marcado no dia selecionado: uma caixa de seleção pela data de conclusão (`✅`), uma entrada do banco de tarefas pelo dia em que a nota dela mudou pela última vez. Um toque abre e fecha a seção, e o telefone lembra como ela ficou; marcar de novo uma tarefa ali dentro a leva de volta para **Vence**.
 
 Logo abaixo da nota diária fica o **Diário**: as entradas do dia selecionado, um campo que escreve exatamente nesse dia, e **Todos os dias**, que abre a tela do diário com o fluxo de todos os dias. **＋** oferece **Entrada de diário** de qualquer lugar — veja [Diário](Journal.md).
+
+O computador mostra o mesmo dia como aba: [Hoje no computador](Journal.md#hoje-no-computador).
 
 ## Tags
 

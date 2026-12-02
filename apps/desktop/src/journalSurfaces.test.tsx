@@ -378,7 +378,8 @@ describe("useJournalActions", () => {
     const day = { path: "2026-09-20.md" };
     const entry = entryAt(NOTE, "09:12");
     await act(async () => { ctx.actions.capsOf(day, entry).edit!(); });
-    expect(ctx.actions.editing).toEqual({ path: day.path, line: entry.line, text: "Called the workshop #client", asTask: false });
+    // The draft keeps what the entry held when the edit began (c5 review, round 2: an unchanged edit loses nothing).
+    expect(ctx.actions.editing).toEqual({ path: day.path, line: entry.line, text: "Called the workshop #client", asTask: false, original: { text: "Called the workshop #client", asTask: false } });
     await act(async () => { ctx.actions.setEditing((draft) => (draft ? { ...draft, text: "Called the workshop twice", asTask: true } : draft)); });
     await act(async () => { ctx.actions.saveEdit(day, entry); });
     await settle();

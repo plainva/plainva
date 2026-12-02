@@ -5,7 +5,7 @@ const bus = vi.hoisted(() => ({ request: (() => Promise.reject(new Error("no bus
 vi.mock("./services/windowBus", () => ({ getWindowBus: async () => bus }));
 
 import { createRemotePimTarget } from "./services/pim/remotePimTarget";
-import { loadEventBackdrop } from "./services/pim/eventBackdrop";
+import { bucketBackdrop } from "./services/pim/eventBackdrop";
 import i18n from "@plainva/ui/i18n";
 import {
   applyPendingEventWrites,
@@ -550,7 +550,8 @@ describe("every surface reads the events on their way the same way (issue 119)",
     expect.hasAssertions();
     pendingEventWrites.settle(pendingEventWrites.begin({ kind: "create", row: created }), undefined, 0);
     try {
-      const days = await loadEventBackdrop({ cache: cache(true) }, 2026, 11);
+      // As the view reads it (useShownEventRange): the shown events of the month, bucketed.
+      const days = bucketBackdrop(await listShownEvents(cache(true), new Date(2026, 11, 1).getTime(), new Date(2027, 0, 1).getTime()));
       expect([...days.values()].reduce((n, d) => n + d.count, 0)).toBe(1);
     } finally {
       pendingEventWrites.clear();

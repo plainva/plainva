@@ -7985,6 +7985,13 @@
     "trayEntry": "日志条目",
     "shareToJournal": "存入日志"
   },
+  "today": {
+    "open": "打开今天",
+    "prevDay": "前一天",
+    "nextDay": "后一天",
+    "pickDay": "日期…",
+    "newEntry": "条目"
+  },
   "quickCapture": {
     "section": "全局快速记录",
     "enable": "用系统级快捷键随时随地记录",
