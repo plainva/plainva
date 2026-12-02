@@ -386,6 +386,17 @@ describe("over midnight", () => {
   });
 });
 
+describe("a sync that wrote to the cache", () => {
+  it("brings a new appointment in without the view being opened again", async () => {
+    fullDay();
+    const { host } = await mount();
+    state.events = [...state.events, event("synced", "Dentist", at("2026-11-11", 16))];
+    await act(async () => { window.dispatchEvent(new CustomEvent("plainva-pim-changed")); });
+    await settle();
+    expect(all(host, "today-event").map(text)).toContain("04:00 PMDentist");
+  });
+});
+
 describe("the writes on their way (issue 119's class)", () => {
   const ref = { accountId: "acc", calendarId: "cal", uid: "a" };
   it("drops an appointment that is being deleted, at once and without a network", async () => {
