@@ -93,6 +93,7 @@ export * from "./sync/SyncEngine.js";
 export * from "./sync/SyncWorker.js";
 export * from "./sync/syncStuck.js";
 export * from "./sync/SettingsOnlySync.js";
+export * from "./sync/sidebandLocalState.js";
 export * from "./sync/connectionFailure.js";
 export * from "./pim/taskNoteIdentity.js";
 export * from "./vault/vaultTransfer.js";
