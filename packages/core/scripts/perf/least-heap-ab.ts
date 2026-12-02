@@ -26,11 +26,20 @@
  * a full collection; `--live` collects the garbage at each stage's end for
  * what stays alive. A reader that runs out of memory leaves its last
  * collections (the log at the cap).
+ *
+ * `--sides`: `main`'s core against the app's, each bundled without tsx
+ * (`heapSides.ts`, `PLAINVA_MAIN_CORE`): with `--at 88,96,104` how many of
+ * `--runs` runs of each side pass under each heap, in turns; without it each
+ * side's least heap on the check's ladder of 8 MB, `--reps` times.
+ *
+ * Without `--sides`, "main" above is the branch with the note's budget off —
+ * `main` reads no note with a budget, but its core is not this one.
  */
 import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { noMoreThanMain, readAsItIs, useShell } from "./note-budget.ts";
+import { noMoreThanMain, noteOf, readAsItIs, useShell } from "./note-budget.ts";
+import { bundleSides, compareSides, noteFile, passesAt } from "./heapSides.ts";
 
 const HERE = fileURLToPath(new URL("./note-budget.ts", import.meta.url));
 const CORE = fileURLToPath(new URL("../..", import.meta.url));
@@ -193,6 +202,27 @@ function stageRounds(n: number): void {
 
 useShell(["--shell", "phone"]);
 const n = readAsItIs(form);
-if (process.argv.includes("--beside")) besideRounds(n);
+/** `main`'s core against the app's, bundled (`heapSides.ts`): passes under given heaps, or the least heaps. */
+function sidesRounds(n: number): void {
+  const core = process.env.PLAINVA_MAIN_CORE;
+  if (!core) throw new Error("--sides needs PLAINVA_MAIN_CORE, a packages/core/src of main");
+  const sides = bundleSides(core);
+  const file = noteFile(sides, `${form}-${n}`, noteOf(form, n));
+  const at = arg("at", "");
+  for (const parse of parses) {
+    if (at) {
+      const rows = passesAt(sides, file, "phone", parse, at.split(",").map(Number), Number(arg("runs", "20")));
+      for (const row of rows) console.log(JSON.stringify({ form, n, parse, ...row, runs: Number(arg("runs", "20")) }));
+      toSummary(`\n${form} (${n} units), ${parse}: runs passed of ${arg("runs", "20")} each\n\n| heap | app | main |\n|---:|---:|---:|\n${rows.map((row) => `| ${row.heap} | ${row.app} | ${row.main} |`).join("\n")}\n`);
+    } else {
+      const result = compareSides(sides, file, "phone", parse, Number(arg("hi", "256")), reps);
+      console.log(JSON.stringify({ form, n, parse, ...result }));
+      toSummary(`\n${form} (${n} units), ${parse}: least heap app ${result.app.join(" ")} (median ${result.appMedian}), main ${result.main.join(" ")} (median ${result.mainMedian})\n`);
+    }
+  }
+}
+
+if (process.argv.includes("--sides")) sidesRounds(n);
+else if (process.argv.includes("--beside")) besideRounds(n);
 else if (process.argv.includes("--stages")) stageRounds(n);
 else abRounds(n);

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { lineStartsOf, readNoteBlocks, sameLine, type LineState } from "../src/blockStage.ts";
+import { LINE_BLOCK_START, LINE_PIECE_START, lineStartsOf, readNoteBlocks, sameLine, type LineState } from "../src/blockStage.ts";
 import { mixedNote, NOTE, READER, rng, windowsAgainstWhole } from "../scripts/perf/blockStageNotes.ts";
 import { NOTE_FORMS } from "../scripts/perf/note-budget.ts";
 import { shapeTable } from "../scripts/perf/table-budget.ts";
@@ -285,12 +285,34 @@ describe("the block stage's bound of work", () => {
     const words = Array.from({ length: 2_500 }, () => "word").join(" ");
     const forms = [`[d]: [[A]] ${words}`, `[label\nover]: [[A]] ${words}`, `[d]:\n[[A]] ${words}`, `[d]:\nhttp://x.org ${words}`, `- [d]: x ${words}`, `> [d]: x ${words}`];
     const found: string[] = [];
-    for (const form of forms) for (const under of ["===", "---"]) for (const lines of [2, 3, 5]) {
-      const text = `# T\n\npara [[P]]\n\n${form}\n${under}\n\nafter [[B]]\n`;
+    for (const form of forms) for (const under of ["===", "---"]) for (const lines of [2, 3, 5]) for (const end of ["\n", "\r\n"]) {
+      // With CRLF the line in front of a destination ends in `]:` and `\r`: read as `x`, its blanks made it none.
+      const text = `# T\n\npara [[P]]\n\n${form}\n${under}\n\nafter [[B]]\n`.replace(/\n/g, end);
       const diff = windowsAgainstWhole(text, NOTE, { lines, cost: 32_000_000 });
       if (diff) found.push(`${JSON.stringify(form.slice(0, 20))} ${under} ${lines}: ${diff.slice(0, 200)}`);
     }
     expect(found).toEqual([]);
+  });
+
+  it("ends the reading where the leaf open across a line no window holds begins, not within it", () => {
+    expect.hasAssertions();
+    // A paragraph cut into windows by its replay, then a line too long for any window: what is read ends in front of the
+    // paragraph — its blocks are not known from within it on — not at the window's start inside it.
+    const para = Array.from({ length: 12 }, (_, i) => `words ${i} [[L${i}]]`).join("\n");
+    const text = `# T\n\n${para}\n${"x".repeat(50_000)}\nmore\n\nafter [[Z]]\n`;
+    for (const lines of [2, 3, 5]) {
+      const stats = fresh();
+      const read = readNoteBlocks(text, lineStartsOf(text), NOTE, { lines, cost: 20_000, stats });
+      expect({ readTo: read.readTo, replays: stats.replays > 0 }, `${lines}`).toEqual({ readTo: text.indexOf("words"), replays: true });
+    }
+  });
+
+  it("grows a window over its most where a leaf holds no cut, up to what one reading may hold", () => {
+    expect.hasAssertions();
+    // A table of 300 rows weighs more than a window's most of 20 000 and less than what one reading may hold: a window
+    // that may not grow over its most finds no cut in it and gives up in front of the table.
+    const table = `| a | b |\n|---|---|\n${Array.from({ length: 300 }, (_, i) => `| line ${i} [[L${i}]] #t${i % 9} | c |`).join("\n")}\n\nafter\n`;
+    expect(windowsAgainstWhole(table, NOTE, { lines: 8, cost: 20_000 })).toBeNull();
   });
 
   it("grows a window held by what one reading may hold no more than its lines double up to the note's, and ends there", () => {
@@ -305,6 +327,79 @@ describe("the block stage's bound of work", () => {
       const read = readNoteBlocks(text, lineStartsOf(text), NOTE, { lines, cost: 10_000, stats });
       expect(read.readTo, `${lines}`).toBeLessThan(text.length);
       expect({ exhausted: stats.exhausted, regrows: stats.regrows <= Math.ceil(Math.log2(n / lines)) + 1, lines: stats.lines <= 16 * (n + lines) }, `${lines}`).toEqual({ exhausted: 0, regrows: true, lines: true });
+    }
+  });
+});
+
+describe("a leaf whose kind its end decides", () => {
+  // A definition and the paragraph under it are one leaf for the parser, and an underline at its end makes the
+  // paragraph a heading: no cut within reads as the note. The stage read the window before again with the next cut
+  // back, cut by cut, a window of lines each time, until its bound of work ended the reading at the note's start: a note
+  // of 21 KB read nothing, `main` all of it (review of L14, round seven: 128.6 lines read a line). Now the windows
+  // that began within such a leaf are read again from the one it begins in, which grows over the whole leaf.
+  const lines = (p: number) => Array.from({ length: p }, (_, i) => `line ${i} [[L${i}]] #t${i % 9}`).join("\n");
+  const FORMS: Record<string, (p: number) => string> = {
+    "a definition, a paragraph, `---`": (p) => `[d1]: D1.md\n${lines(p)}\n---\n\nafter [[Z]]\n`,
+    "a definition with a title, a paragraph, `===`": (p) => `[d1]: <D1.md> "t"\n${lines(p)}\n===\n\nafter [[Z]]\n`,
+    "a heading, a definition, a paragraph, `---`, a heading": (p) => `# Notes\n\n[home]: https://example.org\n${lines(p)}\n---\n\n## Next\n\nmore [[Z]]\n`,
+    "a definition, a blank line, a paragraph, `---`": (p) => `[d1]: D1.md\n\n${lines(p)}\n---\n\nafter [[Z]]\n`,
+    "a footnote, a paragraph, `---`": (p) => `[^1]: a footnote\n${lines(p)}\n---\n\nafter [[Z]]\n`,
+    "a paragraph above a table's delimiter row": (p) => `[d1]: D1.md\n${lines(p)}\n|---|---|\n| c | d |\n\nafter [[Z]]\n`,
+    "a quoted definition, paragraph and `---`": (p) => `> [d1]: D1.md\n${lines(p).split("\n").map((l) => `> ${l}`).join("\n")}\n> ---\n\nafter [[Z]]\n`,
+    "a definition, paragraph and `---` in an item": (p) => `- [d1]: D1.md\n${lines(p).split("\n").map((l) => `  ${l}`).join("\n")}\n  ---\n\nafter [[Z]]\n`,
+  };
+  const fresh = () => ({ windows: 0, replays: 0, regrows: 0, rejected: 0, passes: 0, lines: 0, exhausted: 0 });
+  const read = (p: number, windows: readonly number[]) => {
+    const found: string[] = [];
+    for (const [name, form] of Object.entries(FORMS)) {
+      const text = form(p);
+      const n = lineStartsOf(text).length;
+      for (const lines of windows) {
+        const stats = fresh();
+        const window = lines === 0 ? { stats } : { lines, cost: Number.POSITIVE_INFINITY, stats };
+        const diff = windowsAgainstWhole(text, NOTE, window);
+        // Counted: a few lines read a line, in the product's windows and in small ones.
+        const most = lines === 0 ? 6 : 10;
+        if (diff || stats.exhausted || stats.lines > most * n) found.push(`${name} ${p} lines, windows of ${lines || "the product"}: ${diff ?? ""} read ${stats.lines} of ${n}`);
+      }
+    }
+    return found;
+  };
+
+  it("reads it as the note read whole, each line a few times, in the product's windows and in small ones", () => {
+    expect.hasAssertions();
+    expect(read(1_000, [0, 2, 3, 8, 21])).toEqual([]);
+  }, 300_000);
+
+  it("reads it within the bound of work at 20 000 lines in the product's windows", () => {
+    expect.hasAssertions();
+    expect(read(20_000, [0])).toEqual([]);
+  }, 300_000);
+
+  sweep("reads it within the bound of work at 20 000 lines in small windows", () => {
+    expect.hasAssertions();
+    expect(read(20_000, [2, 3, 8, 21])).toEqual([]);
+  }, 600_000);
+});
+
+describe("a line the parser marks lazy", () => {
+  // Behind an empty quote line the parser marks the next line lazy, though nothing it goes on with is open; the mark
+  // changes how it reads the lines below (`>` and then `      code`: the next line's list holds a fence in the note, a
+  // paragraph alone). Such a line begins a block or a piece only where the parser, asked, reads from it alone as in
+  // the note; the heading behind a quote does (review of L14, round seven).
+  const facts = (text: string) => Array.from(readNoteBlocks(text, lineStartsOf(text), NOTE).lineFacts);
+
+  it("begins nothing where read alone the lines below it read otherwise", () => {
+    expect.hasAssertions();
+    for (const text of [">\n      code [[NotA]]\n1. [^c]: 10) ```\n    \t   >> > [[NotA]]\n\nDay [[P]]\n", ">\n    code\n- 10) ```\n      [[NotA]] inside\n- 15:00 Met [[X]]\n", ">\n    code?\n10) - ###\n\n        after [[RealLink]] #real\n\nDay [[P]]\n"]) {
+      expect(facts(text)[1], JSON.stringify(text.slice(0, 20))).toBe(0);
+    }
+  });
+
+  it("begins a block and a piece where it reads alone as in the note: a heading right behind a quote or an item", () => {
+    expect.hasAssertions();
+    for (const text of ["> quote [[A]]\n# Heading\n> quote [[B]]\n", "- item [[A]]\n## Heading\n- item [[B]]\n", ">\nplain text [[A]]\n\nmore\n"]) {
+      expect(facts(text)[1], JSON.stringify(text.slice(0, 20))).toBe(LINE_BLOCK_START | LINE_PIECE_START);
     }
   });
 });

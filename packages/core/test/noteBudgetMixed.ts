@@ -27,7 +27,6 @@ import { sweep } from "./sweep.ts";
  */
 
 const SECONDS = 1000;
-afterAll(() => setNoteBudget(NOTE_BUDGET));
 
 // Renames of names as long as the old ones: every place of the note stays where it is, the readings compare by place.
 const RENAMES = new Map([
@@ -137,7 +136,14 @@ function facts(note: string) {
   };
 }
 
-for (const [shell, budget, notes] of [["phone", NOTE_BUDGET, 6], ["desktop", DESKTOP_NOTE_BUDGET, 1]] as const) {
+/**
+ * The suite on one shell's budget: the phone's and the desktop's are two test
+ * files (`note-budget-mixed-phone.test.ts`, `-desktop`), so that the CI runs
+ * them side by side (each takes minutes).
+ */
+export function mixedNotesOn(shell: "phone" | "desktop"): void {
+  afterAll(() => setNoteBudget(NOTE_BUDGET));
+  const [budget, notes] = shell === "phone" ? [NOTE_BUDGET, 6] : [DESKTOP_NOTE_BUDGET, 1];
   describe(`a note read in part formatted, in part in pieces, in part not at all, on the ${shell}`, () => {
     for (const unread of [false, true]) {
       sweep(`reads as the note read whole outside what it does not read${unread ? " (with a part not read)" : ""}`, () => {

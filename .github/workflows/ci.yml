@@ -122,8 +122,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The core's sweeps take minutes a file: its tests run in four groups side by side, every file in one of
+          # them (`packages/core/scripts/test-group.mjs`; `rest` is every file the others do not name).
           - name: core
-            run: pnpm --filter @plainva/core test
+            run: pnpm --filter @plainva/core exec node scripts/test-group.mjs rest
+          - name: core a
+            run: pnpm --filter @plainva/core exec node scripts/test-group.mjs a
+          - name: core b
+            run: pnpm --filter @plainva/core exec node scripts/test-group.mjs b
+          - name: core c
+            run: pnpm --filter @plainva/core exec node scripts/test-group.mjs c
           # The desktop suite is the longest (16 minutes alone): two halves.
           - name: desktop 1/2
             run: pnpm --filter desktop exec vitest run --shard=1/2
@@ -393,7 +401,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @plainva/core test
+      # The file system's answers, not the sweeps: those compute alike everywhere and run in the groups of `unit`.
+      - run: pnpm --filter @plainva/core exec node scripts/test-group.mjs rest
 
   # The desktop's Rust has code of its own for macOS (issue #135: spell
   # checking in WKWebView) that the Linux job never compiles; until 2026-10 it

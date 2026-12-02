@@ -324,6 +324,9 @@ const CUT_MARGIN = 5;
  */
 const STAGE_WORK = 64;
 
+/** How many lines behind a line the parser marks lazy the check of a start there reads it alone (`readsAloneAlike`). */
+const ALONE_LINES = 2;
+
 const extensionsOf = new Map<string, unknown[]>();
 
 /** The micromark extensions of the parse `reading` stands for, and of a window behind the note's start (no properties block). */
@@ -350,9 +353,27 @@ interface WindowRead {
   lazy: Record<number, boolean>;
 }
 
+/**
+ * A parser for `reading`, made once: micromark combines its constructs anew for every parser, and the stage reads
+ * many short slices (`readsAloneAlike`). What a parse keeps of its document — the definitions it saw, the lazy lines —
+ * is set back before each document; nothing else of it holds state.
+ */
+const parsers = new Map<string, ReturnType<typeof parse>>();
+function parserFor(reading: BlockReading, first: boolean): ReturnType<typeof parse> {
+  const key = `${reading.tables} ${reading.properties && first}`;
+  let parser = parsers.get(key);
+  if (!parser) {
+    parser = parse({ extensions: extensions(reading, first) as never });
+    parsers.set(key, parser);
+  }
+  parser.defined = [];
+  parser.lazy = {};
+  return parser;
+}
+
 /** The block stage over `slice`, its places moved by `base`: every container, leaf and quote marker, and the lazy lines. */
 function readWindow(slice: string, base: number, reading: BlockReading, first: boolean): WindowRead {
-  const parser = parse({ extensions: extensions(reading, first) as never });
+  const parser = parserFor(reading, first);
   const events = parser.document().write(preprocess()(slice, undefined, true));
   // The windows begin at the budget's lines, the first behind a byte order mark: no window's text begins with one.
   // The flow tokenizers the document drove: each run of flow holds its leaves.
@@ -805,6 +826,11 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
   // that window, grown, reads its own replay otherwise.
   const taken: Array<{ first: number; replay: string; pending: Token | null; reopened: Opener[]; startFacts: number; count: number }> = [];
   const untaken = new Map<number, Set<number>>();
+  // The leaves a window may not be cut in, by the window's first line: a leaf whose replay the window behind read
+  // otherwise. Such a leaf is one whose kind its end decides (a definition and a paragraph under an underline, a
+  // paragraph above a table's delimiter row): no cut in it reads as the note, so none is tried again, and the window
+  // grows over the whole leaf instead of being read again cut by cut (review of L14, round seven: 128 lines read a line).
+  const leavesDown = new Map<number, Set<number>>();
   const work = STAGE_WORK * (lineStarts.length + windowLines);
   let read = 0;
   // From `start` on, the note's blocks are unknown: from where the leaf open across it begins, if one is.
@@ -812,10 +838,48 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     readTo = pending ? Math.min(start, pending.from) : start;
     for (let index = 0; index < lineStarts.length; index++) if (lineStarts[index] >= lineStartOf(text, readTo)) lineFacts[index] = LINE_UNKNOWN;
   };
+  /**
+   * A line the parser marks lazy that is not read so (nothing it goes on with is open) is asked of the parser itself:
+   * read alone from there, the line and the `ALONE_LINES` behind it give the leaves and line states a reading gives
+   * that begins up to `ALONE_LINES` lines before it, behind a blank line where one stands there. The mark can change
+   * how the parser reads the line behind it (`>` and then `      code`: the next line's list holds a fence in the note,
+   * text alone). Any other such line begins no block and no piece — a form no rule here knows falls to the safe side
+   * (review of L14, round seven: a piece begun on such a line read `[[NotA]]` in a fence as a link, and a rename wrote
+   * into the fence). Read from the text, not from a window: windows of every size give the same answer.
+   */
+  const alikeAlone = new Map<number, boolean>();
+  const readsAloneAlike = (index: number): boolean => {
+    const known = alikeAlone.get(index);
+    if (known !== undefined) return known;
+    let from = index;
+    while (from > 0 && index - from < ALONE_LINES && !isBlankLine(text.slice(lineStarts[from - 1], lineStarts[from]))) from--;
+    const stop = Math.min(lineStarts.length, index + ALONE_LINES + 1);
+    const to = stop < lineStarts.length ? lineStarts[stop] : text.length;
+    const before = readWindow(quiet(text.slice(lineStarts[from], to)), lineStarts[from], reading, from === 0);
+    const alone = readWindow(quiet(text.slice(lineStarts[index], to)), lineStarts[index], reading, index === 0);
+    const at = lineStarts[index];
+    const through = stop - 1 > index ? lineStarts[stop - 1] : to;
+    const own = (list: readonly Token[]) => list.filter((token) => (LEAF_OF[token.type] !== undefined || token.type === "listItemPrefix") && token.from >= at && token.from < through).map((token) => `${token.type}:${token.from}:${Math.min(token.to, through)}`).sort().join(" ");
+    let alike = own(before.tokens) === own(alone.tokens);
+    if (alike) {
+      const contextStates = lineStates(text, lineStarts, from, stop, before.tokens);
+      const aloneStates = lineStates(text, lineStarts, index, stop, alone.tokens);
+      const lazyBefore = (line: number) => before.lazy[1 + (line - from)] === true;
+      const lazyAlone = (line: number) => alone.lazy[1 + (line - index)] === true;
+      for (let line = index + 1; alike && line < stop - 1; line++) {
+        const a = contextStates[line - from];
+        const b = aloneStates[line - index];
+        alike = sameLine({ state: a, lazy: lazyBefore(line) && paragraphGoesOn(a), behindCode: false }, { state: b, lazy: lazyAlone(line) && paragraphGoesOn(b), behindCode: false });
+      }
+    }
+    alikeAlone.set(index, alike);
+    return alike;
+  };
   while (first < lineStarts.length) {
     const start = lineStarts[first];
     stats.passes++;
     const turnedDown = untaken.get(first);
+    const leafDown = leavesDown.get(first);
     // A window ends after `want` lines, or once what its reading may hold reaches its share (`lineCost`).
     // In proportion to the lines it reads against the product's window: one window for the whole note reads it whole.
     // A window that found no line to cut at grows over its most, up to what reading the note at once may hold where
@@ -866,7 +930,10 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       // The window before is read again with the cut turned down. Its window holds no replay of its own to lose: the
       // first window reads none.
       stats.rejected++;
-      const before = taken.pop();
+      // The windows that began within the leaf whose replay failed began with a replay of it: their reading goes with
+      // it. The window read again is the one the leaf begins in.
+      let before = taken.pop();
+      if (pending) while (before && lineStarts[before.first] > pending.from) before = taken.pop();
       if (!before) {
         giveUp(start);
         break;
@@ -874,6 +941,11 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       const set = untaken.get(before.first) ?? new Set<number>();
       set.add(first);
       untaken.set(before.first, set);
+      if (pending) {
+        const down = leavesDown.get(before.first) ?? new Set<number>();
+        down.add(pending.from);
+        leavesDown.set(before.first, down);
+      }
       ({ first, replay, pending, reopened, startFacts } = before);
       store.count = before.count;
       want = windowLines;
@@ -917,6 +989,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       const state = states[index - first];
       if (lazyLine(index) || behindIndentedCode[index - first] || interrupting(index)) return false;
       if (state.leaves.length > 0) return false;
+      if (lazyRaw(index) && !readsAloneAlike(index)) return false;
       if (!containers) return state.quotes + state.lists + state.footnotes === 0;
       return state.footnotes === 0 && state.lists <= 1 && (state.lists === 0 || (state.itemOfOpen && !state.listBeginsHere));
     };
@@ -939,6 +1012,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
         // A line the parser reads as interrupting reads otherwise behind a replay, whose blank line it interrupts nothing behind.
         if (isBlankLine(lineText) || state.leaves.length > 1 || behindIndentedCode[index - first] || interrupting(index)) continue;
         const open = state.leaves[0];
+        if (open && leafDown?.has(open.from)) continue;
         // A lazy line goes on with the paragraph it continues, which a replay opens again; nothing else may start there.
         if (lazyLine(index) && open?.type !== "content") continue;
         if (!open && state.lists + state.footnotes === 0) continue;

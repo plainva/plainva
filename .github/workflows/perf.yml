@@ -216,6 +216,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # `main`'s core beside the branch: the check and the diagnosis compare the app's readers with `main`'s, each
+      # bundled without tsx (scripts/perf/heapSides.ts).
+      - name: Main's core
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          mkdir -p "$RUNNER_TEMP/main-core"
+          git archive FETCH_HEAD packages/core/src | tar -x -C "$RUNNER_TEMP/main-core"
+          echo "PLAINVA_MAIN_CORE=$RUNNER_TEMP/main-core/packages/core/src" >> "$GITHUB_ENV"
+
       - name: Least heap of main and the app, in turns
         env:
           FORM: ${{ matrix.job.form }}
@@ -341,9 +350,18 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # `main`'s core beside the branch: the check and the diagnosis compare the app's readers with `main`'s, each
+      # bundled without tsx (scripts/perf/heapSides.ts).
+      - name: Main's core
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          mkdir -p "$RUNNER_TEMP/main-core"
+          git archive FETCH_HEAD packages/core/src | tar -x -C "$RUNNER_TEMP/main-core"
+          echo "PLAINVA_MAIN_CORE=$RUNNER_TEMP/main-core/packages/core/src" >> "$GITHUB_ENV"
+
       # Every calibrated form of the shell (scripts/perf/noteBudgetShells.json) read under the shell's heap with its
-      # readers: formatted at its threshold times 1.05 as `main` reads it, at its threshold as the app reads it under
-      # the least heap `main` needs there, at three and ten times over it, its ratio to `main`'s limit as calibrated,
+      # readers: formatted at its threshold times 1.05 with the note's budget off, at its threshold under no more heap
+      # than `main`'s core needs there, at three and ten times over it, its ratio to `main`'s limit as calibrated,
       # and the scan's time with the note's budget against without it (scripts/perf/note-budget.ts, `--check`).
       - name: The shell's forms at and over the note's budget
         run: pnpm --filter @plainva/core perf:notes -- --check --shell ${{ matrix.shell }} --group ${{ matrix.group }}/${{ matrix.groups }}

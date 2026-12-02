@@ -244,12 +244,67 @@ const TAG_NAME = /[\p{L}\p{N}_/-]/u;
  * `#` in the note, nothing of the tag is open, its name holds no `_` and ends where the note's name ends.
  */
 export function fixedTag(text: string, start: number | undefined, value: string, from: number, to: number, open: readonly BoundedRange[]): boolean {
-  // The node's characters up to the tag's end are the note's own: its places are the note's there.
-  if (typeof start !== "number" || text.slice(start, start + to) !== value.slice(0, to)) return false;
-  const at = start + from;
-  const end = start + to;
+  if (typeof start !== "number") return false;
+  const place = tagPlace(text, start, value, from, to);
+  if (place < 0) return false;
+  const at = place;
+  const end = place + (to - from);
   if (at === 0 || !/\s/.test(text[at - 1])) return false;
   if (open.some((range) => range.from < end && range.to > at)) return false;
   const name = value.slice(from + 1, to);
   return !name.includes("_") && !(end < text.length && TAG_NAME.test(text[end]));
+}
+
+/**
+ * Where the tag at `from`..`to` of a text node's `value` stands in `text`, the node starting at `start`, or -1 where
+ * that place is not known. On the node's first line its characters up to the tag's end are the note's own. On a
+ * later line — the next line of a paragraph in a list item or a quote, whose markers and indent the node leaves out
+ * — the node's line up to the tag's end is the note's line from where it ends the same (review of L14, round seven:
+ * a tag on the second line of an item was never fixed, and a note with one definition anywhere lost every such tag).
+ */
+function tagPlace(text: string, start: number, value: string, from: number, to: number): number {
+  const lineFrom = value.lastIndexOf("\n", from - 1) + 1;
+  if (lineFrom === 0) return text.slice(start, start + to) === value.slice(0, to) ? start + from : -1;
+  // The note's line the node's line stands on: as many line ends behind the node's start as the node has before it.
+  let line = 0;
+  for (let i = value.indexOf("\n"); i >= 0 && i < lineFrom; i = value.indexOf("\n", i + 1)) line++;
+  let at = start;
+  for (let k = 0; k < line; k++) {
+    const next = nextLineStart(text, at);
+    if (next < 0) return -1;
+    at = next;
+  }
+  const lineEnd = endOfLine(text, at);
+  const valueEnd = endOfLineIn(value, lineFrom);
+  const own = value.slice(lineFrom, valueEnd);
+  // The note's line holds the node's line at its end, behind its markers and indent; trailing blanks the node drops.
+  let noteEnd = lineEnd;
+  if (!text.slice(at, noteEnd).endsWith(own)) {
+    while (noteEnd > at && (text.charCodeAt(noteEnd - 1) === 0x20 || text.charCodeAt(noteEnd - 1) === 0x09)) noteEnd--;
+    if (!text.slice(at, noteEnd).endsWith(own)) return -1;
+  }
+  const lineStart = noteEnd - own.length;
+  // In front of the node's line stand only markers and blanks.
+  if (!/^[ \t>]*$/.test(text.slice(at, lineStart))) return -1;
+  return lineStart + (from - lineFrom);
+}
+
+function nextLineStart(text: string, at: number): number {
+  for (let i = at; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 0x0a) return i + 1;
+    if (code === 0x0d) return text.charCodeAt(i + 1) === 0x0a ? i + 2 : i + 1;
+  }
+  return -1;
+}
+
+function endOfLine(text: string, at: number): number {
+  let i = at;
+  while (i < text.length && text.charCodeAt(i) !== 0x0a && text.charCodeAt(i) !== 0x0d) i++;
+  return i;
+}
+
+function endOfLineIn(value: string, at: number): number {
+  const i = value.indexOf("\n", at);
+  return i < 0 ? value.length : i;
 }
