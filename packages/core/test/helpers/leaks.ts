@@ -15,6 +15,13 @@
  * Returns where each one was found ("hours: 9003", "tasks[1]: Salary"), empty
  * when nothing was.
  */
+/**
+ * Every character a regular expression reads as syntax outside a class, escaped
+ * (`String(1e21)` is "1e+21"). Not `-`: under the `u` flag `\-` outside a class
+ * is a syntax error, and outside a class `-` is no syntax.
+ */
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+
 export function leaksOf(value: unknown, withheld: { words?: readonly string[]; numbers?: readonly number[] }): string[] {
   const words = withheld.words ?? [];
   const numbers = withheld.numbers ?? [];
@@ -23,7 +30,7 @@ export function leaksOf(value: unknown, withheld: { words?: readonly string[]; n
   // ("0.9000" is not 9000).
   const standalone = numbers.map((n) => ({
     n,
-    pattern: new RegExp(`(?<![\\p{L}\\p{N}_-]|\\p{N}[.,])${String(n).replace(/[.]/g, "\\.")}(?![\\p{L}\\p{N}_-]|[.,]\\p{N})`, "u"),
+    pattern: new RegExp(`(?<![\\p{L}\\p{N}_-]|\\p{N}[.,])${escapeRegExp(String(n))}(?![\\p{L}\\p{N}_-]|[.,]\\p{N})`, "u"),
   }));
   const found: string[] = [];
   const text = (where: string, s: string) => {
