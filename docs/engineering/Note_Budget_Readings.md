@@ -40,7 +40,18 @@ calibration, and the performance workflow searches on with a new seed each
 run, and counts a difference, an early end, an exception or a reading that
 reaches the stage's bound of work as a finding. The check is load-bearing: a
 replay the windows' own rules let through is used only where the parser's
-reading of it agrees. Where no window holds a line — one over 3.5 times what a
+reading of it agrees. Where it does not, the window the open leaf begins in is
+read again, and no cut is tried in that leaf: a leaf whose kind its end decides
+(a definition over a paragraph with an underline, a paragraph above a table's
+delimiter row) is read whole, as one window grows over it. The stage's bound of
+work (`STAGE_WORK`, 64 lines read a line) is a backstop against a loop that
+does not move on, not a way of reading: no note `main` reads reaches it. A line
+the parser marks lazy that nothing open goes on across begins a block or a
+piece only where the parser, asked, reads it and the line behind it alone as it
+does behind the lines in front (`readsAloneAlike`): the mark can change how the
+next line is read. Where the budget's reading meets an inner error, the note is
+read as text behind its properties block, which is read as the note read whole
+reads it: a write of one property never stands on a reading that failed. Where no window holds a line — one over 3.5 times what a
 window may hold, about 56 MB of characters on the phone and 224 MB on the
 desktop (2 bytes a character, its words and its pipes 800 bytes each, so a
 table's header row of some 50 000 to 140 000 cells on the phone, as its cells hold blanks or not) — the rest
