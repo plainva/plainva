@@ -219,6 +219,7 @@ export * from "./lib/journalShape";
 export * from "./lib/widgetSnapshot";
 export * from "./lib/systemIntents";
 export * from "./lib/readSelectionVerbs";
+export * from "./lib/drawnSelection";
 export * from "./lib/baseViewState";
 export * from "./lib/backlinks";
 export * from "./components/selectAllBridge";

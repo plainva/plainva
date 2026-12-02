@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 
 // The session pulls in NoteEmbedPlugin -> VaultContext -> CredentialManager,
 // whose module-level `Store.load` needs the Tauri bridge (absent in jsdom).
 vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 
 import type { i18n as I18nInstance } from "i18next";
-import { buildNoteEmbedCoreExtension, createEditorSession, type EditorSessionDeps } from "@plainva/ui";
+import { buildNoteEmbedCoreExtension, createEditorSession, readDrawnSelection, type EditorSessionDeps } from "@plainva/ui";
 import { forceFullParse } from "../test-parse";
 import "@plainva/ui/i18n";
 
@@ -150,6 +150,122 @@ describe("a table being edited", () => {
     try {
       expect(pressAndHold(cell(s)!)).toEqual({ menus: 1, prevented: true });
     } finally {
+      s.destroy();
+      document.body.innerHTML = "";
+    }
+  });
+});
+
+/**
+ * Copying a selection in drawn content (GitHub issue 118, 26.11., Android
+ * 0.9.0): the text in a cell was selected, but the reader's bar with Copy never
+ * came, because CodeMirror does not take a selection inside a widget as its
+ * own and the bar followed only CodeMirror's. `readDrawnSelection` is what the
+ * phone's reader now follows as well (apps/mobile/src/EditorHost.tsx).
+ */
+describe("a selection in drawn content in read mode", () => {
+  const select = (node: Node, from: number, to: number) => {
+    const range = document.createRange();
+    range.setStart(node, from);
+    range.setEnd(node, to);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  };
+  const box = { top: 120, left: 10, right: 60, bottom: 140, width: 50, height: 20, x: 10, y: 120, toJSON() { return this; } } as DOMRect;
+  // CodeMirror marks a widget through the `contentEditable` property, which a
+  // browser reflects into the attribute and jsdom does not implement.
+  const native = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "contentEditable");
+  beforeAll(() => {
+    if (native) return;
+    Object.defineProperty(HTMLElement.prototype, "contentEditable", {
+      configurable: true,
+      get(this: HTMLElement) { return this.getAttribute("contenteditable") ?? "inherit"; },
+      set(this: HTMLElement, value: string) { this.setAttribute("contenteditable", value); },
+    });
+  });
+  afterAll(() => {
+    if (!native) delete (HTMLElement.prototype as { contentEditable?: string }).contentEditable;
+  });
+
+  it("is found in a table cell and in an embedded note, with the text that is shown", () => {
+    const s = session(false);
+    const before = Range.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = () => box;
+    try {
+      const text = cell(s)!.firstChild!;
+      expect(text.textContent).toBe("1");
+      select(text, 0, 1);
+      // CodeMirror holds no selection of its own for it: this was the bug.
+      expect(s.view.state.selection.main.empty).toBe(true);
+      const drawn = readDrawnSelection(s.view.contentDOM);
+      expect(drawn?.text).toBe("1");
+      expect(drawn?.position.above).toBe(true);
+      expect(drawn?.position.getAnchor?.()).toEqual({ left: 10, top: 120, bottom: 140 });
+
+      const embedded = [...s.view.contentDOM.querySelectorAll("*")].find((el) => el.childNodes.length === 1 && el.textContent === "embedded")!;
+      select(embedded.firstChild!, 0, 5);
+      expect(readDrawnSelection(s.view.contentDOM)?.text).toBe("embed");
+    } finally {
+      Range.prototype.getBoundingClientRect = before;
+      window.getSelection()?.removeAllRanges();
+      s.destroy();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("is held by the widget in read mode, so CodeMirror does not write its own selection over it", () => {
+    const s = session(false);
+    try {
+      const table = s.view.contentDOM.querySelector<HTMLElement>(".cm-md-table")!.closest<HTMLElement>('[contenteditable="false"]')!;
+      expect(table).toBeTruthy();
+      cell(s)!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      expect(document.activeElement, "the press focuses the widget").toBe(table);
+      expect(s.view.hasFocus).toBe(false);
+      // A selection in it outlives an update of the view.
+      select(cell(s)!.firstChild!, 0, 1);
+      s.view.dispatch({ selection: { anchor: 0 } });
+      expect(window.getSelection()!.toString()).toBe("1");
+      // Editing takes the mark away: a press focuses the editor as before.
+      s.setEditable(true);
+      expect(s.view.contentDOM.querySelector("[data-pv-drawn-focus]")).toBeNull();
+    } finally {
+      window.getSelection()?.removeAllRanges();
+      s.destroy();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("leaves a press while editing to CodeMirror", () => {
+    const s = session(true);
+    try {
+      const embed = [...s.view.contentDOM.querySelectorAll<HTMLElement>("*")].find((el) => el.childNodes.length === 1 && el.textContent === "embedded")!;
+      embed.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      expect(s.view.contentDOM.querySelector("[data-pv-drawn-focus]")).toBeNull();
+    } finally {
+      s.destroy();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("is not a selection of text CodeMirror lays out, nor a collapsed one, nor one outside the editor", () => {
+    const s = session(false);
+    const before = Range.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = () => box;
+    try {
+      const intro = [...s.view.contentDOM.querySelectorAll(".cm-line")].find((el) => el.textContent === "Intro")!;
+      select(intro.firstChild!, 0, 5);
+      expect(readDrawnSelection(s.view.contentDOM)).toBeNull();
+      select(cell(s)!.firstChild!, 0, 0);
+      expect(readDrawnSelection(s.view.contentDOM)).toBeNull();
+      const outside = document.createElement("p");
+      outside.textContent = "outside";
+      document.body.appendChild(outside);
+      select(outside.firstChild!, 0, 3);
+      expect(readDrawnSelection(s.view.contentDOM)).toBeNull();
+    } finally {
+      Range.prototype.getBoundingClientRect = before;
+      window.getSelection()?.removeAllRanges();
       s.destroy();
       document.body.innerHTML = "";
     }

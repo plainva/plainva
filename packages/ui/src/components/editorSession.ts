@@ -17,6 +17,7 @@ import {
 } from "./LivePreviewPlugin";
 import { imagePreviewPlugin, type ImageLookupFn } from "./ImagePreviewPlugin";
 import { selectAllBridge } from "./selectAllBridge";
+import { drawnSelectionFocus } from "./drawnSelectionFocus";
 import { mathInlinePlugin, mathMermaidBlockField } from "./mathMermaidLive";
 import { tasksQueryBlockField, type TasksQueryHost } from "./tasksQueryLive";
 import { anchorAwareHtmlBlock } from "./anchorBlockParser";
@@ -595,6 +596,9 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
     // "Select all" reaches the whole document, whichever way it was asked for
     // (Build-91 feedback, P5).
     selectAllBridge(),
+    // A selection in a table cell or another widget stays put in read mode
+    // (GitHub issue 118): the widget, not CodeMirror, holds the focus then.
+    drawnSelectionFocus,
     // Smart paste (#10): clipboard image -> embed; URL over selection -> link.
     // OS file drops (P3.2): images embed, other files copy in + link. Text
     // drags carry no files and fall through to CodeMirror's own handling.
