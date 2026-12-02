@@ -16,6 +16,18 @@ import type { SelectionToolbarPosition } from "../components/SelectionToolbar";
  * browser's own reading of the selection — what the system's Copy would have
  * taken.
  */
+/**
+ * Room below a touch selection for the platform's selection handles: the bar
+ * of the reader and of the editor stands below the selection on touch, where
+ * the system's own menu (above it) does not lie over it (GitHub issue 118).
+ */
+export const SELECTION_HANDLE_CLEARANCE = 28;
+
+/** The anchor of a touch bar: the bottom moved past the selection handles. */
+export function touchSelectionAnchor(box: { left: number; top: number; bottom: number }) {
+  return { left: box.left, top: box.top, bottom: box.bottom + SELECTION_HANDLE_CLEARANCE };
+}
+
 export interface DrawnSelection {
   text: string;
   position: SelectionToolbarPosition;
@@ -28,13 +40,15 @@ function insideWidget(content: HTMLElement, node: Node | null): boolean {
   return !!widget && widget !== content && content.contains(widget);
 }
 
-/** The visible box of a selection: its first line box, else its whole box. */
-function selectionBox(selection: Selection): DOMRect | null {
+/** The box of a selection: from its first line to its last. */
+function selectionBox(selection: Selection): { left: number; top: number; bottom: number } | null {
   if (selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
-  const first = range.getClientRects()[0];
-  const box = first ?? range.getBoundingClientRect();
-  return box.width === 0 && box.height === 0 ? null : box;
+  const lines = range.getClientRects();
+  const whole = range.getBoundingClientRect();
+  const first = lines[0] ?? whole, last = lines[lines.length - 1] ?? whole;
+  if (whole.width === 0 && whole.height === 0) return null;
+  return { left: first.left, top: first.top, bottom: Math.max(last.bottom, first.bottom) };
 }
 
 export function readDrawnSelection(content: HTMLElement, selection: Selection | null = content.ownerDocument.getSelection()): DrawnSelection | null {
@@ -46,19 +60,19 @@ export function readDrawnSelection(content: HTMLElement, selection: Selection | 
   if (!text.trim()) return null;
   const box = selectionBox(selection);
   if (!box) return null;
-  const above = box.top > 56;
+  const first = touchSelectionAnchor(box);
   return {
     text,
+    // Below the selection, as every touch bar (see touchSelectionAnchor).
     position: {
-      x: box.left,
-      y: above ? box.top - 8 : box.bottom + 8,
-      above,
+      x: first.left,
+      y: first.bottom + 8,
+      above: false,
       getAnchor: () => {
         const live = content.ownerDocument.getSelection();
         if (!live || live.isCollapsed || !live.anchorNode || !content.contains(live.anchorNode)) return null;
         const current = selectionBox(live);
-        if (!current) return null;
-        return { left: current.left, top: current.top, bottom: current.bottom };
+        return current ? touchSelectionAnchor(current) : null;
       },
     },
   };
