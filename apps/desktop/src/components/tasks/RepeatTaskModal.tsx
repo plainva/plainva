@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CalendarDays } from "lucide-react";
-import { Button, ICON, Modal, Segmented, useDiscardGuard } from "@plainva/ui";
+import { Button, ICON, Modal, Segmented, useDiscardGuard, formatDate } from "@plainva/ui";
 import { nextDueDate, type RepeatFreq, type RepeatFrom, type RepeatRule } from "@plainva/ui";
 import { calendarDay } from "@plainva/ui";
 import { errorText } from "@plainva/ui";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * Repetition of a task (issue #34, wave 3). Small on purpose: a task repeats in
@@ -53,7 +54,7 @@ export function RepeatTaskModal({ taskTitle, initial, currentDue, onCancel, onSu
   const today = calendarDay();
   const preview = nextDueDate({ freq, interval: n, from }, currentDue ?? null, today);
   const previewLabel = preview
-    ? new Date(`${preview}T00:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" })
+    ? formatDate(new Date(`${preview}T00:00:00`), "weekdayDayMonth", { language: i18n.language, year: true })
     : null;
 
   const submit = async (rule: RepeatRule | null) => {

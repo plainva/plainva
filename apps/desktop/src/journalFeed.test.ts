@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  setDeviceClock,
   JOURNAL_WINDOW_DAYS,
   JOURNAL_WINDOW_READS,
   NO_JOURNAL_FILTER,
@@ -149,10 +150,15 @@ describe("the stream after a change", () => {
     expect(newestFirst(days[0].entries).map((e) => e.time)).toEqual(["09:00", "08:00"]);
   });
 
-  it("shows the time in the clock of the language, seconds only where the entry has them", () => {
+  it("shows the time in the device's clock, seconds only where the entry has them", () => {
     const [short, long] = parseJournal("## Journal\n- 14:05 a\n- 14:05:09 b\n").entries;
+    setDeviceClock({ hourCycle: "h23" });
     expect(formatJournalTime(short, "de")).toBe("14:05");
     expect(formatJournalTime(long, "de")).toBe("14:05:09");
-    expect(formatJournalTime(short, "en-US")).toMatch(/^02:05\sPM$/);
+    expect(formatJournalTime(short, "en-US")).toBe("14:05");
+    setDeviceClock({ hourCycle: "h12" });
+    expect(formatJournalTime(short, "en-US")).toMatch(/^2:05\sPM$/);
+    expect(formatJournalTime(long, "de")).toMatch(/^2:05:09\sPM$/);
+    setDeviceClock(null);
   });
 });

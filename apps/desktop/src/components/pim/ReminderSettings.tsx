@@ -10,6 +10,8 @@ import {
   SettingRow,
   Switch,
   TextInput,
+  formatTime,
+  formatMinuteOfDay,
 } from "@plainva/ui";
 import type { PimAccountRow, PimCalendar } from "@plainva/core";
 import { useVault } from "../../contexts/VaultContext";
@@ -214,7 +216,7 @@ export function ReminderSettings() {
   const selected = new Set(settings.calendars);
   const allSelected = selected.size === 0;
   const diagnosis = reminderDiagnosis(runState, (ts) =>
-    new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" }).format(new Date(ts))
+    formatTime(new Date(ts), { language: i18n.language })
   );
 
   return (
@@ -263,7 +265,7 @@ export function ReminderSettings() {
             day={settings.rule.allDayLeadDays}
             minutes={settings.rule.allDayAtMinutes}
             preview={(d, m) =>
-              t(d > 0 ? "reminders.previewEventBefore" : "reminders.previewEventDay", { time: toField(m) })
+              t(d > 0 ? "reminders.previewEventBefore" : "reminders.previewEventDay", { time: formatMinuteOfDay(m, { language: i18n.language }) })
             }
             testId="reminder-allday"
             onChange={(d, m) => saveRule({ allDayLeadDays: d, allDayAtMinutes: m })}
@@ -317,7 +319,7 @@ export function ReminderSettings() {
           day={settings.rule.taskLeadDays}
           minutes={settings.rule.taskAtMinutes}
           preview={(d, m) =>
-            t(d > 0 ? "reminders.previewDueBefore" : "reminders.previewDueDay", { time: toField(m) })
+            t(d > 0 ? "reminders.previewDueBefore" : "reminders.previewDueDay", { time: formatMinuteOfDay(m, { language: i18n.language }) })
           }
           testId="reminder-tasktime"
           onChange={(d, m) => saveRule({ taskLeadDays: d, taskAtMinutes: m })}

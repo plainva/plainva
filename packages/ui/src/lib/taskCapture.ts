@@ -343,6 +343,7 @@ export function captureVocabularyFrom(
     // end half the words of the language; only the long ones are safe there.
     for (const style of edgeOnly ? (["long"] as const) : (["long", "short"] as const)) {
       try {
+        // eslint-disable-next-line plainva/date-time-through-formatter -- weekday names to recognise in typed text: compared, never shown
         names.add(new Intl.DateTimeFormat(language, { weekday: style, timeZone: "UTC" }).format(date).toLowerCase().replace(/\.$/, ""));
       } catch {
         /* an unknown language tag leaves only the extras */

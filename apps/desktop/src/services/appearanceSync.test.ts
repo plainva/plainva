@@ -81,6 +81,7 @@ describe("a setting changed in another window", () => {
       initTheme: "re-applied as applyStoredTheme",
       initInputModality: "follows the keyboard and the pointer, no setting",
       initWebviewHardening: "installs event handlers, no setting",
+      initDeviceClock: "the operating system's 12/24-hour setting, no app setting; a window that reads a change tells the others itself (services/deviceClock.ts)",
     };
     expect(readers.length).toBeGreaterThan(5);
     for (const reader of readers) {

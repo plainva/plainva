@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, History } from "lucide-react";
 import { VersionHistoryService, type FileVersion } from "@plainva/core";
-import { Button, EmptyState, ICON, comparesAsText, editorTextOf, imageMimeType, isImagePath, toast, versionCopyPath } from "@plainva/ui";
+import { Button, EmptyState, ICON, comparesAsText, editorTextOf, imageMimeType, isImagePath, toast, versionCopyPath, formatDate, formatDateTime, formatTime } from "@plainva/ui";
 import { CompareVersions } from "./CompareVersions";
 import { mConfirm } from "../services/mobileDialogs";
 import { noteSaver, vaultOps, type MobileVault } from "../services/vaultService";
@@ -109,10 +109,10 @@ export function VersionsPanel({
       .catch(() => setNoPreview(true));
   };
 
-  const whenLabel = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }), [i18n.language]);
+  const whenLabel = useMemo(() => ({ format: (at: Date | number) => formatDateTime(at, { language: i18n.language }) }), [i18n.language]);
   const when = (ts: number | null) => (ts === null ? "—" : whenLabel.format(ts));
-  const timeOf = new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" });
-  const dayOf = new Intl.DateTimeFormat(i18n.language, { day: "numeric", month: "long" });
+  const timeOf = { format: (at: Date | number) => formatTime(at, { language: i18n.language }) };
+  const dayOf = { format: (at: Date | number) => formatDate(at, "dayMonthLong", { language: i18n.language }) };
 
   const doRestore = (v: FileVersion) => {
     void (async () => {

@@ -79,7 +79,7 @@ describe("the phone reloads its appointments on a change (issue 119)", () => {
     expect.hasAssertions();
     const read = (path: string) => readFileSync(join(__dirname, "..", path), "utf8");
     expect(read("screens/TodayScreen.tsx")).toContain("const pimTick = usePimTick();");
-    expect(read("screens/TodayScreen.tsx")).toContain("[selectedIso, bump, pimTick, i18nInstance.language]");
+    expect(read("screens/TodayScreen.tsx")).toContain("[selectedIso, bump, pimTick, i18nInstance.language, hourCycle]");
     expect(read("screens/base/BaseScreen.tsx")).toContain("const pimTick = usePimTick();");
     expect(read("screens/base/BaseScreen.tsx")).toContain("[showEvents, calMonth, pimTick]");
     expect(read("services/pim/pimService.ts")).toContain("announceStoreChanges(pendingEventWrites, window);");

@@ -9,6 +9,7 @@ import { AreaBoundary,
   useJournalActions, useJournalDayKey, useJournalFeed, useWeekStartDay,
   type JournalDay, type JournalRowCaps,
   getPlatformServices,
+  formatDate,
 } from "@plainva/ui";
 import { AppBar } from "../components/AppBar";
 import { RowActionSheet } from "../components/RowActionSheet";
@@ -197,7 +198,7 @@ export function JournalScreen({
           <RowList>
             <Row
               icon={<Sun size={ICON.head} />}
-              title={t("journal.dailyCard", { date: new Intl.DateTimeFormat(i18n.language, { weekday: "long", day: "numeric", month: "long" }).format(journalToday()) })}
+              title={t("journal.dailyCard", { date: formatDate(journalToday(), "weekdayDayMonthLong", { language: i18n.language }) })}
               end={<ChevronRight size={ICON.head} />}
               onClick={() => onOpenNote(buildDailyNotePath(journalToday(), ms.dailyFormat || "YYYY-MM-DD", ms.dailyFolder).fullPath)}
               data-testid="journal-daily-card"

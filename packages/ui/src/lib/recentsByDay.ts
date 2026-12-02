@@ -13,6 +13,7 @@
  */
 
 import { calendarDay } from "./today";
+import { formatDayKey, formatTime } from "./dateTimeFormat";
 
 export type RecentDayKind = "today" | "yesterday" | "day" | "earlier";
 
@@ -77,17 +78,10 @@ export function recentDayLabel(
   if (group.kind === "today") return words.today;
   if (group.kind === "yesterday") return words.yesterday;
   if (group.kind === "earlier" || !group.day) return words.earlier;
-  const [y, m, d] = group.day.split("-").map(Number);
-  const date = new Date(y, m - 1, d);
-  return new Intl.DateTimeFormat(locale, {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    ...(y === now.getFullYear() ? {} : { year: "numeric" }),
-  }).format(date);
+  return formatDayKey(group.day, "weekdayDayMonthLong", { language: locale, year: Number(group.day.slice(0, 4)) !== now.getFullYear() });
 }
 
-/** The time of an open, in the clock of the app's language (`14:05`, `2:05 PM`). */
+/** The time of an open, in the words of the app's language and the device's clock (`14:05`, `2:05 PM`). */
 export function recentTimeLabel(at: number, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(new Date(at));
+  return formatTime(at, { language: locale });
 }

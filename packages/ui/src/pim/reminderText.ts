@@ -17,6 +17,7 @@
  */
 
 import type { ReminderSubject } from "./reminderPlan";
+import { formatDate, formatTime } from "../lib/dateTimeFormat";
 
 export interface ReminderTextLabels {
   /** "Termin" / "Appointment". */
@@ -68,18 +69,14 @@ export function reminderText(
 
   let when: string;
   if (!subject.allDay) {
-    when = new Intl.DateTimeFormat(opts.locale, { hour: "2-digit", minute: "2-digit" }).format(
-      new Date(subject.startTs)
-    );
+    when = formatTime(subject.startTs, { language: opts.locale });
   } else if (isTask) {
     // A task without a time is a day, and a day is best said in words: "due
     // today" beats a date the reader has to compare against the calendar.
     when = sameLocalDay(subject.startTs, opts.now)
       ? labels.dueToday
       : labels.dueOn(
-          new Intl.DateTimeFormat(opts.locale, { weekday: "short", day: "2-digit", month: "2-digit" }).format(
-            new Date(subject.startTs)
-          )
+          formatDate(subject.startTs, "weekdayDayMonthNumeric", { language: opts.locale })
         );
   } else {
     when = labels.allDay;

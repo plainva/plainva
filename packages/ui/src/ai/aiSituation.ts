@@ -162,6 +162,7 @@ export function situationFrom(src: SituationSources): SituationInput {
     : null;
   return {
     now: `${today} ${clock(src.now)}`,
+    // eslint-disable-next-line plainva/date-time-through-formatter -- the weekday the assistant is told, in English: text for the model, not for a person
     weekday: src.now.toLocaleDateString("en-US", { weekday: "long" }),
     calendarDay: today,
     journalDay: journalTodayKey(src.now),
