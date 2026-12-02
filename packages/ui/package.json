@@ -32,7 +32,7 @@
     "@codemirror/merge": "^6.13.0",
     "@codemirror/search": "6.7.3",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.43.15",
+    "@codemirror/view": "6.43.15",
     "@jitl/quickjs-ng-wasmfile-release-sync": "0.32.0",
     "@lezer/highlight": "^1.2.4",
     "@plainva/core": "workspace:*",

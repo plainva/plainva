@@ -68,7 +68,7 @@ importers:
         specifier: ^6.7.6
         version: 6.7.6
       '@codemirror/view':
-        specifier: ^6.43.15
+        specifier: 6.43.15
         version: 6.43.15
       '@lezer/highlight':
         specifier: ^1.2.4
@@ -464,7 +464,7 @@ importers:
         specifier: ^6.7.6
         version: 6.7.6
       '@codemirror/view':
-        specifier: ^6.43.15
+        specifier: 6.43.15
         version: 6.43.15
       '@jitl/quickjs-ng-wasmfile-release-sync':
         specifier: 0.32.0
