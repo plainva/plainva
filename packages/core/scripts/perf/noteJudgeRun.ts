@@ -12,7 +12,7 @@
  * One line per finding (the first few of each kind), and a last line with the
  * counts. The exit code is 1 where a finding was made.
  *
- *     tsx scripts/perf/noteJudgeRun.ts --seed 51 --from 0 --to 4000 [--seconds 170] [--no-reader]
+ *     tsx scripts/perf/noteJudgeRun.ts --seed 51 --from 0 --to 4000 [--seconds 170] [--no-reader] [--stage-only]
  */
 import { lineStartsOf, readNoteBlocks, type BlockStageStats } from "../../src/blockStage.ts";
 import { judgeNote, noteOf } from "./noteJudge.ts";
@@ -26,6 +26,8 @@ const from = Number(arg("from", "0"));
 const to = Number(arg("to", "100"));
 const until = Date.now() + Number(arg("seconds", "1000000000")) * 1000;
 const withReader = !process.argv.includes("--no-reader");
+// The block stage alone, no reader: the quick half of the gate.
+const stageOnly = process.argv.includes("--stage-only");
 const NOTE = { tables: true, properties: true };
 const READER = { tables: true, properties: false };
 const WINDOWS = [2, 3, 4, 5, 8, 13, 21];
@@ -77,7 +79,7 @@ for (let k = from; k < to && Date.now() < until; k++) {
       }
     }
   }
-  for (const finding of judgeNote(text, undefined, withReader)) report(k, finding.split(" ").slice(0, 2).join(" "), finding);
+  if (!stageOnly) for (const finding of judgeNote(text, undefined, withReader)) report(k, finding.split(" ").slice(0, 2).join(" "), finding);
 }
 const found = Object.values(counts).reduce((a, b) => a + b, 0);
 console.log(`DONE seed=${seed} notes ${from}..${last} (${notes}) findings=${found} most work=${mostWork.toFixed(2)} lines a line ${JSON.stringify(counts)}`);
