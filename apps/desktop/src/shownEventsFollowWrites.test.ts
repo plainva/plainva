@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseSync } from "vite";
 
 /**
  * What a surface shows of the calendar follows the cache AND the writes on their way (issue 119; review of c5,
@@ -18,8 +19,6 @@ import { describe, expect, it } from "vitest";
 const ROOT = resolve(__dirname, "../../..");
 const DIRS = ["apps/desktop/src", "apps/mobile/src", "packages/ui/src"];
 const DEFINITIONS = new Set(["packages/ui/src/pim/pendingEventWrites.ts", "apps/mobile/src/services/pim/pimService.ts"]);
-const CALL = /\b(listShownEvents|listShownPimEvents)\s*\(/;
-
 function sources(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
@@ -33,10 +32,56 @@ function sources(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-const follows = (file: string, text: string): boolean =>
-  file.startsWith("apps/mobile/")
-    ? /usePimTick\(|onPimChanged\(|"m-pim-changed"/.test(text)
-    : text.includes("pendingEventWrites.subscribe(") && text.includes('"plainva-pim-changed"');
+type Node = { type: string; [key: string]: unknown };
+function walk(node: unknown, visit: (n: Node) => void): void {
+  if (!node || typeof node !== "object" || typeof (node as Node).type !== "string") return;
+  visit(node as Node);
+  for (const value of Object.values(node as Node)) {
+    if (Array.isArray(value)) value.forEach((child) => walk(child, visit));
+    else if (value && typeof value === "object") walk(value, visit);
+  }
+}
+
+/**
+ * What a file does, read from its syntax tree (c5 review, round 2: the text could be satisfied by a comment): whether
+ * it calls `listShownEvents`/`listShownPimEvents` under any local name, and which of the signals it really listens to.
+ */
+function readFollow(code: string, file: string) {
+  const program = (parseSync as unknown as (f: string, c: string) => { program: unknown })(file, code).program;
+  const imported = new Map<string, string>();
+  walk(program, (n) => {
+    if (n.type !== "ImportSpecifier") return;
+    const local = (n.local as { name: string }).name;
+    const name = ((n.imported as { name?: string; value?: string }).name ?? (n.imported as { value?: string }).value) as string;
+    imported.set(local, name);
+  });
+  const nameOf = (id: unknown) => {
+    const n = id as Node | null;
+    return n && n.type === "Identifier" ? imported.get(n.name as string) ?? (n.name as string) : null;
+  };
+  let calls = false;
+  let store = false;
+  const events = new Set<string>();
+  let phoneTick = false;
+  walk(program, (n) => {
+    if (n.type !== "CallExpression") return;
+    const callee = n.callee as Node;
+    const args = (n.arguments as Node[]) ?? [];
+    const called = nameOf(callee);
+    if (called === "listShownEvents" || called === "listShownPimEvents") calls = true;
+    if (called === "usePimTick" || called === "onPimChanged") phoneTick = true;
+    if (callee.type === "MemberExpression" && !callee.computed) {
+      const prop = (callee.property as { name?: string }).name;
+      if (prop === "subscribe" && nameOf(callee.object) === "pendingEventWrites") store = true;
+      const first = args[0];
+      if (prop === "addEventListener" && first && (first.type === "Literal" || first.type === "StringLiteral") && typeof first.value === "string") events.add(first.value);
+    }
+  });
+  return { calls, store, events, phoneTick };
+}
+
+const follows = (file: string, r: ReturnType<typeof readFollow>): boolean =>
+  file.startsWith("apps/mobile/") ? r.phoneTick || r.events.has("m-pim-changed") : r.store && r.events.has("plainva-pim-changed");
 
 describe("every surface that lists appointments follows the writes on their way", () => {
   it("names no caller of listShownEvents that does not listen to the store and to a sync", () => {
@@ -46,16 +91,31 @@ describe("every surface that lists appointments follows the writes on their way"
       for (const path of sources(resolve(ROOT, dir))) {
         const file = relative(ROOT, path).split("\\").join("/");
         if (DEFINITIONS.has(file)) continue;
-        const text = readFileSync(path, "utf8");
-        if (!CALL.test(text)) continue;
+        const r = readFollow(readFileSync(path, "utf8"), file);
+        if (!r.calls) continue;
         callers += 1;
-        if (!follows(file, text)) deaf.push(file);
+        if (!follows(file, r)) deaf.push(file);
       }
     }
     expect(deaf, "read the range with useShownEventRange, or listen to the writes on their way and to a sync").toEqual([]);
     // The guard sees the callers it guards (the sidebar calendar, the phone's calendar, Today and database).
     expect(callers).toBeGreaterThanOrEqual(4);
   });
+
+  it("is not satisfied by a comment, a wrong event name or a renamed import", () => {
+    const desktop = "apps/desktop/src/x.tsx";
+    const good = `import { listShownEvents, pendingEventWrites } from "@plainva/ui";
+      pendingEventWrites.subscribe(f); window.addEventListener("plainva-pim-changed", f); void listShownEvents(c, 0, 1);`;
+    expect(follows(desktop, readFollow(good, desktop))).toBe(true);
+    const comment = `import { listShownEvents } from "@plainva/ui";
+      // pendingEventWrites.subscribe(f); "plainva-pim-changed"
+      window.addEventListener("plainva-pim-chnaged", f); void listShownEvents(c, 0, 1);`;
+    expect(follows(desktop, readFollow(comment, desktop))).toBe(false);
+    const renamed = `import { listShownEvents as read } from "@plainva/ui"; void read(c, 0, 1);`;
+    expect(readFollow(renamed, desktop).calls).toBe(true);
+    expect(follows(desktop, readFollow(renamed, desktop))).toBe(false);
+  });
+
 
   it("the hook listens to both signals, and the phone announces the store as a change", () => {
     const hook = readFileSync(resolve(ROOT, "packages/ui/src/pim/pendingEventWrites.ts"), "utf8");

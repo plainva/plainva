@@ -7,7 +7,7 @@ import {
   Button, Chip, DateJumpPicker, DateJumpPopover, DateJumpTrigger, EmptyState, GroupCard, ICON, JournalCaptureField, JournalCardWall, JournalDayList, MenuItem, MenuSurface, Row, RowList, Segmented,
   RowActionList, SearchField, buildDailyNotePath, errorText, isJournalFiltered, journalRowActions, journalToday, loadImageBlob, NO_JOURNAL_FILTER, readJournalShape, setPendingSearchJump, toast, writeJournalShape, writeNoteProperty,
   type JournalShape,
-  useJournalActions, useJournalDayKey, useJournalFeed, useWeekStartDay,
+  useDiscardGuard, journalEditDirty, useJournalActions, useJournalDayKey, useJournalFeed, useWeekStartDay,
   type JournalDay, type JournalFeedSettings, type JournalRowCaps, type JournalWriteFailure,
 } from "@plainva/ui";
 import { useVault } from "../../contexts/VaultContext";
@@ -15,6 +15,7 @@ import { openLink } from "../../services/openLink";
 import { journalFailureKey, readJournalHeading, readJournalMoodProperty, useJournalFiles } from "../../hooks/useJournal";
 import { readDailyNoteConfig } from "../../services/dailyNotes";
 import { JournalCaptureDialog } from "./JournalCaptureDialog";
+import { JOURNAL_TAB_PATH } from "../graph/virtualPaths";
 
 /**
  * The journal as a tab (plan Journal, J5): every day's entries as one stream,
@@ -89,6 +90,8 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
     onChanged: refreshPath,
     onShowInNote: showInNote,
   });
+  // An entry being edited in place asks before the tab goes, as the capture dialog does (c5 review, round 2, S-3).
+  useDiscardGuard(journalEditDirty(actions.editing), () => undefined, undefined, { path: JOURNAL_TAB_PATH });
 
   const loadImage = useMemo(() => (vaultAdapter ? (path: string) => loadImageBlob(vaultAdapter, path) : undefined), [vaultAdapter]);
 

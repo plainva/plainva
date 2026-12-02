@@ -136,7 +136,9 @@ export function startOfDayMs(ms: number): number {
  * appointment still sits at the 14:00 line of the grid (c5 review 2026-12-01).
  */
 export function minutesInDay(ms: number, dayStartMs: number): number {
-  if (ms <= dayStartMs) return 0;
+  // Before the day is 0; from its first instant on the clock is read — a day that begins at 01:00 (the clock skipped
+  // midnight) has its first appointment at the 01:00 line, not at 00:00 (c5 review, round 2).
+  if (ms < dayStartMs) return 0;
   const start = new Date(dayStartMs);
   if (ms >= new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1).getTime()) return DAY_MINUTES;
   const d = new Date(ms);
@@ -147,6 +149,27 @@ export function minutesInDay(ms: number, dayStartMs: number): number {
 export function msAtDayMinute(dayStartMs: number, minutes: number): number {
   const start = new Date(dayStartMs);
   return new Date(start.getFullYear(), start.getMonth(), start.getDate(), 0, minutes).getTime();
+}
+
+/**
+ * Where a block dragged in the time grid lands (c5 review, round 2: a duration stays a duration). Its START is the
+ * wall-clock minute it was dropped on — over a skipped time the next instant there is; its END is that start plus
+ * the event's own duration in milliseconds, never a wall-clock minute: across a change of the clock the event keeps
+ * the length it had. On an ordinary day this is what the grid always wrote (`dayStart + minute · 60 000`).
+ */
+export function gridMoveTarget(dayStartMs: number, startMin: number, durationMs: number): { startMs: number; endMs: number } {
+  const startMs = msAtDayMinute(dayStartMs, startMin);
+  return { startMs, endMs: startMs + durationMs };
+}
+
+/**
+ * The new end of a block whose bottom edge was dragged in the time grid: the length the grid shows (from the block's
+ * start minute to the end minute it was dropped on, at least one step), laid onto the event's own start — so the
+ * end is always after the start, and in the hour a clock repeats it is the occurrence after the start. On an ordinary
+ * day this is what the grid always wrote (`dayStart + endMinute · 60 000`).
+ */
+export function gridResizeEnd(startMs: number, startMin: number, endMin: number, step = 15): number {
+  return startMs + Math.max(step, endMin - startMin) * 60_000;
 }
 
 /** Snap a minute value to the nearest `step` (default 15), clamped to the day. */

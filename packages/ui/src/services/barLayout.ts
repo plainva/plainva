@@ -395,6 +395,8 @@ const ADOPTIONS: { bar: BarId; after: Record<string, string>; introduce?: readon
 
 /** Which introduced ids each stored arrangement has been given — on this device, by the arrangement's key. */
 const INTRODUCED_KEY = "barLayoutIntroduced";
+/** The arrangement this device last saw, by key — what an older device's rewrite is measured against. */
+const SEEN_KEY = "barLayoutSeen";
 
 /**
  * Brings the actions an APP UPDATE added into every stored arrangement — at
@@ -409,11 +411,18 @@ const INTRODUCED_KEY = "barLayoutIntroduced";
  * and a user who hides it keeps it hidden.
  *
  * An INTRODUCED action is the way into a feature (the AI button, Befunde
- * 06.11., B1, E3): it is made visible once per arrangement — after its
- * neighbour where that is visible, else at the end of the visible part — also
- * where an earlier start put it hidden at the end. A protocol of this device
- * remembers that it was introduced; a user who hides it afterwards keeps that.
- * An arrangement that does not name it at all comes from before it, and gets it.
+ * 06.11., B1, E3; "Today", plan C5). Visible stays visible and hidden stays
+ * hidden (c5 review, round 2):
+ *  - an arrangement that names it keeps it as it stands, visible or not — on a
+ *    device without a protocol too;
+ *  - an arrangement that does not name it, on a device that never introduced
+ *    it, comes from before it and gets it visible, after its neighbour where
+ *    that is visible, else at the end of the visible part;
+ *  - an arrangement that LOST it after this device saw it — a device on an older
+ *    version rewrote it through the settings sync without knowing the id, and
+ *    kept its number of visible areas — gets it back where this device last saw
+ *    it, visible or hidden as it was, and keeps the number: so the area that
+ *    slid into the visible part in its place goes back behind the line.
  */
 export async function adoptNewBarAreas(vaultPath: string | null): Promise<void> {
   let store: BarStore;
@@ -436,7 +445,16 @@ async function adoptInStore(store: BarStore, vaultPath: string | null): Promise<
       if (Array.isArray(ids)) protocol[key] = ids.filter((v): v is string => typeof v === "string");
     }
   }
+  const rawSeen = await store.get<unknown>(SEEN_KEY);
+  const seen: Record<string, { order: string[]; visibleCount: number }> = {};
+  if (rawSeen && typeof rawSeen === "object" && !Array.isArray(rawSeen)) {
+    for (const [key, value] of Object.entries(rawSeen as Record<string, unknown>)) {
+      const v = value as { order?: unknown; visibleCount?: unknown } | null;
+      if (v && Array.isArray(v.order) && typeof v.visibleCount === "number") seen[key] = { order: v.order.filter((x): x is string => typeof x === "string"), visibleCount: v.visibleCount };
+    }
+  }
   let protocolChanged = false;
+  let seenChanged = false;
   let changed = false;
   for (const adoption of ADOPTIONS) {
     const def = barDef(adoption.bar);
@@ -458,20 +476,30 @@ async function adoptInStore(store: BarStore, vaultPath: string | null): Promise<
       }
       let count = typeof stored.visibleCount === "number" ? stored.visibleCount : order.length;
       let dirty = false;
+      const lastSeen = seen[key];
+      // Ids this device saw in the arrangement and an older device dropped: back where they stood, in the order they
+      // stood, the number of visible areas kept (c5 review, round 2).
+      const lost = (adoption.introduce ?? []).filter((id) => !order.includes(id) && (protocol[key] ?? []).includes(id));
+      if (lost.length > 0) {
+        const positions = lost
+          .map((id) => ({ id, at: lastSeen ? lastSeen.order.indexOf(id) : -1 }))
+          .sort((x, y) => (x.at < 0 ? Infinity : x.at) - (y.at < 0 ? Infinity : y.at));
+        for (const { id, at } of positions) {
+          // Not in what this device saw (a protocol from before it kept arrangements): behind the line, as hidden.
+          order.splice(at >= 0 ? Math.min(at, order.length) : order.length, 0, id);
+        }
+        dirty = true;
+      }
       for (const [id, predecessor] of Object.entries(adoption.after)) {
         const introduce = adoption.introduce?.includes(id) ?? false;
         const at = order.indexOf(id);
         if (introduce) {
-          const known = (protocol[key] ?? []).includes(id);
-          if (at >= 0 && at < count) {
+          // Named in the arrangement: it stays as it stands, visible or hidden.
+          if (at >= 0) {
             record(id);
             continue;
           }
-          // Introduced once already: whatever became of it since is the user's — hidden on purpose, or dropped by a
-          // device on an older version that rewrote the arrangement through the settings sync without knowing the id
-          // (review of c5, round 1, M-5). It is never made visible again; `sanitizeAreaOrder` keeps it, hidden.
-          if (known) continue;
-          if (at >= 0) order.splice(at, 1);
+          // Never introduced on this device and not named: the arrangement comes from before it.
           const before = order.indexOf(predecessor);
           const index = before >= 0 && before < count ? before + 1 : Math.min(count, order.length);
           order.splice(index, 0, id);
@@ -490,11 +518,18 @@ async function adoptInStore(store: BarStore, vaultPath: string | null): Promise<
         if (before >= 0 && before < count) count += 1;
         dirty = true;
       }
-      if (!dirty) continue;
-      await store.set(key, sanitizeAreaOrder({ order, visibleCount: count }, def.spec));
-      changed = true;
+      const result = dirty ? sanitizeAreaOrder({ order, visibleCount: count }, def.spec) : { order, visibleCount: count };
+      if (dirty) {
+        await store.set(key, result);
+        changed = true;
+      }
+      if (!lastSeen || lastSeen.visibleCount !== result.visibleCount || lastSeen.order.join("\u0000") !== result.order.join("\u0000")) {
+        seen[key] = { order: [...result.order], visibleCount: result.visibleCount };
+        seenChanged = true;
+      }
     }
   }
   if (protocolChanged) await store.set(INTRODUCED_KEY, protocol);
-  return changed || protocolChanged;
+  if (seenChanged) await store.set(SEEN_KEY, seen);
+  return changed || protocolChanged || seenChanged;
 }

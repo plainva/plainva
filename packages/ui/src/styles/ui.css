@@ -3815,9 +3815,11 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
    is due, what was edited), what is written about it on the right (the journal with its capture line, the daily
    note). Flat dense lines (`.pv-dayline`), no cards. */
 .pv-today { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.pv-today-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border-color); }
+.pv-today-head { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border-color); }
 .pv-today-title { margin: 0; font-size: var(--text-md); font-weight: 600; }
-.pv-today-date { color: var(--text-muted); font-size: var(--text-sm); }
+/* A narrow pane shortens the day in words; the head never breaks onto a second line. */
+.pv-today-date { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--text-sm); }
+.pv-today-head > :not(.pv-today-date):not(.pv-today-spacer) { flex: none; }
 .pv-today-spacer { flex: 1; }
 .pv-today-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 /* Two columns where two reading columns (22rem) fit, one under the other where they do not — by wrapping, never a
@@ -3833,7 +3835,7 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 
 /* Day lines (Design_Language.md, "Day lines"; mockup M10): one flat line per appointment, task or journal entry.
    [lead] [bar] title [tag] — the lead a fixed column (a clock time, a task's box), so titles start on one edge. */
-.pv-dayline { display: flex; align-items: flex-start; gap: var(--space-2); min-height: calc(var(--text-md) * 1.9); padding: var(--space-1) 0; color: var(--text-main); font-size: var(--text-sm); border-radius: var(--radius-xs); }
+.pv-dayline { display: flex; align-items: flex-start; gap: var(--space-2); min-height: calc(var(--control-sm) + 2 * var(--space-1)); padding: var(--space-1) 0; color: var(--text-main); font-size: var(--text-sm); border-radius: var(--radius-xs); }
 .pv-dayline--acts { cursor: pointer; }
 @media (hover: hover) {
   .pv-dayline--acts:hover { background: var(--state-hover); }
@@ -3849,7 +3851,9 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 /* A task's box as the lead: the box itself, no button frame of its own size. */
 .pv-dayline--control { align-items: center; }
 .pv-dayline-lead--control { min-width: 0; }
-.pv-dayline-lead .pv-iconbtn--taskbox { margin-inline-start: calc(-1 * var(--space-1)); }
+.pv-dayline-lead .pv-iconbtn--taskbox { width: var(--control-sm); height: var(--control-sm); margin-inline-start: calc(-1 * var(--space-1)); }
+/* A section's one action (+ at Appointments) does not make its heading taller than the others (M10). */
+.pv-today-sec .pv-grouplabel-end .pv-iconbtn { width: var(--control-sm); height: var(--control-sm); margin-block: calc(-1 * var(--space-2)); }
 
 /* Names on one line, parted by "·" (M10, "edited today"): each a quiet link-like button with its own menu. */
 .pv-daynames { margin: 0; padding: var(--space-1) 0; font-size: var(--text-sm); line-height: 1.6; }
@@ -3868,6 +3872,9 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 .pv-journal-dense { display: flex; flex-direction: column; }
 .pv-journal-dense .pv-journal-time { min-width: 0; padding-top: 0; color: var(--text-muted); }
 .pv-journal-inline { margin-top: var(--space-2); }
+/* One line high, at rest and open alike (M10): the field never changes its size when the line opens. */
+.pv-journal-inline .pv-journal-capture-input { min-height: 0; padding-block: var(--space-2); }
+.pv-journal-inline .pv-capture-target .pv-journal-time { min-width: 0; padding-top: 0; }
 
 .pv-journal-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .pv-journal-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-3) var(--space-2); }

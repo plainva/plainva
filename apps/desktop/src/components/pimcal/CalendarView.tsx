@@ -41,7 +41,7 @@ import { compareDueTasks, loadTaskOverlay, type DueTask } from "../../services/p
 import { tickNoteTask, toggleTaskDone } from "../../services/taskCompletion";
 import type { TaskCompletionModel } from "../../services/taskDatabase";
 import { usePageWheel } from "./pageWheel";
-import { addLocalDays, localDayEnd, calendarDay, consumePendingNew, checkboxJumpTerm, setPendingSearchJump, TaskStateIcon, CALENDAR_GOTO_EVENT, consumeEventSeed, consumePendingCalendarDay, consumePendingCalendarEvent, eventFormFromSeed, takePendingNewEventDay, CALENDAR_REQUEST_TTL_MS, type CalendarEventRef } from "@plainva/ui";
+import { addLocalDays, localDayEnd, calendarDay, consumePendingNew, checkboxJumpTerm, setPendingSearchJump, TaskStateIcon, consumeEventSeed, eventFormFromSeed, takePendingNewEventDay, useCalendarPreviewRequest } from "@plainva/ui";
 import { isAuthorizationFailure, runCalendarBlocks } from "../../services/pim/blockCalendars";
 import { eventColorVars, eventStateClass, eventStateLabelKey, eventVisualState } from "@plainva/ui";
 import { applyIndexChanges } from "../../services/fileActions";
@@ -269,23 +269,6 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
     const [y, m] = key.split("-").map(Number);
     setViewDate(new Date(y, (m ?? 1) - 1, 1));
   }, []);
-  // An appointment a day surface asked to see (plan C5): its preview opens
-  // once the calendar has read the day.
-  const [peekRequest, setPeekRequest] = useState<(CalendarEventRef & { at: number }) | null>(null);
-  useEffect(() => {
-    applyDay(consumePendingCalendarDay());
-    // Only a request that is there: an effect that runs twice (React's strict
-    // mode) must not take back on its second run what its first one took.
-    const parked = consumePendingCalendarEvent();
-    if (parked) setPeekRequest({ ...parked, at: Date.now() });
-    const onGoto = (e: Event) => {
-      applyDay((e as CustomEvent).detail?.dayKey);
-      const event = consumePendingCalendarEvent();
-      if (event) setPeekRequest({ ...event, at: Date.now() });
-    };
-    window.addEventListener(CALENDAR_GOTO_EVENT, onGoto);
-    return () => window.removeEventListener(CALENDAR_GOTO_EVENT, onGoto);
-  }, [applyDay]);
 
   // Cache re-query: worker cycles announce fresh data over the window event.
   //
@@ -1504,18 +1487,8 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
     setPeekEvent(e);
   }, []);
 
-  useEffect(() => {
-    if (!peekRequest) return;
-    // A request whose appointment did not turn up in time goes stale: it never opens later out of the blue.
-    if (Date.now() - peekRequest.at > CALENDAR_REQUEST_TTL_MS) {
-      setPeekRequest(null);
-      return;
-    }
-    const hit = events.find((e) => e.accountId === peekRequest.accountId && e.calendarId === peekRequest.calendarId && e.uid === peekRequest.uid && e.start.ts === peekRequest.startTs);
-    if (!hit) return;
-    setPeekRequest(null);
-    requestPreview(hit);
-  }, [peekRequest, events, requestPreview]);
+  // An appointment a day surface asked to see (plan C5): the day, and its preview once the calendar has read it.
+  useCalendarPreviewRequest(events, applyDay, requestPreview);
 
   const requestDelete = useCallback(
     (e: PimEventRow) => {

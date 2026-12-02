@@ -57,6 +57,7 @@ export * from "./lib/capitalize";
 export * from "./lib/taskList";
 export * from "./lib/templateActions";
 export * from "./lib/dayAgenda";
+export * from "./lib/useCalendarPreviewRequest";
 export * from "./lib/dayOverview";
 export * from "./lib/startView";
 export * from "./lib/renameTagVault";

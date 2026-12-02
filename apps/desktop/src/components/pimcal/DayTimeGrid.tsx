@@ -4,7 +4,7 @@ import { CheckSquare, Diamond, Link2, MapPin, Repeat, Square } from "lucide-reac
 import { Button, ICON, blockHeightPx, formatHourMark, formatMinuteOfDay, formatMinuteRange, layoutDayEvents, layoutSpanningEvents, minutesInDay, minutesToPx, moveEventMinutes, nextLaneStartMin, fillAllDayRoom, planAllDayRows, pxToMinutes, resizeEventEndMinutes, snapMinutes } from "@plainva/ui";
 import { eventColorVars, eventStateClass, eventVisualState, partitionStatus, statusLabel } from "@plainva/ui";
 import type { PimEventRow } from "@plainva/core";
-import { localDayEnd, localIsoKey, msAtDayMinute } from "@plainva/ui";
+import { gridMoveTarget, gridResizeEnd, localDayEnd, localIsoKey } from "@plainva/ui";
 import { eventDayKeys, eventDisplayTitle, formatTimeRange } from "../../services/pim/calendarModel";
 import type { DueTask } from "../../services/pim/taskOverlay";
 import type { OverlayEntry } from "@plainva/ui";
@@ -98,8 +98,12 @@ interface BlockDrag {
   originCol: number;
   /** Move only: minutes between the event start and the grab point. */
   grabOffsetMin: number;
-  /** Move only: preserved duration. */
+  /** Move only: preserved duration, as the grid draws it (keeps the dragged block inside the day). */
   durationMin: number;
+  /** Move only: the duration that is written — real milliseconds, not wall-clock minutes. */
+  durationMs: number;
+  /** The event's own start (clamped to its day), the instant a resize keeps. */
+  startMs: number;
   /** The event's own start-of-day minutes (resize keeps it). */
   startMin: number;
   curCol: number;
@@ -183,7 +187,8 @@ export function DayTimeGrid(props: DayTimeGridProps) {
       const blocks = laid.map((l) => {
         const startMin = minutesInDay(l.event.startMs, dayStartMs);
         const endMin = Math.max(startMin + 1, minutesInDay(l.event.endMs, dayStartMs));
-        return { ev: l.event.ev, startMin, endMin, lane: l.lane, lanes: l.lanes, span: l.span };
+        // The real instants the block stands for (clamped to the day): a drag keeps the duration between them.
+        return { ev: l.event.ev, startMin, endMin, startMs: l.event.startMs, endMs: l.event.endMs, lane: l.lane, lanes: l.lanes, span: l.span };
       });
       // A task with a time belongs IN the day, not above it (S6). Without one
       // nothing changes: it stays in the all-day strip, where a day-granular
@@ -313,7 +318,7 @@ export function DayTimeGrid(props: DayTimeGridProps) {
   };
 
   // ---- existing-event drag: move (body) / resize (bottom edge) -------------
-  const startBlockDrag = (mode: "move" | "resize", col: number, block: { ev: PimEventRow; startMin: number; endMin: number }, e: React.PointerEvent) => {
+  const startBlockDrag = (mode: "move" | "resize", col: number, block: { ev: PimEventRow; startMin: number; endMin: number; startMs: number; endMs: number }, e: React.PointerEvent) => {
     e.stopPropagation(); // never let the column start a create-drag
     if (!canEditEvent(block.ev) || e.button !== 0) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -327,6 +332,8 @@ export function DayTimeGrid(props: DayTimeGridProps) {
       originCol: col,
       grabOffsetMin: pointerMin - block.startMin,
       durationMin: Math.max(MOVE_SNAP, block.endMin - block.startMin),
+      durationMs: Math.max(MOVE_SNAP * 60_000, block.endMs - block.startMs),
+      startMs: block.startMs,
       startMin: block.startMin,
       curCol: col,
       curStartMin: block.startMin,
@@ -363,11 +370,11 @@ export function DayTimeGrid(props: DayTimeGridProps) {
     }
     suppressClickRef.current = true; // a real drag happened; swallow the click
     if (d.mode === "resize") {
-      const originStart = perDay[d.originCol]?.dayStartMs ?? 0;
-      onEventResize(d.ev, msAtDayMinute(originStart, d.curEndMin));
+      onEventResize(d.ev, gridResizeEnd(d.startMs, d.startMin, d.curEndMin));
     } else {
       const dayStartMs = perDay[d.curCol]?.dayStartMs ?? perDay[d.originCol]?.dayStartMs ?? 0;
-      onEventMove(d.ev, msAtDayMinute(dayStartMs, d.curStartMin), msAtDayMinute(dayStartMs, d.curEndMin));
+      const { startMs, endMs } = gridMoveTarget(dayStartMs, d.curStartMin, d.durationMs);
+      onEventMove(d.ev, startMs, endMs);
     }
   };
 

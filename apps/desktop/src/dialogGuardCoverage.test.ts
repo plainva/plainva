@@ -66,6 +66,35 @@ describe("dialog guard coverage", () => {
     });
   }
 
+  // An embedded capture is counted like a dialog (c5 review, round 2, S-3): every component that draws a capture
+  // field outside a Modal asks before its text goes — or stands below with the reason it loses nothing.
+  const EMBEDDED_WITHOUT_TYPED_LOSS: Record<string, string> = {
+    "apps/desktop/src/QuickCaptureApp.tsx::QuickCaptureApp": "its own window: closing it is the person's Escape, and a capture that fails keeps the text",
+    "packages/ui/src/components/JournalDaySection.tsx::JournalDaySection": "the phone's journal section: its host screen holds the sheet guard (TodayJournalSection, leaveGuardCoverage)",
+    "apps/desktop/src/components/journal/JournalCaptureDialog.tsx::JournalCaptureDialog": "a dialog: counted above",
+  };
+  it("every embedded capture field asks before its text goes", () => {
+    const files = [...walk(here), ...walk(ui)].filter((f) => f.endsWith(".tsx") && !f.includes(".test."));
+    const found: string[] = [];
+    const unguarded: string[] = [];
+    for (const f of files) {
+      const src = readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/[^\n]*/g, "$1");
+      const rel = relative(root, f).split(sep).join("/");
+      // Each top-level function is one component: its body runs to the next one.
+      const starts = [...src.matchAll(/^export function (\w+)\(/gm)];
+      starts.forEach((m, i) => {
+        const body = src.slice(m.index!, i + 1 < starts.length ? starts[i + 1]!.index : undefined);
+        if (!/<(JournalCaptureField|TaskCaptureField)\b/.test(body)) return;
+        const id = `${rel}::${m[1]}`;
+        found.push(id);
+        if (!/\buseDiscardGuard\(/.test(body) && !(id in EMBEDDED_WITHOUT_TYPED_LOSS)) unguarded.push(id);
+      });
+    }
+    expect(found).toEqual(expect.arrayContaining(["apps/desktop/src/components/journal/JournalCaptureDialog.tsx::JournalCaptureInline", "apps/desktop/src/components/today/TodayView.tsx::TodayView", "apps/desktop/src/components/journal/JournalView.tsx::JournalView"]));
+    expect(unguarded, "an embedded capture field drops typed text without asking").toEqual([]);
+    for (const id of Object.keys(EMBEDDED_WITHOUT_TYPED_LOSS)) expect(found, `${id} draws no capture field any more`).toContain(id);
+  });
+
   it("the comments column's toggle in the editor asks over a typed remark, on the phone too", () => {
     const editor = readFileSync(join(here, "components/Editor.tsx"), "utf8");
     expect(editor).toMatch(/commentDraftRef\.current/);

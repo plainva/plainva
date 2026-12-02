@@ -229,8 +229,9 @@ describe("migration of the three places that carried an arrangement before", () 
     await saveBarLayoutAsDefault("ribbon", { order: ["mail"], visibleCount: 1 });
     storeValues["ribbonOrder"] = { top: ["palette", "new"] };
     await migrateLegacyBarLayouts(VAULT);
-    // What a start adds is the introduced buttons — AI (Befunde 06.11., E3) and Today (plan C5) —, once; the legacy order changes nothing.
-    expect(visibleAreas(await loadBarLayout("ribbon", VAULT))).toEqual(["mail", "ai", "today"]);
+    // The saved choice already names the AI button and Today (behind the line): they stay as they stand (c5 review,
+    // round 2: visible stays visible, hidden stays hidden); the legacy order changes nothing.
+    expect(visibleAreas(await loadBarLayout("ribbon", VAULT))).toEqual(["mail"]);
     setSpy.mockClear();
     await migrateLegacyBarLayouts(VAULT);
     expect(setSpy).not.toHaveBeenCalled();
@@ -270,15 +271,13 @@ describe("the AI button is introduced into every stored rail, once", () => {
     expect(visibleAreas(rail())).toEqual(["new", "open", "journal", "ai", "today"]);
   });
 
-  it("a rail where an earlier start put it hidden at the end gets it visible — once; hidden again, it stays hidden", async () => {
+  it("a rail that already names it keeps it as it stands — hidden at the end stays hidden, on a device without a protocol too", async () => {
     storeValues[barLayoutKey("ribbon", VAULT)] = { order: [...NINE, "ai"], visibleCount: 9 };
-    await adoptNewBarAreas(VAULT);
-    expect(isAreaVisible(rail(), "ai")).toBe(true);
-    // The user hides it: the next start, and every one after, keeps that.
-    await saveBarLayout("ribbon", VAULT, { order: [...NINE, "ai"], visibleCount: 9 });
     await adoptNewBarAreas(VAULT);
     await adoptNewBarAreas(VAULT);
     expect(isAreaVisible(rail(), "ai")).toBe(false);
+    // "today", which the rail does not name, is introduced.
+    expect(isAreaVisible(rail(), "today")).toBe(true);
   });
 
   it("a rail that arrives with the settings sync from a device that never knew it gets it, once, after the sync", async () => {
@@ -293,20 +292,48 @@ describe("the AI button is introduced into every stored rail, once", () => {
     expect(announced).toHaveBeenCalled();
   });
 
-  it("never shows again what an older device dropped from the rail after it was introduced — hidden stays hidden (c5 review, M-5)", async () => {
-    storeValues[barLayoutKey("ribbon", VAULT)] = { order: NINE, visibleCount: 9 };
+  /**
+   * An older device rewrites the rail through the settings sync without the ids it does not know and keeps its number
+   * of visible areas (c5 review, round 2, S-2). Visible stays visible, hidden stays hidden, nothing slides in: the
+   * reviewer's seven rows, each against "nothing lost, nothing appears, the order holds".
+   */
+  const FULL = ["new", "open", "palette", "ai", "today", "journal", "tasks", "calendar", "mail", "graph", "comments", "newFolder", "newBase", "daily"];
+  const arranged = (hide: string[]) => {
+    const visible = FULL.slice(0, 11).filter((id) => !hide.includes(id));
+    return { order: [...visible, ...hide, ...FULL.slice(11)], visibleCount: visible.length };
+  };
+  const rewrite = (before: { order: string[]; visibleCount: number }, drop: string[]) => ({ order: before.order.filter((id) => !drop.includes(id)), visibleCount: before.visibleCount });
+  const PRE_090 = ["ai", "today"];
+  const V090 = ["today"];
+  for (const [n, hide, drop, label] of [
+    [1, [], PRE_090, "both visible, a device before 0.9.0 writes back — the visible AI button stays visible"],
+    [2, ["ai"], PRE_090, "the AI button hidden, a device before 0.9.0 writes back"],
+    [3, ["today"], PRE_090, "Today hidden, a device before 0.9.0 writes back"],
+    [4, [], V090, "both visible, a device on 0.9.0 writes back"],
+    [5, ["ai"], V090, "the AI button hidden, a device on 0.9.0 writes back"],
+    [6, ["today"], V090, "Today hidden, a device on 0.9.0 writes back"],
+  ] as const) {
+    it(`row ${n}: ${label} — nothing lost, nothing appears, the order holds`, async () => {
+      const before = arranged([...hide]);
+      storeValues[barLayoutKey("ribbon", VAULT)] = before;
+      await adoptNewBarAreas(VAULT);
+      expect(rail()).toEqual(before);
+      storeValues[barLayoutKey("ribbon", VAULT)] = rewrite(before, [...drop]);
+      await adoptNewBarAreas(VAULT);
+      await adoptNewBarAreas(VAULT);
+      expect(visibleAreas(rail())).toEqual(visibleAreas(before));
+      expect(rail().order).toEqual(before.order);
+    });
+  }
+
+  it("row 7: a new device (no protocol) takes a rail with both hidden from the sync as it stands", async () => {
+    const before = arranged(["ai", "today"]);
+    storeValues[barLayoutKey("ribbon", VAULT)] = before;
     await adoptNewBarAreas(VAULT);
-    // The user hides both …
-    await saveBarLayout("ribbon", VAULT, { order: [...NINE.slice(0, 9), "ai", "today", ...NINE.slice(9)], visibleCount: 9 });
-    expect(isAreaVisible(rail(), "today")).toBe(false);
-    // … a device on 0.9.0 (no "today") or older (no "ai") writes its rail back through the sync, without the ids …
-    storeValues[barLayoutKey("ribbon", VAULT)] = { order: NINE, visibleCount: 9 };
     await adoptNewBarAreas(VAULT);
-    await adoptNewBarAreas(VAULT);
-    // … and the next starts keep both hidden.
+    expect(visibleAreas(rail())).toEqual(visibleAreas(before));
     expect(isAreaVisible(rail(), "ai")).toBe(false);
     expect(isAreaVisible(rail(), "today")).toBe(false);
-    expect(visibleAreas(rail())).toEqual(NINE.slice(0, 9));
   });
 });
 
@@ -433,6 +460,10 @@ describe("an action added by an app update", () => {
     storeValues["barLayoutIntroduced"] = { [barLayoutDefaultKey("ribbon")]: ["ai", "today"] };
     setSpy.mockClear();
 
+    await migrateLegacyBarLayouts(null);
+    // The first start keeps what it saw (the measure for an older device's rewrite) and changes no arrangement.
+    expect(setSpy.mock.calls.map(([key]) => key)).toEqual(["barLayoutSeen"]);
+    setSpy.mockClear();
     await migrateLegacyBarLayouts(null);
 
     // Nothing new to adopt -> nothing written, so a user who hid them keeps them hidden.

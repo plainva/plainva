@@ -85,6 +85,9 @@ describe.each(ZONES)("the day in $zone", ({ zone, short, long, shortHours, longH
       expect(minutesInDay(wall(iso, "14:00"), start)).toBe(14 * 60);
       expect(msAtDayMinute(start, 14 * 60)).toBe(wall(iso, "14:00"));
       expect(minutesInDay(wall(iso, "23:30"), start)).toBe(23 * 60 + 30);
+      // Seconds round to the nearest minute, as the grid always did.
+      expect(minutesInDay(wall(iso, "14:00") + 40_000, start)).toBe(14 * 60 + 1);
+      expect(minutesInDay(wall(iso, "14:00") + 20_000, start)).toBe(14 * 60);
       expect(minutesInDay(wall(next(iso), "00:30"), start)).toBe(24 * 60);
       expect(minutesInDay(start - 60_000, start)).toBe(0);
       expect(msAtDayMinute(start, 24 * 60)).toBe(wall(next(iso)));

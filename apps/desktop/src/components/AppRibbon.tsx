@@ -1,7 +1,7 @@
 import { useId, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { settingNotSaved } from "../services/settingNotSaved";
 import { useTranslation } from "react-i18next";
-import { CalendarDays, Command, HelpCircle, SlidersHorizontal, ListChecks, Mail, MessageSquare, NotebookText, Search, Sun, Settings, Sparkles, Waypoints, ArrowUp, EyeOff, Settings as SettingsIcon, SquareArrowOutUpRight } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronUp, Command, HelpCircle, SlidersHorizontal, ListChecks, Mail, MessageSquare, NotebookText, Search, Sun, Settings, Sparkles, Waypoints, ArrowUp, EyeOff, Settings as SettingsIcon, SquareArrowOutUpRight } from "lucide-react";
 import {
   ICON,
   MenuSurface,
@@ -185,6 +185,25 @@ export function AppRibbon(props: AppRibbonProps) {
     { key: "settings", label: t("shortcuts.openSettings", { defaultValue: "Einstellungen öffnen" }), icon: <Settings size={ICON.head} />, run: props.onSettings, testId: "ribbon-settings" },
   ];
 
+  // Whether areas are scrolled away above or below (c5 review, round 2): the column says so with a quiet chevron.
+  const areasRef = useRef<HTMLDivElement | null>(null);
+  const [hiddenAreas, setHiddenAreas] = useState<{ up: boolean; down: boolean }>({ up: false, down: false });
+  const measureAreas = useCallback(() => {
+    const el = areasRef.current;
+    if (!el) return;
+    const up = el.scrollTop > 1;
+    const down = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+    setHiddenAreas((prev) => (prev.up === up && prev.down === down ? prev : { up, down }));
+  }, []);
+  useEffect(() => {
+    const el = areasRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measureAreas);
+    observer.observe(el);
+    measureAreas();
+    return () => observer.disconnect();
+  }, [measureAreas]);
+
   const shown = useMemo(
     () => (visibleAreas(layout) as RibbonId[]).filter((id) => catalog[id] !== undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -292,7 +311,10 @@ export function AppRibbon(props: AppRibbonProps) {
       {/* The areas scroll in their own column when the window is shorter than the rail (review of c5, round 1,
           M-4): help and settings below them stay in reach at any height — the rail had no answer to a short window,
           and every area more pushed "Settings" under its end. */}
+      <div style={{ position: "relative", flex: "1 1 auto", minHeight: 0, width: "100%", display: "flex", flexDirection: "column" }}>
       <div
+        ref={areasRef}
+        onScroll={measureAreas}
         data-testid="ribbon-areas"
         style={{
           flex: "1 1 auto",
@@ -302,6 +324,8 @@ export function AppRibbon(props: AppRibbonProps) {
           flexDirection: "column",
           alignItems: "center",
           gap: "var(--space-1)",
+          // Room for the focus ring of the first and last button, which the scrolling column would cut.
+          paddingBlock: "var(--space-1)",
           overflowY: "auto",
           overflowX: "hidden",
           scrollbarWidth: "none",
@@ -315,6 +339,10 @@ export function AppRibbon(props: AppRibbonProps) {
           { key: "arrange", label: t("bars.arrange", { defaultValue: "Leisten anpassen …" }), icon: <SlidersHorizontal size={ICON.head} />, run: openBarSettings, testId: "ribbon-arrange" },
           false,
         )}
+      </div>
+      {/* After the column, so they are drawn over it without a layer of their own. */}
+      {hiddenAreas.up && <ChevronUp aria-hidden="true" data-testid="ribbon-more-above" size={ICON.meta} style={{ position: "absolute", top: 0, left: "50%", transform: "translateX(-50%)", color: "var(--text-faint)", pointerEvents: "none" }} />}
+      {hiddenAreas.down && <ChevronDown aria-hidden="true" data-testid="ribbon-more-below" size={ICON.meta} style={{ position: "absolute", bottom: 0, left: "50%", transform: "translateX(-50%)", color: "var(--text-faint)", pointerEvents: "none" }} />}
       </div>
       {bottom.map((a) => renderAction(a, false))}
 

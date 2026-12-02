@@ -4,6 +4,7 @@ import { NotebookPen } from "lucide-react";
 import { Button, ICON, JournalCaptureField, Modal, useDiscardGuard, useOutsidePress, PlaceStampButton, VoiceMemoButton, buildDailyNotePath, dateOfDayKey, errorText, importAttachment, journalToday, toast, voiceMemoFileName, type VoiceMemoResult } from "@plainva/ui";
 import { attachmentFolderKey, useVault } from "../../contexts/VaultContext";
 import { useJournalCapture } from "../../hooks/useJournal";
+import { TODAY_TAB_PATH } from "../graph/virtualPaths";
 import { readDailyNoteConfig } from "../../services/dailyNotes";
 import { getSettingsStore } from "../../services/settingsStore";
 
@@ -13,7 +14,16 @@ import { getSettingsStore } from "../../services/settingsStore";
  * write a journal entry (finding 2026-09-22): the embedded line is this same form in another frame, with the same
  * field, the same Enter rule, the same placeholder and the same task chip.
  */
-export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoiceActive }: { initialText?: string; date: Date | null; onSaved: () => void; onVoiceActive?: (active: boolean) => void }) {
+export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoiceActive, onPlaceActive, onContent }: {
+  initialText?: string;
+  date: Date | null;
+  onSaved: () => void;
+  onVoiceActive?: (active: boolean) => void;
+  /** Told while a place is being stamped. */
+  onPlaceActive?: (active: boolean) => void;
+  /** Told when a voice memo, a place or a pasted picture lands in the text — content as much as typing is. */
+  onContent?: () => void;
+}) {
   const { t } = useTranslation();
   const { vaultPath, vaultAdapter, indexer, triggerFileTreeUpdate } = useVault();
   const capture = useJournalCapture();
@@ -66,6 +76,7 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
         },
       );
       setValue((v) => (v.trim() ? `${v.trimEnd()}\n${insert}` : insert));
+      onContent?.();
     } catch (error) {
       toast.error(errorText(error));
     }
@@ -77,6 +88,7 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
    */
   const onPlace = (line: string) => {
     setValue((v) => (v.trim() ? `${v.trimEnd()}\n${line}` : line));
+    onContent?.();
   };
 
   // A bitmap from the clipboard goes the way every attachment goes: into the
@@ -101,6 +113,7 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
         const field = inputRef.current;
         const at = field ? field.selectionStart ?? value.length : value.length;
         setValue((v) => `${v.slice(0, at)}${v && at > 0 && !/\s$/.test(v.slice(0, at)) ? " " : ""}${insert}${v.slice(at)}`);
+        onContent?.();
         toast.info(t("journal.attachImage"));
       } catch (error) {
         toast.error(errorText(error));
@@ -112,7 +125,7 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
   const extras = (
     <>
       <VoiceMemoButton disabled={busy} onRecorded={onRecorded} onActiveChange={onVoiceActive} />
-      <PlaceStampButton disabled={busy} onStamped={onPlace} />
+      <PlaceStampButton disabled={busy} onStamped={onPlace} onActiveChange={onPlaceActive} />
     </>
   );
   return { value, setValue, asTask, setAsTask, busy, inputRef, submit, onPaste, targetLine, extras };
@@ -208,11 +221,15 @@ export function JournalCaptureInline({
   const [begunFor, setBegunFor] = useState<string | null>(null);
   const [focusIn, setFocusIn] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
+  const [placeActive, setPlaceActive] = useState(false);
   const key = begunFor ?? dayKey;
   const date = useMemo(() => dateOfDayKey(key), [key]);
   const form = useJournalCaptureForm({
     date,
     onVoiceActive: setVoiceActive,
+    onPlaceActive: setPlaceActive,
+    // A memo, a place or a picture takes the day as typing does.
+    onContent: () => setBegunFor((prev) => prev ?? dayKey),
     onSaved: () => {
       form.setValue("");
       form.setAsTask(false);
@@ -257,12 +274,18 @@ export function JournalCaptureInline({
     if (!closeOnRelease.current) setFocusIn(false);
   };
 
-  const resting = !focusIn && form.value.trim() === "" && !form.asTask && !voiceActive && !form.busy;
+  // What is typed — text, the chip, a pasted picture, a finished voice memo (both land in the text) — is never lost
+  // unasked (c5 review, round 2, S-3; finding 2026-10-22, as the dialog): held for the Today tab, so every change of
+  // a pane that stops showing it, closing the window and switching the vault ask first.
+  useDiscardGuard(form.value.trim() !== "" || form.asTask, () => undefined, undefined, { path: TODAY_TAB_PATH });
+
+  const resting = !focusIn && form.value.trim() === "" && !form.asTask && !voiceActive && !placeActive && !form.busy;
   return (
     <div ref={lineRef} className="pv-journal-inline" onPaste={form.onPaste} onFocus={onFocus} onBlur={onBlur} data-day={key} data-testid="today-capture-line">
       <JournalCaptureField
         testId="today-capture"
         resting={resting}
+        fieldFirst
         inputRef={form.inputRef}
         value={form.value}
         onChange={onChange}
@@ -272,7 +295,7 @@ export function JournalCaptureInline({
         onHandover={onHandoverTask && (() => { const text = form.value; onChange(""); onHandoverTask(text); })}
         disabled={form.busy}
         rows={1}
-        target={form.targetLine}
+        target={begunFor !== null && begunFor !== dayKey && form.targetLine ? <strong data-testid="today-capture-elsewhere">{form.targetLine}</strong> : form.targetLine}
         extras={form.extras}
       />
     </div>

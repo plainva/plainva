@@ -279,4 +279,24 @@ describe("the phone's Today screen", () => {
       vi.useRealTimers();
     }
   });
+
+  it("a tap on today in the strip picks no day: the screen still follows midnight", async () => {
+    state.events = [];
+    state.tasks = [];
+    state.edited = [];
+    state.existing = new Set();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 10, 11, 23, 59));
+      const host = await render();
+      const today = host.querySelector<HTMLElement>('button[aria-pressed="true"]')!;
+      await act(async () => { today.click(); });
+      vi.setSystemTime(new Date(2026, 10, 12, 0, 1));
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(host.querySelector("[data-testid='journal-stub']")?.textContent).toBe("2026-11-12");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

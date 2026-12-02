@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { useTranslation } from "react-i18next";
-import { AreaBoundary, EmptyState, requestCalendarDay, requestCalendarNewEventDay, requestNew, toast } from "@plainva/ui";
+import { AreaBoundary, EmptyState, requestCalendarDay, requestNewEventOnDay, requestNew, toast } from "@plainva/ui";
 import { useDailyNoteAction } from "../hooks/useDailyNoteAction";
 import { useCloudServices } from "../hooks/useCloudServices";
 import { useVault } from "../contexts/VaultContext";
@@ -84,9 +84,8 @@ export function AuxPane({ path, onCloseTab, isActivePane, onOpenPath, onOpenInSp
           onOpenJournal={() => onOpenPath(JOURNAL_TAB_PATH)}
           onNewEvent={cloudServices.calendar ? (dayKey) => {
             requestCalendarDay(dayKey);
-            requestCalendarNewEventDay(dayKey);
             onOpenPath(CALENDAR_TAB_PATH);
-            requestNew("event");
+            requestNewEventOnDay(dayKey);
           } : undefined}
           onHandoverTask={(text) => {
             onOpenPath(TASKS_TAB_PATH);

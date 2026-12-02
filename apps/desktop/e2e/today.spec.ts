@@ -31,9 +31,15 @@ test('the rail opens the day as a tab, drawn as M10 draws it', async ({ page }) 
   await expect(view.getByTestId('today-new')).toHaveText('Entry');
   // Appointments: the time first, then the title.
   await expect(view.getByTestId('today-event')).toHaveText([/^All day\s*Conference day/, /^09:00 AM\s*Weekly review\s*Room 2/, /^02:00 PM\s*Week planning/]);
-  // Due: the late one with its date, then today's with its time.
-  await expect(view.getByTestId('today-task-row')).toHaveText([/Prepare the old-tech topic\s*Nov 9/, /Send the draft to Anke\s*12:00/]);
-  await expect(view.getByTestId('today-task-row').first()).toHaveAttribute('data-overdue', 'true');
+  // Due (M10): today's with its time first, then the late one with its date.
+  await expect(view.getByTestId('today-task-row')).toHaveText([/Send the draft to Anke\s*12:00/, /Prepare the old-tech topic\s*Nov 9/]);
+  await expect(view.getByTestId('today-task-row').last()).toHaveAttribute('data-overdue', 'true');
+  // Every line is as high as the others (M10), the task lines with their box too.
+  const heights = await view.locator('.pv-dayline').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+  expect(new Set(heights).size, heights.join(',')).toBe(1);
+  // The heading of Appointments stands on the height of the Journal's.
+  const labelTop = async (name: string) => (await view.locator('.pv-grouplabel', { hasText: name }).first().boundingBox())!.y;
+  expect(Math.abs((await labelTop('Appointments')) - (await labelTop('Journal')))).toBeLessThanOrEqual(1);
   // Edited: the names on one line.
   await expect(view.getByTestId('today-edited')).toHaveText(['Roadmap']);
   // The journal of the day, oldest first, the capture line under it; the daily note as a quiet line.
@@ -131,9 +137,14 @@ test('every action on the surface is reachable from the keyboard', async ({ page
 test('the capture line opens with the focus, its parts follow the field in the tab order, and leaving it empty folds it', async ({ page }) => {
   const view = await openToday(page);
   const line = view.getByTestId('today-capture');
+  // At rest the field is one line high, as in M10.
+  const restingBox = await view.getByTestId('today-capture-input').boundingBox();
+  expect(restingBox!.height).toBeLessThan(44);
   await view.getByTestId('today-capture-input').focus();
   await expect(line).not.toHaveAttribute('data-resting', 'true');
   await expect(view.getByTestId('today-capture-target')).toContainText('2026-11-11');
+  // The field kept its place and its height as the line opened (nothing moves under the pointer).
+  expect(await view.getByTestId('today-capture-input').boundingBox()).toEqual(restingBox);
   // Tab moves from the field through the parts that appeared, in order; the line stays open on each.
   await page.keyboard.press('Tab');
   await expect(view.getByTestId('today-capture-task')).toBeFocused();
@@ -197,8 +208,13 @@ test('at the window\'s least height the rail keeps Settings in reach, the areas 
   expect(settings!.y + settings!.height).toBeLessThanOrEqual(452);
   await page.getByTestId('ribbon-settings').click({ trial: true });
   const areas = page.getByTestId('ribbon-areas');
+  // Areas scrolled away below say so; the first button's focus ring has room above it inside the column.
+  await expect(page.getByTestId('ribbon-more-below')).toBeVisible();
+  const first = await areas.locator('button').first().boundingBox();
+  expect(first!.y - (await areas.boundingBox())!.y).toBeGreaterThanOrEqual(3);
   const arrange = page.getByTestId('ribbon-arrange');
   await arrange.scrollIntoViewIfNeeded();
+  await expect(page.getByTestId('ribbon-more-above')).toBeVisible();
   const box = await arrange.boundingBox();
   const host = await areas.boundingBox();
   expect(box!.y + box!.height).toBeLessThanOrEqual(host!.y + host!.height + 1);

@@ -60,4 +60,13 @@ describe("the phone's Today journal section", () => {
     await render("2026-11-12");
     expect(host.querySelector('[data-testid="capture-sheet"]')?.textContent).toBe("2026-11-11");
   });
+
+  it("opens the capture sheet for the day the screen shows, not for today", async () => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await render("2026-11-13");
+    await act(async () => { host!.querySelector<HTMLElement>('[data-testid="journal-section-new"]')!.click(); });
+    expect(host.querySelector('[data-testid="capture-sheet"]')?.textContent).toBe("2026-11-13");
+  });
 });

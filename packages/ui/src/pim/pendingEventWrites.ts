@@ -530,7 +530,9 @@ export function useShownEventRange(
         if (alive) setRead({ cache, startTs, endTs, rows });
       })
       .catch(() => {
-        if (alive) setRead({ cache, startTs, endTs, rows: [] });
+        // A failed read empties nothing (c5 review, round 2, rule 7): the rows of this range stay as they were, as the
+        // calendar keeps its own; a range never read before shows none.
+        if (alive) setRead((prev) => (prev && prev.cache === cache && prev.startTs === startTs && prev.endTs === endTs ? prev : { cache, startTs, endTs, rows: [] }));
       });
     return () => {
       alive = false;

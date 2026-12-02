@@ -56,7 +56,7 @@ import { AiCommandSourceLink } from "./components/ai/aiCommandSource";
 import { DESKTOP_AI_ABSENT, sameAiReport } from "./components/ai/aiAbsent";
 import type { DesktopAiReport } from "./components/ai/DesktopAiHost";
 import { startDesktopAiIfOn, useDesktopAiRequested } from "./services/ai/desktopAiLoader";
-import { commentLockState, requestCalendarDay, requestCalendarNewEventDay, requestCommentJump, type CommentNotificationNote } from "@plainva/ui";
+import { commentLockState, requestCalendarDay, requestNewEventOnDay, requestCommentJump, type CommentNotificationNote } from "@plainva/ui";
 // A database opens in a tab of its own: its viewer loads with the first one (performance plan L5).
 const BaseViewer = deferredPart(() => import("./components/BaseViewer").then((m) => m.BaseViewer), { prefetch: true });
 import { CascadeDeleteHost } from "./components/CascadeDeleteHost";
@@ -1326,9 +1326,8 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
   // "New event" for the day the Today view shows: the calendar's quick create on that day.
   const newEventOnDay = useStableHandler((dayKey: string) => {
     requestCalendarDay(dayKey);
-    requestCalendarNewEventDay(dayKey);
     openView(CALENDAR_TAB_PATH);
-    requestNew("event");
+    requestNewEventOnDay(dayKey);
   });
   // "Journal entry" next to it (plan Journal, J4) opens the capture dialog.
   const trayJournal = useStableHandler(() => setJournalCapture((open) => open ?? { text: "" }));

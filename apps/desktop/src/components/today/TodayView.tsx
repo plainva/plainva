@@ -44,6 +44,8 @@ import {
   TaskStateIcon,
   TaskTitle,
   toast,
+  useDiscardGuard,
+  journalEditDirty,
   useJournalActions,
   useJournalDay,
   useJournalDayKey,
@@ -65,6 +67,7 @@ import { useCheckboxReminders } from "../../hooks/useCheckboxReminders";
 import { useWikiResolver } from "../../hooks/useWikiResolver";
 import { applyIndexChanges } from "../../services/fileActions";
 import { requestCascadeDelete } from "../../services/cascadeDelete";
+import { TODAY_TAB_PATH } from "../graph/virtualPaths";
 import { openExternalUrl as openUrl } from "../../services/openExternal";
 import { openLink } from "../../services/openLink";
 import { tickNoteTask, toggleTaskDone, writeTaskNote } from "../../services/taskCompletion";
@@ -130,7 +133,11 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
   const formats = useTodayFormats(i18n.language);
   const data = useTodayData(dayKey, calendarToday, diaryToday, formats.time);
   const dayEvents = data.agenda.filter((i): i is Extract<typeof i, { kind: "event" }> => i.kind === "event");
-  const dayTasks = data.agenda.filter((i): i is Extract<typeof i, { kind: "task" }> => i.kind === "task");
+  // M10 lists what is due on the day before what is late (maintainer 1.12.2026); the phone leads with what is late.
+  const dayTasks = useMemo(() => {
+    const tasks = data.agenda.filter((i): i is Extract<typeof i, { kind: "task" }> => i.kind === "task");
+    return [...tasks.filter((i) => !i.overdue), ...tasks.filter((i) => i.overdue)];
+  }, [data.agenda]);
 
   const [jumpOpen, setJumpOpen] = useState(false);
   const jumpRef = useRef<HTMLButtonElement>(null);
@@ -386,6 +393,8 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
     onChanged: journal.refresh,
     onShowInNote: showInNote,
   });
+  // An entry being edited in place asks before the tab goes (c5 review, round 2, S-3).
+  useDiscardGuard(journalEditDirty(journalActions.editing), () => undefined, undefined, { path: TODAY_TAB_PATH });
   const [journalMenu, setJournalMenu] = useState<{ at: { x: number; y: number }; caps: JournalRowCaps } | null>(null);
   const loadImage = useMemo(() => (vaultAdapter ? (p: string) => loadImageBlob(vaultAdapter, p) : undefined), [vaultAdapter]);
   const journalLinks = useMemo(() => ({ ...titleLinks, onOpenTag: onOpenJournal }), [titleLinks, onOpenJournal]);

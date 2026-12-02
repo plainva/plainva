@@ -1256,9 +1256,10 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "\"All tasks for today\", the fold \"Done (n)\" and the link \"All days\"; the " +
       "journal reads the day as it went (oldest entry on top) with the capture line " +
       "embedded under it, the daily note is one quiet line, the edited notes one line " +
-      "of names, a task's date is changed from its menu. The phone keeps its screen of " +
-      "cards (newest entry on top, the pen opening the capture sheet, the date chip " +
-      "opening the due sheet) - the same day from the same blocks (dayOverview.ts).",
+      "of names, a task's date is changed from its menu, and Due lists what is due on " +
+      "the day before what is late. The phone keeps its screen of cards (newest entry " +
+      "on top, the pen opening the capture sheet, the date chip opening the due sheet, " +
+      "what is late first) - the same day from the same blocks (dayOverview.ts).",
     mobile: "yes",
     verified: "2026-12-01",
   },
