@@ -2,8 +2,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { buildPlanner, CommentCardHead, setDeviceClock, TaskPlannerList, useDateTimeFormat, type PlannerRow } from "@plainva/ui";
+import { buildPlanner, CommentCardHead, formatDateAndTime, setDeviceClock, TaskPlannerList, useDateTimeFormat, type PlannerRow } from "@plainva/ui";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { nextLine } from "./services/reminderScheduler";
+
+/** This folder (`src`): the surfaces' sources are read from here. */
+const here = dirname(fileURLToPath(import.meta.url));
 
 /**
  * Surfaces of the desktop draw their times through the one formatter
@@ -83,4 +90,37 @@ describe("desktop surfaces on the device's clock", () => {
     await act(async () => { setDeviceClock({ hourCycle: "h12" }); });
     expect(host.textContent).toMatch(/^2:05\sPM$/);
   });
+});
+
+/**
+ * What the desktop's mail surfaces show, as text (review c1-2, rule 2): the head of a message and the toast "Snoozed
+ * until". Day and time are joined by the language's own joiner, as everywhere else: French, Japanese and Chinese
+ * drop the comma `main` put there; German keeps it. Each surface's call is pinned in its source, so the text below is
+ * the text on screen; both shells show the same.
+ */
+describe("the desktop's mail surfaces, as shown", () => {
+  const at = new Date(2026, 10, 9, 14, 5);
+  const view = () => readFileSync(join(here, "components/mail/MailView.tsx"), "utf8");
+  const HEAD_CALL = "formatDateAndTime(d, { language: i18n.language })";
+  const TOAST_CALL = 'formatDateAndTime(until, { language: i18n.language, date: { dateStyle: "short" } })';
+  const head = (language: string) => formatDateAndTime(at, { language });
+  const toastText = (language: string) => formatDateAndTime(at, { language, date: { dateStyle: "short" } });
+
+  it("the surfaces make exactly these calls", () => {
+    expect(view()).toContain(HEAD_CALL);
+    expect(view()).toContain(TOAST_CALL);
+  });
+
+  for (const [language, headText, toast] of [
+    ["fr", "9 nov. 2026, 14:05", "09/11/2026 14:05"],
+    ["ja", "2026/11/09 14:05", "2026/11/09 14:05"],
+    ["zh-CN", "2026年11月9日 14:05", "2026/11/9 14:05"],
+    ["de", "09.11.2026, 14:05", "09.11.26, 14:05"],
+  ] as const) {
+    it(`${language}: the head and the toast "Snoozed until"`, () => {
+      setDeviceClock({ hourCycle: "h23" });
+      expect(head(language)).toBe(headText);
+      expect(toastText(language)).toBe(toast);
+    });
+  }
 });

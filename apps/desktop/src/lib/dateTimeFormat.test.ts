@@ -200,6 +200,31 @@ describe("days: one shape per name, the language decides the words", () => {
 });
 
 describe("day and time together", () => {
+  it("a pattern whose day and time interleave falls back to the day, \", \" and the time (review c1-2, rule 5)", () => {
+    // No supported language interleaves them; the pattern is forced here, so the fallback is held to its words.
+    const original = Intl.DateTimeFormat.prototype.formatToParts;
+    const spy = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts").mockImplementation(function (this: Intl.DateTimeFormat, date?: Date | number) {
+      // Only the combined pattern (a time in it, by its parts or by its style); the day alone stays as it is.
+      const resolved = this.resolvedOptions() as Intl.ResolvedDateTimeFormatOptions & { timeStyle?: string };
+      if (resolved.hour === undefined && resolved.timeStyle === undefined) return original.call(this, date);
+      return [
+        { type: "hour", value: "14" },
+        { type: "literal", value: " " },
+        { type: "day", value: "9" },
+        { type: "literal", value: " " },
+        { type: "minute", value: "05" },
+      ];
+    });
+    try {
+      const at = new Date(2026, 10, 9, 14, 5);
+      const layout = dateTimeLayout(at, { language: "de", hourCycle: "h23", date: "short" });
+      expect(layout).toMatchObject({ fallback: true, joiner: ", ", order: "date-time", lead: "", trail: "" });
+      expect(formatDateTime(at, { language: "de", hourCycle: "h23", date: "short" })).toBe(`${layout!.date}, 14:05`);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   const at = new Date(2026, 10, 9, 14, 5, 7);
   /** Letters and digits only: "Mo." before a time and "Mo" alone are the same day. */
   const core = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, "");

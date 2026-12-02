@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTranslation } from "react-i18next";
 import { Ban, CheckSquare, ChevronDown, Clock, Folder, FolderInput, Mail, MailOpen, MessagesSquare, Paperclip, PenLine, Search, Settings, Star, Trash2, X } from "lucide-react";
 import { firstAngleValue } from "@plainva/core";
-import { AreaBoundary, Banner, Button, EmptyState, Fab, calendarDaysBetween, formatDate, formatDateTime, formatTime, ICON, IconButton, mailRowActions, plainvaProducer, SearchField, toast, useStableHandler, useWeekStartDay } from "@plainva/ui";
+import { AreaBoundary, Banner, Button, EmptyState, Fab, formatDateTime, ICON, IconButton, mailRowActions, plainvaProducer, SearchField, toast, useStableHandler, useWeekStartDay } from "@plainva/ui";
+import { mailRowDate } from "./mail/mailRowDate";
 import { addSnooze, filterSnoozedRows, onlySnoozedRows, parseSnoozeState, pruneSnoozes, removeSnooze, SNOOZE_PRESETS, snoozeEntryFor, snoozeUntil, undoSnoozes, type SnoozeEntry, type SnoozePreset, mailErrorText } from "@plainva/ui/mail";
 import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
 import { mailListView } from "./mail/mailListView";
@@ -1682,7 +1683,7 @@ export function MailListScreen({
                                   {mailAccountLabel(accounts.find((a) => a.id === parseUnifiedId(latest.id)?.accountId)?.label)}
                                 </span>
                               )}
-                              <span className="m-mailrow-date">{rowDate(latest.dateTs, i18n.language)}</span>
+                              <span className="m-mailrow-date">{mailRowDate(latest.dateTs, i18n.language)}</span>
                             </span>
                             <span className="m-mailrow-subject">
                               {row.flagged && <Star size={ICON.meta} className="m-mailrow-flag" />}
@@ -1745,7 +1746,7 @@ export function MailListScreen({
                               </span>
                             )}
                             <span className="m-mailrow-count" data-testid="mail-thread-count">{row.count}</span>
-                            <span className="m-mailrow-date">{rowDate(row.thread.latestTs, i18n.language)}</span>
+                            <span className="m-mailrow-date">{mailRowDate(row.thread.latestTs, i18n.language)}</span>
                           </span>
                           <span className="m-mailrow-subject">
                             {row.flagged && <Star size={ICON.meta} className="m-mailrow-flag" />}
@@ -1788,7 +1789,7 @@ export function MailListScreen({
                                     {mailFolderLabel(m.mailbox, folders[0]?.delimiter)}
                                   </span>
                                 )}
-                                <span className="m-mailrow-date">{rowDate(m.dateTs, i18n.language)}</span>
+                                <span className="m-mailrow-date">{mailRowDate(m.dateTs, i18n.language)}</span>
                               </span>
                               {m.preview && <span className="m-mailrow-preview">{m.preview}</span>}
                             </span>
@@ -1844,7 +1845,7 @@ export function MailListScreen({
                           {mailAccountLabel(accounts.find((a) => a.id === parseUnifiedId(m.id)?.accountId)?.label)}
                         </span>
                       )}
-                      <span className="m-mailrow-date">{rowDate(m.dateTs, i18n.language)}</span>
+                      <span className="m-mailrow-date">{mailRowDate(m.dateTs, i18n.language)}</span>
                     </span>
                     <span className="m-mailrow-subject">
                       {m.flagged && <Star size={ICON.meta} className="m-mailrow-flag" />}
@@ -2113,9 +2114,3 @@ export function mailAccountLabel(label: string | undefined, max = labelRoomForWi
   return room < 1 ? `…${domain}` : `${bare.slice(0, room)}…${domain}`;
 }
 
-/** A row's date: the time of day for today's mail, the day for older (interface plan O2: one formatter). */
-function rowDate(ts: number, lang: string): string {
-  if (!ts) return "";
-  const d = new Date(ts);
-  return calendarDaysBetween(d, new Date()) === 0 ? formatTime(d, { language: lang }) : formatDate(d, "dayMonthNumeric", { language: lang });
-}
