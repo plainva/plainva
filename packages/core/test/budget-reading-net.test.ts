@@ -10,6 +10,11 @@ import { extractLinksAndTags } from "../src/ast-scanner.js";
 import { analyzeNoteSource } from "../src/noteSource.js";
 import { notReadForLinks, readNoteLinks, renameNoteLinks } from "../src/linkRewrite.js";
 import { VaultIndexer } from "../src/vault/VaultIndexer.js";
+import { extractFrontmatter } from "../src/metadata-extractor.js";
+import { frontmatterSpan } from "../src/frontmatter-block.js";
+import { setChecklistTaskDone } from "../src/vault/taskMutation.js";
+import { scanTasks } from "../src/vault/taskScan.js";
+import { rewriteJexLinks } from "../src/import/adapters/jex.js";
 
 /**
  * An inner error of the note budget's reading — the block stage, the scan —
@@ -100,5 +105,63 @@ describe("an inner error of the budget's reading", () => {
     expect(Number((await db.queryOne<{ n: number }>(`SELECT count(*) AS n FROM fts_notes WHERE content LIKE '%${MARK}%'`))?.n ?? 0)).toBe(1);
     // A rename reads it: the table names it as a note with a part not read.
     expect((await notesWithUnreadParts(db)).paths).toContain("Faulty.md");
+  });
+});
+
+/** The same faulty note under a properties block, and its tasks. */
+const head = "---\ntitle: Trip\nstatus: open\ntags: [travel, work]\nrating: 5\n---\n";
+const faultyWithProperties = `${head}${faulty}${Array.from({ length: 5 }, (_, i) => `- [ ] task ${i}`).join("\n")}\n`;
+const soundWithProperties = faultyWithProperties.replace(MARK, "fine");
+
+describe("what a failed budget reading leaves a write", () => {
+  it("reads the properties block as the note read whole: the part read as text begins behind it", () => {
+    const end = frontmatterSpan(faultyWithProperties)!.end;
+    expect(overBudgetInlineRanges(faultyWithProperties)).toEqual([{ from: end, to: faultyWithProperties.length, block: true }]);
+    expect(budgetReadingFailed(faultyWithProperties)).toBe(true);
+    expect(readAsTextParts(faultyWithProperties).unread).toEqual([{ from: end, to: faultyWithProperties.length }]);
+    // Every reader of properties reads them as in the sound note, never as "none".
+    const read = extractFrontmatter(parseMarkdownAst(faultyWithProperties));
+    expect(read).toEqual(extractFrontmatter(parseMarkdownAst(soundWithProperties)));
+    expect(read.success && read.data).toEqual({ title: "Trip", status: "open", tags: ["travel", "work"], rating: 5 });
+    expect(extractFrontmatter(parseMarkdownAst(faultyWithProperties, { preserveObsidianSyntax: true }))).toEqual(read);
+    // The rest of the note is still one part not read, and named so.
+    expect(noteHasUnreadPart(faultyWithProperties)).toBe(true);
+  });
+
+  it("reads nothing of a note that is only its properties block as text", () => {
+    const only = `${head.slice(0, -1)}\n`;
+    const marked = `---\nnote: ${MARK}\n---\n`;
+    expect(overBudgetInlineRanges(marked)).toEqual([]);
+    expect(readAsTextParts(marked)).toEqual({ ranges: [], pieces: [], unread: [] });
+    expect(extractFrontmatter(parseMarkdownAst(only)).success).toBe(true);
+  });
+
+  it("ticks a task of it as of the sound note: its tasks are read by line, whatever the budget did", () => {
+    expect(scanTasks(faultyWithProperties).map((task) => task.text)).toEqual(scanTasks(soundWithProperties).map((task) => task.text));
+    const index = scanTasks(faultyWithProperties).findIndex((task) => task.text === "task 3");
+    const ticked = setChecklistTaskDone(faultyWithProperties, index, true, { today: "2026-12-02" });
+    expect(ticked.changed).toBe(true);
+    const before = faultyWithProperties.split("\n");
+    const after = ticked.content.split("\n");
+    expect(after.length).toBe(before.length);
+    const changed = after.flatMap((line, i) => (line === before[i] ? [] : [i]));
+    expect(changed.length).toBe(1);
+    expect(before[changed[0]]).toBe("- [ ] task 3");
+    expect(after[changed[0]].startsWith("- [x] task 3")).toBe(true);
+  });
+
+  it("rewrites no Joplin link of an imported body and reports each one as leading nowhere", () => {
+    const id = "0123456789abcdef0123456789abcdef";
+    // A paragraph the budget of a CommonMark reading reaches (an import reads its bodies so): no table is one there.
+    const paragraph = Array.from({ length: 6_000 }, (_, i) => `w${i} *e* [l](u) _x_ \`c\``).join("\n");
+    const body = `${MARK}\n\n${paragraph}\n\n[to the other](:/${id})\n\n![a picture](:/${id})\n`;
+    const paths = new Map([[id, "Notes/Other.md"]]);
+    const out = rewriteJexLinks(body, "Notes/This.md", paths);
+    expect(budgetReadingFailed(body)).toBe(true);
+    expect(out).toEqual({ content: body, missing: 2 });
+    // The sound body has both rewritten.
+    const sound = rewriteJexLinks(body.replace(MARK, "fine"), "Notes/This.md", paths);
+    expect(sound.missing).toBe(0);
+    expect(sound.content).not.toContain(`:/${id}`);
   });
 });

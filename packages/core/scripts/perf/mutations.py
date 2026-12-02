@@ -23,6 +23,7 @@ import sys
 CORE = pathlib.Path(__file__).resolve().parents[2]
 UI = CORE.parent / "ui"
 DESKTOP = CORE.parent.parent / "apps" / "desktop"
+MOBILE = CORE.parent.parent / "apps" / "mobile"
 BS = "src/blockStage.ts"
 LR = "src/linkRewrite.ts"
 WS = "src/wikiLinkSyntax.ts"
@@ -98,7 +99,7 @@ M = {
     "O2": (CORE, BS, "  return a.lazy === b.lazy && a.behindCode === b.behindCode;", "  return a.behindCode === b.behindCode;", ["test/block-stage.test.ts::comparison of a line"], "the check no longer compares lazy lines"),
     "O4": (CORE, IB, "Math.max(code, W.heading + noteLineCost(text, line.from, line.to))", "Math.max(code, noteLineCost(text, line.from, line.to))", ["test/budget-reach-bound.test.ts::short headings"], "the bound weighs no line as a heading"),
     "R4a": (CORE, BS, "      const before = taken.pop();", "      const before = taken.pop() && undefined;", ["test/block-stage.test.ts::never throws"], "a cut the next window cannot read ends the reading instead of the window read again"),
-    "R4b": (CORE, IB, "    readingFailed(text, error);\n    return [{ from: 0, to: text.length, block: true }];", "    throw error;", ["test/budget-reading-net.test.ts"], "an inner error of the budget's reading goes up to its reader"),
+    "R4b": (CORE, IB, "    readingFailed(text, error);\n    const from = failedFrom(text, reading);", "    throw error;\n    const from = failedFrom(text, reading);", ["test/budget-reading-net.test.ts"], "an inner error of the budget's reading goes up to its reader"),
     "R4c": (CORE, "src/vault/VaultIndexer.ts", "      if (budgetReadingFailed(content)) throw new Error(\"the note's budget reading met an inner error\");", "", ["test/budget-reading-net.test.ts"], "a note the budget could not read indexed as if read"),
     "R4d": (CORE, "src/db/noteUnread.ts", "    return notReadForLinks(content).length > 0;\n  } catch (error) {", "    return notReadForLinks(content).length > 0;\n  } finally {", ["test/budget-reading-net.test.ts"], "the table's own reading throws on in the index's catch"),
     "R2a": (CORE, IB, "if (kind === LEAF_ATX_HEADING && onlyBlanksBetween(text, lines[lineOf(from)].from, from)) lineKinds", "if (kind === LEAF_ATX_HEADING) lineKinds", ["test/note-budget-headings-in-items.test.ts"], "a heading an item opens on its line read as one of the note's own"),
@@ -112,6 +113,9 @@ M = {
     "L1": (CORE, BS, 'leaf.type === "codeFenced" || leaf.type === "htmlFlow" ? marks < quotes : leaf.type !== "content" && marks !== quotes', 'leaf.type !== "content" && marks !== quotes', ["test/block-stage.test.ts::bound of work"], "fenced code and HTML blocks with more quote markers than quotes have no line to cut at"),
     "Q4": (CORE, BS, "  if (colon >= 0 && colon < at + 1_000) return -1;\n", "", ["test/block-stage.test.ts::bound of work"], "a definition's line read with its blanks as `x`"),
     "Q5": (CORE, BS, "  if (back >= 1 && text.charCodeAt(back) === 0x3a && text.charCodeAt(back - 1) === 0x5d) return -1;\n", "", ["test/block-stage.test.ts::bound of work"], "a definition's destination on the next line read with its blanks as `x`"),
+    # A write never stands on a failed reading (review of L14, round seven): the properties block read whole, an import's links reported.
+    "F1": (CORE, IB, "    return frontmatterSpan(text)?.end ?? 0;", "    return 0;", ["test/budget-reading-net.test.ts::properties block", "desktop:src/components/budgetReadingWrites.test.ts", "mobile:src/services/budgetReadingWrites.test.ts"], "a failed reading takes the properties block for text: a write of one property deletes the others"),
+    "F2": (CORE, "src/import/adapters/jex.ts", "  if (budgetReadingFailed(body)) return", "  if (false) return", ["test/budget-reading-net.test.ts::Joplin"], "an imported body whose reading failed keeps its Joplin links unsaid"),
     "D4": (CORE, LR, "const at = group[(node.position.start.line - 1) / 2]?.at;", "const at = group[(node.position.start.line + 1) / 2]?.at;", ["test/link-rewrite.test.ts"], "a parsed destination given the place of another"),
 }
 
@@ -134,9 +138,13 @@ def run(mid: str) -> None:
     try:
         target.write_text(source.replace(old, new))
         for test in tests:
+            cwd = RUNS_FROM[root]
+            if test.startswith("desktop:") or test.startswith("mobile:"):
+                shell, _, test = test.partition(":")
+                cwd = DESKTOP if shell == "desktop" else MOBILE
             file, _, name = test.partition("::")
             cmd = ["npx", "vitest", "run", file, "--bail=1"] + (["-t", name] if name else [])
-            p = subprocess.run(cmd, cwd=RUNS_FROM[root], capture_output=True, text=True, timeout=420)
+            p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=420)
             out = re.sub(r"\x1b\[[0-9;]*m", "", p.stdout + p.stderr)
             m = re.search(r"Tests\s+(.*)", out)
             results.append(f"{test}: {'RED' if p.returncode else 'green'} ({m.group(1).strip() if m else out[-160:].strip()})")
