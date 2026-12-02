@@ -73,51 +73,168 @@ const plainvaPlugin = {
           locale: "'{{what}}' formats a date in the runtime's or a caller's own way, and never with the device's 12/24-hour setting. Use formatDate/formatTime/formatDateTime from @plainva/ui (lib/dateTimeFormat.ts).",
           dateFns: "date-fns '{{what}}' with a pattern that is not a fixed numeric machine format (e.g. \"yyyy-MM-dd\", \"HH:mm\"). For display use @plainva/ui's formatter; for a file name or a template, disable this rule on the line with the reason after '--'.",
           clock: "'{{what}}' makes a fixed 24-hour \"HH:mm\" value; shown to a person it ignores the device's 12/24-hour setting. Show it through formatMinuteOfDay from @plainva/ui.",
+          kept: "'{{what}}' makes a clock time that is kept ({{where}}): it stays in the old 12/24-hour form when the device's setting changes. Keep the instant and format it when drawing, or put `hourCycle` from useDateTimeFormat in the hook's dependencies.",
         },
       },
       create(context) {
         const DATE_FNS_FORMATS = new Set(["format", "formatDistance", "formatDistanceStrict", "formatDistanceToNow", "formatDistanceToNowStrict", "formatRelative", "intlFormat", "intlFormatDistance", "lightFormat"]);
         // Value helpers of the shared UI that make a fixed "HH:mm" for fields and files.
         const CLOCK_VALUES = new Set(["minutesToHHMM", "minutesToTime"]);
-        const MACHINE_PATTERN = /^[yMdHhms\-:T._/ ]+$/;
+        // A fixed numeric machine format: digits of year, month, day, 24-hour
+        // hour, minute, second. No month NAME ("MMM"), no 12-hour clock ("h", "a").
+        const isMachinePattern = (value) => /^[yMdHms\-:T._/ ]+$/.test(value) && !/MMM/.test(value);
+        // The Intl constructors that format dates; any other use of Intl (numbers, collation, locales) is not this rule's.
+        const INTL_DATE = new Set(["DateTimeFormat", "RelativeTimeFormat"]);
+        // Date methods that make text of their own: in the runtime's words, or a fixed English one.
+        const DATE_TEXT = new Set(["toDateString", "toTimeString", "toUTCString", "toGMTString"]);
+        const LOCALE_TEXT = new Set(["toLocaleDateString", "toLocaleTimeString"]);
         const dateFnsLocals = new Map();
         const services = context.sourceCode.parserServices;
         const checker = services && services.program ? services.program.getTypeChecker() : null;
-        const isIntl = (callee, name) =>
-          callee.type === "MemberExpression" && !callee.computed && callee.object.type === "Identifier" && callee.object.name === "Intl" && callee.property.type === "Identifier" && callee.property.name === name;
-        const onlyAsksTheRuntime = (node) =>
-          // `new Intl.DateTimeFormat().resolvedOptions()` reads a zone or a region; it formats nothing.
-          node.parent && node.parent.type === "MemberExpression" && node.parent.object === node && !node.parent.computed && node.parent.property.name === "resolvedOptions";
+        const tsOf = (node) => (checker && services.esTreeNodeToTSNodeMap ? services.esTreeNodeToTSNodeMap.get(node) : undefined);
+        const typesOf = (expr) => {
+          const tsNode = tsOf(expr);
+          if (!tsNode) return null;
+          const type = checker.getNonNullableType(checker.getTypeAtLocation(tsNode));
+          return type.isUnion() ? type.types : [type];
+        };
         const isDate = (expr) => {
           if (expr.type === "NewExpression" && expr.callee.type === "Identifier" && expr.callee.name === "Date") return true;
-          if (!checker || !services.esTreeNodeToTSNodeMap) return false;
-          const tsNode = services.esTreeNodeToTSNodeMap.get(expr);
-          if (!tsNode) return false;
-          const type = checker.getNonNullableType(checker.getTypeAtLocation(tsNode));
-          const named = (t) => checker.typeToString(t) === "Date";
-          return type.isUnion() ? type.types.every(named) : named(type);
+          // `Date.prototype.toLocaleString` and its kin.
+          if (expr.type === "MemberExpression" && !expr.computed && expr.property.type === "Identifier" && expr.property.name === "prototype" && expr.object.type === "Identifier" && expr.object.name === "Date") return true;
+          const types = typesOf(expr);
+          return !!types && types.every((t) => checker.typeToString(t) === "Date");
         };
-        const shownByCall = (node) => {
-          // A JSX child, or a value handed to i18next (`t("…", { time: … })`).
-          // A JSX attribute is not shown as such: `initialStartTime={…}` or a
+        // A number's or a bigint's own toLocaleString (a count, a size) is no date.
+        const isNumberLike = (expr) => {
+          if (expr.type === "MemberExpression" && !expr.computed && expr.property.type === "Identifier" && expr.property.name === "prototype" && expr.object.type === "Identifier" && (expr.object.name === "Number" || expr.object.name === "BigInt")) return true;
+          const types = typesOf(expr);
+          if (!types) return false;
+          // A literal (`3`, `3n`) counts as its base type; the wrappers `Number`, `BigInt` as numbers.
+          return types.every((t) => ["number", "bigint", "Number", "BigInt"].includes(checker.typeToString(checker.getBaseTypeOfLiteralType(t))));
+        };
+        const propertyName = (member) => {
+          if (!member.computed && member.property.type === "Identifier") return member.property.name;
+          if (member.computed && member.property.type === "Literal" && typeof member.property.value === "string") return member.property.value;
+          if (member.computed && member.property.type === "TemplateLiteral" && member.property.expressions.length === 0) return member.property.quasis[0].value.cooked;
+          return null;
+        };
+        // Attributes whose text a person reads or hears: a tooltip, a title, what a screen reader says.
+        const SHOWN_ATTRIBUTE = (name) => name === "title" || name === "data-tip" || name === "alt" || name === "placeholder" || name.startsWith("aria-");
+        const isTCall = (call) => {
+          const c = call.callee;
+          return (c.type === "Identifier" && c.name === "t") || (c.type === "MemberExpression" && !c.computed && c.property.type === "Identifier" && c.property.name === "t");
+        };
+        const shownAt = (node) => {
+          // A JSX child, a shown attribute, or a value handed to i18next (`t("…", { time: … })`).
+          // Any other JSX attribute is not shown as such: `initialStartTime={…}` or a
           // time input's `value` take the machine "HH:mm" on purpose.
           const parent = node.parent;
           if (!parent) return false;
-          if (parent.type === "JSXExpressionContainer") return parent.parent?.type !== "JSXAttribute";
+          if (parent.type === "JSXExpressionContainer") {
+            const holder = parent.parent;
+            if (holder?.type !== "JSXAttribute") return true;
+            const name = holder.name.type === "JSXIdentifier" ? holder.name.name : `${holder.name.namespace.name}:${holder.name.name.name}`;
+            return SHOWN_ATTRIBUTE(name);
+          }
           if (parent.type === "Property" && parent.value === node && parent.parent.type === "ObjectExpression") {
             const call = parent.parent.parent;
-            if (call && call.type === "CallExpression" && call.arguments.includes(parent.parent)) {
-              const c = call.callee;
-              return (c.type === "Identifier" && c.name === "t") || (c.type === "MemberExpression" && !c.computed && c.property.name === "t");
-            }
+            return !!call && call.type === "CallExpression" && call.arguments.includes(parent.parent) && isTCall(call);
           }
           return false;
         };
-        const check = (node) => {
-          const callee = node.callee;
-          if ((isIntl(callee, "DateTimeFormat") || isIntl(callee, "RelativeTimeFormat")) && !onlyAsksTheRuntime(node)) {
-            context.report({ node, messageId: "intl", data: { what: `Intl.${callee.property.name}` } });
+        // Shown where it is, or through the variable it is kept in.
+        const shownByCall = (node) => {
+          if (shownAt(node)) return true;
+          const declarator = node.parent;
+          if (declarator?.type !== "VariableDeclarator" || declarator.init !== node) return false;
+          return context.sourceCode.getDeclaredVariables(declarator).some((variable) => variable.references.some((ref) => ref.identifier !== declarator.id && shownAt(ref.identifier)));
+        };
+        // Formatter functions whose text carries a clock time (12 or 24 hours).
+        const CLOCK_TEXT = new Set(["formatTime", "formatDateTime", "formatMinuteOfDay", "formatMinuteRange", "formatTimeRange", "formatHourMark", "formatDateAndTime", "formatClockTime", "formatEventWhen"]);
+        const isFunction = (n) => n.type === "ArrowFunctionExpression" || n.type === "FunctionExpression";
+        const hookOf = (call) => {
+          const c = call.callee;
+          if (c.type === "Identifier") return c.name;
+          if (c.type === "MemberExpression" && !c.computed && c.property.type === "Identifier") return c.property.name;
+          return null;
+        };
+        const depsNameTheCycle = (call) => {
+          const deps = call.arguments[1];
+          return !!deps && deps.type === "ArrayExpression" && deps.elements.some((e) => e && ((e.type === "Identifier" && e.name === "hourCycle") || (e.type === "MemberExpression" && !e.computed && e.property.type === "Identifier" && e.property.name === "hourCycle")));
+        };
+        // Where a clock text made here is kept beyond the drawing: a hook's
+        // result or state, a React setter, a map. Null where it is made while
+        // drawing (or in a function that runs later, which formats then).
+        const keptWhere = (node) => {
+          let child = node;
+          for (let p = node.parent; p; child = p, p = p.parent) {
+            if (p.type === "CallExpression" && p.callee !== child) {
+              const c = p.callee;
+              // A toast says it once, like a notification: a message of that moment, not a view that stays.
+              if ((c.type === "Identifier" && c.name === "toast") || (c.type === "MemberExpression" && c.object.type === "Identifier" && c.object.name === "toast")) return null;
+              if (c.type === "Identifier" && /^set[A-Z]/.test(c.name)) return `handed to ${c.name}`;
+              if (c.type === "MemberExpression" && !c.computed && c.property.type === "Identifier" && c.property.name === "set") return "put into a map";
+            }
+            if (isFunction(p)) {
+              const call = p.parent;
+              if (call && call.type === "CallExpression" && call.arguments[0] === p) {
+                const hook = hookOf(call);
+                if (hook === "useMemo" || hook === "useEffect" || hook === "useLayoutEffect") return depsNameTheCycle(call) ? null : `in ${hook} without hourCycle`;
+                if (hook === "useState") return "a state's first value";
+              }
+              // A function handed to a call runs now (map, then, an immediately called one): look further out.
+              const runsNow = call && call.type === "CallExpression" && (call.callee === p || call.arguments.includes(p));
+              if (!runsNow) return null;
+            }
           }
+          return null;
+        };
+        // An expression that IS the global Intl: the name itself, or `globalThis.Intl` / `window.Intl` / `self.Intl`.
+        const intlUses = [];
+        // What is done with Intl: `Intl.X` for X a date formatter is allowed only to ask the runtime
+        // (`new Intl.DateTimeFormat(…).resolvedOptions()`) or which locales it knows; Intl handed on as a value
+        // (a variable, a destructuring, an argument) is a formatter the rule cannot follow, and is reported.
+        const checkIntl = (use) => {
+          // Through a cast: `(Intl as …).ListFormat` is still Intl.
+          let intl = use;
+          while (intl.parent && ["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion"].includes(intl.parent.type) && intl.parent.expression === intl) intl = intl.parent;
+          const parent = intl.parent;
+          if (parent?.type === "MemberExpression" && parent.object === intl) {
+            const name = propertyName(parent);
+            if (name === null) return context.report({ node: parent, messageId: "intl", data: { what: "Intl[…]" } });
+            if (!INTL_DATE.has(name)) return;
+            const use = parent.parent;
+            if (use && (use.type === "NewExpression" || use.type === "CallExpression") && use.callee === parent) {
+              const asked = use.parent;
+              if (asked?.type === "MemberExpression" && asked.object === use && propertyName(asked) === "resolvedOptions") return;
+            }
+            if (use?.type === "MemberExpression" && use.object === parent && propertyName(use) === "supportedLocalesOf") return;
+            return context.report({ node: parent, messageId: "intl", data: { what: `Intl.${name}` } });
+          }
+          context.report({ node: intl, messageId: "intl", data: { what: "Intl" } });
+        };
+        const symbolFromDateFns = (calleeName) => {
+          // The symbol behind a call, through imports, namespaces and re-exports of one's own.
+          const tsNode = tsOf(calleeName);
+          if (!tsNode) return null;
+          let symbol = checker.getSymbolAtLocation(tsNode);
+          if (!symbol) return null;
+          try {
+            // An import or a re-export: the symbol it stands for.
+            const target = checker.getAliasedSymbol(symbol);
+            if (target?.declarations?.length) symbol = target;
+          } catch {
+            // Not an alias: the symbol itself.
+          }
+          const file = symbol.declarations?.[0]?.getSourceFile().fileName ?? "";
+          return /[\\/]date-fns[\\/]/.test(file) && DATE_FNS_FORMATS.has(symbol.name) ? symbol.name : null;
+        };
+        const dateFnsName = (callee) => {
+          const name = callee.type === "Identifier" ? callee : callee.type === "MemberExpression" && !callee.computed ? callee.property : null;
+          if (!name) return null;
+          if (checker) return symbolFromDateFns(name);
+          return callee.type === "Identifier" ? (dateFnsLocals.get(callee.name) ?? null) : null;
         };
         return {
           ImportDeclaration(node) {
@@ -126,26 +243,60 @@ const plainvaPlugin = {
               if (spec.type === "ImportSpecifier" && spec.importKind !== "type" && DATE_FNS_FORMATS.has(spec.imported.name)) dateFnsLocals.set(spec.local.name, spec.imported.name);
             }
           },
-          NewExpression: check,
-          CallExpression(node) {
-            check(node);
-            const callee = node.callee;
-            if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier") {
-              const name = callee.property.name;
-              if (name === "toLocaleDateString" || name === "toLocaleTimeString") {
-                context.report({ node, messageId: "locale", data: { what: name } });
-              } else if (name === "toLocaleString" && isDate(callee.object)) {
-                context.report({ node, messageId: "locale", data: { what: "Date.toLocaleString" } });
-              }
+          MemberExpression(node) {
+            const name = propertyName(node);
+            if (name === "Intl" && node.object.type === "Identifier" && ["globalThis", "window", "self"].includes(node.object.name)) intlUses.push(node);
+            if (name && LOCALE_TEXT.has(name)) {
+              context.report({ node, messageId: "locale", data: { what: name } });
+            } else if (name === "toLocaleString" && !isNumberLike(node.object)) {
+              // Anything that is not surely a number may be a date: an `any`, a `Date | number`.
+              context.report({ node, messageId: "locale", data: { what: isDate(node.object) ? "Date.toLocaleString" : "toLocaleString" } });
+            } else if (name && DATE_TEXT.has(name) && isDate(node.object) && node.parent?.type === "CallExpression" && node.parent.callee === node && shownByCall(node.parent)) {
+              // Compared ("same day?") or written (a mail's Date header) it is a machine value; shown, it is English of its own.
+              context.report({ node, messageId: "locale", data: { what: `Date.${name}` } });
             }
-            if (callee.type === "Identifier" && dateFnsLocals.has(callee.name)) {
+          },
+          CallExpression(node) {
+            const callee = node.callee;
+            // `String(date)`: the runtime's own English text of a date.
+            if (callee.type === "Identifier" && callee.name === "String" && node.arguments.length === 1 && node.arguments[0].type !== "SpreadElement" && isDate(node.arguments[0]) && shownByCall(node)) {
+              context.report({ node, messageId: "locale", data: { what: "String(date)" } });
+            }
+            const dateFns = dateFnsName(callee);
+            if (dateFns) {
               const pattern = node.arguments[1];
-              const machine = pattern && pattern.type === "Literal" && typeof pattern.value === "string" && MACHINE_PATTERN.test(pattern.value);
-              if (!machine) context.report({ node, messageId: "dateFns", data: { what: dateFnsLocals.get(callee.name) } });
+              const machine = pattern && pattern.type === "Literal" && typeof pattern.value === "string" && isMachinePattern(pattern.value);
+              if (!machine) context.report({ node, messageId: "dateFns", data: { what: dateFns } });
+            }
+            if (callee.type === "Identifier" && CLOCK_TEXT.has(callee.name)) {
+              const where = keptWhere(node);
+              if (where) context.report({ node, messageId: "kept", data: { what: callee.name, where } });
             }
             if (callee.type === "Identifier" && CLOCK_VALUES.has(callee.name) && shownByCall(node)) {
               context.report({ node, messageId: "clock", data: { what: callee.name } });
             }
+          },
+          TemplateLiteral(node) {
+            // `${date}` shown: the runtime's own English text of a date.
+            if (!shownByCall(node)) return;
+            for (const expression of node.expressions) {
+              if (isDate(expression)) context.report({ node: expression, messageId: "locale", data: { what: "`${date}`" } });
+            }
+          },
+          "Program:exit"(program) {
+            // The global Intl: an unresolved name, or the implicit global a TypeScript lib declares.
+            let scope = context.sourceCode.getScope(program);
+            while (scope.upper) scope = scope.upper;
+            const seen = new Set();
+            for (const ref of [...scope.through, ...(scope.set.get("Intl")?.references ?? [])]) {
+              // A type (`Intl.NumberFormat` as a parameter's type) formats nothing.
+              if (ref.isValueReference === false) continue;
+              if (ref.identifier.name === "Intl" && !seen.has(ref.identifier)) {
+                seen.add(ref.identifier);
+                intlUses.push(ref.identifier);
+              }
+            }
+            for (const use of intlUses) checkIntl(use);
           },
         };
       },
@@ -411,6 +562,7 @@ export default tseslint.config(
       "packages/ui/src/**/*.{ts,tsx}",
       "apps/desktop/src/**/*.{ts,tsx}",
       "apps/mobile/src/**/*.{ts,tsx}",
+      "packages/core/src/**/*.{ts,tsx}",
     ],
     ignores: [
       "**/*.test.{ts,tsx}",
@@ -418,10 +570,10 @@ export default tseslint.config(
       "packages/ui/src/lib/dateTimeFormat.ts",
       // PENDING — the mail and AI-conversation surfaces another branch is
       // rebuilding (phase B, B7); they move onto the formatter once it has
-      // landed, and this list goes. dateTimeFormatGuard.test.ts holds it.
+      // landed, and this list goes. dateTimeFormatGuard.test.ts holds it: what
+      // each waits for, how many places it has, which of them write.
       "apps/desktop/src/components/mail/MailView.tsx",
       "apps/desktop/src/components/ai/AiTabView.tsx",
-      "apps/mobile/src/screens/MailListScreen.tsx",
       "apps/mobile/src/screens/MailMessageScreen.tsx",
       "packages/ui/src/ai/AiConversation.tsx",
       "packages/ui/src/ai/aiSession.ts",

@@ -11,11 +11,17 @@ import { describe, expect, it } from "vitest";
  * the rule to what it must catch and to what it must leave alone, and keeps
  * its exceptions a short, reasoned list: every line that turns the rule off
  * says why after "--", and the list of such places is written down here, so a
- * new exception is a change a reviewer sees.
+ * new exception is a change a reviewer sees. It also holds the configuration
+ * (asked through ESLint itself, never read as text) and the files that wait
+ * for another branch.
+ *
+ * Every way round the rule the first review found (review c1-1, M-3) is a case
+ * below: caught, or a named gap with its reason (GAPS).
  */
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..", "..");
 const RULE = "plainva/date-time-through-formatter";
+const TREES = ["packages/ui/src", "apps/desktop/src", "apps/mobile/src", "packages/core/src"];
 
 /** Every place a date or time is formatted for something other than a person's eyes, with its number of lines. */
 const EXCEPTIONS: Record<string, { lines: number; why: string }> = {
@@ -25,6 +31,61 @@ const EXCEPTIONS: Record<string, { lines: number; why: string }> = {
   "packages/ui/src/ai/aiSituation.ts": { lines: 1, why: "the weekday the assistant is told, in English: text for the model, not for a person" },
   "packages/ui/src/mail/mailOut.ts": { lines: 2, why: "the quoted header of a reply or a forward: written into the outgoing mail" },
 };
+
+/**
+ * Surfaces another branch is rebuilding: exempt by name until it lands, then
+ * moved over. Each says what it waits for, how many places the rule finds in it
+ * today (a file that no longer needs the exemption, or gains a formatting of
+ * its own, turns this test red), and the places in it that WRITE and must
+ * become reasoned exceptions — not be moved onto the formatter — when it is
+ * resolved (review c1-1, M-4).
+ */
+const PENDING: Record<string, { waitsFor: string; findings: number; writes?: { line: string; why: string }[] }> = {
+  "apps/desktop/src/components/mail/MailView.tsx": {
+    waitsFor: "B7 (feature/b7-ai-conversation): the mail surfaces are being rebuilt",
+    findings: 3,
+    writes: [{ line: "toLocaleString(i18n.language)", why: "the quoted header of a reply: written into the outgoing mail" }],
+  },
+  "apps/desktop/src/components/ai/AiTabView.tsx": { waitsFor: "B7 (feature/b7-ai-conversation): the AI conversation is being rebuilt", findings: 1 },
+  "apps/mobile/src/screens/MailMessageScreen.tsx": {
+    waitsFor: "B7 (feature/b7-ai-conversation): the mail surfaces are being rebuilt",
+    findings: 1,
+    writes: [{ line: "toLocaleString(i18n.language)", why: "the quoted header of a reply: written into the outgoing mail" }],
+  },
+  "packages/ui/src/ai/AiConversation.tsx": { waitsFor: "B7 (feature/b7-ai-conversation): the AI conversation is being rebuilt", findings: 1 },
+  "packages/ui/src/ai/aiSession.ts": {
+    waitsFor: "B7 (feature/b7-ai-conversation): the AI session is being rebuilt",
+    findings: 1,
+    writes: [{ line: 'toLocaleDateString("en-US", { weekday: "long" })', why: "the weekday the assistant is told: text for the model, not for a person" }],
+  },
+  "packages/ui/src/ai/routineView.ts": { waitsFor: "B7 (feature/b7-ai-conversation): the AI routines are being rebuilt", findings: 6 },
+};
+
+/**
+ * Ways round the rule it does not follow, each with why. A gap is named, not
+ * hidden: the cases below hold that each is still not caught, so closing one
+ * means moving it to the caught cases.
+ */
+const GAPS: { name: string; file: string; code: string; why: string }[] = [
+  {
+    name: "a clock built by hand",
+    file: "apps/desktop/src/components/zzGuard.tsx",
+    code: `export const A = ({ d }: { d: Date }) => <span>{\`\${String(d.getHours()).padStart(2, "0")}:\${String(d.getMinutes()).padStart(2, "0")}\`}</span>;`,
+    why: "the same digits build the machine \"HH:mm\" every write path needs; the rule cannot tell the shown one from the written one",
+  },
+  {
+    name: "toISOString().slice shown",
+    file: "apps/desktop/src/components/zzGuard.tsx",
+    code: `export const A = ({ d }: { d: Date }) => <span>{d.toISOString().slice(11, 16)}</span>;`,
+    why: "an ISO cut is a machine value in every other place (day keys, file names); shown it is UTC, which a reviewer sees",
+  },
+  {
+    name: "an own function that formats with moment tokens",
+    file: "packages/ui/src/lib/zzGuard.ts",
+    code: `import { formatMoment } from "./momentFormat";\nexport const a = (d: Date) => formatMoment(d, "dddd, D. MMMM");`,
+    why: "momentFormat writes file names and templates; its own Intl lines are reasoned exceptions, and what a caller does with the text is beyond a lint rule",
+  },
+];
 
 /** The comments of a source file, from its syntax tree (never by a pattern over the text). */
 function commentsOf(path: string): { text: string; line: number }[] {
@@ -57,92 +118,212 @@ function directiveOf(comment: string): { kind: string; rules: string[]; reason: 
   return { kind: words[0]!, rules: words.slice(1).join(" ").split(",").map((r) => r.trim()).filter(Boolean), reason: rest.join("--").trim() };
 }
 
-/** Surfaces another branch is rebuilding (phase B, B7): exempt by name until it lands, then moved over. */
-const PENDING = [
-  "apps/desktop/src/components/mail/MailView.tsx",
-  "apps/desktop/src/components/ai/AiTabView.tsx",
-  "apps/mobile/src/screens/MailListScreen.tsx",
-  "apps/mobile/src/screens/MailMessageScreen.tsx",
-  "packages/ui/src/ai/AiConversation.tsx",
-  "packages/ui/src/ai/aiSession.ts",
-  "packages/ui/src/ai/routineView.ts",
-];
-
 function sources(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
     if (name === "node_modules" || name === "dist") continue;
     if (statSync(path).isDirectory()) sources(path, out);
-    else if (/\.(ts|tsx)$/.test(name) && !/\.(test|spec)\.tsx?$/.test(name)) out.push(path);
+    else if (/\.(ts|tsx)$/.test(name) && !/\.(test|spec)\.tsx?$/.test(name) && !name.endsWith(".d.ts")) out.push(path);
   }
   return out;
 }
 
-function ruleOf(configs: Linter.Config[]) {
-  for (const config of configs) {
-    const rule = config.plugins?.plainva?.rules?.["date-time-through-formatter"];
-    if (rule) return rule;
+const configs = async () => (await import(/* @vite-ignore */ resolve(root, "eslint.config.mjs"))).default as Linter.Config[];
+
+async function plugin() {
+  for (const config of await configs()) {
+    if (config.plugins?.plainva?.rules?.["date-time-through-formatter"]) return config.plugins.plainva;
   }
   throw new Error("the rule is not in eslint.config.mjs");
 }
 
-async function lint(code: string, file = "packages/ui/src/sample.tsx"): Promise<string[]> {
-  const configs = (await import(/* @vite-ignore */ resolve(root, "eslint.config.mjs"))).default as Linter.Config[];
+// A TypeScript program over files that exist only here: the rule is typed (a
+// Date's toLocaleString from a number's, a re-export of date-fns), and a typed
+// lint needs a program. The library and package files are read once.
+const realFiles = new Map<string, ts.SourceFile | undefined>();
+const OPTIONS: ts.CompilerOptions = {
+  target: ts.ScriptTarget.ES2022,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  jsx: ts.JsxEmit.ReactJSX,
+  strict: true,
+  noEmit: true,
+  skipLibCheck: true,
+  lib: ["lib.es2023.d.ts", "lib.dom.d.ts"],
+  types: [],
+};
+function programOver(files: Record<string, string>): ts.Program {
+  const host = ts.createCompilerHost(OPTIONS, true);
+  const read = host.getSourceFile.bind(host);
+  host.getSourceFile = (name, language, onError) => {
+    if (name in files) return ts.createSourceFile(name, files[name]!, language, true, name.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    if (!realFiles.has(name)) realFiles.set(name, read(name, language, onError));
+    return realFiles.get(name);
+  };
+  const exists = host.fileExists.bind(host);
+  host.fileExists = (name) => name in files || exists(name);
+  const readFile = host.readFile.bind(host);
+  host.readFile = (name) => files[name] ?? readFile(name);
+  return ts.createProgram(Object.keys(files), OPTIONS, host);
+}
+
+/** The rule's findings on `code` as the file `file`, typed; `more` are other files it may import. */
+async function lint(code: string, file = "packages/ui/src/sample.tsx", more: Record<string, string> = {}): Promise<string[]> {
+  const path = resolve(root, file);
+  const files = { [path]: code, ...Object.fromEntries(Object.entries(more).map(([rel, text]) => [resolve(root, rel), text])) };
   const eslint = new ESLint({
     cwd: root,
     overrideConfigFile: true,
     overrideConfig: [
-      ...[(await import("typescript-eslint")).default.configs.base].flat() as Linter.Config[],
-      { files: ["**/*.{ts,tsx}"], languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } }, plugins: { plainva: { rules: { "date-time-through-formatter": ruleOf(configs) } } }, rules: { [RULE]: "error" } },
+      ...([(await import("typescript-eslint")).default.configs.base].flat() as Linter.Config[]),
+      {
+        files: ["**/*.{ts,tsx}"],
+        languageOptions: { parserOptions: { ecmaFeatures: { jsx: true }, programs: [programOver(files)] } },
+        plugins: { plainva: await plugin() },
+        rules: { [RULE]: "error" },
+      },
     ],
   });
-  const [result] = await eslint.lintText(code, { filePath: resolve(root, file) });
-  return result!.messages.map((m) => m.ruleId ?? m.message);
+  const [result] = await eslint.lintText(code, { filePath: path });
+  return result!.messages.map((m) => m.ruleId ?? `FATAL ${m.message}`);
 }
 
+const caught = [RULE];
+
 describe("date/time formatter guard", () => {
-  it("is switched on for both shells and the shared UI, and off only for the formatter itself", () => {
-    const config = readFileSync(resolve(root, "eslint.config.mjs"), "utf8");
-    const block = config.slice(config.indexOf("PENDING — the mail") - 900, config.indexOf('"plainva/date-time-through-formatter": "error"'));
-    for (const glob of ["packages/ui/src/**/*.{ts,tsx}", "apps/desktop/src/**/*.{ts,tsx}", "apps/mobile/src/**/*.{ts,tsx}"]) expect(block).toContain(glob);
-    expect(block).toContain('"packages/ui/src/lib/dateTimeFormat.ts"');
-    const ignored = [...block.matchAll(/^\s+"((?:apps|packages)\/[^"*]+\.tsx?)",$/gm)].map((m) => m[1]);
-    expect(ignored.sort()).toEqual(["packages/ui/src/lib/dateTimeFormat.ts", ...PENDING].sort());
-  });
+  it("is on for every source file of both shells, the shared UI and the core — asked of ESLint, so a later block that turns it off is seen", async () => {
+    const eslint = new ESLint({ cwd: root });
+    const off: string[] = [];
+    let on = 0;
+    for (const base of TREES) {
+      for (const file of sources(resolve(root, base))) {
+        const rel = relative(root, file).replace(/\\/g, "/");
+        const config = (await eslint.calculateConfigForFile(file)) as Linter.Config | undefined;
+        const severity = config?.rules?.[RULE];
+        const level = Array.isArray(severity) ? severity[0] : severity;
+        if (level === 2 || level === "error") on++;
+        else off.push(rel);
+      }
+    }
+    expect(off.sort()).toEqual(["packages/ui/src/lib/dateTimeFormat.ts", ...Object.keys(PENDING)].sort());
+    expect(on).toBeGreaterThan(1000);
+  }, 120_000);
 
   it("finds a formatting of one's own", async () => {
-    expect(await lint(`export const a = new Intl.DateTimeFormat("de", { hour: "2-digit" }).format(new Date(0));`)).toEqual([RULE]);
-    expect(await lint(`export const a = Intl.DateTimeFormat("de").format(0);`)).toEqual([RULE]);
-    expect(await lint(`export const a = new Intl.RelativeTimeFormat("de").format(-1, "day");`)).toEqual([RULE]);
-    expect(await lint(`export const a = (d: Date) => d.toLocaleDateString();`)).toEqual([RULE]);
-    expect(await lint(`export const a = (d: Date) => d.toLocaleTimeString("en", { hour: "numeric" });`)).toEqual([RULE]);
-    expect(await lint(`export const a = new Date(0).toLocaleString();`)).toEqual([RULE]);
-    expect(await lint(`import { format } from "date-fns";\nexport const a = (d: Date) => format(d, "EEEE, d. MMMM");`)).toEqual([RULE]);
-    expect(await lint(`import { format as f } from "date-fns";\nexport const a = (d: Date, p: string) => f(d, p);`)).toEqual([RULE]);
-    expect(await lint(`import { minutesToTime } from "@plainva/ui";\nexport const A = ({ m }: { m: number }) => <span>{minutesToTime(m)}</span>;`)).toEqual([RULE]);
-    expect(await lint(`import { minutesToHHMM } from "@plainva/ui";\nexport const a = (t: (k: string, o: object) => string, m: number) => t("pim.dueAt", { time: minutesToHHMM(m) });`)).toEqual([RULE]);
+    expect(await lint(`export const a = new Intl.DateTimeFormat("de", { hour: "2-digit" }).format(new Date(0));`)).toEqual(caught);
+    expect(await lint(`export const a = Intl.DateTimeFormat("de").format(0);`)).toEqual(caught);
+    expect(await lint(`export const a = new Intl.RelativeTimeFormat("de").format(-1, "day");`)).toEqual(caught);
+    expect(await lint(`export const a = (d: Date) => d.toLocaleDateString();`)).toEqual(caught);
+    expect(await lint(`export const a = (d: Date) => d.toLocaleTimeString("en", { hour: "numeric" });`)).toEqual(caught);
+    expect(await lint(`export const a = new Date(0).toLocaleString();`)).toEqual(caught);
+    expect(await lint(`import { format } from "date-fns";\nexport const a = (d: Date) => format(d, "EEEE, d. MMMM");`)).toEqual(caught);
+    expect(await lint(`import { format as f } from "date-fns";\nexport const a = (d: Date, p: string) => f(d, p);`)).toEqual(caught);
+    expect(await lint(`import { minutesToTime } from "@plainva/ui";\nexport const A = ({ m }: { m: number }) => <span>{minutesToTime(m)}</span>;`)).toEqual(caught);
+    expect(await lint(`import { minutesToHHMM } from "@plainva/ui";\nexport const a = (t: (k: string, o: object) => string, m: number) => t("pim.dueAt", { time: minutesToHHMM(m) });`)).toEqual(caught);
+  });
+
+  // Review c1-1, M-3: every way round the first rule, each a case.
+  const BYPASSES: [string, string, string][] = [
+    ["Intl via variable", "packages/ui/src/lib/zzGuard.ts", `const DTF = Intl.DateTimeFormat;\nexport const a = new DTF("de", { hour: "2-digit" }).format(new Date(0));`],
+    ["Intl destructured", "packages/ui/src/lib/zzGuard.ts", `const { DateTimeFormat } = Intl;\nexport const a = new DateTimeFormat("de").format(new Date(0));`],
+    ["Intl alias object", "packages/ui/src/lib/zzGuard.ts", `const I = Intl;\nexport const a = new I.DateTimeFormat("de").format(new Date(0));`],
+    ["Intl computed", "packages/ui/src/lib/zzGuard.ts", `export const a = new Intl["DateTimeFormat"]("de").format(new Date(0));`],
+    ["globalThis.Intl", "packages/ui/src/lib/zzGuard.ts", `export const a = new globalThis.Intl.DateTimeFormat("de").format(new Date(0));`],
+    ["Intl.DateTimeFormat.call", "packages/ui/src/lib/zzGuard.ts", `export const a = Intl.DateTimeFormat.call(null, "de").format(new Date(0));`],
+    ["RelativeTimeFormat via var", "packages/ui/src/lib/zzGuard.ts", `const R = Intl.RelativeTimeFormat;\nexport const a = new R("de").format(-1, "day");`],
+    ["formatToParts on own DTF via var", "apps/desktop/src/zzGuard.ts", `const make = Intl.DateTimeFormat;\nexport const a = make("en", { hour: "numeric" }).formatToParts(new Date(0));`],
+    ["toLocaleString on any", "apps/mobile/src/zzGuard.ts", `export const a = (d: any) => d.toLocaleString();`],
+    ["toLocaleString on Date|number", "apps/mobile/src/zzGuard.ts", `export const a = (d: Date | number) => d.toLocaleString();`],
+    ["toLocaleString on unknown cast", "apps/mobile/src/zzGuard.ts", `export const a = (d: unknown) => (d as { toLocaleString(): string }).toLocaleString();`],
+    ["Date.prototype.toLocaleString.call", "apps/mobile/src/zzGuard.ts", `export const a = (d: Date) => Date.prototype.toLocaleString.call(d);`],
+    ["toLocaleDateString.call", "apps/mobile/src/zzGuard.ts", `export const a = (d: Date) => Date.prototype.toLocaleDateString.call(d, "de");`],
+    ["toLocaleTimeString via bracket", "apps/mobile/src/zzGuard.ts", `export const a = (d: Date) => d["toLocaleTimeString"]("de");`],
+    ["toLocaleTimeString via var", "apps/mobile/src/zzGuard.ts", `export const a = (d: Date) => { const f = d.toLocaleTimeString; return f.call(d); };`],
+    ["toDateString shown", "apps/desktop/src/components/zzGuard.tsx", `export const A = ({ d }: { d: Date }) => <span>{d.toDateString()}</span>;`],
+    ["toUTCString shown", "apps/desktop/src/components/zzGuard.tsx", `export const A = ({ d }: { d: Date }) => <span>{d.toUTCString()}</span>;`],
+    ["toTimeString shown", "apps/desktop/src/components/zzGuard.tsx", `export const A = ({ d }: { d: Date }) => <span>{d.toTimeString()}</span>;`],
+    ["String(date) shown", "apps/desktop/src/components/zzGuard.tsx", `export const A = ({ d }: { d: Date }) => <span>{String(d)}</span>;`],
+    ["template literal date in t()", "packages/ui/src/components/zzGuard.tsx", `export const a = (t: (k: string, o: object) => string, d: Date) => t("x", { when: \`\${d}\` });`],
+    ["date-fns format MMM (letters)", "packages/ui/src/lib/zzGuard.ts", `import { format } from "date-fns";\nexport const a = (d: Date) => format(d, "d MMM yyyy");`],
+    ["date-fns format hh:mm (12 hours)", "packages/ui/src/lib/zzGuard.ts", `import { format } from "date-fns";\nexport const a = (d: Date) => format(d, "hh:mm");`],
+    ["date-fns namespace", "packages/ui/src/lib/zzGuard.ts", `import * as dfns from "date-fns";\nexport const a = (d: Date) => dfns.format(d, "EEEE, d. MMMM");`],
+    ["date-fns subpath", "packages/ui/src/lib/zzGuard.ts", `import { format } from "date-fns/format";\nexport const a = (d: Date) => format(d, "EEEE");`],
+    ["minutesToTime shown via variable", "apps/desktop/src/components/zzGuard.tsx", `import { minutesToTime } from "@plainva/ui";\nexport const A = ({ m }: { m: number }) => { const s = minutesToTime(m); return <span>{s}</span>; };`],
+    ["minutesToTime in data-tip", "apps/desktop/src/components/zzGuard.tsx", `import { minutesToTime } from "@plainva/ui";\nexport const A = ({ m }: { m: number }) => <span data-tip={minutesToTime(m)} />;`],
+    ["minutesToTime in aria-label", "apps/desktop/src/components/zzGuard.tsx", `import { minutesToTime } from "@plainva/ui";\nexport const A = ({ m }: { m: number }) => <span aria-label={minutesToTime(m)} />;`],
+    ["minutesToTime in title", "apps/desktop/src/components/zzGuard.tsx", `import { minutesToTime } from "@plainva/ui";\nexport const A = ({ m }: { m: number }) => <span title={minutesToTime(m)} />;`],
+    ["minutesToTime in i18n.t", "apps/desktop/src/components/zzGuard.tsx", `import { minutesToTime } from "@plainva/ui";\nimport i18n from "i18next";\nexport const a = (m: number) => i18n.t("x", { time: minutesToTime(m) });`],
+    ["in packages/core", "packages/core/src/zzGuard.ts", `export const a = new Intl.DateTimeFormat("de").format(new Date(0));`],
+  ];
+  for (const [name, file, code] of BYPASSES) {
+    it(`catches: ${name}`, async () => {
+      expect(await lint(code, file)).toContain(RULE);
+    });
+  }
+
+  it("catches a re-export of date-fns of one's own", async () => {
+    const reexport = { "packages/ui/src/lib/zzDates.ts": `export { format as showDate } from "date-fns";` };
+    expect(await lint(`import { showDate } from "./zzDates";\nexport const a = (d: Date) => showDate(d, "EEEE");`, "packages/ui/src/lib/zzGuard.ts", reexport)).toEqual(caught);
+  });
+
+  for (const gap of GAPS) {
+    it(`a named gap, still open: ${gap.name}`, async () => {
+      expect(gap.why.length).toBeGreaterThan(40);
+      expect(await lint(gap.code, gap.file)).toEqual([]);
+    });
+  }
+
+  it("finds a clock time that is kept past the drawing (review c1-1, M-1)", async () => {
+    const head = `import { useEffect, useMemo, useState } from "react";\nimport { formatTime, formatEventWhen, useDateTimeFormat } from "@plainva/ui";\n`;
+    // In a memo or an effect without the hour cycle among its dependencies.
+    expect(await lint(`${head}export const A = ({ at, lang }: { at: number; lang: string }) => { const s = useMemo(() => formatTime(at, { language: lang }), [at, lang]); return <span>{s}</span>; };`)).toEqual(caught);
+    expect(await lint(`${head}export const A = ({ e, lang }: { e: never; lang: string }) => { const s = useMemo(() => formatEventWhen(e, lang), [e, lang]); return <span>{s}</span>; };`)).toEqual(caught);
+    expect(await lint(`${head}export const A = ({ rows, lang }: { rows: number[]; lang: string }) => { const [s, set] = useState<string[]>([]); useEffect(() => { set(rows.map((r) => formatTime(r, { language: lang }))); }, [rows, lang]); return <span>{s}</span>; };`)).toEqual(caught);
+    // A setter or a map holds the text.
+    expect(await lint(`${head}export const A = ({ lang }: { lang: string }) => { const [s, setS] = useState(""); return <button onClick={() => setS(formatTime(Date.now(), { language: lang }))}>{s}</button>; };`)).toEqual(caught);
+    expect(await lint(`${head}const seen = new Map<string, string>();\nexport const note = (k: string, lang: string) => { seen.set(k, formatTime(Date.now(), { language: lang })); };`)).toEqual(caught);
+    expect(await lint(`${head}export const A = ({ lang }: { lang: string }) => { const [s] = useState(() => formatTime(Date.now(), { language: lang })); return <span>{s}</span>; };`)).toEqual(caught);
+    // Left alone: the hour cycle among the dependencies, a function the memo hands out (it formats when called), a toast, drawing.
+    expect(await lint(`${head}export const A = ({ at, lang }: { at: number; lang: string }) => { const { hourCycle } = useDateTimeFormat(); const s = useMemo(() => formatTime(at, { language: lang }), [at, lang, hourCycle]); return <span>{s}</span>; };`), `${head}export const A = ({ at, lang }: { at: number; lang: string }) => { const { hourCycle } = useDateTimeFormat(); const s = useMemo(() => formatTime(at, { language: lang }), [at, lang, hourCycle]); return <span>{s}</span>; };`).toEqual([]);
+    expect(await lint(`${head}export const A = ({ at, lang }: { at: number; lang: string }) => { const f = useMemo(() => ({ format: (x: number) => formatTime(x, { language: lang }) }), [lang]); return <span>{f.format(at)}</span>; };`), `${head}export const A = ({ at, lang }: { at: number; lang: string }) => { const f = useMemo(() => ({ format: (x: number) => formatTime(x, { language: lang }) }), [lang]); return <span>{f.format(at)}</span>; };`).toEqual([]);
+    expect(await lint(`${head}declare const toast: { info(text: string): void };\nexport const A = ({ lang }: { lang: string }) => { useEffect(() => { toast.info(formatTime(Date.now(), { language: lang })); }, [lang]); return null; };`), `${head}declare const toast: { info(text: string): void };\nexport const A = ({ lang }: { lang: string }) => { useEffect(() => { toast.info(formatTime(Date.now(), { language: lang })); }, [lang]); return null; };`).toEqual([]);
+    expect(await lint(`${head}export const A = ({ at, lang }: { at: number; lang: string }) => <span>{formatTime(at, { language: lang })}</span>;`), `${head}export const A = ({ at, lang }: { at: number; lang: string }) => <span>{formatTime(at, { language: lang })}</span>;`).toEqual([]);
   });
 
   it("leaves machine values and the runtime's own questions alone", async () => {
-    expect(await lint(`export const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;`)).toEqual([]);
-    expect(await lint(`export const zone = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions();`)).toEqual([]);
-    expect(await lint(`import { format } from "date-fns";\nexport const a = (d: Date) => format(d, "yyyy-MM-dd");`)).toEqual([]);
-    expect(await lint(`import { format } from "date-fns";\nexport const a = (d: Date) => format(d, "HH:mm");`)).toEqual([]);
-    expect(await lint(`import { minutesToTime } from "@plainva/ui";\nexport const value = (m: number) => ({ startTime: minutesToTime(m) });`)).toEqual([]);
+    expect(await lint(`export const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;`), `export const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;`).toEqual([]);
+    expect(await lint(`export const zone = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions();`), `export const zone = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions();`).toEqual([]);
+    expect(await lint(`export const known = Intl.DateTimeFormat.supportedLocalesOf(["de"]);`), `export const known = Intl.DateTimeFormat.supportedLocalesOf(["de"]);`).toEqual([]);
+    expect(await lint(`export const n = new Intl.NumberFormat("de").format(3);`), `export const n = new Intl.NumberFormat("de").format(3);`).toEqual([]);
+    expect(await lint(`export const L = (Intl as unknown as { ListFormat?: unknown }).ListFormat;`), `export const L = (Intl as unknown as { ListFormat?: unknown }).ListFormat;`).toEqual([]);
+    expect(await lint(`export const f = (n: Intl.NumberFormat) => n.format(1);`), `export const f = (n: Intl.NumberFormat) => n.format(1);`).toEqual([]);
+    expect(await lint(`import { format } from "date-fns";\nexport const a = (d: Date) => format(d, "yyyy-MM-dd");`), `import { format } from "date-fns";\nexport const a = (d: Date) => format(d, "yyyy-MM-dd");`).toEqual([]);
+    expect(await lint(`import { format } from "date-fns";\nexport const a = (d: Date) => format(d, "HH:mm");`), `import { format } from "date-fns";\nexport const a = (d: Date) => format(d, "HH:mm");`).toEqual([]);
+    expect(await lint(`import { minutesToTime } from "@plainva/ui";\nexport const value = (m: number) => ({ startTime: minutesToTime(m) });`), `import { minutesToTime } from "@plainva/ui";\nexport const value = (m: number) => ({ startTime: minutesToTime(m) });`).toEqual([]);
     // A machine "HH:mm" handed to a prop (a time input's start value) is no shown text.
-    expect(await lint(`import { minutesToTime } from "@plainva/ui";\nexport const A = ({ m }: { m: number }) => <input type="time" defaultValue={minutesToTime(m)} />;`)).toEqual([]);
-    expect(await lint(`export const a = (n: number) => n.toLocaleString("de");`)).toEqual([]);
-    expect(await lint(`export const a = (d: Date) => d.toISOString();`)).toEqual([]);
+    expect(await lint(`import { minutesToTime } from "@plainva/ui";\nexport const A = ({ m }: { m: number }) => <input type="time" defaultValue={minutesToTime(m)} />;`), `import { minutesToTime } from "@plainva/ui";\nexport const A = ({ m }: { m: number }) => <input type="time" defaultValue={minutesToTime(m)} />;`).toEqual([]);
+    expect(await lint(`export const a = (n: number) => n.toLocaleString("de");`), `export const a = (n: number) => n.toLocaleString("de");`).toEqual([]);
+    expect(await lint(`export const a = (n: bigint) => n.toLocaleString("de");`), `export const a = (n: bigint) => n.toLocaleString("de");`).toEqual([]);
+    expect(await lint(`export const a = (d: Date) => d.toISOString();`), `export const a = (d: Date) => d.toISOString();`).toEqual([]);
+    // Compared or written, a Date's own text is a machine value.
+    expect(await lint(`export const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();`), `export const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();`).toEqual([]);
+    expect(await lint(`export const header = (d: Date) => \`Date: \${d.toUTCString()}\`;`), `export const header = (d: Date) => \`Date: \${d.toUTCString()}\`;`).toEqual([]);
+    expect(await lint(`export const key = (d: Date) => String(d);`), `export const key = (d: Date) => String(d);`).toEqual([]);
   });
 
-  it("allows an exception only with its reason, and only where this list names it", () => {
+  it("allows an exception only with its reason and its rule's name, and only where this list names it", () => {
     const found = new Map<string, number>();
-    for (const base of ["packages/ui/src", "apps/desktop/src", "apps/mobile/src"]) {
+    for (const base of TREES) {
       for (const file of sources(resolve(root, base))) {
+        const rel = relative(root, file).replace(/\\/g, "/");
         for (const comment of commentsOf(file)) {
           const directive = directiveOf(comment.text);
-          if (!directive || !directive.rules.includes(RULE)) continue;
-          const rel = relative(root, file).replace(/\\/g, "/");
+          if (!directive) continue;
+          // An inline configuration comment may set the rule's level for the whole file.
+          expect(directive.kind === "eslint" && comment.text.includes(RULE), `${rel}:${comment.line} configures the rule in a comment`).toBe(false);
+          // A switch-off without a rule's name turns every rule off, this one too (review c1-1, B8c).
+          expect(directive.kind === "eslint" || directive.rules.length > 0, `${rel}:${comment.line} turns every rule off`).toBe(true);
+          if (!directive.rules.includes(RULE)) continue;
           expect(directive.kind, `${rel}:${comment.line} turns the rule off for more than one line`).toBe("eslint-disable-next-line");
           expect(directive.reason.length, `${rel}:${comment.line} turns the rule off without a reason`).toBeGreaterThanOrEqual(20);
           found.set(rel, (found.get(rel) ?? 0) + 1);
@@ -154,9 +335,39 @@ describe("date/time formatter guard", () => {
     expect([...found.values()].reduce((a, b) => a + b, 0)).toBe(7);
   });
 
+  it("holds each waiting file to what it waits for: its findings counted, its writing places named", async () => {
+    // The repository's own configuration, with the rule switched on for the waiting files.
+    const own = await configs();
+    const eslint = new ESLint({
+      cwd: root,
+      overrideConfigFile: true,
+      overrideConfig: [
+        ...own,
+        {
+          files: Object.keys(PENDING),
+          languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: root } },
+          plugins: { plainva: await plugin() },
+          rules: { [RULE]: "error" },
+        },
+      ],
+    });
+    for (const [file, wait] of Object.entries(PENDING)) {
+      expect(wait.waitsFor.length, file).toBeGreaterThan(20);
+      const [result] = await eslint.lintFiles([resolve(root, file)]);
+      const lines = result!.messages.filter((m) => m.ruleId === RULE).map((m) => m.line);
+      expect(lines.length, `${file}: findings of the rule (the exemption is still needed, nothing new came)`).toBe(wait.findings);
+      const text = readFileSync(resolve(root, file), "utf8").split("\n");
+      for (const write of wait.writes ?? []) {
+        expect(write.why.length).toBeGreaterThan(20);
+        expect(lines.some((line) => text[line - 1]!.includes(write.line)), `${file}: the writing place "${write.line}" is among the findings`).toBe(true);
+      }
+    }
+  }, 300_000);
+
   it("reads a directive and its reason from a comment", () => {
     expect(directiveOf(`// eslint-disable-next-line ${RULE} -- written into a file name`)).toEqual({ kind: "eslint-disable-next-line", rules: [RULE], reason: "written into a file name" });
     expect(directiveOf(`/* eslint-disable ${RULE}, no-console */`)).toEqual({ kind: "eslint-disable", rules: [RULE, "no-console"], reason: "" });
+    expect(directiveOf("// eslint-disable-next-line")).toEqual({ kind: "eslint-disable-next-line", rules: [], reason: "" });
     expect(directiveOf("// an ordinary remark")).toBeNull();
   });
 });
