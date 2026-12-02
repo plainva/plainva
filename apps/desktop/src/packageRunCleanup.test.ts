@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -91,12 +91,14 @@ describe.skipIf(!linux)("package-start-linux.sh: ending one start", () => {
     const dir = mkdtempSync(join(tmpdir(), "package-start-"));
     let grandchild = 0;
     try {
-      // A stand-in for the app: a process named plainva-desktop (sleep under
-      // that name) whose parent shell left a helper behind, as WebKitGTK's web
-      // and network processes are.
-      copyFileSync("/bin/sleep", join(dir, "plainva-desktop"));
+      // A stand-in for the app: a process named plainva-desktop whose parent
+      // shell left a helper behind, as WebKitGTK's web and network processes
+      // are. A script started through its own #! line (not env) runs under
+      // its file name; a copy of sleep does not do on every runner (a
+      // multi-call coreutils refuses an unknown name).
+      writeFileSync(join(dir, "plainva-desktop"), "#!/bin/bash\nwhile :; do sleep 1; done\n");
       chmodSync(join(dir, "plainva-desktop"), 0o755);
-      writeFileSync(join(dir, "start.sh"), `#!/usr/bin/env bash\nsleep 300 &\necho $! >"${dir}/grandchild"\nexec "${dir}/plainva-desktop" 300\n`);
+      writeFileSync(join(dir, "start.sh"), `#!/usr/bin/env bash\nsleep 300 &\necho $! >"${dir}/grandchild"\nexec "${dir}/plainva-desktop"\n`);
       chmodSync(join(dir, "start.sh"), 0o755);
       const result = spawnSync("bash", [join(scripts, "package-start-linux.sh"), "stand-in", join(dir, "output.log"), join(dir, "start.sh")], {
         // No X server: there is never a window, so the start fails after the wait.
