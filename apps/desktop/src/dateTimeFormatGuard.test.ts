@@ -283,6 +283,8 @@ describe("date/time formatter guard", () => {
     ["Reflect.get on a date", "apps/mobile/src/zzGuard.ts", `export const a = (d: Date) => (Reflect.get(d, "toLocaleString") as () => string).call(d);`],
     ["Reflect.get with a key the rule cannot read", "apps/mobile/src/zzGuard.ts", `export const a = (d: Date, k: string) => Reflect.get(d, k);`],
     ["the global object with a key the rule cannot read", "packages/ui/src/lib/zzGuard.ts", `export const a = (globalThis as unknown as Record<string, unknown>)["In" + "tl"];`],
+    ["the global object with Intl in a constant", "packages/ui/src/lib/zzGuard.ts", `const K = "Intl";\nexport const a = new (globalThis as unknown as Record<string, typeof Intl>)[K]!.DateTimeFormat("de").format(0);`],
+    ["a date's method in a constant", "apps/mobile/src/zzGuard.ts", `const M = "toLocaleTimeString";\nexport const a = (d: Date) => d[M]();`],
     ["Function(\"return Intl\")", "packages/ui/src/lib/zzGuard.ts", `export const a = Function("return Intl")();`],
     ["new Function with toLocale", "packages/ui/src/lib/zzGuard.ts", `export const a = new Function("d", "return d.toLocaleString()");`],
   ];
@@ -332,7 +334,6 @@ describe("date/time formatter guard", () => {
     ["a list outside every function", `const kept: string[] = [];\nexport const A = ({ at, lang }: { at: number; lang: string }) => { kept.push(formatTime(at, { language: lang })); return null; };`],
     ["a new map", `export const A = ({ at, lang }: { at: number; lang: string }) => { const m = new Map([["k", formatTime(at, { language: lang })]]); return <span>{m.get("k")}</span>; };`],
     ["a context's value", `const Ctx = createContext("");\nexport const A = ({ at, lang }: { at: number; lang: string }) => <Ctx.Provider value={formatTime(at, { language: lang })}>{null}</Ctx.Provider>;`],
-    ["in a callback without the cycle", `export const A = ({ at, lang }: { at: number; lang: string }) => { const f = useCallback(() => formatTime(at, { language: lang }), [at, lang]); return <span>{f()}</span>; };`],
   ];
   const keptHead = `import { createContext, useCallback, useMemo, useReducer, useRef, useState } from "react";\nimport { formatTime, useDateTimeFormat } from "@plainva/ui";\n`;
   for (const [name, code] of KEPT) {
@@ -348,6 +349,10 @@ describe("date/time formatter guard", () => {
       `export const A = ({ at }: { at: number }) => { const { time } = useDateTimeFormat(); const s = useMemo(() => time(at), [at, time]); return <span>{s}</span>; };`,
       `export const A = ({ at, lang }: { at: number; lang: string }) => { const { hourCycle } = useDateTimeFormat(); const s = useMemo(() => formatTime(at, { language: lang }), [at, lang, hourCycle]); return <span>{s}</span>; };`,
       `export const A = ({ at }: { at: number }) => { const fmt = useDateTimeFormat(); return <span>{fmt.time(at)}</span>; };`,
+      // A callback formats when it is called, while drawing.
+      `export const A = ({ at, lang }: { at: number; lang: string }) => { const f = useCallback(() => formatTime(at, { language: lang }), [lang]); return <span>{f()}</span>; };`,
+      // A key of one's own in a constant on the global object (a test bridge) is no Intl.
+      `const KEY = "__plainvaBridge";\nexport const b = (globalThis as Record<string, unknown>)[KEY];`,
     ];
     for (const code of cases) expect(await lint(`${keptHead}${code}`), code).toEqual([]);
     const head = `import { useEffect, useMemo, useState } from "react";\nimport { formatTime, formatEventWhen, useDateTimeFormat } from "@plainva/ui";\n`;

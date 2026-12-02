@@ -117,6 +117,8 @@ const plainvaPlugin = {
           if (!member.computed && member.property.type === "Identifier") return member.property.name;
           if (member.computed && member.property.type === "Literal" && typeof member.property.value === "string") return member.property.value;
           if (member.computed && member.property.type === "TemplateLiteral" && member.property.expressions.length === 0) return member.property.quasis[0].value.cooked;
+          // A key held in a constant reads as its text.
+          if (member.computed && member.property.type === "Identifier") return constantKey(member.property);
           return null;
         };
         // Attributes whose text a person reads or hears: a tooltip, a title, what a screen reader says.
@@ -157,6 +159,16 @@ const plainvaPlugin = {
           let inner = n;
           while (["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion"].includes(inner.type)) inner = inner.expression;
           return inner;
+        };
+        // A key held in a constant (`const KEY = "x"; o[KEY]`): its text, or null where the rule cannot read it.
+        const constantKey = (key) => {
+          if (key.type !== "Identifier") return null;
+          const declarator = declaratorOf(variableOf(key));
+          if (!declarator || declarator.parent?.kind !== "const" || declarator.id.type !== "Identifier") return null;
+          const init = declarator.init;
+          if (init?.type === "Literal" && typeof init.value === "string") return init.value;
+          if (init?.type === "TemplateLiteral" && init.expressions.length === 0) return init.quasis[0].value.cooked;
+          return null;
         };
         // A string of code (`Function("return Intl")`) that names Intl or a date's own text.
         const stringMentionsDates = (call) =>
@@ -270,7 +282,7 @@ const plainvaPlugin = {
               const call = p.parent;
               if (call && call.type === "CallExpression" && call.arguments[0] === p) {
                 const hook = hookOf(call);
-                if (hook === "useMemo" || hook === "useEffect" || hook === "useLayoutEffect" || hook === "useCallback") return depsNameTheCycle(call, follows) ? null : `in ${hook} without hourCycle`;
+                if (hook === "useMemo" || hook === "useEffect" || hook === "useLayoutEffect") return depsNameTheCycle(call, follows) ? null : `in ${hook} without hourCycle`;
                 if (hook === "useState") return "a state's first value";
                 if (hook === "useReducer") return "a reducer's first value";
               }
