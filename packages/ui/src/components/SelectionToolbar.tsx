@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { EditorView } from "@codemirror/view";
 import { ICON } from "../lib/iconSizes";
 import { toggleInlineMark } from "./editorTouchCommands";
-import { placeFloatingPanel, visibleFloatingBounds, type FloatingAnchor } from "./ui/floatingPlacement";
+import { placeFloatingPanel, visibleFloatingBounds, withoutDockedBars, type FloatingAnchor } from "./ui/floatingPlacement";
 
 export type FormatAction = "bold" | "italic" | "strike" | "code" | "highlight" | "link";
 
@@ -38,7 +38,8 @@ export function SelectionToolbarSurface({ x, y, above, getAnchor, compactLabels 
       if (!anchor) { el.style.visibility = "hidden"; return; }
       const styles = getComputedStyle(el);
       const inset = (edge: string) => parseFloat(styles.getPropertyValue(`--selection-safe-${edge}`)) || 0;
-      const bounds = visibleFloatingBounds(window, { left: inset("left"), right: inset("right"), top: inset("top"), bottom: inset("bottom") });
+      // Never over a bar docked at the bottom (GitHub issue 118, G1).
+      const bounds = withoutDockedBars(document, visibleFloatingBounds(window, { left: inset("left"), right: inset("right"), top: inset("top"), bottom: inset("bottom") }));
       const available = Math.max(0, bounds.right - bounds.left);
       el.style.maxWidth = `${available}px`;
       el.style.maxHeight = `${Math.max(0, bounds.bottom - bounds.top)}px`;
