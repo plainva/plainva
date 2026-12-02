@@ -78,7 +78,7 @@ describe.skipIf(!linux)("appimage-distros.sh: preparing a distribution", () => {
   it("tries a package source again and passes once it answers", () => {
     const { status, log, tries } = run([`Flaky|img-flaky|${flaky}|${ok}`]);
     expect(tries).toBe("3");
-    expect(log).toContain("::warning::Flaky: reading the package sources and installing the base packages failed (attempt 1 of 4)");
+    expect(log).toContain("::warning::Flaky: reading the package sources and installing the base packages failed (attempt 1 of 3)");
     expect(log).not.toContain("::error::");
     expect(status).toBe(0);
   }, 60_000);
@@ -97,9 +97,9 @@ describe.skipIf(!linux)("appimage-distros.sh: preparing a distribution", () => {
         writeFileSync(join(fake, "probe-fails-img-broken"), "");
       },
     );
-    expect(log).toContain("::error::could not prepare Down: reading the package sources and installing the base packages failed 4 times");
-    expect(log).toContain("::error::could not prepare Gone: its image img-gone could not be pulled (4 attempts)");
-    expect(log).toContain("::error::could not prepare No dictionary source: installing the dictionary failed 4 times");
+    expect(log).toContain("::error::could not prepare Down: reading the package sources and installing the base packages failed 3 times (its package source did not answer or refused)");
+    expect(log).toContain("::error::could not prepare Gone: its image img-gone could not be pulled (3 attempts)");
+    expect(log).toContain("::error::could not prepare No dictionary source: installing the dictionary failed 3 times");
     expect(log).toContain("::error::could not prepare (not a verdict on the AppImage): Down Gone No dictionary source");
     expect(log).toContain("::error::the AppImage failed on: Broken");
     for (const name of ["Down", "Gone", "No dictionary source", "Fine"]) expect(log).not.toContain(`the AppImage failed on ${name}`);
@@ -107,4 +107,31 @@ describe.skipIf(!linux)("appimage-distros.sh: preparing a distribution", () => {
     expect(summary).toContain("| Broken | **failed**");
     expect(status).toBe(1);
   }, 60_000);
+
+  it("tries a source that keeps failing again from the distribution's second source, and names both when neither answers", () => {
+    const second = "the second test source";
+    const { status, log } = run([
+      // Fails until the sources are switched: a lagging mirror.
+      `Lagging|img-lag|${ok}; [ -e FAKE/switched ]|${ok}|touch FAKE/switched|${second}`,
+      `Both down|img-both|${ok}; false|${ok}|true|${second}`,
+      `Switch fails|img-switch|${ok}; false|${ok}|false|${second}`,
+    ]);
+    expect(log).toContain(`::warning::Lagging: reading the package sources and installing the base packages failed 3 times; switching the package sources to ${second}`);
+    expect(log).not.toContain("could not prepare Lagging");
+    expect(log).toContain(`::error::could not prepare Both down: reading the package sources and installing the base packages failed 3 times from its package source and from ${second}`);
+    expect(log).toContain("::warning::Switch fails: the package sources could not be switched");
+    expect(log).toContain("::error::could not prepare (not a verdict on the AppImage): Both down Switch fails");
+    expect(log).not.toContain("the AppImage failed on");
+    expect(status).toBe(1);
+  }, 60_000);
+
+  it("gives openSUSE Tumbleweed the project's own server as its second source", () => {
+    const text = readFileSync(script, "utf8");
+    const line = text.split("\n").find((l) => l.trimStart().startsWith('"openSUSE Tumbleweed|'));
+    expect(line?.split("|")).toHaveLength(6);
+    expect(line).toContain("|$zypper_second|downloadcontent.opensuse.org");
+    const zypper = text.split("\n").find((l) => l.startsWith("zypper_second="));
+    expect(zypper).toContain("https://downloadcontent.opensuse.org/");
+    expect(zypper).not.toContain("|");
+  });
 });
