@@ -20,7 +20,7 @@ import {
 } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { getMobileSettings } from "./mobileSettings";
-import { getPimCache } from "./pim/pimRuntime";
+import { getPimCache, isPimRuntimeAwaited } from "./pim/pimRuntime";
 import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
 
 /**
@@ -314,6 +314,19 @@ export async function rescheduleReminders(): Promise<void> {
   }
 }
 
+/** A run kept the appointment reminders while the runtime was awaited (`runOnce`). */
+let eventsKeptWhileAwaited = false;
+
+/**
+ * The runtime that was awaited will not come (`pimRuntimeNotComing`): what a run kept for it goes in one more run,
+ * the one `main` ran first. Nothing kept, nothing to run.
+ */
+export async function rescheduleRemindersIfKept(): Promise<void> {
+  if (!eventsKeptWhileAwaited) return;
+  eventsKeptWhileAwaited = false;
+  await rescheduleReminders();
+}
+
 async function runOnce(): Promise<void> {
   const settings = getMobileSettings();
   // Two switches, two answers (plan Mobile-Feedback, P1/4). This used to read
@@ -353,10 +366,13 @@ async function runOnce(): Promise<void> {
   const subjects: ReminderSubject[] = [];
 
   const cache = getPimCache();
-  // The account cache is not up yet (a run early in the start, before the PIM
-  // runtime): the appointments planned before stand until a run that can read
-  // them — the runtime's own start runs one.
-  const eventsUnloaded = settings.remindEvents && !cache;
+  // The account cache is not up yet, and the runtime of THIS vault is on its way (the app's start, a restart after an
+  // import; `isPimRuntimeAwaited`): the appointments planned before stand until a run that can read them — the
+  // runtime's own start runs one. After a vault was left, or in a vault that gets no runtime (no index, the calendar's
+  // part did not load), nothing is awaited, and a run without the cache clears them as `main` always did.
+  const eventsUnloaded = settings.remindEvents && !cache && isPimRuntimeAwaited();
+  // A run that planned or cleared them leaves nothing kept.
+  eventsKeptWhileAwaited = eventsUnloaded;
   if (settings.remindEvents && cache) {
     // An empty calendar list means ALL: a calendar added later then reminds by
     // default rather than falling silently through a list written before it

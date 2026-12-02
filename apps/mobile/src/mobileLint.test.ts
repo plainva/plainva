@@ -102,6 +102,9 @@ const BUDGET: Record<string, Counts> = {
   // status-bar glyph change colour with the theme, which is the opposite of
   // what a brand mark should do (plan Mobile-Feedback, P1).
   "services/reminderScheduler.ts": { hex: 1 },
+  // The frozen copy of main's planner that reminderAwaitedRuntime.test.ts compares with: the same
+  // notification tint as above, never drawn by the app (review c1-2, rule 1).
+  "__fixtures__/reminderSchedulerMain.ts": { hex: 1 },
   /**
    * mobile.css. The font-size count is the REAL one (42) since N0.3 — it stood
    * at 50 with 42 in the tree, i.e. eight free slots for new raw values; N5.1

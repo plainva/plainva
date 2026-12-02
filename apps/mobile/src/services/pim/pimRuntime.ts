@@ -80,6 +80,14 @@ export interface PimRuntime {
  */
 export let runtime: PimRuntime | null = null;
 let stopDeviceTrigger: (() => void) | null = null;
+/**
+ * Whether the runtime of the open vault is on its way: from the app's start until the boot knows (the runtime came, or
+ * it will not come for this vault), and while `restartPimAfterImport` starts it again in the same vault. A state the
+ * code knows, not a deadline. Only while it is awaited do the appointment reminders the system holds stand through a
+ * run without the cache (`reminderScheduler`): they are this vault's, and its runtime plans them again on its start.
+ * After a vault was left, and for a vault that gets no runtime, a run without the cache clears them as it always did.
+ */
+let runtimeAwaited = true;
 let state: PimState = { status: "off", message: null, lastSyncAt: null };
 const listeners = new Set<() => void>();
 
@@ -102,7 +110,11 @@ export function getPimStatus(): PimState {
 /** Boots the PIM runtime for the active vault; starts the worker only when at
  * least one account is configured. No-op without an index DB (web dev server). */
 export async function startPimRuntime(vault: MobileVault, wiring: PimRuntimeWiring): Promise<void> {
-  if (runtime || !vault.db) return;
+  if (runtime) return;
+  if (!vault.db) {
+    pimRuntimeNotComing();
+    return;
+  }
   const buildTarget = (account: PimAccountRow) => wiring.buildTarget(vault.vaultId, account);
   // The worker is told why an unconfirmed calendar waits (review of F57, O-5).
   const syncTarget = (account: PimAccountRow) => wiring.syncTarget(vault.vaultId, account);
@@ -143,6 +155,8 @@ export async function startPimRuntime(vault: MobileVault, wiring: PimRuntimeWiri
     },
   });
   runtime = { cache, worker, vaultId: vault.vaultId, buildTarget, syncTarget };
+  // Here now: a later stop that is not a restart leaves nothing awaited.
+  runtimeAwaited = false;
   // A created event the screens still draw from the overlay is settled with
   // the runtime, as on the desktop (issue 119); stopping it empties the overlay.
   stopCreatedEventWatch?.();
@@ -206,7 +220,29 @@ export function stopPim(): void {
  */
 export function leavePimVault(): void {
   stopPim();
+  runtimeAwaited = false;
   clearCreatedEvents?.();
+}
+
+/** Whether the runtime of the open vault is on its way (`runtimeAwaited`) — never while it runs. */
+export function isPimRuntimeAwaited(): boolean {
+  return runtime === null && runtimeAwaited;
+}
+
+/** A restart in the same vault (`restartPimAfterImport`): its runtime is on its way again. */
+export function awaitPimRuntimeAgain(): void {
+  if (runtime === null) runtimeAwaited = true;
+}
+
+/**
+ * The runtime will not come for the open vault: it has no index database, it did not open, the calendar's part did
+ * not load, or its start failed. The appointment reminders a run kept while it was awaited are this vault's no longer
+ * worth keeping: the planner runs once more and clears them, as `main` cleared them in its first run.
+ */
+export function pimRuntimeNotComing(): void {
+  if (!runtimeAwaited || runtime !== null) return;
+  runtimeAwaited = false;
+  void loadPart(() => import("../reminderScheduler")).then((m) => m.rescheduleRemindersIfKept()).catch(() => {});
 }
 
 export function getPimCache(): PimCacheRepository | null {

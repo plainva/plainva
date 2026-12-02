@@ -37,7 +37,7 @@ vi.mock("@capacitor/app", () => ({
 }));
 vi.mock("./services/mobileSettings", () => ({ getMobileSettings: () => settings }));
 // The scheduler reads the calendar's cache from the runtime, which the start carries (performance plan L5).
-vi.mock("./services/pim/pimRuntime", () => ({ getPimCache: () => null }));
+vi.mock("./services/pim/pimRuntime", () => ({ getPimCache: () => null, isPimRuntimeAwaited: () => true }));
 vi.mock("./services/vaultService", () => ({
   getMobileVault: async () => ({ vaultId: "v1", queryService: { listTasks: async () => [] } }),
   vaultOps: { read: async () => "" },
