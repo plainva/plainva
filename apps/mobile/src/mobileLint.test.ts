@@ -1053,6 +1053,11 @@ describe("every view of a database offers its entry actions", () => {
     const [sel] = selection();
     expect(sel, `${t.where}: the screen holds a row selection (useRowSelection)`).toBeTruthy();
     const whileSelecting = t.conditionals().filter((c) => c.test.text === `${sel}.active` && c.then.calls(`${sel}.toggle`) && !!c.else);
+    // Read with its direction: no tap toggles the selection on the side where none is active.
+    expect(
+      t.conditionals().filter((c) => c.test.text === `${sel}.active` && !!c.else?.calls(`${sel}.toggle`)).map((c) => c.at.where),
+      `a tap toggles the selection only while one is active (${sel}.active holds), never in the other branch`,
+    ).toEqual([]);
     // The rule itself: one helper, not a condition copied into every view —
     // a local function (arrow or declaration) that toggles while selecting and
     // opens the note otherwise…
@@ -2099,7 +2104,10 @@ describe("what the shell puts over a surface asks first", () => {
     const a = app();
     const shells = a.elementsOf("MobileAiShell");
     expect(shells.map((s) => s.where), `the shell draws the assistant once — ${a.where}`).toHaveLength(1);
-    expect(shells[0].inside().callsOf("aiShellRoutes").some((c) => c.inside().property("aiInBar")), `the assistant takes its routes from aiShellRoutes({ …, aiInBar }) — ${shells[0].where}`).toBe(true);
+    expect(
+      shells[0].inside().callsOf("aiShellRoutes").some((c) => c.inside().propertiesOf("aiInBar").some((p) => new Facts([{ rel: p.rel, file: p.file, node: p.value }]).calls(/(^|\.)includes$/, "ai"))),
+      `the assistant takes its routes from aiShellRoutes({ …, aiInBar: <the bar's slots>.includes("ai") }) — ${shells[0].where}`,
+    ).toBe(true);
     const routes = functionNamed(M("components/MobileAiEntry.tsx", true), "aiShellRoutes");
     // A local wrapper that asks (`(step) => () => leaveThen(step)`) counts as asking.
     const asking = buildersCalling(routes, "leaveThen");
@@ -2390,6 +2398,12 @@ describe("tasks can be narrowed the same way on both shells", () => {
       for (const key of ["status", "text", "folder", "tag", "dueOnly"]) expect(opts.property(key), `filterTasks gets the ${key} filter — ${c.where}`).toBe(true);
       expect(opts.property("includeHidden", "true"), `filterTasks gets includeHidden: true — ${c.where}`).toBe(true);
     }
+    // The list itself filters by what the person set: for each filter, some call
+    // hands the screen's own value, not a constant (the old pin held the list
+    // call's shorthand names; the planner may ask for status "all").
+    const constant = (p: { value: ts.Node }) => literalOf(p.value) !== undefined || (ts.isIdentifier(p.value) && p.value.text === "undefined");
+    const setByPerson = (cs: typeof calls, key: string) => cs.some((c) => c.inside().propertiesOf(key).some((p) => !constant(p)));
+    for (const key of ["status", "text", "folder", "tag", "dueOnly"]) expect(setByPerson(calls, key), `filterTasks gets the ${key} the person set somewhere, not only a constant — ${calls.map((c) => c.where).join(", ")}`).toBe(true);
     // The database section takes only what means anything there.
     const db = s.callsOf("filterTaskDbRows");
     expect(db.length, `the database section filters through filterTaskDbRows — ${s.where}`).toBeGreaterThan(0);
@@ -2398,6 +2412,7 @@ describe("tasks can be narrowed the same way on both shells", () => {
       for (const key of ["status", "text", "dueOnly"]) expect(opts.property(key), `filterTaskDbRows gets the ${key} filter — ${c.where}`).toBe(true);
       for (const key of ["folder", "tag", "includeHidden"]) expect(opts.property(key), `filterTaskDbRows gets no ${key}, which means nothing there — ${c.where}`).toBe(false);
     }
+    for (const key of ["status", "text", "dueOnly"]) expect(setByPerson(db, key), `filterTaskDbRows gets the ${key} the person set somewhere, not only a constant — ${db.map((c) => c.where).join(", ")}`).toBe(true);
   });
 
   it("writes the hidden marker through the one shared rule", () => {
@@ -5464,11 +5479,9 @@ describe("the system's assistant reaches the app on the phone (AI harness P4.7)"
       const node = c.at.node;
       return ts.isIfStatement(node) && ts.isReturnStatement(node.thenStatement) && g3Is(node.thenStatement.expression, c.at.file, null);
     });
+    // Read with its direction: the `return null` runs where systemIntentsAvailable() does NOT hold.
     expect(
-      nulls.some((c) => {
-        const t = g3Bare(c.test.roots[0].node);
-        return ts.isPrefixUnaryExpression(t) && t.operator === ts.SyntaxKind.ExclamationToken && g3Facts(c.at.rel, c.at.file, t.operand).calls("systemIntentsAvailable");
-      }),
+      nulls.some((c) => c.negated && c.test.calls("systemIntentsAvailable")),
       `the section draws nothing where the platform has no system assistant — ${section.where}`,
     ).toBe(true);
     const settings = M("screens/AiSettingsScreen.tsx");

@@ -198,7 +198,13 @@ describe("wish 4: a note just created opens to be written in", () => {
     const viewMode = code("apps/desktop/src/services/viewModeDefault.ts");
     const [fresh] = viewMode.callsOf("isFreshNote");
     expect(fresh, `the desktop asks isFreshNote when it picks a note's mode — ${viewMode.where}`).toBeDefined();
-    expect(viewMode.conditionals().some((c) => c.test.calls("isFreshNote") && c.then.saysExactly("live")), `a fresh note overrides the reading default and opens live — ${fresh.where}`).toBe(true);
+    // "live" is answered where isFreshNote HOLDS (read with its direction: `!`,
+    // `&&` parts, an early return) — not merely somewhere near the call.
+    const lives = viewMode.stringsWhere(/^live$/);
+    expect(
+      lives.filter((l) => viewMode.conditionsOf(l).some((c) => c.holds && c.test.calls("isFreshNote"))).map((l) => l.where),
+      `a fresh note overrides the reading default and opens live — ${fresh.where}`,
+    ).not.toHaveLength(0);
     const note = code("apps/mobile/src/screens/NoteScreen.tsx");
     const [phoneFresh] = note.callsOf("isFreshNote");
     expect(phoneFresh, `the phone asks isFreshNote when a note opens — ${note.where}`).toBeDefined();

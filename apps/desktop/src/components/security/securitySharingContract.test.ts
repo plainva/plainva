@@ -52,7 +52,8 @@ describe("security centre: what the source still wires (source guard, not behavi
     const firstLevelRail = modal.elementsOf("SettingsNav");
     expect(secondLevel.length, `the settings modal draws the security rail — ${modal.where}`).toBeGreaterThan(0);
     expect(firstLevelRail.length, `the settings modal draws the settings rail — ${modal.where}`).toBeGreaterThan(0);
-    const swapped = modal.conditionsOf(secondLevel[0]).some((a) => modal.conditionsOf(firstLevelRail[0]).some((b) => a.test.text === b.test.text && a.holds !== b.holds));
+    // One branch point draws the security rail where its test holds and the settings rail where it fails.
+    const swapped = modal.conditionals().some((c) => !!c.else && c.then.renders("SecurityNav") && !c.then.renders("SettingsNav") && c.else.renders("SettingsNav") && !c.else.renders("SecurityNav"));
     expect(swapped, `SecurityNav replaces SettingsNav under one condition, never beside it — ${secondLevel[0].where} against ${firstLevelRail[0].where}`).toBe(true);
     const nav = code("apps/desktop/src/components/settings/SecurityNav.tsx");
     expect(nav.uses("SECURITY_AREA_GROUPS"), `the second level lists the areas from the shared catalog — ${nav.where}`).toBe(true);

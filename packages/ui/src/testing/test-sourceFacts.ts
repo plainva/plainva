@@ -62,6 +62,17 @@ import ts from "typescript";
  *   into another package (`@plainva/ui`) is no part of the surface.
  * - CSS: a selector is matched literally (`:is(.a, .b)` is not `.a`); values
  *   are not computed (`var()`, `calc()` stay text).
+ * - Direction (review R18-2): `conditionals()` resolves a LEADING `!` and
+ *   `!==`/`!=` (the branches swap), and `||`/`??` run their right side in
+ *   `else`. A negation INSIDE a compound test (`a && !b`) stays in the test:
+ *   a question about one part asks `conditionsOf`, which reads the parts of a
+ *   holding `&&` and of a failing `||` with their own direction (a failing
+ *   `&&` says nothing about each part and is kept whole). `conditionsOf`
+ *   reads an inequality as written (`holds` is about `a !== b`).
+ * - `uses(name)`: a string that holds the name as a word COUNTS as a use (it may
+ *   reach the name at run time: `pick(s, "account.smtpHost")`), except a
+ *   translation key, a JSX attribute value, a module specifier and text shown
+ *   on screen. A key built at run time (`"smtp" + "Host"`) is not seen.
  */
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -266,8 +277,18 @@ export interface PropertyFact extends Located {
   value: ts.Node;
 }
 
+/**
+ * A branch point, read WITH its direction (review R18-2): `test` is the
+ * condition with every leading `!` (and parentheses) taken off, `negated` says
+ * whether the code tested its opposite (an odd number of `!`, or `!==`/`!=`),
+ * and `then`/`else` are what runs when the UNNEGATED test holds / fails.
+ * `!x ? a : b` is `x ? b : a`; `!x && a()` runs `a()` in `else`; `x || a()`
+ * and `x ?? a()` run `a()` in `else`. A missing branch is `else: null`, or a
+ * `then` with no roots (it answers every question with "not there").
+ */
 export interface ConditionalFact {
   test: Facts;
+  negated: boolean;
   then: Facts;
   else: Facts | null;
   at: Located;
@@ -284,7 +305,11 @@ export interface DeclarationFact {
 export interface ConditionFact {
   /** The test as written, without a leading `!` (that is in `holds`). */
   test: Facts;
-  /** Whether the test is true where the node runs. */
+  /**
+   * Whether the test, as written (`a !== b` included), is true where the node
+   * runs. Unlike `conditionals()`, an inequality is not turned around here:
+   * `if (shown !== undefined) x()` runs `x` where `shown !== undefined` holds.
+   */
   holds: boolean;
   at: Located;
 }
@@ -329,6 +354,21 @@ function indexFile(rel: string, file: ts.SourceFile): FileIndex {
   if (cached) return cached;
   const index: FileIndex = { rel, file, calls: [], elements: [], properties: [], strings: [], names: new Map(), conditionals: [], declarations: [], functions: [] };
   const one = (node: ts.Node) => new Facts([{ rel, file, node }]);
+  /** A branch point with its direction: leading `!` and `!==`/`!=` resolved, the branches swapped to match. */
+  const branch = (cond: ts.Expression, whenTrue: ts.Node | undefined, whenFalse: ts.Node | undefined, at: ts.Node) => {
+    let test: ts.Expression = cond;
+    let negated = false;
+    for (;;) {
+      if (ts.isParenthesizedExpression(test)) test = test.expression;
+      else if (ts.isPrefixUnaryExpression(test) && test.operator === ts.SyntaxKind.ExclamationToken) {
+        test = test.operand;
+        negated = !negated;
+      } else break;
+    }
+    if (ts.isBinaryExpression(test) && [ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(test.operatorToken.kind)) negated = !negated;
+    const [yes, no] = negated ? [whenFalse, whenTrue] : [whenTrue, whenFalse];
+    index.conditionals.push({ test: one(test), negated, then: yes ? one(yes) : new Facts([]), else: no ? one(no) : null, at: locate(rel, file, at) });
+  };
   const addName = (name: string, node: ts.Node) => {
     const list = index.names.get(name) ?? [];
     list.push(locate(rel, file, node));
@@ -414,10 +454,10 @@ function indexFile(rel: string, file: ts.SourceFile): FileIndex {
     } else if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) index.strings.push({ value: node.text, at: locate(rel, file, node) });
     else if (ts.isJsxText(node) && node.text.trim()) index.strings.push({ value: node.text.trim(), at: locate(rel, file, node) });
     if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) addName(node.text, node);
-    if (ts.isConditionalExpression(node)) index.conditionals.push({ test: one(node.condition), then: one(node.whenTrue), else: one(node.whenFalse), at: locate(rel, file, node) });
-    else if (ts.isIfStatement(node)) index.conditionals.push({ test: one(node.expression), then: one(node.thenStatement), else: node.elseStatement ? one(node.elseStatement) : null, at: locate(rel, file, node) });
-    else if (ts.isBinaryExpression(node) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(node.operatorToken.kind))
-      index.conditionals.push({ test: one(node.left), then: one(node.right), else: null, at: locate(rel, file, node) });
+    if (ts.isConditionalExpression(node)) branch(node.condition, node.whenTrue, node.whenFalse, node);
+    else if (ts.isIfStatement(node)) branch(node.expression, node.thenStatement, node.elseStatement, node);
+    else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) branch(node.left, node.right, undefined, node);
+    else if (ts.isBinaryExpression(node) && [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(node.operatorToken.kind)) branch(node.left, undefined, node.right, node);
     if (ts.isVariableDeclaration(node) && node.initializer) index.declarations.push({ name: normalize(node.name, file), init: one(node.initializer), at: locate(rel, file, node) });
     else if (ts.isFunctionDeclaration(node) && node.name && node.body) index.declarations.push({ name: node.name.text, init: one(node), at: locate(rel, file, node) });
     if (ts.isFunctionLike(node) && "body" in node && node.body) index.functions.push(locate(rel, file, node));
@@ -458,6 +498,36 @@ function commentsOf(file: ts.SourceFile): Array<[number, number]> {
  * regular expression, say): positions, per file and name, computed once.
  */
 const unexplainedTables = new WeakMap<ts.SourceFile, Map<string, number[]>>();
+/**
+ * The strings that hold the name as a word and may reach it at run time (review
+ * R18-2, P18): a path a getter follows (`pick(s, "account.smtpHost")`), a key
+ * built into a template. Not counted: a string that IS the name (that is a name
+ * already), a translation key (`account.smtpHost` handed to `t`), a JSX attribute value
+ * (a test id, a class), a module specifier, and text shown on screen.
+ */
+function reachingStrings(rel: string, index: FileIndex, name: string): Array<{ at: Located }> {
+  const word = new RegExp(`(?<![\\w$])${name.replace(/[$]/g, "\\$")}(?![\\w$])`);
+  const out: Array<{ at: Located }> = [];
+  let translators: Set<string> | undefined;
+  for (const s of index.strings) {
+    if (s.value === name || !word.test(s.value)) continue;
+    const node = s.at.node;
+    if (ts.isJsxText(node)) continue;
+    let p: ts.Node = node.parent;
+    while (p && (ts.isParenthesizedExpression(p) || ts.isTemplateSpan(p) || ts.isTemplateExpression(p) || ts.isJsxExpression(p))) p = p.parent;
+    if (!p) continue;
+    if (ts.isJsxAttribute(p) || ts.isImportDeclaration(p) || ts.isExportDeclaration(p) || ts.isExternalModuleReference(p) || ts.isLiteralTypeNode(p)) continue;
+    if (ts.isCallExpression(p) && p.expression.kind === ts.SyntaxKind.ImportKeyword) continue;
+    if (ts.isCallExpression(p) && p.arguments[0] && (p.arguments[0] === node || p.arguments[0].pos <= node.pos && node.end <= p.arguments[0].end)) {
+      translators ??= translatorsOf(rel, index.file);
+      const callee = lastName(p.expression);
+      if (callee && translators.has(callee)) continue;
+    }
+    out.push({ at: s.at });
+  }
+  return out;
+}
+
 function unexplained(index: FileIndex, name: string): number[] {
   let table = unexplainedTables.get(index.file);
   if (!table) unexplainedTables.set(index.file, (table = new Map()));
@@ -466,8 +536,9 @@ function unexplained(index: FileIndex, name: string): number[] {
   const text = index.file.text;
   const comments = commentsOf(index.file);
   const word = new RegExp(`(?<![\\w$])${name.replace(/[$]/g, "\\$")}(?![\\w$])`, "g");
-  // Spans that explain a word: identifiers and strings by that name, and any
-  // literal (string, template, regex, JSX text) or comment holding it.
+  // Spans that explain a word: identifiers and strings by that name, any
+  // string holding it (a string that REACHES the name is counted as a use by
+  // `usesOf`, see `reachingStrings`), and comments.
   const spans: Array<[number, number]> = [...comments];
   for (const at of index.names.get(name) ?? []) spans.push([at.node.getStart(index.file), at.node.end]);
   for (const s of index.strings) if (s.value.includes(name)) spans.push([s.at.node.getStart(index.file), s.at.node.end]);
@@ -657,6 +728,7 @@ export class Facts {
           throw new Error(`${r.rel}:${line + 1}: "${name}" stands in the code in a form the syntax questions cannot read (${r.file.text.split("\n")[line].trim().slice(0, 120)})`);
         }
         out.push(...within(index.names.get(name) ?? [], r.node, r.file));
+        out.push(...within(reachingStrings(r.rel, index, name), r.node, r.file).map((x) => x.at));
       }
       return out;
     });
@@ -833,12 +905,19 @@ export class Facts {
   conditionsOf(at: Pick<Located, "rel" | "file" | "node">): ConditionFact[] {
     const { rel, file } = at;
     const out: ConditionFact[] = [];
-    const push = (test: ts.Expression, holds: boolean) => {
+    const push = (test: ts.Expression, holds: boolean): void => {
       let t = bare(test);
       let h = holds;
       while (ts.isPrefixUnaryExpression(t) && t.operator === ts.SyntaxKind.ExclamationToken) {
         t = bare(t.operand);
         h = !h;
+      }
+      // A conjunction that holds holds in each part; a disjunction that fails
+      // fails in each part: read the parts with their own direction.
+      if (ts.isBinaryExpression(t) && ((h && t.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) || (!h && t.operatorToken.kind === ts.SyntaxKind.BarBarToken))) {
+        push(t.left, h);
+        push(t.right, h);
+        return;
       }
       out.push({ test: new Facts([{ rel, file, node: t }]), holds: h, at: locate(rel, file, test) });
     };

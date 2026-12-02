@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { code, type Facts } from "@plainva/ui/testing/sourceFacts";
 import { parseWindowParams, buildWindowQuery, isOwnerWindow, resetWindowParamsForTest, windowStateKey, windowStatePrefix } from "./windowContext";
 
@@ -278,7 +279,19 @@ describe("opening a second window", () => {
 
   it("opens it in the central window and defers from a client", () => {
     const shell = code(APP_SHELL);
-    expect(shell.calls("openFullWindow", (arg) => /\bvaultPath\b/.test(arg)), `the central window opens the second window for the vault asked for — ${shell.where}`).toBe(true);
+    // "The vault asked for": the call's vaultPath comes from what the opening
+    // function was handed (its parameter, through any local), not from the
+    // window's own vault (the old pin held `openFullWindow({ vaultPath: forVault })`).
+    const opens = shell.callsOf("openFullWindow");
+    expect(opens.length, `the central window opens the second window — ${shell.where}`).toBeGreaterThan(0);
+    for (const open of opens) {
+      const params: string[] = [];
+      for (let n: ts.Node | undefined = open.node.parent; n; n = n.parent) {
+        if (ts.isFunctionLike(n)) for (const p of n.parameters) if (ts.isIdentifier(p.name)) params.push(p.name.text);
+      }
+      const asked = open.inside().propertiesOf("vaultPath").some((p) => params.some((name) => shell.dependsOn(p.value, name)));
+      expect(asked, `the second window opens for the vault asked for (vaultPath from the handler's parameter${params.length ? `: ${params.join(", ")}` : ""}) — ${open.where}`).toBe(true);
+    }
     expect(defers(shell, "new-window"), `a client window defers opening a window to the central one — ${shell.where}`).toBe(true);
   });
 

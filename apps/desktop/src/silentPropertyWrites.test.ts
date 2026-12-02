@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-import { code, Facts, type CallFact, type Located } from "@plainva/ui/testing/sourceFacts";
+import { code, Facts, literalOf, type CallFact, type Located } from "@plainva/ui/testing/sourceFacts";
 import { shippedSources } from "./test-sourceTree";
 
 /**
@@ -1199,7 +1199,24 @@ describe("a property write through the surgical helpers is never silent", () => 
     expect(guarded.some((x) => !!x.args[0] && factsAt(x, x.args[0]).calls("renamePropertyInConfig")), "a computed column's rename waits for its save").toBe(true);
     expect(guarded.some((x) => !!x.args[0] && ts.isIdentifier(bare(x.args[0])) && viewer.declarations().some((d) => d.name === (bare(x.args[0]) as ts.Identifier).text && d.init.calls("applyNewItemFolder") && d.at.node.pos < x.node.pos && x.node.pos - d.at.node.pos < 400)), "the storage folder's new entry waits for the save").toBe(true);
     // A computed column is renamed in the database alone: the index fills it on every row.
-    expect(viewer.conditionals().some((k) => k.test.saysExactly("reverse") && k.test.saysExactly("rollup")), `a reverse or rollup column is renamed in the database alone — ${viewer.where}`).toBe(true);
+    // The branch that is taken FOR a reverse or rollup column (the test is
+    // "kind === reverse || kind === rollup", in either order, read with its
+    // direction) renames in the config: the old pin held exactly that `if`.
+    const isOneOf = (node: ts.Node, values: string[]): boolean => {
+      const parts: ts.Node[] = [];
+      const flat = (n: ts.Node) => {
+        const b = bare(n);
+        if (ts.isBinaryExpression(b) && b.operatorToken.kind === ts.SyntaxKind.BarBarToken) {
+          flat(b.left);
+          flat(b.right);
+        } else parts.push(b);
+      };
+      flat(node);
+      const seen = parts.map((x) => (ts.isBinaryExpression(x) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken].includes(x.operatorToken.kind) ? [literalOf(x.left), literalOf(x.right)].find((v) => typeof v === "string") : undefined));
+      return seen.length === values.length && values.every((v) => seen.includes(v));
+    };
+    const computedRename = viewer.conditionals().filter((k) => !k.negated && isOneOf(k.test.roots[0].node, ["reverse", "rollup"]) && k.then.calls("renamePropertyInConfig"));
+    expect(computedRename.map((k) => k.at.where), `a reverse or rollup column is renamed in the database alone (if (kind === "reverse" || kind === "rollup") { …renamePropertyInConfig… }) — ${viewer.where}`).not.toHaveLength(0);
     const phone = code("apps/mobile/src/screens/base/BaseScreen.tsx");
     const persist = fn(phone, "persistConfig");
     const saves = persist.callsOf("saveBaseConfig");

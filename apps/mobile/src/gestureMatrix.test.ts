@@ -158,7 +158,7 @@ describe("a task row can be held too", () => {
     const leftAlone = kit
       .conditionals()
       .filter((c) => c.test.calls("closest", "button,a,input,select,textarea,label"))
-      .some((c) => exits(c.then.roots[0].node));
+      .some((c) => c.then.roots.length > 0 && exits(c.then.roots[0].node));
     expect(leftAlone, `a press on the row's own controls (closest("button,a,input,select,textarea,label")) returns before the hold starts — ${kit.where}`).toBe(true);
   });
 

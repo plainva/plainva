@@ -181,7 +181,22 @@ describe("members, strings, names", () => {
   it("uses: every spelling the code reaches a name by", () => {
     for (const s of [`a.smtpHost;`, `a["smtpHost"];`, `a['smtpHost'];`, `({ ["smtpHost"]: 1 });`, `const { smtpHost: h } = a;`, `const { smtpHost } = a;`, `read(a, "smtpHost");`, "a[`smtpHost`];"])
       expect(snippet(s, "ts").uses("smtpHost")).toBe(true);
-    for (const s of [`a.smtpHostname;`, `const x = "smtp host";`, `// smtpHost\nconst y = 1;`, `const z = "the smtpHost field";`]) expect(snippet(s, "ts").uses("smtpHost")).toBe(false);
+    for (const s of [`a.smtpHostname;`, `const x = "smtp host";`, `// smtpHost\nconst y = 1;`, `const z = "the smtpHostname field";`]) expect(snippet(s, "ts").uses("smtpHost")).toBe(false);
+  });
+
+  it("uses: a string that holds the name as a word reaches it; a translation key, an attribute, a module and screen text do not (review R18-2, P18)", () => {
+    for (const s of [`zzPick(s, "account.smtpHost");`, "get(s, `account.smtpHost`);", "get(s, `account.${k}.smtpHost`);", `const path = "account.smtpHost";`])
+      expect(snippet(s, "tsx").uses("smtpHost"), s).toBe(true);
+    const notReaching: Array<[string, string]> = [
+      // A real key (localeParity reads every t("…") in src): `server` stands as a word in it.
+      [`function F() { const { t } = useTranslation(); return t("ai.setup.kind.server"); }`, "server"],
+      [`<div data-testid="mail-smtpHost-field" />;`, "smtpHost"],
+      [`import { x } from "./smtpHost";`, "smtpHost"],
+      [`<p>the smtpHost field</p>;`, "smtpHost"],
+    ];
+    for (const [s, name] of notReaching) expect(snippet(s, "tsx").uses(name), s).toBe(false);
+    // …while the same key handed to something that is no translator does reach it.
+    expect(snippet(`function F() { return pick(s, "ai.setup.kind.server"); }`, "tsx").uses("server")).toBe(true);
   });
 
   it("uses: a word the tree cannot explain throws instead of answering no", () => {
@@ -221,8 +236,56 @@ describe("conditions", () => {
     expect(tern.else!.calls("b")).toBe(true);
     const iff = snippet(`if (docked) a(); else b();`).conditionals()[0];
     expect(iff.then.calls("a") && iff.else!.calls("b")).toBe(true);
-    for (const op of ["&&", "||", "??"]) expect(snippet(`x ${op} a();`).conditionals()[0].then.calls("a")).toBe(true);
+    expect(snippet(`x && a();`).conditionals()[0].then.calls("a")).toBe(true);
+    // || and ?? run their right side when the left side FAILS.
+    for (const op of ["||", "??"]) {
+      const c = snippet(`x ${op} a();`).conditionals()[0];
+      expect(c.else?.calls("a"), op).toBe(true);
+      expect(c.then.calls("a"), op).toBe(false);
+    }
     expect(snippet(`a(); b();`).conditionals()).toEqual([]);
+  });
+
+  it("conditionals carry their direction: a negation swaps the branches (review R18-2)", () => {
+    const cases: Array<[string, boolean]> = [
+      [`docked ? a() : b();`, false],
+      [`!docked ? b() : a();`, true],
+      [`!!docked ? a() : b();`, false],
+      [`(!(docked)) ? b() : a();`, true],
+      [`if (!docked) b(); else a();`, true],
+      [`!docked && b();`, true],
+      [`docked || b();`, false],
+    ];
+    for (const [s, negated] of cases) {
+      const c = snippet(s).conditionals()[0];
+      expect(c.test.text, s).toBe("docked");
+      expect(c.negated, s).toBe(negated);
+      // what runs where `docked` holds is a(), never b()
+      expect(c.then.calls("b"), s).toBe(false);
+      expect(!!c.else?.calls("b") || c.then.calls("a"), s).toBe(true);
+    }
+    // `!==` is the negation of `===`: its branches swap the same way.
+    const ne = snippet(`id !== active ? "" : " is-active";`).conditionals()[0];
+    expect([ne.negated, ne.then.saysExactly(" is-active"), ne.else?.saysExactly("")]).toEqual([true, true, true]);
+    const eq = snippet(`id === active ? " is-active" : "";`).conditionals()[0];
+    expect([eq.negated, eq.then.saysExactly(" is-active")]).toEqual([false, true]);
+    // A missing branch answers every question with "not there".
+    const only = snippet(`!docked && b();`).conditionals()[0];
+    expect([only.then.calls("b"), only.then.roots.length, only.else?.calls("b")]).toEqual([false, 0, true]);
+  });
+
+  it("conditionsOf reads the parts of a holding && and a failing || with their direction; an inequality as written", () => {
+    const and = snippet(`if (mode === "read" && !fresh(p)) live();`);
+    expect(and.conditionsOf(and.callsOf("live")[0]).map((c) => [c.test.text, c.holds])).toEqual([["mode === \"read\"", true], ["fresh(p)", false]]);
+    const or = snippet(`if (a || b) {} else none();`);
+    expect(or.conditionsOf(or.callsOf("none")[0]).map((c) => [c.test.text, c.holds])).toEqual([["a", false], ["b", false]]);
+    // A conjunction that fails says nothing about each part: kept whole.
+    const notBoth = snippet(`if (a && b) {} else either();`);
+    expect(notBoth.conditionsOf(notBoth.callsOf("either")[0]).map((c) => [c.test.text, c.holds])).toEqual([["a && b", false]]);
+    // An inequality is read as written here: `holds` is about `kind !== "x"`.
+    const ne = snippet(`if (kind !== "x") other(); else same();`);
+    expect(ne.conditionsOf(ne.callsOf("other")[0]).map((c) => [c.test.text, c.holds])).toEqual([["kind !== \"x\"", true]]);
+    expect(ne.conditionsOf(ne.callsOf("same")[0]).map((c) => [c.test.text, c.holds])).toEqual([["kind !== \"x\"", false]]);
   });
 
   it("conditionsOf: the same rule in every spelling (&&, ?:, early return, helper, variable)", () => {

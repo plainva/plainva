@@ -24,8 +24,28 @@ const gatedOnMerged = (f: typeof src, at: Parameters<typeof src.conditionsOf>[0]
 describe("mail selection in the unified inbox", () => {
   it("holds the merged list's rows by their address", () => {
     // In the merged view the selectable rows are the merged list's, keyed by the row's address.
-    const held = src.conditionals().filter((c) => c.test.uses("unified") && c.then.callsOf(/(^|\.)set$/).some((call) => call.argsMatch((key) => /\.id$/.test(key))));
-    expect(held.length, `the merged list's rows are held by their id when the merged view is on — ${src.where}`).toBeGreaterThan(0);
+    // "The merged list" is the list the screen DRAWS when the merged view is on
+    // (a state value mapped into rows in the `unified` branch); the rows held
+    // in that same branch are that list's, by their id — not the folder's page.
+    const asFacts = (n: ts.Node) => src.within([{ rel: src.roots[0].rel, file: src.roots[0].file, node: n }]);
+    const lists = src.bindings("useState", 0);
+    const drawnMerged = lists.filter((name) =>
+      src.conditionals().some((c) => c.test.text === "unified" && c.then.callsOf(/(^|\.)map$/).some((m) => ts.isCallExpression(m.node) && asFacts(m.node.expression).uses(name))),
+    );
+    expect(drawnMerged, `the merged view draws a list of its own — ${src.where}`).toHaveLength(1);
+    const held = src.conditionals().filter((c) => {
+      if (c.test.text !== "unified") return false;
+      const loops: ts.ForOfStatement[] = [];
+      for (const r of c.then.roots) {
+        const visit = (n: ts.Node) => {
+          if (ts.isForOfStatement(n)) loops.push(n);
+          ts.forEachChild(n, visit);
+        };
+        visit(r.node);
+      }
+      return loops.some((l) => asFacts(l.expression).uses(drawnMerged[0]) && asFacts(l.statement).callsOf(/(^|\.)set$/).some((call) => call.argsMatch((key) => /\.id$/.test(key))));
+    });
+    expect(held.map((c) => c.at.where), `the rows held while the merged view is on are the merged list's (${drawnMerged[0]}), by their id — ${src.where}`).not.toHaveLength(0);
     // No selection id of its own any more: that was where the open account was
     // put in front of an address.
     expect(src.usesOf("selId").map((u) => u.where), "a selection id of its own puts the open account in front of an address").toEqual([]);

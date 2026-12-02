@@ -254,7 +254,7 @@ describe("a folder row counts what the chevron leads to", () => {
     const names = deep.map((d) => d.name);
     const counted = svc.conditionals().some((c) => {
       const test = c.test.roots[0].node;
-      if (!ts.isIdentifier(test) || !names.includes(test.text) || !c.else) return false;
+      if (!ts.isIdentifier(test) || !names.includes(test.text) || !c.else || c.then.roots.length === 0) return false;
       let then = c.then.roots[0].node;
       while (ts.isParenthesizedExpression(then)) then = then.expression;
       const fromIndex = ts.isBinaryExpression(then) && then.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken && literalOf(then.right) === 0 && sub(svc, then.left).callsOf(`${test.text}.get`).length > 0;
@@ -292,7 +292,7 @@ describe("a failed version snapshot is not just a console line (finding 2026-08-
         const n = t.roots[0].node;
         return ts.isBinaryExpression(n) && [ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken].includes(n.operatorToken.kind);
       };
-      const throttled = body.conditionals().some((c) => compares(c.test) && exits(c.then.roots[0].node));
+      const throttled = body.conditionals().some((c) => compares(c.test) && (c.then.roots.length > 0 && exits(c.then.roots[0].node)));
       expect(throttled, `${name} returns early while less than an interval has passed — ${decl!.at.where}`).toBe(true);
     }
   });

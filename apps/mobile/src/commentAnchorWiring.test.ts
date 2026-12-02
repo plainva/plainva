@@ -382,7 +382,7 @@ describe("a database opens and starts property comments on the phone", () => {
     // …and taken up once the note's text is there: the step returns while the
     // property or the document is missing, then starts the remark on it.
     const value = parked[0].value;
-    const waits = s.conditionals().some((c) => c.test.uses(value) && comparesWithNull(c.test.roots[0].node) && exits(c.then.roots[0].node));
+    const waits = s.conditionals().some((c) => c.test.uses(value) && comparesWithNull(c.test.roots[0].node) && (c.then.roots.length > 0 && exits(c.then.roots[0].node)));
     expect(waits, `the parked property waits for the note's text (returns while it or the document is null) — ${s.where}`).toBe(true);
     expect(s.callsOf(/./).some((c) => c.args.length === 1 && same(c.args[0], value) && s.declarations().some((d) => d.name === c.callee)), `a local step starts the remark on the parked property — ${s.where}`).toBe(true);
   });
@@ -524,13 +524,17 @@ describe("locked and unreadable are said, not hidden, on the phone (N3)", () => 
       const v = a.roots[0].node;
       if (!ts.isConditionalExpression(v) || !locked.some((l) => same(v.condition, l)) || !isUndefined(v.whenFalse)) return false;
       const obj = facts(a.roots[0], v.whenTrue);
-      return obj.property("onUnlock") && obj.property("workspace");
+      // A way to unlock (a function, never a constant) and the outbox state (a value, never a constant).
+      const unlock = obj.propertiesOf("onUnlock");
+      const workspace = obj.propertiesOf("workspace");
+      const notConstant = (p: { value: ts.Node }) => literalOf(p.value) === undefined && !(ts.isIdentifier(p.value) && p.value.text === "undefined");
+      return unlock.length > 0 && unlock.every(notConstant) && workspace.length > 0 && workspace.every(notConstant);
     });
     expect(told.length, `the sheet is told it is locked ({ onUnlock, workspace } or undefined) — ${screen.where}`).toBeGreaterThan(0);
     // The suggest verb stays and leads to the sheet, not into the mode: under
     // the locked state it opens the sheet and leaves.
     const openers = screen.gatesOf("CommentsSheet").map((g) => g.setter);
-    const leads = screen.conditionals().some((c) => locked.some((l) => same(c.test.roots[0].node, l)) && openers.some((o) => c.then.calls(o, "true")) && exits(c.then.roots[0].node));
+    const leads = screen.conditionals().some((c) => locked.some((l) => same(c.test.roots[0].node, l)) && openers.some((o) => c.then.calls(o, "true")) && (c.then.roots.length > 0 && exits(c.then.roots[0].node)));
     expect(leads, `while locked, the suggest verb opens the comments sheet and returns — ${screen.where}`).toBe(true);
     const overview = M("screens/CommentsScreen.tsx", true);
     expect(overview.calls("mobileCommentStoreState"), `the overview reads the comment store's state — ${overview.where}`).toBe(true);
@@ -583,7 +587,8 @@ describe("the name a remark is signed with, on the phone (finding 2026-09-09)", 
     const isTrimmedName = (n: ts.Node) =>
       ts.isCallExpression(n) && readsMember(n.expression, "trim") && readsMember((n.expression as ts.PropertyAccessExpression).expression, "verifierName") &&
       service().callsOf("getMobileSettings").some((g) => g.node === ((n.expression as ts.PropertyAccessExpression).expression as ts.PropertyAccessExpression).expression);
-    const fallback = service().conditionals().some((c) => isTrimmedName(c.test.roots[0].node) && c.then.calls("commentDeviceFallbackName"));
+    // The label is what runs where the trimmed name is EMPTY (the else side of `||`), never where it is set.
+    const fallback = service().conditionals().some((c) => isTrimmedName(c.test.roots[0].node) && !!c.else?.calls("commentDeviceFallbackName") && !c.then.calls("commentDeviceFallbackName"));
     expect(fallback, `an empty name falls back to the phone's own label (… .verifierName.trim() || commentDeviceFallbackName(…)) — ${service().where}`).toBe(true);
   });
 });

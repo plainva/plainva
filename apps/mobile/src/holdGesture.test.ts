@@ -51,6 +51,34 @@ const BOARD = "apps/mobile/src/screens/base/BaseScreen.tsx";
 const PINBOARD = "apps/mobile/src/screens/base/PinboardView.tsx";
 
 /** The smallest of several functions' facts: the one that does the thing itself, not the component around it. */
+/** The value handed to `holdGestureEnd` for a field of its options object (shorthand: the name itself), unwrapped. */
+function fieldOf(end: { args: readonly ts.Expression[] }, field: string): ts.Expression | undefined {
+  let obj: ts.Node | undefined = end.args[0];
+  while (obj && (ts.isParenthesizedExpression(obj) || ts.isAsExpression(obj) || ts.isSatisfiesExpression(obj))) obj = obj.expression;
+  if (!obj || !ts.isObjectLiteralExpression(obj)) return undefined;
+  for (const p of obj.properties) {
+    const name = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : undefined;
+    if (name !== field) continue;
+    if (ts.isShorthandPropertyAssignment(p)) return p.name;
+    if (ts.isPropertyAssignment(p)) {
+      let v: ts.Expression = p.initializer;
+      while (ts.isParenthesizedExpression(v) || ts.isNonNullExpression(v) || ts.isAsExpression(v)) v = v.expression;
+      return v;
+    }
+  }
+  return undefined;
+}
+
+/** `armed` and `moved` are read from the gesture's own state: the same-named field of one object (`d.armed`, `d.moved`). */
+function readsGestureState(end: { args: readonly ts.Expression[] }): string | undefined {
+  const armed = fieldOf(end, "armed");
+  const moved = fieldOf(end, "moved");
+  if (!armed || !moved || !ts.isPropertyAccessExpression(armed) || !ts.isPropertyAccessExpression(moved)) return undefined;
+  if (armed.name.text !== "armed" || moved.name.text !== "moved") return undefined;
+  const owner = armed.expression.getText();
+  return owner === moved.expression.getText() ? owner : undefined;
+}
+
 const smallest = (xs: Facts[]): Facts => xs.reduce((a, b) => (b.roots[0].node.getEnd() - b.roots[0].node.getStart() < a.roots[0].node.getEnd() - a.roots[0].node.getStart() ? b : a));
 
 /** The effect that owns one hold gesture: the smallest function that ends it through the rule AND listens for pointercancel. */
@@ -69,6 +97,15 @@ describe("the board decides through the one rule", () => {
     expect(gesture.callCount("holdGestureEnd"), `the board's gesture asks holdGestureEnd once — ${gesture.where}`).toBe(1);
     const inputs = end.inside();
     for (const field of ["armed", "moved", "cancelled"]) expect(inputs.property(field), `holdGestureEnd gets ${field} — ${end.where}`).toBe(true);
+    // The values, not just the fields: armed and moved from the gesture's own
+    // state, and cancelled as the ending the caller says it is (a parameter of
+    // the function pointerup and pointercancel both call), never a literal or
+    // another field of the state.
+    expect(readsGestureState(end), `armed and moved are the gesture's own (d.armed, d.moved) — ${end.where}`).toBeTruthy();
+    const cancelled = fieldOf(end, "cancelled");
+    const fn = enclosing(end.node, ts.isFunctionLike);
+    const isParam = !!cancelled && ts.isIdentifier(cancelled) && !!fn && (fn as ts.SignatureDeclaration).parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === cancelled.text);
+    expect(isParam, `cancelled is the ending the caller names (a parameter of the function that ends the gesture) — ${end.where}`).toBe(true);
     expect(inputs.uses("overKey"), `the column under the finger is no input of the hold's meaning — ${end.where}`).toBe(false);
   });
 
@@ -133,7 +170,8 @@ describe("the pinboard decides through the one rule", () => {
 
   it("asks the rule with armed, moved and a gesture that was not cancelled", () => {
     for (const field of ["armed", "moved", "cancelled"]) expect(end.inside().property(field), `holdGestureEnd gets ${field} — ${end.where}`).toBe(true);
-    expect(end.inside().property("cancelled", "false"), `the pinboard's pointerup is never a cancel — ${end.where}`).toBe(true);
+    expect(end.inside().property("cancelled", false), `the pinboard's pointerup is never a cancel — ${end.where}`).toBe(true);
+    expect(readsGestureState(end), `armed and moved are the gesture's own (d.armed, d.moved) — ${end.where}`).toBeTruthy();
   });
 
   it("records movement before asking whether the board can be reordered", () => {

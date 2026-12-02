@@ -79,7 +79,11 @@ describe("the calendar's writes carry their action into every retry", () => {
     // The blocker question keeps the action until it is answered.
     const prompts = calendar.callsOf("setBlockerPrompt").filter((c) => c.args[0] && argFacts(calendar, c, c.args[0]).property("blocker"));
     expect(prompts.length, `the blocker question is asked — ${calendar.where}`).toBeGreaterThan(0);
-    for (const prompt of prompts) expect(argFacts(calendar, prompt, prompt.args[0]).property("action"), `the blocker question keeps the action — ${prompt.where}`).toBe(true);
+    for (const prompt of prompts) {
+      // …the write's own action (the name the retries above hand on), not another value.
+      const kept = argFacts(calendar, prompt, prompt.args[0]).propertiesOf("action").some((p) => ts.isIdentifier(p.value) && actionNames.has(p.value.text));
+      expect(kept, `the blocker question keeps the write's action (one of ${[...actionNames].join(", ")}) — ${prompt.where}`).toBe(true);
+    }
   });
 
   it("names a dialog's action in the time block and the entry put in the calendar", () => {
