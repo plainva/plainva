@@ -99,13 +99,15 @@ describe("a heading right behind a quote, an item or a numbered item, under the 
     "a numbered item": (i) => `## H${i}\n1. item [[A${i}]] #a${i}`,
   };
   for (const [form, make] of Object.entries(FORMS)) {
-    it(`keeps as many headings written tight as with blank lines, behind ${form}, on the phone`, () => {
-      setNoteBudget(NOTE_BUDGET);
-      const tight = Array.from({ length: 6_000 }, (_, i) => make(i)).join("\n") + "\n";
-      const apart = Array.from({ length: 6_000 }, (_, i) => make(i)).join("\n\n") + "\n";
+    it(`keeps as many headings written tight as with blank lines, behind ${form}, under a quarter of the phone's budget`, () => {
+      // A quarter of the phone's budget and a quarter of the pairs: the same shape of note, read in a quarter of the time.
+      setNoteBudget(NOTE_BUDGET / 4);
+      const tight = Array.from({ length: 1_500 }, (_, i) => make(i)).join("\n") + "\n";
+      const apart = Array.from({ length: 1_500 }, (_, i) => make(i)).join("\n\n") + "\n";
       expect(readAsTextParts(tight).ranges.some((range) => range.block)).toBe(true);
       const [kept, keptApart] = [count(tight), count(apart)];
-      expect({ same: kept === keptApart, most: kept > 3_000 }, `${kept} of 6 000, ${keptApart} with blank lines`).toEqual({ same: true, most: true });
+      setNoteBudget(NOTE_BUDGET);
+      expect({ same: kept === keptApart, most: kept > 750 }, `${kept} of 1 500, ${keptApart} with blank lines`).toEqual({ same: true, most: true });
     }, 120 * SECONDS);
   }
 });

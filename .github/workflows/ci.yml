@@ -122,7 +122,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The core's sweeps take minutes a file: its tests run in four groups side by side, every file in one of
+          # The core's sweeps take minutes a file: its tests run in seven groups side by side, every file in one of
           # them (`packages/core/scripts/test-group.mjs`; `rest` is every file the others do not name).
           - name: core
             run: pnpm --filter @plainva/core exec node scripts/test-group.mjs rest
@@ -132,6 +132,12 @@ jobs:
             run: pnpm --filter @plainva/core exec node scripts/test-group.mjs b
           - name: core c
             run: pnpm --filter @plainva/core exec node scripts/test-group.mjs c
+          - name: core d
+            run: pnpm --filter @plainva/core exec node scripts/test-group.mjs d
+          - name: core e
+            run: pnpm --filter @plainva/core exec node scripts/test-group.mjs e
+          - name: core f
+            run: pnpm --filter @plainva/core exec node scripts/test-group.mjs f
           # The desktop suite is the longest (16 minutes alone): two halves.
           - name: desktop 1/2
             run: pnpm --filter desktop exec vitest run --shard=1/2

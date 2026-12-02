@@ -24,6 +24,10 @@ const NAMES = (process.env.ORACLE_NAMES ?? ["Ordner/Größe x.md", "Name X.md", 
 const PER = Number(process.env.ORACLE_PER ?? 3);
 const SEED = Number(process.env.ORACLE_SEED ?? 2);
 afterAll(() => setNoteBudget(NOTE_BUDGET));
+// A sixteenth of the phone's budget: a quote too heavy for a piece is then some hundred lines, not tens of thousands,
+// and each of the some thousand renames reads a note of a few kilobytes. Which part a form stands in is what is
+// tested; the budget's size is not (the core's tests hold each shell's).
+const BUDGET = NOTE_BUDGET / 16;
 
 function rng(seed: number) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32); }
 const enc = new TextEncoder();
@@ -89,7 +93,7 @@ async function indexedAsLink(big: string, link: string, old: string, beside: str
     try {
       await new VaultIndexer(files, db).indexVaultFull();
     } finally {
-      setNoteBudget(NOTE_BUDGET);
+      setNoteBudget(BUDGET);
     }
     return (await new VaultQueryService(db).getBacklinks(old)).filter((row: any) => row.source_path === "Big.md").length;
   };
@@ -101,8 +105,8 @@ const quote = (lines: number) => Array.from({ length: lines }, (_, i) => `> quot
 describe("a rename and a part not read: no link left without a word", () => {
   it("rewrites or reports every form the resolver takes, in every place", async () => {
     expect.hasAssertions();
-    setNoteBudget(NOTE_BUDGET);
-    let lines = 2_000;
+    setNoteBudget(BUDGET);
+    let lines = 100;
     while (readAsTextParts(`# Big\n\nintro\n\n${quote(lines)}\n`).unread.length === 0) lines *= 2;
     let silent = 0, runs = 0;
     const silentRuns: string[] = [];
@@ -147,7 +151,7 @@ describe("a rename and a part not read: no link left without a word", () => {
               const probe = defLine ?? link;
               setNoteBudget(Number.MAX_SAFE_INTEGER);
               const whole = readNoteLinks(big).links;
-              setNoteBudget(NOTE_BUDGET);
+              setNoteBudget(BUDGET);
               const isLink = whole.some((l: any) => l.start >= at && l.start < at + link.length);
               const unread = readNoteLinks(big).unread;
               const inUnread = unread.some((x: any) => x.from <= at && at < x.to);
@@ -188,8 +192,8 @@ describe("a rename and a part not read: no link left without a word", () => {
 
   it("does not report a part that names the note in words only", async () => {
     expect.hasAssertions();
-    setNoteBudget(NOTE_BUDGET);
-    let lines = 2_000;
+    setNoteBudget(BUDGET);
+    let lines = 100;
     while (readAsTextParts(`# Big\n\nintro\n\n${quote(lines)}\n`).unread.length === 0) lines *= 2;
     const PROSE: Record<string, string> = {
       "Ordner/Größe x.md": "the Grösse x and (Größe x) here, see <Größe x> or [Größe x]",

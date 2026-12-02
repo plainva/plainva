@@ -126,9 +126,9 @@ M = {
     "R7-4": (CORE, BS, "  if (text.charCodeAt(back) === 0x0d) back--;\n", "", ["test/block-stage.test.ts::a definition may stand on"], "a definition's line ending in `]:` with CRLF not seen"),
     "R7-15": (CORE, BS, "    readTo = pending ? Math.min(start, pending.from) : start;", "    readTo = start;", ["test/block-stage.test.ts::not within it"], "giving up ignores the leaf open across the start"),
     "R7-18": (CORE, BS, "Math.min(want > windowLines ? LINE_MOST_SHARE * most : most, WINDOW_COST", "Math.min(most, WINDOW_COST", ["test/block-stage.test.ts::grows a window over its most"], "a grown window never over its most"),
-    "R7-20": (CORE, IB, "const BESIDE_LINES = 64;", "const BESIDE_LINES = 1;", ["test/note-budget-headings-in-items.test.ts", "test/note-budget-differential.test.ts"], "the stand-in check reads one line beside"),
-    "R7-21": (CORE, IB, "    if (!(facts[first] & LINE_BLOCK_START)) return false;\n", "", ["test/note-budget-headings-in-items.test.ts", "test/note-budget-differential.test.ts"], "the check in front from a line no block begins on"),
-    "R7-22": (CORE, IB, "const apart = (alone: string[], beside: string[], own: string) => same(alone, beside.filter((leaf) => leaf !== own));", "const apart = (alone: string[], beside: string[], own: string) => alone.length >= 0 || same(alone, beside.filter((leaf) => leaf !== own));", ["test/note-budget-headings-in-items.test.ts", "test/note-budget-differential.test.ts"], "every stand-in taken for apart"),
+    "R7-20": (CORE, IB, "const BESIDE_LINES = 64;", "const BESIDE_LINES = 1;", ["test/note-budget-headings-in-items.test.ts::tight"], "the stand-in check reads one line beside"),
+    "R7-21": (CORE, IB, "    if (!(facts[first] & LINE_BLOCK_START)) return false;\n", "", ["test/note-budget-headings-in-items.test.ts::tight"], "the check in front from a line no block begins on"),
+    "R7-22": (CORE, IB, "const apart = (alone: string[], beside: string[], own: string) => same(alone, beside.filter((leaf) => leaf !== own));", "const apart = (alone: string[], beside: string[], own: string) => alone.length >= 0 || same(alone, beside.filter((leaf) => leaf !== own));", ["test/note-budget-headings-in-items.test.ts::tight"], "every stand-in taken for apart"),
     "D4": (CORE, LR, "const at = group[(node.position.start.line - 1) / 2]?.at;", "const at = group[(node.position.start.line + 1) / 2]?.at;", ["test/link-rewrite.test.ts"], "a parsed destination given the place of another"),
 }
 

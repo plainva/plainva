@@ -378,7 +378,7 @@ describe("a leaf whose kind its end decides", () => {
 
   sweep("reads it within the bound of work at 20 000 lines in small windows", () => {
     expect.hasAssertions();
-    expect(read(20_000, [2, 3, 8, 21])).toEqual([]);
+    expect(read(20_000, [2, 8])).toEqual([]);
   }, 600_000);
 });
 

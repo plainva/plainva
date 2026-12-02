@@ -8,16 +8,20 @@
  * names, so a new file is never left out. Every group runs every test of its
  * files, the sweeps with them.
  *
- *     node scripts/test-group.mjs <a|b|c|rest>
+ *     node scripts/test-group.mjs <a|b|c|d|e|f|rest>
  */
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 
 export const GROUPS = {
-  // Seconds in the CI (2026-12-01, run 46735056851), the files split where one alone took longer than a group.
-  a: ["test/note-budget-mixed-phone.test.ts", "test/note-budget-reach.test.ts", "test/budget-reach-bound.test.ts", "test/note-budget-differential.test.ts", "test/note-budget-pieces.test.ts"],
-  b: ["test/note-budget-mixed-desktop.test.ts", "test/note-budget.test.ts", "test/block-stage.test.ts", "test/note-budget-headings-in-items.test.ts", "test/note-budget-claims.test.ts", "test/note-budget-trees.test.ts", "test/micromark-text-patch.test.ts"],
-  c: ["test/note-budget-found.test.ts", "test/note-budget-found-tables.test.ts", "test/inline-parse-budget.test.ts", "test/workspace-invariants.test.ts", "test/vault-indexer-read-ahead.test.ts", "test/note-budget-judged-forms.test.ts", "test/definitionReach.test.ts"],
+  // Seconds a file took in the CI with three more heavy files beside it (2026-12-02, run 46843168378): about twice its
+  // time alone. Six groups of some 1 400 such seconds, each about ten minutes.
+  a: ["test/note-budget.test.ts", "test/note-budget-pieces.test.ts", "test/note-budget-trees.test.ts", "test/micromark-text-patch.test.ts"],
+  b: ["test/note-budget-judged-forms.test.ts", "test/budget-reach-bound.test.ts", "test/definitionReach.test.ts"],
+  c: ["test/block-stage.test.ts", "test/note-budget-reach.test.ts", "test/note-budget-claims.test.ts"],
+  d: ["test/note-budget-found.test.ts", "test/note-budget-found-tables.test.ts", "test/vault-indexer-read-ahead.test.ts"],
+  e: ["test/note-budget-mixed-desktop.test.ts", "test/note-budget-mixed-phone.test.ts", "test/workspace-invariants.test.ts"],
+  f: ["test/note-budget-differential.test.ts", "test/inline-parse-budget.test.ts", "test/note-budget-headings-in-items.test.ts"],
 };
 
 /** The vitest arguments of a group: its files, or — for `rest` — every file but those the groups name. */

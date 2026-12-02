@@ -336,7 +336,7 @@ describe("the note's budget (L14)", () => {
     } finally {
       setNoteBudget(NOTE_BUDGET);
     }
-  }, 600 * SECONDS);
+  }, 1_500 * SECONDS);
 
   it("reads a table twelve and twenty-four quotes deep at its threshold under 128 MB, and one row more as text", () => {
     expect.hasAssertions();
