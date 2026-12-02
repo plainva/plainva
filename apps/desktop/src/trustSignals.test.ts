@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import i18n from "@plainva/ui/i18n";
 import {
   describeActor,
   formatActor,
@@ -123,5 +124,15 @@ describe("formatStampDate", () => {
     expect(shown).toMatch(/2026/);
     expect(shown).toMatch(/\d{1,2}:\d{2}/);
     expect(formatStampDate("yesterday-ish", "en-US")).toBe("yesterday-ish");
+  });
+
+  it("speaks the app's language when the caller gives none, never a fixed English (review c1-1)", async () => {
+    const before = i18n.language;
+    try {
+      await i18n.changeLanguage("de");
+      expect(formatStampDate("2026-11-09", "")).toBe("09.11.2026");
+    } finally {
+      await i18n.changeLanguage(before);
+    }
   });
 });

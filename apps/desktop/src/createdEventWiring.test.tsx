@@ -98,7 +98,7 @@ describe("the desktop watch of created events (issue 119)", () => {
     expect(read("components/CalendarWidget.tsx")).toContain("const offWrites = pendingEventWrites.subscribe(onChanged);");
     expect(read("components/base/BaseCalendarView.tsx")).toMatch(/pendingEventWrites\.subscribe\(\(\) => setWritesTick[\s\S]*\[showEvents, pimRuntime, anchorDate, writesTick\]/);
     expect(read("../../mobile/src/screens/base/BaseScreen.tsx")).toContain("[showEvents, calMonth, pimTick]");
-    expect(read("../../mobile/src/screens/TodayScreen.tsx")).toContain("[selectedIso, bump, pimTick, i18nInstance.language]");
+    expect(read("../../mobile/src/screens/TodayScreen.tsx")).toContain("[selectedIso, bump, pimTick, i18nInstance.language, hourCycle]");
   });
 
   it("AppShell runs the hook with the vault, its runtime and the expansion it loads on demand", () => {

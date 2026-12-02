@@ -191,7 +191,7 @@ export const CloudAccountsPage: React.FC<{
   /** The card whose connection is being checked (plan E6). */
   const [checking, setChecking] = useState<string | null>(null);
   /** The last check of each account in this session, for section 4's line. */
-  const [lastChecks, setLastChecks] = useState<Map<string, { time: string; ok: boolean }>>(new Map());
+  const [lastChecks, setLastChecks] = useState<Map<string, { at: number; ok: boolean }>>(new Map());
   /** The card whose password entry is open (section 3, and "Sign in" of a password account). */
   const [passwordOpen, setPasswordOpen] = useState<string | null>(null);
   /** Whether the open card has a service a consent can renew (an app-password-only Gmail card has none). */
@@ -1002,7 +1002,7 @@ export const CloudAccountsPage: React.FC<{
         {model.check && (
           <SettingCard label={t("cloudAccounts.checkConnection")}>
             <SettingRow
-              label={lastCheck ? t("cloudAccounts.checkLast", { time: lastCheck.time }) : t("cloudAccounts.checkConnection")}
+              label={lastCheck ? t("cloudAccounts.checkLast", { time: formatTime(lastCheck.at, { language: i18n.language }) }) : t("cloudAccounts.checkConnection")}
               desc={lastCheck ? t(lastCheck.ok ? "cloudAccounts.checkAllOk" : "cloudAccounts.checkSomeFailed") : undefined}
               info={t("cloudAccounts.checkHint")}
             >
@@ -1021,7 +1021,7 @@ export const CloudAccountsPage: React.FC<{
             onUseStandard={() => void switchToStandard(detail)}
             onSignInAgain={() => headSignIn(detail)}
             onAppPassword={() => setGmailPasswordFor(detail.id)}
-            onChecked={(rows) => setLastChecks((prev) => new Map(prev).set(detail.id, { time: formatTime(new Date(), { language: i18n.language }), ok: rows.every((entry) => entry.state === "ok") }))}
+            onChecked={(rows) => setLastChecks((prev) => new Map(prev).set(detail.id, { at: Date.now(), ok: rows.every((entry) => entry.state === "ok") }))}
             onClose={() => setChecking(null)}
           />
         )}

@@ -1,6 +1,6 @@
 import { usePimTick } from "../hooks/usePimTick";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { AreaBoundary, consumePendingNew, consumeEventSeed, getPlatformServices, formatDate, formatTime, formatMinuteOfDay } from "@plainva/ui";
+import { AreaBoundary, consumePendingNew, consumeEventSeed, getPlatformServices, formatDate, formatTime, formatMinuteOfDay, useDateTimeFormat } from "@plainva/ui";
 import { useTranslation } from "react-i18next";
 import { CalendarClock, CalendarDays, ChevronDown, FileText, ListTodo, Trash2 } from "lucide-react";
 import { doneTasksOnDay, dueTimeOf, errorText, noteDisplayName, setPendingSearchJump, TaskCheckButton, TaskDoneFold, taskDueMovedText, TaskTitle, toast, useDoneFold, useTodayKey, type DuePick, type PlannerRow, type TaskDueChange } from "@plainva/ui";
@@ -74,6 +74,8 @@ export function TodayScreen({
   onOpenNote: (path: string) => void;
 }) {
   const { t, i18n: i18nInstance } = useTranslation();
+  // The device's clock: the appointments' times below are made again when it changes (interface plan O2).
+  const { hourCycle } = useDateTimeFormat();
   // Both directions (redesign § 3.6). It used to end at TOMORROW, which made
   // the surface a review tool: you could see what you had done and not what is
   // coming. Two weeks each way fits a month of context without an endless rail.
@@ -379,7 +381,7 @@ export function TodayScreen({
     return () => {
       stale = true;
     };
-  }, [selectedIso, bump, pimTick, i18nInstance.language]);
+  }, [selectedIso, bump, pimTick, i18nInstance.language, hourCycle]);
 
   // What is due: both sources — the task database and the checkboxes in notes
   // — the way the planner's Today list reads them (TestFlight, build 136: a

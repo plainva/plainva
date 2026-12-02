@@ -59,7 +59,7 @@ describe("desktop surfaces on the device's clock", () => {
 
   it("comments: the full moment behind the relative one carries the device's clock", async () => {
     setDeviceClock({ hourCycle: "h23" });
-    const host = await mount(<CommentCardHead name="Lena" memberId="m1" createdAt="2026-11-11T13:05:00.000Z" locale="en" now={Date.parse("2026-11-11T15:05:00.000Z")} />);
+    const host = await mount(<CommentCardHead name="Lena" memberId="m1" createdAt={new Date(2026, 10, 11, 14, 5).toISOString()} locale="en" now={new Date(2026, 10, 11, 16, 5).getTime()} />);
     const time = host.querySelector("time");
     expect(time?.textContent).toBe("2 hours ago");
     expect(time?.getAttribute("data-tip")).toBe("Nov 11, 2026, 14:05");

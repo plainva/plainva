@@ -6,6 +6,7 @@ import {
   type OkfTrustLevel,
   type OkfTrustSignals,
 } from "@plainva/core";
+import i18n from "../i18n";
 import { formatDate, formatDateTime } from "./dateTimeFormat";
 
 /**
@@ -120,6 +121,7 @@ export function formatStampDate(at: string, locale: string): string {
     ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
     : new Date(raw);
   if (Number.isNaN(d.getTime())) return raw;
-  const language = locale || "en";
+  // Without a language from the caller the app's own, never a fixed English (review c1-1, rule 8).
+  const language = locale || i18n.language || "en";
   return dateOnly ? formatDate(d, "medium", { language }) : formatDateTime(d, { language });
 }

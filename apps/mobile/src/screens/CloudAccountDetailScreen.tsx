@@ -90,7 +90,8 @@ function Mark({ family }: { family: CloudProviderFamily }) {
 }
 
 /** The last check per card in this session, for the line of section 4. */
-const lastChecks = new Map<string, { time: string; ok: boolean }>();
+// The moment of the last check, not its text: shown with the clock the device has when it is drawn (interface plan O2).
+const lastChecks = new Map<string, { at: number; ok: boolean }>();
 
 export function CloudAccountDetailScreen({
   accountKey,
@@ -566,7 +567,7 @@ export function CloudAccountDetailScreen({
                     data-testid="cloudacct-check-open"
                     icon={<Activity className="m-accent" size={ICON.ui} />}
                     title={t("cloudAccounts.checkConnection")}
-                    subtitle={lastCheck ? `${t("cloudAccounts.checkLast", { time: lastCheck.time })} · ${t(lastCheck.ok ? "cloudAccounts.checkAllOk" : "cloudAccounts.checkSomeFailed")}` : undefined}
+                    subtitle={lastCheck ? `${t("cloudAccounts.checkLast", { time: formatTime(lastCheck.at, { language: i18n.language }) })} · ${t(lastCheck.ok ? "cloudAccounts.checkAllOk" : "cloudAccounts.checkSomeFailed")}` : undefined}
                     end={<ChevronRight className="m-chevron" size={ICON.ui} />}
                     onClick={() => setChecking(true)}
                   />
@@ -587,7 +588,7 @@ export function CloudAccountDetailScreen({
               onSignInAgain={() => { setChecking(false); headSignIn(); }}
               onAppPassword={() => { setChecking(false); onAppPassword(card); }}
               onOpenService={(service) => { setChecking(false); onOpenService(card, service); }}
-              onChecked={(rows: ServiceCheck[]) => { lastChecks.set(card.key, { time: formatTime(new Date(), { language: i18n.language }), ok: rows.every((row) => row.state === "ok") }); }}
+              onChecked={(rows: ServiceCheck[]) => { lastChecks.set(card.key, { at: Date.now(), ok: rows.every((row) => row.state === "ok") }); }}
               onClose={() => setChecking(false)}
             />
             </AreaBoundary>
