@@ -71,7 +71,7 @@ import { phoneTemplateVault } from "./services/templateVault";
 import { availablePhotoPath, cameraErrorMessage, isCameraCancellation, mediaResultBytes } from "./services/photoCapture";
 import { pickDeviceFiles } from "./services/pickFiles";
 import { editedNoteProperties, recallScrollTop, rememberScrollTop, withNoteColor, withNoteIcon } from "@plainva/ui";
-import { readDrawnSelection, readSelectionVerbs, selectAll, SelectionToolbarSurface, type DrawnSelection, type SelectionToolbarPosition } from "@plainva/ui";
+import { readDrawnSelection, readSelectionVerbs, selectAll, SelectionToolbarSurface, watchDrawnSelection, type DrawnSelection, type SelectionToolbarPosition } from "@plainva/ui";
 import { flushDraftOf } from "./services/draftJournal";
 import { deferredPart } from "./lib/deferredParts";
 
@@ -220,30 +220,28 @@ export function EditorHost({
   /**
    * A selection in drawn content of the reader (GitHub issue 118, 26.11.): a
    * table cell, an embedded note, any widget. CodeMirror does not take it as
-   * its selection, so the bar below follows it on its own, from the DOM.
+   * its selection, so the bar below follows it on its own, from the DOM — on
+   * every selection change and on every update of the view (review of 02.12.,
+   * F1: a widget rebuilt under the selection takes it away silently).
    */
   const [drawnSelection, setDrawnSelection] = useState<DrawnSelection | null>(null);
+  const drawnWatchRef = useRef<{ refresh: () => void } | null>(null);
   useEffect(() => {
     if (editable) { setDrawnSelection(null); return; }
-    let frame = 0;
-    const read = () => {
-      frame = 0;
-      const content = sessionRef.current?.view.contentDOM;
-      setDrawnSelection(content ? readDrawnSelection(content) : null);
-    };
-    // After CodeMirror's own reading of the same change, in the next frame.
-    const onChange = () => { if (!frame) frame = requestAnimationFrame(read); };
-    document.addEventListener("selectionchange", onChange);
+    const watcher = watchDrawnSelection(() => sessionRef.current?.view.contentDOM ?? null, setDrawnSelection);
+    drawnWatchRef.current = watcher;
+    watcher.refresh();
     return () => {
-      document.removeEventListener("selectionchange", onChange);
-      if (frame) cancelAnimationFrame(frame);
+      watcher.stop();
+      if (drawnWatchRef.current === watcher) drawnWatchRef.current = null;
       setDrawnSelection(null);
     };
   }, [editable, path]);
-  // The reader's bar stands over a selection of the source, or over one in
-  // drawn content; the second has no source range, so only the clipboard verbs.
-  const sourceSelection = !drawnSelection && !!selectionRange;
-  const readBarAt = drawnSelection ? drawnSelection.position : sourceSelection ? selectionAt : null;
+  // The reader's bar stands over a selection of the source that CodeMirror
+  // holds (it then reports where), or over one in drawn content; the second
+  // has no source range, so only the clipboard verbs.
+  const sourceSelection = !!selectionRange && !!selectionAt;
+  const readBarAt = sourceSelection ? selectionAt : drawnSelection?.position ?? null;
   const [finding, setFinding] = useState(false);
   useEffect(() => {
     onFindPanelChange?.(finding);
@@ -471,7 +469,10 @@ export function EditorHost({
         schedulePark();
       },
       onSelectionToolbar: (at) => setSelectionAt(at),
-      onSelectionRange: (range) => setSelectionRange(range),
+      onSelectionRange: (range) => {
+        setSelectionRange(range);
+        drawnWatchRef.current?.refresh();
+      },
       onFindPanel: (open) => setFinding(open),
       onSelectionStats: (stats) => setSelectionStats(stats),
       onCaretInList: (inList) => setCaretInList(inList),
@@ -1536,12 +1537,16 @@ export function EditorHost({
             data-tip={t("contextMenu.copy")}
             onClick={() => {
               const view = sessionRef.current?.view;
-              // Drawn content copies what is shown selected; it has no source range of its own.
-              const drawn = view ? readDrawnSelection(view.contentDOM) : null;
-              if (!view || !drawn && view.state.selection.main.empty) return;
+              if (!view) return;
+              // A selection that touches drawn content copies what is shown
+              // selected. A bar raised for drawn content never falls back to
+              // a source selection it does not show (review of 02.12., F1).
+              const drawn = readDrawnSelection(view.contentDOM);
+              if (!drawn && !sourceSelection) { setDrawnSelection(null); return; }
+              if (!drawn && view.state.selection.main.empty) return;
               const { from, to } = view.state.selection.main;
               const selected = view.state.sliceDoc(from, to);
-              const text = drawn ? drawn.text : resolveOpenAction(path) === "text" ? selected : markdownToPlainText(selected);
+              const text = drawn ? drawn.readText() : resolveOpenAction(path) === "text" ? selected : markdownToPlainText(selected);
               void navigator.clipboard.writeText(text)
                 .then(() => toast.info(t("editor.copied")))
                 .catch(() => toast.error(t("contextMenu.copyFailed")));

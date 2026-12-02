@@ -1,20 +1,20 @@
 import type { SelectionToolbarPosition } from "../components/SelectionToolbar";
 
 /**
- * A selection inside content the editor DRAWS rather than lays out as text
- * (GitHub issue 118, 26.11.): a table cell, an embedded note, a formula, a
- * task query — any CodeMirror widget. CodeMirror never turns such a DOM
- * selection into a selection of its own, so the reader's selection bar, which
- * follows CodeMirror's selection, did not appear, while the reader still
- * cancelled the system's callout. The text was selected and could not be
- * copied.
+ * A selection that touches content the editor DRAWS rather than lays out as
+ * text (GitHub issue 118, 26.11.): a table cell, an embedded note, a formula,
+ * a task query — any CodeMirror widget. CodeMirror never turns a DOM selection
+ * inside a widget into a selection of its own, so the reader's selection bar,
+ * which followed CodeMirror's selection, did not appear, while the reader
+ * still cancelled the system's callout. The text was selected and could not
+ * be copied.
  *
  * CodeMirror marks every widget it mounts with `contenteditable="false"`; a
- * selection whose both ends lie inside such elements, within the editor's
- * content, is a selection in drawn content. (One that starts in text reaches
- * CodeMirror as a range of the source and keeps that way.) The text is the
- * browser's own reading of the selection — what the system's Copy would have
- * taken.
+ * selection within the editor's content with at least one end inside such an
+ * element touches drawn content (review of 02.12., F3: a selection from a cell
+ * into the text after it is one too). What it copies is what is shown
+ * selected, without the parts only assistive technology reads (F2: a formula
+ * carries its MathML twice).
  */
 /**
  * Room below a touch selection for the platform's selection handles: the bar
@@ -29,15 +29,41 @@ export function touchSelectionAnchor(box: { left: number; top: number; bottom: n
 }
 
 export interface DrawnSelection {
-  text: string;
+  /** The text shown selected, read when it is needed (copying), not on every change. */
+  readText: () => string;
   position: SelectionToolbarPosition;
 }
+
+/** Subtrees that are in the page for assistive technology only, never shown. */
+const ASSISTIVE_ONLY = ".katex-mathml, .pv-sr-only, [hidden], script, style, template";
 
 function insideWidget(content: HTMLElement, node: Node | null): boolean {
   if (!node || !content.contains(node)) return false;
   const element = node instanceof Element ? node : node.parentElement;
   const widget = element?.closest('[contenteditable="false"]');
   return !!widget && widget !== content && content.contains(widget);
+}
+
+/**
+ * The text a range shows: its contents without the assistive-only subtrees,
+ * read as rendered text (block and cell breaks as the browser lays them out).
+ */
+export function visibleRangeText(range: Range): string {
+  const doc = range.startContainer.ownerDocument;
+  if (!doc?.body) return range.toString();
+  const fragment = range.cloneContents();
+  for (const hidden of fragment.querySelectorAll(ASSISTIVE_ONLY)) hidden.remove();
+  const host = doc.createElement("div");
+  // Laid out (innerText needs it), never seen.
+  host.className = "pv-sr-only";
+  host.appendChild(fragment);
+  doc.body.appendChild(host);
+  try {
+    const rendered = host.innerText;
+    return typeof rendered === "string" ? rendered : host.textContent ?? "";
+  } finally {
+    host.remove();
+  }
 }
 
 /** The box of a selection: from its first line to its last. */
@@ -55,14 +81,14 @@ export function readDrawnSelection(content: HTMLElement, selection: Selection | 
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const { anchorNode, focusNode } = selection;
   if (!anchorNode || !focusNode || !content.contains(anchorNode) || !content.contains(focusNode)) return null;
-  if (!insideWidget(content, anchorNode) || !insideWidget(content, focusNode)) return null;
-  const text = selection.toString();
-  if (!text.trim()) return null;
+  if (!insideWidget(content, anchorNode) && !insideWidget(content, focusNode)) return null;
+  if (!selection.toString().trim()) return null;
   const box = selectionBox(selection);
   if (!box) return null;
   const first = touchSelectionAnchor(box);
+  const range = selection.getRangeAt(0).cloneRange();
   return {
-    text,
+    readText: () => visibleRangeText(range),
     // Below the selection, as every touch bar (see touchSelectionAnchor).
     position: {
       x: first.left,
@@ -74,6 +100,35 @@ export function readDrawnSelection(content: HTMLElement, selection: Selection | 
         const current = selectionBox(live);
         return current ? touchSelectionAnchor(current) : null;
       },
+    },
+  };
+}
+
+/**
+ * Follows the drawn selection of an editor's content: on every selection
+ * change, and on every `refresh()` — the shell calls it on each update of the
+ * view, because a widget rebuilt under a selection (the note changed) removes
+ * the selection without a `selectionchange` in Chromium (review of 02.12.,
+ * F1). Reads once a frame.
+ */
+export function watchDrawnSelection(getContent: () => HTMLElement | null, onChange: (selection: DrawnSelection | null) => void, doc: Document = document): { refresh: () => void; stop: () => void } {
+  let frame = 0;
+  let stopped = false;
+  const read = () => {
+    frame = 0;
+    if (stopped) return;
+    const content = getContent();
+    onChange(content ? readDrawnSelection(content) : null);
+  };
+  const refresh = () => { if (!frame && !stopped) frame = requestAnimationFrame(read); };
+  doc.addEventListener("selectionchange", refresh);
+  return {
+    refresh,
+    stop: () => {
+      stopped = true;
+      doc.removeEventListener("selectionchange", refresh);
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
     },
   };
 }

@@ -149,3 +149,88 @@ test("a selection in drawn content in read mode can be copied (table cell, embed
   await page.getByTestId("read-selection-copy").click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Eingebettetes");
 });
+
+/**
+ * The follow-ups of the review of 02.12. (issue 118): a selection over drawn
+ * content that the note's change takes away takes its bar with it (F1); a
+ * formula copies what it shows, not its MathML twice (F2); a selection from a
+ * cell into the text after it gets the bar too (F3); and a bar over drawn
+ * content offers only what has a source range to act on.
+ */
+const FOLLOW = "# Follow\n\n| Ware | Preis |\n| --- | --- |\n| Brotlaib | 3 |\n\nFormel $x^2+y$ steht hier.\n\nEnde der Notiz\n";
+
+async function pressAndSelect(page: import("@playwright/test").Page, from: { selector: string; text: string }, to: { selector: string; text: string; end?: boolean }) {
+  await page.evaluate(([a, b]) => {
+    const find = (selector: string, text: string) => {
+      for (const el of document.querySelectorAll(selector)) {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const node = walker.currentNode, at = node.textContent?.indexOf(text) ?? -1;
+          if (at >= 0) return { node, at };
+        }
+      }
+      throw new Error(`no "${text}" in ${selector}`);
+    };
+    const start = find(a.selector, a.text), end = find(b.selector, b.text);
+    // The long press: down on the start, no click, then the platform selects.
+    start.node.parentElement!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+    const range = document.createRange();
+    range.setStart(start.node, start.at);
+    range.setEnd(end.node, end.at + b.text.length);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+  }, [from, to] as const);
+}
+
+test("a bar over drawn content follows the note, copies what is shown and reaches past the widget", async ({ page }) => {
+  await page.addLocatorHandler(page.getByTestId("whats-new-sheet"), async () => page.getByTestId("whats-new-close").click());
+  await page.addInitScript(() => {
+    const copied: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { copied.push(text); }, readText: async () => copied.at(-1) ?? "" } });
+    globalThis.localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off" }));
+  });
+  await page.goto("/");
+  await waitForVaultDirectory(page);
+  await page.evaluate(async (note) => {
+    const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+    await fs.writeFile({ path: "vault/Follow.md", data: note, directory: "DATA" as never, encoding: "utf8" as never, recursive: true });
+  }, FOLLOW);
+  await page.reload();
+  await expect(page.locator("#root > *").first()).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: /^Follow / }).first().click();
+  const cell = page.locator(".cm-md-table tbody td").first();
+  await expect(cell).toHaveText("Brotlaib", { timeout: 20_000 });
+  await expect(page.locator(".m-editor .katex-html")).toBeVisible();
+  const bar = page.getByTestId("read-selection-bar");
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+
+  // Over drawn content: copy and select all, nothing that needs a source range.
+  await selectWord(page, cell, "Brotlaib");
+  await expect(bar).toBeVisible();
+  await expect(page.getByTestId("read-selection-copy")).toBeVisible();
+  await expect(page.getByTestId("read-selection-edit")).toHaveCount(0);
+
+  // F1: the note changes from outside, the table is rebuilt, the selection is gone — and the bar with it.
+  await page.evaluate(async () => {
+    const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+    const read = await fs.readFile({ path: "vault/Follow.md", directory: "DATA" as never, encoding: "utf8" as never });
+    await fs.writeFile({ path: "vault/Follow.md", data: String(read.data).replace("| Brotlaib | 3 |", "| Brotlaib | 4 |"), directory: "DATA" as never, encoding: "utf8" as never });
+    window.dispatchEvent(new CustomEvent("m-external-update", { detail: { path: "Follow.md" } }));
+  });
+  await expect(page.locator(".cm-md-table tbody td").nth(1)).toHaveText("4");
+  await expect(bar).toHaveCount(0);
+
+  // F2: a formula copies what it shows.
+  await pressAndSelect(page, { selector: ".m-editor .katex-html", text: "x" }, { selector: ".m-editor .katex-html", text: "y" });
+  await expect(bar).toBeVisible();
+  await page.getByTestId("read-selection-copy").click();
+  await expect.poll(async () => (await copied()).replace(/\s+/g, "")).toBe("x2+y");
+
+  // F3: from a cell into the text after the table.
+  await pressAndSelect(page, { selector: ".cm-md-table tbody td", text: "Brotlaib" }, { selector: ".m-editor .cm-line", text: "Ende" });
+  await expect(bar).toBeVisible();
+  await page.getByTestId("read-selection-copy").click();
+  await expect.poll(copied).toContain("Brotlaib");
+  expect(await copied()).toContain("Ende");
+  expect(await copied()).not.toContain("|");
+});
