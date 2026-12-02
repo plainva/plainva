@@ -80,6 +80,30 @@ const GAPS: { name: string; file: string; code: string; why: string }[] = [
     why: "an ISO cut is a machine value in every other place (day keys, file names); shown it is UTC, which a reviewer sees",
   },
   {
+    name: "toJSON().slice shown",
+    file: "apps/desktop/src/components/zzGuard.tsx",
+    code: `export const A = ({ d }: { d: Date }) => <span>{d.toJSON().slice(0, 10)}</span>;`,
+    why: "toJSON is toISOString under another name: the same machine value the day keys and file names are cut from, UTC when shown",
+  },
+  {
+    name: "an own wrapper kept in a memo",
+    file: "packages/ui/src/components/zzGuard.tsx",
+    code: `import { useMemo } from "react";\nimport { formatTime } from "../lib/dateTimeFormat";\nexport const A = ({ at, lang }: { at: number; lang: string }) => { const own = (x: number) => formatTime(x, { language: lang }); const s = useMemo(() => own(at), [at]); return <span>{s}</span>; };`,
+    why: "the rule follows the formatter's names, its aliases and its namespace; what a function of one's own returns it would have to infer across calls, and the wrapper itself formats while drawing",
+  },
+  {
+    name: "a clock text held in a promise",
+    file: "packages/ui/src/components/zzGuard.tsx",
+    code: `import { formatTime } from "../lib/dateTimeFormat";\nexport const A = ({ at, lang }: { at: number; lang: string }) => { const later = Promise.resolve().then(() => formatTime(at, { language: lang })); return <span>{String(later)}</span>; };`,
+    why: "a promise's text reaches the screen only through a state or a setter, and there the rule sees it; a promise awaited for a write or a toast is no view",
+  },
+  {
+    name: "Function with a body that is no literal",
+    file: "packages/ui/src/lib/zzGuard.ts",
+    code: `export const a = (body: string) => Function(body)();`,
+    why: "code built at run time cannot be read by a lint rule; a body that is a literal and names Intl or a date's own text is caught",
+  },
+  {
     name: "an own function that formats with moment tokens",
     file: "packages/ui/src/lib/zzGuard.ts",
     code: `import { formatMoment } from "./momentFormat";\nexport const a = (d: Date) => formatMoment(d, "dddd, D. MMMM");`,
@@ -254,6 +278,13 @@ describe("date/time formatter guard", () => {
     ["minutesToTime in title", "apps/desktop/src/components/zzGuard.tsx", `import { minutesToTime } from "@plainva/ui";\nexport const A = ({ m }: { m: number }) => <span title={minutesToTime(m)} />;`],
     ["minutesToTime in i18n.t", "apps/desktop/src/components/zzGuard.tsx", `import { minutesToTime } from "@plainva/ui";\nimport i18n from "i18next";\nexport const a = (m: number) => i18n.t("x", { time: minutesToTime(m) });`],
     ["in packages/core", "packages/core/src/zzGuard.ts", `export const a = new Intl.DateTimeFormat("de").format(new Date(0));`],
+    // Review c1-2, M-3: the ways round that the second round found.
+    ["a date's key the rule cannot read", "apps/mobile/src/zzGuard.ts", `export const a = (d: Date) => (d as unknown as { toLocaleTimeString(): string })["toLocale" + "TimeString"]();`],
+    ["Reflect.get on a date", "apps/mobile/src/zzGuard.ts", `export const a = (d: Date) => (Reflect.get(d, "toLocaleString") as () => string).call(d);`],
+    ["Reflect.get with a key the rule cannot read", "apps/mobile/src/zzGuard.ts", `export const a = (d: Date, k: string) => Reflect.get(d, k);`],
+    ["the global object with a key the rule cannot read", "packages/ui/src/lib/zzGuard.ts", `export const a = (globalThis as unknown as Record<string, unknown>)["In" + "tl"];`],
+    ["Function(\"return Intl\")", "packages/ui/src/lib/zzGuard.ts", `export const a = Function("return Intl")();`],
+    ["new Function with toLocale", "packages/ui/src/lib/zzGuard.ts", `export const a = new Function("d", "return d.toLocaleString()");`],
   ];
   for (const [name, file, code] of BYPASSES) {
     it(`catches: ${name}`, async () => {
@@ -283,6 +314,43 @@ describe("date/time formatter guard", () => {
     expect(await lint(`${head}export const A = ({ lang }: { lang: string }) => { const [s, setS] = useState(""); return <button onClick={() => setS(formatTime(Date.now(), { language: lang }))}>{s}</button>; };`)).toEqual(caught);
     expect(await lint(`${head}const seen = new Map<string, string>();\nexport const note = (k: string, lang: string) => { seen.set(k, formatTime(Date.now(), { language: lang })); };`)).toEqual(caught);
     expect(await lint(`${head}export const A = ({ lang }: { lang: string }) => { const [s] = useState(() => formatTime(Date.now(), { language: lang })); return <span>{s}</span>; };`)).toEqual(caught);
+  });
+
+  // Review c1-2, M-3 and rule 4: the call under every name, and every place that keeps it. Each case is caught by this
+  // rule alone (react-hooks/exhaustive-deps is a warning and does not count).
+  const KEPT: [string, string][] = [
+    ["a namespace's formatter in a state", `import * as F from "@plainva/ui";\nexport const A = ({ at, lang }: { at: number; lang: string }) => { const [s] = useState(() => F.formatTime(at, { language: lang })); return <span>{s}</span>; };`],
+    ["an alias in a memo", `const ft = formatTime;\nexport const A = ({ at, lang }: { at: number; lang: string }) => { const s = useMemo(() => ft(at, { language: lang }), [at, lang]); return <span>{s}</span>; };`],
+    ["an alias of a namespace's formatter in a memo", `import * as F from "@plainva/ui";\nconst ft = F.formatTime;\nexport const A = ({ at, lang }: { at: number; lang: string }) => { const s = useMemo(() => ft(at, { language: lang }), [at, lang]); return <span>{s}</span>; };`],
+    ["the hook's formatter in a memo without it", `export const A = ({ at }: { at: number }) => { const fmt = useDateTimeFormat(); const s = useMemo(() => fmt.time(at), [at]); return <span>{s}</span>; };`],
+    ["the hook's member in a memo without it", `export const A = ({ at }: { at: number }) => { const { time } = useDateTimeFormat(); const s = useMemo(() => time(at), [at]); return <span>{s}</span>; };`],
+    ["a name hourCycle that is not the cycle", `export const A = ({ at, lang }: { at: number; lang: string }) => { const hourCycle = "anything"; const s = useMemo(() => formatTime(at, { language: lang }), [at, lang, hourCycle]); return <span>{s}</span>; };`],
+    ["a ref's first value", `export const A = ({ at, lang }: { at: number; lang: string }) => { const r = useRef(formatTime(at, { language: lang })); return <span>{r.current}</span>; };`],
+    ["a ref's value set while drawing", `export const A = ({ at, lang }: { at: number; lang: string }) => { const r = useRef(""); r.current = formatTime(at, { language: lang }); return null; };`],
+    ["a state's first value, not through a function", `export const A = ({ at, lang }: { at: number; lang: string }) => { const [s] = useState(formatTime(at, { language: lang })); return <span>{s}</span>; };`],
+    ["a reducer's first value", `export const A = ({ at, lang }: { at: number; lang: string }) => { const [s] = useReducer((x: string) => x, formatTime(at, { language: lang })); return <span>{s}</span>; };`],
+    ["a list outside every function", `const kept: string[] = [];\nexport const A = ({ at, lang }: { at: number; lang: string }) => { kept.push(formatTime(at, { language: lang })); return null; };`],
+    ["a new map", `export const A = ({ at, lang }: { at: number; lang: string }) => { const m = new Map([["k", formatTime(at, { language: lang })]]); return <span>{m.get("k")}</span>; };`],
+    ["a context's value", `const Ctx = createContext("");\nexport const A = ({ at, lang }: { at: number; lang: string }) => <Ctx.Provider value={formatTime(at, { language: lang })}>{null}</Ctx.Provider>;`],
+    ["in a callback without the cycle", `export const A = ({ at, lang }: { at: number; lang: string }) => { const f = useCallback(() => formatTime(at, { language: lang }), [at, lang]); return <span>{f()}</span>; };`],
+  ];
+  const keptHead = `import { createContext, useCallback, useMemo, useReducer, useRef, useState } from "react";\nimport { formatTime, useDateTimeFormat } from "@plainva/ui";\n`;
+  for (const [name, code] of KEPT) {
+    it(`finds a kept clock time: ${name}`, async () => {
+      expect(await lint(`${keptHead}${code}`)).toEqual(caught);
+    });
+  }
+
+  it("leaves the hook's formatter alone where the dependencies follow the cycle", async () => {
+    const cases = [
+      `export const A = ({ at }: { at: number }) => { const fmt = useDateTimeFormat(); const s = useMemo(() => fmt.time(at), [at, fmt]); return <span>{s}</span>; };`,
+      `export const A = ({ at }: { at: number }) => { const fmt = useDateTimeFormat(); const s = useMemo(() => fmt.time(at), [at, fmt.hourCycle]); return <span>{s}</span>; };`,
+      `export const A = ({ at }: { at: number }) => { const { time } = useDateTimeFormat(); const s = useMemo(() => time(at), [at, time]); return <span>{s}</span>; };`,
+      `export const A = ({ at, lang }: { at: number; lang: string }) => { const { hourCycle } = useDateTimeFormat(); const s = useMemo(() => formatTime(at, { language: lang }), [at, lang, hourCycle]); return <span>{s}</span>; };`,
+      `export const A = ({ at }: { at: number }) => { const fmt = useDateTimeFormat(); return <span>{fmt.time(at)}</span>; };`,
+    ];
+    for (const code of cases) expect(await lint(`${keptHead}${code}`), code).toEqual([]);
+    const head = `import { useEffect, useMemo, useState } from "react";\nimport { formatTime, formatEventWhen, useDateTimeFormat } from "@plainva/ui";\n`;
     // Left alone: the hour cycle among the dependencies, a function the memo hands out (it formats when called), a toast, drawing.
     expect(await lint(`${head}export const A = ({ at, lang }: { at: number; lang: string }) => { const { hourCycle } = useDateTimeFormat(); const s = useMemo(() => formatTime(at, { language: lang }), [at, lang, hourCycle]); return <span>{s}</span>; };`), `${head}export const A = ({ at, lang }: { at: number; lang: string }) => { const { hourCycle } = useDateTimeFormat(); const s = useMemo(() => formatTime(at, { language: lang }), [at, lang, hourCycle]); return <span>{s}</span>; };`).toEqual([]);
     expect(await lint(`${head}export const A = ({ at, lang }: { at: number; lang: string }) => { const f = useMemo(() => ({ format: (x: number) => formatTime(x, { language: lang }) }), [lang]); return <span>{f.format(at)}</span>; };`), `${head}export const A = ({ at, lang }: { at: number; lang: string }) => { const f = useMemo(() => ({ format: (x: number) => formatTime(x, { language: lang }) }), [lang]); return <span>{f.format(at)}</span>; };`).toEqual([]);

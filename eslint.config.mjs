@@ -152,6 +152,15 @@ const plainvaPlugin = {
         };
         // Formatter functions whose text carries a clock time (12 or 24 hours).
         const CLOCK_TEXT = new Set(["formatTime", "formatDateTime", "formatMinuteOfDay", "formatMinuteRange", "formatTimeRange", "formatHourMark", "formatDateAndTime", "formatClockTime", "formatEventWhen"]);
+        // Through a cast: `(d as unknown as { … })` is still `d`.
+        const unwrapCast = (n) => {
+          let inner = n;
+          while (["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion"].includes(inner.type)) inner = inner.expression;
+          return inner;
+        };
+        // A string of code (`Function("return Intl")`) that names Intl or a date's own text.
+        const stringMentionsDates = (call) =>
+          call.arguments.some((a) => (a.type === "Literal" && typeof a.value === "string" && /Intl|toLocale/.test(a.value)) || (a.type === "TemplateLiteral" && a.quasis.some((q) => /Intl|toLocale/.test(q.value.cooked ?? ""))));
         const isFunction = (n) => n.type === "ArrowFunctionExpression" || n.type === "FunctionExpression";
         const hookOf = (call) => {
           const c = call.callee;
@@ -159,14 +168,83 @@ const plainvaPlugin = {
           if (c.type === "MemberExpression" && !c.computed && c.property.type === "Identifier") return c.property.name;
           return null;
         };
-        const depsNameTheCycle = (call) => {
-          const deps = call.arguments[1];
-          return !!deps && deps.type === "ArrayExpression" && deps.elements.some((e) => e && ((e.type === "Identifier" && e.name === "hourCycle") || (e.type === "MemberExpression" && !e.computed && e.property.type === "Identifier" && e.property.name === "hourCycle")));
+        // The variable a name stands for, through the scopes (null for a global).
+        const variableOf = (id) => {
+          for (let scope = context.sourceCode.getScope(id); scope; scope = scope.upper) {
+            const found = scope.set.get(id.name);
+            if (found) return found;
+          }
+          return null;
         };
+        // The declarator a variable comes from (`const x = …`, `const { x } = …`), or null.
+        const declaratorOf = (variable) => {
+          const def = variable?.defs?.[0];
+          return def && def.type === "Variable" && def.node.type === "VariableDeclarator" ? def.node : null;
+        };
+        const isHookCall = (n) => !!n && n.type === "CallExpression" && hookOf(n) === "useDateTimeFormat";
+        // The formatter useDateTimeFormat hands out: its members that make a clock text.
+        const HOOK_CLOCK = new Set(["time", "minuteOfDay", "minuteRange", "timeRange", "hourMark", "dateTime"]);
+        // `const fmt = useDateTimeFormat()`: the variable holds the formatter (it changes with the hour cycle).
+        const isFormatterVariable = (variable) => {
+          const declarator = declaratorOf(variable);
+          return !!declarator && declarator.id.type === "Identifier" && isHookCall(declarator.init);
+        };
+        // `const { hourCycle, time } = useDateTimeFormat()`: the name is the hook's member `key`.
+        const isHookMember = (variable, keys) => {
+          const declarator = declaratorOf(variable);
+          if (!declarator || declarator.id.type !== "ObjectPattern" || !isHookCall(declarator.init)) return false;
+          return declarator.id.properties.some((prop) => prop.type === "Property" && prop.value.type === "Identifier" && prop.value.name === variable.name && prop.key.type === "Identifier" && keys.has(prop.key.name));
+        };
+        // A call that makes a clock text, under any name: the formatter's own name, a namespace's member
+        // (`F.formatTime`), an alias (`const ft = formatTime`), or a member of useDateTimeFormat's formatter
+        // (`fmt.time`, `const { time } = useDateTimeFormat()`). Answers its name and the variable that, named among
+        // a hook's dependencies, follows the hour cycle (the formatter or its member); null for any other call.
+        const clockCall = (call) => {
+          const c = call.callee;
+          if (c.type === "Identifier") {
+            const variable = variableOf(c);
+            if (CLOCK_TEXT.has(c.name) && !isHookMember(variable, HOOK_CLOCK)) return { name: c.name, follows: null };
+            if (isHookMember(variable, HOOK_CLOCK)) return { name: c.name, follows: variable };
+            const declarator = declaratorOf(variable);
+            if (declarator && declarator.id.type === "Identifier" && declarator.init?.type === "Identifier" && CLOCK_TEXT.has(declarator.init.name)) return { name: `${c.name} (${declarator.init.name})`, follows: null };
+            if (declarator && declarator.id.type === "Identifier" && declarator.init?.type === "MemberExpression" && CLOCK_TEXT.has(propertyName(declarator.init) ?? "")) return { name: `${c.name} (${propertyName(declarator.init)})`, follows: null };
+            return null;
+          }
+          if (c.type !== "MemberExpression") return null;
+          const name = propertyName(c);
+          if (!name) return null;
+          if (c.object.type === "Identifier" && HOOK_CLOCK.has(name)) {
+            const variable = variableOf(c.object);
+            if (isFormatterVariable(variable)) return { name: `${c.object.name}.${name}`, follows: variable };
+          }
+          if (CLOCK_TEXT.has(name)) return { name, follows: null };
+          return null;
+        };
+        // The dependencies follow the hour cycle: `hourCycle` from useDateTimeFormat (destructured, or a member of its
+        // formatter), the formatter itself, or the very member that formats. Any other `hourCycle` is a name, not the cycle.
+        const depsNameTheCycle = (call, follows) => {
+          const deps = call.arguments[1];
+          if (!deps || deps.type !== "ArrayExpression") return false;
+          return deps.elements.some((e) => {
+            if (!e) return false;
+            if (e.type === "Identifier") {
+              const variable = variableOf(e);
+              return (!!follows && variable === follows) || isFormatterVariable(variable) || isHookMember(variable, new Set(["hourCycle"]));
+            }
+            return e.type === "MemberExpression" && propertyName(e) === "hourCycle" && e.object.type === "Identifier" && isFormatterVariable(variableOf(e.object));
+          });
+        };
+        // A name bound outside every function: what is put into it outlives the drawing.
+        const isModuleBinding = (n) => {
+          if (n.type !== "Identifier") return false;
+          const variable = variableOf(n);
+          return !!variable && (variable.scope.type === "module" || variable.scope.type === "global");
+        };
+        const isProvider = (element) => element?.type === "JSXOpeningElement" && element.name.type === "JSXMemberExpression" && element.name.property.name === "Provider";
         // Where a clock text made here is kept beyond the drawing: a hook's
         // result or state, a React setter, a map. Null where it is made while
         // drawing (or in a function that runs later, which formats then).
-        const keptWhere = (node) => {
+        const keptWhere = (node, follows) => {
           let child = node;
           for (let p = node.parent; p; child = p, p = p.parent) {
             if (p.type === "CallExpression" && p.callee !== child) {
@@ -174,14 +252,27 @@ const plainvaPlugin = {
               // A toast says it once, like a notification: a message of that moment, not a view that stays.
               if ((c.type === "Identifier" && c.name === "toast") || (c.type === "MemberExpression" && c.object.type === "Identifier" && c.object.name === "toast")) return null;
               if (c.type === "Identifier" && /^set[A-Z]/.test(c.name)) return `handed to ${c.name}`;
-              if (c.type === "MemberExpression" && !c.computed && c.property.type === "Identifier" && c.property.name === "set") return "put into a map";
+              const member = c.type === "MemberExpression" ? propertyName(c) : null;
+              if (member === "set") return "put into a map";
+              // Into a list that lives outside every function.
+              if ((member === "push" || member === "unshift" || member === "splice") && isModuleBinding(c.object)) return "put into a list kept beyond the drawing";
+              // The first value of a state, a ref or a reducer: made once, kept after.
+              const hook = hookOf(p);
+              if (hook === "useState") return "a state's first value";
+              if (hook === "useRef") return "a ref's first value";
+              if (hook === "useReducer") return "a reducer's first value";
             }
+            if (p.type === "NewExpression" && p.arguments.includes(child) && p.callee.type === "Identifier" && ["Map", "Set", "WeakMap"].includes(p.callee.name)) return "put into a map";
+            // What a context provides is read by every component below, which does not draw again with the clock.
+            if (p.type === "JSXAttribute" && p.name.type === "JSXIdentifier" && p.name.name === "value" && isProvider(p.parent)) return "a context's value";
+            if (p.type === "AssignmentExpression" && p.right === child && p.left.type === "MemberExpression" && propertyName(p.left) === "current") return "a ref's value";
             if (isFunction(p)) {
               const call = p.parent;
               if (call && call.type === "CallExpression" && call.arguments[0] === p) {
                 const hook = hookOf(call);
-                if (hook === "useMemo" || hook === "useEffect" || hook === "useLayoutEffect") return depsNameTheCycle(call) ? null : `in ${hook} without hourCycle`;
+                if (hook === "useMemo" || hook === "useEffect" || hook === "useLayoutEffect" || hook === "useCallback") return depsNameTheCycle(call, follows) ? null : `in ${hook} without hourCycle`;
                 if (hook === "useState") return "a state's first value";
+                if (hook === "useReducer") return "a reducer's first value";
               }
               // A function handed to a call runs now (map, then, an immediately called one): look further out.
               const runsNow = call && call.type === "CallExpression" && (call.callee === p || call.arguments.includes(p));
@@ -243,8 +334,17 @@ const plainvaPlugin = {
               if (spec.type === "ImportSpecifier" && spec.importKind !== "type" && DATE_FNS_FORMATS.has(spec.imported.name)) dateFnsLocals.set(spec.local.name, spec.imported.name);
             }
           },
+          NewExpression(node) {
+            if (node.callee.type === "Identifier" && node.callee.name === "Function" && stringMentionsDates(node)) context.report({ node, messageId: "intl", data: { what: "new Function(…)" } });
+          },
           MemberExpression(node) {
             const name = propertyName(node);
+            // A key the rule cannot read (`d["toLocale" + "TimeString"]`, `globalThis["In" + "tl"]`): on a date or on the
+            // global object it may be any of the formatting ways, so it is reported as one.
+            if (name === null && node.computed) {
+              if (isDate(unwrapCast(node.object))) context.report({ node, messageId: "locale", data: { what: "date[…]" } });
+              else if (unwrapCast(node.object).type === "Identifier" && ["globalThis", "window", "self"].includes(unwrapCast(node.object).name)) context.report({ node, messageId: "intl", data: { what: `${unwrapCast(node.object).name}[…]` } });
+            }
             if (name === "Intl" && node.object.type === "Identifier" && ["globalThis", "window", "self"].includes(node.object.name)) intlUses.push(node);
             if (name && LOCALE_TEXT.has(name)) {
               context.report({ node, messageId: "locale", data: { what: name } });
@@ -268,10 +368,21 @@ const plainvaPlugin = {
               const machine = pattern && pattern.type === "Literal" && typeof pattern.value === "string" && isMachinePattern(pattern.value);
               if (!machine) context.report({ node, messageId: "dateFns", data: { what: dateFns } });
             }
-            if (callee.type === "Identifier" && CLOCK_TEXT.has(callee.name)) {
-              const where = keptWhere(node);
-              if (where) context.report({ node, messageId: "kept", data: { what: callee.name, where } });
+            const clock = clockCall(node);
+            if (clock) {
+              const where = keptWhere(node, clock.follows);
+              if (where) context.report({ node, messageId: "kept", data: { what: clock.name, where } });
             }
+            // `Reflect.get(date, "toLocaleString")` / `Reflect.apply(date.toLocale…, …)`: a date's own text by another way.
+            if (callee.type === "MemberExpression" && callee.object.type === "Identifier" && callee.object.name === "Reflect" && ["get", "apply"].includes(propertyName(callee) ?? "")) {
+              const [target, key] = node.arguments;
+              const named = key?.type === "Literal" && typeof key.value === "string" ? key.value : null;
+              if (target && target.type !== "SpreadElement" && isDate(unwrapCast(target)) && (named === null || named === "toLocaleString" || LOCALE_TEXT.has(named) || DATE_TEXT.has(named))) {
+                context.report({ node, messageId: "locale", data: { what: `Reflect.${propertyName(callee)}(date, …)` } });
+              }
+            }
+            // `Function("return Intl")()`: code in a string the rule cannot read.
+            if (callee.type === "Identifier" && callee.name === "Function" && stringMentionsDates(node)) context.report({ node, messageId: "intl", data: { what: "Function(…)" } });
             if (callee.type === "Identifier" && CLOCK_VALUES.has(callee.name) && shownByCall(node)) {
               context.report({ node, messageId: "clock", data: { what: callee.name } });
             }
