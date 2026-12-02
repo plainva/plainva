@@ -490,23 +490,29 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
     // was hidden (GitHub issue 118, Android). The touch bar therefore stands
     // below the end of the selection, clear of the selection handles.
     if (cfg.touchInput) {
-      const anchorBelow = (): FloatingAnchor | null => {
+      // Where the bar hangs; `visible` asks whether the selection shows in the
+      // scroller. Out of view the bar hides and comes back with the
+      // selection, it is not taken down (review of 02.12., G3).
+      const placeBelow = (visible: boolean): FloatingAnchor | null => {
         if (destroyed || !v.hasFocus || v.state.selection.main.empty) return null;
         const { from, to } = v.state.selection.main;
         // A selection that ends at the start of a line (a whole line with
-        // its break) ends, as shown, on the line before (review of 03.12., G4).
+        // its break) ends, as shown, on the line before (review of 02.12., G4).
         const endsAtLineStart = to > from && v.state.doc.lineAt(to).from === to;
         const start = v.coordsAtPos(from), end = v.coordsAtPos(endsAtLineStart ? to - 1 : to, -1) ?? start;
-        const scroller = v.scrollDOM.getBoundingClientRect();
-        if (!start || !end || end.bottom < scroller.top || start.top > scroller.bottom) return null;
+        if (!start || !end) return null;
+        if (visible) {
+          const scroller = v.scrollDOM.getBoundingClientRect();
+          if (end.bottom < scroller.top || start.top > scroller.bottom) return null;
+        }
         return touchSelectionAnchor({ left: start.left, top: start.top, bottom: end.bottom });
       };
-      const first = anchorBelow();
+      const first = placeBelow(false);
       if (!first) {
         deps.current.onSelectionToolbar(null);
         return;
       }
-      deps.current.onSelectionToolbar({ x: first.left, y: first.bottom + 8, above: false, getAnchor: anchorBelow });
+      deps.current.onSelectionToolbar({ x: first.left, y: first.bottom + 8, above: false, getAnchor: () => placeBelow(true) });
       return;
     }
     const above = coords.top > 56;

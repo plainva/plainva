@@ -64,7 +64,7 @@ test("the selection bars stand below the selection, where the system's menu does
 
 /**
  * Below the selection, but never over a bar docked at the bottom (review of
- * 03.12., G1): with the keyboard open the room is short, and a selection in
+ * 02.12., G1): with the keyboard open the room is short, and a selection in
  * the last lines above the docked editing toolbar put the formatting bar over
  * ten of its buttons. The floating bar takes the room above the docked one.
  */
@@ -126,7 +126,7 @@ test("the formatting bar never covers the docked editing toolbar, in any of the 
 
 /**
  * The bar's place over every kind of selection in the reader (review of
- * 03.12., G2–G4): below the LAST line of a selection over several lines, in
+ * 02.12., G2–G4): below the LAST line of a selection over several lines, in
  * the text and over two rows of a table; gone while the selection is scrolled
  * out of view; at the bottom of the screen above the room the system's menu
  * takes over the selection, not on it; and for a whole line with its break,
@@ -187,7 +187,8 @@ test("the reader's bar follows the last line, leaves room for the system's menu 
     }, [from, to, opts] as const);
 
   // G3: several lines of text — below the last one.
-  let span = await selectSpan("Zeile3", "Zeile5");
+  // Placed high enough that the bar fits below on any phone's height.
+  let span = await selectSpan("Zeile3", "Zeile5", { scrollTo: 200 });
   await expect(bar).toBeVisible();
   await expect.poll(async () => (await barBox()).y).toBeGreaterThanOrEqual(span.last.bottom + 28);
 
@@ -197,7 +198,7 @@ test("the reader's bar follows the last line, leaves room for the system's menu 
   await expect.poll(async () => (await barBox()).y).toBeGreaterThanOrEqual(span.last.bottom + 28);
 
   // G4: a whole line with its break — below that line, not the next one.
-  span = await selectSpan("Zeile7", "Zeile7", { endAtNextLineStart: true });
+  span = await selectSpan("Zeile7", "Zeile7", { endAtNextLineStart: true, scrollTo: 200 });
   await expect(bar).toBeVisible();
   await expect.poll(async () => {
     const y = (await barBox()).y;
@@ -205,7 +206,7 @@ test("the reader's bar follows the last line, leaves room for the system's menu 
   }).toBe(true);
 
   // G3: scrolled out of view, the bar goes; back in view, it comes back.
-  span = await selectSpan("Zeile9", "Zeile9");
+  span = await selectSpan("Zeile9", "Zeile9", { scrollTo: 200 });
   await expect(bar).toBeVisible();
   const scroller = page.locator(".m-editor .cm-scroller");
   await scroller.evaluate((el, by) => { el.scrollTop += by; }, Math.round(span.last.bottom) + 200);

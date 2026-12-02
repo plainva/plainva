@@ -4,7 +4,7 @@ import { DOCKED_BOTTOM_ATTR, withoutDockedBars } from "@plainva/ui";
 
 /**
  * A floating panel never lies over a bar docked at the bottom (GitHub issue
- * 118, review of 03.12., G1): the formatting bar below a selection in the
+ * 118, review of 02.12., G1): the formatting bar below a selection in the
  * last lines covered the phone's docked editing toolbar.
  */
 function bar(box: { left: number; top: number; right: number; bottom: number }) {

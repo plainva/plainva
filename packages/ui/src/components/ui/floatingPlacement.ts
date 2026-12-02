@@ -24,7 +24,7 @@ export function placeFloatingPanel(anchor: FloatingAnchor, size: { width: number
  * A bar docked at the bottom of the screen (the editing toolbar over the
  * keyboard, the tab bar) carries this attribute. A floating panel never lies
  * over it: its top is the lower edge of the room a panel may take (GitHub
- * issue 118, review of 03.12.: the formatting bar below a selection in the
+ * issue 118, review of 02.12.: the formatting bar below a selection in the
  * last lines covered the docked editing toolbar).
  */
 export const DOCKED_BOTTOM_ATTR = "data-pv-docked-bottom";

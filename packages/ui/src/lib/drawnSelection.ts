@@ -26,7 +26,7 @@ export const SELECTION_HANDLE_CLEARANCE = 28;
 /**
  * Room above a touch selection for the platform's menu (Android's text
  * toolbar, about 48 dp, the iOS callout). Where there is no room below, the
- * touch bar stands above that menu, not on it (review of 03.12., G2: at the
+ * touch bar stands above that menu, not on it (review of 02.12., G2: at the
  * bottom of the screen the bar went back above the selection, where the
  * system's menu lies).
  */
