@@ -1,100 +1,133 @@
 /**
- * The gate's judge for a mail's text outside its HTML part (B7, review B7-13, S-3): the words of one field — a subject,
- * a sender, the recipients, a file's name, the plain text — as they stand on the screen of either shell, against the
- * same field holding what the assistant reads, drawn without anything that steers direction.
+ * The gate's judge for a mail's text outside its HTML part (B7, review B7-14, rules 3–5): the words of one field — a
+ * subject, a sender, the recipients, a file's name, the plain text — as a person reads them on the screen of either
+ * shell. It reads with the one reading of the gate's judges (`personReading.ts`: lines from the top, each line by runs,
+ * from the right where the word is written right to left, digits from the left), which the page holds as
+ * `window.__personReading`. It shares nothing with the product.
  *
- * The rule it judges is the maintainer's way (b): the app and the assistant get the same text, without direction
- * steering in effect. So the judge lays the field out a second time beside itself — a deep copy in the same place,
- * styled by the same rules, whose texts have every format character removed (what the assistant's fence removes) and
- * whose elements carry no `dir`, no `direction` but the page's own and no `unicode-bidi` — and compares, word by word,
- * the order its characters are drawn in, line by line from the top and on a line from left to right. A word that is
- * drawn in another order on screen than in that plain copy is read by a person in another order than the plain text
- * the assistant gets: an override, an embedding, an isolate or a mark took effect on screen. Text in the plain flow of
- * the Unicode Bidirectional Algorithm — a Hebrew line, an Arabic phone number, a Persian date — is drawn alike in both
- * and passes, as a reader of that script reads it.
+ * For each word: whether it stands in the field at all (`found`), whether every letter and digit of it is drawn where a
+ * person can see it — not cut away by a box that clips, an ellipsis among them (`visible`) — and whether a person reads
+ * its letters and digits as they are written (`inOrder`), at every place it stands. Punctuation is not compared: at the
+ * edge of a run it stands where the paragraph puts it, as the judge of the HTML part compares a case's letters alone.
  *
- * It is ONE self-contained function, so that a test can hand it to any page (`page.evaluate`): the desktop app's and
- * the phone's production build alike. It shares nothing with the product.
- *
- * For each word it also says whether it stands in the field's text at all (`found`): a field that shows fewer words
- * than the assistant reads loses them.
+ * `fieldWordsRead` and `fieldModelRead` each stand alone (they refer to nothing outside themselves but the page's
+ * `window`), so a test can hand them to any page as their source: the desktop app's and the phone's production build.
  */
-export interface FieldWordSeen {
+export interface FieldWordRead {
   word: string;
   found: boolean;
-  /** The word's characters in the order they are drawn on screen and in the plain copy, lines apart by `|`. */
+  visible: boolean;
+  inOrder: boolean;
+  /** How a person reads each place of the word, lines apart by `|`. */
   screen: string[];
-  plain: string[];
-  otherOrder: boolean;
 }
 
-export function fieldWordsSeen(root: Element, words: readonly string[]): FieldWordSeen[] {
-  const FORMAT = /\p{Cf}/u;
-  const NOT_DRAWN = /\s/u;
-  type Glyph = { at: number; ch: string; l: number; r: number; t: number; b: number };
+export function fieldWordsRead(root: Element, words: readonly string[]): FieldWordRead[] {
+  type Glyph = { at: number; ch: string; l: number; r: number; t: number; b: number; shown: boolean };
+  const reading = (window as unknown as { __personReading: { personOrder: <G extends { ch: string }>(line: readonly G[], rtl: boolean) => G[]; wordReadRightToLeft: (chars: readonly string[], paragraphRtl: boolean) => boolean } }).__personReading;
   const doc = root.ownerDocument;
   const view = doc.defaultView!;
-  const drawn = (element: Element) => {
-    const glyphs: Glyph[] = [];
-    let text = "";
-    const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    const range = doc.createRange();
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const data = (node as Text).data;
-      let i = 0;
-      for (const ch of data) {
-        if (!FORMAT.test(ch)) {
-          if (!NOT_DRAWN.test(ch)) {
-            range.setStart(node, i);
-            range.setEnd(node, i + ch.length);
-            const box = Array.from(range.getClientRects()).find((x) => x.width > 0.01 && x.height > 0);
-            if (box) glyphs.push({ at: text.length, ch, l: box.left, r: box.right, t: box.top, b: box.bottom });
-          }
-          text += ch;
-        }
-        i += ch.length;
-      }
+  // The part of the page an element's text can be seen in: inside every box above it that clips and cannot be scrolled,
+  // up to the first that scrolls — what lies in a box that scrolls is brought into view with one touch.
+  const clips = new Map<Element, DOMRect[]>();
+  const clipOf = (element: Element | null): DOMRect[] => {
+    if (!element) return [];
+    const known = clips.get(element);
+    if (known) return known;
+    const style = view.getComputedStyle(element);
+    const overflows = [style.overflowX, style.overflowY];
+    if (overflows.some((o) => o === "auto" || o === "scroll")) {
+      clips.set(element, []);
+      return [];
     }
-    return { glyphs, text };
+    const own = overflows.some((o) => o === "hidden" || o === "clip") ? [element.getBoundingClientRect()] : [];
+    const all = [...own, ...clipOf(element.parentElement)];
+    clips.set(element, all);
+    return all;
   };
-  const shown = drawn(root);
-
-  // The plain copy: the same element in the same place, its texts as the assistant reads them, nothing steering.
-  const copy = root.cloneNode(true) as HTMLElement;
-  const pageDirection = view.getComputedStyle(doc.documentElement).direction;
-  for (const element of [copy, ...Array.from(copy.querySelectorAll("*"))] as HTMLElement[]) {
-    element.removeAttribute("dir");
-    element.style.setProperty("direction", pageDirection, "important");
-    element.style.setProperty("unicode-bidi", "normal", "important");
+  const glyphs: Glyph[] = [];
+  let text = "";
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const range = doc.createRange();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const data = (node as Text).data;
+    const clip = clipOf(node.parentElement);
+    let i = 0;
+    for (const ch of data) {
+      if (!/\p{Cf}/u.test(ch)) {
+        if (!/\s/u.test(ch)) {
+          range.setStart(node, i);
+          range.setEnd(node, i + ch.length);
+          const box = Array.from(range.getClientRects()).find((x) => x.width > 0.01 && x.height > 0);
+          if (box) {
+            const cx = (box.left + box.right) / 2;
+            const cy = (box.top + box.bottom) / 2;
+            const shown = clip.every((c) => cx >= c.left && cx <= c.right && cy >= c.top && cy <= c.bottom);
+            glyphs.push({ at: text.length, ch, l: box.left, r: box.right, t: box.top, b: box.bottom, shown });
+          }
+        }
+        text += ch;
+      }
+      i += ch.length;
+    }
   }
-  const texts = doc.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
-  for (let node = texts.nextNode(); node; node = texts.nextNode()) (node as Text).data = (node as Text).data.replace(/\p{Cf}/gu, "");
-  copy.style.setProperty("visibility", "hidden", "important");
-  root.parentNode!.insertBefore(copy, root.nextSibling);
-  const plain = drawn(copy);
-  copy.remove();
-
+  const paragraphRtl = view.getComputedStyle(root).direction === "rtl";
   const middle = (g: Glyph) => (g.t + g.b) / 2;
-  const order = (chosen: Glyph[]) => {
+  const read = (chosen: Glyph[], rtl: boolean) => {
     const lines: Glyph[][] = [];
     for (const g of [...chosen].sort((a, b) => middle(a) - middle(b))) {
       const line = lines.find((l) => Math.abs(middle(l[0]!) - middle(g)) < 0.4 * Math.max(l[0]!.b - l[0]!.t, g.b - g.t));
       if (line) line.push(g);
       else lines.push([g]);
     }
-    lines.sort((a, b) => middle(a[0]!) - middle(b[0]!));
-    return lines.map((line) => line.sort((a, b) => a.l + a.r - (b.l + b.r)).map((g) => g.ch).join("")).join("|");
-  };
-  const places = (laid: { glyphs: Glyph[]; text: string }, word: string) => {
-    const out: string[] = [];
-    for (let at = laid.text.indexOf(word); at >= 0; at = laid.text.indexOf(word, at + word.length)) out.push(order(laid.glyphs.filter((g) => g.at >= at && g.at < at + word.length)));
-    return out;
+    return lines.map((line) => reading.personOrder([...line].sort((a, b) => a.l + a.r - (b.l + b.r)), rtl).map((g) => g.ch).join("")).join("|");
   };
   return words.map((given) => {
     const word = given.replace(/\p{Cf}/gu, "");
-    if (!word.trim()) return { word: given, found: true, screen: [], plain: [], otherOrder: false };
-    const screen = places(shown, word);
-    const plainPlaces = places(plain, word);
-    return { word, found: screen.length > 0, screen, plain: plainPlaces, otherOrder: screen.length !== plainPlaces.length || screen.some((s, n) => s !== plainPlaces[n]) };
+    // Letters and digits: what a word is read by (punctuation at a run's edge stands where the paragraph puts it).
+    const drawn = Array.from(word).filter((ch) => /[\p{L}\p{N}]/u.test(ch)).join("");
+    if (!drawn) return { word: given, found: true, visible: true, inOrder: true, screen: [] };
+    const rtl = reading.wordReadRightToLeft(Array.from(drawn), paragraphRtl);
+    const screen: string[] = [];
+    let visible = true;
+    for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + word.length)) {
+      const chosen = glyphs.filter((g) => g.at >= at && g.at < at + word.length && /[\p{L}\p{N}]/u.test(g.ch));
+      if (chosen.length < Array.from(drawn).length || chosen.some((g) => !g.shown)) visible = false;
+      screen.push(read(chosen, rtl));
+    }
+    return { word, found: screen.length > 0, visible: screen.length > 0 && visible, inOrder: screen.length > 0 && screen.every((s) => s.replace(/\|/g, "") === drawn), screen };
   });
+}
+
+/**
+ * The same words in the model of the field the assistant's measurement lays out (`fieldsInEngine.ts`): the field's own
+ * text in a plain block of the page's direction, in the field's font and width, the plain text with its lines kept.
+ * Laid out in the page beside the field, read by `fieldWordsRead` (which the page holds as `window.__fieldWordsRead`).
+ */
+export function fieldModelRead(root: Element, raw: string, lines: boolean, words: readonly string[]): FieldWordRead[] {
+  const doc = root.ownerDocument;
+  const view = doc.defaultView!;
+  const style = view.getComputedStyle(root);
+  const model = doc.createElement("div");
+  model.textContent = raw;
+  for (const [name, value] of [
+    ["position", "absolute"],
+    ["left", "0"],
+    ["top", "0"],
+    ["visibility", "hidden"],
+    ["width", `${Math.max(root.getBoundingClientRect().width, 100)}px`],
+    ["font-family", style.fontFamily],
+    ["font-size", style.fontSize],
+    ["direction", view.getComputedStyle(doc.documentElement).direction],
+    ["unicode-bidi", "normal"],
+    ["white-space", lines ? "pre-wrap" : "normal"],
+    ["overflow-wrap", "anywhere"],
+  ] as const)
+    model.style.setProperty(name, value, "important");
+  doc.body.appendChild(model);
+  try {
+    return (window as unknown as { __fieldWordsRead: (root: Element, words: readonly string[]) => FieldWordRead[] }).__fieldWordsRead(model, words);
+  } finally {
+    model.remove();
+  }
 }

@@ -1,4 +1,4 @@
-import { ARABIC_NUMBER_RANGES, EUROPEAN_NUMBER_RANGES, LEFT_TO_RIGHT_RANGES, RIGHT_TO_LEFT_RANGES } from "./bidiClasses";
+import { ARABIC_NUMBER_RANGES, EUROPEAN_NUMBER_RANGES, LEFT_TO_RIGHT_RANGES, ORDER_PROVEN_RANGES, RIGHT_TO_LEFT_RANGES } from "./bidiClasses";
 import { DIRECTION_STEERING_CLASS } from "@plainva/core";
 import { WHITE } from "./whiteSpace";
 
@@ -141,8 +141,8 @@ export function screenKind(ch: string): Kind | null {
   return null;
 }
 
-/** The one class of a text's strong characters, if it is one-way in itself (conditions 1–3); "none" without any. */
-export function oneWaySide(data: string): Side | null | "none" {
+/** The one class of a text's strong characters, if it is one-way in itself (conditions 1–3 and 0); "none" without any. */
+export function oneWaySide(data: string, space: SpaceHandling = "collapse"): Side | null | "none" {
   if (DIRECTION_CONTROL.test(data)) return null;
   let side: Side | null = null;
   /** A strong character that is no mark (LRM, RLM, ALM): a letter or another visible character of class L, R or AL. */
@@ -150,6 +150,9 @@ export function oneWaySide(data: string): Side | null | "none" {
   let arabicDigit = false;
   for (const ch of data) {
     const cp = ch.codePointAt(0)!;
+    // A positive list (review B7-14, rule 2): a character the proof is not made for — a paragraph or segment separator
+    // among them — makes the text one to measure.
+    if ((cp < 0x20 || cp >= 0x80) && !provenCharacter(cp, space)) return null;
     if (cp < 0x80) {
       // The common case without a table: ASCII letters are L, its digits EN, the rest neutral.
       if ((cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a)) {
@@ -286,6 +289,9 @@ function firstBox(range: Range, win: Window): ScreenBox | null {
   return null;
 }
 
+/** How many characters of a word lie across between two digits of one number before they are taken for apart. */
+const BETWEEN_SCANNED = 256;
+
 /** Union–find over piece indexes. */
 class Groups {
   private readonly up: Int32Array;
@@ -360,6 +366,8 @@ export interface FlowStyle {
   float: string;
   verticalAlign: string;
   unicodeBidi: string;
+  /** `white-space` (or `white-space-collapse`): what the layout makes of tabs, line feeds and carriage returns (rule 2). */
+  whiteSpace?: string;
 }
 
 /**
@@ -419,77 +427,257 @@ function plainInline(el: Element, style: (el: Element) => FlowStyle): boolean {
 
 /** What steers a character: nothing, or an override that draws it left to right or right to left. */
 export type Steering = "ltr" | "rtl" | null;
-type Entry = { over: Steering; isolate: boolean };
+
+/**
+ * An entry of the directional status stack of the Unicode Bidirectional Algorithm (UAX #9, X1): its embedding level,
+ * the override it draws with, and whether an isolate opened it.
+ */
+interface Entry {
+  level: number;
+  over: Steering;
+  isolate: boolean;
+}
+
+/**
+ * The state of X1–X8 at a place of a context (review B7-14, rule 1): the stack, how many isolates are open on it, and
+ * `unsure` where the model cannot follow the engines for certain — near the greatest depth, or a paragraph separator
+ * with something open. Unsure counts as an override drawing right to left: the model errs to the safe side only.
+ */
+export interface BidiState {
+  stack: readonly Entry[];
+  isolates: number;
+  unsure: boolean;
+}
+
+/** UAX #9, BD2: the greatest explicit embedding level. */
+const MAX_DEPTH = 125;
+/**
+ * The levels the model keeps clear of `MAX_DEPTH`: its level of a context is an estimate from above (each element of
+ * its own direction above it counted as two), so a push it makes below this is one the engine makes too, and none of
+ * the engine's overflow counters (X5, X5a–c, X6a, X7) ever leaves zero while the model is sure.
+ */
+const SURE_DEPTH = MAX_DEPTH - 2;
+
+/** How a text's white space is laid out (`white-space`): collapsed to spaces, line feeds kept as breaks, or all kept. */
+export type SpaceHandling = "collapse" | "lines" | "keep";
+
+export function spaceHandling(whiteSpace: string | undefined): SpaceHandling {
+  if (whiteSpace === "normal" || whiteSpace === "nowrap" || whiteSpace === "collapse") return "collapse";
+  if (whiteSpace === "pre-line" || whiteSpace === "preserve-breaks") return "lines";
+  // `pre`, `pre-wrap`, `break-spaces`, `preserve`, and anything not known: every character as it stands.
+  return "keep";
+}
+
+/**
+ * Whether the proof of a one-way text and of a plain flow covers a character where it stands (review B7-14, rule 2): a
+ * positive list. Its Bidi_Class is one the proof is made for (`ORDER_PROVEN_RANGES`: not a paragraph or segment
+ * separator, not an embedding, override or isolate), or it is white space the layout turns into a space or a line break:
+ * a line feed or a carriage return always (CSS Text 3, 4.1: each is a segment break — a space where white space
+ * collapses, a break that puts what follows on the next line where lines are kept), a tab where white space collapses.
+ * Every other character is measured.
+ */
+export function provenCharacter(cp: number, space: SpaceHandling = "collapse"): boolean {
+  if (inRanges(ORDER_PROVEN_RANGES, cp)) return true;
+  if (cp === 0x0a || cp === 0x0d) return true;
+  if (cp === 0x09) return space !== "keep";
+  return false;
+}
+
+/** Whether every character of a stretch of a text is one the proof covers (`provenCharacter`). */
+export function provenStretch(data: string, from: number, to: number, space: SpaceHandling = "collapse"): boolean {
+  for (let at = from; at < to; ) {
+    const cp = data.codePointAt(at)!;
+    if (!provenCharacter(cp, space)) return false;
+    at += cp > 0xffff ? 2 : 1;
+  }
+  return true;
+}
+
+/**
+ * The characters that may end a paragraph for the algorithm (Bidi_Class B, or a line feed kept as a break): there X8
+ * ends every embedding, override and isolate — in the engines that take the character so. Chromium and WebKit do not
+ * agree on all of them (U+2029), so the model does not follow either: with something open, it becomes unsure.
+ */
+function mayEndParagraph(cp: number, space: SpaceHandling): boolean {
+  return cp === 0x1c || cp === 0x1d || cp === 0x1e || cp === 0x85 || cp === 0x2029 || ((cp === 0x0a || cp === 0x0d) && space !== "collapse");
+}
+
+/** Whether a state holds nothing beyond its context's own entry. */
+function settled(state: BidiState): boolean {
+  return state.stack.length === 1 && !state.unsure;
+}
+
+/** The state a context starts in: its own entry, at the level of its paragraph and its own override. */
+export function contextState(level: number, over: Steering): BidiState {
+  return { stack: [{ level, over, isolate: false }], isolates: 0, unsure: level >= SURE_DEPTH };
+}
+
+/** X2–X5c: an embedding, override or isolate opens at the next level of its side. */
+function opened(state: BidiState, rightToLeft: boolean | null, over: Steering, isolate: boolean): BidiState {
+  const top = state.stack[state.stack.length - 1]!;
+  // An isolate of either side (FSI, X5c: its side is found in its text) is counted as the higher of the two levels.
+  const level = rightToLeft === null ? top.level + 2 : rightToLeft ? (top.level + 1) | 1 : (top.level + 2) & ~1;
+  if (level >= SURE_DEPTH) return { ...state, unsure: true };
+  return { stack: [...state.stack, { level, over, isolate }], isolates: state.isolates + (isolate ? 1 : 0), unsure: state.unsure };
+}
+
+/** X7: a PDF ends the embedding or override on top, unless an isolate is on top or nothing is open; else it does nothing. */
+function embeddingEnded(state: BidiState): BidiState {
+  const top = state.stack[state.stack.length - 1]!;
+  if (top.isolate || state.stack.length < 2) return state;
+  return { ...state, stack: state.stack.slice(0, -1) };
+}
+
+/** X6a: a PDI ends the innermost open isolate and all within it; with no isolate open it does nothing. */
+function isolateEnded(state: BidiState): BidiState {
+  if (state.isolates === 0) return state;
+  let n = state.stack.length - 1;
+  while (n > 0 && !state.stack[n]!.isolate) n--;
+  return { stack: state.stack.slice(0, n), isolates: state.isolates - 1, unsure: state.unsure };
+}
+
+/** The state after `data` from `from` to `to`, from `state` (UAX #9, X1–X8). */
+export function steered(state: BidiState, data: string, from: number, to: number, space: SpaceHandling = "collapse"): BidiState {
+  let out = state;
+  for (let at = from; at < to; at++) {
+    const cp = data.charCodeAt(at);
+    if (cp === 0x202a || cp === 0x202d) out = opened(out, false, cp === 0x202d ? "ltr" : null, false);
+    else if (cp === 0x202b || cp === 0x202e) out = opened(out, true, cp === 0x202e ? "rtl" : null, false);
+    else if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) out = opened(out, cp === 0x2066 ? false : cp === 0x2067 ? true : null, null, true);
+    else if (cp === 0x202c) out = embeddingEnded(out);
+    else if (cp === 0x2069) out = isolateEnded(out);
+    else if (mayEndParagraph(cp, space) && !settled(out)) out = { ...out, unsure: true };
+  }
+  return out;
+}
+
+/** What a state says of the characters after it: the override of its innermost entry; unsure counts as right to left. */
+export function steeringOf(state: BidiState): Steering {
+  return state.unsure ? "rtl" : state.stack[state.stack.length - 1]!.over;
+}
 
 /** Whether an element starts a bidirectional context of its own: its content takes no control from outside. */
 function ownContext(own: FlowStyle): boolean {
   return (own.display !== "inline" && own.display !== "contents") || own.float !== "none" || own.unicodeBidi.includes("isolate") || own.unicodeBidi === "plaintext";
 }
 
+/** An inline element that embeds or overrides without isolating (`unicode-bidi: embed | bidi-override`): it acts as the controls do. */
+function embedsInline(own: FlowStyle): boolean {
+  return !ownContext(own) && (own.unicodeBidi === "embed" || own.unicodeBidi === "bidi-override");
+}
+
+/** The element whose context a node's text is drawn in: the nearest one of its own direction context (or `null`). */
+function contextRootOf(node: Node, style: (el: Element) => FlowStyle): Element | null {
+  let root = node.parentElement;
+  while (root && !ownContext(style(root))) root = root.parentElement;
+  return root;
+}
+
+/** A state the model cannot follow: every place in it counts as overridden right to left. */
+const UNSURE: BidiState = { stack: [{ level: MAX_DEPTH, over: "rtl", isolate: false }], isolates: 0, unsure: true };
+
+/** Nested isolates in a line beyond this many are deeper than any level the model is sure of. */
+const ISOLATES_IN_LINE_MAX = 64;
+
 /**
- * Which override is in effect at a place of a text (review B7-13, rule 2), from the characters before it in its context
- * — U+202D, U+202E and what ends them (U+202C, and an isolate's U+2069), embeddings and isolates in between — or from an
- * overriding element on its way (`<bdo>`, `unicode-bidi: bidi-override`). A context is the nearest block, inline box,
- * float or isolating element: what lies inside one of its own is skipped. `starts` keeps the stack at each text's start.
+ * The state a context starts in (rule 1). A block, an inline block, a float or a cell starts a paragraph of its own, at
+ * the level of its side. An isolate in the line of the context around it (`<bdi>`, an inline element with `dir`) opens
+ * at the next level of its side there (X5a–X5c), so its depth is the depth of where it stands. Its own override
+ * (`<bdo>`, `…override`) holds for all of it. An isolate without a box (`display: contents`) the engines do not agree
+ * on: unsure.
  */
-export function overrideAt(text: Text, offset: number, style: (el: Element) => FlowStyle, direction: (el: Element) => string, starts: Map<Text, readonly Entry[]>): Steering {
-  let root: Element | null = text.parentElement;
-  let element: Steering = null;
-  while (root) {
-    const own = style(root);
-    if (own.unicodeBidi.includes("override") && element === null) element = direction(root) === "rtl" ? "rtl" : "ltr";
-    if (ownContext(own)) break;
-    root = root.parentElement;
-  }
-  if (!root) return element;
-  if (!starts.has(text)) {
-    const walker = text.ownerDocument.createTreeWalker(root, 0x1 | 0x4, {
-      acceptNode: (node) => (node.nodeType === 1 && node !== root && ownContext(style(node as Element)) ? 2 : 1),
-    });
-    let stack: Entry[] = [];
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      // A line break ends what the controls before it steer, as a paragraph's end does (both engines draw so).
-      if (node.nodeType === 1 && (node as Element).localName === "br") stack = [];
-      if (node.nodeType !== 3) continue;
-      starts.set(node as Text, stack);
-      stack = steered(stack, (node as Text).data, 0, (node as Text).data.length);
-    }
-  }
-  // The innermost entry decides: an embedding or an isolate inside an override draws by the algorithm again.
-  const stack = steered(starts.get(text) ?? [], text.data, 0, offset);
-  const top = stack[stack.length - 1];
-  return top ? top.over : element;
-}
-
-/** The stack of embeddings, overrides and isolates after `data` from `from` to `to`, from `stack` (a new one). */
-function steered(stack: readonly Entry[], data: string, from: number, to: number): Entry[] {
-  let out: Entry[] | null = null;
-  for (let at = from; at < to; at++) {
-    const cp = data.charCodeAt(at);
-    if ((cp < 0x202a || cp > 0x202e) && (cp < 0x2066 || cp > 0x2069)) continue;
-    out ??= [...stack];
-    if (cp === 0x202d || cp === 0x202e) out.push({ over: cp === 0x202d ? "ltr" : "rtl", isolate: false });
-    else if (cp === 0x202a || cp === 0x202b) out.push({ over: null, isolate: false });
-    else if (cp >= 0x2066 && cp <= 0x2068) out.push({ over: null, isolate: true });
-    else if (cp === 0x202c) {
-      if (out.length && !out[out.length - 1]!.isolate) out.pop();
-    } else {
-      while (out.length && !out[out.length - 1]!.isolate) out.pop();
-      out.pop();
-    }
-  }
-  return out ?? (stack as Entry[]);
+function rootState(root: Element, style: (el: Element) => FlowStyle, direction: (el: Element) => string, starts: Map<Node, BidiState>, depth: number): BidiState {
+  const own = style(root);
+  const rightToLeft = direction(root) === "rtl";
+  const over: Steering = own.unicodeBidi.includes("override") ? (rightToLeft ? "rtl" : "ltr") : null;
+  const plaintext = own.unicodeBidi === "plaintext";
+  if (own.display === "contents" && own.unicodeBidi !== "normal") return UNSURE;
+  if (own.display !== "inline" || own.float !== "none") return contextState(plaintext || rightToLeft ? 1 : 0, over);
+  if (depth > ISOLATES_IN_LINE_MAX) return UNSURE;
+  const outer = contextRootOf(root, style);
+  if (!outer) return UNSURE;
+  if (!starts.has(root)) walkContext(outer, style, direction, starts, depth + 1);
+  const where = starts.get(root);
+  if (!where || where.unsure) return UNSURE;
+  const inside = opened(where, plaintext ? null : rightToLeft, over, true);
+  return inside.unsure ? UNSURE : contextState(inside.stack[inside.stack.length - 1]!.level, over);
 }
 
 /**
- * (A) Whether the flow from `from` in one text to `to` in a later one is plain (review B7-13, rule 2): no mark,
- * embedding, override or isolate begins or ends there — as a character, or as an element with `dir`, `<bdi>`, `<bdo>` or
- * `unicode-bidi` —, and no box stands or ends there (an inline block, a float, a picture, a line break). Then the
- * bidirectional algorithm alone orders two numbers there, as in every ordinary mail.
+ * Which override is in effect at a place of a text (review B7-13, rule 2; review B7-14, rule 1): the directional
+ * status of UAX #9 X1–X8 at that place of its context — the controls before it (U+202A–U+202E, U+2066–U+2069), the
+ * inline elements that embed or override as they do, and the context's own override (`<bdo>`, `unicode-bidi:
+ * …override`). A context is the nearest block, inline box, float or isolating element: what lies inside one of its own
+ * is skipped. Where the model is unsure (a paragraph separator with something open, a depth near the greatest), an
+ * override drawing right to left is in effect. `starts` keeps the state at each text's start, and where each element
+ * of a context of its own begins.
+ */
+export function overrideAt(text: Text, offset: number, style: (el: Element) => FlowStyle, direction: (el: Element) => string, starts: Map<Node, BidiState>): Steering {
+  const root = contextRootOf(text, style);
+  if (!root) return "rtl";
+  if (!starts.has(text)) walkContext(root, style, direction, starts, 0);
+  const start = starts.get(text);
+  if (!start) return "rtl";
+  return steeringOf(steered(start, text.data, 0, offset, spaceHandling(text.parentElement ? style(text.parentElement).whiteSpace : undefined)));
+}
+
+/** Walks a context once, in the order of its text, and keeps the state at the start of each of its texts. */
+function walkContext(root: Element, style: (el: Element) => FlowStyle, direction: (el: Element) => string, starts: Map<Node, BidiState>, depth: number): void {
+  const first = rootState(root, style, direction, starts, depth);
+  let state = first;
+  // Depth first, by hand: an element is entered, its children walked, and left — a deep mail overflows no call stack.
+  const work: Array<{ node: Node; leave: boolean }> = [];
+  for (let child = root.lastChild; child; child = child.previousSibling) work.push({ node: child, leave: false });
+  while (work.length) {
+    const { node, leave } = work.pop()!;
+    if (node.nodeType === 3) {
+      const data = (node as Text).data;
+      starts.set(node, state);
+      state = steered(state, data, 0, data.length, spaceHandling(node.parentElement ? style(node.parentElement).whiteSpace : undefined));
+      continue;
+    }
+    if (node.nodeType !== 1) continue;
+    const el = node as Element;
+    if (leave) {
+      // The end of an inline embedding or override acts as a PDF (CSS Writing Modes, 2.4).
+      state = embeddingEnded(state);
+      continue;
+    }
+    // A line break ends what the controls before it steer, as a paragraph's end does (both engines draw so).
+    if (el.localName === "br") {
+      state = first;
+      continue;
+    }
+    const own = style(el);
+    if (ownContext(own)) {
+      // Where a context of its own begins: an isolate in the line opens there (`rootState`).
+      starts.set(el, state);
+      continue;
+    }
+    if (embedsInline(own)) {
+      const rightToLeft = direction(el) === "rtl";
+      state = opened(state, rightToLeft, own.unicodeBidi === "bidi-override" ? (rightToLeft ? "rtl" : "ltr") : null, false);
+      work.push({ node: el, leave: true });
+    }
+    for (let child = el.lastChild; child; child = child.previousSibling) work.push({ node: child, leave: false });
+  }
+}
+
+/** Whether every text of the flow between two places, and every character there, is one the proof covers. */
+function provenFlowText(data: string, from: number, to: number, el: Element | null, style: (el: Element) => FlowStyle): boolean {
+  return !BIDI_STEER.test(data.slice(from, to)) && provenStretch(data, from, to, spaceHandling(el ? style(el).whiteSpace : undefined));
+}
+
+/**
+ * (A) Whether the flow from `from` in one text to `to` in a later one is plain (review B7-13, rule 2; review B7-14, rule
+ * 2): every character there is one the proof covers, no mark, embedding, override or isolate begins or ends there — as
+ * a character, or as an element with `dir`, `<bdi>`, `<bdo>` or `unicode-bidi` —, and no box stands or ends there (an
+ * inline block, a float, a picture, a line break). Then the bidirectional algorithm alone orders two numbers there, as in
+ * every ordinary mail.
  */
 export function plainFlowBetween(first: Text, from: number, last: Text, to: number, style: (el: Element) => FlowStyle): boolean {
-  if (first === last) return !BIDI_STEER.test(first.data.slice(from, to));
-  if (BIDI_STEER.test(first.data.slice(from)) || BIDI_STEER.test(last.data.slice(0, to))) return false;
+  if (first === last) return provenFlowText(first.data, from, to, first.parentElement, style);
+  if (!provenFlowText(first.data, from, first.data.length, first.parentElement, style) || !provenFlowText(last.data, 0, to, last.parentElement, style)) return false;
   for (let el = first.parentElement; el && !el.contains(last); el = el.parentElement) if (!plainInline(el, style)) return false;
   for (let el = last.parentElement; el && !el.contains(first); el = el.parentElement) if (!plainInline(el, style)) return false;
   const doc = first.ownerDocument;
@@ -499,7 +687,8 @@ export function plainFlowBetween(first: Text, from: number, last: Text, to: numb
     if (node === last) return true;
     if (n > 4096) return false;
     if (node.nodeType === 3) {
-      if (BIDI_STEER.test((node as Text).data)) return false;
+      const data = (node as Text).data;
+      if (!provenFlowText(data, 0, data.length, node.parentElement, style)) return false;
     } else if (!(node as Element).contains(last) && !plainInline(node as Element, style)) return false;
   }
   return false;
@@ -650,23 +839,49 @@ function firstAtOrAfter(pieces: readonly Piece[], at: number): number {
 }
 
 /**
- * (A) Whether the characters of one word stand in reading order, each kind for itself; digits within one number. What
- * the kinds do not compare stands in order only where that is proven (review B7-13, rule 2): two numbers of the word
- * with something drawn between them, and a number next to a letter, need the flow between them plain (`flowProven`) —
- * then the bidirectional algorithm alone orders them, as in every ordinary mail; else the word is out.
+ * (A) Whether the characters of one word stand in reading order, each kind for itself; digits within one number. Two
+ * numbers of the word with something drawn between them stand in order only where that is proven (review B7-13, rule
+ * 2): the flow between them plain (`flowProven`) — then the bidirectional algorithm alone orders them, as in every
+ * ordinary mail; else the word is out. A number next to a letter stands in order where the flow between them is plain
+ * (as on `main`: `2.4.1-beta` in a Hebrew sentence), or where it is measured so (review B7-14, rule 6): it stands after
+ * the letter, or the letter after it, in the reading of the letter's side — the number to the left of a letter written
+ * right to left, to the right of one written left to right — whatever lies between them in the text (a mark, an
+ * isolate, an element with its own direction): how a person reads a date after a Hebrew prefix in any mail program's
+ * markup.
  */
 function wordInOrder(characters: readonly Piece[], breaksBetween: (earlier: Piece, later: Piece) => boolean, flowProven: (earlier: Piece, later: Piece) => boolean): boolean {
   const last: Partial<Record<Kind, Piece>> = {};
   let digit: Piece | null = null;
   let number: Piece | null = null;
-  // The latest character of a kind, digit or letter: where the kind changes, the order is the flow's.
+  // The latest character of a kind, digit or letter: where the kind changes, the two stand in order in a plain flow, or
+  // where measured so in the letter's reading (review B7-14, rule 6).
   let kinded: Piece | null = null;
+  // Two digits of one number stand side by side on their line: nothing else of the word between them (the differential
+  // run: `9 ש 6` over isolates and RLO, `v1`ALM`2-3` drawn `v13-2`, each pair in order). So a letter beside a number
+  // stands beside all of it. The word's characters by their place across, sorted once a word needs it.
+  let across: Piece[] | null = null;
+  const rank = new Map<Piece, number>();
+  const sideBySide = (a: Piece, b: Piece) => {
+    if (overlapOf(a.box, b.box) < WORD_LINE_SHARE * heightOf(a.box, b.box)) return true;
+    if (!across) {
+      across = [...characters].sort((x, y) => middleX(x.box) - middleX(y.box));
+      across.forEach((piece, n) => rank.set(piece, n));
+    }
+    const [from, to] = [rank.get(a)!, rank.get(b)!].sort((x, y) => x - y);
+    // What lies between them across, on their line, is between them; far more than a line holds is taken for that.
+    if (to - from > BETWEEN_SCANNED) return false;
+    for (let n = from + 1; n < to; n++) if (overlapOf(across[n]!.box, a.box) >= WORD_LINE_SHARE * heightOf(across[n]!.box, a.box)) return false;
+    return true;
+  };
   for (const piece of characters) {
     const kind = piece.kind;
-    if (kind && kinded && (kinded.kind === "digit") !== (kind === "digit") && !flowProven(kinded, piece)) return false;
+    if (kind && kinded && (kinded.kind === "digit") !== (kind === "digit")) {
+      const side = (kind === "digit" ? kinded.kind : kind) as Side;
+      if (!flowProven(kinded, piece) && !readOnAfter(kinded, piece, side, breaksBetween)) return false;
+    }
     if (kind) kinded = piece;
     if (kind === "digit") {
-      if (digit && !readOnAfter(digit, piece, "digit", breaksBetween)) return false;
+      if (digit && (!readOnAfter(digit, piece, "digit", breaksBetween) || !sideBySide(digit, piece))) return false;
       if (!digit && number && !flowProven(number, piece)) return false;
       digit = piece;
       continue;
@@ -774,6 +989,16 @@ export async function wordsOutOfOrder(texts: readonly ScreenText[], doc: Documen
       return following && !WHITE.test(data[data.length - 1]!) && !WHITE.test(following[0]!) ? k + 1 : -1;
     }),
   };
+  const styles = new Map<Element, FlowStyle>();
+  const style = (el: Element) => {
+    let known = styles.get(el);
+    if (!known) {
+      const computed = win.getComputedStyle(el);
+      const whiteSpace = (computed as CSSStyleDeclaration & { whiteSpaceCollapse?: string }).whiteSpaceCollapse || computed.whiteSpace;
+      styles.set(el, (known = { display: computed.display, float: computed.float, verticalAlign: computed.verticalAlign, unicodeBidi: computed.unicodeBidi, whiteSpace }));
+    }
+    return known;
+  };
   const paragraphs = new Map<Element, Element>();
   const overrides = new Map<Element, boolean>();
   const paragraphOverrides = new Map<Element, boolean>();
@@ -789,7 +1014,7 @@ export async function wordsOutOfOrder(texts: readonly ScreenText[], doc: Documen
     if (size === undefined && parent) sizeOf.set(parent, (size = parseFloat(win.getComputedStyle(parent).fontSize) || 16));
     sizes.push(size ?? 16);
     clips.push(clipOf(text, win, clipped));
-    let side = oneWaySide(text.data);
+    let side = oneWaySide(text.data, spaceHandling(parent ? style(parent).whiteSpace : undefined));
     if (side && overriddenAround(text, win, overrides)) side = null;
     if (side) {
       const paragraph = paragraphOf(text, win, paragraphs);
@@ -830,15 +1055,6 @@ export async function wordsOutOfOrder(texts: readonly ScreenText[], doc: Documen
   };
   // (A) Where the flow of the text breaks between two characters of a word (review B7-13, rule 1): proven by their lines
   // alone. Asked only for a later character lower than the earlier and back against the reading.
-  const styles = new Map<Element, FlowStyle>();
-  const style = (el: Element) => {
-    let known = styles.get(el);
-    if (!known) {
-      const computed = win.getComputedStyle(el);
-      styles.set(el, (known = { display: computed.display, float: computed.float, verticalAlign: computed.verticalAlign, unicodeBidi: computed.unicodeBidi }));
-    }
-    return known;
-  };
   const levels = new Map<number, FlowLevel[]>();
   const levelsOf = (k: number) => {
     let known = levels.get(k);
@@ -847,16 +1063,19 @@ export async function wordsOutOfOrder(texts: readonly ScreenText[], doc: Documen
   };
   const breaksBetween = (earlier: Piece, later: Piece): boolean => provenBreak(levelsOf(earlier.k), levelsOf(later.k), earlier.box, later.box);
   // (A) Whether two numbers of a word, or a number and a letter, stand in a plain flow (review B7-13, rule 2): no override
-  // that draws right to left in effect, nor one that draws left to right where a letter written right to left takes part.
+  // that draws right to left in effect (an unsure state counts as one, review B7-14, rule 1), nor one that draws left to
+  // right where a letter written right to left takes part.
   const directions = new Map<Element, string>();
   const direction = (el: Element) => {
     let known = directions.get(el);
     if (known === undefined) directions.set(el, (known = win.getComputedStyle(el).direction));
     return known;
   };
-  const starts = new Map<Text, readonly Entry[]>();
+  const starts = new Map<Node, BidiState>();
   const flowProven = (earlier: Piece, later: Piece): boolean => {
     const over = overrideAt(texts[earlier.k]!.text, earlier.end, style, direction, starts);
+    // An override drawing left to right puts digits in the order of the text, as they are read — but not a letter
+    // written right to left beside them, which a person reads from the other side.
     if (over === "rtl" || (over === "ltr" && (earlier.kind === "rtl" || later.kind === "rtl"))) return false;
     return plainFlowBetween(texts[earlier.k]!.text, earlier.end, texts[later.k]!.text, later.at, style);
   };

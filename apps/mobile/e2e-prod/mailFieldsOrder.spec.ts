@@ -3,19 +3,22 @@ import { fixtureStorage, installSqlBridge } from "../scripts/screenshot-fixture.
 import { installMailFixture } from "../scripts/screenshot-services.mjs";
 import { waitForVaultDirectory } from "./exampleVault";
 import { FIELD_CASES } from "../../desktop/e2e/fixtures/mailFieldCases";
-import { fieldWordsSeen, type FieldWordSeen } from "../../desktop/e2e/fixtures/fieldJudge";
+import { fieldModelRead, fieldWordsRead, type FieldWordRead } from "../../desktop/e2e/fixtures/fieldJudge";
+import { personOrder, wordReadRightToLeft } from "../../desktop/e2e/fixtures/personReading";
 
 /**
- * A mail's text outside its HTML part, read as on screen or not at all (plan Umsetzung 0.9.x, B7; review B7-13, S-3,
- * the maintainer's decision of 2026-12-01) — on the phone, in its production build, on mails of the locally routed
- * Graph fixture. The same cases (`mailFieldCases.ts`) and the same judge (`fieldJudge.ts`) as the desktop's gate
- * (`apps/desktop/e2e/mailFieldsOrder.spec.ts`, Chromium and WebKit): the phone's list rows, its reader's title, sender,
- * recipients, file names and plain text show every word of the text the assistant gets, in the order a person reads
- * that text drawn without anything that steers direction. What the assistant's tools hand the model is the one shared
- * code of both shells (`packages/ui/src/ai/mailTools.ts`), shown against the desktop's screen there.
+ * A mail's text outside its HTML part on the phone, in its production build, on mails of the locally routed Graph
+ * fixture (plan Umsetzung 0.9.x, B7; review B7-14, rules 4 and 5) — the same cases (`mailFieldCases.ts`) and the same
+ * judge (`fieldJudge.ts`, reading as `personReading.ts`) as the desktop's gate (`apps/desktop/e2e/mailFieldsOrder.spec.ts`):
+ *   (a) the list rows and the reader show each field as the mail has it, as on `main`;
+ *   (c) the assistant measures a field in a block of its own (`fieldsInEngine.ts`, the one shared code of both shells,
+ *       shown against the desktop's screen there); here every word a person reads in order in that model of the field
+ *       is one the phone shows where a person can see it — the whole subject in the sheet of its actions, one touch
+ *       away — and reads in the same order;
+ *   (5) 300 recipients and a subject of 450 words leave the message in reach.
  */
 
-type Seen = FieldWordSeen & { mail: string; field: string };
+type Judged = { mail: string; field: string; word: string; screen: FieldWordRead; model: FieldWordRead; reader: boolean };
 
 async function bootArchive(page: Page) {
   const context = page.context();
@@ -56,44 +59,66 @@ async function bootArchive(page: Page) {
   return sql;
 }
 
-test("every word of a mail's subject, sender, recipients, file names and plain text is read as on screen on the phone", async ({ page }) => {
-  test.setTimeout(180_000);
+test("every word the assistant can read of a mail's head and plain text stands so on the phone's screen, as the mail has it", async ({ page }) => {
+  test.setTimeout(600_000);
   const sql = await bootArchive(page);
   try {
-    // The judge in the page: one self-contained function (`fieldJudge.ts`), handed over as its source.
-    await page.addScriptTag({ content: `var __name = (f) => f; window.__fieldWordsSeen = ${fieldWordsSeen.toString()};` });
-    const words = (raw: string) => raw.replace(/\p{Cf}/gu, "").split(/[\s<>]+/).map((w) => w.replace(/^[,;]+|[,;]+$/g, "")).filter(Boolean);
-    const seen: Seen[] = [];
+    // The judge in the page: self-contained functions, handed over as their source.
+    await page.addScriptTag({
+      content: `var __name = (f) => f; window.__personReading = { personOrder: ${personOrder.toString()}, wordReadRightToLeft: ${wordReadRightToLeft.toString()} }; window.__fieldWordsRead = ${fieldWordsRead.toString()}; window.__fieldModelRead = ${fieldModelRead.toString()};`,
+    });
+    const words = (raw: string) => raw.replace(/\p{Cf}/gu, "").split(/[\s<>]+/).map((w) => w.replace(/^[,;]+|[,;:.!]+$/g, "")).filter(Boolean);
+    const judged: Judged[] = [];
+    const shownOtherwise: string[] = [];
+    const outOfReach: string[] = [];
     for (const [n, mail] of FIELD_CASES.entries()) {
-      const judge = async (field: string, selector: string, nth: number, list: string[]) => {
+      const judge = async (field: string, selector: string, nth: number, raw: string, lines: boolean, reader: boolean) => {
         const out = await page.evaluate(
-          ({ selector, nth, list }) => {
+          ({ selector, nth, raw, lines, list }) => {
             const element = document.querySelectorAll(selector)[nth];
             if (!element) throw new Error(`no ${selector} #${nth} on screen`);
-            return (window as unknown as { __fieldWordsSeen: typeof fieldWordsSeen }).__fieldWordsSeen(element, list);
+            const w = window as unknown as { __fieldWordsRead: typeof fieldWordsRead; __fieldModelRead: typeof fieldModelRead };
+            return { text: element.textContent ?? "", screen: w.__fieldWordsRead(element, list), model: w.__fieldModelRead(element, raw, lines, list) };
           },
-          { selector, nth, list },
+          { selector, nth, raw, lines, list: words(raw) },
         );
-        for (const word of out) seen.push({ ...word, mail: mail.id, field });
+        out.screen.forEach((screen, k) => judged.push({ mail: mail.id, field, word: screen.word, screen, model: out.model[k]!, reader }));
+        return out.text;
       };
-      await judge("list subject", "button.m-mailrow .m-mailrow-subject", n, words(mail.subject));
-      await judge("list sender", "button.m-mailrow .m-mailrow-from", n, words(mail.from.name));
-      await judge("list opening words", "button.m-mailrow .m-mailrow-preview", n, words(mail.text).slice(0, 3));
+      if ((await judge("list subject", "button.m-mailrow .m-mailrow-subject", n, mail.subject, false, false)) !== mail.subject) shownOtherwise.push(`${mail.id} · list subject`);
+      await judge("list sender", "button.m-mailrow .m-mailrow-from", n, mail.from.name, false, false);
       await page.locator("button.m-mailrow").nth(n).click();
       await expect(page.getByTestId("mail-text")).toBeVisible({ timeout: 15000 });
       await expect(page.locator(".m-maillist .m-linestack")).toHaveCount(FIELD_CASES.length, { timeout: 15000 });
-      await judge("subject", ".m-page--mailmsg .m-appbar-ttl", 0, words(mail.subject));
-      await judge("sender", ".m-mailmeta-from", 0, words(mail.from.name));
-      await judge("recipients", ".m-mailmeta-to", 0, mail.to.flatMap((person) => words(person.name)));
-      await judge("file name", ".m-maillist .m-linestack", n, words(mail.file));
-      await judge("plain text", "[data-testid='mail-text']", 0, words(mail.text));
+      if (!(await judge("sender", ".m-mailmeta-from", 0, mail.from.name, false, true)).includes(mail.from.name)) shownOtherwise.push(`${mail.id} · sender`);
+      const to = mail.to.map((person) => person.name).join(" ");
+      const shownTo = await judge("recipients", ".m-mailmeta-to", 0, to, false, true);
+      if (!mail.to.every((person) => shownTo.includes(person.name))) shownOtherwise.push(`${mail.id} · recipients`);
+      if (!(await judge("file name", ".m-maillist .m-linestack", n, mail.file, false, true)).startsWith(mail.file)) shownOtherwise.push(`${mail.id} · file name`);
+      if ((await judge("plain text", "[data-testid='mail-text']", 0, mail.text, true, true)) !== mail.text) shownOtherwise.push(`${mail.id} · plain text`);
+      // (5) The message in reach, however long the head.
+      const inView = await page.getByTestId("mail-text").evaluate((el) => {
+        el.scrollIntoView({ block: "nearest" });
+        const box = el.getBoundingClientRect();
+        return box.height > 0 && box.top < window.innerHeight && box.bottom > 0;
+      });
+      if (!inView) outOfReach.push(mail.id);
+      // The whole subject: the title bar cuts it, the sheet of the message's actions shows it, one touch away.
+      await page.getByTestId("mail-message-menu").click();
+      if ((await judge("subject", ".m-sheet-title", 0, mail.subject, false, true)) !== mail.subject) shownOtherwise.push(`${mail.id} · subject`);
+      await page.locator(".m-sheet-backdrop").click({ position: { x: 8, y: 8 } });
+      await expect(page.locator(".m-sheet-title")).toHaveCount(0);
       await page.getByRole("button", { name: /^Back$/ }).first().click();
       await expect(page.locator("button.m-mailrow")).toHaveCount(FIELD_CASES.length, { timeout: 15000 });
     }
-    const lost = seen.filter((s) => !s.found).map((s) => `${s.mail} · ${s.field}: "${s.word}" not on screen`);
-    const turned = seen.filter((s) => s.otherOrder).map((s) => `${s.mail} · ${s.field}: "${s.word}" drawn as ${s.screen.join(" / ")}, plain ${s.plain.join(" / ")}`);
-    test.info().annotations.push({ type: "judged", description: `${seen.length} words in ${FIELD_CASES.length} mails, ${FIELD_CASES.filter((m) => m.steered).length} of them from the wrong side` });
-    expect({ lost, turned }).toEqual({ lost: [], turned: [] });
+    // A word a person reads in order in the measurement's model of the field may be read by the assistant: the phone
+    // shows it where a person can see it (in the reader; the list cuts its lines, the message shows them whole) and
+    // reads it in the same order.
+    const otherwise = judged
+      .filter((j) => j.model.inOrder && (!j.screen.inOrder || (j.reader && !j.screen.visible)))
+      .map((j) => `${j.mail} · ${j.field}: "${j.word}" — model ${j.model.screen.join(" / ")}, screen ${j.screen.screen.join(" / ") || "nothing"}${j.screen.visible ? "" : " (not all in view)"}`);
+    test.info().annotations.push({ type: "judged", description: `${judged.length} words in ${FIELD_CASES.length} mails, ${FIELD_CASES.filter((m) => m.steered).length} of them from the wrong side` });
+    expect({ shownOtherwise, otherwise, outOfReach }).toEqual({ shownOtherwise: [], otherwise: [], outOfReach: [] });
   } finally {
     await sql.close();
   }

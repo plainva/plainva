@@ -1,4 +1,5 @@
 import { readableBody, readableBodyInEngine } from "../../../../packages/ui/src/ai/quarantineText";
+import { textsAsShown } from "../../../../packages/ui/src/ai/fieldsInEngine";
 import { applyFrameFit } from "../../../../packages/ui/src/mail/frameFit";
 import { buildMailFrameDoc, sanitizeEmailHtml } from "../../../../packages/ui/src/mail/mailSanitize";
 import { noteMailReaderWidth } from "../../../../packages/ui/src/mail/engineShared";
@@ -46,6 +47,8 @@ export interface MailFrameProbeWindow extends Window {
     compare(html: string): Promise<{ missing: string[]; extra: string[] }>;
     /** Reads a mail the product's way: how long it took, the widest gap the interface had, and what came of it. */
     timed(html: string): Promise<{ took: number; gap: number; text: string; finding: string }>;
+    /** Measures texts outside an HTML part the product's way (`fieldsInEngine.ts`): how long it took, and a failure's name. */
+    fields(texts: Array<{ text: string; lines?: boolean }>, max: number): Promise<{ ms: number; failed?: string; read?: string[] }>;
   };
 }
 
@@ -54,6 +57,16 @@ export interface MailFrameProbeWindow extends Window {
   scroll: (html, width) => frameScroll({ mailBodyView, sanitizeEmailHtml, buildMailFrameDoc, applyFrameFit, readableBody: readableBodyInEngine, readableModel: readableBody }, html, width),
   open: (html, width, only, pictures) => openMarked({ mailBodyView, sanitizeEmailHtml, buildMailFrameDoc, applyFrameFit, readableBody: readableBodyInEngine, readableModel: readableBody }, html, width, only, pictures),
   marked: markedFrame,
+  fields: async (texts, max) => {
+    forgetCheckedMail();
+    const started = performance.now();
+    try {
+      const read = await textsAsShown(texts, max);
+      return { ms: performance.now() - started, read };
+    } catch (error) {
+      return { ms: performance.now() - started, failed: error instanceof Error ? error.name : String(error) };
+    }
+  },
   readerWidth: (width) => noteMailReaderWidth(width),
   read: async (html) => ({ text: (await readableBodyInEngine({ html }, 100_000)).text }),
   limit: (ms) => setEngineBudgetForTests(ms),

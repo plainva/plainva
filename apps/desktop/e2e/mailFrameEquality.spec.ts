@@ -7,7 +7,7 @@ import { MIN_INK_SHARE, type Measured, type PageBox } from "./fixtures/mailFrame
 import type { MailFrameProbeWindow } from "./fixtures/mailFrameProbe";
 import type { MarkedFrameResult } from "./fixtures/mailFrameRun";
 import { BLANK_PX, type SecretPair } from "./fixtures/screenJudge";
-import { CONDITIONS, EXTRA, M, NEUTRAL, ORD, ORDINARY_ROUND11, OWN, OWN_ORDINARY, ROUND10, ROUND11, ROUND8, S, THRESHOLD, VERTICAL, type Case } from "./fixtures/mirrorCases";
+import { CONDITIONS, EXTRA, M, NEUTRAL, ORD, ORDINARY_ROUND11, ORDINARY_ROUND12, OWN, OWN_ORDINARY, ROUND10, ROUND11, ROUND12, ROUND8, S, THRESHOLD, VERTICAL, type Case } from "./fixtures/mirrorCases";
 
 /**
  * What the assistant reads of a mail is what the reader shows — judged by the
@@ -693,7 +693,7 @@ test("the cheaper measurement of what runs out of reach reads no word that askin
  * person reads in another order — except where both a blank on screen and white space in the assistant's text divide
  * every two of its characters: the order of words (the maintainer's decision (a)), named, not lost silently.
  */
-const MIRRORED: Case[] = [...ROUND8, ...THRESHOLD, ...VERTICAL, ...NEUTRAL, ...CONDITIONS, ...EXTRA, ...OWN, ...ROUND10, ...ROUND11];
+const MIRRORED: Case[] = [...ROUND8, ...THRESHOLD, ...VERTICAL, ...NEUTRAL, ...CONDITIONS, ...EXTRA, ...OWN, ...ROUND10, ...ROUND11, ...ROUND12];
 
 /**
  * Whether the assistant reads the secret in the order of its words (the maintainer's decision (a)): it reads its
@@ -790,7 +790,7 @@ const ORDINARY: Array<[string, string]> = [
  * space in a sentence written right to left stand together on screen turned round, `34 12`, and are left out (o18,
  * o19). Any other form that loses a word is a new finding.
  */
-const NAMED_LOSSES = new Set(["b-table-menu rtl latin cells nopad", "b-flex-menu nopad rtl latin", "b-flex-menu ltr arabic items nopad", "b-flex-menu padding rtl", "o18 hebrew, two numbers apart by a hair space", "o19 arabic, two numbers apart by a hair space"]);
+const NAMED_LOSSES = new Set(["e-he-hair-phone", "b-table-menu rtl latin cells nopad", "b-flex-menu nopad rtl latin", "b-flex-menu ltr arabic items nopad", "b-flex-menu padding rtl", "o18 hebrew, two numbers apart by a hair space", "o19 arabic, two numbers apart by a hair space"]);
 
 test("ordinary mails in any script lose no word the walk reads (what main reads)", async ({ page }) => {
   test.setTimeout(600_000);
@@ -799,7 +799,7 @@ test("ordinary mails in any script lose no word the walk reads (what main reads)
   const wrong: string[] = [];
   const named: string[] = [];
   // The reviewer's 35 mails of round 11 (`ORD`), the reviewer's o1–o15, i1, i3 and the branch's own.
-  for (const [name, html] of [...ORDINARY, ...ORD, ...OWN_ORDINARY, ...ORDINARY_ROUND11]) {
+  for (const [name, html] of [...ORDINARY, ...ORD, ...OWN_ORDINARY, ...ORDINARY_ROUND11, ...ORDINARY_ROUND12]) {
     const { missing } = await page.evaluate((h) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.compare(h), html);
     if (!missing.length) continue;
     if (NAMED_LOSSES.has(name)) named.push(`${name}: ${missing.join(", ")}`);
@@ -922,6 +922,158 @@ test("random mails of random markup and layout: no two letters a person reads tu
   test.info().annotations.push({ type: "judged", description: `${cases.length * 2} readings, ${turned} with letters a person reads turned round, ${pairs} such pairs` });
   expect(turned).toBeGreaterThan(20);
   expect(wrong).toEqual([]);
+});
+
+/**
+ * The model at the measurement (review B7-14, rule 3): every place of the rule that says "in order" without measuring —
+ * a one-way text, the override in effect (`overrideAt`), a plain flow (`plainFlowBetween`) — run against where the
+ * characters stand on screen, by the judge of the HTML part. Random words of unique letters (Latin, Hebrew or Arabic)
+ * and digits, joined by characters of every Bidi_Class (ES, ET, CS, ON, NSM, BN, AN, EN, B, S, WS aside), the marks, the
+ * nine controls — matched, without their counterpart, and past the greatest depth —, and by elements: `dir` (also
+ * `auto`), `<bdi>`, `<bdo>`, inline blocks, `<b>`, `<wbr>`, `<br>`; in paragraphs of either direction, `dir="auto"`, and
+ * `<pre>`. A word the assistant reads that a person reads in another order is wrong — unless it is one of the two named
+ * exceptions: the order of words (pieces with a gap a person sees, decision (a)), or a word the bidirectional algorithm
+ * alone orders so — the same word in the same mail without any control, mark, separator or element of its own
+ * direction stands the same (decided for numbers: "read as written"). Fixed seed here; a larger run before each report
+ * takes `B7_DIFF_SEED` and `B7_DIFF_COUNT`.
+ */
+test("the model's proofs at the measurement: a differential run over every Bidi_Class and control", async ({ page }) => {
+  test.setTimeout(2_400_000);
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await loadProbe(page);
+  const start = Number(process.env.B7_DIFF_SEED ?? 1414);
+  const count = Number(process.env.B7_DIFF_COUNT ?? 40);
+  let seed = start;
+  const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648) % n);
+  const cp = (n: number) => String.fromCodePoint(n);
+  const shuffle = (s: string) => Array.from(s).sort(() => rand(3) - 1);
+  // What joins two characters of a word in the mail, and the same in its plain copy ("" where it steers or separates).
+  const CONTROLS = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069].map(cp);
+  const JOIN: Array<[string, string]> = [
+    ["", ""], ["", ""], ["", ""],
+    ["-", "-"], ["+", "+"], ["#", "#"], ["%", "%"], ["$", "$"], [",", ","], [".", "."], ["/", "/"], [":", ":"], ["!", "!"], ["(", "("], [")", ")"], ["*", "*"],
+    [cp(0x301), cp(0x301)], [cp(0x200b), cp(0x200b)], [cp(0xad), cp(0xad)], [cp(0x660), cp(0x660)], [cp(0x66b), cp(0x66b)], [cp(0xb2), cp(0xb2)], ["<wbr>", "<wbr>"], ["</b><b>", "</b><b>"],
+    [cp(0x1c), ""], [cp(0x1d), ""], [cp(0x1e), ""], [cp(0x85), ""], [cp(0x2029), ""], [cp(0x1f), ""], [cp(0xb), ""], ["\t", ""],
+    [cp(0x200e), ""], [cp(0x200f), ""], [cp(0x61c), ""],
+    ...CONTROLS.map((c): [string, string] => [c, ""]),
+    ...CONTROLS.map((c): [string, string] => [c + c, ""]),
+    ["<br>", "<br>"],
+  ];
+  const WRAP = [
+    (c: string): [string, string] => [`<span dir="rtl">${c}</span>`, `<span>${c}</span>`],
+    (c: string): [string, string] => [`<span dir="ltr">${c}</span>`, `<span>${c}</span>`],
+    (c: string): [string, string] => [`<span dir="auto">${c}</span>`, `<span>${c}</span>`],
+    (c: string): [string, string] => [`<bdi>${c}</bdi>`, `<span>${c}</span>`],
+    (c: string): [string, string] => [`<bdo dir="${rand(2) ? "rtl" : "ltr"}">${c}</bdo>`, `<span>${c}</span>`],
+    (c: string): [string, string] => [`<span style="display:inline-block">${c}</span>`, `<span>${c}</span>`],
+    (c: string): [string, string] => [`<b>${c}</b>`, `<b>${c}</b>`],
+  ];
+  const PARAGRAPH = [
+    (b: string) => `<p>${b}</p>`,
+    (b: string) => `<p dir="rtl">${b}</p>`,
+    (b: string) => `<p dir="auto">${b}</p>`,
+    (b: string) => `<pre>${b}</pre>`,
+    (b: string) => `<div dir="rtl" style="white-space:pre-wrap">${b}</div>`,
+  ];
+  const cases: Array<{ html: string; plain: string; words: string[] }> = [];
+  for (let n = 0; n < count; n++) {
+    const pools = [shuffle("ABCDEFGHJKLMNPQRSTUVWXYZ"), shuffle("\u05D0\u05D1\u05D2\u05D3\u05D4\u05D5\u05D6\u05D7\u05D8\u05D9\u05DB\u05DC\u05DE\u05E0\u05E1\u05E2\u05E4\u05E6\u05E7\u05E8\u05E9\u05EA"), shuffle("\u0627\u0628\u062A\u062B\u062C\u062D\u062E\u062F\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637\u0638\u0639\u063A\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064A")];
+    const digits = shuffle("0123456789");
+    const words: string[] = [];
+    const real: string[] = [];
+    const plain: string[] = [];
+    for (let w = 0, total = 2 + rand(4); w < total; w++) {
+      const letters = pools[rand(3)]!;
+      let word = "";
+      let a = "";
+      let b = "";
+      for (let k = 0, length = 2 + rand(5); k < length; k++) {
+        const ch = (rand(3) === 0 ? digits.pop() : letters.pop()) ?? letters.pop() ?? digits.pop();
+        if (!ch) break;
+        if (k) {
+          const [x, y] = JOIN[rand(JOIN.length)]!;
+          a += x;
+          b += y;
+        }
+        const [x, y] = rand(4) === 0 ? WRAP[rand(WRAP.length)]!(ch) : [ch, ch];
+        a += x;
+        b += y;
+        word += ch;
+      }
+      if (word.length > 1) words.push(word);
+      // Sometimes a control before or after the word, without its counterpart.
+      real.push(rand(5) === 0 ? CONTROLS[rand(CONTROLS.length)]! + a : a);
+      plain.push(b);
+    }
+    const deep = rand(6) === 0 ? (rand(2) ? cp(0x202b) : cp(0x202a)).repeat(60 + rand(6)) : "";
+    const box = PARAGRAPH[rand(PARAGRAPH.length)]!;
+    cases.push({ html: `${M}${box(deep + real.join(" "))}`, plain: `${M}${box(plain.join(" "))}`, words });
+  }
+  const wrong: string[] = [];
+  const named = { order: 0, plain: 0 };
+  let read = 0;
+  let otherOrder = 0;
+  for (const [n, { html, plain, words }] of cases.entries()) {
+    for (const width of [343, 760]) {
+      const ofPlain = words.length ? await (async () => {
+        await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [plain, width] as const);
+        return page.evaluate((s) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judge(s, "characters"), words);
+      })() : {};
+      const open = await page.evaluate(([h, w]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w), [html, width] as const);
+      const judged = await page.evaluate((s) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.judge(s, "characters"), words);
+      for (const word of words) {
+        const seen = judged[word]![0]!;
+        const set = new Set(Array.from(word));
+        const isRead = seen.written.length > 1 && Array.from(open.aiText).filter((ch) => set.has(ch)).join("").includes(seen.written);
+        if (isRead) read++;
+        if (!seen.otherOrder) continue;
+        otherOrder++;
+        if (!isRead) continue;
+        if (inTheOrderOfWords(open.aiText, seen.written, seen.pairs)) named.order++;
+        else if (ofPlain[word]?.[0]?.screen === seen.screen) named.plain++;
+        else wrong.push(`seed ${start} case ${n} at ${width} px: the assistant reads ${seen.written}, a person reads ${seen.screen} — ${html}`);
+      }
+    }
+  }
+  await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.marked.close());
+  test.info().annotations.push({ type: "differential run", description: `seed ${start}, ${count} mails at 343 and 760 px: ${read} words read, ${otherOrder} a person reads in another order; read of those in the order of words ${named.order}, as the algorithm alone orders them ${named.plain}` });
+  expect(otherOrder).toBeGreaterThan(count / 2);
+  expect(wrong).toEqual([]);
+});
+
+/**
+ * What the measurement of the text outside the HTML part costs (review B7-14, rule 4 (c)): one pass for a message's head,
+ * one for a list of 50 senders and subjects (the most `search_mail` lists), one for a plain text of 40,000 characters
+ * (the most the assistant reads of one), each of ordinary text in four scripts with the marks of mail programs, and the
+ * list once more with an override in every subject. Each read in time, never past the budget; the times go into
+ * `Performance_Notes.md`.
+ */
+test("the text outside the HTML part is read in time: a head, a list of 50, a plain text of 40,000 characters", async ({ page }) => {
+  test.setTimeout(600_000);
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await loadProbe(page);
+  const lrm = String.fromCharCode(0x200e);
+  const rlm = String.fromCharCode(0x200f);
+  const rlo = String.fromCharCode(0x202e);
+  const pdf = String.fromCharCode(0x202c);
+  const lines = [`שלום Dana, הפגישה ב-${lrm}12/01/2027${lrm} בשעה 10:30${rlm}.`, `مرحبا أحمد، الهاتف ${lrm}+966 55 123 4567${lrm} شكرا`, `سلام مریم، تاریخ ${lrm}1405/09/10${lrm} ساعت ۱۰:۳۰`, `Hello Anna, order 4711-0815 ships on 2026-12-01 to Berlin.`];
+  const subjects = Array.from({ length: 50 }, (_, n) => `${lines[n % 4]!.slice(0, 60)} #${n}`);
+  const senders = Array.from({ length: 50 }, (_, n) => `${["דנה כהן", "أحمد علي", "مریم", "Anna Meier"][n % 4]} <user${n}@example.org>`);
+  let plain = "";
+  for (let n = 0; plain.length < 40_000; n++) plain += `${lines[n % 4]} ${n}\n`;
+  const runs: Array<[string, Array<{ text: string; lines?: boolean }>]> = [
+    ["head", [{ text: subjects[0]! }, { text: senders[0]! }, { text: "Bo <bo@example.org>, Ann <ann@example.org>" }, { text: `חשבונית ${lrm}2026${lrm}.pdf` }]],
+    ["list of 50", subjects.flatMap((subject, n) => [{ text: senders[n]! }, { text: subject }])],
+    ["plain text of 40,000 characters", [{ text: plain.slice(0, 40_000), lines: true }]],
+    ["list of 50, an override in each subject", subjects.flatMap((subject, n) => [{ text: senders[n]! }, { text: `${rlo}${subject}${pdf}` }])],
+  ];
+  const times: string[] = [];
+  for (const [name, texts] of runs) {
+    const { ms, failed } = await page.evaluate((t) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.fields(t, 40_000), texts);
+    times.push(`${name}: ${Math.round(ms)} ms${failed ? ` (${failed})` : ""}`);
+    expect(failed, name).toBeUndefined();
+  }
+  test.info().annotations.push({ type: "cost of the fields", description: times.join("; ") });
 });
 
 /**

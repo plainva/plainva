@@ -46,6 +46,13 @@ export const RIGHT_TO_LEFT_RANGES: readonly number[] = [${\ ranges("R", "AL")}];
 export const EUROPEAN_NUMBER_RANGES: readonly number[] = [${\ ranges("EN")}];
 /** Bidi_Class AN: Arabic digits and the separators that go with them. */
 export const ARABIC_NUMBER_RANGES: readonly number[] = [${\ ranges("AN")}];
+/**
+ * Bidi_Class of the classes the proof of a one-way text and of a plain flow covers (review B7-14, rule 2): L, R, AL, EN,
+ * AN, ES, ET, CS, NSM, BN, ON and WS. A positive list: a character of any other class (a paragraph separator B, a
+ * segment separator S, an embedding, override or isolate, or a class a later Unicode adds) proves nothing and is
+ * measured.
+ */
+export const ORDER_PROVEN_RANGES: readonly number[] = [${\ ranges("L", "R", "AL", "EN", "AN", "ES", "ET", "CS", "NSM", "BN", "ON", "WS")}];
 /** The Unicode version the lists come from. */
 export const BIDI_CLASSES_UNICODE_VERSION = "$version";
 TS

@@ -1,10 +1,11 @@
-import { type IDatabaseAdapter } from "@plainva/core";
+import { onlyWhiteSpace, type IDatabaseAdapter } from "@plainva/core";
 import { inertLine, type QuarantinedText, type ToolManifest, type ToolOutcome } from "@plainva/core/ai";
 import { listMailAccounts, mailAccountKind } from "../mail/mailAccounts";
 import { cachedEnvelopes, cachedMessage } from "../mail/mailCache";
 import { fetchMessage, listEnvelopes, listMailboxesFor, searchEnvelopes } from "../mail/mailClient";
 import type { MailEnvelope, MailMessage } from "../mail/types";
-import { readableBody, readableBodyInEngine, type ReadableBody } from "./quarantineText";
+import { textsAsShown } from "./fieldsInEngine";
+import { checkFailure, readableBody, readableBodyInEngine, type ReadableBody } from "./quarantineText";
 
 /**
  * The assistant's two mail tools (plan KI-Harness P4-4, ADR 0019), one
@@ -156,22 +157,84 @@ export function parseMailHandle(handle: string, accounts: readonly MailSourceAcc
  * place to put words only a model would find.
  */
 export function mailDocument(message: MailMessage): { title: string; text: string; links: { text: string; url: string }[]; truncated: boolean } {
-  return documentOf(message, readableBody(message, MAIL_TEXT_MAX));
+  return documentOf({ subject: message.subject, from: message.from, to: message.to }, message, readableBody(message, MAIL_TEXT_MAX));
+}
+
+/**
+ * The head of a message as the reader shows it (review B7-14, rule 4): the subject, the sender, the recipients and the
+ * names of the first files, each without the words that do not stand on screen in reading order (`fieldsInEngine.ts`).
+ * What the app shows and writes of them stays as the mail has it.
+ */
+export interface ShownHead {
+  subject: string;
+  from: string;
+  to: string;
+  files: string[];
+}
+
+/**
+ * A field as one capped line (`inertLine`), cut after its last whole word, with "…" where it was cut (review B7-14):
+ * never the beginning of a word read as a word of its own (`word26` of `word264`).
+ */
+function capped(text: string | undefined, max: number): string {
+  const line = inertLine(text, max + 1);
+  if (line.length <= max) return line;
+  const at = line.lastIndexOf(" ", max);
+  return `${at > max / 2 ? line.slice(0, at) : line.slice(0, max)} …`;
+}
+
+/** What stands for a field the mail has but whose every word the reader shows out of reading order. */
+const LEFT_OUT = "(left out: not in reading order on screen)";
+
+/** A field as read: what the reader shows of it, or `LEFT_OUT` where it shows none of its words in reading order. */
+function asShown(written: string, shown: string): string {
+  return shown || onlyWhiteSpace(written) ? shown : LEFT_OUT;
+}
+
+async function shownHead(message: MailMessage, signal?: AbortSignal): Promise<ShownHead> {
+  const files = message.attachments.slice(0, ATTACHMENTS_LISTED);
+  const written = [message.subject ?? "", message.from ?? "", message.to ?? "", ...files.map((file) => file.name ?? "")];
+  const shown = await textsAsShown(
+    written.map((text) => ({ text })),
+    MAIL_TEXT_MAX,
+    undefined,
+    signal,
+  );
+  const read = shown.map((text, n) => asShown(written[n]!, text));
+  return { subject: read[0]!, from: read[1]!, to: read[2]!, files: read.slice(3) };
 }
 
 /**
  * `mailDocument` as the assistant reads it (plan Umsetzung 0.9.x, B7; F23): what the reader shows judged by this
- * device's engine too, so that no word is read that only the place of another box hides.
+ * device's engine too, so that no word is read that only the place of another box hides, nor one that stands out of
+ * reading order — in the body and in the head (review B7-14, rule 4). A check that breaks anywhere is one failure
+ * (rule 7): nothing of the message is given beyond the lines the model gets beside it.
  */
-export async function mailDocumentInEngine(message: MailMessage, signal?: AbortSignal): Promise<ReturnType<typeof documentOf>> {
-  return documentOf(message, await readableBodyInEngine(message, MAIL_TEXT_MAX, undefined, signal), true);
+export async function mailDocumentInEngine(message: MailMessage, signal?: AbortSignal): Promise<ReturnType<typeof documentOf> & { head: ShownHead | null }> {
+  let head: ShownHead;
+  try {
+    head = await shownHead(message, signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const failed = checkFailure(error);
+    return { title: "", text: "", links: [], truncated: false, finding: failed.finding, note: failed.text, head: null };
+  }
+  let document: ReturnType<typeof documentOf>;
+  try {
+    document = documentOf(head, message, await readableBodyInEngine(message, MAIL_TEXT_MAX, undefined, signal), true);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const failed = checkFailure(error);
+    return { title: "", text: "", links: [], truncated: false, finding: failed.finding, note: failed.text, head };
+  }
+  return { ...document, head };
 }
 
-function documentOf(message: MailMessage, body: ReadableBody, findingApart = false): ReturnType<typeof mailDocument> & { finding?: ReadableBody["finding"]; note?: string } {
+function documentOf(head: Pick<ShownHead, "subject" | "from" | "to">, message: MailMessage, body: ReadableBody, findingApart = false): ReturnType<typeof mailDocument> & { finding?: ReadableBody["finding"]; note?: string } {
   // Plainva's own finding is no content of the mail (review B7-8, S-3): for the assistant it goes beside the text, not into it.
-  if (findingApart && body.finding) return { title: message.subject, text: "", links: [], truncated: false, finding: body.finding, note: body.text };
-  const head = [`From: ${message.from}`, message.to ? `To: ${message.to}` : "", `Date: ${stamp(message.dateTs)}`, `Subject: ${message.subject}`].filter(Boolean).join("\n");
-  return { title: message.subject, text: `${head}\n\n${body.text || "(The message has no text.)"}`, links: body.links, truncated: body.truncated };
+  if (findingApart && body.finding) return { title: head.subject, text: "", links: [], truncated: false, finding: body.finding, note: body.text };
+  const lines = [`From: ${head.from}`, head.to ? `To: ${head.to}` : "", `Date: ${stamp(message.dateTs)}`, `Subject: ${head.subject}`].filter(Boolean).join("\n");
+  return { title: head.subject, text: `${lines}\n\n${body.text || "(The message has no text.)"}`, links: body.links, truncated: body.truncated };
 }
 
 function size(bytes: number): string {
@@ -179,16 +242,21 @@ function size(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** The head of one message as the model with the tools reads it: capped lines, no live address. */
-function headLines(message: MailMessage, account: MailSourceAccount, folder: string): string[] {
-  const lines = [`Message: ${inertLine(message.subject, SUBJECT_MAX) || "(no subject)"}`, `From: ${inertLine(message.from, SENDER_MAX) || "(unknown)"}`];
-  const to = inertLine(message.to, 200);
+/**
+ * The head of one message as the model with the tools reads it: capped lines, no live address — of the head as the
+ * reader shows it; where its check failed (`null`), the date and the account alone.
+ */
+function headLines(head: ShownHead | null, message: MailMessage, account: MailSourceAccount, folder: string): string[] {
+  const where = `Account: ${inertLine(account.label, 80)}, folder ${inertLine(folder, 80)}`;
+  if (!head) return [`Date: ${stamp(message.dateTs)}`, where];
+  const lines = [`Message: ${capped(head.subject, SUBJECT_MAX) || "(no subject)"}`, `From: ${capped(head.from, SENDER_MAX) || "(unknown)"}`];
+  const to = capped(head.to, 200);
   if (to) lines.push(`To: ${to}`);
-  lines.push(`Date: ${stamp(message.dateTs)}`, `Account: ${inertLine(account.label, 80)}, folder ${inertLine(folder, 80)}`);
+  lines.push(`Date: ${stamp(message.dateTs)}`, where);
   if (message.attachments.length) {
-    const listed = message.attachments.slice(0, ATTACHMENTS_LISTED).map((file) => {
+    const listed = message.attachments.slice(0, ATTACHMENTS_LISTED).map((file, n) => {
       const detail = [inertLine(file.mime, 60), size(file.size)].filter(Boolean).join(", ");
-      return `${inertLine(file.name, 80) || "(unnamed)"}${detail ? ` (${detail})` : ""}`;
+      return `${capped(head.files[n], 80) || "(unnamed)"}${detail ? ` (${detail})` : ""}`;
     });
     const more = message.attachments.length - listed.length;
     lines.push(`Attachments, not read: ${listed.join("; ")}${more > 0 ? `; and ${more} more` : ""}`);
@@ -197,9 +265,13 @@ function headLines(message: MailMessage, account: MailSourceAccount, folder: str
 }
 
 const NO_ACCOUNT = "No mail account is connected in this vault.";
+/** What the model is told where the check of a list's senders and subjects broke (review B7-14, rule 7). */
+export const LIST_CHECK_FAILED = "[Plainva's check of which words of these senders and subjects the mail list shows failed, so they are left out above. This says nothing about the messages themselves; the person can read them in the mail app.]";
+/** What the model is told where a list's senders and subjects were too long to check in time. */
+export const LIST_TOO_LONG_TO_CHECK = "[These senders and subjects are too long for Plainva to check in time which of their words the mail list shows, so they are left out above. The person can read them in the mail app.]";
 const NO_MESSAGE = "No message with this handle. search_mail lists messages with their handles.";
 
-async function searchMail(source: MailSource, a: Record<string, unknown>): Promise<ToolOutcome> {
+async function searchMail(source: MailSource, a: Record<string, unknown>, signal?: AbortSignal): Promise<ToolOutcome> {
   const all = await source.accounts();
   if (!all.length) return { content: NO_ACCOUNT };
   const wanted = typeof a.account === "string" ? a.account.trim().toLowerCase() : "";
@@ -240,17 +312,30 @@ async function searchMail(source: MailSource, a: Record<string, unknown>): Promi
   rows.sort((x, y) => y.envelope.dateTs - x.envelope.dateTs);
   const shown = rows.slice(0, limit);
   const several = accounts.length > 1;
-  const lines = shown.map(({ account, folder, envelope }) => {
+  // Each sender and subject as the reader shows it (review B7-14, rule 4): one check for the whole list. Where it breaks,
+  // the list goes without them and the model is told so (rule 7).
+  let fields: string[] | null = null;
+  let failed: ReturnType<typeof checkFailure> | null = null;
+  const written = shown.flatMap(({ envelope }) => [envelope.from ?? "", envelope.subject ?? ""]);
+  try {
+    fields = (await textsAsShown(written.map((text) => ({ text })), MAIL_TEXT_MAX, undefined, signal)).map((text, n) => asShown(written[n]!, text));
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    failed = checkFailure(error);
+  }
+  const lines = shown.map(({ account, folder, envelope }, n) => {
     const marks = [envelope.seen ? "" : "unread", envelope.flagged ? "flagged" : "", envelope.hasAttachments ? "attachment" : ""].filter(Boolean).join(", ");
     const where = several ? ` · ${inertLine(account.label, 40)}` : "";
-    return `- ${stamp(envelope.dateTs)} · ${inertLine(envelope.from, SENDER_MAX) || "(unknown)"} · ${inertLine(envelope.subject, SUBJECT_MAX) || "(no subject)"}${marks ? ` · ${marks}` : ""}${where} (message "${mailHandle(account, folder, envelope.id)}")`;
+    const head = fields ? `${capped(fields[2 * n], SENDER_MAX) || "(unknown)"} · ${capped(fields[2 * n + 1], SUBJECT_MAX) || "(no subject)"}` : "(sender and subject not checked)";
+    return `- ${stamp(envelope.dateTs)} · ${head}${marks ? ` · ${marks}` : ""}${where} (message "${mailHandle(account, folder, envelope.id)}")`;
   });
   const what = query ? `matching "${inertLine(query, 120)}"` : "newest first";
   const head = `Mail in ${named ? `the folder "${inertLine(named, 80)}"` : "the inbox"}, ${what}:`;
   const more = rows.length > shown.length ? `\n\n${rows.length - shown.length} more match; narrow the search, or ask for more with a higher limit.` : "";
   const body = lines.length ? `${head}\n${lines.join("\n")}${more}` : query ? "No message matches." : "No messages.";
   const failedAll = !lines.length && notes.length === accounts.length;
-  return { content: [body, ...notes].join("\n\n"), origin: { kind: "mail" }, ...(failedAll ? { isError: true } : {}) };
+  const finding = failed ? { note: failed.finding === "check_failed" ? LIST_CHECK_FAILED : LIST_TOO_LONG_TO_CHECK, finding: failed.finding } : {};
+  return { content: [body, ...notes].join("\n\n"), origin: { kind: "mail" }, ...(failedAll ? { isError: true } : {}), ...finding };
 }
 
 async function readMail(source: MailSource, a: Record<string, unknown>, signal?: AbortSignal): Promise<ToolOutcome> {
@@ -271,9 +356,11 @@ async function readMail(source: MailSource, a: Record<string, unknown>, signal?:
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   const document = await mailDocumentInEngine(message, signal);
   const origin = { kind: "mail" as const, account: inertLine(at.account.label, 80) };
-  // Plainva found the text too long to check, or not safe to show (review B7-8, S-3): the reader model is asked nothing,
-  // the model is told so in a fixed sentence, and the conversation keeps it as a mark.
-  if (document.finding) return { content: headLines(message, at.account, at.folder).join("\n"), origin, note: document.note!, finding: document.finding };
+  const content = headLines(document.head, message, at.account, at.folder).join("\n");
+  // Plainva found the text too long to check, or not safe to show, or its check broke (review B7-8, S-3; review B7-14,
+  // rule 7): the reader model is asked nothing, the model is told so in a fixed sentence, and the conversation keeps it
+  // as a mark.
+  if (document.finding) return { content, origin, note: document.note!, finding: document.finding };
   const quarantine: QuarantinedText = {
     title: document.title,
     text: document.text,
@@ -282,7 +369,7 @@ async function readMail(source: MailSource, a: Record<string, unknown>, signal?:
     origin,
     ...(document.truncated ? { truncated: true } : {}),
   };
-  return { content: headLines(message, at.account, at.folder).join("\n"), origin, quarantine };
+  return { content, origin, quarantine };
 }
 
 /** Runs one of the two mail tools; `null` for any other tool. A shell without mail answers that there is none. */
@@ -290,5 +377,5 @@ export async function mailToolOutcome(source: MailSource | undefined, tool: Tool
   if (tool.name !== "search_mail" && tool.name !== "read_mail") return null;
   if (!source) return { content: NO_ACCOUNT };
   const a = (args ?? {}) as Record<string, unknown>;
-  return tool.name === "search_mail" ? searchMail(source, a) : readMail(source, a, signal);
+  return tool.name === "search_mail" ? searchMail(source, a, signal) : readMail(source, a, signal);
 }

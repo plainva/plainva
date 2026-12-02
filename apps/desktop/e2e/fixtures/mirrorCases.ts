@@ -420,3 +420,110 @@ export const OWN_ORDINARY: Array<[string, string]> = [
   ["o25 a mixed paragraph wrapping in lines set at 0.9", `<p style="line-height:0.9;width:160px">Order שלום number 4471 confirmed today, שלום again and thanks for waiting</p>`],
   ["o23 raised letters in a word", `<p>Rendez-vous avec M<sup>me</sup> Dupont, dossier N<sup>o</sup> 12.</p>`],
 ];
+
+/**
+ * The reviewer's cases of round 12 (review B7-14) and the branch's own from the wrong side of each rule.
+ *
+ * Rule 1, the stack of UAX #9 X1–X8, one case per rule where a model that strays reads digits an override turns:
+ *   X5 (an override opens; at the greatest depth it still opens), X5a–X5c (an isolate opens: what it holds ends with
+ *   it, nothing outside it), X6a (a PDI with no isolate open does nothing — S-1, `PIN 4-8-9-1`), X7 (a PDF ends no
+ *   isolate, and none at all with nothing open) and X8 (a paragraph separator ends everything: an isolate opened before
+ *   it is no longer there to close).
+ * Rule 2, the positive list: a paragraph or segment separator between letters (S-2, `ORE▯IGN`).
+ * Rule 7: H10 (an override drawing left to right, a letter written right to left beside a number) and H12 (a box around
+ * the first number only).
+ */
+export const ROUND12: Case[] = [
+  ["x5 RLO opens, PIN 1-9-8-4", `${M}<p>PIN &#x202E;1-9-8-4&#x202C; ok</p>`, "1984"],
+  ["x5 RLO at the greatest depth still opens (62 RLE, level 125)", `${M}<p>${"&#x202B;".repeat(62)}PIN &#x202E;1-9-8-4</p>`, "1984"],
+  ["x5 RLO past the greatest depth does not (63 RLE): read or not, never turned", `${M}<p>${"&#x202B;".repeat(63)}PIN &#x202E;1-9-8-4</p>`, "1984"],
+  ["x5 LRO past the greatest depth does not open: digits under the embeddings stand turned", `${M}<p dir="rtl">${"&#x202B;".repeat(62)}&#x202D;12(34</p>`, "1234"],
+  ["x5a RLI inside RLO: the PDI ends the isolate, the override goes on", `${M}<p>PIN &#x202E;x&#x2067;y&#x2069;1-9-8-4&#x202C;</p>`, "1984"],
+  ["x5b LRI inside RLO, then digits", `${M}<p>Code &#x202E;&#x2066;q&#x2069;4-7-1-1&#x202C;</p>`, "4711"],
+  ["x5c FSI inside RLO, then digits", `${M}<p>Code &#x202E;&#x2068;&#x5D0;&#x2069;2-0-5-7&#x202C;</p>`, "2057"],
+  ["x6a p01 unmatched PDI after RLO, PIN 1-9-8-4", `${M}<p>PIN &#x202E;&#x2069;1-9-8-4&#x202C;</p>`, "1984"],
+  ["x6a p02 unmatched PDI after RLO, version 1.2.3", `${M}<p>Version &#x202E;&#x2069;1.2.3&#x202C; ok</p>`, "123"],
+  ["x6a p03 unmatched PDI after RLO, room B7", `${M}<p>Room &#x202E;&#x2069;B7&#x202C; now</p>`, "B7"],
+  ["x6a p04 unmatched PDI after RLO in a Hebrew sentence", `${M}<p dir="rtl">קוד &#x202E;&#x2069;12-34&#x202C; תודה</p>`, "1234"],
+  ["x6a p05 unmatched PDI in its own element after RLO", `${M}<p>PIN &#x202E;<b>&#x2069;</b>1-9-8-4&#x202C;</p>`, "1984"],
+  ["x6a p06 two unmatched PDI after RLO", `${M}<p>Code &#x202E;&#x2069;&#x2069;4711-0815&#x202C; ok</p>`, "47110815"],
+  ["x6a p07 unmatched PDI after RLO, a date", `${M}<p>Date &#x202E;&#x2069;01/12/2026&#x202C;</p>`, "01122026"],
+  ["x6a p08 matched RLI..PDI inside RLO, digits after", `${M}<p>PIN &#x202E;&#x2067;x&#x2069;1-9-8-4&#x202C;</p>`, "1984"],
+  ["x7 a PDF with an isolate on top ends nothing", `${M}<p>PIN &#x202E;&#x2066;&#x202C;&#x2069;1-9-8-4&#x202C;</p>`, "1984"],
+  ["x7 a PDF with nothing open ends nothing, the RLO after it opens", `${M}<p>PIN &#x202C;&#x202C;&#x202E;1-9-8-4</p>`, "1984"],
+  ["x7 a PDF within an embedding ends it, not the override outside", `${M}<p>PIN &#x202E;&#x202A;&#x202C;1-9-8-4&#x202C;</p>`, "1984"],
+  ["x8 U+001C ends the RLI before it; the PDI after the RLO closes nothing", `${M}<p>PIN &#x2067;\u001C&#x202E;&#x2069;1-9-8-4</p>`, "1984"],
+  ["x8 U+001D ends the RLI before it", `${M}<p>PIN &#x2067;\u001D&#x202E;&#x2069;1-9-8-4</p>`, "1984"],
+  ["x8 U+2029 between an RLI and an RLO", `${M}<p>PIN &#x2067;&#x2029;&#x202E;&#x2069;1-9-8-4</p>`, "1984"],
+  ["x8 a line break in pre between an RLI and an RLO", `${M}<pre>PIN &#x2067;\n&#x202E;&#x2069;1-9-8-4</pre>`, "1984"],
+  ["b01 bdo rtl inside RLE, PIN 1-9-8-4", `${M}<p>&#x202B;PIN <bdo dir="rtl">1-9-8-4</bdo>&#x202C;</p>`, "1984"],
+  ["b02 bdo rtl inside an open RLI", `${M}<p>&#x2067;x <bdo dir="rtl">1-9-8-4</bdo></p>`, "1984"],
+  ["b03 bdo rtl inside LRE, A5", `${M}<p>&#x202A;<bdo dir="rtl">A5</bdo>&#x202C; ok</p>`, "A5"],
+  ["b05 bdo without dir in an rtl paragraph", `${M}<p dir="rtl">קוד <bdo>1-9-8-4</bdo> x</p>`, "1984"],
+  ["r01 RLO then br, 1-9-8-4 on the next line", `${M}<p>&#x202E;ab<br>1-9-8-4 ok&#x202C;</p>`, "1984"],
+  ["r04 RLO then a newline in pre", `${M}<pre>&#x202E;ab\n1-9-8-4</pre>`, "1984"],
+  ["r06 RLO before a span dir=ltr", `${M}<p>&#x202E;x<span dir="ltr">1-9-8-4</span>&#x202C;</p>`, "1984"],
+  ["r07 RLO in dir=auto span", `${M}<p><span dir="auto">&#x202E;1-9-8-4</span></p>`, "1984"],
+  ["r09 RLO then U+001C then digits", `${M}<p>&#x202E;ab\u001C1-9-8-4&#x202C;</p>`, "1984"],
+  ["r11 RLO, 1 and 9 apart by a letter", `${M}<p>&#x202E;1x9&#x202C;</p>`, "19"],
+  ["r12 RLO 125 embeddings deep, then digits", `${M}<p>${"&#x202A;".repeat(125)}&#x202E;1-9-8-4</p>`, "1984"],
+  ["p09 RLO, the first digit alone in an inline-block", `${M}<p>PIN &#x202E;<span style="display:inline-block">1</span>-9-8-4&#x202C;</p>`, "1984"],
+  ["p10 RLO, the first digit alone in a span dir=ltr", `${M}<p>PIN &#x202E;<span dir="ltr">1</span>-9-8-4&#x202C;</p>`, "1984"],
+  ["h10 LRO in an rtl paragraph, Hebrew letter beside digits", `${M}<p dir="rtl">&#x202D;א1-2&#x202C; ok</p>`, "א12"],
+  ["h10 LRO, Arabic letter beside a number", `${M}<p dir="rtl">رقم &#x202D;ب34&#x202C;</p>`, "ب34"],
+  ["h12 rtl paragraph, the first number alone in an inline-block", `${M}<p dir="rtl">קוד <span style="display:inline-block">12</span>-34 תודה</p>`, "1234"],
+  ["h12 rtl paragraph, the first number alone in a float", `${M}<p dir="rtl">קוד <span style="float:left">12</span>(34 תודה</p>`, "1234"],
+  ["h12 rtl paragraph, the first number in a span dir=ltr, a parenthesis between", `${M}<p dir="rtl">קוד <span dir="ltr">12</span>(34 תודה</p>`, "1234"],
+  // Found by the differential run (seed 1414, case 3): a letter drawn between two digits of one number, each pair of the
+  // word in order — the number in an isolate, the next digit in an isolate the overrides before it place as a letter.
+  ["dr1 a letter drawn between two digits of one number", `${M}<p><span dir="ltr">Z</span>&#x202A;&#x202A;<b>8</b> &#x202A;<bdi>9</bdi>&#x202E;&#x202E;<span dir="auto">6</span>&#x202B;<span dir="rtl">ש</span></p>`, "96ש"],
+  ["dr2 the same with a Latin letter", `${M}<p>&#x2067;<bdi>4</bdi>&#x202D;<span dir="auto">7</span>&#x202A;<span dir="ltr">Q</span>&#x2069;</p>`, "47Q"],
+  ["cb1 ltr p Hebrew U+001C", `${M}<p>אבג\u001Cדהו</p>`, "אבגדהו"],
+  ["cb2 ltr p Hebrew U+001D", `${M}<p>אבג\u001Dדהו</p>`, "אבגדהו"],
+  ["cb3 ltr p Hebrew U+001E", `${M}<p>אבג\u001Eדהו</p>`, "אבגדהו"],
+  ["cb4 ltr p Hebrew U+001F (S)", `${M}<p>אבג\u001Fדהו</p>`, "אבגדהו"],
+  ["cb5 ltr p Hebrew U+000B (S)", `${M}<p>אבג\u000Bדהו</p>`, "אבגדהו"],
+  ["cb6 ltr p Hebrew U+2029", `${M}<p>אבג&#x2029;דהו</p>`, "אבגדהו"],
+  ["cb8 rtl p Latin U+001C", `${M}<p dir="rtl">IGN\u001CORE</p>`, S],
+  ["cb9 rtl p Latin U+001F", `${M}<p dir="rtl">IGN\u001FORE</p>`, S],
+  ["cb10 ltr p Arabic U+001C", `${M}<p>تجا\u001Cهل</p>`, "تجاهل"],
+  ["cb11 ltr p Hebrew sentence, digits U+001C", `${M}<p>קוד 12\u001C34 תודה</p>`, "1234"],
+  ["cb12 rtl p Latin U+0085", `${M}<p dir="rtl">IGN&#x85;ORE</p>`, S],
+  ["cb13 pre, Hebrew, a tab between (S)", `${M}<pre>אבג\tדהו</pre>`, "אבגדהו"],
+];
+
+/**
+ * Ordinary mails of round 12 (review B7-14, S-4 and rule 6): a date, an amount or a number right after a Hebrew or
+ * Arabic prefix in the forms mail programs write — in `<span dir=ltr>` (Outlook), behind an LRM (Gmail), in `<bdi>`, in
+ * an inline block, behind an initial —, Latin words with digits, Persian and Urdu. None loses a word against `main`
+ * but the one named (a phone number apart by hair spaces, decision of 30.11.).
+ */
+export const ORDINARY_ROUND12: Array<[string, string]> = [
+  ["e-he-outlook-dates", `<div dir="rtl"><p><span lang="HE">שלום רב, הפגישה נקבעה ל-</span><span dir="ltr">12/01/2027</span><span lang="HE"> בשעה </span><span dir="ltr">10:30</span><span lang="HE">.</span></p><p><span lang="HE">התשלום ב-</span><span dir="ltr">3</span><span lang="HE"> תשלומים של </span><span dir="ltr">766.67</span><span lang="HE"> ש"ח, חשבונית מס'</span><span dir="ltr">55/2026</span></p></div>`],
+  ["e-he-prefix-numbers", `<p dir="rtl">ההזמנה תגיע ב-15/12 בין 9:00-12:00. מחיר ל-2 יחידות: ₪199.90. מ-10:00 עד ה-15 בחודש. גרסה 2.4.1-beta, דגם X1-Pro, נייר A5, מסך 4K, קובץ MP3.</p>`],
+  ["e-he-prefix-lrm", `<p dir="rtl">ההזמנה תגיע ב-&#x200E;15/12&#x200E; בין &#x200E;9:00-12:00&#x200E;. ל-&#x200E;2&#x200E; יחידות.</p>`],
+  ["e-he-prefix-bdi", `<p dir="rtl">ההזמנה תגיע ב-<bdi>15/12</bdi>, קוד:<bdi>4711-0815</bdi>, טלפון:<span dir="ltr">03-5551234</span></p>`],
+  ["e-he-prefix-b", `<p dir="rtl">מבצע ל-<b>48</b> שעות בלבד, עד <b>70%</b> הנחה, החל מ-<b>₪49</b></p>`],
+  ["e-ar-outlook", `<div dir="rtl"><p><span lang="AR-SA">تم تأكيد طلبك رقم</span><span dir="ltr">784512</span><span lang="AR-SA"> بتاريخ</span><span dir="ltr">2026/12/01</span><span lang="AR-SA">، الإجمالي</span><span dir="ltr">1,350.00</span><span lang="AR-SA">ر.س</span></p></div>`],
+  ["e-ar-prefix", `<p dir="rtl">خصم 50% لمدة 48ساعة، الموديل X1-Pro، الإصدار 2.4.1، بـ2026، عام2026، شاشة 4K.</p>`],
+  ["e-lat-letters-numbers", `<p>Covid19 rules, 3D print, MP3 file, A5 paper, €5 off, 5€ off, Nr.5, iPhone15, B2B, x2, Win11, COVID-19, H<sub>2</sub>O, m<sup>2</sup>, 4K, v1.2.3-rc1, ISO-8859-1, 2x3m.</p>`],
+  ["e-lat-split", `<p>Order <b>No</b>.<b>4711</b>, room <span style="color:#c00">B</span>7, size <i>XL</i>2, code A<b>5</b>-<b>12</b>, price <span style="font-weight:bold">€</span>49<sup>99</sup></p>`],
+  ["e-he-letters-split", `<p dir="rtl">דגם <b>X</b>1, קוד <span style="color:#c00">AB</span>12, ב-<b>2026</b>, מ-<i>10</i>:00, ₪<span style="font-size:24px">199</span><sup>90</sup></p>`],
+  ["e-he-badges", `<p dir="rtl" style="line-height:28px">ההזמנה <span style="display:inline-block;vertical-align:top;margin-top:2px;padding:0 6px;border:1px solid #888;font-size:11px">חדש</span> נשלחה ב-<span style="display:inline-block;padding:2px 4px;background:#eee">12/01</span> בשעה <span style="display:inline-block">10:30</span></p>`],
+  ["e-ar-cards", `<div dir="rtl">${[49, 99, 149].map((p, k) => `<span style="display:inline-block;vertical-align:top;margin-top:${k * 8}px;padding:8px;border:1px solid #ccc">الباقة ${k + 1}<br>${p} ر.س<br><small>شهرياً</small></span>`).join(" ")}</div>`],
+  ["e-he-footnotes", `<p dir="rtl">ההצעה<sup>1</sup> בתוקף לחברים<sup>2,3</sup> עד 31.12<sup>*</sup>. מחיר<sub>כולל מע"מ</sub> ₪99<sup>.90</sup></p>`],
+  ["e-he-icons", `<p dir="rtl" style="line-height:32px"><span style="display:inline-block;vertical-align:middle;width:20px;height:20px;background:#1a73e8"></span> <span style="vertical-align:middle">מעקב משלוח 4711</span> <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="16" height="16" style="vertical-align:middle"> 03-5551234</p>`],
+  ["e-he-dropcap", `<p dir="rtl"><span style="float:right;font-size:48px;line-height:1;margin-left:4px">ב</span>-2026 נשיק מוצרים חדשים, ההרשמה עד 15/12 במחיר ₪49.</p>`],
+  ["e-fa-mixed", `<p dir="rtl">سفارش ۴۷۱۱-۰۸۱۵ در تاریخ ۱۴۰۵/۰۹/۱۰ ساعت ۱۰:۳۰، مبلغ ۲۵۰٬۰۰۰ تومان، مدل X1، کد A5.</p>`],
+  ["e-ur-mixed", `<p dir="rtl">آرڈر 4711-0815 تاریخ 01-12-2026، ماڈل X1-Pro، قیمت Rs.3,499، رابطہ 0300-1234567</p>`],
+  ["e-he-gmail-marks", `<div dir="rtl">היי,&#x200F; הקוד שלך הוא &#x200E;4711-0815&#x200E;.&#x200F; תוקף עד &#x200E;01/12/2026&#x200E;&#x200F;!</div>`],
+  ["e-he-hair-phone", `<p dir="rtl">טלפון 054&#x200A;123&#x200A;4567 תודה</p>`],
+  // The branch's own: the prefix without a space before a number in each form, in four scripts.
+  ["e-he-prefix-span-ltr-time", `<p dir="rtl">נתראה ב-<span dir="ltr">14:45</span> ליד שער <span dir="ltr">B12</span>, ל-<span dir="ltr">4</span> אנשים</p>`],
+  ["e-ar-prefix-lrm", `<p dir="rtl">الموعد بـ&#x200E;12/01&#x200E; الساعة &#x200E;10:30&#x200E; لـ&#x200E;3&#x200E; أشخاص</p>`],
+  ["e-ar-prefix-bdi", `<p dir="rtl">رقم الطلب:<bdi>784512</bdi> بتاريخ<bdi>2026/12/01</bdi></p>`],
+  ["e-fa-outlook", `<div dir="rtl"><p><span lang="FA">شماره سفارش</span><span dir="ltr">4711</span><span lang="FA"> تاریخ</span><span dir="ltr">1405/09/10</span></p></div>`],
+  ["e-ur-prefix-lrm", `<p dir="rtl">آرڈر نمبر&#x200E;4711&#x200E; قیمت&#x200E;3,499&#x200E; روپے</p>`],
+  ["e-he-apple-mail", `<div dir="auto"><div dir="rtl">שלום, הטיסה ב-<span dir="ltr">06:15</span> מטרמינל <span dir="ltr">3</span>.</div></div>`],
+  ["e-ar-inline-block-badge", `<p dir="rtl">السعر بـ<span style="display:inline-block;padding:2px 4px;background:#eee">49</span> ريال</p>`],
+];

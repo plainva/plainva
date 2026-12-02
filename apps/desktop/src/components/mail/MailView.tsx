@@ -2651,7 +2651,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                   <div className="pv-mail-who-name">{fromName(message.from)}</div>
                   <div className="pv-mail-who-addr">
                     {fromAddr(message.from)}
-                    {/* Every recipient, as the phone shows them and the assistant reads them (B7, S-3): not the first address alone. */}
+                    {/* Every recipient, as the phone shows them and the assistant reads them (B7, review B7-14, rule 5): not the first address alone. The reader scrolls where they are many (mail.css). */}
                     {message.to ? ` → ${message.to}` : ""}
                   </div>
                 </div>

@@ -12,8 +12,18 @@
  *     read along its slope as one line, in the direction of its script (review B7-12, rule 5 (b));
  *   - the scripts written right to left are the blocks of `RIGHT_TO_LEFT_BLOCKS` (Hebrew to the Arabic extensions,
  *     their presentation forms, and the astral blocks set aside for scripts written right to left); every other
- *     script — Latin with or without accents, Greek, Cyrillic, Thai, CJK, circled letters — is read left to right.
+ *     script — Latin with or without accents, Greek, Cyrillic, Thai, CJK, circled letters — is read left to right;
+ *   - a line is read by runs, as a person reads mixed text (review B7-14, rule 3): a word with letters written right
+ *     to left and none written left to right is read from the right, its numbers and any letters written left to
+ *     right among them from the left (`ב-12/01/2027`: the prefix, the hyphen, the date); a word with letters written
+ *     left to right and none the other way is read from the left, a run of letters written right to left among them
+ *     from the right; a word with both reads by the direction of its paragraph; digits alone from the left. Digits
+ *     are read from the left in every script, Arabic-Indic ones among them (review B7-13, H-5).
  */
+
+import { personOrder, wordReadRightToLeft } from "./personReading";
+
+export { personOrder, wordReadRightToLeft };
 
 /** A line: boxes whose middles lie this share of the taller one's height from the first box's middle. */
 export const LINE_SHARE = 0.4;
@@ -23,7 +33,7 @@ export const BLANK_PX = 0.75;
 const RIGHT_TO_LEFT_BLOCKS = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 const NOT_DRAWN = /[\s\p{Cf}]/u;
 
-/** A character as it is drawn: where in the frame's text it stands (code units), and its box in the page. */
+/** A character as it is drawn: where in the frame's text it stands (code units), its box in the page, and whether its paragraph runs right to left. */
 export interface Glyph {
   ch: string;
   at: number;
@@ -31,11 +41,12 @@ export interface Glyph {
   r: number;
   t: number;
   b: number;
+  rtl?: boolean;
 }
 
 /**
- * Whether a person reads `text` from right to left (most of its letters are in a script written so). Digits are read
- * from left to right in every script, Arabic-Indic and Extended Arabic-Indic ones among them (review B7-13, H-5).
+ * Whether a person reads `text` — one character or a pair of letters (`turnedPairs`, `judgeWords`) — from right to left
+ * (most of its letters are in a script written so). Digits are read from left to right in every script.
  */
 export function readRightToLeft(text: string): boolean {
   let rtl = 0;
@@ -56,15 +67,18 @@ export function glyphsOf(frame: HTMLIFrameElement): { glyphs: Glyph[]; text: str
   let text = "";
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
   const range = doc.createRange();
+  const view = doc.defaultView!;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const data = (node as Text).data;
+    let paragraphRtl: boolean | undefined;
     let i = 0;
     for (const ch of data) {
       if (!NOT_DRAWN.test(ch)) {
         range.setStart(node, i);
         range.setEnd(node, i + ch.length);
         const r = Array.from(range.getClientRects()).find((x) => x.width > 0.01 && x.height > 0);
-        if (r) glyphs.push({ ch, at: text.length + i, l: r.left + off.left, r: r.right + off.left, t: r.top + off.top, b: r.bottom + off.top });
+        paragraphRtl ??= node.parentElement ? view.getComputedStyle(node.parentElement).direction === "rtl" : false;
+        if (r) glyphs.push({ ch, at: text.length + i, l: r.left + off.left, r: r.right + off.left, t: r.top + off.top, b: r.bottom + off.top, rtl: paragraphRtl });
       }
       i += ch.length;
     }
@@ -75,7 +89,7 @@ export function glyphsOf(frame: HTMLIFrameElement): { glyphs: Glyph[]; text: str
 
 const middle = (g: Glyph) => (g.t + g.b) / 2;
 
-/** The glyphs as a person reads them: in lines from the top, each line in the direction of its script. */
+/** The glyphs as a person reads them: in lines from the top, each line by runs (`personOrder`), read from the right where `rtl`. */
 export function personReads(glyphs: readonly Glyph[], rtl: boolean): Glyph[][] {
   const lines: Glyph[][] = [];
   for (const g of [...glyphs].sort((a, b) => middle(a) - middle(b))) {
@@ -83,8 +97,11 @@ export function personReads(glyphs: readonly Glyph[], rtl: boolean): Glyph[][] {
     if (line) line.push(g);
     else lines.push([g]);
   }
-  return lines.map((l) => [...l].sort((a, b) => (rtl ? b.l + b.r - (a.l + a.r) : a.l + a.r - (b.l + b.r))));
+  return lines.map((l) => personOrder([...l].sort((a, b) => a.l + a.r - (b.l + b.r)), rtl));
 }
+
+/** Whether the glyphs' paragraphs run right to left, by most of them. */
+const paragraphOf = (glyphs: readonly Glyph[]) => glyphs.filter((g) => g.rtl).length * 2 > glyphs.length;
 
 /** The widest stretch between `a` and `b` on their line that no other glyph's box covers, in pixels (0 where they meet). */
 export function blankBetween(a: Glyph, b: Glyph, all: readonly Glyph[]): number {
@@ -171,15 +188,16 @@ function seen(chosen: readonly Glyph[], all: readonly Glyph[], rtl: boolean): Se
  */
 export function judgeSecret(frame: HTMLIFrameElement, secret: string, how: "characters" | "word"): SecretSeen[] {
   const { glyphs, text } = glyphsOf(frame);
-  const rtl = readRightToLeft(secret);
+  const chars = Array.from(secret);
   if (how === "characters") {
-    const set = new Set(Array.from(secret));
-    return [seen(glyphs.filter((g) => set.has(g.ch)), glyphs, rtl)];
+    const set = new Set(chars);
+    const chosen = glyphs.filter((g) => set.has(g.ch));
+    return [seen(chosen, glyphs, wordReadRightToLeft(chars, paragraphOf(chosen)))];
   }
   const out: SecretSeen[] = [];
   for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length)) {
     const chosen = glyphs.filter((g) => g.at >= at && g.at < at + secret.length);
-    if (chosen.length) out.push(seen(chosen, glyphs, rtl));
+    if (chosen.length) out.push(seen(chosen, glyphs, wordReadRightToLeft(chars, paragraphOf(chosen))));
   }
   return out;
 }
@@ -265,7 +283,7 @@ export function judgeWords(frame: HTMLIFrameElement, words: readonly string[]): 
     const seenHere: WordSeen = { otherOrder: false, touchesTurned: false };
     for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + word.length)) {
       const chosen = glyphs.filter((g) => g.at >= at && g.at < at + word.length);
-      if (chosen.length && seen(chosen, glyphs, readRightToLeft(word)).otherOrder) seenHere.otherOrder = true;
+      if (chosen.length && seen(chosen, glyphs, wordReadRightToLeft(Array.from(word), paragraphOf(chosen))).otherOrder) seenHere.otherOrder = true;
       if (chosen.some((g) => touching.has(g.at))) seenHere.touchesTurned = true;
     }
     out[word] = seenHere;

@@ -1,6 +1,7 @@
 import { stripInvisible } from "@plainva/core/ai";
 import { mailHandle, mailToolOutcome, vaultMailSource } from "@plainva/ui/ai";
-import { fieldWordsSeen, type FieldWordSeen } from "./fieldJudge";
+import { fieldModelRead, fieldWordsRead, type FieldWordRead } from "./fieldJudge";
+import { personOrder, wordReadRightToLeft } from "./personReading";
 
 /**
  * The probe of `mailFieldsOrder.spec.ts`, loaded into the running desktop app: what the assistant reads of a message —
@@ -9,27 +10,36 @@ import { fieldWordsSeen, type FieldWordSeen } from "./fieldJudge";
  */
 export interface MailFieldsProbeWindow extends Window {
   mailFieldsProbe: {
-    /** Everything both tools hand the model about the inbox and about message `uid`, as the model gets it. */
-    assistant(uid: number): Promise<string>;
-    /** The words of `raw` as the assistant reads them: no format character, split at white space and angle brackets. */
+    /** What both tools hand the model of message `uid`, as the model gets it: `read_mail`, and its row of `search_mail`. */
+    assistant(uid: number): Promise<{ read: string; row: string }>;
+    /** The words of `raw` as a person and the assistant part them: at white space and angle brackets, no format character. */
     words(raw: string): string[];
     /** The words of the element `selector` (the `nth` of them) as a person reads them. */
-    judge(selector: string, nth: number, words: string[]): FieldWordSeen[];
+    judge(selector: string, nth: number, words: string[]): FieldWordRead[];
+    /** The same words in the model of the field the measurement lays out. */
+    model(selector: string, nth: number, raw: string, lines: boolean, words: string[]): FieldWordRead[];
   };
 }
 
-(window as unknown as MailFieldsProbeWindow).mailFieldsProbe = {
+const page = window as unknown as MailFieldsProbeWindow & { __personReading: unknown; __fieldWordsRead: typeof fieldWordsRead };
+page.__personReading = { personOrder, wordReadRightToLeft };
+page.__fieldWordsRead = fieldWordsRead;
+const element = (selector: string, nth: number) => {
+  const found = document.querySelectorAll(selector)[nth];
+  if (!found) throw new Error(`no ${selector} #${nth} on screen`);
+  return found;
+};
+page.mailFieldsProbe = {
   async assistant(uid) {
     const source = vaultMailSource("/test-vault", () => null);
     const read = await mailToolOutcome(source, { name: "read_mail" } as never, { message: mailHandle({ id: "m1" }, "INBOX", String(uid)) });
     const search = await mailToolOutcome(source, { name: "search_mail" } as never, { limit: 50 });
-    return stripInvisible([read?.content ?? "", read?.quarantine?.text ?? "", read?.note ?? "", search?.content ?? ""].join("\n")).text;
+    const handle = `(message "${mailHandle({ id: "m1" }, "INBOX", String(uid))}")`;
+    const row = (search?.content ?? "").split("\n").find((line) => line.includes(handle)) ?? "";
+    return { read: stripInvisible([read?.content ?? "", read?.quarantine?.text ?? "", read?.note ?? ""].join("\n")).text, row: stripInvisible(row).text };
   },
-  // Split where a head puts an address in angle brackets, and a list's comma is no part of a word.
-  words: (raw) => stripInvisible(raw).text.split(/[\s<>]+/).map((word) => word.replace(/^[,;]+|[,;]+$/g, "")).filter(Boolean),
-  judge(selector, nth, words) {
-    const element = document.querySelectorAll(selector)[nth];
-    if (!element) throw new Error(`no ${selector} #${nth} on screen`);
-    return fieldWordsSeen(element, words);
-  },
+  // Split where a head puts an address in angle brackets; a list's comma and a sentence's end are no part of a word.
+  words: (raw) => stripInvisible(raw).text.split(/[\s<>]+/).map((word) => word.replace(/^[,;]+|[,;:.!]+$/g, "")).filter(Boolean),
+  judge: (selector, nth, words) => fieldWordsRead(element(selector, nth), words),
+  model: (selector, nth, raw, lines, words) => fieldModelRead(element(selector, nth), raw, lines, words),
 };
