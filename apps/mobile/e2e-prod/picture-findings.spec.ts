@@ -117,11 +117,13 @@ test("X2: the hour label at the top of the opened grid is not cut by the head", 
   }
 });
 
+test.describe("on a 12-hour device", () => {
+  test.use({ deviceHourCycle: "h12" });
 test("X4: on a 12-hour device the axis and the events speak one clock", async ({ page, context }) => {
   test.setTimeout(120_000);
   const sql = await bootCalendar(page, context);
   try {
-    // This browser is en-US, a 12-hour region.
+    // A 12-hour device (the fixture pins it; nothing native answers in a browser).
     const axis = await hourLabels(page);
     expect(axis.length).toBeGreaterThan(10);
     expect(axis.every((label) => /AM|PM/.test(label)), `axis ${axis.slice(0, 3).join(", ")}`).toBe(true);
@@ -132,6 +134,8 @@ test("X4: on a 12-hour device the axis and the events speak one clock", async ({
     sql.close();
   }
 });
+});
+
 
 test("X1: the agenda opens at its top, its first row below its day head, its dot a dot", async ({ page, context }) => {
   test.setTimeout(120_000);
@@ -167,7 +171,7 @@ test("X1: the agenda opens at its top, its first row below its day head, its dot
 });
 
 test.describe("on a 24-hour device", () => {
-  test.use({ locale: "de-DE" });
+  test.use({ locale: "de-DE", deviceHourCycle: "h23" });
   test("X4: an English interface still writes 24 hours, in the axis and in the events", async ({ page, context }) => {
     test.setTimeout(120_000);
     const sql = await bootCalendar(page, context, "en");

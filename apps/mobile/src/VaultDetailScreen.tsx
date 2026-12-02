@@ -20,10 +20,11 @@ import { deleteVault, reloadActiveMobileVault, switchVault, vaultOps, type Mobil
 import { exportVault } from "./services/vaultExport";
 import { getMobileSettings } from "./services/mobileSettings";
 import { groupNameCollisions } from "@plainva/core";
-import { Banner, Button, EndpointConfirmBlock, NameCollisionsNotice, useEndpointConfirmation, UnverifiedFilesNotice, resolveNameCollisionCases, emptyDiagnostics, familyLabel, familyOfSyncProvider, GroupCard, ICON, InfoTip, Row, RowList, SectionLabel, type SyncDiagnostics, type SyncProviderId, toast } from "@plainva/ui";
+import { Banner, Button, EndpointConfirmBlock, NameCollisionsNotice, useEndpointConfirmation, UnverifiedFilesNotice, resolveNameCollisionCases, emptyDiagnostics, familyLabel, familyOfSyncProvider, GroupCard, ICON, InfoTip, Row, RowList, SectionLabel, type SyncDiagnostics, type SyncProviderId, toast, formatDateTime, formatTime } from "@plainva/ui";
 import { AppBar } from "./components/AppBar";
 import { syncStateLabel } from "./components/syncSubtitle";
 import { vaultEntryName } from "./services/vaultEntryName";
+import i18n from "@plainva/ui/i18n";
 
 /* The provider NAME comes from the shared family table (N5.1). This file kept
    its own map, which is how the phone ended up with two spellings of the same
@@ -158,7 +159,7 @@ export function VaultSyncScreen({
     entry.provider ? providerName : null,
     status.lastSyncAt
       ? t("mobile.lastSync", {
-          time: new Date(status.lastSyncAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }),
+          time: formatTime(status.lastSyncAt, { language: i18n.language }),
         })
       : null,
     pending === null ? null : t("mobile.pendingCount", { count: pending }),
@@ -361,7 +362,7 @@ export function VaultSyncScreen({
                     onClick={onOpenSyncDiagnostics}
                     subtitle={
                       diag.lastCheck
-                        ? new Date(diag.lastCheck.at).toLocaleString()
+                        ? formatDateTime(diag.lastCheck.at, { language: i18n.language })
                         : t("settingsSync.diagNever")
                     }
                     title={t("settings.groupDiagnostics")}

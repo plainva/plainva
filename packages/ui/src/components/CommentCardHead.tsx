@@ -2,7 +2,7 @@ import { Bot, Sparkles } from "lucide-react";
 import { isAiAuthorId, isMachineAuthorId } from "../lib/aiMention";
 import { authorHue, authorInitials } from "../lib/commentAuthor";
 import { ICON } from "../lib/iconSizes";
-import { absoluteTimeLabel, relativeTimeLabel } from "../lib/relativeTime";
+import { formatDateTime, formatRelative } from "../lib/dateTimeFormat";
 
 /**
  * Who wrote it and when, in ONE line at the top of a comment card (K3).
@@ -49,8 +49,8 @@ export function CommentCardHead({ name, initials, memberId, createdAt, locale, n
         {ai ? <Sparkles size={ICON.meta} /> : machine ? <Bot size={ICON.meta} /> : (initials ?? authorInitials(name))}
       </span>
       <span className="pv-comment-card__name" data-tip={memberId}>{name}</span>
-      <time className="pv-comment-card__when" dateTime={createdAt} data-tip={absoluteTimeLabel(createdAt, locale)}>
-        {relativeTimeLabel(createdAt, locale, now)}
+      <time className="pv-comment-card__when" dateTime={createdAt} data-tip={formatDateTime(createdAt, { language: locale }) || createdAt}>
+        {formatRelative(createdAt, { language: locale, now })}
       </time>
     </div>
   );

@@ -18,6 +18,7 @@
 
 import { parseRRule, type PimAttendee, type PimEvent, type PimRecurrence } from "@plainva/core";
 import type { EventChangeT } from "./eventChanges";
+import { formatDate, formatTimeRange } from "../lib/dateTimeFormat";
 
 /** An event row as the calendar holds it (the account is part of its identity). */
 export interface PeekRow extends PimEvent {
@@ -90,10 +91,9 @@ export function formatEventWhen(e: PeekRow, locale: string): string {
   // An all-day event carries the civil date; using its `ts` would shift the day
   // across timezones — the very thing `date` exists to prevent.
   const start = new Date(e.allDay && e.start.date ? `${e.start.date}T12:00:00` : e.start.ts);
-  const day = start.toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "long" });
+  const day = formatDate(start, "weekdayShortDayMonthLong", { language: locale });
   if (e.allDay) return day;
-  const hm = (d: Date) => d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
-  return `${day} · ${hm(new Date(e.start.ts))}–${hm(new Date(e.end.ts))}`;
+  return `${day} · ${formatTimeRange(e.start.ts, e.end.ts, { language: locale })}`;
 }
 
 /** "Wöchentlich, montags" — the rule in one line, built from existing keys. */
@@ -115,7 +115,7 @@ export function weekdayCodeLabel(code: string, locale: string): string {
   const i = WEEKDAY_CODES.indexOf(code.toUpperCase() as (typeof WEEKDAY_CODES)[number]);
   // 2024-01-01 was a Monday, so index 0 lands on Monday.
   if (i < 0) return code;
-  return new Intl.DateTimeFormat(locale, { weekday: "short" }).format(new Date(2024, 0, 1 + i));
+  return formatDate(new Date(2024, 0, 1 + i), "weekday", { language: locale });
 }
 
 export function describeRecurrence(r: PimRecurrence, t: EventChangeT, locale: string): string {

@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { MessageSquare } from "lucide-react";
-import { AreaBoundary, conversationRowActions, EmptyState, GroupCard, ICON, Row, RowList, SearchField, Segmented, type ConversationRowCaps } from "@plainva/ui";
+import { AreaBoundary, conversationRowActions, EmptyState, GroupCard, ICON, Row, RowList, SearchField, Segmented, type ConversationRowCaps, formatDate } from "@plainva/ui";
 import { AiOpenPanel, openLearnSurface, openWritesCount, useOpenProposals, waitingCount } from "@plainva/ui/ai";
 import { AppBar } from "../components/AppBar";
 import { RowActionSheet } from "../components/RowActionSheet";
@@ -48,7 +48,7 @@ export function AiHistoryScreen({ onBack, onOpenNote, initialView = "chats" }: {
   }, [session, query, state.summaries]);
 
   const list = shown === null ? state.summaries : state.summaries.filter((s) => shown.includes(s.id));
-  const when = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" });
+  const when = { format: (at: Date | number) => formatDate(at, "medium", { language: i18n.language }) };
   const capsFor = (id: string, title: string): ConversationRowCaps => ({
     // What a conversation can teach (plan P6-2): the sheet says first what would go where.
     learn: () => openLearnSurface({ kind: "learn", conversationId: id }),

@@ -1,5 +1,5 @@
 import type { PimEventRow } from "@plainva/core";
-import { formatClockTime, localIsoKey } from "@plainva/ui";
+import { formatTime, localIsoKey } from "@plainva/ui";
 
 /**
  * Pure view-model of the calendar tab (PIM stage 2c): bucketing cached event
@@ -42,7 +42,7 @@ export function eventStartDayKey(e: PimEventRow): string {
 export function formatTimeRange(e: PimEventRow, locale: string): string {
   if (e.allDay) return "";
   // The device's hour cycle, the app language's words (finding X4).
-  return `${formatClockTime(e.start.ts, { language: locale })}–${formatClockTime(e.end.ts, { language: locale })}`;
+  return `${formatTime(e.start.ts, { language: locale })}–${formatTime(e.end.ts, { language: locale })}`;
 }
 
 // `eventDayKeys` and `shiftDayKey` moved to @plainva/ui (S5): the phone needs

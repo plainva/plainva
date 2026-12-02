@@ -380,7 +380,7 @@ describe("applyTaskDueChanges with a time of day", () => {
   it("names the day and the time in the notice, or that the date is gone", async () => {
     await i18n.changeLanguage("en");
     expect(taskDueMovedText({ day: "2026-10-26", time: null })).toMatch(/^New due date: Mon, 10\/26(\/2026)?$/);
-    expect(taskDueMovedText({ day: "2026-10-26", time: "10:00" })).toMatch(/^New due date: Mon, 10\/26(\/2026)?, 10:00\sAM$/);
+    expect(taskDueMovedText({ day: "2026-10-26", time: "10:00" })).toMatch(/^New due date: Mon, 10\/26(\/2026)?, 10:00$/);
     expect(taskDueMovedText({ day: null, time: null })).toBe("Due date removed");
     await i18n.changeLanguage("de");
     expect(taskDueMovedText({ day: "2026-10-26", time: "10:00" })).toMatch(/^Neue Fälligkeit: Mo\., 26\.10\.(2026)?, 10:00$/);

@@ -11,6 +11,7 @@
  */
 import { parseJournal, readFrontmatterPath, type JournalEntry } from "@plainva/core";
 import { localIsoKey, parseDailyNoteDate } from "./dailyNotePath";
+import { formatTime } from "./dateTimeFormat";
 
 export interface JournalFeedSettings {
   /** Daily-notes folder and file-name format — what makes a note a daily note. */
@@ -156,9 +157,9 @@ export function journalTags(days: readonly JournalDay[], limit = 8): string[] {
 /** Entries of a day as the view shows them: the newest on top. */
 export const newestFirst = (entries: readonly JournalEntry[]): JournalEntry[] => [...entries].sort((a, b) => b.seconds - a.seconds || b.line - a.line);
 
-/** `14:05` → the clock of the app's language (`2:05 PM`); seconds are shown only when the entry carries them. */
+/** `14:05` → the device's clock in the app language's words (`2:05 PM`); seconds are shown only when the entry carries them. */
 export function formatJournalTime(entry: Pick<JournalEntry, "time" | "seconds">, language: string): string {
   const withSeconds = entry.time.split(":").length === 3;
   const at = new Date(2000, 0, 1, Math.floor(entry.seconds / 3600), Math.floor(entry.seconds / 60) % 60, entry.seconds % 60);
-  return new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit", ...(withSeconds ? { second: "2-digit" } : {}) }).format(at);
+  return formatTime(at, { language, seconds: withSeconds });
 }

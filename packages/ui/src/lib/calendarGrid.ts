@@ -1,4 +1,5 @@
 import { getISOWeek } from "date-fns";
+import { formatDate, formatDateRange } from "./dateTimeFormat";
 
 /** First day of the month containing `d` (local time). */
 export const startOfMonth = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1);
@@ -73,12 +74,11 @@ export function isoWeeksForCells(cells: Date[]): number[] {
  * the day itself; without `formatRange` the two ends are joined by a dash.
  */
 export function dayRangeLabel(first: Date, last: Date, language: string, month: "short" | "long" = "short"): string {
-  const fmt = new Intl.DateTimeFormat(language, { day: "numeric", month });
+  const style = month === "long" ? "dayMonthLong" : "dayMonth";
   if (first.getFullYear() === last.getFullYear() && first.getMonth() === last.getMonth() && first.getDate() === last.getDate()) {
-    return fmt.format(first);
+    return formatDate(first, style, { language });
   }
-  const range = (fmt as Intl.DateTimeFormat & { formatRange?: (a: Date, b: Date) => string }).formatRange;
-  return typeof range === "function" ? range.call(fmt, first, last) : `${fmt.format(first)} – ${fmt.format(last)}`;
+  return formatDateRange(first, last, style, { language });
 }
 
 export function isoWeekLabel(days: Date[], weekShort: string): string {
@@ -95,12 +95,10 @@ export function isoWeekLabel(days: Date[], weekShort: string): string {
  * German literals in every language (plan Kalender 2026-09-10, P1).
  */
 export function weekdayShortNames(lang: string, weekStart: WeekStartDay = 1): string[] {
-  const fmt = new Intl.DateTimeFormat(lang, { weekday: "short" });
-  return Array.from({ length: 7 }, (_, i) => fmt.format(new Date(2024, 0, 1 + ((weekStart - 1 + 7 + i) % 7))));
+  return Array.from({ length: 7 }, (_, i) => formatDate(new Date(2024, 0, 1 + ((weekStart - 1 + 7 + i) % 7)), "weekday", { language: lang }));
 }
 
 /** Short month names (Jan … Dec) in the app language. */
 export function monthShortNames(lang: string): string[] {
-  const fmt = new Intl.DateTimeFormat(lang, { month: "short" });
-  return Array.from({ length: 12 }, (_, i) => fmt.format(new Date(2024, i, 1)));
+  return Array.from({ length: 12 }, (_, i) => formatDate(new Date(2024, i, 1), "month", { language: lang }));
 }

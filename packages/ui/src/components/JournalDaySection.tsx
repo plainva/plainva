@@ -11,6 +11,7 @@ import { IconButton } from "./ui/IconButton";
 import { SectionLabel } from "./ui/GroupedRows";
 import { JournalCaptureField } from "./JournalCaptureField";
 import { JournalDayList } from "./JournalDayList";
+import { formatDate } from "../lib/dateTimeFormat";
 
 /**
  * "Journal" of ONE day (plan Journal, J5) — the section the phone's Today screen
@@ -46,7 +47,7 @@ export function JournalDaySection({ day, todayKey, actions, onCapture, onOpenAll
   const { t, i18n } = useTranslation();
   const newLabel = day.key === todayKey
     ? t("journal.fieldToday")
-    : t("journal.fieldDay", { date: new Intl.DateTimeFormat(i18n.language, { day: "numeric", month: "short" }).format(day.date) });
+    : t("journal.fieldDay", { date: formatDate(day.date, "dayMonth", { language: i18n.language }) });
 
   return (
     <section className="pv-journal-section" data-testid="journal-day-section">
