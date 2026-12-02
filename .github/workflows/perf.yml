@@ -225,12 +225,19 @@ jobs:
           git archive FETCH_HEAD packages/core/src | tar -x -C "$RUNNER_TEMP/main-core"
           echo "PLAINVA_MAIN_CORE=$RUNNER_TEMP/main-core/packages/core/src" >> "$GITHUB_ENV"
 
+      # The form `judge` is the gate before a report on the note's budget: generated notes judged at the block stage's
+      # level and every reader's (scripts/perf/noteJudgeRun.ts, ARGS e.g. `--seed 51 --from 0 --to 3750`).
       - name: Least heap of main and the app, in turns
         env:
           FORM: ${{ matrix.job.form }}
           ARGS: ${{ matrix.job.args }}
-        # ARGS is split into words on purpose: flags only (least-heap-ab.ts).
-        run: pnpm --filter @plainva/core exec tsx scripts/perf/least-heap-ab.ts --form "$FORM" $ARGS
+        # ARGS is split into words on purpose: flags only (least-heap-ab.ts, noteJudgeRun.ts).
+        run: |
+          if [ "$FORM" = judge ]; then
+            pnpm --filter @plainva/core exec tsx scripts/perf/noteJudgeRun.ts $ARGS
+          else
+            pnpm --filter @plainva/core exec tsx scripts/perf/least-heap-ab.ts --form "$FORM" $ARGS
+          fi
 
   # Whether this push changes what the note budget's check measures: the modules `note-budget.ts`
   # reads, the calibration, the dependencies (every change of the lockfile) and their patches, this file

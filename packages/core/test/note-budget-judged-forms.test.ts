@@ -140,7 +140,7 @@ describe("tags on the next line of an item with brackets", () => {
 });
 
 describe("the gate of the review, at a fixed seed", () => {
-  // The judge the reports are gated by (`noteJudgeRun.ts`, the workflow "Judged notes" for thousands): a part of it
+  // The judge the reports are gated by (`noteJudgeRun.ts`; thousands by hand in the performance workflow, form `judge` of `least_heap_jobs`): a part of it
   // with a fixed seed, the block stage in windows of 2 to 21 lines and every reader under four budgets.
   sweep("judges notes 0 to 40 of seed 61 without a finding", () => {
     expect.hasAssertions();
