@@ -52,6 +52,7 @@ import {
   accessLineText,
   isOwnClientRejected,
   standardAccessAvailable,
+  formatTime,
 } from "@plainva/ui";
 import { filesCarrier, findCloudAccountByRef, logDiagnostic } from "@plainva/ui";
 import { useVault } from "../../contexts/VaultContext";
@@ -101,6 +102,7 @@ import { AccessUnavailableError, deviceAccess, readDeviceAccess, saveDeviceAcces
 import { oauthErrorText } from "../../services/oauthLoopback";
 import { foldDuplicateMailboxes, listMailAccounts, mailboxDuplicateEntries, replacementMailAddress, type MailboxDuplicateEntry } from "@plainva/ui/mail";
 import { AccountMark, SERVICE_ICONS, ServiceChip, accountDisplayName, accountTitle, familyLabel, serviceLabel } from "./cloudAccountsShared";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * The "Cloud-Konten" vault area (mockup screens 1 + 4): the ONE place where
@@ -189,7 +191,7 @@ export const CloudAccountsPage: React.FC<{
   /** The card whose connection is being checked (plan E6). */
   const [checking, setChecking] = useState<string | null>(null);
   /** The last check of each account in this session, for section 4's line. */
-  const [lastChecks, setLastChecks] = useState<Map<string, { time: string; ok: boolean }>>(new Map());
+  const [lastChecks, setLastChecks] = useState<Map<string, { at: number; ok: boolean }>>(new Map());
   /** The card whose password entry is open (section 3, and "Sign in" of a password account). */
   const [passwordOpen, setPasswordOpen] = useState<string | null>(null);
   /** Whether the open card has a service a consent can renew (an app-password-only Gmail card has none). */
@@ -1000,7 +1002,7 @@ export const CloudAccountsPage: React.FC<{
         {model.check && (
           <SettingCard label={t("cloudAccounts.checkConnection")}>
             <SettingRow
-              label={lastCheck ? t("cloudAccounts.checkLast", { time: lastCheck.time }) : t("cloudAccounts.checkConnection")}
+              label={lastCheck ? t("cloudAccounts.checkLast", { time: formatTime(lastCheck.at, { language: i18n.language }) }) : t("cloudAccounts.checkConnection")}
               desc={lastCheck ? t(lastCheck.ok ? "cloudAccounts.checkAllOk" : "cloudAccounts.checkSomeFailed") : undefined}
               info={t("cloudAccounts.checkHint")}
             >
@@ -1019,7 +1021,7 @@ export const CloudAccountsPage: React.FC<{
             onUseStandard={() => void switchToStandard(detail)}
             onSignInAgain={() => headSignIn(detail)}
             onAppPassword={() => setGmailPasswordFor(detail.id)}
-            onChecked={(rows) => setLastChecks((prev) => new Map(prev).set(detail.id, { time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), ok: rows.every((entry) => entry.state === "ok") }))}
+            onChecked={(rows) => setLastChecks((prev) => new Map(prev).set(detail.id, { at: Date.now(), ok: rows.every((entry) => entry.state === "ok") }))}
             onClose={() => setChecking(null)}
           />
         )}

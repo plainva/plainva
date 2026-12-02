@@ -237,6 +237,7 @@ export function buildReplyBody(
 /** Fallback attribution: local date and sender, never a machine timestamp. */
 function defaultAttribution(message: Pick<MailMessage, "from" | "dateTs">): string {
   if (!message.from) return "";
+  // eslint-disable-next-line plainva/date-time-through-formatter -- the quoted header of a reply or a forward: written into the outgoing mail
   const when = message.dateTs > 0 ? new Date(message.dateTs).toLocaleString() : "";
   return when ? `${when} — ${message.from}:` : `${message.from}:`;
 }
@@ -275,6 +276,7 @@ export function buildForwardBody(message: Pick<MailMessage, "subject" | "from" |
   // below it. The header field names stay English on purpose — mail convention.
   const header = [FORWARD_SEPARATOR];
   if (message.from) header.push(`From: ${message.from}`);
+  // eslint-disable-next-line plainva/date-time-through-formatter -- the quoted header of a reply or a forward: written into the outgoing mail
   if (message.dateTs > 0) header.push(`Date: ${new Date(message.dateTs).toLocaleString()}`);
   if (message.subject) header.push(`Subject: ${message.subject}`);
   return `\n\n${header.join("\n")}\n\n${mailMessageText(message).trim()}\n`;

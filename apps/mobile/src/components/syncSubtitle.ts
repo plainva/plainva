@@ -1,9 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { SYNC_STUCK_AFTER_MINUTES } from "@plainva/core";
 import { useTranslation } from "react-i18next";
-import { familyLabel, familyOfSyncProvider, type SyncProviderId } from "@plainva/ui";
+import { familyLabel, familyOfSyncProvider, type SyncProviderId, formatTime } from "@plainva/ui";
 import { getSyncStatus, subscribeSyncStatus } from "../services/syncService";
 import { getActiveVaultEntry } from "../services/vaultRegistry";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * "Google Drive · synchron" — the vault's cloud and its state, for the app bar
@@ -55,7 +56,7 @@ export function syncStateLabel(
   if (status.status === "retrying") {
     return status.retryAt
       ? t("mobile.syncRetryingAt", {
-          time: new Date(status.retryAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }),
+          time: formatTime(status.retryAt, { language: i18n.language }),
         })
       : t("mobile.syncRetrying");
   }

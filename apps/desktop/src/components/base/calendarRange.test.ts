@@ -89,10 +89,11 @@ describe("reading a date cell", () => {
 
   it("reads a time only when there is one", () => {
     expect(minutesOf("2026-08-12T14:30")).toBe(14 * 60 + 30);
-    expect(timeLabel("2026-08-12T09:05")).toBe("09:05");
+    expect(timeLabel("2026-08-12T09:05", "de")).toBe("09:05");
+    expect(timeLabel("2026-08-12T21:05", "en")).toBe("21:05");
     // An entry that says "the 12th" must not be treated as midnight.
     expect(minutesOf("2026-08-12")).toBeUndefined();
-    expect(timeLabel("2026-08-12")).toBe("");
+    expect(timeLabel("2026-08-12", "de")).toBe("");
   });
 
   it("sorts timed entries by the clock and puts untimed ones after them", () => {

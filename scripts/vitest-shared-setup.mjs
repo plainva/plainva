@@ -2,7 +2,7 @@
 // unit test inherits without doing anything (stability plan R9).
 import { atob as nodeAtob, btoa as nodeBtoa } from "node:buffer";
 import { beforeEach, expect } from "vitest";
-import { TEST_NOW_MS, TEST_TIME_ZONE, installShiftedDate } from "./test-clock.mjs";
+import { TEST_HOUR_CYCLE, TEST_NOW_MS, TEST_TIME_ZONE, installShiftedDate, pinDefaultHourCycle } from "./test-clock.mjs";
 
 // 1. The clock. The config pinned TZ before the workers started; a worker that
 // did not get it would run every date test in the wrong zone without saying so.
@@ -13,6 +13,8 @@ if (zone !== TEST_TIME_ZONE && !(TEST_TIME_ZONE === "UTC" && zone === "Etc/UTC")
 }
 // Each test file starts at TEST_NOW and runs on from there (scripts/test-clock.mjs).
 installShiftedDate(TEST_NOW_MS);
+// The device's 12/24-hour setting, where nothing native answers: 24 hours (test-clock.mjs).
+pinDefaultHourCycle(TEST_HOUR_CYCLE);
 
 // 2. No test passes by checking nothing. A guard over every locale ran its
 // assertions in a loop over an un-awaited promise, which is an empty object,

@@ -136,19 +136,21 @@ tauri-plugin-global-shortcut = "2"
 
 # The MCP endpoint's owner-only DACL, the helper's parent-process lookup, the
 # free space a model package needs (model_store.rs), and the job object that
-# ends a foreign MCP server's process tree with the app (mcp_client/program.rs).
+# ends a foreign MCP server's process tree with the app (mcp_client/program.rs),
+# and the short time format of the region settings (device_clock.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem", "Win32_System_ProcessStatus", "Win32_System_JobObjects", "Win32_System_Console"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem", "Win32_System_ProcessStatus", "Win32_System_JobObjects", "Win32_System_Console", "Win32_Globalization"] }
 
 # The Unix socket's private folder (uid, the per-user temporary folder on macOS).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 # Spell checking in WKWebView (issue #135, src/macos_spellcheck.rs): the
-# app's "Check Spelling While Typing" lives in its defaults. Already in the
-# lock file through tauri and wry; only the two classes are asked for.
+# app's "Check Spelling While Typing" lives in its defaults; and the hour
+# pattern of the current locale (device_clock.rs). Already in the lock file
+# through tauri and wry; only these classes are asked for.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSUserDefaults"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSUserDefaults", "NSDateFormatter", "NSFormatter", "NSLocale"] }
 
 # Spell checking in WebKitGTK (src/linux_spellcheck.rs): the checker and its
 # languages are set on the web view's context. Already in the lock file

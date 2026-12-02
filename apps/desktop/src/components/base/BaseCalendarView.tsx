@@ -19,6 +19,8 @@ import {
   weekdayShortNames,
   type CalendarCursor,
   pendingEventWrites,
+  formatDate,
+  formatDayKey,
 } from "@plainva/ui";
 import React from "react";
 import { useTranslation } from "react-i18next";
@@ -129,16 +131,14 @@ export function BaseCalendarView({
 
   const periodLabel =
     cursor.range === "month"
-      ? anchorDate.toLocaleDateString(locale, { month: "long", year: "numeric" })
+      ? formatDate(anchorDate, "monthYear", { language: locale })
       : cursor.range === "day"
-        ? anchorDate.toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long", year: "numeric" })
+        ? formatDate(anchorDate, "full", { language: locale })
         : (() => {
             const first = rows[0]?.[0];
             const last = rows[0]?.[6];
             if (!first || !last) return "";
-            const f = new Date(`${first}T00:00:00`);
-            const l = new Date(`${last}T00:00:00`);
-            return `${f.toLocaleDateString(locale, { day: "numeric", month: "short" })} – ${l.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })}`;
+            return `${formatDayKey(first, "dayMonth", { language: locale })} – ${formatDayKey(last, "dayMonth", { language: locale, year: true })}`;
           })();
 
   // Which entry sits on which day — computed once per data change, not per cell.
@@ -177,7 +177,7 @@ export function BaseCalendarView({
   const isDue = (row: any) => dateProp != null && rowDueTone(row, dueModel, endProp ? (row[endProp] ?? row[dateProp]) : row[dateProp]) === "due";
 
   const entryCard = (row: any, key: string) => {
-    const time = dateProp ? timeLabel(row[dateProp]) : "";
+    const time = dateProp ? timeLabel(row[dateProp], locale) : "";
     const due = isDue(row);
     return (
       <div

@@ -1,5 +1,5 @@
 import { commentCreatedAt } from "@plainva/core";
-import { CommentLegacyLock, CommentProvenance } from "@plainva/ui";
+import { CommentLegacyLock, CommentProvenance, formatDate } from "@plainva/ui";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AtSign, FileText, Lock, MessageSquare, Replace } from "lucide-react";
@@ -25,6 +25,7 @@ import {
   mobileCommentStoreState,
 } from "../services/mobileComments";
 import type { MobileVault } from "../services/vaultService";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * Every open comment of the vault, grouped by note (Stufe D, D9).
@@ -184,7 +185,7 @@ export function CommentsScreen({
                   </span>
                 )}
                 <small className="pv-comment-card__meta">
-                  {nameOf(root)} · {new Date(commentCreatedAt(root)).toLocaleDateString()}
+                  {nameOf(root)} · {formatDate(commentCreatedAt(root), "medium", { language: i18n.language })}
                 </small>
                 <CommentProvenance comment={root} />
                 <span className="pv-comment-card__body">

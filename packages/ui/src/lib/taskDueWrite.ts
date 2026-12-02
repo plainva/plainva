@@ -6,6 +6,7 @@ import { DUE_TIME, type DuePick } from "./dueQuickChoices";
 import { errorText } from "./errorText";
 import { isFileNotFound } from "./movedNote";
 import { isOpenState, type PlannerRow } from "./taskPlanner";
+import { formatMinuteOfDay } from "./dateTimeFormat";
 
 /**
  * Moving a task's due day (plan Befunde 2026-10-06, W2/W3), shared by both
@@ -240,7 +241,7 @@ export function taskDueMovedText(pick: DuePick): string {
   let date = formatPickedDay(pick.day, lang);
   if (pick.time !== null && DUE_TIME.test(pick.time)) {
     const [h, m] = pick.time.split(":").map(Number);
-    date += ", " + new Intl.DateTimeFormat(lang, { timeStyle: "short" }).format(new Date(2000, 0, 1, h, m));
+    date += ", " + formatMinuteOfDay(h * 60 + m, { language: lang });
   }
   return i18n.t("tasks.dueMoved", { date });
 }

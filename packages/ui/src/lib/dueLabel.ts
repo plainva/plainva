@@ -19,6 +19,7 @@
  * too. The year appears only when it differs from the current one — otherwise
  * every date in a two-year-old vault reads as if it were this year.
  */
+import { formatDate } from "./dateTimeFormat";
 export type DueTone = "due" | "later";
 
 export interface DueLabelOptions {
@@ -67,11 +68,7 @@ export function formatDueLabel(dayKey: string, opts: DueLabelOptions): DueLabelR
   if (key === todayKey) return { text: opts.t("pim.dueToday", { defaultValue: "fällig heute" }), tone };
 
   const sameYear = date.getFullYear() === now.getFullYear();
-  const text = new Intl.DateTimeFormat(opts.locale, {
-    day: "2-digit",
-    month: "2-digit",
-    ...(sameYear ? {} : { year: "2-digit" }),
-  }).format(date);
+  const text = formatDate(date, "dayMonthNumeric", { language: opts.locale, year: !sameYear });
   return { text, tone };
 }
 
@@ -84,10 +81,5 @@ export function formatDueLabel(dayKey: string, opts: DueLabelOptions): DueLabelR
 export function formatPickedDay(dayKey: string, locale: string, today: Date = new Date()): string {
   const date = parseDayKey(dayKey);
   if (!date) return dayKey;
-  return new Intl.DateTimeFormat(locale, {
-    weekday: "short",
-    day: "2-digit",
-    month: "2-digit",
-    ...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }),
-  }).format(date);
+  return formatDate(date, "weekdayDayMonthNumeric", { language: locale, year: date.getFullYear() !== today.getFullYear() });
 }

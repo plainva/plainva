@@ -19,6 +19,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(VaultFolderPlugin.class);
         registerPlugin(DevicePimPlugin.class);
         registerPlugin(ProcessExitPlugin.class);
+        registerPlugin(DeviceClockPlugin.class);
         registerPlugin(WidgetBridgePlugin.class);
         registerPlugin(LocalModelPlugin.class);
         registerPlugin(AiNetPlugin.class);

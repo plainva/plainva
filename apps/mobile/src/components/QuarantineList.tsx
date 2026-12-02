@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, RefreshCw } from "lucide-react";
-import { Button, GroupCard, ICON, SectionLabel, Segmented, groupQuarantine, isQuarantineGroupOpen, quarantineGroupActionIds, quarantineKindKey, quarantineReasonKeys, quarantineTextVars, relativeTimeLabel, toast, type QuarantineGroup } from "@plainva/ui";
+import { Button, GroupCard, ICON, SectionLabel, Segmented, groupQuarantine, isQuarantineGroupOpen, quarantineGroupActionIds, quarantineKindKey, quarantineReasonKeys, quarantineTextVars, toast, type QuarantineGroup, formatRelative } from "@plainva/ui";
 import type { QuarantineRetryOutcome, WorkspaceLocalForkRecord, WorkspaceQuarantineRecord } from "@plainva/core/workspace";
 
 /**
@@ -36,7 +36,7 @@ export function QuarantineList({ quarantine, localForks, busy, onRetry, onIgnore
   const groups = useMemo(() => groupQuarantine(quarantine), [quarantine]);
   const openCount = groups.filter(isQuarantineGroupOpen).length;
   const shown = filter === "open" ? groups.filter(isQuarantineGroupOpen) : groups;
-  const when = (iso: string) => relativeTimeLabel(iso, i18n.language);
+  const when = (iso: string) => formatRelative(iso, { language: i18n.language });
 
   if (quarantine.length === 0 && localForks.length === 0) return null;
 

@@ -15,6 +15,7 @@ import {
   nextOccurrenceOf,
   peekAttendees,
   seriesRecurrenceOf,
+  formatDate,
 } from "@plainva/ui";
 import { parseRRule, type PimAttendeeStatus, type PimEventRow, type PimRecurrence } from "@plainva/core";
 import { EventContextMenu, type EventContextMenuProps } from "./EventContextMenu";
@@ -113,11 +114,12 @@ export function EventPeek({
   const recurrence = localRule ?? fetchedRule;
   const next = useMemo(() => nextOccurrenceOf(rows, event), [rows, event]);
 
-  const dateLabel = useMemo(() => formatEventWhen(event, i18n.language), [event, i18n.language]);
+  // Drawn each time, not kept: the device's clock may have changed since (interface plan O2).
+  const dateLabel = formatEventWhen(event, i18n.language);
 
   const repeatLabel = recurrence ? describeRecurrence(recurrence, t, i18n.language) : null;
   const nextLabel = next
-    ? new Date(next.start.ts).toLocaleDateString(i18n.language, { day: "numeric", month: "long" })
+    ? formatDate(next.start.ts, "dayMonthLong", { language: i18n.language })
     : null;
 
   return (

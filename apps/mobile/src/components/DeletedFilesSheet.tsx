@@ -3,7 +3,7 @@ import { SheetGrip } from "../components/SheetGrip";
 import { useTranslation } from "react-i18next";
 import { FileClock } from "lucide-react";
 import { VersionHistoryService, type OrphanedBackupGroup } from "@plainva/core";
-import { ICON, toast } from "@plainva/ui";
+import { ICON, toast, formatDateTime } from "@plainva/ui";
 import { mConfirm } from "../services/mobileDialogs";
 import { syncSoon } from "../services/syncService";
 import type { MobileVault } from "../services/vaultService";
@@ -64,7 +64,7 @@ export function DeletedFilesSheet({ vault, onClose }: { vault: MobileVault; onCl
     })();
   };
 
-  const when = (ts: number) => new Date(ts).toLocaleString(i18n.language);
+  const when = (ts: number) => formatDateTime(ts, { language: i18n.language });
 
   return (
     <div className="m-sheet-backdrop" onClick={onClose}>

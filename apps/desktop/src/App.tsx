@@ -10,7 +10,7 @@ import { useVault, okfPromptDismissedKey, type SyncProviderId } from "./contexts
 import { captureSyncErrorSnapshot, isSyncAuthenticationError, useDisplaySyncStatus, type SyncErrorSnapshot } from "./services/syncStatusStore";
 import { scanVaultOkf, pendingOkfRun } from "./services/okfConversion";
 import { AlertTriangle } from "lucide-react";
-import { AreaBoundary, Button, EndpointConfirmBlock, ICON, migrateLegacyBarLayouts, Modal, toast, useEndpointConfirmation, useStableHandler } from "@plainva/ui";
+import { AreaBoundary, Button, EndpointConfirmBlock, ICON, migrateLegacyBarLayouts, Modal, toast, useEndpointConfirmation, useStableHandler, formatDateTime } from "@plainva/ui";
 // The import wizard loads when it opens (performance plan L5).
 const ImportWizardModal = deferredPart(() => import("./components/import/ImportWizardModal").then((m) => m.ImportWizardModal));
 import { setNoteLinksVaultLoading } from "@plainva/ui";
@@ -27,6 +27,7 @@ import { getRestoreWindowsSetting, listAuxWindows, restoreAuxWindows, setOwnerOp
 import { AppShell } from "./AppShell";
 import type { ShellCapabilities } from "./shellCapabilities";
 import { deferredPart } from "./lib/deferredParts";
+import i18n from "@plainva/ui/i18n";
 // Rarely-shown surfaces load lazily (P2.9): none of these are needed to paint
 // the first frame, and each becomes its own chunk that only ever downloads
 // when the user opens it.
@@ -144,7 +145,7 @@ function App() {
         const open = await pendingOkfRun({ vaultPath, queryService, adapter: vaultAdapter }).catch(() => null);
         if (open) {
           toast.progress(
-            t("okf.recoveryBody", { started: new Date(open.journal.startedAt).toLocaleString() }),
+            t("okf.recoveryBody", { started: formatDateTime(open.journal.startedAt, { language: i18n.language }) }),
             { label: t("okf.recoveryOpen"), run: () => setShowOkfWizard(true) }
           );
           return;
