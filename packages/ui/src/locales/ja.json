@@ -7989,7 +7989,8 @@
     "open": "今日を開く",
     "prevDay": "前の日",
     "nextDay": "次の日",
-    "pickDay": "日付…"
+    "pickDay": "日付…",
+    "newEntry": "エントリ"
   },
   "quickCapture": {
     "section": "グローバルクイックキャプチャ",

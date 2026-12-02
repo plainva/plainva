@@ -28,7 +28,7 @@ test('the rail opens the day as a tab, drawn as M10 draws it', async ({ page }) 
   const view = await openToday(page);
   await expect(page.locator('[data-pv-tab]', { hasText: 'Today' }).first()).toBeVisible();
   await expect(view.getByTestId('today-date')).toHaveText('Wednesday, November 11');
-  await expect(view.getByTestId('today-new')).toHaveText('Journal entry');
+  await expect(view.getByTestId('today-new')).toHaveText('Entry');
   // Appointments: the time first, then the title.
   await expect(view.getByTestId('today-event')).toHaveText([/^All day\s*Conference day/, /^09:00 AM\s*Weekly review\s*Room 2/, /^02:00 PM\s*Week planning/]);
   // Due: the late one with its date, then today's with its time.
@@ -39,6 +39,9 @@ test('the rail opens the day as a tab, drawn as M10 draws it', async ({ page }) 
   // The journal of the day, oldest first, the capture line under it; the daily note as a quiet line.
   await expect(view.getByTestId('journal-entry')).toHaveText([/Checked the offer/, /Sorted the screenshots/]);
   await expect(view.getByTestId('today-capture-input')).toBeVisible();
+  // At rest the capture line is only its field (M10).
+  await expect(view.getByTestId('today-capture')).toHaveAttribute('data-resting', 'true');
+  await expect(view.getByTestId('today-capture-task')).toHaveCount(0);
   await expect(view.getByTestId('today-daily')).toHaveText(/Journal\/2026-11-11\s*·\s*Open/);
   // No cards: flat lines on the page.
   await expect(view.locator('.pv-card')).toHaveCount(0);
@@ -111,7 +114,7 @@ test('every action on the surface is reachable from the keyboard', async ({ page
   await page.keyboard.press('Shift+F10');
   await expect(page.getByTestId('today-file-delete')).toBeVisible();
   await page.keyboard.press('Escape');
-  // "Journal entry" puts the cursor into the capture line; Enter writes the entry into the day's daily note.
+  // "Entry" puts the cursor into the capture line; Enter writes the entry into the day's daily note.
   await view.getByTestId('today-new').focus();
   await page.keyboard.press('Enter');
   await expect(view.getByTestId('today-capture-input')).toBeFocused();
@@ -123,6 +126,42 @@ test('every action on the surface is reachable from the keyboard', async ({ page
   await late.focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-pv-tab]', { hasText: 'Plan' }).first()).toBeVisible();
+});
+
+test('the capture line opens with the focus, its parts follow the field in the tab order, and leaving it empty folds it', async ({ page }) => {
+  const view = await openToday(page);
+  const line = view.getByTestId('today-capture');
+  await view.getByTestId('today-capture-input').focus();
+  await expect(line).not.toHaveAttribute('data-resting', 'true');
+  await expect(view.getByTestId('today-capture-target')).toContainText('2026-11-11');
+  // Tab moves from the field through the parts that appeared, in order; the line stays open on each.
+  await page.keyboard.press('Tab');
+  await expect(view.getByTestId('today-capture-task')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(view.getByTestId('voice-memo-start')).toBeFocused();
+  await expect(line).not.toHaveAttribute('data-resting', 'true');
+  // Every part has a name.
+  for (const id of ['today-capture-task', 'voice-memo-start', 'today-capture-handover']) {
+    const name = await view.getByTestId(id).evaluate((el) => el.getAttribute('aria-label') || el.textContent?.trim() || '');
+    expect(name, id).not.toBe('');
+  }
+  await view.getByTestId('today-prev').focus();
+  await expect(line).toHaveAttribute('data-resting', 'true');
+});
+
+test('folding the empty line away swallows no click on what stands under it', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const view = await openToday(page);
+  await view.getByTestId('today-capture-input').focus();
+  await expect(view.getByTestId('today-capture-task')).toBeVisible();
+  // Where "Open" of the daily note stands while the line is open — the pointer goes down and up right there.
+  const open = await view.getByTestId('today-daily-open').boundingBox();
+  const x = open!.x + open!.width / 2;
+  const y = open!.y + open!.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(page.locator('[data-pv-tab]', { hasText: '2026-11-11' }).first()).toBeVisible({ timeout: 15000 });
 });
 
 test('an appointment opens the calendar on its day with its preview — the second of a series its own', async ({ page }) => {
@@ -166,6 +205,41 @@ test('at the window\'s least height the rail keeps Settings in reach, the areas 
   const dir = process.env.TODAY_SHOTS;
   if (dir) await page.screenshot({ path: `${dir}/rail-1280x452.png` });
 });
+
+async function wear(page: Page, theme: { name: string; mode: string; variant: string | null }) {
+  await page.evaluate((t) => {
+    const root = document.documentElement;
+    root.setAttribute('data-theme-name', t.name);
+    root.setAttribute('data-theme', t.mode);
+    if (t.variant) root.setAttribute('data-theme-variant', t.variant);
+    else root.removeAttribute('data-theme-variant');
+  }, theme);
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`the view at 1280×800, ${scheme}, with the capture line open`, async ({ page }) => {
+    const dir = process.env.TODAY_SHOTS;
+    test.skip(!dir, 'pictures only on request (TODAY_SHOTS)');
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const view = await openToday(page);
+    await view.getByTestId('today-capture-input').focus();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${dir}/today-1280x800-${scheme}-focus.png` });
+  });
+}
+
+for (const theme of [{ name: 'lcars', mode: 'dark', variant: 'make-it-so' }, { name: 'win95', mode: 'light', variant: null }]) {
+  test(`the view at 1280×800 in ${theme.name}`, async ({ page }) => {
+    const dir = process.env.TODAY_SHOTS;
+    test.skip(!dir, 'pictures only on request (TODAY_SHOTS)');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openToday(page);
+    await wear(page, theme);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${dir}/today-1280x800-${theme.name}.png` });
+  });
+}
 
 for (const size of [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }]) {
   for (const scheme of ['light', 'dark'] as const) {

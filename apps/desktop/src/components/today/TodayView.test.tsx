@@ -218,7 +218,7 @@ describe("the desktop's Today view, as M10 draws it", () => {
     const { host } = await mount();
     expect(text(host.querySelector(".pv-today-title"))).toBe("Today");
     expect(text(all(host, "today-date")[0])).toBe("Wednesday, November 11");
-    expect(text(all(host, "today-new")[0])).toBe("Journal entry");
+    expect(text(all(host, "today-new")[0])).toBe("Entry");
     const left = all(host, "today-col-day")[0]!;
     const right = all(host, "today-col-notes")[0]!;
     // No counters: the mockup has none.
@@ -253,6 +253,53 @@ describe("the desktop's Today view, as M10 draws it", () => {
     expect(text(all(host, "today-edited-empty")[0])).toBe("Nothing was edited on this day.");
     expect(text(all(host, "today-journal-empty")[0])).toBe("No entries for this day yet.");
     expect(text(all(host, "today-daily")[0])).toBe("Journal/2026-11-11·Create");
+  });
+});
+
+describe("the capture line, at rest and open (M10)", () => {
+  const parts = (host: HTMLElement) => ["today-capture-time", "today-capture-target", "today-capture-task", "voice-memo", "today-capture-handover"].filter((id) => all(host, id).length > 0);
+
+  it("is only the field at rest, and the whole capture form while it has the focus", async () => {
+    fullDay();
+    const { host } = await mount();
+    const line = () => all(host, "today-capture")[0]!;
+    expect(line().dataset.resting).toBe("true");
+    expect(parts(host)).toEqual([]);
+    expect((all(host, "today-capture-input")[0] as HTMLTextAreaElement).placeholder).toBe("What is on your mind?");
+    // Nothing behind the field can be reached at rest: the field is the line's only control.
+    expect(all(host, "today-capture-line")[0]!.querySelectorAll("button, [tabindex], textarea, input").length).toBe(1);
+    await act(async () => { (all(host, "today-capture-input")[0] as HTMLTextAreaElement).focus(); });
+    expect(line().dataset.resting).toBeUndefined();
+    expect(parts(host)).toEqual(["today-capture-time", "today-capture-target", "today-capture-task", "voice-memo", "today-capture-handover"]);
+    // The focus moving on to a part of the line keeps it open; leaving the line with nothing in it folds it.
+    await act(async () => { all(host, "today-capture-task")[0]!.focus(); });
+    expect(line().dataset.resting).toBeUndefined();
+    await act(async () => { all(host, "today-prev")[0]!.focus(); });
+    expect(line().dataset.resting).toBe("true");
+  });
+
+  it("stays open while it holds text or the task chip, without the focus", async () => {
+    fullDay();
+    const { host } = await mount();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await click(all(host, "today-capture-task")[0]!);
+    await act(async () => { all(host, "today-prev")[0]!.focus(); });
+    expect(all(host, "today-capture")[0]!.dataset.resting).toBeUndefined();
+    await click(all(host, "today-capture-task")[0]!);
+    await act(async () => { input.focus(); });
+    await type(input, "Half a thought");
+    await act(async () => { all(host, "today-prev")[0]!.focus(); });
+    expect(all(host, "today-capture")[0]!.dataset.resting).toBeUndefined();
+    expect(parts(host)).toContain("today-capture-target");
+  });
+
+  it("\"Entry\" puts the focus into the field and so opens the line", async () => {
+    fullDay();
+    const { host } = await mount();
+    await click(all(host, "today-new")[0]!);
+    expect(document.activeElement).toBe(all(host, "today-capture-input")[0]);
+    expect(all(host, "today-capture")[0]!.dataset.resting).toBeUndefined();
   });
 });
 
@@ -307,7 +354,7 @@ describe("the day it shows arrives everywhere — tried on a day that is not tod
     expect((vi.mocked(handlers.onOpenDaily).mock.calls[1]![0] as Date).getTime()).toBe(at("2026-11-13", 0));
   });
 
-  it("writes a journal entry into that day from the capture line, as a task too, and \"Journal entry\" takes the cursor there", async () => {
+  it("writes a journal entry into that day from the capture line, as a task too, and \"Entry\" takes the cursor there", async () => {
     fullDay();
     const { host } = await mount();
     await goToNextDay(host);

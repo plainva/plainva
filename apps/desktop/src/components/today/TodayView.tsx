@@ -413,9 +413,9 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
           <ChevronRight size={ICON.ui} />
         </IconButton>
         {/* "+ Entry" (mockup M10): a journal entry for the shown day, written in the line under the day's journal —
-            the one capture surface, embedded; the button takes the cursor there. */}
+            the one capture surface, embedded; the button puts the focus into its field, which opens the line. */}
         <Button variant="primary" size="sm" icon={<Plus size={ICON.ui} />} onClick={() => captureRef.current?.focus()} data-testid="today-new">
-          {t("journal.newEntry")}
+          {t("today.newEntry")}
         </Button>
       </div>
       <DateJumpPopover open={jumpOpen} anchorRef={jumpRef} onClose={() => setJumpOpen(false)} ariaLabel={t("journal.jumpToDay")} testId="today-jump-picker">

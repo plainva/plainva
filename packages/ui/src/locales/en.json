@@ -8155,7 +8155,8 @@
     "open": "Open Today",
     "prevDay": "Previous day",
     "nextDay": "Next day",
-    "pickDay": "Date …"
+    "pickDay": "Date …",
+    "newEntry": "Entry"
   },
   "quickCapture": {
     "section": "Global quick capture",

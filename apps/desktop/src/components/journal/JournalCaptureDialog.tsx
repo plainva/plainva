@@ -1,7 +1,7 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type FocusEvent, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { NotebookPen } from "lucide-react";
-import { Button, ICON, JournalCaptureField, Modal, useDiscardGuard, PlaceStampButton, VoiceMemoButton, buildDailyNotePath, dateOfDayKey, errorText, importAttachment, journalToday, toast, voiceMemoFileName, type VoiceMemoResult } from "@plainva/ui";
+import { Button, ICON, JournalCaptureField, Modal, useDiscardGuard, useOutsidePress, PlaceStampButton, VoiceMemoButton, buildDailyNotePath, dateOfDayKey, errorText, importAttachment, journalToday, toast, voiceMemoFileName, type VoiceMemoResult } from "@plainva/ui";
 import { attachmentFolderKey, useVault } from "../../contexts/VaultContext";
 import { useJournalCapture } from "../../hooks/useJournal";
 import { readDailyNoteConfig } from "../../services/dailyNotes";
@@ -13,7 +13,7 @@ import { getSettingsStore } from "../../services/settingsStore";
  * write a journal entry (finding 2026-09-22): the embedded line is this same form in another frame, with the same
  * field, the same Enter rule, the same placeholder and the same task chip.
  */
-export function useJournalCaptureForm({ initialText = "", date, onSaved }: { initialText?: string; date: Date | null; onSaved: () => void }) {
+export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoiceActive }: { initialText?: string; date: Date | null; onSaved: () => void; onVoiceActive?: (active: boolean) => void }) {
   const { t } = useTranslation();
   const { vaultPath, vaultAdapter, indexer, triggerFileTreeUpdate } = useVault();
   const capture = useJournalCapture();
@@ -111,7 +111,7 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved }: { ini
   const targetLine = target && t(target.exists ? "journal.target" : "journal.targetNew", { name: target.name });
   const extras = (
     <>
-      <VoiceMemoButton disabled={busy} onRecorded={onRecorded} />
+      <VoiceMemoButton disabled={busy} onRecorded={onRecorded} onActiveChange={onVoiceActive} />
       <PlaceStampButton disabled={busy} onStamped={onPlace} />
     </>
   );
@@ -187,6 +187,11 @@ export function JournalCaptureDialog({
  * The capture as a line in a day surface ("Today", mockup M10): the same form as the dialog, embedded, for the day
  * the surface shows. What is typed belongs to the day it was begun for — over midnight the surface may follow the new
  * day, the text does not — and the line says where it lands. Saved, it empties and stays for the next entry.
+ *
+ * At rest it is only the field (M10): the rest of the one capture form — time, target line, task chip, voice memo,
+ * place, the named exit, the key hint — appears while the field or one of those parts has the focus, and stays while
+ * anything is in it (text, a pasted picture, the chip, a take running). Closing waits for a pressed pointer to be
+ * released, so a click on what stands under the line is never swallowed by the line folding away under it.
  */
 export function JournalCaptureInline({
   dayKey,
@@ -201,10 +206,13 @@ export function JournalCaptureInline({
   inputRef?: Ref<HTMLTextAreaElement>;
 }) {
   const [begunFor, setBegunFor] = useState<string | null>(null);
+  const [focusIn, setFocusIn] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
   const key = begunFor ?? dayKey;
   const date = useMemo(() => dateOfDayKey(key), [key]);
   const form = useJournalCaptureForm({
     date,
+    onVoiceActive: setVoiceActive,
     onSaved: () => {
       form.setValue("");
       form.setAsTask(false);
@@ -219,10 +227,42 @@ export function JournalCaptureInline({
     if (text.trim() === "") setBegunFor(null);
     else if (begunFor === null) setBegunFor(dayKey);
   };
+
+  // A press beside the open line (heard by the one primitive for that) closes it only once the pointer is released:
+  // what stands under the line must not move away between the press and the release, or the click misses it.
+  const lineRef = useRef<HTMLDivElement>(null);
+  const closeOnRelease = useRef(false);
+  useOutsidePress(focusIn, () => {
+    closeOnRelease.current = true;
+    const release = () => {
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+      // After the click this release belongs to has been delivered.
+      window.setTimeout(() => {
+        if (!closeOnRelease.current) return;
+        closeOnRelease.current = false;
+        if (!lineRef.current?.contains(document.activeElement)) setFocusIn(false);
+      }, 0);
+    };
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+  }, lineRef);
+  const onFocus = () => {
+    closeOnRelease.current = false;
+    setFocusIn(true);
+  };
+  const onBlur = (e: FocusEvent<HTMLDivElement>) => {
+    // A move within the line (field → chip → exit) keeps it open; a press beside it waits for its release.
+    if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
+    if (!closeOnRelease.current) setFocusIn(false);
+  };
+
+  const resting = !focusIn && form.value.trim() === "" && !form.asTask && !voiceActive && !form.busy;
   return (
-    <div className="pv-journal-inline" onPaste={form.onPaste} data-day={key}>
+    <div ref={lineRef} className="pv-journal-inline" onPaste={form.onPaste} onFocus={onFocus} onBlur={onBlur} data-day={key} data-testid="today-capture-line">
       <JournalCaptureField
         testId="today-capture"
+        resting={resting}
         inputRef={form.inputRef}
         value={form.value}
         onChange={onChange}

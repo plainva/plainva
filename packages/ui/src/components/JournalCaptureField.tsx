@@ -58,10 +58,17 @@ export interface JournalCaptureFieldProps {
   extras?: ReactNode;
   inputRef?: Ref<HTMLTextAreaElement>;
   testId?: string;
+  /**
+   * The resting form (Today on the desktop, mockup M10): only the text field over the width of its place, with its
+   * placeholder — no time, no target line, no chip, no extras, no exit, no hint. The host decides when the field is
+   * at rest (no focus in it, no text, nothing running); the field keeps its place in the tree, so the focus and the
+   * caret survive the change of form.
+   */
+  resting?: boolean;
 }
 
 export function JournalCaptureField({
-  value, onChange, asTask, onAsTask, onSubmit, onCancel, enterSubmits = true, autoFocus, disabled, rows = 2, placeholder, time, target, hint, onHandover, extras, inputRef, testId = "journal-capture",
+  value, onChange, asTask, onAsTask, onSubmit, onCancel, enterSubmits = true, autoFocus, disabled, rows = 2, placeholder, time, target, hint, onHandover, extras, inputRef, testId = "journal-capture", resting = false,
 }: JournalCaptureFieldProps) {
   const { t, i18n } = useTranslation();
   const now = useMinuteClock();
@@ -101,10 +108,10 @@ export function JournalCaptureField({
   };
 
   return (
-    <div className="pv-journal-capture" data-testid={testId}>
-      {target && <p className="pv-capture-target" data-testid={`${testId}-target`}>{target}</p>}
+    <div className={resting ? "pv-journal-capture pv-journal-capture--resting" : "pv-journal-capture"} data-testid={testId} data-resting={resting ? "true" : undefined}>
+      {!resting && target && <p className="pv-capture-target" data-testid={`${testId}-target`}>{target}</p>}
       <div className="pv-journal-capture-row">
-        <time className="pv-journal-time" dateTime={clock} data-testid={`${testId}-time`}>{shown}</time>
+        {!resting && <time className="pv-journal-time" dateTime={clock} data-testid={`${testId}-time`}>{shown}</time>}
         <TextArea
           ref={fieldRef}
           className="pv-journal-capture-input"
@@ -117,7 +124,7 @@ export function JournalCaptureField({
           onBlur={suggest.onBlur}
           placeholder={placeholder ?? t("journal.capturePlaceholder")}
           aria-label={t("journal.captureLabel")}
-          aria-describedby={hintLine ? hintId : undefined}
+          aria-describedby={hintLine && !resting ? hintId : undefined}
           autoFocus={autoFocus}
           disabled={disabled}
           data-testid={`${testId}-input`}
@@ -126,7 +133,7 @@ export function JournalCaptureField({
         />
         {suggest.menu}
       </div>
-      <div className="pv-capture-quick">
+      {!resting && <div className="pv-capture-quick">
         {/* The chip shows its state the way every other checkbox in the app
             does: empty box unchecked, ticked box checked. It carried the
             ticked box always, so it read as already chosen (finding 2026-09-22). */}
@@ -140,8 +147,8 @@ export function JournalCaptureField({
             <ArrowRight size={ICON.meta} />
           </Button>
         )}
-      </div>
-      {hintLine && <p className="pv-capture-hint" id={hintId}>{hintLine}</p>}
+      </div>}
+      {!resting && hintLine && <p className="pv-capture-hint" id={hintId}>{hintLine}</p>}
     </div>
   );
 }

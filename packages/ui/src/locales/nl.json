@@ -8155,7 +8155,8 @@
     "open": "Vandaag openen",
     "prevDay": "Vorige dag",
     "nextDay": "Volgende dag",
-    "pickDay": "Datum …"
+    "pickDay": "Datum …",
+    "newEntry": "Item"
   },
   "quickCapture": {
     "section": "Globale snelle invoer",

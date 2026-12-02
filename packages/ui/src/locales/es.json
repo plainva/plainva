@@ -8321,7 +8321,8 @@
     "open": "Abrir Hoy",
     "prevDay": "Día anterior",
     "nextDay": "Día siguiente",
-    "pickDay": "Fecha …"
+    "pickDay": "Fecha …",
+    "newEntry": "Entrada"
   },
   "quickCapture": {
     "section": "Captura rápida global",
