@@ -50,6 +50,8 @@ export const DATE_STYLES = {
   long: { day: "numeric", month: "long", year: "numeric" },
   /** "09.11.2026" · "Nov 9, 2026" — the default for a moment in a list or a hint. */
   medium: { dateStyle: "medium" },
+  /** "09.11.26" · "11/9/26" — the language's shortest date, two-digit year. */
+  short: { dateStyle: "short" },
   /** "09.11.2026" · "11/09/2026" — numbers only, where columns line up (tables, date tokens). */
   numeric: { day: "2-digit", month: "2-digit", year: "numeric" },
   /** "Montag, 9. November" · "Monday, November 9" — a day heading without the year. */
@@ -110,6 +112,11 @@ export function hourCycleOfIntl(reported: string | undefined): HourCycle | null 
   return reported === "h12" || reported === "h11" ? "h12" : "h23";
 }
 
+/** The hour cycle of a region as Linux (`LC_TIME`), macOS or BCP 47 name it; null where Intl does not know it. */
+export function hourCycleOfRegion(region: string): HourCycle | null {
+  return cycleOfRegion(region);
+}
+
 function cycleOfRegion(region: string | undefined): HourCycle | null {
   try {
     const tag = region === undefined ? undefined : region.split(/[.@]/)[0].replace(/_/g, "-");
@@ -129,18 +136,28 @@ function cycleOfRegion(region: string | undefined): HourCycle | null {
  * region uses for display) maps onto the nearest of the two.
  */
 export function deviceHourCycle(): HourCycle {
-  return nativeCycle ?? cycleOfRegion(undefined) ?? "h23";
+  return nativeCycle ?? runtimeCycle();
+}
+
+// The runtime's region does not change while the page lives: asked once, not
+// in every call (a list of ten thousand times would build ten thousand formatters).
+let runtimeGuess: HourCycle | null = null;
+function runtimeCycle(): HourCycle {
+  return (runtimeGuess ??= cycleOfRegion(undefined) ?? "h23");
 }
 
 /**
  * A shell hands over what its system said (at start, and again whenever the app
  * comes back to the front: the person may have flipped the switch meanwhile).
- * Returns whether the hour cycle changed; listeners hear of every change.
+ * Returns whether the hour cycle the app SHOWS changed — a first answer that
+ * says what the runtime already guessed changes nothing and sets nothing off
+ * (no redraw, no message to the other windows, no rescheduling). Listeners
+ * hear of every real change.
  */
 export function setDeviceClock(clock: DeviceClock | null): boolean {
-  const next = clock?.hourCycle ?? (clock?.region ? cycleOfRegion(clock.region) : null) ?? null;
-  if (next === nativeCycle) return false;
-  nativeCycle = next;
+  const before = deviceHourCycle();
+  nativeCycle = clock?.hourCycle ?? (clock?.region ? cycleOfRegion(clock.region) : null) ?? null;
+  if (deviceHourCycle() === before) return false;
   for (const listener of [...listeners]) listener();
   return true;
 }
@@ -163,15 +180,27 @@ function dtf(language: string, options: Intl.DateTimeFormatOptions): Intl.DateTi
   const key = `${language}|${JSON.stringify(options)}`;
   let made = cache.get(key);
   if (!made) {
-    try {
-      made = new Intl.DateTimeFormat(language, options);
-    } catch {
-      // An unknown language tag (a hand-edited setting) speaks English rather than throwing in a render.
-      made = new Intl.DateTimeFormat("en", options);
-    }
+    made = firstThatBuilds(language, options);
     cache.set(key, made);
   }
   return made;
+}
+
+/**
+ * A formatter never throws in a render: an unknown language tag (a hand-edited
+ * setting) speaks English, an unknown time zone (a calendar's foreign zone
+ * name) shows the runtime's zone rather than nothing.
+ */
+function firstThatBuilds(language: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const { timeZone: _zone, ...unzoned } = options;
+  for (const [lang, opts] of [[language, options], ["en", options], [language, unzoned], ["en", unzoned]] as const) {
+    try {
+      return new Intl.DateTimeFormat(lang, opts);
+    } catch {
+      // the next, plainer try
+    }
+  }
+  return new Intl.DateTimeFormat();
 }
 
 const relCache = new Map<string, Intl.RelativeTimeFormat>();
@@ -198,12 +227,25 @@ function zoned(options: Intl.DateTimeFormatOptions, timeZone: string | undefined
   return timeZone ? { ...options, timeZone } : options;
 }
 
-function timeParts(cycle: HourCycle, seconds: boolean): Intl.DateTimeFormatOptions {
+/**
+ * Which 12-hour count a language uses when the device says 12 hours, from
+ * CLDR's time data (the first 12-hour entry of "allowed"): Japanese counts the
+ * morning from 0 ("午前0:05", `K`), every other app language from 12 ("12:05
+ * AM", `h`). The hour cycle itself is the device's; how its hours are counted
+ * is the language's.
+ */
+const TWELVE_HOUR_COUNT: Readonly<Record<string, "h11" | "h12">> = { ja: "h11" };
+
+function shownCycle(cycle: HourCycle, language: string): "h11" | "h12" | "h23" {
+  return cycle === "h23" ? "h23" : (TWELVE_HOUR_COUNT[language.split("-")[0]!] ?? "h12");
+}
+
+function timeParts(cycle: HourCycle, seconds: boolean, language: string): Intl.DateTimeFormatOptions {
   return {
     hour: cycle === "h23" ? "2-digit" : "numeric",
     minute: "2-digit",
     ...(seconds ? { second: "2-digit" } : {}),
-    hourCycle: cycle,
+    hourCycle: shownCycle(cycle, language),
   };
 }
 
@@ -223,14 +265,14 @@ function atMinute(minuteOfDay: number): Date {
 export function formatTime(at: Date | number | string, options: TimeOptions): string {
   const date = toDate(at);
   if (!date) return "";
-  return dtf(options.language, zoned(timeParts(cycleOf(options), !!options.seconds), options.timeZone)).format(date);
+  return dtf(options.language, zoned(timeParts(cycleOf(options), !!options.seconds, options.language), options.timeZone)).format(date);
 }
 
 /** A time of day given as minutes after midnight (the calendar grids' and the tasks' unit). No zone applies. */
 export function formatMinuteOfDay(minute: number, options: DateTimeFormatOptions): string {
   // A minute that is no number (an unset field) is no time; Intl would throw on it in a render.
   if (!Number.isFinite(minute)) return "";
-  return dtf(options.language, timeParts(cycleOf(options), false)).format(atMinute(minute));
+  return dtf(options.language, timeParts(cycleOf(options), false, options.language)).format(atMinute(minute));
 }
 
 /** A start–end range of the same day: "09:00–10:30" or "9:00 AM–10:30 AM". */
@@ -252,7 +294,15 @@ export function formatHourMark(hour: number, options: DateTimeFormatOptions): st
   if (!Number.isFinite(hour)) return "";
   const cycle = cycleOf(options);
   if (cycle === "h23") return formatMinuteOfDay(hour * 60, options);
-  return dtf(options.language, { hour: "numeric", hourCycle: cycle }).format(atMinute(hour * 60));
+  // The hour and its day period, and what the language puts between them —
+  // except a Latin word: WebKit's German pattern says "2 Uhr PM", the "Uhr"
+  // of the 24-hour clock, which no 12-hour reader writes. Japanese "時" stays.
+  const parts = dtf(options.language, { hour: "numeric", hourCycle: shownCycle(cycle, options.language) }).formatToParts(atMinute(hour * 60));
+  return parts
+    .map((part) => (part.type === "literal" && /\p{Script=Latin}/u.test(part.value) ? " " : part.value))
+    .join("")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 // ---------------------------------------------------------------------------
@@ -279,51 +329,122 @@ export function formatDayKey(dayKey: string, style: DateStyle, options: DateOpti
 
 /** "9.–15. Nov." · "Nov 9 – 15" — a span of days, with the language's own range rules. */
 export function formatDateRange(start: Date, end: Date, style: DateStyle, options: DateOptions): string {
+  // Either end invalid: no span to show (formatRange would throw in a render).
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return "";
   const fmt = dtf(options.language, zoned(dateOptions(style, options.year), options.timeZone));
   const range = (fmt as Intl.DateTimeFormat & { formatRange?: (a: Date, b: Date) => string }).formatRange;
-  if (typeof range === "function") return range.call(fmt, start, end);
+  if (typeof range === "function") {
+    try {
+      return range.call(fmt, start, end);
+    } catch {
+      // An engine that refuses a backwards span: both ends as they are.
+    }
+  }
   return `${fmt.format(start)} – ${fmt.format(end)}`;
 }
 
 // ---------------------------------------------------------------------------
 // Day and time together
 
+const TIME_PART_TYPES = new Set<string>(["hour", "minute", "second", "fractionalSecond", "dayPeriod"]);
+
 /**
- * What stands between a day and its time in this language and shape — ", " in
- * German and English, a space in Japanese — read off the language's own
- * combined pattern once. The two halves are formatted apart, because a single
- * Intl pattern with a forced hour cycle can change the DATE (zh-CN medium turns
- * "2026/11/9" into "2026年11月9日" once `hourCycle` is set).
+ * A day and its time laid out the way the language lays them out together:
+ * which comes first, what stands before, between and after them. Read from
+ * `formatToParts` of the language's own combined pattern (the hour cycle NOT
+ * forced: a forced cycle can change the DATE, zh-CN medium turns "2026/11/9"
+ * into "2026年11月9日"). Never cut out of formatted strings.
+ *
+ *  - `date` is the day as the combined pattern spells it (German "Mo." before a
+ *    time, "Mo" alone), so the day reads as the language writes it next to a
+ *    time;
+ *  - `time` is `formatTime` — the device's hour cycle, as every other clock
+ *    time on the screen;
+ *  - `order` is "time-date" where the language puts the time first (Japanese
+ *    weekday: "14:05 (月)").
+ *
+ * A pattern whose day and time interleave (no supported language does) falls
+ * back to the day, ", " and the time, and says so in `fallback`.
  */
-const joiners = new Map<string, string>();
-function joinerOf(language: string, style: DateStyle): string {
-  const key = `${language}|${style}`;
-  const known = joiners.get(key);
-  if (known !== undefined) return known;
-  const probe = new Date(2001, 1, 3, 4, 5);
-  const shape = DATE_STYLES[style] as Intl.DateTimeFormatOptions;
+export interface DateTimeLayout {
+  order: "date-time" | "time-date";
+  lead: string;
+  date: string;
+  joiner: string;
+  time: string;
+  trail: string;
+  fallback: boolean;
+}
+
+function layoutOf(date: Date, shape: Intl.DateTimeFormatOptions, options: TimeOptions): DateTimeLayout {
+  const time = formatTime(date, options);
   const combinedOptions: Intl.DateTimeFormatOptions = "dateStyle" in shape ? { ...shape, timeStyle: "short" } : { ...shape, hour: "numeric", minute: "2-digit" };
-  const combined = dtf(language, combinedOptions).format(probe);
-  const day = dtf(language, shape).format(probe);
-  const time = dtf(language, "dateStyle" in shape ? { timeStyle: "short" } : { hour: "numeric", minute: "2-digit" }).format(probe);
-  let joiner = ", ";
-  if (combined.startsWith(day) && combined.endsWith(time) && combined.length >= day.length + time.length) {
-    joiner = combined.slice(day.length, combined.length - time.length);
+  const parts = dtf(options.language, zoned(combinedOptions, options.timeZone)).formatToParts(date);
+  // Runs of date parts and of time parts; `before` is the literal text in front of a run.
+  const runs: { kind: "date" | "time"; text: string; before: string }[] = [];
+  let pending = "";
+  for (const part of parts) {
+    if (part.type === "literal") {
+      pending += part.value;
+      continue;
+    }
+    const kind = TIME_PART_TYPES.has(part.type) ? "time" : "date";
+    const last = runs[runs.length - 1];
+    if (last && last.kind === kind) last.text += pending + part.value;
+    else runs.push({ kind, text: part.value, before: pending });
+    pending = "";
   }
-  joiners.set(key, joiner);
-  return joiner;
+  const [first, second] = runs;
+  if (runs.length !== 2 || !first || !second) {
+    return { order: "date-time", lead: "", date: dtf(options.language, zoned(shape, options.timeZone)).format(date), joiner: ", ", time, trail: "", fallback: true };
+  }
+  const layout: DateTimeLayout = {
+    order: first.kind === "date" ? "date-time" : "time-date",
+    lead: first.before,
+    date: first.kind === "date" ? first.text : second.text,
+    joiner: second.before,
+    time,
+    trail: pending,
+    fallback: false,
+  };
+  // A literal that opens or closes the day on its own ("9日", "(月)") belongs to
+  // the day, not to the joint: the parts of the day alone say which.
+  const alone = dtf(options.language, zoned(shape, options.timeZone)).formatToParts(date);
+  const opens = alone[0]?.type === "literal" ? alone[0].value : "";
+  const closes = alone.length > 1 && alone[alone.length - 1]?.type === "literal" ? alone[alone.length - 1]!.value : "";
+  const [before, after]: ["lead" | "joiner", "joiner" | "trail"] = layout.order === "date-time" ? ["lead", "joiner"] : ["joiner", "trail"];
+  if (opens && layout[before].endsWith(opens)) {
+    layout[before] = layout[before].slice(0, layout[before].length - opens.length);
+    layout.date = opens + layout.date;
+  }
+  if (closes && layout[after].startsWith(closes)) {
+    layout[after] = layout[after].slice(closes.length);
+    layout.date += closes;
+  }
+  return layout;
+}
+
+/** The pieces of `formatDateTime` — for tests that hold the layout to the language's own. Invalid input gives null. */
+export function dateTimeLayout(at: Date | number | string, options: TimeOptions & { date?: DateStyle; year?: boolean }): DateTimeLayout | null {
+  const date = toDate(at);
+  if (!date) return null;
+  return layoutOf(date, dateOptions(options.date ?? "medium", options.year), options);
+}
+
+function joinLayout(layout: DateTimeLayout): string {
+  const [a, b] = layout.order === "date-time" ? [layout.date, layout.time] : [layout.time, layout.date];
+  return `${layout.lead}${a}${layout.joiner}${b}${layout.trail}`;
 }
 
 /**
  * A day and its time of day: the day in the named shape (`medium` unless the
  * caller asks otherwise), the clock through `formatTime`, so the time reads the
- * same as every other clock time on the screen. Invalid input gives "".
+ * same as every other clock time on the screen; order and joint are the
+ * language's. Invalid input gives "".
  */
 export function formatDateTime(at: Date | number | string, options: TimeOptions & { date?: DateStyle; year?: boolean }): string {
-  const date = toDate(at);
-  if (!date) return "";
-  const style = options.date ?? "medium";
-  return `${formatDate(date, style, options)}${joinerOf(options.language, style)}${formatTime(date, options)}`;
+  const layout = dateTimeLayout(at, options);
+  return layout ? joinLayout(layout) : "";
 }
 
 // ---------------------------------------------------------------------------
@@ -335,6 +456,7 @@ const DAY = 24 * HOUR;
 
 /** One relative step in the language's words: "yesterday", "in 3 days", "vor 2 Stunden". */
 export function formatRelativeUnit(value: number, unit: Intl.RelativeTimeFormatUnit, options: Pick<DateTimeFormatOptions, "language">): string {
+  if (!Number.isFinite(value)) return "";
   return rtf(options.language).format(value, unit);
 }
 
@@ -385,5 +507,5 @@ export const formatClockTime = (at: Date | number, options: TimeOptions): string
 export function formatDateAndTime(at: Date | number, options: TimeOptions & { date?: Intl.DateTimeFormatOptions }): string {
   const day = toDate(at);
   if (!day) return "";
-  return `${dtf(options.language, zoned(options.date ?? { dateStyle: "medium" }, options.timeZone)).format(day)}, ${formatTime(day, options)}`;
+  return joinLayout(layoutOf(day, options.date ?? { dateStyle: "medium" }, options));
 }

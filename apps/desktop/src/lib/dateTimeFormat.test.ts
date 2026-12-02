@@ -3,6 +3,7 @@ import {
   APP_LANGUAGES,
   DATE_STYLES,
   calendarDaysBetween,
+  dateTimeLayout,
   deviceHourCycle,
   formatDate,
   formatDateRange,
@@ -14,9 +15,11 @@ import {
   formatMinuteRange,
   formatRelative,
   formatRelativeDay,
+  formatRelativeUnit,
   formatTime,
   formatTimeRange,
   hourCycleOfIntl,
+  hourCycleOfRegion,
   onDeviceHourCycleChange,
   setDeviceClock,
   type DateStyle,
@@ -54,8 +57,8 @@ describe("times of day: the device's clock, the language's words", () => {
         expect(h23, `${language} ${h}:${m}`).not.toMatch(DAY_PERIOD);
         expect(h23).toContain(String(h).padStart(2, "0"));
         expect(h12, `${language} ${h}:${m}`).toMatch(DAY_PERIOD);
-        // 00:05 is "12:05" on a 12-hour clock, never "0:05"; 14:05 is "2:05".
-        const twelve = h % 12 === 0 ? "12" : String(h % 12);
+        // 00:05 is "12:05" on a 12-hour clock, never "0:05" — except in Japanese, which counts from 0 ("午前0:05"); 14:05 is "2:05".
+        const twelve = h % 12 === 0 ? (language === "ja" ? "0" : "12") : String(h % 12);
         expect(h12).toMatch(new RegExp(`(^|\\D)0?${twelve}[:.]${String(m).padStart(2, "0")}`));
         // Every clock time on one screen reads alike: the minute of the day says what the instant says.
         expect(formatMinuteOfDay(h * 60 + m, { language, hourCycle: "h23" })).toBe(h23);
@@ -78,6 +81,9 @@ describe("times of day: the device's clock, the language's words", () => {
     expect(formatHourMark(14, { language: "de", hourCycle: "h23" })).toBe("14:00");
     expect(formatHourMark(14, { language: "en", hourCycle: "h12" })).toMatch(/^2\sPM$/);
     expect(formatHourMark(0, { language: "en", hourCycle: "h12" })).toMatch(/^12\sAM$/);
+    // No word of the 24-hour clock in a 12-hour mark (WebKit's German says "2 Uhr PM"; the WebKit lane runs it there).
+    expect(formatHourMark(14, { language: "de", hourCycle: "h12" })).toMatch(/^2\sPM$/);
+    expect(formatHourMark(0, { language: "ja", hourCycle: "h12" })).toBe("午前0時");
   });
 
   it("keeps a minute of the day inside the day and ranges on one clock", () => {
@@ -111,6 +117,24 @@ describe("times of day: the device's clock, the language's words", () => {
 
   it("speaks English for a language tag it cannot read, instead of throwing in a render", () => {
     expect(formatTime(new Date(2026, 10, 9, 14, 5), { language: "no-such-locale-xx", hourCycle: "h23" })).toBe("14:05");
+  });
+
+  it("never throws in a render: an unknown zone shows the runtime's, a broken span and a broken step show nothing", () => {
+    expect(formatTime(Date.parse("2026-11-09T13:05:00Z"), { language: "de", hourCycle: "h23", timeZone: "Not/AZone" })).toBe(formatTime(Date.parse("2026-11-09T13:05:00Z"), { language: "de", hourCycle: "h23" }));
+    expect(formatDateRange(new Date(Number.NaN), new Date(2026, 10, 9), "dayMonth", { language: "de" })).toBe("");
+    expect(formatDateRange(new Date(2026, 10, 9), new Date(Number.NaN), "dayMonth", { language: "de" })).toBe("");
+    expect(formatRelativeUnit(Number.NaN, "day", { language: "de" })).toBe("");
+    expect(formatRelativeUnit(-1, "day", { language: "de" })).toBe("gestern");
+  });
+
+  it("counts the hours of a 12-hour clock as the language does: Japanese from 0, the others from 12", () => {
+    const night = new Date(2026, 10, 9, 0, 5);
+    expect(formatTime(night, { language: "ja", hourCycle: "h12" })).toBe("午前0:05");
+    expect(formatTime(new Date(2026, 10, 9, 12, 5), { language: "ja", hourCycle: "h12" })).toBe("午後0:05");
+    expect(formatTime(night, { language: "zh-CN", hourCycle: "h12" })).toBe("上午12:05");
+    expect(formatTime(night, { language: "en", hourCycle: "h12" })).toMatch(/^12:05\sAM$/);
+    // A 24-hour clock is the same in every language.
+    expect(formatTime(night, { language: "ja", hourCycle: "h23" })).toBe("00:05");
   });
 });
 
@@ -155,6 +179,16 @@ describe("days: one shape per name, the language decides the words", () => {
     expect(formatDayKey("2026-12-31", "long", { language: "de" })).toBe("31. Dezember 2026");
     expect(formatDayKey("2027-01-01", "long", { language: "de", timeZone: "America/Los_Angeles" })).toBe("1. Januar 2027");
     expect(formatDayKey("not a day", "long", { language: "de" })).toBe("not a day");
+    // West of UTC, too: a day key read as UTC midnight would be the evening before.
+    const zone = process.env.TZ;
+    try {
+      process.env.TZ = "America/New_York";
+      expect(new Date(2026, 0, 1).getTimezoneOffset()).toBe(300);
+      // A language no other test asks for: the cached formatters were made in the zone before.
+      expect(formatDayKey("2027-01-01", "long", { language: "de-AT" })).toBe("1. Jänner 2027");
+    } finally {
+      process.env.TZ = zone;
+    }
     const allDay = { allDay: true, start: { ts: Date.parse("2026-12-31T23:00:00Z"), date: "2027-01-01" }, end: { ts: Date.parse("2027-01-01T23:00:00Z"), date: "2027-01-02" } };
     expect(formatEventWhen(allDay as never, "de")).toBe("Fr., 1. Januar");
   });
@@ -167,13 +201,29 @@ describe("days: one shape per name, the language decides the words", () => {
 
 describe("day and time together", () => {
   const at = new Date(2026, 10, 9, 14, 5, 7);
+  /** Letters and digits only: "Mo." before a time and "Mo" alone are the same day. */
+  const core = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, "");
 
+  // Review c1-1, S-1: the joint between day and time was cut out of a sample
+  // string and swallowed a digit ("Mo., 014:05"). The class: every shape, every
+  // language, both hour cycles, an hour before ten, after midnight and after noon.
   for (const language of LANGUAGES) {
     for (const hourCycle of CYCLES) {
-      it(`${language} ${hourCycle}: the day reads as alone, the time as alone`, () => {
-        const both = formatDateTime(at, { language, hourCycle });
-        expect(both.startsWith(formatDate(at, "medium", { language }))).toBe(true);
-        expect(both.endsWith(formatTime(at, { language, hourCycle }))).toBe(true);
+      it(`${language} ${hourCycle}: every shape is the language's day, a joint without a digit, and the clock time`, () => {
+        for (const style of Object.keys(DATE_STYLES) as DateStyle[]) {
+          for (const hour of [0, 9, 14]) {
+            const when = new Date(2026, 10, 9, hour, 5);
+            const options = { language, hourCycle, date: style };
+            const layout = dateTimeLayout(when, options)!;
+            const label = `${language} ${hourCycle} ${style} ${hour}:05`;
+            expect(layout.fallback, label).toBe(false);
+            expect(layout.time, label).toBe(formatTime(when, { language, hourCycle }));
+            expect(core(layout.date), label).toBe(core(formatDate(when, style, { language })));
+            for (const literal of [layout.lead, layout.joiner, layout.trail]) expect(literal, label).not.toMatch(/\d/);
+            const [first, second] = layout.order === "date-time" ? [layout.date, layout.time] : [layout.time, layout.date];
+            expect(formatDateTime(when, options), label).toBe(`${layout.lead}${first}${layout.joiner}${second}${layout.trail}`);
+          }
+        }
       });
     }
   }
@@ -182,23 +232,31 @@ describe("day and time together", () => {
     expect(formatDateTime(at, { language: "zh-CN", hourCycle: "h23" }).startsWith(formatDate(at, "medium", { language: "zh-CN" }))).toBe(true);
   });
 
-  it("uses the language's own joint", () => {
+  it("uses the language's own joint and order", () => {
     expect(formatDateTime(at, { language: "de", hourCycle: "h23" })).toBe("09.11.2026, 14:05");
     expect(formatDateTime(at, { language: "en", hourCycle: "h12" })).toMatch(/^Nov 9, 2026, 2:05\sPM$/);
     expect(formatDateTime(at, { language: "ja", hourCycle: "h23" })).toBe("2026/11/09 14:05");
     expect(formatDateTime(at, { language: "de", hourCycle: "h23", date: "weekdayShortDayMonthLong", year: true })).toBe("Mo., 9. November 2026 um 14:05");
     expect(formatDateTime(at, { language: "de", hourCycle: "h23", seconds: true })).toBe("09.11.2026, 14:05:07");
+    // The snooze toast's shape (S-1): the hour keeps its digits, before ten and after midnight.
+    expect(formatDateTime(at, { language: "de", hourCycle: "h23", date: "weekday" })).toBe("Mo., 14:05");
+    expect(formatDateTime(new Date(2026, 10, 9, 0, 5), { language: "de", hourCycle: "h23", date: "weekday" })).toBe("Mo., 00:05");
+    expect(formatDateTime(new Date(2026, 10, 9, 9, 5), { language: "de", hourCycle: "h12", date: "weekday" })).toMatch(/^Mo\., 9:05\sAM$/);
+    expect(formatDateTime(at, { language: "fr", hourCycle: "h23", date: "weekday" })).toBe("lun. 14:05");
+    // Japanese puts the time before a weekday.
+    expect(formatDateTime(at, { language: "ja", hourCycle: "h23", date: "weekday" })).toBe("14:05 (月)");
   });
 });
 
 describe("relative", () => {
-  const NOW = Date.parse("2026-12-31T22:00:00Z");
+  // Local wall times: New Year's Eve is the same evening in every zone the tests run in.
+  const NOW = new Date(2026, 11, 31, 23).getTime();
 
   it("turns to a date after a week, with the year across New Year", () => {
-    expect(formatRelative(Date.parse("2026-12-31T21:00:00Z"), { language: "de", now: NOW })).toBe("vor 1 Stunde");
-    expect(formatRelative(Date.parse("2027-01-01T01:00:00Z"), { language: "en", now: NOW })).toBe("in 3 hours");
-    expect(formatRelative(Date.parse("2026-12-20T10:00:00Z"), { language: "de", now: NOW })).toBe("20. Dez.");
-    expect(formatRelative(Date.parse("2027-01-20T10:00:00Z"), { language: "de", now: NOW })).toBe("20. Jan. 2027");
+    expect(formatRelative(new Date(2026, 11, 31, 22).getTime(), { language: "de", now: NOW })).toBe("vor 1 Stunde");
+    expect(formatRelative(new Date(2027, 0, 1, 2).getTime(), { language: "en", now: NOW })).toBe("in 3 hours");
+    expect(formatRelative(new Date(2026, 11, 20, 10).getTime(), { language: "de", now: NOW })).toBe("20. Dez.");
+    expect(formatRelative(new Date(2027, 0, 20, 10).getTime(), { language: "de", now: NOW })).toBe("20. Jan. 2027");
   });
 
   it("counts calendar days on dates, not on 24-hour steps — over midnight and over the change of summer time", () => {
@@ -227,6 +285,20 @@ describe("the device's clock", () => {
     expect(deviceHourCycle()).toBe("h23");
   });
 
+  it("reads a POSIX region as Linux writes it: C and POSIX are 24 hours, the encoding and the modifier are dropped", () => {
+    for (const [region, expected] of [
+      ["C", "h23"],
+      ["C.UTF-8", "h23"],
+      ["POSIX", "h23"],
+      ["de_DE@euro", "h23"],
+      ["en_US.UTF-8@x", "h12"],
+      ["en_US@euro", "h12"],
+      ["en_DK.UTF-8", "h23"],
+    ] as const) {
+      expect(hourCycleOfRegion(region), region).toBe(expected);
+    }
+  });
+
   it("falls back to the runtime's region when the shell has no answer", () => {
     for (const [reported, expected] of [["h12", "h12"], ["h11", "h12"], ["h23", "h23"], ["h24", "h23"], [undefined, null]] as const) {
       expect(hourCycleOfIntl(reported), String(reported)).toBe(expected);
@@ -234,6 +306,17 @@ describe("the device's clock", () => {
     setDeviceClock(null);
     // The runtime of the tests is a pinned 24-hour device (scripts/test-clock.mjs).
     expect(deviceHourCycle()).toBe("h23");
+  });
+
+  it("a first answer that says what the runtime guessed is no change", () => {
+    const heard = vi.fn();
+    const stop = onDeviceHourCycleChange(heard);
+    // The pinned test runtime says 24 hours.
+    expect(setDeviceClock({ hourCycle: "h23" })).toBe(false);
+    expect(setDeviceClock({ region: "de_DE.UTF-8" })).toBe(false);
+    expect(setDeviceClock(null)).toBe(false);
+    stop();
+    expect(heard).not.toHaveBeenCalled();
   });
 
   it("tells listeners of a change, and only of a change", () => {
