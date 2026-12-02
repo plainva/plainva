@@ -136,7 +136,7 @@ Plainva respeta el ajuste "reducir movimiento" de tu sistema. Si faltan las tran
 
 ### ¿Por qué Plainva muestra 2:05 PM en lugar de 14:05 (o al revés)?
 
-Las horas siguen a tu dispositivo: si tu ordenador o teléfono usa el reloj de 24 horas, Plainva muestra 14:05 en todos los idiomas; con 12 horas, 2:05 p. m. Los nombres de días y meses y el orden de una fecha siguen el idioma de la app. Cambia el reloj en los ajustes de fecha y hora de tu sistema; Plainva lo aplica la próxima vez que vuelvas a la app; en Linux sigue la región de tu formato de hora (`LC_TIME`) tras reiniciar Plainva — no lee el interruptor de 24 horas del reloj del panel del escritorio. Lo que se escribe en tus notas (`HH:mm` en entradas del diario y fechas de vencimiento) sigue en formato de 24 horas.
+Las horas siguen a tu dispositivo: si tu ordenador o teléfono usa el reloj de 24 horas, Plainva muestra 14:05 en todos los idiomas; con 12 horas, 2:05 p. m. Los nombres de días y meses y el orden de una fecha siguen el idioma de la app. Cambia el reloj en los ajustes de fecha y hora de tu sistema; Plainva lo aplica la próxima vez que vuelvas a la app; en Linux sigue la región de tu formato de hora (`LC_TIME`) y ve un cambio después de tu próximo inicio de sesión — no lee el interruptor de 24 horas del reloj del panel del escritorio. Lo que se escribe en tus notas (`HH:mm` en entradas del diario y fechas de vencimiento) sigue en formato de 24 horas.
 
 ### "Buscar actualizaciones" no encuentra nada
 

@@ -136,7 +136,7 @@ Plainva respektuje ustawienie systemowe „ogranicz ruch”. Jeśli brakuje prze
 
 ### Dlaczego Plainva pokazuje 2:05 PM zamiast 14:05 (lub odwrotnie)?
 
-Godziny podążają za Twoim urządzeniem: jeśli komputer lub telefon używa zegara 24-godzinnego, Plainva pokazuje 14:05 w każdym języku; przy 12 godzinach 2:05 PM. Nazwy dni i miesięcy oraz kolejność w dacie podążają za językiem aplikacji. Zegar zmienisz w ustawieniach daty i godziny systemu; Plainva przejmie go, gdy wrócisz do aplikacji; w Linuksie po ponownym uruchomieniu Plainva podąża za regionem formatu czasu (`LC_TIME`) — przełącznik 24 godzin zegara na panelu pulpitu nie jest odczytywany. To, co jest zapisywane w notatkach (`HH:mm` we wpisach dziennika i terminach), pozostaje w formacie 24-godzinnym.
+Godziny podążają za Twoim urządzeniem: jeśli komputer lub telefon używa zegara 24-godzinnego, Plainva pokazuje 14:05 w każdym języku; przy 12 godzinach 2:05 PM. Nazwy dni i miesięcy oraz kolejność w dacie podążają za językiem aplikacji. Zegar zmienisz w ustawieniach daty i godziny systemu; Plainva przejmie go, gdy wrócisz do aplikacji; w Linuksie Plainva podąża za regionem formatu czasu (`LC_TIME`) i widzi zmianę po następnym zalogowaniu — przełącznik 24 godzin zegara na panelu pulpitu nie jest odczytywany. To, co jest zapisywane w notatkach (`HH:mm` we wpisach dziennika i terminach), pozostaje w formacie 24-godzinnym.
 
 ### „Sprawdź aktualizacje” niczego nie znajduje
 
