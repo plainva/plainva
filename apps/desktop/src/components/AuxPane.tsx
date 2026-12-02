@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { useTranslation } from "react-i18next";
-import { AreaBoundary, EmptyState, requestCalendarDay, requestNewEventOnDay, requestNew, toast } from "@plainva/ui";
+import { AreaBoundary, EmptyState, toast } from "@plainva/ui";
+import { todayRequests } from "./today/todayRequests";
 import { useDailyNoteAction } from "../hooks/useDailyNoteAction";
 import { useCloudServices } from "../hooks/useCloudServices";
 import { useVault } from "../contexts/VaultContext";
@@ -24,7 +25,8 @@ interface Props {
   onCloseTab: () => void;
   /** True for the pane the user last worked in — drives the status channel. */
   isActivePane: boolean;
-  onOpenPath: (path: string) => void;
+  /** `then` runs once the path is shown here — after the question, when leaving asked one (c5 review, round 3, rule 4). */
+  onOpenPath: (path: string, then?: () => void, onKeep?: () => void) => void;
   /** Open in the OTHER pane of this window (graph "open in split"). */
   onOpenInSplit?: (path: string) => void;
   onToggleBookmark?: (path: string) => void;
@@ -45,6 +47,8 @@ interface Props {
 export function AuxPane({ path, onCloseTab, isActivePane, onOpenPath, onOpenInSplit, onToggleBookmark, isBookmarked, onSplit, activeSplitDirection }: Props) {
   const { t } = useTranslation();
   const fallback = <EmptyState>{t("common.loading")}</EmptyState>;
+  // What Today asks of the calendar and the tasks view, parked once this window shows them (c5 review, round 3, rule 4).
+  const today = todayRequests(onOpenPath, () => toast.info(t("journal.handoverTask")));
   const openDailyHere = useDailyNoteAction((p) => onOpenPath(p));
   // "New event" only with a calendar account, as in the central window (review of c5, round 1).
   const { vaultPath, pimRuntime } = useVault();
@@ -77,21 +81,10 @@ export function AuxPane({ path, onCloseTab, isActivePane, onOpenPath, onOpenInSp
           onOpenPath={(p) => onOpenPath(p)}
           onOpenInSplit={onOpenInSplit}
           onOpenDaily={(d) => void openDailyHere(d)}
-          onOpenEvent={(dayKey, e) => {
-            requestCalendarDay(dayKey, { event: { accountId: e.accountId, calendarId: e.calendarId, uid: e.uid, startTs: e.start.ts } });
-            onOpenPath(CALENDAR_TAB_PATH);
-          }}
+          onOpenEvent={today.openEvent}
           onOpenJournal={() => onOpenPath(JOURNAL_TAB_PATH)}
-          onNewEvent={cloudServices.calendar ? (dayKey) => {
-            requestCalendarDay(dayKey);
-            onOpenPath(CALENDAR_TAB_PATH);
-            requestNewEventOnDay(dayKey);
-          } : undefined}
-          onHandoverTask={(text) => {
-            onOpenPath(TASKS_TAB_PATH);
-            requestNew("task", text);
-            toast.info(t("journal.handoverTask"));
-          }}
+          onNewEvent={cloudServices.calendar ? today.newEventOnDay : undefined}
+          onHandoverTask={today.handoverTask}
         />
       ) : path === AI_TAB_PATH ? (
         // AI v1 runs in the central window: it owns the write paths, and the

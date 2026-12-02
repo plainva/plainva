@@ -6,7 +6,7 @@ import { AreaBoundary,
   Button, Chip, DateJumpPicker, EmptyState, Fab, GroupCard, ICON, IconButton, JournalCaptureField, JournalCardWall, JournalDayList, Row, RowList, SearchField, Segmented,
   buildDailyNotePath, errorText, isJournalFiltered, journalRowActions, journalToday, loadImageBlob, NO_JOURNAL_FILTER, readJournalShape, setPendingSearchJump, toast, writeJournalShape, writeNoteProperty,
   type JournalShape,
-  useJournalActions, useJournalDayKey, useJournalFeed, useWeekStartDay,
+  journalEditDirty, useJournalActions, useJournalDayKey, useJournalFeed, useWeekStartDay,
   type JournalDay, type JournalRowCaps,
   getPlatformServices,
 } from "@plainva/ui";
@@ -15,6 +15,7 @@ import { RowActionSheet } from "../components/RowActionSheet";
 import { SheetGrip } from "../components/SheetGrip";
 import { SwipeRow } from "../components/SwipeRow";
 import { useLongPress } from "../lib/useLongPress";
+import { useLeaveGuard } from "../hooks/useLeaveGuard";
 import { usePullToRefresh } from "../lib/usePullToRefresh";
 import { journalFailureText, journalFiles, journalHeading, onJournalWrite } from "../services/journalService";
 import { syncSoon } from "../services/syncService";
@@ -86,6 +87,8 @@ export function JournalScreen({
   }, [onOpenNote]);
 
   const actions = useJournalActions({ files, heading, failureText: journalFailureText, onChanged: refreshPath, onShowInNote: showInNote });
+  // A changed entry in its edit goes nowhere without a question, as on the desktop (c5 review, round 3, rule 3).
+  useLeaveGuard("journal-edit", journalEditDirty(actions.editing), t("mobile.leaveSheet"));
 
   const loadImage = useCallback((path: string) => loadImageBlob(vault.adapter, path), [vault]);
 

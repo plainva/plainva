@@ -74,11 +74,20 @@ function pointer(el: Element, type: string, y: number) {
   Object.defineProperty(e, "pointerId", { value: 1 });
   el.dispatchEvent(e);
 }
-async function drag(el: Element, fromY: number, toY: number) {
+async function drag(el: Element, fromY: number, toY: number, whileHeld?: () => void) {
   await act(async () => pointer(el, "pointerdown", fromY));
   await act(async () => pointer(el, "pointermove", toY));
+  whileHeld?.();
   await act(async () => pointer(el, "pointerup", toY));
 }
+/** The minute an instant reads on the wall clock of its own day. */
+const wallMinute = (ms: number) => { const d = new Date(ms); return d.getHours() * 60 + d.getMinutes(); };
+/** The ghost a held drag draws: its top and bottom as minutes of the day. */
+const ghostMinutes = () => {
+  const g = host!.querySelector<HTMLElement>('[data-testid="calendar-drag-ghost"]')!;
+  const top = parseFloat(g.style.top);
+  return [Math.round((top / PX_PER_HOUR) * 60), Math.round(((top + parseFloat(g.style.height)) / PX_PER_HOUR) * 60)];
+};
 
 /** The zones and their two days the clock changes, with a wall time inside the changed hour. */
 const ZONES = [
@@ -124,7 +133,7 @@ describe.each(ZONES)("the time grid in $zone", ({ zone, spring, autumn, hourMin 
     expect(e - s).toBe(to - from);
   });
 
-  it("a resized block takes the length the grid shows, its end always after its start", async () => {
+  it("a block at 15:00, away from the change, resized by one step ends on the line it was dropped on, on both change days", async () => {
     process.env.TZ = zone;
     for (const iso of [spring, autumn]) {
       const start = wall(iso, "15:00");
@@ -161,8 +170,96 @@ describe.each(ZONES)("the time grid in $zone", ({ zone, spring, autumn, hourMin 
   });
 });
 
+/**
+ * Resizing over the change (c5 review, round 3, rule 1): a dragged edge is an instant — the instant of the line it
+ * was dropped on, by the day's wall clock — never a wall-clock length laid onto the start. Three zones, one with a
+ * half-hour change, both days each: a block that begins before the change and ends after it, and a block whose edge
+ * is pulled over the change. The written end reads the line on the clock, the edge stays where it was dropped (the
+ * ghost showed the same), and the end is after the start.
+ */
+const OVER = [
+  { zone: "Europe/Berlin", days: ["2026-03-29", "2026-10-25"] },
+  { zone: "America/New_York", days: ["2026-03-08", "2026-11-01"] },
+  { zone: "Australia/Lord_Howe", days: ["2026-10-04", "2026-04-05"] },
+];
+describe.each(OVER)("resizing over the change in $zone", ({ zone, days }) => {
+  const wall = (iso: string, hm: string) => wallTimeToEpochMs(`${iso}T${hm}:00`, zone);
+  const dateOf = (iso: string) => {
+    const [y, m, d] = iso.split("-").map(Number);
+    return new Date(y, m - 1, d);
+  };
+  it.each(days)("a block from before the change to after it ends on the line its edge was dropped on (%s)", async (iso) => {
+    process.env.TZ = zone;
+    for (const [targetMin, label] of [[5 * 60 + 45, "+15"], [5 * 60 + 15, "-15"], [6 * 60 + 30, "+60"]] as const) {
+      const start = wall(iso, "00:30");
+      const end = wall(iso, "05:30");
+      const { onEventResize } = await grid(dateOf(iso), row(start, end));
+      let ghost: number[] = [];
+      await drag(host!.querySelector('[data-testid="calendar-event-resize"]')!, yOf(5 * 60 + 30), yOf(targetMin), () => { ghost = ghostMinutes(); });
+      const written = onEventResize.mock.calls[0]![1] as number;
+      const hm = `${String(Math.floor(targetMin / 60)).padStart(2, "0")}:${String(targetMin % 60).padStart(2, "0")}`;
+      expect(written, `${iso} edge ${label}`).toBe(wall(iso, hm));
+      expect(wallMinute(written)).toBe(targetMin);
+      expect(ghost[1]).toBe(targetMin);
+      expect(written).toBeGreaterThan(start);
+      await act(async () => root!.unmount());
+      root = null;
+    }
+  });
+  it.each(days)("an edge pulled over the change lands on the line it was dropped on (%s)", async (iso) => {
+    process.env.TZ = zone;
+    for (const targetMin of [3 * 60 + 30, 4 * 60, 4 * 60 + 30]) {
+      const start = wall(iso, "00:00");
+      const { onEventResize } = await grid(dateOf(iso), row(start, wall(iso, "00:45")));
+      await drag(host!.querySelector('[data-testid="calendar-event-resize"]')!, yOf(45), yOf(targetMin));
+      const written = onEventResize.mock.calls[0]![1] as number;
+      expect(wallMinute(written), `${iso} dropped at ${targetMin}`).toBe(targetMin);
+      expect(written).toBeGreaterThan(start);
+      await act(async () => root!.unmount());
+      root = null;
+    }
+  });
+});
+
+describe("a moved block's ghost shows what is written", () => {
+  it("over the change the ghost has the real length, not the wall-clock one (Berlin, 2026-03-29)", async () => {
+    process.env.TZ = "Europe/Berlin";
+    // 01:00 CET to 04:00 CEST: three wall hours, two real ones.
+    const from = wallTimeToEpochMs("2026-03-29T01:00:00", "Europe/Berlin");
+    const to = wallTimeToEpochMs("2026-03-29T04:00:00", "Europe/Berlin");
+    const { onEventMove } = await grid(new Date(2026, 2, 29), row(from, to));
+    let ghost: number[] = [];
+    await drag(host!.querySelector('[data-testid="calendar-timed-event"]')!, yOf(60), yOf(600), () => { ghost = ghostMinutes(); });
+    const [, s, e] = onEventMove.mock.calls[0]!;
+    expect(e - s).toBe(to - from);
+    expect(ghost).toEqual([wallMinute(s), wallMinute(e)]);
+    expect(ghost[1]! - ghost[0]!).toBe(120);
+  });
+});
+
+describe("the second day of an appointment over midnight", () => {
+  it("resizes on that day from the day's start: the edge lands on its line, the start stays", async () => {
+    process.env.TZ = "Europe/Berlin";
+    const start = new Date(2026, 5, 9, 22, 0).getTime();
+    const end = new Date(2026, 5, 10, 2, 0).getTime();
+    const { onEventResize } = await grid(new Date(2026, 5, 10), row(start, end));
+    await drag(host!.querySelector('[data-testid="calendar-event-resize"]')!, yOf(120), yOf(15));
+    expect(onEventResize.mock.calls[0]![1]).toBe(new Date(2026, 5, 10, 0, 15).getTime());
+  });
+});
+
+describe("an appointment until midnight (24:00)", () => {
+  it("is drawn to the bottom of the day, not as a one-minute block at the top", async () => {
+    process.env.TZ = "Europe/Berlin";
+    const start = new Date(2026, 5, 10, 23, 0).getTime();
+    await grid(new Date(2026, 5, 10), row(start, new Date(2026, 5, 11).getTime()));
+    const block = host!.querySelector<HTMLElement>('[data-testid="calendar-timed-event"]')!;
+    expect(parseFloat(block.style.top) + parseFloat(block.style.height)).toBeCloseTo(yOf(24 * 60), 0);
+  });
+});
+
 describe("a resize in the hour the clock repeats (Europe/Berlin, 2026-10-25)", () => {
-  it("takes the length the grid shows, after the start — never a time before it", async () => {
+  it("ends at the line's reading after the start — never a time before it", async () => {
     process.env.TZ = "Europe/Berlin";
     // 02:00 the second time (CET), 45 minutes; its bottom edge pulled up by 15 minutes.
     const start = Date.parse("2026-10-25T02:00:00+01:00");

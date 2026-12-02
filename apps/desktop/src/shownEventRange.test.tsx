@@ -65,4 +65,31 @@ describe("useShownEventRange", () => {
     expect(m.seen[m.seen.length - 1]).toEqual(["new"]);
     await m.unmount();
   });
+
+  it("keeps the rows of THAT range only: a failed read of another day shows nothing of the day before, and is done", async () => {
+    const seen: string[][] = [];
+    const ready: boolean[] = [];
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const cache: ShownEventsCache = {
+      listEvents: async (start: number) => { if (start >= 200) throw new Error("locked"); return [row("monday")]; },
+      listAccounts: async () => [],
+      listCalendars: async () => [],
+    };
+    const Probe = ({ start, end }: { start: number; end: number }) => {
+      const shown = useShownEventRange(cache, start, end);
+      seen.push(shown.rows.map((r) => r.uid));
+      ready.push(shown.ready);
+      return null;
+    };
+    await act(async () => root.render(createElement(Probe, { start: 0, end: 100 })));
+    await settle();
+    expect(seen[seen.length - 1]).toEqual(["monday"]);
+    await act(async () => root.render(createElement(Probe, { start: 200, end: 300 })));
+    await settle();
+    expect(seen[seen.length - 1]).toEqual([]);
+    // Not "loading" forever: the read of the new day ended, with nothing to show.
+    expect(ready[ready.length - 1]).toBe(true);
+    await act(async () => root.unmount());
+  });
 });

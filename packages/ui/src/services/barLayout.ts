@@ -271,6 +271,7 @@ export async function saveBarLayout(bar: BarId, vaultPath: string | null, value:
   const current = await store.get<unknown>(barLayoutKey(bar, vaultPath));
   if (current !== undefined && sameAreaOrder(sanitizeAreaOrder(current, def.spec), next)) return;
   await store.set(barLayoutKey(bar, vaultPath), next);
+  await noteSeen(store, bar, barLayoutKey(bar, vaultPath), next);
   await store.save();
   announce(bar, source);
 }
@@ -280,6 +281,8 @@ export async function resetBarLayout(bar: BarId, vaultPath: string | null): Prom
   if (!vaultPath) return;
   const store = await getSettingsStore();
   await store.delete(barLayoutKey(bar, vaultPath));
+  // From here on this device shows the default: that is what it saw last for the vault (c5 review, round 3, rule 2).
+  await noteSeen(store, bar, barLayoutKey(bar, vaultPath), resolveAreaOrder(undefined, await store.get<unknown>(barLayoutDefaultKey(bar)), barDef(bar).spec));
   await store.save();
   announce(bar);
 }
@@ -288,7 +291,9 @@ export async function resetBarLayout(bar: BarId, vaultPath: string | null): Prom
 export async function saveBarLayoutAsDefault(bar: BarId, value: AreaOrder): Promise<void> {
   const def = barDef(bar);
   const store = await getSettingsStore();
-  await store.set(barLayoutDefaultKey(bar), sanitizeAreaOrder(value, def.spec));
+  const next = sanitizeAreaOrder(value, def.spec);
+  await store.set(barLayoutDefaultKey(bar), next);
+  await noteSeen(store, bar, barLayoutDefaultKey(bar), next);
   await store.save();
   announce(bar);
 }
@@ -398,6 +403,75 @@ const INTRODUCED_KEY = "barLayoutIntroduced";
 /** The arrangement this device last saw, by key — what an older device's rewrite is measured against. */
 const SEEN_KEY = "barLayoutSeen";
 
+type Seen = { order: string[]; visibleCount: number };
+
+async function readSeen(store: BarStore): Promise<Record<string, Seen>> {
+  const raw = await store.get<unknown>(SEEN_KEY);
+  const seen: Record<string, Seen> = {};
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+      const v = value as { order?: unknown; visibleCount?: unknown } | null;
+      if (v && Array.isArray(v.order) && typeof v.visibleCount === "number") seen[key] = { order: v.order.filter((x): x is string => typeof x === "string"), visibleCount: v.visibleCount };
+    }
+  }
+  return seen;
+}
+
+const sameSeen = (a: Seen | undefined, b: Seen) => !!a && a.visibleCount === b.visibleCount && a.order.join("\u0000") === b.order.join("\u0000");
+
+/**
+ * What this device last saw of a bar is always its last state ON this device (c5 review, round 3, rule 2): every way
+ * that changes a bar here — saving, resetting, saving as the default, the import and the start — notes it, so an
+ * older device's rewrite is always measured against what the user last had, not against the last start.
+ */
+async function noteSeen(store: BarStore, bar: BarId, key: string, value: AreaOrder): Promise<void> {
+  if (!ADOPTIONS.some((a) => a.bar === bar)) return;
+  const seen = await readSeen(store);
+  const next: Seen = { order: [...value.order], visibleCount: value.visibleCount };
+  if (sameSeen(seen[key], next)) return;
+  seen[key] = next;
+  await store.set(SEEN_KEY, seen);
+}
+
+/**
+ * An arrangement an older device wrote back, merged with what this device last saw (c5 review, round 3, rule 2) —
+ * three ways, with the base being what the older device would have written had its user changed nothing: what this
+ * device saw, without the ids the older one does not know, and with the same number of visible areas (its sanitize
+ * keeps the number, so the areas behind them slide forward).
+ *  - Every id the older device did not change (its state there is the base's) keeps the state it had here; an id
+ *    the older device's user did show or hide keeps that choice.
+ *  - A lost id comes back with the state it had here, next to the neighbours it had here.
+ *  - The order is the older device's — the one this device had where that device left it alone, its user's where
+ *    they reordered — and each lost id goes after its nearest earlier neighbour from here.
+ * Visible areas come first, then the hidden ones; the number of visible areas follows.
+ */
+export function mergeOlderRewrite(written: AreaOrder, seen: Seen, lost: readonly string[]): AreaOrder {
+  const base = seen.order.filter((id) => !lost.includes(id));
+  const baseCount = Math.min(seen.visibleCount, base.length);
+  const inSeen = (id: string) => seen.order.includes(id);
+  const shownSeen = (id: string) => seen.order.indexOf(id) < seen.visibleCount && inSeen(id);
+  const shownBase = (id: string) => base.indexOf(id) >= 0 && base.indexOf(id) < baseCount;
+  const shownWritten = (id: string) => written.order.indexOf(id) < written.visibleCount;
+  const state = new Map<string, boolean>();
+  for (const id of written.order) {
+    const untouched = base.includes(id) && shownWritten(id) === shownBase(id);
+    state.set(id, untouched ? shownSeen(id) : shownWritten(id));
+  }
+  for (const id of lost) state.set(id, shownSeen(id));
+  // The order is the written one — the older device's, with its user's moves — and each lost id goes after its
+  // nearest earlier neighbour from here. Where that device left the order alone this is exactly the order this
+  // device had (the written order is the seen one without the lost ids).
+  const order = [...written.order];
+  for (const id of seen.order.filter((x) => lost.includes(x))) {
+    const from = seen.order.indexOf(id);
+    let before = -1;
+    for (let i = from - 1; i >= 0 && before < 0; i--) before = order.indexOf(seen.order[i]!);
+    order.splice(before + 1, 0, id);
+  }
+  const visible = order.filter((id) => state.get(id));
+  return { order: [...visible, ...order.filter((id) => !state.get(id))], visibleCount: visible.length };
+}
+
 /**
  * Brings the actions an APP UPDATE added into every stored arrangement — at
  * start and after every settings sync, which may bring an arrangement from a
@@ -445,14 +519,7 @@ async function adoptInStore(store: BarStore, vaultPath: string | null): Promise<
       if (Array.isArray(ids)) protocol[key] = ids.filter((v): v is string => typeof v === "string");
     }
   }
-  const rawSeen = await store.get<unknown>(SEEN_KEY);
-  const seen: Record<string, { order: string[]; visibleCount: number }> = {};
-  if (rawSeen && typeof rawSeen === "object" && !Array.isArray(rawSeen)) {
-    for (const [key, value] of Object.entries(rawSeen as Record<string, unknown>)) {
-      const v = value as { order?: unknown; visibleCount?: unknown } | null;
-      if (v && Array.isArray(v.order) && typeof v.visibleCount === "number") seen[key] = { order: v.order.filter((x): x is string => typeof x === "string"), visibleCount: v.visibleCount };
-    }
-  }
+  const seen = await readSeen(store);
   let protocolChanged = false;
   let seenChanged = false;
   let changed = false;
@@ -472,23 +539,35 @@ async function adoptInStore(store: BarStore, vaultPath: string | null): Promise<
       if (raw === undefined || order.length === 0) {
         // Nothing stored: the spec default already shows it — that is its introduction.
         for (const id of adoption.introduce ?? []) record(id);
+        // What this device shows for the key is what it saw (rule 2): the default it inherits, or the spec's.
+        const shown = key === barLayoutDefaultKey(adoption.bar) ? sanitizeAreaOrder(undefined, def.spec) : resolveAreaOrder(undefined, await store.get<unknown>(barLayoutDefaultKey(adoption.bar)), def.spec);
+        if (!sameSeen(seen[key], shown)) {
+          seen[key] = { order: [...shown.order], visibleCount: shown.visibleCount };
+          seenChanged = true;
+        }
         continue;
       }
       let count = typeof stored.visibleCount === "number" ? stored.visibleCount : order.length;
       let dirty = false;
       const lastSeen = seen[key];
-      // Ids this device saw in the arrangement and an older device dropped: back where they stood, in the order they
-      // stood, the number of visible areas kept (c5 review, round 2).
-      const lost = (adoption.introduce ?? []).filter((id) => !order.includes(id) && (protocol[key] ?? []).includes(id));
-      if (lost.length > 0) {
-        const positions = lost
-          .map((id) => ({ id, at: lastSeen ? lastSeen.order.indexOf(id) : -1 }))
-          .sort((x, y) => (x.at < 0 ? Infinity : x.at) - (y.at < 0 ? Infinity : y.at));
-        for (const { id, at } of positions) {
-          // Not in what this device saw (a protocol from before it kept arrangements): behind the line, as hidden.
-          order.splice(at >= 0 ? Math.min(at, order.length) : order.length, 0, id);
+      const known = def.spec.known as readonly string[];
+      if (lastSeen) {
+        // Ids this device saw in the arrangement and an older device dropped (its sanitize does not know them): merged
+        // three ways against what this device last saw (c5 review, round 3, rule 2) — for every id, not only the
+        // introduced ones.
+        const lost = lastSeen.order.filter((id) => known.includes(id) && !order.includes(id));
+        if (lost.length > 0) {
+          const merged = mergeOlderRewrite({ order, visibleCount: Math.min(count, order.length) }, lastSeen, lost);
+          order.splice(0, order.length, ...merged.order);
+          count = merged.visibleCount;
+          dirty = true;
         }
-        dirty = true;
+      } else {
+        // No arrangement seen on this device (a protocol from before it kept them): an introduced id the protocol
+        // names and the arrangement lost goes behind the line, as hidden.
+        const lost = (adoption.introduce ?? []).filter((id) => !order.includes(id) && (protocol[key] ?? []).includes(id));
+        for (const id of lost) order.push(id);
+        if (lost.length > 0) dirty = true;
       }
       for (const [id, predecessor] of Object.entries(adoption.after)) {
         const introduce = adoption.introduce?.includes(id) ?? false;
@@ -523,7 +602,7 @@ async function adoptInStore(store: BarStore, vaultPath: string | null): Promise<
         await store.set(key, result);
         changed = true;
       }
-      if (!lastSeen || lastSeen.visibleCount !== result.visibleCount || lastSeen.order.join("\u0000") !== result.order.join("\u0000")) {
+      if (!sameSeen(lastSeen, result)) {
         seen[key] = { order: [...result.order], visibleCount: result.visibleCount };
         seenChanged = true;
       }

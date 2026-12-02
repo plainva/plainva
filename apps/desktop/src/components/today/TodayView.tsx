@@ -71,7 +71,7 @@ import { TODAY_TAB_PATH } from "../graph/virtualPaths";
 import { openExternalUrl as openUrl } from "../../services/openExternal";
 import { openLink } from "../../services/openLink";
 import { tickNoteTask, toggleTaskDone, writeTaskNote } from "../../services/taskCompletion";
-import { JournalCaptureInline } from "../journal/JournalCaptureDialog";
+import { JournalCaptureInline, type HandoverOutcome } from "../journal/JournalCaptureDialog";
 import { useTodayData } from "./useTodayData";
 
 const NO_ANCHOR = { current: null };
@@ -89,7 +89,7 @@ export interface TodayViewProps {
   /** "New event" for a day: the calendar takes the request; absent without a calendar account. */
   onNewEvent?: (dayKey: string) => void;
   /** The capture's named exit: the task view takes what was typed. */
-  onHandoverTask?: (text: string) => void;
+  onHandoverTask?: (text: string, outcome?: HandoverOutcome) => void;
 }
 
 /**

@@ -140,6 +140,8 @@ test('the capture line opens with the focus, its parts follow the field in the t
   // At rest the field is one line high, as in M10.
   const restingBox = await view.getByTestId('today-capture-input').boundingBox();
   expect(restingBox!.height).toBeLessThan(44);
+  // M10 draws the field without a resize grip (c5 review, round 3, H-6).
+  expect(await view.getByTestId('today-capture-input').evaluate((el) => getComputedStyle(el).resize)).toBe('none');
   await view.getByTestId('today-capture-input').focus();
   await expect(line).not.toHaveAttribute('data-resting', 'true');
   await expect(view.getByTestId('today-capture-target')).toContainText('2026-11-11');

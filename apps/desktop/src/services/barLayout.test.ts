@@ -241,8 +241,10 @@ describe("migration of the three places that carried an arrangement before", () 
   it("does nothing when there is nothing to migrate, but remember that the defaults show the AI button", async () => {
     setSpy.mockClear();
     await migrateLegacyBarLayouts(VAULT);
-    // Only the protocol: no arrangement is written where none was stored.
-    expect(setSpy.mock.calls.map(([key]) => key)).toEqual(["barLayoutIntroduced"]);
+    // Only the protocol and what this device shows (c5 review, round 3, rule 2: the seen arrangement is the default it
+    // inherits): no arrangement is written where none was stored.
+    expect(setSpy.mock.calls.map(([key]) => key)).toEqual(["barLayoutIntroduced", "barLayoutSeen"]);
+    expect(Object.keys(storeValues).filter((k) => k.startsWith("barLayout_") || k.startsWith("barLayoutDefault_"))).toEqual([]);
     setSpy.mockClear();
     await migrateLegacyBarLayouts(VAULT);
     expect(setSpy).not.toHaveBeenCalled();

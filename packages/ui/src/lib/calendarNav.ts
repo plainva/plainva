@@ -19,10 +19,11 @@ export interface CalendarEventRef {
 }
 
 import { newRequestSerial, requestNew } from "./pendingNew";
+import { PART_LOAD_TIMEOUT_MS } from "./partLoad";
 
-let pendingDay: string | null = null;
-let pendingEvent: CalendarEventRef | null = null;
-let pendingNewEventDay: { day: string; serial: number } | null = null;
+let pendingDay: { day: string; at: number } | null = null;
+let pendingEvent: (CalendarEventRef & { at: number }) | null = null;
+let pendingNewEventDay: { day: string; serial: number; at: number } | null = null;
 
 /**
  * A request to the calendar goes whole or not at all (c5 review, round 2, rule 5): a day and its appointment are
@@ -38,23 +39,33 @@ let pendingNewEventDay: { day: string; serial: number } | null = null;
  * where the preview and the editor live in the calendar.
  */
 export function requestCalendarDay(dayKey: string, opts: { event?: CalendarEventRef } = {}): void {
-  pendingDay = dayKey;
+  const at = Date.now();
+  pendingDay = { day: dayKey, at };
   // A day without an appointment drops an earlier request for one: it never opens a preview of another time.
-  pendingEvent = opts.event ?? null;
+  pendingEvent = opts.event ? { ...opts.event, at } : null;
   window.dispatchEvent(new CustomEvent(CALENDAR_GOTO_EVENT, { detail: { dayKey } }));
 }
+
+/**
+ * How long a parked request to the calendar holds, counted from the REQUEST (c5 review, round 3, rule 4): long
+ * enough for a calendar part that loads slowly — up to the part loader's own deadline — and then for the
+ * appointment to turn up; a request the calendar takes later than that (its part failed and loaded hours after, or
+ * nothing took it) is stale and never jumps to an old day or opens anything out of the blue.
+ */
+export const CALENDAR_REQUEST_REACH_MS = PART_LOAD_TIMEOUT_MS + 10_000;
+const fresh = (at: number) => Date.now() - at <= CALENDAR_REQUEST_REACH_MS;
 
 export function consumePendingCalendarDay(): string | null {
   const v = pendingDay;
   pendingDay = null;
-  return v;
+  return v && fresh(v.at) ? v.day : null;
 }
 
-/** The appointment whose preview a day hand-off asked for, once. */
-export function consumePendingCalendarEvent(): CalendarEventRef | null {
+/** The appointment whose preview a day hand-off asked for, once, with the moment it was asked for. */
+export function consumePendingCalendarEvent(): (CalendarEventRef & { at: number }) | null {
   const v = pendingEvent;
   pendingEvent = null;
-  return v;
+  return v && fresh(v.at) ? v : null;
 }
 
 /**
@@ -62,7 +73,7 @@ export function consumePendingCalendarEvent(): CalendarEventRef | null {
  * the phone's Today screen does the same — instead of now. One call parks the day and makes the request it belongs to.
  */
 export function requestNewEventOnDay(dayKey: string): void {
-  pendingNewEventDay = { day: dayKey, serial: newRequestSerial("event") + 1 };
+  pendingNewEventDay = { day: dayKey, serial: newRequestSerial("event") + 1, at: Date.now() };
   requestNew("event");
 }
 
@@ -70,8 +81,5 @@ export function requestNewEventOnDay(dayKey: string): void {
 export function takePendingNewEventDay(): string | null {
   const v = pendingNewEventDay;
   pendingNewEventDay = null;
-  return v && v.serial === newRequestSerial("event") ? v.day : null;
+  return v && v.serial === newRequestSerial("event") && fresh(v.at) ? v.day : null;
 }
-
-/** How long the calendar looks for an appointment whose preview it was asked for, from the moment it took the request. */
-export const CALENDAR_REQUEST_TTL_MS = 10_000;

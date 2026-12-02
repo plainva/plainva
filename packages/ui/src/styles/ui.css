@@ -3873,7 +3873,7 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 .pv-journal-dense .pv-journal-time { min-width: 0; padding-top: 0; color: var(--text-muted); }
 .pv-journal-inline { margin-top: var(--space-2); }
 /* One line high, at rest and open alike (M10): the field never changes its size when the line opens. */
-.pv-journal-inline .pv-journal-capture-input { min-height: 0; padding-block: var(--space-2); }
+.pv-journal-inline .pv-journal-capture-input { min-height: 0; padding-block: var(--space-2); resize: none; }
 .pv-journal-inline .pv-capture-target .pv-journal-time { min-width: 0; padding-top: 0; }
 
 .pv-journal-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }

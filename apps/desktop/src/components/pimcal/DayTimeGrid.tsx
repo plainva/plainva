@@ -4,7 +4,7 @@ import { CheckSquare, Diamond, Link2, MapPin, Repeat, Square } from "lucide-reac
 import { Button, ICON, blockHeightPx, formatHourMark, formatMinuteOfDay, formatMinuteRange, layoutDayEvents, layoutSpanningEvents, minutesInDay, minutesToPx, moveEventMinutes, nextLaneStartMin, fillAllDayRoom, planAllDayRows, pxToMinutes, resizeEventEndMinutes, snapMinutes } from "@plainva/ui";
 import { eventColorVars, eventStateClass, eventVisualState, partitionStatus, statusLabel } from "@plainva/ui";
 import type { PimEventRow } from "@plainva/core";
-import { gridMoveTarget, gridResizeEnd, localDayEnd, localIsoKey } from "@plainva/ui";
+import { gridMoveDrop, gridResizeEnd, localDayEnd, localIsoKey } from "@plainva/ui";
 import { eventDayKeys, eventDisplayTitle, formatTimeRange } from "../../services/pim/calendarModel";
 import type { DueTask } from "../../services/pim/taskOverlay";
 import type { OverlayEntry } from "@plainva/ui";
@@ -350,8 +350,10 @@ export function DayTimeGrid(props: DayTimeGridProps) {
         return { ...d, curEndMin: endMin, moved };
       }
       const col = colAt(e.clientX, d.originCol);
-      const { startMin, endMin } = moveEventMinutes({ pointerMin: minAt(col, e.clientY), grabOffsetMin: d.grabOffsetMin, durationMin: d.durationMin });
-      return { ...d, curCol: col, curStartMin: startMin, curEndMin: endMin, moved };
+      const { startMin } = moveEventMinutes({ pointerMin: minAt(col, e.clientY), grabOffsetMin: d.grabOffsetMin, durationMin: d.durationMin });
+      // The preview shows what is written (c5 review, round 3, rule 1): the real duration read on this day's clock.
+      const drop = gridMoveDrop(perDay[col]?.dayStartMs ?? 0, startMin, d.durationMs);
+      return { ...d, curCol: col, curStartMin: drop.startMin, curEndMin: drop.endMin, moved };
     });
   };
   const onBlockUp = (e: React.PointerEvent) => {
@@ -370,10 +372,10 @@ export function DayTimeGrid(props: DayTimeGridProps) {
     }
     suppressClickRef.current = true; // a real drag happened; swallow the click
     if (d.mode === "resize") {
-      onEventResize(d.ev, gridResizeEnd(d.startMs, d.startMin, d.curEndMin));
+      onEventResize(d.ev, gridResizeEnd(perDay[d.originCol]?.dayStartMs ?? 0, d.startMs, d.curEndMin));
     } else {
       const dayStartMs = perDay[d.curCol]?.dayStartMs ?? perDay[d.originCol]?.dayStartMs ?? 0;
-      const { startMs, endMs } = gridMoveTarget(dayStartMs, d.curStartMin, d.durationMs);
+      const { startMs, endMs } = gridMoveDrop(dayStartMs, d.curStartMin, d.durationMs);
       onEventMove(d.ev, startMs, endMs);
     }
   };
@@ -648,7 +650,7 @@ export function DayTimeGrid(props: DayTimeGridProps) {
                   const top = minutesToPx(blockDrag.curStartMin, pxPerHour);
                   const height = Math.max(MIN_BLOCK_PX, minutesToPx(blockDrag.curEndMin - blockDrag.curStartMin, pxPerHour));
                   return (
-                    <div style={{ position: "absolute", left: 2, right: 2, top, height, background: "var(--accent-soft)", border: "1.5px dashed var(--accent-color)", borderRadius: "var(--radius-xs)", display: "flex", alignItems: "flex-start", padding: "2px 5px", fontSize: "var(--text-xs)", color: "var(--accent-color)", fontWeight: 600, pointerEvents: "none", zIndex: 6, whiteSpace: "nowrap", overflow: "hidden" }}>
+                    <div data-testid="calendar-drag-ghost" style={{ position: "absolute", left: 2, right: 2, top, height, background: "var(--accent-soft)", border: "1.5px dashed var(--accent-color)", borderRadius: "var(--radius-xs)", display: "flex", alignItems: "flex-start", padding: "2px 5px", fontSize: "var(--text-xs)", color: "var(--accent-color)", fontWeight: 600, pointerEvents: "none", zIndex: 6, whiteSpace: "nowrap", overflow: "hidden" }}>
                       {formatMinuteRange(blockDrag.curStartMin, blockDrag.curEndMin, { language: locale })}
                     </div>
                   );

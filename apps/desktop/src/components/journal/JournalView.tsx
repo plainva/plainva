@@ -14,7 +14,7 @@ import { useVault } from "../../contexts/VaultContext";
 import { openLink } from "../../services/openLink";
 import { journalFailureKey, readJournalHeading, readJournalMoodProperty, useJournalFiles } from "../../hooks/useJournal";
 import { readDailyNoteConfig } from "../../services/dailyNotes";
-import { JournalCaptureDialog } from "./JournalCaptureDialog";
+import { JournalCaptureDialog, type HandoverOutcome } from "./JournalCaptureDialog";
 import { JOURNAL_TAB_PATH } from "../graph/virtualPaths";
 
 /**
@@ -27,7 +27,7 @@ import { JOURNAL_TAB_PATH } from "../graph/virtualPaths";
 export function JournalView({ onOpenPath, onHandoverTask }: {
   onOpenPath: (path: string, newTab?: boolean) => void;
   /** The capture dialog's kind switch; a window without the tasks view leaves it out. */
-  onHandoverTask?: (text: string) => void;
+  onHandoverTask?: (text: string, outcome?: HandoverOutcome) => void;
 }) {
   const { t, i18n } = useTranslation();
   const { vaultPath, vaultAdapter, queryService, fileTreeVersion, fileTreeVersionPaths } = useVault();
@@ -36,7 +36,8 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
   const weekStart = useWeekStartDay();
   const [settings, setSettings] = useState<JournalFeedSettings | null>(null);
   const [menu, setMenu] = useState<{ at: { x: number; y: number }; caps: JournalRowCaps } | null>(null);
-  const [capturing, setCapturing] = useState(false);
+  // The capture dialog, with the text it opens with: a hand-over the person kept from happening brings it back.
+  const [capturing, setCapturing] = useState<false | { text: string }>(false);
   // Stream or wall - a DEVICE choice, remembered (E4).
   const [shape, setShape] = useState<JournalShape>(readJournalShape);
   const [jumpOpen, setJumpOpen] = useState(false);
@@ -190,7 +191,7 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
           size="sm"
           value={shape}
         />
-        <Button variant="primary" size="sm" icon={<NotebookPen size={ICON.ui} />} onClick={() => setCapturing(true)} data-testid="journal-new-entry">
+        <Button variant="primary" size="sm" icon={<NotebookPen size={ICON.ui} />} onClick={() => setCapturing({ text: "" })} data-testid="journal-new-entry">
           {t("journal.newEntry")}
         </Button>
       </div>
@@ -233,7 +234,7 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
             title={t(filtered ? "journal.emptyFilteredTitle" : "journal.emptyTitle")}
             action={filtered
               ? <Button variant="secondary" onClick={() => { setQuery(""); setFilter(NO_JOURNAL_FILTER); }}>{t("journal.clearFilter")}</Button>
-              : <Button variant="primary" onClick={() => setCapturing(true)}>{t("journal.newEntry")}</Button>}
+              : <Button variant="primary" onClick={() => setCapturing({ text: "" })}>{t("journal.newEntry")}</Button>}
           >
             {filtered ? t("journal.emptyFilteredText") : t("journal.emptyText", { heading })}
           </EmptyState>
@@ -286,8 +287,9 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
 
       {capturing && (
         <JournalCaptureDialog
+          initialText={capturing.text}
           onClose={() => setCapturing(false)}
-          onHandoverTask={onHandoverTask ? (text) => { setCapturing(false); onHandoverTask(text); } : undefined}
+          onHandoverTask={onHandoverTask ? (text) => { setCapturing(false); onHandoverTask(text, { kept: () => setCapturing({ text }) }); } : undefined}
         />
       )}
 

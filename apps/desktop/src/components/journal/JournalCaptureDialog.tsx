@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type FocusEvent, type Ref } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { NotebookPen } from "lucide-react";
 import { Button, ICON, JournalCaptureField, Modal, useDiscardGuard, useOutsidePress, PlaceStampButton, VoiceMemoButton, buildDailyNotePath, dateOfDayKey, errorText, importAttachment, journalToday, toast, voiceMemoFileName, type VoiceMemoResult } from "@plainva/ui";
@@ -197,6 +198,16 @@ export function JournalCaptureDialog({
 }
 
 /**
+ * How a hand-over to the tasks view ended (c5 review, round 3, rule 3): `done` once the tasks view took the text,
+ * `kept` when it did not open here — the person kept other work leaving would have taken, or another window shows
+ * it —, so the text goes back where it was typed instead of nowhere.
+ */
+export interface HandoverOutcome {
+  done?: () => void;
+  kept?: () => void;
+}
+
+/**
  * The capture as a line in a day surface ("Today", mockup M10): the same form as the dialog, embedded, for the day
  * the surface shows. What is typed belongs to the day it was begun for — over midnight the surface may follow the new
  * day, the text does not — and the line says where it lands. Saved, it empties and stays for the next entry.
@@ -214,11 +225,13 @@ export function JournalCaptureInline({
 }: {
   /** The day the surface shows, `YYYY-MM-DD`. */
   dayKey: string;
-  onHandoverTask?: (text: string) => void;
+  onHandoverTask?: (text: string, outcome?: HandoverOutcome) => void;
   onSaved?: () => void;
   inputRef?: Ref<HTMLTextAreaElement>;
 }) {
   const [begunFor, setBegunFor] = useState<string | null>(null);
+  // While the text is being handed to the tasks view, the line does not ask about it: it is not lost but passed on.
+  const [handing, setHanding] = useState(false);
   const [focusIn, setFocusIn] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
   const [placeActive, setPlaceActive] = useState(false);
@@ -277,7 +290,7 @@ export function JournalCaptureInline({
   // What is typed — text, the chip, a pasted picture, a finished voice memo (both land in the text) — is never lost
   // unasked (c5 review, round 2, S-3; finding 2026-10-22, as the dialog): held for the Today tab, so every change of
   // a pane that stops showing it, closing the window and switching the vault ask first.
-  useDiscardGuard(form.value.trim() !== "" || form.asTask, () => undefined, undefined, { path: TODAY_TAB_PATH });
+  useDiscardGuard(form.value.trim() !== "" && !handing, () => undefined, undefined, { path: TODAY_TAB_PATH });
 
   const resting = !focusIn && form.value.trim() === "" && !form.asTask && !voiceActive && !placeActive && !form.busy;
   return (
@@ -292,7 +305,13 @@ export function JournalCaptureInline({
         asTask={form.asTask}
         onAsTask={form.setAsTask}
         onSubmit={form.submit}
-        onHandover={onHandoverTask && (() => { const text = form.value; onChange(""); onHandoverTask(text); })}
+        onHandover={onHandoverTask && (() => {
+          // The line's own question steps aside at once (its hold goes with this render), so leaving for the tasks view
+          // asks only about other work; the text leaves the line once the tasks view took it, and stays if it did not.
+          const text = form.value;
+          flushSync(() => setHanding(true));
+          onHandoverTask(text, { done: () => { onChange(""); setHanding(false); }, kept: () => setHanding(false) });
+        })}
         disabled={form.busy}
         rows={1}
         target={begunFor !== null && begunFor !== dayKey && form.targetLine ? <strong data-testid="today-capture-elsewhere">{form.targetLine}</strong> : form.targetLine}

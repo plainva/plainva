@@ -227,8 +227,8 @@ export function AuxApp() {
    * that knows every window and the central window's tabs.
    */
   const openPath = useCallback(
-    (paneIndex: number, next: string) => {
-      routeOpenThroughOwner(next, () => openTab(paneIndex, next, false), { from: label });
+    (paneIndex: number, next: string, then?: () => void, onKeep?: () => void) => {
+      routeOpenThroughOwner(next, () => openTab(paneIndex, next, false, then, onKeep), { from: label, onElsewhere: onKeep });
     },
     [label, openTab],
   );
@@ -496,7 +496,7 @@ export function AuxApp() {
                       path={path}
                       onCloseTab={() => closeTab(i, pane.activeIndex)}
                       isActivePane={isActivePane}
-                      onOpenPath={(p) => openPath(i, p)}
+                      onOpenPath={(p, then, onKeep) => openPath(i, p, then, onKeep)}
                       onOpenInSplit={(p) => openInOtherPane(i, p)}
                       onToggleBookmark={toggleBookmark}
                       isBookmarked={bookmarks.some((b) => b.type === "file" && b.path === path)}

@@ -155,7 +155,8 @@ export function msAtDayMinute(dayStartMs: number, minutes: number): number {
  * Where a block dragged in the time grid lands (c5 review, round 2: a duration stays a duration). Its START is the
  * wall-clock minute it was dropped on — over a skipped time the next instant there is; its END is that start plus
  * the event's own duration in milliseconds, never a wall-clock minute: across a change of the clock the event keeps
- * the length it had. On an ordinary day this is what the grid always wrote (`dayStart + minute · 60 000`).
+ * the length it had. On an ordinary day this is what the grid always wrote (`dayStart + minute · 60 000`) for an
+ * event on whole minutes; an event with seconds keeps them (main rounded its length to minutes).
  */
 export function gridMoveTarget(dayStartMs: number, startMin: number, durationMs: number): { startMs: number; endMs: number } {
   const startMs = msAtDayMinute(dayStartMs, startMin);
@@ -163,13 +164,73 @@ export function gridMoveTarget(dayStartMs: number, startMin: number, durationMs:
 }
 
 /**
- * The new end of a block whose bottom edge was dragged in the time grid: the length the grid shows (from the block's
- * start minute to the end minute it was dropped on, at least one step), laid onto the event's own start — so the
- * end is always after the start, and in the hour a clock repeats it is the occurrence after the start. On an ordinary
- * day this is what the grid always wrote (`dayStart + endMinute · 60 000`).
+ * A move as the grid shows it while the block is dragged AND as it is written (c5 review, round 3, rule 1): the
+ * start minute the drag snapped to, the instants `gridMoveTarget` writes, and the end minute those instants read on
+ * the day's wall clock — so the preview never shows a wall-clock length the write does not keep. When the real
+ * duration would run past the day's end, the start moves back (in whole steps) until it fits, as the grid has
+ * always kept a dragged block inside its day.
  */
-export function gridResizeEnd(startMs: number, startMin: number, endMin: number, step = 15): number {
-  return startMs + Math.max(step, endMin - startMin) * 60_000;
+export function gridMoveDrop(dayStartMs: number, startMin: number, durationMs: number, step = 15): { startMin: number; endMin: number; startMs: number; endMs: number } {
+  const dayEndMs = msAtDayMinute(dayStartMs, DAY_MINUTES);
+  let min = startMin;
+  let { startMs, endMs } = gridMoveTarget(dayStartMs, min, durationMs);
+  if (endMs > dayEndMs) {
+    min = Math.max(0, Math.floor(minutesInDay(dayEndMs - durationMs, dayStartMs) / step) * step);
+    ({ startMs, endMs } = gridMoveTarget(dayStartMs, min, durationMs));
+  }
+  const shownStart = minutesInDay(startMs, dayStartMs);
+  return { startMin: shownStart, endMin: Math.max(shownStart + 1, minutesInDay(endMs, dayStartMs)), startMs, endMs };
+}
+
+const WALL_SCAN_STEP_MS = 5 * 60_000;
+const WALL_SCAN_REACH_MS = 3 * 60 * 60_000;
+
+/** The minute `ms` reads on the wall clock, counted from the local midnight that begins the civil day `day`. */
+function wallMinuteFrom(day: Date, ms: number): number {
+  const d = new Date(ms);
+  const sameDay = d.getFullYear() === day.getFullYear() && d.getMonth() === day.getMonth() && d.getDate() === day.getDate();
+  const minute = d.getHours() * 60 + d.getMinutes();
+  if (sameDay) return d.getSeconds() === 0 && d.getMilliseconds() === 0 ? minute : minute + 0.5;
+  return ms < day.getTime() ? minute - DAY_MINUTES : minute + DAY_MINUTES;
+}
+
+/**
+ * Every instant at which the wall clock of the day starting at `dayStartMs` reads minute `minute`, earliest first:
+ * none where the clock skips the minute, two where it repeats it, one on any other day.
+ */
+export function wallMinuteInstants(dayStartMs: number, minute: number): number[] {
+  const day = new Date(dayStartMs);
+  const civil = new Date(day.getFullYear(), day.getMonth(), day.getDate());
+  const base = msAtDayMinute(dayStartMs, minute);
+  const found: number[] = [];
+  for (let t = base - WALL_SCAN_REACH_MS; t <= base + WALL_SCAN_REACH_MS; t += WALL_SCAN_STEP_MS) {
+    if (wallMinuteFrom(civil, t) === minute) found.push(t);
+  }
+  return found;
+}
+
+/**
+ * The new end of a block whose bottom edge was dragged in the time grid onto the line `endMin` (c5 review, round 3,
+ * rule 1): a dragged edge is an INSTANT — the instant that line stands for on the day's wall clock, not a length laid
+ * onto the start. Where the clock reads the line twice, the earliest reading at least one step after the start; where
+ * the line does not exist (the clock skips it), the next instant there is; never on or before the start — at least
+ * one step after it. The edge then stands on the line it was dragged to. On an ordinary day this is what the grid
+ * always wrote (`dayStart + endMinute · 60 000`), byte for byte.
+ */
+export function gridResizeEnd(dayStartMs: number, startMs: number, endMin: number, step = 15): number {
+  const earliest = startMs + step * 60_000;
+  if (endMin >= DAY_MINUTES) return Math.max(earliest, msAtDayMinute(dayStartMs, DAY_MINUTES));
+  const readings = wallMinuteInstants(dayStartMs, endMin);
+  for (const t of readings) if (t >= earliest) return t;
+  if (readings.length === 0) {
+    // The clock skips the line: the first instant after the gap, where the clock reads past it.
+    const day = new Date(dayStartMs);
+    const civil = new Date(day.getFullYear(), day.getMonth(), day.getDate());
+    let t = msAtDayMinute(dayStartMs, endMin);
+    for (let back = 0; back < 180 && wallMinuteFrom(civil, t - 60_000) > endMin; back++) t -= 60_000;
+    if (t >= earliest) return t;
+  }
+  return earliest;
 }
 
 /** Snap a minute value to the nearest `step` (default 15), clamped to the day. */

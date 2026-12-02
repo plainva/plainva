@@ -4,6 +4,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { PimEventRow } from "@plainva/core";
 import {
+  CALENDAR_REQUEST_REACH_MS,
+  PART_LOAD_TIMEOUT_MS,
   consumePendingCalendarDay,
   consumePendingCalendarEvent,
   requestCalendarDay,
@@ -38,7 +40,7 @@ describe("the calendar hand-off", () => {
     expect(consumePendingCalendarDay()).toBe("2026-11-13");
     expect(consumePendingCalendarEvent()).toBeNull();
     requestCalendarDay("2026-11-12", { event: ref });
-    expect(consumePendingCalendarEvent()).toEqual(ref);
+    expect(consumePendingCalendarEvent()).toMatchObject(ref);
     expect(consumePendingCalendarEvent()).toBeNull();
   });
 
@@ -49,7 +51,7 @@ describe("the calendar hand-off", () => {
     requestNewEventOnDay("2026-11-12");
     vi.setSystemTime(new Date(2026, 10, 11, 10, 30, 11));
     expect(consumePendingCalendarDay()).toBe("2026-11-12");
-    expect(consumePendingCalendarEvent()).toEqual(ref);
+    expect(consumePendingCalendarEvent()).toMatchObject(ref);
     expect(takePendingNewText("event")).toBe("");
     expect(takePendingNewEventDay()).toBe("2026-11-12");
   });
@@ -60,6 +62,31 @@ describe("the calendar hand-off", () => {
     requestNew("event");
     expect(takePendingNewText("event")).toBe("");
     expect(takePendingNewEventDay()).toBeNull();
+  });
+
+  it("drops a request nothing took for longer than a slow calendar part may load: no day, no preview, no new event's day", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 11, 10, 30));
+    requestCalendarDay("2026-11-12", { event: ref });
+    requestNewEventOnDay("2026-11-12");
+    // The calendar part failed to load and loaded hours later (c5 review, round 3, M-1).
+    vi.setSystemTime(new Date(2026, 10, 11, 13, 30));
+    expect(consumePendingCalendarDay()).toBeNull();
+    expect(consumePendingCalendarEvent()).toBeNull();
+    expect(takePendingNewText("event")).toBe("");
+    expect(takePendingNewEventDay()).toBeNull();
+  });
+
+  it("holds a request exactly as long as the part loader may take and the appointment 10 s more", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 11, 10, 30));
+    requestCalendarDay("2026-11-12");
+    vi.setSystemTime(new Date(2026, 10, 11, 10, 30).getTime() + CALENDAR_REQUEST_REACH_MS);
+    expect(consumePendingCalendarDay()).toBe("2026-11-12");
+    requestCalendarDay("2026-11-13");
+    vi.setSystemTime(Date.now() + CALENDAR_REQUEST_REACH_MS + 1);
+    expect(consumePendingCalendarDay()).toBeNull();
+    expect(CALENDAR_REQUEST_REACH_MS).toBe(PART_LOAD_TIMEOUT_MS + 10_000);
   });
 
   it("hands a new event's day over once", () => {
@@ -84,7 +111,7 @@ describe("the calendar's side: the preview of an asked-for appointment", () => {
     return { onPreview, days, render, unmount: () => act(async () => root.unmount()) };
   }
 
-  it("counts its deadline from the moment the calendar took the request: an 11-second load still opens the preview", async () => {
+  it("counts its deadline from the request, long enough for an 11-second load to open the preview", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 11, 10, 30));
     requestCalendarDay("2026-11-12", { event: ref });
@@ -103,7 +130,7 @@ describe("the calendar's side: the preview of an asked-for appointment", () => {
     requestCalendarDay("2026-11-12", { event: ref });
     const c = await calendar();
     await c.render([]);
-    vi.setSystemTime(new Date(2026, 10, 11, 10, 30, 11));
+    vi.setSystemTime(new Date(2026, 10, 11, 10, 30).getTime() + CALENDAR_REQUEST_REACH_MS + 1);
     await c.render([]);
     await c.render([row]);
     expect(c.onPreview).not.toHaveBeenCalled();

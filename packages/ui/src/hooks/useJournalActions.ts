@@ -45,10 +45,13 @@ export interface JournalEditDraft {
   original?: { text: string; asTask: boolean };
 }
 
-/** Whether an open edit holds something the entry does not (c5 review, round 2: typed text never goes unasked). */
+/**
+ * Whether an open edit holds something the entry does not (c5 review, round 2: typed text never goes unasked; round
+ * 3: a changed chip is a change, whitespace around the text alone is not — the save trims it).
+ */
 export function journalEditDirty(draft: JournalEditDraft | null): boolean {
   if (!draft) return false;
-  return !draft.original || draft.text !== draft.original.text || draft.asTask !== draft.original.asTask;
+  return !draft.original || draft.text.trim() !== draft.original.text.trim() || draft.asTask !== draft.original.asTask;
 }
 
 export interface JournalActions {

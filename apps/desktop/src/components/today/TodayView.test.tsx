@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { PimEventRow, TaskRecord } from "@plainva/core";
-import { pendingEventWrites } from "@plainva/ui";
+import { pendingEventWrites, setPlaceProvider, setPlaceStampEnabled } from "@plainva/ui";
 
 /**
  * The desktop's Today view (plan C5), built after mockup M10 (maintainer, 2026-12-01): rendered against a vault of
@@ -307,7 +307,7 @@ describe("the capture line, at rest and open (M10)", () => {
 });
 
 describe("typed text never goes unasked (c5 review, round 2, S-3)", () => {
-  it("holds the line's text, its chip and an edit in place for the Today tab, so leaving it asks", async () => {
+  it("holds the line's text and a changed edit for the Today tab — the chip alone and whitespace hold nothing", async () => {
     fullDay();
     const { holdsWorkAt } = await import("../../services/windowCloseGuard");
     const { host } = await mount();
@@ -318,16 +318,65 @@ describe("typed text never goes unasked (c5 review, round 2, S-3)", () => {
     expect(holdsWorkAt(["plainva://today"])).toBe(true);
     await type(input, "");
     expect(holdsWorkAt(["plainva://today"])).toBe(false);
-    await click(all(host, "today-capture-task")[0]!);
-    expect(holdsWorkAt(["plainva://today"])).toBe(true);
+    // Only spaces lose nothing (round 3, O13); the chip without text loses nothing typed (round 3, H-1).
+    await type(input, "   ");
+    expect(holdsWorkAt(["plainva://today"])).toBe(false);
+    await type(input, "");
     await click(all(host, "today-capture-task")[0]!);
     expect(holdsWorkAt(["plainva://today"])).toBe(false);
+    await click(all(host, "today-capture-task")[0]!);
     // An entry opened for editing holds nothing until it is changed.
     await menu(all(host, "journal-entry")[0]!);
     await act(async () => { document.querySelector<HTMLElement>('[data-testid="journal-ctx-edit"]')!.click(); });
     expect(holdsWorkAt(["plainva://today"])).toBe(false);
-    await type(all(host, "journal-edit-input")[0] as HTMLTextAreaElement, "Checked the offer twice");
+    const edit = all(host, "journal-edit-input")[0] as HTMLTextAreaElement;
+    const original = edit.value;
+    // Whitespace around the text is trimmed by the save: no change (round 3, rule 3).
+    await type(edit, `${original}  `);
+    expect(holdsWorkAt(["plainva://today"])).toBe(false);
+    await type(edit, original);
+    // In an edit, the chip IS a change: the entry would be written differently (round 3, O20).
+    await click(all(host, "journal-edit-task")[0]!);
     expect(holdsWorkAt(["plainva://today"])).toBe(true);
+    await click(all(host, "journal-edit-task")[0]!);
+    expect(holdsWorkAt(["plainva://today"])).toBe(false);
+    await type(edit, "Checked the offer twice");
+    expect(holdsWorkAt(["plainva://today"])).toBe(true);
+  });
+
+  it("a place being stamped keeps the line open, and the place takes the day as typing does", async () => {
+    fullDay();
+    let answerPlace: (p: { latitude: number; longitude: number }) => void = () => undefined;
+    setPlaceStampEnabled(true);
+    setPlaceProvider(() => new Promise((resolve) => { answerPlace = resolve; }));
+    try {
+      const { host } = await mount();
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      await click(all(host, "place-stamp-add")[0]!);
+      await act(async () => { all(host, "today-prev")[0]!.focus(); });
+      // Nothing typed yet, the focus gone: the stamp still running holds the line open (round 3, O24).
+      expect(all(host, "today-capture")[0]!.dataset.resting).toBeUndefined();
+      await act(async () => { answerPlace({ latitude: 52.52, longitude: 13.405 }); });
+      await settle();
+      expect((all(host, "today-capture-input")[0] as HTMLTextAreaElement).value).toContain("📍");
+      // The place began the text on Wednesday: moving on keeps it there and says so (round 3, O15).
+      await goToNextDay(host);
+      expect(text(all(host, "today-capture-elsewhere")[0])).toContain("2026-11-11");
+    } finally {
+      setPlaceProvider(null);
+      setPlaceStampEnabled(false);
+    }
+  });
+
+  it("describes the field by its hint at rest too, for a screen reader", async () => {
+    fullDay();
+    const { host } = await mount();
+    expect(all(host, "today-capture")[0]!.dataset.resting).toBe("true");
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    const id = input.getAttribute("aria-describedby");
+    expect(id).toBeTruthy();
+    expect(document.getElementById(id!)?.textContent?.trim()).toBeTruthy();
   });
 });
 
@@ -425,9 +474,23 @@ describe("the day it shows arrives everywhere — tried on a day that is not tod
     const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
     await type(input, "Book the train");
     await click(all(host, "today-capture-handover")[0]!);
-    expect(handlers.onHandoverTask).toHaveBeenCalledWith("Book the train");
-    // Handed over, it is no longer the line's: the line is empty.
+    expect(handlers.onHandoverTask).toHaveBeenCalledWith("Book the train", expect.objectContaining({ done: expect.any(Function), kept: expect.any(Function) }));
+    const { holdsWorkAt } = await import("../../services/windowCloseGuard");
+    // Being handed on, the text is not asked about (round 3): leaving for the tasks view asks only about other work.
+    expect(holdsWorkAt(["plainva://today"])).toBe(false);
+    const outcome = vi.mocked(handlers.onHandoverTask).mock.calls[0]![1] as { done: () => void; kept: () => void };
+    // Kept from happening, the text stays in the line and is held again.
+    await act(async () => { outcome.kept(); });
+    await settle();
+    expect((all(host, "today-capture-input")[0] as HTMLTextAreaElement).value).toBe("Book the train");
+    expect(holdsWorkAt(["plainva://today"])).toBe(true);
+    // Taken by the tasks view, it is no longer the line's: the line is empty.
+    await click(all(host, "today-capture-handover")[0]!);
+    const taken = vi.mocked(handlers.onHandoverTask).mock.calls[1]![1] as { done: () => void };
+    await act(async () => { taken.done(); });
+    await settle();
     expect((all(host, "today-capture-input")[0] as HTMLTextAreaElement).value).toBe("");
+    expect(holdsWorkAt(["plainva://today"])).toBe(false);
   });
 });
 
