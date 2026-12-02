@@ -18,6 +18,7 @@ import { GroupCard, Row, RowList, SectionLabel } from "./ui/GroupedRows";
 import { Button } from "./ui/Button";
 import { TaskCheckButton } from "./TaskCheckButton";
 import { TaskPriorityFlag } from "./TaskPriorityFlag";
+import { formatDayKey, formatMinuteOfDay } from "../lib/dateTimeFormat";
 
 /**
  * One list of the planner (plan Aufgaben-Oberfläche, B1) — Today with Overdue on
@@ -97,12 +98,11 @@ export interface PlannerRowDisplay {
 }
 
 function dayHeading(dayKey: string, locale: string): string {
-  const [y, m, d] = dayKey.split("-").map(Number);
-  return new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long" }).format(new Date(y, m - 1, d));
+  return formatDayKey(dayKey, "weekdayDayMonthLong", { language: locale });
 }
 
 function clock(minutes: number, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(new Date(2000, 0, 1, Math.floor(minutes / 60), minutes % 60));
+  return formatMinuteOfDay(minutes, { language: locale });
 }
 
 export function TaskPlannerList({ sections, emptyLabel, databaseLabel, onToggle, onOpen, onMenu, wrapRow, rowProps, onDue, canDue, onOverdueToToday, links, linkLookup, subtasks, details, progress, doneToday, display, readOnly }: TaskPlannerListProps) {

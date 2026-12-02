@@ -4,6 +4,7 @@ import { canRewriteSkill, type LearnOutcome, type LearnPlan, type LearnRefusal }
 import type { SkillRestoreOutcome, SkillTestPlan } from "./aiSession";
 import { aiFailureText } from "./aiSettingsModel";
 import { approvalFacts, grantChangeLines, skillGrantChanges, skillMayLines, skillTestNote } from "./skillsWorkshop";
+import { formatDateTime } from "../lib/dateTimeFormat";
 
 /**
  * Learning, in words (plan KI-Harness P6-2, mockup chapter 22): one model for
@@ -18,7 +19,7 @@ type Translate = (key: string, vars?: Record<string, unknown>) => string;
 
 const numberOf = (language: string) => new Intl.NumberFormat(language);
 const moneyOf = (language: string) => new Intl.NumberFormat(language, { style: "currency", currency: "USD", maximumFractionDigits: 4 });
-const dateTime = (language: string, value: number | string) => new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+const dateTime = (language: string, value: number | string) => formatDateTime(value, { language });
 
 /** What the dialog shows before a review is asked for. */
 export interface LearnPlanFacts {
@@ -243,5 +244,5 @@ export function skillVersionFacts(t: Translate, entry: InstructionEntry, version
 
 /** A version's row in the list: when it was kept — to the second, since a version that is accepted and taken back is kept twice within a minute. */
 export function skillVersionLabel(t: Translate, at: number, language: string): string {
-  return t("ai.learn.versions.at", { when: new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(at)) });
+  return t("ai.learn.versions.at", { when: formatDateTime(at, { language, seconds: true }) });
 }

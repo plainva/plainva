@@ -6,7 +6,7 @@ import { useDisplaySyncStatus } from "../services/syncStatusStore";
 import { activeDocument, type ActiveDoc, type SelectionStats } from "../services/activeDocument";
 import { virtualTabMeta } from "./graph/virtualPaths";
 import { computeEmbedInfo } from "../services/embedStats";
-import { countWords, ICON } from "@plainva/ui";
+import { countWords, ICON, formatTime } from "@plainva/ui";
 import { noteBodyOf, parseMarkdownAst, SYNC_STUCK_AFTER_MINUTES } from "@plainva/core";
 
 interface Stats { words: number; chars: number; blocks: number; }
@@ -142,7 +142,7 @@ export function StatusBar() {
     }
     if (syncStatus === "retrying") {
       const when = syncRetryAt
-        ? new Date(syncRetryAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+        ? formatTime(syncRetryAt, { language: i18n.language })
         : null;
       return (
         <button

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { reportVisible } from "@plainva/ui";
+import { reportVisible, formatDateTime } from "@plainva/ui";
 import { settingNotSaved } from "../services/settingNotSaved";
 import { getSettingsStore } from "../services/settingsStore";
 import { listVaultFolders as sharedListVaultFolders } from "../services/vaultFolders";
@@ -802,7 +802,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
       : zipStatus.state === "error"
         ? t("settings.backupError", { message: zipStatus.message ?? "" })
         : zipLastRun
-          ? t("settings.backupLastRun", { when: new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }).format(new Date(zipLastRun)) })
+          ? t("settings.backupLastRun", { when: formatDateTime(new Date(zipLastRun), { language: i18n.language }) })
           : t("settings.backupNever");
 
   return (

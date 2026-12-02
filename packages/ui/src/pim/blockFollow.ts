@@ -12,6 +12,7 @@ import { markdownToHtml } from "../lib/markdownToHtml";
 import { logDiagnostic } from "../services/diagnosticsLog";
 import { deleteCalendarEvent, draftToRow, etagStamp, updateCalendarEvent, type EventTargets, type EventWriteOutcome } from "./eventWrite";
 import { pendingEventWrites, showWrittenEvents, writeEventOptimistically, type PendingEventChange, type PendingEventWrites } from "./pendingEventWrites";
+import { formatDateTime, formatDayKey, formatTime } from "../lib/dateTimeFormat";
 
 /**
  * Blockers follow their event (K3, plan Befunde 2026-10-06).
@@ -605,10 +606,9 @@ export function movedInTime(before: PimEventRow, draft: PimEventDraft): boolean 
 /** "15:00", or the day for an all-day event or one that changed its day — for the message that names where it went. */
 export function describeNewStart(before: PimEventRow, draft: PimEventDraft, locale: string): string {
   if (draft.allDay) {
-    const [y, m, d] = (draft.start.date ?? new Date(draft.start.ts).toISOString().slice(0, 10)).split("-").map(Number);
-    return new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short" }).format(new Date(y, (m ?? 1) - 1, d ?? 1));
+    return formatDayKey(draft.start.date ?? new Date(draft.start.ts).toISOString().slice(0, 10), "weekdayDayMonth", { language: locale });
   }
   const start = new Date(draft.start.ts);
   const sameDay = !before.allDay && new Date(before.start.ts).toDateString() === start.toDateString();
-  return new Intl.DateTimeFormat(locale, sameDay ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(start);
+  return sameDay ? formatTime(start, { language: locale }) : formatDateTime(start, { language: locale, date: "weekdayDayMonth" });
 }

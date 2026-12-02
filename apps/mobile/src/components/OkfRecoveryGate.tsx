@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@plainva/ui";
+import { Button, formatDateTime } from "@plainva/ui";
 import { SheetGrip } from "./SheetGrip";
 import { pendingOkfRun } from "../services/okfConversion";
 import type { MobileVault } from "../services/vaultService";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * "A conversion was interrupted" — said at the start, not buried in a menu (P8).
@@ -50,7 +51,7 @@ export function OkfRecoveryGate({ vault, onOpen }: { vault: MobileVault; onOpen:
         <SheetGrip onClose={() => setPending(null)} />
         <p className="m-sheet-title">{t("okf.recoveryTitle")}</p>
         <div className="m-card">
-          <p>{t("okf.recoveryBody", { started: new Date(pending.started).toLocaleString() })}</p>
+          <p>{t("okf.recoveryBody", { started: formatDateTime(pending.started, { language: i18n.language }) })}</p>
           {pending.remaining >= 0 && (
             <p className="m-hint">{t("okf.recoveryRemaining", { count: pending.remaining })}</p>
           )}

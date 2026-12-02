@@ -20,7 +20,7 @@ const LOCALES = join(SRC, "..", "..", "..", "packages", "ui", "src", "locales");
  * A file of the phone and its own parts, as a syntax tree (stability plan R18:
  * the rules below name contracts — components, props, translation keys,
  * shared functions — never the locals of the file under test). See
- * apps/desktop/src/test-sourceFacts.ts.
+ * packages/ui/src/testing/test-sourceFacts.ts.
  */
 const M = (rel: string, alone = false): Facts => code(`apps/mobile/src/${rel}`, { alone });
 /** The facts of one node of a file the facts were read from. */

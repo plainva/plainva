@@ -23,6 +23,7 @@ import { useSettingsState } from "../hooks/useSettingsState";
 import { mSelect } from "../services/mobileDialogs";
 import { dailyNoteTypeOf } from "../services/newNote";
 import type { MobileVault } from "../services/vaultService";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * Daily notes & journal (settings plan 2026-10-29, E9): every vault field the
@@ -40,7 +41,7 @@ export function JournalAreaScreen({ vault, onBack }: { vault: MobileVault; onBac
 
   /** When this vault's day ends (plan Journal-Erweiterungen, E1) — the desktop's select, as a sheet. */
   const dayEndLabel = (minutes: number) =>
-    clampBoundary(minutes) === 0 ? t("settings.dayEndsAtMidnight") : boundaryLabel(minutes);
+    clampBoundary(minutes) === 0 ? t("settings.dayEndsAtMidnight") : boundaryLabel(minutes, i18n.language);
   const pickDayEndsAt = () => {
     void mSelect({
       title: t("settings.dayEndsAt"),

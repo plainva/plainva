@@ -12,6 +12,7 @@ import {
   nextOccurrenceOf,
   peekAttendees,
   seriesRecurrenceOf,
+  formatDate,
 } from "@plainva/ui";
 import { parseRRule, type PimAttendeeStatus, type PimEventRow, type PimRecurrence } from "@plainva/core";
 import { SheetGrip } from "./SheetGrip";
@@ -136,7 +137,7 @@ export function EventPeekSheet({
               <span className="m-evtpeek-meta" data-testid="event-peek-next">
                 {t("pim.seriesNext", {
                   defaultValue: "Nächster: {{date}}",
-                  date: new Date(next.start.ts).toLocaleDateString(i18n.language, { day: "numeric", month: "long" }),
+                  date: formatDate(next.start.ts, "dayMonthLong", { language: i18n.language }),
                 })}
               </span>
             ) : null}

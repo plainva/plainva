@@ -1,4 +1,4 @@
-import { checkboxJumpTerm, errorText, noteTaskTick, relocateReminderLine, setPendingSearchJump, snoozeMoment, snoozeTask, toast, type ReminderLine } from "@plainva/ui";
+import { checkboxJumpTerm, errorText, noteTaskTick, relocateReminderLine, setPendingSearchJump, snoozeMoment, snoozeTask, toast, type ReminderLine, formatDateTime } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import type { CalendarFocus } from "./calendarFocus";
 import { getPimCache, openMeetingNoteFor } from "./pim/pimService";
@@ -118,7 +118,7 @@ export async function runReminderIntent(intent: ReminderIntent, host: ReminderAc
         await rescheduleReminders();
         toast.info(
           i18n.t("reminders.snoozedUntil", {
-            time: new Intl.DateTimeFormat(i18n.language, { weekday: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(until)),
+            time: formatDateTime(new Date(until), { language: i18n.language, date: "weekday" }),
           })
         );
       } catch (e) {

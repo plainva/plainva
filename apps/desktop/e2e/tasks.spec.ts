@@ -889,8 +889,8 @@ test('the planner: Today with Overdue on top, Upcoming by day, Inbox — and qui
   await expect(page.getByTestId('task-planner-section-overdue')).toContainText('Steuer');
   const today = page.getByTestId('task-planner-section-today');
   await expect(today).toContainText('Angebot');
-  // The clock follows the language: 14:00, or 02:00 PM in English.
-  await expect(today).toContainText(/14:00|02:00\sPM/);
+  // The clock follows the device, which the fixture pins to 24 hours.
+  await expect(today).toContainText('14:00');
   await expect(today).toContainText('Drucker einrichten');
   await expect(list).not.toContainText('Bericht');
   await expect(page.getByTestId('tasks-list-overdue')).toHaveText(/1 \+ 2/);
@@ -1532,7 +1532,7 @@ test('a checkbox gets a time from the date picker, and the picker offers its rem
 
   // Only the time is new on the line; every other mark stays where it stood.
   await expect.poll(file).toBe(`# Todo\n- [ ] Anruf Bank ⏫ 🔁 every week 📅 ${yesterday} 14:30 #geld\n`);
-  await expect(row).toContainText(/14:30|02:30\sPM/);
+  await expect(row).toContainText('14:30');
 
   // "No time": the switch off takes the time away again, cleanly.
   await row.getByTestId('task-planner-due').click();

@@ -20,7 +20,7 @@ import {
 } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { getMobileSettings } from "./mobileSettings";
-import { getPimCache } from "./pim/pimRuntime";
+import { getPimCache, isPimRuntimeAwaited } from "./pim/pimRuntime";
 import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
 
 /**
@@ -278,15 +278,16 @@ function buildNotification(reminder: PlannedReminder, index: number, id = notifi
 }
 
 /**
- * Cancels what is planned; `keepTasks` leaves the task reminders standing (their source did not load this run) and
- * answers their ids, which the new plan must not take: a reminder planned with the id of one that stands replaces it.
+ * Cancels what is planned, except the kinds in `keep`: their source did not load this run, so the run plans none of
+ * them and must not take them away either (a run cancels only what it sets again in the same go). Answers the ids of
+ * what stands, which the new plan must not take: a reminder planned with the id of one that stands replaces it.
  */
-async function clearPending(keepTasks = false): Promise<Set<number>> {
+async function clearPending(keep: ReadonlySet<"task" | "event"> = new Set()): Promise<Set<number>> {
   const pending = await LocalNotifications.getPending();
-  const isTask = (n: { extra?: unknown }) => (n.extra as { kind?: string } | undefined)?.kind === "task";
-  const notifications = keepTasks ? pending.notifications.filter((n) => !isTask(n)) : pending.notifications;
+  const kindOf = (n: { extra?: unknown }): "task" | "event" => ((n.extra as { kind?: string } | undefined)?.kind === "task" ? "task" : "event");
+  const notifications = pending.notifications.filter((n) => !keep.has(kindOf(n)));
   if (notifications.length > 0) await LocalNotifications.cancel({ notifications });
-  return new Set(keepTasks ? pending.notifications.filter(isTask).map((n) => n.id) : []);
+  return new Set(pending.notifications.filter((n) => keep.has(kindOf(n))).map((n) => n.id));
 }
 
 /**
@@ -311,6 +312,19 @@ export async function rescheduleReminders(): Promise<void> {
   } finally {
     running = false;
   }
+}
+
+/** A run kept the appointment reminders while the runtime was awaited (`runOnce`). */
+let eventsKeptWhileAwaited = false;
+
+/**
+ * The runtime that was awaited will not come (`pimRuntimeNotComing`): what a run kept for it goes in one more run,
+ * the one `main` ran first. Nothing kept, nothing to run.
+ */
+export async function rescheduleRemindersIfKept(): Promise<void> {
+  if (!eventsKeptWhileAwaited) return;
+  eventsKeptWhileAwaited = false;
+  await rescheduleReminders();
 }
 
 async function runOnce(): Promise<void> {
@@ -352,6 +366,13 @@ async function runOnce(): Promise<void> {
   const subjects: ReminderSubject[] = [];
 
   const cache = getPimCache();
+  // The account cache is not up yet, and the runtime of THIS vault is on its way (the app's start, a restart after an
+  // import; `isPimRuntimeAwaited`): the appointments planned before stand until a run that can read them — the
+  // runtime's own start runs one. After a vault was left, or in a vault that gets no runtime (no index, the calendar's
+  // part did not load), nothing is awaited, and a run without the cache clears them as `main` always did.
+  const eventsUnloaded = settings.remindEvents && !cache && isPimRuntimeAwaited();
+  // A run that planned or cleared them leaves nothing kept.
+  eventsKeptWhileAwaited = eventsUnloaded;
   if (settings.remindEvents && cache) {
     // An empty calendar list means ALL: a calendar added later then reminds by
     // default rather than falling silently through a list written before it
@@ -390,8 +411,9 @@ async function runOnce(): Promise<void> {
     else subjects.push(...checkboxes);
   }
 
-  const plan = planReminders(tasksUnloaded ? subjects.filter((subject) => subject.kind !== "task") : subjects, rule, { now, windowEndTs });
-  const standing = await clearPending(tasksUnloaded);
+  const keep = new Set<"task" | "event">([...(tasksUnloaded ? ["task" as const] : []), ...(eventsUnloaded ? ["event" as const] : [])]);
+  const plan = planReminders(subjects.filter((subject) => !keep.has(subject.kind ?? "event")), rule, { now, windowEndTs });
+  const standing = await clearPending(keep);
   if (plan.reminders.length > 0) {
     // The ids of the reminders that stand are not given again: what stands is never written over (review of B1b).
     let next = 0;

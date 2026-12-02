@@ -9,6 +9,7 @@ import { Button } from "./Button";
 import { cx } from "./cx";
 import { useFixedPopover } from "./useFixedPopover";
 import { ClickCatch } from "./ClickCatch";
+import { formatDate } from "../../lib/dateTimeFormat";
 
 /**
  * The date jump picker (plan "Kalender, Anker-Links, Dependabot", 2026-09-10,
@@ -144,7 +145,7 @@ export function DateJumpPicker({
   const currentMarks = loadedMarks?.cells === cells && loadedMarks.revision === marksRevision && loadedMarks.loader === loadMarkedDays ? loadedMarks : null;
   const visibleMarks = loadMarkedDays ? currentMarks?.days ?? undefined : markedDays;
   const weeks = showDays && showWeekNumbers && weekStart === 1 ? isoWeeksForCells(cells) : null;
-  const fullDate = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: "full" }), [lang]);
+  const fullDate = useMemo(() => ({ format: (d: Date) => formatDate(d, "full", { language: lang }) }), [lang]);
 
   // Roving tabindex: the arrow keys move the focus through the grid; once the
   // state has settled, the button that now carries tabindex 0 takes the focus.
@@ -317,7 +318,7 @@ function RowCells({
   markedDays?: ReadonlySet<string>;
   markedLabel?: string;
   inBand: (iso: string) => boolean;
-  fullDate: Intl.DateTimeFormat;
+  fullDate: { format(day: Date): string };
   testId: string;
   onPick: (iso: string) => void;
   onFocus: (iso: string) => void;

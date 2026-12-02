@@ -136,6 +136,12 @@ describe("the desktop watch of created events (issue 119)", () => {
     const followsLanguage = loads.filter((c) => c.args[1] && ts.isArrayLiteralExpression(c.args[1]) && c.args[1].elements.some((e) => today.dependsOn(e, "language")));
     expect(followsLanguage.length, `Today reloads its appointments when the language changes — ${loads.map((c) => c.where).join(", ") || today.where}`).toBe(loads.length);
     expect(loads.length).toBeGreaterThan(0);
+    // …and when the hour cycle changes (12/24 h, c1-o2): the times are
+    // labelled with the cycle the shared date hook hands out.
+    const cycles = today.bindings("useDateTimeFormat", "hourCycle");
+    expect(cycles.length, `Today takes the hour cycle from useDateTimeFormat — ${today.where}`).toBe(1);
+    const followsCycle = loads.filter((c) => c.args[1] && ts.isArrayLiteralExpression(c.args[1]) && c.args[1].elements.some((e) => today.dependsOn(e, cycles[0])));
+    expect(followsCycle.length, `Today reloads its appointments when the hour cycle changes — ${loads.map((c) => c.where).join(", ") || today.where}`).toBe(loads.length);
   });
 
   it("AppShell runs the hook with the vault, its runtime and the expansion it loads on demand", () => {

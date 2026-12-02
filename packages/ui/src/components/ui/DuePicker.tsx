@@ -10,6 +10,7 @@ import { Button } from "./Button";
 import { TextInput } from "./Field";
 import { Switch } from "./Switch";
 import { cx } from "./cx";
+import { formatDate } from "../../lib/dateTimeFormat";
 
 /**
  * "Change due date" (wishes 2026-10-24, E2): the date jump with a head and a
@@ -77,7 +78,7 @@ export function DuePicker({ day, time, checkboxReminders, todayKey, weekStart, o
   // Asked once, when the picker opens: a switch turned on here stays in view.
   const [remindersWereOff] = useState(() => checkboxReminders !== undefined && !checkboxReminders.on);
   const choices = useMemo(() => dueQuickChoices(todayKey, weekStart), [todayKey, weekStart]);
-  const weekday = useMemo(() => new Intl.DateTimeFormat(lang, { weekday: "short" }), [lang]);
+  const weekday = useMemo(() => ({ format: (d: Date) => formatDate(d, "weekday", { language: lang }) }), [lang]);
   // The row of the day the task carries now; where two stand for the same day (Today and This weekend on a Saturday), the first.
   const current = choices.find((choice) => choice.day === day)?.id;
 
