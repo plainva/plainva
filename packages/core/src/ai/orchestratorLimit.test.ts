@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { appendTurn, startConversation, type Conversation, type ToolResultPart } from "./conversation.js";
+import { appendTurn, openToolCalls, startConversation, type Conversation, type ToolCallPart, type ToolResultPart } from "./conversation.js";
 import type { AiEgress, EgressChunk } from "./egress.js";
 import { budgetNote, LIMIT_REACHED_NOTE, runAgent, type RunEvent, type RunInput, type ToolExecutor } from "./orchestrator.js";
-import { BUILTIN_ENDPOINTS, type HttpRequestSpec } from "./providers.js";
+import { BUILTIN_ENDPOINTS, buildRequest, type HttpRequestSpec } from "./providers.js";
+import { toolByName } from "./tools.js";
 
 /**
  * A run at its limit (`answerAtLimit`): one more request, whose calls never run, to answer from what was read; the
@@ -133,10 +134,32 @@ describe("a run at its tool-call limit (answerAtLimit)", () => {
     expect(result.conversation.turns.at(-1)!.parts).toEqual([{ type: "text", text: "What I found." }]);
     expect(events.some((e) => e.type === "tool_start" && e.call.id === "c9")).toBe(false);
     expect(events.some((e) => e.type === "model" && e.event.type === "tool_call" && e.event.call.id === "c9")).toBe(false);
+    // No call stays open in what is stored: the user's next message goes out valid in every codec.
+    const next = appendTurn(result.conversation, { role: "user", parts: [{ type: "text", text: "And then?" }], at });
+    expect(openToolCalls(result.conversation)).toEqual([]);
+    const calls = next.turns.flatMap((t) => t.parts.filter((p): p is ToolCallPart => p.type === "tool_call").map((p) => p.id));
+    const answered = next.turns.flatMap((t) => t.parts.filter((p): p is ToolResultPart => p.type === "tool_result").map((p) => p.callId));
+    expect([...answered].sort()).toEqual([...calls].sort());
+    const tools = next.tools.map((name) => toolByName(name)!);
+    for (const endpoint of BUILTIN_ENDPOINTS.filter((e) => ["anthropic", "openai", "gemini", "openrouter"].includes(e.id))) {
+      const spec = buildRequest(endpoint, { model: "m", conversation: next, tools, maxOutputTokens: 1000 });
+      expect(JSON.stringify(spec.body)).not.toContain('"c9"');
+      expect(JSON.stringify(spec.body)).toContain("And then?");
+    }
   });
 
-  it("ends as before where the last request fails or says nothing — and asks no third time", async () => {
-    for (const last of [failure, answer({ calls: [search(9)] })]) {
+  it("appends nothing where the last request only writes calls, and asks no third time", async () => {
+    const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), answer({ calls: [search(9)] }), answer({ text: "never asked" })]);
+    const { result } = await run(egress, { limits, answerAtLimit: true });
+    expect(result.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
+    expect(egress.specs).toHaveLength(2);
+    expect(result.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
+    expect(openToolCalls(result.conversation)).toEqual([]);
+    expect(ran).toHaveLength(2);
+  });
+
+  it("ends as before where the last request fails — and asks no third time", async () => {
+    for (const last of [failure]) {
       const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), last, answer({ text: "never asked" })]);
       const { result } = await run(egress, { limits, answerAtLimit: true });
       expect(result.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
@@ -163,10 +186,12 @@ describe("a run at its step limit (answerAtLimit)", () => {
 
   it("asks once more with the note in the request, keeps the answer and ends at the limit", async () => {
     const egress = recording([answer({ calls: [search(1)] }), answer({ calls: [search(2)] }), answer({ text: "From what I read: …" })]);
-    const { result } = await run(egress, { limits, answerAtLimit: true });
+    const { result, events } = await run(egress, { limits, answerAtLimit: true });
     expect(result.stop).toEqual({ kind: "limit", which: "maxSteps" });
     expect(egress.specs).toHaveLength(3);
     expect(lastWords(egress.specs[2]!)).toContain(LIMIT_REACHED_NOTE);
+    // Nor does any conversation the run hands out while it runs carry it.
+    expect(events.some((e) => e.type === "turn" && JSON.stringify(e.conversation).includes(LIMIT_REACHED_NOTE))).toBe(false);
     expect(result.conversation.turns.at(-1)!.parts).toEqual([{ type: "text", text: "From what I read: …" }]);
     // The note is the run's word to the model, sent and not stored: the user never wrote it.
     expect(JSON.stringify(result.conversation)).not.toContain(LIMIT_REACHED_NOTE);
