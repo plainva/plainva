@@ -38,6 +38,8 @@ import {
   NotebookPen,
   Mic,
   Languages,
+  // 0.9.1: a faster start.
+  Zap,
   // The fallback for a name with no branch. Sparkles is the AI's glyph in both
   // shells (0.9.0 names it), so the fallback is a plain circle that no
   // highlight uses and the icon test can recognise.
@@ -87,6 +89,7 @@ export const WhatsNewIcon: React.FC<{ name: WhatsNewIconName; size: number }> = 
     : name === 'mic' ? Mic
     : name === 'languages' ? Languages
     : name === 'sparkles' ? Sparkles
+    : name === 'zap' ? Zap
     : Circle;
   return <Glyph size={size} />;
 };

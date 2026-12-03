@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, ChevronDown, ChevronUp, MoreHorizontal, RefreshCw, X } from "lucide-react";
-import { Button, ICON, IconButton, MenuItem, MenuSeparator, MenuSurface, Segmented, SettingCard, groupQuarantine, isQuarantineGroupOpen, quarantineGroupActionIds, quarantineKindKey, quarantineReasonKeys, quarantineTextVars, relativeTimeLabel, toast, type QuarantineGroup } from "@plainva/ui";
+import { Button, ICON, IconButton, MenuItem, MenuSeparator, MenuSurface, Segmented, SettingCard, groupQuarantine, isQuarantineGroupOpen, quarantineGroupActionIds, quarantineKindKey, quarantineReasonKeys, quarantineTextVars, toast, type QuarantineGroup, formatRelative } from "@plainva/ui";
 import type { QuarantineRetryOutcome, WorkspaceLocalForkRecord, WorkspaceQuarantineRecord } from "@plainva/core/workspace";
 
 /**
@@ -46,7 +46,7 @@ export function QuarantineCard({ quarantine, localForks, busy, onRetry, onIgnore
   const openCount = groups.filter(isQuarantineGroupOpen).length;
   const shown = filter === "open" ? groups.filter(isQuarantineGroupOpen) : groups;
   const locale = i18n.language;
-  const when = (iso: string) => relativeTimeLabel(iso, locale);
+  const when = (iso: string) => formatRelative(iso, { language: locale });
 
   const toggleExpanded = (key: string) => setExpanded((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next; });
 

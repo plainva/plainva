@@ -78,6 +78,7 @@ function authorName(memberId: string, names: ReadonlyMap<string, string>): strin
 
 function defaultDate(iso: string): string {
   const date = new Date(iso);
+  // eslint-disable-next-line plainva/date-time-through-formatter -- the default date of a comment export: written into the exported file
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
 }
 

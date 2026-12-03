@@ -8,7 +8,7 @@ import { FolderPickerSheet } from "../components/FolderPickerSheet";
 import { QuarantineList } from "../components/QuarantineList";
 import type { WorkspaceLocalForkRecord, WorkspaceQuarantineRecord } from "@plainva/core/workspace";
 import { useLongPress } from "../lib/useLongPress";
-import { AreaBoundary, Banner, Button, errorText, GroupCard, ICON, IconButton, publicationStatusText, workspaceDeparture, dismissEncryptedRemote, encryptedRemoteDismissable, Segmented, QrImage, Row, RowList, SectionLabel, SettingField, TextInput, toast, InfoTip, SECURITY_AREA_GROUPS, type SecurityAreaGroup, reportingTo } from "@plainva/ui";
+import { AreaBoundary, Banner, Button, errorText, GroupCard, ICON, IconButton, publicationStatusText, workspaceDeparture, dismissEncryptedRemote, encryptedRemoteDismissable, Segmented, QrImage, Row, RowList, SectionLabel, SettingField, TextInput, toast, InfoTip, SECURITY_AREA_GROUPS, type SecurityAreaGroup, reportingTo, formatDateTime } from "@plainva/ui";
 import { decodeWorkspaceInvite, encodeWorkspaceInvite, listBrokenWorkspaceSlices, loadWorkspaceSliceObjects, type PersonalWorkspaceRuntime, type PublicationRecipient, type WorkspaceObjectStore, type WorkspacePublicationRecord, type WorkspaceRole } from "@plainva/core/workspace";
 import { useTranslation } from "react-i18next";
 import { useForeignLegacyComments, stepFailureSaid } from "@plainva/ui";
@@ -24,6 +24,7 @@ import { AppBar } from "../components/AppBar";
 import { ConflictCompareSheet } from "../components/ConflictCompareSheet";
 import { useLeaveGuard } from "../hooks/useLeaveGuard";
 import { mConfirm, mPrompt, mSelect } from "../services/mobileDialogs";
+import i18n from "@plainva/ui/i18n";
 
 /** File chooser with an app-styled trigger (Punkt 16.8 / F5): the raw
  *  <input type=file> shows browser chrome in the OS language; the button here
@@ -1248,7 +1249,7 @@ export function SecurityAreaScreen({ vault, onBack, onConnectCloud, onSetupWorks
             </div>
           </div>
           <p className="m-hint">{t("workspaceSecurity.pairingShareExplain", { defaultValue: "Send this code to the approver. Once they confirm it, this device joins and unlocks." })}</p>
-          <div className="m-codefield"><span className="m-codefield-label">{t("workspaceSecurity.joinExpires")}</span><code className="m-code">{new Date(request.expiresAt).toLocaleString()}</code></div>
+          <div className="m-codefield"><span className="m-codefield-label">{t("workspaceSecurity.joinExpires")}</span><code className="m-code">{formatDateTime(request.expiresAt, { language: i18n.language })}</code></div>
           {requestExpired && <Banner kind="warning" rounded>{t("workspaceSecurity.joinExpired")}</Banner>}
           <div className="m-codefield"><span className="m-codefield-label">{t("workspaceSecurity.pairingVerifyLabel", { defaultValue: "Confirm this matches the other device's screen" })}</span><code className="m-code">{request.fingerprint}</code></div>
           <GroupCard><RowList><Row

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { code as codeFacts } from "@plainva/ui/testing/sourceFacts";
 
 /**
  * Every deletion goes through the one place that knows its net (D1 of the
@@ -125,7 +126,10 @@ describe("every deletion goes through its net (D1)", () => {
       "apps/desktop/src/components/tasks/TaskDuplicatesNotice.tsx",
       "apps/desktop/src/services/pinboardDrafts.ts",
       "packages/ui/src/ai/aiVaultHost.ts",
-    ]) expect(asking(rel), rel).toMatch(/deleteWithNet\(/);
+    ]) {
+      const f = codeFacts(rel);
+      expect(f.calls("deleteWithNet"), `${rel} asks through deleteWithNet: a deletion a person asked for goes through the net rule, never straight to the chain — ${f.where}`).toBe(true);
+    }
     // Both comparisons: every exit of a conflict copy, through the same question.
     for (const rel of ["apps/desktop/src/components/CompareModal.tsx", "apps/mobile/src/components/ConflictCompareSheet.tsx"]) {
       const text = asking(rel);

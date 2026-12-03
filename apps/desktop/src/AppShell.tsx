@@ -3,7 +3,7 @@ import { useTabTransferSource, useTabTransferTarget } from "./hooks/useTabTransf
 import { COMPARISON_PREFIX } from "./services/comparisonWindow";
 import { PATH_RENAMED_EVENT, type FileMovedDetail } from "./services/fileMoved";
 const ComparisonWindow = deferredPart(() => import("./components/ComparisonWindow").then((m) => m.ComparisonWindow));
-import { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore, Fragment, type MouseEvent as ReactMouseEvent, type CSSProperties, Suspense } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useSyncExternalStore, Fragment, type MouseEvent as ReactMouseEvent, type CSSProperties, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { applyIndexChanges } from "./services/fileActions";
 import { onTrayJournal, onTrayNewTask } from "./services/background";
@@ -38,14 +38,16 @@ const loadSeriesExpansion = () => loadPart(() => import("./services/pim/seriesEx
 const MailView = deferredPart(() => import('./components/mail/MailView').then((m) => m.MailView));
 const CommentsOverview = deferredPart(() => import('./components/comments/CommentsOverview').then((m) => m.CommentsOverview));
 const JournalView = deferredPart(() => import('./components/journal/JournalView').then((m) => m.JournalView));
+const TodayView = deferredPart(() => import('./components/today/TodayView').then((m) => m.TodayView));
 const AiTabView = deferredPart(() => import('./components/ai/AiTabView').then((m) => m.AiTabView));
 const AiCompanion = deferredPart(() => import('./components/ai/AiCompanion').then((m) => m.AiCompanion));
 const McpPairing = deferredPart(() => import('./components/ai/McpPairing').then((m) => m.McpPairing));
 const McpPlanDialog = deferredPart(() => import('./components/ai/McpPlanDialog').then((m) => m.McpPlanDialog));
 const LearnDialogs = deferredPart(() => import('./components/ai/LearnDialogs').then((m) => m.LearnDialogs));
 const VaultFindReplaceModal = deferredPart(() => import('./components/VaultFindReplaceModal').then((m) => m.VaultFindReplaceModal));
+import { todayRequests } from './components/today/todayRequests';
 const JournalCaptureDialog = deferredPart(() => import('./components/journal/JournalCaptureDialog').then((m) => m.JournalCaptureDialog));
-import { GRAPH_TAB_PATH, TASKS_TAB_PATH, CALENDAR_TAB_PATH, MAIL_TAB_PATH, COMMENTS_TAB_PATH, JOURNAL_TAB_PATH, AI_TAB_PATH, isVirtualPath, tabAreaName } from "./components/graph/virtualPaths";
+import { GRAPH_TAB_PATH, TASKS_TAB_PATH, CALENDAR_TAB_PATH, MAIL_TAB_PATH, COMMENTS_TAB_PATH, JOURNAL_TAB_PATH, TODAY_TAB_PATH, AI_TAB_PATH, isVirtualPath, tabAreaName } from "./components/graph/virtualPaths";
 // The AI (performance plan L5): its host and its surfaces load once the AI was asked for, never with the start.
 const AiSelectionMenu = deferredPart(() => import("./components/ai/AiSelectionButton").then((m) => m.AiSelectionMenu));
 const DesktopAiHost = deferredPart(() => import("./components/ai/DesktopAiHost").then((m) => m.DesktopAiHost));
@@ -353,9 +355,9 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
   // The user's sidebar choice is global. Full-surface/non-note tabs temporarily
   // close it because their context panels have no useful active document; that
   // temporary state must not overwrite what comes back for the next note.
-  const tabKindOf = (p: string | null): "editor" | "base" | "graph" | "tasks" | "calendar" | "mail" | "comments" | "journal" | "ai" =>
-    p === GRAPH_TAB_PATH ? "graph" : p === TASKS_TAB_PATH ? "tasks" : p === CALENDAR_TAB_PATH ? "calendar" : p === MAIL_TAB_PATH ? "mail" : p === COMMENTS_TAB_PATH ? "comments" : p === JOURNAL_TAB_PATH ? "journal" : p === AI_TAB_PATH ? "ai" : p?.toLowerCase().endsWith(".base") ? "base" : "editor";
-  const rightCollapsedFor = (kind: "editor" | "base" | "graph" | "tasks" | "calendar" | "mail" | "comments" | "journal" | "ai"): boolean => {
+  const tabKindOf = (p: string | null): "editor" | "base" | "graph" | "tasks" | "calendar" | "mail" | "comments" | "journal" | "today" | "ai" =>
+    p === GRAPH_TAB_PATH ? "graph" : p === TASKS_TAB_PATH ? "tasks" : p === CALENDAR_TAB_PATH ? "calendar" : p === MAIL_TAB_PATH ? "mail" : p === COMMENTS_TAB_PATH ? "comments" : p === JOURNAL_TAB_PATH ? "journal" : p === TODAY_TAB_PATH ? "today" : p === AI_TAB_PATH ? "ai" : p?.toLowerCase().endsWith(".base") ? "base" : "editor";
+  const rightCollapsedFor = (kind: "editor" | "base" | "graph" | "tasks" | "calendar" | "mail" | "comments" | "journal" | "today" | "ai"): boolean => {
     if (kind !== "editor") return true;
     return localStorage.getItem(windowStateKey("plainva-right-sidebar-collapsed")) === "1";
   };
@@ -587,9 +589,11 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
    * forward, and only otherwise does a tab open here. Without this the ribbon
    * would quietly build a second calendar next to the one on screen.
    */
-  const openView = useStableHandler((path: string) => {
+  // `then` runs once this window shows the view — after the question, when one was asked; `onKeep` instead when the
+  // person keeps what leaving would have taken, or another window shows the view (c5 review, round 3, rule 4).
+  const openView = useStableHandler((path: string, then?: () => void, onKeep?: () => void) => {
     if (!vaultPath) {
-      focusOrOpenVirtual(path);
+      focusOrOpenVirtual(path, then, onKeep);
       return;
     }
     // A client cannot read the registry, so it asks. Since the loosening of
@@ -597,17 +601,18 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
     // calendar and mail may exist more than once — but the question still has
     // to be asked: the owner is the one that knows.
     if (capabilities.routeOpen) {
-      capabilities.routeOpen(path, () => focusOrOpenVirtual(path));
+      capabilities.routeOpen(path, () => focusOrOpenVirtual(path, then, onKeep), { onElsewhere: onKeep });
       return;
     }
     void (async () => {
       try {
         const result = await openOrFocusContent({ vaultPath, path });
-        if (result.where !== "focused") focusOrOpenVirtual(path);
+        if (result.where !== "focused") focusOrOpenVirtual(path, then, onKeep);
+        else onKeep?.();
       } catch (e) {
         // No window registry (browser/test): the tab is the honest fallback.
         console.warn("[App] could not route the view request", e);
-        focusOrOpenVirtual(path);
+        focusOrOpenVirtual(path, then, onKeep);
       }
     })();
   });
@@ -1299,22 +1304,23 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
         ? window.dispatchEvent(new CustomEvent("plainva-new-item", { detail: { kind, ...opts } }))
         : requestNewItem(kind),
     openDailyNote: openTodayDailyNote,
-    newEvent: cloudServices.calendar ? () => { openView(CALENDAR_TAB_PATH); requestNew("event"); } : undefined,
-    newTask: () => { openView(TASKS_TAB_PATH); requestNew("task"); },
+    newEvent: cloudServices.calendar ? () => { openView(CALENDAR_TAB_PATH, () => requestNew("event")); } : undefined,
+    newTask: () => { openView(TASKS_TAB_PATH, () => requestNew("task")); },
     newJournalEntry: () => setJournalCapture({ text: "" }),
   });
 
   // "New task" in the tray menu (plan Aufgaben-Oberflaeche, B6): the backend has
   // already brought the window up; this opens the tasks view with the capture
   // field focused — the same request the ribbon and the palette make.
-  const trayNewTask = useStableHandler(() => { openView(TASKS_TAB_PATH); requestNew("task"); });
-  // The capture has two kinds. A task is made where tasks live: the tasks view
-  // takes what was typed, and a sentence says why the view changed.
-  const handoverToTasks = useStableHandler((text: string) => {
-    openView(TASKS_TAB_PATH);
-    requestNew("task", text);
-    toast.info(t("journal.handoverTask"));
-  });
+  const trayNewTask = useStableHandler(() => { openView(TASKS_TAB_PATH, () => requestNew("task")); });
+  // The capture has two kinds. A task is made where tasks live: the tasks view takes what was typed, and a sentence
+  // says why the view changed. The Today view (plan C5) opens an appointment where its preview and editor live — the
+  // calendar, on its day — and "New event" there on its day. One definition for both windows (todayRequests): each
+  // request is parked once the switch is decided (c5 review, round 3, rule 4).
+  const today = useMemo(() => todayRequests((path, then, onKeep) => openView(path, then, onKeep), () => toast.info(t("journal.handoverTask"))), [openView, t]);
+  const handoverToTasks = today.handoverTask;
+  const openCalendarEvent = today.openEvent;
+  const newEventOnDay = today.newEventOnDay;
   // "Journal entry" next to it (plan Journal, J4) opens the capture dialog.
   const trayJournal = useStableHandler(() => setJournalCapture((open) => open ?? { text: "" }));
   useEffect(() => {
@@ -1408,6 +1414,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
       openMail: () => openView(MAIL_TAB_PATH),
       openComments: () => openView(COMMENTS_TAB_PATH),
       openJournal: () => openView(JOURNAL_TAB_PATH),
+      openToday: () => openView(TODAY_TAB_PATH),
       openAi: ai.enabled ? ai.openCompanion : undefined,
       runAiSkill: ai.enabled ? ai.runSkill : undefined,
       aiSkills: ai.enabled ? ai.skills : undefined,
@@ -1598,6 +1605,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
         onOpenMail={cloudServices.mail ? () => openView(MAIL_TAB_PATH) : undefined}
         onOpenComments={() => openView(COMMENTS_TAB_PATH)}
         onOpenJournal={() => openView(JOURNAL_TAB_PATH)}
+        onOpenToday={() => openView(TODAY_TAB_PATH)}
         onOpenAi={ai.enabled ? ai.openCompanion : undefined}
         aiWaiting={aiWaiting}
         aiAttention={aiAttention}
@@ -1946,6 +1954,18 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
                           onHandoverTask={handoverToTasks}
                         />
                       </Suspense>
+                    ) : path === TODAY_TAB_PATH ? (
+                      <Suspense fallback={<div style={{ padding: "2rem", color: "var(--text-muted)" }}>{t("splash.initializing", "Lade...")}</div>}>
+                        <TodayView
+                          onOpenPath={(p, newTab) => openTab(i, p, newTab ?? false)}
+                          onOpenInSplit={(p) => openInOtherPane(i, p)}
+                          onOpenDaily={(d) => void handleOpenDailyNote(d)}
+                          onOpenEvent={openCalendarEvent}
+                          onOpenJournal={() => openView(JOURNAL_TAB_PATH)}
+                          onNewEvent={cloudServices.calendar ? newEventOnDay : undefined}
+                          onHandoverTask={handoverToTasks}
+                        />
+                      </Suspense>
                     ) : path === AI_TAB_PATH ? (
                       <Suspense fallback={<div style={{ padding: "2rem", color: "var(--text-muted)" }}>{t("splash.initializing", "Lade...")}</div>}>
                         <AiTabView
@@ -2088,10 +2108,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
           onOpenPath={openInFocusedPane}
           onOpenPathInSplit={(path) => openPathInSplit(path, "vertical")}
           onSelectDate={handleOpenDailyNote}
-          onOpenCalendarDay={(dayKey) => {
-            requestCalendarDay(dayKey);
-            openView(CALENDAR_TAB_PATH);
-          }}
+          onOpenCalendarDay={(dayKey) => openView(CALENDAR_TAB_PATH, () => requestCalendarDay(dayKey))}
           onOpenJournal={() => openView(JOURNAL_TAB_PATH)}
           onCaptureJournal={(date) => setJournalCapture({ text: "", date: date ?? undefined })}
           loadMarkedDates={loadMarkedDates}
@@ -2220,7 +2237,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
               initialText={journalCapture.text}
               date={journalCapture.date}
               onClose={() => setJournalCapture(null)}
-              onHandoverTask={(text) => { setJournalCapture(null); handoverToTasks(text); }}
+              onHandoverTask={(text) => { setJournalCapture(null); handoverToTasks(text, { kept: () => setJournalCapture({ text }) }); }}
             />
             </AreaBoundary>
           </Suspense>

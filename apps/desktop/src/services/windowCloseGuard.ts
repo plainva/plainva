@@ -101,14 +101,7 @@ async function closeThisWindow(): Promise<void> {
  * gets the answer the person is already giving, not a dialog of its own.
  */
 function putQuestions(): Promise<boolean> {
-  round ??= (async () => {
-    for (const question of [...held]) {
-      // Sent, filed or closed while an earlier question stood: nothing to ask.
-      if (!held.has(question)) continue;
-      if (!(await question())) return false;
-    }
-    return true;
-  })().finally(() => {
+  round ??= askEach([...held]).finally(() => {
     round = null;
   });
   return round;
@@ -188,9 +181,23 @@ export function holdsWorkAt(paths: readonly string[]): boolean {
  * the person discarded it); false = cancel, leave everything as it is.
  */
 export async function askHeldWorkAt(paths: readonly string[]): Promise<boolean> {
-  for (const question of questionsAt(paths)) {
+  return askEach(questionsAt(paths));
+}
+
+/**
+ * Asks the questions one after another — but one question per tab (c5 review, round 3, M-6): the work held for one
+ * path (the Today tab's line and an edited entry in it) is one thing to lose, so "Discard" for the first answers for
+ * all of that path. True = the work may go; false = cancel.
+ */
+async function askEach(questions: readonly CloseQuestion[]): Promise<boolean> {
+  const answered = new Set<string>();
+  for (const question of questions) {
+    // Sent, filed or closed while an earlier question stood: nothing to ask.
     if (!held.has(question)) continue;
+    const path = heldPaths.get(question);
+    if (path !== undefined && answered.has(path)) continue;
     if (!(await question())) return false;
+    if (path !== undefined) answered.add(path);
   }
   return true;
 }

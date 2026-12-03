@@ -92,6 +92,12 @@ describe("propertyModel.formatDateValue", () => {
     expect(out).toContain("21");
     expect(out).toContain("45");
   });
+  it("shows the default form as numbers, the long form spelled out, each with the device's clock (interface plan O2)", () => {
+    expect(formatDateValue("2026-11-09T14:05", true, "de", "default")).toBe("09.11.2026, 14:05");
+    expect(formatDateValue("2026-11-09T14:05", true, "en", "default")).toBe("11/09/2026, 14:05");
+    expect(formatDateValue("2026-11-09", false, "de", "default")).toBe("09.11.2026");
+    expect(formatDateValue("2026-11-09T14:05", true, "de", "long")).toBe("Mo., 9. November 2026 um 14:05");
+  });
   it("returns the raw input when unparseable and empty for empty", () => {
     expect(formatDateValue("not-a-date", false, "de-DE")).toBe("not-a-date");
     expect(formatDateValue("", false, "de-DE")).toBe("");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import ts from "typescript";
+import { code } from "@plainva/ui/testing/sourceFacts";
 import { findDuplicateTaskNotes, removableTaskCopies } from "@plainva/ui";
 import type { TaskAnchorRecord } from "@plainva/core";
 
@@ -103,20 +103,45 @@ describe("both shells clear copies the same way", () => {
   // The rule is one hook; what the shells own is the DELETE they hand it. It
   // must be the plain note delete (snapshot, index, sync queue) — the task
   // deletion orders exist to make the provider's task follow, and a copy is
-  // not the task. Guarded at the source, for both shells; both put the
+  // not the task. Guarded at the syntax tree, for both shells; both put the
   // question "Delete without a backup?" where no net is there (D1),
   // once for the whole clean-up (A12): the delete takes the batch's answer.
   const shells = [
-    { file: join(__dirname, "components/tasks/TaskDuplicatesNotice.tsx"), plainDelete: /deleteWithNet\(vaultAdapter!, path, false, undefined, ask\)/ },
-    { file: join(__dirname, "../../mobile/src/screens/TasksScreen.tsx"), plainDelete: /vaultOps\.remove\(vault, path, \{ confirmed: true \}, ask\)/ },
+    { file: "apps/desktop/src/components/tasks/TaskDuplicatesNotice.tsx", plainDelete: "deleteWithNet", askAt: 4, flag: [2, "false"] as const },
+    { file: "apps/mobile/src/screens/TasksScreen.tsx", plainDelete: "vaultOps.remove", askAt: 3, flag: undefined },
   ];
-  for (const { file, plainDelete } of shells) {
-    it(`${basename(file)} drives the shared hook with a plain note delete`, () => {
-      const source = readFileSync(file, "utf8");
-      const hook = source.slice(source.indexOf("useTaskDuplicates({"));
-      const call = hook.slice(0, hook.indexOf("});"));
-      expect(call).toMatch(plainDelete);
-      expect(call).not.toMatch(/queueTaskDeletion|taskDeletion|cascade/i);
+  for (const { file, plainDelete, askAt, flag } of shells) {
+    it(`${file.split("/").slice(-1)[0]} drives the shared hook with a plain note delete`, () => {
+      const f = code(file);
+      const hooks = f.callsOf("useTaskDuplicates");
+      expect(hooks.length, `${file} runs the shared hook — ${f.where}`).toBe(1);
+      const hook = hooks[0].inside();
+      // The handler the shell owns: the hook's deleteNote, and what it calls.
+      const [deleteNote] = hook.propertiesOf("deleteNote");
+      expect(deleteNote, `${file} hands the hook a deleteNote — ${hooks[0].where}`).toBeDefined();
+      const fn = deleteNote.value;
+      expect(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn), `deleteNote is a function — ${deleteNote.where}`).toBe(true);
+      const params = (fn as ts.ArrowFunction).parameters.map((p) => (ts.isIdentifier(p.name) ? p.name.text : ""));
+      const calls = deleteNote.inside().callsOf(plainDelete);
+      expect(calls.length, `deleteNote is the plain note delete (${plainDelete}) — ${deleteNote.where}`).toBe(1);
+      const [call] = calls;
+      expect(call.args[askAt] && ts.isIdentifier(call.args[askAt]) ? (call.args[askAt] as ts.Identifier).text : undefined, `the delete takes the batch's answer (the hook's second argument) — ${call.where}`).toBe(params[1]);
+      if (flag) expect(call.argsMatch(...Array.from({ length: flag[0] }, () => undefined), flag[1]), `the plain delete does not cascade to the provider — ${call.where}`).toBe(true);
+      else expect(call.inside().property("confirmed", "true"), `the plain delete is confirmed by the hook's question — ${call.where}`).toBe(true);
+      // No task deletion order anywhere in the hook's wiring.
+      const names = identifiersOf(hook);
+      expect(names.filter((n) => /queueTaskDeletion|taskDeletion|cascade/i.test(n)), `the copies are cleared without any task deletion order — ${hooks[0].where}`).toEqual([]);
     });
   }
 });
+
+/** The names of every identifier in the facts' nodes. */
+function identifiersOf(f: ReturnType<typeof code>): string[] {
+  const out: string[] = [];
+  const visit = (n: ts.Node) => {
+    if (ts.isIdentifier(n)) out.push(n.text);
+    ts.forEachChild(n, visit);
+  };
+  for (const r of f.roots) visit(r.node);
+  return out;
+}

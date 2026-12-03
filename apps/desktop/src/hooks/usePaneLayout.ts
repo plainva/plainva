@@ -441,11 +441,11 @@ export function usePaneLayout({ vaultPath, validatePath, onOpenPath, onRequestPi
    * the same turn. Deleting or renaming a note closes without asking
    * (`closeTabsByPrefix`): the file is gone, there is nothing to stay with.
    */
-  const change = useCallback((transform: (prev: Layout) => Layout, onCommit?: () => void) => {
+  const change = useCallback((transform: (prev: Layout) => Layout, onCommit?: () => void, onKeep?: () => void) => {
     const go = () => { onCommit?.(); setLayout(transform); };
     const lost = lostPaths(layoutRef.current, transform(layoutRef.current));
     if (!holdsWorkAt(lost)) { go(); return; }
-    void askHeldWorkAt(lost).then((leave) => { if (leave) go(); });
+    void askHeldWorkAt(lost).then((leave) => { if (leave) go(); else onKeep?.(); });
   }, []);
 
   /**
@@ -512,13 +512,16 @@ export function usePaneLayout({ vaultPath, validatePath, onOpenPath, onRequestPi
   }, [vaultPath, layoutScope, layout, splitRatio]);
 
   // Open a path in a SPECIFIC pane (used by each pane's own editor/links) and focus it.
-  const openTab = useCallback((paneIndex: number, path: string, newTab: boolean) => {
+  // `then` runs once the change is decided — after the question, when one was asked; never on "keep" (c5 review,
+  // round 3, rule 4: a request to the opened view is parked only for a switch that happens).
+  // `onKeep` runs when the person keeps what the change would have taken ("keep writing").
+  const openTab = useCallback((paneIndex: number, path: string, newTab: boolean, then?: () => void, onKeep?: () => void) => {
     if (handedToTheSystem(path)) return;
     const here = () => change((prev) => ({
       ...prev,
       activePaneIndex: paneIndex,
       panes: prev.panes.map((p, i) => (i === paneIndex ? openInPane(p, path, newTab) : p)),
-    }), () => notifyOpen(path));
+    }), () => { notifyOpen(path); then?.(); }, onKeep);
     if (routedToAnotherWindow(path, here)) return;
     here();
   }, [change]);
@@ -546,8 +549,8 @@ export function usePaneLayout({ vaultPath, validatePath, onOpenPath, onRequestPi
     change(previous => adoptTabInLayout(previous, tab), () => notifyOpen(tab.history[tab.historyIndex]));
   }, [change]);
 
-  const focusOrOpenVirtual = useCallback((path: string) => {
-    change((prev) => focusOrOpenVirtualInLayout(prev, path), () => notifyOpen(path));
+  const focusOrOpenVirtual = useCallback((path: string, then?: () => void, onKeep?: () => void) => {
+    change((prev) => focusOrOpenVirtualInLayout(prev, path), () => { notifyOpen(path); then?.(); }, onKeep);
   }, [change]);
 
   // Open a path in the pane NEXT TO `fromPane` (Base-UX2 P5: Ctrl+click on a

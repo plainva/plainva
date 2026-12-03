@@ -2,10 +2,8 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { MailPlainText } from "@plainva/ui/mail";
+import { styles } from "@plainva/ui/testing/sourceFacts";
 
 /**
  * A plain-text mail reads in one font on both shells. The desktop's body
@@ -16,13 +14,9 @@ import { MailPlainText } from "@plainva/ui/mail";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
-/** The declarations of one rule, by its selector as written. */
-const rule = (css: string, selector: string) => {
-  const at = css.indexOf(`${selector} {`);
-  return at < 0 ? null : css.slice(at, css.indexOf("}", at));
-};
+const UI_CSS = "packages/ui/src/styles/ui.css";
+const MOBILE_CSS = "apps/mobile/src/mobile.css";
+const MAIL_CSS = "apps/desktop/src/components/mail/mail.css";
 
 describe("the look of a plain-text mail", () => {
   it("is the component's: it always carries the shared class", () => {
@@ -36,8 +30,20 @@ describe("the look of a plain-text mail", () => {
   });
 
   it("sets the content font once, for both shells, and neither shell sets a font of its own", () => {
-    expect(rule(read("packages/ui/src/styles/ui.css"), ".pv-mailtext")).toContain("font-family: var(--font-content)");
-    expect(rule(read("apps/mobile/src/mobile.css"), ".m-mailtext")).not.toMatch(/font-family|font-size|white-space/);
-    expect(read("apps/desktop/src/components/mail/mail.css")).not.toContain(".pv-mail-text");
+    // The component's own rule: the content font, whatever order or spelling the stylesheet gives it.
+    const shared = styles(UI_CSS);
+    const at = shared.rulesFor(".pv-mailtext", null)[0];
+    expect(shared.decl(".pv-mailtext", "font-family", null), `the shared rule sets the content font once, in ${UI_CSS}${at ? `:${at.line}` : ""}`).toBe("var(--font-content)");
+    // The phone's class only places the text: no font, size or wrapping of its own, in any rule of that class
+    // (a `font` shorthand counts as a font-family).
+    const phone = styles(MOBILE_CSS);
+    const own = phone.rulesFor(".m-mailtext", null);
+    expect(own.length, `${MOBILE_CSS} no longer has a .m-mailtext rule: the class only places the text and must stay`).toBeGreaterThan(0);
+    for (const prop of ["font-family", "font-size", "white-space"]) {
+      expect(phone.decl(".m-mailtext", prop, null), `the phone's .m-mailtext must not set ${prop} (${own.map((r) => `${MOBILE_CSS}:${r.line}`).join(", ") || "no rule"})`).toBeUndefined();
+    }
+    // The desktop has no second class for the same body.
+    const second = styles(MAIL_CSS).rules.filter((r) => r.selectors.some((s) => /\.pv-mail-text(?![\w-])/.test(s)));
+    expect(second.map((r) => `${MAIL_CSS}:${r.line}`), "the desktop mail stylesheet must not style a second plain-text class").toEqual([]);
   });
 });

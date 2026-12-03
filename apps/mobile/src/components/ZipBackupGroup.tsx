@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Archive, ChevronRight, Layers, Play } from "lucide-react";
-import { Banner, Button, choicesWith, GroupCard, ICON, InfoTip, Row, RowList, SectionLabel, Switch, ZIP_KEEP_CHOICES } from "@plainva/ui";
+import { Banner, Button, choicesWith, GroupCard, ICON, InfoTip, Row, RowList, SectionLabel, Switch, ZIP_KEEP_CHOICES, formatDate } from "@plainva/ui";
 import { mSelect } from "../services/mobileDialogs";
 import { applyVaultSettings } from "../services/mobileSettings";
 import { BACKUP_STATE_EVENT, backupFolderFor, backupState, backupVaultNow, dismissUnreadableBackups, listBackups, loadBackupAttempt } from "../services/vaultBackup";
 import type { BackupListing } from "../services/backupListing";
 import { getVaultEntry } from "../services/vaultRegistry";
 import type { MobileVault } from "../services/vaultService";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * The scheduled ZIP archive (S36), in Backup & versioning since the settings
@@ -94,7 +95,7 @@ export function ZipBackupGroup({ vault }: { vault: MobileVault }) {
                     zipLast
                       ? t("mobile.backupZipOn", {
                           count: archives?.archives.length ?? 0,
-                          when: new Date(zipLast).toLocaleDateString(),
+                          when: formatDate(zipLast, "medium", { language: i18n.language }),
                         })
                       : t("mobile.backupZipNever"),
                   ].join(" · ")

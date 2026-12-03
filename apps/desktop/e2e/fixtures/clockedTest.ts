@@ -13,7 +13,7 @@
  * `test.use({ testClock: "real" })` and why.
  */
 import { test as base, type BrowserContext } from "@playwright/test";
-import { TEST_NOW_MS, installPageDate, realDateNow, releasePageDate } from "../../../../scripts/test-clock.mjs";
+import { TEST_HOUR_CYCLE, TEST_NOW_MS, installPageDate, pinDefaultHourCycle, realDateNow, releasePageDate } from "../../../../scripts/test-clock.mjs";
 import { installTauriTransactionCommands } from "./tauriTransactions";
 
 export * from "@playwright/test";
@@ -45,12 +45,16 @@ function handOverOnFirstClockCall(context: BrowserContext): void {
   }
 }
 
-export const test = base.extend<{ testClock: "fixed" | "real"; installTestClock: void }>({
+export const test = base.extend<{ testClock: "fixed" | "real"; deviceHourCycle: "h12" | "h23"; installTestClock: void }>({
   testClock: ["fixed", { option: true }],
+  // The device's 12/24-hour setting where no native side answers (interface plan O2): 24 hours unless a spec says 12.
+  deviceHourCycle: [TEST_HOUR_CYCLE, { option: true }],
   installTestClock: [
-    async ({ context, testClock }, use) => {
+    async ({ context, testClock, deviceHourCycle }, use) => {
       // The desktop's transaction commands, handed on to the spec's stand-in of the SQL plugin (R1).
       await context.addInitScript(installTauriTransactionCommands);
+      // The device's 12/24-hour setting where no native side answers: pinned like the zone (test-clock.mjs).
+      await context.addInitScript(pinDefaultHourCycle, deviceHourCycle);
       if (testClock === "real") {
         anchor = null;
         await use();

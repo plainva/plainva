@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  setDeviceClock,
   boundaryLabel,
   calendarDay,
   clampBoundary,
@@ -75,9 +76,19 @@ describe("journalDay", () => {
 
 describe("boundaryLabel", () => {
   it("reads as a clock", () => {
-    expect(boundaryLabel(0)).toBe("00:00");
-    expect(boundaryLabel(4 * 60)).toBe("04:00");
-    expect(boundaryLabel(150)).toBe("02:30");
+    expect(boundaryLabel(0, "de")).toBe("00:00");
+    expect(boundaryLabel(4 * 60, "en")).toBe("04:00");
+    expect(boundaryLabel(150, "de")).toBe("02:30");
+  });
+
+  it("follows the device's clock, not a fixed 24 hours (interface plan O2)", () => {
+    try {
+      setDeviceClock({ hourCycle: "h12" });
+      expect(boundaryLabel(90, "en")).toMatch(/^1:30\sAM$/);
+      expect(boundaryLabel(0, "de")).toMatch(/^12:00\sAM$/);
+    } finally {
+      setDeviceClock(null);
+    }
   });
 
   it("offers midnight and every half hour to six", () => {

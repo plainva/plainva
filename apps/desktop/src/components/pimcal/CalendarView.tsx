@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { refusalReason, reportingTo, unconfirmedEndpointOf } from "@plainva/ui";
+import { refusalReason, reportingTo, unconfirmedEndpointOf, formatDate, formatDayKey, weekdayShortNames } from "@plainva/ui";
 import { newWriteAction, withWriteAttempt } from "../../services/pim/remotePimTarget";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl as openUrl } from "../../services/openExternal";
@@ -8,7 +8,7 @@ import { buildInviteIcs } from "@plainva/ui/mail";
 import { utf8ToBase64 } from "@plainva/ui/mail";
 import { listMailAccounts, pickDefaultMailAccount } from "@plainva/ui/mail";
 import { loadDefaultMailAccount } from "../../services/mail/defaultMailAccount";
-import { createChange, errorText, eventWriteRefusalText, formCreateTries, etagStamp, formatClockTime, formatMinuteRange, seriesDeleteSubject, applyEventChanges, chunkWeeks, describeEventChanges, buildContiguousDays, buildMonthCells, buildWeekCells, Button, createCalendarEvent, isPendingEventUid, pendingEventRow, pendingEventWrites, showWrittenEvents, useShownEvents, writeEventOptimistically, DateJumpPicker, DateJumpPopover, DateJumpTrigger, draftToRow, dayRangeLabel, isoWeekLabel, isoWeeksForCells, useShowWeekNumbers, weekNumbersShown, WeekNumbersToggle, layoutSpanningEvents, EmptyState, ICON, IconButton, markdownToHtml, minutesToHHMM, Segmented, startOfMonth, toast, useWeekStartDay, writeNoteProperty, loadBaseOverlay, overlayCandidates, overlayKey, type OverlayCandidate, type OverlayEntry, logDiagnostic } from "@plainva/ui";
+import { createChange, errorText, eventWriteRefusalText, formCreateTries, etagStamp, formatTime, formatMinuteRange, seriesDeleteSubject, applyEventChanges, chunkWeeks, describeEventChanges, buildContiguousDays, buildMonthCells, buildWeekCells, Button, createCalendarEvent, isPendingEventUid, pendingEventRow, pendingEventWrites, showWrittenEvents, useShownEvents, writeEventOptimistically, DateJumpPicker, DateJumpPopover, DateJumpTrigger, draftToRow, dayRangeLabel, isoWeekLabel, isoWeeksForCells, useShowWeekNumbers, weekNumbersShown, WeekNumbersToggle, layoutSpanningEvents, EmptyState, ICON, IconButton, markdownToHtml, minutesToHHMM, Segmented, startOfMonth, toast, useWeekStartDay, writeNoteProperty, loadBaseOverlay, overlayCandidates, overlayKey, type OverlayCandidate, type OverlayEntry, logDiagnostic } from "@plainva/ui";
 import { expandEventDraft, PimConflictError, newPimCreateUid, parseRRule, uniqueBlockRefs, type PimAccountRow, type PimEventRow, type PimCalendar, type PimEventCreate, type PimEventDraft, type PimSyncProblem } from "@plainva/core";
 import {
   blockLinkKey,
@@ -41,7 +41,7 @@ import { compareDueTasks, loadTaskOverlay, type DueTask } from "../../services/p
 import { tickNoteTask, toggleTaskDone } from "../../services/taskCompletion";
 import type { TaskCompletionModel } from "../../services/taskDatabase";
 import { usePageWheel } from "./pageWheel";
-import { calendarDay, consumePendingNew, checkboxJumpTerm, setPendingSearchJump, TaskStateIcon, CALENDAR_GOTO_EVENT, consumeEventSeed, consumePendingCalendarDay, eventFormFromSeed } from "@plainva/ui";
+import { addLocalDays, localDayEnd, calendarDay, consumePendingNew, checkboxJumpTerm, setPendingSearchJump, TaskStateIcon, consumeEventSeed, eventFormFromSeed, takePendingNewEventDay, useCalendarPreviewRequest } from "@plainva/ui";
 import { isAuthorizationFailure, runCalendarBlocks } from "../../services/pim/blockCalendars";
 import { eventColorVars, eventStateClass, eventStateLabelKey, eventVisualState } from "@plainva/ui";
 import { applyIndexChanges } from "../../services/fileActions";
@@ -84,8 +84,6 @@ import { QuickCreatePopover, type QuickCreateValues } from "./QuickCreatePopover
 /** One month-grid bar lane: the bar itself plus the gap under it. */
 const MONTH_BAR_H = 18;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 interface CalendarViewProps {
   onOpenPath: (path: string, newTab?: boolean) => void;
   /** Whether this pane is the focused one — only then does the calendar publish
@@ -102,7 +100,6 @@ const VIEW_MODE_KEY = "plainva-calendar-view";
 
 type CalViewMode = "day" | "3day" | "week" | "month" | "agenda";
 const ALL_VIEW_MODES: CalViewMode[] = ["day", "3day", "week", "month", "agenda"];
-const DAY_MS_LOCAL = 24 * 60 * 60 * 1000;
 const AGENDA_DAYS = 60;
 
 /* draftToRow / sameEventRef live in @plainva/ui since S24 — both shells write
@@ -233,19 +230,19 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
     // selected week, the month grid, or the rolling agenda range (today .. +60d).
     if (viewMode === "day" || viewMode === "3day") {
       const dd = buildContiguousDays(selectedDate, viewMode === "3day" ? 3 : 1);
-      return { cells: [] as Date[], gridDays: dd, rangeStartTs: dd[0].getTime(), rangeEndTs: dd[dd.length - 1].getTime() + DAY_MS };
+      return { cells: [] as Date[], gridDays: dd, rangeStartTs: dd[0].getTime(), rangeEndTs: localDayEnd(dd[dd.length - 1]) };
     }
     if (viewMode === "week") {
       const wk = buildWeekCells(selectedDate, weekStartDay);
-      return { cells: [] as Date[], gridDays: wk, rangeStartTs: wk[0].getTime(), rangeEndTs: wk[6].getTime() + DAY_MS };
+      return { cells: [] as Date[], gridDays: wk, rangeStartTs: wk[0].getTime(), rangeEndTs: localDayEnd(wk[6]) };
     }
     if (viewMode === "agenda") {
       const today = new Date();
       const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-      return { cells: [] as Date[], gridDays: [] as Date[], rangeStartTs: start.getTime(), rangeEndTs: start.getTime() + AGENDA_DAYS * DAY_MS_LOCAL };
+      return { cells: [] as Date[], gridDays: [] as Date[], rangeStartTs: start.getTime(), rangeEndTs: addLocalDays(start, AGENDA_DAYS).getTime() };
     }
     const grid = buildMonthCells(viewDate, weekStartDay);
-    return { cells: grid, gridDays: [] as Date[], rangeStartTs: grid[0].getTime(), rangeEndTs: grid[grid.length - 1].getTime() + DAY_MS };
+    return { cells: grid, gridDays: [] as Date[], rangeStartTs: grid[0].getTime(), rangeEndTs: localDayEnd(grid[grid.length - 1]) };
   }, [viewMode, viewDate, selectedDate, weekStartDay]);
   // A new series is drawn by its occurrences in this window until a sync lists
   // it, and a hidden calendar draws nothing from the overlay either (issue 119).
@@ -272,12 +269,6 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
     const [y, m] = key.split("-").map(Number);
     setViewDate(new Date(y, (m ?? 1) - 1, 1));
   }, []);
-  useEffect(() => {
-    applyDay(consumePendingCalendarDay());
-    const onGoto = (e: Event) => applyDay((e as CustomEvent).detail?.dayKey);
-    window.addEventListener(CALENDAR_GOTO_EVENT, onGoto);
-    return () => window.removeEventListener(CALENDAR_GOTO_EVENT, onGoto);
-  }, [applyDay]);
 
   // Cache re-query: worker cycles announce fresh data over the window event.
   //
@@ -663,19 +654,14 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
   }, [isActivePane, events.length, showTasks, tasks.length, t]);
 
   const monthTitle = useMemo(
-    () => new Intl.DateTimeFormat(i18n.language, { month: "long", year: "numeric" }).format(viewDate),
+    () => formatDate(viewDate, "monthYear", { language: i18n.language }),
     [i18n.language, viewDate]
   );
   const weekdayNames = useMemo(() => {
-    const fmt = new Intl.DateTimeFormat(i18n.language, { weekday: "short" });
-    // 2024-01-01 was a Monday (getDay() === 1); rotate to the chosen start.
-    return Array.from({ length: 7 }, (_, i) => fmt.format(new Date(2024, 0, 1 + ((weekStartDay - 1 + 7 + i) % 7))));
+    return weekdayShortNames(i18n.language, weekStartDay);
   }, [i18n.language, weekStartDay]);
   const dayTitle = useMemo(() => {
-    const [y, m, d] = selectedDay.split("-").map(Number);
-    return new Intl.DateTimeFormat(i18n.language, { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(
-      new Date(y, (m ?? 1) - 1, d ?? 1)
-    );
+    return formatDayKey(selectedDay, "full", { language: i18n.language });
   }, [i18n.language, selectedDay]);
 
   // Period label per mode (a single day, a day range, the month, or Agenda).
@@ -700,7 +686,7 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
         return;
       }
       const step = viewMode === "3day" ? 3 : viewMode === "week" ? 7 : 1;
-      const next = new Date(selectedDate.getTime() + dir * step * DAY_MS_LOCAL);
+      const next = addLocalDays(selectedDate, dir * step);
       setSelectedDay(calendarDay(next));
       setViewDate(startOfMonth(next));
     },
@@ -740,9 +726,11 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
     () =>
       consumePendingNew("event", () => {
         const now = new Date();
-        const startMin = Math.min(23 * 60, Math.ceil((now.getHours() * 60 + now.getMinutes()) / 30) * 30);
+        // From a chosen day (the Today view): 09:00 on it, as the phone's Today screen does.
+        const onDay = takePendingNewEventDay();
+        const startMin = onDay ? 9 * 60 : Math.min(23 * 60, Math.ceil((now.getHours() * 60 + now.getMinutes()) / 30) * 30);
         setQuickCreate({
-          dayKey: calendarDay(now),
+          dayKey: onDay ?? calendarDay(now),
           startMin,
           endMin: Math.min(24 * 60, startMin + 60),
           anchor: { x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight / 3) },
@@ -1494,6 +1482,9 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
     setPeekEvent(e);
   }, []);
 
+  // An appointment a day surface asked to see (plan C5): the day, and its preview once the calendar has read it.
+  useCalendarPreviewRequest(events, applyDay, requestPreview);
+
   const requestDelete = useCallback(
     (e: PimEventRow) => {
       if (e.seriesMaster) setSeriesPrompt({ action: "delete", event: e });
@@ -1548,7 +1539,7 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
   const formatDayLong = useCallback(
     (key: string) => {
       const [y, m, d] = key.split("-").map(Number);
-      return new Intl.DateTimeFormat(i18n.language, { weekday: "long", day: "numeric", month: "long" }).format(new Date(y, (m ?? 1) - 1, d ?? 1));
+      return formatDate(new Date(y, (m ?? 1) - 1, d ?? 1), "weekdayDayMonthLong", { language: i18n.language });
     },
     [i18n.language]
   );
@@ -1696,7 +1687,7 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
   // ---- agenda: a dense timeline (date rail + compact rows) -----------------
 
   const agendaStartTime = (e: PimEventRow) =>
-    formatClockTime(e.start.ts, { language: i18n.language });
+    formatTime(e.start.ts, { language: i18n.language });
 
   /** One compact agenda row: time · colour bar + title (+ location/attendee
    * meta) · calendar name. The whole row opens the edit dialog — the per-row
@@ -1825,7 +1816,7 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
         ? t("pim.dueToday", { defaultValue: "fällig heute" })
         : t("pim.dueOn", {
             defaultValue: "fällig {{date}}",
-            date: new Intl.DateTimeFormat(i18n.language, { day: "numeric", month: "short" }).format(new Date(dy ?? 1970, (dm ?? 1) - 1, dd ?? 1)),
+            date: formatDate(new Date(dy ?? 1970, (dm ?? 1) - 1, dd ?? 1), "dayMonth", { language: i18n.language }),
           });
     const tone = taskTone(task);
     // A container with role="button", NOT a <button>: the checkbox inside is
@@ -2118,7 +2109,7 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
                   key={key}
                   role="button"
                   tabIndex={0}
-                  aria-label={cell.toLocaleDateString(i18n.language, { dateStyle: "full" })}
+                  aria-label={formatDate(cell, "full", { language: i18n.language })}
                   data-testid={`calendar-day-${key}`}
                   onClick={() => setSelectedDay(key)}
                   // Dragging an overlay entry onto another day writes its date
@@ -2402,11 +2393,11 @@ export function CalendarView({ onOpenPath, isActivePane = true }: CalendarViewPr
                   ? t("pim.agendaToday", { defaultValue: "Heute" })
                   : isTomorrow
                     ? t("pim.agendaTomorrow", { defaultValue: "Morgen" })
-                    : new Intl.DateTimeFormat(i18n.language, { weekday: "short" }).format(dateObj);
+                    : formatDate(dateObj, "weekday", { language: i18n.language });
                 const subline =
                   isToday || isTomorrow
-                    ? new Intl.DateTimeFormat(i18n.language, { weekday: "long" }).format(dateObj)
-                    : new Intl.DateTimeFormat(i18n.language, { month: "long" }).format(dateObj);
+                    ? formatDate(dateObj, "weekdayLong", { language: i18n.language })
+                    : formatDate(dateObj, "monthLong", { language: i18n.language });
                 const timed = evs.filter((e) => !e.allDay);
                 const allDay = evs.filter((e) => e.allDay);
                 const countParts = [`${evs.length} ${t("pim.eventsLabel", { defaultValue: "Termine" })}`];

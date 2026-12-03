@@ -13,6 +13,7 @@ import {
   TextInput,
   toast,
   type OkfRunRecipe,
+  formatDateTime,
 } from "@plainva/ui";
 import type { OkfScanResult } from "@plainva/core";
 import { AppBar } from "../components/AppBar";
@@ -28,6 +29,7 @@ import type { OkfJournal } from "../services/okfJournal";
 import { configuredNoteType, noteTypeOf } from "../services/newNote";
 import type { MobileVault } from "../services/vaultService";
 import { errorText } from "@plainva/ui";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * Converting a vault to the OKF minimum, from the phone (P8).
@@ -214,7 +216,7 @@ export function OkfConversionScreen({ vault, onBack }: { vault: MobileVault; onB
         <SectionLabel>{t("okf.recoveryTitle")}</SectionLabel>
         <GroupCard>
           <div className="m-card">
-            <p>{t("okf.recoveryBody", { started: new Date(pending.startedAt).toLocaleString() })}</p>
+            <p>{t("okf.recoveryBody", { started: formatDateTime(pending.startedAt, { language: i18n.language }) })}</p>
             {remaining >= 0 && <p className="m-hint">{t("okf.recoveryRemaining", { count: remaining })}</p>}
             <p className="m-hint">{t("okf.reportBackup", { dir: pending.backupDir })}</p>
           </div>

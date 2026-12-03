@@ -30,6 +30,8 @@ export interface MobileCommandHost {
   /** The capture sheet on its journal kind, and the journal screen (plan Journal, J4/J5). */
   newJournalEntry?: () => void;
   openJournal?: () => void;
+  /** The Today tab — the desktop's "Open Today" opens the same day surface (plan C5). */
+  openToday?: () => void;
   /** The KI sheet (plan KI-Harness P1a); absent while the per-device switch is off. */
   openAi?: () => void;
   /** The skills a person can start now (plan KI-Harness P3). */
@@ -97,6 +99,7 @@ export function buildMobileCommands(h: MobileCommandHost): AppCommand[] {
     newTask: h.newTask,
     newJournalEntry: h.newJournalEntry,
     openJournal: h.openJournal,
+    openToday: h.openToday,
     openAi: h.openAi,
     runAiSkill: h.runAiSkill,
     aiSkills: h.aiSkills,

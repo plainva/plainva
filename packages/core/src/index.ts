@@ -68,7 +68,7 @@ export * from "./vault/rollup.js";
 export * from "./vault/obsidianRollup.js";
 export * from "./vault/summary.js";
 export * from "./vault/databaseMetadata.js";
-export { buildPropertyPredicate, parseDatabaseSourceFilter, unappliedFilterConditions } from "./vault/databaseQueryHelpers.js";
+export { buildPropertyPredicate, isWholeVaultFolder, parseDatabaseSourceFilter, unappliedFilterConditions } from "./vault/databaseQueryHelpers.js";
 
 // Sync exports
 export * from "./sync/SyncQueue.js";

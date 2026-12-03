@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import ts from "typescript";
+import { code } from "@plainva/ui/testing/sourceFacts";
 import { parseBaseConfig } from "@plainva/ui";
 import { readFrontmatterPath, setFrontmatterPath } from "@plainva/core";
 import {
@@ -382,15 +382,35 @@ describe("the chosen list's name", () => {
 });
 
 describe("the task-list choice has one home", () => {
-  const src = (rel: string) => readFileSync(join(__dirname, "..", rel), "utf8");
+  // The row is the `taskListChoice` prop the viewer hands the config panel.
+  const viewer = () => code("apps/desktop/src/components/BaseViewer.tsx");
+  /** The object the prop offers when the row is offered at all, and the condition that offers it. */
+  function offered() {
+    const f = viewer();
+    const row = f.element({ taskListChoice: true });
+    const gate = row.inside().conditionals().find((c) => c.then.property("options") && c.then.property("onChange"));
+    expect(gate, `taskListChoice is a condition that offers { value, options, onChange } — ${row.where}`).toBeDefined();
+    return { f, row, gate: gate! };
+  }
 
   it("is stored in the database, not in a per-shell setting", () => {
     // A settings-store key would make the choice invisible to the file, so a
     // synced vault would carry the database but not where its tasks go.
-    const viewer = src("components/BaseViewer.tsx");
-    expect(viewer).toMatch(/nc\.taskList = value/);
-    expect(viewer).toMatch(/delete nc\.taskList/);
-    expect(viewer, "the choice must be saved through the .base config").toMatch(/saveConfig\(nc\)/);
+    const { gate } = offered();
+    const [change] = gate.then.propertiesOf("onChange");
+    expect(change, `the row has an onChange — ${gate.at.where}`).toBeDefined();
+    let copy: string | undefined;
+    let removed = false;
+    const visit = (n: ts.Node) => {
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(n.left) && n.left.name.text === "taskList" && ts.isIdentifier(n.left.expression)) copy = n.left.expression.text;
+      if (ts.isDeleteExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "taskList") removed = true;
+      ts.forEachChild(n, visit);
+    };
+    visit(change.value);
+    expect(copy, `choosing a list writes taskList into a copy of the database config — ${change.where}`).toBeTruthy();
+    expect(removed, `choosing none removes taskList from the config — ${change.where}`).toBe(true);
+    const saves = change.inside().callsOf(/config/i).filter((c) => c.inside().uses(copy!));
+    expect(saves.length, `the choice must be saved through the .base config (a call with the changed copy) — ${change.where}`).toBeGreaterThan(0);
   });
 
   it("offers the row only on a database that has tasks in it", () => {
@@ -398,13 +418,18 @@ describe("the task-list choice has one home", () => {
     // tasks in" would be a control that does not apply. The gate reuses the
     // EXISTING definition of a task database (a done checkbox or a status
     // column) instead of inventing a second one.
-    expect(src("components/BaseViewer.tsx")).toMatch(/resolveTaskCompletionModel\(dbConfig\) \?/);
+    const { gate } = offered();
+    expect(gate.test.calls("resolveTaskCompletionModel"), `the row is offered only where resolveTaskCompletionModel finds a task database — ${gate.at.where}`).toBe(true);
   });
 
   it("offers the row only when a list actually exists", () => {
     // An empty picker is a promise nothing can keep: without a PIM account
     // there is no list to create anything in.
-    expect(src("components/BaseViewer.tsx")).toMatch(/taskListTargets\.length > 0 &&/);
+    const { gate } = offered();
+    const [options] = gate.then.propertiesOf("options");
+    const list = options.value;
+    expect(list && ts.isIdentifier(list), `the options are a list the viewer holds — ${options.where}`).toBe(true);
+    expect(gate.test.uses((list as ts.Identifier).text) && gate.test.uses("length"), `the row is offered only when that list has an entry — ${gate.at.where}`).toBe(true);
   });
 
   it("shows a vanished choice as \"stays a note\", not as a raw key", () => {
@@ -412,12 +437,21 @@ describe("the task-list choice has one home", () => {
     // raw `<account> <id>` because the stored calendar was not among the
     // options. Here the row asks the same rule the creation path will ask, so
     // what it displays is what would actually happen.
-    expect(src("components/BaseViewer.tsx")).toMatch(/value: resolveTaskListTarget\(dbConfig,/);
+    const { gate } = offered();
+    const [value] = gate.then.propertiesOf("value");
+    expect(value.inside().calls("resolveTaskListTarget"), `the row's value asks resolveTaskListTarget, the creation path's own rule — ${value.where}`).toBe(true);
   });
 
   it("filters the offered lists by the account's enabled state", () => {
     // Visibility is not permission — but a DISABLED account is not reachable
     // at all, and offering its list would produce a target that always fails.
-    expect(src("components/BaseViewer.tsx")).toMatch(/lists\.filter\(\(l\) => enabled\.has\(l\.accountId\)\)/);
+    const f = viewer();
+    const readers = f.functionsWhere((x) => x.calls(/cache\.listTaskLists$/) && x.calls("taskListPickerOptions"));
+    expect(readers.length, `a step reads the task lists and builds the options — ${f.where}`).toBeGreaterThan(0);
+    const reader = readers.reduce((a, b) => (b.roots[0].node.getEnd() - b.roots[0].node.getStart() < a.roots[0].node.getEnd() - a.roots[0].node.getStart() ? b : a));
+    const [build] = reader.callsOf("taskListPickerOptions");
+    const lists = build.args[0] ? reader.within([{ rel: build.rel, file: build.file, node: build.args[0] }]) : undefined;
+    expect(lists && lists.calls("filter") && lists.calls(/\.has$/), `the offered lists are filtered by a set of enabled accounts — ${build.where}`).toBe(true);
+    expect(reader.uses("enabled"), `that set is built from the accounts' enabled state — ${reader.where}`).toBe(true);
   });
 });

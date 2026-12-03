@@ -51,6 +51,11 @@ export default defineConfig(({ mode }) => {
     // SQLite file or a vault on disk, and the Windows release runner took more
     // than the 10 s default for that (release 0.8.6, Sammelplan 3.149).
     hookTimeout: 60_000,
+    // A wiring guard names what broke as a list of product places
+    // (`expect(bad.map((b) => b.where), "rule").toEqual([])`); chai's default
+    // abbreviates any value longer than 40 characters to `[ Array(1) ]`, which
+    // hid the `file:line` (review R18-1, M-5). Print values in full.
+    chaiConfig: { truncateThreshold: 0 },
     // See the desktop config: PLAINVA_TEST_WORKERS=<n> caps the workers on a loaded machine.
     ...(process.env.PLAINVA_TEST_WORKERS ? { maxWorkers: Number(process.env.PLAINVA_TEST_WORKERS) } : {}),
     // Same repair as the desktop's (code review B3): Node >= 25 ships an

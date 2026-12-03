@@ -31,4 +31,14 @@ describe("leaksOf", () => {
     };
     expect(leaksOf(row, withheld)).toEqual([]);
   });
+
+  it("reads a withheld number in exponential notation or with a sign as itself, not as a pattern", () => {
+    const odd = { numbers: [1e21, -9000, -1.5e-7] };
+    expect(leaksOf({ note: "total 1e+21 so far" }, odd)).toEqual(["note: 1e+21"]);
+    expect(leaksOf({ note: "total 1eee21 so far" }, odd)).toEqual([]);
+    expect(leaksOf({ note: "balance -9000 today" }, odd)).toEqual(["note: -9000"]);
+    expect(leaksOf({ note: "balance 9000 today" }, odd)).toEqual([]);
+    expect(leaksOf({ note: "drift -1.5e-7 per day" }, odd)).toEqual(["note: -1.5e-7"]);
+    expect(leaksOf({ note: "drift -1x5e-7 per day" }, odd)).toEqual([]);
+  });
 });

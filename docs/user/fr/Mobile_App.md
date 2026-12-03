@@ -1,6 +1,6 @@
 # L'application mobile
 
-Dernière mise à jour : 2026-11-24
+Dernière mise à jour : 2026-12-01
 
 Plainva est aussi disponible sous forme d'application pour Android et iOS. Elle fonctionne sur les mêmes fichiers Markdown, le même format **OKF** et le même moteur de synchronisation que l'application de bureau — votre vault reste identique dans les deux mondes.
 
@@ -82,6 +82,8 @@ La section du milieu réunit ce qui se trouve autrement sur deux zones distincte
 Une tâche sous **À échéance** sait faire tout ce qu'elle sait faire dans la zone Tâches : un appui long ouvre son menu — **Ouvrir**, **Terminées**, **Déplacer vers la base**, **Bloquer du temps**, **Modifier l'échéance**, **Définir la priorité** et le reste — ou bien un glissement vers la gauche montre les trois plus fréquentes. Sous les tâches, **Terminées (3)** replie ce qui a été coché le jour sélectionné : une case à cocher selon sa date d'achèvement (`✅`), une entrée de la base de tâches selon le jour où sa note a été modifiée pour la dernière fois. Un appui ouvre et ferme le pli, et le téléphone mémorise son état ; cocher de nouveau une tâche qui s'y trouve la ramène sous **À échéance**.
 
 Juste sous la note quotidienne se trouve **Journal** : les entrées du jour sélectionné, un champ qui écrit exactement dans ce jour, et **Tous les jours**, qui ouvre l'écran du journal avec le flux de tous les jours. **＋** propose **Entrée de journal** depuis n'importe où — voir [Journal](Journal.md).
+
+L'ordinateur montre la même journée dans un onglet : [Aujourd'hui sur l'ordinateur](Journal.md#aujourdhui-sur-lordinateur).
 
 ## Tags
 

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MapPin } from "lucide-react";
 import { ICON } from "../lib/iconSizes";
@@ -14,14 +14,19 @@ import { canStampPlace, placeStampEnabled, PlaceError, stampPlace } from "../ser
  * One press, one line: `📍 52.5200, 13.4050`, which the person can then edit
  * into a real name. No trail, no history, no online lookup.
  */
-export function PlaceStampButton({ onStamped, disabled, className }: {
+export function PlaceStampButton({ onStamped, disabled, className, onActiveChange }: {
   /** The finished line. What it does with it is the caller's. */
   onStamped: (line: string) => void | Promise<void>;
   disabled?: boolean;
   className?: string;
+  /** Told when a stamp starts and ends: a host that folds away keeps it open meanwhile. */
+  onActiveChange?: (active: boolean) => void;
 }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    onActiveChange?.(busy);
+  }, [busy, onActiveChange]);
   const [problem, setProblem] = useState<string | null>(null);
 
   const stamp = useCallback(async () => {

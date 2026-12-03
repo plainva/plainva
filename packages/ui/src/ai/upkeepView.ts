@@ -3,6 +3,7 @@ import { compareLines, type CompareLine } from "../lib/compareVersions";
 import type { AiMemoryState } from "./aiMemory";
 import { skillView } from "./aiSkills";
 import { skillMayLines, workshopTitle } from "./skillsWorkshop";
+import { formatDate } from "../lib/dateTimeFormat";
 
 /**
  * Upkeep hints as both shells show them (plan KI-Harness P6-3, mockup
@@ -43,7 +44,7 @@ export interface UpkeepContext {
 const day = (language: string, value: string): string => {
   // A civil day stands for itself; an instant is shown as the reader's day.
   const date = new Date(/^\d{4}-\d\d-\d\d$/.test(value) ? `${value}T12:00:00` : value);
-  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(language, { dateStyle: "medium" }).format(date);
+  return Number.isNaN(date.getTime()) ? value : formatDate(date, "medium", { language });
 };
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 

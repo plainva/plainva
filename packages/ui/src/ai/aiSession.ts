@@ -10,6 +10,7 @@ import type { PreparedImage, PrepareFailure } from "./aiImage";
 import { capturedNotePath, captureNote, captureStamp, withInheritedRules } from "./aiCapture";
 import { createSkillExecutor, newSkillRunState, serverSkillCeiling, serversLoadedIn, skillFileReadable, skillRunTools, skillScope, type SkillRunState } from "./skillRuntime";
 import { replayRequest, replaySources, type RunSnapshotStates } from "./runReplay";
+import { runAnswered } from "./transcript";
 import {
   PASSAGE_ONLY,
   passageOf,
@@ -6497,8 +6498,9 @@ export class AiSession {
     const capture = vault.capture;
     if (!capture) return refused("unavailable");
     // The answer is the latest run's: a turn sent again in place has an earlier one that failed (B7, review M3).
+    // An answer given at the run's limit is one too.
     const run = latestRunOf(record, userTurn);
-    if (!run || run.stop !== "answered") return refused("nothing");
+    if (!run || !runAnswered(record, run)) return refused("nothing");
     const turns = record.conversation.turns;
     const next = record.runs.map((other) => other.userTurn).filter((turn) => turn > userTurn).sort((a, b) => a - b)[0] ?? turns.length;
     const mine = turns.slice(userTurn, next);
@@ -7880,6 +7882,9 @@ export class AiSession {
       ...(scriptLog ? { scripts: scriptTools, scriptLog } : {}),
       ...(writing ? { writes: writesLog } : {}),
       ...(related.length ? { related } : {}),
+      // The conversation with the user answers at its limit from what it read; a door, a routine and a regression run
+      // end there as they always did — their callers read the limit as the end it is.
+      ...(!door && !detached && !routine ? { answerAtLimit: true } : {}),
     });
   }
 
@@ -8166,6 +8171,8 @@ export class AiSession {
     departures: RunDepartures;
     /** The conversation's last turn once more (B7): no new turn, a second run of it, with what the failed run carried. */
     retry?: { userTurn: number; withoutImages: boolean; sent: readonly string[]; kept: readonly string[] };
+    /** The run answers at its limit (`RunInput.answerAtLimit`): the conversation with the user, nothing else. */
+    answerAtLimit?: boolean;
     /** What went redacted as the send overview began (step 8): what it changed of that counts for the conversation too. */
     redactFrom?: readonly string[];
     /** A message of the composer that begins its conversation (step 8): the drafts are its choices. */
@@ -8269,6 +8276,7 @@ export class AiSession {
       context: { privateContext: carriesVault, untrustedContext: carriesVault || Boolean(record.instructions?.catalog?.some((entry) => entry.origin === "server")) },
       signal: controller.signal,
       ...(input.limits ? { limits: input.limits } : {}),
+      ...(input.answerAtLimit ? { answerAtLimit: true } : {}),
       ...(input.foreign?.length ? { foreign: input.foreign } : {}),
       ...(input.scripts?.length ? { scripts: input.scripts } : {}),
       // Asked by the run for each call with an outside effect while private data is in it (the Rule of Two).

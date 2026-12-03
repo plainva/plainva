@@ -3,8 +3,8 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronLeft, ChevronRight, Diamond, Link2, ListChecks, RefreshCw, CalendarPlus } from "lucide-react";
 import { SheetGrip } from "../components/SheetGrip";
 import { haptics } from "../services/haptics";
-import { AreaBoundary, chunkWeeks, dayRangeLabel, formatClockTime, formatHourMark, formatMinuteOfDay, eventDayKeys, existingDailyNoteDays, layoutSpanningEvents, buildContiguousDays, Button, DateJumpPicker, EmptyState, eventColorVars, eventStateClass, eventStateLabelKey, eventVisualState, ICON, IconButton, blockHeightPx, layoutDayEvents, minutesInDay, nextLaneStartMin, minutesToPx, pxToMinutes, Segmented, snapMinutes, startOfMonth, useWeekStartDay, buildMonthCells, isoWeekLabel, isoWeeksForCells, useShowWeekNumbers, weekNumbersShown, WeekNumbersToggle, buildWeekCells, toast, Chip, loadBaseOverlay, overlayCandidates, overlayKey, type OverlayCandidate, type OverlayEntry , partitionStatus, statusLabel, ScrollEdge, fillAllDayRoom, planAllDayRows, CalendarSyncNotice, hiddenBeyondDots, syncProblemsFor, dueRowsByDay, isOpenState, setPendingSearchJump, TaskStateIcon, errorText, type PlannerRow } from "@plainva/ui";
-import { CALENDAR_GOTO_EVENT, consumePendingCalendarDay } from "@plainva/ui";
+import { AreaBoundary, chunkWeeks, dayRangeLabel, formatTime, formatHourMark, formatMinuteOfDay, eventDayKeys, existingDailyNoteDays, layoutSpanningEvents, buildContiguousDays, Button, DateJumpPicker, EmptyState, eventColorVars, eventStateClass, eventStateLabelKey, eventVisualState, ICON, IconButton, blockHeightPx, layoutDayEvents, minutesInDay, nextLaneStartMin, minutesToPx, pxToMinutes, Segmented, snapMinutes, startOfMonth, useWeekStartDay, buildMonthCells, isoWeekLabel, isoWeeksForCells, useShowWeekNumbers, weekNumbersShown, WeekNumbersToggle, buildWeekCells, toast, Chip, loadBaseOverlay, overlayCandidates, overlayKey, type OverlayCandidate, type OverlayEntry , partitionStatus, statusLabel, ScrollEdge, fillAllDayRoom, planAllDayRows, CalendarSyncNotice, hiddenBeyondDots, syncProblemsFor, dueRowsByDay, isOpenState, setPendingSearchJump, TaskStateIcon, errorText, type PlannerRow, formatDate } from "@plainva/ui";
+import { addLocalDays, CALENDAR_GOTO_EVENT, consumePendingCalendarDay, localDayEnd, msAtDayMinute } from "@plainva/ui";
 import type { PimEventRow, PimSyncProblem } from "@plainva/core";
 import { isoOf } from "../lib/dates";
 import { usePullToRefresh } from "../lib/usePullToRefresh";
@@ -78,7 +78,6 @@ function storedView(): PimView {
 /** The hour gutter, one value for the header, the all-day strip and the grid. */
 const GUTTER_PX = 44;
 const PX_PER_HOUR = 40;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function PimCalendarScreen({
   onSearch,
@@ -215,7 +214,7 @@ export function PimCalendarScreen({
   const rangeStart = useMemo(() => new Date(days[0].getFullYear(), days[0].getMonth(), days[0].getDate()).getTime(), [days]);
   const rangeEnd = useMemo(() => {
     const last = days[days.length - 1];
-    return new Date(last.getFullYear(), last.getMonth(), last.getDate()).getTime() + DAY_MS;
+    return localDayEnd(last);
   }, [days]);
 
   const reload = useCallback(() => {
@@ -441,7 +440,7 @@ export function PimCalendarScreen({
       return;
     }
     const step = view === "3day" ? 3 : view === "week" ? 7 : view === "agenda" ? 30 : 1;
-    setAnchor((d) => new Date(d.getTime() + dir * step * DAY_MS));
+    setAnchor((d) => addLocalDays(d, dir * step));
   };
 
   const colorOf = (e: PimEventRow) => e.color || calColor.get(`${e.accountId} ${e.calendarId}`) || "var(--accent-color)";
@@ -535,8 +534,8 @@ export function PimCalendarScreen({
   // forms, because the row is about 150pt wide on a small phone; the week
   // number is not part of it, it stands in the corner of the time grid.
   const periodTitle = () => {
-    if (view === "day") return new Intl.DateTimeFormat(i18n.language, { weekday: "short", day: "numeric", month: "short" }).format(anchor);
-    if (view === "month") return new Intl.DateTimeFormat(i18n.language, { month: "long", year: "numeric" }).format(anchor);
+    if (view === "day") return formatDate(anchor, "weekdayDayMonth", { language: i18n.language });
+    if (view === "month") return formatDate(anchor, "monthYear", { language: i18n.language });
     if (days.length === 0) return t("pim.viewAgenda", { defaultValue: "Agenda" });
     // The agenda names the days it lists, like the time grids.
     return dayRangeLabel(days[0], days[days.length - 1], i18n.language);
@@ -784,7 +783,7 @@ export function PimCalendarScreen({
             ))}
             {days.slice(0, 7).map((d) => (
               <div className="m-cal-wd" key={`wd-${d.getDay()}`}>
-                {new Intl.DateTimeFormat(i18n.language, { weekday: "short" }).format(d)}
+                {formatDate(d, "weekday", { language: i18n.language })}
               </div>
             ))}
             {days.map((d, cellIndex) => {
@@ -885,7 +884,7 @@ export function PimCalendarScreen({
             return (
               <div key={key}>
                 <div className="m-agenda-day" data-testid="pim-agenda-day" style={{ color: key === todayIso ? "var(--accent-color)" : "var(--text-muted)" }}>
-                  {new Intl.DateTimeFormat(i18n.language, { weekday: "short", day: "numeric", month: "long" }).format(d)}
+                  {formatDate(d, "weekdayShortDayMonthLong", { language: i18n.language })}
                 </div>
                 {split.status.map((e) => (
                   <div
@@ -906,7 +905,7 @@ export function PimCalendarScreen({
                     {e.blockOf || e.blockedIn?.length ? <Link2 size={ICON.meta} aria-label={t("pim.linkedBlock")} data-testid="pim-event-linked" style={{ flexShrink: 0, verticalAlign: "text-bottom", marginRight: "var(--space-1)" }} /> : null}
                     {stateLabel(e) ? <span className="m-evt-state">{stateLabel(e)}</span> : null}
                     <span style={{ color: "var(--text-muted)", fontSize: "var(--text-xs)", flexShrink: 0 }}>
-                      {e.allDay ? t("pim.allDay", { defaultValue: "Ganztägig" }) : formatClockTime(e.start.ts, { language: i18n.language })}
+                      {e.allDay ? t("pim.allDay", { defaultValue: "Ganztägig" }) : formatTime(e.start.ts, { language: i18n.language })}
                     </span>
                   </button>
                 ))}
@@ -975,7 +974,7 @@ export function PimCalendarScreen({
                     borderLeft: "1px solid var(--border-color-light)",
                   }}
                 >
-                  {new Intl.DateTimeFormat(i18n.language, { weekday: "short", day: "numeric" }).format(day)}
+                  {formatDate(day, "weekdayDay", { language: i18n.language })}
                 </div>
               );
             })}
@@ -1077,7 +1076,7 @@ export function PimCalendarScreen({
             {days.map((day) => {
               const key = isoOf(day);
               const dayStartMs = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-              const dayEndMs = dayStartMs + DAY_MS;
+              const dayEndMs = localDayEnd(day);
               const all = byDay.get(key) ?? [];
               const timed = all.filter((e) => !e.allDay);
               const clamped = timed.map((e) => ({ ev: e, startMs: Math.max(e.start.ts, dayStartMs), endMs: Math.min(Math.max(e.end.ts, e.start.ts + 1), dayEndMs) }));
@@ -1092,7 +1091,7 @@ export function PimCalendarScreen({
                     if ((ev.target as HTMLElement).closest("[data-testid='pim-event'], [data-testid='pim-overlay-entry'], [data-testid='pim-task']")) return;
                     const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
                     const min = snapMinutes(pxToMinutes(ev.clientY - rect.top, PX_PER_HOUR), 30);
-                    editor.openCreate(dayStartMs + min * 60_000);
+                    editor.openCreate(msAtDayMinute(dayStartMs, min));
                   }}
                   style={{ flex: 1, minWidth: 0, position: "relative", borderLeft: "1px solid var(--border-color-light)" }}
                 >
