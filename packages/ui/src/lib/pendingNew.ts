@@ -16,9 +16,19 @@ import type { NewItemId } from "./newCatalog";
 export const NEW_REQUEST_EVENT = "plainva-new-request";
 
 const pending = new Map<NewItemId, string>();
+const serials = new Map<NewItemId, number>();
+
+/**
+ * The number of the last request of a kind. Something parked beside a request (the day of "New event" from Today)
+ * belongs to exactly that request: a later request of the same kind has another number (c5 review, round 2).
+ */
+export function newRequestSerial(id: NewItemId): number {
+  return serials.get(id) ?? 0;
+}
 
 /** Parks the request and tells any mounted surface at once. */
 export function requestNew(id: NewItemId, text = ""): void {
+  serials.set(id, newRequestSerial(id) + 1);
   pending.set(id, text);
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(NEW_REQUEST_EVENT, { detail: { id } }));
 }

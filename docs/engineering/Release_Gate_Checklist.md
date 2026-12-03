@@ -1,6 +1,6 @@
 # Release Gate Checklist
 
-Last reviewed: 2026-11-16 (the Windows signature check as a script of its own; recovery of drafts older than that script). Before: 2026-10-30 (the release gate replaces the per-platform unit run; recovery of Windows artifacts from an existing draft).
+Last reviewed: 2026-12-02 (release forms: the weekly release with its automated gate). Before: 2026-11-16 (the Windows signature check as a script of its own; recovery of drafts older than that script); 2026-10-30 (the release gate replaces the per-platform unit run; recovery of Windows artifacts from an existing draft).
 
 For every public release, record the actual automated test, native build, signature, artifact and publication results in the maintainer workspace's release protocol. Since 2026-09-07, the maintainer tests native scenarios freely and reports findings; new manual acceptance checklists are no longer required. The scenarios below remain historical reference material, rather than a blank checklist to copy.
 
@@ -15,6 +15,24 @@ To recover Windows artifacts after a release-workflow correction, explicitly dis
 > round-trip verified via the public `latest.json`, macOS untested for lack of
 > a device — which is exactly how the macOS print bug in issue #6 slipped
 > through). Starting with the next release the filled-in copy is mandatory.
+
+## Release forms
+
+Since 0.9.1 (2026-12) releases run on a weekly to fortnightly train under `v0.9.x`: the train carries what is on `main` at the landing cut. There are three forms. Everything this checklist asks of a full release still applies to a full release; the weekly form only says which parts a weekly release may leave out.
+
+| | Weekly release (the regular case) | Full release | Hotfix |
+|---|---|---|---|
+| When | every one to two weeks, with what is on `main` | when a large feature ships and gets a blog post | out of turn, at once |
+| What's New entry (section 8) | **required**, ten languages; without a new feature one general highlight | required | required (minimal-hotfix rule in section 8) |
+| `blogUrl` and blog post | **none**; the catalog entry carries no `blogUrl`, so the store notes carry no link | blog in ten languages, `blogUrl` must resolve | may be waived explicitly |
+| Store notes, GitHub release notes | required (store notes from the catalog) | required | required |
+| User guide | every user-visible change, all ten languages | same | same |
+| Replies to reporters of fixed issues | required | required | as far as they apply |
+| Social posts (section 10), landing page | only when the maintainer asks | required, all six channels | no |
+
+**The gate of a weekly release is the automated part:** CI green on the release commit with every required check (section 7), the release run's `release-gate`, the native smoke, the updater manifest and its signatures, the AppImage on six distributions, the bundle and core performance gates, and the rehearsal of the release workflow (`release.yml` with `rehearsal`) on the candidate. The manual parts — install smoke (section 1), update round trip (2), sync round trip with real providers (3), backup and restore (4), the kill drill (5), OS dialogs (6), encrypted workspaces (9) and multiple windows (12) — are due only where the release touches that area; the release record names which areas were touched and which manual parts ran for them. A full release runs them as before.
+
+**Stores:** a store review that is still waiting does not hold a release; the release goes out on every platform whose build is ready, and the store build follows with the same version. A platform whose build or publication fails does hold it: a release is one release for every platform, and a failed platform is fixed, never left behind while the rest ships.
 
 ## Prerequisites (one-time, before the first release)
 
@@ -136,7 +154,8 @@ who updates, in every language.
 
 - [ ] `packages/ui/src/lib/whatsNew.ts`: a new catalog entry at the TOP with this
       version, its date, one `highlights` element per point (icon; `experimental`
-      where it applies — the lead comes first) and the blog URL.
+      where it applies — the lead comes first) and, for a full release, the blog
+      URL (a weekly release has none; see "Release forms").
 - [ ] `whatsNew.highlightNTitle` and `whatsNew.highlightN` in ALL ten locales,
       one headline and ONE sentence each; `localeParity.test.ts` fails if the
       catalog and the texts disagree.

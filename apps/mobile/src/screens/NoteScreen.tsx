@@ -37,7 +37,7 @@ import { copyPhoneNoteLink } from "../services/noteLinkRoute";
 import { Share } from "@capacitor/share";
 import type { MailAttachment } from "@plainva/ui/mail";
 import { getCanDock, subscribeWindowClass } from "../services/windowClass";
-import { suggestedProperties, CommentOperationStatus, CommentDecisionReview, usePendingCommentOperations, captureCommentEditor, runVisibleCommentOperation, commentActionErrorKey, type CommentEditorSnapshot, useStableHandler, isCommentThreadOpen, COMMENT_JUMP_EVENT, takeCommentJump, type AnchorCellPlace, type AnchorFrameHint, type AnchorHighlight, Banner, Button, commentTaskReply, commentTaskTitle, commentTaskTrailer, createTaskInDatabase, EmptyState, errorText, Fab, formatStampDate, frontmatterBlockOf, getPlatformServices, ICON, IconButton, TextInput, markdownToPlainText, propertyAliasResolver, resolveOpenAction, saveNoteAsTemplateIn, staleSinceOf, toast, toAnchorFrameHint, trustSignalsFromBlock, adoptExternalMove, healMissingNote, movedChoiceBodyKey, movedFolderLabel, planMissingNote, renameBookmarksOnDisk, type KnownFileIdentity, type MissingFileOutcome, type MissingFileSearch, reportBackground, reportingTo } from "@plainva/ui";
+import { suggestedProperties, CommentOperationStatus, CommentDecisionReview, usePendingCommentOperations, captureCommentEditor, runVisibleCommentOperation, commentActionErrorKey, type CommentEditorSnapshot, useStableHandler, isCommentThreadOpen, COMMENT_JUMP_EVENT, takeCommentJump, type AnchorCellPlace, type AnchorFrameHint, type AnchorHighlight, Banner, Button, commentTaskReply, commentTaskTitle, commentTaskTrailer, createTaskInDatabase, EmptyState, errorText, Fab, formatStampDate, frontmatterBlockOf, getPlatformServices, ICON, IconButton, TextInput, markdownToPlainText, propertyAliasResolver, resolveOpenAction, saveNoteAsTemplateIn, staleSinceOf, toast, toAnchorFrameHint, trustSignalsFromBlock, adoptExternalMove, healMissingNote, movedChoiceBodyKey, movedFolderLabel, planMissingNote, renameBookmarksOnDisk, type KnownFileIdentity, type MissingFileOutcome, type MissingFileSearch, reportBackground, reportingTo, formatDateTime, formatTime } from "@plainva/ui";
 import { addressesAi, useCommentThreadAi } from "@plainva/ui";
 import { getVaultEntry } from "../services/vaultRegistry";
 import { exportNoteAsMarkdown, mailNoteAsAttachment } from "../services/exportNote";
@@ -1416,7 +1416,7 @@ export function NoteScreen({
         <div className="m-draftbanner">
           <span>
             {t("editor.draftBanner", {
-              time: new Date(draft.ts).toLocaleTimeString(),
+              time: formatTime(draft.ts, { language: i18n.language, seconds: true }),
             })}
           </span>
           <span className="m-config-actions">
@@ -1492,7 +1492,7 @@ export function NoteScreen({
           <Button size="sm" variant="primary" onClick={resumeParked} data-testid="suggest-parked-resume">{t("comments.suggestParkedResume")}</Button>
         </>}>
           <strong>{t("comments.suggestParkedTitle")}</strong>
-          <p className="m-hint" data-testid="suggest-parked">{t("comments.suggestParkedBody", { n: parkedBlocks, count: parkedBlocks, when: parked.savedAt ? new Date(parked.savedAt).toLocaleString() : "" })}</p>
+          <p className="m-hint" data-testid="suggest-parked">{t("comments.suggestParkedBody", { n: parkedBlocks, count: parkedBlocks, when: parked.savedAt ? formatDateTime(parked.savedAt, { language: i18n.language }) : "" })}</p>
         </Banner>
       )}
       {suggesting && (

@@ -3,9 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { closureOf, code, MAX_PARTS, SHELLS, styles } from "@plainva/ui/testing/sourceFacts";
 import {
   computedFieldKind,
   computedFieldText,
@@ -30,15 +28,19 @@ import { propertySectionCounts } from "./components/RightSidebar";
  * answer on screen while it is looked up again.
  */
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO = join(HERE, "..", "..", "..");
-const css = (path: string) => readFileSync(join(REPO, path), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-/** The declarations of the first rule whose selector list is exactly `selector`. */
-const rule = (sheet: string, selector: string): string => {
-  const at = sheet.indexOf(`${selector} {`);
-  if (at < 0) throw new Error(`no rule for ${selector}`);
-  return sheet.slice(at, sheet.indexOf("}", at));
-};
+/**
+ * The stylesheets are read as rules (stability plan R18): a selector's
+ * declarations, however the rules are grouped, split or laid out.
+ */
+const UI_CSS = "packages/ui/src/styles/ui.css";
+/** The value of a property for a selector (any media query), whitespace collapsed. */
+const decl = (selector: string, prop: string) => styles(UI_CSS).decl(selector, prop, null);
+/** Every declaration value of a selector, for "somewhere in the rule". */
+const values = (selector: string) => styles(UI_CSS).rulesFor(selector, null).flatMap((r) => r.decls.map(([, v]) => v));
+/** Where a selector's rules stand, for messages. */
+const cssAt = (selector: string, file = UI_CSS) => styles(file).rulesFor(selector, null).map((r) => `${file}:${r.line}`).join(", ") || `${file}: no rule for ${selector}`;
+/** A file with its own parts — where moving the markup into a part is harmless; a shell or a surface with many parts by itself. */
+const withParts = (rel: string) => (SHELLS.includes(rel) || closureOf(rel).length > MAX_PARTS + 1 ? code(rel) : code(rel, { parts: true }));
 
 describe("PropRow — icon · name · value · edge", () => {
   const html = (node: ReactElement) => {
@@ -77,53 +79,53 @@ describe("PropRow — icon · name · value · edge", () => {
 });
 
 describe("the row's stylesheet (ui.css)", () => {
-  const ui = css("packages/ui/src/styles/ui.css");
-
   it("four fixed positions: the value takes what is left, everything else has its own width", () => {
-    expect(rule(ui, ".pv-prow")).toMatch(/grid-template-columns:\s*var\(--prow-icon\) var\(--prow-name\) minmax\(0, 1fr\) var\(--prow-edge\)/);
+    expect(decl(".pv-prow", "grid-template-columns"), `the row is four fixed columns, the value takes the rest — ${cssAt(".pv-prow")}`).toBe("var(--prow-icon) var(--prow-name) minmax(0, 1fr) var(--prow-edge)");
   });
 
   it("below the compact step the name moves above the value — keyed to the column's step, for every row", () => {
-    const at = ui.indexOf('[data-side-step="compact"] .pv-prow,');
-    expect(at).toBeGreaterThan(0);
-    const block = ui.slice(at, ui.indexOf("}", at));
-    expect(block).toContain('[data-side-step="minimal"] .pv-prow');
-    expect(block).toMatch(/grid-template-columns:\s*var\(--prow-icon\) minmax\(0, 1fr\) var\(--prow-edge\)/);
+    // One rule for both narrow steps, attribute quotes as optional as CSS has them.
+    const unquote = (sel: string) => sel.replace(/["']/g, "");
+    const stepped = styles(UI_CSS).rules.filter((r) => {
+      const sels = r.selectors.map(unquote);
+      return sels.includes("[data-side-step=compact] .pv-prow") && sels.includes("[data-side-step=minimal] .pv-prow");
+    });
+    expect(stepped.map((r) => r.line), `one rule holds both narrow steps of .pv-prow — ${UI_CSS}`).not.toEqual([]);
+    expect(stepped.flatMap((r) => r.decls).filter(([p]) => p === "grid-template-columns").map(([, v]) => v), `the narrow steps put the name above the value — ${stepped.map((r) => `${UI_CSS}:${r.line}`).join(", ")}`).toContain("var(--prow-icon) minmax(0, 1fr) var(--prow-edge)");
   });
 
   it("the actions lay over the edge instead of taking room in the row", () => {
-    expect(rule(ui, ".pv-prow-actions")).toMatch(/position:\s*absolute/);
-    expect(rule(ui, ".pv-prow-edge")).toMatch(/width:\s*var\(--prow-edge\)/);
+    expect(decl(".pv-prow-actions", "position"), `the actions lie over the edge (position: absolute) — ${cssAt(".pv-prow-actions")}`).toBe("absolute");
+    expect(decl(".pv-prow-edge", "width"), `the edge keeps its own width — ${cssAt(".pv-prow-edge")}`).toBe("var(--prow-edge)");
   });
 
   it("a chip's label is the part that gives way: it may shrink and draws the ellipsis", () => {
     // The rule used to be `.pv-chip > span`, which made the label an inline
     // flex container that could neither shrink nor draw an ellipsis.
-    expect(ui).toContain(".pv-chip > span:not(.pv-chip-text),");
-    expect(ui).not.toMatch(/\.pv-chip > span,/);
-    const label = rule(ui, ".pv-chip-text");
-    expect(label).toMatch(/min-width:\s*0/);
-    expect(label).toMatch(/text-overflow:\s*ellipsis/);
-    expect(label).toMatch(/flex:\s*0 1 auto/);
+    expect(styles(UI_CSS).has(".pv-chip > span:not(.pv-chip-text)"), `the chip's other spans keep the old rule — ${UI_CSS}`).toBe(true);
+    expect(styles(UI_CSS).has(".pv-chip > span"), `no rule makes every chip span a flex container — ${cssAt(".pv-chip > span")}`).toBe(false);
+    expect(decl(".pv-chip-text", "min-width"), `the chip's label may shrink — ${cssAt(".pv-chip-text")}`).toMatch(/^0(px)?$/);
+    expect(decl(".pv-chip-text", "text-overflow"), `the chip's label draws the ellipsis — ${cssAt(".pv-chip-text")}`).toBe("ellipsis");
+    const shrink = decl(".pv-chip-text", "flex") ?? `${decl(".pv-chip-text", "flex-grow") ?? "0"} ${decl(".pv-chip-text", "flex-shrink") ?? "1"} ${decl(".pv-chip-text", "flex-basis") ?? "auto"}`;
+    expect(shrink, `the chip's label does not grow and may shrink — ${cssAt(".pv-chip-text")}`).toBe("0 1 auto");
   });
 
   it("the section head is a fixed grid with a count slot of its own", () => {
-    const head = rule(ui, ".pv-side-section-header");
-    expect(head).toMatch(/display:\s*grid/);
-    expect(head).toMatch(/grid-template-columns:\s*var\(--pv-sec-glyph\) var\(--pv-sec-glyph\) minmax\(0, 1fr\) var\(--pv-sec-count\)/);
+    expect(decl(".pv-side-section-header", "display"), `the section head is a grid — ${cssAt(".pv-side-section-header")}`).toBe("grid");
+    expect(decl(".pv-side-section-header", "grid-template-columns"), `the section head has a count slot of its own — ${cssAt(".pv-side-section-header")}`).toBe("var(--pv-sec-glyph) var(--pv-sec-glyph) minmax(0, 1fr) var(--pv-sec-count)");
     // Head and body read the same inset.
-    expect(head).toContain("var(--pv-side-pad)");
-    expect(rule(ui, ".pv-side-section-body")).toContain("var(--pv-side-pad)");
+    expect(values(".pv-side-section-header").some((v) => v.includes("var(--pv-side-pad)")), `the head reads the side inset — ${cssAt(".pv-side-section-header")}`).toBe(true);
+    expect(values(".pv-side-section-body").some((v) => v.includes("var(--pv-side-pad)")), `the body reads the side inset — ${cssAt(".pv-side-section-body")}`).toBe(true);
   });
 
   it("LCARS and Win95 keep the grid: neither theme redefines the row's or the head's columns", () => {
     for (const theme of ["lcars", "win95"]) {
-      const sheet = css(`packages/ui/src/themes/${theme}.css`);
-      expect(sheet, theme).toContain(".pv-prow");
-      const touched = [...sheet.matchAll(/\[data-theme-name="[a-z0-9]+"\] \.(pv-prow[\w-]*|pv-side-section-header)[^{]*\{([^}]*)\}/g)];
-      expect(touched.length, theme).toBeGreaterThan(0);
-      for (const [, selector, body] of touched) {
-        expect(body, `${theme} .${selector}`).not.toMatch(/grid-template-columns|display\s*:/);
+      const sheet = styles(`packages/ui/src/themes/${theme}.css`);
+      expect(sheet.rules.some((r) => r.selectors.some((sel) => /\.pv-prow(?![\w-])/.test(sel))), `the theme reaches the row — packages/ui/src/themes/${theme}.css`).toBe(true);
+      const touched = sheet.rules.filter((r) => r.selectors.some((sel) => /\[data-theme-name=["']?[a-z0-9]+["']?\] \.(pv-prow[\w-]*|pv-side-section-header)/.test(sel)));
+      expect(touched.length, `the theme styles the row or the head — packages/ui/src/themes/${theme}.css`).toBeGreaterThan(0);
+      for (const r of touched) {
+        expect(r.decls.filter(([p]) => p === "grid-template-columns" || p === "display"), `a theme does not redefine the row's or the head's columns — packages/ui/src/themes/${theme}.css:${r.line} (${r.selectors.join(", ")})`).toEqual([]);
       }
     }
   });
@@ -132,9 +134,12 @@ describe("the row's stylesheet (ui.css)", () => {
 describe("both section heads use the grid's markup", () => {
   it("title and count slot are their own elements on both sides of the window", () => {
     for (const file of ["RightSidebar.tsx", "LeftPinnedSections.tsx"]) {
-      const source = readFileSync(join(HERE, "components", file), "utf8");
-      expect(source, file).toContain('className="pv-side-section-title"');
-      expect(source, file).toContain('className="pv-side-section-count"');
+      // The side panel and its own parts (a section moved into a part of its own stays green).
+      const side = withParts(`apps/desktop/src/components/${file}`);
+      for (const slot of ["pv-side-section-title", "pv-side-section-count"]) {
+        const hasSlot = side.elementsWith({ className: (v) => v.split(/\s+/).includes(slot) }).length > 0;
+        expect(hasSlot, `the section head draws ${slot} as an element of its own — ${side.where}`).toBe(true);
+      }
     }
   });
 });

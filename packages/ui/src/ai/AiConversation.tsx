@@ -33,7 +33,7 @@ import type { AiDress, AiSession } from "./aiSession";
 import { externalFailureText, externalOverviewLines, externalPrompts, externalToolLabel, type ExternalPrompt } from "./externalTools";
 import type { McpPromptReview } from "./mcpSession";
 import { scriptToolLabel } from "./scriptsWorkshop";
-import { transcriptOf, type TranscriptItem } from "./transcript";
+import { runAnswered, transcriptOf, type TranscriptItem } from "./transcript";
 import { cacheShareText } from "./usageLines";
 import { useAiSession, useAiState } from "./useAiSession";
 
@@ -611,6 +611,8 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
         const manifest = item.run.manifest;
         const open = openRun === item.key;
         const answer = answerBefore(index);
+        // An answer given at the run's limit carries the same actions as any answer.
+        const answered = active ? runAnswered(active, item.run) : item.run.stop === "answered";
         // A picture is no note an answer could cite (plan P4-5): what counts is the text that went.
         const noteSources = manifest ? manifest.sources.filter((s) => !s.image) : [];
         // A warning only where the answer names a note as its source that the conversation never had (plan Oberfläche
@@ -672,25 +674,25 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
               </Button>
             </p>
             <div className="pv-ai-actrow" data-testid="ai-run-actions">
-              {answer !== null && item.run.stop === "answered" && (
+              {answer !== null && answered && (
                 <Button size="sm" variant="ghost" icon={<Copy size={ICON.meta} />} onClick={() => copyAnswer(answer)} data-testid="ai-copy">
                   {t("ai.copy")}
                 </Button>
               )}
               {/* The answer becomes a note of the vault, with what it rests on (plan P4-6): the user's own step, never the model's. */}
-              {canCapture && item.run.stop === "answered" && answer !== null && (
+              {canCapture && answered && answer !== null && (
                 <Button size="sm" variant="ghost" icon={<FilePlus2 size={ICON.meta} />} disabled={capturing !== null || running} onClick={() => capture(item.run.userTurn)} data-testid="ai-capture">
                   {t("ai.capture.action")}
                 </Button>
               )}
               {/* What this conversation can teach (plan P6-2): a button of its own under the last answer (mockup M7, maintainer
                   19.11.) — the same question to another model (P9-2) stays in the run's menu. */}
-              {active && item.key === lastRunKey && item.run.stop === "answered" && (
+              {active && item.key === lastRunKey && answered && (
                 <Button size="sm" variant="ghost" icon={<GraduationCap size={ICON.meta} />} disabled={running || state.learning !== null} onClick={() => openLearnSurface({ kind: "learn", conversationId: active.id })} data-testid="ai-learn-open">
                   {t("ai.learn.action")}
                 </Button>
               )}
-              {active && item.key === lastRunKey && item.run.stop === "answered" && manifest && (
+              {active && item.key === lastRunKey && answered && manifest && (
                 <span ref={runMenu === item.key ? runMenuAnchor : undefined}>
                   <IconButton size="sm" label={t("common.moreActions")} onClick={() => setRunMenu(item.key)} data-testid="ai-run-more">
                     <MoreHorizontal size={ICON.meta} />

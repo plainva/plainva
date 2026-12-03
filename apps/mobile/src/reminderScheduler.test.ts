@@ -35,7 +35,7 @@ const { notifications, settings, cache, taskDb } = vi.hoisted(() => ({
 vi.mock("@capacitor/local-notifications", () => ({ LocalNotifications: notifications }));
 vi.mock("./services/mobileSettings", () => ({ getMobileSettings: () => settings }));
 // The scheduler reads the calendar's cache from the runtime, which the start carries (performance plan L5).
-vi.mock("./services/pim/pimRuntime", () => ({ getPimCache: () => cache }));
+vi.mock("./services/pim/pimRuntime", () => ({ getPimCache: () => cache, isPimRuntimeAwaited: () => true }));
 vi.mock("./services/vaultService", () => ({
   getMobileVault: async () => ({ vaultId: "v1", queryService: { queryDatabaseFiles: taskDb.query, listTasks: taskDb.listTasks } }),
   vaultOps: { read: async () => taskDb.base },

@@ -71,7 +71,7 @@ import { phoneTemplateVault } from "./services/templateVault";
 import { availablePhotoPath, cameraErrorMessage, isCameraCancellation, mediaResultBytes } from "./services/photoCapture";
 import { pickDeviceFiles } from "./services/pickFiles";
 import { editedNoteProperties, recallScrollTop, rememberScrollTop, withNoteColor, withNoteIcon } from "@plainva/ui";
-import { readSelectionVerbs, selectAll, SelectionToolbarSurface, type SelectionToolbarPosition } from "@plainva/ui";
+import { readDrawnSelection, readSelectionVerbs, selectAll, SelectionToolbarSurface, type DrawnSelection, type SelectionToolbarPosition } from "@plainva/ui";
 import { flushDraftOf } from "./services/draftJournal";
 import { deferredPart } from "./lib/deferredParts";
 
@@ -227,15 +227,42 @@ export function EditorHost({
   const [selectionAt, setSelectionAt] = useState<SelectionToolbarPosition | null>(null);
   /** The main selection as document offsets — what a passage comment is anchored to (C26). */
   const [selectionRange, setSelectionRange] = useState<{ from: number; to: number } | null>(null);
+  /**
+   * A selection in drawn content of the reader (GitHub issue 118, 26.11.): a
+   * table cell, an embedded note, any widget. CodeMirror does not take it as
+   * its selection, so the bar below follows it on its own, from the DOM.
+   */
+  const [drawnSelection, setDrawnSelection] = useState<DrawnSelection | null>(null);
+  useEffect(() => {
+    if (editable) { setDrawnSelection(null); return; }
+    let frame = 0;
+    const read = () => {
+      frame = 0;
+      const content = sessionRef.current?.view.contentDOM;
+      setDrawnSelection(content ? readDrawnSelection(content) : null);
+    };
+    // After CodeMirror's own reading of the same change, in the next frame.
+    const onChange = () => { if (!frame) frame = requestAnimationFrame(read); };
+    document.addEventListener("selectionchange", onChange);
+    return () => {
+      document.removeEventListener("selectionchange", onChange);
+      if (frame) cancelAnimationFrame(frame);
+      setDrawnSelection(null);
+    };
+  }, [editable, path]);
+  // The reader's bar stands over a selection of the source, or over one in
+  // drawn content; the second has no source range, so only the clipboard verbs.
+  const sourceSelection = !drawnSelection && !!selectionRange;
+  const readBarAt = drawnSelection ? drawnSelection.position : sourceSelection ? selectionAt : null;
   const [finding, setFinding] = useState(false);
   useEffect(() => {
     onFindPanelChange?.(finding);
     return () => onFindPanelChange?.(false);
   }, [finding, onFindPanelChange]);
   useEffect(() => {
-    onReaderBlockedChange?.(!!conflict || conflictDiff || blockMenuFrom !== null || !!selectionRange && selectionRange.from !== selectionRange.to);
+    onReaderBlockedChange?.(!!conflict || conflictDiff || blockMenuFrom !== null || !!selectionRange && selectionRange.from !== selectionRange.to || !!drawnSelection);
     return () => onReaderBlockedChange?.(false);
-  }, [conflict, conflictDiff, blockMenuFrom, selectionRange, onReaderBlockedChange]);
+  }, [conflict, conflictDiff, blockMenuFrom, selectionRange, drawnSelection, onReaderBlockedChange]);
   /**
    * The unsent copy outlives the app (C34): written to the vault database,
    * debounced, while the mode is on; cleared on send and discard. The note's
@@ -1498,13 +1525,13 @@ export function EditorHost({
           for CodeMirror's read-only selection. Explicit clipboard actions work
           for every note; authoring actions still depend on its rights.
           preventDefault preserves the selected source range through the tap. */}
-      {!editable && selectionAt && selectionRange && readSelectionVerbs({
+      {!editable && readBarAt && readSelectionVerbs({
         canCopy: true,
-        canComment: canComment === true,
+        canComment: canComment === true && sourceSelection,
         hasComment: !!onCommentAnchorRequest,
         hasSuggest: !!onPassageSuggest,
-        canEdit: !!onEditAt,
-        hasAi: !!onAskAi,
+        canEdit: !!onEditAt && sourceSelection,
+        hasAi: !!onAskAi && sourceSelection,
       }).length > 0 && (
         <AreaBoundary area="editor:readSelectionBar" size="quiet"><SelectionToolbarSurface
           role="toolbar"
@@ -1512,10 +1539,10 @@ export function EditorHost({
           data-testid="read-selection-bar"
           onMouseDown={(e) => e.preventDefault()}
           onPointerDown={(e) => e.preventDefault()}
-          x={selectionAt.x}
-          y={selectionAt.y}
-          above={selectionAt.above}
-          getAnchor={selectionAt.getAnchor}
+          x={readBarAt.x}
+          y={readBarAt.y}
+          above={readBarAt.above}
+          getAnchor={readBarAt.getAnchor}
           compactLabels
         >
           <button
@@ -1526,10 +1553,12 @@ export function EditorHost({
             data-tip={t("contextMenu.copy")}
             onClick={() => {
               const view = sessionRef.current?.view;
-              if (!view || view.state.selection.main.empty) return;
+              // Drawn content copies what is shown selected; it has no source range of its own.
+              const drawn = view ? readDrawnSelection(view.contentDOM) : null;
+              if (!view || !drawn && view.state.selection.main.empty) return;
               const { from, to } = view.state.selection.main;
               const selected = view.state.sliceDoc(from, to);
-              const text = resolveOpenAction(path) === "text" ? selected : markdownToPlainText(selected);
+              const text = drawn ? drawn.text : resolveOpenAction(path) === "text" ? selected : markdownToPlainText(selected);
               void navigator.clipboard.writeText(text)
                 .then(() => toast.info(t("editor.copied")))
                 .catch(() => toast.error(t("contextMenu.copyFailed")));
@@ -1554,7 +1583,7 @@ export function EditorHost({
             <TextSelect size={ICON.ui} />
             <span>{t("shortcuts.selectAll")}</span>
           </button>
-          {canComment && onCommentAnchorRequest && (
+          {sourceSelection && canComment && onCommentAnchorRequest && (
             <button
               type="button"
               className="pv-iconbtn m-selverb"
@@ -1563,6 +1592,7 @@ export function EditorHost({
               data-tip={t("comments.comment")}
               onClick={() => {
                 const range = selectionRange;
+                if (!range) return;
                 setSelectionAt(null);
                 onCommentAnchorRequest({ from: range.from, to: range.to });
               }}
@@ -1571,7 +1601,7 @@ export function EditorHost({
               <span>{t("comments.comment")}</span>
             </button>
           )}
-          {onEditAt && (
+          {sourceSelection && onEditAt && (
             <button
               type="button"
               className="pv-iconbtn m-selverb"
@@ -1580,6 +1610,7 @@ export function EditorHost({
               data-tip={t("common.edit")}
               onClick={() => {
                 const range = selectionRange;
+                if (!range) return;
                 setSelectionAt(null);
                 onEditAt({ from: range.from, to: range.to });
               }}
@@ -1588,7 +1619,7 @@ export function EditorHost({
               <span>{t("common.edit")}</span>
             </button>
           )}
-          {canComment && onPassageSuggest && (
+          {sourceSelection && canComment && onPassageSuggest && (
             <button
               type="button"
               className="pv-iconbtn m-selverb"
@@ -1604,7 +1635,7 @@ export function EditorHost({
               <span>{t("comments.suggestMode")}</span>
             </button>
           )}
-          {onAskAi && (
+          {sourceSelection && onAskAi && (
             <button
               type="button"
               className="pv-iconbtn m-selverb"

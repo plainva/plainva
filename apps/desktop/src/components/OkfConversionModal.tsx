@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { OkfScanResult, OkfViolationKind } from "@plainva/core";
-import { Modal } from "@plainva/ui";
+import { Modal, formatDateTime } from "@plainva/ui";
 import { Button } from "@plainva/ui";
 import { TextInput } from "@plainva/ui";
 import { useVault } from "../contexts/VaultContext";
@@ -17,6 +17,7 @@ import {
 } from "../services/okfConversion";
 import { getConfiguredNoteType } from "../services/newNote";
 import { errorText } from "@plainva/ui";
+import i18n from "@plainva/ui/i18n";
 
 type Step = "scanning" | "pending" | "options" | "preview" | "running" | "report";
 
@@ -295,7 +296,7 @@ export const OkfConversionModal: React.FC<{
         {step === "pending" && pending && (
           <div data-testid="okf-pending-run">
             <div style={rowStyle}>
-              {t("okf.recoveryBody", { started: new Date(pending.journal.startedAt).toLocaleString() })}
+              {t("okf.recoveryBody", { started: formatDateTime(pending.journal.startedAt, { language: i18n.language }) })}
             </div>
             {pending.remaining >= 0 && (
               <div style={{ ...rowStyle, color: "var(--text-muted)" }}>

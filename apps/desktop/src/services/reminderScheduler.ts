@@ -12,6 +12,8 @@ import {
   type ReminderReason,
   type ReminderRunState,
   type ReminderSubject,
+  addLocalDays,
+  formatTime,
 } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import type { PimCacheRepository } from "@plainva/core";
@@ -234,7 +236,7 @@ export function startReminderScheduler(deps: ReminderSchedulerDeps): () => void 
       }
 
       const now = Date.now();
-      const windowEndTs = now + WINDOW_DAYS * 86_400_000;
+      const windowEndTs = addLocalDays(new Date(now), WINDOW_DAYS).getTime();
       const collected = await collectSubjects(deps, settings, now, windowEndTs);
       const subjects = collected.subjects;
       deps.onNextChanged?.(nextLine(subjects, now), nextStart(subjects, now));
@@ -334,7 +336,7 @@ async function stillPlanned(reminder: PlannedReminder, deps: ReminderSchedulerDe
     const settings = await loadReminderSettings(await getSettingsStore(), deps.vaultPath);
     const now = reminder.at - 1;
     // Tasks only: the appointments are not asked (their switch off here).
-    const { subjects } = await collectSubjects(deps, { ...settings, enabled: false }, now, now + WINDOW_DAYS * 86_400_000);
+    const { subjects } = await collectSubjects(deps, { ...settings, enabled: false }, now, addLocalDays(new Date(now), WINDOW_DAYS).getTime());
     const same = subjects.filter((s) => s.key === reminder.subject.key);
     return planReminders(same, settings.rule, { now, windowEndTs: reminder.at }).reminders.some((r) => r.at === reminder.at);
   } catch {
@@ -364,7 +366,7 @@ export function nextLine(subjects: readonly ReminderSubject[], now: number): str
   if (!next) return i18n.t("background.trayNoNext");
   const time = next.allDay
     ? i18n.t("reminders.allDayBody")
-    : new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" }).format(new Date(next.startTs));
+    : formatTime(next.startTs, { language: i18n.language });
   return i18n.t("background.trayNext", { title: next.title || i18n.t("pim.untitledEvent"), time });
 }
 

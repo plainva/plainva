@@ -77,14 +77,14 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "mdast-util-to-hast": "13.2.2",
     "micromark": "4.0.3",
     "sqlite": "^5.1.1",
     "sqlite3": "^6.0.1",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "sqlite": "^5.1.1",

@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { LIMIT_REACHED_NOTE } from "@plainva/core/ai";
+import { turn } from "./mcpSessionHarness";
+import { memorySession, memoryVault } from "./memorySessionHarness";
+import { routineSession, routineVault } from "./routineSessionHarness";
+
+/**
+ * Who answers at a run's limit: only the conversation with the user. A routine, a door (a comment thread) and a
+ * regression run of a skill end at their limits as they always did — no request at the limit goes out for them.
+ * The request at the limit always carries the note to the model, so a request that carries it is one too many.
+ */
+
+const searches = (count: number) => Array.from({ length: count }, (_, i) => ({ id: `c${i}`, name: "search_vault", args: { query: `offer ${i}` } }));
+const said = (specs: readonly unknown[]) => specs.filter((spec) => JSON.stringify(spec).includes(LIMIT_REACHED_NOTE.slice(0, 40)));
+const SKILL = ".agent/skills/offer-check/SKILL.md";
+const SCENARIOS_FILE = ".agent/skills/offer-check/tests/scenarios.json";
+const OFFER_CHECK = "---\nname: offer-check\ndescription: Checks an offer against last year's rates. Use when an offer is open.\nallowed-tools: search_vault read_note\n---\n\nLook up each rate under Projects/ and say which differ.\n";
+const SCENARIOS = JSON.stringify({ version: 1, scenarios: [{ id: "rates", message: "Check the offer." }] });
+const NOTES = { "Projects/Offer.md": "# Offer\n\nFor Northwind, 1,800 euros a day.\n" };
+
+describe("a run at its limit outside the conversation with the user", () => {
+  it("the conversation itself does answer at its limit — the note goes out once", async () => {
+    const { s, fake } = await memorySession([turn({ calls: searches(25) }), turn({ text: "From what I read: the offer." })], memoryVault(NOTES));
+    await s.send("What is open?");
+    expect(said(fake.sent)).toHaveLength(1);
+    expect(s.getState().notice?.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
+  });
+
+  it("a comment thread (a door) asks nothing more at its limit", async () => {
+    const { s, fake } = await memorySession([turn({ calls: searches(9) }), turn({ text: "never asked" })], memoryVault(NOTES));
+    const outcome = await s.replyInThread({ path: "Projects/Offer.md", rootCommentId: "n1", quote: null, thread: [], question: "What is open?" });
+    expect(outcome.kind).not.toBe("replied");
+    expect(fake.sent).toHaveLength(1);
+    expect(said(fake.sent)).toEqual([]);
+  });
+
+  it("a regression run of a skill asks nothing more at its limit", async () => {
+    const vault = memoryVault({ ...NOTES, [SKILL]: OFFER_CHECK, [SCENARIOS_FILE]: SCENARIOS });
+    const { s, fake } = await memorySession([turn({ calls: searches(13) }), turn({ text: "never asked" })], vault);
+    for (const entry of (await s.refreshSkills()).filter((candidate) => candidate.source.origin === "vault" && candidate.status !== "active")) {
+      expect(await s.approveSource(entry.source.id, Object.fromEntries(entry.source.files.map((file) => [file.path, file.sha256])))).toBeNull();
+    }
+    expect(await s.testSkills([".agent/skills/offer-check"], { maxCostUsd: null })).toMatchObject({ kind: "done" });
+    expect(fake.sent).toHaveLength(1);
+    expect(said(fake.sent)).toEqual([]);
+  });
+
+  it("a routine asks nothing more at its limit", async () => {
+    const h = await routineSession([turn({ calls: searches(13) }), turn({ text: "never asked" }), turn({ calls: searches(13) }), turn({ text: "never asked" })], routineVault(NOTES));
+    const { routine } = await h.setUp();
+    await h.s.runRoutine(routine.id);
+    expect(h.sent.length).toBeGreaterThan(0);
+    expect(said(h.sent)).toEqual([]);
+  });
+});

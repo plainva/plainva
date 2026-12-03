@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo } from "react";
-import { reportingTo, suggestionRoundEnds, suggestionToSend, type SuggestionToSend } from "@plainva/ui";
+import { reportingTo, suggestionRoundEnds, suggestionToSend, type SuggestionToSend, formatDateTime } from "@plainva/ui";
 import { BookOpen, Code, Pencil, ArrowLeft, ArrowRight, MoreVertical, Bookmark, Trash2, FoldHorizontal, UnfoldHorizontal, Copy, History, ClipboardCopy, Link2, FolderOpen, FolderTree, Printer, FileDown, ExternalLink, Database, Mail, Paperclip, FileX, FolderInput, MessageSquare, PenLine } from "lucide-react";
 import { printElement } from "../services/printView";
 import { EditorView } from '@codemirror/view';
@@ -3870,7 +3870,7 @@ export const Editor: React.FC<{
       {draftOffer && (
         <div role="alert" style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap", padding: "0.5rem 1rem", borderBottom: "1px solid var(--warning-border)", background: "var(--warning-bg)", color: "var(--warning-text)", fontSize: "var(--text-ui)" }}>
           <span style={{ flex: 1, minWidth: 180 }}>
-            {t("editor.draftBanner", { time: new Date(draftOffer.savedAt).toLocaleString() })}
+            {t("editor.draftBanner", { time: formatDateTime(draftOffer.savedAt, { language: i18n.language }) })}
           </span>
           <button
             type="button"
@@ -3918,7 +3918,7 @@ export const Editor: React.FC<{
           <PenLine size={ICON.ui} />
           <span className="pv-suggest-band__text">
             <strong>{t("comments.suggestParkedTitle")}</strong>{" "}
-            {t("comments.suggestParkedBody", { n: parkedSuggestionBlocks(storedPark), count: parkedSuggestionBlocks(storedPark), when: storedPark.savedAt ? new Date(storedPark.savedAt).toLocaleString() : "" })}
+            {t("comments.suggestParkedBody", { n: parkedSuggestionBlocks(storedPark), count: parkedSuggestionBlocks(storedPark), when: storedPark.savedAt ? formatDateTime(storedPark.savedAt, { language: i18n.language }) : "" })}
           </span>
           <Button size="sm" variant="ghost" onClick={discardParked} data-testid="suggest-parked-discard">{t("comments.suggestDiscard")}</Button>
           <Button size="sm" variant="primary" onClick={resumeParked} data-testid="suggest-parked-resume">{t("comments.suggestParkedResume")}</Button>

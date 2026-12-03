@@ -1,6 +1,6 @@
 # De mobiele app
 
-Laatst bijgewerkt: 2026-11-24
+Laatst bijgewerkt: 2026-12-01
 
 Plainva is ook beschikbaar als app voor Android en iOS. Ze werkt met dezelfde Markdown-bestanden, hetzelfde **OKF**-formaat en dezelfde synchronisatie-engine als de desktop-app — je kluis blijft in beide werelden identiek.
 
@@ -82,6 +82,8 @@ Het middelste gedeelte brengt samen wat anders op twee onderdelen zou staan: eer
 Een taak onder **Vervalt** kan alles wat ze in het onderdeel Taken kan: houd haar ingedrukt voor het menu — **Openen**, **Klaar**, **Naar database verplaatsen**, **Tijd blokkeren**, **Vervaldatum wijzigen**, **Prioriteit instellen** en de rest — of veeg haar naar links voor de drie meest gebruikte. Onder de taken klapt **Klaar (3)** in wat op de gekozen dag is afgevinkt: een vakje op zijn afrondingsdatum (`✅`), een item van de takendatabase op de dag waarop zijn notitie voor het laatst is gewijzigd. Een tik klapt de regel open en dicht, en de telefoon onthoudt hoe hij stond; een taak daarin opnieuw afvinken zet haar terug onder **Vervalt**.
 
 Direct onder de dagnotitie staat **Journaal**: de items van de gekozen dag, een veld dat precies in die dag schrijft, en **Alle dagen**, dat het journaalscherm met de stroom van alle dagen opent. **＋** biedt **Journaalitem** aan vanaf overal — zie [Journaal](Journal.md).
+
+De desktop toont dezelfde dag als tabblad: [Vandaag op de desktop](Journal.md#vandaag-op-de-desktop).
 
 ## Tags
 

@@ -3,7 +3,7 @@ import { isShownProcessExit, loadProcessExits, processExitLabelKey, topFrames, t
 import { lastProcessExitDays, type ProcessExitDay } from "../platform/processExit";
 
 import { useTranslation } from "react-i18next";
-import { Banner, Button, deviceStateKey, diagnosticsState, emptyDiagnostics, GroupCard, Row, RowList, SectionLabel, SETTINGS_SYNC_FAILURES_BEFORE_ERROR, settingsSyncFailureIsWaiting, type SyncDiagnostics } from "@plainva/ui";
+import { Banner, Button, deviceStateKey, diagnosticsState, emptyDiagnostics, GroupCard, Row, RowList, SectionLabel, SETTINGS_SYNC_FAILURES_BEFORE_ERROR, settingsSyncFailureIsWaiting, type SyncDiagnostics, formatDate, formatDateTime, formatTime } from "@plainva/ui";
 import { mConfirm } from "../services/mobileDialogs";
 import { deletionLogChecker, getSyncStatus, subscribeSyncStatus, syncNow } from "../services/syncService";
 import {
@@ -15,6 +15,7 @@ import {
 } from "../services/mobileSettingsSync";
 import type { MobileVault } from "../services/vaultService";
 import { AppBar } from "../components/AppBar";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * What the settings sync last did on THIS device (mobile rework N4.3,
@@ -110,7 +111,7 @@ export function SyncDiagnosticsScreen({
           subtitle={<>
             <small>
               {diag.lastCheck
-                ? `${new Date(diag.lastCheck.at).toLocaleString()} · ${t("settingsSync.diagFields")}: ${diag.lastCheck.fields}`
+                ? `${formatDateTime(diag.lastCheck.at, { language: i18n.language })} · ${t("settingsSync.diagFields")}: ${diag.lastCheck.fields}`
                 : t("settingsSync.diagNever")}
             </small>
             {diag.lastCheck?.names?.length ? <small>{diag.lastCheck.names.join(", ")}</small> : null}
@@ -123,7 +124,7 @@ export function SyncDiagnosticsScreen({
           subtitle={<>
             <small>
               {diag.lastDownload
-                ? `${new Date(diag.lastDownload.at).toLocaleString()} · ${t("settingsSync.diagFields")}: ${diag.lastDownload.fields}`
+                ? `${formatDateTime(diag.lastDownload.at, { language: i18n.language })} · ${t("settingsSync.diagFields")}: ${diag.lastDownload.fields}`
                   + (diag.lastDownload.deviceId ? ` · ${t("settingsSync.diagFromDevice", { device: diag.lastDownload.deviceId })}` : "")
                 : t("settingsSync.diagNever")}
             </small>
@@ -136,7 +137,7 @@ export function SyncDiagnosticsScreen({
           subtitle={<>
             <small>
               {diag.lastApply
-                ? `${new Date(diag.lastApply.at).toLocaleString()} · ${t("settingsSync.diagFields")}: ${diag.lastApply.fields}`
+                ? `${formatDateTime(diag.lastApply.at, { language: i18n.language })} · ${t("settingsSync.diagFields")}: ${diag.lastApply.fields}`
                   + (diag.lastApply.deviceId ? ` · ${t("settingsSync.diagFromDevice", { device: diag.lastApply.deviceId })}` : "")
                 : t("settingsSync.diagNever")}
             </small>
@@ -151,7 +152,7 @@ export function SyncDiagnosticsScreen({
           subtitle={<>
             <small>
               {diag.lastUpload
-                ? `${new Date(diag.lastUpload.at).toLocaleString()} · ${t("settingsSync.diagFields")}: ${diag.lastUpload.fields}`
+                ? `${formatDateTime(diag.lastUpload.at, { language: i18n.language })} · ${t("settingsSync.diagFields")}: ${diag.lastUpload.fields}`
                 : t("settingsSync.diagNever")}
             </small>
             {diag.lastUpload?.names?.length ? <small>{diag.lastUpload.names.join(", ")}</small> : null}
@@ -161,7 +162,7 @@ export function SyncDiagnosticsScreen({
         />
         <Row
           subtitle={<>
-            <small>{diag.lastSecrets ? new Date(diag.lastSecrets.at).toLocaleString() : t("settingsSync.diagNever")}</small>
+            <small>{diag.lastSecrets ? formatDateTime(diag.lastSecrets.at, { language: i18n.language }) : t("settingsSync.diagNever")}</small>
             {diag.lastSecrets ? (
               <>
                 <small>
@@ -223,7 +224,7 @@ export function SyncDiagnosticsScreen({
                 error: diag.lastError.message,
                 count: diag.lastError.streak ?? 1,
                 max: SETTINGS_SYNC_FAILURES_BEFORE_ERROR,
-                time: new Date(diag.lastError.at).toLocaleTimeString(),
+                time: formatTime(diag.lastError.at, { language: i18n.language, seconds: true }),
               })}
             </Banner>
           ) : (
@@ -238,7 +239,7 @@ export function SyncDiagnosticsScreen({
                 error: diag.lastCommentsError.message,
                 count: diag.lastCommentsError.streak ?? 1,
                 max: SETTINGS_SYNC_FAILURES_BEFORE_ERROR,
-                time: new Date(diag.lastCommentsError.at).toLocaleTimeString(),
+                time: formatTime(diag.lastCommentsError.at, { language: i18n.language, seconds: true }),
               })}
             </Banner>
           ) : (
@@ -255,7 +256,7 @@ export function SyncDiagnosticsScreen({
               {exits.map((e) => (
                 <Row
                   key={e.at}
-                  title={new Date(e.at).toLocaleString()}
+                  title={formatDateTime(e.at, { language: i18n.language })}
                   subtitle={
                     <>
                       {e.description ? `${t(processExitLabelKey(e.kind))} · ${e.description}` : t(processExitLabelKey(e.kind))}
@@ -269,7 +270,7 @@ export function SyncDiagnosticsScreen({
               {exitDays.map((day) => (
                 <Row
                   key={`day-${day.day}`}
-                  title={new Date(`${day.day}T12:00:00`).toLocaleDateString()}
+                  title={formatDate(new Date(`${day.day}T12:00:00`), "medium", { language: i18n.language })}
                   subtitle={t("settingsSync.diagExitDay", { memory: day.memory, other: day.other })}
                   wrap
                 />
@@ -284,7 +285,7 @@ export function SyncDiagnosticsScreen({
           <GroupCard>
             <RowList>
               {status.errorHistory.map((e) => (
-                <Row key={e.at} subtitle={e.message} title={new Date(e.at).toLocaleTimeString()} wrap />
+                <Row key={e.at} subtitle={e.message} title={formatTime(e.at, { language: i18n.language, seconds: true })} wrap />
               ))}
             </RowList>
           </GroupCard>

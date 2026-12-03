@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { reportingTo } from "@plainva/ui";
+import { reportingTo, formatDateTime } from "@plainva/ui";
 import { useTranslation } from "react-i18next";
 import { RotateCcw, History } from "lucide-react";
 import { VersionHistoryService, type OrphanedBackupGroup } from "@plainva/core";
@@ -48,7 +48,7 @@ export const DeletedFilesModal: React.FC<{ onClose: () => void }> = ({ onClose }
   }, [service]);
 
   const when = useMemo(
-    () => new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }),
+    () => ({ format: (at: Date) => formatDateTime(at, { language: i18n.language }) }),
     [i18n.language]
   );
 

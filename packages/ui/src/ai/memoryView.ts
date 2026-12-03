@@ -1,5 +1,6 @@
 import { MEMORY_LIMITS, type AiPolicyDimension, type MemoryEntry, type MemoryPlace } from "@plainva/core/ai";
 import type { AiMemoryState } from "./aiMemory";
+import { formatDate } from "../lib/dateTimeFormat";
 
 /**
  * The memory as both shells show it (plan KI-Harness P6, mockup chapter 22):
@@ -37,7 +38,7 @@ export interface MemoryGroups {
 function dayText(day: string | null, language: string): string | null {
   if (!day) return null;
   const date = new Date(`${day}T12:00:00`);
-  return Number.isNaN(date.getTime()) ? day : new Intl.DateTimeFormat(language, { day: "numeric", month: "short", year: "numeric" }).format(date);
+  return Number.isNaN(date.getTime()) ? day : formatDate(date, "dayMonth", { language, year: true });
 }
 
 /** Who added an entry and when, and what it rests on. */

@@ -14,6 +14,7 @@ import { openLearnSurface } from "./aiLearn";
 import type { AiSession } from "./aiSession";
 import { draftDetail, type OpenProposal, type WriteDraftState } from "./aiWrites";
 import { skillDraftRefusalText, skillDraftTitle } from "./learnView";
+import { formatDate, formatDateTime, formatMinuteOfDay } from "../lib/dateTimeFormat";
 
 /**
  * What an assistant laid down, where the user decides about it (plan
@@ -164,11 +165,16 @@ export function AiDraftCard({ draft, canCreate, busy, onCreate, onDiscard, showA
   const properties = body.kind === "entry" ? Object.entries(body.properties) : [];
   const day = (key: string) => {
     const date = new Date(`${key}T12:00:00`);
-    return Number.isNaN(date.getTime()) ? key : new Intl.DateTimeFormat(i18n.language, { weekday: "short", day: "numeric", month: "short" }).format(date);
+    return Number.isNaN(date.getTime()) ? key : formatDate(date, "weekdayDayMonth", { language: i18n.language });
+  };
+  // "HH:mm" as drafted, shown in the device's clock; anything else as it stands.
+  const clockText = (hhmm: string) => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm);
+    return m ? formatMinuteOfDay(Number(m[1]) * 60 + Number(m[2]), { language: i18n.language }) : hhmm;
   };
   const preview = body.kind === "note" || body.kind === "entry" ? body.content.trim() : body.kind === "mail" ? body.body.trim() : body.kind === "event" ? body.description.trim() : "";
   // "Thu, 14 May · 09:00–17:00", or the days of an all-day appointment.
-  const eventWhen = body.kind !== "event" ? "" : body.allDay ? (body.endDay === body.day ? `${day(body.day)} · ${t("ai.write.draft.allDay")}` : `${day(body.day)} – ${day(body.endDay)} · ${t("ai.write.draft.allDay")}`) : `${day(body.day)} · ${body.start}–${body.end}`;
+  const eventWhen = body.kind !== "event" ? "" : body.allDay ? (body.endDay === body.day ? `${day(body.day)} · ${t("ai.write.draft.allDay")}` : `${day(body.day)} – ${day(body.endDay)} · ${t("ai.write.draft.allDay")}`) : `${day(body.day)} · ${clockText(body.start)}–${clockText(body.end)}`;
   return (
     <section className={cx("pv-ai-overview", "pv-ai-overview--draft", touch && "pv-ai-overview--touch")} aria-label={`${t(`ai.write.draft.kind.${body.kind}`)}: ${draft.title}`} data-testid="ai-draft" data-kind={body.kind} data-draft={draft.id}>
       <h4 className="pv-ai-overview-head">
@@ -653,7 +659,7 @@ export interface OpenWriteLine {
 export function openWriteLines(t: Translate, language: string, state: WriteDraftState, proposals: readonly OpenProposal[] | null): OpenWriteLine[] {
   const when = (iso: string) => {
     const date = new Date(iso);
-    return Number.isNaN(date.getTime()) ? "" : new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(date);
+    return Number.isNaN(date.getTime()) ? "" : formatDateTime(date, { language });
   };
   const notes = (proposals ?? []).map((proposal) => ({
     key: `proposal:${proposal.path}:${proposal.authorId}`,

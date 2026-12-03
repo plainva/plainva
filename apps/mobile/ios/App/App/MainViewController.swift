@@ -27,6 +27,7 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(WidgetBridgePlugin())
         bridge?.registerPluginInstance(IntentBridgePlugin())
         bridge?.registerPluginInstance(ProcessExitPlugin())
+        bridge?.registerPluginInstance(DeviceClockPlugin())
         bridge?.registerPluginInstance(AiNetPlugin())
         bridge?.registerPluginInstance(AiWebPlugin())
         bridge?.registerPluginInstance(AiMcpPlugin())

@@ -21,6 +21,16 @@ updates:
         versions: [">=10"]
       - dependency-name: "@wdio/*"
         versions: [">=10"]
+      # @codemirror/view 6.44 moves the selection when the editor is updated
+      # right after it takes focus. In our editor a click into a line followed
+      # by End then puts the cursor at the end of the document, so typing lands
+      # on a new line (e2e/smoke.spec.ts "Tree drag: an open note with unsaved
+      # typing", e2e/spellcheck.spec.ts "switched on in the settings"), and the
+      # mobile production smoke "LongLine" (e2e-prod/parse-budget.spec.ts) no
+      # longer reaches the end of a 100 000-character line. The version is
+      # pinned to 6.43.15 until our focus updates are fixed for 6.44.
+      - dependency-name: "@codemirror/view"
+        versions: ["6.44.x"]
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

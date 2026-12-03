@@ -646,16 +646,19 @@ test("X9: Mail opened from Areas lights Areas in the bar, not Home", async ({ pa
   }
 });
 
-test("X4: the reader's head writes its clock time in the device's cycle, without seconds", async ({ page, context }) => {
-  const { sql } = await bootMail(context, page);
-  try {
-    await openFolder(page, "Archiv");
-    await page.locator("button.m-mailrow", { hasText: "Ihre Rechnung" }).click();
-    // en-US here: it said "9/13/2026, 11:00:00 AM".
-    await expect(page.locator(".m-mailmeta-date")).toHaveText(/^\d{1,2}\/\d{1,2}\/\d{4}, \d{1,2}:\d{2}\s?[AP]M$/);
-  } finally {
-    sql.close();
-  }
+test.describe("on a 12-hour device", () => {
+  test.use({ deviceHourCycle: "h12" });
+  test("X4: the reader's head writes its clock time in the device's cycle, without seconds", async ({ page, context }) => {
+    const { sql } = await bootMail(context, page);
+    try {
+      await openFolder(page, "Archiv");
+      await page.locator("button.m-mailrow", { hasText: "Ihre Rechnung" }).click();
+      // en-US here: it said "9/13/2026, 11:00:00 AM".
+      await expect(page.locator(".m-mailmeta-date")).toHaveText(/^\d{1,2}\/\d{1,2}\/\d{4}, \d{1,2}:\d{2}\s?[AP]M$/);
+    } finally {
+      sql.close();
+    }
+  });
 });
 
 test("X3: in the dark design a mail without colours of its own reads on the dark canvas", async ({ page, context }, testInfo) => {

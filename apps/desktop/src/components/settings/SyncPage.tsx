@@ -29,6 +29,8 @@ import {
   NameCollisionsNotice,
   UnverifiedFilesNotice,
   resolveNameCollisionCases,
+  formatDateTime,
+  formatTime,
 } from "@plainva/ui";
 import { groupNameCollisions, type JournalCheckResult } from "@plainva/core";
 import { renameToName } from "../../services/fileActions";
@@ -616,7 +618,7 @@ export const SyncPage: React.FC<SyncPageProps> = (p) => {
               encrypted: encState !== "none",
               unlocked: encState === "unlocked",
             });
-            const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : t("settingsSync.diagNever"));
+            const when = (iso?: string) => (iso ? formatDateTime(iso, { language: i18n.language }) : t("settingsSync.diagNever"));
             return (
               <>
                 <SettingRow label={t("settingsSync.diagTitle")} info={t("settingsSync.diagStays")}>
@@ -729,7 +731,7 @@ export const SyncPage: React.FC<SyncPageProps> = (p) => {
                           error: diag.lastError.message,
                           count: diag.lastError.streak ?? 1,
                           max: SETTINGS_SYNC_FAILURES_BEFORE_ERROR,
-                          time: new Date(diag.lastError.at).toLocaleTimeString(),
+                          time: formatTime(diag.lastError.at, { language: i18n.language, seconds: true }),
                         })}
                       </Banner>
                     ) : (
@@ -748,7 +750,7 @@ export const SyncPage: React.FC<SyncPageProps> = (p) => {
                           error: diag.lastCommentsError.message,
                           count: diag.lastCommentsError.streak ?? 1,
                           max: SETTINGS_SYNC_FAILURES_BEFORE_ERROR,
-                          time: new Date(diag.lastCommentsError.at).toLocaleTimeString(),
+                          time: formatTime(diag.lastCommentsError.at, { language: i18n.language, seconds: true }),
                         })}
                       </Banner>
                     ) : (
@@ -764,7 +766,7 @@ export const SyncPage: React.FC<SyncPageProps> = (p) => {
                     <div style={{ display: "flex", flexDirection: "column", gap: "0.2rem", maxHeight: 140, overflowY: "auto", border: "1px solid var(--border-color-light)", borderRadius: "var(--radius-sm)", padding: "0.4rem 0.6rem" }}>
                       {[...errorHistory].reverse().map((e, i) => (
                         <div key={`${e.ts}-${i}`} style={{ fontSize: "var(--text-sm)", color: "var(--text-muted)", overflowWrap: "anywhere" }}>
-                          <span style={{ color: "var(--text-faint)" }}>{new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "medium" }).format(new Date(e.ts))}</span>{" — "}{e.message}
+                          <span style={{ color: "var(--text-faint)" }}>{formatDateTime(new Date(e.ts), { language: i18n.language, seconds: true })}</span>{" — "}{e.message}
                         </div>
                       ))}
                     </div>

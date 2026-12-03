@@ -1,6 +1,6 @@
 # Die mobile App
 
-Stand: 2026-11-24
+Stand: 2026-12-01
 
 Plainva gibt es auch als App für Android und iOS. Sie arbeitet mit denselben Markdown-Dateien, demselben **OKF**-Format und derselben Sync-Technik wie die Desktop-App — Dein Vault bleibt in beiden Welten identisch.
 
@@ -82,6 +82,8 @@ Die mittlere Sektion führt zusammen, was sonst auf zwei Flächen liegt: ganztä
 Eine Aufgabe unter **Fällig** kann alles, was sie im Bereich Aufgaben kann: Langes Drücken öffnet ihr Menü — **Öffnen**, **Erledigt**, **In Datenbank verschieben**, **Zeit blocken**, **Fälligkeit ändern**, **Priorität setzen** und den Rest —, ein Wisch nach links zeigt die drei häufigsten davon. Unter den Aufgaben klappt **Erledigt (3)** ein, was am gewählten Tag abgehakt wurde: ein Kästchen nach seinem Erledigt-Datum (`✅`), ein Eintrag der Aufgaben-Datenbank nach dem Tag, an dem seine Notiz zuletzt geändert wurde. Ein Tipp klappt die Zeile auf und zu, und das Telefon merkt sich, wie sie steht; wer eine Aufgabe darin wieder abhakt, holt sie zurück nach oben unter **Fällig**.
 
 Direkt unter der Tagesnotiz steht **Journal**: die Einträge des gewählten Tages, ein Feld, das genau in diesen Tag schreibt, und **Alle Tage**, das den Journal-Bildschirm mit dem Strom aller Tage öffnet. **＋** bietet **Journal-Eintrag** von überall an — siehe [Journal](Journal.md).
+
+Am Desktop zeigt ein Tab denselben Tag: [Heute am Desktop](Journal.md#heute-am-desktop).
 
 ## Tags
 

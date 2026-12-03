@@ -1,6 +1,6 @@
 # FAQ e Solução de Problemas
 
-Última revisão: 2026-11-26
+Última revisão: 2026-12-01
 
 Respostas para as perguntas mais comuns — da compatibilidade com o Obsidian a arquivos de conflito e backups.
 
@@ -133,6 +133,10 @@ O Plainva respeita a configuração "reduzir movimento" do seu sistema. Se as tr
 ### Como mudo o idioma?
 
 **Configurações → App → Aparência → Idioma**; no celular, **Configurações → Aparência → Idioma**. O Plainva fala dez idiomas: inglês, alemão, espanhol, francês, italiano, japonês, holandês, polonês, português (Brasil) e chinês simplificado.
+
+### Por que o Plainva mostra 2:05 PM em vez de 14:05 (ou o contrário)?
+
+Os horários seguem o seu dispositivo: se o computador ou celular usa o relógio de 24 horas, o Plainva mostra 14:05 em todos os idiomas; com 12 horas, 2:05 PM. Os nomes de dias e meses e a ordem de uma data seguem o idioma do app. Mude o relógio nos ajustes de data e hora do seu sistema; o Plainva o adota assim que você voltar ao app; no Linux, segue a região do seu formato de hora (`LC_TIME`) e vê uma mudança depois do seu próximo login — o seletor de 24 horas do relógio do painel da área de trabalho não é lido. O que é gravado nas suas notas (`HH:mm` em entradas do diário e prazos) continua no formato de 24 horas.
 
 ### "Verificar atualizações" não encontra nada
 

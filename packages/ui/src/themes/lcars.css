@@ -898,6 +898,34 @@ html[data-theme-name="lcars"][data-tag-colors="on"] [data-tag-color] { backgroun
   color: #000000;
 }
 
+/* Today (plan C5): the console names its panels in capitals, the day in its panel colour. */
+[data-theme-name="lcars"] .pv-today-title {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+[data-theme-name="lcars"] .pv-today-date {
+  color: var(--lcars-1);
+  text-transform: uppercase;
+}
+/* Day lines: the console's calendar stroke is a block, a late date a panel label; the edited names are capitals. */
+[data-theme-name="lcars"] .pv-dayline-bar {
+  width: 6px;
+  border-radius: 0;
+}
+[data-theme-name="lcars"] .pv-dayline-tag--warning {
+  border-radius: 0;
+  background: var(--lcars-3, var(--lcars-1));
+  color: #000000;
+  text-transform: uppercase;
+}
+[data-theme-name="lcars"] .pv-daynames-item {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+[data-theme-name="lcars"] .pv-today-col {
+  border-color: var(--lcars-1);
+}
+
 /* Journal card wall: the console draws blocks, not rounded cards. */
 [data-theme-name="lcars"] .pv-journal-card {
   border-radius: 0;

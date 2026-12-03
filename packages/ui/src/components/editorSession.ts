@@ -18,6 +18,9 @@ import {
 } from "./LivePreviewPlugin";
 import { imagePreviewPlugin, type ImageLookupFn } from "./ImagePreviewPlugin";
 import { selectAllBridge } from "./selectAllBridge";
+import { drawnSelectionFocus } from "./drawnSelectionFocus";
+import { touchSelectionAnchor } from "../lib/drawnSelection";
+import type { FloatingAnchor } from "./ui/floatingPlacement";
 import { mathInlinePlugin, mathMermaidBlockField } from "./mathMermaidLive";
 import { tasksQueryBlockField, type TasksQueryHost } from "./tasksQueryLive";
 import { anchorAwareHtmlBlock } from "./anchorBlockParser";
@@ -487,6 +490,27 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
       deps.current.onSelectionToolbar(null);
       return;
     }
+    // On touch the platform's own selection menu stands above the selection
+    // (Android's text toolbar, the iOS callout); a bar there lay under it and
+    // was hidden (GitHub issue 118, Android). The touch bar therefore stands
+    // below the end of the selection, clear of the selection handles.
+    if (cfg.touchInput) {
+      const anchorBelow = (): FloatingAnchor | null => {
+        if (destroyed || !v.hasFocus || v.state.selection.main.empty) return null;
+        const { from, to } = v.state.selection.main;
+        const start = v.coordsAtPos(from), end = v.coordsAtPos(to, -1) ?? start;
+        const scroller = v.scrollDOM.getBoundingClientRect();
+        if (!start || !end || end.bottom < scroller.top || start.top > scroller.bottom) return null;
+        return touchSelectionAnchor({ left: start.left, top: start.top, bottom: end.bottom });
+      };
+      const first = anchorBelow();
+      if (!first) {
+        deps.current.onSelectionToolbar(null);
+        return;
+      }
+      deps.current.onSelectionToolbar({ x: first.left, y: first.bottom + 8, above: false, getAnchor: anchorBelow });
+      return;
+    }
     const above = coords.top > 56;
     deps.current.onSelectionToolbar({ x: coords.left, y: above ? coords.top - 8 : coords.bottom + 8, above, getAnchor: () => {
       if (destroyed || !v.hasFocus || v.state.selection.main.empty) return null;
@@ -600,6 +624,9 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
     // "Select all" reaches the whole document, whichever way it was asked for
     // (Build-91 feedback, P5).
     selectAllBridge(),
+    // A selection in a table cell or another widget stays put in read mode
+    // (GitHub issue 118): the widget, not CodeMirror, holds the focus then.
+    drawnSelectionFocus,
     // Smart paste (#10): clipboard image -> embed; URL over selection -> link.
     // OS file drops (P3.2): images embed, other files copy in + link. Text
     // drags carry no files and fall through to CodeMirror's own handling.

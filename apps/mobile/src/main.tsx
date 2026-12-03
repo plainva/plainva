@@ -15,6 +15,7 @@ import "./mobile.css";
 import { describeAreaError, installCompositionEnterGuard, logDiagnostic, removeRetiredStorage, sealSecretsAtStart, setPlatformServices, ToastHost } from "@plainva/ui";
 import { initMobileSettings } from "./services/mobileSettings";
 import { initWindowClass } from "./services/windowClass";
+import { initDeviceClock } from "./platform/deviceClock";
 import { capacitorSettingsStore } from "./platform/capacitorPlatform";
 import { secureCredentialStore } from "./platform/secureStore";
 import { MobileDialogHost } from "./components/MobileDialogHost";
@@ -185,6 +186,7 @@ async function boot(): Promise<void> {
   // Before the first paint: a stylesheet keyed on the window class must not
   // see a phone layout for one frame on a tablet.
   initWindowClass();
+  initDeviceClock();
   // The Enter that confirms a Japanese/Chinese/Korean composition is the input
   // method's, not a "submit" (lib/compositionEnter.ts).
   installCompositionEnterGuard();

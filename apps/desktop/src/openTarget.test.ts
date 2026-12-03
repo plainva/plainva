@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { EditorState } from "@codemirror/state";
+import ts from "typescript";
+import { code } from "@plainva/ui/testing/sourceFacts";
 import { BINARY_PROBE_BYTES, applyTextShape, comparesAsText, editorTextOf, getExtraTextExtensions, looksBinary, openEditorText, opensExternally, readTextShape, resolveOpenAction, setExtraTextExtensions } from "@plainva/ui";
 
 /**
@@ -274,14 +276,14 @@ describe("the decision stays in one place", () => {
    */
   it("is asked by every renderer of a vault path", () => {
     const renderers = [
-      "hooks/usePaneLayout.ts", // openTab / openInFocusedPane / openPathInSplit
-      "components/BasePeekModal.tsx",
-      "components/FileTree.tsx",
+      "apps/desktop/src/hooks/usePaneLayout.ts", // openTab / openInFocusedPane / openPathInSplit
+      "apps/desktop/src/components/BasePeekModal.tsx",
+      "apps/desktop/src/components/FileTree.tsx",
     ];
     for (const rel of renderers) {
-      const src = readFileSync(join(desktopSrc, rel), "utf8");
+      const f = code(rel);
       expect(
-        /opensExternally|resolveOpenAction/.test(src),
+        f.calls("opensExternally") || f.calls("resolveOpenAction"),
         `${rel} renders or opens vault paths but never asks resolveOpenAction — see issue #55`,
       ).toBe(true);
     }
@@ -290,8 +292,9 @@ describe("the decision stays in one place", () => {
   it("is not re-implemented next to the shared rule", () => {
     // The old file-tree branch tested `mode === "attachment"` plus an inline
     // isImagePath. Any copy of that shape is the drift this ratchet exists for.
-    const tree = readFileSync(join(desktopSrc, "components/FileTree.tsx"), "utf8");
-    expect(tree).not.toMatch(/=== ?"attachment"[\s\S]{0,120}isImagePath/);
+    const tree = code("apps/desktop/src/components/FileTree.tsx");
+    const copies = tree.conditionals().filter((c) => c.test.saysExactly("attachment") && (c.test.uses("isImagePath") || c.then.uses("isImagePath")));
+    expect(copies.map((c) => c.at.where), "the file tree does not branch on an attachment and an image test of its own: resolveOpenAction decides").toEqual([]);
   });
 
   /**
@@ -304,22 +307,29 @@ describe("the decision stays in one place", () => {
    */
   it("keeps the text-file list out of the surfaces", () => {
     const files = [
-      "components/Editor.tsx",
-      "components/FileTree.tsx",
-      "components/BasePeekModal.tsx",
-      "hooks/usePaneLayout.ts",
+      "apps/desktop/src/components/Editor.tsx",
+      "apps/desktop/src/components/FileTree.tsx",
+      "apps/desktop/src/components/BasePeekModal.tsx",
+      "apps/desktop/src/hooks/usePaneLayout.ts",
     ];
-    // Comments name extensions to explain themselves — that is documentation,
-    // not a second rule. Only code counts.
-    const code = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-    // A literal that lists two of them is the shape of a hand-rolled list.
-    const listy = /(["'`])(csv|txt|json|yaml|yml|ini|log|xml|toml)\1\s*[,\]][\s\S]{0,60}(["'`])(csv|txt|json|yaml|yml|ini|log|xml|toml)\3/;
+    // A comment names extensions to explain itself — that is documentation, not a second rule, and the tree
+    // has no comments. A list is an array or an argument list that holds two of them as strings.
+    const EXT = new Set(["csv", "txt", "json", "yaml", "yml", "ini", "log", "xml", "toml"]);
+    const lists = (rel: string): string[] => {
+      const out: string[] = [];
+      for (const root of code(rel).roots) {
+        const visit = (n: ts.Node) => {
+          const items = ts.isArrayLiteralExpression(n) ? n.elements : ts.isCallExpression(n) || ts.isNewExpression(n) ? (n.arguments ?? []) : [];
+          const named = items.filter((e) => (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) && EXT.has(e.text));
+          if (named.length >= 2) out.push(`${rel}:${root.file.getLineAndCharacterOfPosition(n.getStart(root.file)).line + 1}`);
+          ts.forEachChild(n, visit);
+        };
+        visit(root.node);
+      }
+      return out;
+    };
     for (const rel of files) {
-      const src = code(readFileSync(join(desktopSrc, rel), "utf8"));
-      expect(
-        listy.test(src),
-        `${rel} looks like it carries its own text-extension list — ask resolveOpenAction instead (C15)`,
-      ).toBe(false);
+      expect(lists(rel), `${rel} looks like it carries its own text-extension list — ask resolveOpenAction instead (C15)`).toEqual([]);
     }
   });
 
