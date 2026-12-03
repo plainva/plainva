@@ -275,4 +275,52 @@ describe("shared view edits (R16)", () => {
     expect(patchView(none, 0, { groupBy: "x" }, { fallback: { type: "table" } }).config.views).toEqual([{ type: "table", groupBy: "x" }]);
     expect(activeIn(none, 3, { type: "table" })).toBe(0);
   });
+
+  it("keep what a filter helper changed, whether it answers the view or nothing", () => {
+    expect.hasAssertions();
+    const cfg = loadBaseConfigText("views:\n  - type: table\n    name: A\n");
+    const rule = serializePropertyFilter({ column: "status", op: "==", value: "active" });
+    const silent = setViewFilters(cfg, 0, (v) => {
+      addTopFilterRule(v, rule, "all");
+    });
+    expect(silent.config.views[0].filters).toEqual({ and: [rule] });
+    expect(setViewFilters(cfg, 0, (v) => addTopFilterRule(v, rule, "all")).config.views[0].filters).toEqual({ and: [rule] });
+    expect(cfg.views[0].filters).toBeUndefined();
+  });
+
+  it("keep the screen on its view when one before it goes", () => {
+    expect.hasAssertions();
+    const four = loadBaseConfigText("views:\n  - type: table\n    name: A\n  - type: table\n    name: B\n  - type: table\n    name: C\n  - type: table\n    name: D\n");
+    const edit = removeView(four, 0, 2)!;
+    expect(edit.config.views.map((v) => v.name)).toEqual(["B", "C", "D"]);
+    expect(edit.active).toBe(1);
+    expect(removeView(four, 3, 0)!.active).toBe(0);
+  });
+
+  it("take a key away, not leave it set to nothing", () => {
+    expect.hasAssertions();
+    const cfg = loadBaseConfigText("views:\n  - type: cards\n    name: A\n    plainva:\n      coverImage: bild\n      summaries:\n        status: Count\n");
+    const view = patchView(cfg, 0, { coverImage: undefined }).config.views[0];
+    expect("coverImage" in view).toBe(false);
+    const summed = setViewSummary(cfg, 0, "status", null).config.views[0];
+    expect("summaries" in summed).toBe(false);
+  });
+
+  it("move a sort rule to the place asked", () => {
+    expect.hasAssertions();
+    const cfg = loadBaseConfigText("views:\n  - type: table\n    name: A\n    sort:\n      - property: note.a\n        direction: ASC\n      - property: note.b\n        direction: DESC\n      - property: note.c\n        direction: ASC\n");
+    expect(moveViewSortRule(cfg, 0, 2, 0).config.views[0].sort?.map((r) => r.property)).toEqual(["c", "a", "b"]);
+    expect(moveViewSortRule(cfg, 0, 0, 1).config.views[0].sort?.map((r) => r.property)).toEqual(["b", "a", "c"]);
+    expect(moveViewSortRule(cfg, 0, 0, 3).config.views[0].sort).toBe(cfg.views[0].sort);
+  });
+
+  it("keep a date & time column what it is, and drop a card limit below one", () => {
+    expect.hasAssertions();
+    const cfg = loadBaseConfigText("properties:\n  note.when:\n    plainva:\n      input: datetime\n  note.text:\n    plainva:\n      input: text\nviews:\n  - type: table\n    name: A\n    plainva:\n      render: board\n      boardWipLimits:\n        a: 2\n");
+    expect(withDateColumn(cfg, "when")).toBe(cfg);
+    expect(withDateColumn(cfg, "text").columns.text.input).toBe("date");
+    expect(setViewWipLimit(cfg, 0, "b", 0).config.views[0].boardWipLimits).toEqual({ a: 2 });
+    expect(setViewWipLimit(cfg, 0, "a", null).config.views[0].boardWipLimits).toBeUndefined();
+    expect(setViewWipLimit(cfg, 0, "b", 3).config.views[0].boardWipLimits).toEqual({ a: 2, b: 3 });
+  });
 });

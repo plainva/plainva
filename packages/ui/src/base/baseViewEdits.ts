@@ -194,7 +194,9 @@ export function moveViewSortRule(config: BaseConfig, index: number, from: number
 export function setViewFilters(config: BaseConfig, index: number, fn: (view: BaseView) => Partial<BaseView> | void, options: ViewEditOptions = {}): ViewEdit {
   return updateView(config, index, (v) => {
     const copy = JSON.parse(JSON.stringify(v)) as BaseView;
-    return { ...copy, ...(fn(copy) ?? {}) };
+    // `fn` first: a helper that changes the copy and answers nothing changed it all the same.
+    const made = fn(copy);
+    return { ...copy, ...(made ?? {}) };
   }, options);
 }
 
