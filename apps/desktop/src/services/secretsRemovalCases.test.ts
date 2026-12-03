@@ -2832,10 +2832,19 @@ describe("the search block \"repaired away and back while a device is away\" wit
     await rr(fleet, 6);
     return fleet.map((d) => ({ slot: slotOf(d, "x"), typed: last.get(d) }));
   };
-  for (const [from, count] of [[1, 60], [61, 60]] as const) {
-    it(`scenarios ${from}–${from + count - 1}: no device ends without the password it typed last where main keeps it`, async () => {
+  // The scenarios 1–120 in two blocks, and some a wider run of the same block (121–2 120) found, each
+  // with an earlier repair: a password typed over a carried one stayed "received" under the account's
+  // old name, where a device on 0.8.7 had written (806), or above a tombstone of another device on the
+  // device that repaired (1760); a device on 0.9.0 or 0.8.7 then sent the older one again.
+  const found = [187, 359, 440, 668, 694, 806, 808, 858, 914, 1760, 1985];
+  for (const [label, seeds] of [
+    ["1–60", Array.from({ length: 60 }, (_, i) => i + 1)],
+    ["61–120", Array.from({ length: 60 }, (_, i) => i + 61)],
+    [found.join(", "), found],
+  ] as const) {
+    it(`scenarios ${label}: no device ends without the password it typed last where main keeps it`, async () => {
       const worse: string[] = [];
-      for (let seed = from; seed < from + count; seed++) {
+      for (const seed of seeds) {
         const plan = planOf(seed);
         const here = await play(plan, false);
         const onMain = await play(plan, true);
@@ -2843,13 +2852,7 @@ describe("the search block \"repaired away and back while a device is away\" wit
           if (h.typed && onMain[i].slot === h.typed && h.slot !== h.typed) worse.push(`seed ${seed} device ${i}: ${h.slot} where main keeps ${h.typed} (${JSON.stringify(plan)})`);
         });
       }
-      // Open (eleventh round, recorded with today's outcome): an earlier repair, then away and back twice with
-      // two devices on 0.8.7 whose profile comes late — the oldest password overwrites the one typed on the
-      // device that repaired and on the device away, where main keeps them (seed 73; in a wider run of the
-      // same block, 30 of 2 000 scenarios, each with an earlier repair, 28 with a device on 0.8.7).
-      const open = new Set([73]);
-      expect(worse.filter((line) => !open.has(Number(/^seed (\d+)/.exec(line)![1])))).toEqual([]);
-      expect(worse.filter((line) => open.has(Number(/^seed (\d+)/.exec(line)![1]))).length).toBe(from === 61 ? 2 : 0);
+      expect(worse).toEqual([]);
     }, 120_000);
   }
 });

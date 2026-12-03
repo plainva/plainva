@@ -259,7 +259,11 @@ A password typed here over one received keeps following a change made
 elsewhere under the same name, as in every version since 0.8.7; a repair
 carries it as typed (`typedOver`). Not over one whose "received" only a
 repair carried here (`carriedReceived`): that one is typed here, as on
-`main` ("Above a tombstone of another device", eleventh round). Fixed cases: "a name
+`main` ("Above a tombstone of another device", eleventh round) — also where
+the record under the name is a tombstone of another device the carried slot
+stood above, and together with the mark under the account's old name, where a
+device on 0.8.7 wrote and this device read it (a repair here writes no value
+under the new name; on `main` the repaired value stood above it). Fixed cases: "a name
 with a removal open begins anew" and "received belongs to the slot" in
 `apps/desktop/src/services/secretsRemovalCases.test.ts`; each runs the same
 steps a second time on the port of `main` and fails where a device ends
@@ -773,16 +777,6 @@ same revision in the same state.
 
 ## Findings outside these rules
 
-- **Open, eleventh round: an earlier repair, then away and back with a
-  device on 0.8.7 whose profile comes late.** In the fixed search block "repaired
-  away and back while a device is away" (`secretsRemovalCases.test.ts`),
-  seed 73: the account was repaired once on every device, then repaired away
-  and back twice while two devices on 0.8.7 get the profile late; the oldest
-  password overwrites the one typed on the device that repaired and the one
-  typed on the device away, where `main` keeps both. In a wider run of the
-  same block 30 of 2 000 scenarios end so, each with an earlier repair, 28
-  with a device on 0.8.7, 2 with only a device on 0.9.0 whose profile comes
-  late. Not yet traced to its cause; recorded with today's outcome.
 - **A password typed on a device that lagged yields to a higher revision it
   never saw (review 2026-11-26, fourth round, M3; on `main` in every version
   since 0.8.7, not a decision of this branch).** A value

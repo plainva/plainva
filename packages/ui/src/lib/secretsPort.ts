@@ -1458,10 +1458,22 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
         // Typed over a password whose mark of having been received only a repair carried here
         // (`carriedReceived`): typed here, as on `main` (eleventh round, "M3": a device away while
         // the account was repaired away and back kept its typed password on `main`, here it followed
-        // an older one sent again above the absence tombstones of a device on 0.9.0).
+        // an older one sent again above the absence tombstones of a device on 0.9.0). Also where the
+        // record under the name is a tombstone of another device the carried slot stood above: on
+        // `main` the repair wrote the slot's password there as this device's own (H1, the device that
+        // repaired types after going away and back, then followed an older one a device on 0.9.0 sent).
         const carried = meta.carriedReceived?.[candidate.logicalId];
-        const overCarried = overReceived && carried !== undefined && carried !== hash;
-        if (overCarried) delete meta.imported[candidate.logicalId];
+        const overCarried =
+          !!previous && !previous.held && !!meta.imported[candidate.logicalId] && carried !== undefined && carried !== hash;
+        // The mark under the account's old name goes with it: a repair here writes no value under
+        // the new name, so a device on 0.8.7 that wrote its password there was read under the old
+        // name; on `main` the repaired value stood above it and the slot was typed here (eleventh
+        // round, H1: a device away typed over a carried password and then followed the older one).
+        if (overCarried) {
+          delete meta.imported[candidate.logicalId];
+          const old = bridgeIdOf(candidate.binding);
+          if (old) delete meta.imported[old];
+        }
         const typedOver = overReceived && !overCarried && !removalNoted(meta, candidate.logicalId);
         // Above a tombstone this device found for an account still here, the
         // password goes out — as this device's entry, so its to take back.
