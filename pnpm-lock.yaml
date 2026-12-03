@@ -145,11 +145,11 @@ importers:
         specifier: ^0.19.1
         version: 0.19.1
       lucide:
-        specifier: ^1.83.0
-        version: 1.83.0
+        specifier: ^1.84.0
+        version: 1.84.0
       lucide-react:
-        specifier: ^1.83.0
-        version: 1.83.0(@types/react@19.3.3)(react@19.3.1)
+        specifier: ^1.84.0
+        version: 1.84.0(@types/react@19.3.3)(react@19.3.1)
       mermaid:
         specifier: ^11.17.2
         version: 11.17.2
@@ -311,8 +311,8 @@ importers:
         specifier: ^26.7.1
         version: 26.7.1(typescript@6.0.3)
       lucide-react:
-        specifier: ^1.83.0
-        version: 1.83.0(@types/react@19.3.3)(react@19.3.1)
+        specifier: ^1.84.0
+        version: 1.84.0(@types/react@19.3.3)(react@19.3.1)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -508,11 +508,11 @@ importers:
         specifier: ^0.19.1
         version: 0.19.1
       lucide:
-        specifier: ^1.83.0
-        version: 1.83.0
+        specifier: ^1.84.0
+        version: 1.84.0
       lucide-react:
-        specifier: ^1.83.0
-        version: 1.83.0(@types/react@19.3.3)(react@19.3.1)
+        specifier: ^1.84.0
+        version: 1.84.0(@types/react@19.3.3)(react@19.3.1)
       mermaid:
         specifier: ^11.17.2
         version: 11.17.2
@@ -3819,8 +3819,8 @@ packages:
     resolution: {integrity: sha512-jumlc0BIUrS3qJGgIkWZsyfAM7NCWiBcCDhnd+3NNM5KbBmLTgHVfWBcg6W+rLUsIpzpERPsvwUP7CckAQSOoA==}
     engines: {node: '>=12'}
 
-  lucide-react@1.83.0:
-    resolution: {integrity: sha512-bYosQeQphbbNtdWT4DvY1/wlen2CcsZEQI/pMykcQ8twiu+T7m7cY7s8hOTJiMEAs3nUxCkeCxTe4ohczS5jhA==}
+  lucide-react@1.84.0:
+    resolution: {integrity: sha512-kTIK/SVxMHW/d7hpjgleufRON3s6iWOvv7w9C8AeGQDYM4tDyWp58xltDHzlh7+x2uydNevrr7FgiAv0/dynLA==}
     peerDependencies:
       '@types/react': '*'
       react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
@@ -3828,8 +3828,8 @@ packages:
       '@types/react':
         optional: true
 
-  lucide@1.83.0:
-    resolution: {integrity: sha512-KdqRJfmHDHSAOYyVEVWuZCsGmPaNeQzEJ1blq78YAUuXETw5IT47fCosgEFLKtlyexODoJZDWASv+LG5MoV/ZA==}
+  lucide@1.84.0:
+    resolution: {integrity: sha512-V3+9TKw/0DkvgvdNgm3pYg1utGXFKdnB5edmZ+y4EajFam5MwxHnZfsOsvm3VXVWKeroLISh3R2mFoFHBNfMvQ==}
 
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
@@ -8907,13 +8907,13 @@ snapshots:
 
   lru-cache@7.18.3: {}
 
-  lucide-react@1.83.0(@types/react@19.3.3)(react@19.3.1):
+  lucide-react@1.84.0(@types/react@19.3.3)(react@19.3.1):
     dependencies:
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.3
 
-  lucide@1.83.0: {}
+  lucide@1.84.0: {}
 
   magic-string@0.30.21:
     dependencies:
