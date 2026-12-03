@@ -157,7 +157,7 @@ describe(".base round-trip guard", () => {
 
   it("keeps unknown plainva keys and an unreadable rollup when another key of the column changes", () => {
     const cfg = parseBaseConfig(PLAINVA_AUTHORED);
-    cfg.columns.status.options = [...cfg.columns.status.options, { value: "Later" }];
+    cfg.columns.status.options = [...(cfg.columns.status.options ?? []), { value: "Later" }];
     cfg.columns.open.input = "number";
     const out = yaml.parse(serializeBaseConfig(cfg));
     expect(out.properties["note.status"].plainva.futureColumnKey).toEqual({ nested: [1, 2] });

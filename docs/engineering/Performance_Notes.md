@@ -1024,16 +1024,24 @@ rows passed, four did not. Nothing bounds the memory of a whole note; that is a 
 own. Read as written, 12 000 such rows take 0.3 s and about 120 MB of resident memory at
 the peak.
 
-What the written reading costs above the budget is the one thing not linear here, and it is not the
-table's: micromark's text initializer (`resolveAllText`, 4.0.2) merges adjacent `data` events with
-one `splice` each on the paragraph's whole event list, quadratic in the lines of one paragraph —
-20 000 such rows read as written take 2.5 s, 40 000 rows 19.6 s (93 % in that function), 50 000
-rows 23 s in the reading view. The same holds for any paragraph of that many lines. micromark 4.0.3
-(2026-09-26, "use edit map in text initializer") fixes it, but the same release changes how
-emphasis next to other punctuation is read ("fix attention flanking next to others"), so taking it
-is a package of its own with its own corpus check, not part of this one. Lists are in the same
-class as tables for memory (20 000 list items with a link: 409 MB at the peak), with no budget of
-their own.
+A long paragraph is linear in its lines since the app patches micromark (`patches/micromark@4.0.3.patch`,
+`Dependency_Updates.md`): its text initializer (`resolveAllText`, 4.0.3 as 4.0.2) merged adjacent `data`
+events with one `splice` each on the paragraph's whole event list, quadratic in the lines of one
+paragraph — it shows past some 20 000 lines: 40 000 table rows read as written took 19.6 s (93 % in that
+function), 50 000 rows 23 s in the reading view. The patch merges them in one pass, event for event the
+same (`micromark-text-patch.test.ts`). Measured 2026-12-03 on this machine (Node 24.17, micromark's
+`lib/` build with GFM and wiki links, a quiet paragraph of `a quiet line n with words`, the median of
+three; the original merge run as the test's oracle):
+
+| | before | after |
+|---|---:|---:|
+| a quiet paragraph of 10 000 lines | 306 ms | 159 ms |
+| the same, 20 000 lines | 806 ms | 318 ms |
+| the same, 40 000 lines | 13 557 ms | 660 ms |
+| merge of 100 000 runs of data events | 8 506 ms | 91 ms |
+
+Lists are in the same class as tables for memory (20 000 list items with a link: 409 MB at the peak),
+with no budget of their own.
 
 `inline-parse-budget.test.ts` reads a table at the budget (about 2 530 rows) as a table with every
 link, the same table one row longer as written — one paragraph, every other block of the note as

@@ -1,6 +1,6 @@
 import {
   baseByRef,
-  createMemberLookup,
+  createDeletionMemberLookup,
   isBasePath,
   loadBaseInfos,
   normBasePath,
@@ -152,7 +152,7 @@ function holdsSourceCondition(node: unknown): boolean {
 
 /**
  * True when the membership a base's rows come from (the source as
- * `createMemberLookup` queries it, after `stripPropertyFilters`) is exactly
+ * `createDeletionMemberLookup` queries it, after `stripPropertyFilters`) is exactly
  * what the file says AND leaves part of the vault out. Only then may the
  * base's own rows start checked in the deletion dialog.
  *
@@ -238,7 +238,7 @@ export async function buildDeletionPlan(deps: DeletionPlanDeps, targetPaths: str
   const noteTargets = targets.filter((p) => !isBasePath(p));
 
   const bases = baseTargets.length > 0 || noteTargets.length > 0 ? await loadBaseInfos(deps) : [];
-  const membersOf = createMemberLookup(deps);
+  const membersOf = createDeletionMemberLookup(deps);
 
   const groups: CascadeGroup[] = [];
   const grouped = new Set<string>(); // every element lands in exactly one group

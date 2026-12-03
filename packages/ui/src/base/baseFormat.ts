@@ -49,6 +49,10 @@
 
 import * as yaml from "yaml";
 import { normalizeRollup, serializeRollup } from "@plainva/core";
+import type { BaseColumn, BaseConfig, BaseFilterEntry, BaseFilterGroup, BaseSelectOption, BaseView } from "./baseConfigTypes";
+
+/** A mapping as YAML or a config holds it; what each key is, is checked where it is read. */
+type Obj = Record<string, unknown>;
 
 const NOTE_PREFIX = "note.";
 
@@ -56,7 +60,7 @@ function clone<T>(v: T): T {
   return v == null ? v : (JSON.parse(JSON.stringify(v)) as T);
 }
 
-function isPlainObject(v: unknown): v is Record<string, any> {
+function isPlainObject(v: unknown): v is Obj {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
 
@@ -130,26 +134,26 @@ function fallbackViewName(render: string, taken: Set<string>): string {
 }
 
 /** Coerce a filter group's value to a list (lenient: a lone string counts as one entry). */
-function filterItems(v: any): any[] {
+function filterItems(v: unknown): unknown[] {
   if (Array.isArray(v)) return v;
   if (typeof v === "string" && v.trim()) return [v];
   return [];
 }
 
 /** True for a plain object with exactly the one key `k` — an Obsidian filter group. */
-function isSoleGroup(v: any, k: string): boolean {
+function isSoleGroup(v: unknown, k: string): v is Obj {
   return isPlainObject(v) && Object.keys(v).length === 1 && k in v;
 }
 
 /** Local mirror of filterExpr.isSourceCondition (kept dependency-free). */
-function isSourceString(v: any): boolean {
+function isSourceString(v: unknown): boolean {
   return typeof v === "string" && (/file\.folder\s*==/.test(v) || /file\.hasTag\(/.test(v));
 }
 
 /** True for an entry the serializer keeps: a non-blank string, or a group
  * object with at least one non-empty and/or/not list (empty group shells the
  * UI left behind are dropped). Unknown object shapes pass through verbatim. */
-function keepFilterEntry(v: any): boolean {
+function keepFilterEntry(v: unknown): boolean {
   if (typeof v === "string") return v.trim() !== "";
   if (!isPlainObject(v)) return false;
   const keys = ["and", "or", "not"].filter((k) => v[k] != null);
@@ -169,7 +173,7 @@ function keepFilterEntry(v: any): boolean {
  * this only restores the pre-groups reading (top-level "any" with its
  * source conditions visible to the source editor).
  */
-function normalizeFiltersIn(raw: any): any {
+function normalizeFiltersIn(raw: unknown): BaseFilterGroup | undefined {
   if (raw == null) return undefined;
   if (typeof raw === "string") return raw.trim() ? { and: [raw] } : undefined;
   if (!isPlainObject(raw)) return undefined;
@@ -177,7 +181,7 @@ function normalizeFiltersIn(raw: any): any {
   const hasOr = raw.or != null;
   const hasNot = raw.not != null;
   if (!hasAnd && !hasOr && !hasNot) return undefined;
-  if (!hasAnd && !hasOr) return clone(raw); // pure not-group: opaque passthrough
+  if (!hasAnd && !hasOr) return clone(raw) as BaseFilterGroup; // pure not-group: opaque passthrough
   // Copies: the input is the file's pristine copy too, which the serializer
   // compares against later — reading it must never change it.
   const and = [...filterItems(raw.and)];
@@ -187,7 +191,7 @@ function normalizeFiltersIn(raw: any): any {
   if (or.length === 0) {
     const liftIdx = and.map((x) => isSoleGroup(x, "or") && Array.isArray(x.or)).lastIndexOf(true);
     if (liftIdx >= 0) {
-      const groupItems: any[] = and[liftIdx].or;
+      const groupItems = (and[liftIdx] as { or: unknown[] }).or;
       const rest = and.filter((_, i) => i !== liftIdx);
       const groupIsPureSource = groupItems.length > 0 && groupItems.every(isSourceString);
       const restIsPureSource = rest.every(isSourceString);
@@ -197,9 +201,10 @@ function normalizeFiltersIn(raw: any): any {
       }
     }
   }
-  const out: Record<string, any> = {};
-  if (and.length > 0) out.and = and;
-  if (or.length > 0) out.or = or;
+  // Entries are carried as the file holds them: a condition string or a group (any other shape round-trips verbatim).
+  const out: BaseFilterGroup = {};
+  if (and.length > 0) out.and = and as BaseFilterEntry[];
+  if (or.length > 0) out.or = or as BaseFilterEntry[];
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -211,14 +216,14 @@ function normalizeFiltersIn(raw: any): any {
  * their list. Empty group shells are dropped. Returns undefined when there is
  * nothing to keep (the `filters` key is then omitted).
  */
-function normalizeFiltersOut(filters: any): any {
+function normalizeFiltersOut(filters: unknown): string | Obj | undefined {
   if (filters == null) return undefined;
   if (typeof filters === "string") return filters.trim() ? filters : undefined;
   if (!isPlainObject(filters)) return undefined;
   const and = filterItems(filters.and).filter(keepFilterEntry);
   const or = filterItems(filters.or).filter(keepFilterEntry);
   const not = filterItems(filters.not).filter(keepFilterEntry);
-  const groups: any[] = [];
+  const groups: Obj[] = [];
   if (or.length > 0) groups.push({ or });
   if (not.length > 0) groups.push({ not });
   if (and.length > 0) return { and: [...and, ...groups] };
@@ -228,34 +233,36 @@ function normalizeFiltersOut(filters: any): any {
 }
 
 /** Normalize a single curated option to `{ value, label?, color?, group? }`. */
-function normalizeOption(o: any): Record<string, any> {
+function normalizeOption(o: unknown): BaseSelectOption {
   if (typeof o === "string") return { value: o };
   if (isPlainObject(o)) {
     const value = o.value ?? o.label ?? "";
-    const opt: Record<string, any> = { value: String(value) };
-    if (o.label != null && o.label !== value) opt.label = o.label;
+    const opt: BaseSelectOption = { value: String(value) };
+    // Label, colour and group are carried as the file wrote them.
+    if (o.label != null && o.label !== value) opt.label = o.label as string;
     // `color` is a Plainva palette NAME. Legacy board options used a CSS
     // `backgroundColor` that does not map to a palette -> drop it (the chip
     // colour then falls back to a deterministic value-derived colour).
-    if (o.color != null) opt.color = o.color;
-    if (o.group != null) opt.group = o.group;
+    if (o.color != null) opt.color = o.color as string;
+    if (o.group != null) opt.group = o.group as string;
     return opt;
   }
   return { value: "" };
 }
 
 /** Normalize an on-disk column/plainva-property schema to the in-memory column shape. */
-function normalizeColumn(src: any): Record<string, any> {
-  const col: Record<string, any> = {};
+function normalizeColumn(src: unknown): BaseColumn {
+  const col: BaseColumn = {};
   if (!isPlainObject(src)) return col;
-  if (src.input != null) col.input = src.input;
+  // `input` and `relationBase` are carried as the file wrote them (`baseConfigTypes`).
+  if (src.input != null) col.input = src.input as string;
   // A rating's scale and glyph (plan Journal-Erweiterungen, X6). Out-of-range
   // values are clamped where the marks are drawn, not here: a `.base` written
   // by hand must not lose its column over a typo.
   if (typeof src.ratingMax === "number" && Number.isFinite(src.ratingMax)) col.ratingMax = src.ratingMax;
   if (typeof src.ratingGlyph === "string" && src.ratingGlyph.trim()) col.ratingGlyph = src.ratingGlyph;
   if (Array.isArray(src.options)) col.options = src.options.map(normalizeOption);
-  if (src.relationBase != null) col.relationBase = src.relationBase;
+  if (src.relationBase != null) col.relationBase = src.relationBase as string;
   // Cardinality: "one" is the only persisted value; anything else means
   // unlimited and self-heals away on the next save.
   if (src.relationLimit === "one") col.relationLimit = "one";
@@ -288,7 +295,7 @@ export const MAX_PREVIOUS_KEYS = 8;
  * that already changes during a rename and reaches every device through the
  * ordinary sync. It rides in the `plainva` namespace, so Obsidian never sees it.
  */
-function normalizePreviousKeys(src: any): string[] | null {
+function normalizePreviousKeys(src: unknown): string[] | null {
   if (!Array.isArray(src)) return null;
   const seen = new Set<string>();
   const keys: string[] = [];
@@ -305,25 +312,28 @@ function normalizePreviousKeys(src: any): string[] | null {
 }
 
 /** The bare property name of Obsidian's `groupBy: { property, direction }`, or undefined. */
-function nativeGroupProperty(g: Record<string, any>): string | undefined {
+function nativeGroupProperty(g: Obj): string | undefined {
   return typeof g.property === "string" && g.property.trim() ? fromPropId(g.property) : undefined;
 }
 
 /** Normalize one on-disk view to the in-memory view shape (bare names, Plainva render type). */
-function normalizeViewIn(v: any): Record<string, any> {
+function normalizeViewIn(v: unknown): BaseView {
   if (!isPlainObject(v)) return { type: "table" };
-  const pv = isPlainObject(v.plainva) ? v.plainva : {};
-  const out: Record<string, any> = {
-    type: pv.render ?? fromObsidianViewType(v.type),
+  const pv: Obj = isPlainObject(v.plainva) ? v.plainva : {};
+  // The keys below are carried as the file wrote them where it names a field
+  // (`render`, `dateField`, `groupBy`, …): a hand-written file may put another
+  // scalar there (`baseConfigTypes`); the lists and flags are checked.
+  const out: BaseView = {
+    type: (pv.render as string | undefined) ?? fromObsidianViewType(v.type as string | undefined),
   };
   // YAML reads `name: 2025` as a number and `name: true` as a truth value; a
   // view is found, shown and renamed by its name, so it is a string from here on.
   if (v.name != null) out.name = String(v.name);
-  if (Array.isArray(v.order)) out.order = v.order.map((c: any) => fromPropId(String(c)));
+  if (Array.isArray(v.order)) out.order = v.order.map((c: unknown) => fromPropId(String(c)));
   if (Array.isArray(v.sort)) {
     out.sort = v.sort
-      .filter((s: any) => isPlainObject(s))
-      .map((s: any) => ({ property: fromPropId(String(s.property ?? s.field ?? "")), direction: s.direction ?? "ASC" }));
+      .filter(isPlainObject)
+      .map((s) => ({ property: fromPropId(String(s.property ?? s.field ?? "")), direction: (s.direction as string | undefined) ?? "ASC" }));
   }
   // Column summaries (Obsidian-native views[i].summaries): a footer value per
   // column. Native on both sides, so a summary set in Obsidian shows up here
@@ -349,24 +359,24 @@ function normalizeViewIn(v: any): Record<string, any> {
   const coverImage = pv.coverImage ?? v.coverImage;
   const widths = pv.widths ?? v.widths;
   const dateFormat = pv.dateFormat ?? v.dateFormat;
-  if (dateField != null) out.dateField = dateField;
-  if (endField != null) out.endField = endField;
-  if (groupBy != null) out.groupBy = groupBy;
-  if (coverImage != null) out.coverImage = coverImage;
-  if (isPlainObject(widths)) out.widths = widths;
-  if (dateFormat != null) out.dateFormat = dateFormat;
+  if (dateField != null) out.dateField = dateField as string;
+  if (endField != null) out.endField = endField as string;
+  if (groupBy != null) out.groupBy = groupBy as string;
+  if (coverImage != null) out.coverImage = coverImage as string;
+  if (isPlainObject(widths)) out.widths = widths as Record<string, number>;
+  if (dateFormat != null) out.dateFormat = dateFormat as string;
   // Sub-items (namespace-only, the key never existed at the view top level).
   if (typeof pv.subItemsProperty === "string" && pv.subItemsProperty) {
     out.subItemsProperty = pv.subItemsProperty;
   }
   // Graph view options (namespace-only, plan Graph P8).
-  if (Array.isArray(pv.graphEdges)) out.graphEdges = pv.graphEdges.map((x: any) => String(x));
+  if (Array.isArray(pv.graphEdges)) out.graphEdges = pv.graphEdges.map((x: unknown) => String(x));
   if (typeof pv.graphColorBy === "string" && pv.graphColorBy) out.graphColorBy = pv.graphColorBy;
   if (typeof pv.graphSizeBy === "string" && pv.graphSizeBy) out.graphSizeBy = pv.graphSizeBy;
   if (pv.graphShowExternal === true) out.graphShowExternal = true;
   if (pv.graphShowIncoming === true) out.graphShowIncoming = true;
   // Board column order (namespace-only, plan Board-Reorder 2026-07-07).
-  if (Array.isArray(pv.boardColumnOrder)) out.boardColumnOrder = pv.boardColumnOrder.map((x: any) => String(x));
+  if (Array.isArray(pv.boardColumnOrder)) out.boardColumnOrder = pv.boardColumnOrder.map((x: unknown) => String(x));
   // Board color mode (namespace-only, WP3): "column" tints the whole column in
   // the group's color; "chip" (default) only colors the header chip.
   if (pv.boardColorMode === "column") out.boardColorMode = "column";
@@ -388,8 +398,8 @@ function normalizeViewIn(v: any): Record<string, any> {
   // Pinboard options (namespace-only, plan Pinboard P1): manual card order
   // (vault-relative paths), the pinned subset (its list order IS the pinned
   // section's order) and the label-chip source ("tags" default stays unwritten).
-  if (Array.isArray(pv.pinboardOrder)) out.pinboardOrder = pv.pinboardOrder.map((x: any) => String(x));
-  if (Array.isArray(pv.pinboardPinned)) out.pinboardPinned = pv.pinboardPinned.map((x: any) => String(x));
+  if (Array.isArray(pv.pinboardOrder)) out.pinboardOrder = pv.pinboardOrder.map((x: unknown) => String(x));
+  if (Array.isArray(pv.pinboardPinned)) out.pinboardPinned = pv.pinboardPinned.map((x: unknown) => String(x));
   if (typeof pv.pinboardFilterBy === "string" && pv.pinboardFilterBy) out.pinboardFilterBy = pv.pinboardFilterBy;
   return out;
 }
@@ -405,9 +415,12 @@ const VIEW_RAW = "_obsidian";
 /** The in-memory names of the file-wide options stored in the first view's `plainva` block. */
 const FILE_WIDE_KEYS = ["iconColor", "newItemFolder", "newItemTemplate", "taskList", "contextFilters"] as const;
 
+/** The file-wide options of a config, as `readFileWide` reads them. */
+type FileWide = Pick<BaseConfig, "iconColor" | "newItemFolder" | "newItemTemplate" | "taskList" | "contextFilters">;
+
 /** The file-wide options as on-disk views carry them: the first valid value of each key wins. */
-function readFileWide(views: any[]): Record<string, any> {
-  const out: Record<string, any> = {};
+function readFileWide(views: unknown[]): FileWide {
+  const out: FileWide = {};
   for (const v of views) {
     const pv = isPlainObject(v) && isPlainObject(v.plainva) ? v.plainva : null;
     if (!pv) continue;
@@ -428,7 +441,7 @@ function readFileWide(views: any[]): Record<string, any> {
     // Self-reference filters ("Diese Notiz") — Obsidian ignores them; Plainva
     // resolves them against the embedding host at render time (embedScope).
     if (out.contextFilters === undefined && Array.isArray(pv.contextFilters)) {
-      const list = pv.contextFilters.filter((x: any): x is string => typeof x === "string" && !!x);
+      const list = pv.contextFilters.filter((x: unknown): x is string => typeof x === "string" && !!x);
       if (list.length > 0) out.contextFilters = list;
     }
   }
@@ -436,13 +449,14 @@ function readFileWide(views: any[]): Record<string, any> {
 }
 
 /** The file-wide options of an in-memory config, by the rules `readFileWide` reads them back with. */
-function wantedFileWide(src: Record<string, any>): Record<string, any> {
-  const out: Record<string, any> = {};
+function wantedFileWide(src: Obj): FileWide {
+  const out: FileWide = {};
   if (typeof src.iconColor === "string" && HEX_COLOR_RE.test(src.iconColor)) out.iconColor = src.iconColor;
   for (const key of ["newItemFolder", "newItemTemplate", "taskList"] as const) {
-    if (typeof src[key] === "string" && src[key].trim()) out[key] = src[key];
+    const value = src[key];
+    if (typeof value === "string" && value.trim()) out[key] = value;
   }
-  const list = Array.isArray(src.contextFilters) ? src.contextFilters.filter((x: any) => typeof x === "string" && x) : [];
+  const list = Array.isArray(src.contextFilters) ? src.contextFilters.filter((x: unknown): x is string => typeof x === "string" && !!x) : [];
   if (list.length > 0) out.contextFilters = list;
   return out;
 }
@@ -455,15 +469,17 @@ function sameData(a: unknown, b: unknown): boolean {
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => sameData(x, b[i]));
   }
   if (typeof a === "object" && typeof b === "object") {
-    const ka = Object.keys(a).filter((k) => (a as any)[k] !== undefined);
-    const kb = Object.keys(b).filter((k) => (b as any)[k] !== undefined);
-    return ka.length === kb.length && ka.every((k) => sameData((a as any)[k], (b as any)[k]));
+    const ao = a as Obj;
+    const bo = b as Obj;
+    const ka = Object.keys(ao).filter((k) => ao[k] !== undefined);
+    const kb = Object.keys(bo).filter((k) => bo[k] !== undefined);
+    return ka.length === kb.length && ka.every((k) => sameData(ao[k], bo[k]));
   }
   return false;
 }
 
 /** Put `key` of `target` back to what `source` holds — the value verbatim, or absent. */
-function restoreKey(target: Record<string, any>, source: Record<string, any> | null, key: string): void {
+function restoreKey(target: Obj, source: Obj | null, key: string): void {
   if (source && key in source) target[key] = clone(source[key]);
   else delete target[key];
 }
@@ -502,22 +518,25 @@ const VIEW_PLAINVA_KEYS = [
  * Carries unknown top-level keys through and stashes a pristine copy on
  * `_obsidian` for lossless round-tripping.
  */
-export function parseBaseConfig(text: string): any {
-  const raw = text && text.trim() ? yaml.parse(text) : {};
+export function parseBaseConfig(text: string): BaseConfig {
+  const raw: unknown = text && text.trim() ? yaml.parse(text) : {};
   if (!isPlainObject(raw)) return { columns: {}, views: [], _obsidian: {} };
 
-  const config: Record<string, any> = { ...raw };
-  config._obsidian = clone(raw);
+  // The file's own keys first (`formulas`, a plugin's), then what this module reads in their place.
+  const config = { ...raw } as BaseConfig;
+  config._obsidian = clone(raw) as BaseConfig["_obsidian"];
 
   // Columns: merge the legacy top-level `columns:` map with the new
   // `properties[x].plainva` namespace (the namespace wins on conflict).
-  const columns: Record<string, any> = {};
-  if (isPlainObject(raw.columns)) {
-    for (const k of Object.keys(raw.columns)) columns[fromPropId(k)] = normalizeColumn(raw.columns[k]);
+  const columns: Record<string, BaseColumn> = {};
+  const legacy = raw.columns;
+  if (isPlainObject(legacy)) {
+    for (const k of Object.keys(legacy)) columns[fromPropId(k)] = normalizeColumn(legacy[k]);
   }
-  if (isPlainObject(raw.properties)) {
-    for (const id of Object.keys(raw.properties)) {
-      const p = raw.properties[id];
+  const properties = raw.properties;
+  if (isPlainObject(properties)) {
+    for (const id of Object.keys(properties)) {
+      const p = properties[id];
       if (isPlainObject(p) && isPlainObject(p.plainva)) columns[fromPropId(id)] = normalizeColumn(p.plainva);
     }
   }
@@ -528,9 +547,9 @@ export function parseBaseConfig(text: string): any {
   // with THEIR view when views are deleted, moved or duplicated — keyed to the
   // view, never to its position in the list.
   config.views = Array.isArray(raw.views)
-    ? raw.views.map((v: any) => {
+    ? raw.views.map((v: unknown) => {
         const view = normalizeViewIn(v);
-        if (isPlainObject(v)) view[VIEW_RAW] = clone(v);
+        if (isPlainObject(v)) view[VIEW_RAW] = clone(v) as BaseView["_obsidian"];
         return view;
       })
     : [];
@@ -551,7 +570,7 @@ export function parseBaseConfig(text: string): any {
 }
 
 /** The property id under which the file keeps this bare column (`note.x`, or a bare id a hand-written file used). */
-function rawPropertyId(props: Record<string, any>, bare: string): string {
+function rawPropertyId(props: Obj, bare: string): string {
   const id = toPropId(bare);
   if (id in props) return id;
   for (const k of Object.keys(props)) if (fromPropId(k) === bare) return k;
@@ -559,19 +578,20 @@ function rawPropertyId(props: Record<string, any>, bare: string): string {
 }
 
 /** The legacy top-level `columns:` entry an old build wrote for this column, if any (the last one wins, as on read). */
-function legacyColumnEntry(legacy: Record<string, any>, bare: string): Record<string, any> | null {
-  let found: Record<string, any> | null = null;
+function legacyColumnEntry(legacy: Obj, bare: string): Obj | null {
+  let found: Obj | null = null;
   for (const k of Object.keys(legacy)) {
-    if (fromPropId(k) === bare && isPlainObject(legacy[k])) found = legacy[k];
+    const entry = legacy[k];
+    if (fromPropId(k) === bare && isPlainObject(entry)) found = entry;
   }
   return found;
 }
 
 /** One view written for disk, before the file-wide options are settled across all views. */
 interface WrittenView {
-  base: Record<string, any>;
-  pv: Record<string, any>;
-  rawPv: Record<string, any> | null;
+  base: Obj;
+  pv: Obj;
+  rawPv: Obj | null;
 }
 
 /**
@@ -580,14 +600,17 @@ interface WrittenView {
  * anew only the keys whose in-memory value differs from what that copy reads
  * as; an unchanged key keeps the file's spelling.
  */
-function serializeView(v: any, takenNames: Set<string>): WrittenView {
-  const raw: Record<string, any> | null = isPlainObject(v?.[VIEW_RAW]) ? v[VIEW_RAW] : null;
+function serializeView(view: unknown, takenNames: Set<string>): WrittenView {
+  // Each key is checked where it is written: an in-memory view may hold what a screen put there.
+  const v = (isPlainObject(view) ? view : {}) as BaseView;
+  const ownRaw = v[VIEW_RAW];
+  const raw: Obj | null = isPlainObject(ownRaw) ? ownRaw : null;
   const rawPv = raw && isPlainObject(raw.plainva) ? raw.plainva : null;
   const was = raw ? normalizeViewIn(raw) : null;
-  const unchanged = (key: string): boolean => was !== null && sameData(v?.[key], was[key]);
-  const base: Record<string, any> = raw ? clone(raw) : {};
-  const pv: Record<string, any> = isPlainObject(base.plainva) ? base.plainva : {};
-  const render = v?.type ?? "table";
+  const unchanged = (key: string): boolean => was !== null && sameData(v[key], was[key]);
+  const base: Obj = raw ? clone(raw) : {};
+  const pv: Obj = isPlainObject(base.plainva) ? base.plainva : {};
+  const render = v.type ?? "table";
 
   // A type Plainva does not know (a plugin's view, a future Obsidian type) is
   // shown as a table and stays as written until the user picks another type.
@@ -605,15 +628,16 @@ function serializeView(v: any, takenNames: Set<string>): WrittenView {
     : null;
   if (given) base.name = given;
   else {
-    base.name = fallbackViewName(render, takenNames);
-    takenNames.add(base.name);
+    const name = fallbackViewName(render, takenNames);
+    base.name = name;
+    takenNames.add(name);
   }
-  if (Array.isArray(v?.order)) base.order = v.order.map((c: any) => toPropId(String(c)));
+  if (Array.isArray(v.order)) base.order = v.order.map((c: unknown) => toPropId(String(c)));
   else delete base.order;
-  if (Array.isArray(v?.sort)) {
-    base.sort = v.sort
-      .filter((s: any) => isPlainObject(s))
-      .map((s: any) => ({ property: toPropId(String(s.property ?? s.field ?? "")), direction: s.direction ?? "ASC" }));
+  if (Array.isArray(v.sort)) {
+    base.sort = (v.sort as unknown[])
+      .filter(isPlainObject)
+      .map((s) => ({ property: toPropId(String(s.property ?? s.field ?? "")), direction: s.direction ?? "ASC" }));
   } else delete base.sort;
   if (isPlainObject(v?.summaries) && Object.keys(v.summaries).length > 0) {
     const sums: Record<string, string> = {};
@@ -640,7 +664,7 @@ function serializeView(v: any, takenNames: Set<string>): WrittenView {
   else delete pv.subItemsProperty;
   // Graph view options (plan Graph P8) — written only when set, so files
   // of other view types stay byte-identical.
-  if (Array.isArray(v?.graphEdges) && v.graphEdges.length > 0) pv.graphEdges = v.graphEdges.map((x: any) => String(x));
+  if (Array.isArray(v.graphEdges) && v.graphEdges.length > 0) pv.graphEdges = v.graphEdges.map((x: unknown) => String(x));
   else delete pv.graphEdges;
   if (typeof v?.graphColorBy === "string" && v.graphColorBy) pv.graphColorBy = v.graphColorBy;
   else delete pv.graphColorBy;
@@ -652,7 +676,7 @@ function serializeView(v: any, takenNames: Set<string>): WrittenView {
   else delete pv.graphShowIncoming;
   // Board column order (plan Board-Reorder 2026-07-07) — per-view layout for
   // relation/text boards; select/status boards reorder their options instead.
-  if (Array.isArray(v?.boardColumnOrder) && v.boardColumnOrder.length > 0) pv.boardColumnOrder = v.boardColumnOrder.map((x: any) => String(x));
+  if (Array.isArray(v.boardColumnOrder) && v.boardColumnOrder.length > 0) pv.boardColumnOrder = v.boardColumnOrder.map((x: unknown) => String(x));
   else delete pv.boardColumnOrder;
   // Board color mode (WP3) — only "column" is stored; "chip" is the default
   // and elided so files without the feature stay byte-identical.
@@ -671,9 +695,9 @@ function serializeView(v: any, takenNames: Set<string>): WrittenView {
   // Pinboard options (plan Pinboard P1) — written only when set so files of
   // other view types stay byte-identical. "tags" is the implicit filter
   // default and elided; empty order/pinned lists mean "not arranged yet".
-  if (Array.isArray(v?.pinboardOrder) && v.pinboardOrder.length > 0) pv.pinboardOrder = v.pinboardOrder.map((x: any) => String(x));
+  if (Array.isArray(v.pinboardOrder) && v.pinboardOrder.length > 0) pv.pinboardOrder = v.pinboardOrder.map((x: unknown) => String(x));
   else delete pv.pinboardOrder;
-  if (Array.isArray(v?.pinboardPinned) && v.pinboardPinned.length > 0) pv.pinboardPinned = v.pinboardPinned.map((x: any) => String(x));
+  if (Array.isArray(v.pinboardPinned) && v.pinboardPinned.length > 0) pv.pinboardPinned = v.pinboardPinned.map((x: unknown) => String(x));
   else delete pv.pinboardPinned;
   if (typeof v?.pinboardFilterBy === "string" && v.pinboardFilterBy && v.pinboardFilterBy !== "tags") pv.pinboardFilterBy = v.pinboardFilterBy;
   else delete pv.pinboardFilterBy;
@@ -716,27 +740,29 @@ function serializeView(v: any, takenNames: Set<string>): WrittenView {
  * option written as a bare string — survives a save, and a file read and saved
  * without a change comes back with the same YAML data (baseRoundTrip.test.ts).
  */
-export function serializeBaseConfig(config: any): string {
-  const src = isPlainObject(config) ? config : {};
-  const rawFile: Record<string, any> = isPlainObject(src._obsidian) ? src._obsidian : {};
-  const out: Record<string, any> = clone(rawFile);
+export function serializeBaseConfig(config: unknown): string {
+  const src: Obj = isPlainObject(config) ? config : {};
+  const rawFile: Obj = isPlainObject(src._obsidian) ? src._obsidian : {};
+  const out: Obj = clone(rawFile);
   delete out._obsidian;
   // Drop the legacy top-level columns map — its data now lives under properties[x].plainva.
   delete out.columns;
-  const legacyColumns: Record<string, any> = isPlainObject(rawFile.columns) ? rawFile.columns : {};
+  const legacyColumns: Obj = isPlainObject(rawFile.columns) ? rawFile.columns : {};
 
   // --- properties ---
-  const props: Record<string, any> = isPlainObject(out.properties) ? out.properties : {};
+  const props: Obj = isPlainObject(out.properties) ? out.properties : {};
   const columns = isPlainObject(src.columns) ? src.columns : {};
   for (const bare of Object.keys(columns)) {
-    const col = isPlainObject(columns[bare]) ? columns[bare] : {};
+    const given = columns[bare];
+    const col = (isPlainObject(given) ? given : {}) as BaseColumn;
     const id = rawPropertyId(props, bare);
-    const entry = isPlainObject(props[id]) ? props[id] : {};
+    const own = props[id];
+    const entry: Obj = isPlainObject(own) ? own : {};
     // What the file says about this column: its plainva block, or the entry
     // of the legacy top-level `columns:` map an old build wrote.
     const fromFile = isPlainObject(entry.plainva) ? entry.plainva : legacyColumnEntry(legacyColumns, bare);
     const was = fromFile ? normalizeColumn(fromFile) : null;
-    const plainva: Record<string, any> = fromFile ? clone(fromFile) : {};
+    const plainva: Obj = fromFile ? clone(fromFile) : {};
     if (col.input != null) plainva.input = col.input;
     else delete plainva.input;
     if (typeof col.ratingMax === "number" && Number.isFinite(col.ratingMax)) plainva.ratingMax = col.ratingMax;
@@ -771,12 +797,14 @@ export function serializeBaseConfig(config: any): string {
 
   // --- views ---
   // Obsidian refuses a base without views — never write an empty list.
-  const views: any[] = Array.isArray(src.views) && src.views.length > 0 ? src.views : [{ type: "table" }];
+  const views: unknown[] = Array.isArray(src.views) && src.views.length > 0 ? src.views : [{ type: "table" }];
   // Names already present (in memory or on disk) count as taken so synthesized
   // fallbacks stay unique; user-given names are never rewritten.
   const takenNames = new Set<string>();
   for (const v of views) {
-    const nm = v?.name ?? (isPlainObject(v?.[VIEW_RAW]) ? v[VIEW_RAW].name : undefined);
+    const own = isPlainObject(v) ? v : {};
+    const ownRaw = own[VIEW_RAW];
+    const nm = own.name ?? (isPlainObject(ownRaw) ? ownRaw.name : undefined);
     if (nm != null && String(nm).trim()) takenNames.add(String(nm));
   }
   const written = views.map((v) => serializeView(v, takenNames));

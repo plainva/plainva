@@ -1,6 +1,6 @@
 import {
   baseByRef,
-  createMemberLookup,
+  createDisplayMemberLookup,
   isBasePath,
   loadBaseInfos,
   normBasePath,
@@ -176,7 +176,7 @@ export async function buildNoteDatabaseContext(deps: BaseDataDeps, notePath: str
 
   const bases = await loadBaseInfos(deps);
   if (bases.length === 0) return EMPTY_NOTE_DATABASE_CONTEXT;
-  const membersOf = createMemberLookup(deps);
+  const membersOf = createDisplayMemberLookup(deps);
 
   const memberships: NoteDatabaseMembership[] = [];
   const owning: BaseInfo[] = [];

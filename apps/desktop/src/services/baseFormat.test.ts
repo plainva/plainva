@@ -273,9 +273,9 @@ describe("baseFormat parse", () => {
     });
     const config = parseBaseConfig(text);
     expect(config.columns.status.input).toBe("select");
-    expect(config.columns.status.options[0].value).toBe("draft");
+    expect(config.columns.status.options?.[0].value).toBe("draft");
     expect(config.views[0].type).toBe("board"); // legacy type preserved
-    expect(config.filters.and[0]).toBe('file.hasTag("x")');
+    expect(config.filters?.and?.[0]).toBe('file.hasTag("x")');
 
     // Re-serialize -> Obsidian-native, no legacy columns, board degraded.
     const out = yaml.parse(serializeBaseConfig(config));
@@ -292,7 +292,7 @@ describe("baseFormat parse", () => {
     });
     const config = parseBaseConfig(text);
     expect(config.columns.status.input).toBe("status");
-    expect(config.columns.status.options[0].group).toBe("Closed");
+    expect(config.columns.status.options?.[0].group).toBe("Closed");
     expect(config.views[0].type).toBe("calendar");
     expect(config.views[0].dateField).toBe("date");
   });
@@ -946,7 +946,7 @@ describe("previousKeys rename trail (plan Stufe E, E2)", () => {
         "    name: T",
       ].join(NL),
     );
-    const keys = cfg.columns.x.previousKeys;
+    const keys = cfg.columns.x.previousKeys!;
     expect(keys.length).toBe(8);
     expect(keys[0]).toBe("a");
     expect(keys).not.toContain(7);

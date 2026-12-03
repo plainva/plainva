@@ -8,6 +8,15 @@
 // string stays plain Obsidian syntax) — relation filters use them (P11).
 
 import { DATABASE_METADATA, normalizeDatabaseFilterValue, parseDatabaseSourceFilter, readFilterComparison, unappliedFilterConditions } from "@plainva/core";
+import type { BaseFilterEntry, BaseFilterGroup } from "./baseConfigTypes";
+
+/** Whatever carries filters: a config (file-level) or a view (its own). */
+export interface Filtered {
+  filters?: BaseFilterGroup;
+}
+
+/** A config or view after a filter mutator: it carries filters (the mutator made them where there were none). */
+export type WithFilters<C> = C & { filters: BaseFilterGroup };
 
 export type FilterOp = "==" | "!=" | "contains" | "notContains" | ">" | "<" | ">=" | "<=" | "empty" | "notEmpty";
 
@@ -87,12 +96,12 @@ export function serializePropertyFilter(rule: PropertyFilterRule): string {
  * its own active value, or to nothing when the filter matches zero rows.
  */
 export function stripPropertyFilters<T>(config: T): T {
-  const cfg: any = JSON.parse(JSON.stringify(config ?? null));
-  if (cfg?.filters) {
+  const cfg = JSON.parse(JSON.stringify(config ?? null)) as Filtered | null;
+  const filters = cfg?.filters;
+  if (filters) {
     for (const logic of ["and", "or"] as const) {
-      if (Array.isArray(cfg.filters[logic])) {
-        cfg.filters[logic] = cfg.filters[logic].filter((f: any) => isSourceCondition(f));
-      }
+      const list = filters[logic];
+      if (Array.isArray(list)) filters[logic] = list.filter((f) => isSourceCondition(f));
     }
   }
   return cfg as T;
@@ -124,7 +133,7 @@ export type UIFilterEntry =
   | { kind: "rawString"; ref: FilterEntryRef; raw: string; applied: boolean }
   | { kind: "group"; ref: FilterEntryRef; logic: "all" | "any"; items: UIGroupItem[] }
   // `unapplied`: the conditions inside that the query cannot apply.
-  | { kind: "opaque"; ref: FilterEntryRef; raw: any; unapplied: string[] };
+  | { kind: "opaque"; ref: FilterEntryRef; raw: BaseFilterEntry; unapplied: string[] };
 
 export interface UIFilterModel {
   topLogic: "all" | "any";
@@ -132,7 +141,7 @@ export interface UIFilterModel {
   entries: UIFilterEntry[];
 }
 
-function groupKeyOf(entry: any): "and" | "or" | null {
+function groupKeyOf(entry: unknown): "and" | "or" | null {
   if (entry == null || typeof entry !== "object" || Array.isArray(entry)) return null;
   const keys = Object.keys(entry);
   if (keys.length !== 1 || (keys[0] !== "and" && keys[0] !== "or")) return null;
@@ -140,21 +149,27 @@ function groupKeyOf(entry: any): "and" | "or" | null {
 }
 
 /** Editable group: exactly one and/or key whose items are all non-source strings. */
-export function isEditableGroup(entry: any): boolean {
+export function isEditableGroup(entry: unknown): boolean {
+  const items = groupItems(entry);
+  return items !== null && items.every((x) => typeof x === "string" && !isSourceCondition(x));
+}
+
+/** The entries of a one-key and/or group (`null` for anything else, or a group whose key holds no list). */
+function groupItems(entry: unknown): BaseFilterEntry[] | null {
   const key = groupKeyOf(entry);
-  if (!key) return false;
-  const items = entry[key];
-  return Array.isArray(items) && items.every((x: any) => typeof x === "string" && !isSourceCondition(x));
+  const items = key ? (entry as BaseFilterGroup)[key] : undefined;
+  return Array.isArray(items) ? items : null;
 }
 
 /** Derive the panel's filter model from the in-memory config. Source
  * conditions are the source editor's territory and never appear here. */
-export function buildUIFilterModel(config: any): UIFilterModel {
+export function buildUIFilterModel(config: Filtered | null | undefined): UIFilterModel {
   const entries: UIFilterEntry[] = [];
   let anyInOr = false;
   for (const list of ["and", "or"] as const) {
-    const arr: any[] = Array.isArray(config?.filters?.[list]) ? config.filters[list] : [];
-    arr.forEach((f: any, idx: number) => {
+    const given = config?.filters?.[list];
+    const arr: BaseFilterEntry[] = Array.isArray(given) ? given : [];
+    arr.forEach((f, idx) => {
       if (typeof f === "string") {
         if (isSourceCondition(f)) return;
         const rule = parsePropertyFilter(f);
@@ -169,7 +184,7 @@ export function buildUIFilterModel(config: any): UIFilterModel {
           kind: "group",
           ref: { list, idx },
           logic: key === "and" ? "all" : "any",
-          items: (f[key] as string[]).map((raw, i) => ({
+          items: (groupItems(f) as string[]).map((raw, i) => ({
             idx: i,
             raw,
             rule: parsePropertyFilter(raw),
@@ -189,18 +204,20 @@ export function buildUIFilterModel(config: any): UIFilterModel {
 // return it (the BaseViewer clones before, saves after). Refs come from the
 // model built off the same config revision.
 
-function listOf(config: any, list: FilterListName): any[] {
+function listOf(config: Filtered, list: FilterListName): BaseFilterEntry[] {
   if (!config.filters) config.filters = {};
-  if (!Array.isArray(config.filters[list])) config.filters[list] = [];
-  return config.filters[list];
+  const filters = config.filters;
+  const items = filters[list];
+  if (Array.isArray(items)) return items;
+  return (filters[list] = []);
 }
 
 const topList = (topLogic: "all" | "any"): FilterListName => (topLogic === "any" ? "or" : "and");
 
 /** Append a loose rule at top level, respecting the top logic. */
-export function addTopFilterRule(config: any, ruleStr: string, topLogic: "all" | "any"): any {
+export function addTopFilterRule<C extends Filtered>(config: C, ruleStr: string, topLogic: "all" | "any"): WithFilters<C> {
   listOf(config, topList(topLogic)).push(ruleStr);
-  return config;
+  return config as WithFilters<C>;
 }
 
 /**
@@ -209,7 +226,8 @@ export function addTopFilterRule(config: any, ruleStr: string, topLogic: "all" |
  * one of them —, and as one group otherwise, so "any of these" stays that
  * beside filters that all have to hold.
  */
-export function addFilterRules(config: any, rules: readonly PropertyFilterRule[], logic: "all" | "any", topLogic: "all" | "any"): any {
+export function addFilterRules<C extends Filtered>(config: C, rules: readonly PropertyFilterRule[], logic: "all" | "any", topLogic: "all" | "any"): C & Filtered {
+  // No rules: the config as it was, without filters where it had none.
   const strings = rules.map(serializePropertyFilter);
   if (strings.length === 0) return config;
   if (strings.length === 1 || logic === topLogic) listOf(config, topList(topLogic)).push(...strings);
@@ -218,74 +236,77 @@ export function addFilterRules(config: any, rules: readonly PropertyFilterRule[]
 }
 
 /** Create a group with its first rule (empty groups never reach the file). */
-export function addGroupWithRule(config: any, groupLogic: "all" | "any", ruleStr: string, topLogic: "all" | "any"): any {
+export function addGroupWithRule<C extends Filtered>(config: C, groupLogic: "all" | "any", ruleStr: string, topLogic: "all" | "any"): WithFilters<C> {
   listOf(config, topList(topLogic)).push({ [groupLogic === "any" ? "or" : "and"]: [ruleStr] });
-  return config;
+  return config as WithFilters<C>;
 }
 
-export function addRuleToGroup(config: any, ref: FilterEntryRef, ruleStr: string): any {
+export function addRuleToGroup<C extends Filtered>(config: C, ref: FilterEntryRef, ruleStr: string): WithFilters<C> {
+  // A group whose key holds no list throws here, as it always did: the model never offers it.
   const entry = listOf(config, ref.list)[ref.idx];
   const key = groupKeyOf(entry);
-  if (key) entry[key].push(ruleStr);
-  return config;
+  if (key) ((entry as BaseFilterGroup)[key] as BaseFilterEntry[]).push(ruleStr);
+  return config as WithFilters<C>;
 }
 
-export function updateTopFilterRule(config: any, ref: FilterEntryRef, ruleStr: string): any {
+export function updateTopFilterRule<C extends Filtered>(config: C, ref: FilterEntryRef, ruleStr: string): WithFilters<C> {
   const arr = listOf(config, ref.list);
   if (ref.idx >= 0 && ref.idx < arr.length) arr[ref.idx] = ruleStr;
-  return config;
+  return config as WithFilters<C>;
 }
 
-export function updateGroupRule(config: any, ref: FilterEntryRef, itemIdx: number, ruleStr: string): any {
+export function updateGroupRule<C extends Filtered>(config: C, ref: FilterEntryRef, itemIdx: number, ruleStr: string): WithFilters<C> {
   const entry = listOf(config, ref.list)[ref.idx];
   const key = groupKeyOf(entry);
-  if (key && itemIdx >= 0 && itemIdx < entry[key].length) entry[key][itemIdx] = ruleStr;
-  return config;
+  const items = key ? ((entry as BaseFilterGroup)[key] as BaseFilterEntry[]) : null;
+  if (items && itemIdx >= 0 && itemIdx < items.length) items[itemIdx] = ruleStr;
+  return config as WithFilters<C>;
 }
 
 /** Remove a whole top-level entry (rule, group or opaque object). */
-export function removeFilterEntry(config: any, ref: FilterEntryRef): any {
+export function removeFilterEntry<C extends Filtered>(config: C, ref: FilterEntryRef): WithFilters<C> {
   const arr = listOf(config, ref.list);
   if (ref.idx >= 0 && ref.idx < arr.length) arr.splice(ref.idx, 1);
-  return config;
+  return config as WithFilters<C>;
 }
 
 /** Remove one rule inside a group; the group disappears with its last rule. */
-export function removeGroupRule(config: any, ref: FilterEntryRef, itemIdx: number): any {
+export function removeGroupRule<C extends Filtered>(config: C, ref: FilterEntryRef, itemIdx: number): WithFilters<C> {
   const arr = listOf(config, ref.list);
   const entry = arr[ref.idx];
   const key = groupKeyOf(entry);
-  if (!key) return config;
-  if (itemIdx >= 0 && itemIdx < entry[key].length) entry[key].splice(itemIdx, 1);
-  if (entry[key].length === 0) arr.splice(ref.idx, 1);
-  return config;
+  if (!key) return config as WithFilters<C>;
+  const items = (entry as BaseFilterGroup)[key] as BaseFilterEntry[];
+  if (itemIdx >= 0 && itemIdx < items.length) items.splice(itemIdx, 1);
+  if (items.length === 0) arr.splice(ref.idx, 1);
+  return config as WithFilters<C>;
 }
 
-export function setGroupLogic(config: any, ref: FilterEntryRef, logic: "all" | "any"): any {
+export function setGroupLogic<C extends Filtered>(config: C, ref: FilterEntryRef, logic: "all" | "any"): WithFilters<C> {
   const arr = listOf(config, ref.list);
   const entry = arr[ref.idx];
   const key = groupKeyOf(entry);
   const nextKey = logic === "any" ? "or" : "and";
-  if (key && key !== nextKey) arr[ref.idx] = { [nextKey]: entry[key] };
-  return config;
+  if (key && key !== nextKey) arr[ref.idx] = { [nextKey]: (entry as BaseFilterGroup)[key] };
+  return config as WithFilters<C>;
 }
 
 /** Toggle the TOP logic: move every non-source entry (strings AND group
  * objects) between the and/or lists; source conditions stay put. */
-export function moveTopFilterEntries(config: any, to: "all" | "any"): any {
+export function moveTopFilterEntries<C extends Filtered>(config: C, to: "all" | "any"): WithFilters<C> {
   const target = topList(to);
   const from: FilterListName = target === "and" ? "or" : "and";
   const src = listOf(config, from);
-  const stay: any[] = [];
-  const moved: any[] = [];
+  const stay: BaseFilterEntry[] = [];
+  const moved: BaseFilterEntry[] = [];
   for (const f of src) {
     if (typeof f === "string" && isSourceCondition(f)) stay.push(f);
     else moved.push(f);
   }
-  if (moved.length === 0) return config;
-  config.filters[from] = stay;
+  if (moved.length === 0) return config as WithFilters<C>;
+  (config.filters as BaseFilterGroup)[from] = stay;
   listOf(config, target).push(...moved);
-  return config;
+  return config as WithFilters<C>;
 }
 
 // --- Source conditions (folder/tag), shared by the source editor and the
@@ -315,15 +336,19 @@ export function parseSourceClause(clause: unknown): SourceClause | null {
 // existing global property rules into every view.
 
 /** AND-combine two in-memory filter objects ({and,or}) into one {and:[...]}. */
-export function combineFilters(a: any, b: any): { and: any[] } {
-  const list: any[] = [];
-  for (const f of [a, b]) {
-    if (!f || typeof f !== "object") continue;
+export function combineFilters(a: unknown, b: unknown): { and: BaseFilterEntry[] } {
+  const list: BaseFilterEntry[] = [];
+  for (const given of [a, b]) {
+    if (!given || typeof given !== "object") continue;
+    const f = given as BaseFilterGroup;
     if (Array.isArray(f.and)) list.push(...f.and);
     if (Array.isArray(f.or) && f.or.length > 0) list.push({ or: f.or });
   }
   return { and: list };
 }
+
+/** A config after `migrateFiltersToPerView`: its views carry their own filters. */
+export type Migrated<C> = C & Filtered & { views?: Filtered[] };
 
 /**
  * Move the file-level PROPERTY filter rules into every view (AND-combined),
@@ -331,24 +356,26 @@ export function combineFilters(a: any, b: any): { and: any[] } {
  * file-level filters are already sources-only comes back unchanged. Sources are
  * never moved; group objects count as property rules.
  */
-export function migrateFiltersToPerView(config: any): any {
-  const nc = JSON.parse(JSON.stringify(config ?? {}));
+export function migrateFiltersToPerView<C extends object>(config: C): Migrated<C> {
+  const nc = JSON.parse(JSON.stringify(config ?? {})) as Migrated<C>;
   const gf = nc.filters;
   if (!gf || typeof gf !== "object") return nc;
-  const sources: { and: any[]; or: any[] } = { and: [], or: [] };
-  const props: { and: any[]; or: any[] } = { and: [], or: [] };
+  const sources: { and: BaseFilterEntry[]; or: BaseFilterEntry[] } = { and: [], or: [] };
+  const props: { and: BaseFilterEntry[]; or: BaseFilterEntry[] } = { and: [], or: [] };
   for (const list of ["and", "or"] as const) {
-    for (const f of Array.isArray(gf[list]) ? gf[list] : []) {
+    const given = gf[list];
+    for (const f of Array.isArray(given) ? given : []) {
       (isSourceCondition(f) ? sources : props)[list].push(f);
     }
   }
   if (props.and.length === 0 && props.or.length === 0) return nc; // already per-view
-  const views = Array.isArray(nc.views) ? nc.views : [];
+  const views: unknown[] = Array.isArray(nc.views) ? nc.views : [];
   for (const v of views) {
-    if (v && typeof v === "object") v.filters = combineFilters(v.filters, props);
+    if (v && typeof v === "object") (v as Filtered).filters = combineFilters((v as Filtered).filters, props);
   }
-  nc.filters = {};
-  if (sources.and.length > 0) nc.filters.and = sources.and;
-  if (sources.or.length > 0) nc.filters.or = sources.or;
+  const fileFilters: BaseFilterGroup = {};
+  if (sources.and.length > 0) fileFilters.and = sources.and;
+  if (sources.or.length > 0) fileFilters.or = sources.or;
+  nc.filters = fileFilters;
   return nc;
 }

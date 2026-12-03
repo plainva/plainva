@@ -1,7 +1,7 @@
 # Dependency updates
 
-Status: 2026-11-03. Dependabot (`.github/dependabot.yml`) opens one weekly
-pull request per ecosystem for minor and patch updates. Four kinds of
+Status: 2026-12-03. Dependabot (`.github/dependabot.yml`) opens one weekly
+pull request per ecosystem for minor and patch updates. Six kinds of
 dependency are held back from that routine; this page says why and how they
 move instead.
 
@@ -81,6 +81,59 @@ of `@codemirror/state`, `@codemirror/view`, `@codemirror/language`,
 `@lezer/common`, `@lezer/highlight` and `@lezer/lr`. When a Dependabot pull
 request turns it red, the fix is `pnpm dedupe` on top of that pull request
 (or a matching range bump), never an exception in the guard.
+
+## micromark: patched, moved only with the patch proven anew
+
+The root `package.json` patches micromark 4.0.3 through pnpm's
+`patchedDependencies` (`patches/micromark@4.0.3.patch`). The patch changes one
+function in both of its builds, `resolveAllText` in `lib/initialize/text.js`
+and `dev/lib/initialize/text.js`, and nothing else.
+
+*What and why.* The text initializer merges each run of adjacent `data` events
+into one. 4.0.3 does it with an `events.splice` per run, and every splice moves
+the whole rest of the event list. With GFM a paragraph's data is split at every
+word start, so the merge is quadratic in the paragraph's lines: a quiet
+paragraph of 40 000 lines took 13.6 s to parse (10 000 lines 0.31 s: the
+quadratic part shows past some 20 000 lines), and a
+note behind an unclosed `---` in its first line is read as one such paragraph.
+The patch merges in one pass, moving the events that stay forward in place and
+shortening the list once at the end: 0.66 s for the same 40 000 lines. Its
+steps are the original's one for one, so on events no tokenizer makes today (a
+`data` token with a child, an enter of `data` last) it does what the original
+does and never throws there.
+The events that come out are the same, in the same order: of a run, the first
+enter and exit stay and the token's end is set to the run's end, as before.
+
+*How it is proven.* `packages/core/test/micromark-text-patch.test.ts` keeps the
+original function as an oracle. It builds a second micromark parser from the
+installed package's own initializers whose text and string initializers run the
+original merge first, and compares every event — kind, type, start and end —
+with the patched parser: for the `lib/` build the app ships over the parser
+corpus's forms (also as paragraphs of a hundred lines), 300 notes of the
+generated fixture vault, the table corpus and 300 random notes of a fixed seed,
+for the `dev/` build (the same code with its asserts) over the forms and 50
+random notes, each in GFM with wiki links and in plain CommonMark. It feeds the
+resolver the events no tokenizer makes today (a `data` token with a child, an
+enter of `data` last) and holds it to the original there. A time test merges
+50 000 runs of data events within half a second; the original merge takes about
+2 s for them. The file takes some 12 s.
+
+*On a micromark update.* What happens depends on how the new version comes in.
+Where it replaces 4.0.3, the patch is left without its version and pnpm refuses
+the install (`ERR_PNPM_UNUSED_PATCH`). Where it comes in beside 4.0.3 — another
+package asking for a micromark the patched one does not satisfy — pnpm installs
+it unpatched and says nothing. The guard in the same test covers both: it reads
+the micromark the app parses with (remark-parse, mdast-util-from-markdown,
+micromark), checks its version, that both of its builds carry the one-pass
+merge, and that the lockfile holds micromark in one version only. Then:
+
+1. If the new version changed `resolveAllText`, or merges data linearly
+   itself, compare with the patch; drop the patch if it is no longer needed.
+2. Otherwise apply it to the new version (`pnpm patch micromark@<version>`,
+   carry over the function, `pnpm patch-commit`), and copy the new version's
+   original function into the oracle in the test, word for word.
+3. Move `PATCHED_VERSION` in the test, run it, and commit the patch, the
+   lockfile and the test together.
 
 ## imap-proto: ignored until imap moves
 

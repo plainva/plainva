@@ -46,8 +46,8 @@ const wikiTargets = (raw: unknown): string[] => {
     .filter((v): v is string => Boolean(v));
 };
 const stem = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/, "");
-const sourceFolderOf = (config: { filters: { and: unknown[] } }) =>
-  String(config.filters.and[0]).match(/"([^"]+)"/)![1];
+const sourceFolderOf = (config: { filters?: { and?: unknown[] } }) =>
+  String(config.filters?.and?.[0]).match(/"([^"]+)"/)![1];
 
 async function scaffold(def: VaultTemplateDefinition) {
   const files = new Map<string, string>();
