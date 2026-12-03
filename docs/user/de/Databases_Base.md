@@ -1,6 +1,6 @@
 # Datenbanken (.base)
 
-Stand: 2026-11-05
+Stand: 2026-12-03
 
 Mit `.base`-Dateien verwandelst Du Notizen in Datenbanken: Tabellen, Boards, Kalender — mit Filtern, typisierten Eigenschaften und Relationen zwischen Datenbanken. Das Konzept ähnelt Notion-Datenbanken, mit einem entscheidenden Unterschied: **Die Daten liegen nicht in der Datenbank, sondern in Deinen Notizen.**
 
@@ -205,7 +205,7 @@ Beim Setzen läuft ein Fortschritt mit („7 von 24"), der sich abbrechen lässt
 Löschst Du etwas, an dem andere Einträge hängen, zeigt Plainva vor dem Löschen einen Überblick statt einer bloßen Ja/Nein-Frage:
 
 - **Element mit zugeordneten Elementen** (z. B. ein Projekt, auf das Aufgaben per Relation zeigen): Der Dialog listet die zugeordneten Elemente — einschließlich ihrer eigenen Unterelemente — gruppiert nach Herkunfts-Datenbank, mit der Frage **Zugeordnete Elemente mitlöschen**. **Geteilte** Elemente (auch einem anderen Element zugeordnet) sind standardmäßig ausgenommen und tragen ein Abzeichen wie „auch ‚Q3-Kampagne‘".
-- **Ganze Datenbank löschen**: Beim Löschen einer `.base` fragt der Dialog, ob **alle Elemente** der Datenbank mitgelöscht werden sollen (**Alle Elemente mitlöschen**). Elemente, die zugleich Zeilen einer *anderen* Datenbank sind, sind standardmäßig ausgenommen. Ordner-Übersichten (`index.md`) und Anhänge bleiben immer erhalten.
+- **Ganze Datenbank löschen**: Beim Löschen einer `.base` fragt der Dialog, ob **alle Elemente** der Datenbank mitgelöscht werden sollen (**Alle Elemente mitlöschen**). Vorausgewählt ist das nur, wenn die Datenquelle den Vault auf einen Ordner oder ein Tag eingrenzt und Plainva jede Bedingung der Quelle anwendet; sonst bleibt das Häkchen aus, und ohne Dein Häkchen wird nur die Datenbank-Datei gelöscht. Elemente, die zugleich Zeilen einer *anderen* Datenbank sind, sind standardmäßig ausgenommen. Ordner-Übersichten (`index.md`) und Anhänge bleiben immer erhalten.
 - **Verknüpfte Datenbanken**: Jede per Relation verknüpfte Datenbank bekommt eine eigene, klar benannte Karte mit zwei Stufen — erst nur die **zugeordneten** Elemente, optional die **ganze** Datenbank (Datei plus alle Elemente). Beide Stufen sind standardmäßig **aus**: Nichts aus einer verknüpften Datenbank wird ohne Dein ausdrückliches Häkchen gelöscht.
 
 Über **Elemente anzeigen** öffnest Du je Gruppe eine Liste mit einer Checkbox pro Element — Du kannst also einzelne Elemente vom Löschen ausnehmen. Der rote Knopf zählt live mit („15 Dateien löschen"). **Verweise bereinigen** (standardmäßig an) entfernt Verweise auf Gelöschtes aus den Eigenschaften der verbleibenden Notizen; Links im Fließtext bleiben unverändert. Ab der bekannten Schwelle für große Löschungen erscheint zusätzlich die zweite Sicherheitsabfrage, und bei aktivem Sync wird die Löschung auch in der Cloud ausgeführt. Für jede gelöschte Datei bleibt ein Versions-Snapshot erhalten — wiederherstellbar über **Gelöschte Dateien wiederherstellen**. Wird die als **Standard-Aufgabendatenbank** eingestellte Datenbank gelöscht, setzt Plainva die Einstellung zurück und entfernt Vorlagen-Zuordnungen; Aufgaben bei Google/Microsoft bleiben davon unberührt. Auf dem Handy erscheint derselbe Überblick als Sheet mit Gruppen-Häkchen und Zähler (ohne Einzel-Abwahl).
