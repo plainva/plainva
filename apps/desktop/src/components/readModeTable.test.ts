@@ -64,7 +64,7 @@ function deps(): EditorSessionDeps {
 
 const DOC = "Intro\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n![[Other]]\n\nAfter";
 
-function session(editable: boolean, touchInput = false) {
+function session(editable: boolean, touchInput = false, extra: Partial<EditorSessionDeps> = {}) {
   const parent = document.createElement("div");
   document.body.appendChild(parent);
   const s = createEditorSession({
@@ -74,7 +74,7 @@ function session(editable: boolean, touchInput = false) {
     vaultPath: "",
     i18n: fakeI18n,
     headerTexts: { addIcon: "a", addColor: "b", changeIcon: "c", changeColor: "d" },
-    deps: { current: deps() },
+    deps: { current: { ...deps(), ...extra } },
     editable,
     touchInput,
   });
@@ -256,10 +256,28 @@ describe("a selection in drawn content in read mode", () => {
     const s = session(false, true);
     try {
       press(cell(s)!);
-      const copy = new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true });
-      cell(s)!.dispatchEvent(copy);
+      select(cell(s)!.firstChild!, 0, 1);
+      // The real sequence: the modifier goes down first (H1: it alone took the selection away).
+      const key = (init: KeyboardEventInit) => {
+        const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+        cell(s)!.dispatchEvent(event);
+        return event;
+      };
+      for (const modifier of [{ key: "Control", ctrlKey: true }, { key: "Alt", altKey: true }, { key: "Meta", metaKey: true }]) {
+        expect(key(modifier).defaultPrevented).toBe(false);
+        expect(document.activeElement, modifier.key).toBe(tableWidget(s));
+        expect(window.getSelection()!.toString(), modifier.key).toBe("1");
+      }
+      key({ key: "Control", ctrlKey: true });
+      const copy = key({ key: "c", ctrlKey: true });
       expect(copy.defaultPrevented, "copy stays the platform's").toBe(false);
       expect(document.activeElement).toBe(tableWidget(s));
+      expect(window.getSelection()!.toString(), "the selection is still there to copy").toBe("1");
+      // A key no command of the editor takes leaves focus and selection too.
+      key({ key: "Control", ctrlKey: true });
+      expect(key({ key: "q", ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(window.getSelection()!.toString()).toBe("1");
+      key({ key: "Control", ctrlKey: true });
       const all = new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true, cancelable: true });
       cell(s)!.dispatchEvent(all);
       expect(all.defaultPrevented).toBe(true);
@@ -267,6 +285,33 @@ describe("a selection in drawn content in read mode", () => {
       expect(s.view.state.selection.main.to).toBe(s.view.state.doc.length);
       expect(document.activeElement).toBe(s.view.contentDOM);
     } finally {
+      s.destroy();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("reports a drawn selection, and reports it gone when the note changes under it without a selection change (F1)", async () => {
+    const seen: (string | null)[] = [];
+    const s = session(false, true, { onDrawnSelection: (drawn) => seen.push(drawn ? drawn.readText() : null) });
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+    const box = { top: 120, left: 10, right: 60, bottom: 140, width: 50, height: 20, x: 10, y: 120, toJSON() { return this; } } as DOMRect;
+    const before = Range.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = () => box;
+    try {
+      press(cell(s)!);
+      select(cell(s)!.firstChild!, 0, 1);
+      document.dispatchEvent(new Event("selectionchange"));
+      await frame();
+      expect(seen[seen.length - 1]).toBe("1");
+      // The table is rebuilt: the selected text goes, and jsdom (like Chromium
+      // here) reports no selectionchange. Only the view's update notices.
+      const at = s.view.state.doc.toString().indexOf("| 1 |") + 2;
+      s.view.dispatch({ changes: { from: at, to: at + 1, insert: "7" } });
+      await frame();
+      expect(seen[seen.length - 1]).toBeNull();
+    } finally {
+      Range.prototype.getBoundingClientRect = before;
+      window.getSelection()?.removeAllRanges();
       s.destroy();
       document.body.innerHTML = "";
     }

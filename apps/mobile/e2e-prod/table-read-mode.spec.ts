@@ -234,3 +234,61 @@ test("a bar over drawn content follows the note, copies what is shown and reache
   expect(await copied()).toContain("Ende");
   expect(await copied()).not.toContain("|");
 });
+
+/**
+ * Review of the follow-up, 03.12.: with a hardware keyboard, pressing Ctrl
+ * alone took a selection in a cell away, and Ctrl+C then copied nothing (H1);
+ * and a selection from a cell into indented code copied its white space
+ * otherwise than the screen shows it (point 3).
+ */
+const SPACES = "# Spaces\n\n| Ware | Preis |\n| --- | --- |\n| Brotlaib | 3 |\n\nEnde  mit   drei   Lücken\n\n```\n    eingerückt\n```\n\nSchluss\n";
+
+test("Ctrl+C copies a selection in a cell, and a mixed selection copies its white space as shown", async ({ page }) => {
+  await page.addLocatorHandler(page.getByTestId("whats-new-sheet"), async () => page.getByTestId("whats-new-close").click());
+  await page.addInitScript(() => {
+    const copied: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { copied.push(text); }, readText: async () => copied.at(-1) ?? "" } });
+    globalThis.localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off" }));
+  });
+  await page.goto("/");
+  await waitForVaultDirectory(page);
+  await page.evaluate(async (note) => {
+    const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+    await fs.writeFile({ path: "vault/Spaces.md", data: note, directory: "DATA" as never, encoding: "utf8" as never, recursive: true });
+  }, SPACES);
+  await page.reload();
+  await expect(page.locator("#root > *").first()).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: /^Spaces / }).first().click();
+  const cell = page.locator(".cm-md-table tbody td").first();
+  await expect(cell).toHaveText("Brotlaib", { timeout: 20_000 });
+
+  // H1: the real key sequence, Ctrl down first.
+  await page.evaluate(() => {
+    (globalThis as { copyEvents?: string[] }).copyEvents = [];
+    document.addEventListener("copy", () => (globalThis as { copyEvents?: string[] }).copyEvents!.push(String(window.getSelection())));
+  });
+  await selectWord(page, cell, "Brotlaib");
+  await page.keyboard.down("Control");
+  // Held as a person holds it: longer than the editor needs to answer a focus change.
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("Brotlaib");
+  await page.keyboard.press("c");
+  await page.keyboard.up("Control");
+  await expect.poll(() => page.evaluate(() => (globalThis as { copyEvents?: string[] }).copyEvents)).toEqual(["Brotlaib"]);
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("Brotlaib");
+
+  // Point 3: from the cell into the indented code line.
+  await pressAndSelect(page, { selector: ".cm-md-table tbody td", text: "Brotlaib" }, { selector: ".m-editor .cm-line", text: "    eingerückt" });
+  await expect(page.getByTestId("read-selection-bar")).toBeVisible();
+  // What the screen shows, line by line: each block's rendered text.
+  const shown = await page.evaluate(() => {
+    const blocks = [...document.querySelector(".m-editor .cm-content")!.children] as HTMLElement[];
+    const from = blocks.findIndex((b) => b.querySelector(".cm-md-table"));
+    const to = blocks.findIndex((b) => b.textContent === "    eingerückt");
+    return blocks.slice(from + 1, to + 1).map((b) => b.innerText.replace(/\n$/, ""));
+  });
+  await page.getByTestId("read-selection-copy").click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(["Brotlaib\t3", ...shown].join("\n"));
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Ende  mit   drei   Lücken\n");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("\n    eingerückt");
+});

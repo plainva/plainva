@@ -53,18 +53,16 @@ function insideWidget(content: HTMLElement, node: Node | null): boolean {
   return !!widget && widget !== content && content.contains(widget);
 }
 
-/**
- * The text a range shows: its contents without the assistive-only subtrees,
- * read as rendered text (block and cell breaks as the browser lays them out).
- */
-export function visibleRangeText(range: Range): string {
+/** The rendered text of one range: assistive-only subtrees left out, white space as `whiteSpace` lays it out. */
+function renderedText(range: Range, whiteSpace: string): string {
   const doc = range.startContainer.ownerDocument;
   if (!doc?.body) return range.toString();
   const fragment = range.cloneContents();
   for (const hidden of fragment.querySelectorAll(ASSISTIVE_ONLY)) hidden.remove();
   const host = doc.createElement("div");
-  // Laid out (innerText needs it), never seen.
+  // Laid out (innerText needs it), never seen; white space as in the content.
   host.className = "pv-sr-only";
+  host.style.whiteSpace = whiteSpace;
   host.appendChild(fragment);
   doc.body.appendChild(host);
   try {
@@ -73,6 +71,40 @@ export function visibleRangeText(range: Range): string {
   } finally {
     host.remove();
   }
+}
+
+/**
+ * The text a range shows. Inside the editor's content it is read block by
+ * block (a line, a table, an embed), each with the content's own white
+ * space, and the blocks are joined by one line break each, as they stand on
+ * screen: runs of spaces and indentation stay, and no line break appears that
+ * is not there (review of the follow-up, 03.12., point 3).
+ */
+export function visibleRangeText(range: Range, content?: HTMLElement): string {
+  const whiteSpace = content && content.ownerDocument.defaultView ? content.ownerDocument.defaultView.getComputedStyle(content).whiteSpace || "pre-wrap" : "pre-wrap";
+  const blocks = content ? [...content.children].filter((block) => range.intersectsNode(block)) : [];
+  if (!blocks.length) return renderedText(range, whiteSpace);
+  return blocks.map((block) => {
+    const part = content!.ownerDocument.createRange();
+    part.selectNodeContents(block);
+    if (block.contains(range.startContainer)) part.setStart(range.startContainer, range.startOffset);
+    if (block.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset);
+    // A block's own closing break (an empty line's <br>, a table's last row) is the join.
+    return renderedText(part, whiteSpace).replace(/\n$/, "");
+  }).join("\n");
+}
+
+/**
+ * What the reader's Copy takes (review of the follow-up, 03.12., point 2): the
+ * shown text of a selection that touches drawn content; else the source
+ * selection, but only while the bar stands over it — a bar raised for drawn
+ * content whose selection is gone copies nothing, never a source selection it
+ * does not show.
+ */
+export function readerCopyText(a: { drawn: DrawnSelection | null; barOverSource: boolean; sourceText: string | null }): string | null {
+  if (a.drawn) return a.drawn.readText();
+  if (!a.barOverSource || !a.sourceText) return null;
+  return a.sourceText;
 }
 
 /** The box of a selection: from its first line to its last. */
@@ -97,7 +129,7 @@ export function readDrawnSelection(content: HTMLElement, selection: Selection | 
   const first = touchSelectionAnchor(box);
   const range = selection.getRangeAt(0).cloneRange();
   return {
-    readText: () => visibleRangeText(range),
+    readText: () => visibleRangeText(range, content),
     // Below the selection, as every touch bar (see touchSelectionAnchor).
     position: {
       x: first.left,

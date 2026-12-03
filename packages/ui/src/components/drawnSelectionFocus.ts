@@ -18,6 +18,9 @@ function isCopyKey(event: KeyboardEvent): boolean {
   return key === "c" || key === "insert";
 }
 
+/** Keys that only change what the next key means (review of the follow-up, 03.12., H1). */
+const MODIFIER_KEYS = new Set(["Control", "Alt", "AltGraph", "Meta", "Shift", "CapsLock", "Fn", "FnLock", "OS", "Super", "Hyper", "Symbol", "SymbolLock", "NumLock", "ScrollLock"]);
+
 /**
  * A selection in drawn content survives in the phone's reader (GitHub issue
  * 118, 26.11.). While the editor's content holds the focus, CodeMirror writes
@@ -62,13 +65,19 @@ export const drawnSelectionFocus = ViewPlugin.fromClass(class {
       if (document.activeElement !== widget) widget.focus({ preventScroll: true });
     };
     this.onKeyDown = (event) => {
-      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey || event.altKey) || isCopyKey(event)) return;
+      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey || event.altKey)) return;
+      // Pressing Ctrl, Alt or Meta alone, or copying, leaves focus and
+      // selection as they are: moving the focus lets CodeMirror write its own
+      // selection over the drawn one (H1: Ctrl+C then copied nothing).
+      if (MODIFIER_KEYS.has(event.key) || isCopyKey(event)) return;
       const widget = widgetRoot(this.view.contentDOM, event.target);
       if (!widget?.hasAttribute(MARK)) return;
-      // CodeMirror drops key events that come from inside a widget; the
-      // command needs the content focused to show its result.
+      // CodeMirror drops key events that come from inside a widget. The focus
+      // moves only when one of its commands takes the key; the content then
+      // shows the command's result.
+      if (!runScopeHandlers(this.view, event, "editor")) return;
+      event.preventDefault();
       this.restoreFocus();
-      if (runScopeHandlers(this.view, event, "editor")) event.preventDefault();
     };
     view.contentDOM.addEventListener("pointerdown", this.onPointerDown, true);
     view.contentDOM.addEventListener("keydown", this.onKeyDown);

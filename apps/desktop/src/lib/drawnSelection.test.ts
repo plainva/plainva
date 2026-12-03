@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { readDrawnSelection, touchSelectionAnchor, visibleRangeText, watchDrawnSelection, widgetRoot, SELECTION_HANDLE_CLEARANCE, SELECTION_MENU_CLEARANCE } from "@plainva/ui";
+import { readDrawnSelection, readerCopyText, touchSelectionAnchor, visibleRangeText, watchDrawnSelection, widgetRoot, SELECTION_HANDLE_CLEARANCE, SELECTION_MENU_CLEARANCE } from "@plainva/ui";
 
 /**
  * A selection that touches drawn content in the phone's reader (GitHub issue
@@ -174,5 +174,34 @@ describe("watchDrawnSelection", () => {
       await frame();
       expect(seen).toEqual(["Brot", null]);
     } finally { restore(); }
+  });
+});
+
+describe("readerCopyText", () => {
+  const drawn = { readText: () => "shown", position: { x: 0, y: 0, above: false } };
+  it("copies the shown text of a drawn selection, a source selection only while the bar stands over it", () => {
+    expect(readerCopyText({ drawn, barOverSource: true, sourceText: "source" })).toBe("shown");
+    expect(readerCopyText({ drawn: null, barOverSource: true, sourceText: "source" })).toBe("source");
+    // A bar raised for drawn content whose selection is gone: nothing, never the unseen source (F1).
+    expect(readerCopyText({ drawn: null, barOverSource: false, sourceText: "source" })).toBeNull();
+    expect(readerCopyText({ drawn: null, barOverSource: true, sourceText: null })).toBeNull();
+  });
+});
+
+describe("the touch anchor", () => {
+  it("reaches 28 px below the selection for the handles and 56 px above it for the system's menu (G2)", () => {
+    expect(touchSelectionAnchor({ left: 0, top: 100, bottom: 120 })).toEqual({ left: 0, top: 44, bottom: 148 });
+  });
+});
+
+describe("visibleRangeText inside the content", () => {
+  it("reads block by block, keeps runs of spaces and indentation, and joins the blocks with one break each (point 3)", () => {
+    const root = document.createElement("div");
+    root.innerHTML = '<div class="cm-line">Ende  mit   drei</div><div class="cm-line"><br></div><div class="cm-line">    eingerückt</div>';
+    document.body.appendChild(root);
+    const range = document.createRange();
+    range.setStart(root.children[0].firstChild!, 0);
+    range.setEnd(root.children[2].firstChild!, 14);
+    expect(visibleRangeText(range, root)).toBe("Ende  mit   drei\n\n    eingerückt");
   });
 });

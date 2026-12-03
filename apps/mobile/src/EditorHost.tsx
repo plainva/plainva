@@ -71,7 +71,7 @@ import { phoneTemplateVault } from "./services/templateVault";
 import { availablePhotoPath, cameraErrorMessage, isCameraCancellation, mediaResultBytes } from "./services/photoCapture";
 import { pickDeviceFiles } from "./services/pickFiles";
 import { editedNoteProperties, recallScrollTop, rememberScrollTop, withNoteColor, withNoteIcon } from "@plainva/ui";
-import { readDrawnSelection, readSelectionVerbs, selectAll, SelectionToolbarSurface, watchDrawnSelection, type DrawnSelection, type SelectionToolbarPosition } from "@plainva/ui";
+import { readDrawnSelection, readerCopyText, readSelectionVerbs, selectAll, SelectionToolbarSurface, type DrawnSelection, type SelectionToolbarPosition } from "@plainva/ui";
 import { flushDraftOf } from "./services/draftJournal";
 import { deferredPart } from "./lib/deferredParts";
 
@@ -225,18 +225,8 @@ export function EditorHost({
    * F1: a widget rebuilt under the selection takes it away silently).
    */
   const [drawnSelection, setDrawnSelection] = useState<DrawnSelection | null>(null);
-  const drawnWatchRef = useRef<{ refresh: () => void } | null>(null);
-  useEffect(() => {
-    if (editable) { setDrawnSelection(null); return; }
-    const watcher = watchDrawnSelection(() => sessionRef.current?.view.contentDOM ?? null, setDrawnSelection);
-    drawnWatchRef.current = watcher;
-    watcher.refresh();
-    return () => {
-      watcher.stop();
-      if (drawnWatchRef.current === watcher) drawnWatchRef.current = null;
-      setDrawnSelection(null);
-    };
-  }, [editable, path]);
+  // The session reports it (`onDrawnSelection`); a new note or editing starts without one.
+  useEffect(() => { setDrawnSelection(null); }, [editable, path]);
   // The reader's bar stands over a selection of the source that CodeMirror
   // holds (it then reports where), or over one in drawn content; the second
   // has no source range, so only the clipboard verbs.
@@ -469,10 +459,8 @@ export function EditorHost({
         schedulePark();
       },
       onSelectionToolbar: (at) => setSelectionAt(at),
-      onSelectionRange: (range) => {
-        setSelectionRange(range);
-        drawnWatchRef.current?.refresh();
-      },
+      onSelectionRange: (range) => setSelectionRange(range),
+      onDrawnSelection: (selection) => setDrawnSelection(editableRef.current ? null : selection),
       onFindPanel: (open) => setFinding(open),
       onSelectionStats: (stats) => setSelectionStats(stats),
       onCaretInList: (inList) => setCaretInList(inList),
@@ -1542,11 +1530,14 @@ export function EditorHost({
               // selected. A bar raised for drawn content never falls back to
               // a source selection it does not show (review of 02.12., F1).
               const drawn = readDrawnSelection(view.contentDOM);
-              if (!drawn && !sourceSelection) { setDrawnSelection(null); return; }
-              if (!drawn && view.state.selection.main.empty) return;
               const { from, to } = view.state.selection.main;
               const selected = view.state.sliceDoc(from, to);
-              const text = drawn ? drawn.readText() : resolveOpenAction(path) === "text" ? selected : markdownToPlainText(selected);
+              const text = readerCopyText({
+                drawn,
+                barOverSource: sourceSelection,
+                sourceText: from === to ? null : resolveOpenAction(path) === "text" ? selected : markdownToPlainText(selected),
+              });
+              if (text === null) { if (!drawn) setDrawnSelection(null); return; }
               void navigator.clipboard.writeText(text)
                 .then(() => toast.info(t("editor.copied")))
                 .catch(() => toast.error(t("contextMenu.copyFailed")));
