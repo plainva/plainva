@@ -156,6 +156,15 @@ describe("the assistant reads a mail's text only as the reader shows it (review 
     expect(long.split(" ").slice(0, words.length)).toEqual(words);
   });
 
+  it("a file's name is read as far as it is measured, as the reader shows it whole: no word of it left out at 80 characters", async () => {
+    measure.echo = true;
+    const name = `${Array.from({ length: 30 }, (_, n) => `part${n + 1}`).join("-")}.pdf`;
+    const outcome = await mailToolOutcome({ ...SOURCE, async message() {
+      return { ...rawMessage, id: "7", attachments: [{ index: 0, name, mime: "application/pdf", size: 1 }] };
+    } }, { name: "read_mail" } as never, { message: mailHandle({ id: "m1aaaaaa-0000" }, "INBOX", "7") });
+    expect(outcome!.content).toContain(`Attachments, not read: ${name} (`);
+  });
+
   it("a field of which the reader shows no word in reading order is said to be left out, not taken for none", async () => {
     measure.empty = new Set([0]);
     const content = (await read())?.content ?? "";

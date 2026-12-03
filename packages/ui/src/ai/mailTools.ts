@@ -4,7 +4,7 @@ import { listMailAccounts, mailAccountKind } from "../mail/mailAccounts";
 import { cachedEnvelopes, cachedMessage } from "../mail/mailCache";
 import { fetchMessage, listEnvelopes, listMailboxesFor, searchEnvelopes } from "../mail/mailClient";
 import type { MailEnvelope, MailMessage } from "../mail/types";
-import { textsAsShown } from "./fieldsInEngine";
+import { FIELD_MEASURED, textsAsShown } from "./fieldsInEngine";
 import { checkFailure, readableBody, readableBodyInEngine, type ReadableBody } from "./quarantineText";
 
 /**
@@ -256,7 +256,9 @@ function headLines(head: ShownHead | null, message: MailMessage, account: MailSo
   if (message.attachments.length) {
     const listed = message.attachments.slice(0, ATTACHMENTS_LISTED).map((file, n) => {
       const detail = [inertLine(file.mime, 60), size(file.size)].filter(Boolean).join(", ");
-      return `${capped(head.files[n], 80) || "(unnamed)"}${detail ? ` (${detail})` : ""}`;
+      // As far as it is measured, like the subject and the names in the message (B7, CI of round 13): the reader shows a
+      // file's whole name, wrapped, so a cut at 80 characters left words on screen the assistant did not get.
+      return `${capped(head.files[n], FIELD_MEASURED) || "(unnamed)"}${detail ? ` (${detail})` : ""}`;
     });
     const more = message.attachments.length - listed.length;
     lines.push(`Attachments, not read: ${listed.join("; ")}${more > 0 ? `; and ${more} more` : ""}`);
