@@ -42,12 +42,21 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
   });
   let steps: Extract<TranscriptItem, { kind: "steps" }> | null = null;
   const stepIndex = new Map<string, { state: StepState; effect?: StepEffect }>();
+  // The group each step stands in: a call that never ran leaves it.
+  const groupOf = new Map<string, Extract<TranscriptItem, { kind: "steps" }>>();
   turns.forEach((turn, index) => {
     if (turn.role === "user") {
       const texts = turn.parts.filter((p) => p.type === "text");
       const results = turn.parts.filter((p) => p.type === "tool_result");
       for (const result of results) {
         const step = stepIndex.get(result.callId);
+        // A call the run's limit kept from running is no step of it, and no failure: the notice of the limit says it.
+        // Results stored before the mark existed carry none, and stand as they did.
+        if (step && result.notRun === "limit") {
+          const group = groupOf.get(result.callId);
+          if (group) group.steps = group.steps.filter((s) => s !== step);
+          continue;
+        }
         if (step) step.state = !result.isError ? "done" : result.content === EFFECT_DECLINED ? "declined" : "failed";
         const effect = step && !result.isError ? directOutcomeOf(result.content) : null;
         if (step && effect) step.effect = effect;
@@ -75,6 +84,7 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
         const step: { id: string; name: string; state: StepState; effect?: StepEffect } = { id: part.id, name: calledToolName(part), state: "open" };
         steps.steps.push(step);
         stepIndex.set(part.id, step);
+        groupOf.set(part.id, steps);
       }
     }
     const run = runAfter.get(index);
@@ -83,5 +93,6 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
       items.push({ kind: "run", key: `r${index}`, run });
     }
   });
-  return items;
+  // A group of steps none of which ran says nothing.
+  return items.filter((item) => item.kind !== "steps" || item.steps.length > 0);
 }
