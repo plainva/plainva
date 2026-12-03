@@ -4,6 +4,7 @@ import {
   closureIn,
   code,
   enclosing,
+  escapeRegExp,
   importSpecifiers,
   MAX_PARTS,
   normalize,
@@ -543,5 +544,55 @@ describe("stylesheets", () => {
 describe("a red guard says where", () => {
   it("prints a list of product places in full, not as [ Array(1) ] (vite.config.ts chaiConfig)", () => {
     expect(chai.config.truncateThreshold, "the desktop test config prints values in full (chaiConfig.truncateThreshold: 0)").toBe(0);
+  });
+});
+
+describe("escapeRegExp: a name in a guard's pattern matches itself, and only itself", () => {
+  // The guards built these patterns with partial escapes before (code scanning
+  // 283, 287, 288, 289): only `$`, only `.` and `-`, or only the first `.`. The
+  // texts each name matches below are what those partial escapes matched for
+  // the names the guards are given (identifiers with `$`, classes with `-` and
+  // `.`, translation keys with one dot), measured on 2026-12-03: the full
+  // escape matches the same.
+  const word = (name: string) => new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`);
+  const classIn = (cls: string) => new RegExp(`(^|[\\s"'\`])${escapeRegExp(cls)}($|[\\s"'\`])`);
+  const selector = (cls: string) => new RegExp(`${escapeRegExp(cls)}(?![\\w-])`);
+  const key = (n: string) => new RegExp(`(^|[^\\w.])${escapeRegExp(n)}\\b`);
+  const cases: Array<[string, (x: string) => RegExp, string[], Record<string, string[]>]> = [
+    ["a name as a word (test-sourceFacts uses)", word, ["$t", "x$t", "$tx", "a.$t(b)", "smtpHost", "account.smtpHost", "smtpHostX", "t$", "at$", "t$ x"], {
+      "$t": ["$t", "a.$t(b)"],
+      smtpHost: ["smtpHost", "account.smtpHost"],
+      "t$": ["t$", "t$ x"],
+    }],
+    ["a class in a class list (mobileLint hasClass)", classIn, ["m-row", "m-row x", "x m-row-note", "`m-row`", "m-rowx", "m-row-note", "pv-a.b", "pv-axb", '"pv-a.b"'], {
+      "m-row": ["m-row", "m-row x", "`m-row`"],
+      "m-row-note": ["x m-row-note", "m-row-note"],
+      "pv-a.b": ["pv-a.b", '"pv-a.b"'],
+    }],
+    ["a class in a selector (mobileLint page edge)", selector, [".m-page", ".m-page-x", ".m-page:hover", "xm-page", ".m-card > a", ".m-cardx", ".m-row.is-on", ".m-row-note"], {
+      ".m-page": [".m-page", ".m-page:hover"],
+      ".m-card": [".m-card > a"],
+      ".m-row": [".m-row.is-on"],
+    }],
+    ["a translation key (mobileLint loading text)", key, ['t("common.loading")', "common.loadingX", "xcommon.loading", "commonXloading", "mail.loading", "a.mail.loading"], {
+      "common.loading": ['t("common.loading")'],
+      "mail.loading": ["mail.loading"],
+    }],
+  ];
+  for (const [what, build, texts, matches] of cases) {
+    it(`${what}: matches what the partial escape matched`, () => {
+      for (const [name, expected] of Object.entries(matches)) {
+        expect(texts.filter((t) => build(name).test(t)), name).toEqual(expected);
+      }
+    });
+  }
+
+  it("escapes every character a pattern reads as syntax, the backslash too", () => {
+    for (const text of ["a\\b", "1e+21", "a.b*c?", "(x)|[y]{2}^$", "/path/", "m-row", "\\$&"]) {
+      expect(new RegExp(`^${escapeRegExp(text)}$`).test(text), text).toBe(true);
+      expect(new RegExp(`^${escapeRegExp(text)}$`, "u").test(text), `${text} (u)`).toBe(true);
+    }
+    expect(new RegExp(escapeRegExp("a.b")).test("axb")).toBe(false);
+    expect(new RegExp(escapeRegExp("a\\d")).test("a1")).toBe(false);
   });
 });

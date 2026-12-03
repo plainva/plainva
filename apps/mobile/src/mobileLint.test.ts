@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { code, enclosing, Facts, literalOf, normalize, styles, valueOf, type ElementFact } from "@plainva/ui/testing/sourceFacts";
+import { code, enclosing, escapeRegExp, Facts, literalOf, normalize, styles, valueOf, type ElementFact } from "@plainva/ui/testing/sourceFacts";
 
 /**
  * Mobile design-language ratchet (UI 2.0 plan phase 3 deliverable, delivered
@@ -1741,7 +1741,7 @@ describe("the composer offers Send by the shared decision", () => {
       .declarations()
       .filter((d) => d.init.text === `${carried}.loading`)
       .map((d) => d.name);
-    return [`${carried}.loading`, ...aliases].some((n) => new RegExp(`(^|[^\\w.])${n.replace(".", "\\.")}\\b`).test(value));
+    return [`${carried}.loading`, ...aliases].some((n) => new RegExp(`(^|[^\\w.])${escapeRegExp(n)}\\b`).test(value));
   };
 
   it("asks the shared decision, never the SMTP host itself", () => {
@@ -3013,7 +3013,7 @@ function showsKey(e: ElementFact, key: string): boolean {
 }
 
 /** Whether an element carries that class (a literal class list, or an expression naming it). */
-const hasClass = (cls: string) => (v: string) => new RegExp(`(^|[\\s"'\`])${cls.replace(/[-.]/g, "\\$&")}($|[\\s"'\`])`).test(v);
+const hasClass = (cls: string) => (v: string) => new RegExp(`(^|[\\s"'\`])${escapeRegExp(cls)}($|[\\s"'\`])`).test(v);
 /** The elements that carry that class. */
 const withClass = (scope: Facts, cls: string): ElementFact[] => scope.elementsWith({ className: hasClass(cls) });
 /** A className that IS the bare row (`m-row`, or `m-row …`), not a part of one (`m-row-note`). */
@@ -4585,7 +4585,7 @@ describe("one page edge and one heading dialect", () => {
   const MOBILE_CSS = "apps/mobile/src/mobile.css";
   /** The rules of a sheet whose selector names the class (not a longer class that starts with it), with where they stand. */
   const naming = (sheet: ReturnType<typeof mobileCss>, rel: string, cls: string) =>
-    sheet.rules.filter((r) => r.selectors.some((s) => new RegExp(`${cls.replace(/[.-]/g, "\\$&")}(?![\\w-])`).test(s))).map((r) => `${rel}:${r.line}`);
+    sheet.rules.filter((r) => r.selectors.some((s) => new RegExp(`${escapeRegExp(cls)}(?![\\w-])`).test(s))).map((r) => `${rel}:${r.line}`);
 
   it("routes every page-level edge through the one token", () => {
     // `.m-card` was on this list until round 3 and should never have been: it

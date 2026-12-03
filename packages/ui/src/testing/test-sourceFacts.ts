@@ -88,6 +88,15 @@ export type Matcher = string | number | RegExp | boolean | ((text: string) => bo
 const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed });
 
 /** The node's code without comments and with all whitespace runs as one space. */
+/**
+ * A text as a regular expression that matches exactly that text: every
+ * character a pattern reads as syntax is escaped, the backslash included.
+ * Not `-`: outside a class it is no syntax, and under the `u` flag `\-`
+ * outside a class is an error. For a guard that builds a pattern from a name,
+ * a class or a selector.
+ */
+export const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+
 export function normalize(node: ts.Node, file: ts.SourceFile): string {
   let text: string;
   try {
@@ -506,7 +515,7 @@ const unexplainedTables = new WeakMap<ts.SourceFile, Map<string, number[]>>();
  * (a test id, a class), a module specifier, and text shown on screen.
  */
 function reachingStrings(rel: string, index: FileIndex, name: string): Array<{ at: Located }> {
-  const word = new RegExp(`(?<![\\w$])${name.replace(/[$]/g, "\\$")}(?![\\w$])`);
+  const word = new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`);
   const out: Array<{ at: Located }> = [];
   let translators: Set<string> | undefined;
   for (const s of index.strings) {
@@ -535,7 +544,7 @@ function unexplained(index: FileIndex, name: string): number[] {
   if (hit) return hit;
   const text = index.file.text;
   const comments = commentsOf(index.file);
-  const word = new RegExp(`(?<![\\w$])${name.replace(/[$]/g, "\\$")}(?![\\w$])`, "g");
+  const word = new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`, "g");
   // Spans that explain a word: identifiers and strings by that name, any
   // string holding it (a string that REACHES the name is counted as a use by
   // `usesOf`, see `reachingStrings`), and comments.
