@@ -133,6 +133,24 @@ function hasForeignNode(node: unknown): boolean {
 }
 
 /**
+ * True when a source condition (folder or tag form) sits anywhere inside a
+ * filter node. `stripPropertyFilters` drops every non-string entry, so a
+ * source inside a nested group (under and/or/not) never reaches the
+ * membership: the database shows less (or other notes) than the membership
+ * would pre-select.
+ */
+function holdsSourceCondition(node: unknown): boolean {
+  if (typeof node === "string") return parseDatabaseSourceFilter(node) !== null;
+  if (!node || typeof node !== "object" || Array.isArray(node)) return false;
+  for (const key of ["and", "or", "not"] as const) {
+    const list: unknown = (node as Record<string, unknown>)[key];
+    if (list == null) continue;
+    for (const child of Array.isArray(list) ? list : [list]) if (holdsSourceCondition(child)) return true;
+  }
+  return false;
+}
+
+/**
  * True when the membership a base's rows come from (the source as
  * `createMemberLookup` queries it, after `stripPropertyFilters`) is exactly
  * what the file says AND leaves part of the vault out. Only then may the
@@ -143,8 +161,10 @@ function hasForeignNode(node: unknown): boolean {
  * tree (Obsidian's `file.inFolder("…")`, an expression, under `or` and `not`
  * too — being neutral, such a condition lets MORE notes in than the file
  * means), a `not` at the top or a filters value that is not an and/or object
- * (the query does not read those), or a config that is not an object. A
- * misread source must never put the whole vault up for deletion by default.
+ * (the query does not read those), a source condition inside a nested group
+ * (the membership strips groups, so it would not follow it), or a config that
+ * is not an object. A misread source must never put the whole vault up for
+ * deletion by default.
  */
 export function membershipNarrowsVault(config: unknown): boolean {
   if (!config || typeof config !== "object" || Array.isArray(config)) return false;
@@ -161,6 +181,12 @@ export function membershipNarrowsVault(config: unknown): boolean {
   // condition the evaluator cannot apply means the file says something the
   // membership does not follow.
   if (unappliedFilterConditions(filters).length > 0 || hasForeignNode(filters)) return false;
+  // Checked on the config as read (`parseBaseConfig` may lift a trailing
+  // pure-source or-group to the top level, where it is applied).
+  for (const list of [and, or]) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) if (typeof entry !== "string" && holdsSourceCondition(entry)) return false;
+  }
   const stripped: any = stripPropertyFilters(config);
   const andList: unknown[] = Array.isArray(stripped?.filters?.and) ? stripped.filters.and : [];
   const orList: unknown[] = Array.isArray(stripped?.filters?.or) ? stripped.filters.or : [];

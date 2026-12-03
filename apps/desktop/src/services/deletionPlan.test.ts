@@ -267,8 +267,10 @@ describe("buildDeletionPlan — rows of a deleted base start checked only for an
     return null;
   }
 
-  function depsFor(filters: unknown): DeletionPlanDeps {
+  /** `raw`: the file text as written (entries the serializer would drop, e.g. `null`, stay in it). */
+  function depsFor(filters: unknown, opts: { raw?: string; notes?: typeof vault } = {}): DeletionPlanDeps {
     const config = { columns: {}, views: [{ type: "table", name: "Alle" }], ...(filters === undefined ? {} : { filters }) };
+    const notes = opts.notes ?? vault;
     return {
       async getIncomingRelationRefs() {
         return new Map();
@@ -279,7 +281,7 @@ describe("buildDeletionPlan — rows of a deleted base start checked only for an
       async queryDatabaseFiles(cfg: any) {
         const and: unknown[] = Array.isArray(cfg?.filters?.and) ? cfg.filters.and : [];
         const or: unknown[] = Array.isArray(cfg?.filters?.or) ? cfg.filters.or : [];
-        return vault
+        return notes
           .filter((n) => and.every((f) => sourceHolds(f, n) !== false))
           .filter((n) => {
             const applied = or.map((f) => sourceHolds(f, n)).filter((v): v is boolean => v !== null);
@@ -291,13 +293,13 @@ describe("buildDeletionPlan — rows of a deleted base start checked only for an
         return ["Db.base"];
       },
       async readTextFile() {
-        return serializeBaseConfig(config);
+        return opts.raw ?? serializeBaseConfig(config);
       },
     };
   }
 
-  async function verdict(filters: unknown) {
-    const plan = await buildDeletionPlan(depsFor(filters), ["Db.base"]);
+  async function verdict(filters: unknown, opts: { raw?: string; notes?: typeof vault } = {}) {
+    const plan = await buildDeletionPlan(depsFor(filters, opts), ["Db.base"]);
     const db = plan.groups.find((g) => g.kind === "dbItems")!;
     const sel = initialSelection(plan);
     return {
@@ -311,8 +313,8 @@ describe("buildDeletionPlan — rows of a deleted base start checked only for an
 
   const allNotes = vault.map((n) => n.path).sort();
 
-  async function expectOff(filters: unknown, rows: string[] = allNotes) {
-    const v = await verdict(filters);
+  async function expectOff(filters: unknown, rows: string[] = allNotes, opts: { raw?: string; notes?: typeof vault } = {}) {
+    const v = await verdict(filters, opts);
     expect(v.rows).toEqual(rows);
     expect(v.defaultChecked).toBe(false);
     expect(v.initiallyChecked).toBe(false);
@@ -322,7 +324,7 @@ describe("buildDeletionPlan — rows of a deleted base start checked only for an
     expect(v.needsDialog).toBe(rows.length > 0);
   }
 
-  it("(a) Obsidian's file.inFolder: unchecked, deleting with the pre-selection takes only the .base", async () => {
+  it("(a) Obsidian's file.inFolder: unchecked; without incoming links, deleting with the pre-selection takes only the .base", async () => {
     await expectOff({ and: ['file.inFolder("Projekte")'] });
   });
 
@@ -386,6 +388,46 @@ describe("buildDeletionPlan — rows of a deleted base start checked only for an
     await expectOff({ and: ['file.folder == "Projekte"'], not: ['file.inFolder("Projekte/Alt")'] }, projekte);
     // A pure `not` root: the query reads no and/or list, so nothing narrows.
     await expectOff({ not: ['file.hasTag("x")'] });
+  });
+
+  /** The vault with a sub-folder the nested-group cases leave out. */
+  const withAlt = [...vault, { path: "Projekte/Alt/A1.md", tags: [] as string[] }];
+
+  it("(i) a source inside a nested group (under not): unchecked — the membership strips groups", async () => {
+    // The database leaves Projekte/Alt out; the membership would pre-select A1.
+    await expectOff(
+      { and: ['file.folder == "Projekte"', { not: ['file.folder == "Projekte/Alt"'] }] },
+      ["Projekte/Alt/A1.md", "Projekte/P1.md", "Projekte/P2.md"],
+      { notes: withAlt }
+    );
+  });
+
+  it("(j) sources in nested or-groups: unchecked, also after the reader lifts the tag group to the top", async () => {
+    // Read back as and: [{or: [Projekte, Archiv]}], or: ['file.hasTag("x")']: the membership is the tag alone and
+    // takes in Journal/J1.md, which the database does not show.
+    await expectOff(
+      { and: [{ or: ['file.folder == "Projekte"', 'file.folder == "Archiv"'] }, { or: ['file.hasTag("x")'] }] },
+      ["Journal/J1.md", "Projekte/P1.md"]
+    );
+  });
+
+  it("(k) a nested group of applied property conditions only: checked as before", async () => {
+    const v = await verdict({ and: ['file.folder == "Projekte"', { or: ['status == "a"', 'status == "b"'] }] });
+    expect(v.defaultChecked).toBe(true);
+    expect(v.initiallyChecked).toBe(true);
+    expect(v.selected).toEqual(["Db.base", "Projekte/P1.md", "Projekte/P2.md"]);
+  });
+
+  const rawBase = (entry: string) =>
+    ["views:", "  - type: table", "    name: Alle", "filters:", "  and:", "    - 'file.folder == \"Projekte\"'", entry, ""].join("\n");
+
+  it("(l) a legacy { field, value } entry beside a narrowing source: unchecked", async () => {
+    const raw = rawBase("    - field: file.folder\n      value: Projekte/Alt");
+    await expectOff(undefined, ["Projekte/P1.md", "Projekte/P2.md"], { raw });
+  });
+
+  it("(m) a null entry beside a narrowing source: unchecked", async () => {
+    await expectOff(undefined, ["Projekte/P1.md", "Projekte/P2.md"], { raw: rawBase("    - null") });
   });
 
   it("keeps the other-database exclusion as it was", async () => {
