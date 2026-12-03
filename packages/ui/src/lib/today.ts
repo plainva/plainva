@@ -19,6 +19,7 @@
  * Both return a local `YYYY-MM-DD` key, never UTC: a vault is read where its
  * owner stands, and `toISOString()` would move the day across the date line.
  */
+import { formatMinuteOfDay } from "./dateTimeFormat";
 
 const pad = (n: number): string => String(n).padStart(2, "0");
 
@@ -75,10 +76,9 @@ export const DAY_END_CHOICES: readonly number[] = Object.freeze(
   Array.from({ length: 13 }, (_unused, index) => index * 30),
 );
 
-/** `HH:mm` of a boundary, for the settings row and the day heading. */
-export function boundaryLabel(minutes: number): string {
-  const n = clampBoundary(minutes);
-  return `${pad(Math.floor(n / 60))}:${pad(n % 60)}`;
+/** A boundary in the device's clock, for the settings row and the day heading. */
+export function boundaryLabel(minutes: number, language: string): string {
+  return formatMinuteOfDay(clampBoundary(minutes), { language });
 }
 
 /**

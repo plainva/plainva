@@ -1,6 +1,6 @@
 import { usePimTick } from "../../hooks/usePimTick";
 import { activeIn, patchView, withColumn, type ViewPatch } from "@plainva/ui";
-import { BaseConfigChangeRefusedError, composeLineage, lineageBetween, readContentBinary, reportingTo, type ViewLineage, type ViewsChange } from "@plainva/ui";
+import { BaseConfigChangeRefusedError, composeLineage, lineageBetween, readContentBinary, reportingTo, type ViewLineage, type ViewsChange, formatDate } from "@plainva/ui";
 import { AreaBoundary, baseDateProperty, clampRating, clampRatingMax, DEFAULT_RATING_GLYPH, FILE_DAY, isReadOnlyDateColumn, pinboardCache } from "@plainva/ui";
 import { useCallback, useEffect, useMemo, useState, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { SheetGrip } from "../../components/SheetGrip";
@@ -2042,11 +2042,9 @@ export function BaseScreen({
     const anchor = new Date(`${calCursor.day}T00:00:00`);
     const monthLabel =
       calCursor.range === "day"
-        ? new Intl.DateTimeFormat(i18nInstance.language, { day: "numeric", month: "long", year: "numeric" }).format(anchor)
-        : new Intl.DateTimeFormat(i18nInstance.language, { month: "long", year: "numeric" }).format(
-            calCursor.range === "month" ? calMonth : anchor
-          );
-    const weekday = new Intl.DateTimeFormat(i18nInstance.language, { weekday: "short" });
+        ? formatDate(anchor, "long", { language: i18nInstance.language })
+        : formatDate(calCursor.range === "month" ? calMonth : anchor, "monthYear", { language: i18nInstance.language });
+    const weekday = { format: (at: Date | number) => formatDate(at, "weekday", { language: i18nInstance.language }) };
     const byDay = (iso: string) =>
       rows!.filter((r) => r[dateProp] != null && String(r[dateProp]).startsWith(iso));
     return (
@@ -2165,11 +2163,7 @@ export function BaseScreen({
               const dayRows = byDay(day)
                 .filter((r) => !layout.spanned.has(r))
                 .sort((a, b) => compareByTime(a[dateProp], b[dateProp]));
-              const label = new Intl.DateTimeFormat(i18nInstance.language, {
-                weekday: "long",
-                day: "numeric",
-                month: "long",
-              }).format(new Date(`${day}T00:00:00`));
+              const label = formatDate(new Date(`${day}T00:00:00`), "weekdayDayMonthLong", { language: i18nInstance.language });
               return (
                 <div className="m-basecal-day" data-day={day} key={day}>
                   <SectionLabel className={day === todayIso ? "m-basecal-label is-today" : "m-basecal-label"}>
@@ -2187,7 +2181,7 @@ export function BaseScreen({
                     </button>
                   ))}
                   {dayRows.map((r) => {
-                    const time = timeLabel(r[dateProp]);
+                    const time = timeLabel(r[dateProp], i18nInstance.language);
                     return (
                       <button
                         className="m-row m-basecal-entry"

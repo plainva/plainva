@@ -1,6 +1,6 @@
 import { usePimTick } from "../hooks/usePimTick";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { AreaBoundary, consumePendingNew, consumeEventSeed, getPlatformServices } from "@plainva/ui";
+import { AreaBoundary, consumePendingNew, consumeEventSeed, getPlatformServices, formatDate, formatTime, formatMinuteOfDay, useDateTimeFormat } from "@plainva/ui";
 import { useTranslation } from "react-i18next";
 import { CalendarClock, CalendarDays, ChevronDown, FileText, ListTodo, Trash2 } from "lucide-react";
 import { doneTasksOnDay, dueTimeOf, errorText, noteDisplayName, setPendingSearchJump, TaskCheckButton, TaskDoneFold, taskDueMovedText, TaskTitle, toast, useDoneFold, useTodayKey, type DuePick, type PlannerRow, type TaskDueChange } from "@plainva/ui";
@@ -8,7 +8,7 @@ import { TaskDueSheet } from "../components/TaskDueSheet";
 import { useCheckboxReminders } from "../hooks/useCheckboxReminders";
 import { announceTaskDue, moveTaskDueOnPhone } from "../services/taskDueAction";
 import { loadPhoneDueTasks, taskJumpTerm, tickPhoneDueTask, type PhoneDueTasks } from "../services/dueTasks";
-import { buildDayAgenda, minutesToHHMM, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, GroupCard, ICON, isOpenState, journalToday, RowList, Row, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
+import { buildDayAgenda, dateOfDayKey, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, atLocalMinutes, GroupCard, ICON, isOpenState, journalToday, RowList, Row, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
 import { SheetGrip } from "../components/SheetGrip";
 import { isoOf } from "../lib/dates";
 import { listShownPimEvents } from "../services/pim/pimService";
@@ -27,14 +27,6 @@ import { useEventEditor } from "../components/useEventEditor";
 import type { PimEventRow } from "@plainva/core";
 import { TodayJournalSection } from "../components/TodayJournalSection";
 
-/** A local midnight for a `YYYY-MM-DD` key. */
-function dateOfKey(key: string): Date {
-  const [y, m, d] = key.split("-").map(Number);
-  return new Date(y, m - 1, d);
-}
-
-/** Before the first read, and after one that failed. */
-const NO_DUE_TASKS: PhoneDueTasks = { rows: [], dueKey: null, database: false, databaseTickable: false };
 
 /**
  * Today tab as a day view (R3.5; M3E mockup 6): the strip SELECTS a day
@@ -74,13 +66,15 @@ export function TodayScreen({
   onOpenNote: (path: string) => void;
 }) {
   const { t, i18n: i18nInstance } = useTranslation();
+  // The device's clock: the appointments' times below are made again when it changes (interface plan O2).
+  const { hourCycle } = useDateTimeFormat();
   // Both directions (redesign § 3.6). It used to end at TOMORROW, which made
   // the surface a review tool: you could see what you had done and not what is
   // coming. Two weeks each way fits a month of context without an endless rail.
   // A day picked from the jump sheet outside these four weeks moves the strip
   // with it (issue 153): the strip then centres on that day, "Today" brings it back.
   const [stripCenter, setStripCenter] = useState<string | null>(null);
-  const days = buildDayStrip(stripCenter ? dateOfKey(stripCenter) : journalToday(), 14, 14);
+  const days = buildDayStrip(stripCenter ? dateOfDayKey(stripCenter) : journalToday(), 14, 14);
   // The DIARY day, not the calendar one (plan Journal-Erweiterungen, X1/X2):
   // this screen is where the daily note and the journal section live, and at
   // 01:30 with a 04:00 boundary they are still yesterday's. The calendar tab
@@ -89,7 +83,11 @@ export function TodayScreen({
   // What is late is asked of the CALENDAR: a due date is a calendar date. On
   // the diary's today, the due section leads with it (`dueTasksForDay`).
   const calendarToday = useTodayKey();
-  const [selectedIso, setSelectedIso] = useState(todayIso);
+  // A day picked stays; without one the screen follows the diary's day over midnight, as the desktop's Today does
+  // (review of c5, round 1).
+  const [pickedIso, setPickedIso] = useState<string | null>(null);
+  const selectedIso = pickedIso ?? todayIso;
+  const setSelectedIso = (key: string) => setPickedIso(key === todayIso ? null : key);
   const [jumpOpen, setJumpOpen] = useState(false);
   // Counts jumps, so the strip scrolls to the picked day after each one — a tap
   // on the strip itself does not move it under the finger.
@@ -120,7 +118,7 @@ export function TodayScreen({
   // Kept with the vault they were read in: after a switch the old vault's rows
   // are not offered for a tick in the new one while the fresh read runs.
   const [dueRead, setDueRead] = useState<{ vault: string; tasks: PhoneDueTasks } | null>(null);
-  const dueTasks = dueRead && dueRead.vault === vault.vaultId ? dueRead.tasks : NO_DUE_TASKS;
+  const dueTasks = dueRead && dueRead.vault === vault.vaultId ? dueRead.tasks : NO_DAY_DUE_TASKS;
   // A task's date on this screen is the way to change it (plan Befunde
   // 2026-10-06, W2), as in the tasks screen: the same sheet, the same write,
   // the same notice with Undo. The task then leaves the day it was listed under.
@@ -259,7 +257,7 @@ export function TodayScreen({
                   {/* Its own day: late, or — before the day boundary — the calendar's today. */}
                   {row.due !== selectedIso || row.dueMinutes === null
                     ? t("pim.dueOn", { date: longDate.format(new Date(dy, dm - 1, dd)) })
-                    : t("pim.dueAt", { defaultValue: "fällig {{time}}", time: minutesToHHMM(row.dueMinutes) })}
+                    : t("pim.dueAt", { defaultValue: "fällig {{time}}", time: formatMinuteOfDay(row.dueMinutes, { language: i18nInstance.language }) })}
                 </Chip>
               )}
               {/* A checkbox says which note it lives in, as in the planner. */}
@@ -281,11 +279,11 @@ export function TodayScreen({
    * from a tapped slot: 09:00 on the SELECTED day, not "now" — on any day but
    * today, "now" would land the event on the wrong date entirely.
    */
-  const newEventStart = () => dayWindow(selectedIso).start + 9 * 60 * 60_000;
+  const newEventStart = () => atLocalMinutes(selectedIso, 9 * 60);
   // "New term" from the FAB or the palette (Design-Runde E4): the shell opened
   // this tab and parked the request; the editor opens for the selected day —
   // once it knows the writable calendars, or it would find none (E28).
-  useEffect(() => consumePendingNew("event", () => editor.openCreate(dayWindow(selectedIso).start + 9 * 60 * 60_000), editor.ready), [editor, selectedIso]);
+  useEffect(() => consumePendingNew("event", () => editor.openCreate(atLocalMinutes(selectedIso, 9 * 60)), editor.ready), [editor, selectedIso]);
   // An appointment the assistant drafted and the user opened (AI harness P5-6): the same sheet, with its fields filled
   // in. It waits while a sheet or a preview is open — that one reads its fields once — and opens when it is gone.
   useEffect(() => consumeEventSeed((parked) => editor.openCreateWith(parked), editor.ready && editor.idle), [editor]);
@@ -333,12 +331,10 @@ export function TodayScreen({
     void vault.files.exists(dailyPath).then((yes) => {
       if (!stale) setDailyExists(yes);
     });
-    const [y, m, d] = selectedIso.split("-").map(Number);
-    const start = new Date(y, m - 1, d).getTime();
-    const end = start + 24 * 60 * 60 * 1000;
+    const { start, end } = dayWindow(selectedIso);
     if (vault.queryService) {
       void vault.queryService.listNotesModifiedBetween(start, end).then((rows) => {
-        if (!stale) setEdited(rows.filter((r) => r.path !== dailyPath));
+        if (!stale) setEdited(notesEditedOnDay(rows, dailyPath));
       });
     }
     return () => {
@@ -358,18 +354,8 @@ export function TodayScreen({
     void (async () => {
       const { start, end } = dayWindow(selectedIso);
       const rows = await listShownPimEvents(start, end).catch(() => []);
-      const rowByUid = new Map<string, PimEventRow>();
-      const events = rows.map((e) => ({
-        uid: `${e.accountId}-${e.calendarId}-${e.uid}-${e.start.ts}`,
-        title: e.title,
-        allDay: e.allDay,
-        startMs: e.start.ts,
-        timeLabel: e.allDay
-          ? ""
-          : new Intl.DateTimeFormat(i18nInstance.language, { hour: "2-digit", minute: "2-digit" }).format(new Date(e.start.ts)),
-        location: e.location,
-      }));
-      for (const [i, e] of rows.entries()) rowByUid.set(events[i]!.uid, e);
+      // The rows the day lists, read as the desktop's Today view reads them (plan C5); times through the one formatter.
+      const { events, rowByUid } = dayAgendaEvents(rows, (ms) => formatTime(new Date(ms), { language: i18nInstance.language }));
 
       if (!stale) {
         setDayEventItems(events);
@@ -379,7 +365,7 @@ export function TodayScreen({
     return () => {
       stale = true;
     };
-  }, [selectedIso, bump, pimTick, i18nInstance.language]);
+  }, [selectedIso, bump, pimTick, i18nInstance.language, hourCycle]);
 
   // What is due: both sources — the task database and the checkboxes in notes
   // — the way the planner's Today list reads them (TestFlight, build 136: a
@@ -389,7 +375,7 @@ export function TodayScreen({
   useEffect(() => {
     let stale = false;
     void loadPhoneDueTasks(vault)
-      .catch(() => NO_DUE_TASKS)
+      .catch(() => NO_DAY_DUE_TASKS)
       .then((tasks) => {
         if (!stale) setDueRead({ vault: vault.vaultId, tasks });
       });
@@ -398,18 +384,14 @@ export function TodayScreen({
     };
   }, [vault, bump, dueTick]);
 
-  const weekday = new Intl.DateTimeFormat(i18nInstance.language, { weekday: "short" });
-  const longDate = new Intl.DateTimeFormat(i18nInstance.language, { day: "numeric", month: "long", year: "numeric" });
-  const timeOf = new Intl.DateTimeFormat(i18nInstance.language, { hour: "2-digit", minute: "2-digit" });
+  const weekday = { format: (at: Date | number) => formatDate(at, "weekday", { language: i18nInstance.language }) };
+  const longDate = { format: (at: Date | number) => formatDate(at, "long", { language: i18nInstance.language }) };
+  const timeOf = { format: (at: Date | number) => formatTime(at, { language: i18nInstance.language }) };
   const [sy, sm, sd] = selectedIso.split("-").map(Number);
   const selectedDate = new Date(sy, sm - 1, sd);
   /* The bar says WHICH day is selected (N5.1): the strip shows the choice as a
      highlight, and a highlight cannot say "Sonntag, 2. August". */
-  const barDate = new Intl.DateTimeFormat(i18nInstance.language, {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  }).format(selectedDate);
+  const barDate = formatDate(selectedDate, "weekdayDayMonthLong", { language: i18nInstance.language });
 
   const folderOf = (path: string) => {
     const dir = path.split("/").slice(0, -1).join("/");

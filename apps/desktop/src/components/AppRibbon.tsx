@@ -1,7 +1,7 @@
 import { useId, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { settingNotSaved } from "../services/settingNotSaved";
 import { useTranslation } from "react-i18next";
-import { CalendarDays, Command, HelpCircle, SlidersHorizontal, ListChecks, Mail, MessageSquare, NotebookText, Search, Settings, Sparkles, Waypoints, ArrowUp, EyeOff, Settings as SettingsIcon, SquareArrowOutUpRight } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronUp, Command, HelpCircle, SlidersHorizontal, ListChecks, Mail, MessageSquare, NotebookText, Search, Sun, Settings, Sparkles, Waypoints, ArrowUp, EyeOff, Settings as SettingsIcon, SquareArrowOutUpRight } from "lucide-react";
 import {
   ICON,
   MenuSurface,
@@ -17,7 +17,7 @@ import {
   NEW_ITEMS,
 } from "@plainva/ui";
 import { useVault } from "../contexts/VaultContext";
-import { CALENDAR_TAB_PATH, COMMENTS_TAB_PATH, GRAPH_TAB_PATH, JOURNAL_TAB_PATH, MAIL_TAB_PATH, TASKS_TAB_PATH } from "./graph/virtualPaths";
+import { CALENDAR_TAB_PATH, COMMENTS_TAB_PATH, GRAPH_TAB_PATH, JOURNAL_TAB_PATH, MAIL_TAB_PATH, TASKS_TAB_PATH, TODAY_TAB_PATH } from "./graph/virtualPaths";
 import {
   BAR_LAYOUT_CHANGED_EVENT,
   openBarSettings,
@@ -71,6 +71,8 @@ export interface AppRibbonProps {
   onOpenComments: () => void;
   /** The journal stream (plan Journal, J5) - like comments it hangs on the vault, not on an account. */
   onOpenJournal: () => void;
+  /** "Today": one day on one surface (plan C5); absent in a test that does not ask for it. */
+  onOpenToday?: () => void;
   /**
    * The AI companion (plan KI-Harness §19.1). Absent while the per-device
    * switch "Plainva AI (Beta)" is off — the rail then has no such button.
@@ -168,6 +170,10 @@ export function AppRibbon(props: AppRibbonProps) {
       : {}),
     comments: { key: "comments", label: t("comments.commentOverview", { defaultValue: "Offene Kommentare" }), icon: <MessageSquare size={ICON.head} />, run: props.onOpenComments, testId: "ribbon-comments", windowPath: COMMENTS_TAB_PATH },
     journal: { key: "journal", label: t("journal.open", { defaultValue: "Journal öffnen" }), icon: <NotebookText size={ICON.head} />, run: props.onOpenJournal, testId: "ribbon-journal", windowPath: JOURNAL_TAB_PATH },
+    // The phone's Today wears the sun in its bar; the desktop's button is the same surface.
+    ...(props.onOpenToday
+      ? { today: { key: "today", label: t("today.open", { defaultValue: "Heute öffnen" }), icon: <Sun size={ICON.head} />, run: props.onOpenToday, testId: "ribbon-today", windowPath: TODAY_TAB_PATH } }
+      : {}),
     palette: { key: "palette", label: t("palette.title", { defaultValue: "Befehls-Palette" }), icon: <Command size={ICON.head} />, run: props.onCommandPalette },
     ...(props.onOpenAi
       ? { ai: { key: "ai", label: props.aiWaiting ? `${t("ai.ask")} · ${t("ai.waitingCount", { count: props.aiWaiting })}` : props.aiAttention ? `${t("ai.ask")} · ${t("ai.waitingSomething")}` : t("ai.ask"), icon: <Sparkles size={ICON.head} />, run: props.onOpenAi, testId: "ribbon-ai", count: props.aiWaiting ?? 0, dot: !props.aiWaiting && Boolean(props.aiAttention) } }
@@ -175,14 +181,33 @@ export function AppRibbon(props: AppRibbonProps) {
   };
 
   const bottom: RibbonAction[] = [
-    { key: "help", label: t("shortcuts.showShortcuts", { defaultValue: "Tastaturkürzel anzeigen" }), icon: <HelpCircle size={ICON.head} />, run: props.onShortcuts },
-    { key: "settings", label: t("shortcuts.openSettings", { defaultValue: "Einstellungen öffnen" }), icon: <Settings size={ICON.head} />, run: props.onSettings },
+    { key: "help", label: t("shortcuts.showShortcuts", { defaultValue: "Tastaturkürzel anzeigen" }), icon: <HelpCircle size={ICON.head} />, run: props.onShortcuts, testId: "ribbon-help" },
+    { key: "settings", label: t("shortcuts.openSettings", { defaultValue: "Einstellungen öffnen" }), icon: <Settings size={ICON.head} />, run: props.onSettings, testId: "ribbon-settings" },
   ];
+
+  // Whether areas are scrolled away above or below (c5 review, round 2): the column says so with a quiet chevron.
+  const areasRef = useRef<HTMLDivElement | null>(null);
+  const [hiddenAreas, setHiddenAreas] = useState<{ up: boolean; down: boolean }>({ up: false, down: false });
+  const measureAreas = useCallback(() => {
+    const el = areasRef.current;
+    if (!el) return;
+    const up = el.scrollTop > 1;
+    const down = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+    setHiddenAreas((prev) => (prev.up === up && prev.down === down ? prev : { up, down }));
+  }, []);
+  useEffect(() => {
+    const el = areasRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measureAreas);
+    observer.observe(el);
+    measureAreas();
+    return () => observer.disconnect();
+  }, [measureAreas]);
 
   const shown = useMemo(
     () => (visibleAreas(layout) as RibbonId[]).filter((id) => catalog[id] !== undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [layout, props.onOpenCalendar, props.onOpenMail, props.onOpenAi, props.aiWaiting, props.aiAttention],
+    [layout, props.onOpenCalendar, props.onOpenMail, props.onOpenToday, props.onOpenAi, props.aiWaiting, props.aiAttention],
   );
 
   /** Which slot the pointer currently sits over (the rail is vertical). */
@@ -283,15 +308,42 @@ export function AppRibbon(props: AppRibbonProps) {
         borderRight: "1px solid var(--border-color-light)",
       }}
     >
-      {shown.map((id) => renderAction(catalog[id] as RibbonAction, true))}
-      {/* Last of the top group, quiet: the way to arrange the rail itself
-          (finding 2026-09-22). It was reachable only by right-clicking one of
-          the buttons, which is a gesture one has to know about first. */}
-      {renderAction(
-        { key: "arrange", label: t("bars.arrange", { defaultValue: "Leisten anpassen …" }), icon: <SlidersHorizontal size={ICON.head} />, run: openBarSettings, testId: "ribbon-arrange" },
-        false,
-      )}
-      <span style={{ flex: 1 }} />
+      {/* The areas scroll in their own column when the window is shorter than the rail (review of c5, round 1,
+          M-4): help and settings below them stay in reach at any height — the rail had no answer to a short window,
+          and every area more pushed "Settings" under its end. */}
+      <div style={{ position: "relative", flex: "1 1 auto", minHeight: 0, width: "100%", display: "flex", flexDirection: "column" }}>
+      <div
+        ref={areasRef}
+        onScroll={measureAreas}
+        data-testid="ribbon-areas"
+        style={{
+          flex: "1 1 auto",
+          minHeight: 0,
+          width: "100%",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: "var(--space-1)",
+          // Room for the focus ring of the first and last button, which the scrolling column would cut.
+          paddingBlock: "var(--space-1)",
+          overflowY: "auto",
+          overflowX: "hidden",
+          scrollbarWidth: "none",
+        }}
+      >
+        {shown.map((id) => renderAction(catalog[id] as RibbonAction, true))}
+        {/* Last of the top group, quiet: the way to arrange the rail itself
+            (finding 2026-09-22). It was reachable only by right-clicking one of
+            the buttons, which is a gesture one has to know about first. */}
+        {renderAction(
+          { key: "arrange", label: t("bars.arrange", { defaultValue: "Leisten anpassen …" }), icon: <SlidersHorizontal size={ICON.head} />, run: openBarSettings, testId: "ribbon-arrange" },
+          false,
+        )}
+      </div>
+      {/* After the column, so they are drawn over it without a layer of their own. */}
+      {hiddenAreas.up && <ChevronUp aria-hidden="true" data-testid="ribbon-more-above" size={ICON.meta} style={{ position: "absolute", top: 0, left: "50%", transform: "translateX(-50%)", color: "var(--text-faint)", pointerEvents: "none" }} />}
+      {hiddenAreas.down && <ChevronDown aria-hidden="true" data-testid="ribbon-more-below" size={ICON.meta} style={{ position: "absolute", bottom: 0, left: "50%", transform: "translateX(-50%)", color: "var(--text-faint)", pointerEvents: "none" }} />}
+      </div>
       {bottom.map((a) => renderAction(a, false))}
 
       {menuAt && (

@@ -51,7 +51,8 @@ export type WhatsNewIconName =
   | "palette"
   | "journal"
   | "mic"
-  | "languages";
+  | "languages"
+  | "zap";
 
 export interface WhatsNewHighlight {
   icon: WhatsNewIconName;
@@ -82,6 +83,19 @@ export interface WhatsNewItem {
 export { getWhatsNewBlogUrl, getWhatsNewReleaseNotesUrl } from "./releaseBlog.mjs";
 
 export const WHATS_NEW_CATALOG: WhatsNewItem[] = [
+  {
+    version: "0.9.1",
+    releaseDate: "2026-12-04",
+    highlights: [
+      { icon: "journal" },
+      { icon: "zap" },
+      { icon: "tasks" },
+      { icon: "sync" },
+      { icon: "calendar" },
+      { icon: "phone" },
+      { icon: "shield" },
+    ],
+  },
   {
     version: "0.9.0",
     releaseDate: "2026-11-21",

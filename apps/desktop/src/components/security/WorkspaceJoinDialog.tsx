@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Banner, Button, ICON, Modal, QrScanner, TextInput, toast, useDiscardGuard } from "@plainva/ui";
+import { Banner, Button, ICON, Modal, QrScanner, TextInput, toast, useDiscardGuard, formatDateTime } from "@plainva/ui";
 import { QrCode } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useVault } from "../../contexts/VaultContext";
 import { credentialManager } from "../../services/CredentialManager";
 import { decodeWorkspaceInvite, type PendingJoin } from "../../services/workspaceSecurity/workspacePairing";
 import { errorText } from "@plainva/ui";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * Desktop device-join flow (package C1): paste the invitation code the owner
@@ -134,7 +135,7 @@ export const WorkspaceJoinDialog: React.FC<{ onClose: () => void }> = ({ onClose
             <Banner kind="info" rounded>{t("workspaceSecurity.joinWaiting", { defaultValue: "Waiting for an existing device to approve this join. Keep Plainva open." })}</Banner>
             <div className="pv-security-field"><span>{t("workspaceSecurity.joinShortCodeHint", { defaultValue: "Give this code to the approving device" })}</span><code className="pv-security-code">{pending.shortCode}</code></div>
             {pending.expiresAt && (
-              <div className="pv-security-field"><span>{t("workspaceSecurity.joinExpires")}</span><span>{new Date(pending.expiresAt).toLocaleString()}</span></div>
+              <div className="pv-security-field"><span>{t("workspaceSecurity.joinExpires")}</span><span>{formatDateTime(pending.expiresAt, { language: i18n.language })}</span></div>
             )}
             {expired && <Banner kind="warning" rounded>{t("workspaceSecurity.joinExpired")}</Banner>}
             <div className="pv-security-field"><span>{t("workspaceSecurity.fingerprint", { defaultValue: "Fingerprint" })}</span><code className="pv-security-code">{pending.fingerprint}</code></div>

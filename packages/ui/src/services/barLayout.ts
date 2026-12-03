@@ -59,7 +59,10 @@ export type BarId = "ribbon" | "leftTabs" | "leftSections" | "rightSections" | "
  * Nine visible instead of twelve, and every one of the three stays in the
  * ＋ menu, the palette and on its shortcut. New installations only: an
  * arrangement somebody made is never overwritten. */
-export const RIBBON_AREA_IDS = ["new", "open", "palette", "ai", "journal", "tasks", "calendar", "mail", "graph", "comments", "newFolder", "newBase", "daily"] as const;
+/* "today" (plan C5) stands before the journal: the day surface first, the
+ * stream of all days after it — the phone's bar has the same order. It is
+ * introduced like the AI button: the way into a new surface. */
+export const RIBBON_AREA_IDS = ["new", "open", "palette", "ai", "today", "journal", "tasks", "calendar", "mail", "graph", "comments", "newFolder", "newBase", "daily"] as const;
 export const LEFT_TAB_IDS = ["files", "tags", "databases"] as const;
 export const LEFT_SECTION_IDS = ["recents", "bookmarks"] as const;
 /** `journal` follows `calendar`: it is the calendar's day written out, and it
@@ -122,12 +125,14 @@ export const BAR_DEFS: BarDef[] = [
     // Ten, of which the AI button (fourth, beside the palette — Ctrl+J and
     // Ctrl+P are siblings) only appears while the per-device AI switch is on:
     // the nine visible buttons of 2026-09-22 stay what a rail without AI shows.
-    spec: { known: RIBBON_AREA_IDS, defaultVisibleCount: 10 },
+    // Eleven since "today" (plan C5): the three behind the line stay behind it.
+    spec: { known: RIBBON_AREA_IDS, defaultVisibleCount: 11 },
     areas: [
       { id: "new", labelKey: "common.newNote", icon: FilePlus },
       { id: "open", labelKey: "editor.openFile", icon: Search },
       { id: "palette", labelKey: "palette.title", icon: Command },
       { id: "ai", labelKey: "ai.ask", icon: Sparkles },
+      { id: "today", labelKey: "today.open", icon: Sun },
       { id: "journal", labelKey: "journal.open", icon: NotebookText },
       { id: "tasks", labelKey: "tasks.openTasks", icon: ListChecks },
       // ONE source for this glyph: the rail used to render CalendarDays here
@@ -266,6 +271,7 @@ export async function saveBarLayout(bar: BarId, vaultPath: string | null, value:
   const current = await store.get<unknown>(barLayoutKey(bar, vaultPath));
   if (current !== undefined && sameAreaOrder(sanitizeAreaOrder(current, def.spec), next)) return;
   await store.set(barLayoutKey(bar, vaultPath), next);
+  await noteSeen(store, bar, barLayoutKey(bar, vaultPath), next);
   await store.save();
   announce(bar, source);
 }
@@ -275,6 +281,8 @@ export async function resetBarLayout(bar: BarId, vaultPath: string | null): Prom
   if (!vaultPath) return;
   const store = await getSettingsStore();
   await store.delete(barLayoutKey(bar, vaultPath));
+  // From here on this device shows the default: that is what it saw last for the vault (c5 review, round 3, rule 2).
+  await noteSeen(store, bar, barLayoutKey(bar, vaultPath), resolveAreaOrder(undefined, await store.get<unknown>(barLayoutDefaultKey(bar)), barDef(bar).spec));
   await store.save();
   announce(bar);
 }
@@ -283,7 +291,9 @@ export async function resetBarLayout(bar: BarId, vaultPath: string | null): Prom
 export async function saveBarLayoutAsDefault(bar: BarId, value: AreaOrder): Promise<void> {
   const def = barDef(bar);
   const store = await getSettingsStore();
-  await store.set(barLayoutDefaultKey(bar), sanitizeAreaOrder(value, def.spec));
+  const next = sanitizeAreaOrder(value, def.spec);
+  await store.set(barLayoutDefaultKey(bar), next);
+  await noteSeen(store, bar, barLayoutDefaultKey(bar), next);
   await store.save();
   announce(bar);
 }
@@ -381,7 +391,8 @@ type BarStore = Awaited<ReturnType<typeof getSettingsStore>>;
  */
 const ADOPTIONS: { bar: BarId; after: Record<string, string>; introduce?: readonly string[] }[] = [
   // The AI button (plan KI-Harness P1a) beside the palette — Ctrl+J beside Ctrl+P — and introduced (Befunde 06.11., B1, E3).
-  { bar: "ribbon", after: { newFolder: "new", newBase: "newFolder", comments: "mail", journal: "comments", ai: "palette" }, introduce: ["ai"] },
+  // "Today" (plan C5) before the journal, after the AI button — introduced, so an arrangement made before it shows it once.
+  { bar: "ribbon", after: { newFolder: "new", newBase: "newFolder", comments: "mail", journal: "comments", ai: "palette", today: "ai" }, introduce: ["ai", "today"] },
   // The AI dock (plan KI-Harness §19.1, dress B) closes the column; it shows only while the AI is on.
   // Related notes (P2b-4) follow the backlinks: what is linked, then what is close and not yet linked.
   { bar: "rightSections", after: { journal: "calendar", ai: "properties", related: "backlinks" } },
@@ -389,6 +400,77 @@ const ADOPTIONS: { bar: BarId; after: Record<string, string>; introduce?: readon
 
 /** Which introduced ids each stored arrangement has been given — on this device, by the arrangement's key. */
 const INTRODUCED_KEY = "barLayoutIntroduced";
+/** The arrangement this device last saw, by key — what an older device's rewrite is measured against. */
+const SEEN_KEY = "barLayoutSeen";
+
+type Seen = { order: string[]; visibleCount: number };
+
+async function readSeen(store: BarStore): Promise<Record<string, Seen>> {
+  const raw = await store.get<unknown>(SEEN_KEY);
+  const seen: Record<string, Seen> = {};
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+      const v = value as { order?: unknown; visibleCount?: unknown } | null;
+      if (v && Array.isArray(v.order) && typeof v.visibleCount === "number") seen[key] = { order: v.order.filter((x): x is string => typeof x === "string"), visibleCount: v.visibleCount };
+    }
+  }
+  return seen;
+}
+
+const sameSeen = (a: Seen | undefined, b: Seen) => !!a && a.visibleCount === b.visibleCount && a.order.join("\u0000") === b.order.join("\u0000");
+
+/**
+ * What this device last saw of a bar is always its last state ON this device (c5 review, round 3, rule 2): every way
+ * that changes a bar here — saving, resetting, saving as the default, the import and the start — notes it, so an
+ * older device's rewrite is always measured against what the user last had, not against the last start.
+ */
+async function noteSeen(store: BarStore, bar: BarId, key: string, value: AreaOrder): Promise<void> {
+  if (!ADOPTIONS.some((a) => a.bar === bar)) return;
+  const seen = await readSeen(store);
+  const next: Seen = { order: [...value.order], visibleCount: value.visibleCount };
+  if (sameSeen(seen[key], next)) return;
+  seen[key] = next;
+  await store.set(SEEN_KEY, seen);
+}
+
+/**
+ * An arrangement an older device wrote back, merged with what this device last saw (c5 review, round 3, rule 2) —
+ * three ways, with the base being what the older device would have written had its user changed nothing: what this
+ * device saw, without the ids the older one does not know, and with the same number of visible areas (its sanitize
+ * keeps the number, so the areas behind them slide forward).
+ *  - Every id the older device did not change (its state there is the base's) keeps the state it had here; an id
+ *    the older device's user did show or hide keeps that choice.
+ *  - A lost id comes back with the state it had here, next to the neighbours it had here.
+ *  - The order is the older device's — the one this device had where that device left it alone, its user's where
+ *    they reordered — and each lost id goes after its nearest earlier neighbour from here.
+ * Visible areas come first, then the hidden ones; the number of visible areas follows.
+ */
+export function mergeOlderRewrite(written: AreaOrder, seen: Seen, lost: readonly string[]): AreaOrder {
+  const base = seen.order.filter((id) => !lost.includes(id));
+  const baseCount = Math.min(seen.visibleCount, base.length);
+  const inSeen = (id: string) => seen.order.includes(id);
+  const shownSeen = (id: string) => seen.order.indexOf(id) < seen.visibleCount && inSeen(id);
+  const shownBase = (id: string) => base.indexOf(id) >= 0 && base.indexOf(id) < baseCount;
+  const shownWritten = (id: string) => written.order.indexOf(id) < written.visibleCount;
+  const state = new Map<string, boolean>();
+  for (const id of written.order) {
+    const untouched = base.includes(id) && shownWritten(id) === shownBase(id);
+    state.set(id, untouched ? shownSeen(id) : shownWritten(id));
+  }
+  for (const id of lost) state.set(id, shownSeen(id));
+  // The order is the written one — the older device's, with its user's moves — and each lost id goes after its
+  // nearest earlier neighbour from here. Where that device left the order alone this is exactly the order this
+  // device had (the written order is the seen one without the lost ids).
+  const order = [...written.order];
+  for (const id of seen.order.filter((x) => lost.includes(x))) {
+    const from = seen.order.indexOf(id);
+    let before = -1;
+    for (let i = from - 1; i >= 0 && before < 0; i--) before = order.indexOf(seen.order[i]!);
+    order.splice(before + 1, 0, id);
+  }
+  const visible = order.filter((id) => state.get(id));
+  return { order: [...visible, ...order.filter((id) => !state.get(id))], visibleCount: visible.length };
+}
 
 /**
  * Brings the actions an APP UPDATE added into every stored arrangement — at
@@ -403,11 +485,18 @@ const INTRODUCED_KEY = "barLayoutIntroduced";
  * and a user who hides it keeps it hidden.
  *
  * An INTRODUCED action is the way into a feature (the AI button, Befunde
- * 06.11., B1, E3): it is made visible once per arrangement — after its
- * neighbour where that is visible, else at the end of the visible part — also
- * where an earlier start put it hidden at the end. A protocol of this device
- * remembers that it was introduced; a user who hides it afterwards keeps that.
- * An arrangement that does not name it at all comes from before it, and gets it.
+ * 06.11., B1, E3; "Today", plan C5). Visible stays visible and hidden stays
+ * hidden (c5 review, round 2):
+ *  - an arrangement that names it keeps it as it stands, visible or not — on a
+ *    device without a protocol too;
+ *  - an arrangement that does not name it, on a device that never introduced
+ *    it, comes from before it and gets it visible, after its neighbour where
+ *    that is visible, else at the end of the visible part;
+ *  - an arrangement that LOST it after this device saw it — a device on an older
+ *    version rewrote it through the settings sync without knowing the id, and
+ *    kept its number of visible areas — gets it back where this device last saw
+ *    it, visible or hidden as it was, and keeps the number: so the area that
+ *    slid into the visible part in its place goes back behind the line.
  */
 export async function adoptNewBarAreas(vaultPath: string | null): Promise<void> {
   let store: BarStore;
@@ -430,7 +519,9 @@ async function adoptInStore(store: BarStore, vaultPath: string | null): Promise<
       if (Array.isArray(ids)) protocol[key] = ids.filter((v): v is string => typeof v === "string");
     }
   }
+  const seen = await readSeen(store);
   let protocolChanged = false;
+  let seenChanged = false;
   let changed = false;
   for (const adoption of ADOPTIONS) {
     const def = barDef(adoption.bar);
@@ -448,22 +539,46 @@ async function adoptInStore(store: BarStore, vaultPath: string | null): Promise<
       if (raw === undefined || order.length === 0) {
         // Nothing stored: the spec default already shows it — that is its introduction.
         for (const id of adoption.introduce ?? []) record(id);
+        // What this device shows for the key is what it saw (rule 2): the default it inherits, or the spec's.
+        const shown = key === barLayoutDefaultKey(adoption.bar) ? sanitizeAreaOrder(undefined, def.spec) : resolveAreaOrder(undefined, await store.get<unknown>(barLayoutDefaultKey(adoption.bar)), def.spec);
+        if (!sameSeen(seen[key], shown)) {
+          seen[key] = { order: [...shown.order], visibleCount: shown.visibleCount };
+          seenChanged = true;
+        }
         continue;
       }
       let count = typeof stored.visibleCount === "number" ? stored.visibleCount : order.length;
       let dirty = false;
+      const lastSeen = seen[key];
+      const known = def.spec.known as readonly string[];
+      if (lastSeen) {
+        // Ids this device saw in the arrangement and an older device dropped (its sanitize does not know them): merged
+        // three ways against what this device last saw (c5 review, round 3, rule 2) — for every id, not only the
+        // introduced ones.
+        const lost = lastSeen.order.filter((id) => known.includes(id) && !order.includes(id));
+        if (lost.length > 0) {
+          const merged = mergeOlderRewrite({ order, visibleCount: Math.min(count, order.length) }, lastSeen, lost);
+          order.splice(0, order.length, ...merged.order);
+          count = merged.visibleCount;
+          dirty = true;
+        }
+      } else {
+        // No arrangement seen on this device (a protocol from before it kept them): an introduced id the protocol
+        // names and the arrangement lost goes behind the line, as hidden.
+        const lost = (adoption.introduce ?? []).filter((id) => !order.includes(id) && (protocol[key] ?? []).includes(id));
+        for (const id of lost) order.push(id);
+        if (lost.length > 0) dirty = true;
+      }
       for (const [id, predecessor] of Object.entries(adoption.after)) {
         const introduce = adoption.introduce?.includes(id) ?? false;
         const at = order.indexOf(id);
         if (introduce) {
-          const known = (protocol[key] ?? []).includes(id);
-          if (at >= 0 && at < count) {
+          // Named in the arrangement: it stays as it stands, visible or hidden.
+          if (at >= 0) {
             record(id);
             continue;
           }
-          // Hidden on purpose after it was introduced: the user's choice stays.
-          if (at >= 0 && known) continue;
-          if (at >= 0) order.splice(at, 1);
+          // Never introduced on this device and not named: the arrangement comes from before it.
           const before = order.indexOf(predecessor);
           const index = before >= 0 && before < count ? before + 1 : Math.min(count, order.length);
           order.splice(index, 0, id);
@@ -482,11 +597,18 @@ async function adoptInStore(store: BarStore, vaultPath: string | null): Promise<
         if (before >= 0 && before < count) count += 1;
         dirty = true;
       }
-      if (!dirty) continue;
-      await store.set(key, sanitizeAreaOrder({ order, visibleCount: count }, def.spec));
-      changed = true;
+      const result = dirty ? sanitizeAreaOrder({ order, visibleCount: count }, def.spec) : { order, visibleCount: count };
+      if (dirty) {
+        await store.set(key, result);
+        changed = true;
+      }
+      if (!sameSeen(lastSeen, result)) {
+        seen[key] = { order: [...result.order], visibleCount: result.visibleCount };
+        seenChanged = true;
+      }
     }
   }
   if (protocolChanged) await store.set(INTRODUCED_KEY, protocol);
-  return changed || protocolChanged;
+  if (seenChanged) await store.set(SEEN_KEY, seen);
+  return changed || protocolChanged || seenChanged;
 }

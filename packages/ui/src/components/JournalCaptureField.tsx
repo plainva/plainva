@@ -8,6 +8,7 @@ import { ShortcutHints } from "./ui/ShortcutHints";
 import { ICON } from "../lib/iconSizes";
 import { useMinuteClock } from "../hooks/useMinuteClock";
 import { CARET_KEYS, useInlineSuggest } from "./InlineSuggest";
+import { useDateTimeFormat } from "../hooks/useDateTimeFormat";
 
 /**
  * The capture field of the journal (plan Journal, J4), shared by both shells:
@@ -58,18 +59,31 @@ export interface JournalCaptureFieldProps {
   extras?: ReactNode;
   inputRef?: Ref<HTMLTextAreaElement>;
   testId?: string;
+  /**
+   * The resting form (Today on the desktop, mockup M10): only the text field over the width of its place, with its
+   * placeholder — no time, no target line, no chip, no extras, no exit, no hint. The host decides when the field is
+   * at rest (no focus in it, no text, nothing running); the field keeps its place in the tree, so the focus and the
+   * caret survive the change of form.
+   */
+  resting?: boolean;
+  /**
+   * The field first (Today's capture line): the time and the target line stand under the field instead of before
+   * and above it, so the field keeps its place when the line opens — nothing moves under the pointer.
+   */
+  fieldFirst?: boolean;
 }
 
 export function JournalCaptureField({
-  value, onChange, asTask, onAsTask, onSubmit, onCancel, enterSubmits = true, autoFocus, disabled, rows = 2, placeholder, time, target, hint, onHandover, extras, inputRef, testId = "journal-capture",
+  value, onChange, asTask, onAsTask, onSubmit, onCancel, enterSubmits = true, autoFocus, disabled, rows = 2, placeholder, time, target, hint, onHandover, extras, inputRef, testId = "journal-capture", resting = false, fieldFirst = false,
 }: JournalCaptureFieldProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const now = useMinuteClock();
+  const fmt = useDateTimeFormat();
   const hintId = useId();
   // An entry's own time is "as written" (`9:05`, `14:05:30`); shown and stamped is the minute.
   const [hours, minutes] = (time ?? now).split(":").map(Number);
   const clock = `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
-  const shown = new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" }).format(new Date(2000, 0, 1, hours, minutes));
+  const shown = fmt.minuteOfDay(hours * 60 + minutes);
   // Where there is a physical keyboard the hint is a chain of unbreakable
   // key/word pairs; a soft keyboard has none of those keys and gets a sentence.
   const defaultHint = enterSubmits
@@ -101,10 +115,10 @@ export function JournalCaptureField({
   };
 
   return (
-    <div className="pv-journal-capture" data-testid={testId}>
-      {target && <p className="pv-capture-target" data-testid={`${testId}-target`}>{target}</p>}
+    <div className={resting ? "pv-journal-capture pv-journal-capture--resting" : "pv-journal-capture"} data-testid={testId} data-resting={resting ? "true" : undefined}>
+      {!resting && !fieldFirst && target && <p className="pv-capture-target" data-testid={`${testId}-target`}>{target}</p>}
       <div className="pv-journal-capture-row">
-        <time className="pv-journal-time" dateTime={clock} data-testid={`${testId}-time`}>{shown}</time>
+        {!resting && !fieldFirst && <time className="pv-journal-time" dateTime={clock} data-testid={`${testId}-time`}>{shown}</time>}
         <TextArea
           ref={fieldRef}
           className="pv-journal-capture-input"
@@ -126,7 +140,13 @@ export function JournalCaptureField({
         />
         {suggest.menu}
       </div>
-      <div className="pv-capture-quick">
+      {!resting && fieldFirst && (
+        <p className="pv-capture-target" data-testid={`${testId}-target`}>
+          <time className="pv-journal-time" dateTime={clock} data-testid={`${testId}-time`}>{shown}</time>
+          {target && <> · {target}</>}
+        </p>
+      )}
+      {!resting && <div className="pv-capture-quick">
         {/* The chip shows its state the way every other checkbox in the app
             does: empty box unchecked, ticked box checked. It carried the
             ticked box always, so it read as already chosen (finding 2026-09-22). */}
@@ -140,8 +160,9 @@ export function JournalCaptureField({
             <ArrowRight size={ICON.meta} />
           </Button>
         )}
-      </div>
-      {hintLine && <p className="pv-capture-hint" id={hintId}>{hintLine}</p>}
+      </div>}
+      {/* At rest the hint stays for a screen reader only: the field is described from its first focus on. */}
+      {hintLine && <p className={resting ? "pv-capture-hint pv-sr-only" : "pv-capture-hint"} id={hintId}>{hintLine}</p>}
     </div>
   );
 }

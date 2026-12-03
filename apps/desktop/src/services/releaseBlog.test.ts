@@ -4,6 +4,11 @@ import { getWhatsNewBlogUrl, getLatestWhatsNew, getWhatsNewReleaseNotesUrl, WHAT
 describe("release blog destinations", () => {
   it("uses each translation declared by the current release", () => {
     const release = getLatestWhatsNew();
+    // A weekly release has no blog post: it carries no blogUrl and links none.
+    if (!release.blogUrl) {
+      expect(getWhatsNewBlogUrl(release, "de")).toBeUndefined();
+      return;
+    }
     for (const language of release.blogLanguages ?? []) {
       const path = language === "en" ? "/blog/" : `/${language}/blog/`;
       expect(new URL(getWhatsNewBlogUrl(release, language)!).pathname).toContain(path);

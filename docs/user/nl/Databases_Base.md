@@ -1,6 +1,6 @@
 # Databases (.base)
 
-Laatst bijgewerkt: 2026-11-05
+Laatst bijgewerkt: 2026-12-03
 
 Met `.base`-bestanden verander je notities in databases: tabellen, borden, kalenders — met filters, getypeerde eigenschappen en relaties tussen databases. Het concept lijkt op Notion-databases, met één beslissend verschil: **de data leeft niet in de database, maar in je notities.**
 
@@ -205,7 +205,7 @@ Terwijl het loopt zie je de voortgang ("7 van 24") en kun je het annuleren — w
 Als je iets verwijdert waar andere items van afhangen, toont Plainva een overzicht in plaats van een simpele ja/nee-vraag:
 
 - **Item met toegewezen items** (bijv. een project waar taken via een relatie naar verwijzen): het dialoogvenster somt de toegewezen items op — inclusief hun eigen subitems — gegroepeerd per bron-database, met de vraag **Toegewezen items ook verwijderen**. **Gedeelde** items (ook aan een ander item toegewezen) zijn standaard uitgesloten en dragen een badge zoals "ook 'Q3-campagne'".
-- **Een hele database verwijderen**: als je een `.base` verwijdert, vraagt het dialoogvenster of ook **alle items** van de database moeten verdwijnen (**Alle items ook verwijderen**). Items die ook rijen zijn van een *andere* database zijn standaard uitgesloten. Mapoverzichten (`index.md`) en bijlagen blijven altijd behouden.
+- **Een hele database verwijderen**: als je een `.base` verwijdert, vraagt het dialoogvenster of ook **alle items** van de database moeten verdwijnen (**Alle items ook verwijderen**). Dit is alleen vooraf aangevinkt als de gegevensbron de vault beperkt tot een map of een tag en Plainva elke voorwaarde van die bron toepast; anders blijft het selectievakje leeg, en zonder jouw vinkje wordt alleen het databasebestand verwijderd. Items die ook rijen zijn van een *andere* database zijn standaard uitgesloten. Mapoverzichten (`index.md`) en bijlagen blijven altijd behouden.
 - **Gekoppelde databases**: elke database die via een relatie is gekoppeld, krijgt een eigen duidelijk benoemde kaart met twee stappen — eerst alleen de **toegewezen** items, optioneel de **hele** database (bestand plus elk item). Beide stappen staan standaard **uit**: niets uit een gekoppelde database wordt verwijderd zonder jouw uitdrukkelijke vinkje.
 
 **Items tonen** opent een lijst per groep met een selectievakje per item, zodat je afzonderlijke items kunt behouden. De rode knop telt live mee ("15 bestanden verwijderen"). **Verwijzingen opruimen** (standaard aan) verwijdert verwijzingen naar verwijderde items uit de eigenschappen van de overige notities; links in de hoofdtekst blijven ongemoeid. Voorbij de bekende drempel voor massaverwijdering verschijnt ook de tweede veiligheidsvraag, en bij actieve synchronisatie bereikt de verwijdering ook de cloud. Elk verwijderd bestand behoudt een versiesnapshot — te herstellen via **Verwijderde bestanden herstellen**. Wordt de database die is ingesteld als **Standaard takendatabase** verwijderd, dan zet Plainva die instelling terug en verwijdert het de sjabloontoewijzingen; taken bij Google/Microsoft blijven ongemoeid. Op de telefoon verschijnt hetzelfde overzicht als een sheet met groepsvinkjes en een teller (zonder afwijzing per item).

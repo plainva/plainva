@@ -19,6 +19,7 @@ vi.mock("./services/windowBus", () => ({
   }),
 }));
 import { announceVaultFeaturesSaved, FEATURES_SAVED_EVENT, installVaultFeaturesRelay } from "./services/vaultFeaturesRelay";
+import { code } from "@plainva/ui/testing/sourceFacts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const source = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
@@ -41,11 +42,16 @@ describe("a vault's saved features reach every window", () => {
   });
 
   it("every window installs it, the settings and a profile from another device announce it", () => {
-    const main = source("apps/desktop/src/main.tsx");
-    expect(main.match(/installVaultFeaturesRelayQuietly\(\);/g)).toHaveLength(2);
-    const settings = source("apps/desktop/src/components/SettingsModal.tsx");
-    expect(settings.match(/announceVaultFeaturesSaved\(/g)!.length).toBeGreaterThanOrEqual(2);
-    expect(source("apps/desktop/src/services/settingsProfile.ts")).toMatch(/announceVaultFeaturesSaved\(vaultPath\);/);
+    // Both start paths of the app install the relay (the full window and the auxiliary one).
+    const main = code("apps/desktop/src/main.tsx");
+    expect(main.callCount("installVaultFeaturesRelayQuietly"), `every window installs the relay once per start path — ${main.where}`).toBe(2);
+    // The settings announce what they saved: from the debounce timer and from the flush on close. The dialog has far
+    // too many parts to widen the question to them, so it asks the dialog's own file.
+    const settings = code("apps/desktop/src/components/SettingsModal.tsx");
+    expect(settings.callCount("announceVaultFeaturesSaved"), `the settings announce a save from the timer and from the flush on close — ${settings.where}`).toBeGreaterThanOrEqual(2);
+    // A profile adopted from another device announces the vault whose features it changed.
+    const profile = code("apps/desktop/src/services/settingsProfile.ts");
+    expect(profile.calls("announceVaultFeaturesSaved", (arg) => /path/i.test(arg)), `a profile from another device announces the vault's path — ${profile.where}`).toBe(true);
   });
 
   it("an auxiliary window's vault knows the naming from its first query", () => {

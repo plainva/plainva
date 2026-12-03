@@ -19,6 +19,7 @@ import { MARKDOWN_LINK_CASES, markdownCaseVault, type MarkdownLinkCase, type Mar
 import { MemoryVaultAdapter } from "../../../../packages/core/test/helpers/memoryVault";
 import { realSqlite } from "../../../../packages/core/test/helpers/realSqlite";
 import { shippedSources, sourceFile } from "../test-sourceTree";
+import { code } from "@plainva/ui/testing/sourceFacts";
 
 /**
  * One rule for where a Markdown link leads — the surfaces above the core
@@ -482,11 +483,13 @@ describe("the way a link is written reaches the one opener", () => {
       "apps/mobile/src/screens/JournalScreen.tsx",
       "apps/mobile/src/components/TodayJournalSection.tsx",
     ]) {
-      expect({ rel, opens: /\bopenLink\(/.test(sourceFile(rel)) }).toEqual({ rel, opens: true });
+      expect({ rel, opens: code(rel).calls("openLink") }, `${rel} shows links and must hand each to its shell's openLink`).toEqual({ rel, opens: true });
     }
     // Both openers ask the one decision, and nothing else decides.
     for (const rel of ["apps/desktop/src/services/openLink.ts", "apps/mobile/src/services/openLink.ts"]) {
-      expect({ rel, plans: /\bplanLinkOpen\(link, \{/.test(sourceFile(rel)) }).toEqual({ rel, plans: true });
+      // The opener plans the click through the one rule, handing it the dependencies as an object.
+      const opener = code(rel);
+      expect({ rel, plans: opener.calls("planLinkOpen", undefined, (deps) => deps.startsWith("{")) }, `${rel} must plan a click through planLinkOpen(link, { … }) — ${opener.where}`).toEqual({ rel, plans: true });
     }
     // A table cell says how its link is written, like running text.
     expect(sourceFile("packages/ui/src/components/editorSession.ts")).toMatch(/onOpenNote: \(target, newTab, kind\) => deps\.current\.openWikiTarget\(target, newTab, kind === "wiki" \? "wiki" : "markdown"\)/);

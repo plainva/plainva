@@ -30,17 +30,26 @@
 # crash of node) is named by `reports`, with its status.
 #
 # Only processes of these starts are ended, by their PID (Linux: the start's
-# own descendants; macOS: the processes of the copied .app); another Plainva
-# on the same machine is never touched.
+# own descendants and every process carrying its PLAINVA_START_RUN marker;
+# macOS: the processes of the copied .app); another Plainva on the same
+# machine is never touched.
+#
+# Cleaning up never decides the result (package-run-cleanup.sh): after the
+# verdict the start's processes are ended and waited for, then the scratch
+# folder is removed; what cannot be removed is a warning, and the exit status
+# stays that of the checks.
 #
 # Not started: the rpm (there is no rpm-based runner; it is read only). Its
 # header and payload digests are verified (`rpm -K --nosignature`), since
 # rpm2cpio does not check them.
 # Windows: check-package-entry.ps1. Usage: check-package-entry.sh <leg>
+# (the leg `selftest` checks the cleanup alone, for packageRunCleanup.test.ts)
 set -Eeuo pipefail
 
 leg="${1:?usage: check-package-entry.sh <macos-latest|ubuntu-22.04>}"
 here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=package-run-cleanup.sh
+. "$here/package-run-cleanup.sh"
 target="$here/../src-tauri/target"
 timeout_s="${PLAINVA_START_TIMEOUT:-45}"
 main=plainva-desktop
@@ -58,18 +67,24 @@ export PLAINVA_REPORTED="$reported"
 # The processes started from the copied .app (macOS), by path.
 app_pids() { [ -n "$app" ] && pgrep -f "$app/Contents/MacOS/" || true; }
 
+# Runs once the verdict is in. It never changes it: no ERR trap, no errexit,
+# and the script ends with the status it had when the cleanup began.
 cleanup() {
-  local p
-  for p in $(app_pids); do kill "$p" 2>/dev/null || true; done
+  local status=$?
+  trap - ERR
+  set +eE
+  run_end_pids $(app_pids)
   # The background `open -W`: ended and collected quietly, or bash writes
   # "Terminated: 15 open -W …" into a green log.
   if [ -n "$opener" ]; then
-    kill "$opener" 2>/dev/null || true
-    wait "$opener" 2>/dev/null || true
+    kill "$opener" 2>/dev/null
+    wait "$opener" 2>/dev/null
   fi
-  if [ -n "$mounted" ]; then hdiutil detach "$mounted" -quiet || true; fi
-  if [ -n "$installed" ]; then sudo apt-get remove -y -qq "$installed" >/dev/null || true; fi
-  rm -rf "$work"
+  if [ -n "$mounted" ]; then hdiutil detach "$mounted" -quiet; fi
+  if [ -n "$installed" ]; then sudo apt-get remove -y -qq "$installed" >/dev/null; fi
+  run_end_pids $(run_marked_pids "$work/")
+  run_remove_tree "$work"
+  exit "$status"
 }
 trap cleanup EXIT
 trap '[ -e "$reported" ] || { : >"$reported"; echo "::error::check-package-entry.sh stopped at line $LINENO: $BASH_COMMAND" >&2; }' ERR
@@ -105,10 +120,15 @@ start_linux() {
   run="$(mktemp -d "$work/run-XXXX")"
   mkdir -p "$run/home" "$run/runtime"
   chmod 700 "$run/runtime"
+  # PLAINVA_START_RUN marks every process of this start, also the ones the
+  # D-Bus session activates outside the app's own tree.
   reports env HOME="$run/home" XDG_CONFIG_HOME="$run/home/.config" XDG_DATA_HOME="$run/home/.local/share" \
     XDG_CACHE_HOME="$run/home/.cache" XDG_RUNTIME_DIR="$run/runtime" PLAINVA_START_TIMEOUT="$timeout_s" \
+    PLAINVA_START_RUN="$run" \
     xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- \
     bash "$here/package-start-linux.sh" "$label" "$run/output.log" "$@"
+  # Passed: what the start left running ends before the next start.
+  run_end_pids $(run_marked_pids "$run/")
 }
 
 case "$leg" in
@@ -218,6 +238,22 @@ case "$leg" in
     sleep 3
     [ -n "$(ours)" ] || fail "$main ended within 3 s after its window appeared"
     echo "$label: $main is running with an on-screen window"
+    ;;
+  selftest)
+    # The cleanup alone, as the 0.9.1 rehearsal met it: a process of a start,
+    # not a descendant of this script, keeps writing under the start's HOME
+    # after the verdict. With PLAINVA_SELFTEST_LOCKED=1 a folder in the scratch
+    # folder cannot be removed at all; PLAINVA_SELFTEST_STATUS=1 is a failed
+    # check. Only the checks may decide the exit status.
+    run="$(mktemp -d "$work/run-XXXX")"
+    mkdir -p "$run/home/.cache"
+    PLAINVA_START_RUN="$run" setsid -f bash -c 'while :; do d="$1/d$RANDOM"; mkdir -p "$d" 2>/dev/null && : >"$d/f" 2>/dev/null; done' _ "$run/home/.cache" </dev/null >/dev/null 2>&1
+    for _ in $(seq 50); do [ -n "$(ls -A "$run/home/.cache")" ] && break; sleep 0.1; done
+    if [ "${PLAINVA_SELFTEST_LOCKED:-0}" = 1 ]; then
+      mkdir -p "$work/locked/inner" && : >"$work/locked/inner/file" && chmod 555 "$work/locked/inner"
+    fi
+    [ "${PLAINVA_SELFTEST_STATUS:-0}" = 0 ] || die "self-test: a check failed, as asked"
+    echo "self-test: the checks passed"
     ;;
   *)
     echo "::error::unknown build leg: $leg (Windows: check-package-entry.ps1)" >&2

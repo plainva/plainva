@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Banner, Button, capitalize, Modal, Select, SettingCardNote, SettingRow, TextInput, publicationPreviewNotices, useDiscardGuard } from "@plainva/ui";
+import { Banner, Button, capitalize, Modal, Select, SettingCardNote, SettingRow, TextInput, publicationPreviewNotices, useDiscardGuard, formatDateTime } from "@plainva/ui";
 import { useTranslation } from "react-i18next";
 import type { PublishedProjectionPreview, WorkspaceSliceObject } from "@plainva/core/workspace";
 import { isSliceDefinitionReady, providerOptions, roleOptions, sliceRuleRowsFromDefinition, type Governance, type GovernanceForm, type SliceRuleRow } from "./securityForms";
@@ -8,6 +8,7 @@ import { MemberPicker, ObjectPicker, RuleBuilder } from "./securityPickers";
 import { SyncFolderPickerModal } from "../SyncFolderPickerModal";
 import { listVaultFolders } from "../../services/vaultFolders";
 import { useVault } from "../../contexts/VaultContext";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * Governance dialog for the encrypted-workspace security centre. Split out of
@@ -68,7 +69,7 @@ export const WorkspaceGovernanceDialog: React.FC<{
   return (
     <Modal title={title} onClose={() => { if (!busy) cancel(); }} size="md">
       <div className="pv-security-wizard">
-        {kind === "pair" && <><Banner kind="info" rounded>{t("workspaceSecurity.pairHelp", { defaultValue: "Paste the QR token or enter the manual code shown on the new device. Verify its fingerprint before approving." })}</Banner>{pairPreview ? <><SettingRow label={pairPreview.deviceName} desc={`${pairPreview.platform} · ${pairPreview.memberId}`}><span>{new Date(pairPreview.expiresAt).toLocaleString()}</span></SettingRow><label className="pv-security-field"><span>{t("workspaceSecurity.fingerprint", { defaultValue: "Fingerprint" })}</span><code className="pv-security-code">{pairPreview.fingerprint}</code></label><Banner kind="warning" rounded>{t("workspaceSecurity.compareFingerprint", { defaultValue: "Approve only if this fingerprint exactly matches the one displayed on the new device." })}</Banner></> : <label className="pv-security-field"><span>{t("workspaceSecurity.pairCode", { defaultValue: "Token or manual code" })}</span><TextInput autoFocus value={form.code} onChange={(event) => update({ code: event.target.value })} /></label>}</>}
+        {kind === "pair" && <><Banner kind="info" rounded>{t("workspaceSecurity.pairHelp", { defaultValue: "Paste the QR token or enter the manual code shown on the new device. Verify its fingerprint before approving." })}</Banner>{pairPreview ? <><SettingRow label={pairPreview.deviceName} desc={`${pairPreview.platform} · ${pairPreview.memberId}`}><span>{formatDateTime(pairPreview.expiresAt, { language: i18n.language })}</span></SettingRow><label className="pv-security-field"><span>{t("workspaceSecurity.fingerprint", { defaultValue: "Fingerprint" })}</span><code className="pv-security-code">{pairPreview.fingerprint}</code></label><Banner kind="warning" rounded>{t("workspaceSecurity.compareFingerprint", { defaultValue: "Approve only if this fingerprint exactly matches the one displayed on the new device." })}</Banner></> : <label className="pv-security-field"><span>{t("workspaceSecurity.pairCode", { defaultValue: "Token or manual code" })}</span><TextInput autoFocus value={form.code} onChange={(event) => update({ code: event.target.value })} /></label>}</>}
         {(kind === "invite" || kind === "group") && <label className="pv-security-field"><span>{t("workspaceSecurity.name")}</span><TextInput autoFocus value={form.name} onChange={(event) => update({ name: event.target.value })} /></label>}
         {(kind === "invite" || kind === "group") && <div className="pv-security-field"><span>{t("workspaceSecurity.role", { defaultValue: "Role" })}</span><Select value={form.role} options={roleOptions(t)} onChange={(value) => update({ role: value })} ariaLabel={t("workspaceSecurity.role", { defaultValue: "Role" })} /></div>}
         {(kind === "invite" || kind === "group") && <><div className="pv-security-field"><span>{t("workspaceSecurity.scope", { defaultValue: "Scope" })}</span><Select value={form.scopeKind} options={scopeOptions} onChange={(value) => update({ scopeKind: value, scopeId: "" })} ariaLabel={t("workspaceSecurity.scope", { defaultValue: "Scope" })} /></div>{form.scopeKind !== "workspace" && <div className="pv-security-field"><span>{form.scopeKind === "slice" ? t("workspaceSecurity.slice", { defaultValue: "Slice" }) : t("workspaceSecurity.objectId", { defaultValue: "Object ID" })}</span>{form.scopeKind === "slice" ? <Select value={form.scopeId} options={sliceScopeOptions} onChange={(value) => update({ scopeId: value })} ariaLabel={t("workspaceSecurity.slice", { defaultValue: "Slice" })} placeholder="—" /> : <TextInput value={form.scopeId} onChange={(event) => update({ scopeId: event.target.value })} />}</div>}</>}

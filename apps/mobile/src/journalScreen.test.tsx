@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { toast, type JournalFiles } from "@plainva/ui";
 import en from "../../../packages/ui/src/locales/en.json";
 import { JournalScreen } from "./screens/JournalScreen";
+import { isLeaveGuardArmed } from "./services/leaveGuard";
 
 /**
  * The journal screen of the phone (plan Journal, J5). The stream, the rows and
@@ -142,6 +143,32 @@ describe("JournalScreen", () => {
     await settle();
     expect(store.get("2026-09-19.md")).toContain("- 09:12 Called the workshop twice");
     expect(all("journal-entry-editing")).toHaveLength(0);
+  });
+
+  it("asks before a changed edit goes, as the desktop does — the chip counts, whitespace alone does not (c5 review, round 3)", async () => {
+    await mount();
+    const plain = all("journal-entry").find((row) => row.textContent?.includes("Called the workshop"))!;
+    await act(async () => { plain.querySelector<HTMLElement>('[data-testid="journal-entry-menu"]')!.click(); });
+    await act(async () => { all("journal-ctx-edit")[0].click(); });
+    expect(isLeaveGuardArmed("journal-edit")).toBe(false);
+    const field = all("journal-edit-input")[0] as HTMLTextAreaElement;
+    const set = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await set("Called the workshop #client  ");
+    expect(isLeaveGuardArmed("journal-edit")).toBe(false);
+    await set("Called the workshop #client");
+    await act(async () => { all("journal-edit-task")[0].click(); });
+    expect(isLeaveGuardArmed("journal-edit")).toBe(true);
+    await act(async () => { all("journal-edit-task")[0].click(); });
+    expect(isLeaveGuardArmed("journal-edit")).toBe(false);
+    await set("Called the workshop twice");
+    expect(isLeaveGuardArmed("journal-edit")).toBe(true);
+    // Saved, nothing is held any more.
+    await act(async () => { all("journal-edit-save")[0].click(); });
+    await settle();
+    expect(isLeaveGuardArmed("journal-edit")).toBe(false);
   });
 
   it("reads only the written day again when the capture sheet — hosted by the app — wrote into it", async () => {

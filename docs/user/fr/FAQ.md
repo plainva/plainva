@@ -1,6 +1,6 @@
 # FAQ & dépannage
 
-Dernière mise à jour : 2026-11-26
+Dernière mise à jour : 2026-12-01
 
 Réponses aux questions les plus courantes — de la compatibilité Obsidian aux fichiers en conflit et aux sauvegardes.
 
@@ -133,6 +133,10 @@ Plainva respecte le réglage « réduire les animations » de votre système. Si
 ### Comment changer la langue ?
 
 **Paramètres → App → Apparence → Langue** ; sur téléphone, **Paramètres → Apparence → Langue**. Plainva parle dix langues : anglais, allemand, espagnol, français, italien, japonais, néerlandais, polonais, portugais (Brésil) et chinois simplifié.
+
+### Pourquoi Plainva affiche-t-il 2:05 PM au lieu de 14:05 (ou l'inverse) ?
+
+Les heures suivent ton appareil : si ton ordinateur ou ton téléphone utilise l'horloge de 24 heures, Plainva affiche 14:05 dans toutes les langues ; avec 12 heures, 2:05 PM. Les noms des jours et des mois et l'ordre d'une date suivent la langue de l'app. Change l'horloge dans les réglages de date et d'heure de ton système ; Plainva la reprend dès que tu reviens dans l'app ; sous Linux, il suit la région de ton format d'heure (`LC_TIME`) et voit un changement après ta prochaine ouverture de session — l'option 24 heures de l'horloge du tableau de bord du bureau n'est pas lue. Ce qui est écrit dans tes notes (`HH:mm` dans les entrées du journal et les échéances) reste au format 24 heures.
 
 ### « Rechercher des mises à jour » ne trouve rien
 

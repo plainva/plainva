@@ -1,6 +1,6 @@
 # The mobile app
 
-Last updated: 2026-11-24
+Last updated: 2026-12-01
 
 Plainva is also available as an app for Android and iOS. It works on the same Markdown files, the same **OKF** format and the same sync engine as the desktop app — your vault stays identical in both worlds.
 
@@ -82,6 +82,8 @@ The middle section brings together what otherwise lives on two surfaces: all-day
 A task under **Due** can do everything it can in the Tasks area: press and hold it for its menu — **Open**, **Done**, **Move to database**, **Block time**, **Change due date**, **Set priority** and the rest — or swipe it left for the three most frequent of them. Below the tasks, **Done (3)** folds in what was ticked off on the selected day: a checkbox by its completion date (`✅`), an entry of the task database by the day its note last changed. A tap opens and closes the fold, and the phone remembers which; ticking a task in it again takes it back up to **Due**.
 
 Right under the daily note sits **Journal**: the entries of the selected day, a field that writes into exactly that day, and **All days**, which opens the journal screen with the stream of all days. **＋** offers **Journal entry** from anywhere — see [Journal](Journal.md).
+
+The desktop shows the same day as a tab: [Today on the desktop](Journal.md#today-on-the-desktop).
 
 ## Tags
 

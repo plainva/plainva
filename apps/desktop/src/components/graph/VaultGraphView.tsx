@@ -5,7 +5,7 @@ import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeFile as fsWriteFile, writeTextFile as fsWriteTextFile } from "@tauri-apps/plugin-fs";
 import type { FolderOverview, GraphEdgeKind, VaultGraph } from "@plainva/core";
 import { useVault } from "../../contexts/VaultContext";
-import { EmptyState, ICON, markFreshNote, MenuItem, MenuSurface, useOutsidePress } from "@plainva/ui";
+import { EmptyState, ICON, markFreshNote, MenuItem, MenuSurface, useOutsidePress, formatDate } from "@plainva/ui";
 import { BasePeekModal } from "../BasePeekModal";
 import { appConfirm, appPrompt } from "../../services/appDialogs";
 import { requestCascadeDelete } from "../../services/cascadeDelete";
@@ -33,6 +33,7 @@ import {
   type VaultMapOverlay,
   type VaultMapScene,
 } from "@plainva/ui";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * Vault map (P4/P5): semantic zoom over the real folder structure. Folders
@@ -790,7 +791,7 @@ export function VaultGraphView({ onOpenPath, onOpenInSplit, onToggleBookmark }: 
 
       {overlayMode === "replay" && dateRange && (
         <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", padding: "var(--space-1) var(--space-3)", borderBottom: "1px solid var(--border-color-light)", fontSize: "var(--text-sm)", color: "var(--text-muted)" }}>
-          <span>{new Date(dateRange.min).toLocaleDateString()}</span>
+          <span>{formatDate(dateRange.min, "medium", { language: i18n.language })}</span>
           <input
             type="range"
             min={dateRange.min}
@@ -801,7 +802,7 @@ export function VaultGraphView({ onOpenPath, onOpenInSplit, onToggleBookmark }: 
             aria-label={t("graph.replaySlider", { defaultValue: "Zeitpunkt" })}
             data-testid="graph-replay-slider"
           />
-          <span style={{ fontVariantNumeric: "tabular-nums" }}>{new Date(replayCutoff || dateRange.max).toLocaleDateString()}</span>
+          <span style={{ fontVariantNumeric: "tabular-nums" }}>{formatDate(replayCutoff || dateRange.max, "medium", { language: i18n.language })}</span>
         </div>
       )}
 

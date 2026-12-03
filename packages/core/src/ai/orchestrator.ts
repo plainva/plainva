@@ -189,6 +189,12 @@ export interface RunInput {
    * without a word.
    */
   window?: number;
+  /**
+   * A run that reaches its limit of steps or tool calls gets one more request, offered no tool to run, to answer
+   * from what it read and to say what it could not look at — and is told of its budget at 80 %. For the
+   * conversation with the user only: whoever else reads `limit` (a routine, a regression run) sees no change.
+   */
+  answerAtLimit?: boolean;
   /** Test seams: the pause before a retried call, and its jitter. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   random?: () => number;
@@ -209,8 +215,20 @@ export interface RunResult {
   usage: RunUsage;
 }
 
-function notRun(call: ToolCallPart, why: string): ToolResultPart {
-  return { type: "tool_result", callId: call.id, name: call.name, content: `Not run: ${why}.`, isError: true };
+function notRun(call: ToolCallPart, why: string, limit = false): ToolResultPart {
+  return { type: "tool_result", callId: call.id, name: call.name, content: `Not run: ${why}.`, isError: true, ...(limit ? { notRun: "limit" as const } : {}) };
+}
+
+/**
+ * What the model is told where a run with `answerAtLimit` reaches a limit: words to the model, never shown to the
+ * user, sent with the last request only and never stored — a later run of the same conversation does not hear them.
+ */
+export const LIMIT_REACHED_NOTE =
+  "This run has reached its limit: no more tools can run. Answer the user now from what you have read so far, and say briefly what you could not look at.";
+
+/** The run's budget, said to the model once per limit at 80 % where a run has `answerAtLimit`. */
+export function budgetNote(which: "maxSteps" | "maxToolCalls", used: number, limit: number): string {
+  return `Budget of this run: ${used} of ${limit} ${which === "maxSteps" ? "model steps" : "tool calls"} used. Come to an end: answer soon with what you have.`;
 }
 
 export type ResolvedCall = { tool: ToolManifest; args: unknown; dispatched: boolean } | { error: string };
@@ -260,32 +278,24 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
   let failuresInRow = 0;
   let conversation = input.conversation;
 
+  // Words for the model's next request (`answerAtLimit`): sent with it once, never stored as the user's.
+  const notes: string[] = [];
   const warn = (which: keyof RunLimits, used: number) => {
     if (!warned.has(which) && used >= limits[which] * 0.8) {
       warned.add(which);
       input.onEvent?.({ type: "budget_warning", which, used, limit: limits[which] });
+      if (input.answerAtLimit && which !== "maxOutputTokens") notes.push(budgetNote(which, used, limits[which]));
     }
   };
-  const answerAll = (calls: readonly ToolCallPart[], results: ToolResultPart[], why: string) => {
+  const answerAll = (calls: readonly ToolCallPart[], results: ToolResultPart[], why: string, limit = false) => {
     const answered = new Set(results.map((r) => r.callId));
-    const all = [...results, ...calls.filter((c) => !answered.has(c.id)).map((c) => notRun(c, why))];
+    const all = [...results, ...calls.filter((c) => !answered.has(c.id)).map((c) => notRun(c, why, limit))];
     conversation = appendTurn(conversation, { role: "user", parts: all, at: now() });
     input.onEvent?.({ type: "turn", conversation });
   };
 
-  while (true) {
-    if (input.signal?.aborted) return { conversation, stop: { kind: "cancelled" }, usage };
-    if (usage.steps >= limits.maxSteps) return { conversation, stop: { kind: "limit", which: "maxSteps" }, usage };
-    // A model that takes no tools reads the conversation's words: what was called earlier is not sent to it again.
-    const sent = input.toolless ? withoutTools(conversation) : conversation;
-    if (input.window) {
-      // Held against the stated window before every call: tool results grow a conversation within one run.
-      const fit = fitsWindow(sent, tools, input.window);
-      if (!fit.fits) return { conversation, stop: { kind: "failed", failure: { kind: "window_too_small", needed: fit.needed, window: input.window } }, usage };
-    }
-    usage.steps++;
-    warn("maxSteps", usage.steps);
-
+  /** One request to the model, asked again where the provider asks to come back later; `last`: no call of it runs. */
+  const callModel = async (sent: Conversation, last: boolean): Promise<{ parts: Part[]; result: ModelCallResult }> => {
     const parts: Part[] = [];
     let text = "";
     const flushText = () => {
@@ -314,6 +324,8 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
             parts.push(event.part);
           } else if (event.type === "tool_call") {
             flushText();
+            // A call written in the last request is not one: nothing runs, nothing waits for it.
+            if (last) return;
             parts.push(event.call);
           }
           input.onEvent?.({ type: "model", event });
@@ -338,6 +350,48 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     usage.cacheReadTokens += result.usage.cacheReadTokens;
     usage.cacheWriteTokens += result.usage.cacheWriteTokens;
     warn("maxOutputTokens", usage.outputTokens);
+    return { parts, result };
+  };
+  // A model that takes no tools reads the conversation's words: what was called earlier is not sent to it again.
+  // What the run has to say to the model goes with this request only, as words of a turn of its own.
+  const toSend = (note?: string): Conversation => {
+    const words = [...notes.splice(0), ...(note ? [note] : [])];
+    const sent = input.toolless ? withoutTools(conversation) : conversation;
+    return words.length ? appendTurn(sent, { role: "user", parts: [{ type: "text", text: words.join("\n\n") }], at: now() }) : sent;
+  };
+  /**
+   * The run reached a limit (`answerAtLimit`): one more request, whose calls never run, to answer from what was
+   * read. It ends the run as the limit does — a failure, a STOP, a refusal or no words leave it as it was.
+   */
+  const atLimit = async (which: "maxSteps" | "maxToolCalls"): Promise<RunResult> => {
+    const stop: RunStop = { kind: "limit", which };
+    if (!input.answerAtLimit || input.signal?.aborted) return { conversation, stop, usage };
+    const sent = toSend(LIMIT_REACHED_NOTE);
+    if (input.window && !fitsWindow(sent, tools, input.window).fits) return { conversation, stop, usage };
+    usage.steps++;
+    const { parts, result } = await callModel(sent, true);
+    // STOP during the last request is the user's stop, as anywhere else in a run.
+    if (result.stop === "cancelled" || input.signal?.aborted) return { conversation, stop: { kind: "cancelled" }, usage };
+    const said = parts.some((p) => p.type === "text" && p.text.trim());
+    if (said && !result.failure && result.stop !== "refusal") {
+      conversation = appendTurn(conversation, { role: "assistant", parts, provider: input.endpoint.id, model: input.model, at: now() });
+      input.onEvent?.({ type: "turn", conversation });
+    }
+    return { conversation, stop, usage };
+  };
+
+  while (true) {
+    if (input.signal?.aborted) return { conversation, stop: { kind: "cancelled" }, usage };
+    if (usage.steps >= limits.maxSteps) return atLimit("maxSteps");
+    const sent = toSend();
+    if (input.window) {
+      // Held against the stated window before every call: tool results grow a conversation within one run.
+      const fit = fitsWindow(sent, tools, input.window);
+      if (!fit.fits) return { conversation, stop: { kind: "failed", failure: { kind: "window_too_small", needed: fit.needed, window: input.window } }, usage };
+    }
+    usage.steps++;
+    warn("maxSteps", usage.steps);
+    const { parts, result } = await callModel(sent, false);
 
     const calls = parts.filter((p): p is ToolCallPart => p.type === "tool_call");
     if (parts.length > 0) {
@@ -362,8 +416,8 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
         return { conversation, stop: { kind: "cancelled" }, usage };
       }
       if (usage.toolCalls >= limits.maxToolCalls) {
-        answerAll(calls, results, "the tool-call limit of this run is reached");
-        return { conversation, stop: { kind: "limit", which: "maxToolCalls" }, usage };
+        answerAll(calls, results, "the tool-call limit of this run is reached", input.answerAtLimit);
+        return atLimit("maxToolCalls");
       }
       const signature = `${call.name}:${JSON.stringify(call.args)}`;
       const repeats = (seenCalls.get(signature) ?? 0) + 1;

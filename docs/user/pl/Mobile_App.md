@@ -1,6 +1,6 @@
 # Aplikacja mobilna
 
-Stan na: 2026-11-24
+Stan na: 2026-12-01
 
 Plainva jest też dostępna jako aplikacja na Androida i iOS. Działa na tych samych plikach Markdown, tym samym formacie **OKF** i tym samym mechanizmie synchronizacji co aplikacja desktopowa — Twój sejf pozostaje identyczny w obu światach.
 
@@ -82,6 +82,8 @@ Wiersz zadania pokazuje tytuł na całą szerokość; status, termin, powtarzani
 Zadanie pod **Termin** potrafi wszystko, co w obszarze Zadania: przytrzymaj je, by otworzyć jego menu — **Otwórz**, **Ukończone**, **Przenieś do bazy**, **Zablokuj czas**, **Zmień termin**, **Ustaw priorytet** i resztę — albo przesuń je w lewo po trzy najczęstsze z nich. Pod zadaniami **Ukończone (3)** zwija to, co odhaczono w wybranym dniu: pole wyboru według daty ukończenia (`✅`), wpis bazy zadań według dnia, w którym jego notatka ostatnio się zmieniła. Dotknięcie otwiera i zamyka zwinięcie, a telefon pamięta, jak je ustawiłeś; ponowne odhaczenie zadania w środku przenosi je z powrotem do **Termin**.
 
 Tuż pod notatką dzienną znajduje się **Dziennik**: wpisy wybranego dnia, pole, które zapisuje dokładnie w tym dniu, oraz **Wszystkie dni**, które otwiera ekran dziennika ze strumieniem wszystkich dni. **＋** oferuje **Wpis dziennika** z dowolnego miejsca — zobacz [Dziennik](Journal.md).
+
+Komputer pokazuje ten sam dzień jako kartę: [Dzisiaj na komputerze](Journal.md#dzisiaj-na-komputerze).
 
 ## Tagi
 

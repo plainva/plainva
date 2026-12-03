@@ -14,7 +14,7 @@ import { installMenuVault } from './fixtures/menuVault';
  * drew nothing — no failure to find, only a blank pane.
  */
 
-const RIBBON = ['ribbon-graph', 'ribbon-tasks', 'ribbon-calendar', 'ribbon-mail', 'ribbon-comments', 'ribbon-journal'];
+const RIBBON = ['ribbon-graph', 'ribbon-tasks', 'ribbon-calendar', 'ribbon-mail', 'ribbon-comments', 'ribbon-journal', 'ribbon-today'];
 
 async function settled(page: Page) {
   await page.waitForLoadState('networkidle');
