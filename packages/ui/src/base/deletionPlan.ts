@@ -11,6 +11,8 @@ import {
 export type { IncomingRelationRef } from "./baseMembership";
 export { isBasePath } from "./baseMembership";
 import { noteDisplayName } from "../lib/noteTitle";
+import { stripPropertyFilters } from "./filterExpr";
+import { isWholeVaultFolder, parseDatabaseSourceFilter, unappliedFilterConditions } from "@plainva/core";
 
 /**
  * Cascade-deletion plan (plan Kaskadenloeschung 2026-07-19): one precomputed
@@ -27,7 +29,9 @@ import { noteDisplayName } from "../lib/noteTitle";
  *    part of the deletion — are excluded by default (badge in the dialog).
  *  - Base membership = the data source without per-view filters
  *    (`stripPropertyFilters`); rows that are also members of ANOTHER base are
- *    excluded by default.
+ *    excluded by default. The rows of a deleted base start CHECKED only when
+ *    that membership is exact and narrows the vault (`membershipNarrowsVault`);
+ *    otherwise the group starts unchecked and only the `.base` file goes.
  *  - Linked databases (relation columns targeting a deleted base, or reverse
  *    columns of it) get their own named card with two steps: assigned elements
  *    only, or the whole database (file + every member). Both default OFF.
@@ -100,6 +104,69 @@ export interface CascadeSelection {
 }
 
 const normPath = normBasePath;
+
+/** A source condition string that the query applies AND that leaves part of the vault out. */
+function isNarrowingSource(filter: unknown): boolean {
+  if (typeof filter !== "string") return false;
+  const source = parseDatabaseSourceFilter(filter);
+  if (!source) return false;
+  return source.kind === "tag" || !isWholeVaultFolder(source.value);
+}
+
+/**
+ * True when a filter node is something other than a condition string or an
+ * and/or/not group of them (e.g. a legacy `{ field, value }` object): the
+ * evaluator treats it as neutral and the membership strips it, so the file
+ * says more than the membership follows.
+ */
+function hasForeignNode(node: unknown): boolean {
+  if (typeof node === "string") return false;
+  if (!node || typeof node !== "object" || Array.isArray(node)) return true;
+  const keys = Object.keys(node);
+  if (keys.length === 0 || keys.some((k) => k !== "and" && k !== "or" && k !== "not")) return true;
+  for (const key of keys) {
+    const list: unknown = (node as Record<string, unknown>)[key];
+    if (list == null) continue;
+    for (const child of Array.isArray(list) ? list : [list]) if (hasForeignNode(child)) return true;
+  }
+  return false;
+}
+
+/**
+ * True when the membership a base's rows come from (the source as
+ * `createMemberLookup` queries it, after `stripPropertyFilters`) is exactly
+ * what the file says AND leaves part of the vault out. Only then may the
+ * base's own rows start checked in the deletion dialog.
+ *
+ * Anything else starts unchecked: no filters, only property filters, a folder
+ * source over the whole vault, a form the query does not apply anywhere in the
+ * tree (Obsidian's `file.inFolder("…")`, an expression, under `or` and `not`
+ * too — being neutral, such a condition lets MORE notes in than the file
+ * means), a `not` at the top or a filters value that is not an and/or object
+ * (the query does not read those), or a config that is not an object. A
+ * misread source must never put the whole vault up for deletion by default.
+ */
+export function membershipNarrowsVault(config: unknown): boolean {
+  if (!config || typeof config !== "object" || Array.isArray(config)) return false;
+  const filters: unknown = (config as { filters?: unknown }).filters;
+  if (!filters || typeof filters !== "object" || Array.isArray(filters)) return false;
+  // Every key the query reads is `and`/`or`; anything else would be ignored, not applied.
+  for (const key of Object.keys(filters)) {
+    if (key !== "and" && key !== "or") return false;
+  }
+  const and: unknown = (filters as { and?: unknown }).and;
+  const or: unknown = (filters as { or?: unknown }).or;
+  if ((and != null && !Array.isArray(and)) || (or != null && !Array.isArray(or))) return false;
+  // Whole tree as written, before the property filters are stripped: a
+  // condition the evaluator cannot apply means the file says something the
+  // membership does not follow.
+  if (unappliedFilterConditions(filters).length > 0 || hasForeignNode(filters)) return false;
+  const stripped: any = stripPropertyFilters(config);
+  const andList: unknown[] = Array.isArray(stripped?.filters?.and) ? stripped.filters.and : [];
+  const orList: unknown[] = Array.isArray(stripped?.filters?.or) ? stripped.filters.or : [];
+  if (andList.some(isNarrowingSource)) return true;
+  return orList.length > 0 && orList.every(isNarrowingSource);
+}
 
 
 interface CascadeResult {
@@ -183,7 +250,9 @@ export async function buildDeletionPlan(deps: DeletionPlanDeps, targetPaths: str
       basePath: info.path,
       baseLabel: info.label,
       items,
-      defaultChecked: true,
+      // Pre-checked only for an exact source that narrows the vault: a source
+      // the query does not read (or none) makes every note a "row".
+      defaultChecked: membershipNarrowsVault(info.config),
     });
   }
 
