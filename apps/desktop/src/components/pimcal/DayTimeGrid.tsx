@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckSquare, Diamond, Link2, MapPin, Repeat, Square } from "lucide-react";
-import { Button, ICON, blockHeightPx, formatHourMark, formatMinuteOfDay, formatMinuteRange, layoutDayEvents, layoutSpanningEvents, minutesInDay, minutesToPx, moveEventMinutes, nextLaneStartMin, fillAllDayRoom, planAllDayRows, pxToMinutes, resizeEventEndMinutes, snapMinutes } from "@plainva/ui";
+import { Button, ICON, blockHeightPx, formatHourMark, formatMinuteOfDay, formatMinuteRange, layoutDayEvents, layoutSpanningEvents, minutesInDay, minutesToPx, moveEventMinutes, nextLaneStartMin, fillAllDayRoom, planAllDayRows, pxToMinutes, resizeEventEndMinutes, snapMinutes, formatDate } from "@plainva/ui";
 import { eventColorVars, eventStateClass, eventVisualState, partitionStatus, statusLabel } from "@plainva/ui";
 import type { PimEventRow } from "@plainva/core";
-import { localIsoKey } from "@plainva/ui";
+import { gridMoveDrop, gridResizeEnd, localDayEnd, localIsoKey } from "@plainva/ui";
 import { eventDayKeys, eventDisplayTitle, formatTimeRange } from "../../services/pim/calendarModel";
 import type { DueTask } from "../../services/pim/taskOverlay";
 import type { OverlayEntry } from "@plainva/ui";
@@ -29,7 +29,6 @@ const MIN_BLOCK_PX = 16;
 const DRAG_THRESHOLD_PX = 4;
 /** A drag under one snap step (15 min) and without a column change is a click. */
 const MOVE_SNAP = 15;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const RESIZE_HANDLE_PX = 7;
 
 /** One all-day bar lane: the bar plus the gap under it. */
@@ -99,8 +98,12 @@ interface BlockDrag {
   originCol: number;
   /** Move only: minutes between the event start and the grab point. */
   grabOffsetMin: number;
-  /** Move only: preserved duration. */
+  /** Move only: preserved duration, as the grid draws it (keeps the dragged block inside the day). */
   durationMin: number;
+  /** Move only: the duration that is written — real milliseconds, not wall-clock minutes. */
+  durationMs: number;
+  /** The event's own start (clamped to its day), the instant a resize keeps. */
+  startMs: number;
   /** The event's own start-of-day minutes (resize keeps it). */
   startMin: number;
   curCol: number;
@@ -170,7 +173,7 @@ export function DayTimeGrid(props: DayTimeGridProps) {
   const perDay = useMemo(() => {
     return days.map((day) => {
       const dayStartMs = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-      const dayEndMs = dayStartMs + DAY_MS;
+      const dayEndMs = localDayEnd(day);
       const key = localIsoKey(day);
       const all = byDay.get(key) ?? [];
       const allDay = all.filter((e) => e.allDay);
@@ -184,7 +187,8 @@ export function DayTimeGrid(props: DayTimeGridProps) {
       const blocks = laid.map((l) => {
         const startMin = minutesInDay(l.event.startMs, dayStartMs);
         const endMin = Math.max(startMin + 1, minutesInDay(l.event.endMs, dayStartMs));
-        return { ev: l.event.ev, startMin, endMin, lane: l.lane, lanes: l.lanes, span: l.span };
+        // The real instants the block stands for (clamped to the day): a drag keeps the duration between them.
+        return { ev: l.event.ev, startMin, endMin, startMs: l.event.startMs, endMs: l.event.endMs, lane: l.lane, lanes: l.lanes, span: l.span };
       });
       // A task with a time belongs IN the day, not above it (S6). Without one
       // nothing changes: it stays in the all-day strip, where a day-granular
@@ -314,7 +318,7 @@ export function DayTimeGrid(props: DayTimeGridProps) {
   };
 
   // ---- existing-event drag: move (body) / resize (bottom edge) -------------
-  const startBlockDrag = (mode: "move" | "resize", col: number, block: { ev: PimEventRow; startMin: number; endMin: number }, e: React.PointerEvent) => {
+  const startBlockDrag = (mode: "move" | "resize", col: number, block: { ev: PimEventRow; startMin: number; endMin: number; startMs: number; endMs: number }, e: React.PointerEvent) => {
     e.stopPropagation(); // never let the column start a create-drag
     if (!canEditEvent(block.ev) || e.button !== 0) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -328,6 +332,8 @@ export function DayTimeGrid(props: DayTimeGridProps) {
       originCol: col,
       grabOffsetMin: pointerMin - block.startMin,
       durationMin: Math.max(MOVE_SNAP, block.endMin - block.startMin),
+      durationMs: Math.max(MOVE_SNAP * 60_000, block.endMs - block.startMs),
+      startMs: block.startMs,
       startMin: block.startMin,
       curCol: col,
       curStartMin: block.startMin,
@@ -344,8 +350,10 @@ export function DayTimeGrid(props: DayTimeGridProps) {
         return { ...d, curEndMin: endMin, moved };
       }
       const col = colAt(e.clientX, d.originCol);
-      const { startMin, endMin } = moveEventMinutes({ pointerMin: minAt(col, e.clientY), grabOffsetMin: d.grabOffsetMin, durationMin: d.durationMin });
-      return { ...d, curCol: col, curStartMin: startMin, curEndMin: endMin, moved };
+      const { startMin } = moveEventMinutes({ pointerMin: minAt(col, e.clientY), grabOffsetMin: d.grabOffsetMin, durationMin: d.durationMin });
+      // The preview shows what is written (c5 review, round 3, rule 1): the real duration read on this day's clock.
+      const drop = gridMoveDrop(perDay[col]?.dayStartMs ?? 0, startMin, d.durationMs);
+      return { ...d, curCol: col, curStartMin: drop.startMin, curEndMin: drop.endMin, moved };
     });
   };
   const onBlockUp = (e: React.PointerEvent) => {
@@ -364,11 +372,11 @@ export function DayTimeGrid(props: DayTimeGridProps) {
     }
     suppressClickRef.current = true; // a real drag happened; swallow the click
     if (d.mode === "resize") {
-      const originStart = perDay[d.originCol]?.dayStartMs ?? 0;
-      onEventResize(d.ev, originStart + d.curEndMin * 60000);
+      onEventResize(d.ev, gridResizeEnd(perDay[d.originCol]?.dayStartMs ?? 0, d.startMs, d.curEndMin));
     } else {
       const dayStartMs = perDay[d.curCol]?.dayStartMs ?? perDay[d.originCol]?.dayStartMs ?? 0;
-      onEventMove(d.ev, dayStartMs + d.curStartMin * 60000, dayStartMs + d.curEndMin * 60000);
+      const { startMs, endMs } = gridMoveDrop(dayStartMs, d.curStartMin, d.durationMs);
+      onEventMove(d.ev, startMs, endMs);
     }
   };
 
@@ -398,7 +406,7 @@ export function DayTimeGrid(props: DayTimeGridProps) {
                   borderLeft: "1px solid var(--border-color-light)",
                 }}
               >
-                {new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric" }).format(day)}
+                {formatDate(day, "weekdayDay", { language: locale })}
               </div>
             );
           })}
@@ -642,7 +650,7 @@ export function DayTimeGrid(props: DayTimeGridProps) {
                   const top = minutesToPx(blockDrag.curStartMin, pxPerHour);
                   const height = Math.max(MIN_BLOCK_PX, minutesToPx(blockDrag.curEndMin - blockDrag.curStartMin, pxPerHour));
                   return (
-                    <div style={{ position: "absolute", left: 2, right: 2, top, height, background: "var(--accent-soft)", border: "1.5px dashed var(--accent-color)", borderRadius: "var(--radius-xs)", display: "flex", alignItems: "flex-start", padding: "2px 5px", fontSize: "var(--text-xs)", color: "var(--accent-color)", fontWeight: 600, pointerEvents: "none", zIndex: 6, whiteSpace: "nowrap", overflow: "hidden" }}>
+                    <div data-testid="calendar-drag-ghost" style={{ position: "absolute", left: 2, right: 2, top, height, background: "var(--accent-soft)", border: "1.5px dashed var(--accent-color)", borderRadius: "var(--radius-xs)", display: "flex", alignItems: "flex-start", padding: "2px 5px", fontSize: "var(--text-xs)", color: "var(--accent-color)", fontWeight: 600, pointerEvents: "none", zIndex: 6, whiteSpace: "nowrap", overflow: "hidden" }}>
                       {formatMinuteRange(blockDrag.curStartMin, blockDrag.curEndMin, { language: locale })}
                     </div>
                   );

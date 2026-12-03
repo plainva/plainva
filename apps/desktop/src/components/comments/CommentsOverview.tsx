@@ -1,5 +1,5 @@
 import { commentAuthorKey, commentCreatedAt } from "@plainva/core";
-import { CommentLegacyLock, CommentProvenance } from "@plainva/ui";
+import { CommentLegacyLock, CommentProvenance, formatDateTime } from "@plainva/ui";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AtSign, FileText, Lock, MessageSquare, RefreshCw, Replace } from "lucide-react";
@@ -7,6 +7,7 @@ import type { CommentStoreState } from "@plainva/core";
 import type { WorkspaceCommentRecord } from "@plainva/core/workspace";
 import { buildCommentOverview, Button, COMMENT_OVERVIEW_FOCUS_EVENT, commentAuthorLabel, EmptyState, groupSuggestionRounds, ICON, noteDisplayName, parseCommentMentions, requestCommentJump, Segmented, takeCommentOverviewFocus } from "@plainva/ui";
 import { useVault } from "../../contexts/VaultContext";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * Every open comment of the vault in one place (Stufe D, D9).
@@ -183,7 +184,7 @@ export function CommentsOverview({ onOpenPath }: { onOpenPath(path: string, newT
                 <small className="pv-comment-card__meta" data-tip={commentAuthorKey(root)}>
                   {commentAuthorLabel(root, memberNames, selfMemberId, t)}
                   {" · "}
-                  {new Date(commentCreatedAt(root)).toLocaleString()}
+                  {formatDateTime(commentCreatedAt(root), { language: i18n.language })}
                 </small>
                 <CommentProvenance comment={root} />
                 <span className="pv-comment-card__body">

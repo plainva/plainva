@@ -4351,9 +4351,9 @@ test('remote images outside the junk folder keep the plain hint', async ({ page 
 // screen. Both go through the one formatter now.
 for (const [locale, twelve] of [['en-US', true], ['de-DE', false]] as const) {
   test.describe(`mail on a ${twelve ? '12' : '24'}-hour device (${locale})`, () => {
-    test.use({ locale });
+    test.use({ locale, deviceHourCycle: twelve ? 'h12' : 'h23' });
     // The interface stays English on both devices: the hour cycle is the
-    // device's (the browser's locale), never the language's. An English
+    // device's (its 12/24-hour setting, pinned here), never the language's. An English
     // interface on a 24-hour device is where "02:00 PM" stood beside "14:00".
     test.beforeEach(async ({ page }) => {
       await page.addInitScript(() => Object.defineProperty(navigator, 'language', { get: () => 'en-US' }));

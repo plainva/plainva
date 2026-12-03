@@ -7,7 +7,7 @@ import { getActiveVaultEntry } from "../services/vaultRegistry";
 import { bindConflictStore } from "../services/conflictState";
 // The sync and the calendars start after the first picture and load then (performance plan L5); what the boot asks
 // of a running calendar is the runtime's, which stays light.
-import { isPimRuntimeReady, leavePimVault } from "../services/pim/pimRuntime";
+import { isPimRuntimeReady, leavePimVault, pimRuntimeNotComing } from "../services/pim/pimRuntime";
 import { prefetchDeferredParts } from "../lib/deferredParts";
 const pimServiceModule = () => loadPart(() => import("../services/pim/pimService"));
 import { startCloudAccountsReconcile } from "../services/cloudAccountsStore";
@@ -78,6 +78,8 @@ export function useVaultBoot(handlers: VaultBootHandlers): { vault: MobileVault 
         setBoot({ kind: "ready" });
         bindConflictStore(v.vaultId); // unresolved conflicts survive the restart (P1)
         handlersRef.current.onOpened(v, first);
+        // A vault without an index gets no calendar runtime: its start never comes, so nothing waits for it.
+        if (!v.db) pimRuntimeNotComing();
         // F57: the one-time switch-over takes what already worked here as
         // confirmed; every send path waits for it, so it starts first.
         void settleVaultEndpointConfirmations(v).catch((e) => console.error("[boot] confirming the addresses in use failed", e));
@@ -97,6 +99,8 @@ export function useVaultBoot(handlers: VaultBootHandlers): { vault: MobileVault 
           current,
           onFailure: (e) => {
             console.error("[boot] the sync's and the calendars' modules did not load", e);
+            // The calendar's part did not load: its runtime is not coming (until a later load starts it).
+            if (current()) pimRuntimeNotComing();
             toast.error(`${i18n.t("mobile.syncError")}: ${errorText(e)}`);
           },
         });
@@ -109,6 +113,8 @@ export function useVaultBoot(handlers: VaultBootHandlers): { vault: MobileVault 
           () => {
             if (!current()) return;
             const pim = startPim(v);
+            // A start that failed brings no runtime: nothing waits for it any more.
+            void pim.catch(() => { if (current() && !isPimRuntimeReady()) pimRuntimeNotComing(); });
             void (first ? pim.then(resumePimOAuthResult) : pim).catch((e) => console.error("[boot] pim start failed", e));
           },
           () => {
@@ -126,6 +132,8 @@ export function useVaultBoot(handlers: VaultBootHandlers): { vault: MobileVault 
       }, (error: unknown) => {
         if (!current()) return;
         console.error("[boot] the vault did not open", error);
+        // No vault, no calendar runtime for it.
+        pimRuntimeNotComing();
         void getActiveVaultEntry()
           .then((entry) => ({ vaultId: entry.id, name: entry.name }), () => ({ vaultId: null, name: "" }))
           .then((who) => { if (current()) setBoot({ kind: "failed", ...who, error }); });

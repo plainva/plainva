@@ -10,7 +10,7 @@
  */
 
 import type { LucideIcon } from "lucide-react";
-import { CalendarRange, ListChecks, Mail, MessageSquare, NotebookText, Sparkles, Waypoints } from "lucide-react";
+import { CalendarRange, ListChecks, Mail, MessageSquare, NotebookText, Sparkles, Sun, Waypoints } from "lucide-react";
 import { isImagePath } from "@plainva/ui";
 import { COMPARISON_PREFIX } from "../../services/comparisonWindow";
 
@@ -21,6 +21,8 @@ export const MAIL_TAB_PATH = "plainva://mail";
 export const COMMENTS_TAB_PATH = "plainva://comments";
 /** The journal stream over all daily notes (plan Journal, J5). */
 export const JOURNAL_TAB_PATH = "plainva://journal";
+/** "Today": one day on one surface, the phone's Today screen as a tab (plan C5, mockup M10). */
+export const TODAY_TAB_PATH = "plainva://today";
 /** The AI tab: the conversation with its history (plan KI-Harness §19.1, dress C). */
 export const AI_TAB_PATH = "plainva://ai";
 
@@ -44,6 +46,8 @@ const VIRTUAL_TAB_META: Record<string, VirtualTabMeta> = {
   [MAIL_TAB_PATH]: { labelKey: "mail.title", defaultLabel: "E-Mail", icon: Mail },
   [COMMENTS_TAB_PATH]: { labelKey: "comments.commentOverview", defaultLabel: "Kommentare", icon: MessageSquare },
   [JOURNAL_TAB_PATH]: { labelKey: "journal.title", defaultLabel: "Journal", icon: NotebookText },
+  // The phone's Today tab wears the sun (`MOBILE_BAR_IDS`); the desktop's is the same surface.
+  [TODAY_TAB_PATH]: { labelKey: "mobile.tabToday", defaultLabel: "Today", icon: Sun },
   [AI_TAB_PATH]: { labelKey: "ai.title", defaultLabel: "AI", icon: Sparkles },
 };
 

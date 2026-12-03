@@ -11,6 +11,7 @@
  */
 
 import { isSimpleEmail, wikiLinkParts } from "@plainva/core";
+import { calendarDaysBetween, formatDate, formatDateTime, formatRelativeUnit } from "../lib/dateTimeFormat";
 
 export type PropertyType =
   | "text"
@@ -244,23 +245,15 @@ export function formatDateValue(
       return includeTime ? toIsoDateTime(d) : toIsoDate(d);
     }
     if (format === "relative") {
-      const dayMs = 24 * 60 * 60 * 1000;
-      const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-      const days = Math.round((startOfDay(d) - startOfDay(now)) / dayMs);
-      const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-      if (Math.abs(days) >= 365) return rtf.format(Math.trunc(days / 365), "year");
-      if (Math.abs(days) >= 60) return rtf.format(Math.trunc(days / 30), "month");
-      return rtf.format(days, "day");
+      const days = calendarDaysBetween(now, d);
+      const language = { language: locale };
+      if (Math.abs(days) >= 365) return formatRelativeUnit(Math.trunc(days / 365), "year", language);
+      if (Math.abs(days) >= 60) return formatRelativeUnit(Math.trunc(days / 30), "month", language);
+      return formatRelativeUnit(days, "day", language);
     }
-    const opts: Intl.DateTimeFormatOptions =
-      format === "default"
-        ? includeTime
-          ? { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }
-          : { day: "2-digit", month: "2-digit", year: "numeric" }
-        : includeTime
-          ? { weekday: "short", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }
-          : { weekday: "short", day: "numeric", month: "long", year: "numeric" };
-    return new Intl.DateTimeFormat(locale, opts).format(d);
+    const style = format === "default" ? "numeric" : "weekdayShortDayMonthLong";
+    const year = format !== "default";
+    return (includeTime ? formatDateTime(d, { language: locale, date: style, year }) : formatDate(d, style, { language: locale, year })) || value;
   } catch {
     return value;
   }

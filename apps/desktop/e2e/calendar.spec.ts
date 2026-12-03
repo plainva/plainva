@@ -2100,9 +2100,9 @@ test('AI drafts an e-mail and an appointment: both wait as drafts, open in the c
 // language's default. Both now follow the device's hour cycle.
 for (const [locale, twelve] of [['en-US', true], ['de-DE', false]] as const) {
   test.describe(`a ${twelve ? '12' : '24'}-hour device (${locale})`, () => {
-    test.use({ locale });
+    test.use({ locale, deviceHourCycle: twelve ? 'h12' : 'h23' });
     // The interface stays English on both devices: the hour cycle is the
-    // device's (the browser's locale), never the language's. An English
+    // device's (here the browser's, pinned by the fixture), never the language's. An English
     // interface on a 24-hour device is where "02:00 PM" stood beside "14:00".
     test.beforeEach(async ({ page }) => {
       await page.addInitScript(() => Object.defineProperty(navigator, 'language', { get: () => 'en-US' }));

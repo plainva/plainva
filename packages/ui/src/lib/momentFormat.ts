@@ -160,8 +160,10 @@ const DATE_FNS_OPTIONS = { useAdditionalDayOfYearTokens: true, useAdditionalWeek
 function formatWith(date: Date, momentFormat: string, fallback: string, locale?: Locale): string {
   const options = locale ? { ...DATE_FNS_OPTIONS, locale } : DATE_FNS_OPTIONS;
   try {
+    // eslint-disable-next-line plainva/date-time-through-formatter -- Moment tokens of a template or a daily-note file name: the text is written into a file
     return formatDate(date, momentToDateFns(momentFormat), options);
   } catch {
+    // eslint-disable-next-line plainva/date-time-through-formatter -- Moment tokens of a template or a daily-note file name: the text is written into a file
     return formatDate(date, fallback, options);
   }
 }

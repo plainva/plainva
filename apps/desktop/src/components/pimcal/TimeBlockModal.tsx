@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Modal, Segmented, useDiscardGuard } from "@plainva/ui";
+import { Button, Modal, Segmented, useDiscardGuard, formatMinuteOfDay } from "@plainva/ui";
 import { Select } from "../Select";
-import { minutesToTime, timeToMinutes, type TaskBlockValues } from "../../services/pim/calendarModel";
+import { timeToMinutes, type TaskBlockValues } from "../../services/pim/calendarModel";
 import { errorText } from "@plainva/ui";
+import i18n from "@plainva/ui/i18n";
 
 /**
  * "Block time" dialog for a task (issue #34, wave 3). Deliberately small: a
@@ -52,7 +53,7 @@ export function TimeBlockModal(props: TimeBlockModalProps) {
 
   const durationMinutes = choice === "custom" ? Math.max(5, Number(customMinutes) || 0) : Number(choice);
   const startMin = timeToMinutes(startTime);
-  const endLabel = startMin === null ? "" : minutesToTime(Math.min(startMin + durationMinutes, 24 * 60 - 1));
+  const endLabel = startMin === null ? "" : formatMinuteOfDay(Math.min(startMin + durationMinutes, 24 * 60 - 1), { language: i18n.language });
   const valid = startMin !== null && durationMinutes >= 5 && !!dayKey && !!calendarKey;
 
   const submit = async () => {

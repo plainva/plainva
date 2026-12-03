@@ -9,3 +9,6 @@ export declare function installShiftedDate(startMs: number, realStartMs?: number
 export declare function useRealDate(): void;
 export declare function installPageDate(anchor: { testMs: number; realMs: number }): void;
 export declare function releasePageDate(): void;
+/** The hour cycle of the test "device" where nothing native answers (interface plan O2). */
+export declare const TEST_HOUR_CYCLE: "h12" | "h23";
+export declare function pinDefaultHourCycle(cycle: "h12" | "h23"): void;

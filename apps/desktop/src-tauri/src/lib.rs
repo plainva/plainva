@@ -24,6 +24,7 @@ mod macos_spellcheck;
 #[cfg(target_os = "linux")]
 mod linux_spellcheck;
 mod leave;
+mod device_clock;
 mod mail_imap;
 mod mail_pool;
 mod mail_smtp;
@@ -545,6 +546,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            device_clock::device_clock,
             secure_store::keychain_set,
             secure_store::keychain_get,
             secure_store::keychain_delete,

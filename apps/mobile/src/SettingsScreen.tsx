@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, FolderClosed, Search } from "lucide-react";
-import { EmptyState, familyLabel, GroupCard, ICON, isServiceOff, Row, RowList, SearchField, searchSettings, SectionLabel, type CloudServiceId, type SettingsAreaDef, type SettingsSearchHit, settingsAreas } from "@plainva/ui";
+import { EmptyState, familyLabel, GroupCard, ICON, isServiceOff, Row, RowList, SearchField, searchSettings, SectionLabel, type CloudServiceId, type SettingsAreaDef, type SettingsSearchHit, settingsAreas, formatDate } from "@plainva/ui";
 import { loadAccountCards, type AccountCard } from "./services/cloudAccountCards";
 import { getMobileWorkspaceStatus, type MobileWorkspaceStatus } from "./services/mobileWorkspaceSecurity";
 import { getActiveVaultEntry, type VaultEntry } from "./services/vaultRegistry";
@@ -11,6 +11,7 @@ import { backupState } from "./services/vaultBackup";
 import { mobileAiSwitch, useMobileAiSession } from "./services/ai/mobileAiLoader";
 import { AppBar } from "./components/AppBar";
 import { vaultEntryName } from "./services/vaultEntryName";
+import i18n from "@plainva/ui/i18n";
 
 const NO_AI_SUBSCRIPTION = () => () => {};
 const NO_AI_STATE = (): null => null;
@@ -115,7 +116,7 @@ export function SettingsScreen({
     if (id === "sync") return vaultEntry?.provider ? syncStateLabel(syncStatus, t) : t("common.off");
     if (id === "backup" && vaultEntry) {
       const zip = backupState(vaultEntry.id);
-      return !zip.enabled ? t("common.off") : zip.lastRun ? new Date(zip.lastRun).toLocaleDateString() : t("mobile.backupZipNever");
+      return !zip.enabled ? t("common.off") : zip.lastRun ? formatDate(zip.lastRun, "medium", { language: i18n.language }) : t("mobile.backupZipNever");
     }
     return "";
   };

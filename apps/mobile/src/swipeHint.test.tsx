@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { code } from "@plainva/ui/testing/sourceFacts";
 
 /**
  * The one-time hint that makes the swipe findable (round 3, R1.1 / E1).
@@ -55,6 +56,10 @@ afterEach(() => {
 const mount = () => act(() => root.render(<SwipeHint />));
 const text = () => container.textContent ?? "";
 
+/** A count that says the list has rows (`x.length > 0`, `!!x.length`, `0 < x.length`) and one that says it has none (`x.length === 0`). */
+const NONEMPTY = /\.length\s*(>\s*0|!==?\s*0|>=\s*1)(?!\d)|\b0\s*<\s*[\w.]*\.length|!!\s*[\w.]*\.length/;
+const EMPTY = /\.length\s*(===?\s*0|<\s*1)(?!\d)/;
+
 describe("the swipe hint", () => {
   it("shows on a vault that has not seen it", () => {
     mount();
@@ -87,38 +92,53 @@ describe("the swipe hint", () => {
     // list it describes. The anchor is the LIST CONTAINER, not the first
     // `<SwipeRow`: a row may be built in a helper defined further up the file,
     // so source order is not render order.
-    const surfaces: Array<[string, RegExp]> = [
-      ["screens/BrowseScreen.tsx", /<RowList\b/],
-      ["screens/MailListScreen.tsx", /<ul\b[^>]*\bclassName="m-maillist"(?:\s|>)/],
+    const surfaces: Array<[string, (f: ReturnType<typeof code>) => ReturnType<ReturnType<typeof code>["elementsOf"]>]> = [
+      ["screens/BrowseScreen.tsx", (f) => f.elementsOf("RowList")],
+      ["screens/MailListScreen.tsx", (f) => f.elementsOf("ul").filter((e) => e.has("className", "m-maillist"))],
     ];
-    for (const [file, list] of surfaces) {
-      const src = read(file);
-      const hintAt = src.indexOf("<SwipeHint />");
-      const listAt = src.search(list);
-      expect(hintAt, `${file}: no hint on a surface with swipe rows`).toBeGreaterThan(-1);
-      expect(listAt, `${file}: list container gone`).toBeGreaterThan(-1);
-      expect(hintAt, `${file}: the hint sits below the list it describes`).toBeLessThan(listAt);
+    for (const [file, listOf] of surfaces) {
+      const f = code(`apps/mobile/src/${file}`);
+      const hints = f.elementsOf("SwipeHint");
+      const lists = listOf(f);
+      expect(hints.length, `${file}: no hint on a surface with swipe rows`).toBeGreaterThan(0);
+      expect(lists.length, `${file}: list container gone`).toBeGreaterThan(0);
+      expect(hints[0].node.getStart(hints[0].file), `${file}: the hint sits below the list it describes — ${hints[0].where} against ${lists[0].where}`).toBeLessThan(lists[0].node.getStart(lists[0].file));
       // And the surface really does have the gesture it is talking about.
-      expect(src, `${file}: a hint about a gesture the surface does not have`).toContain("<SwipeRow");
+      expect(f.elementsOf("SwipeRow").length, `${file}: a hint about a gesture the surface does not have`).toBeGreaterThan(0);
     }
   });
 
   it("is not shown on an empty list", () => {
     // Teaching a gesture on a surface that has no rows to perform it on spends
     // the ONE showing this hint gets per vault on nothing.
-    const browse = read("screens/BrowseScreen.tsx");
-    const at = browse.indexOf("<SwipeHint />");
-    const guard = browse.slice(Math.max(0, at - 260), at);
-    expect(guard, "the file list shows the hint even when it is empty").toContain("length > 0");
+    const browse = code("apps/mobile/src/screens/BrowseScreen.tsx");
+    const browseHint = browse.elementsOf("SwipeHint")[0];
+    expect(browseHint, "BrowseScreen: no hint").toBeDefined();
+    expect(
+      browse.conditionsOf(browseHint).some((c) => (c.holds && NONEMPTY.test(c.test.text)) || (!c.holds && EMPTY.test(c.test.text))),
+      `the file list shows the hint even when it is empty — ${browseHint?.where}`,
+    ).toBe(true);
 
-    const mail = read("screens/MailListScreen.tsx");
     // In the mailbox the hint sits in the branch that renders the list; the
     // empty/error branch is a sibling, so an empty mailbox never teaches.
-    const mailAt = mail.indexOf("<SwipeHint />");
-    const listAt = mail.search(/<ul\b[^>]*\bclassName="m-maillist"(?:\s|>)/);
-    expect(listAt, "the mail list container is missing").toBeGreaterThan(-1);
-    const between = mail.slice(mailAt, listAt);
-    expect(between, "the hint is separated from the list it belongs to").not.toContain("EmptyState");
+    const mail = code("apps/mobile/src/screens/MailListScreen.tsx");
+    const mailHint = mail.elementsOf("SwipeHint")[0];
+    const list = mail.elementsOf("ul").filter((e) => e.has("className", "m-maillist"));
+    expect(list.length, "the mail list container is missing").toBeGreaterThan(0);
+    expect(mailHint, "MailListScreen: no hint").toBeDefined();
+    // The hint and the list stand in the same branch, so whatever empties the list takes the hint along.
+    const test = (c: { test: { text: string }; holds: boolean }) => `${c.holds}:${c.test.text}`;
+    const hintBranch = mail.conditionsOf(mailHint).map(test);
+    const listBranch = mail.conditionsOf(list[0]).map(test);
+    expect(hintBranch.length, `the hint is not in a branch of its own — ${mailHint?.where}`).toBeGreaterThan(0);
+    expect(hintBranch.every((c) => listBranch.includes(c)), `the hint is separated from the list it belongs to — ${mailHint?.where} against ${list[0].where}`).toBe(true);
+    // ... and that branch is the one where the view is NOT empty: the empty state is its sibling, never in it.
+    expect(
+      mail.conditionsOf(mailHint).some((c) => c.test.uses("isEmpty") && !c.holds),
+      `the hint must stand where the list is not empty, or an empty mailbox would teach the swipe — ${mailHint?.where}`,
+    ).toBe(true);
+    const inHintBranch = mail.elementsOf("EmptyState").filter((e) => hintBranch.every((c) => mail.conditionsOf(e).map(test).includes(c)));
+    expect(inHintBranch.map((e) => e.where), "an empty state stands in the branch of the hint: an empty mailbox would teach the swipe").toEqual([]);
   });
 
   it("is a per-vault field, not an app-wide one", () => {

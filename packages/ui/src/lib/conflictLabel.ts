@@ -4,7 +4,7 @@
  * to the moment, and to a label a person reads. No vault access here: the
  * end-to-end specs import this module as it is.
  */
-import { formatDateAndTime, type TimeFormatOptions } from "./timeFormat";
+import { formatDateTime, type DateTimeFormatOptions } from "./dateTimeFormat";
 
 /** `Notes/a.CONFLICT-2026-07-05T12-30-00-000Z.md` -> `Notes/a.md`; null if not a conflict copy. */
 export function conflictOriginalPath(conflictPath: string): string | null {
@@ -37,7 +37,7 @@ export function conflictCopyTime(conflictPath: string): Date | null {
  * (finding X10, review 2026-11-10). A path that is no conflict copy comes back
  * unchanged.
  */
-export function conflictCopyLabel(conflictPath: string, language: string, options: Pick<TimeFormatOptions, "hourCycle" | "timeZone"> = {}): string {
+export function conflictCopyLabel(conflictPath: string, language: string, options: Pick<DateTimeFormatOptions, "hourCycle" | "timeZone"> = {}): string {
   const original = conflictOriginalPath(conflictPath);
   if (!original) return conflictPath;
   const name = (original.split(/[\\/]/).pop() ?? original).replace(/\.md$/i, "");
@@ -46,5 +46,5 @@ export function conflictCopyLabel(conflictPath: string, language: string, option
   // With seconds: two copies of one note made in the same minute (a save and a
   // keep, two windows) must not read alike. The file name stays reachable from
   // the notice itself (desktop: its tooltip; phone: the line under it).
-  return `${name} · ${formatDateAndTime(at, { language, ...options, seconds: true })}`;
+  return `${name} · ${formatDateTime(at, { language, ...options, seconds: true })}`;
 }

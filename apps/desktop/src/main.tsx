@@ -30,6 +30,7 @@ import { initDensity } from "./services/density";
 import { initTagColors } from "./services/tagColors";
 import { initLinkStyle } from "./services/linkStyle";
 import { initSpellcheck } from "./services/spellcheck";
+import { initDeviceClock } from "./services/deviceClock";
 import { initDefaultViewMode } from "./services/viewModeDefault";
 import { initNewNotesInNewTab } from "./services/newNoteTab";
 import { initAppFonts } from "./services/appFonts";
@@ -55,6 +56,7 @@ initTagColors();
 initLinkStyle();
 // The device's spell-checking switch (off until the store says otherwise).
 initSpellcheck();
+initDeviceClock();
 // Fill the sync cache for the default editor view mode (read/live/source).
 initDefaultViewMode();
 initNewNotesInNewTab();

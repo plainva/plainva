@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { JournalEntry } from "@plainva/core";
-import { AreaBoundary, ICON, JournalDaySection, journalRowActions, loadImageBlob, requestNew, setPendingSearchJump, useJournalActions, useJournalDay, useJournalDayKey, type JournalDay, type JournalRowCaps, getPlatformServices } from "@plainva/ui";
+import { AreaBoundary, ICON, JournalDaySection, journalRowActions, loadImageBlob, requestNew, setPendingSearchJump, journalEditDirty, useJournalActions, useJournalDay, useJournalDayKey, type JournalDay, type JournalRowCaps, getPlatformServices } from "@plainva/ui";
 import { JournalCaptureSheet } from "./JournalCaptureSheet";
 import { RowActionSheet } from "./RowActionSheet";
 import { SwipeRow } from "./SwipeRow";
 import { useLongPress } from "../lib/useLongPress";
+import { useLeaveGuard } from "../hooks/useLeaveGuard";
 import { journalFailureText, journalFiles, journalHeading, onJournalWrite } from "../services/journalService";
 import { getMobileSettings } from "../services/mobileSettings";
 import { openLink } from "../services/openLink";
@@ -40,7 +41,9 @@ export function TodayJournalSection({ vault, bump, dayKey, onOpenNote, onOpenJou
   const { path, date, entries, refresh } = useJournalDay({ vaultKey: vault.vaultId, dayKey, settings, readTextFile, version: bump });
   const day: JournalDay = useMemo(() => ({ key: dayKey, date, path, entries }), [dayKey, date, path, entries]);
   const [sheet, setSheet] = useState<{ title: string; caps: JournalRowCaps } | null>(null);
-  const [capture, setCapture] = useState(false);
+  // The day the open capture writes into is the one it was opened for: over midnight the screen may follow the
+  // new day, the sheet does not (review of c5, round 1).
+  const [capture, setCapture] = useState<Date | null>(null);
 
   // An own write — from here, the capture sheet or the journal screen — names its note.
   useEffect(() => onJournalWrite((changed) => { if (changed === path) refresh(); }), [path, refresh]);
@@ -50,6 +53,8 @@ export function TodayJournalSection({ vault, bump, dayKey, onOpenNote, onOpenJou
     onOpenNote(target.path);
   }, [onOpenNote]);
   const actions = useJournalActions({ files, heading, failureText: journalFailureText, onChanged: refresh, onShowInNote: showInNote });
+  // A changed entry in its edit goes nowhere without a question, as on the desktop (c5 review, round 3, rule 3).
+  useLeaveGuard("today-journal-edit", journalEditDirty(actions.editing), t("mobile.leaveSheet"));
 
   const loadImage = useCallback((imagePath: string) => loadImageBlob(vault.adapter, imagePath), [vault]);
   const links = useMemo(() => ({
@@ -78,7 +83,7 @@ export function TodayJournalSection({ vault, bump, dayKey, onOpenNote, onOpenJou
         enterSubmits={false}
         links={links}
         loadImage={loadImage}
-        onCapture={() => setCapture(true)}
+        onCapture={() => setCapture(date)}
         onOpenAll={onOpenJournal}
         onOpenEntry={(target, entry) => { if (rowPress.clicked()) showInNote(target, entry); }}
         onMenu={(target, entry) => setSheet({ title: sheetTitle(entry), caps: actions.capsOf(target, entry) })}
@@ -91,11 +96,11 @@ export function TodayJournalSection({ vault, bump, dayKey, onOpenNote, onOpenJou
         })}
       />
       {capture && (
-        <AreaBoundary area="sheet:journalCapture" size="dialog" exit={{ label: t("common.close"), onExit: () => setCapture(false) }}>
+        <AreaBoundary area="sheet:journalCapture" size="dialog" exit={{ label: t("common.close"), onExit: () => setCapture(null) }}>
         <JournalCaptureSheet
-          date={date}
-          onClose={() => setCapture(false)}
-          onSwitchToTask={(text) => { setCapture(false); requestNew("task", text); onOpenTasks?.(); }}
+          date={capture}
+          onClose={() => setCapture(null)}
+          onSwitchToTask={(text) => { setCapture(null); requestNew("task", text); onOpenTasks?.(); }}
           vault={vault}
         />
         </AreaBoundary>

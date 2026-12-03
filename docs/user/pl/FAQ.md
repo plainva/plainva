@@ -1,6 +1,6 @@
 # FAQ i rozwiązywanie problemów
 
-Stan na: 2026-11-26
+Stan na: 2026-12-01
 
 Odpowiedzi na najczęstsze pytania — od zgodności z Obsidian, przez pliki konfliktów, po kopie zapasowe.
 
@@ -133,6 +133,10 @@ Plainva respektuje ustawienie systemowe „ogranicz ruch”. Jeśli brakuje prze
 ### Jak zmienić język?
 
 **Ustawienia → Aplikacja → Wygląd → Język**; na telefonie **Ustawienia → Wygląd → Język**. Plainva mówi w dziesięciu językach: angielskim, niemieckim, hiszpańskim, francuskim, włoskim, japońskim, niderlandzkim, polskim, portugalskim (Brazylia) i chińskim uproszczonym.
+
+### Dlaczego Plainva pokazuje 2:05 PM zamiast 14:05 (lub odwrotnie)?
+
+Godziny podążają za Twoim urządzeniem: jeśli komputer lub telefon używa zegara 24-godzinnego, Plainva pokazuje 14:05 w każdym języku; przy 12 godzinach 2:05 PM. Nazwy dni i miesięcy oraz kolejność w dacie podążają za językiem aplikacji. Zegar zmienisz w ustawieniach daty i godziny systemu; Plainva przejmie go, gdy wrócisz do aplikacji; w Linuksie Plainva podąża za regionem formatu czasu (`LC_TIME`) i widzi zmianę po następnym zalogowaniu — przełącznik 24 godzin zegara na panelu pulpitu nie jest odczytywany. To, co jest zapisywane w notatkach (`HH:mm` we wpisach dziennika i terminach), pozostaje w formacie 24-godzinnym.
 
 ### „Sprawdź aktualizacje” niczego nie znajduje
 

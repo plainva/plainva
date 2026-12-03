@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarCheck, CalendarRange, ChevronLeft, ChevronRight, Sun } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { buildMonthCells, DateJumpPicker, DateJumpPopover, DateJumpTrigger, ICON, isoWeeksForCells, MenuItem, MenuLabel, MenuSurface, startOfMonth, useShowWeekNumbers, useWeekStartDay, WeekNumbersToggle, weekdayShortNames } from "@plainva/ui";
+import { buildMonthCells, DateJumpPicker, DateJumpPopover, DateJumpTrigger, ICON, isoWeeksForCells, MenuItem, MenuLabel, MenuSurface, startOfMonth, useShowWeekNumbers, useWeekStartDay, WeekNumbersToggle, weekdayShortNames, formatDate } from "@plainva/ui";
 import type { PimEventRow } from "@plainva/core";
-import { calendarDay, checkboxJumpTerm, listShownEvents, pendingEventWrites, setPendingSearchJump } from "@plainva/ui";
+import { calendarDay, checkboxJumpTerm, localDayEnd, listShownEvents, pendingEventWrites, setPendingSearchJump } from "@plainva/ui";
 import { useVault } from "../contexts/VaultContext";
 import { bucketEventsByDay, formatTimeRange } from "../services/pim/calendarModel";
 import { compareDueTasks, loadDueTasks, type DueTask } from "../services/pim/taskOverlay";
@@ -62,7 +62,7 @@ export const CalendarWidget: React.FC<CalendarWidgetProps> = ({ onOpenDaily, onO
   const navRef = useRef<HTMLDivElement | null>(null);
   const lang = i18n.language || "en";
 
-  const monthLabel = new Intl.DateTimeFormat(lang, { month: "long", year: "numeric" }).format(viewDate);
+  const monthLabel = formatDate(viewDate, "monthYear", { language: lang });
 
   // Weekday headers rotated to the chosen week start — the shared helper,
   // the same names the date jump picker shows.
@@ -133,7 +133,7 @@ export const CalendarWidget: React.FC<CalendarWidgetProps> = ({ onOpenDaily, onO
     void (async () => {
       try {
         const startTs = cells[0].getTime();
-        const endTs = cells[cells.length - 1].getTime() + 24 * 60 * 60 * 1000;
+        const endTs = localDayEnd(cells[cells.length - 1]);
         // With the events on their way, as the calendar shows them (issue 119).
         const [evs, cals] = await Promise.all([listShownEvents(pimRuntime.cache, startTs, endTs), pimRuntime.cache.listCalendars()]);
         if (!alive) return;
@@ -214,7 +214,7 @@ export const CalendarWidget: React.FC<CalendarWidgetProps> = ({ onOpenDaily, onO
           setMenu({ dayKey, at: { x: e.clientX, y: e.clientY } });
         }}
         aria-current={isActive ? "date" : undefined}
-        data-tip={new Intl.DateTimeFormat(lang, { dateStyle: "full" }).format(d)}
+        data-tip={formatDate(d, "full", { language: lang })}
         data-testid={`sidecal-day-${dayKey}`}
         className="pv-rowhover"
         style={{
@@ -259,7 +259,7 @@ export const CalendarWidget: React.FC<CalendarWidgetProps> = ({ onOpenDaily, onO
   const menuEvents = menu ? eventsByDay.get(menu.dayKey) ?? [] : [];
   const menuTasks = menu ? tasksByDay.get(menu.dayKey) ?? [] : [];
 
-  const weekLabel = new Intl.DateTimeFormat(lang, { month: "long", year: "numeric" }).format(cells[0] ?? viewDate);
+  const weekLabel = formatDate(cells[0] ?? viewDate, "monthYear", { language: lang });
 
   return (
     <div style={{ position: "relative", padding: "0.75rem", borderBottom: "1px solid var(--border-color-light)", flexShrink: 0 }}>
@@ -331,7 +331,7 @@ export const CalendarWidget: React.FC<CalendarWidgetProps> = ({ onOpenDaily, onO
       {menu && (
         <MenuSurface open onClose={() => setMenu(null)} at={menu.at} ariaLabel={t("rightPanel.calendar", { defaultValue: "Kalender" })}>
           <MenuLabel>
-            {new Intl.DateTimeFormat(lang, { weekday: "long", day: "numeric", month: "long" }).format(dateOfKey(menu.dayKey))}
+            {formatDate(dateOfKey(menu.dayKey), "weekdayDayMonthLong", { language: lang })}
           </MenuLabel>
           <MenuItem
             icon={<CalendarRange size={ICON.ui} />}

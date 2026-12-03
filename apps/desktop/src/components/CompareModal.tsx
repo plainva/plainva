@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { reportingTo } from "@plainva/ui";
+import { reportingTo, formatDate, formatTime, formatDateTime } from "@plainva/ui";
 import { useTranslation } from "react-i18next";
 import { RotateCcw, Copy, ExternalLink } from "lucide-react";
 import { comparisonPath } from "../services/comparisonWindow";
@@ -313,10 +313,10 @@ export const CompareModal: React.FC<{
     [currentText, rightText]
   );
 
-  const dayLabel = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: "full" }), [i18n.language]);
-  const timeLabel = useMemo(() => new Intl.DateTimeFormat(i18n.language, { timeStyle: "medium" }), [i18n.language]);
-  const whenLabel = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }), [i18n.language]);
-  const when = (ts: number | Date | null) => (ts === null ? "—" : whenLabel.format(ts));
+  // Versions of one minute stand apart by their seconds (a save and a keep), so the list's clock carries them.
+  const dayLabel = useMemo(() => ({ format: (at: Date) => formatDate(at, "full", { language: i18n.language }) }), [i18n.language]);
+  const timeLabel = useMemo(() => ({ format: (at: Date) => formatTime(at, { language: i18n.language, seconds: true }) }), [i18n.language]);
+  const when = (ts: number | Date | null) => (ts === null ? "—" : formatDateTime(ts, { language: i18n.language }));
 
   const grouped = useMemo(() => {
     const groups: { day: string; items: FileVersion[] }[] = [];

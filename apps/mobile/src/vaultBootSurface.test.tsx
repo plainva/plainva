@@ -38,10 +38,21 @@ vi.mock("./services/vaultRegistry", () => ({
   listVaults: async () => boot.vaults,
 }));
 vi.mock("./services/conflictState", () => ({ bindConflictStore: vi.fn() }));
-vi.mock("./services/syncService", () => ({ startSyncIfConfigured: vi.fn(async () => {}) }));
-vi.mock("./services/pim/pimService", () => ({ startPim: vi.fn(async () => {}), stopPim: vi.fn(), restartPimAfterImport: vi.fn(async () => {}) }));
+vi.mock("./services/syncService", () => ({ startSyncIfConfigured: vi.fn(async () => {}), startSyncAfterBoot: vi.fn(async () => {}) }));
+const pimBoot = vi.hoisted(() => ({ notComing: vi.fn(), startPim: vi.fn(async (_v: unknown) => {}) }));
+vi.mock("./services/pim/pimService", () => ({ startPim: pimBoot.startPim, stopPim: vi.fn(), restartPimAfterImport: vi.fn(async () => {}) }));
 // The boot asks the light runtime what a running calendar is; the service itself loads after the first picture (performance plan L5).
-vi.mock("./services/pim/pimRuntime", () => ({ stopPim: vi.fn(), leavePimVault: vi.fn(), isPimRuntimeReady: () => false }));
+vi.mock("./services/pim/pimRuntime", () => ({ stopPim: vi.fn(), leavePimVault: vi.fn(), isPimRuntimeReady: () => false, pimRuntimeNotComing: pimBoot.notComing }));
+// A boot module that does not load (the calendar's part): `refuse` makes `loadPart` fail for the boot's chunks.
+const loads = vi.hoisted(() => ({ refuse: false }));
+vi.mock("@plainva/ui/partLoad", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@plainva/ui/partLoad")>();
+  return {
+    ...actual,
+    loadPart: <T,>(load: () => Promise<T>) =>
+      loads.refuse && /pimService|syncService/.test(load.toString()) ? Promise.reject(new actual.PartLoadError("failed", new TypeError("Failed to fetch dynamically imported module"))) : actual.loadPart(load),
+  };
+});
 vi.mock("./services/pim/pimOAuth", () => ({ resumePimOAuthResult: vi.fn(async () => {}) }));
 vi.mock("./services/mail/mailRuntime", () => ({ startMobileMail: vi.fn(), stopMobileMail: vi.fn() }));
 vi.mock("./services/endpointConfirmationSettle", () => ({ settleVaultEndpointConfirmations: vi.fn(async () => {}) }));
@@ -64,6 +75,10 @@ let root: Root;
 
 beforeEach(() => {
   boot.switchVault.mockClear();
+  pimBoot.notComing.mockClear();
+  pimBoot.startPim.mockReset();
+  loads.refuse = false;
+  pimBoot.startPim.mockImplementation(async () => {});
   boot.previous = null;
   boot.vaults = [
     { id: "local", name: "" },
@@ -157,5 +172,59 @@ describe("the shell without a vault", () => {
     expect(app).toMatch(/if \(!vault\) return <VaultBootSurface boot=\{boot\} \/>;/);
     expect(app).not.toMatch(/return <div className="m-app" \/>/);
     expect(app).toMatch(/const \{ vault, boot \} = useVaultBoot\(/);
+  });
+});
+
+/**
+ * The boot tells the calendar's runtime when it will not come for the open vault (review c1-2, rule 1): only while it
+ * is awaited do the appointment reminders stand through a run without the calendar's cache.
+ */
+describe("the boot and the awaited calendar runtime", () => {
+  const vault = (db: unknown) => ({ vaultId: "folder-1", db, adapter: {}, queryService: null });
+  const settleLong = async () => { for (let i = 0; i < 40; i++) await act(async () => { await new Promise((r) => setTimeout(r, 25)); }); };
+
+  it("a vault that did not open: the runtime is not coming", async () => {
+    expect.hasAssertions();
+    boot.next = () => Promise.reject(new Error("no"));
+    await act(async () => root.render(<Shell />));
+    await settle();
+    expect(pimBoot.notComing).toHaveBeenCalled();
+  });
+
+  it("a vault without an index: the runtime is not coming", async () => {
+    expect.hasAssertions();
+    boot.next = async () => vault(null);
+    await act(async () => root.render(<Shell />));
+    await settle();
+    expect(pimBoot.notComing).toHaveBeenCalled();
+  });
+
+  it("a vault with an index whose calendar starts: still awaited until the runtime is up", async () => {
+    expect.hasAssertions();
+    boot.next = async () => vault({});
+    await act(async () => root.render(<Shell />));
+    await settleLong();
+    expect(pimBoot.startPim).toHaveBeenCalled();
+    expect(pimBoot.notComing).not.toHaveBeenCalled();
+  });
+
+  it("the calendar's part did not load: the runtime is not coming", async () => {
+    expect.hasAssertions();
+    loads.refuse = true;
+    boot.next = async () => vault({});
+    await act(async () => root.render(<Shell />));
+    await settleLong();
+    expect(pimBoot.startPim).not.toHaveBeenCalled();
+    expect(pimBoot.notComing).toHaveBeenCalled();
+  });
+
+  it("a calendar start that failed: the runtime is not coming", async () => {
+    expect.hasAssertions();
+    pimBoot.startPim.mockImplementation(async () => { throw new Error("start failed"); });
+    boot.next = async () => vault({});
+    await act(async () => root.render(<Shell />));
+    await settleLong();
+    expect(pimBoot.startPim).toHaveBeenCalled();
+    expect(pimBoot.notComing).toHaveBeenCalled();
   });
 });

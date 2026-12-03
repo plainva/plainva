@@ -21,6 +21,7 @@ import {
   TextInput,
   EVENT_COLOR_PALETTE,
   capitalize,
+  formatDate,
 } from "@plainva/ui";
 import { sameStoredValue, type PimEventDraft, type PimEventRow, type PimRecurrenceFreq } from "@plainva/core";
 import { SheetGrip } from "./SheetGrip";
@@ -282,7 +283,7 @@ export function EventEditSheet({
                     }
                     selected={form.repeatByWeekday.includes(code)}
                   >
-                    {new Intl.DateTimeFormat(i18n.language, { weekday: "short" }).format(new Date(2024, 0, 1 + idx))}
+                    {formatDate(new Date(2024, 0, 1 + idx), "weekday", { language: i18n.language })}
                   </Chip>
                 ))}
               </div>

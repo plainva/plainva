@@ -1228,24 +1228,42 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-10-29",
   },
   {
-    id: "today-day-view",
-    title: "Today: one screen for a day - its daily note, appointments, due tasks, journal and the notes edited on it",
+    id: "today-desktop-m10-form",
+    title: "Today: how the day is drawn — the desktop after mockup M10, the phone as its screen",
+    area: "platform",
+    kind: "decision",
+    desktop: "partial",
+    desktopReason:
+      "Mockup M10, Maintainer 1.12.2026 (\"build after the mockup\"): the desktop's Today " +
+      "is two columns of flat dense lines (DayLine) without cards, counters, the row " +
+      "\"All tasks for today\", the fold \"Done (n)\" and the link \"All days\"; the " +
+      "journal reads the day as it went (oldest entry on top) with the capture line " +
+      "embedded under it, the daily note is one quiet line, the edited notes one line " +
+      "of names, a task's date is changed from its menu, and Due lists what is due on " +
+      "the day before what is late. The phone keeps its screen of cards (newest entry " +
+      "on top, the pen opening the capture sheet, the date chip opening the due sheet, " +
+      "what is late first) - the same day from the same blocks (dayOverview.ts).",
+    mobile: "yes",
+    verified: "2026-12-01",
+  },
+  {
+    id: "today-task-row-planner-actions",
+    title: "Today: a due task's menu also moves it into the database, sets its repeat and blocks time for it",
     area: "platform",
     kind: "gap",
     desktop: "partial",
     desktopReason:
-      "The phone's Today screen puts a day together on one surface: the day strip, the " +
-      "daily note card, the day's appointments and what is due in one order " +
-      "(buildDayAgenda, dueTasksForDay), the journal of the day and the notes edited " +
-      "on it. The desktop has each part elsewhere - the daily note from the sidebar " +
-      "calendar and the ribbon, the appointments in the calendar's Day and Agenda views, " +
-      "what is due in the task view's Today list, the journal in its sidebar section - " +
-      "but no surface that shows them together, and no list of the notes edited on a " +
-      "day. Found in the bug-clearing round (2026-11-01) as an asymmetry nobody had " +
-      "written down. Meant to close with a desktop Today view built from the same " +
-      "shared blocks; listed in the maintainer's open-items plan (Sammelplan § 3.171 Nr. 6).",
+      "The desktop's Today view (plan C5) builds a task row's menu from the shared " +
+      "plannerRowCaps and taskRowActions and carries out tick, due date, priority and " +
+      "state itself. Move into the database, repeat and block time stay in the task " +
+      "view: there they hang on its own state (the full checkbox record, the provider " +
+      "lists, the writable calendars, the repeat and time-block dialogs), and a second " +
+      "copy in the Today view would drift from it. The phone's Today screen has all " +
+      "seven through useTaskRowActions. Deferred to lifting the task view's ways into " +
+      "the shared code both views take them from (Sammelplan § 3.190 Nr. 1); a second " +
+      "copy in the Today view is no way.",
     mobile: "yes",
-    verified: "2026-11-02",
+    verified: "2026-12-01",
   },
   {
     id: "window-bounds-restore",

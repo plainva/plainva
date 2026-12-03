@@ -19,6 +19,12 @@
 #     there are no output lines to show. Then it is stopped and the
 #     installer's own uninstaller removes it again.
 #
+# Cleaning up never decides the result (as in check-package-entry.sh): after
+# the verdict the app and every process it started (WebView2's among them)
+# are ended and waited for, a bounded time; a process that is already gone, a
+# process that outlives the wait or an uninstaller that fails is a warning in
+# the log, and the exit status stays that of the checks.
+#
 # Not installed: the MSI. It installs per machine (administrator rights, a
 # change to the runner that outlives the step); it is read only, and the
 # start on Windows is the NSIS one.
@@ -151,9 +157,39 @@ try {
     }
   }
 } finally {
-  Get-Ours | Stop-Process -Force
-  Start-Sleep -Seconds 2
-  if (Test-Path $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait | Out-Null }
+  # The app's processes and all their descendants, read once (a child that
+  # loses its parent stays in the list); ended, then waited for.
+  $tree = [System.Collections.Generic.List[int]]::new()
+  try {
+    $all = @(Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId, ParentProcessId)
+    $queue = [System.Collections.Generic.Queue[int]]::new()
+    foreach ($p in @(Get-Ours)) { $queue.Enqueue($p.Id) }
+    while ($queue.Count) {
+      $id = $queue.Dequeue()
+      if ($tree.Contains($id)) { continue }
+      $tree.Add($id)
+      foreach ($child in $all) { if ($child.ParentProcessId -eq $id) { $queue.Enqueue([int]$child.ProcessId) } }
+    }
+  } catch {
+    Write-Host "::warning::could not read the processes of the start: $($_.Exception.Message) (the result stands)"
+    foreach ($p in @(Get-Ours)) { $tree.Add($p.Id) }
+  }
+  foreach ($id in $tree) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+  $endWait = if ($env:PLAINVA_END_WAIT) { [int]$env:PLAINVA_END_WAIT } else { 10 }
+  $deadline = (Get-Date).AddSeconds($endWait)
+  while ((Get-Date) -lt $deadline -and @($tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue }).Count) {
+    Start-Sleep -Milliseconds 200
+  }
+  $left = @($tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+  if ($left.Count) { Write-Host "::warning::processes of the start still run after the wait: $($left -join ' ') (the result stands)" }
+  try {
+    if (Test-Path $uninstaller) {
+      $u = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+      if ($u.ExitCode -ne 0) { Write-Host "::warning::the uninstaller exited $($u.ExitCode) (the result stands)" }
+    }
+  } catch {
+    Write-Host "::warning::the uninstaller could not run: $($_.Exception.Message) (the result stands)"
+  }
 }
 
 if ($problems.Count) {

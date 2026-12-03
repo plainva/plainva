@@ -1,5 +1,5 @@
 import { Preferences } from "@capacitor/preferences";
-import { buildWidgetSnapshot, calendarDay, noteTaskTick, parseWidgetSnapshot, serializeWidgetSnapshot, toast, usableWidgetActions, WIDGET_SNAPSHOT_DAYS, type PlannerRow, type WidgetEventInput, type WidgetLabels, type WidgetRowRef } from "@plainva/ui";
+import { addLocalDays, buildWidgetSnapshot, calendarDay, noteTaskTick, parseWidgetSnapshot, serializeWidgetSnapshot, toast, usableWidgetActions, WIDGET_SNAPSHOT_DAYS, type PlannerRow, type WidgetEventInput, type WidgetLabels, type WidgetRowRef } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { clearWidgetActions, clearWidgetSnapshot, readWidgetActions, readWidgetSnapshot, widgetsAvailable, writeWidgetSnapshot } from "../platform/widgetBridge";
 import { getMobileSettings } from "./mobileSettings";
@@ -86,7 +86,7 @@ async function taskRows(): Promise<PlannerRow[]> {
 async function eventRows(now: Date): Promise<WidgetEventInput[]> {
   try {
     const from = now.getTime();
-    const to = from + (WIDGET_SNAPSHOT_DAYS + 1) * 86_400_000;
+    const to = addLocalDays(now, WIDGET_SNAPSHOT_DAYS + 1).getTime();
     // The calendar's service loads with the first widget that asks for appointments (performance plan L5).
     const { listPimEvents } = await loadPart(() => import("./pim/pimService"));
     return (await listPimEvents(from, to)).map((event) => {

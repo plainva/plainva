@@ -61,7 +61,7 @@ test("the due sheet writes a time after a checkbox's date and offers its reminde
     await sheet.getByTestId("task-due-time-done").click();
 
     await expect.poll(() => readNote(page, "vault/Haushalt.md")).toBe(NOTE.replace("📅 2026-09-19", "📅 2026-09-19 14:30"));
-    await expect(row).toContainText("02:30 PM");
+    await expect(row).toContainText("14:30");
 
     // Switched off again, the time goes and the line is as it was.
     await row.getByTestId("task-planner-due").click();

@@ -1,6 +1,6 @@
 # Databases (.base)
 
-Last reviewed: 2026-11-05
+Last reviewed: 2026-12-03
 
 With `.base` files you turn notes into databases: tables, boards, calendars — with filters, typed properties and relations between databases. The concept resembles Notion databases, with one decisive difference: **the data does not live in the database, it lives in your notes.**
 
@@ -205,7 +205,7 @@ While it runs you see progress ("7 of 24") and can cancel it — what was alread
 When you delete something other entries hang off, Plainva shows an overview instead of a bare yes/no question:
 
 - **Element with assigned elements** (e.g. a project that tasks point at via a relation): the dialog lists the assigned elements — including their own sub-elements — grouped by their source database, asking **Also delete assigned elements**. **Shared** elements (also assigned to another element) are excluded by default and carry a badge like "also 'Q3 campaign'".
-- **Deleting a whole database**: when you delete a `.base`, the dialog asks whether **all elements** of the database should go too (**Also delete all elements**). Elements that are also rows of *another* database are excluded by default. Folder overviews (`index.md`) and attachments always stay.
+- **Deleting a whole database**: when you delete a `.base`, the dialog asks whether **all elements** of the database should go too (**Also delete all elements**). It is checked in advance only when the database's source narrows the vault to a folder or a tag and Plainva applies every condition of that source; otherwise the box starts unchecked, and without your checkmark only the database file is deleted. Elements that are also rows of *another* database are excluded by default. Folder overviews (`index.md`) and attachments always stay.
 - **Linked databases**: every database linked via a relation gets its own clearly named card with two steps — first the **assigned** elements only, optionally the **whole** database (file plus every element). Both steps default to **off**: nothing from a linked database is deleted without your explicit checkmark.
 
 **Show elements** opens a per-group list with a checkbox per element, so you can keep individual elements. The red button counts live ("Delete 15 files"). **Clean up references** (on by default) removes references to deleted items from the properties of the remaining notes; body links stay untouched. Past the familiar large-deletion threshold the second safety prompt appears as well, and with sync active the deletion also reaches the cloud. Every deleted file keeps a version snapshot — recoverable via **Restore deleted files**. If the database configured as the **Default task database** is deleted, Plainva resets that setting and removes template assignments; tasks at Google/Microsoft remain untouched. On the phone the same overview appears as a sheet with group checkmarks and a counter (without per-element opt-out).

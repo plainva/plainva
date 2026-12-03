@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { emptyKeptList, keptListFailed, keptListLoaded, keptListLoading, keptListMap, keptListRows } from "@plainva/ui";
+import { code } from "@plainva/ui/testing/sourceFacts";
 
 /**
  * Finding 2026-09-20 (plan A6): the "From notes" box of the tasks view flickered
@@ -48,16 +47,13 @@ describe("kept list", () => {
 describe("the task views keep their rows", () => {
   // The pattern that flickered: a loading flag raised on every reload, and a
   // list that draws nothing while it is up. Both shells, guarded at the source.
-  const files = [
-    join(__dirname, "components/tasks/TasksView.tsx"),
-    join(__dirname, "../../mobile/src/screens/TasksScreen.tsx"),
-  ];
+  const files = ["apps/desktop/src/components/tasks/TasksView.tsx", "apps/mobile/src/screens/TasksScreen.tsx"];
   for (const file of files) {
-    it(`${file.split(/[\\/]/).slice(-1)[0]} never raises a loading flag for a reload`, () => {
-      const source = readFileSync(file, "utf8");
-      expect(source).not.toMatch(/setLoading\(true\)/);
-      expect(source).toMatch(/keptListLoaded\(/);
-      expect(source).toMatch(/keptListFailed\(/);
+    it(`${file.split("/").slice(-1)[0]} never raises a loading flag for a reload`, () => {
+      const f = code(file);
+      expect(f.callsOf(/(^|\.)setLoading$/).filter((c) => c.argsMatch("true")).map((c) => c.where), `${file} raises no loading flag: a reload keeps the rows on screen`).toEqual([]);
+      expect(f.calls("keptListLoaded"), `${file} settles a load through keptListLoaded — ${f.where}`).toBe(true);
+      expect(f.calls("keptListFailed"), `${file} settles a failed load through keptListFailed — ${f.where}`).toBe(true);
     });
   }
 });

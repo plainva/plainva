@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Banner, Button, ConflictHistory, FileComparisonDetails, comparesAsText, conflictCopyStamp, settleWithNet, toast, versionCopyPath, reportBackground } from "@plainva/ui";
+import { Banner, Button, ConflictHistory, FileComparisonDetails, comparesAsText, conflictCopyStamp, settleWithNet, toast, versionCopyPath, reportBackground, formatDateTime } from "@plainva/ui";
 import { assertComparisonUnchanged, classifyTaskNotes, displacedTaskPath, isNotTextFileError, seeConflictCopy, separateTaskConflict, settleConflictCopy, settleConflictText, type ConflictCopySight } from "@plainva/core";
 import { getVaultEntry } from "../services/vaultRegistry";
 import { CompareVersions } from "./CompareVersions";
@@ -119,7 +119,7 @@ export function ConflictCompareSheet({
     };
   }, [vault, conflictPath, originalPath, namedText, revision, i18n]);
 
-  const whenLabel = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }), [i18n.language]);
+  const whenLabel = useMemo(() => ({ format: (at: Date | number) => formatDateTime(at, { language: i18n.language }) }), [i18n.language]);
   const stamp = useMemo(() => conflictCopyStamp(conflictPath), [conflictPath]);
   const when = (d: number | Date | null) => (d === null ? "—" : whenLabel.format(d));
 
