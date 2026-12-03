@@ -101,7 +101,8 @@ export function pageTaskConversation(task: PageTask, id: string, at: string): Co
 }
 
 function oneLine(text: string, max: number): string {
-  return stripInvisible(text).text.replace(/\s+/g, " ").trim().slice(0, max).trim();
+  // A control character (BEL, ESC, …) is no text a model should get; it stands as a space (B7, review B7-15).
+  return stripInvisible(text).text.replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, max).trim();
 }
 
 /** Free text from a page's reader: one line, no invisible characters, and no address that could be followed. */

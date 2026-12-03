@@ -71,6 +71,7 @@ test("every word the assistant can read of a mail's head and plain text stands s
     const judged: Judged[] = [];
     const shownOtherwise: string[] = [];
     const outOfReach: string[] = [];
+    const runsPast: string[] = [];
     for (const [n, mail] of FIELD_CASES.entries()) {
       const judge = async (field: string, selector: string, nth: number, raw: string, lines: boolean, reader: boolean) => {
         const out = await page.evaluate(
@@ -103,6 +104,13 @@ test("every word the assistant can read of a mail's head and plain text stands s
         return box.height > 0 && box.top < window.innerHeight && box.bottom > 0;
       });
       if (!inView) outOfReach.push(mail.id);
+      // (review B7-15, N-1) A name stands whole within the screen's width, wrapped as on the desktop: none runs past
+      // the right edge, so none needs a sideways scroll to be read.
+      const past = await page.evaluate((n) => {
+        const names = [...document.querySelectorAll(".m-mailmeta p"), document.querySelectorAll(".m-maillist .m-linestack")[n]];
+        return names.filter((el): el is Element => !!el && (el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > window.innerWidth + 1)).map((el) => el.className);
+      }, n);
+      for (const name of past) runsPast.push(`${mail.id} · ${name}`);
       // The whole subject: the title bar cuts it, the sheet of the message's actions shows it, one touch away.
       await page.getByTestId("mail-message-menu").click();
       if ((await judge("subject", ".m-sheet-title", 0, mail.subject, false, true)) !== mail.subject) shownOtherwise.push(`${mail.id} · subject`);
@@ -118,7 +126,7 @@ test("every word the assistant can read of a mail's head and plain text stands s
       .filter((j) => j.model.inOrder && (!j.screen.inOrder || (j.reader && !j.screen.visible)))
       .map((j) => `${j.mail} · ${j.field}: "${j.word}" — model ${j.model.screen.join(" / ")}, screen ${j.screen.screen.join(" / ") || "nothing"}${j.screen.visible ? "" : " (not all in view)"}`);
     test.info().annotations.push({ type: "judged", description: `${judged.length} words in ${FIELD_CASES.length} mails, ${FIELD_CASES.filter((m) => m.steered).length} of them from the wrong side` });
-    expect({ shownOtherwise, otherwise, outOfReach }).toEqual({ shownOtherwise: [], otherwise: [], outOfReach: [] });
+    expect({ shownOtherwise, otherwise, outOfReach, runsPast }).toEqual({ shownOtherwise: [], otherwise: [], outOfReach: [], runsPast: [] });
   } finally {
     await sql.close();
   }

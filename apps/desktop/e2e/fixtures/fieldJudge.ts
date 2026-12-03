@@ -27,22 +27,27 @@ export function fieldWordsRead(root: Element, words: readonly string[]): FieldWo
   const reading = (window as unknown as { __personReading: { personOrder: <G extends { ch: string }>(line: readonly G[], rtl: boolean) => G[]; wordReadRightToLeft: (chars: readonly string[], paragraphRtl: boolean) => boolean } }).__personReading;
   const doc = root.ownerDocument;
   const view = doc.defaultView!;
-  // The part of the page an element's text can be seen in: inside every box above it that clips and cannot be scrolled,
-  // up to the first that scrolls — what lies in a box that scrolls is brought into view with one touch.
-  const clips = new Map<Element, DOMRect[]>();
-  const clipOf = (element: Element | null): DOMRect[] => {
-    if (!element) return [];
-    const known = clips.get(element);
-    if (known) return known;
+  // The part of the page an element's text can be seen in, axis by axis: inside every box above it that clips that
+  // axis; a box that scrolls an axis brings what lies along it into view with one touch, so it clips that axis no more
+  // above it (review B7-15: the phone's reader scrolls down, but cuts what runs past its right edge). The window's
+  // width clips too: nothing reaches past it but by a scroll the page has not got.
+  type Clip = { left: number; right: number; top: number; bottom: number };
+  const clips = new Map<Element, Record<string, Clip[]>>();
+  const clipOf = (element: Element | null, freeX = false, freeY = false): Clip[] => {
+    if (!element) return freeX ? [] : [{ left: 0, right: view.innerWidth, top: -Infinity, bottom: Infinity }];
+    const key = `${freeX ? 1 : 0}${freeY ? 1 : 0}`;
+    const cached = clips.get(element);
+    if (cached?.[key]) return cached[key]!;
     const style = view.getComputedStyle(element);
-    const overflows = [style.overflowX, style.overflowY];
-    if (overflows.some((o) => o === "auto" || o === "scroll")) {
-      clips.set(element, []);
-      return [];
-    }
-    const own = overflows.some((o) => o === "hidden" || o === "clip") ? [element.getBoundingClientRect()] : [];
-    const all = [...own, ...clipOf(element.parentElement)];
-    clips.set(element, all);
+    const scrolls = (o: string) => o === "auto" || o === "scroll";
+    const cuts = (o: string) => o === "hidden" || o === "clip";
+    const box = element.getBoundingClientRect();
+    const own: Clip[] = [];
+    const cutX = !freeX && cuts(style.overflowX);
+    const cutY = !freeY && cuts(style.overflowY);
+    if (cutX || cutY) own.push({ left: cutX ? box.left : -Infinity, right: cutX ? box.right : Infinity, top: cutY ? box.top : -Infinity, bottom: cutY ? box.bottom : Infinity });
+    const all = [...own, ...clipOf(element.parentElement, freeX || scrolls(style.overflowX), freeY || scrolls(style.overflowY))];
+    clips.set(element, { ...cached, [key]: all });
     return all;
   };
   const glyphs: Glyph[] = [];

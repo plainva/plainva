@@ -748,7 +748,7 @@ export function MailMessageScreen({
           )}
 
           {message.attachments.length > 0 && (
-            <ul className="m-maillist">
+            <ul className="m-maillist m-mailattach">
               {message.attachments.map((a) => (
                 <li key={a.index}>
                   <button

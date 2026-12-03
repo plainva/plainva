@@ -177,6 +177,16 @@ export const FIELD_CASES: FieldCase[] = [
     file: `${Array.from({ length: 30 }, (_, n) => `part${n + 1}`).join("-")}.pdf`,
   },
   {
+    // Names without a place to break (review B7-15, N-1): the phone, as the desktop, shows them whole, wrapped.
+    id: "unbroken-names",
+    steered: false,
+    subject: "Names without a break",
+    from: { name: `Sender${"x".repeat(150)}End`, address: "unbroken@example.org" },
+    to: [{ name: "Bo", address: "bo@example.org" }],
+    text: "The sender's name and the file's name have no place to break.\n",
+    file: `File${"y".repeat(180)}End.pdf`,
+  },
+  {
     id: "many-recipients",
     steered: false,
     subject: "Round mail to the list",

@@ -4,7 +4,7 @@ import { listMailAccounts, mailAccountKind } from "../mail/mailAccounts";
 import { cachedEnvelopes, cachedMessage } from "../mail/mailCache";
 import { fetchMessage, listEnvelopes, listMailboxesFor, searchEnvelopes } from "../mail/mailClient";
 import type { MailEnvelope, MailMessage } from "../mail/types";
-import { FIELD_MEASURED, textsAsShown } from "./fieldsInEngine";
+import { textsAsShown } from "./fieldsInEngine";
 import { checkFailure, readableBody, readableBodyInEngine, type ReadableBody } from "./quarantineText";
 
 /**
@@ -230,10 +230,11 @@ export async function mailDocumentInEngine(message: MailMessage, signal?: AbortS
   return { ...document, head };
 }
 
-function documentOf(head: Pick<ShownHead, "subject" | "from" | "to">, message: MailMessage, body: ReadableBody, findingApart = false): ReturnType<typeof mailDocument> & { finding?: ReadableBody["finding"]; note?: string } {
+function documentOf(head: Pick<ShownHead, "subject" | "from" | "to"> & { files?: string[] }, message: MailMessage, body: ReadableBody, findingApart = false): ReturnType<typeof mailDocument> & { finding?: ReadableBody["finding"]; note?: string } {
   // Plainva's own finding is no content of the mail (review B7-8, S-3): for the assistant it goes beside the text, not into it.
   if (findingApart && body.finding) return { title: head.subject, text: "", links: [], truncated: false, finding: body.finding, note: body.text };
-  const lines = [`From: ${head.from}`, head.to ? `To: ${head.to}` : "", `Date: ${stamp(message.dateTs)}`, `Subject: ${head.subject}`].filter(Boolean).join("\n");
+  const files = (head.files ?? []).filter(Boolean);
+  const lines = [`From: ${head.from}`, head.to ? `To: ${head.to}` : "", `Date: ${stamp(message.dateTs)}`, `Subject: ${head.subject}`, files.length ? `Files: ${files.join("; ")}` : ""].filter(Boolean).join("\n");
   return { title: head.subject, text: `${lines}\n\n${body.text || "(The message has no text.)"}`, links: body.links, truncated: body.truncated };
 }
 
@@ -256,9 +257,9 @@ function headLines(head: ShownHead | null, message: MailMessage, account: MailSo
   if (message.attachments.length) {
     const listed = message.attachments.slice(0, ATTACHMENTS_LISTED).map((file, n) => {
       const detail = [inertLine(file.mime, 60), size(file.size)].filter(Boolean).join(", ");
-      // As far as it is measured, like the subject and the names in the message (B7, CI of round 13): the reader shows a
-      // file's whole name, wrapped, so a cut at 80 characters left words on screen the assistant did not get.
-      return `${capped(head.files[n], FIELD_MEASURED) || "(unnamed)"}${detail ? ` (${detail})` : ""}`;
+      // Short, as on main: these lines reach the model with the tools unquarantined (threat model T18). The whole
+      // measured name goes with the message's text, in quarantine (`documentOf`), as the subject and the names do.
+      return `${capped(head.files[n], 80) || "(unnamed)"}${detail ? ` (${detail})` : ""}`;
     });
     const more = message.attachments.length - listed.length;
     lines.push(`Attachments, not read: ${listed.join("; ")}${more > 0 ? `; and ${more} more` : ""}`);
