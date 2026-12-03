@@ -288,6 +288,36 @@ describe("shared view edits (R16)", () => {
     expect(cfg.views[0].filters).toBeUndefined();
   });
 
+  it("move the screen to the view before when the active one in the middle goes", () => {
+    expect.hasAssertions();
+    const four = loadBaseConfigText("views:\n  - type: table\n    name: A\n  - type: table\n    name: B\n  - type: table\n    name: C\n  - type: table\n    name: D\n");
+    const edit = removeView(four, 1, 1)!;
+    expect(edit.config.views.map((v) => v.name)).toEqual(["A", "C", "D"]);
+    expect(edit.active).toBe(0);
+  });
+
+  // A stale active index (beyond the views) is kept within them. On main the
+  // desktop's summary handler alone did not clamp: it wrote `- null` and an
+  // extra view; the phone's "delete view" selected a view that is not there.
+  it("write a summary on the shown view, not past the end, with a stale index (desktop)", () => {
+    expect.hasAssertions();
+    const cfg = loadBaseConfigText("views:\n  - type: table\n    name: Ende");
+    const fallback = { type: "table" };
+    const edit = setViewSummary(cfg, activeIn(cfg, 2, fallback), "status", "Unique", { fallback });
+    expect(edit.config.views).toHaveLength(1);
+    expect(edit.config.views[0].summaries).toEqual({ status: "Unique" });
+    expect(edit.text).not.toContain("null");
+    expect(edit.text).toContain("note.status: Unique");
+  });
+
+  it("select a view that is there after a delete with a stale index (phone)", () => {
+    expect.hasAssertions();
+    const two = loadBaseConfigText("views:\n  - type: table\n    name: A\n  - type: table\n    name: B\n");
+    const edit = removeView(two, 5, 5)!;
+    expect(edit.config.views.map((v) => v.name)).toEqual(["A", "B"]);
+    expect(edit.active).toBe(1);
+  });
+
   it("keep the screen on its view when one before it goes", () => {
     expect.hasAssertions();
     const four = loadBaseConfigText("views:\n  - type: table\n    name: A\n  - type: table\n    name: B\n  - type: table\n    name: C\n  - type: table\n    name: D\n");
