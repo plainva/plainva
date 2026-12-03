@@ -51,6 +51,7 @@ Plainva 0.9.1 brings Today to the desktop, starts with about half as much code, 
 - **Touch devices:** hover effects no longer stick after a tap.
 - **Databases:** view names in `.base` files are read the same way on both shells.
 - **Phone, tables (#118):** text selected in a table cell or in other rendered content in reading view can be copied (**Copy**, **Select all**). While editing, Plainva's formatting bar now stands below the selection where there is room, clear of the system's own menu.
+- **Deleting a database:** **Also delete all elements** starts unchecked when the database's source does not narrow the vault to a folder or a tag, or holds a condition Plainva does not apply (Obsidian's `file.inFolder("…")`, for example). Before, deleting such a database offered every note of the vault for deletion, already checked.
 
 ### Maintenance
 
@@ -64,6 +65,7 @@ Plainva 0.9.1 brings Today to the desktop, starts with about half as much code, 
 - **Mail and the AI:** words that are invisible only because other boxes cover them or cut them off can still reach the AI when it reads a mail.
 - **Passwords between devices:** the three cases named in 0.9.0 still apply (a change right before or after a device's secure storage was cleared, an account with a different address per device, a device set back to 0.8.7).
 - As in 0.9.0, an extremely large note can make the app crash on the phone.
+- **Databases from Obsidian:** Plainva does not read `file.inFolder("…")` as a database's source yet (it reads `file.folder == "…"` and `file.hasTag("…")`). A database that names its folder only that way is not narrowed to it and shows every note of the vault.
 
 These are specific corrections and improvements, not an independent security audit.
 
