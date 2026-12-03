@@ -1,6 +1,6 @@
 # L'app mobile
 
-Ultimo aggiornamento: 2026-11-24
+Ultimo aggiornamento: 2026-12-01
 
 Plainva è disponibile anche come app per Android e iOS. Funziona con gli stessi file Markdown, lo stesso formato **OKF** e lo stesso motore di sincronizzazione dell'app desktop — il tuo vault resta identico in entrambi i mondi.
 
@@ -82,6 +82,8 @@ La sezione centrale riunisce ciò che altrimenti si trova su due aree distinte: 
 Un'attività sotto **In scadenza** può fare tutto ciò che può nell'area Attività: tienila premuta per aprire il suo menu — **Apri**, **Completate**, **Sposta nel database**, **Blocca tempo**, **Cambia scadenza**, **Imposta priorità** e il resto — oppure scorrila verso sinistra per le tre più frequenti. Sotto le attività, **Completate (3)** raccoglie ciò che è stato spuntato nel giorno selezionato: una casella secondo la sua data di completamento (`✅`), una voce del database attività secondo il giorno in cui la sua nota è stata modificata l'ultima volta. Un tocco apre e chiude la sezione, e il telefono ricorda come l'hai lasciata; spuntare di nuovo un'attività al suo interno la riporta sotto **In scadenza**.
 
 Proprio sotto la nota giornaliera si trova **Diario**: le voci del giorno selezionato, un campo che scrive esattamente in quel giorno, e **Tutti i giorni**, che apre la schermata del diario con il flusso di tutti i giorni. **＋** offre **Voce di diario** da qualsiasi punto — vedi [Diario](Journal.md).
+
+Il desktop mostra lo stesso giorno in una scheda: [Oggi sul desktop](Journal.md#oggi-sul-desktop).
 
 ## Tag
 

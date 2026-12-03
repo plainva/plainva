@@ -43,7 +43,7 @@ export interface ShellCapabilities {
    * one that gets forgotten is the one that opens a second editor on a file
    * somebody is typing in.
    */
-  routeOpen?: (path: string, openHere: () => void, opts?: { newWindow?: boolean }) => boolean;
+  routeOpen?: (path: string, openHere: () => void, opts?: { newWindow?: boolean; onElsewhere?: () => void }) => boolean;
   /**
    * A run that touches the whole vault (multi-window C2): the index.md sweep,
    * the manual backup.

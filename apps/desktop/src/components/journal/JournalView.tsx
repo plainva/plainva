@@ -7,7 +7,7 @@ import {
   Button, Chip, DateJumpPicker, DateJumpPopover, DateJumpTrigger, EmptyState, GroupCard, ICON, JournalCaptureField, JournalCardWall, JournalDayList, MenuItem, MenuSurface, Row, RowList, Segmented,
   RowActionList, SearchField, buildDailyNotePath, errorText, isJournalFiltered, journalRowActions, journalToday, loadImageBlob, NO_JOURNAL_FILTER, readJournalShape, setPendingSearchJump, toast, writeJournalShape, writeNoteProperty,
   type JournalShape,
-  useJournalActions, useJournalDayKey, useJournalFeed, useWeekStartDay,
+  useDiscardGuard, journalEditDirty, useJournalActions, useJournalDayKey, useJournalFeed, useWeekStartDay,
   type JournalDay, type JournalFeedSettings, type JournalRowCaps, type JournalWriteFailure,
   formatDate,
 } from "@plainva/ui";
@@ -15,7 +15,8 @@ import { useVault } from "../../contexts/VaultContext";
 import { openLink } from "../../services/openLink";
 import { journalFailureKey, readJournalHeading, readJournalMoodProperty, useJournalFiles } from "../../hooks/useJournal";
 import { readDailyNoteConfig } from "../../services/dailyNotes";
-import { JournalCaptureDialog } from "./JournalCaptureDialog";
+import { JournalCaptureDialog, type HandoverOutcome } from "./JournalCaptureDialog";
+import { JOURNAL_TAB_PATH } from "../graph/virtualPaths";
 
 /**
  * The journal as a tab (plan Journal, J5): every day's entries as one stream,
@@ -27,7 +28,7 @@ import { JournalCaptureDialog } from "./JournalCaptureDialog";
 export function JournalView({ onOpenPath, onHandoverTask }: {
   onOpenPath: (path: string, newTab?: boolean) => void;
   /** The capture dialog's kind switch; a window without the tasks view leaves it out. */
-  onHandoverTask?: (text: string) => void;
+  onHandoverTask?: (text: string, outcome?: HandoverOutcome) => void;
 }) {
   const { t, i18n } = useTranslation();
   const { vaultPath, vaultAdapter, queryService, fileTreeVersion, fileTreeVersionPaths } = useVault();
@@ -36,7 +37,8 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
   const weekStart = useWeekStartDay();
   const [settings, setSettings] = useState<JournalFeedSettings | null>(null);
   const [menu, setMenu] = useState<{ at: { x: number; y: number }; caps: JournalRowCaps } | null>(null);
-  const [capturing, setCapturing] = useState(false);
+  // The capture dialog, with the text it opens with: a hand-over the person kept from happening brings it back.
+  const [capturing, setCapturing] = useState<false | { text: string }>(false);
   // Stream or wall - a DEVICE choice, remembered (E4).
   const [shape, setShape] = useState<JournalShape>(readJournalShape);
   const [jumpOpen, setJumpOpen] = useState(false);
@@ -90,6 +92,8 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
     onChanged: refreshPath,
     onShowInNote: showInNote,
   });
+  // An entry being edited in place asks before the tab goes, as the capture dialog does (c5 review, round 2, S-3).
+  useDiscardGuard(journalEditDirty(actions.editing), () => undefined, undefined, { path: JOURNAL_TAB_PATH });
 
   const loadImage = useMemo(() => (vaultAdapter ? (path: string) => loadImageBlob(vaultAdapter, path) : undefined), [vaultAdapter]);
 
@@ -188,7 +192,7 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
           size="sm"
           value={shape}
         />
-        <Button variant="primary" size="sm" icon={<NotebookPen size={ICON.ui} />} onClick={() => setCapturing(true)} data-testid="journal-new-entry">
+        <Button variant="primary" size="sm" icon={<NotebookPen size={ICON.ui} />} onClick={() => setCapturing({ text: "" })} data-testid="journal-new-entry">
           {t("journal.newEntry")}
         </Button>
       </div>
@@ -231,7 +235,7 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
             title={t(filtered ? "journal.emptyFilteredTitle" : "journal.emptyTitle")}
             action={filtered
               ? <Button variant="secondary" onClick={() => { setQuery(""); setFilter(NO_JOURNAL_FILTER); }}>{t("journal.clearFilter")}</Button>
-              : <Button variant="primary" onClick={() => setCapturing(true)}>{t("journal.newEntry")}</Button>}
+              : <Button variant="primary" onClick={() => setCapturing({ text: "" })}>{t("journal.newEntry")}</Button>}
           >
             {filtered ? t("journal.emptyFilteredText") : t("journal.emptyText", { heading })}
           </EmptyState>
@@ -284,8 +288,9 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
 
       {capturing && (
         <JournalCaptureDialog
+          initialText={capturing.text}
           onClose={() => setCapturing(false)}
-          onHandoverTask={onHandoverTask ? (text) => { setCapturing(false); onHandoverTask(text); } : undefined}
+          onHandoverTask={onHandoverTask ? (text) => { setCapturing(false); onHandoverTask(text, { kept: () => setCapturing({ text }) }); } : undefined}
         />
       )}
 

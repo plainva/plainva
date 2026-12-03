@@ -75,7 +75,7 @@ import { mobileDraftCreator, mobileProposals, mobileWriteDeps, type MobileDraftN
 import { mobileScriptKeys } from "./mobileScriptKeys";
 import { requestNoteHistory } from "../noteHistoryRequest";
 import { syncSoon } from "../syncService";
-import { AI_SETTINGS_KEY } from "@plainva/ui";
+import { addLocalDays, AI_SETTINGS_KEY } from "@plainva/ui";
 import { mobileAiLoader } from "./mobileAiLoader";
 import { AI_PICK_EVENT, AI_SHEET_EVENT, aiSheetNote, openAiSheet, setAiSheetNote, type AiNotePick } from "./mobileAiPorts";
 import { loadPart } from "@plainva/ui/partLoad";
@@ -472,7 +472,7 @@ export function useMobileAi(vault: MobileVault | null, paletteNote: () => string
         const text = path ? ((await note(path))?.text ?? null) : null;
         const settings = getMobileSettings();
         const dailyPath = dailyNotePathFor(journalToday(now), { folder: settings.dailyFolder, format: settings.dailyFormat });
-        const [tasks, upcoming, dailyExists] = await Promise.all([taskRows(run ? situationReach((path) => vaultPolicy.policyOf(path), run) : undefined), events(now, new Date(now.getTime() + 2 * 86_400_000)), vault.files.exists(dailyPath).catch(() => false)]);
+        const [tasks, upcoming, dailyExists] = await Promise.all([taskRows(run ? situationReach((path) => vaultPolicy.policyOf(path), run) : undefined), events(now, addLocalDays(now, 2)), vault.files.exists(dailyPath).catch(() => false)]);
         return situationFrom({
           now,
           active: path ? { path, kind: "note", text } : null,

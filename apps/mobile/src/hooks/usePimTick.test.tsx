@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import ts from "typescript";
+import { code, valueOf, type Facts } from "@plainva/ui/testing/sourceFacts";
 import { PendingEventWrites } from "@plainva/ui";
 import { usePimTick } from "./usePimTick";
 import { announceStoreChanges, onPimChanged, PIM_CHANGED } from "../services/pim/pimChanged";
@@ -77,11 +77,26 @@ describe("the phone reloads its appointments on a change (issue 119)", () => {
 
   it("both screens load their appointments with the tick, and the runtime announces the writes on their way", () => {
     expect.hasAssertions();
-    const read = (path: string) => readFileSync(join(__dirname, "..", path), "utf8");
-    expect(read("screens/TodayScreen.tsx")).toContain("const pimTick = usePimTick();");
-    expect(read("screens/TodayScreen.tsx")).toContain("[selectedIso, bump, pimTick, i18nInstance.language, hourCycle]");
-    expect(read("screens/base/BaseScreen.tsx")).toContain("const pimTick = usePimTick();");
-    expect(read("screens/base/BaseScreen.tsx")).toContain("[showEvents, calMonth, pimTick]");
-    expect(read("services/pim/pimService.ts")).toContain("announceStoreChanges(pendingEventWrites, window);");
+    // Each screen takes the tick from the hook, and EVERY effect that loads
+    // appointments (asked by what it calls, not by where it stands) depends on it.
+    for (const file of ["apps/mobile/src/screens/TodayScreen.tsx", "apps/mobile/src/screens/base/BaseScreen.tsx"]) {
+      const f = code(file);
+      const ticks = f.bindings("usePimTick");
+      expect(ticks.length, `${file} takes the tick from usePimTick — ${f.where}`).toBe(1);
+      const loaders = effectsCalling(f, "listShownPimEvents");
+      expect(loaders.length, `${file} loads appointments in an effect — ${f.where}`).toBeGreaterThan(0);
+      for (const { deps, where } of loaders) expect(deps, `the effect that loads appointments depends on the tick (${ticks[0]}) — ${where}`).toContain(ticks[0]);
+    }
+    const service = code("apps/mobile/src/services/pim/pimService.ts");
+    const announce = service.callsOf("announceStoreChanges").filter((c) => c.argsMatch("pendingEventWrites"));
+    expect(announce.length, `the runtime announces the writes on their way: announceStoreChanges(pendingEventWrites, …) — ${service.where}`).toBeGreaterThan(0);
   });
 });
+
+/** Every effect whose callback calls `loader`, with the names in its dependency list. */
+function effectsCalling(f: Facts, loader: string): Array<{ deps: string[]; where: string }> {
+  return f
+    .callsOf(/(^|\.)useEffect$/)
+    .filter((c) => c.args[0] && f.within([{ rel: c.rel, file: c.file, node: c.args[0] }]).calls(loader))
+    .map((c) => ({ where: c.where, deps: c.args[1] && ts.isArrayLiteralExpression(c.args[1]) ? c.args[1].elements.map((e) => String(valueOf(e))) : [] }));
+}

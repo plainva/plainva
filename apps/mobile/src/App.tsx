@@ -75,6 +75,7 @@ import {
   commandNotePath,
   reservesFabStrip, showsCaptureFab,
   tapTab,
+  type TabScreenId,
   SCREEN_ENTRY,
   barMark,
   type NavState,
@@ -606,6 +607,7 @@ export default function App() {
     event: () => void newInTab("event", "today", setNav),
     task: () => void newInTab("task", "tasks", setNav),
   };
+  const openTab = (id: TabScreenId) => () => setNav((st) => tapTab(st, id));
   const commands = buildMobileCommands({
     newNote: capture,
     newFromTemplate: () => setFromTemplate(true),
@@ -615,20 +617,17 @@ export default function App() {
     newEvent: newHandlers.event,
     newTask: newHandlers.task,
     newJournalEntry: newHandlers.journal,
-    openJournal: () => setNav((st) => tapTab(st, "journal")),
+    // The areas of the bar, each by its tab — Today among them, as the desktop's "Open Today" (plan C5).
+    openJournal: openTab("journal"), openToday: openTab("today"), openGraph: openTab("graph"), openTasks: openTab("tasks"), openCalendar: openTab("calendar"), openMail: openTab("mail"),
     openSearch: () => push({ kind: "search", path: "" }),
     openFindReplace: () => push({ kind: "findreplace", path: "" }),
-    openGraph: () => setNav((st) => tapTab(st, "graph")),
-    openTasks: () => setNav((st) => tapTab(st, "tasks")),
-    openCalendar: () => setNav((st) => tapTab(st, "calendar")),
-    openMail: () => setNav((st) => tapTab(st, "mail")),
     openSettings: () => push({ kind: "settings", path: "" }),
     switchVault: () => push({ kind: "vaults", path: "" }),
     refreshVault: () => setBump((n) => n + 1),
     // Six the phone served on a screen of its own and the palette now reaches
     // too: each leads to that screen or runs the function its row runs.
     newTemplate: quickCreateTemplate,
-    openComments: () => setNav((st) => tapTab(st, "comments")),
+    openComments: openTab("comments"),
     openImport: () => push({ kind: "importwizard", path: "" }),
     backupNow: () => void backupVaultNow(vault, archiveName),
     rebuildIndex: () => void rebuildVaultIndex(vault),

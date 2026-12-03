@@ -1,6 +1,6 @@
 # La aplicación móvil
 
-Última actualización: 2026-11-24
+Última actualización: 2026-12-01
 
 Plainva también está disponible como aplicación para Android e iOS. Funciona sobre los mismos archivos Markdown, el mismo formato **OKF** y el mismo motor de sincronización que la aplicación de escritorio — tu bóveda se mantiene idéntica en ambos mundos.
 
@@ -82,6 +82,8 @@ La sección central reúne lo que de otro modo estaría en dos áreas distintas:
 Una tarea bajo **Vence** puede hacer todo lo que puede en el área Tareas: mantén pulsada para abrir su menú — **Abrir**, **Hechas**, **Mover a la base de datos**, **Bloquear tiempo**, **Cambiar vencimiento**, **Establecer prioridad** y el resto — o desliza hacia la izquierda para ver las tres más frecuentes. Debajo de las tareas, **Hechas (3)** pliega lo que se marcó el día seleccionado: una casilla según su fecha de finalización (`✅`), una entrada de la base de datos de tareas según el día en que su nota cambió por última vez. Un toque abre y cierra el pliegue, y el teléfono recuerda cómo lo dejaste; volver a marcar una tarea que está dentro la devuelve a **Vence**.
 
 Justo debajo de la nota diaria está **Diario**: las entradas del día seleccionado, un campo que escribe exactamente en ese día, y **Todos los días**, que abre la pantalla del diario con el flujo de todos los días. **＋** ofrece **Entrada de diario** desde cualquier lugar — ver [Diario](Journal.md).
+
+El escritorio muestra el mismo día como pestaña: [Hoy en el escritorio](Journal.md#hoy-en-el-escritorio).
 
 ## Etiquetas
 

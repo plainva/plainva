@@ -1,15 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { code, styles } from "@plainva/ui/testing/sourceFacts";
 import {
   clampPeekSideWidth, columnWidth, PEEK_SIDE_DEFAULT, PEEK_SIDE_MIN, readPeekSideWidth, RIGHT_SIDEBAR_DEFAULT,
   RIGHT_SIDEBAR_LEGACY_DEFAULT, rightSidebarWidthFrom, sidebarStepFor, SIDEBAR_STEP_COMPACT, SIDEBAR_STEP_MINIMAL, writePeekSideWidth,
 } from "./lib/sidebarStep";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const read = (...parts: string[]) => readFileSync(join(HERE, ...parts), "utf8");
-const stripComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+const APP_CSS = "apps/desktop/src/App.css";
+/** Whether the winning `overflow-y` of a rule is `scroll`, written longhand or as the second value of `overflow`. */
+const scrollsY = (value: string | undefined) => value === "scroll" || /^overflow: (scroll|\S+ scroll)$/.test(value ?? "");
 
 /**
  * The step is the COLUMN's (finding 2026-10-06).
@@ -32,34 +30,37 @@ describe("the step follows the column, not its content", () => {
   });
 
   it("no measurement of the step reads a content box", () => {
-    const source = stripComments(read("lib", "sidebarStep.ts"));
-    expect(source).not.toMatch(/contentRect/);
-    expect(source).not.toMatch(/contentBoxSize|clientWidth/);
+    // Asked of the step's own file: a word in a comment is no read.
+    const step = code("apps/desktop/src/lib/sidebarStep.ts");
+    for (const name of ["contentRect", "contentBoxSize", "clientWidth"]) {
+      expect(step.usesOf(name).map((u) => u.where), `the step is measured on the border box: ${name} is the content box, which a scrollbar narrows`).toEqual([]);
+    }
   });
 
   it("the right panel and the peek column reserve their scrollbar's room at all times", () => {
-    const css = stripComments(read("App.css"));
-    const rule = (selector: string) => {
-      const at = css.indexOf(`${selector} {`);
-      expect(at, `rule for ${selector}`).toBeGreaterThanOrEqual(0);
-      return css.slice(at, css.indexOf("}", at));
-    };
-    expect(rule(".pv-side-right")).toMatch(/overflow-y:\s*scroll/);
-    expect(rule(".pv-peek-side-scroll")).toMatch(/overflow-y:\s*scroll/);
+    const css = styles(APP_CSS);
+    for (const selector of [".pv-side-right", ".pv-peek-side-scroll"]) {
+      const at = css.rulesFor(selector).map((r) => `${APP_CSS}:${r.line}`).join(", ") || "no rule";
+      expect(scrollsY(css.decl(selector, "overflow-y")), `${selector} scrolls on y at all times, so the scrollbar's room is always there (${at})`).toBe(true);
+    }
     // ... and the component does not take it back with an inline `auto`.
-    expect(stripComments(read("components", "RightSidebar.tsx"))).not.toMatch(/overflowY/);
+    const panel = code("apps/desktop/src/components/RightSidebar.tsx");
+    expect(panel.usesOf("overflowY").map((u) => u.where), "the right sidebar does not set an overflowY of its own: it would take the reserved room back").toEqual([]);
   });
 
   it("one mechanism: no container query answers the question a second time", () => {
     // A rule at 220 px stacked the rows on its own terms beside the step.
-    const css = stripComments(read("App.css"));
-    expect(css).not.toMatch(/\.pv-props\s*\{[^}]*container-type/);
-    expect(css).not.toMatch(/@container\s*\(max-width:\s*220px\)/);
+    const css = styles(APP_CSS);
+    const where = css.rulesFor(".pv-props", null).map((r) => `${APP_CSS}:${r.line}`).join(", ") || "no rule";
+    expect(css.decl(".pv-props", "container-type", null), `.pv-props is no container: the step decides the stacking, not a container query (${where})`).toBeUndefined();
+    const at220 = css.rules.filter((r) => r.at.some((a) => /@container[^(]*\(\s*max-width:\s*220px\s*\)/.test(a)));
+    expect(at220.map((r) => `${APP_CSS}:${r.line} ${r.selectors[0]}`), "no @container (max-width: 220px) rule stacks the rows beside the step").toEqual([]);
   });
 
   it("no rule insets 'the last child of a section' — collapsed, that is the head", () => {
-    const css = stripComments(read("App.css"));
-    expect(css).not.toMatch(/\.pv-side-section\s*>\s*div:last-child/);
+    const css = styles(APP_CSS);
+    const rules = css.rules.filter((r) => r.selectors.some((s) => /\.pv-side-section\s*>\s*div:last-child/.test(s)));
+    expect(rules.map((r) => `${APP_CSS}:${r.line} ${r.selectors.join(", ")}`), "no rule insets the last child of a section: collapsed, that child is the head").toEqual([]);
   });
 });
 

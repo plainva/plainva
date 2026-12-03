@@ -1,6 +1,6 @@
 # Bazy danych (.base)
 
-Stan na: 2026-11-05
+Stan na: 2026-12-03
 
 Dzięki plikom `.base` zamieniasz notatki w bazy danych: tabele, tablice, kalendarze — z filtrami, typowanymi właściwościami i relacjami między bazami danych. Koncepcja przypomina bazy danych Notion, z jedną decydującą różnicą: **dane nie znajdują się w bazie danych, lecz w Twoich notatkach.**
 
@@ -205,7 +205,7 @@ Podczas działania widać postęp („7 z 24”) i można go przerwać — to, c
 Gdy usuwasz coś, z czym powiązane są inne wpisy, Plainva pokazuje przegląd zamiast zwykłego pytania tak/nie:
 
 - **Element z przypisanymi elementami** (np. projekt, na który wskazują zadania przez relację): okno dialogowe wymienia przypisane elementy — łącznie z ich własnymi elementami podrzędnymi — pogrupowane według bazy danych źródłowej, z pytaniem **Usuń też przypisane elementy**. Elementy **wspólne** (przypisane też do innego elementu) są domyślnie wykluczone i noszą odznakę w rodzaju „również ‘Kampania Q3’”.
-- **Usuwanie całej bazy danych**: przy usuwaniu `.base` okno dialogowe pyta, czy razem z nią mają zniknąć również **wszystkie elementy** bazy danych (**Usuń też wszystkie elementy**). Elementy będące zarazem wierszami *innej* bazy danych są domyślnie wykluczone. Przeglądy folderów (`index.md`) i załączniki zawsze pozostają.
+- **Usuwanie całej bazy danych**: przy usuwaniu `.base` okno dialogowe pyta, czy razem z nią mają zniknąć również **wszystkie elementy** bazy danych (**Usuń też wszystkie elementy**). Jest zaznaczone z góry tylko wtedy, gdy źródło danych zawęża vault do folderu lub tagu, a Plainva stosuje każdy warunek tego źródła; w przeciwnym razie pole wyboru pozostaje niezaznaczone, a bez Twojego zaznaczenia usuwany jest tylko plik bazy danych. Elementy będące zarazem wierszami *innej* bazy danych są domyślnie wykluczone. Przeglądy folderów (`index.md`) i załączniki zawsze pozostają.
 - **Powiązane bazy danych**: każda baza danych powiązana przez relację dostaje własną, wyraźnie nazwaną kartę z dwoma poziomami — najpierw tylko elementy **przypisane**, opcjonalnie **cała** baza danych (plik plus wszystkie elementy). Oba poziomy są domyślnie **wyłączone**: nic z powiązanej bazy danych nie zostaje usunięte bez Twojego wyraźnego zaznaczenia.
 
 **Pokaż elementy** otwiera listę dla każdej grupy z polem wyboru przy każdym elemencie, dzięki czemu możesz zachować pojedyncze elementy. Czerwony przycisk liczy na żywo („Usuń 15 plików”). **Uporządkuj odwołania** (domyślnie włączone) usuwa z właściwości pozostałych notatek odwołania do usuniętych elementów; linki w treści notatki pozostają nietknięte. Po przekroczeniu znanego progu masowego usuwania pojawia się też drugie zabezpieczające potwierdzenie, a przy aktywnej synchronizacji usunięcie dociera również do chmury. Każdy usunięty plik zachowuje migawkę wersji — możliwą do przywrócenia przez **Przywróć usunięte pliki**. Jeśli usunięta zostanie baza danych ustawiona jako **Domyślna baza zadań**, Plainva resetuje to ustawienie i usuwa przypisania szablonów; zadania w Google/Microsoft pozostają nietknięte. Na telefonie ten sam przegląd pojawia się jako arkusz z zaznaczeniami grupowymi i licznikiem (bez odznaczania pojedynczych elementów).

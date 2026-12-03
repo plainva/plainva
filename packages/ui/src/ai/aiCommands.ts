@@ -28,6 +28,7 @@ export const AI_COMMANDS: Readonly<Record<string, string>> = {
   "open-tasks": "Open the task list",
   "open-calendar": "Open the calendar; args: { date?: the day to show, YYYY-MM-DD }",
   "open-journal": "Open the journal",
+  "open-today": "Open Today: one day's appointments, due tasks, journal and daily note",
   "open-mail": "Open mail",
   "open-comments": "Open the list of open comments",
   "open-file": "Open the file switcher, where the user types a note's name",

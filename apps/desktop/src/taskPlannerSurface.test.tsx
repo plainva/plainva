@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { buildPlanner, TaskCheckButton, TaskPlannerList, type PlannerRow } from "@plainva/ui";
+import { code, styles } from "@plainva/ui/testing/sourceFacts";
 
 /**
  * The planner list as both shells mount it (plan Befunde 2026-10-06, W1-W3):
@@ -92,22 +91,35 @@ describe("the box of a task (W1)", () => {
   });
 
   it("draws the glyph at --taskbox-size: 18px with a pointer, 24px under a finger", () => {
-    const tokens = readFileSync(resolve(__dirname, "../../../packages/ui/src/styles/tokens.css"), "utf8");
-    const ui = readFileSync(resolve(__dirname, "../../../packages/ui/src/styles/ui.css"), "utf8");
-    const touch = tokens.slice(tokens.indexOf('[data-density="touch"] {'));
-    expect(tokens.slice(0, tokens.indexOf('[data-density="compact"]'))).toMatch(/--taskbox-size:\s*18px;/);
-    expect(touch.slice(0, touch.indexOf("}"))).toMatch(/--taskbox-size:\s*24px;/);
-    expect(ui).toMatch(/\.pv-iconbtn--taskbox svg\s*\{\s*width:\s*var\(--taskbox-size\);\s*height:\s*var\(--taskbox-size\);\s*\}/);
-    // The target is the icon button's: at least 44px under a finger.
-    expect(ui).toMatch(/\[data-density="touch"\] \.pv-iconbtn,[^{]*\{\s*min-width:\s*var\(--touch-sm\);\s*min-height:\s*var\(--touch-sm\);/);
+    const tokens = styles("packages/ui/src/styles/tokens.css");
+    const ui = styles("packages/ui/src/styles/ui.css");
+    expect(tokens.decl(":root", "--taskbox-size"), `the box glyph is 18px by default — ${tokens.where(":root", "--taskbox-size")}`).toBe("18px");
+    expect(tokens.decl('[data-density="touch"]', "--taskbox-size"), `the box glyph is 24px under a finger — ${tokens.where('[data-density="touch"]', "--taskbox-size")}`).toBe("24px");
+    expect(ui.decl(".pv-iconbtn--taskbox svg", "width"), `the glyph's width is the token — ${ui.where(".pv-iconbtn--taskbox svg", "width")}`).toBe("var(--taskbox-size)");
+    expect(ui.decl(".pv-iconbtn--taskbox svg", "height"), `the glyph's height is the token — ${ui.where(".pv-iconbtn--taskbox svg", "height")}`).toBe("var(--taskbox-size)");
+    // The target is the icon button's: at least 44px under a finger, however the
+    // size is spelled (a token or a length).
+    const px = (value: string | undefined): number => {
+      let v = value ?? "";
+      for (let hops = 0; hops < 3; hops += 1) {
+        const ref = /^var\((--[\w-]+)\)$/.exec(v);
+        if (!ref) break;
+        v = tokens.decl('[data-density="touch"]', ref[1]) ?? tokens.decl(":root", ref[1]) ?? "";
+      }
+      const n = /^(\d+(?:\.\d+)?)px$/.exec(v);
+      return n ? Number(n[1]) : NaN;
+    };
+    for (const prop of ["min-width", "min-height"]) {
+      const size = px(ui.decl('[data-density="touch"] .pv-iconbtn', prop));
+      expect(size >= 44, `the icon button's ${prop} under a finger is at least 44px (ui.css, touch density .pv-iconbtn), got ${size}`).toBe(true);
+    }
   });
 
   it("no task list draws a box of its own any more", () => {
-    const desktop = readFileSync(resolve(__dirname, "components/tasks/TasksView.tsx"), "utf8");
-    const mobile = readFileSync(resolve(__dirname, "../../mobile/src/screens/TasksScreen.tsx"), "utf8");
-    for (const source of [desktop, mobile]) {
-      expect(source.match(/<TaskCheckButton/g)?.length).toBe(2);
-      expect(source).not.toMatch(/data-testid="task(-db)?-toggle"/);
+    for (const file of ["apps/desktop/src/components/tasks/TasksView.tsx", "apps/mobile/src/screens/TasksScreen.tsx"]) {
+      const f = code(file);
+      expect(f.elementsOf("TaskCheckButton").length, `${file} draws the shared check button twice (open list and database list) — ${f.where}`).toBe(2);
+      expect(f.elementsWith({ "data-testid": /^task(-db)?-toggle$/ }).map((e) => e.where), `${file} keeps no toggle of its own`).toEqual([]);
     }
   });
 });

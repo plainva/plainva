@@ -1,6 +1,6 @@
 # Bancos de Dados (.base)
 
-Última revisão: 2026-11-05
+Última revisão: 2026-12-03
 
 Com arquivos `.base` você transforma notas em bancos de dados: tabelas, quadros, calendários — com filtros, propriedades tipadas e relações entre bancos de dados. O conceito lembra os bancos de dados do Notion, com uma diferença decisiva: **os dados não vivem no banco de dados, eles vivem nas suas notas.**
 
@@ -205,7 +205,7 @@ Enquanto roda, você vê o progresso ("7 de 24") e pode cancelar — o que já f
 Quando você exclui algo do qual outros itens dependem, o Plainva mostra uma visão geral em vez de uma simples pergunta de sim ou não:
 
 - **Item com itens atribuídos** (por exemplo, um projeto ao qual tarefas apontam por meio de uma relação): o diálogo lista os itens atribuídos — incluindo seus próprios subitens — agrupados por banco de dados de origem, perguntando **Excluir também os itens atribuídos**. Itens **compartilhados** (também atribuídos a outro item) ficam excluídos por padrão e recebem um selo como "também 'Campanha T3'".
-- **Excluindo um banco de dados inteiro**: ao excluir uma `.base`, o diálogo pergunta se **todos os itens** do banco de dados também devem ser removidos (**Excluir também todos os itens**). Itens que também são linhas de *outro* banco de dados ficam excluídos por padrão. As visões gerais de pasta (`index.md`) e os anexos sempre permanecem.
+- **Excluindo um banco de dados inteiro**: ao excluir uma `.base`, o diálogo pergunta se **todos os itens** do banco de dados também devem ser removidos (**Excluir também todos os itens**). Ela só vem marcada de antemão quando a fonte de dados restringe o vault a uma pasta ou a uma tag e o Plainva aplica todas as condições dessa fonte; caso contrário, a caixa de seleção começa desmarcada, e sem a sua marcação só o arquivo do banco de dados é excluído. Itens que também são linhas de *outro* banco de dados ficam excluídos por padrão. As visões gerais de pasta (`index.md`) e os anexos sempre permanecem.
 - **Bancos de dados vinculados**: cada banco de dados vinculado por uma relação recebe seu próprio cartão claramente identificado com duas etapas — primeiro apenas os itens **atribuídos**, opcionalmente **todo** o banco de dados (arquivo mais todos os itens). Ambas as etapas ficam **desativadas** por padrão: nada de um banco de dados vinculado é excluído sem sua marcação explícita.
 
 **Mostrar itens** abre uma lista por grupo com uma caixa de seleção por item, para que você possa manter itens individuais. O botão vermelho conta ao vivo ("Excluir 15 arquivos"). **Limpar as referências** (ativado por padrão) remove das propriedades das notas restantes as referências aos itens excluídos; links no corpo do texto permanecem intocados. Além do limite conhecido de exclusão em massa, a segunda confirmação de segurança também aparece, e com a sincronização ativa, a exclusão também chega à nuvem. Todo arquivo excluído mantém um snapshot de versão — recuperável por meio de **Restaurar arquivos excluídos**. Se o banco de dados configurado como **Banco de tarefas padrão** for excluído, o Plainva redefine essa configuração e remove as atribuições de modelos; as tarefas no Google/Microsoft permanecem intocadas. No celular, a mesma visão geral aparece como uma folha com marcações por grupo e um contador (sem exclusão individual por item).

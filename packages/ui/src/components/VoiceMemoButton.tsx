@@ -17,13 +17,15 @@ import { startVoiceMemo, VoiceMemoError, type VoiceMemoPorts, type VoiceMemoReco
  *
  * The microphone is asked for on the first tap, never at startup.
  */
-export function VoiceMemoButton({ onRecorded, disabled, ports, className }: {
+export function VoiceMemoButton({ onRecorded, disabled, ports, className, onActiveChange }: {
   /** The finished take. Whatever writes it into the vault is the caller's. */
   onRecorded: (result: VoiceMemoResult) => void | Promise<void>;
   disabled?: boolean;
   /** Injected in tests; production uses the platform's recorder. */
   ports?: VoiceMemoPorts;
   className?: string;
+  /** Told when a take starts or ends (also while it is being stopped): a host that folds away keeps it open meanwhile. */
+  onActiveChange?: (active: boolean) => void;
 }) {
   const { t } = useTranslation();
   const recorderRef = useRef<VoiceMemoRecorder | null>(null);
@@ -39,6 +41,11 @@ export function VoiceMemoButton({ onRecorded, disabled, ports, className }: {
     const id = window.setInterval(() => setSeconds(recorderRef.current?.seconds ?? 0), 500);
     return () => window.clearInterval(id);
   }, [running]);
+
+  const active = running || busy;
+  useEffect(() => {
+    onActiveChange?.(active);
+  }, [active, onActiveChange]);
 
   // A sheet that closes mid-take must not leave the microphone on.
   useEffect(() => () => recorderRef.current?.discard(), []);

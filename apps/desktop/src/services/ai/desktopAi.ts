@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { exists, mkdir, remove } from "@tauri-apps/plugin-fs";
 import i18n from "@plainva/ui/i18n";
-import { AI_SETTINGS_KEY } from "@plainva/ui";
+import { addLocalDays, AI_SETTINGS_KEY } from "@plainva/ui";
 import { updateVaultText, VersionHistoryService } from "@plainva/core";
 import { acpToolbox, AI_POLICY_DIMENSIONS, MCP_OAUTH_CLIENT_DOCUMENT, withTodoAsTask } from "@plainva/core/ai";
 import type { DirectWriteFiles } from "@plainva/core/ai";
@@ -683,7 +683,7 @@ export function createDesktopVaultHost(input: DesktopVaultInput): { host: AiVaul
       const text = path && kind === "note" ? ((await note(path))?.text ?? null) : null;
       const [tasks, events, mood, dailyNotePath] = await Promise.all([
         taskRows(run ? situationReach((path) => policy.policyOf(path), run) : undefined),
-        input.events(now, new Date(now.getTime() + 2 * 86_400_000)).catch(() => []),
+        input.events(now, addLocalDays(now, 2)).catch(() => []),
         moodKey(),
         readDailyNoteConfig(input.vaultPath)
           .then(async (config) => {

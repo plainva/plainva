@@ -1,4 +1,4 @@
-import { eventDayKeys, listShownEvents, type ShownEventsCache } from "@plainva/ui";
+import { eventDayKeys } from "@plainva/ui";
 import type { PimEventRow } from "@plainva/core";
 
 /**
@@ -18,24 +18,7 @@ export interface BackdropDay {
   titles: string[];
 }
 
-export interface BackdropRuntime {
-  cache: ShownEventsCache;
-}
-
-/** Loads the events of one month, bucketed by local day key. */
-export async function loadEventBackdrop(
-  runtime: BackdropRuntime,
-  year: number,
-  month: number
-): Promise<Map<string, BackdropDay>> {
-  const from = new Date(year, month, 1).getTime();
-  const to = new Date(year, month + 1, 1).getTime();
-  // With the events on their way, as every calendar surface shows them (issue 119).
-  const rows = await listShownEvents(runtime.cache, from, to);
-  return bucketBackdrop(rows);
-}
-
-/** Pure half, so the bucketing is testable without a cache. */
+/** The month's shown events (`useShownEventRange`), bucketed by local day key. */
 export function bucketBackdrop(rows: readonly PimEventRow[]): Map<string, BackdropDay> {
   const out = new Map<string, BackdropDay>();
   for (const row of rows) {
