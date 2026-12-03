@@ -3,6 +3,7 @@ import { appendTurn, openToolCalls, startConversation, type Conversation, type T
 import type { AiEgress, EgressChunk } from "./egress.js";
 import { budgetNote, LIMIT_REACHED_NOTE, runAgent, type RunEvent, type RunInput, type ToolExecutor } from "./orchestrator.js";
 import { BUILTIN_ENDPOINTS, buildRequest, type HttpRequestSpec } from "./providers.js";
+import { fitsWindow } from "./window.js";
 import { toolByName } from "./tools.js";
 
 /**
@@ -17,9 +18,16 @@ const at = "2026-12-03T10:00:00Z";
 type Call = { id: string; name: string; args: unknown };
 
 /** One Anthropic answer as an SSE transcript: optional text, optional tool calls. */
-function answer(opts: { text?: string; calls?: Call[] }): EgressChunk[] {
+function answer(opts: { text?: string; calls?: Call[]; thinking?: string; refusal?: boolean }): EgressChunk[] {
   const events: Array<[string, unknown]> = [["message_start", { type: "message_start", message: { usage: { input_tokens: 10 } } }]];
   let index = 0;
+  if (opts.thinking) {
+    events.push(["content_block_start", { type: "content_block_start", index, content_block: { type: "thinking", thinking: "" } }]);
+    events.push(["content_block_delta", { type: "content_block_delta", index, delta: { type: "thinking_delta", thinking: opts.thinking } }]);
+    events.push(["content_block_delta", { type: "content_block_delta", index, delta: { type: "signature_delta", signature: "sig" } }]);
+    events.push(["content_block_stop", { type: "content_block_stop", index }]);
+    index++;
+  }
   if (opts.text) {
     events.push(["content_block_start", { type: "content_block_start", index, content_block: { type: "text", text: "" } }]);
     events.push(["content_block_delta", { type: "content_block_delta", index, delta: { type: "text_delta", text: opts.text } }]);
@@ -32,7 +40,7 @@ function answer(opts: { text?: string; calls?: Call[] }): EgressChunk[] {
     events.push(["content_block_stop", { type: "content_block_stop", index }]);
     index++;
   }
-  events.push(["message_delta", { type: "message_delta", delta: { stop_reason: opts.calls?.length ? "tool_use" : "end_turn" }, usage: { output_tokens: 4 } }]);
+  events.push(["message_delta", { type: "message_delta", delta: { stop_reason: opts.refusal ? "refusal" : opts.calls?.length ? "tool_use" : "end_turn" }, usage: { output_tokens: 4 } }]);
   events.push(["message_stop", { type: "message_stop" }]);
   return [{ type: "open", status: 200 }, { type: "data", text: events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join("") }, { type: "done" }];
 }
@@ -40,13 +48,14 @@ function answer(opts: { text?: string; calls?: Call[] }): EgressChunk[] {
 const failure: EgressChunk[] = [{ type: "httpError", status: 500, body: "{}" } as EgressChunk];
 
 /** An egress that answers from a script and keeps every request it was given. */
-function recording(answers: EgressChunk[][]): AiEgress & { specs: HttpRequestSpec[] } {
+function recording(answers: EgressChunk[][], onSend?: (n: number) => void): AiEgress & { specs: HttpRequestSpec[] } {
   const specs: HttpRequestSpec[] = [];
   return {
     specs,
     async send(_id: string, spec: HttpRequestSpec, onChunk: (c: EgressChunk) => void) {
       const next = answers[specs.length] ?? [{ type: "failed", code: "network", message: "script ended" } as EgressChunk];
       specs.push(spec);
+      onSend?.(specs.length);
       for (const chunk of next) onChunk(chunk);
     },
     async cancel() {},
@@ -116,8 +125,13 @@ describe("a run at its tool-call limit (answerAtLimit)", () => {
     // The call the limit kept back: marked, and it tells the model what to do now.
     const results = turns[2]!.parts as ToolResultPart[];
     expect(results.map((r) => r.notRun)).toEqual([undefined, undefined, "limit"]);
-    expect(results[2]!.content).toContain(LIMIT_REACHED_NOTE.replace(/\.$/, ""));
-    expect(lastWords(egress.specs[1]!)).toContain("no more tools can run");
+    // What is stored is what it always said; the note to the model goes with the last request only.
+    expect(results[2]!.content).toBe("Not run: the tool-call limit of this run is reached.");
+    expect(lastWords(egress.specs[1]!)).toContain(LIMIT_REACHED_NOTE);
+    expect(JSON.stringify(result.conversation)).not.toContain("no more tools can run");
+    // The next request of the same conversation does not hear it again.
+    const next = appendTurn(result.conversation, { role: "user", parts: [{ type: "text", text: "And then?" }], at });
+    expect(JSON.stringify(buildRequest(anthropic, { model: "m", conversation: next, tools: next.tools.map((name) => toolByName(name)!), maxOutputTokens: 1000 }).body)).not.toContain("no more tools can run");
     // The last request goes the same way as every other: same endpoint, same model, the same tools listed.
     expect(egress.specs[1]!.url).toBe(egress.specs[0]!.url);
     expect((egress.specs[1]!.body as { model: string }).model).toBe("m");
@@ -167,6 +181,38 @@ describe("a run at its tool-call limit (answerAtLimit)", () => {
       expect(result.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
       expect(ran).toHaveLength(2);
     }
+  });
+
+  it("ends as STOP where the user stops during the last request, and keeps nothing of it", async () => {
+    const controller = new AbortController();
+    const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), answer({ text: "Half an answer" })], (n) => {
+      if (n === 2) controller.abort();
+    });
+    const { result } = await run(egress, { limits, answerAtLimit: true, signal: controller.signal });
+    expect(result.stop).toEqual({ kind: "cancelled" });
+    expect(egress.specs).toHaveLength(2);
+    expect(result.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
+  });
+
+  it("keeps nothing of a last request that refuses, fails or only thinks", async () => {
+    for (const last of [answer({ text: "I will not.", refusal: true }), failure, answer({ thinking: "Let me think." })]) {
+      const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), last, answer({ text: "never asked" })]);
+      const { result } = await run(egress, { limits, answerAtLimit: true });
+      expect(result.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
+      expect(egress.specs).toHaveLength(2);
+      expect(result.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
+    }
+  });
+
+  it("sends no last request that does not fit the stated window", async () => {
+    // Long results: the first request fits the window, the last one with them would not.
+    const big: ToolExecutor = { execute: async () => ({ content: "x".repeat(40_000) }) };
+    const window = fitsWindow(base(), ["search_vault", "read_note"].map((name) => toolByName(name)!), 1_000_000).needed + 2_000;
+    const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), answer({ text: "never asked" })]);
+    const { result } = await run(egress, { limits, answerAtLimit: true, window, executor: big });
+    expect(result.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
+    expect(egress.specs).toHaveLength(1);
+    expect(result.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
   });
 
   it("without the switch ends at the limit exactly as it always did: one request, no mark, no note", async () => {

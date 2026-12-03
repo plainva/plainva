@@ -30,6 +30,20 @@ export function stampPath(stamp: string): string {
   return contextStampPath(stamp);
 }
 
+/**
+ * Whether a run of the conversation gave an answer the user can take on: it answered, or it reached its limit and
+ * answered from what it read in the request at the limit — its last turn is the model's words, no call. A run that
+ * stopped at its limit without that answer gave none.
+ */
+export function runAnswered(record: ConversationRecord, run: RunMeta): boolean {
+  if (run.stop === "answered") return true;
+  if (run.stop !== "limit") return false;
+  const turns = record.conversation.turns;
+  const end = Math.min(...record.runs.map((other) => other.userTurn).filter((turn) => turn > run.userTurn), turns.length) - 1;
+  const last = end > run.userTurn ? turns[end] : undefined;
+  return last?.role === "assistant" && !last.parts.some((p) => p.type === "tool_call") && last.parts.some((p) => p.type === "text" && p.text.trim().length > 0);
+}
+
 export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
   const items: TranscriptItem[] = [];
   const turns = record.conversation.turns;

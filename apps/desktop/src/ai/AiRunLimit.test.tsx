@@ -149,6 +149,24 @@ describe("a conversation at its limit", () => {
     const failed = i18n.t("ai.toolFailed", { tool: i18n.t("ai.tool.search_vault") });
     expect(text.split(failed).length - 1).toBe(1);
     expect(session.getState().notice?.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
+    // An answer at the limit carries what any answer carries: copy it, learn from it, the run's menu.
+    expect(container.querySelector('[data-testid="ai-copy"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="ai-learn-open"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="ai-run-more"]')).not.toBeNull();
+  });
+
+  it("without an answer at the limit, offers nothing to do with one", async () => {
+    const calls: Call[] = Array.from({ length: 26 }, (_, i) => ({ id: `c${i}`, name: "search_vault", args: { query: `q${i}` } }));
+    // The last request fails: the run ends at its limit as it did before, with no answer.
+    const { session, container, sent } = await mounted([answer({ calls }), [{ type: "httpError", status: 500, body: "{}" } as EgressChunk]]);
+    await act(async () => void (await session.send("What is open for me?")));
+    await settle();
+    expect(sent).toHaveLength(2);
+    expect(session.getState().notice?.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
+    expect(container.textContent ?? "").toContain(i18n.t("ai.stopped.limit"));
+    expect(container.querySelector('[data-testid="ai-copy"]')).toBeNull();
+    expect(container.querySelector('[data-testid="ai-learn-open"]')).toBeNull();
+    expect(container.querySelector('[data-testid="ai-run-more"]')).toBeNull();
   });
 });
 

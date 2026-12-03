@@ -10,6 +10,7 @@ import type { PreparedImage, PrepareFailure } from "./aiImage";
 import { capturedNotePath, captureNote, captureStamp, withInheritedRules } from "./aiCapture";
 import { createSkillExecutor, newSkillRunState, serverSkillCeiling, serversLoadedIn, skillFileReadable, skillRunTools, skillScope, type SkillRunState } from "./skillRuntime";
 import { replayRequest, replaySources, type RunSnapshotStates } from "./runReplay";
+import { runAnswered } from "./transcript";
 import {
   PASSAGE_ONLY,
   passageOf,
@@ -6276,7 +6277,8 @@ export class AiSession {
     const capture = vault.capture;
     if (!capture) return refused("unavailable");
     const run = record.runs.find((candidate) => candidate.userTurn === userTurn);
-    if (!run || run.stop !== "answered") return refused("nothing");
+    // An answer given at the run's limit is one too.
+    if (!run || !runAnswered(record, run)) return refused("nothing");
     const turns = record.conversation.turns;
     const next = record.runs.map((other) => other.userTurn).filter((turn) => turn > userTurn).sort((a, b) => a - b)[0] ?? turns.length;
     const mine = turns.slice(userTurn, next);
