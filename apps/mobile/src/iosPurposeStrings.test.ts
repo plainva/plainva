@@ -104,4 +104,18 @@ describe("iOS purpose strings", () => {
       expect(text, `${key} names the app`).toContain("Plainva");
     }
   });
+
+  it("names every use of the camera in the camera purpose string", () => {
+    // Guideline 5.1.1(ii): the text must cover each use. The camera takes photos
+    // for notes and journal entries and scans the QR code of an encrypted
+    // workspace; the earlier text named only the photo (store review 2026-12-02).
+    const camera = plist.match(/<key>NSCameraUsageDescription<\/key>\s*<string>([^<]*)<\/string>/)?.[1] ?? "";
+    expect(camera).toBe(
+      "Plainva uses the camera when you take a photo for a note or a journal entry, " +
+        "and when you scan a QR code for an encrypted workspace.",
+    );
+    expect(camera).toMatch(/photo/);
+    expect(camera).toMatch(/journal/);
+    expect(camera).toMatch(/QR code/);
+  });
 });
