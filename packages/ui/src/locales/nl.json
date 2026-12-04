@@ -781,8 +781,8 @@
         "deny": "Niet toestaan"
       },
       "checking": "Plainva controleert welke woorden van het bericht je ziet…",
-      "tooLongToCheck": "Dit bericht is te lang om op tijd te controleren welke woorden je ervan ziet, dus de assistent heeft niets van de tekst gelezen. Je kunt het in de mailweergave lezen.",
-      "checkFailed": "Plainva kon niet afronden welke woorden van dit bericht je ziet, dus de assistent heeft niets van de tekst gelezen. De fout staat in de diagnose (Over & diagnose). Je kunt het bericht in de mailweergave lezen."
+      "tooLongToCheck": "Een mail was te lang om op tijd te controleren welke woorden je ervan ziet; wat niet gecontroleerd werd, heeft de assistent niet gelezen. Je kunt hem in de mailweergave lezen.",
+      "checkFailed": "Plainva kon niet afronden welke woorden van een mail je ziet; wat daarbij niet gecontroleerd werd, heeft de assistent niet gelezen. De fout staat onder Over & diagnose. Je kunt de mail in de mailweergave lezen."
     },
     "reading": {
       "searches_one": "{{count}} zoekopdracht in e-mail",

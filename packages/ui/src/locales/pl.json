@@ -865,8 +865,8 @@
         "deny": "Nie zezwalaj"
       },
       "checking": "Sprawdzanie, które słowa wiadomości widzisz…",
-      "tooLongToCheck": "Ta wiadomość jest za długa, by na czas sprawdzić, które jej słowa widzisz, więc asystent nie przeczytał nic z jej tekstu. Możesz ją przeczytać w czytniku poczty.",
-      "checkFailed": "Plainva nie zdołała dokończyć sprawdzania, które słowa tej wiadomości widzisz, więc asystent nie przeczytał nic z jej tekstu. Błąd zapisano w diagnostyce (Informacje i diagnostyka). Możesz przeczytać wiadomość w czytniku poczty."
+      "tooLongToCheck": "Mail był za długi, by na czas sprawdzić, które jego słowa widzisz; tego, co zostało niesprawdzone, asystent nie przeczytał. Możesz go przeczytać w czytniku poczty.",
+      "checkFailed": "Plainva nie zdołała dokończyć sprawdzania, które słowa maila widzisz; tego, co zostało niesprawdzone, asystent nie przeczytał. Błąd zapisano w Informacje i diagnostyka. Możesz przeczytać maila w czytniku poczty."
     },
     "reading": {
       "searches_one": "{{count}} wyszukiwanie w e-mailach",

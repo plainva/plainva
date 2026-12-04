@@ -781,8 +781,8 @@
         "deny": "Nicht erlauben"
       },
       "checking": "Plainva prüft, welche Wörter der Nachricht Du siehst …",
-      "tooLongToCheck": "Diese Nachricht ist zu lang, um rechtzeitig zu prüfen, welche ihrer Wörter Du siehst; deshalb hat der Assistent nichts aus ihrem Text gelesen. Du kannst sie im Mail-Leser lesen.",
-      "checkFailed": "Plainva konnte nicht zu Ende prüfen, welche Wörter dieser Nachricht Du siehst; deshalb hat der Assistent nichts aus ihrem Text gelesen. Der Fehler steht in der Diagnose (Über & Diagnose). Du kannst die Nachricht im Mail-Leser lesen."
+      "tooLongToCheck": "Eine Mail war zu lang, um rechtzeitig zu prüfen, welche ihrer Wörter Du siehst; was ungeprüft blieb, hat der Assistent nicht gelesen. Du kannst sie im Mail-Leser lesen.",
+      "checkFailed": "Plainva konnte nicht zu Ende prüfen, welche Wörter einer Mail Du siehst; was dabei ungeprüft blieb, hat der Assistent nicht gelesen. Der Fehler steht unter Über & Diagnose. Du kannst die Mail im Mail-Leser lesen."
     },
     "reading": {
       "searches_one": "{{count}} E-Mail-Suche",

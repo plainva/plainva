@@ -781,8 +781,8 @@
         "deny": "Don't allow"
       },
       "checking": "Checking which words of the message you can see…",
-      "tooLongToCheck": "This message is too long to check in time which of its words you can see, so the assistant read none of its text. You can read it in the mail reader.",
-      "checkFailed": "Plainva could not finish checking which words of this message you can see, so the assistant read none of its text. The error is noted in the diagnostics (About & diagnostics). You can read the message in the mail reader."
+      "tooLongToCheck": "A mail was too long to check in time which of its words you can see; the assistant did not read what was left unchecked. You can read it in the mail reader.",
+      "checkFailed": "Plainva could not finish checking which words of a mail you can see; the assistant did not read what was left unchecked. The error is noted under About & diagnostics. You can read the mail in the mail reader."
     },
     "reading": {
       "searches_one": "{{count}} mail search",

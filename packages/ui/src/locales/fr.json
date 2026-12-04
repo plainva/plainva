@@ -823,8 +823,8 @@
         "deny": "Ne pas autoriser"
       },
       "checking": "Vérification des mots du message que vous voyez…",
-      "tooLongToCheck": "Ce message est trop long pour vérifier à temps lesquels de ses mots vous voyez ; l'assistant n'a donc rien lu de son texte. Vous pouvez le lire dans le lecteur de messages.",
-      "checkFailed": "Plainva n'a pas pu terminer de vérifier lesquels des mots de ce message vous voyez ; l'assistant n'a donc rien lu de son texte. L'erreur est notée dans le diagnostic (À propos et diagnostic). Vous pouvez lire le message dans le lecteur de mails."
+      "tooLongToCheck": "Un mail était trop long pour vérifier à temps lesquels de ses mots vous voyez ; l'assistant n'a pas lu ce qui est resté non vérifié. Vous pouvez le lire dans le lecteur de mails.",
+      "checkFailed": "Plainva n'a pas pu terminer de vérifier lesquels des mots d'un mail vous voyez ; l'assistant n'a pas lu ce qui est resté non vérifié. L'erreur est notée sous À propos et diagnostic. Vous pouvez lire le mail dans le lecteur de mails."
     },
     "reading": {
       "searches_one": "{{count}} recherche dans les e-mails",
