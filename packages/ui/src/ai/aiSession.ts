@@ -11,6 +11,8 @@ import { capturedNotePath, captureNote, captureStamp, withInheritedRules } from 
 import { createSkillExecutor, newSkillRunState, serverSkillCeiling, serversLoadedIn, skillFileReadable, skillRunTools, skillScope, type SkillRunState } from "./skillRuntime";
 import { replayRequest, replaySources, type RunSnapshotStates } from "./runReplay";
 import { runAnswered } from "./transcript";
+import { limitDiagnosticLine } from "./limitDiagnostic";
+import { logDiagnostic } from "../services/diagnosticsLog";
 import {
   PASSAGE_ONLY,
   passageOf,
@@ -8324,6 +8326,9 @@ export class AiSession {
     // The turn as the conversation keeps it: with its pictures, also where this request went without them.
     const result = { ...ran, conversation: restoreTurn(ran.conversation) };
     if (this.abort === controller) this.abort = null;
+    // How the requests at a limit ended, without anything they carried: a report from the device carries it.
+    const atLimit = limitDiagnosticLine(provider.id, result.atLimit);
+    if (atLimit) logDiagnostic("ai", atLimit);
     // Whatever still waits for an answer belongs to a run that is over.
     this.settleEffect("deny");
     if (this.state.question?.during.kind === "tool") this.settleQuestion({ action: "cancel" });

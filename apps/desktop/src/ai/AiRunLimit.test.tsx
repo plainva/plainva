@@ -157,11 +157,12 @@ describe("a conversation at its limit", () => {
 
   it("without an answer at the limit, offers nothing to do with one", async () => {
     const calls: Call[] = Array.from({ length: 26 }, (_, i) => ({ id: `c${i}`, name: "search_vault", args: { query: `q${i}` } }));
-    // The last request fails: the run ends at its limit as it did before, with no answer.
-    const { session, container, sent } = await mounted([answer({ calls }), [{ type: "httpError", status: 500, body: "{}" } as EgressChunk]]);
+    // Both requests at the limit fail: the run ends at its limit with no answer.
+    const failed = [{ type: "httpError", status: 500, body: "{}" } as EgressChunk];
+    const { session, container, sent } = await mounted([answer({ calls }), failed, failed]);
     await act(async () => void (await session.send("What is open for me?")));
     await settle();
-    expect(sent).toHaveLength(2);
+    expect(sent).toHaveLength(3);
     expect(session.getState().notice?.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
     expect(container.textContent ?? "").toContain(i18n.t("ai.stopped.limit"));
     expect(container.querySelector('[data-testid="ai-copy"]')).toBeNull();
