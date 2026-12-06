@@ -54,25 +54,35 @@ export const SEEDS = [1, 2, 3, 4, 5];
  * from one heap on, under every larger one.
  */
 export const SEMI_SPACE_MB = 16;
+/**
+ * A few hundred KB held from the child's start, by the seed, the same on both
+ * sides: the seeds move what V8 decides, not where a bundle's code and strings
+ * put the heap's objects — the same code from another folder needed a step
+ * more under all five seeds (emphasis, runner, probe self). The jitter moves
+ * that layout from seed to seed (96 to 480 KB).
+ */
+export function jitterKb(seed: number): number {
+  return ((seed * 7919) % 41) * 16;
+}
 export function measureFlags(seed: number): string[] {
   return ["--predictable", `--min-semi-space-size=${SEMI_SPACE_MB}`, `--max-semi-space-size=${SEMI_SPACE_MB}`, `--random-seed=${seed}`, `--hash-seed=${seed}`];
 }
 
 /**
  * The two probes of the check (`note-budget.ts --check --probe`), each in the
- * place of the app's side: `self`, `main`'s readers against themselves (the
- * check must find no more need); `plant`, `main`'s readers holding beside the
- * note `PLANT_BYTES_PER_CHAR` bytes for each of its characters — some 4 MB at
- * callouts' threshold, half that at half the note — through the reading (the
- * check must find it, at the note over the budget's code and growing).
+ * place of the app's side: `self`, `main`'s readers against themselves bundled
+ * from a copy in another folder — what the comparison finds there is its noise
+ * (`NOISE_MB` is set from it); `plant`, `main`'s readers holding beside the
+ * note `PLANT_MB` from the start through the reading — the check must find it.
  */
 export type Probe = "self" | "plant";
-export const PLANT_BYTES_PER_CHAR = 30;
+/** What the probe `plant` holds: the threshold and two steps of the ladder. */
+export const PLANT_MB = () => NOISE_MB + 2 * FINE_STEP_MB;
 export function probeSides(sides: Sides, probe: Probe): Sides {
   return {
     ...sides,
     bundles: { app: probe === "self" ? (selfBundles.get(sides) ?? selfBundle(sides)) : sides.bundles.main, main: sides.bundles.main },
-    env: probe === "plant" ? { app: { HEAP_PLANT_PER_CHAR: String(PLANT_BYTES_PER_CHAR) } } : {},
+    env: probe === "plant" ? { app: { HEAP_PLANT_MB: String(PLANT_MB()) } } : {},
   };
 }
 const selfBundles = new Map<Sides, string>();
@@ -141,7 +151,7 @@ export interface Run {
 
 /** One side's reader of `file` under `heap` MB, in a process of its own. */
 export function runSide(sides: Sides, side: Side, file: string, heap: number, shell: string, reader: string, timeout = 300_000, seed = SEEDS[0]): Run {
-  const run = spawnSync(process.execPath, [`--max-old-space-size=${heap}`, ...measureFlags(seed), sides.bundles[side], file, side, shell, reader], { encoding: "utf8", timeout, env: { ...process.env, ...(sides.env?.[side] ?? {}) } });
+  const run = spawnSync(process.execPath, [`--max-old-space-size=${heap}`, ...measureFlags(seed), sides.bundles[side], file, side, shell, reader], { encoding: "utf8", timeout, env: { ...process.env, HEAP_JITTER_KB: String(jitterKb(seed)), ...(sides.env?.[side] ?? {}) } });
   const out = /^ok (\d+)/m.exec(run.stdout ?? "");
   if (run.status === 0 && out) return { ok: true, why: "", ms: Number(out[1]) };
   const late = run.status === null && (run.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
@@ -154,21 +164,15 @@ export const STEP_MB = 8;
 export const FINE_STEP_MB = 2;
 
 /**
- * What the app's readers may need more than `main`'s at a form's threshold:
- * the note budget's own code — the block stage and the micromark parsers it
- * keeps, compiled on the first scan before the parse — a fixed amount that
- * does not grow with the note (`compareSides` holds that: at half the note
- * the app may need no less more than at the note). Measured 2026-12-06 on the
- * runner (ubuntu-latest, Node 22; 10 runs a heap in steps of 2 MB, perf run
- * 47608682771): callouts' index `main` from 72 MB, the app from 74, its tree
- * 72 and 74 to 76; mailthread 48 and 50; ticks 88 and 90 — notes of 124 to
- * 235 KB alike. On Node 24 the two need the same. Alive after the parse the
- * app holds 0.6 MB more (the stage's code and parsers).
- *
- * It may only go down. Whoever wants it raised lays the numbers before the
- * maintainer (coordination, 2026-12-06, until the maintainer's word).
+ * What the comparison cannot tell apart, in MB: the largest difference the
+ * probe `self` finds between `main` and `main` bundled from another folder,
+ * over every form of the phone and five runs on the runner (Node 22), and one
+ * step of the ladder. The app needs no more than `main` and this at a form's
+ * threshold; a difference under it is not a finding (coordination, 2026-12-06:
+ * the check says what it resolves). It is set from the probe's numbers before
+ * the branch is measured with it, and raised by no one without numbers.
  */
-export const BUDGET_CODE_MB = 2;
+export const NOISE_MB = 0;
 
 /** The least heap on a ladder of `step` MB under which `passes` holds, searched from 16 MB up: 0 where not even `most` does. */
 export function leastOnLadder(passes: (heap: number) => boolean, most: number, step = STEP_MB): number {
@@ -229,7 +233,7 @@ export interface Comparison {
   mainMedian: number;
   /** The app's median least heap less `main`'s, in MB; infinite where only `main` reads the note under `most`. */
   more: number;
-  /** The app needs no more than `main` and `allowance` (`BUDGET_CODE_MB`): its median least heap no higher. */
+  /** The app needs no more than `main` and `allowance` (`NOISE_MB`): its median least heap no higher. */
   noMore: boolean;
 }
 

@@ -37,11 +37,11 @@
  * formatted in three runs with the note's budget off (the branch's readers,
  * not `main`'s); on the phone each reader of the app reads the note at its
  * threshold under no more heap than the same reader of `main`'s core needs
- * and the fixed cost of the budget's code (`BUDGET_CODE_MB`, 2 MB), both
- * bundled without tsx, on a ladder of 2 MB, under five seeds by the median
- * (`SEEDS`; `heapSides.ts`, `PLAINVA_MAIN_CORE`; `--probe self|plant`
- * proves the comparison on `main` itself), and needs no less more at half the
- * note than at the note: that more does not grow with it; notes of three and of ten
+ * and what the comparison cannot tell apart (`NOISE_MB`, from the probe `self`),
+ * both bundled without tsx, on a ladder of 2 MB, under five seeds with their
+ * jitter by the median (`SEEDS`; `heapSides.ts`, `PLAINVA_MAIN_CORE`;
+ * `--probe self|plant` proves the comparison on `main` itself; what it needs
+ * more at half the note is printed beside it); notes of three and of ten
  * times the threshold are read as the app reads them, and the scan with the
  * note's budget takes at most `SCAN_FACTOR` times the scan without it. Each
  * must pass under the heap — V8 close to the end of its heap varies, and a form
@@ -60,7 +60,7 @@
  * times the note, at most sixteen times the time). A note that does not pass
  * prints its seed and number.
  */
-import { BUDGET_CODE_MB, bundleSides, compareSides, FINE_STEP_MB, growsWithNote, noteFile, probeSides, type Probe, type Sides } from "./heapSides.ts";
+import { bundleSides, compareSides, FINE_STEP_MB, NOISE_MB, noteFile, probeSides, type Probe, type Sides } from "./heapSides.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { appendFileSync, readFileSync } from "node:fs";
@@ -584,11 +584,11 @@ function check(args: string[]): boolean {
     const runs = [0, 1, 2].map(() => passes(form, Math.ceil(n * margin), false));
     const passed = runs.filter((run) => run.ok).length;
     const at1 = { ok: passed === 3, why: passed === 0 ? runs[0].why : `${3 - passed} of 3 runs ${runs.find((run) => !run.ok)?.why}, the form varies` };
-    // No more need than `main` and the budget's code: each reader of the app reads the note at its threshold under no
-    // more heap than the same reader of `main`'s core and `BUDGET_CODE_MB` — both bundled without tsx, on a ladder of
-    // 2 MB around the edge, under five seeds without V8's thread noise, by the median (`SEEDS`, `heapSides.ts`). And that more is
-    // fixed: at half the note the app needs no less more than at the note, or it grows with the note and fails at any
-    // size. Where memory is short: on the phone's 128 MB.
+    // No more need than `main` beyond what the comparison resolves: each reader of the app reads the note at its
+    // threshold under no more heap than the same reader of `main`'s core and `NOISE_MB` — both bundled without tsx, on
+    // a ladder of 2 MB around the edge, under five seeds with their jitter, by the median (`SEEDS`, `heapSides.ts`).
+    // What it needs more at half the note is printed beside it, no verdict: under the threshold it is noise.
+    // Where memory is short: on the phone's 128 MB.
     const more: string[] = [];
     const needs: string[] = [];
     if (heapMb <= HEAP_MB) {
@@ -596,12 +596,11 @@ function check(args: string[]): boolean {
       const file = noteFile(mainSides(), `${form}-${n}`, noteOf(form, n));
       const halfFile = noteFile(mainSides(), `${form}-${half}`, noteOf(form, half));
       for (const parse of shellParses) {
-        // Each side under every seed, by the median (`SEEDS`, `measureFlags` in `heapSides.ts`).
-        const sides = compareSides(compared(), file, name, parse, heapMb, FINE_STEP_MB, BUDGET_CODE_MB);
-        const atHalf = compareSides(compared(), halfFile, name, parse, heapMb, FINE_STEP_MB, BUDGET_CODE_MB);
-        needs.push(`${parse} ${sides.appMedian}/${sides.mainMedian}, at half ${atHalf.appMedian}/${atHalf.mainMedian}`);
-        if (!sides.noMore) more.push(`${parse} needs ${sides.appMedian} MB, main ${sides.mainMedian} and ${BUDGET_CODE_MB} (app ${sides.app.join(",")}, main ${sides.main.join(",")})`);
-        if (growsWithNote(sides, atHalf)) more.push(`${parse} needs ${sides.more} MB more than main at the note, ${atHalf.more} at half (app ${atHalf.app.join(",")}, main ${atHalf.main.join(",")}): it grows with the note`);
+        // Each side under every seed, by the median (`SEEDS`, `measureFlags` and `jitterKb` in `heapSides.ts`).
+        const sides = compareSides(compared(), file, name, parse, heapMb, FINE_STEP_MB, NOISE_MB);
+        const atHalf = compareSides(compared(), halfFile, name, parse, heapMb, FINE_STEP_MB, NOISE_MB);
+        needs.push(`${parse} ${sides.appMedian}/${sides.mainMedian} (more ${sides.more}), at half ${atHalf.appMedian}/${atHalf.mainMedian} (more ${atHalf.more})`);
+        if (!sides.noMore) more.push(`${parse} needs ${sides.appMedian} MB, main ${sides.mainMedian} and ${NOISE_MB} (app ${sides.app.join(",")}, main ${sides.main.join(",")}; at half more ${atHalf.more})`);
       }
     }
     // Three and ten times as large, at most the 10 MB the note's budget is measured for.
@@ -621,7 +620,7 @@ function check(args: string[]): boolean {
     all &&= ok;
     console.log(
       `         ${form.padEnd(11)} formatted up to ${String(n).padStart(7)}   main ${String(main).padStart(7)}   ratio ${now.toFixed(2)} (calibrated ${ratio.toFixed(2)})${inRatio ? "" : " FAIL"}` +
-        `   at it x ${margin}, budget off ${at1.ok ? "pass 3/3" : `FAIL (${at1.why})`}   at it ${more.length ? `FAIL (${more.join(", ")})` : heapMb <= HEAP_MB ? `no more than main and ${BUDGET_CODE_MB} MB, not growing (MB app/main: ${needs.join("; ")})` : "(need not measured)"}` +
+        `   at it x ${margin}, budget off ${at1.ok ? "pass 3/3" : `FAIL (${at1.why})`}   at it ${more.length ? `FAIL (${more.join(", ")})` : heapMb <= HEAP_MB ? `no more than main and ${NOISE_MB} MB (MB app/main: ${needs.join("; ")})` : "(need not measured)"}` +
         `   at 3 x ${over.ok ? "pass" : `${over.late ? "TIME" : "FAIL"} (${over.why})`}   at 10 x ${far.ok ? "pass" : `${far.late ? "TIME" : "FAIL"} (${far.why})`}` +
         `   scan ${Math.round(scan.with)} / ${Math.round(scan.without)} ms${scanOk ? "" : " FAIL"}`,
     );

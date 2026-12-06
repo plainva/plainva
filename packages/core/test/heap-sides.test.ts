@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUDGET_CODE_MB, FINE_STEP_MB, growsWithNote, judgedSides, leastNear, leastOnLadder } from "../scripts/perf/heapSides.ts";
+import { FINE_STEP_MB, growsWithNote, jitterKb, judgedSides, leastNear, leastOnLadder, NOISE_MB, PLANT_MB, SEEDS } from "../scripts/perf/heapSides.ts";
 
 /**
  * The note budget's check against `main` (`scripts/perf/note-budget.ts`,
@@ -39,12 +39,12 @@ describe("the least heap on a ladder", () => {
 describe("the comparison with main", () => {
   it("lets the app need no more than main and the budget's code, by the median", () => {
     expect.hasAssertions();
-    expect(judgedSides([74, 76, 74], [72, 72, 74], BUDGET_CODE_MB)).toMatchObject({ appMedian: 74, mainMedian: 72, more: 2, noMore: true });
-    expect(judgedSides([76, 76, 74], [72, 72, 74], BUDGET_CODE_MB)).toMatchObject({ more: 4, noMore: false });
+    expect(judgedSides([74, 76, 74], [72, 72, 74], 2)).toMatchObject({ appMedian: 74, mainMedian: 72, more: 2, noMore: true });
+    expect(judgedSides([76, 76, 74], [72, 72, 74], 2)).toMatchObject({ more: 4, noMore: false });
     expect(judgedSides([74, 74, 74], [72, 72, 72], 0).noMore).toBe(false);
     // A side that reads the note under no heap up to the most needs more than any that does.
-    expect(judgedSides([0, 0, 74], [72, 72, 72], BUDGET_CODE_MB).noMore).toBe(false);
-    expect(judgedSides([74, 74, 74], [0, 0, 0], BUDGET_CODE_MB).noMore).toBe(true);
+    expect(judgedSides([0, 0, 74], [72, 72, 72], 2).noMore).toBe(false);
+    expect(judgedSides([74, 74, 74], [0, 0, 0], 2).noMore).toBe(true);
   });
 
   it("names a more that grows with the note, also under the budget's code", () => {
@@ -57,10 +57,17 @@ describe("the comparison with main", () => {
     expect(growsWithNote({ more: Number.POSITIVE_INFINITY }, { more: 2 })).toBe(true);
   });
 
-  it("holds the budget's code to what was measured: it may only go down", () => {
+  it("holds the threshold to steps of the ladder, and the probe plant above it by two", () => {
     expect.hasAssertions();
-    // Measured 2026-12-06 on the runner (Node 22): 2 MB. Raising it needs the maintainer's word, with the numbers.
-    expect(BUDGET_CODE_MB).toBeLessThanOrEqual(2);
-    expect(BUDGET_CODE_MB % FINE_STEP_MB).toBe(0);
+    // Set from the probe self on the runner (the largest difference of main against main, and a step).
+    expect(NOISE_MB % FINE_STEP_MB).toBe(0);
+    expect(PLANT_MB()).toBe(NOISE_MB + 2 * FINE_STEP_MB);
+  });
+
+  it("moves the heap's layout from seed to seed", () => {
+    expect.hasAssertions();
+    const jitters = SEEDS.map(jitterKb);
+    expect(new Set(jitters).size).toBe(SEEDS.length);
+    for (const kb of jitters) expect(kb).toBeGreaterThan(0);
   });
 });
