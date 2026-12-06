@@ -85,9 +85,12 @@ request turns it red, the fix is `pnpm dedupe` on top of that pull request
 ## micromark: patched, moved only with the patch proven anew
 
 The root `package.json` patches micromark 4.0.3 through pnpm's
-`patchedDependencies` (`patches/micromark@4.0.3.patch`). The patch changes one
-function in both of its builds, `resolveAllText` in `lib/initialize/text.js`
-and `dev/lib/initialize/text.js`, and nothing else.
+`patchedDependencies` (`patches/micromark@4.0.3.patch`). The patch changes two
+places in both of its builds and nothing else: `resolveAllText` in
+`lib/initialize/text.js` and `dev/lib/initialize/text.js`, and the moving of
+exits in `lib/initialize/document.js` and `dev/lib/initialize/document.js`
+(below). It adds the original `document.js` of each build beside it as
+`document.original.js`, the oracle of the test; nothing loads it at run time.
 
 *What and why.* The text initializer merges each run of adjacent `data` events
 into one. 4.0.3 does it with an `events.splice` per run, and every splice moves
@@ -104,6 +107,18 @@ does and never throws there.
 The events that come out are the same, in the same order: of a run, the first
 enter and exit stay and the token's end is set to the run's end, as before.
 
+*The document initializer.* Where a line closes containers (a quote or an item
+ends) or a lazy line ends one, the document initializer moves the exits of
+those containers back behind the last flow chunk. 4.0.3 does it with an
+`EditMap`, whose `consume` copies the whole event list of the document every
+time: quadratic in such lines. A note of 8 000 callouts took 10.0 s to parse
+(4 000 2.4 s), and the note budget's block stage, which reads every note over
+the budget with micromark's document tokenizer, allocated 630 MB of such copies
+on a note of 138 KB at its threshold — garbage that raised the least heap the
+app needed over `main`'s. The patch moves the exits in place
+(`moveExitsBack`): only the events between the flow chunk and the exits move,
+and the list comes out the same, event for event. 8 000 callouts take 166 ms.
+
 *How it is proven.* `packages/core/test/micromark-text-patch.test.ts` keeps the
 original function as an oracle. It builds a second micromark parser from the
 installed package's own initializers whose text and string initializers run the
@@ -116,7 +131,11 @@ random notes, each in GFM with wiki links and in plain CommonMark. It feeds the
 resolver the events no tokenizer makes today (a `data` token with a child, an
 enter of `data` last) and holds it to the original there. A time test merges
 50 000 runs of data events within half a second; the original merge takes about
-2 s for them. The file takes some 12 s.
+2 s for them. The document initializer is proven the same way: a second parser
+built with `document.original.js` reads the same corpus and, besides it, the
+note budget's forms and 400 random nests of quotes, items, lazy lines, tables,
+fences and footnotes, every event compared; a note of 8 000 callouts is read
+within 1.5 s (the original takes 10 s). The file takes some 30 s.
 
 *On a micromark update.* What happens depends on how the new version comes in.
 Where it replaces 4.0.3, the patch is left without its version and pnpm refuses
@@ -130,8 +149,11 @@ merge, and that the lockfile holds micromark in one version only. Then:
 1. If the new version changed `resolveAllText`, or merges data linearly
    itself, compare with the patch; drop the patch if it is no longer needed.
 2. Otherwise apply it to the new version (`pnpm patch micromark@<version>`,
-   carry over the function, `pnpm patch-commit`), and copy the new version's
-   original function into the oracle in the test, word for word.
+   carry over the function and the move, copy the new version's own
+   `document.js` of each build to `document.original.js` before changing it,
+   `pnpm patch-commit`; set the patch's hash in the lockfile, the SHA-256 of
+   the patch file, where `patch-commit` leaves the old one), and copy the new
+   version's original function into the oracle in the test, word for word.
 3. Move `PATCHED_VERSION` in the test, run it, and commit the patch, the
    lockfile and the test together.
 

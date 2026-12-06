@@ -9,6 +9,7 @@ import { NASTY_TABLES } from "./gfmTableCorpus.ts";
 import { wikiLinkSyntax } from "../src/wikiLinkSyntax.ts";
 import { parseMarkdownAst, parseMarkdownTree } from "../src/markdown-parser.ts";
 import { within } from "./helpers/timeBudget.js";
+import { noteOf, NOTE_FORMS } from "../scripts/perf/note-budget.ts";
 
 /**
  * micromark's text initializer merges the adjacent `data` events of a text
@@ -62,12 +63,16 @@ function originalMerge(events: Event[]): Event[] {
   return events;
 }
 
-/** The parse of micromark from the build `root` (lib or dev), its text and string initializers given `merge` first. */
-async function parserOf(root: string, oracle: boolean) {
+/**
+ * The parse of micromark from the build `root` (lib or dev), its text and string initializers given `merge` first
+ * where `oracle`; its document initializer the original (`document.original.js`, which the patch keeps beside it)
+ * where `originalDocument`.
+ */
+async function parserOf(root: string, oracle: boolean, originalDocument = false) {
   const load = (file: string) => import(pathToFileURL(join(MICROMARK, root, file)).href);
   const { combineExtensions } = await import(pathToFileURL(require.resolve("micromark-util-combine-extensions", { paths: [MICROMARK] })).href);
   const { content } = await load("lib/initialize/content.js");
-  const { document } = await load("lib/initialize/document.js");
+  const { document } = await load(originalDocument ? "lib/initialize/document.original.js" : "lib/initialize/document.js");
   const { flow } = await load("lib/initialize/flow.js");
   const { string, text } = await load("lib/initialize/text.js");
   const defaultConstructs = await load("lib/constructs.js");
@@ -84,6 +89,13 @@ async function parserOf(root: string, oracle: boolean) {
     Object.assign(parser, { content: create(content), document: create(document), flow: create(flow), string: create(withOracle(string)), text: create(withOracle(text)) });
     return postprocess((parser.document as (from?: unknown) => { write: (chunks: unknown[]) => Event[] })().write(preprocess()(value, undefined, true)));
   };
+}
+
+/** Whether two lists of events are alike in kind, type and both places, event by event (no list of strings). */
+function sameEvents(a: Event[], b: Event[]): boolean {
+  if (a.length !== b.length) return false;
+  const same = (x: Point, y: Point) => x.line === y.line && x.column === y.column && x.offset === y.offset && x._index === y._index && x._bufferIndex === y._bufferIndex;
+  return a.every(([kind, token], i) => kind === b[i][0] && token.type === b[i][1].type && same(token.start, b[i][1].start) && same(token.end, b[i][1].end));
 }
 
 /** Every event as kind, type and its two places — what the tree is built from. */
@@ -216,5 +228,70 @@ describe("the patch of micromark's text initializer", () => {
     within(2 * SECONDS, () => parseMarkdownAst(`---\n${paragraph(20_000)}\n`, { preserveObsidianSyntax: true }));
     const dashed = `---\n${Array.from({ length: 8_000 }, (_, i) => `- item ${i}`).join("\n")}\n`;
     within(3 * SECONDS, () => parseMarkdownAst(dashed, { preserveObsidianSyntax: true }));
+  }, 60 * SECONDS);
+});
+
+/**
+ * micromark's document initializer moves the exits of the containers a line
+ * closes — or a lazy line ends — back behind the last flow chunk. micromark
+ * 4.0.3 does it with an `EditMap`, whose `consume` copies the whole event list
+ * of the document each time: quadratic in such lines (8 000 lines of quotes
+ * copied 82 million events in the note budget's block stage, 630 MB). The app
+ * patches it into a move in place (`moveExitsBack`); the patch keeps the
+ * original beside it as `document.original.js`, the oracle here.
+ */
+describe("the patch of micromark's document initializer", () => {
+  it("moves the exits in place in both builds and keeps the original beside it", () => {
+    expect.hasAssertions();
+    for (const build of ["lib/initialize/", "dev/lib/initialize/"]) {
+      const patched = readFileSync(join(MICROMARK, build, "document.js"), "utf8");
+      const original = readFileSync(join(MICROMARK, build, "document.original.js"), "utf8");
+      expect(patched.match(/moveExitsBack\(self\.events, indexBeforeFlow \+ 1, indexBeforeExits\)/g)?.length, build).toBe(2);
+      expect(patched, build).not.toContain("new EditMap");
+      expect(original.match(/editMap\.consume\(self\.events\)/g)?.length, build).toBe(2);
+    }
+  });
+
+  /** Container-heavy texts: the note budget's forms and random nests of quotes and items with lazy lines. */
+  function containers(small: boolean): Array<[string, string]> {
+    const texts: Array<[string, string]> = [];
+    for (const form of Object.keys(NOTE_FORMS)) texts.push([`note form ${form}`, noteOf(form, small ? 5 : 30)]);
+    const lines = ["> a [[A]]", "> > b", "- c", "  - d", "1. e", "   > f", "lazy g", "", "> [!note] h", ">", "    i", "| j | k |", "|---|---|", "> | l |", "~~~", "<div>", "</div>", "# m", "[^n]: o", "    p"];
+    let seed = 5;
+    const random = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff;
+    for (let k = 0; k < (small ? 60 : 400); k++) {
+      texts.push([`nest ${k}`, Array.from({ length: 5 + Math.floor(random() * 120) }, () => lines[Math.floor(random() * lines.length)]).join("\n")]);
+    }
+    return texts;
+  }
+
+  for (const build of ["", "dev/"]) {
+    it(`gives every event of the corpus as the original does (${build || "lib/"})`, async () => {
+      expect.hasAssertions();
+      const patched = await parserOf(build, false);
+      const oracle = await parserOf(build, false, true);
+      const gfm = (await import(pathToFileURL(createRequire(require.resolve("remark-gfm")).resolve("micromark-extension-gfm")).href)).gfm();
+      const differing: string[] = [];
+      let compared = 0;
+      for (const [name, text] of [...corpus(build === "dev/"), ...containers(build === "dev/")]) {
+        for (const extensions of [[gfm, wikiLinkSyntax], []]) {
+          compared++;
+          if (!sameEvents(patched(text, extensions), oracle(text, extensions))) differing.push(name);
+        }
+      }
+      expect(compared).toBeGreaterThan(build === "dev/" ? 300 : 2_000);
+      expect(differing.slice(0, 5)).toEqual([]);
+    }, 900 * SECONDS);
+  }
+
+  it("reads a note of 8 000 callouts in time linear in its lines", async () => {
+    expect.hasAssertions();
+    // Sized to fail fast on the original, quadratic in the lines that close a container: measured 2026-12-06 (lib/,
+    // no extensions) 1 000 callouts 117 ms, 2 000 549 ms, 4 000 2.4 s, 8 000 10.0 s; moved in place 26, 39, 87 and
+    // 166 ms.
+    const patched = await parserOf("", false);
+    const text = noteOf("callouts", 8_000);
+    const events = within(1.5 * SECONDS, () => patched(text, []));
+    expect(events.length).toBeGreaterThan(8_000);
   }, 60 * SECONDS);
 });
