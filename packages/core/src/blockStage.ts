@@ -983,6 +983,10 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       if (lazyLine(index) || behindIndentedCode[index - first] || interrupting(index)) return false;
       if (state.leaves.length > 0) return false;
       if (!containers) return state.quotes + state.lists + state.footnotes === 0;
+      // A quote open across the line that its own markers do not open again: the parser holds it open across a line it
+      // marks lazy and puts the block that line begins into it (`> a`, then `</pre>`: html in the quote, ended with it).
+      // Read alone from the line, that block runs on into the lines behind it (review of L14, round eight).
+      if (state.markers < state.quotes) return false;
       return state.footnotes === 0 && state.lists <= 1 && (state.lists === 0 || (state.itemOfOpen && !state.listBeginsHere));
     };
     let cut = -1;

@@ -402,6 +402,16 @@ describe("a line the parser marks lazy", () => {
       expect(facts(text)[1], JSON.stringify(text.slice(0, 20))).toBe(LINE_BLOCK_START | LINE_PIECE_START);
     }
   });
+
+  it("begins no piece where it stands in a quote the parser holds open that its own markers do not open", () => {
+    expect.hasAssertions();
+    // A line the parser marks lazy that begins a block of its own: the parser holds the quote of the line before open
+    // across it and puts the block in it (`> a`, then `</pre>`: html in the quote). The block ends with the quote; read
+    // alone from the line, it runs on and takes `[[B]]` (review of L14, round eight: seven notes worse than before).
+    for (const text of ["> a\n</pre>\n[[B]]\n", "> > a\n> </pre>\n> [[B]]\n", "> > | a 3 | [[NotA]] |\n> </pre>\n>     <![CDATA[\n> [[NotA]]\n"]) {
+      expect(facts(text)[1] & LINE_PIECE_START, JSON.stringify(text.slice(0, 20))).toBe(0);
+    }
+  });
 });
 
 describe("the check's comparison of a line", () => {

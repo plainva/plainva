@@ -4,7 +4,7 @@ import { NOTE_BUDGET, PIECE_SHARE, readAsTextParts, setNoteBudget, setPieceShare
 import { parseMarkdownAst } from "../src/markdown-parser.ts";
 import { extractLinksAndTags } from "../src/ast-scanner.ts";
 import { renameNoteLinks } from "../src/linkRewrite.ts";
-import { DESK, judgeNote, PHONE, withBudget, WHOLE } from "../scripts/perf/noteJudge.ts";
+import { DESK, judgeNote, JUDGED_BUDGETS, noteOf, PHONE, withBudget, WHOLE } from "../scripts/perf/noteJudge.ts";
 import { sweep } from "./sweep.ts";
 
 /**
@@ -110,6 +110,35 @@ describe("a line the parser marks lazy, indented as code", () => {
       expect(found).toEqual([]);
     }
   }, 900_000);
+});
+
+describe("a line the parser marks lazy that begins a block in the quote it holds open", () => {
+  // `> a`, then `</pre>`: the parser holds the quote open across the line and puts the html in it, which ends with the
+  // quote. A piece begun on the line read the html on into the lines behind it: a link, an embed, a heading went
+  // missing without a word (review of L14, round eight: seven generated notes worse than the head before).
+  const pad = (unit: string) => {
+    let text = unit;
+    for (let i = 0; text.length < 5_200; i++) text += `\n\nDay ${i}: met [[P${i % 7}]] #day about *it* and [link](Q${i}.md).`;
+    return text;
+  };
+  const quoted = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}| a ${i} | [[NotA]] |`).join("\n");
+  const UNITS = [`${quoted("> > ", 13)}\n> </pre>\n>     <![CDATA[\n> [[NotA]]\n>\n>     ]]>`];
+
+  it("begins no piece there: every reader reads the note as the note read whole, under small budgets and the phone's", () => {
+    expect.hasAssertions();
+    const found: string[] = [];
+    for (const unit of UNITS) for (const finding of judgeNote(pad(unit), SMALL, false)) found.push(`${JSON.stringify(unit.slice(0, 30))}: ${finding}`);
+    expect(found).toEqual([]);
+  }, 300_000);
+
+  it("reads the seven generated notes of round eight as the note read whole", () => {
+    expect.hasAssertions();
+    const found: string[] = [];
+    for (const [seed, k] of [[52, 2706], [52, 306], [52, 3429], [53, 1044], [53, 3440], [55, 591], [56, 32]] as const) {
+      for (const finding of judgeNote(noteOf(seed, k), JUDGED_BUDGETS, false)) found.push(`${seed}:${k}: ${finding}`);
+    }
+    expect(found).toEqual([]);
+  }, 300_000);
 });
 
 describe("tags on the next line of an item with brackets", () => {

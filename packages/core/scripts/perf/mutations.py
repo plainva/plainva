@@ -128,6 +128,7 @@ M = {
     "R7-20": (CORE, IB, "const BESIDE_LINES = 64;", "const BESIDE_LINES = 1;", ["test/note-budget-headings-in-items.test.ts::tight"], "the stand-in check reads one line beside"),
     "R7-21": (CORE, IB, "    if (!(facts[first] & LINE_BLOCK_START)) return false;\n", "", ["test/note-budget-headings-in-items.test.ts::tight"], "the check in front from a line no block begins on"),
     "R7-22": (CORE, IB, "const apart = (alone: string[], beside: string[], own: string) => same(alone, beside.filter((leaf) => leaf !== own));", "const apart = (alone: string[], beside: string[], own: string) => alone.length >= 0 || same(alone, beside.filter((leaf) => leaf !== own));", ["test/note-budget-headings-in-items.test.ts::tight"], "every stand-in taken for apart"),
+    "R8-1": (CORE, BS, "      if (state.markers < state.quotes) return false;\n", "", ["test/block-stage.test.ts::holds open", "test/note-budget-judged-forms.test.ts::holds open|seven"], "a piece begun in a quote the parser holds open"),
     "D4": (CORE, LR, "const at = group[(node.position.start.line - 1) / 2]?.at;", "const at = group[(node.position.start.line + 1) / 2]?.at;", ["test/link-rewrite.test.ts"], "a parsed destination given the place of another"),
 }
 
