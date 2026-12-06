@@ -271,7 +271,8 @@
     },
     "stopped": {
       "cancelled": "Detenido.",
-      "limit": "Esta ejecución alcanzó su límite y se detuvo.",
+      "limit": "Esta ejecución alcanzó su límite y el modelo no escribió ninguna respuesta después. Haz una pregunta más concreta o hazla en una conversación nueva.",
+      "limitAnswered": "Esta ejecución alcanzó su límite. La respuesta se basa en lo que se había leído hasta entonces.",
       "loop": "Detenido: la misma búsqueda seguía repitiéndose.",
       "circuit": "Detenido: tres herramientas fallaron seguidas.",
       "maxTokens": "La respuesta se cortó al alcanzar su límite de longitud.",

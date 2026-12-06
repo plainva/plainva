@@ -271,7 +271,8 @@
     },
     "stopped": {
       "cancelled": "Interrotto.",
-      "limit": "Questa esecuzione ha raggiunto il limite ed è stata fermata.",
+      "limit": "Questa esecuzione ha raggiunto il limite e il modello non ha scritto alcuna risposta dopo. Fai una domanda più mirata o falla in una nuova conversazione.",
+      "limitAnswered": "Questa esecuzione ha raggiunto il limite. La risposta si basa su ciò che era stato letto fino ad allora.",
       "loop": "Interrotto: la stessa ricerca continuava a ripetersi.",
       "circuit": "Interrotto: tre strumenti hanno fallito uno dopo l'altro.",
       "maxTokens": "La risposta è stata troncata al limite di lunghezza.",
