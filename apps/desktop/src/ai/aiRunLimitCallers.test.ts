@@ -3,6 +3,7 @@ import { LIMIT_REACHED_NOTE } from "@plainva/core/ai";
 import { turn } from "./mcpSessionHarness";
 import { memorySession, memoryVault } from "./memorySessionHarness";
 import { routineSession, routineVault } from "./routineSessionHarness";
+import { clearDiagnosticsForTests, getDiagnostics } from "@plainva/ui";
 
 /**
  * Who answers at a run's limit: only the conversation with the user. A routine, a door (a comment thread) and a
@@ -24,6 +25,18 @@ describe("a run at its limit outside the conversation with the user", () => {
     await s.send("What is open?");
     expect(said(fake.sent)).toHaveLength(1);
     expect(s.getState().notice?.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
+  });
+
+  it("where no request at the limit answers, the diagnostics say how each ended — with none of what went", async () => {
+    clearDiagnosticsForTests();
+    const failure = [{ type: "httpError", status: 400, body: '{"error":{"message":"offer 3 is secret"}}' }] as Parameters<typeof memorySession>[0][number];
+    const { s, fake } = await memorySession([turn({ calls: searches(25) }), failure, turn({ text: "" })], memoryVault(NOTES));
+    await s.send("What is open?");
+    expect(fake.sent).toHaveLength(3);
+    const lines = getDiagnostics().filter((entry) => entry.source === "ai").map((entry) => entry.message);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^run limit maxToolCalls, provider anthropic: no answer \(no-tool: failed \w+ 400; text: empty\)$/);
+    expect(lines[0]).not.toMatch(/offer|secret|Northwind/i);
   });
 
   it("a comment thread (a door) asks nothing more at its limit", async () => {

@@ -1,7 +1,7 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeftRight, Ban, Check, ChevronDown, CircleAlert, Copy, Eye, FilePlus2, FileText, Globe, GraduationCap, Languages, ListTodo, LoaderCircle, MessageCircleQuestion, MoreHorizontal, PenLine, Pin, Plug, Plus, Scissors, Send, Signature, Sparkles, Square, Zap } from "lucide-react";
-import { addressOrigin, AI_PROFILE_IDS, answerCoverage, checkWebUrl, choiceOnDevice, comparableAddress, hasImages, hasWebTools, knownAddresses, localAnswerer, providerById, runsOnDevice, type AnswerCoverage, type ModelFailure, type RunMcpQuestions, type RunMeta, type RunStop } from "@plainva/core/ai";
+import { addressOrigin, AI_PROFILE_IDS, answerCoverage, checkWebUrl, choiceOnDevice, comparableAddress, hasImages, hasWebTools, knownAddresses, localAnswerer, providerById, runsOnDevice, type ConversationRecord, type AnswerCoverage, type ModelFailure, type RunMcpQuestions, type RunMeta, type RunStop } from "@plainva/core/ai";
 import { Banner } from "../components/ui/Banner";
 import { Button } from "../components/ui/Button";
 import { Chip } from "../components/ui/Chip";
@@ -26,7 +26,7 @@ import { AiRunOverview } from "./AiRunOverview";
 import { AiRunWrites, useDraftActions } from "./AiWriteCards";
 import { openLearnSurface } from "./aiLearn";
 import { startAiSkill } from "./aiStart";
-import { aiFailureText, failureRecipient, failureSender } from "./aiSettingsModel";
+import { conversationFailureText, departureNames, failureRecipient, failureSender } from "./aiSettingsModel";
 import { aiSetupStep, requestAiSettingsIntent } from "./aiSetup";
 import { GROUNDS_NAMED, groundTitles } from "./answerGrounds";
 import type { AiDress, AiSession } from "./aiSession";
@@ -107,6 +107,87 @@ const isRuleHeld = (stop: RunStop): boolean => isKeptOnDevice(stop) || isLocalOn
 /** How a provider answers a picture its model cannot read (plan P4-5): it turns the request down. */
 const PICTURE_REFUSALS = new Set<ModelFailure["kind"]>(["refused_by_provider", "provider_error"]);
 
+/** Failures after which the same turn may simply go again (B7): nothing else is to be fixed first. */
+const SEND_AGAIN_FAILURES = new Set<ModelFailure["kind"]>(["offline", "unreachable", "stream_broken", "rate_limited", "overloaded", "provider_error"]);
+
+/** How long the field waits after a key before its draft is kept (B7). */
+const COMPOSER_DRAFT_MS = 400;
+
+/** The words of a question that comes back into a field that may hold words already: after them, not over them. */
+export function withReturned(current: string, text: string): string {
+  if (!current.trim()) return text;
+  return current.includes(text) ? current : `${current}\n\n${text}`;
+}
+
+/**
+ * The composer's draft (plan Umsetzung 0.9.x, B7): loaded when a conversation opens — `""` stands for one not begun —,
+ * kept a moment after each key and when the conversation changes, and a question that went back into the field taken
+ * in once. What was typed meanwhile stays first.
+ */
+function useComposerDraft(
+  session: AiSession | null,
+  state: ReturnType<typeof useAiState> | null,
+  draft: string,
+  setDraft: (update: (current: string) => string) => void,
+  touchedRef: { current: boolean },
+): void {
+  const key = state?.active?.id ?? "";
+  const ready = Boolean(session && state?.loaded && state.hasVault);
+  const epoch = state?.vaultEpoch ?? 0;
+  // What the field shows belongs to this conversation once its draft was read: nothing is kept for it before.
+  const loadedFor = useRef<string | null>(null);
+  // How many Delete alls of the vault there were when the draft was read (M1): one since, and nothing of before is kept.
+  const since = useRef(0);
+  const latest = useRef({ key, draft });
+  // What the field holds now, for the moment a conversation is left (read in an effect's clean-up, never in render).
+  useLayoutEffect(() => {
+    latest.current = { key, draft };
+  });
+  useEffect(() => {
+    if (!session || !ready) return;
+    loadedFor.current = null;
+    // Only what the person changes in THIS field is kept by it (B7, review M2): another surface of the same session
+    // that shows the same conversation with an empty field does not write its emptiness over the words.
+    touchedRef.current = false;
+    let live = true;
+    const own = `${epoch}:${key}`;
+    void session.composerDraft(key).then((kept) => {
+      if (!live) return;
+      loadedFor.current = own;
+      since.current = session.composerDraftEpoch();
+      if (kept?.text) setDraft((current) => (current.trim() ? current : kept.text));
+      if (kept && !key) session.restoreStartDrafts(kept);
+      const back = session.takeReturned(key);
+      if (back) {
+        touchedRef.current = true;
+        setDraft((current) => withReturned(current, back));
+      }
+    });
+    return () => {
+      live = false;
+      // Leaving a conversation keeps what its field holds, where the person changed it here; the next one starts from its own.
+      if (loadedFor.current === own && touchedRef.current) session.keepComposerDraft(key, latest.current.draft, since.current);
+      loadedFor.current = null;
+      touchedRef.current = false;
+      setDraft(() => "");
+    };
+  }, [session, ready, key, epoch, setDraft, touchedRef]);
+  const returned = state?.returned;
+  useEffect(() => {
+    if (!session || !returned || returned.conversationId !== key || loadedFor.current === null) return;
+    const back = session.takeReturned(key);
+    if (back) {
+      touchedRef.current = true;
+      setDraft((current) => withReturned(current, back));
+    }
+  }, [session, returned, key, setDraft, touchedRef]);
+  useEffect(() => {
+    if (!session || !ready || loadedFor.current !== `${epoch}:${key}` || !touchedRef.current) return;
+    const timer = setTimeout(() => session.keepComposerDraft(key, draft, since.current), COMPOSER_DRAFT_MS);
+    return () => clearTimeout(timer);
+  }, [session, ready, key, epoch, draft, touchedRef]);
+}
+
 /** Seconds of silence after which the line of a model on this device says where the thinking happens, and counts. */
 export const WORKING_HERE_AFTER = 10;
 
@@ -120,6 +201,43 @@ const stopwatch = (seconds: number) => `${Math.floor(seconds / 60)}:${String(sec
  * count is hidden from a screen reader, which would otherwise read a number
  * every second; it hears the line once.
  */
+/**
+ * The mail is being checked (B7, decision (a)): which of its words the reader shows is measured before the assistant
+ * reads it, and a long mail takes a while — said once it takes longer than a moment.
+ */
+function MailChecking() {
+  const { t } = useTranslation();
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), 800);
+    return () => clearTimeout(timer);
+  }, []);
+  return shown ? (
+    <span className="pv-ai-overview-hint" role="status" data-testid="ai-mail-checking">
+      {t("ai.mail.checking")}
+    </span>
+  ) : null;
+}
+
+/** Whether a tool's answer since the last question carries Plainva's finding that a mail was too long to check (review B7-8, S-3: the mark, never a search in the text). */
+export function mailTooLongSinceAsked(record: ConversationRecord | null): boolean {
+  return mailFindingSinceAsked(record, "too_long_to_check");
+}
+
+/** Whether a tool's answer since the last question carries Plainva's finding that the check of a mail failed (review B7-13, rule 4). */
+export function mailCheckFailedSinceAsked(record: ConversationRecord | null): boolean {
+  return mailFindingSinceAsked(record, "check_failed");
+}
+
+/** Whether a tool's answer since the last question carries this finding of Plainva's — by its mark, never by a search in the text. */
+function mailFindingSinceAsked(record: ConversationRecord | null, finding: "too_long_to_check" | "check_failed"): boolean {
+  if (!record) return false;
+  const turns = record.conversation.turns;
+  let last = turns.length - 1;
+  while (last >= 0 && !(turns[last]!.role === "user" && turns[last]!.parts.some((part) => part.type === "text" && !("context" in part && part.context)))) last--;
+  return turns.slice(Math.max(0, last)).some((turn) => turn.parts.some((part) => part.type === "tool_result" && part.finding === finding));
+}
+
 export function AiWorkingLine({ here }: { here: boolean }) {
   const { t } = useTranslation();
   const [seconds, setSeconds] = useState(0);
@@ -268,6 +386,9 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
   // Each waiting card scrolls inside itself; its foot says when more lies above it (review of M8). Asked before any early return.
   const pendingRef = useRef<HTMLDivElement | null>(null);
   usePendingMore(pendingRef, Boolean(state?.consent || state?.effect || state?.question || extPrompt));
+  // The field's draft per conversation, kept on this device (B7), and a question that went back into it.
+  const draftTouchedRef = useRef(false);
+  useComposerDraft(session ?? null, state ?? null, draft, setDraft, draftTouchedRef);
   if (!session || !state || !state.loaded) return null;
 
   if (!state.settings.enabled) {
@@ -410,9 +531,11 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
     const text = draft.trim();
     if (!text || running || routine || consent || effect || question || !state.hasVault || rests) return;
     setDraft("");
-    // Nothing sent (the overview was cancelled, or a rule held — the conversation stays on this device, the device is fully local): the words come back to the field.
+    // Sent: its draft goes with it. Should nothing leave the device after all, the session puts the question back (B7).
+    session.clearComposerDraft(state.active?.id ?? "");
+    // Nothing sent because the overview was cancelled: the words come back to the field.
     void session.send(text).then((stop) => {
-      if (stop === null || isRuleHeld(stop)) setDraft((current) => current || text);
+      if (stop === null) setDraft((current) => withReturned(current, text));
     });
   };
   // A conversation that ran on this device does not go to a cloud (ADR 0018): the way on is a new one, with the model that was chosen.
@@ -580,7 +703,16 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
             {item.images?.map((picture, i) => (
               <figure key={i} className="pv-ai-figure">
                 <AiPicture picture={picture} alt={picture.name} />
-                <figcaption>{picture.name}</figcaption>
+                <figcaption>
+                  {picture.name}
+                  {/* Left out when the turn went again (B7): the picture stays in the conversation, it did not go. */}
+                  {item.imagesNotSent && (
+                    <span className="pv-ai-overview-hint" data-testid="ai-image-not-sent">
+                      {" · "}
+                      {t("ai.image.notSent")}
+                    </span>
+                  )}
+                </figcaption>
               </figure>
             ))}
             {item.text && <div className="pv-ai-usertext">{item.text}</div>}
@@ -749,6 +881,11 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
   const quickStart = items.length === 0 && !live && !consent && state.hasVault && (skillsInMenu.length + serverPrompts.length > 0 || Boolean(onOpenSkills));
   const shownNotice = state.notice && state.notice.conversationId === (state.active?.id ?? state.notice.conversationId) ? state.notice : null;
   const notice = shownNotice?.stop ?? null;
+  // Who the try went to (review B7-4, M-R4-1): the notice names that provider, also after the model was switched.
+  const triedChoice = shownNotice?.choice ?? choice;
+  const tried = providerById(triedChoice.providerId, state.settings.custom) ?? provider;
+  // The conversation's last turn, where it may go again in place (B7): the user's own, whose latest run failed.
+  const retryable = notice?.kind === "failed" && !shownNotice?.returned ? session.retryable(active) : null;
   // No answer came back (plan §19.4): the notes that match the question best stand in for it.
   const related = notice?.kind === "failed" ? (shownNotice?.related ?? []) : [];
   // A provider that turns a request down says so in its own words; where the conversation carries a picture, a model that reads none is the usual reason.
@@ -758,14 +895,28 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
   const noticeText = notice
     ? notice.kind === "failed"
       ? providerWords
-        ? t(notice.failure.kind === "refused_by_provider" ? "ai.error.refusedShort" : "ai.error.providerErrorShort", { provider: provider.label })
-        : aiFailureText(t, notice.failure, failureRecipient(provider), choice.model)
+        ? t(notice.failure.kind === "refused_by_provider" ? "ai.error.refusedShort" : "ai.error.providerErrorShort", { provider: tried.label })
+        : conversationFailureText(t, notice.failure, failureRecipient(tried), triedChoice.model, { returned: shownNotice?.returned === true, images: retryable?.images ?? 0, departedTo: departureNames(t, shownNotice?.departedTo ?? [], { provider: (id) => providerById(id, state.settings.custom)?.label ?? active?.runs.find((run) => run.providerId === id)?.manifest?.providerLabel ?? id, server: (id) => state.mcp.servers.find((server) => server.id === id)?.label ?? id }), locale: i18n.language })
       : STOP_KEYS[notice.kind]
         ? t(STOP_KEYS[notice.kind]!)
         : null
     : null;
-  const sender = notice?.kind === "failed" && !isRuleHeld(notice) ? failureSender(notice.failure, failureRecipient(provider)) : null;
+  const sender = notice?.kind === "failed" && !isRuleHeld(notice) ? failureSender(notice.failure, failureRecipient(tried)) : null;
   const noticeDetails = shownNotice !== null && noticeDetailsFor === shownNotice;
+  /**
+   * What a failure offers to do at once (B7): "Leave out the image" where the request was too large with pictures in the
+   * turn, "Send again" where the question went back into the field because no connection stood, and "Send again" in
+   * place where the request may have arrived. Never while a run is on its way.
+   */
+  const againAction = (failure: ModelFailure): { label: string; run: () => void; testId: string } | null => {
+    if (running) return null;
+    if (retryable && retryable.images > 0 && (failure.kind === "too_large" || failure.kind === "context_too_long")) {
+      return { label: t("ai.error.leaveOutImage"), run: () => void session.retryLast({ withoutImages: true }), testId: "ai-notice-leave-image" };
+    }
+    if (shownNotice?.returned && failure.kind === "unreachable") return { label: t("ai.error.sendAgain"), run: send, testId: "ai-notice-send-again" };
+    if (retryable && SEND_AGAIN_FAILURES.has(failure.kind)) return { label: t("ai.error.sendAgain"), run: () => void session.retryLast(), testId: "ai-notice-send-again" };
+    return null;
+  };
   /** The fix of a failure, where it is one dialog: the key of this provider, the model of this profile (plan K10). */
   const fixAction = (failure: ModelFailure): { label: string; run: () => void } | null => {
     if (failure.kind === "no_key" || failure.kind === "invalid_key") {
@@ -852,6 +1003,18 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
           </Banner>
         )}
         {items.map((item, index) => renderItem(item, index))}
+        {/* A mail too long to check which of its words the reader shows was not read (B7, decision (a)): said here, where the question was asked. */}
+        {!live && mailTooLongSinceAsked(active) && (
+          <p className="pv-ai-overview-hint" role="status" data-testid="ai-mail-too-long">
+            {t("ai.mail.tooLongToCheck")}
+          </p>
+        )}
+        {/* The check of a mail failed (review B7-13, rule 4): the assistant read none of it, and it is said as a failure of the check. */}
+        {!live && mailCheckFailedSinceAsked(active) && (
+          <p className="pv-ai-overview-hint" role="status" data-testid="ai-mail-check-failed">
+            {t("ai.mail.checkFailed")}
+          </p>
+        )}
         {/* A skill reads its instructions before anything goes (Befunde 06.11., B6): the conversation says it is on its way. */}
         {state.preparing && !live && (
           <p className="pv-ai-working" role="status" data-testid="ai-preparing">
@@ -870,6 +1033,7 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
                   >
                     {stepIcon(tool.state)}
                     <span>{stepText(tool.name, tool.state, tool.effect)}</span>
+                    {tool.name === "read_mail" && tool.state === "running" && <MailChecking />}
                   </li>
                 ))}
               </ul>
@@ -918,6 +1082,10 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
               notice!.kind === "failed" && fixAction(notice!.failure) ? (
                 <Button size="sm" variant="secondary" onClick={fixAction(notice!.failure)!.run} data-testid="ai-notice-fix">
                   {fixAction(notice!.failure)!.label}
+                </Button>
+              ) : notice!.kind === "failed" && againAction(notice!.failure) ? (
+                <Button size="sm" variant="secondary" onClick={againAction(notice!.failure)!.run} data-testid={againAction(notice!.failure)!.testId}>
+                  {againAction(notice!.failure)!.label}
                 </Button>
               ) : notice!.kind === "failed" && SETUP_FAILURES.has(notice!.failure.kind) ? (
                 <Button size="sm" variant="secondary" onClick={onOpenSettings}>
@@ -1173,7 +1341,10 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
             value={draft}
             placeholder={inputHint}
             aria-label={inputHint}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              draftTouchedRef.current = true;
+              setDraft(event.target.value);
+            }}
             onKeyDown={onKeyDown}
             data-testid="ai-input"
           />

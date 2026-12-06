@@ -29,8 +29,9 @@
  *   not a limit, the sum of start and shortly after is (`growth` over the
  *   baselines' sum, maintainer 2026-11-27).
  * - `mustNotStart`: module families that must not be in the start files (the AI
- *   harness of both packages, the import adapters) — nor among the files loaded
- *   shortly after the start, with the AI switched off. Armed since package L5:
+ *   harness of both packages, the import adapters), or single modules (`"module"`:
+ *   the mail engine pass, review B7-13) — nor among the files loaded shortly
+ *   after the start, with the AI switched off. Armed since package L5:
  *   each rule carries `"expected": "pass"` per shell and fails the gate the day
  *   the family is back in the start files. A rule that is still to be met says
  *   `"fail"` (reported as a known failure); once its family is out, the gate
@@ -88,11 +89,18 @@ function familyOf(source) {
   return m ? m[1] : null;
 }
 
-/** Bytes, gzipped bytes and module families of a set of built files. */
+/** The source module of a path from a source map (`packages/ui/src/mail/screenOrder.ts`), or null. */
+function moduleOf(source) {
+  const m = /((?:packages\/(?:core|ui)|apps\/(?:desktop|mobile))\/src\/[^?]*)/.exec(source.replace(/\\/g, "/"));
+  return m ? m[1] : null;
+}
+
+/** Bytes, gzipped bytes, module families and modules of a set of built files. */
 function weigh(dir, paths) {
   let raw = 0;
   let gzip = 0;
   const sources = new Map();
+  const modules = new Map();
   for (const file of paths) {
     const bytes = fs.readFileSync(path.join(dir, file));
     raw += bytes.length;
@@ -103,10 +111,12 @@ function weigh(dir, paths) {
       parsed.sources.forEach((source, i) => {
         const family = familyOf(source);
         if (family) sources.set(family, (sources.get(family) ?? 0) + (parsed.sourcesContent?.[i]?.length ?? 0));
+        const module = moduleOf(source);
+        if (module) modules.set(module, (modules.get(module) ?? 0) + (parsed.sourcesContent?.[i]?.length ?? 0));
       });
     }
   }
-  return { bytes: raw, gzipBytes: gzip, families: Object.fromEntries([...sources].sort((a, b) => b[1] - a[1])) };
+  return { bytes: raw, gzipBytes: gzip, families: Object.fromEntries([...sources].sort((a, b) => b[1] - a[1])), modules: Object.fromEntries(modules) };
 }
 
 /** What the shell loads after its start files until it goes quiet, with nobody doing anything. */
@@ -114,7 +124,7 @@ async function measureAfterStart(shell, dir, start) {
   const { files, errors } = await filesLoadedUntilQuiet({ root: ROOT, shell, dir });
   const after = files.filter((file) => !start.includes(file));
   const weighed = weigh(dir, after);
-  return { files: after, afterBytes: weighed.bytes, afterGzipBytes: weighed.gzipBytes, families: weighed.families, errors };
+  return { files: after, afterBytes: weighed.bytes, afterGzipBytes: weighed.gzipBytes, families: weighed.families, modules: weighed.modules, errors };
 }
 
 function measure(shell, dir) {
@@ -124,6 +134,7 @@ function measure(shell, dir) {
   let gzip = 0;
   let entry = null;
   const sources = new Map();
+  const modules = new Map();
   for (const file of files) {
     const bytes = fs.readFileSync(path.join(dir, file.path));
     raw += bytes.length;
@@ -139,6 +150,8 @@ function measure(shell, dir) {
       parsed.sources.forEach((source, i) => {
         const family = familyOf(source);
         if (family) sources.set(family, (sources.get(family) ?? 0) + (parsed.sourcesContent?.[i]?.length ?? 0));
+        const module = moduleOf(source);
+        if (module) modules.set(module, (modules.get(module) ?? 0) + (parsed.sourcesContent?.[i]?.length ?? 0));
       });
     }
   }
@@ -146,7 +159,7 @@ function measure(shell, dir) {
   const twice = modulesInMoreThanOneChunk(dir);
   if (!entry.holdsMain) throw new Error(`${shell}: no start file holds apps/${shell}/src/main.tsx (source maps missing?)`);
   const families = Object.fromEntries([...sources].sort((a, b) => b[1] - a[1]));
-  return { files: files.map((f) => f.path), startBytes: raw, startGzipBytes: gzip, entryBytes: entry.bytes, entry: entry.path, families, twice };
+  return { files: files.map((f) => f.path), startBytes: raw, startGzipBytes: gzip, entryBytes: entry.bytes, entry: entry.path, families, modules: Object.fromEntries(modules), twice };
 }
 
 /**
@@ -173,6 +186,9 @@ function modulesInMoreThanOneChunk(dir) {
 
 /** Whether `prefix` (a family like `packages/core/src/ai/`) is among the measured families. */
 const carries = (families, prefix) => Object.entries(families).filter(([family]) => family.startsWith(prefix));
+/** What of a rule a measurement carries: a family by its prefix, or one module (`"module"`, review B7-13, rule 6) by its path. */
+const carriesRule = (measured, rule) => (rule.module ? Object.entries(measured.modules ?? {}).filter(([module]) => module === rule.module) : carries(measured.families, rule.family));
+const ruleName = (rule) => rule.module ?? rule.family;
 
 const mb = (bytes) => `${(bytes / 1e6).toFixed(2)} MB`;
 const kb = (bytes) => `${Math.round(bytes / 1e3)} KB`;
@@ -240,7 +256,13 @@ for (const shell of Object.keys(SHELLS)) {
     return true;
   })();
   if (after && was.afterStartBytes && after.afterBytes > was.afterStartBytes * growth && sumHolds) {
-    notes.push(`${shell}: shortly after grew from ${was.afterStartBytes} to ${after.afterBytes} while start and shortly after together held — bytes moved out of the start; record the baseline with --update`);
+    // Only a start that shrank moved bytes out of it; otherwise "shortly after" grew by code of its own (review B7-13, rule 7).
+    const moved = now.startBytes < was.startBytes;
+    notes.push(
+      moved
+        ? `${shell}: shortly after grew from ${was.afterStartBytes} to ${after.afterBytes} while start and shortly after together held — bytes moved out of the start (it shrank from ${was.startBytes} to ${now.startBytes}); record the baseline with --update`
+        : `${shell}: shortly after grew from ${was.afterStartBytes} to ${after.afterBytes} while start and shortly after together held — the start did not shrink (${was.startBytes} to ${now.startBytes}), so this is new code shortly after the start, not a move out of it; name it before recording the baseline`,
+    );
   }
   for (const key of ["startBytes", "entryBytes"]) {
     if (now[key] > was[key] * growth) failures.push(`${shell}: ${key} ${now[key]} is more than ${Math.round(baseline.growth * 100)} % over the baseline ${was[key]}`);
@@ -253,18 +275,18 @@ for (const shell of Object.keys(SHELLS)) {
   }
   for (const doubled of now.twice) failures.push(`${shell}: a module stands in more than one chunk, and would run twice: ${doubled}`);
   for (const rule of baseline.mustNotStart) {
-    const found = carries(now.families, rule.family);
+    const found = carriesRule(now, rule);
     const fails = found.length > 0;
     const expected = typeof rule.expected === "string" ? rule.expected : rule.expected[shell];
     const detail = found.map(([family, chars]) => `${family} ${kb(chars)}`).join(", ");
-    if (fails && expected === "fail") console.log(`    KNOWN FAILURE (${rule.until ?? "still to be met"}): ${rule.family} is in the start files — ${detail}`);
-    else if (fails) failures.push(`${shell}: ${rule.family} must not be in the start files, found ${detail}`);
-    else if (expected === "fail") failures.push(`${shell}: ${rule.family} is no longer in the start files — set its "expected" for ${shell} to "pass" in bundle-baseline.json, so the rule holds from now on`);
-    else console.log(`    ok: ${rule.family} is not in the start files`);
+    if (fails && expected === "fail") console.log(`    KNOWN FAILURE (${rule.until ?? "still to be met"}): ${ruleName(rule)} is in the start files — ${detail}`);
+    else if (fails) failures.push(`${shell}: ${ruleName(rule)} must not be in the start files, found ${detail}`);
+    else if (expected === "fail") failures.push(`${shell}: ${ruleName(rule)} is no longer in the start files — set its "expected" for ${shell} to "pass" in bundle-baseline.json, so the rule holds from now on`);
+    else console.log(`    ok: ${ruleName(rule)} is not in the start files`);
     if (after) {
-      const later = carries(after.families, rule.family);
-      if (later.length > 0) failures.push(`${shell}: ${rule.family} loads shortly after the start with the AI switched off, found ${later.map(([family, chars]) => `${family} ${kb(chars)}`).join(", ")}`);
-      else console.log(`    ok: ${rule.family} does not load shortly after the start`);
+      const later = carriesRule(after, rule);
+      if (later.length > 0) failures.push(`${shell}: ${ruleName(rule)} loads shortly after the start with the AI switched off, found ${later.map(([family, chars]) => `${family} ${kb(chars)}`).join(", ")}`);
+      else console.log(`    ok: ${ruleName(rule)} does not load shortly after the start`);
     }
   }
 }

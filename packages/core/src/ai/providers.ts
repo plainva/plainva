@@ -73,6 +73,11 @@ export interface ModelRequest {
   cache?: boolean;
   /** The model's whole window (prompt and answer), where it is small enough to matter (platform models, plan P2c). */
   contextTokens?: number;
+  /**
+   * `none`: the model may call no tool in this request, though the tools stay declared — a conversation that called
+   * them is read with them (the request at a run's limit). Each protocol's own switch; nothing where no tool goes.
+   */
+  toolChoice?: "none";
 }
 
 export const BUILTIN_ENDPOINTS: readonly ProviderEndpoint[] = [
@@ -148,7 +153,14 @@ function buildAnthropic(endpoint: ProviderEndpoint, request: ModelRequest): Http
     url: `${endpoint.baseUrl}/messages`,
     method: "POST",
     headers: { "content-type": "application/json", "anthropic-version": "2023-06-01" },
-    body: { model: request.model, max_tokens: request.maxOutputTokens, system, messages, ...(tools.length ? { tools } : {}), stream: true },
+    body: {
+      model: request.model,
+      max_tokens: request.maxOutputTokens,
+      system,
+      messages,
+      ...(tools.length ? { tools, ...(request.toolChoice === "none" ? { tool_choice: { type: "none" } } : {}) } : {}),
+      stream: true,
+    },
     auth: endpoint.needsKey ? { header: "x-api-key" } : null,
     stream: true,
   };
@@ -184,7 +196,7 @@ function buildOpenAiResponses(endpoint: ProviderEndpoint, request: ModelRequest)
       model: request.model,
       instructions: request.conversation.system,
       input,
-      ...(tools.length ? { tools } : {}),
+      ...(tools.length ? { tools, ...(request.toolChoice === "none" ? { tool_choice: "none" } : {}) } : {}),
       max_output_tokens: request.maxOutputTokens,
       stream: true,
       // Nothing kept on the provider's side (30 days otherwise); reasoning
@@ -237,7 +249,7 @@ function buildOpenAiChat(endpoint: ProviderEndpoint, request: ModelRequest): Htt
     body: {
       model: request.model,
       messages,
-      ...(tools.length ? { tools } : {}),
+      ...(tools.length ? { tools, ...(request.toolChoice === "none" ? { tool_choice: "none" } : {}) } : {}),
       stream: true,
       stream_options: { include_usage: true },
       ...(endpoint.officialOpenAi ? { max_completion_tokens: request.maxOutputTokens, store: false } : { max_tokens: request.maxOutputTokens }),
@@ -291,7 +303,7 @@ function buildGemini(endpoint: ProviderEndpoint, request: ModelRequest): HttpReq
     body: {
       systemInstruction: { parts: [{ text: request.conversation.system }] },
       contents,
-      ...(tools ? { tools } : {}),
+      ...(tools ? { tools, ...(request.toolChoice === "none" ? { toolConfig: { functionCallingConfig: { mode: "NONE" } } } : {}) } : {}),
       generationConfig: { maxOutputTokens: request.maxOutputTokens },
     },
     auth: endpoint.needsKey ? { header: "x-goog-api-key" } : null,

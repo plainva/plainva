@@ -310,7 +310,8 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "Ollama and LM Studio are servers that run on a computer; neither exists " +
       "for a phone, and a phone cannot reach a computer's localhost. A server " +
       "elsewhere is added as an OpenAI-compatible server over https, which " +
-      "both shells offer.",
+      "both shells offer. The guided setup follows this (aiSetupOffer): on the " +
+      "phone its own server is an address, never a server on this device.",
     verified: "2026-09-24",
   },
   {
@@ -376,7 +377,9 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "Apple-silicon Macs, but the desktop's way without a key is a model of " +
       "the user's choice on the computer itself, through Ollama or LM Studio " +
       "(ADR 0021, decision 5); a second, smaller system model would add a " +
-      "native bridge for less than that path already gives.",
+      "native bridge for less than that path already gives. The guided setup " +
+      "follows this (aiSetupOffer): \"On this device\" is offered only where " +
+      "the system has a model, on the desktop the way without a key is \"Own server\".",
     mobile: "yes",
     verified: "2026-10-01",
   },
@@ -399,23 +402,6 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "without a window for the system's schedulers; neither is built. In the " +
       "maintainer's open-items plan since 2026-10-24.",
     verified: "2026-10-24",
-  },
-  {
-    id: "ai-setup-guided",
-    title: "Setting up the AI in three steps from \"Set up\" to the first answer (plan Oberfläche O7, T9)",
-    area: "ai",
-    kind: "gap",
-    desktop: "partial",
-    desktopReason:
-      "T9 was found on the phone, where \"Set up\" led to a long page; the " +
-      "three-step sheet is built there. On the desktop \"Set up\" opens " +
-      "Settings > AI, which since O7 also lists the profiles only once a " +
-      "provider exists, and the conversation is begun by hand afterwards. " +
-      "The steps' logic is shared (aiSetupOffer, aiSetupStart, sendGreeting); " +
-      "a desktop dialog over it is still to build - deferred on 2026-11-16 " +
-      "to wave 4 of plan Oberfläche, in the maintainer's open-items plan.",
-    mobile: "yes",
-    verified: "2026-11-16",
   },
   {
     id: "ai-system-intents",

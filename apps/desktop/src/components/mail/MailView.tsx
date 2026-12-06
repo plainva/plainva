@@ -1589,11 +1589,12 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
     const doc = frame.contentDocument;
     if (!doc) return;
 
-    applyFrameFit(frame);
-    // Dragging the pane divider changes the width the message has to fit into.
+    // `reader`: the width a mail is shown in here is the one the assistant measures its mails at too (B7, review S2).
+    applyFrameFit(frame, { reader: true });
+    // Dragging the pane divider or the window changes the width the message has to fit into.
     fitObserver.current?.disconnect();
     if (typeof ResizeObserver !== "undefined") {
-      const observer = new ResizeObserver(() => applyFrameFit(frame));
+      const observer = new ResizeObserver(() => applyFrameFit(frame, { reader: true }));
       observer.observe(frame);
       fitObserver.current = observer;
     }
@@ -2650,7 +2651,8 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                   <div className="pv-mail-who-name">{fromName(message.from)}</div>
                   <div className="pv-mail-who-addr">
                     {fromAddr(message.from)}
-                    {message.to ? ` → ${fromAddr(message.to)}` : ""}
+                    {/* Every recipient, as the phone shows them and the assistant reads them (B7, review B7-14, rule 5): not the first address alone. The reader scrolls where they are many (mail.css). */}
+                    {message.to ? ` → ${message.to}` : ""}
                   </div>
                 </div>
                 {message.dateTs > 0 && <div className="pv-mail-rdate">{dateFmt.format(new Date(message.dateTs))}</div>}

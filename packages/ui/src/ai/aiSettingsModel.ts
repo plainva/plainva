@@ -1,4 +1,4 @@
-import { BUILTIN_PROVIDERS, DEFAULT_AI_APP_SETTINGS, providerById, runsOnDevice, type AiAppSettings, type ModelFailure, type ProviderInfo } from "@plainva/core/ai";
+import { BUILTIN_PROVIDERS, DEFAULT_AI_APP_SETTINGS, failureClassOf, providerById, runsOnDevice, type AiAppSettings, type ModelFailure, type ProviderInfo } from "@plainva/core/ai";
 import { buildInfo, type BuildInfo } from "../lib/buildInfo";
 import type { AiState, ProviderTest } from "./aiSession";
 
@@ -55,9 +55,13 @@ export function failureRecipient(provider: Pick<ProviderInfo, "label" | "kind">)
 }
 
 /** A failure in words the reader can act on — the chat and the settings say it alike. */
-export function aiFailureText(t: T, failure: ModelFailure, recipient: string | FailureRecipient, model = ""): string {
+export function aiFailureText(t: T, failure: ModelFailure, recipient: string | FailureRecipient, model = "", how: { sent?: string } = {}): string {
   const provider = typeof recipient === "string" ? recipient : recipient.label;
   const here = typeof recipient !== "string" && recipient.here === true;
+  // The sentence about sending stands apart from reason and remedy (review B7-2): "nothing was sent" where nothing of
+  // this request left the device, another sentence (or none) where something did. Spaces closed up where it is empty.
+  const sent = how.sent ?? t("ai.error.nothingSent");
+  const said = (text: string) => text.replace(/\s{2,}/g, " ").trim();
   switch (failure.kind) {
     case "no_key":
       return t("ai.error.noKey", { provider });
@@ -76,11 +80,15 @@ export function aiFailureText(t: T, failure: ModelFailure, recipient: string | F
     case "unknown_endpoint":
       return t("ai.error.unknownEndpoint");
     case "offline":
+    case "unreachable":
       // The device knows when it has no network at all: then that is said, not the provider blamed (plan KI-Oberflächen K10).
       if (!here && deviceOffline()) return t("ai.error.deviceOffline");
       return here ? t("ai.error.offlineHere", { provider }) : t("ai.error.offline", { provider });
     case "stream_broken":
       return here ? t("ai.error.streamBrokenHere", { provider }) : t("ai.error.streamBroken");
+    case "certificate":
+      // The words the sync already says for the same certificate (F72).
+      return t(`connectionFailure.${failure.code}`);
     case "provider_error":
       return t("ai.error.providerError", { provider, message: failure.message });
     case "platform_unavailable":
@@ -88,15 +96,69 @@ export function aiFailureText(t: T, failure: ModelFailure, recipient: string | F
     case "kept_on_device":
       return t("ai.error.keptOnDevice", { provider });
     case "local_only":
-      return t("ai.error.localOnly", { provider });
+      return said(t("ai.error.localOnly", { provider, sent }));
     case "window_too_small":
-      return t("ai.error.windowTooSmall", { needed: failure.needed, window: failure.window, model });
+      return said(t("ai.error.windowTooSmall", { needed: failure.needed, window: failure.window, model, sent }));
     case "too_large":
-      return t("ai.error.tooLarge");
+      return said(t("ai.error.tooLarge", { sent }));
     case "invalid_request":
-      return t("ai.error.invalidRequest");
+      return said(t("ai.error.invalidRequest", { sent }));
   }
 }
+
+/**
+ * A failure as the conversation says it (plan Umsetzung 0.9.x, B7; M9), by its class. "Nothing was sent" and "your
+ * question is back in the field" stand only over a request of the first class whose question went back (`returned`);
+ * a request that may have arrived says so. `images`: the pictures of the turn that failed.
+ */
+export function conversationFailureText(t: T, failure: ModelFailure, recipient: FailureRecipient, model: string, how: { returned?: boolean; images?: number; departedTo?: readonly string[]; locale?: string } = {}): string {
+  const provider = recipient.label;
+  // The model call never went, but the run handed something on before it (B7, review S1: the question embedded for
+  // the search at a cloud model, a foreign server's prompt): the reason and its remedy stand, and the sentence about
+  // sending names whom it went to — never "nothing was sent".
+  if (how.departedTo?.length && failureClassOf(failure) === "never_sent" && SAYS_NOTHING_SENT.has(failure.kind)) return aiFailureText(t, failure, recipient, model, { sent: alreadySentText(t, how.departedTo, how.locale) });
+  if (failure.kind === "unreachable" && how.returned) return t("ai.error.unreachable", { provider });
+  // No answer, or one that broke off, from a provider elsewhere: the request may have arrived. A server on this device
+  // and a device without any network keep their own words.
+  if ((failure.kind === "offline" || failure.kind === "stream_broken") && !recipient.here && !deviceOffline()) return t("ai.error.noAnswer", { provider });
+  // The provider said "too large" of a turn with pictures: mostly one of them.
+  if (failure.kind === "context_too_long" && (how.images ?? 0) > 0) return `${aiFailureText(t, failure, recipient, model)} ${t("ai.error.imageTooBig")}`;
+  return aiFailureText(t, failure, recipient, model);
+}
+
+/**
+ * The sentence about sending where something of the request already left the device (B7, approved 27.11.): "Already
+ * sent to: …. Nothing more was sent." `recipients` are names as a person reads them (`departureNames`).
+ */
+export function alreadySentText(t: T, recipients: readonly string[], locale = "en"): string {
+  return t("ai.error.alreadySent", { recipients: namesListed([...new Set(recipients)], locale) });
+}
+
+/**
+ * Whom a run's list of departures names (`departedTo`: endpoint ids, `mcp:<server id>`, `web`, `mail`), as a person
+ * reads them: a provider by its label, a server by its name, the web page and the mail server in words of their own.
+ */
+export function departureNames(t: T, entries: readonly string[], names: { provider: (id: string) => string; server: (id: string) => string }): string[] {
+  const out = entries.map((entry) =>
+    entry === "web" ? t("ai.error.recipient.web") : entry === "mail" ? t("ai.error.recipient.mail") : entry.startsWith("mcp:") ? names.server(entry.slice(4)) : names.provider(entry),
+  );
+  return [...new Set(out)];
+}
+
+/** "A, B and C" in the language's own list form; a comma list where the engine has no `Intl.ListFormat`. */
+export function namesListed(names: readonly string[], locale: string): string {
+  type ListFormatter = new (locale: string, options: { style: "long"; type: "conjunction" }) => { format(list: readonly string[]): string };
+  const ListFormat = (Intl as unknown as { ListFormat?: ListFormatter }).ListFormat;
+  try {
+    if (ListFormat) return new ListFormat(locale, { style: "long", type: "conjunction" }).format(names);
+  } catch {
+    /* an unknown locale: fall through */
+  }
+  return names.join(", ");
+}
+
+/** The failures whose words say that nothing was sent (`ai.error.*`, the sentence `{{sent}}`). */
+const SAYS_NOTHING_SENT: ReadonlySet<ModelFailure["kind"]> = new Set<ModelFailure["kind"]>(["too_large", "invalid_request", "window_too_small", "local_only"]);
 
 /** Whether this device has no network at all, as far as the browser knows. */
 function deviceOffline(): boolean {
@@ -117,6 +179,10 @@ export function failureSender(failure: ModelFailure, recipient: FailureRecipient
       if (recipient.here) return "device";
       return deviceOffline() ? "network" : "provider";
     case "stream_broken":
+      return recipient.here ? "device" : "network";
+    // No connection ever stood (B7): the way there, or this device's own server.
+    case "unreachable":
+    case "certificate":
       return recipient.here ? "device" : "network";
     case "invalid_key":
     case "rate_limited":

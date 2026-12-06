@@ -162,25 +162,34 @@ describe("a run at its tool-call limit (answerAtLimit)", () => {
     }
   });
 
-  it("appends nothing where the last request only writes calls, and asks no third time", async () => {
-    const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), answer({ calls: [search(9)] }), answer({ text: "never asked" })]);
-    const { result } = await run(egress, { limits, answerAtLimit: true });
-    expect(result.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
-    expect(egress.specs).toHaveLength(2);
-    expect(result.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
-    expect(openToolCalls(result.conversation)).toEqual([]);
-    expect(ran).toHaveLength(2);
-  });
-
-  it("ends as before where the last request fails — and asks no third time", async () => {
-    for (const last of [failure]) {
-      const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), last, answer({ text: "never asked" })]);
+  it("asks once more as words where the request at the limit brings none — and never a fourth time", async () => {
+    for (const first of [answer({ calls: [search(9)] }), failure, answer({ thinking: "Let me think." })]) {
+      const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), first, answer({ calls: [search(8)] }), answer({ text: "never asked" })]);
       const { result } = await run(egress, { limits, answerAtLimit: true });
       expect(result.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
-      expect(egress.specs).toHaveLength(2);
+      expect(egress.specs).toHaveLength(3);
+      // The second request offers no tool at all and carries what was read as words.
+      const body = egress.specs[2]!.body as { tools?: unknown; messages: unknown };
+      expect(body.tools).toBeUndefined();
+      expect(JSON.stringify(body.messages)).toContain("[Result of search_vault]");
+      expect(JSON.stringify(body.messages)).not.toContain("tool_use");
       expect(result.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
+      expect(openToolCalls(result.conversation)).toEqual([]);
       expect(ran).toHaveLength(2);
+      expect(result.atLimit!.tries.map((t) => t.shape)).toEqual(["no-tool", "text"]);
     }
+  });
+
+  it("says, without any of its content, how each request at the limit ended", async () => {
+    const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), failure, answer({ thinking: "Hmm." })]);
+    const { result } = await run(egress, { limits, answerAtLimit: true });
+    expect(result.atLimit).toEqual({
+      which: "maxToolCalls",
+      tries: [
+        { shape: "no-tool", outcome: "failed", failure: expect.any(String), status: 500 },
+        { shape: "text", outcome: "empty" },
+      ],
+    });
   });
 
   it("ends as STOP where the user stops during the last request, and keeps nothing of it", async () => {
@@ -194,14 +203,31 @@ describe("a run at its tool-call limit (answerAtLimit)", () => {
     expect(result.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
   });
 
-  it("keeps nothing of a last request that refuses, fails or only thinks", async () => {
-    for (const last of [answer({ text: "I will not.", refusal: true }), failure, answer({ thinking: "Let me think." })]) {
-      const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), last, answer({ text: "never asked" })]);
+  it("keeps nothing of requests at the limit that refuse, fail or only think — and asks no more after a refusal", async () => {
+    const refusal = answer({ text: "I will not.", refusal: true });
+    const cases: [EgressChunk[][], number][] = [
+      [[refusal, answer({ text: "never asked" })], 2],
+      [[failure, failure, answer({ text: "never asked" })], 3],
+      [[answer({ thinking: "Let me think." }), answer({ thinking: "Still thinking." }), answer({ text: "never asked" })], 3],
+    ];
+    for (const [tail, requests] of cases) {
+      const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), ...tail]);
       const { result } = await run(egress, { limits, answerAtLimit: true });
       expect(result.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
-      expect(egress.specs).toHaveLength(2);
+      expect(egress.specs).toHaveLength(requests);
       expect(result.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
     }
+  });
+
+  it("ends as STOP where the user stops during the second request at the limit", async () => {
+    const controller = new AbortController();
+    const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), failure, answer({ text: "Half" })], (n) => {
+      if (n === 3) controller.abort();
+    });
+    const { result } = await run(egress, { limits, answerAtLimit: true, signal: controller.signal });
+    expect(result.stop).toEqual({ kind: "cancelled" });
+    expect(egress.specs).toHaveLength(3);
+    expect(result.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
   });
 
   it("sends no last request that does not fit the stated window", async () => {
@@ -213,6 +239,10 @@ describe("a run at its tool-call limit (answerAtLimit)", () => {
     expect(result.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
     expect(egress.specs).toHaveLength(1);
     expect(result.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
+    expect(result.atLimit!.tries).toEqual([
+      { shape: "no-tool", outcome: "window" },
+      { shape: "text", outcome: "window" },
+    ]);
   });
 
   it("without the switch ends at the limit exactly as it always did: one request, no mark, no note", async () => {
@@ -244,11 +274,11 @@ describe("a run at its step limit (answerAtLimit)", () => {
     expect(result.usage.steps).toBe(3);
   });
 
-  it("ends as before where the last request fails, with nothing asked again", async () => {
-    const egress = recording([answer({ calls: [search(1)] }), answer({ calls: [search(2)] }), failure, answer({ text: "never asked" })]);
+  it("ends without an answer where both requests at the limit fail, with nothing asked a third time", async () => {
+    const egress = recording([answer({ calls: [search(1)] }), answer({ calls: [search(2)] }), failure, failure, answer({ text: "never asked" })]);
     const { result } = await run(egress, { limits, answerAtLimit: true });
     expect(result.stop).toEqual({ kind: "limit", which: "maxSteps" });
-    expect(egress.specs).toHaveLength(3);
+    expect(egress.specs).toHaveLength(4);
     expect(result.conversation.turns.at(-1)!.role).toBe("user");
   });
 

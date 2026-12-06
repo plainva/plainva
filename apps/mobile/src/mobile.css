@@ -4637,7 +4637,9 @@ textarea {
   padding: var(--space-3);
   border-bottom: 1px solid var(--border-color-light);
 }
-.m-mailmeta p { margin: 0; }
+/* A long name breaks where it must, as on the desktop: the assistant reads what stands on screen (review B7-15). */
+.m-mailmeta p { margin: 0; overflow-wrap: anywhere; }
+.m-mailattach .m-linestack { overflow-wrap: anywhere; }
 .m-mailmeta-from { font-weight: 600; }
 .m-mailmeta-to,
 .m-mailmeta-date { color: var(--text-muted); font-size: var(--text-xs); }

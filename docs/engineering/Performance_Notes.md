@@ -1024,16 +1024,24 @@ rows passed, four did not. Nothing bounds the memory of a whole note; that is a 
 own. Read as written, 12 000 such rows take 0.3 s and about 120 MB of resident memory at
 the peak.
 
-What the written reading costs above the budget is the one thing not linear here, and it is not the
-table's: micromark's text initializer (`resolveAllText`, 4.0.2) merges adjacent `data` events with
-one `splice` each on the paragraph's whole event list, quadratic in the lines of one paragraph —
-20 000 such rows read as written take 2.5 s, 40 000 rows 19.6 s (93 % in that function), 50 000
-rows 23 s in the reading view. The same holds for any paragraph of that many lines. micromark 4.0.3
-(2026-09-26, "use edit map in text initializer") fixes it, but the same release changes how
-emphasis next to other punctuation is read ("fix attention flanking next to others"), so taking it
-is a package of its own with its own corpus check, not part of this one. Lists are in the same
-class as tables for memory (20 000 list items with a link: 409 MB at the peak), with no budget of
-their own.
+A long paragraph is linear in its lines since the app patches micromark (`patches/micromark@4.0.3.patch`,
+`Dependency_Updates.md`): its text initializer (`resolveAllText`, 4.0.3 as 4.0.2) merged adjacent `data`
+events with one `splice` each on the paragraph's whole event list, quadratic in the lines of one
+paragraph — it shows past some 20 000 lines: 40 000 table rows read as written took 19.6 s (93 % in that
+function), 50 000 rows 23 s in the reading view. The patch merges them in one pass, event for event the
+same (`micromark-text-patch.test.ts`). Measured 2026-12-03 on this machine (Node 24.17, micromark's
+`lib/` build with GFM and wiki links, a quiet paragraph of `a quiet line n with words`, the median of
+three; the original merge run as the test's oracle):
+
+| | before | after |
+|---|---:|---:|
+| a quiet paragraph of 10 000 lines | 306 ms | 159 ms |
+| the same, 20 000 lines | 806 ms | 318 ms |
+| the same, 40 000 lines | 13 557 ms | 660 ms |
+| merge of 100 000 runs of data events | 8 506 ms | 91 ms |
+
+Lists are in the same class as tables for memory (20 000 list items with a link: 409 MB at the peak),
+with no budget of their own.
 
 `inline-parse-budget.test.ts` reads a table at the budget (about 2 530 rows) as a table with every
 link, the same table one row longer as written — one paragraph, every other block of the note as
@@ -1699,4 +1707,74 @@ does not load stays held. The update does not install. The editor's save error a
   list, so a second "forget" finishes; an intent whose provider module did not load says nothing about the provider.
   Where holding something was not simply better than `main`, `main`'s behaviour stands (the widget's ticks).
 - Every display of an error goes through `errorText` (`apps/desktop/src/errorDisplay.test.ts`).
+
+## The mail engine pass for the assistant (B7, 2026-11-26)
+
+What the assistant reads of a mail is judged in the engine of the device (`packages/ui/src/mail/engineVisibility.ts`, [AI_Failed_Requests_and_Mail_Visibility.md](AI_Failed_Requests_and_Mail_Visibility.md)). Its cost decides its budget, not the other way round.
+
+**How it is spent.** Each width lays the reader's frame document out once. Every text node is first asked as a whole — its line boxes against every box that paints (a background, a picture, a border) and does not hold it, against later text, clipping boxes and the frame's edge; only a node that meets one of them is asked word by word, at fifteen points across each word (`elementsFromPoint`). Between steps the pass gives the interface its turn after at most 12 ms.
+
+**Measured** in Chromium (Playwright, this repository's dev server, Linux workstation) over the 118 mails of the gate's corpus (`apps/desktop/e2e/fixtures/mailFrameCorpus.ts`, at most 301 words each), and the largest of them repeated 20 and 60 times (6,020 and 18,060 words); CPU throttling 4× and 6× (`Emulation.setCPUThrottlingRate`) as an approximation of a phone. Milliseconds per mail, all widths together:
+
+| CPU | widths | median | 90th pct. | max (corpus) | 6,020 words | 18,060 words | longest task | over the budget |
+|---|---|---|---|---|---|---|---|---|
+| 1× | 2 (343, 760) | 18 | 24 | 48 | 23 | 48 | none over 50 ms | 0 of 118 |
+| 1× | 3 (+ reader 1240) | 23 | 27 | 46 | 39 | 68 | none | 0 |
+| 4× | 2 | 31 | 36 | 117 | 76 | 157 | none | 0 |
+| 4× | 3 | 43 | 48 | 89 | 112 | 239 | none | 0 |
+| 6× | 2 | 48 | 56 | 179 | 116 | 249 | none | 0 |
+| 6× | 3 | 66 | 74 | 142 | 169 | 364 | none | 0 |
+
+**Budget.** `ENGINE_BUDGET_MS = 3000` for one mail, all widths together: eight times the slowest measured case (18,060 words at 6×). Past it the assistant reads nothing of the mail and is told it was too long to check in time (`TOO_LONG_TO_CHECK_BODY`). Not measured on a real phone; the words-by-words path (a mail whose every text runs into something that paints) is the expensive one and is not in the corpus — such a mail is what the gate's cases are made of, each a few words.
+
+**Widths.** The readers' own widths are measured besides 343 and 760 px (`engineWidths`): every reader on screen, then the latest kept, at most three (review B7-2, H13) — five widths at most, so the 6× row above grows by about two thirds in the worst case. The fixed widths 600 and 1024 px are not added: the readers' widths are the ones the person sees; widths nobody shows would only cost.
+
+**Many painting boxes, a hidden window (review B7-2, H14/H15; measured 26.11., the gate's test "keeps its pace", the product's way alone — `readableBodyInEngine` — each measure a mail of its own, since the reader keeps a mail's reading once made).** 3,000 words that all run into the next box: 2.1 s, before with one task of 488 ms (the boxes of every word of a text in one go), now with none over 100 ms — each word's boxes are taken in step with the interface. A mail of 3,000 spans with a background and a border: 1.2–1.4 s with one task of about 155 ms. Taken apart at 760 px: frame 28 ms, fit 14 ms, the boxes that paint 22 ms, gathering the texts 168 ms, the words 20 ms; the mail's own layout alone is 11 ms. The long task lies in gathering the texts, which gives its turn after every text; its cause is not found yet (open). The pass gives the interface its turn through a message task, not a timer: with every timer of the page held to one second — what an engine does to a hidden or minimised window — an ordinary mail took 33 ms, the 3,000 words 2.1 s and the 3,000 spans 1.2 s, as in front; with turns by timer (the state before) the last two ran past the budget. Headless Chromium does not hide a page behind another tab, so the throttling is laid on in the test; not measured in a real minimised window or on a phone.
+
+**Words shown in another order were not looked for from 27.11. to 29.11. (decided 27.11.: (a), as on `main`; measured 27.11. in Playwright's Chromium and WebKit 2388, the reviewer's cost probe of round 5, all widths together). Superseded since review B7-9: the pass measures the order again — see "Words read as they stand on screen" below; this paragraph keeps the numbers of that state.** Then the pass did not measure a block word by word because it may turn words around: a right-to-left mail costs what a left-to-right one does. 50,000 words in 1,000 paragraphs take 527 / 486 ms (Chromium / WebKit) inside `<div dir="rtl">` and 475 / 403 ms inside `<div dir="ltr">`; 20,000 words 211 / 237 ms and 190 / 183 ms; 1,000 right-to-left paragraphs of two words with a direction mark 219 / 183 ms; the gate's heavy mail 499 / 673 ms. Before, 50,000 words in `dir="rtl"` ran past the budget in WebKit. **Limits, with numbers:** one unbroken line of 3,000 words in `dir="rtl"` takes 3.0 s in both engines and runs past the budget in WebKit (the assistant reads nothing): it runs out of the frame on the left, which no reader scrolls to, so each word is asked of the engine; in `dir="ltr"` the same line takes 44 ms. 5,000 paragraphs of two words take 2.8–3.0 s in Chromium in either direction and 1.3–1.5 s in WebKit. The widest gap between two of the interface's tasks: about 420 ms in Chromium with 5,000 short paragraphs, 483 ms with 3,000 buttons and a mark in `dir="ltr"` (WebKit 305 ms) — not from the word order; the 20,000- and 50,000-word mails stay below 50 ms in Chromium and 165 ms in WebKit. The gate's own meter counts the gap still open when the pass ends (review B7-4, H-R4-10); its heavy mail is twenty overflowing lines of 100 words.
+
+**The mail check's budget grows with the mail (B7, the maintainer's decision (a), 28.11.).** 3 s plus 0.5 s per kilobyte of the frame document for two widths, at most 45 s, each further width its share (`engineBudgetFor`); the pass keeps giving the interface its turn every 12 ms, so the widest gap stays what the gate measures (below 50 ms for ordinary mail in Chromium). The answer is kept per mail (`checkedOnce`, the latest 20). Measured 28.11. over the reviewer's table (`review-b7-7` § 4.4; two widths, the probe's way of the product) — every mail is read, none meets the limit:
+
+| Mail | Chromium 4× | Chromium 6× | WebKit (no throttling) |
+|---|---|---|---|
+| newsletter, 800 tiles (305 KB) | 2.4 s, gap 236 ms | 4.1 s, gap 325 ms | 0.5 s, gap 125 ms |
+| 5,000 short paragraphs (214 KB) | 12.0 s, gap 1.7 s | 18.3 s, gap 2.6 s | 1.3 s, gap 156 ms |
+| chain of 80 replies (47 KB) | 20.8 s, gap 119 ms | 31.4 s, gap 172 ms | 4.1 s, gap 43 ms |
+| table of 2,000 rows (175 KB) | 10.4 s, gap 1.2 s | 15.9 s, gap 1.8 s | 1.5 s, gap 171 ms |
+| invoice of 800 items (152 KB) | 4.3 s, gap 186 ms | 6.4 s, gap 277 ms | 0.7 s, gap 80 ms |
+| Hebrew newsletter, 4,000 paragraphs (288 KB) | 8.2 s, gap 1.1 s | 14.5 s, gap 1.7 s | 1.2 s, gap 121 ms |
+
+The chain of 80 replies comes closest to its limit (31.4 s at 6×): the limit is counted from the frame document, which is larger than the mail's own markup. **The widest gap was a step of the pass, not the layout (measured 28.11., Chromium 6×).** Laying the frame out alone, as the reader opens it, holds the interface 190–675 ms (5,000 paragraphs 279 / 191 ms at 343 / 760 px, the table 412 / 173 ms, the Hebrew newsletter 588 / 508 ms), while the pass held it 1.6–2.5 s: every element's path was found by searching all its siblings (`elementPath`), thousands times thousands of steps, the last of them in a loop that never gave the interface its turn. The paths are now found once per pass (`cachedPath`) and that loop steps too. At 6× the pass now takes 2.7 s (5,000 paragraphs, widest gap 275 ms), 5.4 s (table of 2,000 rows, 358 ms) and 4.2 s (Hebrew newsletter, 653 ms) instead of 18.3, 15.9 and 14.5 s — no gap of the pass above what the reader's own layout holds. WebKit cannot be throttled in Playwright.
+
+**What makes a reply chain expensive (part 6, traced per condition, `passTrace`).** Not words running out of their own box: texts running past the frame's reach — at 343 px 40 levels of quoting push them past it (chain of 40: 146 of 606 texts, of 80: 560 of 1,206; of 20: none). Such a text, where nothing else lies over it, is now decided word by word from its boxes alone: a word wholly inside the reach is seen, one wholly outside is not, only a word on the edge is asked of the engine point by point. The chain of 80 takes 2.1 s instead of 5.3 s, of 40 0.24 s instead of 1.2 s (Chromium, unthrottled). The gate compares both measurements over three chains, the gate's right-to-left and direction cases and 30 seeded random nests of boxes, at the gate's widths and a reader's, in both engines: the cheaper one reads no word that asking every word hides.
+
+**Words read as they stand on screen (B7, reviews B7-9 and B7-11).** The sample per stretch of round 8 is gone. Since review B7-11 a word is checked twice — as the assistant gets it (A: every word that runs across texts, or lies in a text not proven one-way, is measured character by character, wherever its characters stand) and as it stands on screen (B: what stands together without an empty gap, punctuation and symbols among it) — and what a character is comes from its Bidi_Class alone (`screenOrder.ts`; the rule and its four conditions are in `AI_Failed_Requests_and_Mail_Visibility.md`). A text node's letters are proven drawn in the order of its text only where its strong characters are all of one class, under no control and no override (an invisible mark is no letter: a text of digits and marks alone is not one-way); it is then measured as a whole by the boxes of its lines, which the pass has anyway, together with the characters of the words it shares with its neighbours and the digits at its edges — in a text written right to left every digit, not only those at its edges (review B7-12, rule 3: the proof covers letters only; only the digits are measured, not the whole text). Ordinary mail stays a matter of its lines; mail with isolates, marks or mixed scripts in one text, words across inline elements and cells of numbers are measured per character. Measured again on 30.11. at the head of round 11 with the reviewer's cost probe of round 12 (`review-b7-12`), the product's way, three widths; Chromium throttled 1×, 4× and 6×. Against the head of round 10 (`8223df254`, the reviewer's table) two rows rise by more than a quarter, both by rule 3 (every digit of a text written right to left measured on its own): the Hebrew newsletter of 4,000 paragraphs 0.8 → 1.4 s (Chromium 1×, 4.9 → 9.2 s at 6×, WebKit 0.7 → 1.2 s) and the Hebrew mail with numbers of 3,000 paragraphs 1.3 → 5.5 s (Chromium 1×, 7.9 → 33.8 s at 6×, WebKit 1.0 → 6.0 s); every other row stays within a few per cent:
+
+| Mail | Chromium 1× | Chromium 4× | Chromium 6× | WebKit 1× |
+|---|---|---|---|---|
+| newsletter, 800 tiles (305 KB) | 0.5 s, gap 73 ms | 2.1 s, gap 284 ms | 3.3 s, gap 426 ms | 0.5 s, gap 188 ms |
+| 5,000 short paragraphs (214 KB) | 0.5 s, gap 43 ms | 2.2 s, gap 193 ms | 3.3 s, gap 295 ms | 0.5 s, gap 82 ms |
+| chain of 80 replies (47 KB) | 2.0 s, gap 26 ms | 8.4 s, gap 129 ms | 12.7 s, gap 177 ms | 1.8 s, gap 73 ms |
+| table of 2,000 rows (175 KB) | 1.4 s, gap 113 ms | 5.6 s, gap 432 ms | 8.9 s, gap 703 ms | 1.4 s, gap 194 ms |
+| invoice of 800 items (125 KB) | 0.8 s, gap 44 ms | 3.4 s, gap 186 ms | 4.9 s, gap 274 ms | 0.5 s, gap 71 ms |
+| Hebrew newsletter, 4,000 paragraphs (288 KB) | 1.4 s, gap 153 ms | 6.0 s, gap 502 ms | 9.2 s, gap 807 ms | 1.2 s, gap 175 ms |
+| Arabic mail with Latin brands, dates, numbers, 300 paragraphs (67 KB) | 1.1 s, gap 46 ms | 4.7 s, gap 164 ms | 7.0 s, gap 248 ms | 1.8 s, gap 71 ms |
+| the same, 1,000 paragraphs (223 KB) | 3.8 s, gap 118 ms | 15.4 s, gap 474 ms | 23.3 s, gap 738 ms | 6.0 s, gap 135 ms |
+| the same, 3,000 paragraphs (670 KB) | 11.4 s, gap 352 ms | 46.2 s, gap 1.5 s | 69.8 s, gap 2.2 s | 18.1 s, gap 274 ms |
+| the same, 5,000 paragraphs (1.1 MB) | 19.1 s, gap 656 ms | too long (77 s) | too long (82 s) | 29.9 s, gap 440 ms |
+| Hebrew mail with Latin brands, prices, addresses, 3,000 paragraphs (360 KB) | 6.0 s, gap 138 ms | 24.8 s, gap 514 ms | 37.5 s, gap 734 ms | 7.9 s, gap 179 ms |
+| Hebrew table of 1,000 rows (66 KB) | 0.7 s, gap 38 ms | 2.9 s, gap 157 ms | 4.6 s, gap 241 ms | 0.7 s, gap 126 ms |
+| Hebrew mail with numbers, 3,000 paragraphs (182 KB) | 5.5 s, gap 82 ms | 22.2 s, gap 343 ms | 33.8 s, gap 581 ms | 6.0 s, gap 155 ms |
+| Arabic newsletter with 600 links (124 KB) | 0.9 s, gap 63 ms | 3.6 s, gap 236 ms | 5.5 s, gap 369 ms | 0.9 s, gap 147 ms |
+| newsletter of 50 / 100 / 300 pictures from the network, widest gap | 8 / 15 / 23 ms | 24 / 32 / 69 ms | 35 / 50 / 127 ms | 39 / 33 / 64 ms |
+| 3,000 paragraphs with a picture each (177 KB) | 1.4 s, gap 115 ms | 6.0 s, gap 502 ms | 8.8 s, gap 739 ms | 1.6 s, gap 113 ms |
+| 20,000 isolates `⁨ab cd⁩` in one paragraph (430 KB) | 5.0 s, gap 19 ms | 20.4 s, gap 83 ms | 31.8 s, gap 440 ms | 14.6 s, gap 65 ms |
+
+All of them are read, except where the table says too long; a mail of 5,000 Arabic paragraphs is read up to 999,971 characters. Three things in the pass were found by these runs and are fixed: the walk that gives the assistant's words found each text's place by searching all its parent's children (5,000 paragraphs: 703 ms of one step, now 54 ms gap; `textPlaces`, a step of the walk of this rule — `main` has no such step), the measured characters of a word were filtered from all of a text's (20,000 isolates: 23 s, now 5.1 s; a binary search), and the characters of one huge word were appended in one call (300,000 letters: not readable at all, a stack overflow; now a loop). **What it costs, named:** a line that does not wrap under an override is one run for the engine, and every query of one of its letters costs as much as the whole line — the reviewer's 29 KB mail of 10,000 words in one line under U+202E takes 28.0 s (Chromium 1×, 27.7 s at 4× and 6×) and 27.0 s (WebKit) and is too long to check: nothing of it is read. A word of 100,000 letters under U+202E takes 4.7 s, 19.0 s and 28.5 s (Chromium 1×, 4×, 6×; widest gap 220, 755 and 1,135 ms) and 12.2 s in WebKit (gap 168 ms); one of 300,000 letters 27.3 s (Chromium, gap 555 ms) and 40.7 s (WebKit, gap 1.6 s), and too long at 4× and 6×. An Arabic mail of 5,000 paragraphs (1.1 MB) is too long at 6× and, since round 11, at 4× (77.1 s; 76.5 s at the head of round 10, a second within the limit, not a change of the pass — its rows at 1× and in WebKit stay within 1 %). **The widest gap at one huge word (review B7-9, H-3, corrected):** it is about twice the reader's own layout of the mail, not the layout alone — the pass lays the mail out once more at each width, the narrowest the dearest. The gate holds the pass to at most 2.5 times what laying the same mail out costs the reader, at least 250 ms. WebKit cannot be throttled in Playwright.
+
+**Round 12 (review B7-13, rules 1, 2 and 6; measured 1.12. with the reviewer's cost probe of round 13, the product's way, three widths).** A break between lines is proven only for two plain characters standing directly in the same lines (`provenBreak`), and two numbers of one word, or a number and a letter, are read only over a plain flow between them (`plainFlowBetween`, `overrideAt`); both ask the styles the pass already has, and the steering characters before a place are counted once per context. Against the head of round 11 (`a139a6c1b`, the reviewer's table) no row rises by more than a quarter in Chromium at 1× and 6×; in WebKit one does, the newsletter of 800 tiles (0.4 → 0.5 s, ×1.30, a tenth of a second; its gap 137 → 120 ms). The two rows that rose with round 11 stay where they were: the Hebrew newsletter of 4,000 paragraphs 1.5 s (Chromium 1×, 9.1 s at 6×, WebKit 1.3 s) and the Hebrew mail with numbers 5.5 s (33.7 s at 6×, WebKit 6.0 s). The pass's modules load with the assistant only (`loadPart` in `checkedOnce`), so their first question about a mail pays for loading them once. The bundle gate (bytes, before at the head of round 11 → after): desktop start 3,894,617 → 3,895,400, shortly after 1,790,609 → 1,763,360, together 5,685,226 → 5,658,760; phone start 4,097,075 → 4,097,765, shortly after 1,003,183 → 1,003,460, together 5,100,258 → 5,101,225. The baseline is unchanged; the gate now also holds `engineVisibility.ts`, `screenOrder.ts` and `bidiClasses.ts` out of the start and of what loads shortly after it, in both shells.
+
+**The text outside the HTML part (review B7-14, rule 4).** Subject, sender, recipients, file names and plain text are measured by the same pass as the HTML part (`fieldsInEngine.ts`): one pass for a message's head, one for its plain text, one for a list's senders and subjects. Measured 2.12. in Playwright's Chromium and WebKit on this machine, each the first pass (nothing kept), the gate's probe "the text outside the HTML part is read in time": a message's head of four fields 56 ms (Chromium) and 74 ms (WebKit); a list of 50 senders and subjects in four scripts with the marks of mail programs (the most `search_mail` lists) 88 and 128 ms, with an override in every subject 111 and 211 ms; a plain text of 40,000 characters (the most the assistant reads of one message) 3.3 s and 12.0 s — it used to cost nothing, and a text mail of that length now takes as long as an HTML mail of the same text; the budget of the pass (`engineBudgetFor`) holds it, past it the assistant reads nothing of the text and is told so. A shorter text mail costs in proportion. Not measured on a real phone.
+
+**Pictures from the network no longer as tall as the mail each (review B7-9, M-2; same probe).** A newsletter of 50 pictures was too long to check in WebKit (14 s) and one of 300 in Chromium at 6× (57 s): the stand-in of 1 × 4000 pixels made a picture of 600 px width 2.4 million pixels tall, and every picture of free height was then set as tall as the whole mail — WebKit stops laying out at about 18 million pixels, every word below collapsed onto one line, and each was asked of the engine. The stand-ins are now 10 × 10, 10 × 12 and 12 × 10 pixels, and only a picture that could take words away is measured tall (`coveringPictures`): now 50 pictures 47 ms (Chromium) / 94 ms (WebKit) / 293 ms (Chromium 6×), 300 pictures 216 ms / 425 ms / 1.3 s, 3,000 paragraphs with a picture each 1.3 s / 1.5 s / 7.7 s instead of 60 s / 48 s / too long. The gate holds 50 and 300 pictures in both engines and at 6×.
 

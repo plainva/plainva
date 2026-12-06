@@ -1,4 +1,4 @@
-import { appendTurn, withoutTools, type Conversation, type Part, type ToolCallPart, type ToolResultPart } from "./conversation.js";
+import { appendTurn, withoutTools, type Conversation, type Part, type ToolCallPart, type ToolResultPart, type Turn } from "./conversation.js";
 import { runModelCall, type AiEgress, type ModelCallResult, type ModelFailure } from "./egress.js";
 import { retryDelayMs } from "../sync/httpRetry.js";
 import type { ProviderEndpoint } from "./providers.js";
@@ -69,7 +69,17 @@ export interface ToolOutcome {
    * never gets it; it reads `content`.
    */
   data?: unknown;
+  /**
+   * What Plainva itself found about what the tool reads (B7, review B7-8, S-3): no content of it, so no stranger's words.
+   * `note` goes to the model as a fixed sentence after the fenced content; `finding` goes into the conversation as a
+   * mark the interface reads — never a search in the text, which any content quoting the sentence could set off.
+   */
+  note?: string;
+  finding?: ToolFinding;
 }
+
+/** What Plainva found about a mail it was asked to read: too long to check in time, or not displayable safely. */
+export type ToolFinding = "too_long_to_check" | "check_failed" | "unreadable";
 
 export interface ToolExecutor {
   execute(tool: ToolManifest, args: unknown, call: ToolCallPart, signal?: AbortSignal): Promise<ToolOutcome>;
@@ -209,10 +219,48 @@ export interface RunUsage {
   steps: number;
 }
 
+/**
+ * How a request at the limit ended (`answerAtLimit`), without anything it carried: `answered` with words;
+ * `calls-only` wrote calls and no words; `failed` with the failure's kind and, where there is one, its HTTP status;
+ * `window` was not sent, it does not fit the stated window; `budget` was not sent, the output budget is spent;
+ * `refusal`; `empty` brought nothing, or only reasoning.
+ */
+export interface LimitTry {
+  /** `no-tool`: the conversation as it is, every tool forbidden; `text`: the conversation as words, no tool at all. */
+  shape: "no-tool" | "text";
+  outcome: "answered" | "calls-only" | "failed" | "window" | "budget" | "refusal" | "empty";
+  failure?: string;
+  status?: number;
+}
+
 export interface RunResult {
   conversation: Conversation;
   stop: RunStop;
   usage: RunUsage;
+  /** The requests at the limit, where a run with `answerAtLimit` reached one and was not stopped: for the diagnostics. */
+  atLimit?: { which: "maxSteps" | "maxToolCalls"; tries: LimitTry[] };
+}
+
+/**
+ * A conversation as words for a request that offers no tool at all (the second try at a limit): every call and
+ * every result is said as text in its turn, so the model still has what it read. Results were fenced as data when
+ * they came back, and stay so. Pictures stay; reasoning goes — it belongs to the request that made it.
+ */
+export function conversationAsWords(conversation: Conversation): Conversation {
+  const turns: Turn[] = [];
+  for (const turn of conversation.turns) {
+    const parts: Part[] = [];
+    for (const part of turn.parts) {
+      if (part.type === "text" || part.type === "image") parts.push(part.type === "text" ? { type: "text", text: part.text } : part);
+      else if (part.type === "tool_call") parts.push({ type: "text", text: `[Called the tool ${part.name} with ${JSON.stringify(part.args)}]` });
+      else if (part.type === "tool_result") parts.push({ type: "text", text: `[Result of ${part.tool ?? part.name}${part.isError ? " (an error)" : ""}]\n${part.content}` });
+    }
+    if (!parts.length) continue;
+    const before = turns[turns.length - 1];
+    if (before && before.role === turn.role) turns[turns.length - 1] = { ...before, parts: [...before.parts, ...parts] };
+    else turns.push({ role: turn.role, parts, at: turn.at });
+  }
+  return { id: conversation.id, system: conversation.system, tools: [], turns };
 }
 
 function notRun(call: ToolCallPart, why: string, limit = false): ToolResultPart {
@@ -295,8 +343,9 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
   };
 
   /** One request to the model, asked again where the provider asks to come back later; `last`: no call of it runs. */
-  const callModel = async (sent: Conversation, last: boolean): Promise<{ parts: Part[]; result: ModelCallResult }> => {
+  const callModel = async (sent: Conversation, last: boolean, shape?: LimitTry["shape"]): Promise<{ parts: Part[]; result: ModelCallResult; wroteCalls: boolean }> => {
     const parts: Part[] = [];
+    let wroteCalls = false;
     let text = "";
     const flushText = () => {
       if (text) parts.push({ type: "text", text });
@@ -311,7 +360,9 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
         {
           model: input.model,
           conversation: sent,
-          tools,
+          // At a limit, the conversation as it is goes with every tool forbidden; as words, it goes with none.
+          tools: shape === "text" ? [] : tools,
+          ...(shape === "no-tool" && tools.length ? { toolChoice: "none" as const } : {}),
           maxOutputTokens: Math.max(256, limits.maxOutputTokens - usage.outputTokens),
           cache: input.cache,
           ...(input.contextTokens ? { contextTokens: input.contextTokens } : {}),
@@ -325,7 +376,10 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
           } else if (event.type === "tool_call") {
             flushText();
             // A call written in the last request is not one: nothing runs, nothing waits for it.
-            if (last) return;
+            if (last) {
+              wroteCalls = true;
+              return;
+            }
             parts.push(event.call);
           }
           input.onEvent?.({ type: "model", event });
@@ -350,7 +404,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     usage.cacheReadTokens += result.usage.cacheReadTokens;
     usage.cacheWriteTokens += result.usage.cacheWriteTokens;
     warn("maxOutputTokens", usage.outputTokens);
-    return { parts, result };
+    return { parts, result, wroteCalls };
   };
   // A model that takes no tools reads the conversation's words: what was called earlier is not sent to it again.
   // What the run has to say to the model goes with this request only, as words of a turn of its own.
@@ -366,18 +420,45 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
   const atLimit = async (which: "maxSteps" | "maxToolCalls"): Promise<RunResult> => {
     const stop: RunStop = { kind: "limit", which };
     if (!input.answerAtLimit || input.signal?.aborted) return { conversation, stop, usage };
-    const sent = toSend(LIMIT_REACHED_NOTE);
-    if (input.window && !fitsWindow(sent, tools, input.window).fits) return { conversation, stop, usage };
-    usage.steps++;
-    const { parts, result } = await callModel(sent, true);
-    // STOP during the last request is the user's stop, as anywhere else in a run.
-    if (result.stop === "cancelled" || input.signal?.aborted) return { conversation, stop: { kind: "cancelled" }, usage };
-    const said = parts.some((p) => p.type === "text" && p.text.trim());
-    if (said && !result.failure && result.stop !== "refusal") {
-      conversation = appendTurn(conversation, { role: "assistant", parts, provider: input.endpoint.id, model: input.model, at: now() });
-      input.onEvent?.({ type: "turn", conversation });
+    const tries: LimitTry[] = [];
+    const ended = (): RunResult => ({ conversation, stop, usage, atLimit: { which, tries } });
+    // First the conversation as it is, every tool forbidden; where that brings no words, once more as words with no
+    // tool at all — the form a server that refuses the switch takes, and one no model can answer with a call.
+    for (const shape of ["no-tool", "text"] as const) {
+      const noted = toSend(LIMIT_REACHED_NOTE);
+      const sent = shape === "text" ? conversationAsWords(noted) : noted;
+      if (input.window && !fitsWindow(sent, shape === "text" ? [] : tools, input.window).fits) {
+        tries.push({ shape, outcome: "window" });
+        continue;
+      }
+      if (shape === "text" && usage.outputTokens >= limits.maxOutputTokens) {
+        tries.push({ shape, outcome: "budget" });
+        break;
+      }
+      usage.steps++;
+      const { parts, result, wroteCalls } = await callModel(sent, true, shape);
+      // STOP during a request at the limit is the user's stop, as anywhere else in a run.
+      if (result.stop === "cancelled" || input.signal?.aborted) return { conversation, stop: { kind: "cancelled" }, usage };
+      const said = parts.some((p) => p.type === "text" && p.text.trim());
+      const outcome: LimitTry = result.failure
+        ? { shape, outcome: "failed", failure: result.failure.kind, ...("status" in result.failure ? { status: result.failure.status } : {}) }
+        : result.stop === "refusal"
+          ? { shape, outcome: "refusal" }
+          : said
+            ? { shape, outcome: "answered" }
+            : { shape, outcome: wroteCalls ? "calls-only" : "empty" };
+      tries.push(outcome);
+      if (outcome.outcome === "answered") {
+        // The answer to words keeps its words only: reasoning belongs to the request that made it.
+        const kept = shape === "text" ? parts.filter((p) => p.type === "text") : parts;
+        conversation = appendTurn(conversation, { role: "assistant", parts: kept, provider: input.endpoint.id, model: input.model, at: now() });
+        input.onEvent?.({ type: "turn", conversation });
+        return ended();
+      }
+      // A refusal is the model's answer; asking it again in other words would be asking past it.
+      if (outcome.outcome === "refusal") break;
     }
-    return { conversation, stop, usage };
+    return ended();
   };
 
   while (true) {
@@ -465,13 +546,15 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       input.onEvent?.({ type: "tool_done", call: meant, outcome, ms: Date.now() - started });
       // What names an origin is fenced as data — a failure too: one that quotes a stranger (the head of a message whose text
       // no reader could report on) is still a stranger's words, and a failed tool is no way around the fence.
-      const content = outcome.origin ? fenceUntrusted(payload(outcome.content, outcome.origin)) : outcome.content;
+      const fenced = outcome.origin ? fenceUntrusted(payload(outcome.content, outcome.origin)) : outcome.content;
+      const content = outcome.note ? `${fenced}\n\n${outcome.note}` : fenced;
       results.push({
         type: "tool_result",
         callId: call.id,
         name: call.name,
         content,
         ...(outcome.isError ? { isError: true } : {}),
+        ...(outcome.finding ? { finding: outcome.finding } : {}),
         ...(meant.name !== call.name ? { tool: meant.name } : {}),
       });
       if (failuresInRow >= 3) {

@@ -40,6 +40,7 @@ export const PROBE_SPECS = [
   "dateTimeJoint.spec.ts",
   "floatingLayer.spec.ts",
   "listGeometry.spec.ts",
+  "mailFieldsOrder.spec.ts",
   "mailFrameEquality.spec.ts",
   "menus.spec.ts",
   "pinboardReturn.spec.ts",

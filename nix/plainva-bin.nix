@@ -38,8 +38,8 @@
   libayatana-appindicator,
   # Bump both together when a desktop release is published; nix/README.md shows
   # how to compute the hash, with Nix or from the digest on the release page.
-  version ? "0.9.0",
-  hash ? "sha256-wYLa9/M9xK+/f1kmEzV/YiT0UmuS7jRGoipSdKVTPFY=",
+  version ? "0.9.1",
+  hash ? "sha256-8MB1d8iynoJmwmQfs2M79B8NsZyihOUTkLxYQ1UyC8U=",
 }:
 
 stdenvNoCC.mkDerivation (finalAttrs: {

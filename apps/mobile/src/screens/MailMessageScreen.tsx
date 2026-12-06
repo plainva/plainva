@@ -219,7 +219,9 @@ export function MailMessageScreen({
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const fitFrame = useCallback(() => {
     const el = frameRef.current;
-    if (el) applyFrameFit(el, { growHeight: true });
+    // `reader`: the width a mail is shown in here — portrait, landscape, split view, tablet — is the one the assistant
+    // measures its mails at too (B7, review S2).
+    if (el) applyFrameFit(el, { growHeight: true, reader: true });
   }, []);
 
   /**
@@ -746,7 +748,7 @@ export function MailMessageScreen({
           )}
 
           {message.attachments.length > 0 && (
-            <ul className="m-maillist">
+            <ul className="m-maillist m-mailattach">
               {message.attachments.map((a) => (
                 <li key={a.index}>
                   <button

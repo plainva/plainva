@@ -1,6 +1,10 @@
 import createDOMPurify from "dompurify";
-import { keptMailStyle, MailShaper, ownsLineHeight, visibleDocumentOf, WHITE_SHEET, type ShapeState, type VisibleDocument } from "@plainva/core";
-import { domReader, treeAccess } from "./mailTree";
+import { keptMailStyle, MailShaper, ownsLineHeight, visibleDocumentOf, WHITE_SHEET, type MarkupReader, type ShapeState, type VisibleDocument } from "@plainva/core";
+import { loadPart } from "../lib/partLoad";
+import { blanked, EngineBudgetError, engineWidths, type EngineHidden, type WalkText, type WalkWords } from "./engineShared";
+import { separatesWords, WHITE_SPACE_CLASS } from "./whiteSpace";
+import { engineTestHooks } from "./engineTestHooks";
+import { domReader, treeAccess, type TreeAccess } from "./mailTree";
 
 // The package's default export is a FACTORY in module environments — bind it
 // lazily to the window (desktop + jsdom tests both have one at call time).
@@ -73,6 +77,13 @@ export interface MailHtmlView extends SanitizedEmail {
   /** Whether the reader shows anything at all — a word or a picture. */
   shows(): boolean;
   /**
+   * What the reader shows, judged by the engine of this device as well (plan Umsetzung 0.9.x, B7; F23): `document()`
+   * without the words that lie where no person sees them only because of where other boxes lie — run out of their box
+   * and painted over, or off the frame's edge (`engineVisibility.ts`). The assistant reads this. Where there is no
+   * engine to ask (a test runner's DOM), `document()`.
+   */
+  engineDocument(widths?: readonly number[], signal?: AbortSignal): Promise<VisibleDocument>;
+  /**
    * Set where the pass could not make the HTML part safe — it threw, or the
    * parse left no body (a `<frameset>`): nothing of the part is given to
    * anyone, the readers show a sentence instead (`mailBodyView`).
@@ -116,8 +127,8 @@ interface Pass {
 
 /** Elements whose text a reader never shows as words of the mail (the sanitizer takes most of them away). */
 const NOT_WORDS = new Set(["STYLE", "SCRIPT", "NOSCRIPT", "TEMPLATE", "TITLE", "XMP", "NOEMBED", "NOFRAMES", "IFRAME"]);
-/** Blanks, no-break spaces and the characters of no width: a spacer cell's `&nbsp;` is no word. */
-const NO_WORD = /^[\s\u200b-\u200d\u2060\u00ad]*$/;
+/** Blanks, no-break spaces and the characters of no width: a spacer cell's `&nbsp;` is no word (White_Space from `screenOrder.ts`). */
+const NO_WORD = new RegExp(`^[${WHITE_SPACE_CLASS}\\u200b-\\u200d\\u2060\\u00ad\\ufeff]*$`);
 
 /** Whether words stand anywhere inside an element of the tree being sanitized (`ShapeAccess.holdsText`). */
 function holdsText(node: Node): boolean {
@@ -301,6 +312,8 @@ function makePass(raw: string): Pass {
   };
   let document: VisibleDocument | undefined;
   let shows: boolean | undefined;
+  /** The engine's readings, per set of widths (the readers' by default). */
+  const engine = new Map<string, Promise<VisibleDocument>>();
   const view = (withPictures: boolean): MailHtmlView => {
     let html: string | undefined;
     const shown = () => (html ??= markup(withPictures));
@@ -316,10 +329,256 @@ function makePass(raw: string): Pass {
       // One reading for both views, the one without pictures: a picture that
       // may not show makes no link visible, so the assistant reads no more than either shows.
       document: () => (document ??= body ? visibleDocumentOf(body, reader, { canvas: canvas() }) : { text: "", links: [], shows: false }),
+      // One reading for both views too: the one without pictures, laid out as its frame is (F23).
+      engineDocument: (widths = engineWidths(), signal?: AbortSignal) => {
+        const key = widths.join(",");
+        let reading = signal ? undefined : engine.get(key);
+        if (!reading) {
+          reading = (async () => {
+            const walked = (document ??= body ? visibleDocumentOf(body, reader, { canvas: canvas() }) : { text: "", links: [], shows: false });
+            if (!body || !walked.shows) return walked;
+            // Throws where the engine cannot finish: the caller reads nothing then (fail closed). `null` only where
+            // there is no layout engine at all (a test runner), and the walk's reading stands.
+            const hidden = await checkedOnce(buildMailFrameDoc(markup(false), { canvas: null }), widths, signal, () => walkWords(read, reader, body, canvas()));
+            if (!hidden || hidden.parents.size === 0) return walked;
+            return visibleDocumentOf(body, withoutHiddenWords(read, reader, body, hidden), { canvas: canvas() });
+          })();
+          if (!signal) engine.set(key, reading);
+        }
+        return reading;
+      },
       shows: () => (shows ??= document ? document.shows : body ? visibleDocumentOf(body, reader, { canvas: canvas(), untilShown: true }).shows : false),
     };
   };
   return { withPictures: view(true), withoutPictures: view(false) };
+}
+
+/**
+ * The engine's answer for a mail, kept (B7, decision (a)): a second question about the same mail is not measured again.
+ * The key is what decides the answer — the frame document as the reader lays it out (its markup without pictures from
+ * the network, the reader's rules) and the widths. A change of either is another key: a new width, another reader
+ * presentation. Loading the pictures changes neither — the assistant reads the view without them. A mail past the
+ * budget is kept as that: the next question about it is told at once, not after the whole time again. Any other failure
+ * is not kept. The latest `CHECKED_KEPT` answers are kept, in memory, until the app closes.
+ */
+const CHECKED_KEPT = 20;
+/** One measurement of a mail and who waits for it (review B7-8, H-1): it hangs on no one caller's signal. */
+interface SharedCheck {
+  reading: Promise<EngineHidden | null>;
+  stop: AbortController;
+  waiting: number;
+  settled: boolean;
+}
+const checked = new Map<string, SharedCheck>();
+export function checkedOnce(frameDoc: string, widths: readonly number[], signal?: AbortSignal, words?: () => WalkWords): Promise<EngineHidden | null> {
+  engineTestHooks.forgetChecked = forgetChecked;
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  const key = `${widths.join(",")}\n${frameDoc}`;
+  let shared = checked.get(key);
+  if (shared) {
+    checked.delete(key);
+    checked.set(key, shared);
+  } else {
+    const stop = new AbortController();
+    engineTestHooks.checks++;
+    // The pass loads with the assistant's first question, not with the reader (review B7-13, rule 6). A load that fails
+    // is a failure of the check like any other: the mail is held back, and it is said so.
+    const reading = loadPart(() => import("./engineVisibility")).then(({ engineHiddenWords }) => engineHiddenWords(frameDoc, widths, undefined, stop.signal, words?.()));
+    const made: SharedCheck = { reading, stop, waiting: 0, settled: false };
+    shared = made;
+    checked.set(key, made);
+    reading.then(
+      () => void (made.settled = true),
+      (error: unknown) => {
+        made.settled = true;
+        if (!(error instanceof EngineBudgetError) && checked.get(key) === made) checked.delete(key);
+      },
+    );
+    while (checked.size > CHECKED_KEPT) checked.delete(checked.keys().next().value!);
+  }
+  const own = shared;
+  own.waiting++;
+  return new Promise<EngineHidden | null>((resolve, reject) => {
+    let done = false;
+    const leave = () => {
+      done = true;
+      own.waiting--;
+    };
+    // A caller that stops leaves; the measurement stops only when nobody waits for it any more, and is then not kept.
+    signal?.addEventListener(
+      "abort",
+      () => {
+        if (done) return;
+        leave();
+        if (own.waiting === 0 && !own.settled) {
+          own.stop.abort(signal.reason);
+          if (checked.get(key) === own) checked.delete(key);
+        }
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+    own.reading.then(
+      (value) => {
+        if (done) return;
+        leave();
+        resolve(value);
+      },
+      (error: unknown) => {
+        if (done) return;
+        leave();
+        reject(error);
+      },
+    );
+  });
+}
+
+/** Forgets every kept answer (for tests, through `engineTestHooks`; nothing runs at load). */
+function forgetChecked(): void {
+  checked.clear();
+}
+
+/**
+ * The walk's reader of the sanitized tree, with the words the engine hides blanked (F23). A text is found in the
+ * engine's answer by its parent's path from the body and where it starts in that parent's own text — the frame was
+ * parsed from this tree's markup, so the paths are the same; two texts side by side here are one there, and their
+ * parent's own text is the same. Where it is not the same, all of that parent's own words count as hidden: in doubt,
+ * the assistant reads less, never what nobody saw.
+ */
+function textPlaces(read: TreeAccess, body: Node) {
+  const paths = new Map<Node, string | null>();
+  /** Per parent, where each element child stands among its element children: counted once, not per child (5,000 paragraphs). */
+  const indexes = new Map<Node, Map<Node, number>>();
+  const indexOf = (parent: Node, element: Node): number => {
+    let known = indexes.get(parent);
+    if (!known) {
+      known = new Map();
+      const siblings = read.childNodes(parent);
+      let index = 0;
+      for (let i = 0; i < siblings.length; i++) if (read.nodeType(siblings[i]!) === 1) known.set(siblings[i]!, index++);
+      indexes.set(parent, known);
+    }
+    return known.get(element) ?? -1;
+  };
+  const pathOf = (element: Node): string | null => {
+    if (element === body) return "";
+    const known = paths.get(element);
+    if (known !== undefined) return known;
+    const parent = read.parentNode(element);
+    let path: string | null = null;
+    if (parent) {
+      const above = pathOf(parent);
+      if (above !== null) {
+        const index = indexOf(parent, element);
+        if (index >= 0) path = above === "" ? String(index) : `${above}/${index}`;
+      }
+    }
+    paths.set(element, path);
+    return path;
+  };
+  /** Per parent: its own text, and where each of its texts starts in it. */
+  const owns = new Map<Node, { text: string; starts: Map<Node, number> }>();
+  const ownOf = (parent: Node) => {
+    let own = owns.get(parent);
+    if (!own) {
+      let text = "";
+      const starts = new Map<Node, number>();
+      const children = read.childNodes(parent);
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i]!;
+        if (read.nodeType(child) !== 3) continue;
+        starts.set(child, text.length);
+        text += read.text(child);
+      }
+      owns.set(parent, (own = { text, starts }));
+    }
+    return own;
+  };
+  return { pathOf, ownOf };
+}
+
+function withoutHiddenWords(read: TreeAccess, reader: MarkupReader<Node>, body: Node, hidden: EngineHidden): MarkupReader<Node> {
+  const { pathOf, ownOf } = textPlaces(read, body);
+  return {
+    kind: (node) => reader.kind(node),
+    children: (node) => reader.children(node),
+    attribute: (node, name) => reader.attribute(node, name),
+    ...(reader.heldBack ? { heldBack: (node: Node) => reader.heldBack!(node) } : {}),
+    text: (node) => {
+      const text = reader.text(node);
+      const parent = read.parentNode(node);
+      const path = parent ? pathOf(parent) : null;
+      const entry = path === null ? undefined : hidden.parents.get(path);
+      if (!entry || !parent) return text;
+      const own = ownOf(parent);
+      // Not the tree the frame laid out: every own word of this parent counts as hidden.
+      if (entry.text !== own.text) return " ".repeat(text.length);
+      return blanked(text, entry.hidden, own.starts.get(node) ?? 0);
+    },
+  };
+}
+
+/** Marks around each text in `walkWords`: characters of the private use area, which no step of the walk folds. */
+const WALK_OPEN = "\uF8F0";
+const WALK_MID = "\uF8F1";
+const WALK_CLOSE = "\uF8F2";
+const WALK_DIGIT = 0xf8e0;
+
+/**
+ * How the walk joins the texts of the sanitized tree into the assistant's words (B7, review B7-11, rule 1): the same
+ * walk the assistant's text comes from (`visibleDocumentOf`, with the same canvas), once more with each text marked.
+ * Two texts are one word where nothing stands between them in what it writes — no blank, no line, no cell's blank, no
+ * list marker — and neither has white space at that edge. A text the walk leaves out (unseen, too small, too faint)
+ * is in no word, and the texts on either side of it can be.
+ */
+function walkWords(read: TreeAccess, reader: MarkupReader<Node>, body: Node | null, canvas: typeof WHITE_SHEET | null): WalkWords {
+  const shown = new Map<string, number[]>();
+  const order: WalkText[] = [];
+  if (!body) return { shown, order };
+  const { pathOf, ownOf } = textPlaces(read, body);
+  const nodes: Node[] = [];
+  const marked: MarkupReader<Node> = {
+    kind: (node) => reader.kind(node),
+    children: (node) => reader.children(node),
+    attribute: (node, name) => reader.attribute(node, name),
+    ...(reader.heldBack ? { heldBack: (node: Node) => reader.heldBack!(node) } : {}),
+    text: (node) => {
+      const id = nodes.push(node) - 1;
+      let digits = "";
+      for (const d of id.toString(16)) digits += String.fromCharCode(WALK_DIGIT + parseInt(d, 16));
+      return WALK_OPEN + digits + WALK_MID + reader.text(node) + WALK_CLOSE;
+    },
+  };
+  const out = visibleDocumentOf(body, marked, { canvas }).text;
+  let gap = "";
+  let at = 0;
+  let before: { end: string; last: string } | null = null;
+  for (;;) {
+    const open = out.indexOf(WALK_OPEN, at);
+    if (open < 0) break;
+    const mid = out.indexOf(WALK_MID, open);
+    const close = out.indexOf(WALK_CLOSE, mid);
+    if (mid < 0 || close < 0) break;
+    gap += out.slice(at, open);
+    let id = 0;
+    for (let i = open + 1; i < mid; i++) id = id * 16 + (out.charCodeAt(i) - WALK_DIGIT);
+    const content = out.slice(mid + 1, close);
+    at = close + 1;
+    const node = nodes[id];
+    const parent = node ? read.parentNode(node) : null;
+    const path = parent ? pathOf(parent) : null;
+    if (!node || !parent || path === null || content === "") continue;
+    const start = ownOf(parent).starts.get(node) ?? 0;
+    let starts = shown.get(path);
+    if (!starts) shown.set(path, (starts = []));
+    starts.push(start);
+    const glued = !!before && gap === "" && !separatesWords(before.last) && !separatesWords(content[0]!);
+    const end = `${path}:${start + read.text(node).length}`;
+    order.push({ start: `${path}:${start}`, end, glued });
+    before = { end, last: content[content.length - 1]! };
+    gap = "";
+  }
+  return { shown, order };
 }
 
 /**
@@ -421,6 +680,13 @@ export function mailCanvasRules(canvas: MailCanvas | null | undefined, sanitized
  * theme's canvas when the host passes one (`options.canvas`, read from the
  * theme by `readMailCanvas`): in the dark design it used to be a white sheet
  * as well, although nothing in it asked for one (finding X3). */
+/**
+ * How the reader lays out a mail's pictures (review B7-2, S3): never wider than their box, their height following
+ * their width. The one source of the reader's frame and of the frame the engine measures in (`engineVisibility.ts`):
+ * what the reader leaves to a picture is asked of the layout under exactly these rules.
+ */
+export const MAIL_IMAGE_RULES = "img{max-width:100%;height:auto}";
+
 export function buildMailFrameDoc(sanitizedHtml: string, options?: MailFrameOptions): string {
   const imgSrc = options?.allowRemoteImages ? "data: https:" : "data:";
   return (
@@ -433,7 +699,7 @@ export function buildMailFrameDoc(sanitizedHtml: string, options?: MailFrameOpti
     // -webkit-touch-callout: a held link shows the APP's sheet with its target
     // (mailLinks.ts), not the system's link preview — which would load the page.
     // A line that runs past the frame stays as the mail sets it: the frame scrolls to it (`frameFit.ts`).
-    `img{max-width:100%;height:auto}table{max-width:100%}a{text-decoration:underline;cursor:pointer;-webkit-touch-callout:none}</style>` +
+    `${MAIL_IMAGE_RULES}table{max-width:100%}a{text-decoration:underline;cursor:pointer;-webkit-touch-callout:none}</style>` +
     `</head><body>${sanitizedHtml}</body></html>`
   );
 }
