@@ -45,8 +45,17 @@ export interface Sides {
  * change how it collects, not what it reads.
  */
 export const SEEDS = [1, 2, 3, 4, 5];
+/**
+ * And with a young generation of a fixed size: V8 sizes it by the heap's
+ * limit, so that a reader passed under 72 MB, failed under 112 and 128 MB and
+ * passed under 160 (main's index, callouts, `--predictable`, 2026-12-06) — the
+ * ladder, which doubles up to the shell's heap, took the failure there for
+ * "never". With semi-spaces of 16 MB each (Node's on 64 bits) a reader passes
+ * from one heap on, under every larger one.
+ */
+export const SEMI_SPACE_MB = 16;
 export function measureFlags(seed: number): string[] {
-  return ["--predictable", `--random-seed=${seed}`, `--hash-seed=${seed}`];
+  return ["--predictable", `--min-semi-space-size=${SEMI_SPACE_MB}`, `--max-semi-space-size=${SEMI_SPACE_MB}`, `--random-seed=${seed}`, `--hash-seed=${seed}`];
 }
 
 /**
