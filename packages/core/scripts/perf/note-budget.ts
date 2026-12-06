@@ -38,8 +38,9 @@
  * not `main`'s); on the phone each reader of the app reads the note at its
  * threshold under no more heap than the same reader of `main`'s core needs
  * and the fixed cost of the budget's code (`BUDGET_CODE_MB`, 2 MB), both
- * bundled without tsx, read in turns as often each on a ladder of 2 MB
- * (`heapSides.ts`, `PLAINVA_MAIN_CORE`), and needs no less more at half the
+ * bundled without tsx, on a ladder of 2 MB, under five seeds by the median
+ * (`SEEDS`; `heapSides.ts`, `PLAINVA_MAIN_CORE`; `--probe self|plant`
+ * proves the comparison on `main` itself), and needs no less more at half the
  * note than at the note: that more does not grow with it; notes of three and of ten
  * times the threshold are read as the app reads them, and the scan with the
  * note's budget takes at most `SCAN_FACTOR` times the scan without it. Each
@@ -59,7 +60,7 @@
  * times the note, at most sixteen times the time). A note that does not pass
  * prints its seed and number.
  */
-import { BUDGET_CODE_MB, bundleSides, compareSides, FINE_STEP_MB, growsWithNote, noteFile, type Sides } from "./heapSides.ts";
+import { BUDGET_CODE_MB, bundleSides, compareSides, FINE_STEP_MB, growsWithNote, noteFile, probeSides, type Probe, type Sides } from "./heapSides.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { appendFileSync, readFileSync } from "node:fs";
@@ -558,12 +559,21 @@ function mainSides(): Sides {
 
 function check(args: string[]): boolean {
   const { name, calibration } = useShell(args);
+  // `--probe self|plant`: the check's comparison with `main` proven on itself (`probeSides`): `self` must pass, `plant`
+  // must fail. Only where the comparison runs: the phone.
+  const probe = args.includes("--probe") ? (args[args.indexOf("--probe") + 1] as Probe) : null;
+  if (probe && !["self", "plant"].includes(probe)) throw new Error(`no probe ${probe}: self or plant`);
+  if (probe && heapMb > HEAP_MB) {
+    console.log(`check    ${name}: the probe ${probe} compares nothing here (no comparison with main over ${HEAP_MB} MB)`);
+    return true;
+  }
+  const compared = () => (probe ? probeSides(mainSides(), probe) : mainSides());
   const only = args.includes("--forms") ? args[args.indexOf("--forms") + 1].split(",") : null;
   // `--group k/n`: the k-th of n parts of the forms, every n-th from the k-th (the performance workflow runs them side by side).
   const [part, parts] = args.includes("--group") ? args[args.indexOf("--group") + 1].split("/").map(Number) : [1, 1];
   const forms = Object.entries(calibration.forms).filter(([form], i) => (!only || only.includes(form)) && i % parts === part - 1);
   let all = true;
-  console.log(`check    ${name}: note budget ${NOTE_BUDGET * budgetFactor}, ${heapMb} MB, ${shellParses.join(" ")}; ${forms.length} forms`);
+  console.log(`check    ${name}: note budget ${NOTE_BUDGET * budgetFactor}, ${heapMb} MB, ${shellParses.join(" ")}; ${forms.length} forms${probe ? `; probe ${probe}` : ""}`);
   for (const [form, { main, ratio, lowerBound }] of forms) {
     const n = readAsItIs(form);
     // The safe side, stable rather than close: the note at its threshold times 1.05, read formatted with the note's
@@ -575,8 +585,8 @@ function check(args: string[]): boolean {
     const passed = runs.filter((run) => run.ok).length;
     const at1 = { ok: passed === 3, why: passed === 0 ? runs[0].why : `${3 - passed} of 3 runs ${runs.find((run) => !run.ok)?.why}, the form varies` };
     // No more need than `main` and the budget's code: each reader of the app reads the note at its threshold under no
-    // more heap than the same reader of `main`'s core and `BUDGET_CODE_MB` — both bundled without tsx, read in turns
-    // as often each, on a ladder of 2 MB around the edge, compared by the median (`heapSides.ts`). And that more is
+    // more heap than the same reader of `main`'s core and `BUDGET_CODE_MB` — both bundled without tsx, on a ladder of
+    // 2 MB around the edge, under five seeds without V8's thread noise, by the median (`SEEDS`, `heapSides.ts`). And that more is
     // fixed: at half the note the app needs no less more than at the note, or it grows with the note and fails at any
     // size. Where memory is short: on the phone's 128 MB.
     const more: string[] = [];
@@ -586,8 +596,9 @@ function check(args: string[]): boolean {
       const file = noteFile(mainSides(), `${form}-${n}`, noteOf(form, n));
       const halfFile = noteFile(mainSides(), `${form}-${half}`, noteOf(form, half));
       for (const parse of shellParses) {
-        const sides = compareSides(mainSides(), file, name, parse, heapMb, 3, FINE_STEP_MB, BUDGET_CODE_MB);
-        const atHalf = compareSides(mainSides(), halfFile, name, parse, heapMb, 3, FINE_STEP_MB, BUDGET_CODE_MB);
+        // Each side under every seed, by the median (`SEEDS`, `measureFlags` in `heapSides.ts`).
+        const sides = compareSides(compared(), file, name, parse, heapMb, FINE_STEP_MB, BUDGET_CODE_MB);
+        const atHalf = compareSides(compared(), halfFile, name, parse, heapMb, FINE_STEP_MB, BUDGET_CODE_MB);
         needs.push(`${parse} ${sides.appMedian}/${sides.mainMedian}, at half ${atHalf.appMedian}/${atHalf.mainMedian}`);
         if (!sides.noMore) more.push(`${parse} needs ${sides.appMedian} MB, main ${sides.mainMedian} and ${BUDGET_CODE_MB} (app ${sides.app.join(",")}, main ${sides.main.join(",")})`);
         if (growsWithNote(sides, atHalf)) more.push(`${parse} needs ${sides.more} MB more than main at the note, ${atHalf.more} at half (app ${atHalf.app.join(",")}, main ${atHalf.main.join(",")}): it grows with the note`);

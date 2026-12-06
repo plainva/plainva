@@ -39,7 +39,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { noMoreThanMain, noteOf, readAsItIs, useShell } from "./note-budget.ts";
-import { bundleSides, compareSides, noteFile, passesAt } from "./heapSides.ts";
+import { bundleSides, compareSides, noteFile, passesAt, STEP_MB } from "./heapSides.ts";
 
 const HERE = fileURLToPath(new URL("./note-budget.ts", import.meta.url));
 const CORE = fileURLToPath(new URL("../..", import.meta.url));
@@ -215,7 +215,7 @@ function sidesRounds(n: number): void {
       for (const row of rows) console.log(JSON.stringify({ form, n, parse, ...row, runs: Number(arg("runs", "20")) }));
       toSummary(`\n${form} (${n} units), ${parse}: runs passed of ${arg("runs", "20")} each\n\n| heap | app | main |\n|---:|---:|---:|\n${rows.map((row) => `| ${row.heap} | ${row.app} | ${row.main} |`).join("\n")}\n`);
     } else {
-      const result = compareSides(sides, file, "phone", parse, Number(arg("hi", "256")), reps);
+      const result = compareSides(sides, file, "phone", parse, Number(arg("hi", "256")), STEP_MB, 0, Array.from({ length: reps }, (_, k) => k + 1));
       console.log(JSON.stringify({ form, n, parse, ...result }));
       toSummary(`\n${form} (${n} units), ${parse}: least heap app ${result.app.join(" ")} (median ${result.appMedian}), main ${result.main.join(" ")} (median ${result.mainMedian})\n`);
     }

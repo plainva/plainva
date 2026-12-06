@@ -22,6 +22,14 @@ on:
         description: "With least_heap: the jobs, a JSON list of {form, args} (least-heap-ab.ts); empty: the nine forms, A/A and A/B, ten rounds"
         type: string
         default: ""
+      check_probe:
+        description: "Run the note budget check on the phone with a probe of its comparison with main: self (must pass) or plant (must fail); empty: the check as a push runs it"
+        type: string
+        default: ""
+      check_node:
+        description: "The Node.js of the note budget check, for a table beside the CI's (the check's verdict stays on the CI's Node)"
+        type: string
+        default: "22"
   # Daily on main: the searches for tables and notes the budgets miss run
   # there (and by hand), through, without a push cancelling them (`tables`,
   # `notes` below); a push runs the two gates and, where it changes what the
@@ -329,10 +337,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { shell: phone, groups: 4, group: 1 }
-          - { shell: phone, groups: 4, group: 2 }
-          - { shell: phone, groups: 4, group: 3 }
-          - { shell: phone, groups: 4, group: 4 }
+          # The phone compares each form with main under five seeds (scripts/perf/heapSides.ts): eight groups of some
+          # eight forms, each about an hour.
+          - { shell: phone, groups: 8, group: 1 }
+          - { shell: phone, groups: 8, group: 2 }
+          - { shell: phone, groups: 8, group: 3 }
+          - { shell: phone, groups: 8, group: 4 }
+          - { shell: phone, groups: 8, group: 5 }
+          - { shell: phone, groups: 8, group: 6 }
+          - { shell: phone, groups: 8, group: 7 }
+          - { shell: phone, groups: 8, group: 8 }
           - { shell: desktop, groups: 6, group: 1 }
           - { shell: desktop, groups: 6, group: 2 }
           - { shell: desktop, groups: 6, group: 3 }
@@ -351,7 +365,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ inputs.check_node || '22' }}
           cache: pnpm
 
       - name: Install dependencies
@@ -371,4 +385,7 @@ jobs:
       # than `main`'s core needs there, at three and ten times over it, its ratio to `main`'s limit as calibrated,
       # and the scan's time with the note's budget against without it (scripts/perf/note-budget.ts, `--check`).
       - name: The shell's forms at and over the note's budget
-        run: pnpm --filter @plainva/core perf:notes -- --check --shell ${{ matrix.shell }} --group ${{ matrix.group }}/${{ matrix.groups }}
+        env:
+          PROBE: ${{ inputs.check_probe }}
+        # With a probe (by hand), the comparison with main proven on main itself (scripts/perf/heapSides.ts, probeSides).
+        run: pnpm --filter @plainva/core perf:notes -- --check --shell ${{ matrix.shell }} --group ${{ matrix.group }}/${{ matrix.groups }} ${PROBE:+--probe "$PROBE"}

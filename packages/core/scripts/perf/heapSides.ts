@@ -13,7 +13,7 @@
  * read in turns, each as often as the other, and compared by their median.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -26,6 +26,51 @@ export type Side = "app" | "main";
 export interface Sides {
   bundles: Record<Side, string>;
   dir: string;
+  /** What a side's process is given besides (`probeSides`: the stand-in of a need that grows with the note). */
+  env?: Partial<Record<Side, Record<string, string>>>;
+  /** The `packages/core/src` of `main` the side `main` is bundled from. */
+  mainCore?: string;
+}
+
+/**
+ * V8 measured without the noise of its threads (`--predictable`: one thread,
+ * collections at fixed points), under a seed: a run under a heap then passes
+ * or not, the same in every run. Close to the end of its heap V8 otherwise
+ * passes a reader in some runs and not in others, and not monotonically: at
+ * 58 MB 9 of 10, at 60 MB 4 of 10 (runner, Node 22, images, 2026-12-06). One
+ * seed still moves with what does not matter — the paths in a bundle moved a
+ * reader's least heap a step —, so each side is measured under `SEEDS` and
+ * compared by the median (callouts' index, eight seeds: `main` 70 MB seven
+ * times, 68 once; the app 72 six times, 70 twice). The same engine: the flags
+ * change how it collects, not what it reads.
+ */
+export const SEEDS = [1, 2, 3, 4, 5];
+export function measureFlags(seed: number): string[] {
+  return ["--predictable", `--random-seed=${seed}`, `--hash-seed=${seed}`];
+}
+
+/**
+ * The two probes of the check (`note-budget.ts --check --probe`), each in the
+ * place of the app's side: `self`, `main`'s readers against themselves (the
+ * check must find no more need); `plant`, `main`'s readers holding beside the
+ * note `PLANT_BYTES_PER_CHAR` bytes for each of its characters — some 4 MB at
+ * callouts' threshold, half that at half the note — through the reading (the
+ * check must find it, at the note over the budget's code and growing).
+ */
+export type Probe = "self" | "plant";
+export const PLANT_BYTES_PER_CHAR = 30;
+export function probeSides(sides: Sides, probe: Probe): Sides {
+  return {
+    ...sides,
+    bundles: { app: probe === "self" ? (selfBundles.get(sides) ?? selfBundle(sides)) : sides.bundles.main, main: sides.bundles.main },
+    env: probe === "plant" ? { app: { HEAP_PLANT_PER_CHAR: String(PLANT_BYTES_PER_CHAR) } } : {},
+  };
+}
+const selfBundles = new Map<Sides, string>();
+function selfBundle(sides: Sides): string {
+  const bundle = bundleSelf(sides);
+  selfBundles.set(sides, bundle);
+  return bundle;
 }
 
 /** esbuild, as tsx brings it: the core declares no bundler of its own. */
@@ -35,23 +80,41 @@ function esbuild(): { buildSync: (options: Record<string, unknown>) => unknown }
 }
 
 /** The two bundles of `heapChild.ts`: the branch's core and `main`'s (`mainCore`, a `packages/core/src` of `main`). */
+function bundleCore(core: string, outfile: string): void {
+  esbuild().buildSync({
+    entryPoints: [path.join(HERE, "heapChild.ts")],
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    outfile,
+    alias: { CORE: core },
+    nodePaths: [path.join(CORE, "node_modules"), path.resolve(CORE, "../ui/node_modules")],
+    logLevel: "warning",
+    banner: { js: 'import { createRequire as __heapSidesRequire } from "module"; const require = __heapSidesRequire(import.meta.url);' },
+  });
+}
+
 export function bundleSides(mainCore: string): Sides {
   const dir = mkdtempSync(path.join(tmpdir(), "heap-sides-"));
   const bundles = { app: path.join(dir, "app.mjs"), main: path.join(dir, "main.mjs") };
-  for (const [side, core] of [["app", path.join(CORE, "src")], ["main", mainCore]] as const) {
-    esbuild().buildSync({
-      entryPoints: [path.join(HERE, "heapChild.ts")],
-      bundle: true,
-      platform: "node",
-      format: "esm",
-      outfile: bundles[side],
-      alias: { CORE: core },
-      nodePaths: [path.join(CORE, "node_modules"), path.resolve(CORE, "../ui/node_modules")],
-      logLevel: "warning",
-      banner: { js: 'import { createRequire as __heapSidesRequire } from "module"; const require = __heapSidesRequire(import.meta.url);' },
-    });
-  }
-  return { bundles, dir };
+  bundleCore(path.join(CORE, "src"), bundles.app);
+  bundleCore(mainCore, bundles.main);
+  return { bundles, dir, mainCore };
+}
+
+/**
+ * `main`'s core bundled once more from a copy of it in another folder: the
+ * same code, its bundle different only in its paths — the perturbation that
+ * moved a reader's least heap a step under one seed (the app's from two
+ * worktrees: 72 and 70 MB, callouts, 2026-12-06). The probe `self` compares
+ * `main` with it: what the check finds there is its noise.
+ */
+function bundleSelf(sides: Sides): string {
+  const copy = path.join(sides.dir, "main-copy", "src");
+  cpSync(sides.mainCore!, copy, { recursive: true });
+  const outfile = path.join(sides.dir, "self.mjs");
+  bundleCore(copy, outfile);
+  return outfile;
 }
 
 /** A note to a file the children read. */
@@ -68,8 +131,8 @@ export interface Run {
 }
 
 /** One side's reader of `file` under `heap` MB, in a process of its own. */
-export function runSide(sides: Sides, side: Side, file: string, heap: number, shell: string, reader: string, timeout = 300_000): Run {
-  const run = spawnSync(process.execPath, [`--max-old-space-size=${heap}`, sides.bundles[side], file, side, shell, reader], { encoding: "utf8", timeout });
+export function runSide(sides: Sides, side: Side, file: string, heap: number, shell: string, reader: string, timeout = 300_000, seed = SEEDS[0]): Run {
+  const run = spawnSync(process.execPath, [`--max-old-space-size=${heap}`, ...measureFlags(seed), sides.bundles[side], file, side, shell, reader], { encoding: "utf8", timeout, env: { ...process.env, ...(sides.env?.[side] ?? {}) } });
   const out = /^ok (\d+)/m.exec(run.stdout ?? "");
   if (run.status === 0 && out) return { ok: true, why: "", ms: Number(out[1]) };
   const late = run.status === null && (run.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
@@ -176,17 +239,18 @@ export function growsWithNote(atNote: Pick<Comparison, "more">, atHalf: Pick<Com
 }
 
 /**
- * Each side's least heap `reps` times, in turns, on a ladder of `step` MB, and
- * whether the app needs no more than `main` and `allowance` MB. `main`'s first
- * is searched from the bottom, every other from it (`leastNear`).
+ * Each side's least heap under each of `SEEDS`, on a ladder of `step` MB, and
+ * whether the app needs no more than `main` and `allowance` MB, by the median.
+ * `main`'s least heap under the first seed is searched from the bottom, every
+ * other from it (`leastNear`): under the seeds they lie a step or two apart.
  */
-export function compareSides(sides: Sides, file: string, shell: string, reader: string, most: number, reps = 3, step = STEP_MB, allowance = 0): Comparison {
+export function compareSides(sides: Sides, file: string, shell: string, reader: string, most: number, step = STEP_MB, allowance = 0, seeds: readonly number[] = SEEDS): Comparison {
   const app: number[] = [];
   const main: number[] = [];
   let first = 0;
-  for (let k = 0; k < reps; k++) {
-    for (const side of (k % 2 === 0 ? ["main", "app"] : ["app", "main"]) as Side[]) {
-      const passes = (heap: number) => runSide(sides, side, file, heap, shell, reader).ok;
+  for (const seed of seeds) {
+    for (const side of ["main", "app"] as Side[]) {
+      const passes = (heap: number) => runSide(sides, side, file, heap, shell, reader, 300_000, seed).ok;
       const least = first > 0 ? leastNear(passes, most, first, step) : leastOnLadder(passes, most, step);
       if (first === 0 && side === "main") first = least;
       (side === "app" ? app : main).push(least);

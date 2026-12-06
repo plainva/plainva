@@ -28,6 +28,10 @@ import { toHast } from "mdast-util-to-hast";
 type Loose = any;
 const [file, side, shell, reader] = process.argv.slice(2);
 const text = readFileSync(file, "utf8");
+// The probe `plant` of the check (`heapSides.ts`, `probeSides`): bytes for each character of the note, held through
+// the reading as doubles in the heap — a need that grows with the note, in the measuring child, not in the readers.
+const plantPerChar = Number(process.env.HEAP_PLANT_PER_CHAR ?? 0);
+(globalThis as Loose).__planted = plantPerChar > 0 ? new Array(Math.ceil((plantPerChar * text.length) / 8)).fill(0.5) : null;
 const I = ib as Loose;
 if (I.setNoteBudget) I.setNoteBudget(shell === "desktop" ? I.DESKTOP_NOTE_BUDGET : I.NOTE_BUDGET);
 const stages: string[] = [];
@@ -67,4 +71,4 @@ if (reader === "index") {
 } else {
   throw new Error(`no reader ${reader}`);
 }
-console.log(`ok ${Math.round(performance.now() - started)}${stages.length ? ` ${stages.join(" ")}` : ""}`);
+console.log(`ok ${Math.round(performance.now() - started)}${stages.length ? ` ${stages.join(" ")}` : ""}${(globalThis as Loose).__planted ? ` planted ${(globalThis as Loose).__planted.length * 8}` : ""}`);
