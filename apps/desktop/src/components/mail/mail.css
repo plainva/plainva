@@ -385,11 +385,16 @@
 }
 
 /* ---------- column 3: reader ---------- */
+/* The reader scrolls as a whole where what it draws around the message takes
+   more than its share (review B7-14, rule 5): a head with hundreds of
+   recipients, a subject of hundreds of words or a row of files never pushes the
+   message out of reach. An ordinary head leaves the message the rest, as before. */
 .pv-mail-read {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow-y: auto;
 }
 .pv-mail-empty {
   flex: 1;
@@ -421,12 +426,12 @@
   flex: 1;
   min-width: 0;
 }
+/* The whole name, wrapped where it is long: the assistant reads what the
+   reader shows (review B7-14, rule 5), and the reader shows all of it. */
 .pv-mail-who-name {
   font-weight: 600;
   font-size: var(--text-md);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .pv-mail-who-addr {
   font-size: var(--text-sm);
@@ -458,6 +463,15 @@
   padding: 10px 18px 0;
   flex-wrap: wrap;
   align-items: center;
+}
+/* A file's whole name, wrapped where it is long (review B7-14, rule 5). */
+.pv-mail-attach .pv-btn {
+  height: auto;
+  min-height: var(--control-sm);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  line-height: 1.3;
 }
 .pv-mail-attach-chip {
   display: inline-flex;
@@ -507,7 +521,8 @@
 .pv-mail-bodywrap {
   position: relative;
   flex: 1;
-  min-height: 0;
+  /* At least most of the reader's height, however much stands above it. */
+  min-height: 70%;
   display: flex;
   flex-direction: column;
 }

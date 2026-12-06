@@ -241,6 +241,8 @@ export interface MarkedWord {
   box: PageBox | null;
   /** Shot on its own: it lies where the frame scrolls to, or across another marker word. */
   alone: boolean;
+  /** The share of its width that lies where a person gets to (B7, review H8): the frame cuts off the rest. */
+  reach: number;
 }
 
 const WORD_ATTR = "data-pv-ink";
@@ -269,7 +271,10 @@ export function wordBox(frame: HTMLIFrameElement, k: number): { box: PageBox | n
  * Wraps every marker word of the frame in a span of its own, for the pixel
  * judge. Call after `judgeFrame`: a span splits the text nodes it judged.
  */
-export function markWords(frame: HTMLIFrameElement): MarkedWord[] {
+export function markWords(frame: HTMLIFrameElement, only?: readonly string[]): MarkedWord[] {
+  // The marker words, or the words asked for (B7, review H8: the words the engine left out of an ordinary mail).
+  // Whole words only: "der" is not the one inside "Sonderangebote".
+  const pattern = only?.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${only.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\p{L}\\p{N}])`, "gu") : MARKER;
   const doc = frame.contentDocument!;
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
@@ -277,7 +282,7 @@ export function markWords(frame: HTMLIFrameElement): MarkedWord[] {
   const words: MarkedWord[] = [];
   let k = 0;
   for (const text of nodes) {
-    for (const m of Array.from(text.data.matchAll(MARKER)).reverse()) {
+    for (const m of Array.from(text.data.matchAll(pattern)).reverse()) {
       const range = doc.createRange();
       range.setStart(text, m.index!);
       range.setEnd(text, m.index! + m[0].length);
@@ -295,14 +300,22 @@ export function markWords(frame: HTMLIFrameElement): MarkedWord[] {
         span.setAttribute("data-pv-ink-ground", css(best));
       }
       range.surroundContents(span);
-      words.push({ k: k++, word: m[0], box: null, alone: false });
+      words.push({ k: k++, word: m[0], box: null, alone: false, reach: 1 });
     }
   }
   frame.contentWindow!.scrollTo(0, 0);
+  // (`doc` is the frame's document, read above.)
+  const root = doc.documentElement;
+  const scrolls = ["auto", "scroll"].includes(frame.contentWindow!.getComputedStyle(root).overflowX);
+  const reachX = scrolls ? root.scrollWidth : frame.clientWidth;
   for (const word of words) {
     const { box, whole } = wordBox(frame, word.k);
     word.box = box;
     word.alone = !whole;
+    const rects = Array.from(doc.querySelector(`[${WORD_ATTR}="${word.k}"]`)?.getClientRects() ?? []).filter((r) => r.width > 0 && r.height > 0);
+    const full = rects.reduce((sum, r) => sum + r.width, 0);
+    const inside = rects.reduce((sum, r) => sum + Math.max(0, Math.min(r.right, reachX) - Math.max(r.left, 0)), 0);
+    word.reach = full > 0 ? inside / full : 0;
   }
   const meets = (a: PageBox, b: PageBox) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
   for (const word of words) {

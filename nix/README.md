@@ -43,17 +43,17 @@ environment of the app.
 
 ```bash
 nix store prefetch-file --json --hash-type sha256 \
-  https://github.com/plainva/plainva/releases/download/v0.9.0/Plainva_0.9.0_amd64.deb
+  https://github.com/plainva/plainva/releases/download/v0.9.1/Plainva_0.9.1_amd64.deb
 ```
 
 Without Nix, from the digest GitHub shows for the release asset (hex SHA-256 to
 the SRI form Nix expects):
 
 ```bash
-gh api repos/plainva/plainva/releases/tags/v0.9.0 \
+gh api repos/plainva/plainva/releases/tags/v0.9.1 \
   --jq '.assets[] | select(.name | endswith("_amd64.deb")) | .digest'
-# sha256:c182daf7…  ->
-echo "sha256-$(echo c182daf7… | xxd -r -p | base64)"
+# sha256:f0c07577…  ->
+echo "sha256-$(echo f0c07577… | xxd -r -p | base64)"
 ```
 
 ## Updating nixpkgs — `flake.lock`

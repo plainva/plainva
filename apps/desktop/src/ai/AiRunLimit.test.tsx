@@ -17,7 +17,7 @@ import {
   type ToolExecutor,
 } from "@plainva/core/ai";
 import i18n from "@plainva/ui/i18n";
-import { AiConversation, AiSession, AiSessionContext, transcriptOf, type AiVaultHost } from "@plainva/ui/ai";
+import { AiConversation, AiSession, AiSessionContext, runAnswered, transcriptOf, type AiVaultHost } from "@plainva/ui/ai";
 
 /**
  * A conversation that reaches its limit (default 24 tool calls) answers from what it read, and the calls the limit
@@ -198,5 +198,26 @@ describe("a conversation stored before the mark existed", () => {
       ["a", "done"],
       ["b", "failed"],
     ]);
+  });
+});
+
+describe("a turn sent again in place after a run at its limit (B7)", () => {
+  it("credits the answer only to the latest run of the turn, not to the one the limit stopped", () => {
+    const run = (stop: string) => ({ userTurn: 0, providerId: "p", model: "m", sent: [], kept: [], usage: EMPTY_USAGE, steps: 1, stop });
+    const limited = run("limit");
+    const again = run("answered");
+    const record = {
+      conversation: {
+        turns: [
+          { role: "user", parts: [{ type: "text", text: "Q" }] },
+          { role: "assistant", parts: [{ type: "text", text: "the second run's answer" }] },
+        ],
+      },
+      runs: [limited, again],
+    } as unknown as ConversationRecord;
+    expect(runAnswered(record, again)).toBe(true);
+    expect(runAnswered(record, limited)).toBe(false);
+    // Alone, the same run at its limit with that last turn answered.
+    expect(runAnswered({ ...record, runs: [limited] } as ConversationRecord, limited)).toBe(true);
   });
 });

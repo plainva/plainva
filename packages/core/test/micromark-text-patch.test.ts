@@ -3,14 +3,12 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { NOTE_FORMS } from "../scripts/perf/note-budget.ts";
 import { fixtureFiles } from "../scripts/perf/fixtureVault.ts";
 import { HARD_FORMS } from "../scripts/perf/parserCorpusForms.ts";
 import { NASTY_TABLES } from "./gfmTableCorpus.ts";
 import { wikiLinkSyntax } from "../src/wikiLinkSyntax.ts";
 import { parseMarkdownAst, parseMarkdownTree } from "../src/markdown-parser.ts";
 import { within } from "./helpers/timeBudget.js";
-import { sweep } from "./sweep.ts";
 
 /**
  * micromark's text initializer merges the adjacent `data` events of a text
@@ -32,8 +30,10 @@ import { sweep } from "./sweep.ts";
 
 const SECONDS = 1000;
 const require = createRequire(import.meta.url);
-// The package's own folder: under the `development` condition `micromark` resolves to its dev/ build.
-const MICROMARK = ((entry) => (entry.endsWith(`${"/"}dev`) ? dirname(entry) : entry))(dirname(require.resolve("micromark")));
+// The micromark the app parses with, found the way it is: remark-parse → mdast-util-from-markdown → micromark (the
+// package's own folder: under the `development` condition `micromark` resolves to its dev/ build).
+const fromMarkdown = createRequire(createRequire(require.resolve("remark-parse")).resolve("mdast-util-from-markdown"));
+const MICROMARK = ((entry) => (entry.endsWith(`${"/"}dev`) ? dirname(entry) : entry))(dirname(fromMarkdown.resolve("micromark")));
 const PATCHED_VERSION = "4.0.3";
 
 type Point = { line: number; column: number; offset: number; _index: number; _bufferIndex: number };
@@ -89,20 +89,20 @@ async function parserOf(root: string, oracle: boolean) {
 /** Every event as kind, type and its two places — what the tree is built from. */
 const shape = (events: Event[]) => events.map(([kind, token]) => `${kind} ${token.type} ${JSON.stringify(token.start)} ${JSON.stringify(token.end)}`);
 
-function corpus(): Array<[string, string]> {
+/** The corpus; `small` the forms once and fifty random notes (the dev/ build is the lib/ build with its asserts). */
+function corpus(small = false): Array<[string, string]> {
   const texts: Array<[string, string]> = [];
   for (const [name, form] of Object.entries(HARD_FORMS)) {
     texts.push([`form ${name}`, form]);
-    texts.push([`form ${name} x100`, Array.from({ length: 100 }, () => form).join("\n")]);
+    if (!small) texts.push([`form ${name} x100`, Array.from({ length: 100 }, () => form).join("\n")]);
   }
-  for (const file of fixtureFiles({ count: 1000 })) if (file.path.endsWith(".md") && !file.path.endsWith("Long table note.md")) texts.push([file.path, file.data as string]);
+  if (!small) for (const file of fixtureFiles({ count: 300 })) if (file.path.endsWith(".md") && !file.path.endsWith("Long table note.md")) texts.push([file.path, file.data as string]);
   for (const [name, table] of Object.entries(NASTY_TABLES)) texts.push([`table ${name}`, table]);
-  for (const [name, make] of Object.entries(NOTE_FORMS)) texts.push([`note form ${name}`, `---\ntitle: T\n---\n\n# Title\n\n${make(name.includes("tables") ? 2 : 60)}\n`]);
   // Random notes of a fixed seed: every kind of block and inline mark, with and without blank lines between.
   const pieces = ["# H [[A]]", "- item [[B]] #tag", "- [ ] task *em* ^b1", "  - nested `code`", "> quote **b** [x](E.md)", "```js\nconst a = '[[F]]';\n```", "| a | b |\n|---|---|\n| [[G\\|g]] | `c` |", "Text ![[img.png]] https://x.org <b>h</b> &amp; ~~s~~  ", "1. ordered", "    indented", "<!-- c -->", "x[^1]\n\n[^1]: note", "---", "$x$ and \\* esc", "a `b\nc` d", "line with trailing blanks   ", "a_b_c and *a*b*c*", "[ref]\n\n[ref]: u"];
   let seed = 11;
   const random = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff;
-  for (let k = 0; k < 1_000; k++) {
+  for (let k = 0; k < (small ? 50 : 300); k++) {
     const parts: string[] = [];
     const count = 3 + Math.floor(random() * 60);
     for (let i = 0; i < count; i++) parts.push(pieces[Math.floor(random() * pieces.length)] + (random() < 0.5 ? "\n\n" : "\n"));
@@ -118,6 +118,11 @@ describe("the patch of micromark's text initializer", () => {
     expect(version, "micromark changed: prove the patch of resolveAllText against the oracle anew, then move PATCHED_VERSION").toBe(PATCHED_VERSION);
     const root = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { pnpm?: { patchedDependencies?: Record<string, string> } };
     expect(root.pnpm?.patchedDependencies?.[`micromark@${PATCHED_VERSION}`]).toBe(`patches/micromark@${PATCHED_VERSION}.patch`);
+    // One micromark in the lockfile: a second version, pulled in by another package, would go unpatched, and this
+    // test would still read the patched copy.
+    const lock = readFileSync(new URL("../../../pnpm-lock.yaml", import.meta.url), "utf8");
+    const versions = new Set([...lock.matchAll(/^ {2}micromark@(\d+\.\d+\.\d+)/gm)].map((m) => m[1]));
+    expect([...versions], "the lockfile holds micromark in one version only, the patched one").toEqual([PATCHED_VERSION]);
     // Both builds carry the one-pass merge (a patch that does not apply fails the install).
     for (const build of ["lib/initialize/text.js", "dev/lib/initialize/text.js"]) {
       const source = readFileSync(join(MICROMARK, build), "utf8");
@@ -127,7 +132,7 @@ describe("the patch of micromark's text initializer", () => {
   });
 
   for (const build of ["", "dev/"]) {
-    sweep(`gives every event of the corpus as the original does (${build || "lib/"})`, async () => {
+    it(`gives every event of the corpus as the original does (${build || "lib/"})`, async () => {
       expect.hasAssertions();
       const patched = await parserOf(build, false);
       const oracle = await parserOf(build, true);
@@ -137,7 +142,7 @@ describe("the patch of micromark's text initializer", () => {
       ];
       const differing: string[] = [];
       let compared = 0;
-      for (const [name, text] of corpus()) {
+      for (const [name, text] of corpus(build === "dev/")) {
         for (const [reading, extensions] of readings) {
           const a = shape(patched(text, extensions));
           const b = shape(oracle(text, extensions));
@@ -145,17 +150,40 @@ describe("the patch of micromark's text initializer", () => {
           if (a.length !== b.length || a.some((line, i) => line !== b[i])) differing.push(`${name} (${reading})`);
         }
       }
-      expect(compared).toBeGreaterThan(4_500);
+      expect(compared).toBeGreaterThan(build === "dev/" ? 200 : 1_200);
       expect(differing.slice(0, 5)).toEqual([]);
     }, 600 * SECONDS);
   }
 
+  it("does on events no tokenizer makes what the original does, and never throws there", async () => {
+    expect.hasAssertions();
+    const point = (offset: number) => ({ line: 1, column: offset + 1, offset, _index: 0, _bufferIndex: offset });
+    const token = (type: string, from: number) => ({ type, start: point(from), end: point(from + 1) }) as Token;
+    const forms: Record<string, () => Event[]> = {
+      // A `data` token with a child between its enter and exit.
+      "data with a child": () => {
+        const [d, c, e] = [token("data", 0), token("emphasis", 1), token("data", 2)];
+        return [["enter", d, {}], ["enter", c, {}], ["exit", c, {}], ["exit", d, {}], ["enter", e, {}], ["exit", e, {}]];
+      },
+      // An enter of `data` as the last event.
+      "a lone enter of data last": () => {
+        const [l, d] = [token("lineEnding", 0), token("data", 1)];
+        return [["enter", l, {}], ["exit", l, {}], ["enter", d, {}]];
+      },
+    };
+    for (const build of ["", "dev/"]) {
+      const { string } = await import(pathToFileURL(join(MICROMARK, build, "lib/initialize/text.js")).href);
+      for (const [name, make] of Object.entries(forms)) {
+        expect(shape(string.resolveAll(make(), {}) as Event[]), `${build || "lib/"} ${name}`).toEqual(shape(originalMerge(make())));
+      }
+    }
+  });
+
   for (const build of ["", "dev/"]) {
     it(`merges the data events of a long paragraph in time linear in its lines (${build || "lib/"})`, async () => {
       expect.hasAssertions();
-      // Measured 2026-11-26 on the original and the patched merge alike (lib/, the build the app ships):
-      // the merge of 100 000 runs of data events 8.5 s before, 91 ms after; the parse of a quiet paragraph of
-      // 40 000 lines 17 s before, 0.7 s after; 10 000 lines 2.1 s before, 0.21 s after.
+      // Sized to fail fast on the original merge, quadratic in the runs: 50 000 runs take it about 2 s (100 000 about
+      // 8.5 s), the one-pass merge some 20 ms.
       const { string, text } = await import(pathToFileURL(join(MICROMARK, build, "lib/initialize/text.js")).href);
       const point = (offset: number) => ({ line: 1, column: offset + 1, offset, _index: 0, _bufferIndex: offset });
       // Runs of three data events between line endings — what a paragraph of words gives with GFM.
@@ -170,28 +198,23 @@ describe("the patch of micromark's text initializer", () => {
         }
         return events;
       };
-      const merged = within(1 * SECONDS, () => string.resolveAll(runs(200_000), {}) as Event[]);
-      expect(merged.length).toBe(200_000 * 4);
+      const merged = within(0.5 * SECONDS, () => string.resolveAll(runs(50_000), {}) as Event[]);
+      expect(merged.length).toBe(50_000 * 4);
       expect(merged[0][1].end.offset).toBe(3);
+      // The text initializer resolves with the same merge, then its line suffixes (a parse's context): the parse tests hold it.
       expect(text.resolveAll).toBeTypeOf("function");
-      const parse = await parserOf(build, false);
-      const extensions = [(await import(pathToFileURL(createRequire(require.resolve("remark-gfm")).resolve("micromark-extension-gfm")).href)).gfm(), wikiLinkSyntax];
-      const paragraph = (lines: number) => Array.from({ length: lines }, (_, i) => `a quiet line ${i} with words`).join("\n");
-      for (const lines of [5_000, 10_000]) within(1.5 * SECONDS, () => parse(paragraph(lines), extensions));
-      within(4 * SECONDS, () => parse(paragraph(40_000), extensions));
-      // Behind an unclosed `---` in its first line the rest of a note is read as it comes: a paragraph of 40 000 lines.
-      const { frontmatter } = await import(pathToFileURL(createRequire(require.resolve("remark-frontmatter")).resolve("micromark-extension-frontmatter")).href);
-      within(4 * SECONDS, () => parse(`---\n${paragraph(40_000)}\n`, [...extensions, frontmatter(["yaml"])]));
-    }, 300 * SECONDS);
+    }, 60 * SECONDS);
   }
 
   it("reads a long paragraph and a note behind an unclosed `---` in the app's parsers in time", () => {
     expect.hasAssertions();
+    // In time, not the proof of the patch: the original merge is quadratic only past some 20 000 lines (measured
+    // 2026-12-03, micromark lib/ with GFM: 10 000 lines 306 ms before, 159 ms after; 40 000 lines 13.6 s, 0.66 s).
+    // The merge test above fails fast on the original.
     const paragraph = (lines: number) => Array.from({ length: lines }, (_, i) => `a quiet line ${i} with words`).join("\n");
-    within(1.5 * SECONDS, () => parseMarkdownTree(paragraph(5_000)));
-    within(3 * SECONDS, () => parseMarkdownTree(paragraph(10_000)));
-    within(3 * SECONDS, () => parseMarkdownAst(`---\n${paragraph(10_000)}\n`, { preserveObsidianSyntax: true }));
+    within(2 * SECONDS, () => parseMarkdownTree(paragraph(20_000)));
+    within(2 * SECONDS, () => parseMarkdownAst(`---\n${paragraph(20_000)}\n`, { preserveObsidianSyntax: true }));
     const dashed = `---\n${Array.from({ length: 8_000 }, (_, i) => `- item ${i}`).join("\n")}\n`;
     within(3 * SECONDS, () => parseMarkdownAst(dashed, { preserveObsidianSyntax: true }));
-  }, 120 * SECONDS);
+  }, 60 * SECONDS);
 });

@@ -167,6 +167,8 @@ export * from "./mailText.js";
 export * from "./vault/filterComparison.js";
 export * from "./linkScan.js";
 export { htmlToPlainText } from "./pim/htmlToMarkdown.js";
+export { collapsedWhiteSpace, onlyWhiteSpace, separatesWords, WHITE, WHITE_SPACE_CLASS, withoutTrailingWhiteSpace } from "./pim/whiteSpace.js";
+export { DIRECTION_STEERING_CLASS } from "./pim/directionSteering.js";
 export { htmlToVisibleDocument, htmlToVisibleText, JUDGED_BY_THE_WALK, MARKUP_NODES, MIN_OPACITY, MIN_TEXT_PX, visibleDocumentOf, WHITE_SHEET, type MarkupNode, type MarkupReader, type ReaderCanvas, type VisibleDocument, type VisibleLink, type VisibleOptions } from "./pim/htmlVisibleText.js";
 export { keptMailStyle, MAIL_STYLE, mailStyleDeclarations, ownsLineHeight, readMailStyle, tinyLineHeight, type MailDeclaration, type MailStyle, type MailStyleKind } from "./pim/mailStyle.js";
 export { MailShaper, LEFT_MAX, REACH_MAX, type ShapeAccess, type ShapeState } from "./pim/mailShape.js";

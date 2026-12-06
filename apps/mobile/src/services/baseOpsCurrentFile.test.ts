@@ -53,7 +53,7 @@ beforeEach(() => {
   vault.files.writeTextFile.mockClear();
 });
 
-const view = (name: string) => loadBaseConfigText(files.get(PATH)!).views.find((v: any) => v.name === name);
+const view = (name: string) => loadBaseConfigText(files.get(PATH)!).views.find((v) => v.name === name)!;
 
 describe("a database change on the phone lands on the file as it lies there (B20)", () => {
   it("keeps what another device changed in another view meanwhile", async () => {

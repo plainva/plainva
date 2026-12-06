@@ -146,7 +146,7 @@ describe("Plainva Tour", () => {
         const model = resolveTaskCompletionModel(config)!;
         const checkboxKey = model.kind === "checkbox" ? model.key : "";
         const status = model.kind === "checkbox" ? model.status! : null!;
-        const folder = String(config.filters.and[0]).match(/"([^"]+)"/)![1];
+        const folder = String(config.filters?.and?.[0]).match(/"([^"]+)"/)![1];
 
         const tasks = def.notes.filter((n) => n.path.startsWith(`${folder}/`));
         // Every sample has to carry a state the resolved column actually offers.

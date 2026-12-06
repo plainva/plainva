@@ -280,10 +280,16 @@
       "streamBrokenHere": "{{provider}} antwoordt niet meer. Misschien is de server gestopt, of het model is te groot voor dit apparaat.",
       "providerError": "{{provider}} meldde een fout: {{message}}",
       "keptOnDevice": "Dit gesprek liep met een model op dit apparaat. Wat het daarbij las, is nooit voor een cloud gecontroleerd; daarom blijft het hier. Begin een nieuw gesprek voor {{provider}}.",
-      "localOnly": "‘Volledig lokaal’ staat aan, en {{provider}} draait niet op dit apparaat. Er is niets verzonden. Kies een model op dit apparaat, of zet ‘Volledig lokaal’ uit.",
-      "windowTooSmall": "Dit verzoek heeft ongeveer {{needed}} tokens nodig; voor {{model}} is een venster van {{window}} opgegeven. Er is niets verzonden. Vergroot het venster bij de server en in het profiel, zet “Kan hulpmiddelen aanroepen” voor dit model uit, of laat notities weg.",
-      "tooLarge": "Het verzoek is te groot om te verzenden — er is niets verzonden. Meestal is een afbeelding te groot.",
-      "invalidRequest": "Plainva kon dit verzoek niet samenstellen — er is niets verzonden. Meld dit als fout.",
+      "localOnly": "‘Volledig lokaal’ staat aan, en {{provider}} draait niet op dit apparaat. {{sent}} Kies een model op dit apparaat, of zet ‘Volledig lokaal’ uit.",
+      "nothingSent": "Er is niets verzonden.",
+      "windowTooSmall": "Dit verzoek heeft ongeveer {{needed}} tokens nodig; voor {{model}} is een venster van {{window}} opgegeven. {{sent}} Vergroot het venster bij de server en in het profiel, zet “Kan hulpmiddelen aanroepen” voor dit model uit, of laat notities weg.",
+      "tooLarge": "Het verzoek is te groot om te verzenden. {{sent}} Meestal is een afbeelding te groot.",
+      "unreachable": "Geen verbinding met {{provider}} — er is niets verzonden. Je vraag staat weer in het veld.",
+      "noAnswer": "{{provider}} heeft niet geantwoord. Het verzoek kan zijn aangekomen.",
+      "imageTooBig": "Meestal is een afbeelding te groot.",
+      "sendAgain": "Opnieuw verzenden",
+      "leaveOutImage": "Afbeelding weglaten",
+      "invalidRequest": "Plainva kon dit verzoek niet samenstellen. {{sent}} Meld dit als fout.",
       "openSetup": "Instellingen openen",
       "platform": {
         "deviceNotEligible": "{{provider}} werkt niet op dit apparaat.",
@@ -296,6 +302,11 @@
         "background": "{{provider}} antwoordt alleen zolang Plainva open is.",
         "unsupportedLanguage": "{{provider}} spreekt deze taal niet. Schrijf in een andere of kies een ander model.",
         "unavailable": "{{provider}} is nu niet beschikbaar."
+      },
+      "alreadySent": "Al verzonden naar: {{recipients}}. Verder is er niets verzonden.",
+      "recipient": {
+        "web": "de webpagina",
+        "mail": "je mailserver"
       }
     },
     "empty": {
@@ -644,7 +655,9 @@
       "unredact": "Zonder weglakken versturen",
       "situation": "Taken, afspraken en gegevens van de open notitie",
       "neverWeb_one": "Niet in een gesprek met internet: {{count}} notitie",
-      "neverWeb_other": "Niet in een gesprek met internet: {{count}} notities"
+      "neverWeb_other": "Niet in een gesprek met internet: {{count}} notities",
+      "searchAtSend": "Zoeken op betekenis vraagt {{search}} pas bij het verzenden: notities die het zou vinden, staan hier nog niet.",
+      "searchGoesTo": "Zoeken op betekenis: {{search}} (bij het verzenden)"
     },
     "selection": {
       "menu": "AI",
@@ -766,7 +779,10 @@
         "scope": "Geldt voor {{provider}}, totdat je Plainva sluit. In je mailbox wordt niets gewijzigd of als gelezen gemarkeerd.",
         "allow": "Toestaan",
         "deny": "Niet toestaan"
-      }
+      },
+      "checking": "Plainva controleert welke woorden van het bericht je ziet…",
+      "tooLongToCheck": "Een mail was te lang om op tijd te controleren welke woorden je ervan ziet; wat niet gecontroleerd werd, heeft de assistent niet gelezen. Je kunt hem in de mailweergave lezen.",
+      "checkFailed": "Plainva kon niet afronden welke woorden van een mail je ziet; wat daarbij niet gecontroleerd werd, heeft de assistent niet gelezen. De fout staat onder Over & diagnose. Je kunt de mail in de mailweergave lezen."
     },
     "reading": {
       "searches_one": "{{count}} zoekopdracht in e-mail",
@@ -779,6 +795,7 @@
       "byProvider": "De tekst is gelezen door {{provider}}, in aparte verzoeken zonder hulpmiddelen."
     },
     "image": {
+      "notSent": "niet verzonden",
       "action": "Afbeelding uitleggen",
       "ask": "Leg deze afbeelding uit.",
       "title": "Afbeelding: {{name}}",
@@ -1175,7 +1192,7 @@
         "tokens": "{{tokens}} tokens",
         "conversation": "Testrun · {{skill}} · {{scenario}}"
       },
-      "writeFailed":"De vaardigheid kon niet in de vault worden geschreven."
+      "writeFailed": "De vaardigheid kon niet in de vault worden geschreven."
     },
     "learn": {
       "action": "Leren van dit gesprek",
@@ -1470,7 +1487,7 @@
       "runningNow": "Draait nu",
       "needs": {
         "skill": "Ligt stil: de vaardigheid van deze routine is gewijzigd, uitgezet of verwijderd sinds je de routine hebt bevestigd. Bekijk haar, dan draait ze weer.",
-        "scope": "Heeft je nodig: de routine zou nu meer meesturen dan je hebt bevestigd. Er is niets verzonden.",
+        "scope": "Heeft je nodig: de routine zou nu meer meesturen dan je hebt bevestigd. {{sent}}",
         "confirm": "Ligt stil: dit apparaat vraagt vóór elk verzoek, en als een routine draait, is er niemand die antwoordt.",
         "model": "Heeft je nodig: de provider van het model van deze routine is op dit apparaat niet meer ingesteld.",
         "local": "Ligt stil zolang ‘Volledig lokaal’ aan staat: het model van deze routine staat niet op dit apparaat.",
@@ -1524,13 +1541,14 @@
         "resultDesc": "Een notitie in de map “{{folder}}”, met de naam “{{title}}”, gemarkeerd als door de AI geschreven en met vermelding van waarop ze berust. Verder verandert de routine niets.",
         "resultTop": "Een notitie op het bovenste niveau van de vault, met de naam “{{title}}”, gemarkeerd als door de AI geschreven en met vermelding van waarop ze berust. Verder verandert de routine niets.",
         "needs": "Wanneer ze je nodig heeft",
-        "needsDesc": "Waar ze iets nodig zou hebben wat alleen jij kunt toestaan, stopt ze, verzendt ze niets en meldt ze dat in de lijst.",
+        "needsDesc": "Waar ze iets nodig zou hebben wat alleen jij kunt toestaan, stopt ze voordat {{model}} haar verzoek krijgt en meldt ze dat in de lijst.",
         "when": "Wanneer",
         "whenCatchUp": "{{schedule}}, zolang Plainva open is. Was Plainva gesloten: één keer bij het volgende openen.",
         "whenSkip": "{{schedule}}, zolang Plainva open is. Was Plainva gesloten: die uitvoering wordt overgeslagen.",
         "shared": "Deze vault is een gedeelde workspace: de leden ervan kunnen de notities lezen die deze routine schrijft, net als de lezers van een publicatie die de map omvat.",
         "save": "Routine instellen",
-        "saveAgain": "Opnieuw bevestigen"
+        "saveAgain": "Opnieuw bevestigen",
+        "searchWent": "Om dit samen te stellen, ging het verzoek voor zoeken op betekenis naar {{search}}."
       },
       "refused": {
         "skill": "Deze vaardigheid kan hier geen routine zijn: ze is op dit apparaat niet actief, of ze beperkt zich niet meer tot lezen.",
@@ -3191,14 +3209,6 @@
     "backupZipKeepDesc": "Oudere worden automatisch verwijderd.",
     "backupZipOpen": "Map openen",
     "browseFolders": "Map kiezen…",
-    "vaultPathRefused": "‘{{path}}’ kan hier niet worden gebruikt. Geef een map of bestand in de vault op, met / tussen mappen en buiten .plainva.",
-    "vaultPathRefused": "‘{{path}}’ kan hier niet worden gebruikt. Geef een map of bestand in de vault op, met / tussen mappen en buiten .plainva.",
-    "vaultPathRefused": "‘{{path}}’ kan hier niet worden gebruikt. Geef een map of bestand in de vault op, met / tussen mappen en buiten .plainva.",
-    "vaultPathRefused": "‘{{path}}’ kan hier niet worden gebruikt. Geef een map of bestand in de vault op, met / tussen mappen en buiten .plainva.",
-    "vaultPathRefused": "‘{{path}}’ kan hier niet worden gebruikt. Geef een map of bestand in de vault op, met / tussen mappen en buiten .plainva.",
-    "vaultPathRefused": "‘{{path}}’ kan hier niet worden gebruikt. Geef een map of bestand in de vault op, met / tussen mappen en buiten .plainva.",
-    "vaultPathRefused": "‘{{path}}’ kan hier niet worden gebruikt. Geef een map of bestand in de vault op, met / tussen mappen en buiten .plainva.",
-    "vaultPathRefused": "‘{{path}}’ kan hier niet worden gebruikt. Geef een map of bestand in de vault op, met / tussen mappen en buiten .plainva.",
     "vaultPathRefused": "‘{{path}}’ kan hier niet worden gebruikt. Geef een map of bestand in de vault op, met / tussen mappen en buiten .plainva.",
     "pickerNoFileAccess": "Dit apparaat heeft geen toegang tot de bestanden van dit account. Meld je opnieuw aan bij ‘Cloudaccounts’.",
     "checkingUpdate": "Zoeken naar updates...",
@@ -7149,8 +7159,7 @@
       "dynamic": "Het gematerialiseerde resultaat van een regel"
     },
     "sliceReviewHint": "Review the scope; sanitized projections scrub excluded links and private properties.",
-    "mobile": {
-    },
+    "mobile": {},
     "unlockToApprove": "Ontgrendel een bestaand workspace-apparaat om dit verzoek goed te keuren.",
     "transferOwner": "Eigendom overdragen",
     "ownerTransferRequirements": "Kies de nieuwe eigenaar en het huidige herstelbestand.",

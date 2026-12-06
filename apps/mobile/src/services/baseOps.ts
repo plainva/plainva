@@ -8,7 +8,7 @@ import {
   baseStemOf,
   buildContextScopeRelation,
   computeContextScope,
-  createMemberLookup,
+  createDisplayMemberLookup,
   detectEmbedScopeRelations,
   getContextFilters,
   loadBaseInfos,
@@ -392,7 +392,7 @@ export async function resolveGoverningBaseOf(
   const deps = buildMobilePlanDeps(v);
   if (!deps) return null;
   const infos = await loadBaseInfos(deps);
-  const members = createMemberLookup(deps);
+  const members = createDisplayMemberLookup(deps);
   for (const base of infos) {
     const m = await members(base);
     if (m.set.has(notePath)) return { basePath: base.path, columns: (base.config as any)?.columns ?? {} };

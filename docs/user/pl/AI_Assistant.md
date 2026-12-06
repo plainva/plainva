@@ -1,6 +1,6 @@
 # Asystent AI (Beta)
 
-Stan na: 2026-11-20
+Stan na: 2026-11-27
 
 Plainva potrafi odpowiadać na pytania o notatki za pomocą wybranego modelu AI. Czyta vault, przywołuje notatki, z których korzystała, otwiera notatki oraz widoki i proponuje zmiany — jako propozycje w notatce, jako szkice czegoś nowego albo jako plan, który potwierdzasz. Sama zmienia notatkę tylko tam, gdzie na to pozwolisz (**Zastosuj od razu**). Asystent jest **eksperymentalny** i wyłączony, dopóki nie zostanie włączony, osobno na każdym urządzeniu.
 
@@ -21,7 +21,7 @@ Plainva nie ma własnej usługi AI: korzysta się z wybranego dostawcy, z własn
 
 1. W **Ustawienia → AI**, na karcie **Modele**, wybierz **Dodaj dostawcę** i wskaż jednego z nich (dopóki nie ma żadnego dostawcy, karta mówi **Brak modelu**; na desktopie oferuje właśnie ten przycisk, na telefonie **Dodaj dostawcę** jest wierszem poniżej). Każdy wpis niesie krótką uwagę o swoich warunkach — na przykład, że w bezpłatnym dostępie Google dane wejściowe mogą czytać ludzie.
 2. Wpisz klucz przyciskiem **Wpisz klucz**. Klucz trafia do bezpiecznego magazynu tego urządzenia; Plainva nigdy nie pokazuje go ponownie — ani AI, ani na ekranie.
-3. Zaraz po pierwszym dostawcy otwiera się sam wybór modelu dla profilu, od którego zaczynają się nowe rozmowy; dopóki ten profil jest pusty, karta mówi **Brak modelu dla nowych rozmów** z przyciskiem **Wybierz model**. Na telefonie **Skonfiguruj** w rozmowie otwiera konfigurację w trzech krokach — **Dostawca** (**Na tym urządzeniu**, **Anthropic, OpenAI, Google …** z własnym kluczem lub **Własny serwer**), **Dostęp** (klucz, własny model telefonu lub adres serwera) i **Próba** — która kończy się w rozmowie przyciskiem **Przywitaj się**. Profile pojawiają się, gdy jest już dostawca.
+3. Zaraz po pierwszym dostawcy otwiera się sam wybór modelu dla profilu, od którego zaczynają się nowe rozmowy; dopóki ten profil jest pusty, karta mówi **Brak modelu dla nowych rozmów** z przyciskiem **Wybierz model**. Na telefonie i na komputerze **Skonfiguruj** w rozmowie otwiera konfigurację w trzech krokach — **Dostawca** (**Na tym urządzeniu**, **Anthropic, OpenAI, Google …** z własnym kluczem lub **Własny serwer**), **Dostęp** (klucz, własny model telefonu lub adres serwera) i **Próba** — która kończy się w rozmowie przyciskiem **Przywitaj się**. Na komputerze nie ma **Na tym urządzeniu**; serwer na tym komputerze (Ollama, LM Studio) jest tam **Własnym serwerem**. Profile pojawiają się, gdy jest już dostawca.
 4. **Przetestuj połączenie** wczytuje własną listę modeli dostawcy. W wierszu dostawcy na desktopie przycisk jest tylko wtedy, gdy czegoś brakuje (**Wpisz klucz** lub **Spróbuj ponownie**); **Przetestuj połączenie**, wymiana lub usunięcie klucza i usunięcie dostawcy są w menu „…” wiersza. Na telefonie sam wiersz otwiera te wybory. Jeśli próba się nie powiedzie, wiersz mówi **Połączenie nie powiodło się:** i dlaczego (odrzucony klucz, brak połączenia, nieznany model); komunikat w rozmowie, opisany niżej, wskazuje nadawcę (to urządzenie, sieć, dostawca lub Plainva) i podaje dokładne rozwiązanie; własny tekst błędu dostawcy jest za przyciskiem **Szczegóły**.
 
 Taki **serwer kompatybilny z OpenAI** dodaje się, podając jego adres. Plainva pyta jeszcze raz przed dodaniem, w oknie systemu operacyjnego, i wysyła tylko na potwierdzony adres. Zwykłe `http` działa tylko dla serwera na tym urządzeniu; wszystko inne wymaga `https`.
@@ -67,6 +67,12 @@ Pod każdą odpowiedzią są **Kopiuj** i **Zachowaj jako notatkę**, a pod osta
 Pytanie, które czeka na Twoją odpowiedź — przegląd przed wysłaniem, strona, wyszukiwanie, narzędzie, pytanie serwera — stoi nad polem wprowadzania, a nie w przewijanej rozmowie; pole mówi wtedy „Najpierw odpowiedz na pytanie powyżej”. Bez względu na długość pytania jego przyciski pozostają widoczne u dołu — także w pasku bocznym.
 
 Gdy coś pójdzie źle, komunikat nazywa źródło (to urządzenie, sieć, dostawca lub Plainva) i podaje dokładne rozwiązanie; bez połączenia na urządzeniu też to mówi.
+
+**Gdy zapytanie się nie powiedzie.** Gdy Plainva sama zatrzymała zapytanie, zanim cokolwiek z niego opuściło urządzenie — nie udało się nawiązać połączenia z dostawcą, zapytanie było za duże do wysłania, nie zapisano żadnego klucza, adres modelu nie jest skonfigurowany —, wpisane pytanie wraca do pola i nic z niego nie zostaje w rozmowie. Komunikat mówi, dlaczego i co zmienić; jeśli chodziło o połączenie, mówi, że nic nie wysłano, i oferuje **Wyślij ponownie**, które wysyła pytanie od razu.
+
+Gdy część zapytania mogła do kogoś dotrzeć — dostawca nie odpowiedział, połączenie zerwało się po nawiązaniu, Twoje pytanie trafiło już do profilu **Model wyszukiwania**, albo szablon tekstowy serwera otrzymał wcześniej Twoje dane —, pytanie i jego zapis zostają w rozmowie, a komunikat nie mówi, że nic nie wysłano. Gdy zawiódł dostawca lub połączenie, **Wyślij ponownie** wysyła to samo pytanie jeszcze raz w tym samym miejscu, bez drugiej kopii, do modelu, który rozmowa pokazuje teraz — komunikat nadal podaje dostawcę, do którego trafiło wcześniej; gdyby przy tym poszło więcej, niż zatwierdzono, na przykład po przełączeniu na inny model, albo gdy **Pytaj przed każdym zapytaniem** jest włączone, a model nie działa na tym urządzeniu, najpierw pyta przegląd przed wysłaniem i podaje model, do którego pytanie wtedy trafi. Rozmowa, która działała na tym urządzeniu, nie trafia przez **Wyślij ponownie** także do modelu w chmurze. W pozostałych przypadkach komunikat mówi, co zmienić. Gdy zapytanie z obrazem było za duże, **Pomiń obraz** wysyła je ponownie bez obrazu; obraz zostaje w rozmowie z oznaczeniem **nie wysłano**.
+
+To, co wpisujesz w pole, zostaje na tym urządzeniu dla każdej rozmowy, dopóki tego nie wyślesz — najwyżej przez 30 dni, dla 50 ostatnio używanych rozmów i nie dłużej niż do usunięcia rozmowy.
 
 Link w odpowiedzi otwiera się dopiero po potwierdzeniu jego adresu, a obrazy w odpowiedziach nigdy nie są wczytywane.
 

@@ -1,6 +1,6 @@
 # Store declarations for the mobile mail client
 
-Last reviewed: 2026-07-26 · Status: **filed** — the maintainer submitted the mail and calendar
+Last reviewed: 2026-12-04 (Play data safety re-read against the console export) · Status: **filed** — the maintainer submitted the mail and calendar
 declarations in Google Play and App Store Connect on 2026-07-26. This file stays as the record of
 what was answered and why, so a later change can be diffed against it rather than re-derived.
 
@@ -50,13 +50,13 @@ provider, and captured mail syncs into the user's own cloud vault.
 | Field | Answer |
 |---|---|
 | Data type 1 | **Emails** (category *Messages*) |
-| Data type 2 | **Email address**, **Name** (category *Personal info*) — senders/recipients |
+| Data type 2 | **Email address**, **Name** (category *Personal info*), **Contacts** — senders/recipients |
 | Collected? | **Yes** |
 | Shared? | **No** — no third parties, no sale, no advertising, no tracking |
 | Purpose | **App functionality** (only) |
 | Required or optional? | **Optional** — mail is an account the user adds; the app works without it |
 | Encrypted in transit? | **Yes** — TLS/STARTTLS; no cleartext connections except loopback |
-| Can the user request deletion? | **Yes** — removing the account deletes credentials and local data |
+| Can the user request deletion? | **No** (as filed in the console, checked 2026-12-04) — Plainva holds no copy to delete; the data lives on the device and with the provider the user chose, and removing the account deletes credentials and local data |
 | Free-text / privacy policy | Plainva runs no servers; the connection is between the device and the mail provider the user chose. |
 
 ### 3. Apple — App Privacy labels and `PrivacyInfo.xcprivacy`

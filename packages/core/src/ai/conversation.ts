@@ -48,6 +48,8 @@ export interface ToolResultPart {
   isError?: boolean;
   /** The tool that ran, where the call went through the dispatcher (`call_tool`) and names another. Never sent. */
   tool?: string;
+  /** What Plainva itself found about what the tool read (`ToolOutcome.finding`). Never sent. */
+  finding?: "too_long_to_check" | "check_failed" | "unreadable";
   /**
    * The call never ran: the run reached its limit before it (set where a run answers at its limit). Not a tool that
    * failed — a reader does not list it as one. Absent on results stored before it existed. Never sent.

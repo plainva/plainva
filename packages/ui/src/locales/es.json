@@ -302,10 +302,16 @@
       "streamBrokenHere": "{{provider}} ha dejado de responder. Puede que el servidor se haya detenido o que el modelo sea demasiado grande para este dispositivo.",
       "providerError": "{{provider}} informó de un error: {{message}}",
       "keptOnDevice": "Esta conversación se mantuvo con un modelo en este dispositivo. Lo que leyó nunca se comprobó para una nube, así que se queda aquí. Empieza una conversación nueva para {{provider}}.",
-      "localOnly": "«Totalmente local» está activado y {{provider}} no se ejecuta en este dispositivo. No se envió nada. Elige un modelo en este dispositivo o desactiva «Totalmente local».",
-      "windowTooSmall": "Esta solicitud necesita unos {{needed}} tokens; la ventana indicada para {{model}} es de {{window}}. No se envió nada. Amplía la ventana en el servidor y en el perfil, desactiva «Puede llamar a herramientas» para este modelo o deja fuera algunas notas.",
-      "tooLarge": "La solicitud es demasiado grande para enviarla: no se envió nada. Normalmente una imagen es demasiado grande.",
-      "invalidRequest": "Plainva no pudo preparar esta solicitud: no se envió nada. Infórmalo como error, por favor.",
+      "localOnly": "«Totalmente local» está activado y {{provider}} no se ejecuta en este dispositivo. {{sent}} Elige un modelo en este dispositivo o desactiva «Totalmente local».",
+      "nothingSent": "No se envió nada.",
+      "windowTooSmall": "Esta solicitud necesita unos {{needed}} tokens; la ventana indicada para {{model}} es de {{window}}. {{sent}} Amplía la ventana en el servidor y en el perfil, desactiva «Puede llamar a herramientas» para este modelo o deja fuera algunas notas.",
+      "tooLarge": "La solicitud es demasiado grande para enviarla. {{sent}} Normalmente una imagen es demasiado grande.",
+      "unreachable": "Sin conexión con {{provider}}: no se envió nada. Tu pregunta vuelve a estar en el campo.",
+      "noAnswer": "{{provider}} no respondió. Es posible que la solicitud haya llegado.",
+      "imageTooBig": "Normalmente una imagen es demasiado grande.",
+      "sendAgain": "Enviar de nuevo",
+      "leaveOutImage": "Omitir la imagen",
+      "invalidRequest": "Plainva no pudo preparar esta solicitud. {{sent}} Infórmalo como error, por favor.",
       "openSetup": "Abrir configuración",
       "platform": {
         "deviceNotEligible": "{{provider}} no funciona en este dispositivo.",
@@ -318,6 +324,11 @@
         "background": "{{provider}} solo responde mientras Plainva está abierto.",
         "unsupportedLanguage": "{{provider}} no habla este idioma. Escribe en otro o elige otro modelo.",
         "unavailable": "{{provider}} no está disponible ahora mismo."
+      },
+      "alreadySent": "Ya enviado a: {{recipients}}. No se envió nada más.",
+      "recipient": {
+        "web": "la página web",
+        "mail": "tu servidor de correo"
       }
     },
     "empty": {
@@ -682,7 +693,9 @@
       "situation": "Tareas, citas y datos de la nota abierta",
       "neverWeb_one": "No en una conversación con Internet: {{count}} nota",
       "neverWeb_many": "No en una conversación con Internet: {{count}} notas",
-      "neverWeb_other": "No en una conversación con Internet: {{count}} notas"
+      "neverWeb_other": "No en una conversación con Internet: {{count}} notas",
+      "searchAtSend": "La búsqueda por significado consulta a {{search}} solo al enviar: las notas que encontraría no aparecen aquí.",
+      "searchGoesTo": "Búsqueda por significado: {{search}} (al enviar)"
     },
     "selection": {
       "menu": "IA",
@@ -808,7 +821,10 @@
         "scope": "Se aplica a {{provider}} hasta que cierres Plainva. En tu buzón no se cambia nada ni se marca nada como leído.",
         "allow": "Permitir",
         "deny": "No permitir"
-      }
+      },
+      "checking": "Comprobando qué palabras del mensaje puedes ver…",
+      "tooLongToCheck": "Un correo era demasiado largo para comprobar a tiempo qué palabras suyas puedes ver; el asistente no leyó lo que quedó sin comprobar. Puedes leerlo en el lector de correo.",
+      "checkFailed": "Plainva no pudo terminar de comprobar qué palabras de un correo puedes ver; el asistente no leyó lo que quedó sin comprobar. El error queda anotado en Acerca de y diagnóstico. Puedes leer el correo en el lector de correo."
     },
     "reading": {
       "searches_one": "{{count}} búsqueda en el correo",
@@ -824,6 +840,7 @@
       "byProvider": "El texto lo leyó {{provider}}, en solicitudes aparte y sin herramientas."
     },
     "image": {
+      "notSent": "no enviada",
       "action": "Explicar imagen",
       "ask": "Explica esta imagen.",
       "title": "Imagen: {{name}}",
@@ -1229,7 +1246,7 @@
         "tokens": "{{tokens}} tokens",
         "conversation": "Prueba · {{skill}} · {{scenario}}"
       },
-      "writeFailed":"No se pudo escribir la habilidad en el vault."
+      "writeFailed": "No se pudo escribir la habilidad en el vault."
     },
     "learn": {
       "action": "Aprender de esta conversación",
@@ -1530,7 +1547,7 @@
       "runningNow": "En ejecución ahora",
       "needs": {
         "skill": "En reposo: la habilidad de esta rutina se cambió, se desactivó o se eliminó desde que la confirmaste. Revísala y volverá a ejecutarse.",
-        "scope": "Te necesita: la rutina enviaría ahora más de lo que confirmaste. No se envió nada.",
+        "scope": "Te necesita: la rutina enviaría ahora más de lo que confirmaste. {{sent}}",
         "confirm": "En reposo: este dispositivo pregunta antes de cada solicitud, y cuando se ejecuta una rutina no hay nadie que responda.",
         "model": "Te necesita: el proveedor del modelo de esta rutina ya no está configurado en este dispositivo.",
         "local": "En reposo mientras «Totalmente local» esté activado: el modelo de esta rutina no está en este dispositivo.",
@@ -1584,13 +1601,14 @@
         "resultDesc": "Una nota en la carpeta «{{folder}}», llamada «{{title}}», marcada como escrita por la IA, con aquello en lo que se basa. La rutina no cambia nada más.",
         "resultTop": "Una nota en el nivel superior del vault, llamada «{{title}}», marcada como escrita por la IA, con aquello en lo que se basa. La rutina no cambia nada más.",
         "needs": "Cuando te necesita",
-        "needsDesc": "Cuando necesite algo que solo tú puedas permitir, se detiene, no envía nada y lo dice en la lista.",
+        "needsDesc": "Cuando necesite algo que solo tú puedas permitir, se detiene antes de que {{model}} reciba su solicitud y lo dice en la lista.",
         "when": "Cuándo",
         "whenCatchUp": "{{schedule}}, mientras Plainva esté abierto. Si estaba cerrado: una vez al abrirse de nuevo.",
         "whenSkip": "{{schedule}}, mientras Plainva esté abierto. Si estaba cerrado: esa ejecución se omite.",
         "shared": "Este vault es un espacio de trabajo compartido: sus miembros pueden leer las notas que escribe esta rutina, y también los lectores de una publicación que abarque la carpeta.",
         "save": "Configurar rutina",
-        "saveAgain": "Confirmar de nuevo"
+        "saveAgain": "Confirmar de nuevo",
+        "searchWent": "Para preparar esto, la solicitud fue a {{search}} para la búsqueda por significado."
       },
       "refused": {
         "skill": "Esta habilidad no puede ser una rutina aquí: no está activa en este dispositivo o ya no se limita a leer.",
@@ -3280,14 +3298,6 @@
     "backupZipKeepDesc": "Las más antiguas se eliminan automáticamente.",
     "backupZipOpen": "Abrir carpeta",
     "browseFolders": "Elegir carpeta…",
-    "vaultPathRefused": "«{{path}}» no se puede usar aquí. Indica una carpeta o un archivo dentro del vault, con / entre carpetas y fuera de .plainva.",
-    "vaultPathRefused": "«{{path}}» no se puede usar aquí. Indica una carpeta o un archivo dentro del vault, con / entre carpetas y fuera de .plainva.",
-    "vaultPathRefused": "«{{path}}» no se puede usar aquí. Indica una carpeta o un archivo dentro del vault, con / entre carpetas y fuera de .plainva.",
-    "vaultPathRefused": "«{{path}}» no se puede usar aquí. Indica una carpeta o un archivo dentro del vault, con / entre carpetas y fuera de .plainva.",
-    "vaultPathRefused": "«{{path}}» no se puede usar aquí. Indica una carpeta o un archivo dentro del vault, con / entre carpetas y fuera de .plainva.",
-    "vaultPathRefused": "«{{path}}» no se puede usar aquí. Indica una carpeta o un archivo dentro del vault, con / entre carpetas y fuera de .plainva.",
-    "vaultPathRefused": "«{{path}}» no se puede usar aquí. Indica una carpeta o un archivo dentro del vault, con / entre carpetas y fuera de .plainva.",
-    "vaultPathRefused": "«{{path}}» no se puede usar aquí. Indica una carpeta o un archivo dentro del vault, con / entre carpetas y fuera de .plainva.",
     "vaultPathRefused": "«{{path}}» no se puede usar aquí. Indica una carpeta o un archivo dentro del vault, con / entre carpetas y fuera de .plainva.",
     "pickerNoFileAccess": "Este dispositivo no tiene acceso a los archivos de esta cuenta. Vuelve a iniciar sesión en «Cuentas en la nube».",
     "checkingUpdate": "Buscando actualizaciones...",
@@ -7295,8 +7305,7 @@
       "dynamic": "El resultado materializado de una regla"
     },
     "sliceReviewHint": "Review the scope; sanitized projections scrub excluded links and private properties.",
-    "mobile": {
-    },
+    "mobile": {},
     "unlockToApprove": "Desbloquea un dispositivo del workspace ya existente para aprobar esta solicitud.",
     "transferOwner": "Transferir la propiedad",
     "ownerTransferRequirements": "Elige el nuevo propietario y el archivo de recuperación actual.",

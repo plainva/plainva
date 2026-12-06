@@ -1477,18 +1477,17 @@ readers; the weights are the same. The asymmetry is a decision of the parity cat
   budget are its headings read as text too (a note of 30 000 headings); the properties block never is.
 - *A long paragraph is linear in its lines since 2026-11-26:* micromark's text initializer
   (`resolveAllText`, 4.0.3 as 4.0.2) merged adjacent `data` events with one `splice` each on the
-  paragraph's whole event list, quadratic in its lines. The app patches it into one pass
-  (`patches/micromark@4.0.3.patch`, `Dependency_Updates.md`), event for event the same
-  (`micromark-text-patch.test.ts`). Measured on this machine, the build the app ships:
+  paragraph's whole event list, quadratic in its lines past some 20 000. The app patches it into one
+  pass (`patches/micromark@4.0.3.patch`, `Dependency_Updates.md`), the original's steps one for one,
+  event for event the same (`micromark-text-patch.test.ts`). Measured 2026-12-03 (Node 24.17,
+  micromark's `lib/` build with GFM and wiki links, a quiet paragraph, the median of three):
 
   | | before | after |
   |---|---:|---:|
+  | a quiet paragraph of 10 000 lines | 306 ms | 159 ms |
+  | the same, 20 000 lines | 806 ms | 318 ms |
+  | the same, 40 000 lines | 13 557 ms | 660 ms |
   | merge of 100 000 runs of data events | 8 506 ms | 91 ms |
-  | a quiet paragraph of 10 000 lines, micromark with GFM | 2 135 ms | 210 ms |
-  | the same, 40 000 lines | 17 018 ms | 706 ms |
-  | `parseMarkdownTree`, 5 000 lines | 752 ms | 129 ms |
-  | `parseMarkdownTree`, 10 000 lines | 2 056 ms | 232 ms |
-  | `parseMarkdownAst` with Obsidian syntax, 10 000 lines | 2 295 ms | 217 ms |
 
   Behind an unclosed `---` at a note's start the parser opens no blocks within blocks; `- a` lines
   there are 8 000 items in 20 ms before and after (no long paragraph), and a quiet paragraph behind it
