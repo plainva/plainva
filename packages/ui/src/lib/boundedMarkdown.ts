@@ -1,5 +1,5 @@
 import type { markdown } from "@codemirror/lang-markdown";
-import { boundMarkdownInRanges, exceedsInlineParseBudget, overBudgetInlineRanges, READER_READING, restoreBoundedTree, unitedRanges, type BoundedMarkdown, type ReaderSource } from "@plainva/core";
+import { boundMarkdownInRanges, exceedsInlineParseBudget, readerRanges, restoreBoundedTree, type BoundedMarkdown, type ReaderSource } from "@plainva/core";
 
 /**
  * The parse budget (`inlineParseBudget.ts` in core) for the two parsers that
@@ -25,13 +25,8 @@ export function boundReaderMarkdown(text: string, from?: { original: string; sou
   // unclosed `---`. And what the note's parsers read as written in the
   // original (the index, the outline) is read as written here as well, at its
   // place in the shown text: one decision for every reader, the heavier one.
-  // The note's budget decides on the original alone (`theirs`): weighed again on the shown text, whose wiki links
-  // are Markdown links, it chose other blocks than the editor and the notice did.
-  const own = overBudgetInlineRanges(text, undefined, from ? { ...READER_READING, notes: false } : READER_READING);
-  const theirs = from
-    ? overBudgetInlineRanges(from.original).map((range) => ({ ...range, from: from.source.toRendered(range.from), to: from.source.toRendered(range.to, "end") }))
-    : [];
-  const bounded = boundMarkdownInRanges(text, unitedRanges(own, theirs.filter((range) => range.to > range.from)));
+  // The note's budget decides on the original alone, out to this reading's block edges (`readerRanges` in core).
+  const bounded = boundMarkdownInRanges(text, readerRanges(text, from ? { original: from.original, toRendered: (offset, edge) => from.source.toRendered(offset, edge) } : undefined));
   // The shown text is parsed as it is, and given nothing: a reference whose definition stands in a block read as text
   // reads as the text it is (docs/engineering/Note_Budget_Readings.md, table A).
   return {

@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { afterAll, describe, expect, it } from "vitest";
-import { NOTE_BUDGET, PIECE_SHARE, readAsTextParts, setNoteBudget, setPieceShare } from "../src/inlineParseBudget.ts";
+import { atBlockEdges, NOTE_BUDGET, PIECE_SHARE, READER_READING, readAsTextParts, setNoteBudget, setPieceShare } from "../src/inlineParseBudget.ts";
 import { parseMarkdownAst } from "../src/markdown-parser.ts";
 import { extractLinksAndTags } from "../src/ast-scanner.ts";
 import { renameNoteLinks } from "../src/linkRewrite.ts";
-import { DESK, judgeNote, JUDGED_BUDGETS, noteOf, PHONE, withBudget, WHOLE } from "../scripts/perf/noteJudge.ts";
+import { DESK, judge, judgeNote, JUDGED_BUDGETS, noteOf, PHONE, withBudget, WHOLE, type Facts } from "../scripts/perf/noteJudge.ts";
 import { sweep } from "./sweep.ts";
 
 /**
@@ -159,6 +159,22 @@ describe("tags on the next line of an item with brackets", () => {
     }
   }, 300_000);
 
+  it("are read so where the note's lines end in CRLF or CR", () => {
+    expect.hasAssertions();
+    // The node keeps the note's line ends as written: a line counted and ended at LF alone kept a CR at its end and
+    // never met the note's line, and every such tag was left out (round eight: tags missing in notes written on Windows).
+    // Read in pieces (the small budgets): a piece that does not see the note's definition reads its tags by their place.
+    // The last form: the tag on a middle line of its text, where a line ended at LF alone kept the CR of CRLF.
+    for (const form of [...FORMS, (i: number) => `- Meeting ${i} [see notes]\n  follow up #project${i % 20}\n  and more`]) {
+      for (const end of ["\r\n", "\r"]) {
+        const text = note(form, 1_500).replace(/\n/g, end);
+        for (const [budget, share, flag] of SMALL) {
+          expect(withBudget(budget, () => links(text).tags.length, [share, flag]), `${JSON.stringify(end)} ${form(0)} ${budget}`).toBe(1_500);
+        }
+      }
+    }
+  }, 300_000);
+
   sweep("are read on the phone as in the note read whole in a journal of 6 000 items", () => {
     expect.hasAssertions();
     for (const form of FORMS) {
@@ -166,6 +182,57 @@ describe("tags on the next line of an item with brackets", () => {
       expect(withBudget(PHONE, () => ({ tags: links(text).tags.length, unread: readAsTextParts(text).unread.length })), form(0)).toEqual({ tags: 6_000, unread: 0 });
     }
   }, 900_000);
+});
+
+describe("what the reading view adopts of the note's budget", () => {
+  // The index reads `[^c]: x` as a definition and a paragraph, the reading view as a footnote that holds an HTML
+  // block on over the blank line. A block of the note's budget that ended with the index's paragraph ended inside
+  // that HTML block: read alone from there, its rest was indented code (round eight, 615 notes of the reading view).
+  it("moves a block read as text out to the reading view's block edges, and only ever makes it larger", () => {
+    expect.hasAssertions();
+    const text = "[^c]: x\n    <pre>\n    a [[A]]\n\n    # nothead\n</script>\n\nafter [[B]]\n";
+    const to = text.indexOf("\n\n");
+    const script = text.indexOf("</script>") + "</script>".length;
+    expect(atBlockEdges(text, [{ from: 0, to, block: true }], READER_READING)).toEqual([{ from: 0, to: script, block: true }]);
+    const after = text.indexOf("after");
+    expect(atBlockEdges(text, [{ from: after, to: text.length - 1, block: true }], READER_READING)).toEqual([{ from: after, to: text.length - 1, block: true }]);
+    expect(atBlockEdges(text, [{ from: 8, to: 20 }], READER_READING)).toEqual([{ from: 8, to: 20 }]);
+  });
+
+  it("reads the notes found in round eight's sample as the note read whole, the reading view with them", () => {
+    expect.hasAssertions();
+    const found: string[] = [];
+    for (const [seed, k] of [[52, 62], [52, 189], [52, 252], [53, 157], [53, 312]] as const) {
+      for (const finding of judgeNote(noteOf(seed, k), JUDGED_BUDGETS, true)) found.push(`${seed}:${k}: ${finding}`);
+    }
+    expect(found).toEqual([]);
+  }, 300_000);
+});
+
+describe("the judge's comparison of the reading view", () => {
+  // A node the view draws up to a part it reads as text — an item, a quote, a code block whose rest the budget reads
+  // as text — is compared up to where that part begins: read whole the node runs on, under the budget its rest is the
+  // part. It was not compared read whole and counted as extra under the budget (round eight).
+  const facts = (reader: string[], readerRanges: Facts["readerRanges"] = []): Facts => ({ index: [], tags: [], props: "", links: [], renamed: "", renamedCount: 0, unplaced: 0, headings: [], blockIds: [], unread: [], ranges: [], reader, readerRanges, pieces: 0, blocks: 0, editorUnread: [] });
+  const note = `${"x".repeat(107)}\n\n${"y".repeat(200)}`;
+  const part = [{ from: 109, to: 309 }];
+
+  it("takes a node drawn up to a part read as text for the node read whole, cut where the part begins", () => {
+    expect.hasAssertions();
+    expect(judge(note, facts(["listItem:80:107", "code:90:107"], part), facts(["listItem:80:250", "code:90:250"]))).toEqual([]);
+    // A node that ends behind the blanks of its last line ends where they begin: an HTML block in an item whose next
+    // item begins behind a blank line.
+    expect(judge(note, facts(["html:80:107"]), facts(["html:80:109"]))).toEqual([]);
+  });
+
+  it("names a node that ends elsewhere, one missing, and one extra", () => {
+    expect.hasAssertions();
+    expect(judge(note, facts(["listItem:80:100"], part), facts(["listItem:80:250"]))).toEqual(["READER-MISSING listItem:80:107", "READER-EXTRA listItem:80:100"]);
+    expect(judge(note, facts([], part), facts(["listItem:80:250"]))).toEqual(["READER-MISSING listItem:80:107"]);
+    expect(judge(note, facts(["blockquote:10:50"], part), facts([]))).toEqual(["READER-EXTRA blockquote:10:50"]);
+    // What begins in the part is not compared.
+    expect(judge(note, facts([], part), facts(["paragraph:120:200"]))).toEqual([]);
+  });
 });
 
 describe("the gate of the review, at a fixed seed", () => {

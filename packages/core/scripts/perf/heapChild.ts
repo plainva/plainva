@@ -54,9 +54,10 @@ if (reader === "index") {
 } else if (reader === "reader") {
   // As MarkdownReader.tsx reads a note on each side: the rendered source bounded by its own reading and the note's.
   const source = (ns as Loose).prepareReaderSource(text);
-  const own = I.overBudgetInlineRanges(source.text, undefined, side === "app" ? { ...I.READER_READING, notes: false } : I.READER_READING);
-  const theirs = I.overBudgetInlineRanges(text).map((r: Loose) => ({ ...r, from: source.toRendered(r.from), to: source.toRendered(r.to, "end") }));
-  const bounded = I.boundMarkdownInRanges(source.text, I.unitedRanges(own, theirs.filter((r: Loose) => r.to > r.from)));
+  // The app's ranges as its reading view takes them (`readerRanges`); main's as its view took them.
+  const bounded = I.readerRanges
+    ? I.boundMarkdownInRanges(source.text, I.readerRanges(source.text, { original: text, toRendered: (offset: number, edge?: string) => source.toRendered(offset, edge) }))
+    : I.boundMarkdownInRanges(source.text, I.unitedRanges(I.overBudgetInlineRanges(source.text, undefined, I.READER_READING), I.overBudgetInlineRanges(text).map((r: Loose) => ({ ...r, from: source.toRendered(r.from), to: source.toRendered(r.to, "end") })).filter((r: Loose) => r.to > r.from)));
   mark("scan");
   const tree = unified().use(remarkParse).use(remarkGfm).parse(bounded.text);
   I.restoreBoundedTree(tree, side === "app" ? bounded : bounded.ranges);

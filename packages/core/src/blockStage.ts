@@ -976,12 +976,30 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       // The parser sets the mark only where the line goes on with every container of the line before.
       return state.paragraphBefore && state.opensContainer && !state.itemOfOpen && !state.closesContainer;
     };
+    // A paragraph that begins right behind a line that is not blank, nothing open across its first line: the parser
+    // took that line into the content of the line before (`[d]: D.md`, then `-`: a paragraph `-` and its next line), and
+    // read alone from there it may begin something else (an empty item, its next line indented code; round eight).
+    const paragraphBegins = new Map<number, Token>();
+    for (const token of tokens) {
+      if (token.type !== "content") continue;
+      const index = lineIndexIn(token.from);
+      if (index > first && !isBlankLine(text.slice(lineStarts[index - 1], lineEndOf(index - 1)))) paragraphBegins.set(index, token);
+    }
+    const readAlone = new Map<number, boolean>();
+    const beginsOtherwiseAlone = (index: number): boolean => {
+      const paragraph = paragraphBegins.get(index);
+      if (!paragraph) return false;
+      let alone = readAlone.get(index);
+      if (alone === undefined) readAlone.set(index, (alone = paragraphAlone(paragraph)));
+      return !alone;
+    };
     const cleanAt = (index: number, containers: boolean): boolean => {
       // A line that begins with U+FEFF: read from there, the parser takes it for a byte order mark and drops it.
       if (text.charCodeAt(lineStarts[index]) === 0xfeff) return false;
       const state = states[index - first];
       if (lazyLine(index) || behindIndentedCode[index - first] || interrupting(index)) return false;
       if (state.leaves.length > 0) return false;
+      if (beginsOtherwiseAlone(index)) return false;
       if (!containers) return state.quotes + state.lists + state.footnotes === 0;
       // A quote open across the line that its own markers do not open again: the parser holds it open across a line it
       // marks lazy and puts the block that line begins into it (`> a`, then `</pre>`: html in the quote, ended with it).

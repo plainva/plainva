@@ -912,6 +912,51 @@ export function unitedRanges(...lists: BoundedRange[][]): BoundedRange[] {
   return merged;
 }
 
+/**
+ * Blocks the note's budget reads as text, adopted by a reading with a grammar
+ * of its own on `text` (the reading view: GFM with footnotes, no properties
+ * block): each moved out to that reading's block edges — its start back to
+ * the line where that reading begins a block, its end on to the next such
+ * line behind a blank line, as the budget bounds its own units. A block of
+ * the index's grammar may end inside a leaf of the other (an HTML block in a
+ * footnote the index reads as a definition and a paragraph): read alone from
+ * there, the rest of that leaf read otherwise (round eight). A range only
+ * grows; one of an inline budget or a table stays as it is.
+ */
+export function atBlockEdges(text: string, ranges: readonly BoundedRange[], reading: MarkdownReading): BoundedRange[] {
+  if (!ranges.some((range) => range.block)) return ranges.map((range) => ({ ...range }));
+  const lines = splitLines(text);
+  const read = noteBlocksOf(text, lines, reading);
+  return ranges.map((range) => {
+    if (!range.block || range.to <= range.from) return { ...range };
+    let first = lineAt(lines, range.from);
+    while (first > 0 && !(read.lineFacts[first] & LINE_BLOCK_START)) first--;
+    let stop = lineAt(lines, range.to - 1) + 1;
+    while (stop < lines.length && !(isBlank(lines[stop - 1].text) && read.lineFacts[stop] & LINE_BLOCK_START)) stop++;
+    let last = stop - 1;
+    while (last > first && isBlank(lines[last].text)) last--;
+    return { ...range, from: Math.min(range.from, lines[first].from), to: Math.max(range.to, lines[last].to) };
+  });
+}
+
+/**
+ * What the reading view reads as text of the shown `text` (`MarkdownReader`,
+ * both shells; `boundReaderMarkdown` in the UI): its own inline budget, and
+ * what the note's budget reads as text in the `original`, at its place in the
+ * shown text and out to the reading view's block edges (`atBlockEdges`).
+ * Without an original the shown text is the note, weighed by the view itself.
+ */
+export function readerRanges(text: string, from?: { original: string; toRendered: (offset: number, edge?: "start" | "end") => number }): BoundedRange[] {
+  const own = overBudgetInlineRanges(text, undefined, from ? { ...READER_READING, notes: false } : READER_READING);
+  if (!from) return own;
+  // The note's budget decides on the original alone: weighed again on the shown text, whose wiki links are Markdown
+  // links, it chose other blocks than the editor and the notice did.
+  const theirs = overBudgetInlineRanges(from.original)
+    .map((range) => ({ ...range, from: from.toRendered(range.from), to: from.toRendered(range.to, "end") }))
+    .filter((range) => range.to > range.from);
+  return unitedRanges(own, atBlockEdges(text, theirs, READER_READING));
+}
+
 /** What `overBudgetInlineRanges` can report about its scan, by line (counted from 0): the tests hold it against the parser. */
 export interface InlineScanObserver {
   /** Every table the scan weighs: its header and its last line, whether it read it exactly, and what it weighs. */

@@ -414,6 +414,28 @@ describe("a line the parser marks lazy", () => {
   });
 });
 
+describe("a paragraph the parser begins in the content of the line before", () => {
+  // Behind a definition the parser reads `-` and the line behind it as a paragraph: an empty item does not begin
+  // there. Read alone from `-`, it is an empty item and its next line indented code: `[[NotA]]` was missing and a
+  // rename left it (round eight). Behind a heading a paragraph begins alone as it does in the note.
+  const facts = (text: string) => Array.from(readNoteBlocks(text, lineStartsOf(text), NOTE).lineFacts);
+
+  it("begins no block and no piece where its first line read alone begins something else", () => {
+    expect.hasAssertions();
+    for (const text of ["[d]: D.md\n-\n      code? [[NotA]]\n", "[d]: D.md\n-\ntext [[A]]\n", "[d]: D.md\n+\n      code? [[NotA]]\n"]) {
+      expect(facts(text)[1], JSON.stringify(text.slice(0, 20))).toBe(0);
+    }
+  });
+
+  it("begins both where it reads alone as in the note", () => {
+    expect.hasAssertions();
+    for (const text of ["# H\ntext [[A]]\n", "```\ncode\n```\ntext [[A]]\n", "<div>\n\ntext\n"]) {
+      const lines = facts(text);
+      expect(lines[lines.length - 2] & LINE_PIECE_START, JSON.stringify(text.slice(0, 20))).toBe(LINE_PIECE_START);
+    }
+  });
+});
+
 describe("the check's comparison of a line", () => {
   it("tells two readings of a line apart that differ in its laziness alone, or in any one thing that stands across it", () => {
     expect.hasAssertions();

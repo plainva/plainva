@@ -1,6 +1,6 @@
 # What every reading of a note over its budget knows
 
-Status: 2026-11-27. A note over the parse budget is read by several readings
+Status: 2026-12-06. A note over the parse budget is read by several readings
 (`packages/core/src/inlineParseBudget.ts`, `markdown-parser.ts`): the note's
 tree, in which every block read as text is one paragraph of stand-ins; each
 piece of such a block, parsed alone (`forEachReadPiece`); the rows of a table
@@ -46,10 +46,19 @@ read again, and no cut is tried in that leaf: a leaf whose kind its end decides
 delimiter row) is read whole, as one window grows over it. The stage's bound of
 work (`STAGE_WORK`, 64 lines read a line) is a backstop against a loop that
 does not move on, not a way of reading: no note `main` reads reaches it. A line
-the parser marks lazy that nothing open goes on across begins a block or a
-piece only where the parser, asked, reads it and the line behind it alone as it
-does behind the lines in front (`readsAloneAlike`): the mark can change how the
-next line is read. Where the budget's reading meets an inner error, the note is
+the parser marks lazy begins no block and no piece where a paragraph goes on
+across it or where it is indented as code behind its quote markers
+(`lazyAsMarked`): the mark changes how the next line is read. A piece begins
+only on a line whose own quote markers open every quote the parser holds open
+across it: the parser puts a block a lazy line begins into the quote of the
+line before (`> a`, then `</pre>`), and read alone that block ran on. A
+paragraph the parser begins right behind a line that is not blank — behind a
+definition, `-` and the line after it are a paragraph, no empty item — begins
+a block or a piece only where its first line read alone begins a paragraph as
+well (`paragraphAlone`). The reading view reads with a grammar of its own (GFM
+footnotes, no properties block): it takes the blocks the note's budget reads as
+text out to its own block edges (`atBlockEdges`, `readerRanges`), so that none
+ends inside one of its leaves, and such a block only grows there. Where the budget's reading meets an inner error, the note is
 read as text behind its properties block, which is read as the note read whole
 reads it: a write of one property never stands on a reading that failed. Where no window holds a line — one over 3.5 times what a
 window may hold, about 56 MB of characters on the phone and 224 MB on the

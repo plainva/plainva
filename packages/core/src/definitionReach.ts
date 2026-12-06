@@ -263,11 +263,18 @@ export function fixedTag(text: string, start: number | undefined, value: string,
  * a tag on the second line of an item was never fixed, and a note with one definition anywhere lost every such tag).
  */
 function tagPlace(text: string, start: number, value: string, from: number, to: number): number {
-  const lineFrom = value.lastIndexOf("\n", from - 1) + 1;
-  if (lineFrom === 0) return text.slice(start, start + to) === value.slice(0, to) ? start + from : -1;
-  // The note's line the node's line stands on: as many line ends behind the node's start as the node has before it.
+  // The node keeps the note's line ends as written — CRLF, CR or LF — and so are its lines counted and ended here.
+  let lineFrom = 0;
   let line = 0;
-  for (let i = value.indexOf("\n"); i >= 0 && i < lineFrom; i = value.indexOf("\n", i + 1)) line++;
+  for (let i = 0; i < from; ) {
+    const next = nextLineStart(value, i);
+    if (next < 0 || next > from) break;
+    line++;
+    lineFrom = next;
+    i = next;
+  }
+  if (line === 0) return text.slice(start, start + to) === value.slice(0, to) ? start + from : -1;
+  // The note's line the node's line stands on: as many line ends behind the node's start as the node has before it.
   let at = start;
   for (let k = 0; k < line; k++) {
     const next = nextLineStart(text, at);
@@ -275,7 +282,7 @@ function tagPlace(text: string, start: number, value: string, from: number, to: 
     at = next;
   }
   const lineEnd = endOfLine(text, at);
-  const valueEnd = endOfLineIn(value, lineFrom);
+  const valueEnd = endOfLine(value, lineFrom);
   const own = value.slice(lineFrom, valueEnd);
   // The note's line holds the node's line at its end, behind its markers and indent; trailing blanks the node drops.
   let noteEnd = lineEnd;
@@ -304,7 +311,3 @@ function endOfLine(text: string, at: number): number {
   return i;
 }
 
-function endOfLineIn(value: string, at: number): number {
-  const i = value.indexOf("\n", at);
-  return i < 0 ? value.length : i;
-}

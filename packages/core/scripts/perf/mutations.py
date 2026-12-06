@@ -29,6 +29,7 @@ LR = "src/linkRewrite.ts"
 WS = "src/wikiLinkSyntax.ts"
 MP = "src/markdown-parser.ts"
 IB = "src/inlineParseBudget.ts"
+DR = "src/definitionReach.ts"
 # The comparison of windows against the note read whole, first without the forms of the calibration (minutes each);
 # a mutation the quick comparison lets live is run against the whole file. The first red ends the run.
 STAGE = ["test/block-stage.test.ts::windows of|thousands of words|reads on behind|six items|empty line|interrupting|setext heading|U\\+FEFF", "test/block-stage.test.ts"]
@@ -129,6 +130,10 @@ M = {
     "R7-21": (CORE, IB, "    if (!(facts[first] & LINE_BLOCK_START)) return false;\n", "", ["test/note-budget-headings-in-items.test.ts::tight"], "the check in front from a line no block begins on"),
     "R7-22": (CORE, IB, "const apart = (alone: string[], beside: string[], own: string) => same(alone, beside.filter((leaf) => leaf !== own));", "const apart = (alone: string[], beside: string[], own: string) => alone.length >= 0 || same(alone, beside.filter((leaf) => leaf !== own));", ["test/note-budget-headings-in-items.test.ts::tight"], "every stand-in taken for apart"),
     "R8-1": (CORE, BS, "      if (state.markers < state.quotes) return false;\n", "", ["test/block-stage.test.ts::holds open", "test/note-budget-judged-forms.test.ts::holds open|seven"], "a piece begun in a quote the parser holds open"),
+    "R8-2": (CORE, DR, "  const valueEnd = endOfLine(value, lineFrom);", "  const valueEnd = value.indexOf(\"\\n\", lineFrom) < 0 ? value.length : value.indexOf(\"\\n\", lineFrom);", ["test/note-budget-judged-forms.test.ts::CRLF or CR"], "a tag's line ended at LF alone"),
+    "R8-3": (CORE, DR, "    if (next < 0 || next > from) break;", "    if (next < 0 || next > from || value.charCodeAt(next - 1) !== 0x0a) break;", ["test/note-budget-judged-forms.test.ts::CRLF or CR"], "a tag's lines counted at LF alone"),
+    "R8-4": (CORE, BS, "      if (beginsOtherwiseAlone(index)) return false;\n", "", ["test/block-stage.test.ts::content of the line before", "test/note-budget-judged-forms.test.ts::sample"], "a paragraph taken into the content before begins a piece"),
+    "R8-5": (CORE, IB, "  return unitedRanges(own, atBlockEdges(text, theirs, READER_READING));", "  return unitedRanges(own, theirs);", ["test/note-budget-judged-forms.test.ts::sample"], "the reading view takes the index's block edges"),
     "D4": (CORE, LR, "const at = group[(node.position.start.line - 1) / 2]?.at;", "const at = group[(node.position.start.line + 1) / 2]?.at;", ["test/link-rewrite.test.ts"], "a parsed destination given the place of another"),
 }
 

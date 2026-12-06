@@ -85,9 +85,7 @@ type Node = any;
 /** The nodes the reading view draws, in the note's own places, and the ranges it reads as text. */
 function readerNodes(note: string): { nodes: string[]; ranges: Range[] } {
   const source = ns.prepareReaderSource(note);
-  const own = ib.overBudgetInlineRanges(source.text, undefined, { ...ib.READER_READING, notes: false });
-  const theirs = ib.overBudgetInlineRanges(note).map((r) => ({ ...r, from: source.toRendered(r.from), to: source.toRendered(r.to, "end") }));
-  const bounded = ib.boundMarkdownInRanges(source.text, ib.unitedRanges(own, theirs.filter((r) => r.to > r.from)));
+  const bounded = ib.boundMarkdownInRanges(source.text, ib.readerRanges(source.text, { original: note, toRendered: (offset, edge) => source.toRendered(offset, edge) }));
   const tree = unified().use(remarkParse).use(remarkGfm).parse(bounded.text);
   ib.restoreBoundedTree(tree, bounded);
   const out: string[] = [];
@@ -212,12 +210,24 @@ export function judge(note: string, b: Facts, w: Facts): string[] {
     else if (b.unplaced === 0 && w.renamedCount > b.renamedCount) out.push(`RENAME-UNREPORTED renamed b=${b.renamedCount} w=${w.renamedCount} unplaced=0`);
   }
   if (b.reader.length || w.reader.length) {
-    const outside = (k: string) => {
-      const [, a, z] = k.split(":");
-      return !overlaps(b.readerRanges, Number(a), Number(z));
+    // A node beginning in a part the reading view reports as text is not compared. One that begins in front of such a
+    // part and runs into it — an item, a quote, a code block whose rest the budget reads as text — is compared up to
+    // where that part begins, blanks in front of it left out: the view draws it so, and its rest as the part.
+    const ranges = [...b.readerRanges].sort((x, y) => x.from - y.from);
+    // Every node's end is taken without the blanks it ends on: a node the parser ends behind a blank line where the
+    // next block begins (an HTML block in an item) ends before it where that blank line stands in front of a part.
+    const clipped = (k: string): string | null => {
+      const [type, a, z, ...rest] = k.split(":");
+      const from = Number(a);
+      if (inside(ranges, from)) return null;
+      const part = ranges.find((r) => r.from > from && r.from < Number(z));
+      let end = part ? part.from : Number(z);
+      while (end > from && /\s/.test(note[end - 1])) end--;
+      return [type, a, String(end), ...rest].join(":");
     };
-    const wm = multi(w.reader.filter(outside));
-    const bm = multi(b.reader.filter(outside));
+    const compared = (keys: string[]) => keys.map(clipped).filter((k): k is string => k !== null);
+    const wm = multi(compared(w.reader));
+    const bm = multi(compared(b.reader));
     for (const [k, n] of wm) {
       if ((bm.get(k) ?? 0) < n) {
         out.push(`READER-MISSING ${k.slice(0, 80)}`);
