@@ -132,7 +132,13 @@ content, so the search went back to its start for every line — 40 000 lazy
 lines in a quote took 15.7 s (20 000 3.9 s). The patch looks first at the event
 the check before found (`lazyOpenAt`, forgotten with the flow): where that
 event is open across the line, the search would find one too and decides the
-same; otherwise it searches as before. 40 000 such lines take 178 ms.
+same; otherwise it searches as before. 40 000 such lines take 178 ms; a pasted
+mail thread of 68 KB with some 200 lazy lines reads as before (44.5 and
+42.8 ms): the search costs only where one paragraph runs on lazily for
+thousands of lines. The remembered place is not reset when a flow closes: it
+is only a hint, asked anew each time, so an index of a closed flow can only
+send the check to the search — a reset would change no event, and no test
+could tell it from none.
 
 *How it is proven.* `packages/core/test/micromark-text-patch.test.ts` keeps the
 original function as an oracle. It builds a second micromark parser from the

@@ -279,6 +279,15 @@ describe("the patch of micromark's document initializer", () => {
     lazy: (n) => Array.from({ length: n }, (_, i) => (i % 2 ? `lazy ${i}` : `> quote ${i}`)).join("\n"),
     "lazy paragraph in a quote": (n) => `> start\n${Array.from({ length: n }, (_, i) => `lazy line ${i}`).join("\n")}`,
     "lazy paragraph in an item": (n) => `- start\n${Array.from({ length: n }, (_, i) => `lazy line ${i}`).join("\n")}`,
+    // A pasted reply chain, each message quoting the one before a level deeper; every third quoted line was wrapped
+    // by the mail program and lost its markers.
+    "mail thread": (n) =>
+      Array.from({ length: n }, (_, m) => {
+        const mark = "> ".repeat(m % 4);
+        const lines = [`${mark}On Mon, 1 Dec 2026, Person ${m} wrote:`];
+        for (let l = 0; l < 10; l++) lines.push(m % 4 && l % 3 === 2 ? `continued line ${l} of message ${m} [[Note ${m}]]` : `${mark}line ${l} of message ${m}, with *emphasis* [[Note ${m}]]`);
+        return `${lines.join("\n")}\n${mark.trimEnd()}`;
+      }).join("\n"),
     "lazy lines that begin blocks": (n) => Array.from({ length: n }, (_, i) => [`> a ${i}`, `# h ${i}`, `> b ${i}`, `lazy ${i}`, `- c ${i}`, `    code ${i}`][i % 6]).join("\n"),
     tasks: (n) => Array.from({ length: n }, (_, i) => `- [ ] task ${i}\n  > note ${i}`).join("\n"),
   };
