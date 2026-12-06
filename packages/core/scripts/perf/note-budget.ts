@@ -69,7 +69,7 @@ import { toHast } from "mdast-util-to-hast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { boundMarkdownInRanges, forgetNoteBlocks, NOTE_BUDGET, NOTE_READING, overBudgetInlineRanges, READER_READING, noteWeights, restoreBoundedTree, setNoteBudget, unitedRanges, withNoteWeights, type MarkdownReading, type NoteWeights } from "../../src/inlineParseBudget.js";
+import { boundMarkdownInRanges, forgetNoteBlocks, forgetScans, NOTE_BUDGET, NOTE_READING, overBudgetInlineRanges, READER_READING, noteWeights, restoreBoundedTree, setNoteBudget, unitedRanges, withNoteWeights, type MarkdownReading, type NoteWeights } from "../../src/inlineParseBudget.js";
 import { parseMarkdownAst } from "../../src/markdown-parser.js";
 import { extractLinksAndTags } from "../../src/ast-scanner.js";
 import { renameNoteLinks } from "../../src/linkRewrite.js";
@@ -770,6 +770,8 @@ function scanIsLinear(name: string): string | null {
   const time = (text: string) => {
     let best = Infinity;
     for (let run = 0; run < 2; run++) {
+      // Each run a first scan: what a scan keeps for the next would make the second a reading back (`forgetScans`).
+      forgetScans();
       const started = performance.now();
       overBudgetInlineRanges(text);
       best = Math.min(best, performance.now() - started);

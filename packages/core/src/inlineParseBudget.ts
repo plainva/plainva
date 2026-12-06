@@ -1015,6 +1015,22 @@ export function forgetNoteBlocks(): void {
 }
 
 /**
+ * Forgets all a scan keeps for the next reading of the same note — the blocks
+ * read, the table rows weighed (`rememberedRowParts`), the parts read last —
+ * for a measure of a scan as it runs the first time. The searches measured the
+ * faster of two runs: a note whose rows all fit the rows kept read them back
+ * the second time, one eight times as large did not, and the scan seemed to
+ * grow 20 to 38 times with eight times the note where a first scan grows with
+ * it (the note and table searches of round eight).
+ */
+export function forgetScans(): void {
+  blocksRead.length = 0;
+  rowsWeighed = new Map();
+  rowsWeighedBefore = new Map();
+  lastParts = null;
+}
+
+/**
  * `previous`: the stretches an earlier decision on this text read as text,
  * its places moved with the edits since — the editor's, while it is typed in
  * (`NOTE_HYSTERESIS`). Every reader of facts decides from the text alone.
