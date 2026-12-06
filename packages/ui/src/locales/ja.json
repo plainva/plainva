@@ -76,6 +76,7 @@
     "tool": {
       "search_vault": "保管庫の検索",
       "read_note": "ノートの読み取り",
+      "read_notes": "複数のノートの読み取り",
       "get_outline": "アウトラインの読み取り",
       "get_tasks": "タスクの読み取り",
       "query_base": "データベースの読み取り",

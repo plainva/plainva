@@ -84,6 +84,7 @@
     "tool": {
       "search_vault": "Pesquisando no vault",
       "read_note": "Lendo uma nota",
+      "read_notes": "Lendo várias notas",
       "get_outline": "Lendo a estrutura",
       "get_tasks": "Lendo tarefas",
       "query_base": "Lendo um banco de dados",

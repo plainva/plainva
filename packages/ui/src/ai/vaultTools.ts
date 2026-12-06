@@ -59,6 +59,8 @@ import {
   withholdPlacesIn,
   withoutSensitiveProperties,
   WRITE_REFUSALS,
+  READ_NOTES_MAX_CHARS,
+  READ_NOTES_MAX_PATHS,
   type AiPolicyDimension,
   type EffectivePolicy,
   type GateRun,
@@ -270,6 +272,7 @@ export interface ToolScope {
 export const CHAT_TOOL_NAMES = [
   "search_vault",
   "read_note",
+  "read_notes",
   "get_outline",
   "query_base",
   "get_tasks",
@@ -313,6 +316,20 @@ const linesWord = (n: number, word: string) => `${n} ${n === 1 ? "line" : "lines
 
 /** How a read that was cut at its limit ends: where the model reads on. */
 const readContinues = (cursor: number) => `\n\n[The note continues: call read_note again with cursor "${cursor}".]`;
+/** Where a note of a read_notes answer begins. */
+const READ_NOTES_HEAD = (path: string) => `=== ${path} ===\n\n`;
+/** How a note of a read_notes answer that was cut at its share ends: read on with read_note. */
+const readNotesContinues = (path: string, cursor: number) => `\n\n[The note continues: call read_note with path ${JSON.stringify(path)} and cursor "${cursor}".]`;
+/**
+ * The notes a read_notes call gave the model: each path it asked for, except one its answer names as unreadable. Told
+ * by the app's own words for a refusal, never by a heading a note's text could imitate: a note can only hide a read
+ * from this list, never add a path to it.
+ */
+export function readNotesGiven(args: unknown, content: string): string[] {
+  const paths = (args as { paths?: unknown } | null)?.paths;
+  if (!Array.isArray(paths)) return [];
+  return [...new Set(paths.filter((p): p is string => typeof p === "string"))].slice(0, READ_NOTES_MAX_PATHS).filter((p) => !content.includes(`${READ_NOTES_HEAD(p)}${NOT_FOUND}`));
+}
 const READ_CONTINUES = /\n\n\[The note continues: call read_note again with cursor "\d+"\.\]$/;
 
 /**
@@ -525,6 +542,8 @@ export function createVaultToolExecutor(deps: VaultToolDeps, run: GateRun, scope
    * covers too).
    */
   const withhold = async (text: string, fromPath: string, situational = false): Promise<string> => (await viewOf(text, fromPath, situational)).text;
+  /** A note's text as read_note and read_notes give it: its body, as this run may see it. */
+  const noteView = async (note: { path: string; text: string }): Promise<string> => (await viewOf(stripFrontmatter(note.text), note.path)).text;
   /**
    * The one place a text becomes what this run may see of it (decision A of 2026-11-13, review of R19): the view,
    * with every withheld part — a place stamp, a link, a redacted number — a piece of it that maps back to the raw
@@ -803,7 +822,7 @@ export function createVaultToolExecutor(deps: VaultToolDeps, run: GateRun, scope
           if (!note) return { content: NOT_FOUND, isError: true };
           // The section is found in the view, as get_outline names it: a heading's withheld link is a placeholder in
           // both, and what a placeholder stands for names no section (review of R19, wave 2).
-          let text = (await viewOf(stripFrontmatter(note.text), note.path)).text;
+          let text = await noteView(note);
           if (typeof a.section === "string" && a.section.trim()) {
             const section = sectionOf(text, a.section);
             if (section === null) return { content: `No section "${a.section}" in this note; get_outline lists them.`, isError: true };
@@ -816,6 +835,47 @@ export function createVaultToolExecutor(deps: VaultToolDeps, run: GateRun, scope
           const more = next ? readContinues(offset + maxChars) : "";
           scope?.gave?.(note.path);
           return result(tool.name, `${note.path}\n\n${slice}${more}`, { path: note.path, text: slice, next });
+        }
+        case "read_notes": {
+          // Each note as read_note reads it — the same gate, the same view, one by one, in the order asked —, a note
+          // that cannot be read said to be so where it stands, and the others read all the same. The one limit is
+          // shared the way that leaves the most notes whole: a note shorter than its share comes whole, and what it
+          // leaves goes to the longer ones, each cut with a cursor for read_note.
+          const paths = [...new Set(Array.isArray(a.paths) ? a.paths.filter((p): p is string => typeof p === "string") : [])].slice(0, READ_NOTES_MAX_PATHS);
+          // What the run's calls have left is the orchestrator's to cap (`ToolManifest.weighs`); here, the tool's own most.
+          const limit = Math.min(Number(a.maxChars) || READ_NOTES_MAX_CHARS, READ_NOTES_MAX_CHARS);
+          const read: ({ asked: string; path: string; text: string } | { asked: string; path: null })[] = [];
+          for (const asked of paths) {
+            const note = await readAllowed(asked);
+            read.push(note ? { asked, path: note.path, text: await noteView(note) } : { asked, path: null });
+          }
+          // The blank line between two notes counts too.
+          let left = limit - 2 * Math.max(0, read.length - 1) - read.reduce((sum, r) => sum + (r.path === null ? READ_NOTES_HEAD(r.asked).length + NOT_FOUND.length : READ_NOTES_HEAD(r.path).length), 0);
+          const room = new Map<number, number>();
+          const byLength = read.flatMap((r, i) => (r.path === null ? [] : [{ i, length: r.text.length, hint: readNotesContinues(r.path, r.text.length).length }])).sort((x, y) => x.length - y.length);
+          byLength.forEach((note, k) => {
+            const share = Math.max(0, Math.floor(left / (byLength.length - k)));
+            const taken = note.length <= share ? note.length : Math.max(0, share - note.hint);
+            room.set(note.i, taken);
+            left -= note.length <= share ? taken : taken + note.hint;
+          });
+          const blocks: string[] = [];
+          const notes: ({ path: string; text: string; next: string | null } | { path: string; missing: true })[] = [];
+          read.forEach((r, i) => {
+            if (r.path === null) {
+              blocks.push(`${READ_NOTES_HEAD(r.asked)}${NOT_FOUND}`);
+              notes.push({ path: r.asked, missing: true });
+              return;
+            }
+            const slice = r.text.slice(0, room.get(i) ?? 0);
+            const next = slice.length < r.text.length ? String(slice.length) : null;
+            blocks.push(`${READ_NOTES_HEAD(r.path)}${slice}${next ? readNotesContinues(r.path, slice.length) : ""}`);
+            notes.push({ path: r.path, text: slice, next });
+            scope?.gave?.(r.path);
+          });
+          const content = blocks.join("\n\n");
+          if (read.every((r) => r.path === null)) return { content, isError: true };
+          return result(tool.name, content, { notes });
         }
         case "get_outline": {
           const note = await readAllowed(a.path);

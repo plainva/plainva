@@ -76,6 +76,7 @@
     "tool": {
       "search_vault": "正在搜索仓库",
       "read_note": "正在读取笔记",
+      "read_notes": "正在读取多篇笔记",
       "get_outline": "正在读取大纲",
       "get_tasks": "正在读取任务",
       "query_base": "正在读取数据库",

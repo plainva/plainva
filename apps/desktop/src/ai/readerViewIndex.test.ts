@@ -247,6 +247,8 @@ const questions = (handle: string): [string, Record<string, unknown>][] => [
   ["query_base", { base: "Projects/Count.base", limit: 30 }],
   ["query_base", { base: "Projects/EscapedSource.base", limit: 20 }],
   ["read_note", { path: "Projects/Escaped.md" }],
+  // Several notes in one call (plan ai-run-limit-3): each through the view as read_note reads it.
+  ["read_notes", { paths: ["Projects/Pay.md", "Projects/Plan.md", "Projects/Second.md", "Projects/Talk.md", "Projects/Ref.md", "Projects/Forms.md", "Projects/Escaped.md"] }],
   ["search_vault", { query: "titled", limit: 20 }],
   ["search_vault", { query: "escaped", limit: 20 }],
   ["get_backlinks", { path: "Projects/Hub.md", limit: 20 }],

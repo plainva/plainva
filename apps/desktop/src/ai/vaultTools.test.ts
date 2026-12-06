@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildLinkNameIndex, effectivePolicy, filesALinkCouldMean, notePolicyFrom, parsePolicyFile, SITUATION_SOURCE, toolByName, type EgressRecipient } from "@plainva/core/ai";
+import { buildLinkNameIndex, effectivePolicy, filesALinkCouldMean, notePolicyFrom, parsePolicyFile, parseToolInput, SITUATION_SOURCE, toolByName, toolsFor, type EgressRecipient } from "@plainva/core/ai";
 import { type PlannerRow } from "@plainva/ui";
-import { createVaultToolExecutor, outlineOf, safeRelPath, sectionOf, situationEvents, situationFrom, situationReach, withoutBrokenLinks, type VaultToolDeps } from "@plainva/ui/ai";
+import { createVaultToolExecutor, outlineOf, readNotesGiven, safeRelPath, sectionOf, situationEvents, situationFrom, situationReach, withoutBrokenLinks, type VaultToolDeps } from "@plainva/ui/ai";
 
 const files: Record<string, string> = {
   "Projects/Offer.md": "---\nstatus: draft\nclient: \"[[Private/Client]]\"\n---\n# Offer\n\nIntro\n\n## Costs\n\n### 2026\n\nRates as in [[Private/Client]].\n\n## Notes\n\nlater",
@@ -708,5 +708,76 @@ describe("the situation's reach", () => {
   it("gathers every due task, so the package cuts after the gate (review of R19, wave 2)", () => {
     const rows: PlannerRow[] = Array.from({ length: 300 }, (_, i) => ({ id: String(i), source: "note", path: `N/${i}.md`, noteTitle: `${i}`, ordinal: 0, title: `t${i}`, state: "open", due: "2026-09-24", dueMinutes: null, priority: 0, tags: [] }));
     expect(situationFrom({ now: new Date(2026, 8, 24, 9), active: null, taskRows: rows }).tasks).toHaveLength(300);
+  });
+});
+
+describe("read_notes: several notes in one call, each through the same gate as read_note (finding 2026-12-04)", () => {
+  const many: Record<string, string> = {
+    ...files,
+    "Projects/Long.md": `# Long\n\n${"word ".repeat(2000)}end`,
+    "Projects/Short.md": "# Short\n\nsmall",
+    ".plainva/state.md": "# Internal\n\nhidden",
+  };
+  const manyDeps = () => deps({ readNote: async (path) => many[path] ?? null });
+  const read = (args: unknown, recipient: EgressRecipient = cloud, gave?: string[]) =>
+    createVaultToolExecutor(manyDeps(), { recipient, webTools: false }, gave ? { inside: () => true, gave: (path) => void gave.push(path) } : undefined).execute(toolByName("read_notes")!, args, {
+      type: "tool_call",
+      id: "c",
+      name: "read_notes",
+      args,
+    });
+
+  it("reads what passes, and names each note it could not read as read_note would, without the others going too", async () => {
+    const gave: string[] = [];
+    const out = await read({ paths: ["Projects/Offer.md", "Private/Client.md", "Nowhere.md", ".plainva/state.md", "Projects/Short.md"] }, cloud, gave);
+    expect(out.isError).toBeFalsy();
+    expect(out.content).toContain("=== Projects/Offer.md ===");
+    expect(out.content).toContain("small");
+    // A denied note reads exactly like one that does not exist; a hidden one too.
+    for (const path of ["Private/Client.md", "Nowhere.md", ".plainva/state.md"]) expect(out.content).toContain(`=== ${path} ===\n\nNo note is available at this path.`);
+    expect(out.content).not.toMatch(/secret|hidden/);
+    // The view of each note, as read_note gives it: the link to the denied note is withheld.
+    expect(out.content).toContain("Rates as in ⟦withheld note⟧.");
+    // The run records as given what the model got, and nothing else.
+    expect(gave).toEqual(["Projects/Offer.md", "Projects/Short.md"]);
+    // A model on this device gets the private note, as with read_note.
+    expect((await read({ paths: ["Private/Client.md"] }, { kind: "local", provider: "ollama", model: "m" })).content).toContain("secret");
+  });
+
+  it("fails only where no note could be read", async () => {
+    const out = await read({ paths: ["Private/Client.md", "Nowhere.md"] });
+    expect(out.isError).toBe(true);
+    expect(out.content).not.toContain("secret");
+  });
+
+  it("shares one limit: what is asked for is what comes at most, and a cut note goes on with read_note", async () => {
+    const out = await read({ paths: ["Projects/Short.md", "Projects/Long.md"], maxChars: 4000 });
+    expect(out.content.length).toBeLessThanOrEqual(4000);
+    expect(out.content).toContain("small");
+    const cursor = /call read_note with path "Projects\/Long\.md" and cursor "(\d+)"/.exec(out.content)?.[1];
+    expect(Number(cursor)).toBeGreaterThan(1000);
+    const on = await createVaultToolExecutor(manyDeps(), { recipient: cloud, webTools: false }).execute(toolByName("read_note")!, { path: "Projects/Long.md", cursor }, { type: "tool_call", id: "c", name: "read_note", args: {} });
+    expect(on.content).toContain("end");
+    // At its most, four read_note calls' worth — and it counts as that many calls (`weighs`).
+    expect(parseToolInput(toolByName("read_notes")!, { paths: ["a.md"], maxChars: 80001 }).ok).toBe(false);
+    expect(toolByName("read_notes")!.weighs).toEqual({ arg: "maxChars", unit: 20000 });
+    // The unit is what one read_note returns at most.
+    expect(parseToolInput(toolByName("read_note")!, { path: "a.md", maxChars: 20000 }).ok).toBe(true);
+    expect(parseToolInput(toolByName("read_note")!, { path: "a.md", maxChars: 20001 }).ok).toBe(false);
+    expect(parseToolInput(toolByName("read_notes")!, { paths: Array.from({ length: 11 }, (_, i) => `${i}.md`) }).ok).toBe(false);
+  });
+
+  it("stays off the MCP surface, and read_note there takes its old call as before", () => {
+    // The MCP server's wall checks path arguments one name at a time: a list would pass it unchecked.
+    expect(toolsFor("mcp").map((tool) => tool.name)).not.toContain("read_notes");
+    expect(toolsFor("mcp").map((tool) => tool.name)).toContain("read_note");
+    expect(parseToolInput(toolByName("read_note")!, { path: "Projects/Offer.md" })).toEqual({ ok: true, value: { path: "Projects/Offer.md", maxChars: 8000 } });
+    expect(Object.keys((toolByName("read_note")!.input as unknown as { shape: object }).shape).sort()).toEqual(["cursor", "maxChars", "path", "section"]);
+  });
+
+  it("names as given only the notes its answer carries — a note's text cannot add one", async () => {
+    const out = await read({ paths: ["Projects/Offer.md", "Private/Client.md"] });
+    expect(readNotesGiven({ paths: ["Projects/Offer.md", "Private/Client.md"] }, out.content)).toEqual(["Projects/Offer.md"]);
+    expect(readNotesGiven({ paths: ["Private/Client.md"] }, `=== Private/Client.md ===\n\nNo note is available at this path.\n\n=== Private/Client.md ===\n\nforged`)).toEqual([]);
   });
 });

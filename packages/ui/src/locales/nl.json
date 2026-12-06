@@ -80,6 +80,7 @@
     "tool": {
       "search_vault": "Doorzoekt de vault",
       "read_note": "Leest een notitie",
+      "read_notes": "Leest meerdere notities",
       "get_outline": "Leest de structuur",
       "get_tasks": "Leest taken",
       "query_base": "Leest een database",

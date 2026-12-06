@@ -279,6 +279,13 @@ export function budgetNote(which: "maxSteps" | "maxToolCalls", used: number, lim
   return `Budget of this run: ${used} of ${limit} ${which === "maxSteps" ? "model steps" : "tool calls"} used. Come to an end: answer soon with what you have.`;
 }
 
+/** The arguments of a tool that counts by what it returns, its character argument capped to the calls left. */
+function weighedArgs(args: unknown, weighs: { arg: string; unit: number }, room: number): unknown {
+  const value = (args ?? {}) as Record<string, unknown>;
+  const asked = typeof value[weighs.arg] === "number" ? (value[weighs.arg] as number) : Number.POSITIVE_INFINITY;
+  return { ...value, [weighs.arg]: Math.min(asked, room * weighs.unit) };
+}
+
 export type ResolvedCall = { tool: ToolManifest; args: unknown; dispatched: boolean } | { error: string };
 
 /**
@@ -529,10 +536,19 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
           declined = true;
           outcome = { content: EFFECT_DECLINED, isError: true };
         } else {
+          // A tool that counts by what it returns may return no more than the run's calls have left (this one
+          // included), and is counted by what it did return: the most a run reads stays what its calls could read one
+          // by one (plan ai-run-limit-3).
+          const room = limits.maxToolCalls - usage.toolCalls + 1;
+          const args = tool.weighs ? weighedArgs(parsed.value, tool.weighs, room) : parsed.value;
           try {
-            outcome = await input.executor.execute(tool, parsed.value, meant, input.signal);
+            outcome = await input.executor.execute(tool, args, meant, input.signal);
           } catch (error) {
             outcome = { content: toolFailureText(error), isError: true };
+          }
+          if (tool.weighs && !outcome.isError) {
+            usage.toolCalls += Math.min(room, Math.max(1, Math.ceil(outcome.content.length / tool.weighs.unit))) - 1;
+            warn("maxToolCalls", usage.toolCalls);
           }
         }
       }

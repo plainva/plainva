@@ -80,6 +80,7 @@
     "tool": {
       "search_vault": "Durchsucht den Vault",
       "read_note": "Liest eine Notiz",
+      "read_notes": "Liest mehrere Notizen",
       "get_outline": "Liest die Gliederung",
       "get_tasks": "Liest Aufgaben",
       "query_base": "Liest eine Datenbank",
