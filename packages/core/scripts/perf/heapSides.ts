@@ -171,8 +171,15 @@ export const FINE_STEP_MB = 2;
  * threshold; a difference under it is not a finding (coordination, 2026-12-06:
  * the check says what it resolves). It is set from the probe's numbers before
  * the branch is measured with it, and raised by no one without numbers.
+ *
+ * Set 2026-12-06 from five runs of the probe self on the runner (Node 22,
+ * branch feature/l14-memory-gate-2 at ead07520b; runs 47664274751,
+ * 47664288935, 47664302650, 47664315587, 47664329426; 58 forms, two readers):
+ * at the note the copy needed at most 2 MB more than main (callouts' index;
+ * code's and rules' tree), otherwise the same; at half the note between 2 MB
+ * less and 8 MB more (tablemd), which is printed, not judged. 2 MB and a step.
  */
-export const NOISE_MB = 0;
+export const NOISE_MB = 4;
 
 /** The least heap on a ladder of `step` MB under which `passes` holds, searched from 16 MB up: 0 where not even `most` does. */
 export function leastOnLadder(passes: (heap: number) => boolean, most: number, step = STEP_MB): number {
