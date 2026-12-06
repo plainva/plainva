@@ -154,7 +154,7 @@ export function placeMayBeDefined(text: string, place: BoundedRange, within: Bou
   const labels = definableLabels(text);
   if (labels === null) return true;
   const stretch = text.slice(place.from, place.to);
-  for (const match of stretch.matchAll(/\[((?:\\.|[^\[\]\\])*)\]/g)) {
+  for (const match of stretch.matchAll(/\[((?:\\.|[^[\]\\])*)\]/g)) {
     if (labels.get(normalizeIdentifier(match[1]))?.some((mark) => mark < within.from || mark >= within.to)) return true;
   }
   return false;
