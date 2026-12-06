@@ -145,7 +145,9 @@ describe("a conversation at its limit", () => {
     expect(sent).toHaveLength(2);
     const text = container.textContent ?? "";
     expect(text).toContain("Three things are open. I could not look at q24 and q25.");
-    expect(text).toContain(i18n.t("ai.stopped.limit"));
+    // Under an answer at the limit: the answer rests on what was read, not "no answer".
+    expect(text).toContain(i18n.t("ai.stopped.limitAnswered"));
+    expect(text).not.toContain(i18n.t("ai.stopped.limit"));
     const failed = i18n.t("ai.toolFailed", { tool: i18n.t("ai.tool.search_vault") });
     expect(text.split(failed).length - 1).toBe(1);
     expect(session.getState().notice?.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
@@ -165,6 +167,7 @@ describe("a conversation at its limit", () => {
     expect(sent).toHaveLength(3);
     expect(session.getState().notice?.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
     expect(container.textContent ?? "").toContain(i18n.t("ai.stopped.limit"));
+    expect(container.textContent ?? "").not.toContain(i18n.t("ai.stopped.limitAnswered"));
     expect(container.querySelector('[data-testid="ai-copy"]')).toBeNull();
     expect(container.querySelector('[data-testid="ai-learn-open"]')).toBeNull();
     expect(container.querySelector('[data-testid="ai-run-more"]')).toBeNull();

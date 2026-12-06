@@ -249,7 +249,8 @@
     },
     "stopped": {
       "cancelled": "Angehalten.",
-      "limit": "Dieser Lauf hat seine Grenze erreicht und wurde angehalten.",
+      "limit": "Dieser Lauf hat seine Grenze erreicht, und das Modell hat danach keine Antwort geschrieben. Stell die Frage enger oder in einem neuen Gespräch.",
+      "limitAnswered": "Dieser Lauf hat seine Grenze erreicht. Die Antwort stützt sich auf das, was bis dahin gelesen war.",
       "loop": "Angehalten: dieselbe Abfrage wiederholte sich.",
       "circuit": "Angehalten: drei Werkzeuge schlugen nacheinander fehl.",
       "maxTokens": "Die Antwort wurde an ihrer Längengrenze abgeschnitten.",

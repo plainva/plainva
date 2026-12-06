@@ -271,7 +271,8 @@
     },
     "stopped": {
       "cancelled": "Parado.",
-      "limit": "Esta execução atingiu o limite e foi interrompida.",
+      "limit": "Esta execução atingiu o limite, e o modelo não escreveu nenhuma resposta depois. Faça uma pergunta mais específica ou faça-a em uma nova conversa.",
+      "limitAnswered": "Esta execução atingiu o limite. A resposta se baseia no que havia sido lido até então.",
       "loop": "Parado: a mesma consulta continuou se repetindo.",
       "circuit": "Parado: três ferramentas falharam em sequência.",
       "maxTokens": "A resposta foi cortada no limite de tamanho.",

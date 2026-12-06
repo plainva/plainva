@@ -271,7 +271,8 @@
     },
     "stopped": {
       "cancelled": "Arrêté.",
-      "limit": "Cette exécution a atteint sa limite et s'est arrêtée.",
+      "limit": "Cette exécution a atteint sa limite et le modèle n'a écrit aucune réponse ensuite. Posez une question plus précise ou posez-la dans une nouvelle conversation.",
+      "limitAnswered": "Cette exécution a atteint sa limite. La réponse s'appuie sur ce qui avait été lu jusque-là.",
       "loop": "Arrêté : la même recherche se répétait.",
       "circuit": "Arrêté : trois outils ont échoué d'affilée.",
       "maxTokens": "La réponse a été coupée à sa limite de longueur.",
