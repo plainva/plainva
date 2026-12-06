@@ -39,7 +39,7 @@ describe("buildWizardConfig", () => {
   it("produces a config that survives the Obsidian round-trip", () => {
     const config = buildWizardConfig(['file.folder == "P"'], [{ name: "status", coverage: 1, selected: true }], []);
     const parsed = parseBaseConfig(serializeBaseConfig(config));
-    expect(parsed.filters.and).toEqual(['file.folder == "P"']);
+    expect(parsed.filters?.and).toEqual(['file.folder == "P"']);
     expect(parsed.views[0].order).toEqual(["file.name", "status"]);
     expect(parsed.views[0].type).toBe("table");
     expect(parsed.views[0].name).toBe("Table"); // Obsidian requires a view name

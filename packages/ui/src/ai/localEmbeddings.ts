@@ -19,6 +19,7 @@ import {
   embeddableNotes,
   embeddingEngineId,
   embeddingPackageBytes,
+  failureClassOf,
   fetchProviderJson,
   gateDecision,
   goldenAgreement,
@@ -139,6 +140,8 @@ export interface LocalEmbeddingsState {
   meaningFailure: ModelFailure | null;
   /** Why the last run stopped, when a provider said so (a key revoked, a quota used up). */
   runFailure: ModelFailure | null;
+  /** Packages of that run went to the provider before it stopped (review B7-4, M-R4-6): its words claim nothing about sending. */
+  runDeparted: boolean;
   /** The device check is running (plan P2a-6). */
   measuring: boolean;
   /** Its last result, for the engine open now. */
@@ -253,6 +256,7 @@ export class LocalEmbeddings {
     downloadError: null,
     meaningFailure: null,
     runFailure: null,
+    runDeparted: false,
     measuring: false,
     measurement: null,
     measureError: null,
@@ -272,6 +276,8 @@ export class LocalEmbeddings {
   private ledgerLane: Promise<void> = Promise.resolve();
   /** The provider's last word on a request: null after an answer, its failure otherwise. */
   private lastFailure: ModelFailure | null = null;
+  /** A package of the run under way may have reached the provider. */
+  private runSent = false;
   private openedAt = 0;
   /** The reader's word on related notes, as last loaded or given. */
   private feedback: RelatedFeedback = EMPTY_RELATED_FEEDBACK;
@@ -444,14 +450,20 @@ export class LocalEmbeddings {
   }
 
   private start(engine: EmbeddingEngine, source: SemanticSource, check: GoldenAgreement | null, admission?: EmbeddingAdmission): void {
+    // What the engine's probe sent before is no package of a run.
+    this.runSent = false;
     this.engine = engine;
     this.indexer = new EmbeddingIndexer({ db: this.host.db, engine, readText: this.host.readText, admission });
     this.scheduler = new EmbeddingScheduler({
       indexer: this.indexer,
       ready: this.host.ready,
       onProgress: (progress) => {
-        this.set({ progress, runFailure: progress.state === "failed" ? this.lastFailure : null });
-        if (progress.state !== "working") void this.record(progress.state === "failed" ? "failed" : "answered");
+        const failed = progress.state === "failed";
+        this.set({ progress, runFailure: failed ? this.lastFailure : null, runDeparted: failed && this.runSent });
+        if (progress.state !== "working") {
+          this.runSent = false;
+          void this.record(failed ? "failed" : "answered");
+        }
       },
     });
     this.set({ engine: { kind: "ready", source, check } });
@@ -461,17 +473,30 @@ export class LocalEmbeddings {
 
   /** One request through the native egress; an encrypted workspace stops a cloud even mid-run. */
   private sender(host: ProviderEmbeddingHost, cloud: boolean) {
-    return async (spec: HttpRequestSpec, signal?: AbortSignal): Promise<ProviderJsonAnswer> => {
+    return async (spec: HttpRequestSpec, signal?: AbortSignal, via?: { egress: AiEgress }): Promise<ProviderJsonAnswer> => {
       if (cloud && host.encrypted()) {
         void this.close().then(() => this.sync());
         throw new Error("encrypted workspace: nothing goes to a cloud");
       }
       const requestId = `embed-${host.newId()}`;
-      const abort = () => void host.egress.cancel(requestId);
+      // A run's question goes out through that run's egress (B7, S1); the notes' own embedding through this host's.
+      const egress = via?.egress ?? host.egress;
+      const abort = () => void egress.cancel(requestId);
       signal?.addEventListener("abort", abort, { once: true });
       try {
-        const answer = await fetchProviderJson(host.egress, spec, requestId);
-        this.lastFailure = answer.ok ? null : answer.failure;
+        let answer: ProviderJsonAnswer;
+        try {
+          answer = await fetchProviderJson(egress, spec, requestId);
+        } catch (error) {
+          if (!via && cloud) this.runSent = true;
+          throw error;
+        }
+        // What a run or a preview asked is theirs to report, not the index's state.
+        if (!via) {
+          this.lastFailure = answer.ok ? null : answer.failure;
+          // A package that may have gone (review B7-4, M-R4-6): a refusal before it left does not count.
+          if (cloud && (answer.ok || failureClassOf(answer.failure) === "maybe_sent")) this.runSent = true;
+        }
         return answer;
       } finally {
         signal?.removeEventListener("abort", abort);
@@ -640,13 +665,14 @@ export class LocalEmbeddings {
    * conversation stays local. A hit counts by how far it stands out of the
    * vault's band for this question; near-duplicates count once.
    */
-  async semanticCandidates(question: string, limit: number, options: { cloudQuestion: boolean }): Promise<SemanticCandidate[]> {
+  async semanticCandidates(question: string, limit: number, options: { cloudQuestion: boolean; egress: AiEgress }): Promise<SemanticCandidate[]> {
     const engine = this.state.engine;
     const indexer = this.indexer;
     if (engine.kind !== "ready" || !indexer || !question.trim() || limit <= 0) return [];
     if (engine.source.kind === "provider" && engine.source.target && !isLocalTarget(engine.source.target) && !options.cloudQuestion) return [];
     try {
-      const { hits, spread } = await indexer.rankedSearch(question, limit * 2);
+      // Through the asking run's egress (B7, S1): what of the question leaves the device is that run's.
+      const { hits, spread } = await indexer.rankedSearch(question, limit * 2, undefined, undefined, { egress: options.egress });
       if (spread.notes < MIN_SPREAD_NOTES) return [];
       const prominent = hits.filter((hit) => prominence(hit.score, spread) >= CANDIDATE_PROMINENCE);
       const kept = (await indexer.distinct(prominent, NEAR_DUPLICATE_COSINE)).slice(0, limit);
@@ -843,7 +869,7 @@ export class LocalEmbeddings {
     const recorded = this.record("answered");
     this.target = null;
     this.lastFailure = null;
-    this.set({ engine: { kind: "off" }, progress: IDLE_PROGRESS, meaningFailure: null, runFailure: null, measurement: null, measureError: null });
+    this.set({ engine: { kind: "off" }, progress: IDLE_PROGRESS, meaningFailure: null, runFailure: null, runDeparted: false, measurement: null, measureError: null });
     await Promise.all([engine?.dispose(), recorded]);
   }
 }

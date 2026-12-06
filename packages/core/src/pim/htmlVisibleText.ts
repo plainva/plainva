@@ -1,6 +1,7 @@
 import { parseFragment } from "parse5";
 import { contrast, MIN_CONTRAST, over, readAttributeColour, readColour, type Rgba } from "./mailColour.js";
 import { clipsToNothing, elementFont, MIN_TEXT_PX, READER_PX, type Font } from "./mailShape.js";
+import { collapsedWhiteSpace, onlyWhiteSpace, withoutTrailingWhiteSpace } from "./whiteSpace.js";
 import { appliedMailStyle, backgroundImageColours, lengthPx, mailStyleDeclarations, readOpacity } from "./mailStyle.js";
 
 /**
@@ -53,7 +54,7 @@ function plainBlanks(text: string): string {
 
 function isBlank(text: string): boolean {
   for (const char of text) {
-    if (char.trim() !== "" && !NO_WIDTH.has(char.codePointAt(0)!)) return false;
+    if (!onlyWhiteSpace(char) && !NO_WIDTH.has(char.codePointAt(0)!)) return false;
   }
   return true;
 }
@@ -316,7 +317,7 @@ export function visibleDocumentOf<N>(root: N, reader: MarkupReader<N>, options: 
   };
   /** Ends the line being written; `kept` when the markup asked for the break itself. */
   const endLine = (kept = false): void => {
-    const text = line.trimEnd();
+    const text = withoutTrailingWhiteSpace(line);
     line = "";
     lineEndsBlank = false;
     if (isBlank(text)) {
@@ -433,7 +434,7 @@ export function visibleDocumentOf<N>(root: N, reader: MarkupReader<N>, options: 
     if (step instanceof Closing) {
       if (step.name === "a") {
         const anchor = anchors.pop();
-        const text = anchor ? anchor.text.replace(/\s+/g, " ").trim() : "";
+        const text = anchor ? collapsedWhiteSpace(anchor.text) : "";
         if (anchor && anchor.href && (anchor.shows || !isBlank(text)) && links.length < VISIBLE_LINKS_MAX) {
           links.push({ text: text.slice(0, VISIBLE_LINK_TEXT_MAX), href: anchor.href });
         }
@@ -500,8 +501,8 @@ export function visibleDocumentOf<N>(root: N, reader: MarkupReader<N>, options: 
   const text = lines
     .map(({ depth, text }) => {
       const marks = "> ".repeat(Math.min(depth, QUOTE_LEVELS));
-      return text ? marks + text : marks.trimEnd();
+      return text ? marks + text : withoutTrailingWhiteSpace(marks);
     })
     .join("\n");
-  return { text, links, shows: text.trim() !== "" || picture };
+  return { text, links, shows: !isBlank(text) || picture };
 }

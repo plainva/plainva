@@ -54,8 +54,8 @@ describe("PARA template", () => {
       // The three databases and the folders they read. Resolved inside the
       // tests, not while collecting them: a describe body that throws takes the
       // whole file down and reports "no tests" instead of a failing assertion.
-      const sourceOf = (config: { filters: { and: unknown[] } }) =>
-        String(config.filters.and[0]).match(/"([^"]+)"/)![1];
+      const sourceOf = (config: { filters?: { and?: unknown[] } }) =>
+        String(config.filters?.and?.[0]).match(/"([^"]+)"/)![1];
       const dbs = () => {
         const bases = (def.bases ?? []).map((b) => ({ path: b.path, config: roundTrip(b.config) }));
         const tasksBase = bases.find((b) => b.path === def.settings?.taskDatabase)!;

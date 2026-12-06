@@ -69,7 +69,17 @@ export interface ToolOutcome {
    * never gets it; it reads `content`.
    */
   data?: unknown;
+  /**
+   * What Plainva itself found about what the tool reads (B7, review B7-8, S-3): no content of it, so no stranger's words.
+   * `note` goes to the model as a fixed sentence after the fenced content; `finding` goes into the conversation as a
+   * mark the interface reads — never a search in the text, which any content quoting the sentence could set off.
+   */
+  note?: string;
+  finding?: ToolFinding;
 }
+
+/** What Plainva found about a mail it was asked to read: too long to check in time, or not displayable safely. */
+export type ToolFinding = "too_long_to_check" | "check_failed" | "unreadable";
 
 export interface ToolExecutor {
   execute(tool: ToolManifest, args: unknown, call: ToolCallPart, signal?: AbortSignal): Promise<ToolOutcome>;
@@ -465,13 +475,15 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       input.onEvent?.({ type: "tool_done", call: meant, outcome, ms: Date.now() - started });
       // What names an origin is fenced as data — a failure too: one that quotes a stranger (the head of a message whose text
       // no reader could report on) is still a stranger's words, and a failed tool is no way around the fence.
-      const content = outcome.origin ? fenceUntrusted(payload(outcome.content, outcome.origin)) : outcome.content;
+      const fenced = outcome.origin ? fenceUntrusted(payload(outcome.content, outcome.origin)) : outcome.content;
+      const content = outcome.note ? `${fenced}\n\n${outcome.note}` : fenced;
       results.push({
         type: "tool_result",
         callId: call.id,
         name: call.name,
         content,
         ...(outcome.isError ? { isError: true } : {}),
+        ...(outcome.finding ? { finding: outcome.finding } : {}),
         ...(meant.name !== call.name ? { tool: meant.name } : {}),
       });
       if (failuresInRow >= 3) {
