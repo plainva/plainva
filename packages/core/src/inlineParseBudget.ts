@@ -916,8 +916,8 @@ export function unitedRanges(...lists: BoundedRange[][]): BoundedRange[] {
  * Blocks the note's budget reads as text, adopted by a reading with a grammar
  * of its own on `text` (the reading view: GFM with footnotes, no properties
  * block): each moved out to that reading's block edges — its start back to
- * the line where that reading begins a block, its end on to the next such
- * line behind a blank line, as the budget bounds its own units. A block of
+ * a line where that reading begins a block behind a blank line, its end on
+ * to the next such line, as the budget bounds its own units. A block of
  * the index's grammar may end inside a leaf of the other (an HTML block in a
  * footnote the index reads as a definition and a paragraph): read alone from
  * there, the rest of that leaf read otherwise (round eight). A range only
@@ -929,8 +929,11 @@ export function atBlockEdges(text: string, ranges: readonly BoundedRange[], read
   const read = noteBlocksOf(text, lines, reading);
   return ranges.map((range) => {
     if (!range.block || range.to <= range.from) return { ...range };
+    // Behind a blank line on both sides: the paragraph that stands in for the range interrupts nothing, so it would go
+    // on with a paragraph right in front of it (a footnote right behind an item's paragraph begins a block for the
+    // reading view; its stand-in went on in the item, and the item took the code behind it).
     let first = lineAt(lines, range.from);
-    while (first > 0 && !(read.lineFacts[first] & LINE_BLOCK_START)) first--;
+    while (first > 0 && !(isBlank(lines[first - 1].text) && read.lineFacts[first] & LINE_BLOCK_START)) first--;
     let stop = lineAt(lines, range.to - 1) + 1;
     while (stop < lines.length && !(isBlank(lines[stop - 1].text) && read.lineFacts[stop] & LINE_BLOCK_START)) stop++;
     let last = stop - 1;

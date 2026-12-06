@@ -136,6 +136,8 @@ M = {
     "R8-5": (CORE, IB, "  return unitedRanges(own, atBlockEdges(text, theirs, READER_READING));", "  return unitedRanges(own, theirs);", ["test/note-budget-judged-forms.test.ts::sample"], "the reading view takes the index's block edges"),
     "R8-6": (CORE, BS, '      if (token.type !== "content" && token.type !== "setextHeading") continue;', '      if (token.type !== "content") continue;', ["test/block-stage.test.ts::underline"], "a setext heading's first line read otherwise in windows"),
     "R8-7": (CORE, BS, '    const second = next < leaf.to ? lineOf(text, next) : "";', '    const second = "";', ["test/block-stage.test.ts::content of the line before"], "a paragraph's first line read alone without its second"),
+    "R8-8": (CORE, "src/noteSource.ts", "        if (!open.some((place) => place.from < to && place.to > from)) headings.push(", "        if (open.length >= 0) headings.push(", ["test/note-budget-judged-forms.test.ts::sample"], "a heading over a place a definition outside may change listed by its text alone"),
+    "R8-9": (CORE, IB, "    while (first > 0 && !(isBlank(lines[first - 1].text) && read.lineFacts[first] & LINE_BLOCK_START)) first--;", "    while (first > 0 && !(read.lineFacts[first] & LINE_BLOCK_START)) first--;", ["test/note-budget-judged-forms.test.ts::sample"], "the reading view's part begins right behind a paragraph"),
     "D4": (CORE, LR, "const at = group[(node.position.start.line - 1) / 2]?.at;", "const at = group[(node.position.start.line + 1) / 2]?.at;", ["test/link-rewrite.test.ts"], "a parsed destination given the place of another"),
 }
 

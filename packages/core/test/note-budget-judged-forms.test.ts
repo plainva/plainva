@@ -202,7 +202,7 @@ describe("what the reading view adopts of the note's budget", () => {
   it("reads the notes found in round eight's sample as the note read whole, the reading view with them", () => {
     expect.hasAssertions();
     const found: string[] = [];
-    for (const [seed, k] of [[52, 62], [52, 189], [52, 252], [53, 157], [53, 312]] as const) {
+    for (const [seed, k] of [[52, 62], [52, 189], [52, 252], [53, 157], [53, 312], [51, 1218], [57, 3103], [54, 2421]] as const) {
       for (const finding of judgeNote(noteOf(seed, k), JUDGED_BUDGETS, true)) found.push(`${seed}:${k}: ${finding}`);
     }
     expect(found).toEqual([]);
