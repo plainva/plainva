@@ -1,3 +1,4 @@
+import { normalizeIdentifier } from "micromark-util-normalize-identifier";
 import type { BoundedRange } from "./inlineParseBudget.ts";
 
 /**
@@ -105,6 +106,58 @@ export function definitionMarks(text: string): number[] {
   lastMarks.unshift({ text, marks });
   if (lastMarks.length > 2) lastMarks.pop();
   return marks;
+}
+
+/** The labels of the text asked last (`definableLabels`). */
+let lastLabels: { text: string; labels: Map<string, number[]> | null } | null = null;
+
+/**
+ * The labels `text` may define, as the parser matches them (`normalizeIdentifier`), each with the places of its `]:`:
+ * the label in front of every `]:`, from the `[` that opens it with no other bracket unescaped between, whatever the
+ * parser makes of that line. A label not among them is defined by no definition of the note, read whole or in parts.
+ * `null` where some `]:` stands behind a label not told apart (one over a line end): any label may be defined then.
+ */
+export function definableLabels(text: string): Map<string, number[]> | null {
+  if (lastLabels?.text === text) return lastLabels.labels;
+  let labels: Map<string, number[]> | null = new Map();
+  for (const mark of definitionMarks(text)) {
+    let found = -1;
+    for (let at = mark - 1; at >= 0 && mark - at <= LABEL_MOST + 1; at--) {
+      const code = text.charCodeAt(at);
+      let escaped = false;
+      for (let back = at - 1; back >= 0 && text.charCodeAt(back) === 0x5c; back--) escaped = !escaped;
+      if (code === 0x0a || code === 0x0d) {
+        labels = null;
+        break;
+      }
+      if (escaped) continue;
+      if (code === 0x5b) {
+        found = at;
+        break;
+      }
+      if (code === 0x5d) break;
+    }
+    if (labels === null) break;
+    if (found < 0) continue;
+    const label = normalizeIdentifier(text.slice(found + 1, mark));
+    labels.set(label, [...(labels.get(label) ?? []), mark]);
+  }
+  lastLabels = { text, labels };
+  return labels;
+}
+
+/**
+ * Whether a place a definition outside its reading may change (`DefinitionReach.open`) holds a label `text` may
+ * define outside `within`, the stretch that reading reads (its own definitions it sees).
+ */
+export function placeMayBeDefined(text: string, place: BoundedRange, within: BoundedRange): boolean {
+  const labels = definableLabels(text);
+  if (labels === null) return true;
+  const stretch = text.slice(place.from, place.to);
+  for (const match of stretch.matchAll(/\[((?:\\.|[^\[\]\\])*)\]/g)) {
+    if (labels.get(normalizeIdentifier(match[1]))?.some((mark) => mark < within.from || mark >= within.to)) return true;
+  }
+  return false;
 }
 
 /** Whether `text` holds a `]:` before `from` or from `to` on: a definition the reading of `text[from, to)` does not see. */

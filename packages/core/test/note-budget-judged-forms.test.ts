@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { afterAll, describe, expect, it } from "vitest";
 import { atBlockEdges, NOTE_BUDGET, PIECE_SHARE, READER_READING, readAsTextParts, setNoteBudget, setPieceShare } from "../src/inlineParseBudget.ts";
+import { placeMayBeDefined } from "../src/definitionReach.ts";
 import { parseMarkdownAst } from "../src/markdown-parser.ts";
 import { extractLinksAndTags } from "../src/ast-scanner.ts";
 import { renameNoteLinks } from "../src/linkRewrite.ts";
@@ -202,11 +203,39 @@ describe("what the reading view adopts of the note's budget", () => {
   it("reads the notes found in round eight's sample as the note read whole, the reading view with them", () => {
     expect.hasAssertions();
     const found: string[] = [];
-    for (const [seed, k] of [[52, 62], [52, 189], [52, 252], [53, 157], [53, 312], [51, 1218], [57, 3103], [54, 2421]] as const) {
+    for (const [seed, k] of [[52, 62], [52, 189], [52, 252], [53, 157], [53, 312], [51, 1218], [57, 3103], [54, 2421], [61, 9]] as const) {
       for (const finding of judgeNote(noteOf(seed, k), JUDGED_BUDGETS, true)) found.push(`${seed}:${k}: ${finding}`);
     }
     expect(found).toEqual([]);
   }, 300_000);
+});
+
+describe("what a definition outside a piece may change in a heading", () => {
+  // A heading read in a piece is left out where a label in it may be defined outside the piece: a `[label]:` of it
+  // stands there. A label the note defines nowhere else reads alike under every definition the note has, and its
+  // heading stays listed (seed 61, note 9: `[d90005]:` stands in the heading itself, inside the piece).
+  it("asks the note for a definition of the label outside the stretch the reading reads", () => {
+    expect.hasAssertions();
+    const text = "# A [c] and [^f]\n\nx [d]: y\n\n[^f]: a footnote\n";
+    const heading = { from: 0, to: text.indexOf("\n") };
+    const at = (label: string) => ({ from: text.indexOf(label), to: text.indexOf(label) + label.length });
+    expect(placeMayBeDefined(text, at("[^f]"), heading)).toBe(true);
+    expect(placeMayBeDefined(text, at("[c]"), heading)).toBe(false);
+    expect(placeMayBeDefined(text, at("[^f]"), { from: 0, to: text.length })).toBe(false);
+    // `[d]:` in the middle of a line is no definition, but the parser may read it as one where the line begins: it
+    // counts, as every `]:` does.
+    expect(placeMayBeDefined("[d] here\n\n[d]: x\n", { from: 0, to: 3 }, { from: 0, to: 8 })).toBe(true);
+    // A label over a line end is not told apart: any label may be defined then.
+    expect(placeMayBeDefined("[c] here\n\n[a\nb]: x\n", { from: 0, to: 3 }, { from: 0, to: 8 })).toBe(true);
+  });
+
+  it("lets the judge find a heading missing where a part reported unread stands anywhere in it", () => {
+    expect.hasAssertions();
+    const facts = (headings: string[], unread: Facts["unread"] = [], ends: Record<string, number> = {}): Facts => ({ index: [], tags: [], props: "", links: [], renamed: "", renamedCount: 0, unplaced: 0, headings, headingEnds: ends, blockIds: [], unread, ranges: [], reader: [], readerRanges: [], pieces: 0, blocks: 0, editorUnread: [] });
+    const note = "x".repeat(100);
+    expect(judge(note, facts([], [{ from: 20, to: 24 }]), facts(["10:1:A [c]"], [], { "10:1:A [c]": 30 }))).toEqual([]);
+    expect(judge(note, facts([], [{ from: 40, to: 44 }]), facts(["10:1:A [c]"], [], { "10:1:A [c]": 30 }))).toEqual(["SILENT-MISSING-HEADING 10:1:A [c]"]);
+  });
 });
 
 describe("the judge's comparison of the reading view", () => {

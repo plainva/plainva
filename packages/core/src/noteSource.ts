@@ -1,3 +1,4 @@
+import { placeMayBeDefined } from "./definitionReach.js";
 import { definitionReachOf, forEachReadPiece, parseMarkdownTree } from "./markdown-parser.js";
 import { inBoundedRanges, readAsTextParts, type BoundedRange } from "./inlineParseBudget.js";
 import { stripAnchorMarkers } from "./workspace/commentAnchor.js";
@@ -110,17 +111,19 @@ export function analyzeNoteSource(raw: string): { headings: NoteHeading[]; block
   // ids come from its pieces, read by the parser alone (`forEachReadPiece`).
   const parts = readAsTextParts(clean.text);
   const asText = parts.ranges.filter((part) => part.block);
-  // `open`: in a piece, the places a definition outside it may change (`definitionReach.ts`). A heading over one has
-  // a text no reading of the piece knows (`[^c]` a footnote's call in the note, text alone): it is not listed, as its
-  // place is reported unread (round eight: a heading listed with another text than the note read whole gives it).
-  const walk = (parent: SourceNode, ancestors: SourceNode[], open: readonly BoundedRange[] = []) => {
+  // `open`: in a piece, the places a definition outside it may change (`definitionReach.ts`). A heading over one whose
+  // label the note may define (`placeMayBeDefined`: a `[label]:` of it stands in the note) has a text no reading of
+  // the piece knows (`[^c]` a footnote's call in the note, text alone): it is not listed, as its place is reported
+  // unread (round eight: a heading listed with another text than the note read whole gives it). One whose labels the
+  // note defines nowhere reads alike under every definition the note has.
+  const walk = (parent: SourceNode, ancestors: SourceNode[], open: readonly BoundedRange[] = [], within: BoundedRange = { from: 0, to: clean.text.length }) => {
     for (const [index, node] of (parent.children ?? []).entries()) {
       if (!node.position || node.type === "code" || node.type === "yaml" || node.type === "html") continue;
       if (parent === root && inBoundedRanges(asText, node.position.start.offset)) continue;
       if (node.type === "heading") {
         const from = node.position.start.offset;
         const to = node.position.end.offset;
-        if (!open.some((place) => place.from < to && place.to > from)) headings.push({ ...range(node), level: node.depth!, text: textOf(node) });
+        if (!open.some((place) => place.from < to && place.to > from && placeMayBeDefined(clean.text, place, within))) headings.push({ ...range(node), level: node.depth!, text: textOf(node) });
       }
       if (node.type === "paragraph" && node.children?.[node.children.length - 1]?.type === "text") {
         const source = clean.text.slice(node.position.start.offset, node.position.end.offset);
@@ -135,11 +138,11 @@ export function analyzeNoteSource(raw: string): { headings: NoteHeading[]; block
           }
         }
       }
-      walk(node, [...ancestors, parent], open);
+      walk(node, [...ancestors, parent], open, within);
     }
   };
   walk(root, []);
-  forEachReadPiece(clean.text, parts, { places: true }, (piece) => walk(piece as unknown as SourceNode, [], definitionReachOf(piece)?.open ?? []));
+  forEachReadPiece(clean.text, parts, { places: true }, (tree, piece) => walk(tree as unknown as SourceNode, [], definitionReachOf(tree)?.open ?? [], piece));
   if (parts.pieces.length > 0) {
     headings.sort((a, b) => a.from - b.from);
     blocks.sort((a, b) => a.from - b.from);

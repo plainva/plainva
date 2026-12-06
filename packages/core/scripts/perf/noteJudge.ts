@@ -64,6 +64,8 @@ export interface Facts {
   renamedCount: number;
   unplaced: number;
   headings: string[];
+  /** Where each of `headings` ends, by its key: a heading over a part reported unread may be missing. */
+  headingEnds?: Record<string, number>;
   blockIds: string[];
   unread: Range[];
   ranges: Range[];
@@ -117,6 +119,7 @@ export function factsOf(note: string, renames: Map<string, string>, withReader =
       renamedCount: ren.renamed,
       unplaced: typeof ren.unplaced === "number" ? ren.unplaced : 0,
       headings: src.headings.map((h: Node) => `${h.from}:${h.level}:${h.text}`),
+      headingEnds: Object.fromEntries(src.headings.map((h: Node) => [`${h.from}:${h.level}:${h.text}`, h.to])),
       blockIds: src.blocks.map((b: Node) => `${b.from}:${b.id}`),
       unread: (rl.unread ?? []).map((r: Range) => ({ from: r.from, to: r.to })),
       ranges: parts.ranges.map((r) => ({ from: r.from, to: r.to })),
@@ -201,7 +204,9 @@ export function judge(note: string, b: Facts, w: Facts): string[] {
     const wm = multi(ws);
     const bm = multi(bs);
     for (const [k, n] of bm) if ((wm.get(k) ?? 0) < n) out.push(`EXTRA-${kind} ${k.slice(0, 80)} ${n}/${wm.get(k) ?? 0}`);
-    for (const [k, n] of wm) if ((bm.get(k) ?? 0) < n && !inside([...b.unread, ...b.editorUnread], Number(k.split(":")[0]))) out.push(`SILENT-MISSING-${kind} ${k.slice(0, 80)}`);
+    // A heading read whole that is missing may stand over a part reported unread anywhere in it: its text depends on it.
+    const end = (k: string) => (kind === "HEADING" ? (w.headingEnds?.[k] ?? Number(k.split(":")[0]) + 1) : Number(k.split(":")[0]) + 1);
+    for (const [k, n] of wm) if ((bm.get(k) ?? 0) < n && !overlaps([...b.unread, ...b.editorUnread], Number(k.split(":")[0]), end(k))) out.push(`SILENT-MISSING-${kind} ${k.slice(0, 80)}`);
   }
   if (b.renamed !== w.renamed) {
     let i = 0;
