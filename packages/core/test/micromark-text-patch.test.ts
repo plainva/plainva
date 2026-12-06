@@ -240,12 +240,13 @@ describe("the patch of micromark's text initializer", () => {
  * original beside it as `document.original.js`, the oracle here.
  */
 describe("the patch of micromark's document initializer", () => {
-  it("moves the exits in place in both builds and keeps the original beside it", () => {
+  it("moves the exits in place and looks first where a lazy line's open token was, in both builds, and keeps the original beside it", () => {
     expect.hasAssertions();
     for (const build of ["lib/initialize/", "dev/lib/initialize/"]) {
       const patched = readFileSync(join(MICROMARK, build, "document.js"), "utf8");
       const original = readFileSync(join(MICROMARK, build, "document.original.js"), "utf8");
       expect(patched.match(/moveExitsBack\(self\.events, indexBeforeFlow \+ 1, indexBeforeExits\)/g)?.length, build).toBe(2);
+      expect(patched.match(/lazyOpenAt = index/g)?.length, build).toBe(1);
       expect(patched, build).not.toContain("new EditMap");
       expect(original.match(/editMap\.consume\(self\.events\)/g)?.length, build).toBe(2);
     }
@@ -276,6 +277,9 @@ describe("the patch of micromark's document initializer", () => {
     quote3: (n) => Array.from({ length: n }, (_, i) => `> > > line ${i}`).join("\n"),
     callouts: (n) => Array.from({ length: n }, (_, i) => `> [!note] Title ${i}\n> a line with [[x]] and *y*`).join("\n\n"),
     lazy: (n) => Array.from({ length: n }, (_, i) => (i % 2 ? `lazy ${i}` : `> quote ${i}`)).join("\n"),
+    "lazy paragraph in a quote": (n) => `> start\n${Array.from({ length: n }, (_, i) => `lazy line ${i}`).join("\n")}`,
+    "lazy paragraph in an item": (n) => `- start\n${Array.from({ length: n }, (_, i) => `lazy line ${i}`).join("\n")}`,
+    "lazy lines that begin blocks": (n) => Array.from({ length: n }, (_, i) => [`> a ${i}`, `# h ${i}`, `> b ${i}`, `lazy ${i}`, `- c ${i}`, `    code ${i}`][i % 6]).join("\n"),
     tasks: (n) => Array.from({ length: n }, (_, i) => `- [ ] task ${i}\n  > note ${i}`).join("\n"),
   };
 
@@ -310,6 +314,16 @@ describe("the patch of micromark's document initializer", () => {
       expect(differing.slice(0, 5)).toEqual([]);
     }, 900 * SECONDS);
   }
+
+  it("reads a paragraph of 40 000 lazy lines in a quote in time linear in its lines", async () => {
+    expect.hasAssertions();
+    // The check of a lazy line looked back over the flow's events to the paragraph's start for every lazy line of it:
+    // measured 2026-12-06 (lib/, no extensions) 10 000 lines 1.0 s, 20 000 3.9 s, 40 000 15.7 s; looking first where
+    // the check before found the open token, 35, 79 and 178 ms.
+    const patched = await parserOf("", false);
+    const events = within(1.5 * SECONDS, () => patched(FORMS["lazy paragraph in a quote"](40_000), []));
+    expect(events.length).toBeGreaterThan(40_000);
+  }, 60 * SECONDS);
 
   it("reads a note of 8 000 callouts in time linear in its lines", async () => {
     expect.hasAssertions();

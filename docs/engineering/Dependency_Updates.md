@@ -85,11 +85,11 @@ request turns it red, the fix is `pnpm dedupe` on top of that pull request
 ## micromark: patched, moved only with the patch proven anew
 
 The root `package.json` patches micromark 4.0.3 through pnpm's
-`patchedDependencies` (`patches/micromark@4.0.3.patch`). The patch changes two
-places in both of its builds and nothing else: `resolveAllText` in
-`lib/initialize/text.js` and `dev/lib/initialize/text.js`, and the moving of
-exits in `lib/initialize/document.js` and `dev/lib/initialize/document.js`
-(below). It adds the original `document.js` of each build beside it as
+`patchedDependencies` (`patches/micromark@4.0.3.patch`). The patch changes
+three places in both of its builds and nothing else: `resolveAllText` in
+`lib/initialize/text.js` and `dev/lib/initialize/text.js`, and in
+`lib/initialize/document.js` and `dev/lib/initialize/document.js` the moving
+of exits and the check of a lazy line (below). It adds the original `document.js` of each build beside it as
 `document.original.js`, the oracle of the test; nothing loads it at run time.
 The oracle lies in the patch, not in the test folder, because it imports
 micromark's other modules by relative paths and has to stand where it did:
@@ -125,6 +125,14 @@ on a note of 138 KB at its threshold — garbage that raised the least heap the
 app needed over `main`'s. The patch moves the exits in place
 (`moveExitsBack`): only the events between the flow chunk and the exits move,
 and the list comes out the same, event for event. 8 000 callouts take 166 ms.
+For every lazy line the initializer also asks whether a token of the flow is
+still open across the line's start, and 4.0.3 searches the flow's events
+backwards for one: in a paragraph of lazy lines that token is the paragraph's
+content, so the search went back to its start for every line — 40 000 lazy
+lines in a quote took 15.7 s (20 000 3.9 s). The patch looks first at the event
+the check before found (`lazyOpenAt`, forgotten with the flow): where that
+event is open across the line, the search would find one too and decides the
+same; otherwise it searches as before. 40 000 such lines take 178 ms.
 
 *How it is proven.* `packages/core/test/micromark-text-patch.test.ts` keeps the
 original function as an oracle. It builds a second micromark parser from the
@@ -142,7 +150,7 @@ enter of `data` last) and holds it to the original there. A time test merges
 built with `document.original.js` reads the same corpus and, besides it, the
 forms the note budget weighs (lists, quotes, callouts) and 400 random nests of quotes, items, lazy lines, tables,
 fences and footnotes, every event compared; a note of 8 000 callouts is read
-within 1.5 s (the original takes 10 s). The file takes some 30 s.
+within 1.5 s (the original takes 10 s), and a paragraph of 40 000 lazy lines in a quote too (the original takes 15.7 s). The file takes some 30 s.
 
 *On a micromark update.* What happens depends on how the new version comes in.
 Where it replaces 4.0.3, the patch is left without its version and pnpm refuses
