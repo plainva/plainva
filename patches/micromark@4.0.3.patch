@@ -1,5 +1,5 @@
 diff --git a/dev/lib/initialize/document.js b/dev/lib/initialize/document.js
-index d33c77b25c9e7bfd0f290c2adcfe9b8f70cc9ca7..3f3ac8fdbb5ff23e68f27c46a0ef74bc8b57d2da 100644
+index d33c77b25c9e7bfd0f290c2adcfe9b8f70cc9ca7..d42f26b3a980b23fd142aef3324608ba64744cd8 100644
 --- a/dev/lib/initialize/document.js
 +++ b/dev/lib/initialize/document.js
 @@ -20,7 +20,6 @@
@@ -10,12 +10,13 @@ index d33c77b25c9e7bfd0f290c2adcfe9b8f70cc9ca7..3f3ac8fdbb5ff23e68f27c46a0ef74bc
  import {codes, constants, types} from 'micromark-util-symbol'
  
  /** @type {InitialConstruct} */
-@@ -42,6 +41,12 @@ function initializeDocument(effects) {
+@@ -42,6 +41,13 @@ function initializeDocument(effects) {
    let continued = 0
    /** @type {TokenizeContext | undefined} */
    let childFlow
 +  /**
-+   * Where the last check of a lazy line found a token of `childFlow` open across the line's start (`lazyOpenAt`).
++   * Where the last check of a lazy line found a token of a flow open across the line's start: only a hint, the
++   * check asks the event there anew, so an index of a flow since closed can only send it to the search.
 +   *
 +   * @type {number | undefined}
 +   */
@@ -23,7 +24,7 @@ index d33c77b25c9e7bfd0f290c2adcfe9b8f70cc9ca7..3f3ac8fdbb5ff23e68f27c46a0ef74bc
    /** @type {Token | undefined} */
    let childToken
    /** @type {number} */
-@@ -128,12 +133,8 @@ function initializeDocument(effects) {
+@@ -128,12 +134,8 @@ function initializeDocument(effects) {
          index++
        }
  
@@ -38,7 +39,7 @@ index d33c77b25c9e7bfd0f290c2adcfe9b8f70cc9ca7..3f3ac8fdbb5ff23e68f27c46a0ef74bc
  
        return checkNewContainers(code)
      }
-@@ -328,6 +329,17 @@ function initializeDocument(effects) {
+@@ -328,6 +330,17 @@ function initializeDocument(effects) {
      // whether the lazy line started a new flow block.
      // If it did, we exit the current containers between the two flow blocks.
      if (self.parser.lazy[token.start.line]) {
@@ -56,7 +57,7 @@ index d33c77b25c9e7bfd0f290c2adcfe9b8f70cc9ca7..3f3ac8fdbb5ff23e68f27c46a0ef74bc
        let index = childFlow.events.length
  
        while (index--) {
-@@ -341,6 +353,7 @@ function initializeDocument(effects) {
+@@ -341,6 +354,7 @@ function initializeDocument(effects) {
          ) {
            // Exit: there’s still something open, which means it’s a lazy line
            // part of something.
@@ -64,7 +65,7 @@ index d33c77b25c9e7bfd0f290c2adcfe9b8f70cc9ca7..3f3ac8fdbb5ff23e68f27c46a0ef74bc
            return
          }
        }
-@@ -381,12 +394,8 @@ function initializeDocument(effects) {
+@@ -381,12 +395,8 @@ function initializeDocument(effects) {
          index++
        }
  
@@ -79,14 +80,6 @@ index d33c77b25c9e7bfd0f290c2adcfe9b8f70cc9ca7..3f3ac8fdbb5ff23e68f27c46a0ef74bc
      }
    }
  
-@@ -422,6 +431,7 @@ function initializeDocument(effects) {
-     childFlow.write([codes.eof])
-     childToken = undefined
-     childFlow = undefined
-+    lazyOpenAt = undefined
-     self.containerState._closeFlow = undefined
-   }
- }
 @@ -447,3 +457,47 @@ function tokenizeContainer(effects, ok, nok) {
        : constants.tabSize
    )
@@ -650,7 +643,7 @@ index af0ff9f50e4f912acde9c93b610413e2c1419254..4b2136b10e7d8c98c24adbd4fb490f5a
    }
  }
 diff --git a/lib/initialize/document.js b/lib/initialize/document.js
-index 0089c9108e77c2d00e711a899ff6c8575deecf52..d1622b85edd68a0f6b6c6b12f3362ad19712a66f 100644
+index 0089c9108e77c2d00e711a899ff6c8575deecf52..03b13b5e1f6e9a5a9b5fef76faad01e420e7f4d9 100644
 --- a/lib/initialize/document.js
 +++ b/lib/initialize/document.js
 @@ -19,7 +19,6 @@
@@ -661,12 +654,13 @@ index 0089c9108e77c2d00e711a899ff6c8575deecf52..d1622b85edd68a0f6b6c6b12f3362ad1
  /** @type {InitialConstruct} */
  export const document = {
    tokenize: initializeDocument
-@@ -43,6 +42,12 @@ function initializeDocument(effects) {
+@@ -43,6 +42,13 @@ function initializeDocument(effects) {
    let continued = 0;
    /** @type {TokenizeContext | undefined} */
    let childFlow;
 +  /**
-+   * Where the last check of a lazy line found a token of `childFlow` open across the line's start (`lazyOpenAt`).
++   * Where the last check of a lazy line found a token of a flow open across the line's start: only a hint, the
++   * check asks the event there anew, so an index of a flow since closed can only send it to the search.
 +   *
 +   * @type {number | undefined}
 +   */
@@ -674,7 +668,7 @@ index 0089c9108e77c2d00e711a899ff6c8575deecf52..d1622b85edd68a0f6b6c6b12f3362ad1
    /** @type {Token | undefined} */
    let childToken;
    /** @type {number} */
-@@ -108,12 +113,8 @@ function initializeDocument(effects) {
+@@ -108,12 +114,8 @@ function initializeDocument(effects) {
          };
          index++;
        }
@@ -689,7 +683,7 @@ index 0089c9108e77c2d00e711a899ff6c8575deecf52..d1622b85edd68a0f6b6c6b12f3362ad1
        return checkNewContainers(code);
      }
      return start(code);
-@@ -279,6 +280,12 @@ function initializeDocument(effects) {
+@@ -279,6 +281,12 @@ function initializeDocument(effects) {
      // whether the lazy line started a new flow block.
      // If it did, we exit the current containers between the two flow blocks.
      if (self.parser.lazy[token.start.line]) {
@@ -702,7 +696,7 @@ index 0089c9108e77c2d00e711a899ff6c8575deecf52..d1622b85edd68a0f6b6c6b12f3362ad1
        let index = childFlow.events.length;
        while (index--) {
          if (
-@@ -290,6 +297,7 @@ function initializeDocument(effects) {
+@@ -290,6 +298,7 @@ function initializeDocument(effects) {
          childFlow.events[index][1].end.offset > lineStartOffset)) {
            // Exit: there’s still something open, which means it’s a lazy line
            // part of something.
@@ -710,7 +704,7 @@ index 0089c9108e77c2d00e711a899ff6c8575deecf52..d1622b85edd68a0f6b6c6b12f3362ad1
            return;
          }
        }
-@@ -323,12 +331,8 @@ function initializeDocument(effects) {
+@@ -323,12 +332,8 @@ function initializeDocument(effects) {
          };
          index++;
        }
@@ -725,14 +719,6 @@ index 0089c9108e77c2d00e711a899ff6c8575deecf52..d1622b85edd68a0f6b6c6b12f3362ad1
      }
    }
  
-@@ -353,6 +357,7 @@ function initializeDocument(effects) {
-     childFlow.write([null]);
-     childToken = undefined;
-     childFlow = undefined;
-+    lazyOpenAt = undefined;
-     self.containerState._closeFlow = undefined;
-   }
- }
 @@ -368,3 +373,47 @@ function tokenizeContainer(effects, ok, nok) {
  
    return factorySpace(effects, effects.attempt(this.parser.constructs.document, ok, nok), "linePrefix", this.parser.constructs.disable.null.includes('codeIndented') ? undefined : 4);
