@@ -76,29 +76,73 @@ export function runSide(sides: Sides, side: Side, file: string, heap: number, sh
   return { ok: false, ms: 0, why: /heap out of memory|Allocation failed/i.test(run.stderr ?? "") ? "out of memory" : late ? "over its time" : `exit ${run.status}` };
 }
 
-/** The ladder's resolution around the edge, in MB. */
+/** The ladder's resolution around the edge, in MB: the diagnosis's (`least-heap-ab.ts`). */
 export const STEP_MB = 8;
+/** The resolution of the check's comparison with `main` (`compareSides`), in MB. */
+export const FINE_STEP_MB = 2;
 
-/** The least heap a side's reader reads `file` under, on the ladder: 0 where not even `most` MB does. */
-export function leastHeap(sides: Sides, side: Side, file: string, shell: string, reader: string, most: number): number {
+/**
+ * What the app's readers may need more than `main`'s at a form's threshold:
+ * the note budget's own code — the block stage and the micromark parsers it
+ * keeps, compiled on the first scan before the parse — a fixed amount that
+ * does not grow with the note (`compareSides` holds that: at half the note
+ * the app may need no less more than at the note). Measured 2026-12-06 on the
+ * runner (ubuntu-latest, Node 22; 10 runs a heap in steps of 2 MB, perf run
+ * 47608682771): callouts' index `main` from 72 MB, the app from 74, its tree
+ * 72 and 74 to 76; mailthread 48 and 50; ticks 88 and 90 — notes of 124 to
+ * 235 KB alike. On Node 24 the two need the same. Alive after the parse the
+ * app holds 0.6 MB more (the stage's code and parsers).
+ *
+ * It may only go down. Whoever wants it raised lays the numbers before the
+ * maintainer (coordination, 2026-12-06, until the maintainer's word).
+ */
+export const BUDGET_CODE_MB = 2;
+
+/** The least heap on a ladder of `step` MB under which `passes` holds, searched from 16 MB up: 0 where not even `most` does. */
+export function leastOnLadder(passes: (heap: number) => boolean, most: number, step = STEP_MB): number {
   let low = 0;
   let high = 16;
-  while (high <= most && !runSide(sides, side, file, high, shell, reader).ok) {
+  while (high <= most && !passes(high)) {
     low = high;
     high *= 2;
   }
   if (high > most) {
-    if (low >= most || !runSide(sides, side, file, most, shell, reader).ok) return 0;
+    if (low >= most || !passes(most)) return 0;
     high = most;
   }
   // Between a heap it failed under (`low`) and one it passed under (`high`), down to the ladder's step.
-  while (high - low > STEP_MB) {
-    const mid = Math.ceil((low + high) / 2 / STEP_MB) * STEP_MB;
+  while (high - low > step) {
+    const mid = Math.ceil((low + high) / 2 / step) * step;
     if (mid >= high || mid <= low) break;
-    if (runSide(sides, side, file, mid, shell, reader).ok) high = mid;
+    if (passes(mid)) high = mid;
     else low = mid;
   }
   return high;
+}
+
+/**
+ * The least heap on a ladder of `step` MB, searched from `near` (a least heap
+ * found before for the same note): down while it passes, up until it does.
+ * The same answer as `leastOnLadder` where the edge is sharp; two or three
+ * runs where the sides lie close, as at a threshold.
+ */
+export function leastNear(passes: (heap: number) => boolean, most: number, near: number, step = FINE_STEP_MB): number {
+  if (near <= 0) return leastOnLadder(passes, most, step);
+  let heap = Math.min(most, Math.ceil(near / step) * step);
+  if (passes(heap)) {
+    while (heap - step >= step && passes(heap - step)) heap -= step;
+    return heap;
+  }
+  while (heap + step <= most) {
+    heap += step;
+    if (passes(heap)) return heap;
+  }
+  return 0;
+}
+
+/** The least heap a side's reader reads `file` under, on a ladder of `step` MB: 0 where not even `most` MB does. */
+export function leastHeap(sides: Sides, side: Side, file: string, shell: string, reader: string, most: number, step = STEP_MB): number {
+  return leastOnLadder((heap) => runSide(sides, side, file, heap, shell, reader).ok, most, step);
 }
 
 const median = (xs: number[]) => {
@@ -111,22 +155,44 @@ export interface Comparison {
   main: number[];
   appMedian: number;
   mainMedian: number;
-  /** The app needs no more than `main`: its median least heap is no higher on the ladder. */
+  /** The app's median least heap less `main`'s, in MB; infinite where only `main` reads the note under `most`. */
+  more: number;
+  /** The app needs no more than `main` and `allowance` (`BUDGET_CODE_MB`): its median least heap no higher. */
   noMore: boolean;
 }
 
-/** Each side's least heap `reps` times, in turns, and whether the app needs no more than `main`. */
-export function compareSides(sides: Sides, file: string, shell: string, reader: string, most: number, reps = 3): Comparison {
-  const app: number[] = [];
-  const main: number[] = [];
-  for (let k = 0; k < reps; k++) {
-    for (const side of (k % 2 === 0 ? ["main", "app"] : ["app", "main"]) as Side[]) (side === "app" ? app : main).push(leastHeap(sides, side, file, shell, reader, most));
-  }
+/** Each side's least heaps compared by their medians: a side that reads the note under no heap (0) needs more than any. */
+export function judgedSides(app: number[], main: number[], allowance = 0): Comparison {
   const appMedian = median(app);
   const mainMedian = median(main);
-  // A side that reads the note under no heap up to `most` counts as needing more than any that does.
   const need = (x: number) => (x === 0 ? Number.POSITIVE_INFINITY : x);
-  return { app, main, appMedian, mainMedian, noMore: need(appMedian) <= need(mainMedian) };
+  const more = need(appMedian) - need(mainMedian);
+  return { app, main, appMedian, mainMedian, more: Number.isNaN(more) ? 0 : more, noMore: need(appMedian) <= need(mainMedian) + allowance };
+}
+
+/** Whether what the app needs more than `main` grows with the note: more at the note than at half of it (never less than none). */
+export function growsWithNote(atNote: Pick<Comparison, "more">, atHalf: Pick<Comparison, "more">): boolean {
+  return atNote.more > Math.max(0, atHalf.more);
+}
+
+/**
+ * Each side's least heap `reps` times, in turns, on a ladder of `step` MB, and
+ * whether the app needs no more than `main` and `allowance` MB. `main`'s first
+ * is searched from the bottom, every other from it (`leastNear`).
+ */
+export function compareSides(sides: Sides, file: string, shell: string, reader: string, most: number, reps = 3, step = STEP_MB, allowance = 0): Comparison {
+  const app: number[] = [];
+  const main: number[] = [];
+  let first = 0;
+  for (let k = 0; k < reps; k++) {
+    for (const side of (k % 2 === 0 ? ["main", "app"] : ["app", "main"]) as Side[]) {
+      const passes = (heap: number) => runSide(sides, side, file, heap, shell, reader).ok;
+      const least = first > 0 ? leastNear(passes, most, first, step) : leastOnLadder(passes, most, step);
+      if (first === 0 && side === "main") first = least;
+      (side === "app" ? app : main).push(least);
+    }
+  }
+  return judgedSides(app, main, allowance);
 }
 
 /** How many of `runs` runs of each side pass under each heap, in turns. */
