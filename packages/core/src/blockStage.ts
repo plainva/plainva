@@ -812,10 +812,14 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     return columnOf(text, lineStarts[index], blanksAfter(text, lineStarts[index])) >= 4;
   };
   /** Whether the parser reads the first line of the paragraph `leaf` alone as a paragraph beginning where it does. */
+  // Its first line read alone, and with the leaf's second line: what that line makes of the first may differ alone (a
+  // lazy `| a |` behind a table in a footnote is no table's header in the note, with `| --- |` behind it alone it is).
   const paragraphAlone = (leaf: Token): boolean => {
     const from = lineStartOf(text, leaf.from);
     const line = lineOf(text, leaf.from);
-    return readWindow(quiet(line), from, reading, false).tokens.some((token) => token.type === "content" && token.from === leaf.from);
+    const next = from + line.length;
+    const second = next < leaf.to ? lineOf(text, next) : "";
+    return readWindow(quiet(line + second), from, reading, false).tokens.some((token) => (token.type === "content" || token.type === "setextHeading") && token.from === leaf.from);
   };
   let checkFirst = 0;
   let checkLast = 0;
@@ -981,7 +985,8 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     // read alone from there it may begin something else (an empty item, its next line indented code; round eight).
     const paragraphBegins = new Map<number, Token>();
     for (const token of tokens) {
-      if (token.type !== "content") continue;
+      // A setext heading is a paragraph its underline ends: a window that does not reach the underline reads the paragraph.
+      if (token.type !== "content" && token.type !== "setextHeading") continue;
       const index = lineIndexIn(token.from);
       if (index > first && !isBlankLine(text.slice(lineStarts[index - 1], lineEndOf(index - 1)))) paragraphBegins.set(index, token);
     }

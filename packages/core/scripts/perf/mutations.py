@@ -134,6 +134,8 @@ M = {
     "R8-3": (CORE, DR, "    if (next < 0 || next > from) break;", "    if (next < 0 || next > from || value.charCodeAt(next - 1) !== 0x0a) break;", ["test/note-budget-judged-forms.test.ts::CRLF or CR"], "a tag's lines counted at LF alone"),
     "R8-4": (CORE, BS, "      if (beginsOtherwiseAlone(index)) return false;\n", "", ["test/block-stage.test.ts::content of the line before", "test/note-budget-judged-forms.test.ts::sample"], "a paragraph taken into the content before begins a piece"),
     "R8-5": (CORE, IB, "  return unitedRanges(own, atBlockEdges(text, theirs, READER_READING));", "  return unitedRanges(own, theirs);", ["test/note-budget-judged-forms.test.ts::sample"], "the reading view takes the index's block edges"),
+    "R8-6": (CORE, BS, '      if (token.type !== "content" && token.type !== "setextHeading") continue;', '      if (token.type !== "content") continue;', ["test/block-stage.test.ts::underline"], "a setext heading's first line read otherwise in windows"),
+    "R8-7": (CORE, BS, '    const second = next < leaf.to ? lineOf(text, next) : "";', '    const second = "";', ["test/block-stage.test.ts::content of the line before"], "a paragraph's first line read alone without its second"),
     "D4": (CORE, LR, "const at = group[(node.position.start.line - 1) / 2]?.at;", "const at = group[(node.position.start.line + 1) / 2]?.at;", ["test/link-rewrite.test.ts"], "a parsed destination given the place of another"),
 }
 

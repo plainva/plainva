@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { LINE_BLOCK_START, LINE_PIECE_START, lineStartsOf, readNoteBlocks, sameLine, type LineState } from "../src/blockStage.ts";
 import { mixedNote, NOTE, READER, rng, windowsAgainstWhole } from "../scripts/perf/blockStageNotes.ts";
 import { NOTE_FORMS } from "../scripts/perf/note-budget.ts";
+import { noteOf } from "../scripts/perf/noteJudge.ts";
 import { shapeTable } from "../scripts/perf/table-budget.ts";
 import { sweep } from "./sweep.ts";
 
@@ -425,6 +426,17 @@ describe("a paragraph the parser begins in the content of the line before", () =
     for (const text of ["[d]: D.md\n-\n      code? [[NotA]]\n", "[d]: D.md\n-\ntext [[A]]\n", "[d]: D.md\n+\n      code? [[NotA]]\n"]) {
       expect(facts(text)[1], JSON.stringify(text.slice(0, 20))).toBe(0);
     }
+    // A lazy `| lone |` behind a table in a footnote is no table's header in the note: a paragraph, with `-` a heading.
+    // Read alone with its next line `| --- |` it is a table, and the heading was missing (seed 56, note 3723).
+    expect(facts("[^f]: | a |\n    | - |\n    | b |\n| lone |\n| --- |\n-\nafter [[A]]\n")[3]).toBe(0);
+  });
+
+  it("gives a paragraph the same facts in windows that do not reach its underline as read whole", () => {
+    expect.hasAssertions();
+    // Behind an unclosed `---` the parser opens no containers: `1.` and the lines behind it are a setext heading read
+    // whole, a paragraph in a window that ends before its underline (seed 56, note 2564; a search in the CI).
+    const text = noteOf(56, 2564);
+    for (const lines of [3, 4, 5]) expect(windowsAgainstWhole(text, NOTE, { lines, cost: Number.POSITIVE_INFINITY }), String(lines)).toBeNull();
   });
 
   it("begins both where it reads alone as in the note", () => {
