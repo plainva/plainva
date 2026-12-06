@@ -139,6 +139,7 @@ M = {
     "R8-8": (CORE, "src/noteSource.ts", "        if (!open.some((place) => place.from < to && place.to > from && placeMayBeDefined(clean.text, place, within))) headings.push(", "        if (open.length >= 0) headings.push(", ["test/note-budget-judged-forms.test.ts::sample"], "a heading over a place a definition outside may change listed by its text alone"),
     "R8-9": (CORE, IB, "    while (first > 0 && !(isBlank(lines[first - 1].text) && read.lineFacts[first] & LINE_BLOCK_START)) first--;", "    while (first > 0 && !(read.lineFacts[first] & LINE_BLOCK_START)) first--;", ["test/note-budget-judged-forms.test.ts::sample"], "the reading view's part begins right behind a paragraph"),
     "R8-10": (CORE, "src/definitionReach.ts", "  if (labels === null) return true;\n  const stretch", "  if (labels !== undefined) return true;\n  const stretch", ["test/note-budget-judged-forms.test.ts::sample|outside a piece"], "every heading over an open place left out"),
+    "R8-11": (CORE, BS, "    if (store.leaves[3 * k] !== LEAF_PARAGRAPH || i === 0) return true;", "    return true;", ["test/block-stage.test.ts::setext underline makes a heading"], "the definitions' content beside a setext heading kept"),
     "D4": (CORE, LR, "const at = group[(node.position.start.line - 1) / 2]?.at;", "const at = group[(node.position.start.line + 1) / 2]?.at;", ["test/link-rewrite.test.ts"], "a parsed destination given the place of another"),
 }
 

@@ -448,6 +448,21 @@ describe("a paragraph the parser begins in the content of the line before", () =
   });
 });
 
+describe("definitions above the text a setext underline makes a heading", () => {
+  // The parser keeps the definitions' content beside the heading, from its start: read whole it ends behind the last
+  // definition, in windows that do not hold the underline elsewhere or nowhere (seed 270747 of the block stage search
+  // in the CI, note 14309, windows of 5 lines). The heading holds its lines: no such leaf is kept, whole or in windows.
+  const unit = "[bar]:\n  def.md\n  \"title\"\n[d1]: <D 1.md> \"t\"\n  E1.md\n  'title'\nUse [ref][d1] and [e1] [[L1]]\nSetext [[L2]]\n  ---\n\nafter [[A]]\n";
+
+  it("reads them alike in windows of every size as read whole", () => {
+    expect.hasAssertions();
+    for (let before = 0; before < 6; before++) {
+      const text = Array.from({ length: before }, (_, i) => `line ${i} [[P${i}]]\n\n`).join("") + unit;
+      for (const lines of [2, 3, 4, 5, 8, 13]) expect(windowsAgainstWhole(text, NOTE, { lines, cost: Number.POSITIVE_INFINITY }), `${before} ${lines}`).toBeNull();
+    }
+  });
+});
+
 describe("the check's comparison of a line", () => {
   it("tells two readings of a line apart that differ in its laziness alone, or in any one thing that stands across it", () => {
     expect.hasAssertions();

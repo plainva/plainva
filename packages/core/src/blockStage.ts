@@ -1107,10 +1107,19 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
   }
   // A leaf read across windows is kept where it ends: in text order of their starts, as the budget reads them.
   // At one start the outer first: a table before its header row.
-  const order = Array.from({ length: store.count }, (_, k) => k).sort((a, b) => store.leaves[3 * a + 1] - store.leaves[3 * b + 1] || store.leaves[3 * b + 2] - store.leaves[3 * a + 2] || store.leaves[3 * a] - store.leaves[3 * b]);
-  const leaves = new Int32Array(3 * store.count);
+  const sorted = Array.from({ length: store.count }, (_, k) => k).sort((a, b) => store.leaves[3 * a + 1] - store.leaves[3 * b + 1] || store.leaves[3 * b + 2] - store.leaves[3 * a + 2] || store.leaves[3 * a] - store.leaves[3 * b]);
+  // Where definitions stand above the text a setext underline makes a heading, the parser keeps their content beside
+  // the heading, from the heading's start: read whole it ends behind the last definition, in windows that do not hold
+  // the underline elsewhere or nowhere (seed 270747 of the block stage search, round eight). The heading holds its
+  // lines; such a leaf is not kept, read whole or in windows.
+  const order = sorted.filter((k, i) => {
+    if (store.leaves[3 * k] !== LEAF_PARAGRAPH || i === 0) return true;
+    const outer = sorted[i - 1];
+    return !(store.leaves[3 * outer] === LEAF_SETEXT_HEADING && store.leaves[3 * outer + 1] === store.leaves[3 * k + 1] && store.leaves[3 * outer + 2] >= store.leaves[3 * k + 2]);
+  });
+  const leaves = new Int32Array(3 * order.length);
   order.forEach((k, i) => leaves.set(store.leaves.subarray(3 * k, 3 * k + 3), 3 * i));
-  return { leaves, count: store.count, lineFacts, readTo };
+  return { leaves, count: order.length, lineFacts, readTo };
 }
 
 /** What stands across the start of each line `first + 1 .. last - 1` of a window, by difference over the tokens' lines. */
