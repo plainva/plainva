@@ -20,26 +20,3 @@ export function placeFloatingPanel(anchor: FloatingAnchor, size: { width: number
   return { left: clamp(anchor.left, bounds.left, bounds.right - size.width), top: clamp(top, bounds.top, bounds.bottom - size.height) };
 }
 
-/**
- * A bar docked at the bottom of the screen (the editing toolbar over the
- * keyboard, the tab bar) carries this attribute. A floating panel never lies
- * over it: its top is the lower edge of the room a panel may take (GitHub
- * issue 118, review of 02.12.: the formatting bar below a selection in the
- * last lines covered the docked editing toolbar).
- */
-export const DOCKED_BOTTOM_ATTR = "data-pv-docked-bottom";
-
-/** The bounds without what docked bars at the bottom take, beside and below them. */
-export function withoutDockedBars(doc: Document, bounds: FloatingBounds, gap = 4): FloatingBounds {
-  let bottom = bounds.bottom;
-  for (const bar of doc.querySelectorAll<HTMLElement>(`[${DOCKED_BOTTOM_ATTR}]`)) {
-    const box = bar.getBoundingClientRect();
-    if (box.width === 0 || box.height === 0) continue;
-    // Only a bar that shares the panel's room counts: on screen, across its width.
-    if (box.bottom <= bounds.top || box.top >= bounds.bottom || box.right <= bounds.left || box.left >= bounds.right) continue;
-    // Docked at the bottom: in the lower half of the room.
-    if (box.top < (bounds.top + bounds.bottom) / 2) continue;
-    bottom = Math.min(bottom, box.top - gap);
-  }
-  return { ...bounds, bottom };
-}

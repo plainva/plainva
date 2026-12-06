@@ -37,15 +37,19 @@ import {
   IndentIncrease,
   Keyboard,
   KeyboardOff,
+  Code as CodeIcon,
+  Highlighter,
+  Link as LinkIcon,
 } from "lucide-react";
 import { copyPhoneLineLink } from "./services/noteLinkRoute";
-import { answerEditorPathProbe, noteEmbedPreview, resolveNoteEmbed, registerCommentEditor, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, applySelectionFormat, ANCHOR_JUMP_EVENT, consumePendingAnchorJump, requestAnchorJump, resolveAnchor, type AnchorFrameHint, type AnchorHighlight, baseEmbedText, createInlineBase, folderOf, resolveOpenAction, SelectionToolbar, planPaste, importAttachment, errorText, useStableHandler, applyBlockAction, type BlockAction, type BlockTarget, buildMarkdownTable, buildNoteEmbedCoreExtension, buildWikiTargetSet, embedTargetKindOf, isEditorInteractive, mountFileEmbedCard, Button, Chip, consumePendingSearchJump, consumePendingTemplateCaret, templateInsertInEditor, createEditorSession, cycleHeading, deleteColumn, deleteRow, DockedToolbar, type EditorSession, type EditorSessionDeps, resolveSearchJump, getPlatformServices, ICON, IconButton, insertColumn, jumpToLineTop, selectAndCenter, insertRow, insertWikiLink, markdownToPlainText, openFindPanel, openSlashMenu, parseMarkdownTable, performBlockMove, planTableInsertion, redo, serializeTable, setColumnAlign, setWikiResolver, type TemplateItem, TextInput, toggleInlineMark, toggleLinePrefix, undo, shiftListIndent } from "@plainva/ui";
+import { answerEditorPathProbe, noteEmbedPreview, resolveNoteEmbed, registerCommentEditor, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, applySelectionFormat, ANCHOR_JUMP_EVENT, consumePendingAnchorJump, requestAnchorJump, resolveAnchor, type AnchorFrameHint, type AnchorHighlight, baseEmbedText, createInlineBase, folderOf, resolveOpenAction, planPaste, importAttachment, errorText, useStableHandler, applyBlockAction, type BlockAction, type BlockTarget, buildMarkdownTable, buildNoteEmbedCoreExtension, buildWikiTargetSet, embedTargetKindOf, isEditorInteractive, mountFileEmbedCard, Button, Chip, consumePendingSearchJump, consumePendingTemplateCaret, templateInsertInEditor, createEditorSession, cycleHeading, deleteColumn, deleteRow, DockedToolbar, type EditorSession, type EditorSessionDeps, resolveSearchJump, getPlatformServices, ICON, IconButton, insertColumn, jumpToLineTop, selectAndCenter, insertRow, insertWikiLink, markdownToPlainText, openFindPanel, openSlashMenu, parseMarkdownTable, performBlockMove, planTableInsertion, redo, serializeTable, setColumnAlign, setWikiResolver, type TemplateItem, TextInput, toggleInlineMark, toggleLinePrefix, undo, shiftListIndent } from "@plainva/ui";
 import { Camera, MediaTypeSelection } from "@capacitor/camera";
 import { selectNoteFragment, commentActionController, CommentActionNotStartedError, noteBodyOf, writeParkedSuggestion, clearParkedSuggestion } from "@plainva/core";
 import { buildCommentAnchor, createWorkspaceObjectId, mintAnchorMarkerId, MAX_ANCHOR_QUOTE_BYTES } from "@plainva/core/workspace";
 import { EMBED_ROWS, scopedEmbedRows } from "./services/baseOps";
 import { ColorPickSheet } from "./components/ColorPickSheet";
 import { TableMenuSheet, type TableMenuAction } from "./components/TableMenuSheet";
+import { ReaderSelectionDock } from "./components/ReaderSelectionDock";
 import { TemplatePickSheet } from "./components/TemplatePickSheet";
 import {
   editorDiskText,
@@ -71,7 +75,7 @@ import { phoneTemplateVault } from "./services/templateVault";
 import { availablePhotoPath, cameraErrorMessage, isCameraCancellation, mediaResultBytes } from "./services/photoCapture";
 import { pickDeviceFiles } from "./services/pickFiles";
 import { editedNoteProperties, recallScrollTop, rememberScrollTop, withNoteColor, withNoteIcon } from "@plainva/ui";
-import { readDrawnSelection, readerCopyText, readSelectionVerbs, selectAll, SelectionToolbarSurface, type DrawnSelection, type SelectionToolbarPosition } from "@plainva/ui";
+import { readDrawnSelection, readerCopyText, readSelectionVerbs, selectAll, type DrawnSelection, type SelectionToolbarPosition } from "@plainva/ui";
 import { flushDraftOf } from "./services/draftJournal";
 import { deferredPart } from "./lib/deferredParts";
 
@@ -231,7 +235,7 @@ export function EditorHost({
   // holds (it then reports where), or over one in drawn content; the second
   // has no source range, so only the clipboard verbs.
   const sourceSelection = !!selectionRange && !!selectionAt;
-  const readBarAt = sourceSelection ? selectionAt : drawnSelection?.position ?? null;
+  const readBarShown = sourceSelection || !!drawnSelection;
   const [finding, setFinding] = useState(false);
   useEffect(() => {
     onFindPanelChange?.(finding);
@@ -1490,14 +1494,15 @@ export function EditorHost({
           }
         }}
       />
-      {/* The formatting toolbar over a selection (S18). It was desktop-only,
-          so on a phone the six most common formats needed the docked toolbar
-          and a second look away from the text. */}
       {/* The native WebView does not always offer a system clipboard callout
           for CodeMirror's read-only selection. Explicit clipboard actions work
           for every note; authoring actions still depend on its rights.
-          preventDefault preserves the selected source range through the tap. */}
-      {!editable && readBarAt && readSelectionVerbs({
+          preventDefault preserves the selected source range through the tap.
+          Over a selection nothing of Plainva floats on the phone (GitHub issue
+          118, Fassung A of 03.12.): the system's own menu stands there, and
+          below it the last lines. The reader's actions dock at the bottom, in
+          the place and shape of the tab bar, while something is selected. */}
+      {!editable && readBarShown && readSelectionVerbs({
         canCopy: true,
         canComment: canComment === true && sourceSelection,
         hasComment: !!onCommentAnchorRequest,
@@ -1505,18 +1510,7 @@ export function EditorHost({
         canEdit: !!onEditAt && sourceSelection,
         hasAi: !!onAskAi && sourceSelection,
       }).length > 0 && (
-        <AreaBoundary area="editor:readSelectionBar" size="quiet"><SelectionToolbarSurface
-          role="toolbar"
-          aria-label={t("contextMenu.label")}
-          data-testid="read-selection-bar"
-          onMouseDown={(e) => e.preventDefault()}
-          onPointerDown={(e) => e.preventDefault()}
-          x={readBarAt.x}
-          y={readBarAt.y}
-          above={readBarAt.above}
-          getAnchor={readBarAt.getAnchor}
-          compactLabels
-        >
+        <AreaBoundary area="editor:readSelectionBar" size="quiet"><ReaderSelectionDock aria-label={t("contextMenu.label")}>
           <button
             type="button"
             className="pv-iconbtn m-selverb"
@@ -1631,34 +1625,7 @@ export function EditorHost({
               <span>{t("ai.selection.menu")}</span>
             </button>
           )}
-        </SelectionToolbarSurface></AreaBoundary>
-      )}
-      {editable && selectionAt && (
-        <AreaBoundary area="editor:selectionToolbar" size="quiet"><SelectionToolbar
-          above={selectionAt.above}
-          getAnchor={selectionAt.getAnchor}
-          onAction={(action) => {
-            const view = sessionRef.current?.view;
-            if (!view) return;
-            applySelectionFormat(view, action, () => toast.info(t("editor.fmtMultilineLink")));
-          }}
-          extra={
-            onAskAi && (
-              <IconButton
-                label={t("ai.selection.menu")}
-                data-testid="selection-ai"
-                onClick={() => {
-                  setSelectionAt(null);
-                  onAskAi();
-                }}
-              >
-                <Sparkles size={ICON.ui} />
-              </IconButton>
-            )
-          }
-          x={selectionAt.x}
-          y={selectionAt.y}
-        /></AreaBoundary>
+        </ReaderSelectionDock></AreaBoundary>
       )}
       {/* What is selected, where the editor reports it (S17). The desktop says
           this in the status bar; the phone has no status bar, and the toolbar
@@ -1704,6 +1671,28 @@ export function EditorHost({
           <button aria-label={t("editor.fmtStrike")} onClick={() => run((v) => toggleInlineMark(v, "~~"))}>
             <Strikethrough size={ICON.head} />
           </button>
+          {/* Over a selection nothing of Plainva floats on the phone (GitHub
+              issue 118, Fassung A of 03.12.): the system's own menu stands
+              there. What the floating bar offered besides these comes into
+              this bar while something is selected. */}
+          {selectionRange && (
+            <>
+              <button aria-label={t("editor.fmtCode")} data-testid="toolbar-code" onClick={() => run((v) => applySelectionFormat(v, "code", () => toast.info(t("editor.fmtMultilineLink"))))}>
+                <CodeIcon size={ICON.head} />
+              </button>
+              <button aria-label={t("editor.fmtHighlight")} data-testid="toolbar-highlight" onClick={() => run((v) => applySelectionFormat(v, "highlight", () => toast.info(t("editor.fmtMultilineLink"))))}>
+                <Highlighter size={ICON.head} />
+              </button>
+              <button aria-label={t("editor.fmtLink")} data-testid="toolbar-link" onClick={() => run((v) => applySelectionFormat(v, "link", () => toast.info(t("editor.fmtMultilineLink"))))}>
+                <LinkIcon size={ICON.head} />
+              </button>
+              {onAskAi && (
+                <button aria-label={t("ai.selection.menu")} data-testid="selection-ai" onClick={() => onAskAi()}>
+                  <Sparkles size={ICON.head} />
+                </button>
+              )}
+            </>
+          )}
           <button aria-label={t("editor.fmtHeading")} onClick={() => run(cycleHeading)}>
             <Heading size={ICON.head} />
           </button>

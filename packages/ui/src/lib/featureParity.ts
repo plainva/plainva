@@ -732,6 +732,23 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-10-29",
   },
   {
+    id: "selection-actions-floating",
+    title: "The actions over a text selection float beside it (formatting while editing; copy, comment, edit while reading)",
+    area: "editor",
+    kind: "decision",
+    desktop: "yes",
+    mobile: null,
+    mobileReason:
+      "A different interaction model for touch (GitHub issue 118, Fassung A " +
+      "decided 2026-12-03): over a selection the phone's own menu stands " +
+      "(Android's text toolbar, the iOS callout) and below it the last lines, " +
+      "so a floating bar covered it or was covered. On the phone the same " +
+      "actions dock at the bottom: in the editing toolbar while something is " +
+      "selected, and in the reader's bar in the place of the tab capsule. " +
+      "Same actions, same results; only where they stand differs.",
+    verified: "2026-12-03",
+  },
+  {
     id: "tag-pill-open-while-editing",
     title: "Opening a tag from its pill while the note is being edited",
     area: "editor",

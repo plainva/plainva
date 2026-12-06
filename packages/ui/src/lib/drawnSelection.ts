@@ -1,5 +1,3 @@
-import type { SelectionToolbarPosition } from "../components/SelectionToolbar";
-
 /**
  * A selection that touches content the editor DRAWS rather than lays out as
  * text (GitHub issue 118, 26.11.): a table cell, an embedded note, a formula,
@@ -16,31 +14,11 @@ import type { SelectionToolbarPosition } from "../components/SelectionToolbar";
  * selected, without the parts only assistive technology reads (F2: a formula
  * carries its MathML twice).
  */
-/**
- * Room below a touch selection for the platform's selection handles: the bar
- * of the reader and of the editor stands below the selection on touch, where
- * the system's own menu (above it) does not lie over it (GitHub issue 118).
- */
-export const SELECTION_HANDLE_CLEARANCE = 28;
-
-/**
- * Room above a touch selection for the platform's menu (Android's text
- * toolbar, about 48 dp, the iOS callout). Where there is no room below, the
- * touch bar stands above that menu, not on it (review of 02.12., G2: at the
- * bottom of the screen the bar went back above the selection, where the
- * system's menu lies).
- */
-export const SELECTION_MENU_CLEARANCE = 56;
-
-/** The anchor of a touch bar: the bottom past the selection handles, the top past the system's menu. */
-export function touchSelectionAnchor(box: { left: number; top: number; bottom: number }) {
-  return { left: box.left, top: box.top - SELECTION_MENU_CLEARANCE, bottom: box.bottom + SELECTION_HANDLE_CLEARANCE };
-}
-
 export interface DrawnSelection {
   /** The text shown selected, read when it is needed (copying), not on every change. */
   readText: () => string;
-  position: SelectionToolbarPosition;
+  /** The selected range, as it stood when it was read. */
+  range: Range;
 }
 
 /** Subtrees that are in the page for assistive technology only, never shown. */
@@ -107,43 +85,18 @@ export function readerCopyText(a: { drawn: DrawnSelection | null; barOverSource:
   return a.sourceText;
 }
 
-/** The box of a selection: from its first line to its last. */
-function selectionBox(selection: Selection): { left: number; top: number; bottom: number } | null {
-  if (selection.rangeCount === 0) return null;
-  const range = selection.getRangeAt(0);
-  const lines = range.getClientRects();
-  const whole = range.getBoundingClientRect();
-  const first = lines[0] ?? whole, last = lines[lines.length - 1] ?? whole;
-  if (whole.width === 0 && whole.height === 0) return null;
-  return { left: first.left, top: first.top, bottom: Math.max(last.bottom, first.bottom) };
-}
-
 export function readDrawnSelection(content: HTMLElement, selection: Selection | null = content.ownerDocument.getSelection()): DrawnSelection | null {
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const { anchorNode, focusNode } = selection;
   if (!anchorNode || !focusNode || !content.contains(anchorNode) || !content.contains(focusNode)) return null;
   if (!insideWidget(content, anchorNode) && !insideWidget(content, focusNode)) return null;
   if (!selection.toString().trim()) return null;
-  const box = selectionBox(selection);
-  if (!box) return null;
-  const first = touchSelectionAnchor(box);
   const range = selection.getRangeAt(0).cloneRange();
-  return {
-    readText: () => visibleRangeText(range, content),
-    // Below the selection, as every touch bar (see touchSelectionAnchor).
-    position: {
-      x: first.left,
-      y: first.bottom + 8,
-      above: false,
-      getAnchor: () => {
-        const live = content.ownerDocument.getSelection();
-        if (!live || live.isCollapsed || !live.anchorNode || !content.contains(live.anchorNode)) return null;
-        const current = selectionBox(live);
-        return current ? touchSelectionAnchor(current) : null;
-      },
-    },
-  };
+  return { range, readText: () => visibleRangeText(range, content) };
 }
+
+const sameRange = (a: Range, b: Range) =>
+  a.startContainer === b.startContainer && a.startOffset === b.startOffset && a.endContainer === b.endContainer && a.endOffset === b.endOffset;
 
 /**
  * Follows the drawn selection of an editor's content: on every selection
@@ -155,11 +108,16 @@ export function readDrawnSelection(content: HTMLElement, selection: Selection | 
 export function watchDrawnSelection(getContent: () => HTMLElement | null, onChange: (selection: DrawnSelection | null) => void, doc: Document = document): { refresh: () => void; stop: () => void } {
   let frame = 0;
   let stopped = false;
+  let last: DrawnSelection | null = null;
   const read = () => {
     frame = 0;
     if (stopped) return;
     const content = getContent();
-    onChange(content ? readDrawnSelection(content) : null);
+    const next = content ? readDrawnSelection(content) : null;
+    // Reported when it changes, not on every update of the view.
+    if (next === last || next && last && sameRange(next.range, last.range)) return;
+    last = next;
+    onChange(next);
   };
   const refresh = () => { if (!frame && !stopped) frame = requestAnimationFrame(read); };
   doc.addEventListener("selectionchange", refresh);

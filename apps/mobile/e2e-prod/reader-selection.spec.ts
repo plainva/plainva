@@ -39,40 +39,30 @@ for (const language of ["en", "de"]) test(`reader clipboard actions copy a long 
     await expect(page.getByTestId("read-selection-edit")).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("Zielwort");
     expect(await editor.evaluate(el => !el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })))).toBe(true);
+    // Over a selection nothing of Plainva floats on the phone (issue 118,
+    // Fassung A): the reader's actions dock at the bottom of the screen. This
+    // replaces the checks of the floating bar (anchored to the scrolling
+    // selection, inside an offset visual viewport, compact labels).
     const toolbar = page.getByTestId("read-selection-bar");
-    expect(await toolbar.evaluate(el => {
+    const docked = () => toolbar.evaluate(el => {
       const box = el.getBoundingClientRect();
-      return box.x >= 0 && box.right <= innerWidth && box.y >= 0 && box.bottom <= innerHeight
-        && el.scrollWidth <= el.clientWidth
-        && [...el.querySelectorAll("button")].every(button => {
-          const rect = button.getBoundingClientRect();
-          return rect.x >= box.x && rect.right <= box.right && button.scrollHeight <= button.clientHeight;
-        });
-    })).toBe(true);
-    // The selection remains anchored while its real editor scroller moves.
+      return box.x >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && box.bottom >= innerHeight - 120;
+    });
+    expect(await docked()).toBe(true);
+    expect(await page.locator(".pv-seltoolbar").count(), "nothing floats over the selection").toBe(0);
+    // Every verb is reachable: the row scrolls sideways where the words do not fit.
+    expect(await toolbar.evaluate(el => [...el.querySelectorAll("button")].every(button => {
+      button.scrollIntoView({ inline: "nearest", block: "nearest" });
+      const rect = button.getBoundingClientRect(), box = el.getBoundingClientRect();
+      return rect.left >= box.left - 1 && rect.right <= box.right + 1 && rect.width > 0;
+    }))).toBe(true);
+    // The note scrolls under it; the bar stays docked, the selection stays.
     const initialTop = (await toolbar.boundingBox())!.y;
     const scroller = page.locator(".m-editor .cm-scroller");
     await scroller.evaluate(el => { el.scrollTop = 24; });
-    await expect.poll(async () => Math.round((await toolbar.boundingBox())!.y)).toBe(Math.round(initialTop - 24));
     await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("Zielwort");
-    // Model an offset visual viewport; this is browser geometry, not a native
-    // keyboard or pinch-zoom claim. Every verb must still be reachable.
-    await page.evaluate(() => {
-      const original = window.visualViewport;
-      (window as Window & { restoreViewport?: () => void }).restoreViewport = () => Object.defineProperty(window, "visualViewport", { configurable: true, value: original });
-      Object.defineProperty(window, "visualViewport", { configurable: true,
-        value: Object.assign(new EventTarget(), { offsetLeft: 25, offsetTop: 35, width: 250, height: 480 }) });
-      window.dispatchEvent(new Event("resize"));
-    });
-    await expect.poll(() => toolbar.evaluate(el => {
-      const box = el.getBoundingClientRect(), viewport = window.visualViewport!;
-      return box.left >= viewport.offsetLeft + 8 && box.right <= viewport.offsetLeft + viewport.width - 8
-        && box.top >= viewport.offsetTop + 8 && box.bottom <= viewport.offsetTop + viewport.height - 8;
-    })).toBe(true);
-    await expect(toolbar).toHaveAttribute("data-compact", "");
-    await page.evaluate(() => { (window as Window & { restoreViewport?: () => void }).restoreViewport?.(); window.dispatchEvent(new Event("resize")); });
+    expect(Math.round((await toolbar.boundingBox())!.y)).toBe(Math.round(initialTop));
     await scroller.evaluate(el => { el.scrollTop = 0; });
-    await expect.poll(async () => Math.round((await toolbar.boundingBox())!.y)).toBe(Math.round(initialTop));
     await page.getByTestId("read-selection-copy").click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Zielwort");
     // The document exceeds CodeMirror's mounted viewport. The toolbar must

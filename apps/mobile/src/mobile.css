@@ -5095,8 +5095,30 @@ textarea {
   font-size: var(--text-ui);
   font-weight: 500;
 }
-.pv-seltoolbar[data-compact] .m-selverb { width: var(--touch-sm); padding: 0; justify-content: center; }
-.pv-seltoolbar[data-compact] .m-selverb > span { display: none; }
+/* The reader's selection actions dock at the bottom while something is
+   selected (GitHub issue 118, Fassung A of 03.12.): the shape and place of
+   the tab capsule, so nothing of Plainva floats over a selection, where the
+   system's own menu stands. The row scrolls sideways when the words do not
+   fit. The pencil steps aside meanwhile; "Edit" is in the row. */
+.m-read-dock {
+  position: fixed;
+  left: var(--m-bar-inset);
+  right: var(--m-bar-inset);
+  bottom: calc(var(--m-bar-inset) + env(safe-area-inset-bottom));
+  z-index: var(--z-m-bar);
+  padding: var(--space-2);
+  border-radius: var(--radius-xl);
+  /* Opaque, unlike the tab capsule's glass: these are words to read, and the
+     note's text under them must not show through. */
+  background: var(--surface-container);
+  border: 1px solid var(--border-color-light);
+  box-shadow: var(--shadow-2);
+}
+.m-read-dock .m-selverb { flex: 0 0 auto; white-space: nowrap; }
+.m-page--note:has(.m-read-dock) .m-note-pencil {
+  opacity: 0;
+  pointer-events: none;
+}
 
 /* The period between the calendar's arrows is a BUTTON (plan Kalender
    2026-09-10, P3; between the arrows since the feedback of 2026-10-29): a

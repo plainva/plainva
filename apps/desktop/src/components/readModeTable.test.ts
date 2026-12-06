@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 
 import type { i18n as I18nInstance } from "i18next";
-import { buildNoteEmbedCoreExtension, createEditorSession, readDrawnSelection, SELECTION_HANDLE_CLEARANCE, SELECTION_MENU_CLEARANCE, type EditorSessionDeps } from "@plainva/ui";
+import { buildNoteEmbedCoreExtension, createEditorSession, readDrawnSelection, type EditorSessionDeps } from "@plainva/ui";
 import { forceFullParse } from "../test-parse";
 import "@plainva/ui/i18n";
 
@@ -201,9 +201,6 @@ describe("a selection in drawn content in read mode", () => {
       expect(s.view.state.selection.main.empty).toBe(true);
       const drawn = readDrawnSelection(s.view.contentDOM);
       expect(drawn?.readText()).toBe("1");
-      // Below the selection, past its handles: the system's menu stands above.
-      expect(drawn?.position.above).toBe(false);
-      expect(drawn?.position.getAnchor?.()).toEqual({ left: 10, top: 120 - SELECTION_MENU_CLEARANCE, bottom: 140 + SELECTION_HANDLE_CLEARANCE });
 
       const embedded = [...s.view.contentDOM.querySelectorAll("*")].find((el) => el.childNodes.length === 1 && el.textContent === "embedded")!;
       select(embedded.firstChild!, 0, 5);
