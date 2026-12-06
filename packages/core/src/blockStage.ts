@@ -113,9 +113,9 @@ export interface NoteBlocks {
 }
 
 /** Of every window, what its reading may hold at first (an estimate in bytes, `lineCost`); each regrowth doubles it. */
-const WINDOW_COST = 4_000_000;
+const WINDOW_COST = 512_000;
 /** The lines a window reads at first. */
-const WINDOW_LINES = 1_000;
+const WINDOW_LINES = 128;
 /**
  * The most a window's reading may hold (the estimate, `lineCost`) at the
  * phone's budget: 32 MB of its 128 MB. The budget scales it with the note's
