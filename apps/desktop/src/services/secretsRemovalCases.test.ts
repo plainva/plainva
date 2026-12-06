@@ -2856,3 +2856,92 @@ describe("the search block \"repaired away and back while a device is away\" wit
     }, 120_000);
   }
 });
+
+describe("an account connected anew under a name another account left with a repair, with a fixed seed (twelfth round)", () => {
+  const prng = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const planOf = (seed: number) => {
+    const r = prng(seed);
+    const pick = <T,>(xs: T[]) => xs[Math.floor(r() * xs.length)];
+    const count = r() < 0.5 ? 1 : 2;
+    const others = Array.from({ length: count }, () => pick<Kind>(["new", "v090", "v090", "v087"]));
+    const n = count + 2;
+    return {
+      kind: r() < 0.5 ? undefined : ("mail" as const), others, lag: others.map(() => r() < 0.4), typist: Math.floor(r() * n),
+      removeX: r() < 0.6, remover: Math.floor(r() * n), connector: Math.floor(r() * n), connectorTypes: r() < 0.7,
+      second: r() < 0.6 ? Math.floor(r() * n) : -1, secondEarly: r() < 0.5, xTypesAfter: r() < 0.3 ? Math.floor(r() * n) : -1,
+      backOnto: r() < 0.6, backer: Math.floor(r() * n), backTypes: r() < 0.7, backAgain: r() < 0.6,
+    };
+  };
+  const play = async (plan: ReturnType<typeof planOf>, onMain: boolean) => {
+    remote = null; clock = 0;
+    const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+    const X: Row = { id: "x", user: "hugo@example.test", kind: plan.kind, at: "a" };
+    const Y: Row = { id: "y", user: "hugo@example.test", kind: plan.kind, at: "a" };
+    const rep = device("R", k("new"), [X, K(plan.kind)], 0, "on");
+    const others = plan.others.map((old, i) => device(`O${i}`, k(old), [X, K(plan.kind)], 0, "on"));
+    const dev = device("D", k("new"), [X, K(plan.kind)], 0, "on");
+    const fleet = [rep, ...others, dev];
+    const inStep = [rep, ...others.filter((_, i) => !plan.lag[i]), dev];
+    const lagging = others.filter((_, i) => plan.lag[i]);
+    const last = new Map<Device, string>();
+    const lastX = new Map<Device, string>();
+    let n = 0;
+    const type = (d: Device, row: string) => { const p = `${row.toUpperCase()}${++n}`; typeInto(d, row, p); if (row === "y") last.set(d, p); };
+    type(fleet[plan.typist], "x"); typeInto(rep, "k", "K");
+    await rr(fleet, 3);
+    repairAll(inStep, "x", "b"); await rr(inStep, 1);
+    const remover = inStep[plan.remover % inStep.length];
+    if (plan.removeX) {
+      await removeOnPurpose(remover, "x");
+      for (const d of inStep) if (d !== remover) await leftByProfile(d, "x");
+      await rr(inStep, 1);
+    }
+    const connector = inStep[plan.connector % inStep.length];
+    for (const d of inStep) d.rows.push({ ...Y });
+    if (plan.connectorTypes) type(connector, "y");
+    const second = plan.second >= 0 ? inStep[plan.second % inStep.length] : null;
+    if (second && plan.secondEarly) type(second, "y");
+    await round(connector);
+    await rr(inStep, 1);
+    if (second && !plan.secondEarly) { type(second, "y"); await rr(inStep, 1); }
+    if (plan.xTypesAfter >= 0 && !plan.removeX) { type(inStep[plan.xTypesAfter % inStep.length], "x"); await rr(inStep, 1); }
+    if (plan.backOnto && !plan.removeX) {
+      // A device removes the account connected anew and repairs the first one back onto its name.
+      const backer = inStep[plan.backer % inStep.length];
+      await removeOnPurpose(backer, "y");
+      for (const d of inStep) if (d !== backer) await leftByProfile(d, "y");
+      repairAll(inStep, "x", "a");
+      if (plan.backTypes) { const p = `X${++n}`; typeInto(backer, "x", p); lastX.set(backer, p); }
+      await rr(inStep, 1);
+      if (plan.backAgain) { const p = `X${++n}`; typeInto(backer, "x", p); lastX.set(backer, p); await rr(inStep, 1); }
+    }
+    for (const d of lagging) { repairAll([d], "x", "b"); if (plan.removeX) removedByProfile(d, "x"); d.rows.push({ ...Y }); }
+    await rr(lagging, 1);
+    if (plan.backOnto && !plan.removeX) { for (const d of lagging) { removedByProfile(d, "y"); repairAll([d], "x", "a"); } await rr(lagging, 1); }
+    await rr(fleet, 6);
+    return fleet.flatMap((d) => [{ slot: slotOf(d, "y"), typed: last.get(d) }, { slot: slotOf(d, "x"), typed: lastX.get(d) }]);
+  };
+  // A second account of the same user is connected under the name the first one left; on `main` the
+  // name holds the tombstone of that absence, so a password typed into it is typed here. Some scenarios
+  // remove it again and repair the first account back onto the name, typing there.
+  it("scenarios 1–300: no device ends with an older password than it typed last where main keeps that one", async () => {
+    const worse: string[] = [];
+    const num = (x: string) => (/^[XY](\d+)$/.test(x) ? Number(x.slice(1)) : -1);
+    for (let seed = 1; seed <= 300; seed++) {
+      const plan = planOf(seed);
+      const here = await play(plan, false);
+      const onMain = await play(plan, true);
+      here.forEach((h, i) => {
+        // The account removed again is not compared: a device on 0.9.0 keeps a mailbox's slot the profile took away.
+        if (i % 2 === 0 && plan.backOnto && !plan.removeX) return;
+        if (h.typed && onMain[i].slot === h.typed && h.slot !== h.typed && num(h.slot) < num(h.typed)) worse.push(`seed ${seed} slot ${i}: ${h.slot} where main keeps ${h.typed} (${JSON.stringify(plan)})`);
+      });
+    }
+    expect(worse).toEqual([]);
+  }, 120_000);
+});

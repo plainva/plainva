@@ -376,7 +376,13 @@ that repaired types afterwards", search seeds 603901 and 600816):
   the floor is that revision and the next password typed here goes above it.
 - A slot listed again under a name it left with a repair without a carry
   (another account of that user holds the name it came from, or the account
-  was added there anew) gets the same floor (`relistRepairedNames`).
+  was added there anew) gets the same floor (`relistRepairedNames`). An
+  account connected anew there (its slot noted under no name yet) also loses
+  the mark of having received under that name: on `main` the record there is
+  this device's own tombstone of the absence, so a password typed into it is
+  typed here, not over one received (twelfth round, search seeds 109582 and
+  503018; fixed block "an account connected anew under a name another account
+  left with a repair" in `secretsRemovalCases.test.ts`).
 - No tombstone is written and nothing is taken from another device; a password
   sent unchanged above a tombstone of another device keeps the rule of
   "Above a tombstone of another device" (one above that tombstone, with that

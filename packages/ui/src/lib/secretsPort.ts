@@ -1072,6 +1072,15 @@ async function relistRepairedNames(meta: SecretsPortMeta, candidates: readonly L
     const unchanged = !!record && !record.tombstone && !!candidate.secret && record.hash === (await pairMark(mark, candidate.binding, candidate.secret));
     const floor = unchanged ? rev + 1 : rev;
     if (floor > (meta.floors?.[id] ?? 0)) meta.floors = { ...(meta.floors ?? {}), [id]: floor };
+    // An account connected anew under the name (no name noted for its slot yet): on `main` the
+    // record there is this device's own tombstone of the absence, so a password typed into it
+    // is typed here, not over one received; the mark of the password that left goes (twelfth
+    // round, search seeds 109582 and 503018: typed into an account connected anew, it followed
+    // an older password sent again).
+    if (meta.slotNames?.[candidate.slot] === undefined && meta.imported[id]) {
+      delete meta.imported[id];
+      if (meta.carriedReceived?.[id] !== undefined) delete meta.carriedReceived[id];
+    }
     delete meta.repairRevs![id];
   }
   if (meta.repairRevs && Object.keys(meta.repairRevs).length === 0) delete meta.repairRevs;
