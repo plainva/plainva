@@ -1,6 +1,6 @@
 # L'application mobile
 
-Dernière mise à jour : 2026-12-01
+Dernière mise à jour : 2026-12-06
 
 Plainva est aussi disponible sous forme d'application pour Android et iOS. Elle fonctionne sur les mêmes fichiers Markdown, le même format **OKF** et le même moteur de synchronisation que l'application de bureau — votre vault reste identique dans les deux mondes.
 
@@ -31,7 +31,7 @@ C’est une version préliminaire : garde une sauvegarde de ton vault et dis-moi
 
 Les notes s'ouvrent **rendues et en lecture seule** (une note que vous venez de créer s'ouvre tout de suite en **Mode édition**) ; le crayon en haut à droite bascule en mode d'édition (avec une barre d'outils au-dessus du clavier : mise en forme, listes, lien wiki, commandes slash, insertion de photo). Les inclusions À l'extrémité droite de la barre d'outils, **Masquer le clavier** range le clavier sans quitter l'édition ; le même bouton, devenu **Afficher le clavier**, le ramène à l'endroit où vous étiez. Quand le curseur est dans une liste ou une liste de cases à cocher, **Diminuer le retrait** et **Augmenter le retrait** apparaissent juste après **+**. `![[Note]]` apparaissent sous forme de cartes d'aperçu à toucher.
 
-Maintiens un mot appuyé pour sélectionner du texte. La barre de sélection propose **Copier** et **Tout sélectionner**, y compris pour copier le texte intégral d’une longue note. Les propriétés YAML masquées et les marques de formatage Markdown ne sont pas copiées. **Modifier** passe à l’écriture au passage sélectionné si tu peux modifier la note.
+Maintiens un mot appuyé pour sélectionner du texte. La barre de sélection en bas de l’écran propose **Copier** et **Tout sélectionner**, y compris pour copier le texte intégral d’une longue note. Les propriétés YAML masquées et les marques de formatage Markdown ne sont pas copiées. **Modifier** passe à l’écriture au passage sélectionné si tu peux modifier la note.
 
 **La palette de commandes** est le champ de recherche : touchez la loupe et saisissez `>` ; à la place des notes s'affichent des commandes, dont l'import, une sauvegarde, la reconstruction de l'index et les commentaires ouverts. Depuis une note ouverte, le menu **⋮** propose **Commandes** ; la palette liste alors aussi ce qui agit sur cette note : renommer, historique des versions, source Markdown, modèles et envoi par e-mail.
 
@@ -314,7 +314,7 @@ L’icône sélectionnée garde une marge dans la barre compacte. Les zones tact
 
 ## Espace de lecture et images
 
-Dans **Éditeur et notes**, vous pouvez désactiver **Masquer les barres pendant le défilement**. Par défaut, l’en-tête et le crayon se retirent en descendant. Ils reviennent en remontant, au début de la note, lors d’une sélection, d’une commande ouverte, du clavier ou d’un avis de conflit. La zone de défilement garde sa taille et le réglage de mouvement est respecté. Le rail de la tablette reste visible ; le bureau propose le mode concentration. Le réglage s'applique aussi à la barre de navigation et à **+** sur les listes. Quand vous écrivez avec le clavier affiché, l'en-tête laisse la place au texte ; un glissement vers le bas dans le texte ou **Masquer le clavier** le fait revenir.
+Dans **Éditeur et notes**, vous pouvez désactiver **Masquer les barres pendant le défilement**. Par défaut, l’en-tête et le crayon se retirent en descendant. Ils reviennent en remontant, au début de la note, lors d’une commande ouverte, du clavier ou d’un avis de conflit ; tant que du texte est sélectionné, l’en-tête revient et le crayon cède la place à la barre de sélection. La zone de défilement garde sa taille et le réglage de mouvement est respecté. Le rail de la tablette reste visible ; le bureau propose le mode concentration. Le réglage s'applique aussi à la barre de navigation et à **+** sur les listes. Quand vous écrivez avec le clavier affiché, l'en-tête laisse la place au texte ; un glissement vers le bas dans le texte ou **Masquer le clavier** le fait revenir.
 
 La **Vérification orthographique**, dans la même zone, est désactivée par défaut. Activée, votre clavier et votre système vérifient avec leurs propres langues les notes, les cellules de tableau, les e-mails, les commentaires, les entrées du journal et les tâches ; le code, les clés et les mots de passe, jamais. Le réglage appartient à cet appareil.
 

@@ -1,6 +1,6 @@
 # Asystent AI (Beta)
 
-Stan na: 2026-11-27
+Stan na: 2026-12-06
 
 Plainva potrafi odpowiadać na pytania o notatki za pomocą wybranego modelu AI. Czyta vault, przywołuje notatki, z których korzystała, otwiera notatki oraz widoki i proponuje zmiany — jako propozycje w notatce, jako szkice czegoś nowego albo jako plan, który potwierdzasz. Sama zmienia notatkę tylko tam, gdzie na to pozwolisz (**Zastosuj od razu**). Asystent jest **eksperymentalny** i wyłączony, dopóki nie zostanie włączony, osobno na każdym urządzeniu.
 
@@ -118,7 +118,7 @@ Dzięki **Streszczenia z modelem lokalnym** (w **Ustawienia → AI**, na karcie 
 Zaznacz tekst w notatce, a AI zajmie się tylko tym fragmentem.
 
 - **Desktop:** podczas edycji **AI** na pasku zaznaczenia oferuje **Jako propozycja** — **Przepisz**, **Skróć**, **Przetłumacz…**, **Zrób z tego zadania** — oraz **Zapytaj w rozmowie** — **Wyjaśnij** i **Pytanie o zaznaczenie…** (**Ctrl+J**, ⌘J w macOS).
-- **Telefon:** **AI** na pasku nad zaznaczeniem — podczas czytania i podczas edycji — otwiera arkusz AI.
+- **Telefon:** dopóki tekst jest zaznaczony, **AI** na pasku u dołu ekranu — pasku edycji podczas pisania, pasku czytania podczas czytania — otwiera arkusz AI.
 - **W każdej rozmowie:** dopóki w otwartej notatce zaznaczony jest tekst, wiersz **Z zaznaczeniem** nad polem wpisywania oferuje te same akcje, z wyjątkiem **Pytanie o zaznaczenie…** — to jest to, co wpisujesz w polu.
 
 Akcja propozycji wysyła zaznaczony fragment wraz z nazwą i ścieżką jego notatki — nie resztę notatki, nie przypięte notatki, nie pamięć, bez narzędzi — i pyta z tym samym przeglądem co pytanie. Odpowiedź wraca do notatki jako runda propozycji, tak jak runda od człowieka: w sekcji **Propozycje** akceptujesz lub odrzucasz każdą zmianę albo całą rundę, a wcześniej w notatce nic się nie zmienia. Wiersz autora rundy brzmi **Plainva AI · ⟨model⟩**, dzięki czemu widać, który fragment napisała AI. **Zrób z tego zadania** dodaje zadania pod fragmentem, zamiast go zastępować. Każda akcja zachowuje swoją rozmowę w historii.

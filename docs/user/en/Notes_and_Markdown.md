@@ -1,6 +1,6 @@
 # Notes & Markdown
 
-Last updated: 2026-11-18
+Last updated: 2026-12-06
 
 Every note in Plainva is an ordinary Markdown file (`.md`). This page explains how to write comfortably and what actually ends up in the file — because that is exactly what makes your notes portable: any text editor, Obsidian, or a git diff can read them.
 
@@ -246,7 +246,7 @@ A list item folds only after a completed tap or click on its bullet. Dragging, s
 
 ## Selection toolbars stay in view
 
-The formatting toolbar follows your selection while scrolling and stays inset from the screen edges. When space is limited it moves to the other side of the selection or wraps its buttons. In mobile read mode, long action labels become icons with accessible names when needed; Copy, Select all and available editing or comment actions remain reachable.
+On the desktop the formatting toolbar follows your selection while scrolling and stays inset from the screen edges; when space is limited it moves to the other side of the selection or wraps its buttons. On the phone nothing floats over a selection, where the system's own menu appears: while you write, **Inline code**, **Highlight** and **Link** join the editing toolbar as long as text is selected; while you read, **Copy**, **Select all** and the available editing, comment and AI actions sit in a bar at the bottom of the screen, which scrolls sideways when they do not fit.
 
 ## Complete property names and values
 

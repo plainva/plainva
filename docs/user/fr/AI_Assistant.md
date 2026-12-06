@@ -1,6 +1,6 @@
 # Assistant IA (Bêta)
 
-Dernière mise à jour : 2026-11-27
+Dernière mise à jour : 2026-12-06
 
 Plainva peut répondre à des questions sur vos notes avec un modèle d'IA de votre choix. Il lit votre vault, cite les notes sur lesquelles il s'appuie, ouvre des notes et des vues pour vous et propose des modifications — sous forme de propositions sur une note, de brouillons pour ce qui est nouveau, ou d'un plan que vous confirmez. Il ne modifie une note lui-même que là où vous l'autorisez (**Appliquer directement**). L'assistant est **expérimental** et désactivé jusqu'à ce que vous l'activiez, séparément sur chaque appareil.
 
@@ -118,7 +118,7 @@ Avec **Résumés avec le modèle local** (dans **Paramètres → IA**, dans la c
 Sélectionnez du texte dans une note : l'IA travaille uniquement sur ce passage.
 
 - **Ordinateur :** pendant l'édition, **IA** dans la barre de sélection propose **Comme proposition** — **Réécrire**, **Raccourcir**, **Traduire…**, **En faire des tâches** — et **Demander dans la conversation** — **Expliquer** et **Question sur la sélection…** (**Ctrl+J**, ⌘J sous macOS).
-- **Téléphone :** **IA** dans la barre au-dessus d'une sélection — en lecture comme en édition — ouvre la feuille IA.
+- **Téléphone :** tant que du texte est sélectionné, **IA** dans la barre en bas de l'écran — la barre d'édition pendant l'écriture, la barre de lecture pendant la lecture — ouvre la feuille IA.
 - **Dans chaque conversation :** tant que du texte est sélectionné dans la note ouverte, la ligne **Avec la sélection** au-dessus de la saisie propose les mêmes actions, sauf **Question sur la sélection…** : c'est ce que vous tapez dans le champ.
 
 Une action de proposition envoie le passage sélectionné avec le nom et le chemin de sa note — ni le reste de la note, ni les notes épinglées, ni la mémoire, ni les outils — et demande avec le même aperçu qu'une question. La réponse revient dans la note sous forme de série de propositions, comme celle d'une personne : sous **Propositions**, vous acceptez ou refusez chaque modification ou toute la série, et rien ne change dans la note avant. La ligne d'auteur de la série indique **Plainva IA · ⟨modèle⟩**, pour qu'on voie toujours quel passage une IA a écrit. **En faire des tâches** ajoute les tâches sous le passage au lieu de le remplacer. Chaque action garde sa conversation dans l'historique.

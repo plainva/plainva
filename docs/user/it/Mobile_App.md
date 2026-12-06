@@ -1,6 +1,6 @@
 # L'app mobile
 
-Ultimo aggiornamento: 2026-12-01
+Ultimo aggiornamento: 2026-12-06
 
 Plainva è disponibile anche come app per Android e iOS. Funziona con gli stessi file Markdown, lo stesso formato **OKF** e lo stesso motore di sincronizzazione dell'app desktop — il tuo vault resta identico in entrambi i mondi.
 
@@ -31,7 +31,7 @@ L’app mobile è in **test aperto** su Google Play. Su **Android** si entra dir
 
 Le note si aprono **renderizzate e in sola lettura** (una nota appena creata si apre subito in **Vista di modifica**); la penna in alto a destra passa alla modifica (con una barra degli strumenti sopra la tastiera: formattazione, elenchi, wiki-link, comandi slash, inserisci foto). Gli incorporamenti All'estremità destra della barra degli strumenti, **Nascondi tastiera** nasconde la tastiera senza uscire dalla modifica; lo stesso pulsante, ora **Mostra tastiera**, la riporta dove eri. Se il cursore è in un elenco o in una lista di caselle, **Riduci rientro** e **Aumenta rientro** compaiono subito dopo **+**. `![[Nota]]` appaiono come schede di anteprima toccabili.
 
-Tieni premuta una parola per selezionare il testo. La barra di selezione offre **Copia** e **Seleziona tutto**, anche per copiare l’intero testo di una nota lunga. Le proprietà YAML nascoste e i marcatori di formattazione Markdown non vengono copiati. **Modifica** passa alla scrittura nel punto selezionato se puoi modificare la nota.
+Tieni premuta una parola per selezionare il testo. La barra di selezione in fondo allo schermo offre **Copia** e **Seleziona tutto**, anche per copiare l’intero testo di una nota lunga. Le proprietà YAML nascoste e i marcatori di formattazione Markdown non vengono copiati. **Modifica** passa alla scrittura nel punto selezionato se puoi modificare la nota.
 
 **La palette dei comandi** è il campo di ricerca: tocca la lente e digita `>`; al posto delle note compaiono i comandi, tra cui l'importazione, un backup, la ricostruzione dell'indice e i commenti aperti. Da una nota aperta, il menu **⋮** ha **Comandi**; la palette elenca allora anche ciò che agisce su quella nota: rinomina, cronologia delle versioni, sorgente Markdown, modelli e invio via e-mail.
 
@@ -314,7 +314,7 @@ L’icona selezionata mantiene il margine nella barra compatta. Le aree di tocco
 
 ## Spazio di lettura e immagini
 
-In **Editor e note** puoi disattivare **Nascondi le barre durante lo scorrimento**. Per impostazione predefinita, intestazione e matita si nascondono scorrendo in basso. Tornano scorrendo in alto, all’inizio della nota, selezionando testo, aprendo controlli o tastiera, o con un avviso di conflitto. L’area scorrevole mantiene le dimensioni e rispetta la preferenza di movimento. La barra del tablet resta visibile; sul desktop usa la modalità concentrazione. L'impostazione vale anche per la barra di navigazione e per **+** negli elenchi. Mentre scrivi con la tastiera aperta, l'intestazione lascia spazio al testo; uno scorrimento verso il basso nel testo o **Nascondi tastiera** la riporta.
+In **Editor e note** puoi disattivare **Nascondi le barre durante lo scorrimento**. Per impostazione predefinita, intestazione e matita si nascondono scorrendo in basso. Tornano scorrendo in alto, all’inizio della nota, aprendo controlli o tastiera, o con un avviso di conflitto; finché c’è testo selezionato, l’intestazione torna e la matita lascia il posto alla barra di selezione. L’area scorrevole mantiene le dimensioni e rispetta la preferenza di movimento. La barra del tablet resta visibile; sul desktop usa la modalità concentrazione. L'impostazione vale anche per la barra di navigazione e per **+** negli elenchi. Mentre scrivi con la tastiera aperta, l'intestazione lascia spazio al testo; uno scorrimento verso il basso nel testo o **Nascondi tastiera** la riporta.
 
 Il **Controllo ortografico**, nella stessa area, è disattivato per impostazione predefinita. Una volta attivo, la tua tastiera e il tuo sistema controllano con le proprie lingue note, celle di tabella, e-mail, commenti, voci del diario e attività; codice, chiavi e password mai. L'impostazione appartiene a questo dispositivo.
 

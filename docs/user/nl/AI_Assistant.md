@@ -1,6 +1,6 @@
 # AI-assistent (Beta)
 
-Laatst bijgewerkt: 2026-11-27
+Laatst bijgewerkt: 2026-12-06
 
 Plainva kan vragen over je notities beantwoorden met een AI-model van jouw keuze. Het leest je vault, noemt de notities waarop het zich baseert, opent notities en weergaven voor je en stelt wijzigingen voor — als voorstellen bij een notitie, als concepten voor iets nieuws of als een plan dat jij bevestigt. Een notitie verandert het alleen zelf waar jij dat toestaat (**Direct toepassen**). De assistent is **experimenteel** en staat uit totdat je hem inschakelt, apart op elk apparaat.
 
@@ -118,7 +118,7 @@ Met **Samenvattingen met het lokale model** (onder **Instellingen → AI**, op d
 Selecteer tekst in een notitie, en de AI werkt alleen met die passage.
 
 - **Desktop:** tijdens het bewerken biedt **AI** in de selectiebalk **Als voorstel** — **Herschrijven**, **Inkorten**, **Vertalen…**, **Taken ervan maken** — en **Vragen in het gesprek** — **Uitleggen** en **Vraag over de selectie…** (**Ctrl+J**, ⌘J onder macOS).
-- **Telefoon:** **AI** in de balk boven een selectie — bij lezen en bij bewerken — opent het AI-blad.
+- **Telefoon:** zolang er tekst geselecteerd is, opent **AI** in de balk onderaan het scherm — de bewerkbalk tijdens het schrijven, de leesbalk tijdens het lezen — het AI-blad.
 - **In elk gesprek:** zolang er in de geopende notitie tekst is geselecteerd, biedt de rij **Met de selectie** boven de invoer dezelfde acties, behalve **Vraag over de selectie…** — dat is wat je in het veld typt.
 
 Een voorstelactie verzendt de geselecteerde passage met de naam en het pad van haar notitie — niet de rest van de notitie, geen vastgezette notities, geen geheugen, geen tools — en vraagt met hetzelfde overzicht als een vraag. Het antwoord komt als een ronde voorstellen in de notitie, net als die van een persoon: onder **Voorstellen** accepteer of wijs je elke wijziging of de hele ronde af, en daarvoor verandert er niets in de notitie. De auteursregel van de ronde luidt **Plainva AI · ⟨model⟩**, zodat zichtbaar blijft welke passage een AI schreef. **Taken ervan maken** zet de taken onder de passage in plaats van die te vervangen. Elke actie bewaart haar gesprek in de geschiedenis.

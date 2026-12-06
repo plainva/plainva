@@ -1,6 +1,6 @@
 # Assistente de IA (Beta)
 
-Última revisão: 2026-11-27
+Última revisão: 2026-12-06
 
 O Plainva pode responder perguntas sobre suas notas com um modelo de IA da sua escolha. Ele lê seu vault, cita as notas que usou, abre notas e visualizações para você e propõe alterações — como sugestões em uma nota, como rascunhos de algo novo ou como um plano que você confirma. Ele só muda uma nota sozinho onde você permite (**Aplicar diretamente**). O assistente é **experimental** e fica desligado até você ativá-lo, separadamente em cada dispositivo.
 
@@ -118,7 +118,7 @@ Com **Resumos com o modelo local** (em **Configurações → IA**, no cartão **
 Selecione um texto em uma nota, e a IA trabalha só com esse trecho.
 
 - **Desktop:** enquanto você edita, **IA** na barra de seleção oferece **Como sugestão** — **Reescrever**, **Encurtar**, **Traduzir…**, **Criar tarefas** — e **Perguntar na conversa** — **Explicar** e **Perguntar sobre a seleção…** (**Ctrl+J**, ⌘J no macOS).
-- **Celular:** **IA** na barra acima de uma seleção — ao ler e ao editar — abre a folha de IA.
+- **Celular:** enquanto houver texto selecionado, **IA** na barra da borda inferior — a barra de edição ao escrever, a barra de leitura ao ler — abre a folha de IA.
 - **Em cada conversa:** enquanto houver texto selecionado na nota aberta, a linha **Com a seleção** acima da entrada oferece as mesmas ações, exceto **Perguntar sobre a seleção…** — isso é o que você digita no campo.
 
 Uma ação de sugestão envia o trecho selecionado com o nome e o caminho da nota a que ele pertence — não o resto da nota, nem notas fixadas, nem memória, nem ferramentas — e pergunta com o mesmo resumo de uma pergunta. A resposta volta para a nota como uma rodada de sugestões, como a de uma pessoa: em **Sugestões** você aceita ou recusa cada alteração ou a rodada inteira, e nada muda na nota antes disso. A linha de autor da rodada diz **Plainva IA · ⟨modelo⟩**, para que fique visível qual trecho uma IA escreveu. **Criar tarefas** adiciona as tarefas abaixo do trecho em vez de substituí-lo. Cada ação mantém sua conversa no histórico.

@@ -1,6 +1,6 @@
 # Aplikacja mobilna
 
-Stan na: 2026-12-01
+Stan na: 2026-12-06
 
 Plainva jest też dostępna jako aplikacja na Androida i iOS. Działa na tych samych plikach Markdown, tym samym formacie **OKF** i tym samym mechanizmie synchronizacji co aplikacja desktopowa — Twój sejf pozostaje identyczny w obu światach.
 
@@ -31,7 +31,7 @@ To wczesna wersja: miej kopię zapasową swojego sejfu i daj znać, co nie dzia�
 
 Notatki otwierają się **wyrenderowane i tylko do odczytu** (świeżo utworzona notatka od razu otwiera się w widoku **Widok edycji**); ikona pióra w prawym górnym rogu przełącza na edycję (z paskiem narzędzi nad klawiaturą: formatowanie, listy, link wiki, polecenia slash, wstawianie zdjęcia). Osadzenia Na prawym końcu paska narzędzi **Ukryj klawiaturę** chowa klawiaturę bez kończenia edycji; ten sam przycisk, teraz **Pokaż klawiaturę**, przywraca ją w to samo miejsce. Gdy kursor stoi na liście lub liście zadań, tuż za **+** pojawiają się **Zmniejsz wcięcie** i **Zwiększ wcięcie**. `![[Notatka]]` pojawiają się jako klikalne karty podglądu.
 
-Przytrzymaj słowo, aby zaznaczyć tekst. Pasek zaznaczenia oferuje **Kopiuj** i **Zaznacz wszystko**, także do kopiowania całego tekstu długiej notatki. Ukryte właściwości YAML i znaczniki formatowania Markdown nie są kopiowane. **Edytuj** przełącza do pisania w zaznaczonym miejscu, jeśli masz uprawnienia do edycji notatki.
+Przytrzymaj słowo, aby zaznaczyć tekst. Pasek zaznaczenia u dołu ekranu oferuje **Kopiuj** i **Zaznacz wszystko**, także do kopiowania całego tekstu długiej notatki. Ukryte właściwości YAML i znaczniki formatowania Markdown nie są kopiowane. **Edytuj** przełącza do pisania w zaznaczonym miejscu, jeśli masz uprawnienia do edycji notatki.
 
 **Paleta poleceń** to pole wyszukiwania: dotknij lupy i wpisz `>` — zamiast notatek pojawią się polecenia, między innymi import, kopia zapasowa, przebudowa indeksu i otwarte komentarze. Z otwartej notatki prowadzi tam menu **⋮** z pozycją **Polecenia**; paleta pokazuje wtedy także to, co dotyczy tej notatki: zmianę nazwy, historię wersji, źródło Markdown, szablony i wysyłkę e-mailem.
 
@@ -314,7 +314,7 @@ Wybrana ikona zachowuje odstęp od krawędzi w kompaktowym pasku. Obszary dotyku
 
 ## Miejsce do czytania i obrazy
 
-W **Edytor i notatki** możesz wyłączyć **Ukrywaj paski podczas przewijania**. Domyślnie nagłówek i ołówek chowają się przy przewijaniu w dół. Wracają przy ruchu w górę, na początku notatki, przy zaznaczeniu tekstu, otwartym panelu, klawiaturze lub komunikacie o konflikcie. Obszar przewijania zachowuje rozmiar i respektuje ustawienia ruchu. Pasek tabletu pozostaje widoczny; komputer ma tryb skupienia. Ustawienie obejmuje też pasek nawigacji i **+** na listach. Gdy piszesz przy otwartej klawiaturze, nagłówek robi miejsce na tekst; przesunięcie w dół w tekście lub **Ukryj klawiaturę** przywraca go.
+W **Edytor i notatki** możesz wyłączyć **Ukrywaj paski podczas przewijania**. Domyślnie nagłówek i ołówek chowają się przy przewijaniu w dół. Wracają przy ruchu w górę, na początku notatki, przy otwartym panelu, klawiaturze lub komunikacie o konflikcie; dopóki tekst jest zaznaczony, nagłówek wraca, a ołówek ustępuje miejsca paskowi zaznaczenia. Obszar przewijania zachowuje rozmiar i respektuje ustawienia ruchu. Pasek tabletu pozostaje widoczny; komputer ma tryb skupienia. Ustawienie obejmuje też pasek nawigacji i **+** na listach. Gdy piszesz przy otwartej klawiaturze, nagłówek robi miejsce na tekst; przesunięcie w dół w tekście lub **Ukryj klawiaturę** przywraca go.
 
 **Sprawdzanie pisowni** w tym samym obszarze jest domyślnie wyłączone. Po włączeniu Twoja klawiatura i Twój system sprawdzają – w swoich językach – notatki, komórki tabel, e-maile, komentarze, wpisy dziennika i zadania; kodu, kluczy i haseł nigdy. Ustawienie należy do tego urządzenia.
 

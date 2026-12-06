@@ -1,6 +1,6 @@
 # Die mobile App
 
-Stand: 2026-12-01
+Stand: 2026-12-06
 
 Plainva gibt es auch als App für Android und iOS. Sie arbeitet mit denselben Markdown-Dateien, demselben **OKF**-Format und derselben Sync-Technik wie die Desktop-App — Dein Vault bleibt in beiden Welten identisch.
 
@@ -31,7 +31,7 @@ Es ist eine frühe Version: Halte eine Sicherung Deines Vaults bereit und sag Be
 
 Notizen öffnen **gerendert und schreibgeschützt** (eine frisch angelegte Notiz öffnet sofort in der **Bearbeitungsansicht**); der Stift oben rechts wechselt ins Bearbeiten (mit Werkzeugleiste über der Tastatur: Formatierung, Listen, Wiki-Link, Slash-Befehle, Foto einfügen). Am rechten Ende der Werkzeugleiste blendet **Tastatur ausblenden** die Tastatur aus, ohne die Bearbeitung zu beenden; derselbe Knopf holt sie als **Tastatur einblenden** an die alte Stelle zurück. Steht die Schreibmarke in einer Liste oder Checkliste, erscheinen gleich hinter **+** die Knöpfe **Ausrücken** und **Einrücken**. `![[Notiz]]`-Einbettungen erscheinen als antippbare Vorschau-Karten.
 
-Halte ein Wort gedrückt, um Text zu markieren. Die Auswahlleiste bietet **Kopieren** und **Alles auswählen**; damit lässt sich auch eine lange Notiz vollständig kopieren. Verborgene YAML-Eigenschaften und Markdown-Formatzeichen werden dabei nicht mitkopiert. **Bearbeiten** wechselt genau an der markierten Stelle ins Schreiben, sofern Du die Notiz bearbeiten darfst.
+Halte ein Wort gedrückt, um Text zu markieren. Die Auswahlleiste am unteren Rand bietet **Kopieren** und **Alles auswählen**; damit lässt sich auch eine lange Notiz vollständig kopieren. Verborgene YAML-Eigenschaften und Markdown-Formatzeichen werden dabei nicht mitkopiert. **Bearbeiten** wechselt genau an der markierten Stelle ins Schreiben, sofern Du die Notiz bearbeiten darfst.
 
 **Die Befehlspalette** ist das Suchfeld: Tippe auf die Lupe und gib `>` ein — statt Notizen stehen dort Befehle, darunter der Import, eine Sicherung, der Neuaufbau des Index und die offenen Kommentare. Aus einer offenen Notiz führt das **⋮**-Menü mit **Befehle** dorthin; dann listet die Palette auch, was diese Notiz betrifft: Umbenennen, Versionsverlauf, Markdown-Quelltext, Vorlagen und den Versand per E-Mail.
 
@@ -314,7 +314,7 @@ Das ausgewählte Symbol behält auch in der kompakten Leiste Abstand zum Rand. D
 
 ## Lesefläche und Bilder
 
-Unter **Editor & Notizen** kannst Du **Leisten beim Scrollen ausblenden** abschalten. Standardmäßig fahren Kopfzeile und Bleistift beim Herunterscrollen ein. Die erste Aufwärtsbewegung, der Notizanfang, eine Textauswahl, eine offene Bedienfläche, die Tastatur oder ein Konflikthinweis holen die Bedienelemente zurück. Die Scrollfläche bleibt gleich groß; die Bewegungseinstellung wird berücksichtigt. Das Tablet-Rail bleibt sichtbar. Am Desktop blendet der Fokusmodus die umgebenden Leisten aus. Die Einstellung gilt auch für die Navigationsleiste und **+** auf den Listen. Schreibst Du mit eingeblendeter Tastatur, macht die Kopfzeile dem Text Platz; ein Wischen nach unten im Text oder **Tastatur ausblenden** holt sie zurück.
+Unter **Editor & Notizen** kannst Du **Leisten beim Scrollen ausblenden** abschalten. Standardmäßig fahren Kopfzeile und Bleistift beim Herunterscrollen ein. Die erste Aufwärtsbewegung, der Notizanfang, eine offene Bedienfläche, die Tastatur oder ein Konflikthinweis holen die Bedienelemente zurück; solange Text markiert ist, kommt die Kopfzeile zurück und der Bleistift macht der Auswahlleiste Platz. Die Scrollfläche bleibt gleich groß; die Bewegungseinstellung wird berücksichtigt. Das Tablet-Rail bleibt sichtbar. Am Desktop blendet der Fokusmodus die umgebenden Leisten aus. Die Einstellung gilt auch für die Navigationsleiste und **+** auf den Listen. Schreibst Du mit eingeblendeter Tastatur, macht die Kopfzeile dem Text Platz; ein Wischen nach unten im Text oder **Tastatur ausblenden** holt sie zurück.
 
 Die **Rechtschreibprüfung** im selben Bereich ist in der Voreinstellung aus. Eingeschaltet prüfen Deine Tastatur und Dein System – mit ihren Sprachen – Notizen, Tabellenzellen, E-Mails, Kommentare, Journal-Einträge und Aufgaben; Code, Schlüssel und Passwörter nie. Die Einstellung gehört zu diesem Gerät.
 
