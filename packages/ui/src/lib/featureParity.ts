@@ -696,9 +696,10 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "The desktop's read mode is its own renderer without a selection bar; the " +
       "mode switch is Mod+E or the mode button, and a mouse double-click must keep " +
       "selecting the word. The phone's read mode is the editor itself, so the bar " +
-      "over a selection carries Edit (Build-91 feedback, E5), Copy and Select all.",
+      "docked at the bottom while something is selected carries Edit (Build-91 " +
+      "feedback, E5; docked since GitHub issue 118), Copy and Select all.",
     mobile: "yes",
-    verified: "2026-09-15",
+    verified: "2026-12-07",
   },
   {
     id: "reader-chrome-auto-hide",
@@ -730,9 +731,11 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "(Android's text toolbar, the iOS callout) and below it the last lines, " +
       "so a floating bar covered it or was covered. On the phone the same " +
       "actions dock at the bottom: in the editing toolbar while something is " +
-      "selected, and in the reader's bar in the place of the tab capsule. " +
+      "selected, and in the reader's bar in the place and shape of the tab " +
+      "capsule over the note's column (and, editing a plain text file, the AI " +
+      "in such a bar). " +
       "Same actions, same results; only where they stand differs.",
-    verified: "2026-12-03",
+    verified: "2026-12-07",
   },
   {
     id: "tag-pill-open-while-editing",

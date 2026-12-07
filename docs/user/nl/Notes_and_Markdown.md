@@ -1,6 +1,6 @@
 # Notities & Markdown
 
-Laatst bijgewerkt: 2026-12-06
+Laatst bijgewerkt: 2026-12-07
 
 Elke notitie in Plainva is een gewoon Markdown-bestand (`.md`). Deze pagina legt uit hoe je comfortabel schrijft en wat er daadwerkelijk in het bestand terechtkomt — want juist dat maakt je notities draagbaar: elke teksteditor, Obsidian of een git-diff kan ze lezen.
 
@@ -246,7 +246,7 @@ Een lijstitem klapt pas in na een voltooide tik of klik op het opsommingsteken. 
 
 ## Selectiewerkbalken blijven zichtbaar
 
-Op de desktop volgt de opmaakwerkbalk je selectie tijdens het scrollen en houdt hij afstand van de schermranden; bij weinig ruimte wisselt hij van kant of verdeelt hij de knoppen over meerdere regels. Op de telefoon zweeft er niets boven een selectie, want daar verschijnt het menu van het systeem: tijdens het schrijven komen **Inline-code**, **Markering** en **Link** in de bewerkbalk zolang er tekst geselecteerd is; tijdens het lezen staan **Kopiëren**, **Alles selecteren** en de beschikbare bewerkings-, commentaar- en AI-acties in een balk onderaan het scherm, die zijwaarts schuift als niet alles past.
+Op de desktop volgt de opmaakwerkbalk je selectie tijdens het scrollen en houdt hij afstand van de schermranden; bij weinig ruimte wisselt hij van kant of verdeelt hij de knoppen over meerdere regels. Op de telefoon zweeft er niets boven een selectie, want daar verschijnt het menu van het systeem: tijdens het schrijven komen **Inline-code**, **Markering** en **Link** in de bewerkbalk zolang er tekst geselecteerd is; tijdens het lezen staan **Kopiëren**, **Alles selecteren** en de beschikbare bewerkings-, commentaar- en AI-acties in een balk onderaan het scherm, die naar een tweede rij doorloopt als niet alles op één rij past.
 
 ## Eigenschappen aanvullen
 

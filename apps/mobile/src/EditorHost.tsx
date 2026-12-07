@@ -283,6 +283,36 @@ export function EditorHost({
    * no longer drift apart.
    */
   const showEditToolbar = editable && !isPlainText;
+  // The actions over a selection stand docked at the bottom on the phone
+  // (GitHub issue 118, Fassung A): the reader's bar while reading, and while a
+  // plain text file is edited — which has no editing toolbar — the AI alone,
+  // as 0.9.1's floating bar offered it there (review of 07.12., F7).
+  const readDockShown = !editable && readBarShown;
+  const textAiDockShown = editable && isPlainText && !!selectionRange && !!onAskAi;
+  const selectionDockShown = readDockShown || textAiDockShown;
+  const selectionDockRef = useRef<HTMLDivElement | null>(null);
+  const [selectionDockHeight, setSelectionDockHeight] = useState(0);
+  useLayoutEffect(() => {
+    containerRef.current?.style.setProperty("--m-read-dock-h", `${Math.round(selectionDockHeight)}px`);
+  }, [selectionDockHeight]);
+  // A selection never lies under the bar (review of 07.12., H1): when its end
+  // would, the note scrolls it above the bar — the room below the last line
+  // is kept free for that while the bar stands.
+  useEffect(() => {
+    if (!selectionDockShown || selectionDockHeight <= 0) return;
+    const frame = requestAnimationFrame(() => {
+      const bar = selectionDockRef.current, scroller = sessionRef.current?.view.scrollDOM;
+      const selection = window.getSelection();
+      if (!bar || !scroller || !selection || selection.rangeCount === 0 || selection.isCollapsed) return;
+      const rects = selection.getRangeAt(0).getClientRects();
+      const end = rects.length ? rects[rects.length - 1] : selection.getRangeAt(0).getBoundingClientRect();
+      const barBox = bar.getBoundingClientRect(), limit = barBox.top - 8;
+      // Only an end that is in view under the bar: one far below the view
+      // (Select all) is not pulled up to the top of the screen.
+      if (end.bottom > limit && end.top < barBox.bottom) scroller.scrollTop += end.bottom - limit;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectionDockShown, selectionDockHeight, selectionRange, drawnSelection]);
   const [bases, setBases] = useState<{ path: string; title: string }[]>([]);
   const [colorPick, setColorPick] = useState(false);
   /**
@@ -1479,7 +1509,7 @@ export function EditorHost({
         <NoteConflictCard conflict={conflict} path={path} vault={vault} onOpenCopy={() => onOpenNote(conflict.copyPath)} onShowDiff={() => setConflictDiff(true)} />
       )}
       <div
-        className={`m-editor${showEditToolbar ? " is-docked" : ""}`}
+        className={`m-editor${showEditToolbar ? " is-docked" : ""}${selectionDockShown ? " is-selection-docked" : ""}`}
         ref={containerRef}
         onFocusCapture={() => setEditorFocused(true)}
         onBlurCapture={() => { queueMicrotask(() => setEditorFocused(!!containerRef.current?.contains(document.activeElement))); }}
@@ -1510,7 +1540,7 @@ export function EditorHost({
         canEdit: !!onEditAt && sourceSelection,
         hasAi: !!onAskAi && sourceSelection,
       }).length > 0 && (
-        <AreaBoundary area="editor:readSelectionBar" size="quiet"><ReaderSelectionDock aria-label={t("contextMenu.label")}>
+        <AreaBoundary area="editor:readSelectionBar" size="quiet"><ReaderSelectionDock aria-label={t("contextMenu.label")} ref={selectionDockRef} onHeight={setSelectionDockHeight}>
           <button
             type="button"
             className="pv-iconbtn m-selverb"
@@ -1625,6 +1655,21 @@ export function EditorHost({
               <span>{t("ai.selection.menu")}</span>
             </button>
           )}
+        </ReaderSelectionDock></AreaBoundary>
+      )}
+      {textAiDockShown && (
+        <AreaBoundary area="editor:textSelectionBar" size="quiet"><ReaderSelectionDock aria-label={t("contextMenu.label")} data-testid="text-selection-bar" ref={selectionDockRef} onHeight={setSelectionDockHeight}>
+          <button
+            type="button"
+            className="pv-iconbtn m-selverb"
+            data-testid="selection-ai"
+            aria-label={t("ai.selection.menu")}
+            data-tip={t("ai.selection.menu")}
+            onClick={() => onAskAi?.()}
+          >
+            <Sparkles size={ICON.ui} />
+            <span>{t("ai.selection.menu")}</span>
+          </button>
         </ReaderSelectionDock></AreaBoundary>
       )}
       {/* What is selected, where the editor reports it (S17). The desktop says

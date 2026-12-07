@@ -5097,17 +5097,23 @@ textarea {
   font-size: var(--text-ui);
   font-weight: 500;
 }
-/* The reader's selection actions dock at the bottom while something is
-   selected (GitHub issue 118, Fassung A of 03.12.): the shape and place of
-   the tab capsule, so nothing of Plainva floats over a selection, where the
-   system's own menu stands. The row scrolls sideways when the words do not
-   fit. The pencil steps aside meanwhile; "Edit" is in the row. */
+/* The actions over a selection dock at the bottom while something is
+   selected (GitHub issue 118, Fassung A): the shape and place of the tab
+   capsule, over the note's column only (the column's edges come from
+   ReaderSelectionDock), so nothing of Plainva floats over a selection, where
+   the system's own menu stands. The buttons wrap onto a second row; where two
+   rows of words are not enough they show their symbols (`data-compact`).
+   The pencil steps aside meanwhile, out of sight and out of reach of
+   keyboard and screen reader alike; "Edit" is in the bar. */
 .m-read-dock {
   position: fixed;
-  left: var(--m-bar-inset);
-  right: var(--m-bar-inset);
+  left: calc(var(--m-read-dock-left) + var(--m-bar-inset));
+  right: calc(var(--m-read-dock-right) + var(--m-bar-inset));
   bottom: calc(var(--m-bar-inset) + env(safe-area-inset-bottom));
   z-index: var(--z-m-bar);
+  flex-wrap: wrap;
+  justify-content: center;
+  overflow: visible;
   padding: var(--space-2);
   border-radius: var(--radius-xl);
   /* Opaque, unlike the tab capsule's glass: these are words to read, and the
@@ -5117,9 +5123,15 @@ textarea {
   box-shadow: var(--shadow-2);
 }
 .m-read-dock .m-selverb { flex: 0 0 auto; white-space: nowrap; }
+.m-read-dock[data-compact] .m-selverb { width: var(--touch-sm); padding: 0; justify-content: center; }
+.m-read-dock[data-compact] .m-selverb > span { display: none; }
 .m-page--note:has(.m-read-dock) .m-note-pencil {
-  opacity: 0;
-  pointer-events: none;
+  visibility: hidden;
+}
+/* While the bar stands, the note keeps its room free below its last line, so
+   a selection can always be scrolled above it (review of 07.12., H1). */
+.m-page--note .m-editor.is-selection-docked {
+  padding-bottom: calc(var(--m-read-dock-h) + var(--m-bar-inset) + env(safe-area-inset-bottom));
 }
 
 /* The period between the calendar's arrows is a BUTTON (plan Kalender

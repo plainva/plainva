@@ -295,7 +295,9 @@ describe("a selection in drawn content in read mode", () => {
     const before = Range.prototype.getBoundingClientRect;
     Range.prototype.getBoundingClientRect = () => box;
     try {
-      press(cell(s)!);
+      // No press: the widget does not take the focus, so nothing hands it
+      // back with a selection change of its own when the widget is rebuilt
+      // (review of 07.12., MU9) — only the view's update can notice.
       select(cell(s)!.firstChild!, 0, 1);
       document.dispatchEvent(new Event("selectionchange"));
       await frame();
