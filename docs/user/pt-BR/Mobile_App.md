@@ -1,6 +1,6 @@
 # O app mobile
 
-Última atualização: 2026-12-01
+Última atualização: 2026-12-06
 
 O Plainva também está disponível como aplicativo para Android e iOS. Ele funciona com os mesmos arquivos Markdown, o mesmo formato **OKF** e o mesmo mecanismo de sincronização do app de desktop — seu vault permanece idêntico nos dois mundos.
 
@@ -31,7 +31,7 @@ O app mobile está em **teste aberto** no Google Play. No **Android** você entr
 
 As notas abrem **renderizadas e somente leitura** (uma nota recém-criada abre direto no **Modo de edição**); o lápis no canto superior direito muda para o modo de edição (com uma barra de ferramentas acima do teclado: formatação, listas, link wiki, comandos de barra, inserir foto). Incorporações Na ponta direita da barra de ferramentas, **Ocultar teclado** recolhe o teclado sem sair da edição; o mesmo botão, agora **Mostrar teclado**, traz o teclado de volta ao ponto onde você estava. Com o cursor numa lista ou lista de tarefas, **Diminuir recuo** e **Aumentar recuo** aparecem logo depois de **+**. `![[Nota]]` aparecem como cartões de pré-visualização tocáveis.
 
-Mantenha uma palavra pressionada para selecionar texto. A barra de seleção oferece **Copiar** e **Selecionar tudo**, inclusive para copiar o texto completo de uma nota longa. As propriedades YAML ocultas e os marcadores de formatação Markdown não são copiados. **Editar** permite escrever no trecho selecionado se você tiver permissão para editar a nota.
+Mantenha uma palavra pressionada para selecionar texto. A barra de seleção na borda inferior da tela oferece **Copiar** e **Selecionar tudo**, inclusive para copiar o texto completo de uma nota longa. As propriedades YAML ocultas e os marcadores de formatação Markdown não são copiados. **Editar** permite escrever no trecho selecionado se você tiver permissão para editar a nota.
 
 **A paleta de comandos** é o campo de busca: toque na lupa e digite `>`; no lugar das notas aparecem comandos, entre eles a importação, um backup, a reconstrução do índice e os comentários abertos. A partir de uma nota aberta, o menu **⋮** tem **Comandos**; a paleta mostra então também o que age sobre essa nota: renomear, histórico de versões, código-fonte Markdown, modelos e o envio por e-mail.
 
@@ -314,7 +314,7 @@ O ícone selecionado mantém espaço até a borda na barra compacta. As áreas d
 
 ## Espaço de leitura e imagens
 
-Em **Editor e notas**, você pode desativar **Ocultar as barras ao rolar**. Por padrão, cabeçalho e lápis se recolhem ao rolar para baixo. Eles voltam ao subir, no início da nota, com seleção de texto, controle aberto, teclado ou aviso de conflito. A área de rolagem mantém o tamanho e respeita a preferência de movimento. A barra do tablet permanece visível; no desktop há o modo de foco. A configuração também vale para a barra de navegação e para **+** nas listas. Enquanto você escreve com o teclado aberto, o cabeçalho cede espaço ao texto; deslizar para baixo no texto ou **Ocultar teclado** o traz de volta.
+Em **Editor e notas**, você pode desativar **Ocultar as barras ao rolar**. Por padrão, cabeçalho e lápis se recolhem ao rolar para baixo. Eles voltam ao subir, no início da nota, com controle aberto, teclado ou aviso de conflito; enquanto houver texto selecionado, o cabeçalho volta e o lápis cede lugar à barra de seleção. A área de rolagem mantém o tamanho e respeita a preferência de movimento. A barra do tablet permanece visível; no desktop há o modo de foco. A configuração também vale para a barra de navegação e para **+** nas listas. Enquanto você escreve com o teclado aberto, o cabeçalho cede espaço ao texto; deslizar para baixo no texto ou **Ocultar teclado** o traz de volta.
 
 A **Verificação ortográfica**, na mesma área, vem desativada por padrão. Ativada, seu teclado e seu sistema verificam com os próprios idiomas as notas, células de tabela, e-mails, comentários, entradas do diário e tarefas; código, chaves e senhas, nunca. A configuração pertence a este dispositivo.
 

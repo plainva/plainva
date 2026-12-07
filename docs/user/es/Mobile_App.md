@@ -1,6 +1,6 @@
 # La aplicación móvil
 
-Última actualización: 2026-12-01
+Última actualización: 2026-12-06
 
 Plainva también está disponible como aplicación para Android e iOS. Funciona sobre los mismos archivos Markdown, el mismo formato **OKF** y el mismo motor de sincronización que la aplicación de escritorio — tu bóveda se mantiene idéntica en ambos mundos.
 
@@ -31,7 +31,7 @@ Es una versión temprana: guarda una copia de seguridad de tu vault y cuéntame 
 
 Las notas se abren **renderizadas y de solo lectura** (una nota recién creada se abre enseguida en la **Vista de edición**); el lápiz de arriba a la derecha cambia al modo de edición (con una barra de herramientas sobre el teclado: formato, listas, enlace interno, comandos de barra oblicua, insertar foto). Las inclusiones En el extremo derecho de la barra de herramientas, **Ocultar teclado** guarda el teclado sin salir de la edición; el mismo botón, ahora **Mostrar teclado**, lo devuelve donde estabas. Si el cursor está en una lista o lista de casillas, aparecen **Reducir sangría** y **Aumentar sangría** justo después de **+**. `![[Nota]]` aparecen como tarjetas de vista previa que se pueden tocar.
 
-Mantén pulsada una palabra para seleccionar texto. La barra de selección ofrece **Copiar** y **Seleccionar todo**, también para copiar el texto completo de una nota larga. No se copian las propiedades YAML ocultas ni los marcadores de formato Markdown. **Editar** permite escribir en el pasaje seleccionado si tienes permiso para editar la nota.
+Mantén pulsada una palabra para seleccionar texto. La barra de selección en el borde inferior de la pantalla ofrece **Copiar** y **Seleccionar todo**, también para copiar el texto completo de una nota larga. No se copian las propiedades YAML ocultas ni los marcadores de formato Markdown. **Editar** permite escribir en el pasaje seleccionado si tienes permiso para editar la nota.
 
 **La paleta de comandos** es el campo de búsqueda: toca la lupa y escribe `>`; en lugar de notas aparecen comandos, entre ellos la importación, una copia de seguridad, la reconstrucción del índice y los comentarios abiertos. Desde una nota abierta, el menú **⋮** tiene **Comandos**; la paleta muestra entonces también lo que actúa sobre esa nota: renombrar, historial de versiones, código Markdown, plantillas y el envío por correo.
 
@@ -314,7 +314,7 @@ El icono seleccionado mantiene su separación del borde en la barra compacta. La
 
 ## Espacio de lectura e imágenes
 
-En **Editor y notas** puedes desactivar **Ocultar las barras al desplazarse**. De forma predeterminada, la cabecera y el lápiz se ocultan al bajar. Vuelven al subir, al principio de la nota, al seleccionar texto, abrir un control o el teclado, o mostrar un aviso de conflicto. El área desplazable mantiene su tamaño y se respeta la preferencia de movimiento. La barra de la tableta sigue visible; en el escritorio puedes usar el modo de concentración. El ajuste también se aplica a la barra de navegación y a **+** en las listas. Mientras escribes con el teclado visible, la cabecera deja sitio al texto; deslizar hacia abajo en el texto o **Ocultar teclado** la devuelve.
+En **Editor y notas** puedes desactivar **Ocultar las barras al desplazarse**. De forma predeterminada, la cabecera y el lápiz se ocultan al bajar. Vuelven al subir, al principio de la nota, al abrir un control o el teclado, o al mostrar un aviso de conflicto; mientras hay texto seleccionado, la cabecera vuelve y el lápiz deja sitio a la barra de selección. El área desplazable mantiene su tamaño y se respeta la preferencia de movimiento. La barra de la tableta sigue visible; en el escritorio puedes usar el modo de concentración. El ajuste también se aplica a la barra de navegación y a **+** en las listas. Mientras escribes con el teclado visible, la cabecera deja sitio al texto; deslizar hacia abajo en el texto o **Ocultar teclado** la devuelve.
 
 La **Corrección ortográfica**, en la misma área, está desactivada de forma predeterminada. Activada, tu teclado y tu sistema revisan con sus propios idiomas las notas, celdas de tabla, correos, comentarios, entradas del diario y tareas; el código, las claves y las contraseñas, nunca. El ajuste pertenece a este dispositivo.
 

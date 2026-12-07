@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
-import {CalendarDays, Home, ListChecks, Mail, MessageSquare, NotebookText, Sparkles, Sun, Waypoints} from "lucide-react";
+import {CalendarDays, Home, ListChecks, Mail, MessageSquare, NotebookText, Sparkles, Waypoints} from "lucide-react";
+import { TODAY_ICON } from "@plainva/ui";
 import type { CloudProviderFamily } from "@plainva/ui";
 import { calendarFocusPath, type CalendarFocus } from "./services/calendarFocus";
 
@@ -45,7 +46,7 @@ export interface TabDef {
 
 export const TAB_POOL: TabDef[] = [
   { id: "notes", icon: Home, labelKey: "mobile.tabHome" },
-  { id: "today", icon: Sun, labelKey: "mobile.tabToday" },
+  { id: "today", icon: TODAY_ICON, labelKey: "mobile.tabToday" },
   { id: "tasks", icon: ListChecks, labelKey: "tasks.title" },
   { id: "calendar", icon: CalendarDays, labelKey: "mobile.tabCalendar" },
   { id: "graph", icon: Waypoints, labelKey: "rightPanel.graph" },

@@ -1,6 +1,6 @@
 # De mobiele app
 
-Laatst bijgewerkt: 2026-12-01
+Laatst bijgewerkt: 2026-12-06
 
 Plainva is ook beschikbaar als app voor Android en iOS. Ze werkt met dezelfde Markdown-bestanden, hetzelfde **OKF**-formaat en dezelfde synchronisatie-engine als de desktop-app — je kluis blijft in beide werelden identiek.
 
@@ -31,7 +31,7 @@ Het is een vroege build: houd een back-up van je vault en laat me weten wat er m
 
 Notities openen **weergegeven en alleen-lezen** (een notitie die je net hebt gemaakt, opent meteen in de **Bewerkweergave**); de pen rechtsboven schakelt over naar bewerken (met een werkbalk boven het toetsenbord: opmaak, lijsten, wiki-link, slash-commando's, foto invoegen). Aan het rechtereinde van de werkbalk zet **Toetsenbord verbergen** het toetsenbord weg zonder het bewerken te beëindigen; dezelfde knop, nu **Toetsenbord tonen**, haalt het terug op de plek waar je was. Staat de cursor in een lijst of checklist, dan verschijnen **Inspringing verkleinen** en **Inspringing vergroten** direct na **+**. `![[Notitie]]`-embeds verschijnen als aantikbare voorbeeldkaarten.
 
-Houd een woord ingedrukt om tekst te selecteren. De selectiebalk biedt **Kopiëren** en **Alles selecteren**, ook om de volledige tekst van een lange notitie te kopiëren. Verborgen YAML-eigenschappen en Markdown-opmaaktekens worden niet gekopieerd. **Bewerken** schakelt over naar schrijven op de geselecteerde plek als je de notitie mag bewerken.
+Houd een woord ingedrukt om tekst te selecteren. De selectiebalk onderaan het scherm biedt **Kopiëren** en **Alles selecteren**, ook om de volledige tekst van een lange notitie te kopiëren. Verborgen YAML-eigenschappen en Markdown-opmaaktekens worden niet gekopieerd. **Bewerken** schakelt over naar schrijven op de geselecteerde plek als je de notitie mag bewerken.
 
 **Het opdrachtenpalet** is het zoekveld: tik op het vergrootglas en typ `>`; in plaats van notities staan er opdrachten, waaronder importeren, een back-up, het opnieuw opbouwen van de index en de openstaande opmerkingen. Vanuit een open notitie heeft het **⋮**-menu **Opdrachten**; het palet toont dan ook wat op die notitie werkt: hernoemen, versiegeschiedenis, Markdown-bron, sjablonen en versturen per e-mail.
 
@@ -314,7 +314,7 @@ Het geselecteerde pictogram houdt afstand tot de rand in de compacte balk. Aanra
 
 ## Leesruimte en afbeeldingen
 
-Bij **Editor en notities** kun je **Balken verbergen tijdens het scrollen** uitschakelen. Standaard verdwijnen kopbalk en potlood bij omlaag scrollen. Ze keren terug bij omhoog scrollen, bovenaan de notitie, bij tekstselectie, een open bedieningselement, het toetsenbord of een conflictmelding. Het schuifgebied houdt dezelfde grootte en de bewegingsvoorkeur wordt gevolgd. De tabletrail blijft zichtbaar; op desktop gebruik je focusmodus. De instelling geldt ook voor de navigatiebalk en **+** in lijsten. Schrijf je met het toetsenbord in beeld, dan maakt de kopregel plaats voor de tekst; omlaag vegen in de tekst of **Toetsenbord verbergen** haalt hem terug.
+Bij **Editor en notities** kun je **Balken verbergen tijdens het scrollen** uitschakelen. Standaard verdwijnen kopbalk en potlood bij omlaag scrollen. Ze keren terug bij omhoog scrollen, bovenaan de notitie, bij een open bedieningselement, het toetsenbord of een conflictmelding; zolang er tekst geselecteerd is, keert de kopbalk terug en maakt het potlood plaats voor de selectiebalk. Het schuifgebied houdt dezelfde grootte en de bewegingsvoorkeur wordt gevolgd. De tabletrail blijft zichtbaar; op desktop gebruik je focusmodus. De instelling geldt ook voor de navigatiebalk en **+** in lijsten. Schrijf je met het toetsenbord in beeld, dan maakt de kopregel plaats voor de tekst; omlaag vegen in de tekst of **Toetsenbord verbergen** haalt hem terug.
 
 De **Spellingcontrole** in hetzelfde gebied staat standaard uit. Ingeschakeld controleren je toetsenbord en je systeem met hun eigen talen notities, tabelcellen, e-mails, opmerkingen, journaalitems en taken; code, sleutels en wachtwoorden nooit. De instelling hoort bij dit apparaat.
 

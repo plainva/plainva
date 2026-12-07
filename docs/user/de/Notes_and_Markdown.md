@@ -1,6 +1,6 @@
 # Notizen & Markdown
 
-Stand: 2026-11-18
+Stand: 2026-12-07
 
 Jede Notiz in Plainva ist eine gewöhnliche Markdown-Datei (`.md`). Diese Seite erklärt, wie Du komfortabel schreibst und was dabei tatsächlich in der Datei landet — denn genau das macht Deine Notizen portabel: Jeder Text-Editor, Obsidian oder ein Git-Diff kann sie lesen.
 
@@ -246,7 +246,7 @@ Ein Listeneintrag wird erst nach einem abgeschlossenen Tipp oder Klick auf seine
 
 ## Auswahlleisten im sichtbaren Bereich
 
-Die Formatierungsleiste folgt Deiner Auswahl auch beim Scrollen und bleibt mit Abstand zum Bildschirmrand sichtbar. Bei wenig Platz wechselt sie die Seite der Auswahl oder bricht ihre Knöpfe um. Im mobilen Lesemodus werden lange Aktionsbeschriftungen bei Bedarf durch Symbole mit zugänglichen Namen ersetzt; Kopieren, Alles auswählen und die verfügbaren Bearbeitungs- oder Kommentaraktionen bleiben erreichbar.
+Am Desktop folgt die Formatierungsleiste Deiner Auswahl auch beim Scrollen und bleibt mit Abstand zum Bildschirmrand sichtbar; bei wenig Platz wechselt sie die Seite der Auswahl oder bricht ihre Knöpfe um. Am Telefon schwebt über einer Auswahl nichts, denn dort erscheint das Menü des Systems: Beim Schreiben kommen **Inline-Code**, **Markierung** und **Link** in die Bearbeitungsleiste, solange Text markiert ist; beim Lesen stehen **Kopieren**, **Alles auswählen** und die verfügbaren Bearbeitungs-, Kommentar- und KI-Aktionen in einer Leiste am unteren Rand, jede als Symbol mit einem kurzen Wort darunter.
 
 ## Eigenschaften vervollständigen
 

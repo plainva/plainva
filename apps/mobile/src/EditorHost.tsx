@@ -37,15 +37,19 @@ import {
   IndentIncrease,
   Keyboard,
   KeyboardOff,
+  Code as CodeIcon,
+  Highlighter,
+  Link as LinkIcon,
 } from "lucide-react";
 import { copyPhoneLineLink } from "./services/noteLinkRoute";
-import { answerEditorPathProbe, noteEmbedPreview, resolveNoteEmbed, registerCommentEditor, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, applySelectionFormat, ANCHOR_JUMP_EVENT, consumePendingAnchorJump, requestAnchorJump, resolveAnchor, type AnchorFrameHint, type AnchorHighlight, baseEmbedText, createInlineBase, folderOf, resolveOpenAction, SelectionToolbar, planPaste, importAttachment, errorText, useStableHandler, applyBlockAction, type BlockAction, type BlockTarget, buildMarkdownTable, buildNoteEmbedCoreExtension, buildWikiTargetSet, embedTargetKindOf, isEditorInteractive, mountFileEmbedCard, Button, Chip, consumePendingSearchJump, consumePendingTemplateCaret, templateInsertInEditor, createEditorSession, cycleHeading, deleteColumn, deleteRow, DockedToolbar, type EditorSession, type EditorSessionDeps, resolveSearchJump, getPlatformServices, ICON, IconButton, insertColumn, jumpToLineTop, selectAndCenter, insertRow, insertWikiLink, markdownToPlainText, openFindPanel, openSlashMenu, parseMarkdownTable, performBlockMove, planTableInsertion, redo, serializeTable, setColumnAlign, setWikiResolver, type TemplateItem, TextInput, toggleInlineMark, toggleLinePrefix, undo, shiftListIndent } from "@plainva/ui";
+import { answerEditorPathProbe, noteEmbedPreview, resolveNoteEmbed, registerCommentEditor, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, applySelectionFormat, ANCHOR_JUMP_EVENT, consumePendingAnchorJump, requestAnchorJump, resolveAnchor, type AnchorFrameHint, type AnchorHighlight, baseEmbedText, createInlineBase, folderOf, resolveOpenAction, planPaste, importAttachment, errorText, useStableHandler, applyBlockAction, type BlockAction, type BlockTarget, buildMarkdownTable, buildNoteEmbedCoreExtension, buildWikiTargetSet, embedTargetKindOf, isEditorInteractive, mountFileEmbedCard, Button, Chip, consumePendingSearchJump, consumePendingTemplateCaret, templateInsertInEditor, createEditorSession, cycleHeading, deleteColumn, deleteRow, DockedToolbar, type EditorSession, type EditorSessionDeps, resolveSearchJump, getPlatformServices, ICON, IconButton, insertColumn, jumpToLineTop, selectAndCenter, insertRow, insertWikiLink, markdownToPlainText, openFindPanel, openSlashMenu, parseMarkdownTable, performBlockMove, planTableInsertion, redo, serializeTable, setColumnAlign, setWikiResolver, type TemplateItem, TextInput, toggleInlineMark, toggleLinePrefix, undo, shiftListIndent } from "@plainva/ui";
 import { Camera, MediaTypeSelection } from "@capacitor/camera";
 import { selectNoteFragment, commentActionController, CommentActionNotStartedError, noteBodyOf, writeParkedSuggestion, clearParkedSuggestion } from "@plainva/core";
 import { buildCommentAnchor, createWorkspaceObjectId, mintAnchorMarkerId, MAX_ANCHOR_QUOTE_BYTES } from "@plainva/core/workspace";
 import { EMBED_ROWS, scopedEmbedRows } from "./services/baseOps";
 import { ColorPickSheet } from "./components/ColorPickSheet";
 import { TableMenuSheet, type TableMenuAction } from "./components/TableMenuSheet";
+import { ReaderSelectionDock } from "./components/ReaderSelectionDock";
 import { TemplatePickSheet } from "./components/TemplatePickSheet";
 import {
   editorDiskText,
@@ -71,7 +75,7 @@ import { phoneTemplateVault } from "./services/templateVault";
 import { availablePhotoPath, cameraErrorMessage, isCameraCancellation, mediaResultBytes } from "./services/photoCapture";
 import { pickDeviceFiles } from "./services/pickFiles";
 import { editedNoteProperties, recallScrollTop, rememberScrollTop, withNoteColor, withNoteIcon } from "@plainva/ui";
-import { readDrawnSelection, readSelectionVerbs, selectAll, SelectionToolbarSurface, type DrawnSelection, type SelectionToolbarPosition } from "@plainva/ui";
+import { readDrawnSelection, readerCopyText, readSelectionVerbs, selectAll, type DrawnSelection, type SelectionToolbarPosition } from "@plainva/ui";
 import { flushDraftOf } from "./services/draftJournal";
 import { deferredPart } from "./lib/deferredParts";
 
@@ -220,30 +224,18 @@ export function EditorHost({
   /**
    * A selection in drawn content of the reader (GitHub issue 118, 26.11.): a
    * table cell, an embedded note, any widget. CodeMirror does not take it as
-   * its selection, so the bar below follows it on its own, from the DOM.
+   * its selection, so the bar below follows it on its own, from the DOM — on
+   * every selection change and on every update of the view (review of 02.12.,
+   * F1: a widget rebuilt under the selection takes it away silently).
    */
   const [drawnSelection, setDrawnSelection] = useState<DrawnSelection | null>(null);
-  useEffect(() => {
-    if (editable) { setDrawnSelection(null); return; }
-    let frame = 0;
-    const read = () => {
-      frame = 0;
-      const content = sessionRef.current?.view.contentDOM;
-      setDrawnSelection(content ? readDrawnSelection(content) : null);
-    };
-    // After CodeMirror's own reading of the same change, in the next frame.
-    const onChange = () => { if (!frame) frame = requestAnimationFrame(read); };
-    document.addEventListener("selectionchange", onChange);
-    return () => {
-      document.removeEventListener("selectionchange", onChange);
-      if (frame) cancelAnimationFrame(frame);
-      setDrawnSelection(null);
-    };
-  }, [editable, path]);
-  // The reader's bar stands over a selection of the source, or over one in
-  // drawn content; the second has no source range, so only the clipboard verbs.
-  const sourceSelection = !drawnSelection && !!selectionRange;
-  const readBarAt = drawnSelection ? drawnSelection.position : sourceSelection ? selectionAt : null;
+  // The session reports it (`onDrawnSelection`); a new note or editing starts without one.
+  useEffect(() => { setDrawnSelection(null); }, [editable, path]);
+  // The reader's bar stands over a selection of the source that CodeMirror
+  // holds (it then reports where), or over one in drawn content; the second
+  // has no source range, so only the clipboard verbs.
+  const sourceSelection = !!selectionRange && !!selectionAt;
+  const readBarShown = sourceSelection || !!drawnSelection;
   const [finding, setFinding] = useState(false);
   useEffect(() => {
     onFindPanelChange?.(finding);
@@ -291,6 +283,66 @@ export function EditorHost({
    * no longer drift apart.
    */
   const showEditToolbar = editable && !isPlainText;
+  // The actions over a selection stand docked at the bottom on the phone
+  // (GitHub issue 118, Fassung A): the reader's bar while reading, and while a
+  // plain text file is edited — which has no editing toolbar — the AI alone,
+  // as 0.9.1's floating bar offered it there (review of 07.12., F7).
+  const readDockShown = !editable && readBarShown;
+  const textAiDockShown = editable && isPlainText && !!selectionRange && !!onAskAi;
+  const selectionDockShown = readDockShown || textAiDockShown;
+  const selectionDockRef = useRef<HTMLDivElement | null>(null);
+  const [selectionDockHeight, setSelectionDockHeight] = useState(0);
+  useLayoutEffect(() => {
+    containerRef.current?.style.setProperty("--m-read-dock-h", `${Math.round(selectionDockHeight)}px`);
+  }, [selectionDockHeight]);
+  // Whether a finger or the mouse is down: while a selection is dragged the
+  // engine scrolls at the edge of the view on its own, and the note does not
+  // scroll on top of it (review of 07.12., F2: twice the engine's speed).
+  const pointerHeldRef = useRef(false);
+  useEffect(() => {
+    const down = () => { pointerHeldRef.current = true; };
+    const up = () => { pointerHeldRef.current = false; };
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("pointerup", up, true);
+    document.addEventListener("pointercancel", up, true);
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("pointerup", up, true);
+      document.removeEventListener("pointercancel", up, true);
+    };
+  }, []);
+  // A selection never lies under the bar (review of 07.12., H1): when its end
+  // would, the note scrolls it above the bar — the room below the last line
+  // is kept free for that while the bar stands. Measured before the frame is
+  // painted, so the end is never shown cut off for a frame (F10).
+  useLayoutEffect(() => {
+    if (!selectionDockShown || selectionDockHeight <= 0) return;
+    const keepAbove = () => {
+      const bar = selectionDockRef.current, scroller = sessionRef.current?.view.scrollDOM;
+      const selection = window.getSelection();
+      if (!bar || !scroller || !selection || selection.rangeCount === 0 || selection.isCollapsed) return;
+      const rects = selection.getRangeAt(0).getClientRects();
+      const end = rects.length ? rects[rects.length - 1] : selection.getRangeAt(0).getBoundingClientRect();
+      const limit = bar.getBoundingClientRect().top - 8;
+      // Everything still on screen below that line counts as under the bar,
+      // the partly shown last line too (F1); only an end beyond the screen
+      // (Select all) is not pulled up to the top.
+      if (end.bottom > limit && end.top < window.innerHeight) scroller.scrollTop += end.bottom - limit;
+    };
+    // While the selection is being dragged, once, when it is let go.
+    if (pointerHeldRef.current) {
+      let frame = 0;
+      const released = () => { frame = requestAnimationFrame(keepAbove); };
+      document.addEventListener("pointerup", released, { once: true });
+      document.addEventListener("pointercancel", released, { once: true });
+      return () => {
+        document.removeEventListener("pointerup", released);
+        document.removeEventListener("pointercancel", released);
+        cancelAnimationFrame(frame);
+      };
+    }
+    keepAbove();
+  }, [selectionDockShown, selectionDockHeight, selectionRange, drawnSelection]);
   const [bases, setBases] = useState<{ path: string; title: string }[]>([]);
   const [colorPick, setColorPick] = useState(false);
   /**
@@ -472,6 +524,7 @@ export function EditorHost({
       },
       onSelectionToolbar: (at) => setSelectionAt(at),
       onSelectionRange: (range) => setSelectionRange(range),
+      onDrawnSelection: (selection) => setDrawnSelection(editableRef.current ? null : selection),
       onFindPanel: (open) => setFinding(open),
       onSelectionStats: (stats) => setSelectionStats(stats),
       onCaretInList: (inList) => setCaretInList(inList),
@@ -1486,7 +1539,7 @@ export function EditorHost({
         <NoteConflictCard conflict={conflict} path={path} vault={vault} onOpenCopy={() => onOpenNote(conflict.copyPath)} onShowDiff={() => setConflictDiff(true)} />
       )}
       <div
-        className={`m-editor${showEditToolbar ? " is-docked" : ""}`}
+        className={`m-editor${showEditToolbar ? " is-docked" : ""}${selectionDockShown ? " is-selection-docked" : ""}`}
         ref={containerRef}
         onFocusCapture={() => setEditorFocused(true)}
         onBlurCapture={() => { queueMicrotask(() => setEditorFocused(!!containerRef.current?.contains(document.activeElement))); }}
@@ -1501,14 +1554,20 @@ export function EditorHost({
           }
         }}
       />
-      {/* The formatting toolbar over a selection (S18). It was desktop-only,
-          so on a phone the six most common formats needed the docked toolbar
-          and a second look away from the text. */}
       {/* The native WebView does not always offer a system clipboard callout
           for CodeMirror's read-only selection. Explicit clipboard actions work
           for every note; authoring actions still depend on its rights.
-          preventDefault preserves the selected source range through the tap. */}
-      {!editable && readBarAt && readSelectionVerbs({
+          preventDefault preserves the selected source range through the tap.
+          Over a selection nothing of Plainva floats on the phone (GitHub issue
+          118, Fassung A of 03.12.): the system's own menu stands there, and
+          below it the last lines. The reader's actions dock at the bottom, in
+          the place and shape of the tab bar, while something is selected.
+          The word under each symbol has a key of its own (editor.selectionWord*),
+          so a shorter word for this bar can be set per language without touching
+          the full word, which the button keeps as its accessible name (short
+          words approved 07.12.2026; equal slots, a word that does not fit is
+          cut with an ellipsis). */}
+      {!editable && readBarShown && readSelectionVerbs({
         canCopy: true,
         canComment: canComment === true && sourceSelection,
         hasComment: !!onCommentAnchorRequest,
@@ -1516,18 +1575,7 @@ export function EditorHost({
         canEdit: !!onEditAt && sourceSelection,
         hasAi: !!onAskAi && sourceSelection,
       }).length > 0 && (
-        <AreaBoundary area="editor:readSelectionBar" size="quiet"><SelectionToolbarSurface
-          role="toolbar"
-          aria-label={t("contextMenu.label")}
-          data-testid="read-selection-bar"
-          onMouseDown={(e) => e.preventDefault()}
-          onPointerDown={(e) => e.preventDefault()}
-          x={readBarAt.x}
-          y={readBarAt.y}
-          above={readBarAt.above}
-          getAnchor={readBarAt.getAnchor}
-          compactLabels
-        >
+        <AreaBoundary area="editor:readSelectionBar" size="quiet"><ReaderSelectionDock aria-label={t("editor.selectionActions")} ref={selectionDockRef} onHeight={setSelectionDockHeight}>
           <button
             type="button"
             className="pv-iconbtn m-selverb"
@@ -1536,12 +1584,19 @@ export function EditorHost({
             data-tip={t("contextMenu.copy")}
             onClick={() => {
               const view = sessionRef.current?.view;
-              // Drawn content copies what is shown selected; it has no source range of its own.
-              const drawn = view ? readDrawnSelection(view.contentDOM) : null;
-              if (!view || !drawn && view.state.selection.main.empty) return;
+              if (!view) return;
+              // A selection that touches drawn content copies what is shown
+              // selected. A bar raised for drawn content never falls back to
+              // a source selection it does not show (review of 02.12., F1).
+              const drawn = readDrawnSelection(view.contentDOM);
               const { from, to } = view.state.selection.main;
               const selected = view.state.sliceDoc(from, to);
-              const text = drawn ? drawn.text : resolveOpenAction(path) === "text" ? selected : markdownToPlainText(selected);
+              const text = readerCopyText({
+                drawn,
+                barOverSource: sourceSelection,
+                sourceText: from === to ? null : resolveOpenAction(path) === "text" ? selected : markdownToPlainText(selected),
+              });
+              if (text === null) { if (!drawn) setDrawnSelection(null); return; }
               void navigator.clipboard.writeText(text)
                 .then(() => toast.info(t("editor.copied")))
                 .catch(() => toast.error(t("contextMenu.copyFailed")));
@@ -1564,7 +1619,7 @@ export function EditorHost({
             }}
           >
             <TextSelect size={ICON.ui} />
-            <span>{t("shortcuts.selectAll")}</span>
+            <span>{t("editor.selectionWordSelectAll")}</span>
           </button>
           {sourceSelection && canComment && onCommentAnchorRequest && (
             <button
@@ -1581,7 +1636,7 @@ export function EditorHost({
               }}
             >
               <MessageSquarePlus size={ICON.ui} />
-              <span>{t("comments.comment")}</span>
+              <span>{t("editor.selectionWordComment")}</span>
             </button>
           )}
           {sourceSelection && onEditAt && (
@@ -1599,7 +1654,7 @@ export function EditorHost({
               }}
             >
               <Pencil size={ICON.ui} />
-              <span>{t("common.edit")}</span>
+              <span>{t("editor.selectionWordEdit")}</span>
             </button>
           )}
           {sourceSelection && canComment && onPassageSuggest && (
@@ -1615,7 +1670,7 @@ export function EditorHost({
               }}
             >
               <PenLine size={ICON.ui} />
-              <span>{t("comments.suggestMode")}</span>
+              <span>{t("editor.selectionWordSuggest")}</span>
             </button>
           )}
           {sourceSelection && onAskAi && (
@@ -1635,34 +1690,22 @@ export function EditorHost({
               <span>{t("ai.selection.menu")}</span>
             </button>
           )}
-        </SelectionToolbarSurface></AreaBoundary>
+        </ReaderSelectionDock></AreaBoundary>
       )}
-      {editable && selectionAt && (
-        <AreaBoundary area="editor:selectionToolbar" size="quiet"><SelectionToolbar
-          above={selectionAt.above}
-          getAnchor={selectionAt.getAnchor}
-          onAction={(action) => {
-            const view = sessionRef.current?.view;
-            if (!view) return;
-            applySelectionFormat(view, action, () => toast.info(t("editor.fmtMultilineLink")));
-          }}
-          extra={
-            onAskAi && (
-              <IconButton
-                label={t("ai.selection.menu")}
-                data-testid="selection-ai"
-                onClick={() => {
-                  setSelectionAt(null);
-                  onAskAi();
-                }}
-              >
-                <Sparkles size={ICON.ui} />
-              </IconButton>
-            )
-          }
-          x={selectionAt.x}
-          y={selectionAt.y}
-        /></AreaBoundary>
+      {textAiDockShown && (
+        <AreaBoundary area="editor:textSelectionBar" size="quiet"><ReaderSelectionDock aria-label={t("editor.selectionActions")} data-testid="text-selection-bar" ref={selectionDockRef} onHeight={setSelectionDockHeight}>
+          <button
+            type="button"
+            className="pv-iconbtn m-selverb"
+            data-testid="selection-ai"
+            aria-label={t("ai.selection.menu")}
+            data-tip={t("ai.selection.menu")}
+            onClick={() => onAskAi?.()}
+          >
+            <Sparkles size={ICON.ui} />
+            <span>{t("ai.selection.menu")}</span>
+          </button>
+        </ReaderSelectionDock></AreaBoundary>
       )}
       {/* What is selected, where the editor reports it (S17). The desktop says
           this in the status bar; the phone has no status bar, and the toolbar
@@ -1708,6 +1751,28 @@ export function EditorHost({
           <button aria-label={t("editor.fmtStrike")} onClick={() => run((v) => toggleInlineMark(v, "~~"))}>
             <Strikethrough size={ICON.head} />
           </button>
+          {/* Over a selection nothing of Plainva floats on the phone (GitHub
+              issue 118, Fassung A of 03.12.): the system's own menu stands
+              there. What the floating bar offered besides these comes into
+              this bar while something is selected. */}
+          {selectionRange && (
+            <>
+              <button aria-label={t("editor.fmtCode")} data-testid="toolbar-code" onClick={() => run((v) => applySelectionFormat(v, "code", () => toast.info(t("editor.fmtMultilineLink"))))}>
+                <CodeIcon size={ICON.head} />
+              </button>
+              <button aria-label={t("editor.fmtHighlight")} data-testid="toolbar-highlight" onClick={() => run((v) => applySelectionFormat(v, "highlight", () => toast.info(t("editor.fmtMultilineLink"))))}>
+                <Highlighter size={ICON.head} />
+              </button>
+              <button aria-label={t("editor.fmtLink")} data-testid="toolbar-link" onClick={() => run((v) => applySelectionFormat(v, "link", () => toast.info(t("editor.fmtMultilineLink"))))}>
+                <LinkIcon size={ICON.head} />
+              </button>
+              {onAskAi && (
+                <button aria-label={t("ai.selection.menu")} data-testid="selection-ai" onClick={() => onAskAi()}>
+                  <Sparkles size={ICON.head} />
+                </button>
+              )}
+            </>
+          )}
           <button aria-label={t("editor.fmtHeading")} onClick={() => run(cycleHeading)}>
             <Heading size={ICON.head} />
           </button>

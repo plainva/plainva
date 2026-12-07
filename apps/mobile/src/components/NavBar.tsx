@@ -1,7 +1,7 @@
 import { useRef, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { LayoutGrid, PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
-import { DOCKED_BOTTOM_ATTR, ICON } from "@plainva/ui";
+import { ICON } from "@plainva/ui";
 import { useAiBadge } from "../services/ai/mobileAiPorts";
 import { haptics } from "../services/haptics";
 import { useAutoHideChrome } from "../hooks/useAutoHideChrome";
@@ -106,7 +106,6 @@ export function NavBar({
     <nav
       aria-label="Tabs"
       className={`m-tabbar${rail ? " m-tabbar--rail" : ""}${!rail && away ? (autoHide ? " is-hidden" : " is-away") : ""}`}
-      {...(rail ? {} : { [DOCKED_BOTTOM_ATTR]: "" })}
       {...(rail
         ? {}
         : {

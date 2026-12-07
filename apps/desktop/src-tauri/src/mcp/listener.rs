@@ -288,38 +288,61 @@ mod security {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use std::collections::HashSet;
+    use std::os::fd::AsRawFd;
     use std::os::unix::fs::PermissionsExt;
 
+    /// The inode of the socket behind one of this process's descriptors.
+    fn socket_inode(fd: i32) -> String {
+        let target = std::fs::read_link(format!("/proc/self/fd/{fd}")).unwrap();
+        let target = target.to_string_lossy().to_string();
+        target.strip_prefix("socket:[").and_then(|rest| rest.strip_suffix(']')).expect("the descriptor is a socket").to_string()
+    }
+
+    /// Whether the socket with this inode listens on a TCP port (IPv4 or IPv6).
+    fn listens_on_tcp(inode: &str) -> bool {
+        ["/proc/self/net/tcp", "/proc/self/net/tcp6"].iter().any(|table| {
+            std::fs::read_to_string(table).unwrap_or_default().lines().skip(1).any(|line| {
+                let cols: Vec<&str> = line.split_whitespace().collect();
+                // Column 3 is the state (0A = LISTEN), column 9 the inode.
+                cols.len() > 9 && cols[3] == "0A" && cols[9] == inode
+            })
+        })
+    }
+
+    /// Whether the socket with this inode is a Unix socket bound at this path.
+    fn is_unix_socket_at(inode: &str, path: &std::path::Path) -> bool {
+        let path = path.to_string_lossy();
+        std::fs::read_to_string("/proc/self/net/unix").unwrap().lines().skip(1).any(|line| {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            // Column 6 is the inode, column 7 the bound path.
+            cols.len() > 7 && cols[6] == inode && cols[7] == path
+        })
+    }
+
     /// The gate of plan P1b: "no port listens". Binds the endpoint the way the
-    /// server does and looks at every socket this process holds: none of them
-    /// may be a listening TCP socket, and the endpoint itself is `0600`.
+    /// server does and looks at the socket the endpoint holds: a Unix socket at
+    /// its path, never a listening TCP socket, and the endpoint itself is `0600`.
+    /// Only the endpoint's own socket is looked at: other tests of the same
+    /// process listen on loopback ports (OAuth, egress, SMTP) while this one runs.
     #[tokio::test]
     async fn the_endpoint_opens_no_network_port() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("plainva-mcp-test.sock");
-        let _listener = super::bind_private(&path).unwrap();
-        let mut inodes = HashSet::new();
-        for fd in std::fs::read_dir("/proc/self/fd").unwrap().flatten() {
-            if let Ok(target) = std::fs::read_link(fd.path()) {
-                let target = target.to_string_lossy().to_string();
-                if let Some(rest) = target.strip_prefix("socket:[") {
-                    inodes.insert(rest.trim_end_matches(']').to_string());
-                }
-            }
-        }
-        assert!(!inodes.is_empty(), "the endpoint is a socket this process holds");
-        for table in ["/proc/self/net/tcp", "/proc/self/net/tcp6"] {
-            for line in std::fs::read_to_string(table).unwrap_or_default().lines().skip(1) {
-                let cols: Vec<&str> = line.split_whitespace().collect();
-                // Column 3 is the state (0A = LISTEN), column 9 the inode.
-                if cols.len() > 9 && cols[3] == "0A" {
-                    assert!(!inodes.contains(cols[9]), "a TCP port listens in this process");
-                }
-            }
-        }
+        let listener = super::bind_private(&path).unwrap();
+        let inode = socket_inode(listener.as_raw_fd());
+        assert!(is_unix_socket_at(&inode, &path), "the endpoint is a Unix socket at its path");
+        assert!(!listens_on_tcp(&inode), "a TCP port listens at the endpoint");
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    /// The gate above sees a listening TCP socket when there is one.
+    #[test]
+    fn the_gate_sees_a_listening_tcp_port() {
+        let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let inode = socket_inode(tcp.as_raw_fd());
+        assert!(listens_on_tcp(&inode));
+        assert!(!is_unix_socket_at(&inode, std::path::Path::new("/nowhere")));
     }
 }
 

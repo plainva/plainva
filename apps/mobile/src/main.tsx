@@ -12,7 +12,7 @@ import "@plainva/ui/styles/tokens.css";
 import "@plainva/ui/styles/ui.css";
 import "@plainva/ui/themes/index.css";
 import "./mobile.css";
-import { describeAreaError, installCompositionEnterGuard, logDiagnostic, removeRetiredStorage, sealSecretsAtStart, setPlatformServices, ToastHost } from "@plainva/ui";
+import { describeAreaError, installCompositionEnterGuard, installSystemMenuFocusGuard, logDiagnostic, removeRetiredStorage, sealSecretsAtStart, setPlatformServices, ToastHost } from "@plainva/ui";
 import { initMobileSettings } from "./services/mobileSettings";
 import { initWindowClass } from "./services/windowClass";
 import { initDeviceClock } from "./platform/deviceClock";
@@ -190,6 +190,9 @@ async function boot(): Promise<void> {
   // The Enter that confirms a Japanese/Chinese/Korean composition is the input
   // method's, not a "submit" (lib/compositionEnter.ts).
   installCompositionEnterGuard();
+  // A field keeps its edit while the system's own text menu stands over it
+  // (lib/systemMenuFocus.ts); the desktop installs the same guard.
+  installSystemMenuFocusGuard();
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
       <FatalBoundary>

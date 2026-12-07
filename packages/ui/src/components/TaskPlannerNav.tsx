@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { CalendarDays, CheckCheck, Hash, Inbox, ListTodo, Sun } from "lucide-react";
+import { CalendarDays, CheckCheck, Hash, Inbox, ListTodo } from "lucide-react";
+import { TODAY_ICON } from "../lib/dayIcons";
 import { ICON } from "../lib/iconSizes";
 import { TASK_VIEW_LISTS, type PlannerCounts, type TaskViewList } from "../lib/taskPlanner";
 import { Row, RowList } from "./ui/GroupedRows";
@@ -28,7 +29,7 @@ export interface TaskPlannerNavProps {
   onTag?: (tag: string) => void;
 }
 
-const LIST_ICON = { today: Sun, upcoming: CalendarDays, inbox: Inbox, all: ListTodo, done: CheckCheck } as const;
+const LIST_ICON = { today: TODAY_ICON, upcoming: CalendarDays, inbox: Inbox, all: ListTodo, done: CheckCheck } as const;
 const LIST_KEY: Record<TaskViewList, string> = {
   today: "tasks.plannerToday",
   upcoming: "tasks.plannerUpcoming",
