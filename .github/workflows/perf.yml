@@ -27,9 +27,9 @@ on:
         type: string
         default: ""
       check_node:
-        description: "The Node.js of the note budget check, for a table beside the CI's (the check's verdict stays on the CI's Node)"
+        description: "One Node.js for every job of the note budget check, for a diagnosis (the verdict then misses the other version); empty: each phone group on Node 22 and on Node 24"
         type: string
-        default: "22"
+        default: ""
       check_double:
         description: "With check_forms: measure each form at twice its threshold as well (printed, each seed, no verdict)"
         type: boolean
@@ -335,7 +335,7 @@ jobs:
         run: pnpm --filter @plainva/core perf:notes -- --edge 60 --minutes 20 --shell ${{ matrix.shell }}
 
   notes-check:
-    name: Note budget check (${{ matrix.shell }}, ${{ matrix.group }}/${{ matrix.groups }})
+    name: Note budget check (${{ matrix.shell }}, ${{ matrix.group }}/${{ matrix.groups }}, Node ${{ inputs.check_node || matrix.node }})
     needs: note-budget-inputs
     if: needs.note-budget-inputs.outputs.changed == 'true' && !inputs.least_heap
     runs-on: ubuntu-latest
@@ -345,22 +345,39 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The phone compares each form with main under five seeds (scripts/perf/heapSides.ts): eight groups of some
-          # eight forms, each about an hour.
-          - { shell: phone, groups: 8, group: 1 }
-          - { shell: phone, groups: 8, group: 2 }
-          - { shell: phone, groups: 8, group: 3 }
-          - { shell: phone, groups: 8, group: 4 }
-          - { shell: phone, groups: 8, group: 5 }
-          - { shell: phone, groups: 8, group: 6 }
-          - { shell: phone, groups: 8, group: 7 }
-          - { shell: phone, groups: 8, group: 8 }
-          - { shell: desktop, groups: 6, group: 1 }
-          - { shell: desktop, groups: 6, group: 2 }
-          - { shell: desktop, groups: 6, group: 3 }
-          - { shell: desktop, groups: 6, group: 4 }
-          - { shell: desktop, groups: 6, group: 5 }
-          - { shell: desktop, groups: 6, group: 6 }
+          # The phone compares each form with main under five seeds (scripts/perf/heapSides.ts), and the probe plant
+          # beside it: twelve groups of some five forms, each about an hour, on Node 22 and on Node 24 — an excess over
+          # main counts where it shows on both (note-budget-verdict below; coordination, 2026-12-07).
+          - { shell: phone, groups: 12, group: 1, node: "22" }
+          - { shell: phone, groups: 12, group: 2, node: "22" }
+          - { shell: phone, groups: 12, group: 3, node: "22" }
+          - { shell: phone, groups: 12, group: 4, node: "22" }
+          - { shell: phone, groups: 12, group: 5, node: "22" }
+          - { shell: phone, groups: 12, group: 6, node: "22" }
+          - { shell: phone, groups: 12, group: 7, node: "22" }
+          - { shell: phone, groups: 12, group: 8, node: "22" }
+          - { shell: phone, groups: 12, group: 9, node: "22" }
+          - { shell: phone, groups: 12, group: 10, node: "22" }
+          - { shell: phone, groups: 12, group: 11, node: "22" }
+          - { shell: phone, groups: 12, group: 12, node: "22" }
+          - { shell: phone, groups: 12, group: 1, node: "24" }
+          - { shell: phone, groups: 12, group: 2, node: "24" }
+          - { shell: phone, groups: 12, group: 3, node: "24" }
+          - { shell: phone, groups: 12, group: 4, node: "24" }
+          - { shell: phone, groups: 12, group: 5, node: "24" }
+          - { shell: phone, groups: 12, group: 6, node: "24" }
+          - { shell: phone, groups: 12, group: 7, node: "24" }
+          - { shell: phone, groups: 12, group: 8, node: "24" }
+          - { shell: phone, groups: 12, group: 9, node: "24" }
+          - { shell: phone, groups: 12, group: 10, node: "24" }
+          - { shell: phone, groups: 12, group: 11, node: "24" }
+          - { shell: phone, groups: 12, group: 12, node: "24" }
+          - { shell: desktop, groups: 6, group: 1, node: "22" }
+          - { shell: desktop, groups: 6, group: 2, node: "22" }
+          - { shell: desktop, groups: 6, group: 3, node: "22" }
+          - { shell: desktop, groups: 6, group: 4, node: "22" }
+          - { shell: desktop, groups: 6, group: 5, node: "22" }
+          - { shell: desktop, groups: 6, group: 6, node: "22" }
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -373,7 +390,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: ${{ inputs.check_node || '22' }}
+          node-version: ${{ inputs.check_node || matrix.node }}
           cache: pnpm
 
       - name: Install dependencies
@@ -399,4 +416,52 @@ jobs:
           HEAP_TRACE: ${{ inputs.check_forms && '1' || '' }}
           DOUBLE: ${{ inputs.check_double && '1' || '' }}
         # With a probe (by hand), the comparison with main proven on main itself (scripts/perf/heapSides.ts, probeSides).
-        run: pnpm --filter @plainva/core perf:notes -- --check --shell ${{ matrix.shell }} --group ${{ matrix.group }}/${{ matrix.groups }} ${PROBE:+--probe "$PROBE"} ${FORMS:+--forms "$FORMS"} ${DOUBLE:+--double}
+        # On the phone it writes what each reader needs more than main, and the plant beside it, for the verdict.
+        run: pnpm --filter @plainva/core perf:notes -- --check --shell ${{ matrix.shell }} --group ${{ matrix.group }}/${{ matrix.groups }} ${PROBE:+--probe "$PROBE"} ${FORMS:+--forms "$FORMS"} ${DOUBLE:+--double} ${{ matrix.shell == 'phone' && format('--plant --results {0}/note-budget-results/{1}-{2}-node{3}.json', runner.temp, matrix.shell, matrix.group, inputs.check_node || matrix.node) || '' }}
+
+      - name: Results for the verdict
+        if: always() && matrix.shell == 'phone'
+        uses: actions/upload-artifact@v7
+        with:
+          name: note-budget-${{ matrix.shell }}-${{ matrix.group }}-node${{ inputs.check_node || matrix.node }}
+          path: ${{ runner.temp }}/note-budget-results/
+          if-no-files-found: error
+
+  # The comparison with main judged over the Node versions (scripts/perf/noteBudgetVerdict.ts): red only where a
+  # reader needs more than main and the noise at the same form on both; on one only it is named (yellow); the forms
+  # at which the plant was not seen are counted and named per version, unchecked. With the probe plant in the app's
+  # place it must turn red.
+  notes-verdict:
+    name: Note budget verdict
+    needs: notes-check
+    if: always() && needs.notes-check.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Results of the check
+        uses: actions/download-artifact@v7
+        with:
+          pattern: note-budget-phone-*
+          path: ${{ runner.temp }}/note-budget-results
+
+      - name: The verdict
+        run: |
+          set -o pipefail
+          pnpm --filter @plainva/core exec tsx scripts/perf/noteBudgetVerdict.ts "$RUNNER_TEMP/note-budget-results" | tee "$RUNNER_TEMP/verdict.txt"
+          { echo '### Note budget verdict'; echo '```'; cat "$RUNNER_TEMP/verdict.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

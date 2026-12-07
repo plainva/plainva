@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FINE_STEP_MB, growsWithNote, jitterKb, judgedSides, leastNear, leastOnLadder, NOISE_MB, PLANT_MB, SEEDS } from "../scripts/perf/heapSides.ts";
+import { verdictLines, verdictOf } from "../scripts/perf/noteBudgetVerdict.ts";
 
 /**
  * The note budget's check against `main` (`scripts/perf/note-budget.ts`,
@@ -79,5 +80,46 @@ describe("the comparison with main", () => {
     const jitters = SEEDS.map(jitterKb);
     expect(new Set(jitters).size).toBe(SEEDS.length);
     for (const kb of jitters) expect(kb).toBeGreaterThan(0);
+  });
+});
+
+describe("the verdict over Node versions", () => {
+  const result = (node: string, form: string, more: number, plantMore: number | null = NOISE_MB + 8, parse = "index") => ({ node, shell: "phone", form, parse, more, plantMore });
+
+  it("is red only where a reader needs more than main and the noise at the same form on every Node version", () => {
+    expect.hasAssertions();
+    const both = verdictOf([result("22", "prose", NOISE_MB + 2), result("24", "prose", NOISE_MB + 6)]);
+    expect(both.red).toHaveLength(1);
+    expect(both.green).toBe(false);
+    // On one version only: named, yellow, and the run stays green.
+    const one = verdictOf([result("22", "prose", NOISE_MB + 2), result("24", "prose", NOISE_MB)]);
+    expect(one.red).toEqual([]);
+    expect(one.yellow).toEqual([expect.stringContaining("only on Node 22")]);
+    expect(one.green).toBe(true);
+    // Another reader or another form is another question.
+    expect(verdictOf([result("22", "prose", 10), result("24", "prose", 10, NOISE_MB + 8, "tree")]).red).toEqual([]);
+  });
+
+  it("counts and names per version the forms at which the plant is not seen, as unchecked", () => {
+    expect.hasAssertions();
+    const verdict = verdictOf([result("22", "prose", 0, -8), result("24", "prose", 0, 10), result("22", "callouts", 0, 6), result("24", "callouts", 0, null)]);
+    expect(verdict.unchecked["22"]).toEqual(["phone prose index (plant +-8)"]);
+    expect(verdict.unchecked["24"]).toEqual(["phone callouts index (plant not measured)"]);
+    expect(verdict.green).toBe(true);
+    expect(verdictLines(verdict, null)).toContain("unchecked on Node 22: 1 — phone prose index (plant +-8)");
+  });
+
+  it("is not green where a form was not read on one of the versions", () => {
+    expect.hasAssertions();
+    const verdict = verdictOf([result("22", "prose", 0)]);
+    expect(verdict.missing).toEqual(["phone prose index on Node 24"]);
+    expect(verdict.green).toBe(false);
+  });
+
+  it("turns red with the probe plant in the app's place by the same rule, and says so where it does not", () => {
+    expect.hasAssertions();
+    const probe = (node: string, more: number) => ({ ...result(node, "prose", more, null), probe: "plant" });
+    expect(verdictLines(verdictOf([probe("22", 8), probe("24", 10)]), "plant").at(-1)).toBe("verdict: the probe is seen");
+    expect(verdictLines(verdictOf([probe("22", -8), probe("24", 10)]), "plant").at(-1)).toBe("verdict: FAILED, the probe is not seen");
   });
 });

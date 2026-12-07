@@ -164,7 +164,7 @@ export function runSide(sides: Sides, side: Side, file: string, heap: number, sh
     // V8's reason (`FATAL ERROR: …`) and its last two collections (`<--- Last few GCs --->`), not the native stack.
     const lines = (run.stderr ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
     const last = [...lines.filter((line) => /mark-compact|scavenge|mark-sweep/i.test(line)).slice(-2), ...lines.filter((line) => /^FATAL ERROR|^# Fatal|out of memory:/i.test(line)).slice(-1)].join(" | ").slice(0, 600);
-    console.error(`trace    ${path.basename(file)} ${reader} ${side} ${heap} MB seed ${seed}: ${result.ok ? `ok ${result.ms} ms` : `FAIL ${result.why}`} after ${Math.round(performance.now() - started)} ms${last ? `; ${last}` : ""}`);
+    console.error(`trace    ${path.basename(file)} ${reader} ${side}${sides.env?.[side]?.HEAP_PLANT_MB ? "+plant" : ""} ${heap} MB seed ${seed}: ${result.ok ? `ok ${result.ms} ms` : `FAIL ${result.why}`} after ${Math.round(performance.now() - started)} ms${last ? `; ${last}` : ""}`);
   }
   return result;
 }
@@ -296,19 +296,23 @@ export function growsWithNote(atNote: Pick<Comparison, "more">, atHalf: Pick<Com
  * `main`'s least heap under the first seed is searched from the bottom, every
  * other from it (`leastNear`): under the seeds they lie a step or two apart.
  */
-export function compareSides(sides: Sides, file: string, shell: string, reader: string, most: number, step = STEP_MB, allowance = 0, seeds: readonly number[] = SEEDS): Comparison {
+export function compareSides(sides: Sides, file: string, shell: string, reader: string, most: number, step = STEP_MB, allowance = 0, seeds: readonly number[] = SEEDS, plant = false): Comparison & { plant?: Comparison } {
   const app: number[] = [];
   const main: number[] = [];
+  const planted: number[] = [];
+  // `plant`: beside the app, `main` holding `PLANT_MB` (the probe), under the same seeds against the same `main` — whether
+  // the comparison sees an excess of that size at this note (coordination, 2026-12-07: where it does not, unchecked).
+  const plantSides = plant ? probeSides(sides, "plant") : null;
   let first = 0;
   for (const seed of seeds) {
-    for (const side of ["main", "app"] as Side[]) {
-      const passes = (heap: number) => runSide(sides, side, file, heap, shell, reader, 300_000, seed).ok;
+    for (const side of (plantSides ? ["main", "app", "plant"] : ["main", "app"]) as Array<Side | "plant">) {
+      const passes = (heap: number) => (side === "plant" ? runSide(plantSides!, "app", file, heap, shell, reader, 300_000, seed) : runSide(sides, side, file, heap, shell, reader, 300_000, seed)).ok;
       const least = first > 0 ? leastNear(passes, most, first, step) : leastOnLadder(passes, most, step);
       if (first === 0 && side === "main") first = least;
-      (side === "app" ? app : main).push(least);
+      (side === "app" ? app : side === "plant" ? planted : main).push(least);
     }
   }
-  return judgedSides(app, main, allowance);
+  return { ...judgedSides(app, main, allowance), ...(plantSides ? { plant: judgedSides(planted, main, allowance) } : {}) };
 }
 
 /** How many of `runs` runs of each side pass under each heap, in turns. */

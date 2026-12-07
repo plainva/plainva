@@ -1,0 +1,113 @@
+/**
+ * The note budget check's verdict over Node versions (coordination, 2026-12-07,
+ * the memory gate's points 3 and 4). Each group of the check on the phone runs
+ * on Node 22 and on Node 24 and writes, for every form and reader, what the
+ * app needs more than `main` at the form's threshold and what the probe
+ * `plant` needs more there (`note-budget.ts --check --results`). Here:
+ *
+ * - a reader needs more than `main` and `NOISE_MB` (an excess) only where it
+ *   does so at the same form on both versions — red; on one version only it is
+ *   named, "only on Node N" — yellow;
+ * - a form at which the plant is not seen (it needs no more than `main` and
+ *   `NOISE_MB`) is unchecked on that version: the comparison could not have
+ *   seen an excess the size of the plant there. Unchecked forms are counted
+ *   and named per version; a run is green only where every judged form sees
+ *   the plant on both versions or stands in that list;
+ * - with the probe `plant` in the app's place, the same rule must turn red.
+ *
+ * Why a form may hide the plant (Node 22): under `--predictable` V8 12.4 marks
+ * incrementally in no steps until the heap is at its limit, so a reading's
+ * least heap depends on when its first marking begins; 8 MB held from the
+ * start begin it earlier, and the reading needs less (trace of run
+ * 47765027621, prose at its threshold: `main` 70 MB, with the plant 62).
+ *
+ *     tsx scripts/perf/noteBudgetVerdict.ts <folder of results/*.json>
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { NOISE_MB } from "./heapSides.ts";
+
+/** One reader of one form at its threshold, on one Node version. */
+export interface FormResult {
+  node: string;
+  shell: string;
+  form: string;
+  parse: string;
+  /** MB the app needs more than `main`, by the median of the seeds. */
+  more: number;
+  /** MB the probe `plant` needs more than `main` there; null where it was not measured. */
+  plantMore: number | null;
+  /** The probe in the app's place, if any (a probe's run judges the probe). */
+  probe?: string | null;
+}
+
+export interface Verdict {
+  red: string[];
+  yellow: string[];
+  /** Per Node version, the forms (`form parse`) at which the plant was not seen. */
+  unchecked: Record<string, string[]>;
+  /** Versions every form should have been read on and were not. */
+  missing: string[];
+  green: boolean;
+}
+
+/** The versions every result is expected on. */
+export const NODE_VERSIONS = ["22", "24"];
+
+const key = (result: FormResult) => `${result.shell} ${result.form} ${result.parse}`;
+
+export function verdictOf(results: readonly FormResult[], versions: readonly string[] = NODE_VERSIONS): Verdict {
+  const byKey = new Map<string, Map<string, FormResult>>();
+  for (const result of results) {
+    const at = byKey.get(key(result)) ?? new Map<string, FormResult>();
+    at.set(result.node, result);
+    byKey.set(key(result), at);
+  }
+  const red: string[] = [];
+  const yellow: string[] = [];
+  const missing = new Set<string>();
+  const unchecked: Record<string, string[]> = Object.fromEntries(versions.map((version) => [version, [] as string[]]));
+  for (const [name, at] of [...byKey].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const version of versions) if (!at.has(version)) missing.add(`${name} on Node ${version}`);
+    const over = versions.filter((version) => (at.get(version)?.more ?? 0) > NOISE_MB);
+    const numbers = versions.map((version) => `Node ${version}: ${at.has(version) ? `+${at.get(version)!.more}` : "not read"}`).join(", ");
+    if (over.length === versions.length) red.push(`${name} needs more than main and ${NOISE_MB} MB on every Node version (${numbers})`);
+    else if (over.length > 0) yellow.push(`${name} only on Node ${over.join(", ")} (${numbers})`);
+    for (const version of versions) {
+      const result = at.get(version);
+      if (result && !result.probe && (result.plantMore === null || result.plantMore <= NOISE_MB)) unchecked[version].push(`${name}${result.plantMore === null ? " (plant not measured)" : ` (plant +${result.plantMore})`}`);
+    }
+  }
+  return { red, yellow, unchecked, missing: [...missing], green: red.length === 0 && missing.size === 0 };
+}
+
+/** The verdict as lines for the log and the run's summary. */
+export function verdictLines(verdict: Verdict, probe: string | null): string[] {
+  const lines: string[] = [];
+  if (probe) lines.push(`probe ${probe}: ${verdict.red.length ? `red, as it must be (${verdict.red.length} readers)` : "NOT red — the check does not see it"}`);
+  for (const line of verdict.red) lines.push(`RED     ${line}`);
+  for (const line of verdict.yellow) lines.push(`yellow  ${line}`);
+  for (const line of verdict.missing) lines.push(`MISSING ${line}`);
+  for (const [version, forms] of Object.entries(verdict.unchecked)) {
+    lines.push(`unchecked on Node ${version}: ${forms.length}${forms.length ? ` — ${forms.join("; ")}` : ""}`);
+  }
+  lines.push(probe ? (verdict.red.length > 0 ? "verdict: the probe is seen" : "verdict: FAILED, the probe is not seen") : verdict.green ? "verdict: green" : "verdict: FAILED");
+  return lines;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+  const folder = process.argv[2];
+  const results: FormResult[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".json")) results.push(...(JSON.parse(readFileSync(full, "utf8")) as FormResult[]));
+    }
+  };
+  walk(folder);
+  const probe = results.find((result) => result.probe)?.probe ?? null;
+  const verdict = verdictOf(results);
+  for (const line of verdictLines(verdict, probe)) console.log(line);
+  process.exit(probe ? (verdict.red.length > 0 ? 0 : 1) : verdict.green ? 0 : 1);
+}

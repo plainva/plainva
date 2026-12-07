@@ -61,9 +61,10 @@
  * prints its seed and number.
  */
 import { bundleSides, compareSides, FINE_STEP_MB, NOISE_MB, noteFile, probeSides, type Probe, type Sides } from "./heapSides.ts";
+import type { FormResult } from "./noteBudgetVerdict.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as path from "node:path";
 import { toHast } from "mdast-util-to-hast";
@@ -573,7 +574,14 @@ function check(args: string[]): boolean {
   const [part, parts] = args.includes("--group") ? args[args.indexOf("--group") + 1].split("/").map(Number) : [1, 1];
   const forms = Object.entries(calibration.forms).filter(([form], i) => (!only || only.includes(form)) && i % parts === part - 1);
   let all = true;
-  console.log(`check    ${name}: note budget ${NOTE_BUDGET * budgetFactor}, ${heapMb} MB, ${shellParses.join(" ")}; ${forms.length} forms${probe ? `; probe ${probe}` : ""}`);
+  // `--results <file>`: what each reader needs more than `main` at the threshold, written for the verdict over Node
+  // versions (`noteBudgetVerdict.ts`): an excess fails this job no more, it is judged there with the other version's.
+  // `--plant`: beside it, what the probe plant needs more there — where it is not seen, the form is unchecked.
+  const resultsFile = args.includes("--results") ? args[args.indexOf("--results") + 1] : null;
+  const plant = args.includes("--plant") && !probe;
+  const results: FormResult[] = [];
+  const node = process.versions.node.split(".")[0];
+  console.log(`check    ${name}: note budget ${NOTE_BUDGET * budgetFactor}, ${heapMb} MB, ${shellParses.join(" ")}; ${forms.length} forms${probe ? `; probe ${probe}` : ""}; Node ${node}${plant ? "; plant beside each form" : ""}`);
   for (const [form, { main, ratio, lowerBound }] of forms) {
     const n = readAsItIs(form);
     // The safe side, stable rather than close: the note at its threshold times 1.05, read formatted with the note's
@@ -600,11 +608,13 @@ function check(args: string[]): boolean {
       const doubleFile = args.includes("--double") ? noteFile(mainSides(), `${form}-${2 * n}`, noteOf(form, 2 * n)) : null;
       for (const parse of shellParses) {
         // Each side under every seed, by the median (`SEEDS`, `measureFlags` and `jitterKb` in `heapSides.ts`).
-        const sides = compareSides(compared(), file, name, parse, heapMb, FINE_STEP_MB, NOISE_MB);
+        const sides = compareSides(compared(), file, name, parse, heapMb, FINE_STEP_MB, NOISE_MB, undefined, plant);
         const atHalf = compareSides(compared(), halfFile, name, parse, heapMb, FINE_STEP_MB, NOISE_MB);
         const atDouble = doubleFile ? compareSides(compared(), doubleFile, name, parse, heapMb, FINE_STEP_MB, NOISE_MB) : null;
         const seeds = (c: typeof sides) => `app ${c.app.join(",")}, main ${c.main.join(",")}`;
         needs.push(`${parse} ${sides.appMedian}/${sides.mainMedian} (more ${sides.more}), at half ${atHalf.appMedian}/${atHalf.mainMedian} (more ${atHalf.more})` + (atDouble ? `, at double ${atDouble.appMedian}/${atDouble.mainMedian} (more ${atDouble.more}) [half ${seeds(atHalf)}; it ${seeds(sides)}; double ${seeds(atDouble)}]` : ""));
+        if (sides.plant) needs.push(`${parse} plant ${sides.plant.appMedian}/${sides.plant.mainMedian} (more ${sides.plant.more}${sides.plant.noMore ? ", NOT SEEN: unchecked" : ""}) [plant ${sides.plant.app.join(",")}]`);
+        results.push({ node, shell: name, form, parse, more: sides.more, plantMore: sides.plant ? sides.plant.more : null, probe });
         if (!sides.noMore) more.push(`${parse} needs ${sides.appMedian} MB, main ${sides.mainMedian} and ${NOISE_MB} (app ${sides.app.join(",")}, main ${sides.main.join(",")}; at half more ${atHalf.more})`);
       }
     }
@@ -621,7 +631,8 @@ function check(args: string[]): boolean {
     // The scan's time far over the budget, with the note's budget against without it.
     const scan = scanTime(noteOf(form, within(10)));
     const scanOk = scan.with <= SCAN_FACTOR * scan.without + SCAN_SLACK_MS;
-    const ok = at1.ok && more.length === 0 && held(over) && held(far) && inRatio && scanOk;
+    // With `--results` an excess over `main` is judged over both Node versions (`noteBudgetVerdict.ts`), not here.
+    const ok = at1.ok && (resultsFile !== null || more.length === 0) && held(over) && held(far) && inRatio && scanOk;
     all &&= ok;
     console.log(
       `         ${form.padEnd(11)} formatted up to ${String(n).padStart(7)}   main ${String(main).padStart(7)}   ratio ${now.toFixed(2)} (calibrated ${ratio.toFixed(2)})${inRatio ? "" : " FAIL"}` +
@@ -630,7 +641,11 @@ function check(args: string[]): boolean {
         `   scan ${Math.round(scan.with)} / ${Math.round(scan.without)} ms${scanOk ? "" : " FAIL"}`,
     );
   }
-  console.log(`check    ${all ? "every form passes" : "FAILED"}`);
+  if (resultsFile) {
+    mkdirSync(path.dirname(resultsFile), { recursive: true });
+    writeFileSync(resultsFile, JSON.stringify(results, null, 1));
+  }
+  console.log(`check    ${all ? "every form passes" : "FAILED"}${resultsFile ? " (the comparison with main is judged over Node versions)" : ""}`);
   return all;
 }
 
