@@ -1,5 +1,5 @@
 import { test, expect } from "./clockedTest";
-import { waitForVaultDirectory, type MobileTestGlobals } from "./exampleVault";
+import { leaveApp, readVaultFile, waitForVaultDirectory, type MobileTestGlobals } from "./exampleVault";
 
 /**
  * A table in read mode (GitHub issue 118, plan Rückmeldungen 05.11., P5). On
@@ -291,4 +291,68 @@ test("Ctrl+C copies a selection in a cell, and a mixed selection copies its whit
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(["Brotlaib\t3", ...shown].join("\n"));
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Ende  mit   drei   Lücken\n");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("\n    eingerückt");
+});
+
+/**
+ * The open cell field while editing (GitHub issue 118, 07.12.2026). On Linux a
+ * right-click in it closed the field under the system's menu; the desktop now
+ * holds the blur that menu causes (lib/systemMenuFocus.ts, installed by both
+ * shells). The phone has no right-click: a long press in the field sends
+ * `contextmenu`, the system selects and offers its menu, and that menu takes
+ * no focus — the reporter confirmed it works on Android. This holds it as it
+ * is: field, selection and text stay, no table sheet; and what was typed is
+ * written when the app goes right after the press.
+ */
+async function openCellField(page: import("@playwright/test").Page) {
+  await page.addLocatorHandler(page.getByTestId("whats-new-sheet"), async () => page.getByTestId("whats-new-close").click());
+  await page.addInitScript(() => {
+    globalThis.localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off" }));
+  });
+  await page.goto("/");
+  await waitForVaultDirectory(page);
+  await page.evaluate(async (note) => {
+    const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+    await fs.writeFile({ path: "vault/Preise.md", data: note, directory: "DATA" as never, encoding: "utf8" as never, recursive: true });
+  }, NOTE);
+  await page.reload();
+  await expect(page.locator("#root > *").first()).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: /^Preise / }).first().click();
+  await expect(page.locator(".cm-md-table tbody td").first()).toHaveText("Brot", { timeout: 20_000 });
+  await page.getByTestId("note-edit").click();
+  const cell = page.locator(".cm-md-table tbody td").first();
+  await expect(cell).toHaveText("Brot");
+  await cell.click();
+  const field = cell.locator("textarea.cm-md-table-input");
+  await expect(field).toBeFocused();
+  await page.keyboard.type("Vollkornbrot");
+  await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 8));
+  return field;
+}
+
+/** The long press: a touch that stays, the WebView's `contextmenu`; the system's menu takes no focus. */
+const longPress = (field: import("@playwright/test").Locator) => field.evaluate((el: HTMLTextAreaElement) => {
+  el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+  el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+});
+
+test("while editing, a long press in an open cell field stays the system's: field, selection and text stay", async ({ page }) => {
+  const field = await openCellField(page);
+  await longPress(field);
+  await page.waitForTimeout(300);
+  await expect(field).toBeFocused();
+  expect(await field.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd, el.value])).toEqual([0, 8, "Vollkornbrot"]);
+  await expect(page.getByText("Edit table", { exact: true })).toHaveCount(0);
+  // The edit goes on, and Enter writes it.
+  await page.keyboard.type("Roggen");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".cm-md-table tbody td").first()).toHaveText("Roggenbrot");
+});
+
+test("the app going right after a long press in the cell field writes what was typed", async ({ page }) => {
+  const field = await openCellField(page);
+  await longPress(field);
+  // Android takes the WebView's focus as the app goes: a blur with the field still active.
+  await field.evaluate((el) => el.dispatchEvent(new FocusEvent("blur")));
+  await leaveApp(page);
+  await expect.poll(() => readVaultFile(page, "Preise.md"), { timeout: 10_000 }).toContain("| Vollkornbrot | 3 |");
 });

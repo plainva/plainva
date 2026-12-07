@@ -190,6 +190,7 @@ export * from "./lib/spellcheck";
 export * from "./lib/machineText";
 export * from "./lib/scrollerOf";
 export * from "./lib/compositionEnter";
+export * from "./lib/systemMenuFocus";
 export * from "./lib/propertyPanel";
 export * from "./hooks/useKeptResolution";
 export * from "./lib/errorText";

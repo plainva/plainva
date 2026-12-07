@@ -121,3 +121,143 @@ test("a tap inside an open cell places the caret (touch)", async ({ page }) => {
   expect(after.end - after.start).toBeLessThan(after.length);
   await expect(field).toBeFocused();
 });
+
+/**
+ * The system's text menu over an open cell (issue #118, Linux, 07.12.2026):
+ * right-clicking selected text closed the field before the menu could copy
+ * it. WebKitGTK's menu takes the keyboard as it opens; the page sees that as
+ * the window losing the focus — a blur while the field stays the active
+ * element (measured natively in WebKitGTK 2.52, no focusout) — and the cell
+ * wrote and closed on it. A browser under Playwright opens no native menu, so
+ * these tests send that very sequence: the right-click's contextmenu, then the
+ * blur of the window's focus going (and its focus coming back).
+ */
+const probe = (page: Page) => ({
+  doc: () => page.evaluate(() => (window as unknown as TableCellProbeWindow).tableCellProbe.doc()),
+  held: () => page.evaluate(() => (window as unknown as TableCellProbeWindow).tableCellProbe.held()),
+  leave: () => page.evaluate(() => (window as unknown as TableCellProbeWindow).tableCellProbe.leave()),
+});
+
+/** The cell's text replaced by what the person typed, and a word of it selected. */
+async function typeAndSelect(page: Page, field: Locator, text = "Edited cell with words to copy") {
+  await page.keyboard.type(text);
+  await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 6));
+}
+
+/** The right-click into the field the system's menu answers, and the menu taking the keyboard. */
+async function systemMenuOpens(field: Locator, how: "mouse" | "keyboard" = "mouse") {
+  await field.evaluate((el: HTMLTextAreaElement, how) => {
+    if (how === "keyboard") el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "F10", shiftKey: true }));
+    else {
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 2 }));
+      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 2 }));
+    }
+    el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: how === "mouse" ? 2 : 0 }));
+    el.dispatchEvent(new FocusEvent("blur"));
+  }, how);
+}
+
+/** The window has the keyboard again and gives it back to the field. */
+const menuCloses = (field: Locator) => field.evaluate((el: HTMLTextAreaElement) => {
+  window.dispatchEvent(new FocusEvent("focus"));
+  el.dispatchEvent(new FocusEvent("focus"));
+});
+
+const ROW = (cell: string) => `| short | ${cell} |`;
+
+for (const how of ["mouse", "keyboard"] as const) {
+  test(`the system's text menu over an open cell keeps field, selection and text (${how === "mouse" ? "right-click" : "Shift+F10"})`, async ({ page }) => {
+    await loadProbe(page);
+    const field = await openLongCell(page);
+    await typeAndSelect(page, field);
+    await systemMenuOpens(field, how);
+    await expect(field, "the field closed when the menu took the keyboard").toHaveCount(1);
+    expect(await selectionOf(field)).toEqual({ start: 0, end: 6, length: 30 });
+    expect(await field.inputValue()).toBe("Edited cell with words to copy");
+    expect(await probe(page).held()).toBe(true);
+    // Nothing is written while the menu stands.
+    expect(await probe(page).doc()).not.toContain("Edited cell");
+    await menuCloses(field);
+    // The edit goes on where it was: the next key replaces the selected word.
+    await page.keyboard.type("Copied");
+    expect(await field.inputValue()).toBe("Copied cell with words to copy");
+    await page.keyboard.press("Enter");
+    await expect(field).toHaveCount(0);
+    expect(await probe(page).doc()).toContain(ROW("Copied cell with words to copy"));
+  });
+}
+
+test("text pasted into the field the menu stands over arrives and is written", async ({ page }) => {
+  await loadProbe(page);
+  const field = await openLongCell(page);
+  await typeAndSelect(page, field);
+  await systemMenuOpens(field);
+  // What the menu's Paste does in the field it was opened over.
+  await field.evaluate((el: HTMLTextAreaElement) => {
+    el.setRangeText("PASTED", el.selectionStart, el.selectionEnd, "end");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await menuCloses(field);
+  await page.keyboard.press("Enter");
+  expect(await probe(page).doc()).toContain(ROW("PASTED cell with words to copy"));
+});
+
+test("when the menu ends without the field getting the focus back, the app leaving writes what was typed", async ({ page }) => {
+  await loadProbe(page);
+  const field = await openLongCell(page);
+  await typeAndSelect(page, field);
+  await systemMenuOpens(field);
+  await probe(page).leave();
+  await expect(field).toHaveCount(0);
+  expect(await probe(page).doc()).toContain(ROW("Edited cell with words to copy"));
+});
+
+test("when the page goes while the menu stands, what was typed is written", async ({ page }) => {
+  await loadProbe(page);
+  const field = await openLongCell(page);
+  await typeAndSelect(page, field);
+  await systemMenuOpens(field);
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await expect(field).toHaveCount(0);
+  expect(await probe(page).doc()).toContain(ROW("Edited cell with words to copy"));
+});
+
+test("a click beside after the menu writes what was typed", async ({ page }) => {
+  await loadProbe(page);
+  const field = await openLongCell(page);
+  await typeAndSelect(page, field);
+  await systemMenuOpens(field);
+  await page.getByText("Text above the table").click();
+  await expect(field).toHaveCount(0);
+  expect(await probe(page).doc()).toContain(ROW("Edited cell with words to copy"));
+});
+
+for (const [name, leave] of [
+  ["a click beside", async (page: Page) => { await page.getByText("Text below the table").click(); }],
+  ["Tab", async (page: Page) => { await page.keyboard.press("Tab"); }],
+  ["a window switch", async (page: Page) => {
+    await page.locator("textarea.cm-md-table-input").evaluate((el) => el.dispatchEvent(new FocusEvent("blur")));
+  }],
+] as const) {
+  test(`${name} writes what was typed, as before`, async ({ page }) => {
+    await loadProbe(page);
+    const field = await openLongCell(page);
+    await typeAndSelect(page, field);
+    await leave(page);
+    await expect(field).toHaveCount(0);
+    expect(await probe(page).doc()).toContain(ROW("Edited cell with words to copy"));
+  });
+}
+
+test("a window switch a while after a right-click writes what was typed, as before", async ({ page }) => {
+  await loadProbe(page);
+  const field = await openLongCell(page);
+  await typeAndSelect(page, field);
+  await field.evaluate((el) => el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })));
+  // The system's menu takes the keyboard as it opens; a second later a blur is
+  // a window switch (lib/systemMenuFocus.ts, MENU_BLUR_MS).
+  await page.waitForTimeout(1_100);
+  await field.evaluate((el) => el.dispatchEvent(new FocusEvent("blur")));
+  await expect(field).toHaveCount(0);
+  expect(await probe(page).doc()).toContain(ROW("Edited cell with words to copy"));
+});

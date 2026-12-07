@@ -4,6 +4,7 @@ import { defaultKeymap } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { markdownDecorationPlugin, tableField } from "../../../../packages/ui/src/components/LivePreviewPlugin";
 import { editorTheme, markdownTheme } from "../../../../packages/ui/src/components/MarkdownTheme";
+import { heldFieldBlur, installSystemMenuFocusGuard, releaseHeldFieldBlur } from "../../../../packages/ui/src/lib/systemMenuFocus";
 import "../../../../packages/ui/src/styles/base-colors.css";
 import "../../../../packages/ui/src/styles/tokens.css";
 import "../../../../packages/ui/src/styles/ui.css";
@@ -28,6 +29,8 @@ export const TABLE_DOC = [
 
 function createProbe() {
   let view: EditorView;
+  // As both shells do at start (webviewHardening.ts, the phone's main.tsx).
+  installSystemMenuFocusGuard();
   return {
     mount() {
       view?.destroy();
@@ -43,6 +46,14 @@ function createProbe() {
     },
     doc() {
       return view.state.doc.toString();
+    },
+    /** Whether a blur waits behind the system's menu (lib/systemMenuFocus.ts). */
+    held() {
+      return heldFieldBlur() !== null;
+    },
+    /** What the app does before it goes (beforeLeaving.ts). */
+    leave() {
+      releaseHeldFieldBlur();
     },
   };
 }
