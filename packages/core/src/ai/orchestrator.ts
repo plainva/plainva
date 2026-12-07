@@ -331,6 +331,13 @@ function fittedToWindow(sent: Conversation, fits: (conversation: Conversation) =
   return null;
 }
 
+/**
+ * What a tool held to a stated window (`weighs.window`, read_notes) is answered with in a run that does not answer at
+ * the window (no `answerAtWindow`): words to the model only, no error. Its conversation may carry the tool from a time
+ * without a window — the list is fixed (ADR 0018) —, but no such run reads several notes at once there (0.9.2).
+ */
+export const ONE_AT_A_TIME = "Not run: with this model's window, notes are read one at a time: call read_note.";
+
 /** The arguments of a tool that counts by what it returns, its character argument capped to the calls left. */
 function weighedArgs(args: unknown, weighs: { arg: string; unit: number }, room: number): unknown {
   const value = (args ?? {}) as Record<string, unknown>;
@@ -658,8 +665,13 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
           // Where the model's window is stated, such a tool returns no more than the window still holds, the next
           // request and an answer at the limit kept free: a read never ends a run at the window where reading one
           // note at a time would have let it answer (review ai-run-limit-3, H1).
-          const windowLeft = tool.weighs?.window && input.window ? windowRoom(input.window, call, calls, results) : null;
-          if (windowLeft !== null && windowLeft < WINDOW_READ_LEAST) {
+          const held = Boolean(tool.weighs?.window && input.window);
+          const windowLeft = held && input.answerAtWindow ? windowRoom(input.window!, call, calls, results) : null;
+          if (held && !input.answerAtWindow) {
+            // A run that does not answer at a stated window reads one note at a time there, whatever its conversation
+            // offers and however the call came — by its name or through call_tool (0.9.2, review ai-run-limit-3).
+            outcome = { content: ONE_AT_A_TIME };
+          } else if (windowLeft !== null && windowLeft < WINDOW_READ_LEAST) {
             outcome = { content: WINDOW_FULL };
           } else {
             if (windowLeft !== null) args = { ...(args as Record<string, unknown>), [tool.weighs!.window!]: windowLeft };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LIMIT_REACHED_NOTE } from "@plainva/core/ai";
-import { turn } from "./mcpSessionHarness";
+import { toolNames, turn } from "./mcpSessionHarness";
 import { memorySession, memoryVault } from "./memorySessionHarness";
 import { routineSession, routineVault } from "./routineSessionHarness";
 import { clearDiagnosticsForTests, getDiagnostics } from "@plainva/ui";
@@ -45,6 +45,19 @@ describe("a run at its limit outside the conversation with the user", () => {
     expect(outcome.kind).not.toBe("replied");
     expect(fake.sent).toHaveLength(1);
     expect(said(fake.sent)).toEqual([]);
+  });
+
+  it("a regression run of a skill at a stated window reads one note at a time, whatever the skill allows (0.9.2)", async () => {
+    const reading = OFFER_CHECK.replace("allowed-tools: search_vault read_note", "allowed-tools: search_vault read_note read_notes");
+    const vault = memoryVault({ ...NOTES, [SKILL]: reading, [SCENARIOS_FILE]: SCENARIOS });
+    const windowed = { providerId: "anthropic", model: "m-1", contextTokens: 65_536 } as { providerId: string; model: string };
+    const { s, fake } = await memorySession([turn({ text: "The rates match." })], vault, windowed);
+    for (const entry of (await s.refreshSkills()).filter((candidate) => candidate.source.origin === "vault" && candidate.status !== "active")) {
+      expect(await s.approveSource(entry.source.id, Object.fromEntries(entry.source.files.map((file) => [file.path, file.sha256])))).toBeNull();
+    }
+    expect(await s.testSkills([".agent/skills/offer-check"], { maxCostUsd: null })).toMatchObject({ kind: "done" });
+    expect(toolNames(fake.sent[0])).toContain("read_note");
+    expect(toolNames(fake.sent[0])).not.toContain("read_notes");
   });
 
   it("a regression run of a skill asks nothing more at its limit", async () => {

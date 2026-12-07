@@ -93,3 +93,25 @@ describe("readers past a full read_notes, within a stated window", () => {
     });
   }
 });
+
+/**
+ * A conversation begun without a window whose model then states one (0.9.2, review ai-run-limit-3 round 2): it carries
+ * read_notes in its fixed list, but no run of it answers at the window, so none reads several notes at once there.
+ * Told to read one at a time, the model does: it loses one call and one step against main's tools, and answers
+ * wherever they answer.
+ */
+describe("a conversation begun without a window, its model then with one", () => {
+  const oneByOne = CHAT_TOOL_NAMES.filter((name) => name !== "read_notes");
+  for (const window of [16_384, 32_768, 65_536]) {
+    it(`loses at most one call and one step against main's tools: window ${window}`, async () => {
+      for (const habit of HABITS) {
+        const main = await measure(500, habit, oneByOne, { window, answerAtWindow: false });
+        const here = await measure(500, habit, CHAT_TOOL_NAMES, { window, answerAtWindow: false });
+        if (main.answeredAny) expect(here.answeredAny, `${habit.name}: main ${main.end}, here ${here.end}`).toBe(true);
+        expect(here.calls, habit.name).toBeLessThanOrEqual(main.calls + 1);
+        expect(here.steps, habit.name).toBeLessThanOrEqual(main.steps + 1);
+      }
+    });
+  }
+});
+

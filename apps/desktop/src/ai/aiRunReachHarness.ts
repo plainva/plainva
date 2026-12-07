@@ -113,6 +113,8 @@ interface Call { id: string; name: string; args: unknown }
 
 function model(habit: Habit, results: Map<string, string>) {
   let bundleWith: string | null = null;
+  // A model that is told to read one note at a time does so from then on, and reads again what it asked for.
+  let toldOneAtATime = false;
   let n = 0;
   const issued: Call[] = [];
   let tasksAsked = false;
@@ -129,6 +131,12 @@ function model(habit: Habit, results: Map<string, string>) {
       const calls: Call[] = [];
       for (let k = 0; k < habit.searchesPerStep && searchesAsked < QUERIES.length; k++, searchesAsked++) calls.push({ id: `c${++n}`, name: "search_vault", args: { query: QUERIES[searchesAsked], limit: 10 } });
       return calls;
+    }
+    for (const call of issued) {
+      if (call.name !== "read_notes" || !(results.get(call.id) ?? "").startsWith("Not run: with this model's window")) continue;
+      toldOneAtATime = true;
+      for (const path of (call.args as { paths: string[] }).paths) readIssued.delete(path);
+      results.delete(call.id);
     }
     const found: string[] = [];
     for (const call of issued) {
@@ -150,7 +158,7 @@ function model(habit: Habit, results: Map<string, string>) {
     turn(callable: boolean, offered: readonly string[]): Call[] | null {
       if (!callable) return null;
       // A model that bundles where it can: read_notes when the request offers it, one read_note per note otherwise.
-      bundleWith = habit.usesBundle && offered.includes("read_notes") ? "read_notes" : null;
+      bundleWith = habit.usesBundle && offered.includes("read_notes") && !toldOneAtATime ? "read_notes" : null;
       const calls = next();
       if (calls) issued.push(...calls);
       return calls;
@@ -301,6 +309,8 @@ export interface Reach {
 export interface ReachOptions {
   window?: number;
   long?: boolean;
+  /** At a stated window: whether the run answers there (`RunInput.answerAtWindow`); as the conversation built it, by default. */
+  answerAtWindow?: boolean;
 }
 
 /** One run of the broad question from the finding against a generated vault, with a conversation's own tools. */
@@ -353,8 +363,8 @@ export async function measure(size: number, habit: Habit | DoorHabit, tools: rea
     context: { privateContext: true, untrustedContext: true },
     limits: DEFAULT_RUN_LIMITS,
     answerAtLimit: true,
-    // As the conversation with the user runs it.
-    answerAtWindow: true,
+    // As the conversation with the user ran it before 0.9.2, unless told otherwise.
+    ...(options.answerAtWindow === false ? {} : { answerAtWindow: true }),
     ...(options.window ? { window: options.window } : {}),
     now: () => "2026-12-06T10:00:00Z",
     newRequestId: () => "r",

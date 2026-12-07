@@ -7414,9 +7414,11 @@ export class AiSession {
     const toolless = this.toolless(provider, choice.model);
     // What a request to this model is told about it: a stated window holds for the page it reads as well.
     const told = this.modelLimits(provider, choice.model);
-    // Only the conversation with the user answers at a stated window, and only it reads several notes at once there
-    // (review ai-run-limit-3).
-    const answersAtWindow = !door && !detached && !routine;
+    // No run answers at a stated window for 0.9.2, and none reads several notes at once there: an answer that has to
+    // leave results out leaves a conversation over its window, whose next question then fails (review ai-run-limit-3,
+    // round 2, H2-1). The way is built in the core (`answerAtWindow`) and stays off until strand ai-window-answer
+    // answers that next question too; then it is the conversation's alone: `!door && !detached && !routine`.
+    const answersAtWindow = false as boolean;
     const now = this.host.now().toISOString();
 
     // "Send again" goes where the turn stands, or nowhere (B7).
@@ -7455,7 +7457,7 @@ export class AiSession {
       // A run that does not answer at a stated window — a door, a thread reply, a routine, a regression run — reads one
       // note at a time there: read_notes fills the window up to a reserve that a later call of such a run (a draft of a
       // few thousand characters) may not fit in, and it has no answer at the window to fall back on (review
-      // ai-run-limit-3). The 0.9.2 fallback, should it be needed, is `answersAtWindow` (where it is set) made false.
+      // ai-run-limit-3). With `answersAtWindow` off, no run reads several notes at once at a stated window.
       const all = this.offeredTools(vault, provider, recipient, withWeb).filter((name) => name !== "read_notes" || !told.window || answersAtWindow);
       // A folder's log carries no tool at all (plan P8-2): what it is shown, the app found for it.
       const reachable = door || routine?.log ? [] : await this.furtherTools(vault, provider, recipient, !detached && !routine && !skills?.bind, entries);

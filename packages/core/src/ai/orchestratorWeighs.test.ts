@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { appendTurn, startConversation, type Conversation, type ToolResultPart } from "./conversation.js";
 import type { AiEgress, EgressChunk } from "./egress.js";
-import { runAgent, WINDOW_FULL, WINDOW_LEFT_OUT, type RunLimits, type ToolExecutor } from "./orchestrator.js";
+import { ONE_AT_A_TIME, runAgent, WINDOW_FULL, WINDOW_LEFT_OUT, type RunLimits, type ToolExecutor } from "./orchestrator.js";
 import { BUILTIN_ENDPOINTS } from "./providers.js";
 import { ROUTINE_RUN_LIMITS } from "./routines.js";
 import { SKILL_TEST_RUN_LIMITS } from "./skills/regression.js";
@@ -438,3 +438,81 @@ describe("a stated window, whatever tool fills it (review ai-run-limit-3, H1 as 
     expect(routine.stop).toMatchObject({ kind: "failed", failure: { kind: "window_too_small" } });
   });
 });
+
+describe("read_notes at a stated window in a run that does not answer there (0.9.2, review ai-run-limit-3 round 2)", () => {
+  const results = (conversation: Conversation) => conversation.turns.flatMap((t) => t.parts).filter((p): p is ToolResultPart => p.type === "tool_result");
+  const ran: string[] = [];
+  const counting: ToolExecutor = {
+    async execute(tool) {
+      ran.push(tool.name);
+      return { content: "Found." };
+    },
+  };
+  function scriptedBodies(steps: { name: string; args: unknown }[][], sent: { tools?: { name: string }[] }[]): AiEgress {
+    return {
+      async send(_id, spec, onChunk) {
+        sent.push(spec.body as { tools?: { name: string }[] });
+        for (const chunk of turn(steps.shift() ?? null)) onChunk(chunk);
+      },
+      async cancel() {},
+      async setKey() {},
+      hasKey: async () => true,
+      async deleteKey() {},
+      addEndpoint: async () => true,
+      async removeEndpoint() {},
+    };
+  }
+  const reach = async (window: number | undefined, answerAtWindow: boolean, tools: string[], more: string[], calls: { name: string; args: unknown }[]) => {
+    ran.length = 0;
+    const sent: { tools?: { name: string }[] }[] = [];
+    const result = await runAgent({
+      conversation: appendTurn(startConversation("c", "s", tools, more), { role: "user", parts: [{ type: "text", text: "What is open?" }], at }),
+      egress: scriptedBodies([calls], sent),
+      endpoint: anthropic,
+      model: "m",
+      executor: counting,
+      context: { privateContext: true, untrustedContext: true },
+      limits: { maxSteps: 12, maxToolCalls: 24, maxOutputTokens: 10_000 },
+      ...(window ? { window } : {}),
+      answerAtLimit: true,
+      ...(answerAtWindow ? { answerAtWindow: true } : {}),
+      now: () => at,
+      newRequestId: () => "r",
+    });
+    return { result, sent, ran: [...ran] };
+  };
+  const direct = { name: "read_notes", args: { paths: ["a.md"] } };
+  const dispatched = { name: "call_tool", args: { name: "read_notes", args: { paths: ["b.md"] } } };
+
+  it("runs through no door: by its name or through call_tool, as one of its own tools or a further one — told to read one at a time, no error", async () => {
+    for (const [tools, more, calls] of [
+      [["find_tools", "call_tool", "search_vault", "read_notes"], [], [direct, dispatched]],
+      [["find_tools", "call_tool", "search_vault"], ["read_notes"], [dispatched]],
+    ] as const) {
+      const { result, ran } = await reach(65_536, false, [...tools], [...more], [...calls]);
+      expect(ran).toEqual([]);
+      const answers = results(result.conversation);
+      expect(answers.map((p) => p.content)).toEqual(calls.map(() => ONE_AT_A_TIME));
+      expect(answers.every((p) => !p.isError)).toBe(true);
+      // One call each, and the run answers.
+      expect(result.usage.toolCalls).toBe(calls.length);
+      expect(result.stop).toEqual({ kind: "answered" });
+    }
+  });
+
+  it("keeps the conversation's fixed tool list: the request still names it (ADR 0018)", async () => {
+    const { sent } = await reach(65_536, false, ["search_vault", "read_notes"], [], [direct]);
+    expect(sent[0]!.tools?.map((t) => t.name)).toEqual(["search_vault", "read_notes"]);
+  });
+
+  it("runs as before without a stated window, and where a run answers at the window", async () => {
+    for (const [window, answerAtWindow] of [
+      [undefined, false],
+      [65_536, true],
+    ] as const) {
+      const { ran } = await reach(window, answerAtWindow, ["find_tools", "call_tool", "search_vault", "read_notes"], [], [direct, dispatched]);
+      expect(ran).toEqual(["read_notes", "read_notes"]);
+    }
+  });
+});
+

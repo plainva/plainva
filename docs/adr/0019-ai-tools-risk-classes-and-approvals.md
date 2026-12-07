@@ -320,26 +320,21 @@ a write or an outside effect.
    per 20 000 characters, the most one `read_note` returns, and never less than
    one. What it may return is capped to the calls the run has left, so a run
    reads at most what its calls could read one by one; routines, skill tests and
-   thread replies keep their own, smaller limits with the same counting. Where
-   the model's window is stated (a model on this device), it also returns no
-   more than the window still holds beside the next request and an answer at
-   the limit, and is not run once the window holds no more.
-   A conversation's run whose next request would no longer fit a stated window
-   — whatever tool's result grew it — does not fail there once it has read
-   something: like a run at its limit, it sends one last request with no tool to
-   run, fitted to the window. Results stand there as a sentence to the model,
-   first those it never saw, then the largest, in that request only; the stored
-   conversation keeps them as they came, and a result the model never saw is
-   marked so and is no source of what the answer rests on. The request at a
-   limit is fitted the same way, and only there: the passage replaces results
-   in the request that goes out, a bounded number of times — once per result —
-   and, where even that does not fit, the run ends as it did before. An answer
-   that had to leave results out is shown with the window as its cause and its
-   remedy, never with the sentence that it rests on all the run read; with no
-   answer at the window, the run fails as before. A run that read nothing, whose
-   question alone does not fit, fails as before; routines, doors and regression
-   runs, which do not answer at their limit (`answerAtWindow` is the
-   conversation's alone), keep meeting the window as they did.
+   thread replies keep their own, smaller limits with the same counting.
+   Where the model's window is stated (a model on this device), no run is
+   offered `read_notes`: a read that fills the window up to a reserve leaves a
+   later result — a cut note's cursor, a draft — no room, and a run that cannot
+   answer at the window would then end without an answer where reading one note
+   at a time answered. A conversation begun without a window keeps `read_notes`
+   in its fixed tool list (ADR 0018), but no call of it runs once a window is
+   stated, by its name or through `call_tool`: the model is told, in words to it
+   alone, to read one note at a time. Every run meets a stated window as it always did: the
+   request that does not fit is not sent. The core holds a way to answer there
+   instead (`RunInput.answerAtWindow`: the last request, as at a limit, fitted
+   to the window by leaving tool results out for the model in that request
+   only), and `read_notes` keeps to a stated window and its reserve; no run of
+   the app sets it, since a conversation answered that way stays over its window
+   and its next question would fail. It stays off until that is solved.
    Each note of it passes the same gate as in `read_note`, one by one; the
    notes it gave are named on its result by the tool, never read from its text.
    It is not offered on the MCP surface, whose wall checks path arguments one

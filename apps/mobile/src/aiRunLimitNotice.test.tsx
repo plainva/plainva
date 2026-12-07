@@ -156,28 +156,17 @@ describe("the phone's notice at a run's limit", () => {
   });
 });
 
-describe("the phone's notice at a stated window (review ai-run-limit-3)", () => {
+describe("the phone's notice at a stated window (review ai-run-limit-3, 0.9.2)", () => {
   // The model's window as stated in its profile: 8 192 tokens. One search returns 60 000 characters.
-  const windowText = (needed: number) => i18n.t("ai.error.windowTooSmall", { needed, window: 8192, model: "m-1", sent: "" }).replace(/\s{2,}/g, " ").trim();
-
-  it("under an answer that had to leave results out: the window as the cause, with its remedy — never that the answer rests on all it read", async () => {
-    const { session, container } = await mounted([answer({ calls: [{ id: "c1", name: "search_vault", args: { query: "big" } }] }), answer({ text: "From what fits." })], 8192);
+  it("ends as main does where a result carries the next request over the window: no answer from what fits, the window said", async () => {
+    const { session, container, sent } = await mounted([answer({ calls: [{ id: "c1", name: "search_vault", args: { query: "big" } }] }), answer({ text: "From what fits." })], 8192);
     await act(async () => void (await session.send("What is open for me?")));
     await settle();
-    const stop = session.getState().notice?.stop as { kind: string; which: string; window: { needed: number; window: number } };
-    expect(stop).toMatchObject({ kind: "limit", which: "window", window: { window: 8192 } });
-    const text = container.textContent ?? "";
-    expect(text).toContain("From what fits.");
-    expect(text).toContain(windowText(stop.window.needed));
-    expect(text).not.toContain(i18n.t("ai.stopped.limitAnswered"));
-  });
-
-  it("without an answer: as before, the request did not fit", async () => {
-    const failed = [{ type: "httpError", status: 500, body: "{}" } as EgressChunk];
-    const { session, container } = await mounted([answer({ calls: [{ id: "c1", name: "search_vault", args: { query: "big" } }] }), failed, failed], 8192);
-    await act(async () => void (await session.send("What is open for me?")));
-    await settle();
+    // One request went out: no request at the window, nothing fitted to it.
+    expect(sent).toHaveLength(1);
     expect(session.getState().notice?.stop).toMatchObject({ kind: "failed", failure: { kind: "window_too_small", window: 8192 } });
-    expect(container.textContent ?? "").not.toContain(i18n.t("ai.stopped.limitAnswered"));
+    const text = container.textContent ?? "";
+    expect(text).not.toContain("From what fits.");
+    expect(text).not.toContain(i18n.t("ai.stopped.limitAnswered"));
   });
 });
