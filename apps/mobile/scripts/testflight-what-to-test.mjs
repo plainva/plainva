@@ -127,8 +127,16 @@ async function main() {
   if (!build) throw new Error(`build ${buildNumber} was not processed within 40 minutes`);
 
   // Export compliance first: a build App Store Connect holds at
-  // MISSING_EXPORT_COMPLIANCE reaches no tester, internal or external.
-  await answerExportCompliance((method, path, body) => call(jwt, method, path, body), build.id, buildNumber);
+  // MISSING_EXPORT_COMPLIANCE reaches no tester. A failure is kept, not thrown:
+  // the notes below are written in every case (whoever answers in App Store
+  // Connect later must not release a build without them), the job fails after.
+  const failures = [];
+  let compliance = null;
+  try {
+    compliance = await answerExportCompliance((method, path, body) => call(jwt, method, path, body), build.id, buildNumber);
+  } catch (e) {
+    failures.push(e.message ?? String(e));
+  }
 
   // One localisation per language: update the ones App Store Connect created
   // (it seeds the primary locale), create the rest.
@@ -152,7 +160,12 @@ async function main() {
     console.log(`what to test: ${locale} (${[...whatsNew].length} chars)`);
   }
 
-  if (publicGroup) await releaseToExternalTesters((method, path, body) => call(jwt, method, path, body), appId, build.id, buildNumber);
+  if (publicGroup) {
+    const blocked = externalBlocked(compliance, failures);
+    if (blocked) failures.push(blocked);
+    else await releaseToExternalTesters((method, path, body) => call(jwt, method, path, body), appId, build.id, buildNumber);
+  }
+  if (failures.length) throw new Error(failures.join("\n"));
 }
 
 /**
@@ -164,38 +177,60 @@ async function main() {
  * ITSEncryptionExportComplianceCode App Store Connect asks for every build,
  * and the code exists only once a French declaration is filed — an app
  * encryption declaration without the French store is refused by the API
- * (HTTP 409, 2026-12-07). Until then the workflow gives the answer, so no
- * build waits for a click (internal TestFlight builds included).
+ * (HTTP 409, 2026-12-07). Until then the workflow sends the one answer the
+ * API takes, so no build waits for a click.
  *
- * Only a build at MISSING_EXPORT_COMPLIANCE is touched, and only its
- * usesNonExemptEncryption flag, set to the value Info.plist declares. A build
- * that stays missing afterwards fails the job: silence would leave it hanging.
+ * Only a build whose internal state is MISSING_EXPORT_COMPLIANCE is touched,
+ * and only its usesNonExemptEncryption flag, set to the value Info.plist
+ * declares. Both sides of the beta detail, the flag and the linked
+ * declaration are read before and after and logged. A build whose internal
+ * side still waits afterwards throws: silence would leave it hanging.
  *
  * `request(method, path, body)` is the App Store Connect call; passed in so
  * the steps can be tested without a network.
  */
 export async function answerExportCompliance(request, buildId, buildNumber, log = console.log, { tries = 6, pause = (ms) => sleep(ms) } = {}) {
-  const state = async () => (await request("GET", `/builds/${buildId}/buildBetaDetail`))?.data?.attributes?.internalBuildState ?? null;
-  const before = await state();
-  if (before !== "MISSING_EXPORT_COMPLIANCE") {
-    log(`export compliance: build ${buildNumber} is ${before ?? "in an unknown state"} — nothing to answer`);
-    return { answered: false, state: before };
-  }
+  const read = async () => {
+    const detail = (await request("GET", `/builds/${buildId}/buildBetaDetail`))?.data?.attributes ?? {};
+    const b = await request("GET", `/builds/${buildId}?fields[builds]=usesNonExemptEncryption,appEncryptionDeclaration&include=appEncryptionDeclaration`);
+    return {
+      internal: detail.internalBuildState ?? null,
+      external: detail.externalBuildState ?? null,
+      usesNonExemptEncryption: b?.data?.attributes?.usesNonExemptEncryption ?? null,
+      declaration: b?.data?.relationships?.appEncryptionDeclaration?.data ? "linked" : "none",
+    };
+  };
+  const show = (when, x) => log(`export compliance, ${when}: build ${buildNumber} internal=${x.internal} external=${x.external} usesNonExemptEncryption=${x.usesNonExemptEncryption} declaration=${x.declaration}`);
+  const before = await read();
+  show("before", before);
+  if (before.internal !== "MISSING_EXPORT_COMPLIANCE") return { answered: false, before, after: before };
   await request("PATCH", `/builds/${buildId}`, {
     data: { type: "builds", id: buildId, attributes: { usesNonExemptEncryption: true } },
   });
-  log(`export compliance: build ${buildNumber} answered (uses non-exempt encryption: yes, standard algorithms, not on the French store)`);
+  log(`export compliance: sent usesNonExemptEncryption=true for build ${buildNumber}`);
   let after = before;
   for (let i = 0; i < tries; i++) {
     await pause(20 * 1000);
-    after = await state();
-    if (after !== "MISSING_EXPORT_COMPLIANCE") break;
+    after = await read();
+    if (after.internal !== "MISSING_EXPORT_COMPLIANCE") break;
   }
-  if (after === "MISSING_EXPORT_COMPLIANCE") {
-    throw new Error(`export compliance: build ${buildNumber} is still MISSING_EXPORT_COMPLIANCE after the answer — it reaches no tester until someone answers in App Store Connect`);
+  show("after", after);
+  if (after.internal === "MISSING_EXPORT_COMPLIANCE") {
+    throw new Error(`export compliance: build ${buildNumber} is still MISSING_EXPORT_COMPLIANCE after usesNonExemptEncryption=true — it reaches no tester until someone answers the export compliance questions in App Store Connect`);
   }
-  log(`export compliance: build ${buildNumber} is now ${after}`);
-  return { answered: true, state: after };
+  return { answered: true, before, after };
+}
+
+/**
+ * Whether a build may go to the external groups: not when export compliance
+ * failed or its external side still waits for it. Returns the reason, or null.
+ */
+export function externalBlocked(compliance, failures) {
+  if (failures.length) return "public group: not handed to external testers — export compliance is unresolved (see above)";
+  if (compliance?.after?.external === "MISSING_EXPORT_COMPLIANCE") {
+    return "public group: not handed to external testers — the external side is still MISSING_EXPORT_COMPLIANCE; answer the export compliance questions in App Store Connect";
+  }
+  return null;
 }
 
 /**
