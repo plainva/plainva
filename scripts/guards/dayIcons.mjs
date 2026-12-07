@@ -2,12 +2,15 @@
  * The daily note never wears the sign of "Today" (maintainer, 2026-12-07: "Tageseintrag: Variante A bitte"). One
  * source in `packages/ui/src/lib/dayIcons.ts`: `TODAY_ICON` (the sun) and `DAILY_NOTE_ICON` (a calendar leaf with a
  * folded corner). Read from the syntax tree of both shells and the shared package:
- *  - no file takes the sun from lucide but the source itself and the places named in `SUN_ALLOWED` with why — so
- *    every "Today" reaches it through `TODAY_ICON`, and nothing else draws it unnoticed;
- *  - every daily-note place — an object or element that names the daily note (`id: "daily"`, `sidebar.newDaily`,
- *    `journal.dailyCard`) — gives its icon from `DAILY_NOTE_ICON` (or the "New" catalogue's daily entry, which is
- *    it) and never from `TODAY_ICON` or the sun.
- * Run by `apps/desktop/src/dayIcons.test.ts` and `apps/mobile/src/dayIcons.test.ts`.
+ *  - no file takes the sun from lucide — under any name, through a namespace, the `icons` map, a deep import or a
+ *    re-export — but the source itself and the places named in `SUN_ALLOWED` with why; so every "Today" reaches it
+ *    through `TODAY_ICON`, and nothing else draws it unnoticed;
+ *  - every daily-note place — an object or element that names the daily note by one of its words (`DAILY_KEYS`) or by
+ *    the "New" catalogue's daily entry — gives its icon from `DAILY_NOTE_ICON` (or that entry, which is it) and never
+ *    from `TODAY_ICON` or the sun; in every file, those in `SUN_ALLOWED` included.
+ * Not read here: the native launcher shortcuts (Swift, Android XML). They are held by
+ * `apps/mobile/src/launcherShortcuts.test.ts`, which checks that the daily-note shortcut carries no sun.
+ * Run by `apps/desktop/src/dayIcons.test.ts` and `apps/mobile/src/dayIcons.test.tsx`.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -17,9 +20,13 @@ export const SUN_ALLOWED = {
   "packages/ui/src/lib/dayIcons.ts": "the one source: TODAY_ICON is the sun",
   "packages/ui/src/components/ui/DuePicker.tsx": "the due picker's 'Tomorrow' (reported to the maintainer on 2026-12-07; not a sign of a day surface)",
   "packages/ui/src/components/lucideIconData.ts": "the icon picker's catalogue: every lucide icon a note may wear",
-  "apps/desktop/src/services/barLayoutMain.reference.ts": "a frozen copy of main's rail for the rail comparison test; its icons are never drawn",
 };
-const DAILY_KEYS = new Set(["sidebar.newDaily", "journal.dailyCard"]);
+/** The words that name the daily note in the UI (`packages/ui/src/locales`): a place that says one of them is a daily-note place. */
+export const DAILY_KEYS = new Set(["sidebar.newDaily", "journal.dailyCard", "mobile.todayDailyCard"]);
+const LUCIDE = /^lucide-react(\/|$)/;
+const SUN_NAMES = new Set(["Sun", "SunIcon", "LucideSun"]);
+/** Folders that hold frozen copies and test helpers, never drawn by the app (as the sister guard dayArithmetic.mjs). */
+const SKIPPED_DIRS = new Set(["node_modules", "dist", "testing", "__tests__", "__fixtures__"]);
 
 function walk(node, visit, parent = null) {
   if (!node || typeof node.type !== "string") return;
@@ -51,19 +58,38 @@ export function readDayIcons(code, file, parseSync) {
   const program = parseSync(file, code).program;
   let sunImport = false;
   const local = new Map();
+  // Every way a file can take the sun from lucide (review daily-icon-1, follow-up 2): a named import under any name, a
+  // namespace or default import (`L.Sun`), the `icons` map (`icons.Sun`), a deep import (`lucide-react/…/sun`), a
+  // re-export (`export { Sun } from`, `export * from`).
+  const holders = new Set();
   for (const st of program.body) {
-    if (st.type !== "ImportDeclaration") continue;
-    for (const s of st.specifiers ?? []) {
-      if (s.type !== "ImportSpecifier") continue;
-      const name = s.imported?.name ?? s.imported?.value;
-      local.set(s.local.name, name);
-      if (st.source.value === "lucide-react" && (name === "Sun" || name === "SunIcon" || name === "LucideSun")) sunImport = true;
+    const src = st.source?.value;
+    const fromLucide = typeof src === "string" && LUCIDE.test(src);
+    if (st.type === "ImportDeclaration") {
+      if (fromLucide && /\/sun(\.js)?$/i.test(src)) sunImport = true;
+      for (const s of st.specifiers ?? []) {
+        if (s.type === "ImportSpecifier") {
+          const name = s.imported?.name ?? s.imported?.value;
+          local.set(s.local.name, name);
+          if (fromLucide && SUN_NAMES.has(name)) sunImport = true;
+          if (fromLucide && name === "icons") holders.add(s.local.name);
+        } else if (fromLucide) holders.add(s.local.name);
+      }
     }
+    if (st.type === "ExportNamedDeclaration" && fromLucide && (st.specifiers ?? []).some((s) => SUN_NAMES.has(s.local?.name ?? s.local?.value))) sunImport = true;
+    if (st.type === "ExportAllDeclaration" && fromLucide) sunImport = true;
   }
+  walk(program, (n) => {
+    if ((n.type === "MemberExpression" || n.type === "JSXMemberExpression") && n.object && holders.has(n.object.name)) {
+      const prop = n.property?.name ?? str(n.property);
+      if (SUN_NAMES.has(prop)) sunImport = true;
+    }
+  });
   const real = (names) => new Set([...names].map((n) => local.get(n) ?? n));
   const places = [];
+  // A place names the daily note through one of its words (a string literal) or the "New" catalogue's daily entry.
   const namesDaily = (n) => {
-    let hit = false;
+    let hit = /NEW_ITEMS\.daily\b/.test(code.slice(n.start, n.end));
     walk(n, (m) => {
       const v = str(m);
       if (v && DAILY_KEYS.has(v)) hit = true;
@@ -71,17 +97,16 @@ export function readDayIcons(code, file, parseSync) {
     return hit;
   };
   walk(program, (n) => {
-    // { id: "daily", …, icon } and { titleKey|labelKey: "sidebar.newDaily", …, icon }
+    // An object with an icon whose other properties name the daily note: { labelKey|titleKey|label: "sidebar.newDaily",
+    // icon }, { key: "daily", label: t(NEW_ITEMS.daily.titleKey), icon }. An id "daily" alone is no daily note (a
+    // repetition "daily", the AI's daily orientation).
     if (n.type === "ObjectExpression") {
       const props = n.properties.filter((p) => p.type === "Property" || p.type === "ObjectProperty");
-      // `id: "daily"` is the daily note's bar area; `key: "daily"` only where the object speaks of the "New" catalogue's
-      // daily entry (an AI skill's `key: "daily"` is the daily orientation, not the daily note).
-      const text = code.slice(n.start, n.end);
-      const daily = props.some((p) => (keyOf(p) === "id" && str(p.value) === "daily") || (keyOf(p) === "key" && str(p.value) === "daily" && /NEW_ITEMS\.daily|sidebar\.newDaily/.test(text)) || ((keyOf(p) === "labelKey" || keyOf(p) === "titleKey") && DAILY_KEYS.has(str(p.value))));
       const icon = props.find((p) => keyOf(p) === "icon");
-      if (daily && icon) places.push({ line: code.slice(0, n.start).split("\n").length, names: real(namesIn(icon.value, code)) });
+      if (icon && props.some((p) => p !== icon && namesDaily(p.value))) places.push({ line: code.slice(0, n.start).split("\n").length, names: real(namesIn(icon.value, code)) });
     }
-    // <Row icon={…} title={t("journal.dailyCard", …)} /> and <MenuItem icon={…}>{t("sidebar.newDaily")}</MenuItem>
+    // <Row icon={…} title={t("journal.dailyCard", …)} />, <MenuItem icon={…}>{t("sidebar.newDaily")}</MenuItem>,
+    // <MenuItem icon={…}>{t(NEW_ITEMS.daily.titleKey)}</MenuItem>
     if (n.type === "JSXElement") {
       const attrs = n.openingElement.attributes ?? [];
       const icon = attrs.find((a) => a.type === "JSXAttribute" && a.name?.name === "icon");
@@ -100,7 +125,7 @@ function sources(dir, out = []) {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) {
-      if (name === "node_modules" || name === "dist") continue;
+      if (SKIPPED_DIRS.has(name)) continue;
       sources(path, out);
     } else if (/\.(ts|tsx)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name) && !name.endsWith(".d.ts")) out.push(path);
   }
@@ -116,10 +141,10 @@ export function scanDayIcons(root, parseSync) {
     for (const path of sources(resolve(root, dir))) {
       const file = relative(root, path).split("\\").join("/");
       const code = readFileSync(path, "utf8");
-      if (!/\bSun\b|newDaily|dailyCard|"daily"|DAILY_NOTE_ICON|TODAY_ICON/.test(code)) continue;
+      if (!/\bSun\b|lucide-react|newDaily|dailyCard|DailyCard|NEW_ITEMS\.daily|DAILY_NOTE_ICON|TODAY_ICON/.test(code)) continue;
       const r = readDayIcons(code, file, parseSync);
+      // SUN_ALLOWED frees a file from the sun rule only: a daily-note place there is held like any other.
       if (r.sunImport && !(file in SUN_ALLOWED)) sunUnnamed.push(file);
-      if (file in SUN_ALLOWED) continue;
       for (const p of r.places) {
         seen.push(`${file}:${p.line}`);
         if (!dailyIconRight(p.names)) wrong.push(`${file}:${p.line} (${[...p.names].join(", ")})`);
