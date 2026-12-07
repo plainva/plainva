@@ -809,6 +809,8 @@ describe("read_notes: several notes in one call, each through the same gate as r
     const out = await read({ paths: Object.keys(longNames), maxChars: 2000 }, cloud, undefined, named);
     expect(out.content.length).toBeLessThanOrEqual(2000);
     expect(out.content).toMatch(/\[The last \d+ of the paths asked were not read for want of room: ask for them again\.\]$/);
+    // Below even the closing line, the answer stays within its limit (the run never asks for so little; the tool holds).
+    expect((await read({ paths: Object.keys(longNames), maxChars: 60 }, cloud, undefined, named)).content.length).toBeLessThanOrEqual(60);
     // Generated cases: the answer never exceeds its limit.
     let seed = 11;
     const next = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
@@ -829,6 +831,11 @@ describe("read_notes: several notes in one call, each through the same gate as r
     const carried = [...out.content.matchAll(/^=== (.+) · [0-9a-f]{8} ===\n\nz/gm)].map((m) => m[1]);
     expect(gave).toEqual(carried);
     expect(out.sources ?? []).toEqual(carried);
+    // A note with no text to give — its body is empty — is no source either.
+    const blank: string[] = [];
+    const empty = await read({ paths: ["Projects/Short.md", "Empty.md"] }, cloud, blank, { readNote: async (path) => (path === "Empty.md" ? "---\nstatus: x\n---\n" : (many[path] ?? null)) });
+    expect(blank).toEqual(["Projects/Short.md"]);
+    expect(empty.sources).toEqual(["Projects/Short.md"]);
   });
 
   it("shares one limit: a cut note goes on with read_note exactly where it was cut (review ai-run-limit-3, M10)", async () => {

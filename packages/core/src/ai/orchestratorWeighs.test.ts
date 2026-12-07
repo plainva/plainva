@@ -153,6 +153,21 @@ describe("read_notes counts by what it returns", () => {
     expect(asked).toEqual(Array(6).fill(4 * READ_CALL_CHARS));
     expect(result.usage.toolCalls).toBe(24);
     expect(result.stop).toMatchObject({ kind: "limit", which: "maxToolCalls" });
+    // The cap binds through call_tool as well: two searches leave two of four calls, so 40 000, not the 80 000 asked.
+    const capped: number[] = [];
+    await run(
+      [
+        turn([
+          { name: "search_vault", args: { query: "a" } },
+          { name: "search_vault", args: { query: "b" } },
+        ]),
+        turn([{ name: "call_tool", args: { name: "read_notes", args: { paths: ["a.md"], maxChars: 4 * READ_CALL_CHARS } } }]),
+      ],
+      reader(capped),
+      4,
+      { tools: ["find_tools", "call_tool", "search_vault", "read_notes"] },
+    );
+    expect(capped).toEqual([2 * READ_CALL_CHARS]);
   });
 
   for (const [name, limits] of [
