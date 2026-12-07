@@ -367,12 +367,16 @@ describe("a stated window, whatever tool fills it (review ai-run-limit-3, H1 as 
       newRequestId: () => "r",
     });
     expect(result.stop).toMatchObject({ kind: "failed", failure: { kind: "window_too_small" } });
+    // It never took the way of a limit: no request at the window, nothing fitted.
+    expect(result.atLimit).toBeUndefined();
     expect(results(result.conversation).every((p) => p.leftOut === undefined)).toBe(true);
   });
 
   it("fails as before where nothing was read and the question alone does not fit", async () => {
     const result = await run(played([], []), sized, 24, { window: 200 });
     expect(result.stop).toMatchObject({ kind: "failed", failure: { kind: "window_too_small" } });
+    // Not by way of a limit: a run that read nothing has nothing to answer from.
+    expect(result.atLimit).toBeUndefined();
   });
 
   it("changes nothing without a stated window, and nothing for a run that does not answer at its limit", async () => {
