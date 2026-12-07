@@ -23,50 +23,56 @@ async function openToday(page: Page) {
 
 const fileOf = (page: Page, path: string) => page.evaluate((p) => (window as unknown as { mockFs: Record<string, string> }).mockFs[p], path);
 
-test('the rail opens the day as a tab, drawn as M10 draws it', async ({ page }) => {
+test('the rail opens the day as a tab, drawn as one stream (design D)', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const view = await openToday(page);
   await expect(page.locator('[data-pv-tab]', { hasText: 'Today' }).first()).toBeVisible();
+  await expect(view.getByTestId('today-kicker')).toHaveText('Today');
   await expect(view.getByTestId('today-date')).toHaveText('Wednesday, November 11');
   await expect(view.getByTestId('today-new')).toHaveText('Entry');
-  // Appointments: the time first, then the title.
-  await expect(view.getByTestId('today-event')).toHaveText([/^All day\s*Conference day/, /^09:00\s*Weekly review\s*Room 2/, /^14:00\s*Week planning/]);
-  // Due (M10): today's with its time first, then the late one with its date.
-  await expect(view.getByTestId('today-task-row')).toHaveText([/Send the draft to Anke\s*12:00/, /Prepare the old-tech topic\s*Nov 9/]);
-  await expect(view.getByTestId('today-task-row').last()).toHaveAttribute('data-overdue', 'true');
-  // Every line is as high as the others (M10), the task lines with their box too.
-  const heights = await view.locator('.pv-dayline').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
-  expect(new Set(heights).size, heights.join(',')).toBe(1);
-  // The heading of Appointments stands on the height of the Journal's.
-  const labelTop = async (name: string) => (await view.locator('.pv-grouplabel', { hasText: name }).first().boundingBox())!.y;
-  expect(Math.abs((await labelTop('Appointments')) - (await labelTop('Journal')))).toBeLessThanOrEqual(1);
-  // Edited: the names on one line.
-  await expect(view.getByTestId('today-edited')).toHaveText(['Roadmap']);
-  // The journal of the day, oldest first, the capture line under it; the daily note as a quiet line.
-  await expect(view.getByTestId('journal-entry')).toHaveText([/Checked the offer/, /Sorted the screenshots/]);
-  await expect(view.getByTestId('today-capture-input')).toBeVisible();
-  // At rest the capture line is only its field (M10).
+  // The week of the day, the shown one pressed.
+  await expect(view.getByTestId('today-week').locator('button')).toHaveCount(7);
+  await expect(view.getByTestId('today-week').locator('button[aria-pressed="true"]')).toHaveAttribute('data-day', '2026-11-11');
+  // One stream: all day first, then the clock; at 10:30 the place of now after what began before it.
+  const list = view.getByTestId('today-stream-list-list');
+  const kinds = await list.locator(':scope > li').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.testid));
+  expect(kinds).toEqual(['today-event', 'journal-entry', 'today-event', 'journal-entry', 'day-stream-now', 'today-task-row', 'today-event']);
+  await expect(list.getByTestId('today-event')).toHaveText([/^All day\s*Conference day/, /^09:00\s*Weekly review\s*until/, /^14:00\s*Week planning/]);
+  await expect(list.getByTestId('journal-entry')).toHaveText([/08:40\s*Checked the offer/, /10:15\s*Sorted the screenshots/]);
+  await expect(list.getByTestId('today-task-row')).toHaveText([/12:00\s*Send the draft to Anke\s*Task · due/]);
+  await expect(list.getByTestId('day-stream-now').getByTestId('today-capture-input')).toBeVisible();
+  // What is past steps back; an all-day appointment of the day does not.
+  await expect(list.getByTestId('journal-entry').first()).toHaveAttribute('data-phase', 'past');
+  await expect(list.getByTestId('today-event').first()).toHaveAttribute('data-phase', 'allDay');
+  expect(await list.getByTestId('today-event').first().locator('.pv-daystream-body').evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
+  // Beside it what has no set time, the late task with its date in the warning tone.
+  const side = view.getByTestId('today-side');
+  await expect(side.getByTestId('today-task-row')).toHaveText([/Prepare the old-tech topic\s*since Nov 9/]);
+  await expect(side.getByTestId('today-task-row')).toHaveAttribute('data-overdue', 'true');
+  await expect(side.getByTestId('today-daily')).toHaveText('Daily note');
+  await expect(side.getByTestId('today-daily-open')).toBeVisible();
+  await expect(side.getByTestId('today-edited')).toHaveText(['Roadmap']);
+  // The stream and the column beside it share one type size (review of the first state, point 3).
+  const titleSize = await list.getByTestId('journal-entry').first().locator('.pv-daystream-title').evaluate((el) => getComputedStyle(el).fontSize);
+  const sideSize = await side.getByTestId('today-task-row').locator('.pv-dayline-title').evaluate((el) => getComputedStyle(el).fontSize);
+  expect(titleSize).toBe(sideSize);
+  // At rest the capture line is only its field.
   await expect(view.getByTestId('today-capture')).toHaveAttribute('data-resting', 'true');
   await expect(view.getByTestId('today-capture-task')).toHaveCount(0);
-  await expect(view.getByTestId('today-daily')).toHaveText(/Journal\/2026-11-11\s*·\s*Open/);
-  // No cards: flat lines on the page.
-  await expect(view.locator('.pv-card')).toHaveCount(0);
-  // Two columns at this width, side by side, parted by a rule.
-  const day = await view.getByTestId('today-col-day').boundingBox();
-  const notes = await view.getByTestId('today-col-notes').boundingBox();
-  expect(notes!.x).toBeGreaterThan(day!.x + day!.width - 2);
-  expect(Math.abs(notes!.y - day!.y)).toBeLessThan(2);
-  const rule = await view.getByTestId('today-col-notes').evaluate((el) => getComputedStyle(el).borderInlineStartWidth);
-  expect(rule).toBe('1px');
+  // Two zones at this width, side by side.
+  const stream = await view.getByTestId('today-stream').boundingBox();
+  const aside = await side.boundingBox();
+  expect(aside!.x).toBeGreaterThan(stream!.x + stream!.width - 2);
+  expect(Math.abs(aside!.y - stream!.y)).toBeLessThan(2);
 });
 
-test('a narrow pane puts the two columns one under the other, the day first', async ({ page }) => {
+test('a narrow pane puts the column without a time under the stream', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 800 });
   const view = await openToday(page);
-  const day = await view.getByTestId('today-col-day').boundingBox();
-  const notes = await view.getByTestId('today-col-notes').boundingBox();
-  expect(notes!.y).toBeGreaterThanOrEqual(day!.y + day!.height - 2);
-  expect(Math.abs(notes!.x - day!.x)).toBeLessThan(2);
+  const stream = await view.getByTestId('today-stream').boundingBox();
+  const side = await view.getByTestId('today-side').boundingBox();
+  expect(side!.y).toBeGreaterThanOrEqual(stream!.y + stream!.height - 2);
+  expect(Math.abs(side!.x - stream!.x)).toBeLessThan(2);
 });
 
 test('a tick writes the checkbox in its note, and the arrows move the day', async ({ page }) => {
@@ -78,7 +84,9 @@ test('a tick writes the checkbox in its note, and the arrows move the day', asyn
   await expect(view).toHaveAttribute('data-day', '2026-11-12');
   await expect(view.getByTestId('today-task-row')).toHaveText([/Book the train/]);
   await expect(view.getByTestId('today-daily-create')).toBeVisible();
-  await expect(view.getByTestId('today-journal-empty')).toBeVisible();
+  // Another day: no place of now, the capture line under the last line.
+  await expect(view.getByTestId('day-stream-now')).toHaveCount(0);
+  await expect(view.getByTestId('day-stream-write').getByTestId('today-capture-input')).toBeVisible();
 });
 
 test('the date picker marks the days with a daily note and brings today back', async ({ page }) => {
