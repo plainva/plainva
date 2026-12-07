@@ -234,6 +234,12 @@ export function awaitPimRuntimeAgain(): void {
   if (runtime === null) runtimeAwaited = true;
 }
 
+/** The planner's run `pimRuntimeNotComing` started last: done once it is (nothing in the app waits on it). */
+let notComingRun: Promise<void> = Promise.resolve();
+export function pimRuntimeNotComingDone(): Promise<void> {
+  return notComingRun;
+}
+
 /**
  * The runtime will not come for the open vault: it has no index database, it did not open, the calendar's part did
  * not load, or its start failed. The appointment reminders a run kept while it was awaited are this vault's no longer
@@ -242,8 +248,11 @@ export function awaitPimRuntimeAgain(): void {
 export function pimRuntimeNotComing(): void {
   if (!runtimeAwaited || runtime !== null) return;
   runtimeAwaited = false;
-  void loadPart(() => import("../reminderScheduler")).then((m) => m.rescheduleRemindersIfKept()).catch(() => {});
+  notComingRun = loadPart(() => import("../reminderScheduler"))
+    .then((m) => m.rescheduleRemindersIfKept())
+    .catch(() => {});
 }
+
 
 export function getPimCache(): PimCacheRepository | null {
   return runtime?.cache ?? null;
