@@ -26,7 +26,7 @@ import { AiRunOverview } from "./AiRunOverview";
 import { AiRunWrites, useDraftActions } from "./AiWriteCards";
 import { openLearnSurface } from "./aiLearn";
 import { startAiSkill } from "./aiStart";
-import { conversationFailureText, departureNames, failureRecipient, failureSender } from "./aiSettingsModel";
+import { aiFailureText, conversationFailureText, departureNames, failureRecipient, failureSender } from "./aiSettingsModel";
 import { aiSetupStep, requestAiSettingsIntent } from "./aiSetup";
 import { GROUNDS_NAMED, groundTitles } from "./answerGrounds";
 import type { AiDress, AiSession } from "./aiSession";
@@ -900,7 +900,12 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
         ? t(notice.failure.kind === "refused_by_provider" ? "ai.error.refusedShort" : "ai.error.providerErrorShort", { provider: tried.label })
         : conversationFailureText(t, notice.failure, failureRecipient(tried), triedChoice.model, { returned: shownNotice?.returned === true, images: retryable?.images ?? 0, departedTo: departureNames(t, shownNotice?.departedTo ?? [], { provider: (id) => providerById(id, state.settings.custom)?.label ?? active?.runs.find((run) => run.providerId === id)?.manifest?.providerLabel ?? id, server: (id) => state.mcp.servers.find((server) => server.id === id)?.label ?? id }), locale: i18n.language })
       : notice.kind === "limit"
-        ? t(limitAnswered ? "ai.stopped.limitAnswered" : "ai.stopped.limit")
+        ? notice.window
+          ? // The answer had to leave results out to fit the model's stated window: the window is said as its cause,
+            // with its remedy, as where nothing could be sent at all — never that the answer rests on all the run read
+            // (review ai-run-limit-3).
+            aiFailureText(t, { kind: "window_too_small", needed: notice.window.needed, window: notice.window.window }, failureRecipient(tried), triedChoice.model, { sent: "" })
+          : t(limitAnswered ? "ai.stopped.limitAnswered" : "ai.stopped.limit")
         : STOP_KEYS[notice.kind]
           ? t(STOP_KEYS[notice.kind]!)
           : null

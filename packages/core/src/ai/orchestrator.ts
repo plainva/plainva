@@ -142,8 +142,12 @@ export type RunStop =
   | { kind: "answered" }
   | { kind: "cancelled" }
   | { kind: "failed"; failure: ModelFailure }
-  /** `window`: the model's stated window holds no more of what the run read (`answerAtLimit` only). */
-  | { kind: "limit"; which: keyof RunLimits | "window" }
+  /**
+   * `window`: the model's stated window holds no more of what the run read (`answerAtLimit` only). `window` (the
+   * field): the request that answered had to leave results out to fit the stated window — what the answer rests on is
+   * not all the run read; `needed` is what the request would have taken with them.
+   */
+  | { kind: "limit"; which: keyof RunLimits | "window"; window?: { needed: number; window: number } }
   | { kind: "loop"; tool: string }
   | { kind: "circuit_breaker"; tool: string }
   | { kind: "max_tokens" }
@@ -212,6 +216,13 @@ export interface RunInput {
    * conversation with the user only: whoever else reads `limit` (a routine, a regression run) sees no change.
    */
   answerAtLimit?: boolean;
+  /**
+   * With `answerAtLimit` and a stated `window` (review ai-run-limit-3): a run that has read something and whose next
+   * request no longer fits the window answers as at a limit instead of failing, and the request at any limit is fitted
+   * to the window, results left out for the model in what goes out only. Without it, a run meets the window as it
+   * always did.
+   */
+  answerAtWindow?: boolean;
   /** Test seams: the pause before a retried call, and its jitter. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   random?: () => number;
@@ -467,6 +478,12 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
   };
   // A model that takes no tools reads the conversation's words: what was called earlier is not sent to it again.
   // What the run has to say to the model goes with this request only, as words of a turn of its own.
+  /** What `toSend` would send, without taking the run's words to the model from it. */
+  const toSendPeek = (note?: string): Conversation => {
+    const words = [...notes, ...(note ? [note] : [])];
+    const sent = input.toolless ? withoutTools(conversation) : conversation;
+    return words.length ? appendTurn(sent, { role: "user", parts: [{ type: "text", text: words.join("\n\n") }], at: now() }) : sent;
+  };
   const toSend = (note?: string): Conversation => {
     const words = [...notes.splice(0), ...(note ? [note] : [])];
     const sent = input.toolless ? withoutTools(conversation) : conversation;
@@ -479,17 +496,30 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
   // How many turns the conversation had when its last request went out: a result after them the model never saw.
   let sentTurns = conversation.turns.length;
   const atLimit = async (which: "maxSteps" | "maxToolCalls" | "window"): Promise<RunResult> => {
-    const stop: RunStop = { kind: "limit", which };
+    let stop: RunStop = { kind: "limit", which };
     if (!input.answerAtLimit || input.signal?.aborted) return { conversation, stop, usage };
     const tries: LimitTry[] = [];
-    const ended = (): RunResult => ({ conversation, stop, usage, atLimit: { which, tries } });
+    // What the request would take with every result, where a window is stated: said with an answer that had to leave
+    // some out, and in the failure where none came at the window — as main says it there.
+    const needed = input.window ? fitsWindow(toSendPeek(LIMIT_REACHED_NOTE), tools, input.window).needed : 0;
+    const ended = (): RunResult => {
+      // At the window with no answer, the run ends as it always did there: the request did not fit.
+      if (which === "window" && input.window && !tries.some((t) => t.outcome === "answered")) {
+        return { conversation, stop: { kind: "failed", failure: { kind: "window_too_small", needed, window: input.window } }, usage, atLimit: { which, tries } };
+      }
+      return { conversation, stop, usage, atLimit: { which, tries } };
+    };
     // First the conversation as it is, every tool forbidden; where that brings no words, once more as words with no
     // tool at all — the form a server that refuses the switch takes, and one no model can answer with a call.
     for (const shape of ["no-tool", "text"] as const) {
       const noted = toSend(LIMIT_REACHED_NOTE);
       let sent = shape === "text" ? conversationAsWords(noted) : noted;
       let left: string[] = [];
-      if (input.window) {
+      if (input.window && !input.answerAtWindow && !fitsWindow(sent, shape === "text" ? [] : tools, input.window).fits) {
+        tries.push({ shape, outcome: "window" });
+        continue;
+      }
+      if (input.window && input.answerAtWindow) {
         // Fitted to the stated window in what goes out only: the conversation as stored keeps every result
         // (review ai-run-limit-3, H1 as a class).
         const window = input.window;
@@ -528,6 +558,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
             : { shape, outcome: wroteCalls ? "calls-only" : "empty" };
       tries.push(outcome);
       if (outcome.outcome === "answered") {
+        if ((left.length || which === "window") && input.window) stop = { kind: "limit", which, window: { needed, window: input.window } };
         // The answer to words keeps its words only: reasoning belongs to the request that made it.
         const kept = shape === "text" ? parts.filter((p) => p.type === "text") : parts;
         conversation = appendTurn(conversation, { role: "assistant", parts: kept, provider: input.endpoint.id, model: input.model, at: now() });
@@ -550,7 +581,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       // class); one that has not — the question and its instructions alone do not fit — fails as before.
       const fit = fitsWindow(sent, tools, input.window);
       if (!fit.fits) {
-        if (input.answerAtLimit && usage.toolCalls > 0) return atLimit("window");
+        if (input.answerAtLimit && input.answerAtWindow && usage.toolCalls > 0) return atLimit("window");
         return { conversation, stop: { kind: "failed", failure: { kind: "window_too_small", needed: fit.needed, window: input.window } }, usage };
       }
     }

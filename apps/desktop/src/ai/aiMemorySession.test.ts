@@ -152,6 +152,23 @@ describe("a conversation and the vault's memory", () => {
     expect(body(fake.sent[2])).toContain("I work from Hamburg.");
   });
 
+  it("offers read_notes at a stated window only to a run that answers there: the conversation, not a door (review ai-run-limit-3)", async () => {
+    const windowed = { providerId: "anthropic", model: "m-1", contextTokens: 65_536 } as { providerId: string; model: string };
+    const files_ = () => memoryVault(files({ "Projects/Offer.md": "# Offer\n\nFor Northwind." }));
+    const talk = await memorySession([turn({ text: "Noted." })], files_(), windowed);
+    await talk.s.send("What is open?");
+    expect(toolNames(talk.fake.sent[0])).toContain("read_notes");
+    // A thread reply is a door: no answer at the window to fall back on, so it reads one note at a time there.
+    const door = await memorySession([turn({ text: "A reply." })], files_(), windowed);
+    expect((await door.s.replyInThread({ path: "Projects/Offer.md", rootCommentId: "n1", quote: null, thread: [], question: "What is this?" })).kind).toBe("replied");
+    expect(toolNames(door.fake.sent[0])).toContain("read_note");
+    expect(toolNames(door.fake.sent[0])).not.toContain("read_notes");
+    // Without a stated window the door keeps it.
+    const open = await memorySession([turn({ text: "A reply." })], files_());
+    await open.s.replyInThread({ path: "Projects/Offer.md", rootCommentId: "n1", quote: null, thread: [], question: "What is this?" });
+    expect(toolNames(open.fake.sent[0])).toContain("read_notes");
+  });
+
   it("a door answers where it was asked: a comment thread gets none of the memory", async () => {
     const vault = memoryVault(files({ "Projects/Offer.md": "# Offer\n\nFor Northwind." }));
     const { s, fake } = await memorySession([turn({ text: "It is an offer." })], vault);

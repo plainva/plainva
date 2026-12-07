@@ -331,9 +331,15 @@ a write or an outside effect.
    first those it never saw, then the largest, in that request only; the stored
    conversation keeps them as they came, and a result the model never saw is
    marked so and is no source of what the answer rests on. The request at a
-   limit is fitted the same way. A run that read nothing, whose question alone
-   does not fit, fails as before; routines and other runs that do not answer at
-   their limit keep failing at the window.
+   limit is fitted the same way, and only there: the passage replaces results
+   in the request that goes out, a bounded number of times — once per result —
+   and, where even that does not fit, the run ends as it did before. An answer
+   that had to leave results out is shown with the window as its cause and its
+   remedy, never with the sentence that it rests on all the run read; with no
+   answer at the window, the run fails as before. A run that read nothing, whose
+   question alone does not fit, fails as before; routines, doors and regression
+   runs, which do not answer at their limit (`answerAtWindow` is the
+   conversation's alone), keep meeting the window as they did.
    Each note of it passes the same gate as in `read_note`, one by one; the
    notes it gave are named on its result by the tool, never read from its text.
    It is not offered on the MCP surface, whose wall checks path arguments one

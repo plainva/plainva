@@ -7414,6 +7414,9 @@ export class AiSession {
     const toolless = this.toolless(provider, choice.model);
     // What a request to this model is told about it: a stated window holds for the page it reads as well.
     const told = this.modelLimits(provider, choice.model);
+    // Only the conversation with the user answers at a stated window, and only it reads several notes at once there
+    // (review ai-run-limit-3).
+    const answersAtWindow = !door && !detached && !routine;
     const now = this.host.now().toISOString();
 
     // "Send again" goes where the turn stands, or nowhere (B7).
@@ -7449,7 +7452,11 @@ export class AiSession {
       const memory = door || detached || routine?.log ? null : await this.memoryStart(vault, recipient, withWeb);
       // A door answers where it was asked: it reads the vault, it does not move the app — and it looks for no further
       // tool. A routine carries the tools that read, and nothing else (ADR 0033): no call of it is an effect.
-      const all = this.offeredTools(vault, provider, recipient, withWeb);
+      // A run that does not answer at a stated window — a door, a thread reply, a routine, a regression run — reads one
+      // note at a time there: read_notes fills the window up to a reserve that a later call of such a run (a draft of a
+      // few thousand characters) may not fit in, and it has no answer at the window to fall back on (review
+      // ai-run-limit-3). The 0.9.2 fallback, should it be needed, is `answersAtWindow` (where it is set) made false.
+      const all = this.offeredTools(vault, provider, recipient, withWeb).filter((name) => name !== "read_notes" || !told.window || answersAtWindow);
       // A folder's log carries no tool at all (plan P8-2): what it is shown, the app found for it.
       const reachable = door || routine?.log ? [] : await this.furtherTools(vault, provider, recipient, !detached && !routine && !skills?.bind, entries);
       // A routine in a vault with a folder that lets changes go without asking (plan "KI direkt schreiben", W4, E3) also
@@ -7891,7 +7898,9 @@ export class AiSession {
       ...(related.length ? { related } : {}),
       // The conversation with the user answers at its limit from what it read; a door, a routine and a regression run
       // end there as they always did — their callers read the limit as the end it is.
+      // At a stated window it answers from what fits too (review ai-run-limit-3; `answersAtWindow` above).
       ...(!door && !detached && !routine ? { answerAtLimit: true } : {}),
+      ...(answersAtWindow ? { answerAtWindow: true } : {}),
     });
   }
 
@@ -8180,6 +8189,8 @@ export class AiSession {
     retry?: { userTurn: number; withoutImages: boolean; sent: readonly string[]; kept: readonly string[] };
     /** The run answers at its limit (`RunInput.answerAtLimit`): the conversation with the user, nothing else. */
     answerAtLimit?: boolean;
+    /** And at a stated window, from what fits (`RunInput.answerAtWindow`). */
+    answerAtWindow?: boolean;
     /** What went redacted as the send overview began (step 8): what it changed of that counts for the conversation too. */
     redactFrom?: readonly string[];
     /** A message of the composer that begins its conversation (step 8): the drafts are its choices. */
@@ -8284,6 +8295,7 @@ export class AiSession {
       signal: controller.signal,
       ...(input.limits ? { limits: input.limits } : {}),
       ...(input.answerAtLimit ? { answerAtLimit: true } : {}),
+      ...(input.answerAtWindow ? { answerAtWindow: true } : {}),
       ...(input.foreign?.length ? { foreign: input.foreign } : {}),
       ...(input.scripts?.length ? { scripts: input.scripts } : {}),
       // Asked by the run for each call with an outside effect while private data is in it (the Rule of Two).

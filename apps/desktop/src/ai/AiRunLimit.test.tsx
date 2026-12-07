@@ -64,11 +64,12 @@ function answer(opts: { text?: string; calls?: Call[] }): EgressChunk[] {
 const executor: ToolExecutor = {
   async execute(_tool, args) {
     const query = (args as { query?: string }).query;
+    if (query === "big") return { content: "y".repeat(60_000) };
     return query === "broken" ? { content: "The index could not be read.", isError: true } : { content: `Found nothing for ${query}.` };
   },
 };
 
-async function mounted(script: EgressChunk[][]) {
+async function mounted(script: EgressChunk[][], window?: number) {
   const saved = new Map<string, ConversationRecord>();
   let ledger: LedgerEntry[] = [];
   const policyOf = async (path: string) => effectivePolicy(path, notePolicyFrom({}), []);
@@ -102,7 +103,7 @@ async function mounted(script: EgressChunk[][]) {
     async removeEndpoint() {},
   };
   let ids = 0;
-  let stored: unknown = { ...DEFAULT_AI_APP_SETTINGS, enabled: true, providers: ["anthropic"], profiles: { balanced: { providerId: "anthropic", model: "m-1" } } };
+  let stored: unknown = { ...DEFAULT_AI_APP_SETTINGS, enabled: true, providers: ["anthropic"], profiles: { balanced: { providerId: "anthropic", model: "m-1", ...(window ? { contextTokens: window } : {}) } } };
   const session = new AiSession({
     egress,
     loadSettings: async () => stored,
@@ -223,5 +224,31 @@ describe("a turn sent again in place after a run at its limit (B7)", () => {
     expect(runAnswered(record, limited)).toBe(false);
     // Alone, the same run at its limit with that last turn answered.
     expect(runAnswered({ ...record, runs: [limited] } as ConversationRecord, limited)).toBe(true);
+  });
+});
+
+describe("a conversation at a stated window (review ai-run-limit-3)", () => {
+  // The model's window as stated in its profile: 8 192 tokens. One search returns 60 000 characters.
+  const windowText = (needed: number) => i18n.t("ai.error.windowTooSmall", { needed, window: 8192, model: "m-1", sent: "" }).replace(/\s{2,}/g, " ").trim();
+
+  it("under an answer that had to leave results out: the window as the cause, with its remedy — never that the answer rests on all it read", async () => {
+    const { session, container } = await mounted([answer({ calls: [{ id: "c1", name: "search_vault", args: { query: "big" } }] }), answer({ text: "From what fits." })], 8192);
+    await act(async () => void (await session.send("What is open for me?")));
+    await settle();
+    const stop = session.getState().notice?.stop as { kind: string; which: string; window: { needed: number; window: number } };
+    expect(stop).toMatchObject({ kind: "limit", which: "window", window: { window: 8192 } });
+    const text = container.textContent ?? "";
+    expect(text).toContain("From what fits.");
+    expect(text).toContain(windowText(stop.window.needed));
+    expect(text).not.toContain(i18n.t("ai.stopped.limitAnswered"));
+  });
+
+  it("without an answer: as before, the request did not fit", async () => {
+    const failed = [{ type: "httpError", status: 500, body: "{}" } as EgressChunk];
+    const { session, container } = await mounted([answer({ calls: [{ id: "c1", name: "search_vault", args: { query: "big" } }] }), failed, failed], 8192);
+    await act(async () => void (await session.send("What is open for me?")));
+    await settle();
+    expect(session.getState().notice?.stop).toMatchObject({ kind: "failed", failure: { kind: "window_too_small", window: 8192 } });
+    expect(container.textContent ?? "").not.toContain(i18n.t("ai.stopped.limitAnswered"));
   });
 });

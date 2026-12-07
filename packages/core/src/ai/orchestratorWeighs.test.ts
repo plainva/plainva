@@ -72,6 +72,7 @@ function run(steps: EgressChunk[][] | AiEgress, executor: ToolExecutor, maxToolC
     limits: more.limits ?? { maxSteps: 12, maxToolCalls, maxOutputTokens: 10_000 },
     ...(more.window ? { window: more.window } : {}),
     answerAtLimit: true,
+    answerAtWindow: true,
     now: () => at,
     newRequestId: () => "r",
   });
@@ -274,7 +275,9 @@ describe("a stated window, whatever tool fills it (review ai-run-limit-3, H1 as 
   it("answers from what fits where a result would carry the next request over the window, and keeps the result as it came", async () => {
     const sent: unknown[] = [];
     const result = await run(played([[{ name: "search_vault", args: { query: "2000" } }], [{ name: "search_vault", args: { query: "60000" } }]], sent), sized, 24, { window: 8_192 });
-    expect(result.stop).toEqual({ kind: "limit", which: "window" });
+    // The window is said as the cause, with what the request would have taken.
+    expect(result.stop).toEqual({ kind: "limit", which: "window", window: { needed: expect.any(Number), window: 8_192 } });
+    expect((result.stop as { window: { needed: number } }).window.needed).toBeGreaterThan(8_192);
     expect(result.atLimit?.tries.map((t) => t.outcome)).toEqual(["answered"]);
     // The last request went out with the large result left out, said so to the model, and fits the window.
     const last = JSON.stringify(sent[sent.length - 1]);
@@ -293,7 +296,7 @@ describe("a stated window, whatever tool fills it (review ai-run-limit-3, H1 as 
   it("leaves out first what the model never saw, before a larger result it read already", async () => {
     const sent: unknown[] = [];
     const result = await run(played([[{ name: "search_vault", args: { query: "30000" } }], [{ name: "search_vault", args: { query: "25000" } }]], sent), sized, 24, { window: 16_384 });
-    expect(result.stop).toEqual({ kind: "limit", which: "window" });
+    expect(result.stop).toMatchObject({ kind: "limit", which: "window" });
     expect(results(result.conversation).map((p) => p.leftOut)).toEqual([undefined, "window"]);
     expect(JSON.stringify(sent[sent.length - 1])).toContain("y".repeat(30000));
   });
@@ -302,10 +305,69 @@ describe("a stated window, whatever tool fills it (review ai-run-limit-3, H1 as 
     const sent: unknown[] = [];
     // One call allowed: the first search runs, the second is not run, and the request at the limit would not fit.
     const result = await run(played([[{ name: "search_vault", args: { query: "20000" } }, { name: "search_vault", args: { query: "20001" } }]], sent), sized, 1, { window: 6_000 });
-    expect(result.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
+    // A result was left out: the notice says the window, not that the answer rests on all the run read.
+    expect(result.stop).toEqual({ kind: "limit", which: "maxToolCalls", window: { needed: expect.any(Number), window: 6_000 } });
     expect(result.atLimit?.tries.map((t) => t.outcome)).toEqual(["answered"]);
     expect(results(result.conversation).map((p) => p.leftOut)).toEqual(["window", undefined]);
     expect(JSON.stringify(sent[sent.length - 1])).not.toContain("y".repeat(20000));
+  });
+
+  it("keeps a result the model saw as a source when it has to leave it out too; only one it never saw is marked", async () => {
+    // The window holds the request with the first result, and not one word more: at the window both results go.
+    const tools = [toolByName("search_vault")!, toolByName("read_notes")!];
+    const first = appendTurn(
+      appendTurn(startConversation("c", "s", ["search_vault", "read_notes"]), { role: "user", parts: [{ type: "text", text: "What is open?" }], at }),
+      { role: "assistant", parts: [{ type: "tool_call", id: "c0-0.12345678901234567", name: "search_vault", args: { query: "20000" } }], at },
+    );
+    const seen = appendTurn(first, { role: "user", parts: [{ type: "tool_result", callId: "c0-0.12345678901234567", name: "search_vault", content: "y".repeat(20000) }], at });
+    const window = estimateRequestTokens(seen, tools) + 256 + 30;
+    const sent: unknown[] = [];
+    const result = await run(played([[{ name: "search_vault", args: { query: "20000" } }], [{ name: "search_vault", args: { query: "2000" } }]], sent), sized, 24, { window });
+    expect(result.stop).toMatchObject({ kind: "limit", which: "window" });
+    const last = JSON.stringify(sent[sent.length - 1]);
+    expect(last).not.toContain("y".repeat(2000));
+    expect(last.split("Left out: this result no longer fits").length - 1).toBe(2);
+    // The first result went out before: it stays a source. The second never did.
+    expect(results(result.conversation).map((p) => p.leftOut)).toEqual([undefined, "window"]);
+  });
+
+  it("ends at the window without an answer as main does there: the request did not fit", async () => {
+    const silent: AiEgress = {
+      async send(_id, spec, onChunk) {
+        const body = spec.body as { tool_choice?: { type?: string }; tools?: unknown[] };
+        const may = Boolean(body.tools) && body.tool_choice?.type !== "none";
+        // Calls while it may; at the window, no words at all.
+        const chunks = may ? turn([{ name: "search_vault", args: { query: "60000" } }]) : turn([]);
+        for (const chunk of chunks) onChunk(chunk);
+      },
+      async cancel() {},
+      async setKey() {},
+      hasKey: async () => true,
+      async deleteKey() {},
+      addEndpoint: async () => true,
+      async removeEndpoint() {},
+    };
+    const result = await run(silent, sized, 24, { window: 8_192 });
+    expect(result.stop).toMatchObject({ kind: "failed", failure: { kind: "window_too_small", window: 8_192 } });
+    expect(result.atLimit?.which).toBe("window");
+  });
+
+  it("meets the window as main does without answerAtWindow: no answer at the window, no request fitted at a limit", async () => {
+    const result = await runAgent({
+      conversation: appendTurn(startConversation("c", "s", ["search_vault"]), { role: "user", parts: [{ type: "text", text: "What is open?" }], at }),
+      egress: played([[{ name: "search_vault", args: { query: "2000" } }], [{ name: "search_vault", args: { query: "60000" } }]], []),
+      endpoint: anthropic,
+      model: "m",
+      executor: sized,
+      context: { privateContext: true, untrustedContext: true },
+      limits: { maxSteps: 12, maxToolCalls: 24, maxOutputTokens: 10_000 },
+      window: 8_192,
+      answerAtLimit: true,
+      now: () => at,
+      newRequestId: () => "r",
+    });
+    expect(result.stop).toMatchObject({ kind: "failed", failure: { kind: "window_too_small" } });
+    expect(results(result.conversation).every((p) => p.leftOut === undefined)).toBe(true);
   });
 
   it("fails as before where nothing was read and the question alone does not fit", async () => {
