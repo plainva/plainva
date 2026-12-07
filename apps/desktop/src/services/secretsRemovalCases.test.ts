@@ -1834,6 +1834,51 @@ describe("a device on 0.8.7 sends an older password under the old spelling of a 
   }
 });
 
+/**
+ * A device on 0.8.7 empties a slot under a tombstone of the old spelling, and
+ * the password comes back with the update (twelfth round, search seed 302641:
+ * a finding of the search tool, not of this version). A password typed on a
+ * device on 0.8.7 reaches another one there and an updated device, which keeps
+ * it under the new spelling as well. A third device on 0.8.7 repairs the
+ * account away from A and writes the tombstone of an absence under the old
+ * spelling of A; the device on 0.8.7 that still has the account at A empties
+ * its slot under it (0.8.7 removes what it received). Updated, it reads the
+ * password under the new spelling of A, where the updated device kept it: this
+ * version writes no tombstone there at a repair. On `main` the updated device
+ * wrote one there too, and the slot stays empty.
+ */
+describe("a slot a device on 0.8.7 emptied under a tombstone of the old spelling (twelfth round, seed 302641)", () => {
+  for (const kind of [undefined, "mail" as const]) {
+    it(`${kind ?? "calendar"}: TYPED on a device on 0.8.7 at A reaches another one; a third one on 0.8.7 repairs the account to B; the second empties its slot, and updated, holds TYPED again`, async () => {
+      const run = async (onMain: boolean) => {
+        remote = null; clock = 0;
+        const B: Row = { id: "b", user: "Bert", kind, at: "a" };
+        const d0 = device("D0", onMain ? "v090" : "new", [B, K(kind)], 0, "on");
+        const typist = device("W", "v087", [B, K(kind)], 0, "on");
+        const old = device("O", "v087", [B, K(kind)], 0, "off");
+        const repairer = device("V", "v087", [B, K(kind)], 0, "on");
+        typeInto(d0, "k", "K");
+        typeInto(typist, "b", "TYPED");
+        await rr([typist, d0, old, repairer], 4);
+        const before = slotOf(old, "b");
+        repairAll([d0, typist, repairer], "b", "b");
+        await rr([repairer, d0, typist], 3);
+        await rr([old], 2);
+        const mid = slotOf(old, "b");
+        old.kind = onMain ? "v090" : "new";
+        await rr([old, d0, typist, repairer], 4);
+        return { before, mid, end: slotOf(old, "b") };
+      };
+      const onMain = await run(true);
+      const here = await run(false);
+      expect(here.before, "the password reached the device on 0.8.7").toBe("TYPED");
+      expect(here.mid, "the device on 0.8.7 empties its slot under the tombstone").toBe("empty");
+      expect(here.end, "updated, it reads the password under the new spelling").toBe("TYPED");
+      expect(onMain.end, "on main the updated device wrote a tombstone there too").toBe("empty");
+    });
+  }
+});
+
 describe("received belongs to the slot (ninth review round, S1 and rule 1): a repair onto a name with a removal open keeps the slot following", () => {
   type Later = "the remover" | "a device that received" | "a new device before its first round" | "a device on 0.9.0";
   const LATERS: Later[] = ["the remover", "a device that received", "a new device before its first round", "a device on 0.9.0"];
