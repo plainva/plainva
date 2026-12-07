@@ -214,48 +214,74 @@ function fullDay() {
   ]);
 }
 
-describe("the desktop's Today view, as M10 draws it", () => {
-  it("puts the day on the left and what is written about it on the right, in flat lines", async () => {
+describe("the desktop's Today view, as mockup D draws it (plan \"Heute als Tagesstrom\")", () => {
+  it("draws the day as one stream, what has no time beside it, the daily note and the edited notes", async () => {
     fullDay();
     const { host } = await mount();
-    expect(text(host.querySelector(".pv-today-title"))).toBe("Today");
+    expect(text(host.querySelector(".pv-today-kicker"))).toBe("Today");
     expect(text(all(host, "today-date")[0])).toBe("Wednesday, November 11");
     expect(text(all(host, "today-new")[0])).toBe("Entry");
-    const left = all(host, "today-col-day")[0]!;
-    const right = all(host, "today-col-notes")[0]!;
-    // No counters: the mockup has none.
-    expect([...left.querySelectorAll(".pv-grouplabel")].map(text)).toEqual(["Appointments", "Due", "Edited on this day"]);
-    expect([...right.querySelectorAll(".pv-grouplabel")].map(text)).toEqual(["Journal", "Daily note"]);
-    expect(host.querySelectorAll(".pv-card")).toHaveLength(0);
-    // Appointments: the time first, the calendar's colour as a stroke, the title, the place after it.
-    expect(all(left, "today-event").map(text)).toEqual(["All dayConference", "All dayFair", "09:00StandupRoom 2", "14:00Review"]);
-    expect(all(left, "today-event")[2]!.querySelector<HTMLElement>(".pv-dayline-bar")!.style.getPropertyValue("--evt-color")).toBe("#2a9d8f");
-    // Due: what is late first with its date as a warning tag, then today's with its time.
-    const tasks = all(left, "today-task-row");
-    // M10: what is due on the day first, then what is late.
-    expect(tasks.map((r) => `${r.dataset.overdue ?? "-"} ${text(r)}`)).toEqual(["- Send draft12:00", "true Late thingNov 9"]);
-    expect(tasks[1]!.querySelector(".pv-dayline-tag--warning")).not.toBeNull();
-    expect(tasks[0]!.querySelector(".pv-dayline-tag--quiet")).not.toBeNull();
-    // Edited: one line of names, without the day's own daily note and without another day's notes.
-    expect(text(all(left, "today-edited-line")[0])).toBe("Roadmap·Ideas");
-    // The journal of the day, the oldest entry on top, then the capture line.
-    expect(all(right, "journal-entry").map(text)).toEqual(["08:40Checked the offer", "10:15Sorted screenshots"]);
-    expect(all(right, "today-capture-input")).toHaveLength(1);
-    // The daily note as a quiet line: its path and the one action.
-    expect(text(all(right, "today-daily")[0])).toBe("Journal/2026-11-11·Open");
+    // The week of the day: seven days, the shown one pressed.
+    const week = [...all(host, "today-week")[0]!.querySelectorAll<HTMLButtonElement>("button")];
+    expect(week).toHaveLength(7);
+    expect(week.filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.day)).toEqual(["2026-11-11"]);
+    // The stream: all day first, then the clock; at 10:30 the place of now stands after what began before it.
+    const list = all(host, "today-stream-list-list")[0]!;
+    const rows = [...list.children] as HTMLElement[];
+    expect(rows.map((r) => r.dataset.testid)).toEqual(["today-event", "today-event", "journal-entry", "today-event", "journal-entry", "day-stream-now", "today-task-row", "today-event"]);
+    expect(all(list, "today-event").map(text)).toEqual(["All dayConference", "All dayFair", "09:00Standupuntil 10:00 · Room 2", "14:00Reviewuntil 15:00"]);
+    expect(all(list, "journal-entry").map(text)).toEqual(["08:40Checked the offer", "10:15Sorted screenshots"]);
+    expect(all(list, "today-task-row").map(text)).toEqual(["12:00Send draftTask · due"]);
+    expect(rows.map((r) => r.dataset.phase ?? "-")).toEqual(["allDay", "allDay", "past", "past", "past", "-", "upcoming", "upcoming"]);
+    // The calendar's colour tints the appointment's node.
+    expect(all(list, "today-event")[2]!.querySelector<HTMLElement>(".pv-daystream-dot")!.style.getPropertyValue("--evt-color")).toBe("#2a9d8f");
+    // At the place of now: the clock and the capture line.
+    const now = all(list, "day-stream-now")[0]!;
+    expect(text(now.querySelector(".pv-daystream-time"))).toBe("10:30");
+    expect(all(now, "today-capture-input")).toHaveLength(1);
+    expect(all(host, "today-capture-input")).toHaveLength(1);
+    // Spoken as "time, kind: title" with its state.
+    expect(all(list, "journal-entry")[0]!.querySelector(".pv-daystream-body")!.getAttribute("aria-label")).toBe("08:40, Journal entry: Checked the offer, past");
+    // Beside it: what has no time — here only what is late, with its date as a warning tag and the count.
+    const side = all(host, "today-side")[0]!;
+    expect(text(side.querySelector(".pv-grouplabel"))).toBe("No set time1");
+    const late = all(side, "today-task-row");
+    expect(late.map((r) => `${r.dataset.overdue ?? "-"} ${text(r)}`)).toEqual(["true Late thingsince Nov 9"]);
+    expect(late[0]!.querySelector(".pv-dayline-tag--warning")).not.toBeNull();
+    // The daily note's card: its name, "Open", and what the note says beyond its journal (here: nothing yet).
+    expect(text(all(side, "today-daily")[0])).toBe("Daily note");
+    expect(all(side, "today-daily-open")).toHaveLength(1);
+    await settle();
+    expect(text(all(side, "today-daily-excerpt")[0])).toBe("The daily note is still empty.");
+    // Edited: chips, without the day's own daily note and without another day's notes.
+    expect(all(side, "today-edited").map(text)).toEqual(["Roadmap", "Ideas"]);
   });
 
-  it("says so for an empty day without a daily note, every section on its own", async () => {
+  it("says so for an empty day without a daily note, every zone on its own", async () => {
     state.events = [];
     state.tasks = [];
     state.edited = [];
     state.files = new Map();
     const { host } = await mount();
-    expect(text(all(host, "today-events-empty")[0])).toBe("No appointments on this day.");
+    expect(text(all(host, "today-stream-empty")[0])).toBe("Nothing with a time on this day.");
     expect(text(all(host, "today-due-empty")[0])).toBe("Nothing due on this day.");
     expect(text(all(host, "today-edited-empty")[0])).toBe("Nothing was edited on this day.");
-    expect(text(all(host, "today-journal-empty")[0])).toBe("No entries for this day yet.");
-    expect(text(all(host, "today-daily")[0])).toBe("Journal/2026-11-11·Create");
+    expect(text(all(host, "today-daily-excerpt")[0])).toBe("No daily note for this day yet.");
+    expect(all(host, "today-daily-create")).toHaveLength(1);
+    // The capture line still stands at the place of now.
+    expect(all(all(host, "day-stream-now")[0]!, "today-capture-input")).toHaveLength(1);
+  });
+
+  it("puts the capture line under the last line on another day, without a place of now", async () => {
+    fullDay();
+    const { host } = await mount();
+    await goToNextDay(host);
+    expect(all(host, "day-stream-now")).toHaveLength(0);
+    const list = all(host, "today-stream-list-list")[0]!;
+    const last = list.lastElementChild as HTMLElement;
+    expect(last.dataset.testid).toBe("day-stream-write");
+    expect(all(last, "today-capture-input")).toHaveLength(1);
+    expect([...list.children].every((r) => (r as HTMLElement).dataset.phase === undefined || (r as HTMLElement).dataset.phase === "plain" || (r as HTMLElement).dataset.phase === "allDay")).toBe(true);
   });
 });
 
@@ -404,13 +430,13 @@ describe("the day it shows arrives everywhere — tried on a day that is not tod
     await goToNextDay(host);
     expect(all(host, "today-view")[0]!.dataset.day).toBe("2026-11-12");
     expect(text(all(host, "today-date")[0])).toBe("Thursday, November 12");
-    expect(all(host, "today-event").map(text)).toEqual(["All dayFair", "18:00Series", "20:00Series"]);
+    expect(all(host, "today-event").map(text)).toEqual(["All dayFair", "18:00Seriesuntil 19:00", "20:00Seriesuntil 21:00"]);
     // What is late stays on today; only that day's tasks show.
     expect(all(host, "today-task-row").map(text)).toEqual(["Tomorrow thing"]);
     expect(text(all(host, "today-edited-line")[0])).toBe("Next");
     expect(state.editsAsked[state.editsAsked.length - 1]).toEqual([at("2026-11-12", 0), at("2026-11-13", 0)]);
     expect(all(host, "journal-entry").map(text)).toEqual(["07:30Train was late"]);
-    expect(text(all(host, "today-daily")[0])).toBe("Journal/2026-11-12·Open");
+    expect(all(host, "today-daily-open")).toHaveLength(1);
   });
 
   it("opens an appointment — the second occurrence of a series too — on that day", async () => {
@@ -588,7 +614,7 @@ describe("a sync that wrote to the cache", () => {
     state.events = [...state.events, event("synced", "Dentist", at("2026-11-11", 16))];
     await act(async () => { window.dispatchEvent(new CustomEvent("plainva-pim-changed")); });
     await settle();
-    expect(all(host, "today-event").map(text)).toContain("16:00Dentist");
+    expect(all(host, "today-event").map(text)).toContain("16:00Dentistuntil 17:00");
   });
 });
 
@@ -597,10 +623,10 @@ describe("the writes on their way (issue 119's class)", () => {
   it("drops an appointment that is being deleted, at once and without a network", async () => {
     fullDay();
     const { host } = await mount();
-    expect(all(host, "today-event").map(text)).toContain("09:00StandupRoom 2");
+    expect(all(host, "today-event").map(text)).toContain("09:00Standupuntil 10:00 · Room 2");
     await act(async () => { pendingEventWrites.begin({ kind: "delete", ref }); });
     await settle();
-    expect(all(host, "today-event").map(text)).not.toContain("09:00StandupRoom 2");
+    expect(all(host, "today-event").map(text)).not.toContain("09:00Standupuntil 10:00 · Room 2");
   });
 
   it("shows a changed appointment as it was changed", async () => {
@@ -608,7 +634,7 @@ describe("the writes on their way (issue 119's class)", () => {
     const { host } = await mount();
     await act(async () => { pendingEventWrites.begin({ kind: "update", ref, patch: { title: "Standup moved" } }); });
     await settle();
-    expect(all(host, "today-event").map(text)).toContain("09:00Standup movedRoom 2");
+    expect(all(host, "today-event").map(text)).toContain("09:00Standup moveduntil 10:00 · Room 2");
   });
 
   it("shows an appointment that is being created", async () => {
@@ -616,7 +642,7 @@ describe("the writes on their way (issue 119's class)", () => {
     const { host } = await mount();
     await act(async () => { pendingEventWrites.begin({ kind: "create", row: event("plainva-new", "Dentist", at("2026-11-11", 16)) }); });
     await settle();
-    expect(all(host, "today-event").map(text)).toContain("16:00Dentist");
+    expect(all(host, "today-event").map(text)).toContain("16:00Dentistuntil 17:00");
   });
 });
 
@@ -626,7 +652,7 @@ describe("tasks, notes and menus", () => {
     state.tasks = [state.tasks[0], checkbox(4, "Second today 📅 2026-11-11", "2026-11-11"), state.tasks[1]];
     state.files.set("Projects/Plan.md", state.files.get("Projects/Plan.md")! + "- [ ] Second today 📅 2026-11-11\n");
     const { host, handlers } = await mount();
-    expect(all(host, "today-task-row").map(text)).toEqual(["Send draft12:00", "Second today", "Late thingNov 9"]);
+    expect(all(host, "today-task-row").map(text)).toEqual(["12:00Send draftTask · due", "Second today", "Late thingsince Nov 9"]);
     const second = all(host, "today-task-row")[1]!;
     const box = second.querySelector<HTMLElement>('[data-testid="today-task-toggle"]')!;
     await act(async () => { box.focus(); });
@@ -635,7 +661,7 @@ describe("tasks, notes and menus", () => {
     expect(state.files.get("Projects/Plan.md")).toMatch(/- \[x\] Second today 📅 2026-11-11 ✅ 2026-11-11/);
     // The box is the line's own control: the tick does not open the task as well.
     expect(handlers.onOpenPath).not.toHaveBeenCalled();
-    expect(all(host, "today-task-row").map(text)).toEqual(["Send draft12:00", "Late thingNov 9"]);
+    expect(all(host, "today-task-row").map(text)).toEqual(["12:00Send draftTask · due", "Late thingsince Nov 9"]);
     expect(document.activeElement).toBe(all(host, "today-task-toggle")[1]);
   });
 
@@ -654,7 +680,7 @@ describe("tasks, notes and menus", () => {
   it("opens a task at its line, and an edited note by its name", async () => {
     fullDay();
     const { host, handlers } = await mount();
-    await click(all(host, "today-task-row").find((r) => text(r).startsWith("Send draft"))!);
+    await click(all(host, "today-task-row").find((r) => text(r).includes("Send draft"))!);
     expect(handlers.onOpenPath).toHaveBeenCalledWith("Projects/Plan.md", false);
     await click(all(host, "today-edited").find((b) => text(b) === "Ideas")!);
     expect(handlers.onOpenPath).toHaveBeenLastCalledWith("Ideas.md", false);
@@ -729,7 +755,7 @@ describe("what the view reads is bound to its day and its vault", () => {
   it("paints an appointment in its calendar's colour as the calendar's colours change", async () => {
     fullDay();
     const { host } = await mount();
-    const bar = () => all(host, "today-event")[2]!.querySelector<HTMLElement>(".pv-dayline-bar")!.style.getPropertyValue("--evt-color");
+    const bar = () => all(host, "today-event")[2]!.querySelector<HTMLElement>(".pv-daystream-dot")!.style.getPropertyValue("--evt-color");
     expect(bar()).toBe("#2a9d8f");
     state.colors = { "acc cal": "#ff6600" };
     await act(async () => { window.dispatchEvent(new CustomEvent("plainva-calendar-colors-changed")); });
@@ -746,7 +772,7 @@ describe("what the view reads is bound to its day and its vault", () => {
     await render();
     await settle();
     expect(all(host, "today-event").length).toBeGreaterThan(0);
-    expect(all(host, "today-event")[2]!.querySelector<HTMLElement>(".pv-dayline-bar")!.style.getPropertyValue("--evt-color")).toBe("var(--accent-color)");
+    expect(all(host, "today-event")[2]!.querySelector<HTMLElement>(".pv-daystream-dot")!.style.getPropertyValue("--evt-color")).toBe("var(--accent-color)");
   });
 });
 

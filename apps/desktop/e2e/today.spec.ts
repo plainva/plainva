@@ -272,3 +272,18 @@ for (const size of [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }]
     });
   }
 }
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`an empty day at 1280×800, ${scheme}`, async ({ page }) => {
+    const dir = process.env.TODAY_SHOTS;
+    test.skip(!dir, 'pictures only on request (TODAY_SHOTS)');
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const view = await openToday(page);
+    // Three days on: the vault has nothing on that day.
+    for (let i = 0; i < 3; i++) await view.getByTestId('today-next').click();
+    await expect(view.getByTestId('today-stream-empty')).toBeVisible();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${dir}/today-1280x800-${scheme}-empty.png` });
+  });
+}

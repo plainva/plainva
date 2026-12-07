@@ -47,6 +47,8 @@ export { FontField, type FontFieldProps } from "./FontField";
 export { Swatch, SwatchGrid, type SwatchProps, type SwatchGridProps, type SwatchGridNone, type SwatchGridFree } from "./SwatchGrid";
 export { GroupCard, Row, RowList, SectionLabel, SettingField } from "./GroupedRows";
 export { DayLine, DayNames, DayQuietLine, dayMenuPoint } from "./DayLine";
+export { DayStreamList, StreamClock, useStreamNow, type DayStreamListProps, type DayStreamRowView } from "./DayStream";
+export { WeekBar, weekOfDay } from "./WeekBar";
 export { PropRow, PropGroupHead, PropActionRow, PropLine, type PropRowProps } from "./PropRow";
 export { cx } from "./cx";
 export { DateJumpPicker, DateJumpTrigger, DateJumpPopover, type DateJumpPickerProps } from "./DateJumpPicker";

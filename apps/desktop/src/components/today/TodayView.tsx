@@ -1,17 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight, FileText, Plus } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, FileText, PenLine, Plus } from "lucide-react";
 import type { JournalEntry, PimEventRow, TaskBoxState } from "@plainva/core";
 import { resolveTaskOrdinal, setChecklistTaskPriority, setChecklistTaskState, updateVaultText, type ChecklistMutationResult } from "@plainva/core";
 import {
   applyTaskDueChanges,
+  buildDayStream,
   Button,
+  Chip,
+  DAILY_NOTE_ICON,
+  dailyNoteExcerpt,
+  DayStreamList,
+  DocIcon,
+  JournalEntryBody,
+  nextStreamChange,
+  StreamClock,
+  streamFold,
+  TaskBoxGlyph,
+  useDayBoundaryMinutes,
+  useStreamNow,
+  WeekBar,
+  weekOfDay,
+  type DayStreamItem,
+  type DayStreamRowView,
   DateJumpPicker,
   DateJumpPopover,
   DateJumpTrigger,
   DayLine,
-  DayNames,
-  DayQuietLine,
   dueTimeOf,
   DuePicker,
   EmptyState,
@@ -22,7 +37,6 @@ import {
   IconButton,
   isOpenState,
   JournalCaptureField,
-  JournalDayList,
   journalRowActions,
   loadImageBlob,
   MenuItem,
@@ -77,6 +91,7 @@ import { JournalCaptureInline, type HandoverOutcome } from "../journal/JournalCa
 import { useTodayData } from "./useTodayData";
 
 const NO_ANCHOR = { current: null };
+const NO_DAYS: ReadonlySet<string> = new Set();
 
 export interface TodayViewProps {
   onOpenPath: (path: string, newTab?: boolean) => void;
@@ -104,6 +119,7 @@ function useTodayFormats(language: string) {
     minute: (minute: number) => formatMinuteOfDay(minute, { language }),
     headDate: (date: Date) => formatDate(date, "weekdayDayMonthLong", { language }),
     shortDate: (date: Date) => formatDate(date, "dayMonth", { language }),
+    weekdayShort: (date: Date) => formatDate(date, "weekday", { language }),
   }), [language]);
 }
 
@@ -131,17 +147,54 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
   const weekStart = useWeekStartDay();
   const formats = useTodayFormats(i18n.language);
   const data = useTodayData(dayKey, calendarToday, diaryToday, formats.time);
-  const dayEvents = data.agenda.filter((i): i is Extract<typeof i, { kind: "event" }> => i.kind === "event");
-  // M10 lists what is due on the day before what is late (maintainer 1.12.2026); the phone leads with what is late.
-  const dayTasks = useMemo(() => {
-    const tasks = data.agenda.filter((i): i is Extract<typeof i, { kind: "task" }> => i.kind === "task");
-    return [...tasks.filter((i) => !i.overdue), ...tasks.filter((i) => i.overdue)];
-  }, [data.agenda]);
+  // ---------------------------------------------------------------- journal
+  const files = useJournalFiles();
+  const [heading, setHeading] = useState("Journal");
+  useEffect(() => {
+    if (!vaultPath) return;
+    let alive = true;
+    void readJournalHeading(vaultPath).then((h) => { if (alive) setHeading(h); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [vaultPath, fileTreeVersion]);
+  const journalSettings = useMemo(
+    () => ({ folder: data.daily?.folder ?? "", format: data.daily?.format ?? "YYYY-MM-DD", heading }),
+    [data.daily, heading],
+  );
+  const readTextFile = useCallback((path: string) => (vaultAdapter ? vaultAdapter.readTextFile(path) : Promise.reject(new Error("no vault"))), [vaultAdapter]);
+  const journal = useJournalDay({ vaultKey: data.daily && vaultPath ? vaultPath : "", dayKey, settings: journalSettings, readTextFile, version: fileTreeVersion });
+  const day: JournalDay = useMemo(() => ({ key: dayKey, date: journal.date, path: journal.path, entries: journal.entries }), [dayKey, journal.date, journal.path, journal.entries]);
+
+  // The day as one stream (plan "Heute als Tagesstrom", mockup D): appointments, tasks at a time and journal entries in
+  // the order they happen; what has no time stands beside it. The moment it is split at moves only when a line changes
+  // side (`useStreamNow`): nothing runs between two such minutes.
+  const boundary = useDayBoundaryMinutes();
+  const [nextChange, setNextChange] = useState<number | null>(null);
+  const now = useStreamNow(dayKey, nextChange);
+  const stream = useMemo(
+    () => buildDayStream({ dayKey, agenda: data.agenda, journal: journal.entries, now, boundaryMinutes: boundary }),
+    [dayKey, data.agenda, journal.entries, now, boundary],
+  );
+  useEffect(() => setNextChange(nextStreamChange(stream)), [stream]);
+  // A long day folds its past; a new day starts folded.
+  const [foldOpen, setFoldOpen] = useState(false);
+  useEffect(() => setFoldOpen(false), [dayKey]);
+  const fold = streamFold(stream);
+  // What has no time, as M10 listed it: what is due on the day before what is late (maintainer 1.12.2026).
+  const untimed = useMemo(() => [...stream.untimed.filter((u) => !u.overdue), ...stream.untimed.filter((u) => u.overdue)], [stream.untimed]);
+  // Every task the surface shows, in the order their boxes stand on it: the stream's first, then those without a time.
+  const dayTasks = useMemo(
+    () => [
+      ...stream.items.flatMap((i) => (i.kind === "task" ? [{ task: i.task, overdue: false }] : [])),
+      ...untimed,
+    ],
+    [stream.items, untimed],
+  );
 
   const [jumpOpen, setJumpOpen] = useState(false);
   const jumpRef = useRef<HTMLButtonElement>(null);
   const captureRef = useRef<HTMLTextAreaElement>(null);
   const dueRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const goTo = (key: string) => {
     setJumpOpen(false);
     setPicked(key === diaryToday ? null : key);
@@ -172,8 +225,8 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
     setFocusAfterTick(null);
     // Only a focus that was in the list, or went with the line: a focus elsewhere (the capture line) stays.
     const active = document.activeElement;
-    if (active && active !== document.body && !dueRef.current?.contains(active)) return;
-    const boxes = dueRef.current?.querySelectorAll<HTMLElement>("[data-testid='today-task-toggle']") ?? [];
+    if (active && active !== document.body && !bodyRef.current?.contains(active)) return;
+    const boxes = bodyRef.current?.querySelectorAll<HTMLElement>("[data-testid='today-task-toggle']") ?? [];
     const next = boxes[Math.min(focusAfterTick.index, boxes.length - 1)];
     (next ?? dueRef.current)?.focus();
   }, [dayTasks, focusAfterTick]);
@@ -329,58 +382,9 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
   }), [queryService, vaultAdapter, onOpenPath, t]);
   const linkLookup = useWikiResolver();
 
-  /**
-   * A task as M10 draws it: its box, its title (links open their note), and after the title the time it is due on
-   * the shown day, or — late — the day it was due, in the warning tone. The date is changed from the line's menu.
-   */
-  const taskLine = (row: PlannerRow, overdue: boolean, index: number) => {
-    const closed = !isOpenState(row.state);
-    const caps = (at: { x: number; y: number }) => capsOf(row, at);
-    const tag = !row.due
-      ? undefined
-      : row.due !== dayKey
-        ? formats.shortDate(dateOfDayKey(row.due))
-        : row.dueMinutes !== null && row.dueMinutes !== undefined
-          ? formats.minute(row.dueMinutes)
-          : undefined;
-    return (
-      <DayLine
-        key={row.id}
-        testId="today-task-row"
-        data-source={row.source}
-        data-state={row.state}
-        data-overdue={overdue ? "true" : undefined}
-        leadKind="control"
-        lead={<TaskCheckButton state={row.state} label={closed ? t("tasks.open") : t("tasks.done")} onToggle={() => tick(row, index)} disabled={row.source === "database" && !data.tasks.databaseTickable} testId="today-task-toggle" />}
-        title={row.source === "database" ? noteDisplayName(row.title) : <TaskTitle text={row.title} notePath={row.path} links={titleLinks} linkLookup={linkLookup} />}
-        tag={tag}
-        tagTone={overdue ? "warning" : "quiet"}
-        done={closed}
-        onActivate={() => openTask(row)}
-        onMenu={(at) => setRowMenu({ at, caps: caps(at) })}
-      />
-    );
-  };
-
   // ---------------------------------------------------------- edited notes
   const [fileMenu, setFileMenu] = useState<{ at: { x: number; y: number }; path: string } | null>(null);
 
-  // ---------------------------------------------------------------- journal
-  const files = useJournalFiles();
-  const [heading, setHeading] = useState("Journal");
-  useEffect(() => {
-    if (!vaultPath) return;
-    let alive = true;
-    void readJournalHeading(vaultPath).then((h) => { if (alive) setHeading(h); }).catch(() => undefined);
-    return () => { alive = false; };
-  }, [vaultPath, fileTreeVersion]);
-  const journalSettings = useMemo(
-    () => ({ folder: data.daily?.folder ?? "", format: data.daily?.format ?? "YYYY-MM-DD", heading }),
-    [data.daily, heading],
-  );
-  const readTextFile = useCallback((path: string) => (vaultAdapter ? vaultAdapter.readTextFile(path) : Promise.reject(new Error("no vault"))), [vaultAdapter]);
-  const journal = useJournalDay({ vaultKey: data.daily && vaultPath ? vaultPath : "", dayKey, settings: journalSettings, readTextFile, version: fileTreeVersion });
-  const day: JournalDay = useMemo(() => ({ key: dayKey, date: journal.date, path: journal.path, entries: journal.entries }), [dayKey, journal.date, journal.path, journal.entries]);
   const showInNote = useCallback((target: Pick<JournalDay, "path">, entry: JournalEntry) => {
     setPendingSearchJump({ path: target.path, term: entry.source[0].slice(0, 80) });
     onOpenPath(target.path, false);
@@ -398,33 +402,187 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
   const loadImage = useMemo(() => (vaultAdapter ? (p: string) => loadImageBlob(vaultAdapter, p) : undefined), [vaultAdapter]);
   const journalLinks = useMemo(() => ({ ...titleLinks, onOpenTag: onOpenJournal }), [titleLinks, onOpenJournal]);
 
-  const dailyName = data.dailyPath ? data.dailyPath.replace(/\.md$/i, "") : "";
+  // The week's dots: which of its days have a daily note (the picker's rule, `existingDailyNoteDays`).
+  const week = useMemo(() => weekOfDay(dayKey, weekStart), [dayKey, weekStart]);
+  const [marked, setMarked] = useState<{ key: string; days: Set<string> }>({ key: "", days: new Set() });
+  const weekKey = `${week[0]}:${fileTreeVersion}`;
+  useEffect(() => {
+    let alive = true;
+    void loadDailyDays(week.map(dateOfDayKey))
+      .then((days) => { if (alive) setMarked({ key: weekKey, days }); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [loadDailyDays, week, weekKey]);
+  const markedDays = marked.key === weekKey ? marked.days : NO_DAYS;
+
+  // The first words of the daily note. Read after the surface stands, never before it (plan, risk 3): until it is
+  // read the card shows only its name. A note that cannot be read here — a locked encrypted workspace — shows nothing.
+  const [excerptRead, setExcerptRead] = useState<{ path: string; text: string } | null>(null);
+  useEffect(() => {
+    const path = data.dailyPath;
+    if (!vaultAdapter || !path || !data.dailyExists) return;
+    let alive = true;
+    void vaultAdapter.readTextFile(path)
+      .then((text) => { if (alive) setExcerptRead({ path, text: dailyNoteExcerpt(text, heading) }); })
+      .catch(() => { if (alive) setExcerptRead(null); });
+    return () => { alive = false; };
+  }, [vaultAdapter, data.dailyPath, data.dailyExists, heading, fileTreeVersion]);
+  const excerpt = data.dailyExists && excerptRead && excerptRead.path === data.dailyPath ? excerptRead.text : null;
+
+  const kindName = (item: DayStreamItem) => t(item.kind === "event" ? "today.kindEvent" : item.kind === "task" ? "today.kindTask" : "today.kindJournal");
+  const timeOf = (item: DayStreamItem): string => {
+    if (item.minute === null) return t("pim.allDay");
+    if (item.kind === "event") return item.event.timeLabel || formats.time(item.event.startMs);
+    if (item.kind === "task") return formats.minute(item.task.dueMinutes ?? 0);
+    return formats.minute(Math.floor(item.entry.seconds / 60));
+  };
+  const spoken = (item: DayStreamItem, title: string) => {
+    const state = item.phase === "past" ? `, ${t("today.a11yPast")}` : item.phase === "running" ? `, ${t("today.a11yRunning")}` : "";
+    return `${t("today.a11yRow", { time: timeOf(item), kind: kindName(item), title })}${state}`;
+  };
+
+  /** What a line of the stream is and does: the same actions as the sections had before (plan, "Bestand gegen neu"). */
+  const rowView = (item: DayStreamItem): DayStreamRowView => {
+    if (item.kind === "event") {
+      const e = item.event;
+      const row = data.eventRows.get(e.uid);
+      const until = e.endMs !== undefined && !e.allDay && e.endMs > e.startMs ? t("today.eventUntil", { time: formats.time(e.endMs) }) : null;
+      const sub = [until, e.location || null].filter(Boolean).join(" · ");
+      return {
+        node: <CalendarDays size={ICON.meta} />,
+        color: (row && data.calendarColors.get(`${row.accountId} ${row.calendarId}`)) || "var(--accent-color)",
+        title: e.title,
+        sub: sub || undefined,
+        spoken: spoken(item, e.title),
+        onActivate: () => { if (row) onOpenEvent(dayKey, row); },
+        testId: "today-event",
+      };
+    }
+    if (item.kind === "task") {
+      const row = item.task;
+      const closed = !isOpenState(row.state);
+      const index = dayTasks.findIndex((i) => i.task.id === row.id);
+      return {
+        node: <TaskCheckButton state={row.state} label={closed ? t("tasks.open") : t("tasks.done")} onToggle={() => tick(row, index)} disabled={row.source === "database" && !data.tasks.databaseTickable} testId="today-task-toggle" />,
+        nodeIsControl: true,
+        title: row.source === "database" ? noteDisplayName(row.title) : <TaskTitle text={row.title} notePath={row.path} links={titleLinks} linkLookup={linkLookup} />,
+        sub: t("today.taskDue"),
+        done: closed,
+        spoken: spoken(item, noteDisplayName(row.title)),
+        onActivate: () => openTask(row),
+        onMenu: (at) => setRowMenu({ at, caps: capsOf(row, at) }),
+        testId: "today-task-row",
+        data: { "data-source": row.source, "data-state": row.state },
+      };
+    }
+    const entry = item.entry;
+    const closed = entry.task === "done" || entry.task === "cancelled";
+    const editingThis = journalActions.editing && journalActions.editing.path === day.path && journalActions.editing.line === entry.line;
+    return {
+      node: entry.task ? (
+        <IconButton label={closed ? t("tasks.open") : t("tasks.done")} onClick={() => journalActions.toggle(day, entry)} data-testid="journal-entry-toggle">
+          <TaskBoxGlyph state={entry.task} size={ICON.ui} />
+        </IconButton>
+      ) : <PenLine size={ICON.meta} />,
+      nodeIsControl: entry.task !== null,
+      title: <JournalEntryBody entry={entry} notePath={day.path} links={journalLinks} loadImage={loadImage} />,
+      done: closed,
+      spoken: spoken(item, entry.text.split("\n")[0]),
+      onActivate: () => showInNote(day, entry),
+      onMenu: (at) => setJournalMenu({ at, caps: journalActions.capsOf(day, entry) }),
+      testId: "journal-entry",
+      data: { "data-task": entry.task ?? undefined },
+      replace: editingThis ? (
+        <div className="pv-daystream-body pv-journal-editing" data-testid="journal-entry-editing">
+          <JournalCaptureField
+            testId="journal-edit"
+            autoFocus
+            time={entry.time}
+            value={journalActions.editing?.text ?? ""}
+            onChange={(text) => journalActions.setEditing((draft) => (draft ? { ...draft, text } : draft))}
+            asTask={journalActions.editing?.asTask ?? false}
+            onAsTask={(asTask) => journalActions.setEditing((draft) => (draft ? { ...draft, asTask } : draft))}
+            onCancel={() => journalActions.setEditing(null)}
+            onSubmit={() => journalActions.saveEdit(day, entry)}
+            extras={<Button variant="ghost" size="sm" onClick={() => journalActions.setEditing(null)}>{t("common.cancel")}</Button>}
+          />
+        </div>
+      ) : undefined,
+    };
+  };
+
+  /** A task without a time, as M10 drew it: its box, its title, after it the day it was due when it is late. */
+  const untimedLine = (row: PlannerRow, overdue: boolean, index: number) => {
+    const closed = !isOpenState(row.state);
+    const tag = row.due && row.due !== dayKey ? t("today.overdueSince", { date: formats.shortDate(dateOfDayKey(row.due)) }) : undefined;
+    return (
+      <DayLine
+        key={row.id}
+        testId="today-task-row"
+        data-source={row.source}
+        data-state={row.state}
+        data-overdue={overdue ? "true" : undefined}
+        leadKind="control"
+        lead={<TaskCheckButton state={row.state} label={closed ? t("tasks.open") : t("tasks.done")} onToggle={() => tick(row, index)} disabled={row.source === "database" && !data.tasks.databaseTickable} testId="today-task-toggle" />}
+        title={row.source === "database" ? noteDisplayName(row.title) : <TaskTitle text={row.title} notePath={row.path} links={titleLinks} linkLookup={linkLookup} />}
+        tag={tag}
+        tagTone={overdue ? "warning" : "quiet"}
+        done={closed}
+        onActivate={() => openTask(row)}
+        onMenu={(at) => setRowMenu({ at, caps: capsOf(row, at) })}
+      />
+    );
+  };
+
+  const capture = data.daily ? (
+    <JournalCaptureInline dayKey={dayKey} inputRef={captureRef} onSaved={journal.refresh} onHandoverTask={onHandoverTask} />
+  ) : null;
+  const streamTasks = dayTasks.length - untimed.length;
+  const DailyIcon = DAILY_NOTE_ICON;
   return (
     <div className="pv-today" data-testid="today-view" data-day={dayKey}>
-      <div className="pv-today-head">
-        <h2 className="pv-today-title">{t("mobile.tabToday")}</h2>
-        <span className="pv-today-date" data-testid="today-date">{formats.headDate(date)}</span>
-        <span className="pv-today-spacer" />
-        <IconButton label={t("today.prevDay")} onClick={() => goTo(shiftDayKey(dayKey, -1))} data-testid="today-prev">
-          <ChevronLeft size={ICON.ui} />
-        </IconButton>
-        <DateJumpTrigger
-          className="pv-datejump-trigger--pill"
-          label={t("today.pickDay")}
-          open={jumpOpen}
-          onClick={() => setJumpOpen((o) => !o)}
-          tip={t("journal.jumpToDay")}
-          testId="today-jump"
-          buttonRef={jumpRef}
+      <div className="pv-today-head pv-today-head--stream">
+        <div className="pv-today-heading">
+          {/* The surface's name; over another day than today it is said, not shown (it would read as "today"). */}
+          <h2 className={dayKey === diaryToday ? "pv-today-kicker" : "pv-sr-only"}>{t("mobile.tabToday")}</h2>
+          <p className="pv-today-bigdate" data-testid="today-date">{formats.headDate(date)}</p>
+        </div>
+        <WeekBar
+          dayKey={dayKey}
+          todayKey={diaryToday}
+          weekStart={weekStart}
+          marked={markedDays}
+          weekday={(key) => formats.weekdayShort(dateOfDayKey(key))}
+          label={(key) => formats.headDate(dateOfDayKey(key))}
+          groupLabel={t("today.weekBar")}
+          onPick={goTo}
         />
-        <IconButton label={t("today.nextDay")} onClick={() => goTo(shiftDayKey(dayKey, 1))} data-testid="today-next">
-          <ChevronRight size={ICON.ui} />
-        </IconButton>
-        {/* "+ Entry" (mockup M10): a journal entry for the shown day, written in the line under the day's journal —
-            the one capture surface, embedded; the button puts the focus into its field, which opens the line. */}
-        <Button variant="primary" size="sm" icon={<Plus size={ICON.ui} />} onClick={() => captureRef.current?.focus()} data-testid="today-new">
-          {t("today.newEntry")}
-        </Button>
+        <div className="pv-today-actions">
+          <IconButton label={t("today.prevDay")} onClick={() => goTo(shiftDayKey(dayKey, -1))} data-testid="today-prev">
+            <ChevronLeft size={ICON.ui} />
+          </IconButton>
+          <DateJumpTrigger
+            className="pv-datejump-trigger--pill"
+            label={t("today.pickDay")}
+            open={jumpOpen}
+            onClick={() => setJumpOpen((o) => !o)}
+            tip={t("journal.jumpToDay")}
+            testId="today-jump"
+            buttonRef={jumpRef}
+          />
+          <IconButton label={t("today.nextDay")} onClick={() => goTo(shiftDayKey(dayKey, 1))} data-testid="today-next">
+            <ChevronRight size={ICON.ui} />
+          </IconButton>
+          {onNewEvent && (
+            <IconButton label={t("pim.newEvent")} onClick={() => onNewEvent(dayKey)} data-testid="today-new-event">
+              <CalendarDays size={ICON.ui} />
+            </IconButton>
+          )}
+          {/* "+ Entry": a journal entry for the shown day, written at the place of now (or under the day's last line). */}
+          <Button variant="primary" size="sm" icon={<Plus size={ICON.ui} />} onClick={() => captureRef.current?.focus()} data-testid="today-new">
+            {t("today.newEntry")}
+          </Button>
+        </div>
       </div>
       <DateJumpPopover open={jumpOpen} anchorRef={jumpRef} onClose={() => setJumpOpen(false)} ariaLabel={t("journal.jumpToDay")} testId="today-jump-picker">
         <DateJumpPicker
@@ -442,123 +600,82 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
       </DateJumpPopover>
 
       <div className="pv-today-scroll">
-        <div className="pv-today-cols">
-          <div className="pv-today-col" data-testid="today-col-day">
-            <section className="pv-today-sec" data-testid="today-events">
-              <SectionLabel
-                end={onNewEvent ? (
-                  <IconButton label={t("pim.newEvent")} onClick={() => onNewEvent(dayKey)} data-testid="today-new-event">
-                    <Plus size={ICON.ui} />
-                  </IconButton>
-                ) : undefined}
-              >
-                {t("mobile.todayEvents")}
-              </SectionLabel>
-              {dayEvents.length === 0 ? (
-                <EmptyState className="pv-today-empty" testId="today-events-empty">{t("mobile.todayNoEvents")}</EmptyState>
-              ) : (
-                dayEvents.map((item) => {
-                  const row = data.eventRows.get(item.event.uid);
-                  return (
-                    <DayLine
-                      key={item.event.uid}
-                      testId="today-event"
-                      lead={item.event.allDay ? t("pim.allDay") : item.event.timeLabel}
-                      bar={(row && data.calendarColors.get(`${row.accountId} ${row.calendarId}`)) || "var(--accent-color)"}
-                      title={item.event.title}
-                      tag={item.event.location || undefined}
-                      onActivate={() => { if (row) onOpenEvent(dayKey, row); }}
-                    />
-                  );
-                })
-              )}
-            </section>
+        <div className="pv-today-body" ref={bodyRef}>
+          <section className="pv-today-stream" data-testid="today-stream" aria-label={t("today.dayStream")} data-tasks={streamTasks}>
+            <DayStreamList
+              stream={stream}
+              timeOf={timeOf}
+              row={rowView}
+              label={t("today.dayStream")}
+              write={capture ? { clock: <StreamClock format={(d) => formats.time(d.getTime())} />, spoken: t("today.nowLabel", { time: formats.time(now.getTime()) }), slot: capture } : undefined}
+              empty={<EmptyState className="pv-today-empty" testId="today-stream-empty">{t("today.streamEmpty")}</EmptyState>}
+              fold={fold.hidden > 0 ? { ...fold, open: foldOpen, onToggle: () => setFoldOpen((o) => !o), showLabel: t("today.earlierShow", { count: fold.hidden }), hideLabel: t("today.earlierHide") } : undefined}
+              testId="today-stream-list"
+            />
+          </section>
 
-            <section className="pv-today-sec" data-testid="today-due" ref={dueRef} tabIndex={-1} aria-label={t("mobile.todayDue")}>
-              <SectionLabel>{t("mobile.todayDue")}</SectionLabel>
-              {dayTasks.length === 0 ? (
+          <aside className="pv-today-side" data-testid="today-side">
+            <section className="pv-today-block" data-testid="today-due" ref={dueRef} tabIndex={-1} aria-label={t("today.noTime")}>
+              <SectionLabel end={untimed.length > 0 ? <span className="pv-today-count">{untimed.length}</span> : undefined}>{t("today.noTime")}</SectionLabel>
+              {untimed.length === 0 ? (
                 <EmptyState className="pv-today-empty" testId="today-due-empty">{t("mobile.todayNoDue")}</EmptyState>
               ) : (
-                dayTasks.map((item, index) => taskLine(item.task, item.overdue, index))
+                untimed.map((u, i) => untimedLine(u.task, u.overdue, streamTasks + i))
               )}
             </section>
 
-            <section className="pv-today-sec" data-testid="today-edited-sec">
+            <section className="pv-dailycard" data-testid="today-daily-sec">
+              <div className="pv-dailycard-head">
+                <DailyIcon size={ICON.ui} aria-hidden="true" />
+                <span data-testid="today-daily">{t("mobile.todayDailyCard")}</span>
+                {data.daily && (
+                  <Button variant="ghost" size="sm" onClick={() => onOpenDaily(date)} data-testid={data.dailyExists ? "today-daily-open" : "today-daily-create"}>
+                    {data.dailyExists ? t("mobile.open") : t("mobile.create")}
+                  </Button>
+                )}
+              </div>
+              {data.daily && (
+                <p className="pv-dailycard-excerpt" data-testid="today-daily-excerpt">
+                  {!data.dailyExists ? t("today.dailyMissing") : excerpt === "" ? t("today.dailyEmpty") : excerpt ?? ""}
+                </p>
+              )}
+            </section>
+
+            <section className="pv-today-block" data-testid="today-edited-sec">
               <SectionLabel>{t("mobile.todayEdited")}</SectionLabel>
               {data.edited.length === 0 ? (
                 <EmptyState className="pv-today-empty" testId="today-edited-empty">{t("mobile.todayNothing")}</EmptyState>
               ) : (
-                <DayNames
-                  testId="today-edited-line"
-                  items={data.edited.map((n) => ({
-                    key: n.path,
-                    label: n.title,
-                    testId: "today-edited",
-                    onOpen: () => onOpenPath(n.path, false),
-                    onMenu: (at) => setFileMenu({ at, path: n.path }),
-                  }))}
-                />
+                <div className="pv-chips" data-testid="today-edited-line">
+                  {data.edited.map((n) => {
+                    const icon = data.docIcons.get(n.path);
+                    return (
+                      <span
+                        key={n.path}
+                        onContextMenu={(e) => { e.preventDefault(); setFileMenu({ at: { x: e.clientX, y: e.clientY }, path: n.path }); }}
+                        onKeyDown={(e) => {
+                          if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+                            e.preventDefault();
+                            const r = (e.target as HTMLElement).getBoundingClientRect();
+                            setFileMenu({ at: { x: r.left + 12, y: r.bottom - 2 }, path: n.path });
+                          }
+                        }}
+                      >
+                        <Chip
+                          size="sm"
+                          icon={icon ? <DocIcon icon={icon.icon} color={icon.color} size={ICON.meta} /> : <FileText size={ICON.meta} />}
+                          onClick={() => onOpenPath(n.path, false)}
+                          testId="today-edited"
+                        >
+                          {n.title}
+                        </Chip>
+                      </span>
+                    );
+                  })}
+                </div>
               )}
             </section>
-          </div>
-
-          <div className="pv-today-col" data-testid="today-col-notes">
-            <section className="pv-today-sec" data-testid="journal-day-section">
-              <SectionLabel>{t("journal.sectionTitle")}</SectionLabel>
-              {day.entries.length === 0 ? (
-                <EmptyState className="pv-today-empty" testId="today-journal-empty">{t("journal.sideEmpty")}</EmptyState>
-              ) : (
-                <JournalDayList
-                  dense
-                  headless
-                  days={[day]}
-                  todayKey={diaryToday}
-                  links={journalLinks}
-                  loadImage={loadImage}
-                  onToggleTask={journalActions.toggle}
-                  onOpenNote={() => undefined}
-                  onOpenEntry={showInNote}
-                  onMenu={(target, entry, at) => setJournalMenu({ at, caps: journalActions.capsOf(target, entry) })}
-                  editing={journalActions.editing}
-                  renderEditor={(d, entry) => (
-                    <JournalCaptureField
-                      testId="journal-edit"
-                      autoFocus
-                      time={entry.time}
-                      value={journalActions.editing?.text ?? ""}
-                      onChange={(text) => journalActions.setEditing((draft) => (draft ? { ...draft, text } : draft))}
-                      asTask={journalActions.editing?.asTask ?? false}
-                      onAsTask={(asTask) => journalActions.setEditing((draft) => (draft ? { ...draft, asTask } : draft))}
-                      onCancel={() => journalActions.setEditing(null)}
-                      onSubmit={() => journalActions.saveEdit(d, entry)}
-                      extras={<Button variant="ghost" size="sm" onClick={() => journalActions.setEditing(null)}>{t("common.cancel")}</Button>}
-                    />
-                  )}
-                />
-              )}
-              {data.daily && (
-                <JournalCaptureInline
-                  dayKey={dayKey}
-                  inputRef={captureRef}
-                  onSaved={journal.refresh}
-                  onHandoverTask={onHandoverTask}
-                />
-              )}
-            </section>
-
-            <section className="pv-today-sec" data-testid="today-daily-sec">
-              <SectionLabel>{t("mobile.todayDailyCard")}</SectionLabel>
-              <DayQuietLine
-                testId="today-daily"
-                text={dailyName}
-                action={data.daily ? {
-                  label: data.dailyExists ? t("mobile.open") : t("mobile.create"),
-                  onClick: () => onOpenDaily(date),
-                  testId: data.dailyExists ? "today-daily-open" : "today-daily-create",
-                } : undefined}
-              />
-            </section>
-          </div>
+          </aside>
         </div>
       </div>
 
