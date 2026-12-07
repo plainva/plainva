@@ -1,6 +1,6 @@
 # Erste Schritte
 
-Stand: 2026-11-25
+Stand: 2026-12-07
 
 Diese Seite bringt Dich von der Installation zum ersten Arbeiten: Vault öffnen oder anlegen, die Oberfläche kennenlernen, die drei Editor-Modi verstehen.
 
@@ -105,7 +105,7 @@ Der Knopf **Tageseintrag** in der linken Aktionsleiste öffnet bzw. erstellt die
 
 Das Datumsformat nutzt dieselben Kürzel wie Obsidian: `YYYY` Jahr, `MM` Monat, `DD` Tag, `dddd` Wochentagsname — `YYYY-MM-DD dddd` ergibt `2026-07-29 Wednesday`. Text, der unverändert bleiben soll, gehört in eckige Klammern: `[Tagebuch] YYYY-MM-DD`. Monats- und Wochentagsnamen sind immer englisch, damit ein Wechsel der App-Sprache Deine vorhandenen Tagesnotizen nicht unauffindbar macht.
 
-Der **Kalender** rechts ist eine Tagesübersicht: Ein **Klick** auf ein Datum öffnet den [Kalender-Tab](Calendar_and_Tasks.md) an diesem Tag; ein **Rechtsklick** öffnet ein Menü, das oben den Tag nennt und **Kalender öffnen**, **Tageseintrag** sowie die Termine und fälligen Aufgaben des Tages anbietet. Tage mit einer Tagesnotiz tragen ein kleines **Sonnen-Symbol**, Tage mit Terminen farbige Punkte je Kalender. Der **Heute**-Knopf bringt Dich zurück zum aktuellen Monat; ein Klick auf das Monatslabel öffnet eine Schnellauswahl für Monat und Jahr. Dort blendest Du über **Kalenderwochen anzeigen** auch eine KW-Spalte ein — die Einstellung bleibt gespeichert und gilt für jeden Kalender auf diesem Gerät (siehe [Kalender](Calendar_and_Tasks.md)).
+Der **Kalender** rechts ist eine Tagesübersicht: Ein **Klick** auf ein Datum öffnet den [Kalender-Tab](Calendar_and_Tasks.md) an diesem Tag; ein **Rechtsklick** öffnet ein Menü, das oben den Tag nennt und **Kalender öffnen**, **Tageseintrag** sowie die Termine und fälligen Aufgaben des Tages anbietet. Tage mit einer Tagesnotiz stehen fett mit einem feinen Ring, Tage mit Terminen tragen farbige Punkte je Kalender. Der **Heute**-Knopf bringt Dich zurück zum aktuellen Monat; ein Klick auf das Monatslabel öffnet eine Schnellauswahl für Monat und Jahr. Dort blendest Du über **Kalenderwochen anzeigen** auch eine KW-Spalte ein — die Einstellung bleibt gespeichert und gilt für jeden Kalender auf diesem Gerät (siehe [Kalender](Calendar_and_Tasks.md)).
 
 Der schnellste Weg in die heutige Notiz ist das **Journal**: `Strg+Umschalt+J` nimmt eine Zeile, setzt die Uhrzeit und hängt sie unter der Überschrift **Journal** an die heutige Tagesnotiz an — ohne die Notiz zu öffnen. **Journal öffnen** in der Aktionsleiste zeigt die Einträge aller Tage als einen Strom. Siehe [Journal](Journal.md).
 

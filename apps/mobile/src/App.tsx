@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { loadPart, newEntries, type NewHandlers, reportingTo, reportVisible, writeNewVault, type TrackWrites } from "@plainva/ui";
+import { isBaseConfigPath, loadPart, newEntries, type NewHandlers, reportingTo, reportVisible, writeNewVault, type TrackWrites } from "@plainva/ui";
 import { sandboxNewVaultPorts, writeWithRetry } from "./services/newVaultWrite";
 import { NavBar } from "./components/NavBar";
 import { newInTab, tabTapped } from "./services/tabTap";
@@ -402,6 +402,7 @@ export default function App() {
     push({ kind: "note", path });
   };
   const openBase = (path: string) => {
+    if (!isBaseConfigPath(path)) return openNote(path); // The one gate: only a .base is a database (review home-bookmark-chips-1).
     // Databases join the "Zuletzt" carousel too (mockup 1 shows one).
     void vaultOps.pushRecent(vault, path);
     push({ kind: "base", path });

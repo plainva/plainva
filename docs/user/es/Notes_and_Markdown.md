@@ -1,6 +1,6 @@
 # Notas y Markdown
 
-Última actualización: 2026-12-02
+Última actualización: 2026-12-07
 
 Cada nota en Plainva es un archivo Markdown normal (`.md`). Esta página explica cómo escribir cómodamente y qué termina realmente en el archivo — porque eso es exactamente lo que hace que tus notas sean portables: cualquier editor de texto, Obsidian o un diff de git pueden leerlas.
 
@@ -246,7 +246,7 @@ Un elemento de lista solo se contrae al completar un toque o clic en su viñeta.
 
 ## Barras de selección visibles
 
-La barra de formato sigue la selección al desplazarse y mantiene un margen respecto a los bordes. Si falta espacio, cambia al otro lado de la selección o distribuye sus botones en varias líneas. En el modo de lectura móvil, las etiquetas largas se convierten en iconos con nombres accesibles cuando es necesario; Copiar, Seleccionar todo y las acciones disponibles de edición o comentarios siguen siendo accesibles.
+En el escritorio, la barra de formato sigue la selección al desplazarse y mantiene un margen respecto a los bordes; si falta espacio, cambia al otro lado de la selección o distribuye sus botones en varias líneas. En el teléfono no flota nada sobre una selección, porque allí aparece el menú del propio sistema: al escribir, **Código en línea**, **Resaltado** y **Enlace** se suman a la barra de edición mientras haya texto seleccionado; al leer, **Copiar**, **Seleccionar todo** y las acciones disponibles de edición, comentarios e IA están en una barra en el borde inferior de la pantalla, cada una como su símbolo con una palabra corta debajo.
 
 ## Completar propiedades
 

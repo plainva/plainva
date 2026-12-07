@@ -23,7 +23,8 @@ a write or an outside effect.
    `tools/list` are generated from the same manifests; a tool without a
    manifest does not exist.
 2. **Risk classes.**
-   - `read` — `search_vault`, `read_note` (section handles), `get_outline`,
+   - `read` — `search_vault`, `read_note` (section handles), `read_notes`
+     (several notes in one call, harness only), `get_outline`,
      `get_backlinks`, `graph_neighborhood`, `query_base`, `get_tasks`,
      `get_calendar`, `get_recent`, `parse_task`: allowed when AI is on,
      bounded by folder and policy.
@@ -229,7 +230,8 @@ a write or an outside effect.
    - `forbidden` — reading the keychain, raw secrets, an unbounded shell,
      direct DB or file writes outside the adapters, raw SQL. Never a tool.
 3. **A small, stable surface.** A conversation loads the tools an answer
-   about the vault usually needs — `search_vault`, `read_note`, `get_outline`,
+   about the vault usually needs — `search_vault`, `read_note`, `read_notes`,
+   `get_outline`,
    `query_base`, `get_tasks`, `get_backlinks`, `graph_neighborhood`,
    `get_recent`, `get_calendar`, `get_event`, `run_command` — and two that
    reach the rest: `find_tools` lists further tools and the app's commands
@@ -313,6 +315,30 @@ a write or an outside effect.
    warning at 80 %; a loop guard for repeated identical calls; a circuit
    breaker after three errors; STOP at any time — an abort in the middle of a
    write never leaves half a state, because the write path is atomic.
+   A tool that reads by the amount (`read_notes`, plan ai-run-limit-3) counts
+   towards the tool-call limit by what it returns, not once per call: one call
+   per 20 000 characters, the most one `read_note` returns, and never less than
+   one. What it may return is capped to the calls the run has left, so a run
+   reads at most what its calls could read one by one; routines, skill tests and
+   thread replies keep their own, smaller limits with the same counting.
+   Where the model's window is stated (a model on this device), no run is
+   offered `read_notes`: a read that fills the window up to a reserve leaves a
+   later result — a cut note's cursor, a draft — no room, and a run that cannot
+   answer at the window would then end without an answer where reading one note
+   at a time answered. A conversation begun without a window keeps `read_notes`
+   in its fixed tool list (ADR 0018), but no call of it runs once a window is
+   stated, by its name or through `call_tool`: the model is told, in words to it
+   alone, to read one note at a time. Every run meets a stated window as it always did: the
+   request that does not fit is not sent. The core holds a way to answer there
+   instead (`RunInput.answerAtWindow`: the last request, as at a limit, fitted
+   to the window by leaving tool results out for the model in that request
+   only), and `read_notes` keeps to a stated window and its reserve; no run of
+   the app sets it, since a conversation answered that way stays over its window
+   and its next question would fail. It stays off until that is solved.
+   Each note of it passes the same gate as in `read_note`, one by one; the
+   notes it gave are named on its result by the tool, never read from its text.
+   It is not offered on the MCP surface, whose wall checks path arguments one
+   name at a time.
 8. **Unattended runs: one capability set, fixed in advance** (designed with
    the first chat package, built with the routines). A run nobody watches
    gets its capability set when the routine is created, and the user sees it

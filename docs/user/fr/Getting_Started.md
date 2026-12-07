@@ -1,6 +1,6 @@
 # Prise en main
 
-Dernière mise à jour : 2026-11-25
+Dernière mise à jour : 2026-12-07
 
 Cette page vous accompagne de l'installation à votre premier vrai travail : ouvrir ou créer un vault, découvrir l'interface et comprendre les trois modes de l'éditeur.
 
@@ -105,7 +105,7 @@ Le bouton **Note quotidienne** dans la barre d'actions à gauche ouvre ou crée 
 
 Le format de date utilise les mêmes jetons qu’Obsidian : `YYYY` année, `MM` mois, `DD` jour, `dddd` nom du jour — `YYYY-MM-DD dddd` donne `2026-07-29 Wednesday`. Le texte qui doit rester tel quel se met entre crochets : `[Journal] YYYY-MM-DD`. Les noms de mois et de jours sont toujours en anglais, ainsi changer la langue de l’application ne rend jamais introuvables tes notes quotidiennes existantes.
 
-Le **Calendrier** à droite est un aperçu du jour : un **clic** sur une date ouvre l'[onglet calendrier](Calendar_and_Tasks.md) à ce jour ; un **clic droit** ouvre un menu qui indique le jour en haut et propose **Ouvrir le calendrier**, **Note quotidienne** ainsi que les événements et tâches à échéance de ce jour. Les jours avec une note quotidienne portent une petite **icône soleil**, les jours avec des événements des points colorés par calendrier. Le bouton **Aujourd'hui** revient au mois en cours ; cliquer sur le libellé du mois ouvre un sélecteur rapide de mois/année. Vous pouvez aussi y activer **Afficher les numéros de semaine** pour ajouter une colonne de semaine ISO — le réglage est mémorisé et s'applique à tous les calendriers de cet appareil (voir [Calendrier](Calendar_and_Tasks.md)).
+Le **Calendrier** à droite est un aperçu du jour : un **clic** sur une date ouvre l'[onglet calendrier](Calendar_and_Tasks.md) à ce jour ; un **clic droit** ouvre un menu qui indique le jour en haut et propose **Ouvrir le calendrier**, **Note quotidienne** ainsi que les événements et tâches à échéance de ce jour. Les jours avec une note quotidienne sont en gras avec un anneau discret, les jours avec des événements portent des points colorés par calendrier. Le bouton **Aujourd'hui** revient au mois en cours ; cliquer sur le libellé du mois ouvre un sélecteur rapide de mois/année. Vous pouvez aussi y activer **Afficher les numéros de semaine** pour ajouter une colonne de semaine ISO — le réglage est mémorisé et s'applique à tous les calendriers de cet appareil (voir [Calendrier](Calendar_and_Tasks.md)).
 
 Le moyen le plus rapide d'entrer dans la note d'aujourd'hui est le **journal** : `Ctrl+Shift+J` prend une ligne, y appose l'heure et l'ajoute sous le titre **Journal** de la note quotidienne d'aujourd'hui — sans ouvrir la note. **Ouvrir le journal** dans la barre d'actions affiche les entrées de tous les jours comme un seul flux. Voir [Journal](Journal.md).
 

@@ -1,6 +1,6 @@
 # Notatki i Markdown
 
-Stan na: 2026-12-02
+Stan na: 2026-12-07
 
 Każda notatka w Plainva to zwykły plik Markdown (`.md`). Ta strona wyjaśnia, jak wygodnie pisać i co dokładnie trafia do pliku — bo właśnie to sprawia, że notatki są przenośne: może je odczytać dowolny edytor tekstu, Obsidian czy diff w Git.
 
@@ -246,7 +246,7 @@ Element listy zwija się dopiero po zakończeniu stuknięcia lub kliknięcia jeg
 
 ## Widoczne paski zaznaczenia
 
-Pasek formatowania podąża za zaznaczeniem podczas przewijania i zachowuje odstęp od krawędzi ekranu. Gdy brakuje miejsca, przechodzi na drugą stronę zaznaczenia lub zawija przyciski. W mobilnym trybie czytania długie etykiety w razie potrzeby stają się ikonami z dostępnymi nazwami; Kopiuj, Zaznacz wszystko oraz dostępne działania edycji i komentarzy pozostają osiągalne.
+Na komputerze pasek formatowania podąża za zaznaczeniem podczas przewijania i zachowuje odstęp od krawędzi ekranu; gdy brakuje miejsca, przechodzi na drugą stronę zaznaczenia lub zawija przyciski. Na telefonie nad zaznaczeniem nic się nie unosi, bo pojawia się tam menu systemu: podczas pisania **Kod w wierszu**, **Wyróżnienie** i **Link** dołączają do paska edycji, dopóki tekst jest zaznaczony; podczas czytania **Kopiuj**, **Zaznacz wszystko** oraz dostępne działania edycji, komentarzy i AI znajdują się na pasku u dołu ekranu, każde jako symbol z krótkim słowem pod spodem.
 
 ## Uzupełnianie właściwości
 

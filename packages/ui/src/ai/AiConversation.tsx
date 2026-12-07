@@ -26,7 +26,7 @@ import { AiRunOverview } from "./AiRunOverview";
 import { AiRunWrites, useDraftActions } from "./AiWriteCards";
 import { openLearnSurface } from "./aiLearn";
 import { startAiSkill } from "./aiStart";
-import { conversationFailureText, departureNames, failureRecipient, failureSender } from "./aiSettingsModel";
+import { aiFailureText, conversationFailureText, departureNames, failureRecipient, failureSender } from "./aiSettingsModel";
 import { aiSetupStep, requestAiSettingsIntent } from "./aiSetup";
 import { GROUNDS_NAMED, groundTitles } from "./answerGrounds";
 import type { AiDress, AiSession } from "./aiSession";
@@ -88,7 +88,6 @@ export interface AiConversationProps {
 
 const STOP_KEYS: Partial<Record<RunStop["kind"], string>> = {
   cancelled: "ai.stopped.cancelled",
-  limit: "ai.stopped.limit",
   loop: "ai.stopped.loop",
   circuit_breaker: "ai.stopped.circuit",
   max_tokens: "ai.stopped.maxTokens",
@@ -892,14 +891,24 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
   const pictureRefused = notice?.kind === "failed" && PICTURE_REFUSALS.has(notice.failure.kind) && Boolean(active && hasImages(active.conversation));
   // A provider's own words stay behind "Details" (plan K10): the line says who refused, the words are there on request.
   const providerWords = notice?.kind === "failed" && (notice.failure.kind === "refused_by_provider" || notice.failure.kind === "provider_error") ? notice.failure.message : "";
+  // At its limit a run either answered from what it read or wrote nothing after it: the notice says which (6.12.2026).
+  const lastRun = active ? active.runs[active.runs.length - 1] : undefined;
+  const limitAnswered = notice?.kind === "limit" && active !== null && active !== undefined && lastRun !== undefined && runAnswered(active, lastRun);
   const noticeText = notice
     ? notice.kind === "failed"
       ? providerWords
         ? t(notice.failure.kind === "refused_by_provider" ? "ai.error.refusedShort" : "ai.error.providerErrorShort", { provider: tried.label })
         : conversationFailureText(t, notice.failure, failureRecipient(tried), triedChoice.model, { returned: shownNotice?.returned === true, images: retryable?.images ?? 0, departedTo: departureNames(t, shownNotice?.departedTo ?? [], { provider: (id) => providerById(id, state.settings.custom)?.label ?? active?.runs.find((run) => run.providerId === id)?.manifest?.providerLabel ?? id, server: (id) => state.mcp.servers.find((server) => server.id === id)?.label ?? id }), locale: i18n.language })
-      : STOP_KEYS[notice.kind]
-        ? t(STOP_KEYS[notice.kind]!)
-        : null
+      : notice.kind === "limit"
+        ? notice.window
+          ? // The answer had to leave results out to fit the model's stated window: the window is said as its cause,
+            // with its remedy, as where nothing could be sent at all — never that the answer rests on all the run read
+            // (review ai-run-limit-3).
+            aiFailureText(t, { kind: "window_too_small", needed: notice.window.needed, window: notice.window.window }, failureRecipient(tried), triedChoice.model, { sent: "" })
+          : t(limitAnswered ? "ai.stopped.limitAnswered" : "ai.stopped.limit")
+        : STOP_KEYS[notice.kind]
+          ? t(STOP_KEYS[notice.kind]!)
+          : null
     : null;
   const sender = notice?.kind === "failed" && !isRuleHeld(notice) ? failureSender(notice.failure, failureRecipient(tried)) : null;
   const noticeDetails = shownNotice !== null && noticeDetailsFor === shownNotice;

@@ -1,6 +1,6 @@
 # The mobile app
 
-Last updated: 2026-12-01
+Last updated: 2026-12-07
 
 Plainva is also available as an app for Android and iOS. It works on the same Markdown files, the same **OKF** format and the same sync engine as the desktop app — your vault stays identical in both worlds.
 
@@ -31,7 +31,7 @@ It is an early build: keep a backup of your vault, and tell me what breaks.
 
 Notes open **rendered and read-only** (a note you have just created opens in the **Editing view** right away); the pen at the top right switches to editing (with a toolbar above the keyboard: formatting, lists, wiki link, slash commands, insert photo). At the right end of the toolbar, **Hide keyboard** puts the keyboard away without leaving editing; the same button, now **Show keyboard**, brings it back to where you were. While the cursor is in a list or checklist, **Outdent** and **Indent** appear right after **+**. `![[Note]]` embeds appear as tappable preview cards.
 
-Hold a word to select text. The selection bar offers **Copy** and **Select all**, including the entire text of a long note. Hidden YAML properties and Markdown formatting markers are not copied. **Edit** switches to writing at the selected passage when you have permission to edit the note.
+Hold a word to select text. The selection bar at the bottom of the screen offers **Copy** and **Select all**, including the entire text of a long note. Hidden YAML properties and Markdown formatting markers are not copied. **Edit** switches to writing at the selected passage when you have permission to edit the note.
 
 **The command palette** is the search field: tap the magnifier and type `>`, and it lists commands instead of notes — importing, a backup, rebuilding the index, the open comments and more. From an open note, the **⋮** menu has **Commands**; the palette then also lists what acts on that note: renaming, version history, Markdown source, templates and sending it by email.
 
@@ -236,7 +236,7 @@ Snapshots (version history), a draft journal (after a crash the note offers your
 
 Share text, links, images or files to Plainva from another app. Plainva first keeps a private local copy. Open Plainva to review **Shared content**, select a vault and folder, then confirm **Import**. **Import later**, closing the sheet, locking the vault or restarting the app keeps the waiting content. An import that has started keeps its original destination when retried. An incomplete source transfer must be shared again; discard its waiting entry when no longer needed.
 
-Limits per transfer: 10 files, 25 MiB per file, 50 MiB in total and 512 KiB of text including the subject. The queue holds at most 20 waiting transfers and reserves space within a 200 MiB attachment budget. Plainva removes its staged copy only after the note and attachments have been written and checked, or after you explicitly discard the entry. Discarding does not remove files already imported into a vault. On Android, long-press the app icon for **New note** and **Today**. On desktop, use the existing paste and file-import actions.
+Limits per transfer: 10 files, 25 MiB per file, 50 MiB in total and 512 KiB of text including the subject. The queue holds at most 20 waiting transfers and reserves space within a 200 MiB attachment budget. Plainva removes its staged copy only after the note and attachments have been written and checked, or after you explicitly discard the entry. Discarding does not remove files already imported into a vault. On Android, long-press the app icon for **New note** and **Daily note**. On desktop, use the existing paste and file-import actions.
 
 ## Folders, photos, and calendar
 
@@ -314,7 +314,7 @@ The selected icon keeps its spacing from the edge in the compact bar. Tap target
 
 ## Reading space and images
 
-In **Editor & notes**, turn off **Hide bars while scrolling** if you prefer. By default the header and pencil retreat on downward scrolling. The first upward movement, the top of the note, a text selection, an open control, the keyboard or a conflict notice brings them back. The scroll viewport keeps its size and the motion preference is respected. The tablet rail stays visible. On desktop, focus mode hides surrounding controls. The setting also covers the navigation bar and **+** on lists. While you write with the keyboard up, the header makes room for the text; a downward swipe in the text or **Hide keyboard** brings it back.
+In **Editor & notes**, turn off **Hide bars while scrolling** if you prefer. By default the header and pencil retreat on downward scrolling. The first upward movement, the top of the note, an open control, the keyboard or a conflict notice brings them back; while text is selected the header returns and the pencil steps aside for the selection bar. The scroll viewport keeps its size and the motion preference is respected. The tablet rail stays visible. On desktop, focus mode hides surrounding controls. The setting also covers the navigation bar and **+** on lists. While you write with the keyboard up, the header makes room for the text; a downward swipe in the text or **Hide keyboard** brings it back.
 
 **Spell checking** in the same area is off by default. Switched on, your keyboard and your system check notes, table cells, emails, comments, journal entries and tasks with their own languages; code, keys and passwords never. The setting belongs to this device.
 

@@ -1,6 +1,5 @@
 import { forwardRef, type HTMLAttributes, type ReactNode } from "react";
 import { cx } from "./cx";
-import { DOCKED_BOTTOM_ATTR } from "./floatingPlacement";
 
 export interface DockedToolbarProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
@@ -17,7 +16,7 @@ export interface DockedToolbarProps extends HTMLAttributes<HTMLDivElement> {
 export const DockedToolbar = forwardRef<HTMLDivElement, DockedToolbarProps>(
   function DockedToolbar({ children, className, ...rest }, ref) {
     return (
-      <div ref={ref} role="toolbar" className={cx("pv-docked-toolbar", className)} {...{ [DOCKED_BOTTOM_ATTR]: "" }} {...rest}>
+      <div ref={ref} role="toolbar" className={cx("pv-docked-toolbar", className)} {...rest}>
         {children}
       </div>
     );

@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 
 import type { i18n as I18nInstance } from "i18next";
-import { buildNoteEmbedCoreExtension, createEditorSession, readDrawnSelection, SELECTION_HANDLE_CLEARANCE, type EditorSessionDeps } from "@plainva/ui";
+import { buildNoteEmbedCoreExtension, createEditorSession, readDrawnSelection, type EditorSessionDeps } from "@plainva/ui";
 import { forceFullParse } from "../test-parse";
 import "@plainva/ui/i18n";
 
@@ -64,7 +64,7 @@ function deps(): EditorSessionDeps {
 
 const DOC = "Intro\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n![[Other]]\n\nAfter";
 
-function session(editable: boolean) {
+function session(editable: boolean, touchInput = false, extra: Partial<EditorSessionDeps> = {}) {
   const parent = document.createElement("div");
   document.body.appendChild(parent);
   const s = createEditorSession({
@@ -74,8 +74,9 @@ function session(editable: boolean) {
     vaultPath: "",
     i18n: fakeI18n,
     headerTexts: { addIcon: "a", addColor: "b", changeIcon: "c", changeColor: "d" },
-    deps: { current: deps() },
+    deps: { current: { ...deps(), ...extra } },
     editable,
+    touchInput,
   });
   forceFullParse(s.view, DOC.length);
   return s;
@@ -199,14 +200,11 @@ describe("a selection in drawn content in read mode", () => {
       // CodeMirror holds no selection of its own for it: this was the bug.
       expect(s.view.state.selection.main.empty).toBe(true);
       const drawn = readDrawnSelection(s.view.contentDOM);
-      expect(drawn?.text).toBe("1");
-      // Below the selection, past its handles: the system's menu stands above.
-      expect(drawn?.position.above).toBe(false);
-      expect(drawn?.position.getAnchor?.()).toEqual({ left: 10, top: 120, bottom: 140 + SELECTION_HANDLE_CLEARANCE });
+      expect(drawn?.readText()).toBe("1");
 
       const embedded = [...s.view.contentDOM.querySelectorAll("*")].find((el) => el.childNodes.length === 1 && el.textContent === "embedded")!;
       select(embedded.firstChild!, 0, 5);
-      expect(readDrawnSelection(s.view.contentDOM)?.text).toBe("embed");
+      expect(readDrawnSelection(s.view.contentDOM)?.readText()).toBe("embed");
     } finally {
       Range.prototype.getBoundingClientRect = before;
       window.getSelection()?.removeAllRanges();
@@ -215,21 +213,21 @@ describe("a selection in drawn content in read mode", () => {
     }
   });
 
-  it("is held by the widget in read mode, so CodeMirror does not write its own selection over it", () => {
-    const s = session(false);
+  const tableWidget = (s: ReturnType<typeof session>) => s.view.contentDOM.querySelector<HTMLElement>(".cm-md-table")!.closest<HTMLElement>('[contenteditable="false"]')!;
+  const press = (target: Element) => target.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+
+  it("is held by the widget in the phone's reader, so CodeMirror does not write its own selection over it", () => {
+    const s = session(false, true);
     try {
-      const table = s.view.contentDOM.querySelector<HTMLElement>(".cm-md-table")!.closest<HTMLElement>('[contenteditable="false"]')!;
-      expect(table).toBeTruthy();
-      cell(s)!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      const table = tableWidget(s);
+      press(cell(s)!);
+      expect(table.getAttribute("tabindex"), "focusable").toBe("-1");
       expect(document.activeElement, "the press focuses the widget").toBe(table);
       expect(s.view.hasFocus).toBe(false);
       // A selection in it outlives an update of the view.
       select(cell(s)!.firstChild!, 0, 1);
       s.view.dispatch({ selection: { anchor: 0 } });
       expect(window.getSelection()!.toString()).toBe("1");
-      // Editing takes the mark away: a press focuses the editor as before.
-      s.setEditable(true);
-      expect(s.view.contentDOM.querySelector("[data-pv-drawn-focus]")).toBeNull();
     } finally {
       window.getSelection()?.removeAllRanges();
       s.destroy();
@@ -237,11 +235,129 @@ describe("a selection in drawn content in read mode", () => {
     }
   });
 
+  it("gives the focus back to the content when editing starts (F5)", () => {
+    const s = session(false, true);
+    try {
+      press(cell(s)!);
+      expect(document.activeElement).toBe(tableWidget(s));
+      s.setEditable(true);
+      expect(s.view.contentDOM.querySelector("[data-pv-drawn-focus]")).toBeNull();
+      expect(document.activeElement, "typing reaches the note").toBe(s.view.contentDOM);
+    } finally {
+      s.destroy();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("passes the editor's keys on from a focused widget, but not copy (F4)", () => {
+    const s = session(false, true);
+    try {
+      press(cell(s)!);
+      select(cell(s)!.firstChild!, 0, 1);
+      // The real sequence: the modifier goes down first (H1: it alone took the selection away).
+      const key = (init: KeyboardEventInit) => {
+        const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+        cell(s)!.dispatchEvent(event);
+        return event;
+      };
+      for (const modifier of [{ key: "Control", ctrlKey: true }, { key: "Alt", altKey: true }, { key: "Meta", metaKey: true }]) {
+        expect(key(modifier).defaultPrevented).toBe(false);
+        expect(document.activeElement, modifier.key).toBe(tableWidget(s));
+        expect(window.getSelection()!.toString(), modifier.key).toBe("1");
+      }
+      key({ key: "Control", ctrlKey: true });
+      const copy = key({ key: "c", ctrlKey: true });
+      expect(copy.defaultPrevented, "copy stays the platform's").toBe(false);
+      expect(document.activeElement).toBe(tableWidget(s));
+      expect(window.getSelection()!.toString(), "the selection is still there to copy").toBe("1");
+      // A key no command of the editor takes leaves focus and selection too.
+      key({ key: "Control", ctrlKey: true });
+      expect(key({ key: "q", ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(window.getSelection()!.toString()).toBe("1");
+      key({ key: "Control", ctrlKey: true });
+      const all = new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true, cancelable: true });
+      cell(s)!.dispatchEvent(all);
+      expect(all.defaultPrevented).toBe(true);
+      expect(s.view.state.selection.main.from).toBe(0);
+      expect(s.view.state.selection.main.to).toBe(s.view.state.doc.length);
+      expect(document.activeElement).toBe(s.view.contentDOM);
+    } finally {
+      s.destroy();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("reports a drawn selection, and reports it gone when the note changes under it without a selection change (F1)", async () => {
+    const seen: (string | null)[] = [];
+    const s = session(false, true, { onDrawnSelection: (drawn) => seen.push(drawn ? drawn.readText() : null) });
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+    const box = { top: 120, left: 10, right: 60, bottom: 140, width: 50, height: 20, x: 10, y: 120, toJSON() { return this; } } as DOMRect;
+    const before = Range.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = () => box;
+    try {
+      // No press: the widget does not take the focus, so nothing hands it
+      // back with a selection change of its own when the widget is rebuilt
+      // (review of 07.12., MU9) — only the view's update can notice.
+      select(cell(s)!.firstChild!, 0, 1);
+      document.dispatchEvent(new Event("selectionchange"));
+      await frame();
+      expect(seen[seen.length - 1]).toBe("1");
+      // The table is rebuilt: the selected text goes, and jsdom (like Chromium
+      // here) reports no selectionchange. Only the view's update notices.
+      const at = s.view.state.doc.toString().indexOf("| 1 |") + 2;
+      s.view.dispatch({ changes: { from: at, to: at + 1, insert: "7" } });
+      await frame();
+      expect(seen[seen.length - 1]).toBeNull();
+    } finally {
+      Range.prototype.getBoundingClientRect = before;
+      window.getSelection()?.removeAllRanges();
+      s.destroy();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("gives the focus back to the content when the focused widget is rebuilt (F6)", async () => {
+    const s = session(false, true);
+    try {
+      press(cell(s)!);
+      expect(document.activeElement).toBe(tableWidget(s));
+      const at = s.view.state.doc.toString().indexOf("| 1 |") + 2;
+      s.view.dispatch({ changes: { from: at, to: at + 1, insert: "7" } });
+      expect(cell(s)!.textContent).toBe("7");
+      await Promise.resolve();
+      expect(document.activeElement).toBe(s.view.contentDOM);
+    } finally {
+      s.destroy();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("does nothing outside the phone's reader: a desktop editor that is briefly not editable keeps its focus (F4, F5)", () => {
+    const s = session(false);
+    try {
+      s.view.contentDOM.focus();
+      press(cell(s)!);
+      expect(s.view.contentDOM.querySelector("[data-pv-drawn-focus]")).toBeNull();
+      expect(document.activeElement).toBe(s.view.contentDOM);
+    } finally {
+      s.destroy();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("stops listening when the session ends", () => {
+    const s = session(false, true);
+    const removed = vi.spyOn(s.view.contentDOM, "removeEventListener");
+    s.destroy();
+    expect(removed.mock.calls.map(([type]) => type)).toEqual(expect.arrayContaining(["pointerdown", "keydown"]));
+    document.body.innerHTML = "";
+  });
+
   it("leaves a press while editing to CodeMirror", () => {
-    const s = session(true);
+    const s = session(true, true);
     try {
       const embed = [...s.view.contentDOM.querySelectorAll<HTMLElement>("*")].find((el) => el.childNodes.length === 1 && el.textContent === "embedded")!;
-      embed.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      press(embed);
       expect(s.view.contentDOM.querySelector("[data-pv-drawn-focus]")).toBeNull();
     } finally {
       s.destroy();

@@ -538,6 +538,7 @@ describe("modal, menu and bar grammar (E5)", () => {
     [`${DESKTOP}/services/inputModality.ts`]: "which device is in use, for the focus ring",
     [`${MOBILE}/lib/useEdgeSwipeBack.ts`]: "back from the left edge on iOS: a touch that starts in the edge strip, wherever it lands, belongs to back - a gesture, not a surface",
     [`${DESKTOP}/components/settings/QuickCaptureSettings.tsx`]: "the shortcut recorder: any press ends the recording, as Escape and the window losing the focus do — a mode, not a surface",
+    [`${MOBILE}/EditorHost.tsx`]: "whether a finger is down while a selection is dragged: the engine scrolls at the edge then, and the note waits for the finger to lift before it keeps the selection above the reader's bar - a gesture, not a surface",
   };
 
   it("a surface hears the press beside it through useOutsidePress; nothing else listens for a press at the document or the window without a reason", () => {

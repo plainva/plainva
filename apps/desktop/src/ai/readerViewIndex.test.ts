@@ -247,6 +247,8 @@ const questions = (handle: string): [string, Record<string, unknown>][] => [
   ["query_base", { base: "Projects/Count.base", limit: 30 }],
   ["query_base", { base: "Projects/EscapedSource.base", limit: 20 }],
   ["read_note", { path: "Projects/Escaped.md" }],
+  // Several notes in one call (plan ai-run-limit-3): each through the view as read_note reads it.
+  ["read_notes", { paths: ["Projects/Pay.md", "Projects/Plan.md", "Projects/Second.md", "Projects/Talk.md", "Projects/Ref.md", "Projects/Forms.md", "Projects/Escaped.md"] }],
   ["search_vault", { query: "titled", limit: 20 }],
   ["search_vault", { query: "escaped", limit: 20 }],
   ["get_backlinks", { path: "Projects/Hub.md", limit: 20 }],
@@ -279,6 +281,11 @@ const questions = (handle: string): [string, Record<string, unknown>][] => [
   ["search_memory", { query: "pay" }],
   ["search_memory", { query: "Kowalski" }],
 ];
+
+/** An answer with read_notes' mark of the call (new for every call, review ai-run-limit-3, F2) set aside. */
+function unmarked(out: unknown): unknown {
+  return JSON.parse(JSON.stringify(out).replace(/ · [0-9a-f]{8} ===/g, " · mark ==="));
+}
 
 /** An answer without what the question itself said: a guess the reader made, said back to it, tells it nothing. */
 function unasked(out: unknown, args: Record<string, unknown>): string {
@@ -494,7 +501,7 @@ describe("the reader-view guard on the real search path", () => {
         const label = `${name} ${JSON.stringify(args)}`;
         expect(unasked(fromA, args), label).not.toMatch(SECRETS);
         expect(unasked(fromZ, args), label).not.toMatch(SECRETS);
-        expect(fromA, label).toEqual(fromZ);
+        expect(unmarked(fromA), label).toEqual(unmarked(fromZ));
       }
       await a.done();
       await z.done();
@@ -547,7 +554,7 @@ describe("the reader-view guard on the real search path", () => {
         const [fromA, fromZ] = [await ask(a.deps), await ask(z.deps)];
         const label = `${name} ${JSON.stringify(args)}`;
         expect(unasked(fromA, args), label).not.toMatch(SECRETS);
-        expect(fromA, label).toEqual(fromZ);
+        expect(unmarked(fromA), label).toEqual(unmarked(fromZ));
       }
       // What was laid down for the user is the user's to see, raw: the same changes in both.
       expect(a.proposed.length).toBe(z.proposed.length);

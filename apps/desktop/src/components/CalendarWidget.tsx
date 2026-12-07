@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CalendarCheck, CalendarRange, ChevronLeft, ChevronRight, Sun } from "lucide-react";
+import { CalendarCheck, CalendarRange, ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { buildMonthCells, DateJumpPicker, DateJumpPopover, DateJumpTrigger, ICON, isoWeeksForCells, MenuItem, MenuLabel, MenuSurface, startOfMonth, useShowWeekNumbers, useWeekStartDay, WeekNumbersToggle, weekdayShortNames, formatDate } from "@plainva/ui";
+import { buildMonthCells, DateJumpPicker, DateJumpPopover, DateJumpTrigger, ICON, isoWeeksForCells, MenuItem, MenuLabel, MenuSurface, startOfMonth, useShowWeekNumbers, useWeekStartDay, WeekNumbersToggle, weekdayShortNames, formatDate, DAILY_NOTE_ICON } from "@plainva/ui";
 import type { PimEventRow } from "@plainva/core";
 import { calendarDay, checkboxJumpTerm, localDayEnd, listShownEvents, pendingEventWrites, setPendingSearchJump } from "@plainva/ui";
 import { useVault } from "../contexts/VaultContext";
@@ -345,7 +345,7 @@ export const CalendarWidget: React.FC<CalendarWidgetProps> = ({ onOpenDaily, onO
             {t("pim.openCalendar", { defaultValue: "Kalender öffnen" })}
           </MenuItem>
           <MenuItem
-            icon={<Sun size={ICON.ui} />}
+            icon={<DAILY_NOTE_ICON size={ICON.ui} />}
             onSelect={() => {
               const d = dateOfKey(menu.dayKey);
               setMenu(null);

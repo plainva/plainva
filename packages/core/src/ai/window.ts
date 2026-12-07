@@ -19,6 +19,15 @@ export const WINDOW_ANSWER_ROOM = 256;
  * itself: the lines about the situation and an answer of a few paragraphs.
  */
 export const WINDOW_BUDGET_ROOM = 1_000;
+/**
+ * What a read that fills a stated window leaves free beside `WINDOW_ANSWER_ROOM` (plan ai-run-limit-3): the growth of
+ * the next request — its frame, a short note to the model, the calls of a step that answer it — and an answer at the
+ * limit. Each call still to run in the same step is held `WINDOW_CALL_ROOM` more; below `WINDOW_READ_LEAST` a read is
+ * not run at all.
+ */
+export const WINDOW_READ_RESERVE = 1_000;
+export const WINDOW_CALL_ROOM = 200;
+export const WINDOW_READ_LEAST = 500;
 /** What a turn costs beside its text — its role, its frame — and a tool beside its words. */
 const TURN_OVERHEAD = 4;
 const TOOL_OVERHEAD = 12;

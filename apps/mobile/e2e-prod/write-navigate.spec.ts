@@ -66,6 +66,12 @@ async function openPlan(page: Page) {
 test("the keyboard toolbar: indent only in a list, and the keyboard button keeps writing mode", async ({ page }, testInfo) => {
   await boot(page);
   await openPlan(page);
+  // Opened from a search, the match is selected: the reader's actions stand
+  // docked at the bottom and the pencil has stepped aside for them (issue 118,
+  // Fassung A). A tap into the text lifts the selection and brings it back.
+  await expect(page.getByTestId("read-selection-bar")).toBeVisible();
+  await page.locator(".cm-line", { hasText: "schreibprobe" }).click();
+  await expect(page.getByTestId("read-selection-bar")).toHaveCount(0);
   await page.getByTestId("note-edit").click();
   const content = page.locator(".cm-content");
   await expect(content).toHaveAttribute("contenteditable", "true");
