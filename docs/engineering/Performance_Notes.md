@@ -1062,6 +1062,21 @@ and the links' and the items' of 2026-11-27 (below); on the phone's readers they
 three and ten times over it under the shell's heap and holds its ratio; the performance workflow
 runs it for both shells.
 
+At the threshold the phone's check compares each reader's least heap with `main`'s under five seeds
+(`heapSides.ts`). An excess (more than `main` and `NOISE_MB`, 4 MB) is red only where it stands at the
+same form and reader on Node 22 and on Node 24; on one version only it is named, yellow
+(`noteBudgetVerdict.ts`, coordination 2026-12-07). Beside the app each form reads the probe `plant`,
+8 MB held from the start: a form at which the plant needs no more than `main` and `NOISE_MB` is
+unchecked on that version and named so. Under `--predictable` V8 12.4 (Node 22) marks incrementally
+in no steps until the heap is at its limit, so a reading's least heap depends on when its first
+marking begins, and 8 MB held early begin it earlier (prose at its threshold: `main` 70 MB, with the
+plant 62; run 47765027621); with `--no-incremental-marking` it needs 8 to 10 MB more there, as on
+Node 24 (run 47778266857). Two yellow forms, measured at half, at and at twice their thresholds, five
+seeds each (run 47778254876): `refslinked` needs 6 MB more than `main` at its threshold on Node 22 and
+0 on Node 24, `taskem` 0 on Node 22 and 6 on Node 24; at half the note both are within 2 MB of
+`main`, and at twice it they read in parts and need 46 and 20 MB where `main` needs 126 and 128 MB.
+An excess of at most 6 MB that changes with the Node version is the heap's, not the reading's.
+
 The early side does not come lower with countable parts, and weighing by what the parser makes of
 a note (L14b, "weight by nodes") is dropped for three reasons, each measured
 (`scripts/perf/note-budget-fit.ts`, its results in `noteBudgetFit.json` beside it, 2026-11-26):
