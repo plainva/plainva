@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { NOT_SHOWN_YET_MS, type IPimTarget, type PimAccountRow, type PimCalendar, type PimEventDraft, type PimEventRow } from "@plainva/core";
 import i18n from "../i18n";
-import { logDiagnostic } from "../services/diagnosticsLog";
+import { logDiagnostic, logDiagnosticCounted } from "../services/diagnosticsLog";
 import { eventWriteRefusalText } from "../lib/errorText";
 import { toast } from "../services/toastStore";
 import { createCalendarEvent, createChange, draftToRow, type SeriesExpansion } from "./eventWrite";
@@ -129,40 +129,68 @@ export async function settleCreatedEvents(store: PendingEventWrites, deps: Creat
  * has not caught up and stays hidden without a word (`unsettledEventWrites`).
  * At any other etag it may be the provider's newer word - restored, or created
  * anew under the same id elsewhere - or a late listing of a change made just
- * before the delete. The provider says which: asked at once, then at most
- * every `CREATED_EVENT_ASK_EVERY_MS`, an event it holds is shown again (nothing it
- * holds vanishes), one it does not stays hidden until the cache drops it. A
- * provider that cannot be asked (the device's own calendars, whose store
- * answers at once) is taken at the cache's word.
+ * before the delete. The provider says which:
+ *
+ *  - asked at once, then at most every `CREATED_EVENT_ASK_EVERY_MS`, at every
+ *    address the cache lists the event under (a server may lay it back under
+ *    an address of its own choosing - review 1, F1), each at that address
+ *    alone (`afterDelete`, never through the listing that lags);
+ *  - held at any of them: shown again - nothing the provider holds vanishes;
+ *    held at none: hidden until the cache drops it;
+ *  - no answer (offline, refused, timed out, an account without access, a
+ *    provider that cannot be asked - the device's own calendars): asked again
+ *    in every round, and once it has gone unanswered for
+ *    `SETTLED_EVENT_WRITE_TTL_MS` - before the first answer, counted from the
+ *    delete, as the old rule hid it - what the cache lists is shown again
+ *    (review 1, F2, F4). Every miss goes to the diagnostics log.
  */
 export async function settleDeletedEvents(store: PendingEventWrites, deps: Pick<CreatedEventWatchDeps, "cache" | "targetFor" | "current">, now: number = Date.now()): Promise<void> {
   for (const deleted of store.settledDeletes()) {
     if (!stillCurrent(deps)) return;
     const { ref } = deleted;
-    const cached = await deps.cache.findEventsByUid(ref.uid).catch(() => null);
+    const cached = await deps.cache.findEventsByUid(ref.uid).catch((error: unknown) => {
+      logDiagnosticCounted("pim", `deleted event: cache not read (${reasonOf(error)})`);
+      return null;
+    });
     if (!stillCurrent(deps)) return;
     if (!cached) continue;
     const listed = cached.filter((row) => row.accountId === ref.accountId && row.calendarId === ref.calendarId && (row.uid === ref.uid || row.seriesMaster === ref.uid));
-    if (listed.length === 0 || listed.every((row) => listedBeforeWrite(row, store.snapshot()))) continue;
+    const newer = listed.filter((row) => !listedBeforeWrite(row, store.snapshot()));
+    if (listed.length === 0 || newer.length === 0) continue;
     // Asked at once the first time - the answer is the truth, and an event the
     // provider holds again should not wait to be shown - then at most every
-    // `CREATED_EVENT_ASK_EVERY_MS`.
+    // `CREATED_EVENT_ASK_EVERY_MS` after an answer (a miss is none, so once
+    // that time is up every round asks).
     if (deleted.checkedAt !== undefined && now - deleted.checkedAt < CREATED_EVENT_ASK_EVERY_MS) continue;
     const still = () => store.settledDeletes().some((write) => write.id === deleted.id);
-    let held: boolean;
+    const unanswered = (reason: string) => {
+      const since = deleted.checkedAt === undefined ? deleted.settledAt : store.markUnanswered(deleted.id, now);
+      if (deleted.checkedAt === undefined) store.markUnanswered(deleted.id, now);
+      const over = now - since >= SETTLED_EVENT_WRITE_TTL_MS;
+      logDiagnosticCounted("pim", `deleted event: provider not asked (${reason})${over ? ", shown as listed" : ""}`);
+      if (over) store.dropSettled(deleted.id);
+    };
+    const row = ref as Partial<PimEventRow>;
+    // Every address the cache lists it under; the delete's own where none is listed.
+    const hrefs = [...new Set(newer.map((r) => r.href).filter((h): h is string => !!h))];
+    const asks = hrefs.length > 0 ? hrefs : [row.href];
+    let held = false;
     try {
       const target = await deps.targetFor(ref.accountId);
       if (!stillCurrent(deps)) return;
       if (!still()) continue;
       if (!target?.eventExists) {
-        store.dropSettled(deleted.id);
+        unanswered(target ? "cannot be asked" : "no access");
         continue;
       }
-      const row = ref as Partial<PimEventRow>;
-      held = await target.eventExists({ calendarId: ref.calendarId, uid: ref.uid, ...(row.etag ? { etag: row.etag } : {}), ...(row.href ? { href: row.href } : {}) }, { afterDelete: true });
-    } catch {
+      for (const href of asks) {
+        const at = href === row.href ? row.etag : undefined;
+        held = await target.eventExists({ calendarId: ref.calendarId, uid: ref.uid, ...(at ? { etag: at } : {}), ...(href ? { href } : {}) }, { afterDelete: true });
+        if (held || !stillCurrent(deps)) break;
+      }
+    } catch (error) {
       if (!stillCurrent(deps)) return;
-      if (still()) store.markAsked(deleted.id, now, null);
+      if (still()) unanswered(reasonOf(error));
       continue;
     }
     if (!stillCurrent(deps)) return;
@@ -171,6 +199,8 @@ export async function settleDeletedEvents(store: PendingEventWrites, deps: Pick<
     else store.markAsked(deleted.id, now, true);
   }
 }
+
+const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** Runs `settleCreatedEvents` and `settleDeletedEvents` every minute until the returned stop. */
 export function watchCreatedEvents(store: PendingEventWrites, deps: CreatedEventWatchDeps, everyMs = 60_000): () => void {
@@ -189,9 +219,9 @@ export function watchCreatedEvents(store: PendingEventWrites, deps: CreatedEvent
     if (running || !live) return;
     running = true;
     void settleCreatedEvents(store, scoped)
-      .catch(() => undefined)
+      .catch((error: unknown) => logDiagnosticCounted("pim", `created events not settled: ${reasonOf(error)}`))
       .then(() => settleDeletedEvents(store, scoped))
-      .catch(() => undefined)
+      .catch((error: unknown) => logDiagnosticCounted("pim", `deleted events not settled: ${reasonOf(error)}`))
       .finally(() => {
         running = false;
       });

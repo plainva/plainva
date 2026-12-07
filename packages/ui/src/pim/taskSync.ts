@@ -21,6 +21,7 @@ import {
   updateVaultText,
   type TaskNoteIdentity,
   type TextUpdateFiles,
+  NOT_SHOWN_YET_MS,
 } from "@plainva/core";
 import { parseBaseConfig } from "../base/baseFormat";
 import { resolveNewItemTarget } from "../base/baseRelations";
@@ -57,6 +58,14 @@ import { TASK_NOTE_PROBLEM_PREFIX } from "./syncProblems";
 
 /** How many etags of its own pushes a task's base remembers (`PimTaskFields.pushedOver`). */
 const PUSHED_OVER_KEPT = 8;
+
+/**
+ * How long a late listing is waited out (issue 119, re-add): a listing at an
+ * etag this device pushed the task away from, and a task still listed after
+ * this device deleted it. The same clock as an event the provider does not
+ * show yet; past it, what the provider lists is the truth again.
+ */
+const LATE_LISTING_HOLD_MS = NOT_SHOWN_YET_MS;
 
 /** The vault's files: its chain, or a storage with nothing above it (`updateVaultText`). */
 export interface TaskSyncAdapter extends TextUpdateFiles {
@@ -465,7 +474,7 @@ async function reconcileList(
         // that lists its own writes late lists the deleted task once more, and
         // with no state it was imported as a new note - the deleted task came
         // back. Dropped with every other state once no listing names the task.
-        await cache.upsertTaskState({ accountId: account.id, listId, uid: rt.uid, notePath: null, remoteEtag: rt.etag ?? null, baseFields: { ...remoteFields, ...(rt.etag ? { deletedAt: rt.etag } : {}) } });
+        await cache.upsertTaskState({ accountId: account.id, listId, uid: rt.uid, notePath: null, remoteEtag: rt.etag ?? null, baseFields: { ...remoteFields, ...(rt.etag ? { deletedAt: rt.etag } : {}), deletedOn: Date.now() } });
         opts.onDeletionResolved?.(order, "done");
         result.deletedRemote++;
         // The provider copy is gone; tell the other devices that this was a
@@ -540,8 +549,12 @@ async function reconcileList(
       // the one it was deleted at: the provider holds a task under that id again
       // (restored, or made anew elsewhere). Nothing it holds is kept out: the
       // tombstone goes, and the next cycle takes the task in like any other.
-      const deletedAt = st.baseFields?.deletedAt;
-      if (deletedAt !== undefined && rt.etag !== undefined && rt.etag !== deletedAt) await cache.deleteTaskState(account.id, listId, rt.uid);
+      // So it does for one still listed long after the delete, whatever its
+      // etag (restored unchanged, or a provider without etags).
+      const { deletedAt, deletedOn } = st.baseFields ?? ({} as PimTaskFields);
+      const heldAgain = deletedAt !== undefined && rt.etag !== undefined && rt.etag !== deletedAt;
+      const stillListed = deletedOn !== undefined && Date.now() - deletedOn > LATE_LISTING_HOLD_MS;
+      if (heldAgain || stillListed) await cache.deleteTaskState(account.id, listId, rt.uid);
       continue; // tombstone: never re-import
     }
 
@@ -594,7 +607,7 @@ async function reconcileList(
     // provider that lists its own writes late. Not a change made elsewhere -
     // merged, it set the note back to what it said before; the next cycle with
     // the listing caught up goes on.
-    if (rt.etag !== undefined && base.pushedOver?.includes(rt.etag)) continue;
+    if (rt.etag !== undefined && base.pushedOver?.includes(rt.etag) && Date.now() - (base.pushedOn ?? 0) <= LATE_LISTING_HOLD_MS) continue;
     // Data safety: when the note's status is empty or an UNRECOGNIZED value we
     // must not read it as an intentional "open" — that would let a garbled /
     // stale / foreign-database status un-complete the remote task (the "all
@@ -737,12 +750,24 @@ async function reconcileList(
     // Whether the note now holds the agreed due date; until it does, a missing
     // due property is not read as a cleared one.
     if (db.dueKey && dueEqual(readNoteFields(content, db).due, agreed.due)) agreed.dueHeldIn = db.dueKey;
-    // What a push wrote the task away from is remembered (issue 119, re-add),
-    // with what earlier pushes did, until a listing has caught up.
-    const pushedFrom = !fieldsEqual(merged, remoteFields) && rt.etag !== undefined ? [...(base.pushedOver ?? []), rt.etag].slice(-PUSHED_OVER_KEPT) : [];
-    if (pushedFrom.length > 0) agreed.pushedOver = pushedFrom;
-    else delete agreed.pushedOver;
+    // What a push wrote the task away from is remembered (issue 119, re-add).
+    // Earlier pushes' etags only while the listing is at what this device last
+    // wrote (the chain goes on); a listing anywhere else starts it anew. An
+    // etag the push answered with is never among them: a version that does not
+    // move, or a field hash back at an earlier value, would skip the very
+    // listing that says the push arrived.
+    const pushed = !fieldsEqual(merged, remoteFields) && rt.etag !== undefined;
+    const chained = st.remoteEtag != null && st.remoteEtag === rt.etag ? (base.pushedOver ?? []) : [];
+    const pushedFrom = pushed ? [...chained, rt.etag!].filter((etag) => etag !== newEtag).slice(-PUSHED_OVER_KEPT) : [];
+    if (pushedFrom.length > 0) {
+      agreed.pushedOver = pushedFrom;
+      agreed.pushedOn = Date.now();
+    } else {
+      delete agreed.pushedOver;
+      delete agreed.pushedOn;
+    }
     delete agreed.deletedAt;
+    delete agreed.deletedOn;
     await cache.upsertTaskState({ accountId: account.id, listId, uid: rt.uid, notePath, remoteEtag: missing.length > 0 ? null : newEtag, baseFields: agreed });
   }
 

@@ -4,10 +4,12 @@ import type { IPimTarget, PimEventRow } from "@plainva/core";
 import { PendingEventWrites, watchCreatedEvents } from "@plainva/ui";
 
 /**
- * The watch both shells run for a vault (`useCreatedEventWatch` on the
- * desktop, `pimService` on the phone) also asks about a deleted event the
- * cache lists at a newer etag (issue 119, re-add): one the provider holds again
- * is shown again. Invented data only.
+ * `watchCreatedEvents` itself - the timer that both shells start for a vault
+ * (`useCreatedEventWatch` on the desktop, `pimService` on the phone; that they
+ * start it: `createdEventWiring.test.tsx` and the phone's
+ * `pimSyncTargetWiring.test.ts`) - also asks about a deleted event
+ * the cache lists at a newer etag (issue 119, re-add): one the provider holds
+ * again is shown again. Invented data only.
  */
 
 afterEach(() => vi.useRealTimers());

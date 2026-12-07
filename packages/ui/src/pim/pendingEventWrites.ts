@@ -99,6 +99,8 @@ export type PendingEventWrite = PendingEventChange & {
   checkedAt?: number;
   /** How often in a row the provider said it does not have it. */
   denials?: number;
+  /** A deleted event: since when every try to ask the provider about it went unanswered (`settleDeletedEvents`). */
+  unansweredSince?: number;
 };
 
 /** A cached row as the views show it: `pending` while its write is on the way. */
@@ -151,6 +153,21 @@ const occurrenceOf = (row: PimEventRow, ref: PendingEventRef): boolean =>
 
 /** A delete or an update reaches the event itself and, for a series, every occurrence of it. */
 const reaches = (row: PimEventRow, ref: PendingEventRef): boolean => sameRef(row, ref) || occurrenceOf(row, ref);
+
+/**
+ * Whether a row's etag speaks about the object a write was sent against
+ * (issue 119, re-add, review 1): the event's own row, or a row stored in the
+ * same object - on CalDAV a series and all its occurrences are one `href` and
+ * share its etag. Google and Microsoft give every occurrence its own id and
+ * etag, and the device's calendars give occurrences no address at all: there an
+ * occurrence's etag says nothing about whether the series' change is listed,
+ * and the desktop's day grid holds only occurrences (`recurrence IS NULL`).
+ */
+const sameObject = (row: PimEventRow, ref: PendingEventRef): boolean => {
+  if (sameRef(row, ref)) return true;
+  const href = (ref as Partial<PimEventRow>).href;
+  return !!href && row.href === href && row.accountId === ref.accountId && row.calendarId === ref.calendarId;
+};
 
 /**
  * What a change to a whole series says about each of its occurrences. Not its
@@ -274,10 +291,14 @@ export const askableDelete = (ref: PendingEventRef): boolean => !ref.uid.include
  * provider still listed it - next to the same event created again.
  *
  *  - Listed as it was before the write (`listedBeforeWrite`): the write holds.
- *  - Listed at a newer etag: the cache has the provider's newer word and the
- *    write leaves - except a delete of a whole event, which the provider is
- *    asked about (`watchCreatedEvents`): it is shown again only where the
- *    provider says it holds it.
+ *  - Listed at a newer etag of the same object (`sameObject`): the cache has
+ *    the provider's newer word and the write leaves - except a delete of a
+ *    whole event, which the provider is asked about (`settleDeletedEvents`):
+ *    it is shown again where the provider holds it, or where it cannot be
+ *    asked for long enough.
+ *  - Listed only as occurrences with etags of their own (a series changed at
+ *    Google, Microsoft or on the device, seen by the desktop's grid): a change
+ *    holds until an occurrence carries it, at most `UNLISTED_WRITE_HOLD_MS`.
  *  - Not listed: the write waits `UNLISTED_WRITE_HOLD_MS` from the provider's
  *    answer for a listing that comes late, then leaves.
  *
@@ -304,11 +325,26 @@ export function unsettledEventWrites(rows: readonly PimEventRow[], writes: reado
       const listed = rows.filter((row) => reaches(row, write.ref));
       if (listed.length === 0) return waiting(write);
       if (listed.every((row) => listedBeforeWrite(row, writes))) return true;
-      return askableDelete(write.ref);
+      // A whole event is asked about (`settleDeletedEvents`), which also gives
+      // it an end where the provider cannot be asked.
+      if (askableDelete(write.ref)) return true;
+      // One occurrence: listed at a newer etag, the cache has the newer word;
+      // sent without an etag (the device), it keeps the clock it had.
+      return write.from === undefined && now - (write.settledAt ?? now) <= SETTLED_EVENT_WRITE_TTL_MS;
     }
     const listed = rows.filter((row) => sameRef(row, write.ref) || occurrenceOf(row, write.ref));
     if (listed.length === 0) return waiting(write);
-    if (write.from !== undefined) return listed.some((row) => listedBeforeWrite(row, writes));
+    if (write.from !== undefined) {
+      // Rows of the object the change was sent against judge it by their etag.
+      const comparable = listed.filter((row) => sameObject(row, write.ref));
+      if (comparable.length > 0) return comparable.some((row) => listedBeforeWrite(row, writes));
+      // Only occurrences with etags of their own (a series changed at Google or
+      // Microsoft, seen from a view that never holds the series' row - review 1,
+      // H1): the change holds until an occurrence carries what it said about
+      // all of them, at most as long as an unlisted write waits.
+      if (listed.some((row) => listedBeforeWrite(row, writes))) return true;
+      return waiting(write) && !listed.some((row) => patchApplied(row, seriesWidePatch(write.patch)));
+    }
     if (now - (write.settledAt ?? now) > SETTLED_EVENT_WRITE_TTL_MS) return false;
     const cached = listed.find((row) => sameRef(row, write.ref));
     if (cached) return !patchApplied(cached, write.patch);
@@ -410,13 +446,26 @@ export class PendingEventWrites {
 
   /** The provider was asked about a created event now: held (`false`, the count starts over), not there (`true`), or no answer (`null`). */
   markAsked(id: number, now: number, denied: boolean | null): void {
-    this.writes = this.writes.map((write) =>
-      write.id === id ? { ...write, checkedAt: now, denials: denied === null ? (write.denials ?? 0) : denied ? (write.denials ?? 0) + 1 : 0 } : write,
-    );
+    this.writes = this.writes.map((write) => {
+      if (write.id !== id) return write;
+      const { unansweredSince: _gone, ...rest } = write;
+      return { ...(denied === null ? write : rest), checkedAt: now, denials: denied === null ? (write.denials ?? 0) : denied ? (write.denials ?? 0) + 1 : 0 };
+    });
+  }
+
+  /** A deleted event the provider could not be asked about now; returns since when it has gone unanswered. */
+  markUnanswered(id: number, now: number): number {
+    let since = now;
+    this.writes = this.writes.map((write) => {
+      if (write.id !== id) return write;
+      since = write.unansweredSince ?? now;
+      return { ...write, unansweredSince: since };
+    });
+    return since;
   }
 
   /** The deletes of whole events the provider accepted that still hide a listed row (`watchCreatedEvents` asks about them). */
-  settledDeletes(): Array<{ id: number; ref: PendingEventRef; from?: string; settledAt: number; checkedAt?: number }> {
+  settledDeletes(): Array<{ id: number; ref: PendingEventRef; from?: string; settledAt: number; checkedAt?: number; unansweredSince?: number }> {
     return this.writes
       .filter((write): write is PendingEventWrite & { kind: "delete" } => write.kind === "delete" && write.state === "settled" && askableDelete(write.ref))
       .map((write) => ({
@@ -425,6 +474,7 @@ export class PendingEventWrites {
         ...(write.from !== undefined ? { from: write.from } : {}),
         settledAt: write.settledAt ?? 0,
         ...(write.checkedAt !== undefined ? { checkedAt: write.checkedAt } : {}),
+        ...(write.unansweredSince !== undefined ? { unansweredSince: write.unansweredSince } : {}),
       }));
   }
 
