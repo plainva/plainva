@@ -55,6 +55,8 @@ export interface ToolResultPart {
    * failed — a reader does not list it as one. Absent on results stored before it existed. Never sent.
    */
   notRun?: "limit";
+  /** The notes whose text the result carries, as the tool named them (`ToolOutcome.sources`). Never sent. */
+  sources?: string[];
 }
 
 /** Opaque reasoning (thinking blocks, encrypted reasoning items). */

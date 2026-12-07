@@ -6,7 +6,8 @@ import { isEffectTool, ruleOfTwo, runTraits, type RunContextTraits } from "./rul
 import type { StreamEvent } from "./streams.js";
 import { DISPATCH_TOOL, dispatchedArgs, FIND_TOOL, META_TOOL_NAMES, parseToolInput, toolByName, type ToolManifest } from "./tools.js";
 import { fenceUntrusted, payload, type PayloadOrigin } from "./trust.js";
-import { fitsWindow } from "./window.js";
+import { fitsWindow, WINDOW_CALL_ROOM, WINDOW_READ_LEAST, WINDOW_READ_RESERVE } from "./window.js";
+import { estimatePromptTokens } from "./platform.js";
 import { toolFailureText } from "./toolFailure.js";
 
 /**
@@ -76,6 +77,11 @@ export interface ToolOutcome {
    */
   note?: string;
   finding?: ToolFinding;
+  /**
+   * The notes whose text this result carries, as the tool that read them names them (review ai-run-limit-3, F1): kept
+   * on the result for what an answer rests on, never told from the text — which a note's own words could imitate.
+   */
+  sources?: string[];
 }
 
 /** What Plainva found about a mail it was asked to read: too long to check in time, or not displayable safely. */
@@ -279,6 +285,13 @@ export function budgetNote(which: "maxSteps" | "maxToolCalls", used: number, lim
   return `Budget of this run: ${used} of ${limit} ${which === "maxSteps" ? "model steps" : "tool calls"} used. Come to an end: answer soon with what you have.`;
 }
 
+/**
+ * What a tool that counts by what it returns is answered with where the model's stated window holds no more of it
+ * (plan ai-run-limit-3): no error — the run goes on and answers from what it has.
+ */
+export const WINDOW_FULL =
+  "Not run: the model's window holds no more text in this run. Answer from what you have read, and say what you could not read.";
+
 /** The arguments of a tool that counts by what it returns, its character argument capped to the calls left. */
 function weighedArgs(args: unknown, weighs: { arg: string; unit: number }, room: number): unknown {
   const value = (args ?? {}) as Record<string, unknown>;
@@ -349,6 +362,17 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     input.onEvent?.({ type: "turn", conversation });
   };
 
+  /**
+   * The tokens a stated window still holds for the answer of `call`: the conversation with the results of its step so
+   * far, what the run has to say to the model and the words at a limit, `WINDOW_READ_RESERVE`, and room for each call
+   * of the step still to run.
+   */
+  const windowRoom = (window: number, call: ToolCallPart, calls: readonly ToolCallPart[], results: ToolResultPart[]): number => {
+    const pending = results.length ? appendTurn(conversation, { role: "user", parts: results, at: now() }) : conversation;
+    const later = calls.length - 1 - calls.indexOf(call);
+    const said = estimatePromptTokens([...notes, LIMIT_REACHED_NOTE].join("\n\n"));
+    return window - fitsWindow(pending, tools, window).needed - said - WINDOW_READ_RESERVE - later * WINDOW_CALL_ROOM;
+  };
   /** One request to the model, asked again where the provider asks to come back later; `last`: no call of it runs. */
   const callModel = async (sent: Conversation, last: boolean, shape?: LimitTry["shape"]): Promise<{ parts: Part[]; result: ModelCallResult; wroteCalls: boolean }> => {
     const parts: Part[] = [];
@@ -540,14 +564,25 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
           // included), and is counted by what it did return: the most a run reads stays what its calls could read one
           // by one (plan ai-run-limit-3).
           const room = limits.maxToolCalls - usage.toolCalls + 1;
-          const args = tool.weighs ? weighedArgs(parsed.value, tool.weighs, room) : parsed.value;
-          try {
-            outcome = await input.executor.execute(tool, args, meant, input.signal);
-          } catch (error) {
-            outcome = { content: toolFailureText(error), isError: true };
+          let args = tool.weighs ? weighedArgs(parsed.value, tool.weighs, room) : parsed.value;
+          // Where the model's window is stated, such a tool returns no more than the window still holds, the next
+          // request and an answer at the limit kept free: a read never ends a run at the window where reading one
+          // note at a time would have let it answer (review ai-run-limit-3, H1).
+          const windowLeft = tool.weighs?.window && input.window ? windowRoom(input.window, call, calls, results) : null;
+          if (windowLeft !== null && windowLeft < WINDOW_READ_LEAST) {
+            outcome = { content: WINDOW_FULL };
+          } else {
+            if (windowLeft !== null) args = { ...(args as Record<string, unknown>), [tool.weighs!.window!]: windowLeft };
+            try {
+              outcome = await input.executor.execute(tool, args, meant, input.signal);
+            } catch (error) {
+              outcome = { content: toolFailureText(error), isError: true };
+            }
           }
+          // Counted by what it returned, never less: the tool keeps to the characters it was given, so this stays
+          // within the calls the run had left.
           if (tool.weighs && !outcome.isError) {
-            usage.toolCalls += Math.min(room, Math.max(1, Math.ceil(outcome.content.length / tool.weighs.unit))) - 1;
+            usage.toolCalls += Math.max(1, Math.ceil(outcome.content.length / tool.weighs.unit)) - 1;
             warn("maxToolCalls", usage.toolCalls);
           }
         }
@@ -571,6 +606,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
         content,
         ...(outcome.isError ? { isError: true } : {}),
         ...(outcome.finding ? { finding: outcome.finding } : {}),
+        ...(outcome.sources ? { sources: outcome.sources } : {}),
         ...(meant.name !== call.name ? { tool: meant.name } : {}),
       });
       if (failuresInRow >= 3) {

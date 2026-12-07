@@ -1,4 +1,4 @@
-import { readNotesGiven, withoutReadCursor, type ToolScope } from "./vaultTools";
+import { withoutReadCursor, type ToolScope } from "./vaultTools";
 import i18n from "../i18n";
 import { errorText } from "../lib/errorText";
 import { reportBackground, reportingTo, reportVisible } from "../services/backgroundErrors";
@@ -1560,7 +1560,7 @@ const sameChoice = (a: ModelChoice, b: ModelChoice) => a.providerId === b.provid
  * into the vault. The output budget is the run's, tool calls included, and a
  * reasoning model spends part of it on thinking.
  */
-const THREAD_REPLY_LIMITS: RunLimits = { maxSteps: 6, maxToolCalls: 8, maxOutputTokens: 4_000 };
+export const THREAD_REPLY_LIMITS: RunLimits = { maxSteps: 6, maxToolCalls: 8, maxOutputTokens: 4_000 };
 
 const THREAD_REPLY_RULES =
   "Your answer is posted as a reply in this comment thread, under your name, for everyone who reads the note's comments. " +
@@ -6520,15 +6520,15 @@ export class AiSession {
     // The pictures the question was about (plan P7): a note made of the answer shows them.
     const pictures = (run.manifest?.sources ?? []).filter((source) => Boolean(source.image)).map((source) => ({ path: source.path }));
     const failed = new Set(mine.flatMap((turn) => turn.parts.flatMap((part) => (part.type === "tool_result" && part.isError ? [part.callId] : []))));
-    const answers = new Map(mine.flatMap((turn) => turn.parts.flatMap((part) => (part.type === "tool_result" ? [[part.callId, part.content] as const] : []))));
+    const given = new Map(mine.flatMap((turn) => turn.parts.flatMap((part) => (part.type === "tool_result" ? [[part.callId, part.sources ?? []] as const] : []))));
     for (const turn of mine) {
       for (const part of turn.parts) {
         if (part.type !== "tool_call" || failed.has(part.id)) continue;
         const args = (calledToolName(part) === part.name ? part.args : dispatchedArgs(part.args)) as { path?: unknown } | null;
         if (calledToolName(part) === "read_note" && typeof args?.path === "string" && !notes.has(args.path)) notes.set(args.path, title(args.path));
-        // read_notes reads several: each note its answer carries counts as one read_note gave — a path it could not
-        // read (denied, hidden, missing) is named in that answer as such, and is no source.
-        if (calledToolName(part) === "read_notes") for (const path of readNotesGiven(args, answers.get(part.id) ?? "")) if (!notes.has(path)) notes.set(path, title(path));
+        // read_notes reads several: each note whose text its answer carries counts as one read_note gave, as the tool
+        // named them on the result — never told from the answer's text, which a note's own words could imitate.
+        if (calledToolName(part) === "read_notes") for (const path of given.get(part.id) ?? []) if (!notes.has(path)) notes.set(path, title(path));
       }
     }
     // The note inherits the rules of what the answer may rest on: everything the conversation carried up to this answer —

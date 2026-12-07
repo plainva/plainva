@@ -1,5 +1,6 @@
 import {
   appendTurn,
+  assistantSystemPrompt,
   BUILTIN_ENDPOINTS,
   DEFAULT_RUN_LIMITS,
   effectivePolicy,
@@ -32,13 +33,14 @@ function words(r: () => number, n: number) {
   for (let i = 0; i < n; i++) out.push(WORDS[Math.floor(r() * WORDS.length)]!);
   return out.join(" ");
 }
-function vault(n: number, seed = 7): Map<string, string> {
+function vault(n: number, long = false, seed = 7): Map<string, string> {
   const r = rng(seed + n);
   const files = new Map<string, string>();
   files.set("Über mich.md", `# Über mich\n\nIch arbeite als Entwickler. Ich mag ${words(r, 60)}.\n\n## Ziele\n\nIch will ${words(r, 80)}.\n`);
   for (let i = 0; i < n - 1; i++) {
     const kind = r();
-    const len = 80 + Math.floor(r() * 700); // words: about 0.5 to 5 KB
+    // Words: about 0.5 to 5 KB a note; long notes about 3 to 30 KB.
+    const len = long ? 500 + Math.floor(r() * 4500) : 80 + Math.floor(r() * 700);
     if (kind < 0.4) {
       // A day key of 2026 for each journal note: the month and the day of the month from its number.
       const day = `2026-${String(1 + (i % 12)).padStart(2, "0")}-${String(1 + (Math.floor(i / 12) % 28)).padStart(2, "0")}`;
@@ -199,11 +201,19 @@ export interface Reach {
   inputTokens: number;
   end: string;
   answered: boolean;
+  /** An answer came: before any limit, or at one. */
+  answeredAny: boolean;
+}
+
+/** How a run is set up beyond its tools: a model's stated window (a model on this device), notes of 3 to 30 KB. */
+export interface ReachOptions {
+  window?: number;
+  long?: boolean;
 }
 
 /** One run of the broad question from the finding against a generated vault, with a conversation's own tools. */
-export async function measure(size: number, habit: Habit, tools: readonly string[] = CHAT_TOOL_NAMES): Promise<Reach> {
-  const files = vault(size);
+export async function measure(size: number, habit: Habit, tools: readonly string[] = CHAT_TOOL_NAMES, options: ReachOptions = {}): Promise<Reach> {
+  const files = vault(size, Boolean(options.long));
   const results = new Map<string, string>();
   let readChars = 0;
   let notesRead = 0;
@@ -216,6 +226,8 @@ export async function measure(size: number, habit: Habit, tools: readonly string
       if (tool.name === "read_note" || tool.name === "read_notes") {
         readChars += out.content.length;
         notesCut += out.content.split("[The note continues").length - 1;
+        // Paths a read had no room for were not read at all.
+        notesCut += Number(/\[The last (\d+) of the paths asked were not read/.exec(out.content)?.[1] ?? 0);
         notesRead += Array.isArray((args as { paths?: unknown[] }).paths) ? (args as { paths: unknown[] }).paths.length : 1;
       }
       return out;
@@ -233,7 +245,9 @@ export async function measure(size: number, habit: Habit, tools: readonly string
     addEndpoint: async () => true,
     async removeEndpoint() {},
   };
-  const conversation = appendTurn(startConversation("c", "You are the vault's assistant.", [...tools]), {
+  // Within a stated window the real system prompt counts: it takes a part of the window.
+  const system = options.window ? assistantSystemPrompt({ language: "German", today: "2026-12-06", tools: [...tools] }) : "You are the vault's assistant.";
+  const conversation = appendTurn(startConversation("c", system, [...tools]), {
     role: "user",
     parts: [{ type: "text", text: "Gib mir eine Einschätzung zu meiner Person und was gerade alles bei mir offen ist." }],
     at: "2026-12-06T10:00:00Z",
@@ -247,6 +261,7 @@ export async function measure(size: number, habit: Habit, tools: readonly string
     context: { privateContext: true, untrustedContext: true },
     limits: DEFAULT_RUN_LIMITS,
     answerAtLimit: true,
+    ...(options.window ? { window: options.window } : {}),
     now: () => "2026-12-06T10:00:00Z",
     newRequestId: () => "r",
   });
@@ -259,7 +274,8 @@ export async function measure(size: number, habit: Habit, tools: readonly string
     notesWhole: notesRead - notesCut,
     readChars,
     inputTokens: result.usage.inputTokens,
-    end: result.stop.kind === "limit" ? `limit ${result.stop.which}` : result.stop.kind,
+    end: result.stop.kind === "limit" ? `limit ${result.stop.which}` : result.stop.kind === "failed" ? `failed ${result.stop.failure.kind}` : result.stop.kind,
     answered: result.stop.kind === "answered",
+    answeredAny: result.stop.kind === "answered" || (result.atLimit?.tries.some((t) => t.outcome === "answered") ?? false),
   };
 }

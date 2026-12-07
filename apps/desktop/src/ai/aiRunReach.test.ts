@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAT_TOOL_NAMES } from "@plainva/ui/ai";
+import { CHAT_TOOL_NAMES, THREAD_REPLY_LIMITS } from "@plainva/ui/ai";
 import { HABITS, measure } from "./aiRunReachHarness";
 
 /**
@@ -34,4 +34,33 @@ describe("a broad question over the vault, within the run's limits", () => {
     const oneByOne = CHAT_TOOL_NAMES.filter((name) => name !== "read_notes");
     for (const habit of HABITS) expect((await measure(500, habit, oneByOne)).end, habit.name).toMatch(/^limit /);
   });
+
+  it("keeps the thread reply's own limits, which the orchestrator's tests hold with read_notes (review ai-run-limit-3, F7)", () => {
+    expect(THREAD_REPLY_LIMITS).toEqual({ maxSteps: 6, maxToolCalls: 8, maxOutputTokens: 4_000 });
+  });
+});
+
+/**
+ * A model on this device with a stated window (review ai-run-limit-3, H1): a read never ends the run at the window where
+ * reading one note at a time lets it answer. read_notes returns no more than the window still holds.
+ */
+describe("a broad question within a stated window", () => {
+  const oneByOne = CHAT_TOOL_NAMES.filter((name) => name !== "read_notes");
+  const cases: { window: number; long: boolean }[] = [
+    { window: 16_384, long: false },
+    { window: 32_768, long: false },
+    { window: 65_536, long: false },
+    { window: 32_768, long: true },
+    { window: 65_536, long: true },
+  ];
+  for (const { window, long } of cases) {
+    it(`answers wherever one note at a time answers: window ${window}, ${long ? "notes of 3 to 30 KB" : "notes of 0.5 to 5 KB"}`, async () => {
+      for (const habit of HABITS) {
+        const main = await measure(500, habit, oneByOne, { window, long });
+        const head = await measure(500, habit, CHAT_TOOL_NAMES, { window, long });
+        if (main.answeredAny) expect(head.answeredAny, `${habit.name}: main ${main.end}, here ${head.end}`).toBe(true);
+        if (head.end === "failed window_too_small") expect(main.end, habit.name).toBe("failed window_too_small");
+      }
+    });
+  }
 });
