@@ -15,7 +15,7 @@ import { noteBodyOf } from "@plainva/core";
 export const EXCERPT_READ_CHARS = 4000;
 export const EXCERPT_CHARS = 240;
 
-const HEADING = /^(#{1,6})[ \t]+(.*)$/;
+const HEADING = /^(#{1,6})[ \t](.*)$/;
 
 export function dailyNoteExcerpt(text: string, journalHeading: string): string {
   // The properties block through the one reader of it (frontmatterDefinition.test.ts), then only the start.
