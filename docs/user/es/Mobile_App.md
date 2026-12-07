@@ -1,6 +1,6 @@
 # La aplicación móvil
 
-Última actualización: 2026-12-01
+Última actualización: 2026-12-07
 
 Plainva también está disponible como aplicación para Android e iOS. Funciona sobre los mismos archivos Markdown, el mismo formato **OKF** y el mismo motor de sincronización que la aplicación de escritorio — tu bóveda se mantiene idéntica en ambos mundos.
 
@@ -31,7 +31,7 @@ Es una versión temprana: guarda una copia de seguridad de tu vault y cuéntame 
 
 Las notas se abren **renderizadas y de solo lectura** (una nota recién creada se abre enseguida en la **Vista de edición**); el lápiz de arriba a la derecha cambia al modo de edición (con una barra de herramientas sobre el teclado: formato, listas, enlace interno, comandos de barra oblicua, insertar foto). Las inclusiones En el extremo derecho de la barra de herramientas, **Ocultar teclado** guarda el teclado sin salir de la edición; el mismo botón, ahora **Mostrar teclado**, lo devuelve donde estabas. Si el cursor está en una lista o lista de casillas, aparecen **Reducir sangría** y **Aumentar sangría** justo después de **+**. `![[Nota]]` aparecen como tarjetas de vista previa que se pueden tocar.
 
-Mantén pulsada una palabra para seleccionar texto. La barra de selección ofrece **Copiar** y **Seleccionar todo**, también para copiar el texto completo de una nota larga. No se copian las propiedades YAML ocultas ni los marcadores de formato Markdown. **Editar** permite escribir en el pasaje seleccionado si tienes permiso para editar la nota.
+Mantén pulsada una palabra para seleccionar texto. La barra de selección en el borde inferior de la pantalla ofrece **Copiar** y **Seleccionar todo**, también para copiar el texto completo de una nota larga. No se copian las propiedades YAML ocultas ni los marcadores de formato Markdown. **Editar** permite escribir en el pasaje seleccionado si tienes permiso para editar la nota.
 
 **La paleta de comandos** es el campo de búsqueda: toca la lupa y escribe `>`; en lugar de notas aparecen comandos, entre ellos la importación, una copia de seguridad, la reconstrucción del índice y los comentarios abiertos. Desde una nota abierta, el menú **⋮** tiene **Comandos**; la paleta muestra entonces también lo que actúa sobre esa nota: renombrar, historial de versiones, código Markdown, plantillas y el envío por correo.
 
@@ -236,7 +236,7 @@ Los snapshots (historial de versiones), un diario de borradores (tras un fallo, 
 
 Comparte texto, enlaces, imágenes o archivos con Plainva desde otra app. Plainva guarda primero una copia local privada. Abre Plainva, revisa el contenido compartido, elige un vault y una carpeta y confirma la importación. Importar más tarde, cerrar la hoja, bloquear el vault o reiniciar la app conserva el contenido pendiente. Al reintentar una importación iniciada se mantiene su destino original. Si la transferencia de origen está incompleta, vuelve a compartirla; descarta su entrada pendiente cuando ya no la necesites.
 
-Límites por transferencia: 10 archivos, 25 MiB por archivo, 50 MiB en total y 512 KiB de texto incluido el asunto. La cola admite hasta 20 transferencias pendientes y reserva espacio dentro de un presupuesto de adjuntos de 200 MiB. La copia temporal solo se elimina tras escribir y comprobar la nota y los adjuntos, o al descartar expresamente la entrada. Descartar no elimina archivos ya importados al vault. En Android, mantén pulsado el icono de la app para **Nueva nota** y **Hoy**. En escritorio, usa las acciones existentes de pegar e importar archivos.
+Límites por transferencia: 10 archivos, 25 MiB por archivo, 50 MiB en total y 512 KiB de texto incluido el asunto. La cola admite hasta 20 transferencias pendientes y reserva espacio dentro de un presupuesto de adjuntos de 200 MiB. La copia temporal solo se elimina tras escribir y comprobar la nota y los adjuntos, o al descartar expresamente la entrada. Descartar no elimina archivos ya importados al vault. En Android, mantén pulsado el icono de la app para **Nueva nota** y **Nota diaria**. En escritorio, usa las acciones existentes de pegar e importar archivos.
 
 ## Carpetas, fotos y calendario
 
@@ -314,7 +314,7 @@ El icono seleccionado mantiene su separación del borde en la barra compacta. La
 
 ## Espacio de lectura e imágenes
 
-En **Editor y notas** puedes desactivar **Ocultar las barras al desplazarse**. De forma predeterminada, la cabecera y el lápiz se ocultan al bajar. Vuelven al subir, al principio de la nota, al seleccionar texto, abrir un control o el teclado, o mostrar un aviso de conflicto. El área desplazable mantiene su tamaño y se respeta la preferencia de movimiento. La barra de la tableta sigue visible; en el escritorio puedes usar el modo de concentración. El ajuste también se aplica a la barra de navegación y a **+** en las listas. Mientras escribes con el teclado visible, la cabecera deja sitio al texto; deslizar hacia abajo en el texto o **Ocultar teclado** la devuelve.
+En **Editor y notas** puedes desactivar **Ocultar las barras al desplazarse**. De forma predeterminada, la cabecera y el lápiz se ocultan al bajar. Vuelven al subir, al principio de la nota, al abrir un control o el teclado, o al mostrar un aviso de conflicto; mientras hay texto seleccionado, la cabecera vuelve y el lápiz deja sitio a la barra de selección. El área desplazable mantiene su tamaño y se respeta la preferencia de movimiento. La barra de la tableta sigue visible; en el escritorio puedes usar el modo de concentración. El ajuste también se aplica a la barra de navegación y a **+** en las listas. Mientras escribes con el teclado visible, la cabecera deja sitio al texto; deslizar hacia abajo en el texto o **Ocultar teclado** la devuelve.
 
 La **Corrección ortográfica**, en la misma área, está desactivada de forma predeterminada. Activada, tu teclado y tu sistema revisan con sus propios idiomas las notas, celdas de tabla, correos, comentarios, entradas del diario y tareas; el código, las claves y las contraseñas, nunca. El ajuste pertenece a este dispositivo.
 

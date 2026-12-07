@@ -8,7 +8,7 @@ interface TargetIO {
 /** Absence is distinct from an unreadable target. Bounded concurrency avoids a
  * filesystem storm for a long bookmark list; nothing is deleted by this read. */
 export function useBookmarkTargets(io: TargetIO | null, entries: BookmarkEntry[], revision: unknown = null) {
-  const [result, setResult] = useState<{ io: TargetIO; entries: BookmarkEntry[]; values: Map<string, boolean> } | null>(null);
+  const [result, setResult] = useState<{ io: TargetIO; values: Map<string, boolean> } | null>(null);
   useEffect(() => {
     let alive = true;
     if (io) void (async () => {
@@ -20,9 +20,12 @@ export function useBookmarkTargets(io: TargetIO | null, entries: BookmarkEntry[]
           values.set(bookmarkKey(entry), exists && (!info || info.isDirectory === (entry.type === "folder")));
         } catch { /* Indeterminate targets stay visible without a false missing label. */ }
       }));
-      if (alive) setResult({ io, entries, values });
+      if (alive) setResult({ io, values });
     })();
     return () => { alive = false; };
   }, [io, entries, revision]);
-  return result?.io === io && result?.entries === entries ? result.values : new Map<string, boolean>();
+  // While a changed list is read again, a bookmark keeps what the last reading of the same vault found (review
+  // home-bookmark-chips-1, WebKit): removing one bookmark emptied the map, and a dead one beside it was drawn alive —
+  // its tap and context menu took it for a live target until the reading came back. Another vault starts empty.
+  return result?.io === io ? result.values : new Map<string, boolean>();
 }

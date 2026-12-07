@@ -77,7 +77,7 @@ export function RecentScreen({
     };
   }, [vault, bump]);
 
-  const { press, basePress, setSheet, swipeFor, sheetLayer } = useFileRowSheet({
+  const { pressFor, setSheet, swipeFor, sheetLayer } = useFileRowSheet({
     vault,
     bump,
     onOpenNote,
@@ -93,7 +93,7 @@ export function RecentScreen({
 
   const row = (entry: RecentListEntry) => {
     const kind = fileRowKind(entry.path);
-    const hold = kind === "base" ? basePress : press;
+    const hold = pressFor(kind);
     const target = { path: entry.path, title: entry.title };
     const subtitle = [folderOf(entry.path), entry.at ? recentTimeLabel(entry.at, i18n.language) : null].filter(Boolean).join(" · ");
     return (
@@ -108,7 +108,7 @@ export function RecentScreen({
           }}
           onContextMenu={(e) => {
             e.preventDefault();
-            setSheet({ ...target, isBase: kind === "base" });
+            setSheet({ ...target, isBase: kind === "base", isFile: kind === "file" });
           }}
           onPointerCancel={hold.clear}
           onPointerDown={() => hold.start(target)}

@@ -47,6 +47,7 @@ export interface SystemPromptInput {
 const TOOL_LINES: Record<string, string> = {
   search_vault: "search_vault finds notes",
   read_note: "read_note reads a note or one of its sections",
+  read_notes: "read_notes reads several whole notes in one call (prefer it to one read_note per note)",
   get_outline: "get_outline lists a note's sections and properties",
   get_tasks: "get_tasks lists tasks",
   query_base: "query_base reads a database",

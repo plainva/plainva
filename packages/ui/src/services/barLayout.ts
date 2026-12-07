@@ -20,11 +20,11 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
-  Sun,
   Waypoints,
   type LucideIcon,
 } from "lucide-react";
 import { getPlatformServices } from "../platform/services";
+import { DAILY_NOTE_ICON, TODAY_ICON } from "../lib/dayIcons";
 import {
   resolveAreaOrder,
   sanitizeAreaOrder,
@@ -132,7 +132,7 @@ export const BAR_DEFS: BarDef[] = [
       { id: "open", labelKey: "editor.openFile", icon: Search },
       { id: "palette", labelKey: "palette.title", icon: Command },
       { id: "ai", labelKey: "ai.ask", icon: Sparkles },
-      { id: "today", labelKey: "today.open", icon: Sun },
+      { id: "today", labelKey: "today.open", icon: TODAY_ICON },
       { id: "journal", labelKey: "journal.open", icon: NotebookText },
       { id: "tasks", labelKey: "tasks.openTasks", icon: ListChecks },
       // ONE source for this glyph: the rail used to render CalendarDays here
@@ -144,7 +144,7 @@ export const BAR_DEFS: BarDef[] = [
       { id: "comments", labelKey: "comments.commentOverview", icon: MessageSquare },
       { id: "newFolder", labelKey: "sidebar.newFolder", icon: FolderPlus },
       { id: "newBase", labelKey: "sidebar.newBase", icon: Database },
-      { id: "daily", labelKey: "sidebar.newDaily", icon: Sun },
+      { id: "daily", labelKey: "sidebar.newDaily", icon: DAILY_NOTE_ICON },
     ],
   },
   {
@@ -194,7 +194,7 @@ export const BAR_DEFS: BarDef[] = [
     spec: { known: MOBILE_BAR_IDS, alwaysVisible: ["notes"], minVisible: 2, maxVisible: 4, defaultVisibleCount: 4 },
     areas: [
       { id: "notes", labelKey: "mobile.tabHome", icon: Home },
-      { id: "today", labelKey: "mobile.tabToday", icon: Sun },
+      { id: "today", labelKey: "mobile.tabToday", icon: TODAY_ICON },
       { id: "tasks", labelKey: "tasks.title", icon: ListChecks },
       { id: "calendar", labelKey: "mobile.tabCalendar", icon: CalendarDays },
       { id: "journal", labelKey: "journal.title", icon: NotebookText },

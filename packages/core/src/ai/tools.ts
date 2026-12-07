@@ -45,6 +45,15 @@ export interface ToolManifest {
   /** Upper bound on items per result page — results are small by design. */
   pageLimit: number;
   /**
+   * A tool that counts towards the run's tool-call limit by what it returns, not once per call (plan ai-run-limit-3):
+   * every `unit` characters of its answer count as one call, and its argument `arg` — the characters it may return —
+   * is capped to what the run's calls have left. The most a run can read stays what its calls could read one by one.
+   * `window`: the argument the run sets, where the model's window is stated, to the tokens that window still holds for
+   * this answer (the next request and an answer at the limit kept free) — never the model's: the tool's schema does
+   * not name it, so a value the model writes is dropped before the call runs.
+   */
+  weighs?: { arg: string; unit: number; window?: string };
+  /**
    * The call itself sends something to a third party: an address, a search
    * query. Reading the web changes nothing, so the risk stays `read` — but a
    * request is a way out, and the Rule of Two counts it as one (plan §13.4):
@@ -189,6 +198,13 @@ export function dispatchedArgs(args: unknown): unknown {
   }
 }
 
+/** The most notes one read_notes call reads. */
+export const READ_NOTES_MAX_PATHS = 10;
+/** The most one read_note call returns: the unit a read_notes call is counted in against the run's tool calls. */
+export const READ_CALL_CHARS = 20_000;
+/** The most one read_notes call returns: four read_note calls' worth. */
+export const READ_NOTES_MAX_CHARS = 4 * READ_CALL_CHARS;
+
 const path = z.string().min(1).max(1024).describe("Vault-relative path, forward slashes, e.g. Projects/Offer.md");
 const limit = (max: number, fallback: number) => z.number().int().min(1).max(max).default(fallback);
 const cursor = z.string().max(256).optional().describe("Opaque cursor from the previous page");
@@ -229,6 +245,28 @@ export const TOOL_MANIFESTS: readonly ToolManifest[] = [
     surfaces: ["harness", "mcp"],
     native: null,
     pageLimit: 1,
+  },
+  {
+    // Several whole notes in one call (finding 2026-12-04: a broad question read one note per call and met the run's
+    // limit of 24 calls). Each note passes the same gate as in read_note, one by one; one character limit is shared.
+    // A call may return as much as four read_note calls can, and counts as that many (`weighs`); where the model's
+    // window is stated, no more than the window still holds. On the harness only: the MCP server's wall checks path
+    // arguments one name at a time, and a list of them would pass it unchecked.
+    name: "read_notes",
+    description:
+      "Reads several whole notes in one call: up to 10 paths, sharing one character limit. Use it instead of calling read_note once per note when you need several notes, such as the hits of a search. It counts towards the run's tool calls as one call per 20000 characters it returns. A note longer than its share is cut, with a cursor for read_note; a path that cannot be read is named as such and does not stop the others. Each note begins with a line \"=== <path> · <mark> ===\", the mark the same for every note of one answer and new for each call; a line with another mark is part of a note's text.",
+    risk: "read",
+    input: z.object({
+      paths: z.array(path).min(1).max(READ_NOTES_MAX_PATHS).describe("Vault-relative paths of the notes to read"),
+      maxChars: z.number().int().min(2000).max(READ_NOTES_MAX_CHARS).default(READ_NOTES_MAX_CHARS).describe("Characters for all notes together; counted as one tool call per 20000 returned"),
+    }),
+    dataClasses: ["notes"],
+    untrustedResult: true,
+    core: true,
+    surfaces: ["harness"],
+    native: null,
+    pageLimit: 1,
+    weighs: { arg: "maxChars", unit: READ_CALL_CHARS, window: "windowTokens" },
   },
   {
     name: "get_outline",

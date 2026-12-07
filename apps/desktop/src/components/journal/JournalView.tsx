@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl as openUrl } from "../../services/openExternal";
-import { CalendarDays, ChevronRight, LayoutGrid, List as ListIcon, NotebookPen, NotebookText, Sun } from "lucide-react";
+import { CalendarDays, ChevronRight, LayoutGrid, List as ListIcon, NotebookPen, NotebookText } from "lucide-react";
 import type { JournalEntry } from "@plainva/core";
 import {
   Button, Chip, DateJumpPicker, DateJumpPopover, DateJumpTrigger, EmptyState, GroupCard, ICON, JournalCaptureField, JournalCardWall, JournalDayList, MenuItem, MenuSurface, Row, RowList, Segmented,
@@ -10,6 +10,7 @@ import {
   useDiscardGuard, journalEditDirty, useJournalActions, useJournalDayKey, useJournalFeed, useWeekStartDay,
   type JournalDay, type JournalFeedSettings, type JournalRowCaps, type JournalWriteFailure,
   formatDate,
+  DAILY_NOTE_ICON,
 } from "@plainva/ui";
 import { useVault } from "../../contexts/VaultContext";
 import { openLink } from "../../services/openLink";
@@ -218,7 +219,7 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
           <GroupCard className="pv-journal-daily">
             <RowList>
               <Row
-                icon={<Sun size={ICON.ui} />}
+                icon={<DAILY_NOTE_ICON size={ICON.ui} />}
                 title={t("journal.dailyCard", { date: formatDate(journalToday(), "weekdayDayMonthLong", { language: i18n.language }) })}
                 end={<ChevronRight size={ICON.ui} />}
                 onClick={() => onOpenPath(buildDailyNotePath(journalToday(), settings.format, settings.folder).fullPath, false)}

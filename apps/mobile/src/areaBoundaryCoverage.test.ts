@@ -121,8 +121,8 @@ describe("every surface of the phone is an area of its own", () => {
 
   it("only a surface that appears on its own fails quietly, and every such surface does", () => {
     const QUIET: Record<string, string> = {
-      "editor:selectionToolbar": "appears with every text selection while editing",
       "editor:readSelectionBar": "appears with every text selection while reading",
+      "editor:textSelectionBar": "appears with every text selection while a plain text file is edited, with the AI on",
       "shell:shareInbox": "a banner that appears when something is shared to the app",
       "shell:indexNotice": "a banner that appears while the first index is built",
       "host:ai": "the AI's host, mounted on its own once the AI was asked for; it draws nothing",
@@ -133,7 +133,7 @@ describe("every surface of the phone is an area of its own", () => {
     }
     expect([...found].sort()).toEqual(Object.keys(QUIET).sort());
     const host = read(`${SRC}/EditorHost.tsx`);
-    for (const tag of ["SelectionToolbar", "SelectionToolbarSurface"]) {
+    for (const tag of ["ReaderSelectionDock"]) {
       expect(host).toMatch(new RegExp(`size="quiet"><${tag}\\b`));
     }
   });

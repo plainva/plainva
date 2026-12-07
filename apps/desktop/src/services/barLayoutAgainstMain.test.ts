@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
 import * as head from "@plainva/ui";
-import * as main from "./barLayoutMain.reference";
+import * as main from "./__fixtures__/barLayoutMain.reference";
 
 /**
  * The rail across devices and versions, measured against main (c5 review, round 3, rule 2). What this device last

@@ -9,6 +9,7 @@ export * from "./answerBlocks";
 export * from "./AiAnswer";
 export * from "./vaultTools";
 export * from "./transcript";
+export * from "./limitDiagnostic";
 export * from "./AiConversation";
 export * from "./aiStores";
 export * from "./aiVaultHost";

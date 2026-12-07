@@ -1,6 +1,6 @@
 # KI-Assistent (Beta)
 
-Stand: 2026-11-27
+Stand: 2026-12-06
 
 Plainva kann Fragen zu Deinen Notizen mit einem KI-Modell Deiner Wahl beantworten. Es liest Deinen Vault, nennt die Notizen, auf die es sich stützt, öffnet Notizen und Ansichten für Dich und schlägt Änderungen vor — als Vorschläge an einer Notiz, als Entwürfe für Neues oder als Plan, den Du bestätigst. Eine Notiz ändert es nur selbst, wo Du es erlaubst (**Direkt übernehmen**). Der Assistent ist **experimentell** und aus, bis Du ihn einschaltest, auf jedem Gerät für sich.
 
@@ -118,7 +118,7 @@ Mit **Kurzfassungen mit dem lokalen Modell** (unter **Einstellungen → KI**, in
 Markiere Text in einer Notiz, und die KI arbeitet nur mit dieser Stelle.
 
 - **Desktop:** beim Bearbeiten bietet **KI** in der Auswahlleiste **Als Vorschlag** — **Umschreiben**, **Kürzen**, **Übersetzen …**, **Aufgaben daraus** — und **Im Gespräch fragen** — **Erklären** und **Frage zur Auswahl …** (**Strg+J**, ⌘J unter macOS).
-- **Telefon:** **KI** in der Leiste über einer Auswahl — beim Lesen wie beim Bearbeiten — öffnet das KI-Blatt.
+- **Telefon:** solange Text markiert ist, öffnet **KI** in der Leiste am unteren Rand — beim Schreiben die Bearbeitungsleiste, beim Lesen die Leseleiste — das KI-Blatt.
 - **In jedem Gespräch:** solange in der offenen Notiz Text markiert ist, bietet die Zeile **Mit der Auswahl** über der Eingabe dieselben Aktionen, außer **Frage zur Auswahl …** — das schreibst Du ins Feld.
 
 Eine Vorschlags-Aktion sendet die markierte Stelle mit Name und Pfad ihrer Notiz — nicht den Rest der Notiz, keine angehefteten Notizen, kein Gedächtnis, keine Werkzeuge — und fragt mit derselben Übersicht wie eine Frage. Die Antwort kommt als Vorschlagsrunde in die Notiz, wie die eines Menschen: unter **Vorschläge** übernimmst oder lehnst Du jede Änderung einzeln oder die ganze Runde ab, und vorher ändert sich nichts in der Notiz. Die Autorzeile der Runde lautet **Plainva KI · ⟨Modell⟩**, damit sichtbar bleibt, welche Stelle eine KI geschrieben hat. **Aufgaben daraus** fügt die Aufgaben unter der Stelle ein, statt sie zu ersetzen. Jede Aktion behält ihr Gespräch im Verlauf.

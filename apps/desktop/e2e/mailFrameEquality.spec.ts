@@ -30,6 +30,13 @@ import { CONDITIONS, EXTRA, M, NEUTRAL, ORD, ORDINARY_ROUND11, ORDINARY_ROUND12,
 const TALL_PICTURE = "iVBORw0KGgoAAAANSUhEUgAAAZAAAAGQCAIAAAAP3aGbAAAD40lEQVR42u3UMQ0AAAjAsPk3DSo4SJpUwY41BfCCBIBhARgWYFgAhgVgWIBhARgWgGEBhgVgWACGBRgWgGEBGBZgWACGBWBYgGEBGBaAYQGGBWBYAIYFGBaAYQEYFmBYAIYFGJYEgGEBGBZgWACGBWBYgGEBGBaAYQGGBWBYAIYFGBaAYQEYFmBYAIYFYFiAYQEYFoBhAYYFYFgAhgUYFoBhARgWYFgAhgUYFoBhARgWYFgAhgVgWIBhARgWgGEBhgVgWACGBRgWgGEBGBZgWACGBWBYgGEBGBaAYQGGBWBYAIYFGBaAYQEYFmBYAIYFGBaAYQEYFmBYAIYFYFiAYQEYFoBhAYYFYFgAhgUYFoBhARgWYFgAhgVgWIBhARgWgGEBhgVgWACGBRgWgGEBGBZgWACGBRgWgGEBGBZgWACGBWBYgGEBGBaAYQGGBWBYAIYFGBaAYQEYFmBYAIYFYFiAYQEYFoBhAYYFYFgAhgUYFoBhARgWYFgAhgUYFoBhARgWYFgAhgVgWIBhARgWgGEBhgVgWACGBRgWgGEBGBZgWACGBWBYgGEBGBaAYQGGBWBYAIYFGBaAYQEYFmBYAIYFGBaAYQEYFmBYAIYFYFiAYQEYFoBhAYYFYFgAhgUYFoBhARgWYFgAhgVgWIBhARgWgGEBhgVgWACGBRgWgGEBGBZgWACGBRgWgGEBGBZgWACGBWBYgGEBGBaAYQGGBWBYAIYFGBaAYQEYFmBYAIYFYFiAYQEYFoBhAYYFYFgAhgUYFoBhAUgAGBaAYQGGBWBYAIYFGBaAYQEYFmBYAIYFYFiAYQEYFoBhAYYFYFgAhgUYFoBhARgWYFgAhgVgWIBhARgWgGEBhgVgWAASAIYFYFiAYQEYFoBhAYYFYFgAhgUYFoBhARgWYFgAhgVgWIBhARgWgGEBhgVgWACGBRgWgGEBGBZgWACGBWBYgGEBGBZgWBIAhgVgWIBhARgWgGEBhgVgWACGBRgWgGEBGBZgWACGBWBYgGEBGBaAYQGGBWBYAIYFGBaAYQEYFmBYAIYFYFiAYQEYFmBYAIYFYFiAYQEYFoBhAYYFYFgAhgUYFoBhARgWYFgAhgVgWIBhARgWgGEBhgVgWACGBRgWgGEBGBZgWACGBWBYgGEBGBZgWACGBWBYgGEBGBaAYQGGBWBYAIYFGBaAYQEYFmBYAIYFYFiAYQEYFoBhAYYFYFgAhgUYFoBhARgWYFgAhgVgWIBhARgWYFgAhgVgWIBhARgWgGEBhgVgWACGBRgWgGEBGBZgWACGBWBYgGEBGBaAYQGGBWBYAIYFGBaAYQEYFmBYAKcWwDKzcxmh0qoAAAAASUVORK5CYII=";
 /** The address the gate answers with it; nothing else from the network loads. */
 const PICTURE_HOST = "https://img.example";
+/**
+ * Whether a mail asks for a picture from the network: an `img` whose address, read as a URL, lives on PICTURE_HOST.
+ * Decided on the parsed address, not on the text of the mail (code scanning 282): "img.example" inside a path, a
+ * query or another host's name is no picture from there.
+ */
+const asksForNetworkPicture = (html: string): boolean =>
+  Array.from(html.matchAll(/<img\b[^>]*\bsrc="([^"]*)"/g), (m) => m[1]).some((src) => URL.canParse(src) && new URL(src).origin === new URL(PICTURE_HOST).origin);
 
 async function loadProbe(page: Page) {
   await page.route("**/__mail_frames", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body><script type="module">
@@ -479,6 +486,7 @@ test("pictures from the network: the assistant reads only what the reader shows 
   await loadProbe(page);
   const wrong: string[] = [];
   let takenAway = 0;
+  const waitedForPictures = new Set<string>();
   for (const entry of PICTURES) {
     for (const width of [343, 760, 1200]) {
       await page.evaluate((w) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.readerWidth(w), width);
@@ -487,7 +495,8 @@ test("pictures from the network: the assistant reads only what the reader shows 
       for (const pictures of [false, true]) {
         const open = await page.evaluate(([h, w, p]) => (window as unknown as MailFrameProbeWindow).mailFrameProbe.open(h, w, undefined, p), [entry.html, width, pictures] as const);
         // The judge sees what the person sees only once the picture is there: with pictures, every one has loaded.
-        if (pictures && entry.html.includes(PICTURE_HOST)) {
+        if (pictures && asksForNetworkPicture(entry.html)) {
+          waitedForPictures.add(entry.name);
           const loaded = await page.evaluate(() => Array.from((document.getElementById("pv-marked-frame") as HTMLIFrameElement).contentDocument!.images).every((image) => image.complete && image.naturalWidth > 0));
           expect(loaded, `${entry.name} at ${width} px: the picture from the network loaded in the reader`).toBe(true);
         }
@@ -510,6 +519,8 @@ test("pictures from the network: the assistant reads only what the reader shows 
   }
   await page.evaluate(() => (window as unknown as MailFrameProbeWindow).mailFrameProbe.marked.close());
   test.info().annotations.push({ type: "visible words taken away", description: String(takenAway) });
+  // Every mail with a picture from the network waited for it; the one without (the long mail) did not.
+  expect(PICTURES.filter((entry) => !waitedForPictures.has(entry.name)).map((entry) => entry.name)).toEqual(["a long mail: a faint box over a word far down"]);
   expect(wrong).toEqual([]);
 });
 

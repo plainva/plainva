@@ -64,11 +64,12 @@ function answer(opts: { text?: string; calls?: Call[] }): EgressChunk[] {
 const executor: ToolExecutor = {
   async execute(_tool, args) {
     const query = (args as { query?: string }).query;
+    if (query === "big") return { content: "y".repeat(60_000) };
     return query === "broken" ? { content: "The index could not be read.", isError: true } : { content: `Found nothing for ${query}.` };
   },
 };
 
-async function mounted(script: EgressChunk[][]) {
+async function mounted(script: EgressChunk[][], window?: number) {
   const saved = new Map<string, ConversationRecord>();
   let ledger: LedgerEntry[] = [];
   const policyOf = async (path: string) => effectivePolicy(path, notePolicyFrom({}), []);
@@ -102,7 +103,7 @@ async function mounted(script: EgressChunk[][]) {
     async removeEndpoint() {},
   };
   let ids = 0;
-  let stored: unknown = { ...DEFAULT_AI_APP_SETTINGS, enabled: true, providers: ["anthropic"], profiles: { balanced: { providerId: "anthropic", model: "m-1" } } };
+  let stored: unknown = { ...DEFAULT_AI_APP_SETTINGS, enabled: true, providers: ["anthropic"], profiles: { balanced: { providerId: "anthropic", model: "m-1", ...(window ? { contextTokens: window } : {}) } } };
   const session = new AiSession({
     egress,
     loadSettings: async () => stored,
@@ -145,7 +146,9 @@ describe("a conversation at its limit", () => {
     expect(sent).toHaveLength(2);
     const text = container.textContent ?? "";
     expect(text).toContain("Three things are open. I could not look at q24 and q25.");
-    expect(text).toContain(i18n.t("ai.stopped.limit"));
+    // Under an answer at the limit: the answer rests on what was read, not "no answer".
+    expect(text).toContain(i18n.t("ai.stopped.limitAnswered"));
+    expect(text).not.toContain(i18n.t("ai.stopped.limit"));
     const failed = i18n.t("ai.toolFailed", { tool: i18n.t("ai.tool.search_vault") });
     expect(text.split(failed).length - 1).toBe(1);
     expect(session.getState().notice?.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
@@ -157,13 +160,15 @@ describe("a conversation at its limit", () => {
 
   it("without an answer at the limit, offers nothing to do with one", async () => {
     const calls: Call[] = Array.from({ length: 26 }, (_, i) => ({ id: `c${i}`, name: "search_vault", args: { query: `q${i}` } }));
-    // The last request fails: the run ends at its limit as it did before, with no answer.
-    const { session, container, sent } = await mounted([answer({ calls }), [{ type: "httpError", status: 500, body: "{}" } as EgressChunk]]);
+    // Both requests at the limit fail: the run ends at its limit with no answer.
+    const failed = [{ type: "httpError", status: 500, body: "{}" } as EgressChunk];
+    const { session, container, sent } = await mounted([answer({ calls }), failed, failed]);
     await act(async () => void (await session.send("What is open for me?")));
     await settle();
-    expect(sent).toHaveLength(2);
+    expect(sent).toHaveLength(3);
     expect(session.getState().notice?.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
     expect(container.textContent ?? "").toContain(i18n.t("ai.stopped.limit"));
+    expect(container.textContent ?? "").not.toContain(i18n.t("ai.stopped.limitAnswered"));
     expect(container.querySelector('[data-testid="ai-copy"]')).toBeNull();
     expect(container.querySelector('[data-testid="ai-learn-open"]')).toBeNull();
     expect(container.querySelector('[data-testid="ai-run-more"]')).toBeNull();
@@ -219,5 +224,20 @@ describe("a turn sent again in place after a run at its limit (B7)", () => {
     expect(runAnswered(record, limited)).toBe(false);
     // Alone, the same run at its limit with that last turn answered.
     expect(runAnswered({ ...record, runs: [limited] } as ConversationRecord, limited)).toBe(true);
+  });
+});
+
+describe("a conversation at a stated window (review ai-run-limit-3, 0.9.2)", () => {
+  // The model's window as stated in its profile: 8 192 tokens. One search returns 60 000 characters.
+  it("ends as main does where a result carries the next request over the window: no answer from what fits, the window said", async () => {
+    const { session, container, sent } = await mounted([answer({ calls: [{ id: "c1", name: "search_vault", args: { query: "big" } }] }), answer({ text: "From what fits." })], 8192);
+    await act(async () => void (await session.send("What is open for me?")));
+    await settle();
+    // One request went out: no request at the window, nothing fitted to it.
+    expect(sent).toHaveLength(1);
+    expect(session.getState().notice?.stop).toMatchObject({ kind: "failed", failure: { kind: "window_too_small", window: 8192 } });
+    const text = container.textContent ?? "";
+    expect(text).not.toContain("From what fits.");
+    expect(text).not.toContain(i18n.t("ai.stopped.limitAnswered"));
   });
 });
