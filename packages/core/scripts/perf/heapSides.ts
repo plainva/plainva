@@ -161,7 +161,9 @@ export function runSide(sides: Sides, side: Side, file: string, heap: number, sh
   // `HEAP_TRACE=1`: every child of the ladder, for a diagnosis (which side under which heap failed how, and how long
   // it took): on stderr, beside the check's own lines.
   if (process.env.HEAP_TRACE) {
-    const last = (run.stderr ?? "").split("\n").map((line) => line.trim()).filter(Boolean).filter((line) => /fatal|error|failed|limit|mark-compact|scavenge/i.test(line)).slice(-2).join(" | ").slice(0, 300);
+    // V8's reason (`FATAL ERROR: …`) and its last two collections (`<--- Last few GCs --->`), not the native stack.
+    const lines = (run.stderr ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+    const last = [...lines.filter((line) => /mark-compact|scavenge|mark-sweep/i.test(line)).slice(-2), ...lines.filter((line) => /^FATAL ERROR|^# Fatal|out of memory:/i.test(line)).slice(-1)].join(" | ").slice(0, 600);
     console.error(`trace    ${path.basename(file)} ${reader} ${side} ${heap} MB seed ${seed}: ${result.ok ? `ok ${result.ms} ms` : `FAIL ${result.why}`} after ${Math.round(performance.now() - started)} ms${last ? `; ${last}` : ""}`);
   }
   return result;
