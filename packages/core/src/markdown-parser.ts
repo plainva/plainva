@@ -346,7 +346,8 @@ export function parseMarkdownAst(
     : markdownParser;
   // With the links of a table over the budget, read row by row (`readRowLinks`): the index and a rename read them.
   const tree = parsedInText((text) => processor.parse(text), markdown, options.reading ?? NOTE_READING, true, options.definitionsElsewhere === true);
-  const transformedTree = options.preserveObsidianSyntax ? processor.runSync(tree) : tree;
+  // The source goes with the tree: a text split behind a callout's marker is placed by it (`remark-obsidian-preserve.ts`).
+  const transformedTree = options.preserveObsidianSyntax ? processor.runSync(tree, markdown) : tree;
 
   return markdownAstSchema.parse(transformedTree);
 }

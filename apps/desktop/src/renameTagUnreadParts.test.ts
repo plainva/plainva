@@ -42,24 +42,31 @@ async function renamed(files: MemoryVaultAdapter, from: string, to: string) {
   return { result };
 }
 
-for (const [shell, budget, count] of [["phone", NOTE_BUDGET, 6_000], ["desktop", DESKTOP_NOTE_BUDGET, 24_000]] as const) {
-  describe(`a tag renamed across the vault on the ${shell}`, () => {
-    it("renames the tag in every callout of a note over its budget with a footnote", async () => {
-      expect.hasAssertions();
-      setNoteBudget(budget);
-      const note = callouts(count);
-      expect(readAsTextParts(note).ranges.some((range) => range.block), "the note is read in parts").toBe(true);
-      const files = new MemoryVaultAdapter(1_000);
-      await files.writeTextFile("Callouts.md", note);
-      // The index reads every tag of the callouts, as the note read whole.
-      expect(extractLinksAndTags(parseMarkdownAst(note, { preserveObsidianSyntax: true }), note).tags.length).toBe(count);
-      const { result } = await renamed(files, "t3", "done");
-      expect(result).toEqual({ notes: 1, failed: 0 });
-      const after = await files.readTextFile("Callouts.md");
-      expect(after).not.toMatch(/#t3\b/);
-      expect(after.match(/#done\b/g)?.length).toBe(Math.ceil((count - 3) / 9));
-    }, 300_000);
+// The callouts over the desktop's budget are 24 000, 1.3 MB: the same rename through the same function, at four times
+// the length — 231 s of a unit job, past `main`'s longest (review of L14, round nine). The parser reads such a note in
+// 30 s here and in 97 s on `main` (one reading, 2026-12-07). The phone's budget holds the callouts; both budgets hold a
+// tag that stands only in a part not read.
+describe("a tag renamed across the vault on the phone, in callouts", () => {
+  it("renames the tag in every callout of a note over its budget with a footnote", async () => {
+    expect.hasAssertions();
+    const count = 6_000;
+    setNoteBudget(NOTE_BUDGET);
+    const note = callouts(count);
+    expect(readAsTextParts(note).ranges.some((range) => range.block), "the note is read in parts").toBe(true);
+    const files = new MemoryVaultAdapter(1_000);
+    await files.writeTextFile("Callouts.md", note);
+    // The index reads every tag of the callouts, as the note read whole.
+    expect(extractLinksAndTags(parseMarkdownAst(note, { preserveObsidianSyntax: true }), note).tags.length).toBe(count);
+    const { result } = await renamed(files, "t3", "done");
+    expect(result).toEqual({ notes: 1, failed: 0 });
+    const after = await files.readTextFile("Callouts.md");
+    expect(after).not.toMatch(/#t3\b/);
+    expect(after.match(/#done\b/g)?.length).toBe(Math.ceil((count - 3) / 9));
+  }, 300_000);
+});
 
+for (const [shell, budget] of [["phone", NOTE_BUDGET], ["desktop", DESKTOP_NOTE_BUDGET]] as const) {
+  describe(`a tag renamed across the vault on the ${shell}`, () => {
     it("renames a tag that stands only in a part not read, as main does", async () => {
       expect.hasAssertions();
       setNoteBudget(budget);

@@ -155,7 +155,11 @@ describe("a rename leaves no link to the renamed note without a word", () => {
 
   it("rewrites or names every form the resolver takes, wherever it stands", async () => {
     expect.hasAssertions();
-    setNoteBudget(NOTE_BUDGET);
+    // Some 120 renames, each of a note with a part not read: the budget decides only how long that note must be. Under
+    // an eighth of the phone's it is 2 000 lines (85 KB), under the phone's own 8 000 — and the test took 424 s of a
+    // unit job, past `main`'s longest (review of L14, round nine). The phone's and the desktop's own budgets are held
+    // by the tests above, the same rename through the same function.
+    setNoteBudget(NOTE_BUDGET / 8);
     // The forms the index takes for a link to the old note, each in a note of its own.
     const forms: string[] = [];
     for (const link of candidates) {

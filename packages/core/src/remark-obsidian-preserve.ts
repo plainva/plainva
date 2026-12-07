@@ -35,8 +35,21 @@ function* preservedTokens(text: string): Generator<{ index: number; end: number;
  * marker becomes a node the serializer writes as it stands, where a text
  * would get a backslash in front of its bracket.
  */
+/** Where the line behind the one `at` stands on begins in `text` — behind `\n`, `\r\n` or `\r` — or -1 on its last line. */
+function nextLineStart(text: string, at: number): number {
+  for (let i = at; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 0x0a) return i + 1;
+    if (code === 0x0d) return text.charCodeAt(i + 1) === 0x0a ? i + 2 : i + 1;
+  }
+  return -1;
+}
+
 export default function remarkObsidianPreserve() {
-  return (tree: any) => {
+  return (tree: any, file?: { value?: unknown }) => {
+    // The text the tree was parsed from, where the parse hands it on (`parseMarkdownAst`): the place of a split on a
+    // later line of a text is found there.
+    const source = typeof file?.value === "string" ? file.value : null;
     visit(tree, "text", (node: any, index: number | undefined, parent: any) => {
       if (typeof index !== "number" || !parent) return;
 
@@ -70,13 +83,72 @@ export default function remarkObsidianPreserve() {
         const k = breaksBefore(upTo);
         return k > 0 ? upTo - breaks[k - 1] : start.column + upTo;
       };
+      // The offset of the place `at` of the text. On the text's first line it is its start's plus `at`. A later line of
+      // a text in a quote or a list item stands in the source behind the markers and the indent the text leaves out:
+      // counted from the start, `at` stood that many characters too early, on the line before or further up (review of
+      // L14, round nine: behind `[!note]` on a lazy line of a quote in an item of a quote, a tag on the next line was
+      // placed on the line of the marker, its place was not found, and the note's budget lost it without a word). The
+      // text's line is found on the source's line as many line ends below the start, behind blanks and `>` only, as
+      // `tagPlace` (`definitionReach.ts`) finds a tag's; where it does not stand there as written — a character
+      // reference, an escape — the offset stays the start's plus `at`, as before.
+      // Linear in the text: its line starts and those of the source below the start are found once, each split's line
+      // by halving (a stretch read as text holds 100 000 markers in one text).
+      const lineBegins: number[] = [];
+      for (let i = nextLineStart(text, 0); i >= 0; i = nextLineStart(text, i)) lineBegins.push(i);
+      let sourceLines: number[] | null = null;
+      /** Where each later line of the text begins in the source, once found (-1: not as written). */
+      const placedLines = new Map<number, number>();
+      const sourceLine = (k: number): number => {
+        if (sourceLines === null) {
+          sourceLines = [];
+          for (let line = start.offset, n = 0; n < lineBegins.length; n++) {
+            line = nextLineStart(source as string, line);
+            if (line < 0) break;
+            sourceLines.push(line);
+          }
+        }
+        return k - 1 < sourceLines.length ? sourceLines[k - 1] : -1;
+      };
+      const offsetAt = (at: number): number | undefined => {
+        if (typeof start?.offset !== "number") return undefined;
+        // The number of the text's lines that begin at or before `at`.
+        let lo = 0;
+        let hi = lineBegins.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (lineBegins[mid] <= at) lo = mid + 1;
+          else hi = mid;
+        }
+        const k = lo;
+        if (k === 0 || source === null) return start.offset + at;
+        const lineFrom = lineBegins[k - 1];
+        const known = placedLines.get(k);
+        if (known !== undefined) return known < 0 ? start.offset + at : known + (at - lineFrom);
+        // The line without its line end and the blanks before it, which the parser does not keep in every case.
+        let lineTo = k < lineBegins.length ? lineBegins[k] : text.length;
+        while (lineTo > lineFrom && (text.charCodeAt(lineTo - 1) === 0x0a || text.charCodeAt(lineTo - 1) === 0x0d)) lineTo--;
+        while (lineTo > lineFrom && (text.charCodeAt(lineTo - 1) === 0x20 || text.charCodeAt(lineTo - 1) === 0x09)) lineTo--;
+        const own = text.slice(lineFrom, lineTo);
+        const line = sourceLine(k);
+        let found = -1;
+        for (let p = line; line >= 0 && p + own.length <= source.length; p++) {
+          if (source.startsWith(own, p)) {
+            found = p;
+            break;
+          }
+          const code = source.charCodeAt(p);
+          if (code !== 0x20 && code !== 0x09 && code !== 0x3e) break;
+        }
+        placedLines.set(k, found);
+        return found < 0 ? start.offset + at : found + (at - lineFrom);
+      };
       const positionAt = (from: number, to: number) => {
         if (!start) return undefined;
         const lineFrom = start.line + breaksBefore(from);
         const lineTo = lineFrom + (breaksBefore(to) - breaksBefore(from));
         return {
-          start: { line: lineFrom, column: col(from), offset: typeof start.offset === "number" ? start.offset + from : undefined },
-          end: { line: lineTo, column: col(to), offset: typeof start.offset === "number" ? start.offset + to : undefined },
+          start: { line: lineFrom, column: col(from), offset: offsetAt(from) },
+          end: { line: lineTo, column: col(to), offset: offsetAt(to) },
         };
       };
 
