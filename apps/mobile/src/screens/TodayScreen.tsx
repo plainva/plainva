@@ -615,6 +615,9 @@ export function TodayScreen({
                 onPointerDown={() => rowPress.start(n)}
                 onPointerLeave={rowPress.clear}
                 onPointerUp={rowPress.clear}
+                // The hold's twin for a mouse, the menu key and a screen reader's long press (as Home's bookmarks).
+                onContextMenu={(e) => { e.preventDefault(); setSheet(n); }}
+                actionsHint={t("common.moreActions")}
                 size="sm"
                 testId="today-edited"
                 // What the old row said under the name — the folder and the time of the edit — as the chip's tip.
