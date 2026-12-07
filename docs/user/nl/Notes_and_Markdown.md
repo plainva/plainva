@@ -246,7 +246,7 @@ Een lijstitem klapt pas in na een voltooide tik of klik op het opsommingsteken. 
 
 ## Selectiewerkbalken blijven zichtbaar
 
-Op de desktop volgt de opmaakwerkbalk je selectie tijdens het scrollen en houdt hij afstand van de schermranden; bij weinig ruimte wisselt hij van kant of verdeelt hij de knoppen over meerdere regels. Op de telefoon zweeft er niets boven een selectie, want daar verschijnt het menu van het systeem: tijdens het schrijven komen **Inline-code**, **Markering** en **Link** in de bewerkbalk zolang er tekst geselecteerd is; tijdens het lezen staan **Kopiëren**, **Alles selecteren** en de beschikbare bewerkings-, commentaar- en AI-acties in een balk onderaan het scherm, die naar een tweede rij doorloopt als niet alles op één rij past.
+Op de desktop volgt de opmaakwerkbalk je selectie tijdens het scrollen en houdt hij afstand van de schermranden; bij weinig ruimte wisselt hij van kant of verdeelt hij de knoppen over meerdere regels. Op de telefoon zweeft er niets boven een selectie, want daar verschijnt het menu van het systeem: tijdens het schrijven komen **Inline-code**, **Markering** en **Link** in de bewerkbalk zolang er tekst geselecteerd is; tijdens het lezen staan **Kopiëren**, **Alles selecteren** en de beschikbare bewerkings-, commentaar- en AI-acties in een balk onderaan het scherm, die naar een tweede rij doorloopt als niet alles op één rij past, en op smalle schermen haar symbolen toont als twee rijen niet volstaan.
 
 ## Eigenschappen aanvullen
 

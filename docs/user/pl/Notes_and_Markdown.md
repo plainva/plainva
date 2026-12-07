@@ -246,7 +246,7 @@ Element listy zwija się dopiero po zakończeniu stuknięcia lub kliknięcia jeg
 
 ## Widoczne paski zaznaczenia
 
-Na komputerze pasek formatowania podąża za zaznaczeniem podczas przewijania i zachowuje odstęp od krawędzi ekranu; gdy brakuje miejsca, przechodzi na drugą stronę zaznaczenia lub zawija przyciski. Na telefonie nad zaznaczeniem nic się nie unosi, bo pojawia się tam menu systemu: podczas pisania **Kod w wierszu**, **Wyróżnienie** i **Link** dołączają do paska edycji, dopóki tekst jest zaznaczony; podczas czytania **Kopiuj**, **Zaznacz wszystko** oraz dostępne działania edycji, komentarzy i AI znajdują się na pasku u dołu ekranu, który przechodzi do drugiego rzędu, gdy nie wszystko mieści się w jednym.
+Na komputerze pasek formatowania podąża za zaznaczeniem podczas przewijania i zachowuje odstęp od krawędzi ekranu; gdy brakuje miejsca, przechodzi na drugą stronę zaznaczenia lub zawija przyciski. Na telefonie nad zaznaczeniem nic się nie unosi, bo pojawia się tam menu systemu: podczas pisania **Kod w wierszu**, **Wyróżnienie** i **Link** dołączają do paska edycji, dopóki tekst jest zaznaczony; podczas czytania **Kopiuj**, **Zaznacz wszystko** oraz dostępne działania edycji, komentarzy i AI znajdują się na pasku u dołu ekranu, który przechodzi do drugiego rzędu, gdy nie wszystko mieści się w jednym, a na wąskich ekranach pokazuje swoje symbole, gdy dwa rzędy nie wystarczają.
 
 ## Uzupełnianie właściwości
 

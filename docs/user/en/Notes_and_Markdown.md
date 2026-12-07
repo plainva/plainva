@@ -246,7 +246,7 @@ A list item folds only after a completed tap or click on its bullet. Dragging, s
 
 ## Selection toolbars stay in view
 
-On the desktop the formatting toolbar follows your selection while scrolling and stays inset from the screen edges; when space is limited it moves to the other side of the selection or wraps its buttons. On the phone nothing floats over a selection, where the system's own menu appears: while you write, **Inline code**, **Highlight** and **Link** join the editing toolbar as long as text is selected; while you read, **Copy**, **Select all** and the available editing, comment and AI actions sit in a bar at the bottom of the screen, which wraps onto a second row when they do not fit in one.
+On the desktop the formatting toolbar follows your selection while scrolling and stays inset from the screen edges; when space is limited it moves to the other side of the selection or wraps its buttons. On the phone nothing floats over a selection, where the system's own menu appears: while you write, **Inline code**, **Highlight** and **Link** join the editing toolbar as long as text is selected; while you read, **Copy**, **Select all** and the available editing, comment and AI actions sit in a bar at the bottom of the screen, which wraps onto a second row when they do not fit in one, and shows its symbols on narrow screens when two rows are not enough.
 
 ## Complete property names and values
 

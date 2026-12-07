@@ -246,7 +246,7 @@ Un elemento si comprime solo dopo un tocco o clic completato sul suo punto elenc
 
 ## Barre di selezione sempre visibili
 
-Sul desktop la barra di formattazione segue la selezione durante lo scorrimento e mantiene un margine dai bordi; se lo spazio manca, passa all’altro lato della selezione o dispone i pulsanti su più righe. Sul telefono sopra una selezione non fluttua nulla, perché lì compare il menu del sistema: mentre scrivi, **Codice in linea**, **Evidenziazione** e **Link** si aggiungono alla barra di modifica finché c’è testo selezionato; mentre leggi, **Copia**, **Seleziona tutto** e le azioni disponibili di modifica, commento e IA stanno in una barra in fondo allo schermo, che va a capo su una seconda riga se non ci stanno tutte in una.
+Sul desktop la barra di formattazione segue la selezione durante lo scorrimento e mantiene un margine dai bordi; se lo spazio manca, passa all’altro lato della selezione o dispone i pulsanti su più righe. Sul telefono sopra una selezione non fluttua nulla, perché lì compare il menu del sistema: mentre scrivi, **Codice in linea**, **Evidenziazione** e **Link** si aggiungono alla barra di modifica finché c’è testo selezionato; mentre leggi, **Copia**, **Seleziona tutto** e le azioni disponibili di modifica, commento e IA stanno in una barra in fondo allo schermo, che va a capo su una seconda riga se non ci stanno tutte in una e, sugli schermi stretti, mostra i suoi simboli quando due righe non bastano.
 
 ## Completare le proprietà
 
