@@ -60,7 +60,10 @@ const PINS: Record<string, string> = {
   thousandRows: "760e3a8b34e4f02cac10a25cabba34be482921ce5344f837d1d19beeee646d12",
   manyTablesInList: "929e81fd000a468f0b4a04ab1a197748ea78472d91c18849d9b1aaed69e280b2",
   manyTablesInQuotes: "1a53d2bd55c1bf3bdae6b230b3ff9217407c7d01355cddc95f1eef0a29252c18",
-  "fixture:all": "adab711456f03d2a4ec36f852b72e739e4a2e4914c130dc81bc815c1514403fb",
+  // Re-pinned in round nine of the review of L14: a text split at a callout's marker ends where it ends in the note
+  // (`remark-obsidian-preserve.ts`). 157 ends in 136 of the vault's notes moved, each onto the text it ends with,
+  // where it stood before the markers of its line; no start moved, nothing else changed.
+  "fixture:all": "0b743e3113902b1b6ef40b2c05c51031ce7a18fce06ab742caa8be70aaf35b8e",
   "fixture:long": "bb12057a4c3d82fdad1aa7ca42fa8b5883947320de146e9e3d2c87322a501356",
   "fixture:long:note-budget": "b7ef9623284d06e7856d0d7be0377c51580195b6b589fd4306c08761d271d420",
 };

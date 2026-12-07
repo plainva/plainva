@@ -1357,7 +1357,9 @@ part of it is read as text (`ReadAsTextNotice`), with its ⓘ and the way to its
 view and the live preview show the source there (no table widget, no formatting, no link or tag
 pill). The facts of a block read as text are read by the parser itself, in pieces
 (`readAsTextParts`, `forEachReadPiece`): the block is cut where the note itself begins a block —
-behind a blank line at the start of a line, at a heading and behind it; an indented block, and one
+behind a blank line at the start of a line, at a heading and behind it, never at a line that is only
+a block id, which names the block in front of it, a heading too (review of L14, round nine: begun
+there, the id named nothing: some 1 700 findings in 30 000 judged notes); an indented block, and one
 behind a line that may be indented code (micromark holds indented code open across a blank line,
 and reads the next line as interrupting it: `2.` opens no list there, `[a]: b` is no definition),
 stays with the block before it, in the note's budget as in its pieces — and, where a unit is

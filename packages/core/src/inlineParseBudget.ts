@@ -1867,8 +1867,11 @@ function noteBudgetRanges(text: string, lines: ScanLine[], kinds: Uint8Array, fa
     const indented = text.charCodeAt(from) === 0x20 || text.charCodeAt(from) === 0x09;
     const weighsBlock = lastHeadings === null || (broken ? !(lastHeadings === false && (indented || (deepBefore && !headings))) : lastHeadings !== headings);
     // Where headings and other lines meet, the parser begins a block: a heading of the note's own stands on a line it
-    // begins one on, and so does the line behind it (no container stands across either, neither is lazy).
-    if (block && (startsBlock(index, headings) || (block as NoteBlock).headings !== headings)) close();
+    // begins one on, and so does the line behind it (no container stands across either, neither is lazy) — where the
+    // block stage lets a reading begin there (`LINE_BLOCK_START`). A line that is only a block id names the heading in
+    // front of it and begins nothing: begun there, the id was read in a piece of its own, named nothing, and was missing
+    // from the note's blocks without a word (review of L14, round nine, the judge at seeds 70 to 77).
+    if (block && (startsBlock(index, headings) || ((block as NoteBlock).headings !== headings && (facts[index] & LINE_BLOCK_START) !== 0))) close();
     if (block) block.asText += blankChars;
     broken = false;
     blankChars = 0;
