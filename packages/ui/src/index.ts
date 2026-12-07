@@ -27,6 +27,7 @@ export * from "./lib/publicationInstructions";
 export * from "./lib/overflowGroup";
 export * from "./lib/rowActions";
 export * from "./lib/newCatalog";
+export * from "./lib/dayIcons";
 export * from "./lib/pendingNew";
 export * from "./lib/deviceSignIn";
 export * from "./lib/indexMdGenerate";
