@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { buildInfoDefine } from "../../scripts/build-info.mjs";
 import { packageBarrels } from "../../scripts/vite/packageBarrels.mjs";
 import { startChunk } from "../../scripts/vite/startChunk.mjs";
+import { workerConditions } from "../../scripts/vite/workerConditions.mjs";
 import { pinTestTimeZone } from "../../scripts/test-clock.mjs";
 import { e2eBuildDefine } from "./scripts/e2e-build-env.mjs";
 
@@ -38,8 +39,9 @@ export default defineConfig(({ mode }) => {
   // the dev server does not discover it then and reload the page under the run.
   optimizeDeps: { include: ["@plainva/ui > quickjs-emscripten-core", "@plainva/ui > @jitl/quickjs-ng-wasmfile-release-sync", "@plainva/ui > @jitl/quickjs-ng-wasmfile-release-sync/emscripten-module"] },
   // The script worker (packages/ui/src/ai/scripts) is a module worker that loads its engine on demand: that needs
-  // code splitting, which only the `es` format has.
-  worker: { format: "es" },
+  // code splitting, which only the `es` format has. A package's `worker` export where it has one: a worker has no
+  // document (scripts/vite/workerConditions.mjs).
+  worker: { format: "es", plugins: () => [workerConditions()] },
   test: {
     // Scoped to src on purpose: `e2e-prod` holds a PLAYWRIGHT spec, and an
     // unrestricted vitest run would try to execute it and fail on the import.

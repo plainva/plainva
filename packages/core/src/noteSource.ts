@@ -1,9 +1,9 @@
-import { placeMayBeDefined } from "./definitionReach.js";
-import { definitionReachOf, forEachReadPiece, parseMarkdownTree } from "./markdown-parser.js";
-import { inBoundedRanges, readAsTextParts, type BoundedRange } from "./inlineParseBudget.js";
+import { forEachReadPiece, parseMarkdownTree } from "./markdown-parser.js";
+import { inBoundedRanges, readAsTextParts } from "./inlineParseBudget.js";
 import { stripAnchorMarkers } from "./workspace/commentAnchor.js";
 import { readerWikiLink, readerWikiLinkLead, type ReaderEmbedKind } from "./readerWikiLink.js";
 import { SOURCE_LINE_END } from "./sourceLines.js";
+import { standaloneBlockId } from "./blockStage.js";
 
 interface SourceNode {
   type: string;
@@ -111,20 +111,15 @@ export function analyzeNoteSource(raw: string): { headings: NoteHeading[]; block
   // ids come from its pieces, read by the parser alone (`forEachReadPiece`).
   const parts = readAsTextParts(clean.text);
   const asText = parts.ranges.filter((part) => part.block);
-  // `open`: in a piece, the places a definition outside it may change (`definitionReach.ts`). A heading over one whose
-  // label the note may define (`placeMayBeDefined`: a `[label]:` of it stands in the note) has a text no reading of
-  // the piece knows (`[^c]` a footnote's call in the note, text alone): it is not listed, as its place is reported
-  // unread (round eight: a heading listed with another text than the note read whole gives it). One whose labels the
-  // note defines nowhere reads alike under every definition the note has.
-  const walk = (parent: SourceNode, ancestors: SourceNode[], open: readonly BoundedRange[] = [], within: BoundedRange = { from: 0, to: clean.text.length }) => {
+  // A heading in a piece is listed as the piece reads it. Over a place a definition outside the piece may change
+  // (`[^c]`, a footnote's call in the note, text alone in the piece) that is its text as written, and the place is
+  // reported unread (`definitionReach.ts`). Until round eight such a heading was left out, and the outline, a jump to
+  // it and an embed of its section lost it without a word (review of L14, round eight).
+  const walk = (parent: SourceNode, ancestors: SourceNode[]) => {
     for (const [index, node] of (parent.children ?? []).entries()) {
       if (!node.position || node.type === "code" || node.type === "yaml" || node.type === "html") continue;
       if (parent === root && inBoundedRanges(asText, node.position.start.offset)) continue;
-      if (node.type === "heading") {
-        const from = node.position.start.offset;
-        const to = node.position.end.offset;
-        if (!open.some((place) => place.from < to && place.to > from && placeMayBeDefined(clean.text, place, within))) headings.push({ ...range(node), level: node.depth!, text: textOf(node) });
-      }
+      if (node.type === "heading") headings.push({ ...range(node), level: node.depth!, text: textOf(node) });
       if (node.type === "paragraph" && node.children?.[node.children.length - 1]?.type === "text") {
         const source = clean.text.slice(node.position.start.offset, node.position.end.offset);
         const marker = BLOCK_ID_MARKER.exec(source);
@@ -138,11 +133,11 @@ export function analyzeNoteSource(raw: string): { headings: NoteHeading[]; block
           }
         }
       }
-      walk(node, [...ancestors, parent], open, within);
+      walk(node, [...ancestors, parent]);
     }
   };
   walk(root, []);
-  forEachReadPiece(clean.text, parts, { places: true }, (tree, piece) => walk(tree as unknown as SourceNode, [], definitionReachOf(tree)?.open ?? [], piece));
+  forEachReadPiece(clean.text, parts, { places: true }, (tree) => walk(tree as unknown as SourceNode, []));
   if (parts.pieces.length > 0) {
     headings.sort((a, b) => a.from - b.from);
     blocks.sort((a, b) => a.from - b.from);
@@ -496,6 +491,23 @@ export function newBlockId(taken: Iterable<string>, random: () => number = Math.
   throw new Error("no free block id");
 }
 
+/** Whether the first line behind the line `at` ends that is not blank is only a block id (`standaloneBlockId`). */
+function blockIdLineBehind(raw: string, at: number): boolean {
+  const lineEnd = (from: number) => {
+    let i = from;
+    while (i < raw.length && raw.charCodeAt(i) !== 0x0a && raw.charCodeAt(i) !== 0x0d) i++;
+    return i;
+  };
+  const lineStartBehind = (end: number) => (raw.charCodeAt(end) === 0x0d && raw.charCodeAt(end + 1) === 0x0a ? end + 2 : end + 1);
+  let end = lineEnd(at);
+  while (end < raw.length) {
+    const line = lineStartBehind(end);
+    end = lineEnd(line);
+    if (raw.slice(line, end).trim() !== "") return standaloneBlockId(raw, line, end);
+  }
+  return false;
+}
+
 export function planBlockLink(raw: string, offset: number, random: () => number = Math.random): BlockLinkPlan {
   const at = Math.max(0, Math.min(raw.length, Math.floor(Number(offset) || 0)));
   const lineFrom = Math.max(raw.lastIndexOf("\n", at - 1) + 1, raw.lastIndexOf("\r", at - 1) + 1);
@@ -559,6 +571,11 @@ export function planBlockLink(raw: string, offset: number, random: () => number 
     blocks.find((block) => block.from === addressed.from && block.to === addressed.to) ??
     (structured && leaf.type === "paragraph" ? blocks.find((block) => block.markerFrom >= leafRange.from && block.markerFrom <= leafRange.to) : undefined);
   if (existing) return { kind: "block", id: existing.id, insert: null };
+  // A line that is only an id right behind a block of the note's top level names that block (above). In a note its
+  // budget reads in parts no reading begins or ends at such a line (`standaloneBlockId`, `blockStage.ts`); should one
+  // still miss it, no second id is written where the note read whole takes that one (review of L14, round eight: the
+  // first id then named an empty paragraph, and every link to it elsewhere with it).
+  if (parts.ranges.length > 0 && chain[0] === (structured ?? listItem ?? leaf) && blockIdLineBehind(raw, addressed.to)) return { kind: "refused", reason: "unsupported" };
   const id = newBlockId(blocks.map((block) => block.id), random);
   const eol = /\r\n/.test(raw) ? "\r\n" : /\r/.test(raw) && !/\n/.test(raw) ? "\r" : "\n";
   let insert: { at: number; text: string };

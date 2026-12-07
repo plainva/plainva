@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { afterAll, describe, expect, it } from "vitest";
 import { atBlockEdges, NOTE_BUDGET, PIECE_SHARE, READER_READING, readAsTextParts, setNoteBudget, setPieceShare } from "../src/inlineParseBudget.ts";
-import { placeMayBeDefined } from "../src/definitionReach.ts";
+import { analyzeNoteSource } from "../src/noteSource.ts";
 import { parseMarkdownAst } from "../src/markdown-parser.ts";
 import { extractLinksAndTags } from "../src/ast-scanner.ts";
-import { renameNoteLinks } from "../src/linkRewrite.ts";
+import { readNoteLinks, renameNoteLinks } from "../src/linkRewrite.ts";
 import { DESK, judge, judgeNote, JUDGED_BUDGETS, noteOf, PHONE, withBudget, WHOLE, type Facts } from "../scripts/perf/noteJudge.ts";
 import { sweep } from "./sweep.ts";
 
@@ -200,6 +200,17 @@ describe("what the reading view adopts of the note's budget", () => {
     expect(atBlockEdges(text, [{ from: 8, to: 20 }], READER_READING)).toEqual([{ from: 8, to: 20 }]);
   });
 
+  it("moves a block read as text back to the line behind a blank line where a block begins", () => {
+    expect.hasAssertions();
+    // The index's block begins on a paragraph's second line, where the reading view's grammar begins no block: its
+    // stand-in would go on with the line in front of it. The block begins where that paragraph begins (round eight's
+    // correction, its front half; mutation R8M-13 of the review lived).
+    const text = "intro [[I]]\n\npara one [[A]]\npara two [[B]]\n\nafter [[C]]\n";
+    const second = text.indexOf("para two");
+    const end = text.indexOf("\n\nafter");
+    expect(atBlockEdges(text, [{ from: second, to: end, block: true }], READER_READING)).toEqual([{ from: text.indexOf("para one"), to: end, block: true }]);
+  });
+
   it("reads the notes found in round eight's sample as the note read whole, the reading view with them", () => {
     expect.hasAssertions();
     const found: string[] = [];
@@ -211,23 +222,30 @@ describe("what the reading view adopts of the note's budget", () => {
 });
 
 describe("what a definition outside a piece may change in a heading", () => {
-  // A heading read in a piece is left out where a label in it may be defined outside the piece: a `[label]:` of it
-  // stands there. A label the note defines nowhere else reads alike under every definition the note has, and its
-  // heading stays listed (seed 61, note 9: `[d90005]:` stands in the heading itself, inside the piece).
-  it("asks the note for a definition of the label outside the stretch the reading reads", () => {
+  // A heading read in a piece over a place a definition outside it may change (`[^c]`: a footnote's call in the note,
+  // text in the piece) is listed as the piece reads it — as written — and its place is reported unread. Until round
+  // eight it was left out, and the outline, a jump and an embed of its section lost it without a word (seed 51, note
+  // 1218; seed 57, note 3103).
+  it("lists every heading of the note read whole at its place, as written where a definition outside may change it", () => {
     expect.hasAssertions();
-    const text = "# A [c] and [^f]\n\nx [d]: y\n\n[^f]: a footnote\n";
-    const heading = { from: 0, to: text.indexOf("\n") };
-    const at = (label: string) => ({ from: text.indexOf(label), to: text.indexOf(label) + label.length });
-    expect(placeMayBeDefined(text, at("[^f]"), heading)).toBe(true);
-    expect(placeMayBeDefined(text, at("[c]"), heading)).toBe(false);
-    expect(placeMayBeDefined(text, at("[^f]"), { from: 0, to: text.length })).toBe(false);
-    // `[d]:` in the middle of a line is no definition, but the parser may read it as one where the line begins: it
-    // counts, as every `]:` does.
-    expect(placeMayBeDefined("[d] here\n\n[d]: x\n", { from: 0, to: 3 }, { from: 0, to: 8 })).toBe(true);
-    // A label over a line end is not told apart: any label may be defined then.
-    expect(placeMayBeDefined("[c] here\n\n[a\nb]: x\n", { from: 0, to: 3 }, { from: 0, to: 8 })).toBe(true);
-  });
+    const missing: string[] = [];
+    for (const [seed, k] of [[51, 1218], [57, 3103]] as const) {
+      const note = noteOf(seed, k);
+      const whole = withBudget(WHOLE, () => analyzeNoteSource(note).headings);
+      for (const [budget, share, alone] of JUDGED_BUDGETS) {
+        const read = withBudget(budget, () => analyzeNoteSource(note).headings, [share, alone]);
+        const unread = withBudget(budget, () => readNoteLinks(note).unread, [share, alone]);
+        for (const heading of whole) {
+          // Over a part reported unread a heading may be missing (the budget did not read it) or read as written.
+          if (unread.some((part) => part.from < heading.to && heading.from < part.to)) continue;
+          const listed = read.find((each) => each.from === heading.from && each.level === heading.level);
+          if (!listed) missing.push(`${seed}:${k} under ${budget}: ${JSON.stringify(heading.text)} missing`);
+          else if (listed.text !== heading.text) missing.push(`${seed}:${k} under ${budget}: ${JSON.stringify(listed.text)} for ${JSON.stringify(heading.text)} with no part reported unread`);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
+  }, 120_000);
 
   it("lets the judge find a heading missing where a part reported unread stands anywhere in it", () => {
     expect.hasAssertions();
@@ -235,6 +253,15 @@ describe("what a definition outside a piece may change in a heading", () => {
     const note = "x".repeat(100);
     expect(judge(note, facts([], [{ from: 20, to: 24 }]), facts(["10:1:A [c]"], [], { "10:1:A [c]": 30 }))).toEqual([]);
     expect(judge(note, facts([], [{ from: 40, to: 44 }]), facts(["10:1:A [c]"], [], { "10:1:A [c]": 30 }))).toEqual(["SILENT-MISSING-HEADING 10:1:A [c]"]);
+  });
+
+  it("lets a heading listed as written stand over a part reported unread, and only there", () => {
+    expect.hasAssertions();
+    const facts = (headings: string[], unread: Facts["unread"] = [], ends: Record<string, number> = {}): Facts => ({ index: [], tags: [], props: "", links: [], renamed: "", renamedCount: 0, unplaced: 0, headings, headingEnds: ends, blockIds: [], unread, ranges: [], reader: [], readerRanges: [], pieces: 0, blocks: 0, editorUnread: [] });
+    const note = "x".repeat(100);
+    const whole = facts(["10:1:A"], [], { "10:1:A": 30 });
+    expect(judge(note, facts(["10:1:A [^c]"], [{ from: 20, to: 24 }], { "10:1:A [^c]": 30 }), whole)).toEqual([]);
+    expect(judge(note, facts(["10:1:A [^c]"], [{ from: 40, to: 44 }], { "10:1:A [^c]": 30 }), whole)).toEqual(["EXTRA-HEADING 10:1:A [^c] 1/0", "SILENT-MISSING-HEADING 10:1:A"]);
   });
 });
 

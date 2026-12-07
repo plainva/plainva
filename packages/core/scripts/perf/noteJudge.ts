@@ -203,9 +203,11 @@ export function judge(note: string, b: Facts, w: Facts): string[] {
   for (const [kind, bs, ws] of [["HEADING", b.headings, w.headings], ["BLOCKID", b.blockIds, w.blockIds]] as const) {
     const wm = multi(ws);
     const bm = multi(bs);
-    for (const [k, n] of bm) if ((wm.get(k) ?? 0) < n) out.push(`EXTRA-${kind} ${k.slice(0, 80)} ${n}/${wm.get(k) ?? 0}`);
+    // A heading the reading lists over a part reported unread is listed as written there (`noteSource.ts`): its text
+    // may differ from the note's read whole, never silently — as one read whole may be missing there.
+    const end = (k: string, from = w) => (kind === "HEADING" ? (from.headingEnds?.[k] ?? Number(k.split(":")[0]) + 1) : Number(k.split(":")[0]) + 1);
+    for (const [k, n] of bm) if ((wm.get(k) ?? 0) < n && !(kind === "HEADING" && overlaps([...b.unread, ...b.editorUnread], Number(k.split(":")[0]), end(k, b)))) out.push(`EXTRA-${kind} ${k.slice(0, 80)} ${n}/${wm.get(k) ?? 0}`);
     // A heading read whole that is missing may stand over a part reported unread anywhere in it: its text depends on it.
-    const end = (k: string) => (kind === "HEADING" ? (w.headingEnds?.[k] ?? Number(k.split(":")[0]) + 1) : Number(k.split(":")[0]) + 1);
     for (const [k, n] of wm) if ((bm.get(k) ?? 0) < n && !overlaps([...b.unread, ...b.editorUnread], Number(k.split(":")[0]), end(k))) out.push(`SILENT-MISSING-${kind} ${k.slice(0, 80)}`);
   }
   if (b.renamed !== w.renamed) {
@@ -428,7 +430,35 @@ export function containedIn(block: string, r: () => number, depth: number): stri
   return out;
 }
 
-export function ownNote(r: () => number, minChars = 0): string {
+/**
+ * The forms of the review's round eight, put into the notes of the seeds from `ROUND_NINE_SEED` on (the notes of an
+ * older seed stay as they were, for the tests that name them): a block id on a line of its own behind a table, a
+ * quote, a callout, a list and a heading, with a blank line behind it or none; callouts with a tag in front of a link
+ * in their body, and a footnote in the note.
+ */
+export const ROUND_NINE_SEED = 70;
+export function roundNineBlock(r: () => number): string {
+  const p = pickOf(r);
+  const k = id();
+  const blocks = [
+    `| a ${k} | b |\n|---|---|\n| [[L${k}]] | #t${k} |`,
+    `> quoted ${k} [[L${k}]]\n> more #t${k}`,
+    `> [!${p(["note", "tip"])}] Title ${k}\n> body [[L${k}]]`,
+    `- item ${k} [[L${k}]]\n- item two #t${k}`,
+    `${p(["#", "##"])} Head ${k} [[L${k}]]`,
+    `para ${k} [[L${k}]]`,
+  ];
+  const next = p([`- next ${k} [[L${k}n]]`, `after ${k} [[L${k}a]] #t${k}a`, `| x | y |\n|---|---|\n| [[L${k}t]] | z |`, `> next [[L${k}q]]`]);
+  const forms = [
+    () => `${p(blocks)}\n\n${p(["", " ", "  "])}^r${k}${p(["\n\n", "\n"])}${next}`,
+    () => `${p(blocks)}\n^r${k}\n\n${next}`,
+    () => Array.from({ length: 1 + Math.floor(r() * 6) }, (_, i) => `> [!${p(["tip", "note"])}] Title ${k}x${i}\n> body ${i} #t${k}c${i % 3} and [x](M${k}x${i}.md)${p(["", " more", " `code`", " [[L" + k + "w]]"])}`).join("\n\n"),
+    () => `Call[^z${k}] here.\n\n[^z${k}]: A footnote [[L${k}f]].`,
+  ];
+  return p(forms)();
+}
+
+export function ownNote(r: () => number, minChars = 0, roundNine: (() => number) | null = null): string {
   const parts: string[] = [];
   const n = 4 + Math.floor(r() * 18);
   for (let i = 0; i < n; i++) {
@@ -437,6 +467,8 @@ export function ownNote(r: () => number, minChars = 0): string {
     const block = Array.from({ length: lines }, () => leaf(r)).join(r() < 0.5 ? "\n" : "\n\n");
     parts.push(containedIn(block, r, depth));
   }
+  // From a seed's own second draw, so that the note of an older seed stays the same.
+  if (roundNine) for (let i = 1 + Math.floor(roundNine() * 4); i > 0; i--) parts.splice(Math.floor(roundNine() * (parts.length + 1)), 0, roundNineBlock(roundNine));
   let text = parts.reduce((acc, part, i) => (i === 0 ? part : acc + (r() < 0.4 ? "\n\n" : r() < 0.6 ? "\n" : "\n\n\n") + part), "");
   const top = r();
   if (top < 0.1) text = `---\ntitle: T\nlinks: "[[L0]]"\n---\n${text}`;
@@ -458,5 +490,6 @@ export function ownNote(r: () => number, minChars = 0): string {
 export function noteOf(seed: number, k: number, minChars = 5_200): string {
   const r = rng(Math.imul(seed, 1_000_003) ^ (k * 7919 + 13));
   K = k * 10_000;
-  return ownNote(r, minChars + Math.floor(r() * 3000));
+  const roundNine = seed >= ROUND_NINE_SEED ? rng(Math.imul(seed, 2_000_003) ^ (k * 104_729 + 7)) : null;
+  return ownNote(r, minChars + Math.floor(r() * 3000), roundNine);
 }

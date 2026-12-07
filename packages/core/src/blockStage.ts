@@ -306,6 +306,24 @@ const LINE_MOST_SHARE = 3.5;
  */
 const REJECTIONS_A_WINDOW = 32;
 
+/**
+ * Whether the line `from`..`to` of `text` is only a block id (`^id`, behind quote markers and blanks): what
+ * `noteSource.ts` binds to the block in front of it (`^\s*\^([A-Za-z0-9][A-Za-z0-9-]*)\s*$`).
+ */
+export function standaloneBlockId(text: string, from: number, to: number): boolean {
+  // Blank as `\s` reads it: `noteSource.ts` asks of the paragraph's source with `\s`.
+  const blank = (code: number) => code === 0x20 || (code >= 0x09 && code <= 0x0d) || (code > 0x7f && /\s/.test(String.fromCharCode(code)));
+  let at = from;
+  while (at < to && (blank(text.charCodeAt(at)) || text.charCodeAt(at) === 0x3e)) at++;
+  if (at >= to || text.charCodeAt(at) !== 0x5e) return false;
+  at++;
+  const alnum = (code: number) => (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+  if (at >= to || !alnum(text.charCodeAt(at))) return false;
+  while (at < to && (alnum(text.charCodeAt(at)) || text.charCodeAt(at) === 0x2d)) at++;
+  while (at < to) if (!blank(text.charCodeAt(at++))) return false;
+  return true;
+}
+
 /** The lines a window reads behind a heavy line, so that it may cut behind it: the cut is looked for from `last - 4` back. */
 const CUT_MARGIN = 5;
 
@@ -1001,6 +1019,10 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     const cleanAt = (index: number, containers: boolean): boolean => {
       // A line that begins with U+FEFF: read from there, the parser takes it for a byte order mark and drops it.
       if (text.charCodeAt(lineStarts[index]) === 0xfeff) return false;
+      // A line that is only a block id (`^id`) names the block in front of it (`noteSource.ts`, Obsidian's rule): a
+      // reading that begins there, or ends in front of it, does not hold that block, and the id names nothing — "copy
+      // block link" then wrote a second id, and the first one named an empty paragraph (review of L14, round eight).
+      if (standaloneBlockId(text, lineStarts[index], lineEndOf(index))) return false;
       const state = states[index - first];
       if (lazyLine(index) || behindIndentedCode[index - first] || interrupting(index)) return false;
       if (state.leaves.length > 0) return false;
@@ -1119,7 +1141,31 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
   });
   const leaves = new Int32Array(3 * order.length);
   order.forEach((k, i) => leaves.set(store.leaves.subarray(3 * k, 3 * k + 3), 3 * i));
+  holdBlocksWithTheirIds(text, lineStarts, lineFacts);
   return { leaves, count: order.length, lineFacts, readTo };
+}
+
+/**
+ * A block id on a line of its own at the note's top level names the whole block in front of it (`noteSource.ts`): no
+ * piece begins within that block, from the line behind its first on to the id. A piece begun within it held only the
+ * block's end, and the id named that end, or nothing (review of L14, round eight: `^qid` behind a quote of 6 000 lines
+ * on the phone). A block too large for a piece of its own is then not read, and said so.
+ */
+function holdBlocksWithTheirIds(text: string, lineStarts: readonly number[], lineFacts: Uint8Array): void {
+  const lineEnd = (index: number) => (index + 1 < lineStarts.length ? lineStarts[index + 1] : text.length);
+  const blank = (index: number) => /^[ \t]*\r?\n?$/.test(text.slice(lineStarts[index], lineEnd(index)));
+  // Each line is walked over once: back to the id before, whose block's lines are done.
+  let done = 0;
+  for (let index = 1; index < lineStarts.length; index++) {
+    if (lineFacts[index] === LINE_UNKNOWN || text.charCodeAt(lineStarts[index]) === 0x3e || !standaloneBlockId(text, lineStarts[index], lineEnd(index))) continue;
+    // The id's line itself begins nothing (`cleanAt`); its indent is no container where a top-level block begins.
+    let last = index - 1;
+    while (last > done && blank(last)) last--;
+    let first = last;
+    while (first > done && !(lineFacts[first] & LINE_BLOCK_START)) first--;
+    for (let line = first + 1; line <= index; line++) lineFacts[line] &= ~LINE_PIECE_START;
+    done = index;
+  }
 }
 
 /** What stands across the start of each line `first + 1 .. last - 1` of a window, by difference over the tokens' lines. */

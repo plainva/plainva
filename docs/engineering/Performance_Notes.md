@@ -1325,6 +1325,18 @@ for its parse and the reading of its facts (`readAsTextParts` keeps the last not
 runs where a note is parsed: at open, at each index pass, and in the editor once the typing
 pauses (`readAsText.ts`, 400 ms), never at each key.
 
+In the editor the scan runs in a worker of its own (`readAsTextScan.ts`, `readAsTextWorker.ts`), the
+scan of the opened note included; until its first stretches arrive the note has none and is drawn as
+`main` draws it, and edits made while a scan runs move its stretches. Before (review of L14, rounds
+eight and nine) the editor scanned on its own thread: with the phone's budget a journal of 300 KB held
+it for 2.1 s at every pause and 1.8 s at open in Chromium at a quarter of the speed (0.55 s in WebKit
+at full speed), where `main` has no such scan. Where no worker can be had, or the worker fails, the
+scan runs on the editor's thread as before. Both shells build the worker with a package's `worker`
+export where it has one (`scripts/vite/workerConditions.mjs`): Vite resolves a worker's imports with
+the client's conditions, `decode-named-character-reference` came as its build for the document, and the
+worker failed as it loaded, so that every scan had fallen back without a word
+(`workerBundles.test.ts` builds it as each shell does and runs it on a thread without a document).
+
 **What a part read as text keeps (2026-11-25).** In both shells a notice over the note says that
 part of it is read as text (`ReadAsTextNotice`), with its ⓘ and the way to its place; the reading
 view and the live preview show the source there (no table widget, no formatting, no link or tag

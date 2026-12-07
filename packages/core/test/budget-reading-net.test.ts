@@ -4,10 +4,10 @@ import { MemoryVaultAdapter } from "./helpers/memoryVault.js";
 import { steppingClock } from "./helpers/taskListing.js";
 import { initializeSchema } from "../src/db/Schema.js";
 import { noteHasUnreadPart, notesWithUnreadParts } from "../src/db/noteUnread.js";
-import { budgetReadingFailed, forgetNoteBlocks, overBudgetInlineRanges, readAsTextParts, SMALLEST_UNREAD_CHARS } from "../src/inlineParseBudget.js";
+import { budgetReadingFailed, forgetNoteBlocks, overBudgetInlineRanges, READER_READING, readAsTextParts, SMALLEST_UNREAD_CHARS } from "../src/inlineParseBudget.js";
 import { parseMarkdownAst } from "../src/markdown-parser.js";
 import { extractLinksAndTags } from "../src/ast-scanner.js";
-import { analyzeNoteSource } from "../src/noteSource.js";
+import { analyzeNoteSource, planBlockLink } from "../src/noteSource.js";
 import { notReadForLinks, readNoteLinks, renameNoteLinks } from "../src/linkRewrite.js";
 import { VaultIndexer } from "../src/vault/VaultIndexer.js";
 import { extractFrontmatter } from "../src/metadata-extractor.js";
@@ -148,6 +148,24 @@ describe("what a failed budget reading leaves a write", () => {
     expect(changed.length).toBe(1);
     expect(before[changed[0]]).toBe("- [ ] task 3");
     expect(after[changed[0]].startsWith("- [x] task 3")).toBe(true);
+  });
+
+  it("reads a note whose reading failed as text from its start for a reading without properties", () => {
+    // The reading view reads a note without its properties block: a block of the same shape at the start of what it
+    // is handed is text of the note, read as text with the rest — only a reading with properties begins behind it
+    // (mutation R8M-02 of the review lived).
+    const like = `---\ntitle: T\n---\n${faulty}`;
+    expect(overBudgetInlineRanges(like, undefined, READER_READING)).toEqual([{ from: 0, to: like.length, block: true }]);
+    expect(overBudgetInlineRanges(like)).toEqual([{ from: frontmatterSpan(like)!.end, to: like.length, block: true }]);
+  });
+
+  it("plans no block id in a note whose reading failed: copy block link refuses", () => {
+    // "Copy block link" plans the id a table gets; `lineLinks.ts` writes it into the editor. A reading that failed
+    // knows no block of the note, and an id the table has would be missed: no plan writes one (review of L14, round
+    // eight: the register follows a planned write to the file that makes it).
+    const at = faulty.indexOf("| [[A]]") + 2;
+    expect(planBlockLink(sound, at, () => 0.3)).toMatchObject({ kind: "block" });
+    expect(planBlockLink(faulty, at, () => 0.3)).toEqual({ kind: "refused", reason: "unsupported" });
   });
 
   it("rewrites no Joplin link of an imported body and reports each one as leading nowhere", () => {

@@ -1,4 +1,3 @@
-import { normalizeIdentifier } from "micromark-util-normalize-identifier";
 import type { BoundedRange } from "./inlineParseBudget.ts";
 
 /**
@@ -106,58 +105,6 @@ export function definitionMarks(text: string): number[] {
   lastMarks.unshift({ text, marks });
   if (lastMarks.length > 2) lastMarks.pop();
   return marks;
-}
-
-/** The labels of the text asked last (`definableLabels`). */
-let lastLabels: { text: string; labels: Map<string, number[]> | null } | null = null;
-
-/**
- * The labels `text` may define, as the parser matches them (`normalizeIdentifier`), each with the places of its `]:`:
- * the label in front of every `]:`, from the `[` that opens it with no other bracket unescaped between, whatever the
- * parser makes of that line. A label not among them is defined by no definition of the note, read whole or in parts.
- * `null` where some `]:` stands behind a label not told apart (one over a line end): any label may be defined then.
- */
-export function definableLabels(text: string): Map<string, number[]> | null {
-  if (lastLabels?.text === text) return lastLabels.labels;
-  let labels: Map<string, number[]> | null = new Map();
-  for (const mark of definitionMarks(text)) {
-    let found = -1;
-    for (let at = mark - 1; at >= 0 && mark - at <= LABEL_MOST + 1; at--) {
-      const code = text.charCodeAt(at);
-      let escaped = false;
-      for (let back = at - 1; back >= 0 && text.charCodeAt(back) === 0x5c; back--) escaped = !escaped;
-      if (code === 0x0a || code === 0x0d) {
-        labels = null;
-        break;
-      }
-      if (escaped) continue;
-      if (code === 0x5b) {
-        found = at;
-        break;
-      }
-      if (code === 0x5d) break;
-    }
-    if (labels === null) break;
-    if (found < 0) continue;
-    const label = normalizeIdentifier(text.slice(found + 1, mark));
-    labels.set(label, [...(labels.get(label) ?? []), mark]);
-  }
-  lastLabels = { text, labels };
-  return labels;
-}
-
-/**
- * Whether a place a definition outside its reading may change (`DefinitionReach.open`) holds a label `text` may
- * define outside `within`, the stretch that reading reads (its own definitions it sees).
- */
-export function placeMayBeDefined(text: string, place: BoundedRange, within: BoundedRange): boolean {
-  const labels = definableLabels(text);
-  if (labels === null) return true;
-  const stretch = text.slice(place.from, place.to);
-  for (const match of stretch.matchAll(/\[((?:\\.|[^[\]\\])*)\]/g)) {
-    if (labels.get(normalizeIdentifier(match[1]))?.some((mark) => mark < within.from || mark >= within.to)) return true;
-  }
-  return false;
 }
 
 /** Whether `text` holds a `]:` before `from` or from `to` on: a definition the reading of `text[from, to)` does not see. */
@@ -334,19 +281,22 @@ function tagPlace(text: string, start: number, value: string, from: number, to: 
     if (next < 0) return -1;
     at = next;
   }
+  // The node's line up to the tag's end stands on the note's line behind its markers and indent — or with them, where
+  // the node holds them as text (a block read as text, a lazy line in HTML). It need not reach the line's end: a link, a
+  // code span or a wiki link may follow on the line in nodes of their own (review of L14, round eight: a callout's tag
+  // in front of `[x](X.md)` was never fixed, and a note with one footnote anywhere lost most such tags). It can stand at
+  // one place only: what the node holds of markers and blanks lines up with the note's, and its first other character
+  // — the `#` at the latest — with the note's first behind them. A node's line that does not stand there is not looked
+  // for further on the line, where its text may stand again in other words.
+  const own = value.slice(lineFrom, to);
+  if (own.length === 0) return -1;
   const lineEnd = endOfLine(text, at);
-  const valueEnd = endOfLine(value, lineFrom);
-  const own = value.slice(lineFrom, valueEnd);
-  // The note's line holds the node's line at its end, behind its markers and indent; trailing blanks the node drops.
-  let noteEnd = lineEnd;
-  if (!text.slice(at, noteEnd).endsWith(own)) {
-    while (noteEnd > at && (text.charCodeAt(noteEnd - 1) === 0x20 || text.charCodeAt(noteEnd - 1) === 0x09)) noteEnd--;
-    if (!text.slice(at, noteEnd).endsWith(own)) return -1;
+  for (let lineStart = at; lineStart + own.length <= lineEnd; lineStart++) {
+    if (text.startsWith(own, lineStart)) return lineStart + (from - lineFrom);
+    const code = text.charCodeAt(lineStart);
+    if (code !== 0x20 && code !== 0x09 && code !== 0x3e) break;
   }
-  const lineStart = noteEnd - own.length;
-  // In front of the node's line stand only markers and blanks.
-  if (!/^[ \t>]*$/.test(text.slice(at, lineStart))) return -1;
-  return lineStart + (from - lineFrom);
+  return -1;
 }
 
 function nextLineStart(text: string, at: number): number {

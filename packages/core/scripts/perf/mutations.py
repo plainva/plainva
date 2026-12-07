@@ -136,15 +136,27 @@ M = {
     "R8-5": (CORE, IB, "  return unitedRanges(own, atBlockEdges(text, theirs, READER_READING));", "  return unitedRanges(own, theirs);", ["test/note-budget-judged-forms.test.ts::sample"], "the reading view takes the index's block edges"),
     "R8-6": (CORE, BS, '      if (token.type !== "content" && token.type !== "setextHeading") continue;', '      if (token.type !== "content") continue;', ["test/block-stage.test.ts::underline"], "a setext heading's first line read otherwise in windows"),
     "R8-7": (CORE, BS, '    const second = next < leaf.to ? lineOf(text, next) : "";', '    const second = "";', ["test/block-stage.test.ts::content of the line before"], "a paragraph's first line read alone without its second"),
-    "R8-8": (CORE, "src/noteSource.ts", "        if (!open.some((place) => place.from < to && place.to > from && placeMayBeDefined(clean.text, place, within))) headings.push(", "        if (open.length >= 0) headings.push(", ["test/note-budget-judged-forms.test.ts::sample"], "a heading over a place a definition outside may change listed by its text alone"),
     "R8-9": (CORE, IB, "    while (first > 0 && !(isBlank(lines[first - 1].text) && read.lineFacts[first] & LINE_BLOCK_START)) first--;", "    while (first > 0 && !(read.lineFacts[first] & LINE_BLOCK_START)) first--;", ["test/note-budget-judged-forms.test.ts::sample"], "the reading view's part begins right behind a paragraph"),
-    "R8-10": (CORE, "src/definitionReach.ts", "  if (labels === null) return true;\n  const stretch", "  if (labels !== undefined) return true;\n  const stretch", ["test/note-budget-judged-forms.test.ts::sample|outside a piece"], "every heading over an open place left out"),
     "R8-11": (CORE, BS, "    if (store.leaves[3 * k] !== LEAF_PARAGRAPH || i === 0) return true;", "    return true;", ["test/block-stage.test.ts::setext underline makes a heading"], "the definitions' content beside a setext heading kept"),
+    # Round eight's survivors (review of L14, round eight, § 6), each with the test that now kills it.
+    "R8M-02": (CORE, IB, "  if (!reading.properties) return 0;\n  try {\n    return frontmatterSpan", "  try {\n    return frontmatterSpan", ["test/budget-reading-net.test.ts::reads a note whose reading failed as text from its start for a reading without properties"], "a failed reading without properties skips the properties block"),
+    "R8M-05": (CORE, BS, "    if (text.charCodeAt(from) === 0x20) from++;\n", "", ["test/block-stage.test.ts::counts the blank behind a quote.s marker as the marker.s"], "the optional blank behind `>` counted into a quote's indent"),
+    "R8M-10": (CORE, BS, "store.leaves[3 * outer + 2] >= store.leaves[3 * k + 2]);", "store.leaves[3 * outer + 2] > store.leaves[3 * k + 2]);", STAGE, "a setext heading's leaf kept where its end equals the outer one's"),
+    "R8M-13": (CORE, IB, "    while (first > 0 && !(isBlank(lines[first - 1].text) && read.lineFacts[first] & LINE_BLOCK_START)) first--;\n", "", ["test/note-budget-judged-forms.test.ts::moves a block read as text back to the line behind a blank line"], "the reading view's range not moved back to where its block begins"),
+    "R9-1": (CORE, BS, "      if (standaloneBlockId(text, lineStarts[index], lineEndOf(index))) return false;\n", "", ["test/block-stage.test.ts::begins nothing at a block id alone"], "a block or a piece begins at a block id alone"),
+    "R9-2": (CORE, BS, "  holdBlocksWithTheirIds(text, lineStarts, lineFacts);\n", "", ["test/block-stage.test.ts::begins no piece within the block in front of an id"], "a piece begins within the block an id behind it names"),
+    "R9-4": (CORE, DR, "    if (code !== 0x20 && code !== 0x09 && code !== 0x3e) break;\n", "", ["test/definitionReach.test.ts::looks for a node's later line behind the note's markers only"], "a tag's later line looked for anywhere on the note's line"),
+    "R9-5": (CORE, DR, "  for (let lineStart = at; lineStart + own.length <= lineEnd; lineStart++) {", "  for (let lineStart = lineEnd - own.length; lineStart + own.length <= lineEnd; lineStart++) {", ["test/definitionReach.test.ts::calls a tag fixed on a paragraph's later line"], "a tag's later line placed only at the end of the note's line, as before round nine"),
+    "R9-6": (CORE, "src/noteSource.ts", '      if (node.type === "heading") headings.push(', '      if (node.type === "heading" && parent === root) headings.push(', ["test/note-budget-judged-forms.test.ts::lists every heading of the note read whole"], "a heading of a piece left out"),
+    "R9-9": (UI, "src/components/readAsText.ts", "  return [deferOpen ? readAsTextField.init(() => NOT_YET) : readAsTextField, rescan(onChange, scanner)];", "  return [readAsTextField, rescan(onChange, scanner)];", ["src/components/readAsTextScan.test.ts::opens a note without a scan"], "the opened note scanned on the editor's thread where a worker can be had"),
+    "R9-10": (CORE.parent.parent, "apps/desktop/vite.config.ts", "plugins: () => [workerConditions()] },", "plugins: () => [] },", ["src/workerBundles.test.ts"], "the desktop's worker built with the client's conditions alone"),
+    "R9-11": (CORE.parent.parent, "scripts/vite/workerConditions.mjs", "  let target = entry.worker;", "  let target = entry.browser;", ["src/workerBundles.test.ts"], "a worker's build takes a package's browser export"),
+    "R9-8": (UI, "src/components/readAsText.ts", "          this.take(since ? { ranges: moved(next.ranges, since), unread: moved(next.unread, since) } : next);", "          this.take(next);", ["src/components/readAsTextScan.test.ts"], "a scan from the worker taken without the edits made while it ran"),
     "D4": (CORE, LR, "const at = group[(node.position.start.line - 1) / 2]?.at;", "const at = group[(node.position.start.line + 1) / 2]?.at;", ["test/link-rewrite.test.ts"], "a parsed destination given the place of another"),
 }
 
 # The tests of packages/ui run from the desktop app, which holds them.
-RUNS_FROM = {CORE: CORE, UI: DESKTOP}
+RUNS_FROM = {CORE: CORE, UI: DESKTOP, CORE.parent.parent: DESKTOP}
 
 
 def run(mid: str) -> None:
