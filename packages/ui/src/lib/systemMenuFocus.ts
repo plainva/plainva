@@ -30,12 +30,22 @@
  *  - the field is still `document.activeElement`: the focus left the page, it
  *    did not move to something else in it.
  *
- * Nothing typed is lost while a blur is held: it is handed to the field after
- * all — and the field writes as it always has — when the focus moves anywhere
- * but back to the field, when the page goes (`pagehide`, hidden), when the
- * window gets the focus back without the field getting it, and when the app
- * leaves (`releaseHeldFieldBlur`, called before the field in progress is left,
- * `beforeLeaving.ts`, and when the phone goes to the background).
+ * A held blur is handed to the field after all — and the field writes as it
+ * always has — when the focus moves anywhere but back to the field, when the
+ * page goes (`pagehide`, hidden), when the window gets the focus back without
+ * the field getting it, and when the app leaves (`releaseHeldFieldBlur`,
+ * called before the field in progress is left, `beforeLeaving.ts`, and when
+ * the phone goes to the background). A hold ends without a blur at the next
+ * key, press or input in the page: the person is evidently back, and an
+ * engine that sends the field no focus when the window returns must not
+ * leave it hanging (review of 07.12., follow-up 6).
+ *
+ * What this does not cover: a field that is taken down while its blur is
+ * held — the open table cell when the table is drawn anew because the same
+ * note changed from outside — loses what was typed, as it does on every
+ * redraw while it is open, held or not (follow-up strand `zelle-neuzeichnen`,
+ * fixed at the cell). Nothing is handed to such a field: its positions are
+ * stale, and a blur would write the cell over the wrong range.
  *
  * The phone has no right-click. A long press in a field sends `contextmenu`,
  * but the system's selection menu takes no focus, so nothing is held there;
@@ -73,6 +83,8 @@ export function releaseHeldFieldBlur(): void {
   const field = held;
   held = null;
   menu = null;
+  // A field taken down meanwhile gets nothing: its handler would write with
+  // the positions of a table that is no longer there (see the header).
   if (!field || !field.isConnected) return;
   handing = true;
   try {
@@ -101,8 +113,10 @@ export function installSystemMenuFocusGuard(target: Window = window): () => void
     // with the system's event time and a blur with the page's, two clocks.
     menu = isTextField(field) && doc.activeElement === field ? { field, event: e as MouseEvent, at: target.performance.now() } : null;
   };
-  // A press or a key after the right-click: whatever blurs now is not the menu.
-  const forget = () => { menu = null; };
+  // A press, a key or an input in the page after the right-click: whatever
+  // blurs now is not the menu, and a hold still standing is over without a
+  // blur — the person is back (see the header).
+  const forget = () => { menu = null; held = null; };
 
   const onLeave = (e: Event) => {
     if (handing) return;
@@ -153,6 +167,7 @@ export function installSystemMenuFocusGuard(target: Window = window): () => void
   target.addEventListener("pointerdown", forget, true);
   target.addEventListener("mousedown", forget, true);
   target.addEventListener("keydown", forget, true);
+  target.addEventListener("input", forget, true);
   target.addEventListener("blur", onLeave, true);
   target.addEventListener("focusout", onLeave, true);
   target.addEventListener("focus", onReturn, true);
@@ -165,6 +180,7 @@ export function installSystemMenuFocusGuard(target: Window = window): () => void
     target.removeEventListener("pointerdown", forget, true);
     target.removeEventListener("mousedown", forget, true);
     target.removeEventListener("keydown", forget, true);
+    target.removeEventListener("input", forget, true);
     target.removeEventListener("blur", onLeave, true);
     target.removeEventListener("focusout", onLeave, true);
     target.removeEventListener("focus", onReturn, true);

@@ -51,6 +51,13 @@ function createProbe() {
     held() {
       return heldFieldBlur() !== null;
     },
+    /**
+     * The same note changed from outside above the table, as a sync takes it
+     * in (a minimal change at the start): the table is drawn anew.
+     */
+    writeAbove(text: string) {
+      view.dispatch({ changes: { from: 0, insert: text } });
+    },
     /** What the app does before it goes (beforeLeaving.ts). */
     leave() {
       releaseHeldFieldBlur();

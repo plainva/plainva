@@ -8,7 +8,7 @@ import {
 } from "./webviewHardening";
 import { contextMenuStore, closeContextMenu } from "./contextMenuStore";
 import { SHORTCUT_CATEGORIES } from "./shortcutCatalog";
-import { resetSpellcheckForTests, setSpellcheckOn } from "@plainva/ui";
+import { heldFieldBlur, releaseHeldFieldBlur, resetSpellcheckForTests, setSpellcheckOn } from "@plainva/ui";
 
 function mockSelection(text: string) {
   vi.spyOn(window, "getSelection").mockReturnValue({
@@ -360,5 +360,27 @@ describe("webviewHardening listeners", () => {
     document.body.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     expect(calls).toBe(1);
     unsub();
+  });
+});
+
+describe("webviewHardening and the system's text menu (issue 118, Linux)", () => {
+  it("installs the guard that holds the blur the system's menu causes (lib/systemMenuFocus.ts)", () => {
+    initWebviewHardening();
+    const cell = document.createElement("textarea");
+    const ends: string[] = [];
+    cell.addEventListener("blur", () => ends.push("blur"));
+    document.body.appendChild(cell);
+    cell.focus();
+    // The open table cell leaves its right-click to the system (it stops it before this listener).
+    cell.addEventListener("contextmenu", (e) => e.stopPropagation());
+    cell.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    cell.dispatchEvent(new FocusEvent("blur"));
+    try {
+      expect(heldFieldBlur()).toBe(cell);
+      expect(ends).toEqual([]);
+    } finally {
+      releaseHeldFieldBlur();
+      cell.remove();
+    }
   });
 });

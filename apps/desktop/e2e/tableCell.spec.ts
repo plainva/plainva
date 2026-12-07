@@ -261,3 +261,32 @@ test("a window switch a while after a right-click writes what was typed, as befo
   await expect(field).toHaveCount(0);
   expect(await probe(page).doc()).toContain(ROW("Edited cell with words to copy"));
 });
+
+test("the menu's blur a moment after the right-click is held as well (the menu opens within milliseconds)", async ({ page }) => {
+  await loadProbe(page);
+  const field = await openLongCell(page);
+  await typeAndSelect(page, field);
+  await field.evaluate((el) => el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })));
+  await page.waitForTimeout(200);
+  await field.evaluate((el) => el.dispatchEvent(new FocusEvent("blur")));
+  await expect(field).toHaveCount(1);
+  expect(await probe(page).held()).toBe(true);
+  await menuCloses(field);
+  await page.keyboard.press("Enter");
+  expect(await probe(page).doc()).toContain(ROW("Edited cell with words to copy"));
+});
+
+test("a table drawn anew under the menu gets nothing written from the field it took down", async ({ page }) => {
+  // The open cell loses what was typed when its table is drawn anew, held or
+  // not (follow-up strand zelle-neuzeichnen). What must never happen is a
+  // write with the positions of the table that is gone.
+  await loadProbe(page);
+  const before = await probe(page).doc();
+  const field = await openLongCell(page);
+  await typeAndSelect(page, field);
+  await systemMenuOpens(field);
+  await page.evaluate(() => (window as unknown as TableCellProbeWindow).tableCellProbe.writeAbove("Sync line from another device\n"));
+  await expect(field).toHaveCount(0);
+  await probe(page).leave();
+  expect(await probe(page).doc()).toBe("Sync line from another device\n" + before);
+});

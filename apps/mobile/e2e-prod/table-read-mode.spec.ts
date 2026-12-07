@@ -356,3 +356,23 @@ test("the app going right after a long press in the cell field writes what was t
   await leaveApp(page);
   await expect.poll(() => readVaultFile(page, "Preise.md"), { timeout: 10_000 }).toContain("| Vollkornbrot | 3 |");
 });
+
+test("the app itself holds the blur a system menu causes in an open cell field (the guard is installed at start)", async ({ page }) => {
+  // A menu that takes the focus as it opens (the desktop's on Linux; on the
+  // phone a system sheet over the app would): the blur comes right after the
+  // press while the field stays the active element. Without the guard the
+  // field would close here (lib/systemMenuFocus.ts, installed in main.tsx).
+  const field = await openCellField(page);
+  await field.evaluate((el: HTMLTextAreaElement) => {
+    el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    el.dispatchEvent(new FocusEvent("blur"));
+  });
+  await expect(field).toHaveCount(1);
+  expect(await field.inputValue()).toBe("Vollkornbrot");
+  await field.evaluate((el) => {
+    window.dispatchEvent(new FocusEvent("focus"));
+    el.dispatchEvent(new FocusEvent("focus"));
+  });
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".cm-md-table tbody td").first()).toHaveText("Vollkornbrot");
+});

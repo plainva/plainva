@@ -182,3 +182,65 @@ describe("every other way a field loses the focus writes as before", () => {
     expect(ends).toEqual(["typed but not yet written"]);
   });
 });
+
+describe("a hold never outlasts the person coming back (review of 07.12., follow-up 6)", () => {
+  // An engine that sends the field no focus when the window returns: the field
+  // is still the active element, so the window's return hands nothing over.
+  const windowReturnsWithoutFieldFocus = () => window.dispatchEvent(new FocusEvent("focus"));
+
+  it.each([
+    ["a key", (field: HTMLElement) => field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "a" }))],
+    ["a press", (field: HTMLElement) => field.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))],
+    ["an input", (field: HTMLElement) => field.dispatchEvent(new Event("input", { bubbles: true }))],
+  ])("ends at %s without a blur, and a later window switch writes", async (_what, act) => {
+    const { field, ends } = nativeField();
+    rightClick(field);
+    focusLeavesWindow(field);
+    windowReturnsWithoutFieldFocus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(heldFieldBlur()).toBe(field);
+    act(field);
+    expect(heldFieldBlur()).toBeNull();
+    expect(ends, "ending the hold gives the field no blur").toEqual([]);
+    // Much later a real window switch: written as always.
+    focusLeavesWindow(field);
+    expect(ends).toEqual(["typed but not yet written"]);
+  });
+});
+
+describe("what the guard hands over and to whom", () => {
+  it("hands a React field its blur as focusout, so it ends its edit when the page goes", async () => {
+    const seen: string[] = [];
+    function Cell() {
+      const [open, setOpen] = useState(true);
+      return open ? <input data-testid="cell" defaultValue="Anna" onBlur={() => { seen.push("blur"); setOpen(false); }} /> : <span data-testid="closed" />;
+    }
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    let root: Root | null = null;
+    await act(async () => { root = createRoot(host); root.render(<Cell />); });
+    const field = host.querySelector<HTMLInputElement>("[data-testid=cell]")!;
+    field.focus();
+    rightClick(field);
+    await act(async () => focusLeavesWindow(field));
+    expect(seen).toEqual([]);
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    expect(seen).toEqual(["blur"]);
+    expect(host.querySelector("[data-testid=closed]")).not.toBeNull();
+    await act(async () => root!.unmount());
+  });
+
+  it("holds nothing for an editor that is not a text field (CodeMirror's content)", () => {
+    const editor = document.createElement("div");
+    editor.contentEditable = "true";
+    editor.tabIndex = 0;
+    const blurs: string[] = [];
+    editor.addEventListener("blur", () => blurs.push("blur"));
+    document.body.appendChild(editor);
+    editor.focus();
+    rightClick(editor);
+    focusLeavesWindow(editor);
+    expect(blurs).toEqual(["blur"]);
+    expect(heldFieldBlur()).toBeNull();
+  });
+});
