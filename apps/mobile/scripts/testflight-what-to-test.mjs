@@ -171,18 +171,18 @@ async function main() {
 /**
  * Answers App Store Connect's export compliance question for one build.
  *
- * Info.plist says ITSAppUsesNonExemptEncryption = YES: the app encrypts with
- * standard algorithms from its own libraries (XChaCha20-Poly1305, HPKE with
- * X25519, Ed25519, scrypt), not only with the system's. Without an
- * ITSEncryptionExportComplianceCode App Store Connect asks for every build,
- * and the code exists only once a French declaration is filed — an app
- * encryption declaration without the French store is refused by the API
- * (HTTP 409, 2026-12-07). Until then the workflow sends the one answer the
- * API takes, so no build waits for a click.
+ * The app encrypts with standard algorithms from its own libraries
+ * (XChaCha20-Poly1305, HPKE with X25519, Ed25519, scrypt), not only with the
+ * system's, so the honest answer is "uses non-exempt encryption: yes". It
+ * cannot sit in Info.plist yet: ITSAppUsesNonExemptEncryption = YES without an
+ * ITSEncryptionExportComplianceCode is refused at upload ("Invalid Export
+ * Compliance Code", Labs run 2026-12-07), the code needs an approved
+ * declaration, and the API refuses a declaration without the French store
+ * (HTTP 409, 2026-12-07). So Info.plist leaves the key out, App Store Connect
+ * asks for every build, and the workflow sends the one answer the API takes.
  *
  * Only a build whose internal state is MISSING_EXPORT_COMPLIANCE is touched,
- * and only its usesNonExemptEncryption flag, set to the value Info.plist
- * declares. Both sides of the beta detail, the flag and the linked
+ * and only its usesNonExemptEncryption flag, set to true. Both sides of the beta detail, the flag and the linked
  * declaration are read before and after and logged. A build whose internal
  * side still waits afterwards throws: silence would leave it hanging.
  *

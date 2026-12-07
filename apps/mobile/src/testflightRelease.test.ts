@@ -144,3 +144,16 @@ describe("the order of the TestFlight step", () => {
     expect(main.indexOf("externalBlocked(")).toBeLessThan(main.indexOf("releaseToExternalTesters("));
   });
 });
+
+describe("the export compliance key in Info.plist", () => {
+  const plist = readFileSync(new URL("../ios/App/App/Info.plist", import.meta.url), "utf8");
+
+  it("never claims exempt encryption, and claims non-exempt only together with a compliance code", () => {
+    // The app encrypts with its own standard algorithms: NO would be untrue.
+    // YES without a code is refused at upload (Labs run, 2026-12-07); until a
+    // code exists the key stays out and the TestFlight step answers per build.
+    const key = plist.match(/<key>ITSAppUsesNonExemptEncryption<\/key>\s*<(true|false)\/>/)?.[1] ?? null;
+    expect(key).not.toBe("false");
+    if (key === "true") expect(plist).toMatch(/<key>ITSEncryptionExportComplianceCode<\/key>\s*<string>[^<]+<\/string>/);
+  });
+});
