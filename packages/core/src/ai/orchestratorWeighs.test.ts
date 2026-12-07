@@ -331,6 +331,46 @@ describe("a stated window, whatever tool fills it (review ai-run-limit-3, H1 as 
     expect(results(result.conversation).map((p) => p.leftOut)).toEqual([undefined, "window"]);
   });
 
+  it("marks a result only where no request of the run carried it — a later, smaller form may carry what the first left out", async () => {
+    // Many tools: their descriptions take more of the window than the result does. The first form (with the tools)
+    // has to leave the result out; the model says nothing there; the words-only form, without the tools, carries it.
+    const names = ["search_vault", "read_note", "read_notes", "get_outline", "query_base", "get_tasks", "get_backlinks", "graph_neighborhood", "get_recent", "get_calendar", "get_event"].filter((name) => toolByName(name));
+    const tools = names.map((name) => toolByName(name)!);
+    const empty = appendTurn(startConversation("c", "s", names), { role: "user", parts: [{ type: "text", text: "What is open?" }], at });
+    const toolTokens = estimateRequestTokens(empty, tools) - estimateRequestTokens(empty, []);
+    const size = Math.floor((toolTokens / 2) * 3.2);
+    const callId = "c0-0.12345678901234567";
+    const stepped = appendTurn(appendTurn(empty, { role: "assistant", parts: [{ type: "tool_call", id: callId, name: "search_vault", args: { query: String(size) } }], at }), {
+      role: "user",
+      parts: [{ type: "tool_result", callId, name: "search_vault", content: WINDOW_LEFT_OUT }],
+      at,
+    });
+    const window = estimateRequestTokens(appendTurn(stepped, { role: "user", parts: [{ type: "text", text: "This run has reached its limit: no more tools can run. Answer the user now from what you have read so far, and say briefly what you could not look at." }], at }), tools) + 256 + 20;
+    const sent: unknown[] = [];
+    let first = true;
+    const quietFirst: AiEgress = {
+      async send(_id, spec, onChunk) {
+        sent.push(spec.body);
+        const body = spec.body as { tool_choice?: { type?: string }; tools?: unknown[] };
+        const chunks = !body.tools ? turn(null) : body.tool_choice?.type === "none" ? turn([]) : first ? ((first = false), turn([{ name: "search_vault", args: { query: String(size) } }])) : turn(null);
+        for (const chunk of chunks) onChunk(chunk);
+      },
+      async cancel() {},
+      async setKey() {},
+      hasKey: async () => true,
+      async deleteKey() {},
+      addEndpoint: async () => true,
+      async removeEndpoint() {},
+    };
+    const result = await run(quietFirst, sized, 24, { window, tools: names });
+    expect(result.atLimit?.which).toBe("window");
+    expect(result.atLimit?.tries.map((t) => `${t.shape}:${t.outcome}`)).toEqual(["no-tool:empty", "text:answered"]);
+    // The first form left it out, the words carried it: the answer rests on it, and it is no unseen result.
+    expect(JSON.stringify(sent[1])).not.toContain("y".repeat(size));
+    expect(JSON.stringify(sent[2])).toContain("y".repeat(size));
+    expect(results(result.conversation).map((p) => p.leftOut)).toEqual([undefined]);
+  });
+
   it("ends at the window without an answer as main does there: the request did not fit", async () => {
     const silent: AiEgress = {
       async send(_id, spec, onChunk) {

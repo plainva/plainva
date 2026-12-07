@@ -314,10 +314,10 @@ export const WINDOW_LEFT_OUT = "[Left out: this result no longer fits the model'
  * A request at a limit fitted to a stated window: tool results stand as `WINDOW_LEFT_OUT` — first those the model
  * never saw, then the largest —, one at a time until it fits. Null where it does not fit even so.
  */
-function fittedToWindow(sent: Conversation, fits: (conversation: Conversation) => boolean, fresh: (turn: number) => boolean): { conversation: Conversation; left: string[] } | null {
+function fittedToWindow(sent: Conversation, fits: (conversation: Conversation) => boolean, fresh: ReadonlySet<string>): { conversation: Conversation; left: string[] } | null {
   if (fits(sent)) return { conversation: sent, left: [] };
   const candidates = sent.turns
-    .flatMap((turn, t) => turn.parts.flatMap((part, i) => (part.type === "tool_result" && part.content.length > WINDOW_LEFT_OUT.length ? [{ t, i, size: part.content.length, fresh: fresh(t) }] : [])))
+    .flatMap((turn, t) => turn.parts.flatMap((part, i) => (part.type === "tool_result" && part.content.length > WINDOW_LEFT_OUT.length ? [{ t, i, size: part.content.length, fresh: fresh.has(part.callId) }] : [])))
     .sort((a, b) => Number(b.fresh) - Number(a.fresh) || b.size - a.size);
   const turns = sent.turns.map((turn) => ({ ...turn, parts: [...turn.parts] }));
   const left: string[] = [];
@@ -502,7 +502,18 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     // What the request would take with every result, where a window is stated: said with an answer that had to leave
     // some out, and in the failure where none came at the window — as main says it there.
     const needed = input.window ? fitsWindow(toSendPeek(LIMIT_REACHED_NOTE), tools, input.window).needed : 0;
+    // The results the model has not seen yet, by their calls: those of the turns after the run's last request. Each
+    // request at the limit that goes out with one of them shows it; one that no request showed is marked when the run
+    // ends, and only then — a later, smaller form may carry what an earlier one left out (review ai-run-limit-3).
+    const unseen = new Set(conversation.turns.slice(sentTurns).flatMap((turn) => turn.parts.flatMap((p) => (p.type === "tool_result" ? [p.callId] : []))));
+    const shown = new Set<string>();
+    const marked = () => {
+      const never = new Set([...unseen].filter((id) => !shown.has(id)));
+      if (!never.size || !input.answerAtWindow) return;
+      conversation = { ...conversation, turns: conversation.turns.map((turn) => ({ ...turn, parts: turn.parts.map((p) => (p.type === "tool_result" && never.has(p.callId) ? { ...p, leftOut: "window" as const } : p)) })) };
+    };
     const ended = (): RunResult => {
+      marked();
       // At the window with no answer, the run ends as it always did there: the request did not fit.
       if (which === "window" && input.window && !tries.some((t) => t.outcome === "answered")) {
         return { conversation, stop: { kind: "failed", failure: { kind: "window_too_small", needed, window: input.window } }, usage, atLimit: { which, tries } };
@@ -524,7 +535,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
         // (review ai-run-limit-3, H1 as a class).
         const window = input.window;
         const fits = (c: Conversation) => fitsWindow(shape === "text" ? conversationAsWords(c) : c, shape === "text" ? [] : tools, window).fits;
-        const fitted = fittedToWindow(noted, fits, (turn) => turn >= sentTurns);
+        const fitted = fittedToWindow(noted, fits, unseen);
         if (!fitted) {
           tries.push({ shape, outcome: "window" });
           continue;
@@ -532,18 +543,12 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
         sent = shape === "text" ? conversationAsWords(fitted.conversation) : fitted.conversation;
         left = fitted.left;
       }
-      // A result the model never saw and that was left out here is marked so: what the answer rests on does not name it.
-      const unseen = new Set(left.filter((id) => conversation.turns.some((turn, t) => t >= sentTurns && turn.parts.some((p) => p.type === "tool_result" && p.callId === id))));
-      if (unseen.size) {
-        conversation = {
-          ...conversation,
-          turns: conversation.turns.map((turn, t) => (t < sentTurns ? turn : { ...turn, parts: turn.parts.map((p) => (p.type === "tool_result" && unseen.has(p.callId) ? { ...p, leftOut: "window" as const } : p)) })),
-        };
-      }
       if (shape === "text" && usage.outputTokens >= limits.maxOutputTokens) {
         tries.push({ shape, outcome: "budget" });
         break;
       }
+      // This request goes out: what it carries of the unseen results, the model now has.
+      for (const id of unseen) if (!left.includes(id)) shown.add(id);
       usage.steps++;
       const { parts, result, wroteCalls } = await callModel(sent, true, shape);
       // STOP during a request at the limit is the user's stop, as anywhere else in a run.
