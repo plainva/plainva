@@ -35,6 +35,11 @@ export interface ChipProps {
    * reader's long press — the hold gesture's twin, so a chip whose remove cross gave way to a sheet loses no way in.
    */
   onContextMenu?: (event: MouseEvent<HTMLButtonElement>) => void;
+  /**
+   * Says to assistive technology that the chip has more actions behind its hold or context menu (a sheet): set as
+   * the chip's description, and the chip announces a popup. No visible text.
+   */
+  actionsHint?: string;
   /** Shows the removal cross; the label stays a plain span (see ChipField). */
   onRemove?: () => void;
   removeLabel?: string;
@@ -85,6 +90,7 @@ export function Chip({
   onPointerLeave,
   onPointerCancel,
   onContextMenu,
+  actionsHint,
   onRemove,
   removeLabel,
   size = "md",
@@ -148,6 +154,7 @@ export function Chip({
         onPointerLeave={onPointerLeave}
         onPointerCancel={onPointerCancel}
         onContextMenu={onContextMenu}
+        {...(actionsHint ? { "aria-haspopup": "dialog" as const, "aria-description": actionsHint } : {})}
       >
         {glyph}
         {label}

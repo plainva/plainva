@@ -217,10 +217,13 @@ export function NavigatorScreen({
               // as the desktop's row menu; a bookmark whose target is gone gets a sheet with "Remove bookmark" alone.
               const kind = fileRowKind(entry.path, entry.type === "folder");
               const target = { path: entry.path, title: entry.type === "folder" ? entry.path.split("/").pop()! : noteDisplayName(entry.path) };
-              const sheetFor = { ...target, isFolder: kind === "folder", isBase: kind === "base", missing };
-              const hold = kind === "folder" ? rows.folderPress : kind === "base" ? rows.basePress : rows.press;
+              const sheetFor = { ...target, isFolder: kind === "folder", isBase: kind === "base", isFile: kind === "file", missing };
+              const hold = rows.pressFor(kind);
               return <Chip key={bookmarkKey(entry)} disabled={missing} title={entry.path} testId="home-bookmark-chip" icon={entry.type === "folder" ? <Folder size={ICON.meta} /> : <Bookmark size={ICON.meta} />}
+                // A tap opens as on main (review home-bookmark-chips-1, H1): a folder as a folder, a database as one, and
+                // every other file through the router — a picture in the viewer, a CSV in the editor, a PDF outside.
                 onClick={() => { if (!hold.clicked() || missing) return; (kind === "folder" ? onOpenFolder : kind === "base" ? onOpenBase : onOpenNote)(entry.path); }}
+                actionsHint={t("common.moreActions")}
                 onPointerDown={() => { if (missing) chipHold.start(sheetFor); else hold.start(target); }}
                 onPointerUp={() => { hold.clear(); chipHold.clear(); }}
                 onPointerLeave={() => { hold.clear(); chipHold.clear(); }}

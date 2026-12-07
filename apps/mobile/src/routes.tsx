@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { rememberSearchSession, taskViewStore, toast, type SettingsSearchHit } from "@plainva/ui";
+import { isBaseConfigPath, rememberSearchSession, taskViewStore, toast, type SettingsSearchHit } from "@plainva/ui";
 import { loadPart } from "@plainva/ui/partLoad";
 import i18n from "@plainva/ui/i18n";
 import { COMMAND_PREFIX } from "./lib/searchMode";
@@ -435,7 +435,10 @@ export const PUSHED_ROUTES: Record<NavKind, PushedRoute> = {
     />
   ),
   syncdiag: (e, c) => <SyncDiagnosticsScreen activeVault={c.vault} onBack={c.pop} vaultId={e.path} />,
-  base: (e, c) => (
+  // Only a .base is a database (review home-bookmark-chips-1, 2026-12-07): an entry of this kind on any other file — a
+  // session stored before the gate in App.openBase, a list that pushed it — is shown as the note route shows the
+  // file, never on the database screen, whose settings would be written over it.
+  base: (e, c) => !isBaseConfigPath(e.path) ? PUSHED_ROUTES.note(e, c) : (
     <BaseScreen
       initialConfigOpen={e.configOpen}
       key={e.path}
