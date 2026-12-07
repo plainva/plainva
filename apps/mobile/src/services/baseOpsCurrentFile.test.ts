@@ -137,3 +137,16 @@ describe("a view removed on the phone and a new one added under its name are two
     expect(files.get(PATH)).toBe(theirs);
   });
 });
+
+describe("a database config never lands in a file that is not a database (review home-bookmark-chips-1)", () => {
+  it.each([[false], [true]])("refuses a CSV on the change and on the whole write (recreate %s): the file stays byte for byte", async (recreate) => {
+    const csv = "a,b\n1,2\n";
+    files.set("Data.csv", csv);
+    const config = loadBaseConfigText("views:\n  - type: table\n    name: Second\n");
+    await expect(saveBaseConfig(vault, "Data.csv", config, { shown: loadBaseConfigText(""), recreate })).rejects.toMatchObject({ reason: "notADatabase" });
+    await expect(saveBaseConfig(vault, "Data.csv", config, { recreate })).rejects.toMatchObject({ reason: "notADatabase" });
+    expect(files.get("Data.csv")).toBe(csv);
+    expect(vault.files.writeTextFile).not.toHaveBeenCalled();
+  });
+});
+

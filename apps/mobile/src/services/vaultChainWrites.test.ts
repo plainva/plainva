@@ -14,7 +14,7 @@ import {
 } from "@plainva/core";
 import {
   TaskMutationGate, assertFileStillThere, bulkSetProperty, combineFilters, createEntryEvent, createInlineBase, createTaskDatabase, createTemplateIn,
-  errorText, importAttachment, keepTextBeside, loadBaseConfigText, saveNoteAsTemplateIn, serializeBaseConfig, toggleTaskAtIndex, writeBaseConfigChange, writeNoteProperty, type BulkSetResult,
+  errorText, importAttachment, keepTextBeside, loadBaseConfigText, saveNoteAsTemplateIn, serializeBaseConfig, toggleTaskAtIndex, writeBaseConfigChange, assertBaseConfigPath, writeNoteProperty, type BulkSetResult,
 } from "@plainva/ui";
 import { LocalVaultAdapter } from "../../../../packages/core/src/vault/LocalVaultAdapter";
 import { realSqlite } from "../../../../packages/core/test/helpers/realSqlite";
@@ -202,7 +202,7 @@ async function openPhone(database: IDatabaseAdapter): Promise<void> {
   writers = run<PhoneWriters>(
     baseOpsCode,
     "{ commitCellValue, queryView, saveBaseConfig, commitBulkValue: typeof commitBulkValue === 'function' ? commitBulkValue : undefined }",
-    { ...services, writeNoteProperty, bulkSetProperty, combineFilters, syncSoon, serializeBaseConfig, assertFileStillThere, writeBaseConfigChange },
+    { ...services, writeNoteProperty, bulkSetProperty, combineFilters, syncSoon, serializeBaseConfig, assertFileStillThere, writeBaseConfigChange, assertBaseConfigPath },
   );
 }
 

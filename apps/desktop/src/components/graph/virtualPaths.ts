@@ -10,7 +10,8 @@
  */
 
 import type { LucideIcon } from "lucide-react";
-import { CalendarRange, ListChecks, Mail, MessageSquare, NotebookText, Sparkles, Sun, Waypoints } from "lucide-react";
+import { CalendarRange, ListChecks, Mail, MessageSquare, NotebookText, Sparkles, Waypoints } from "lucide-react";
+import { TODAY_ICON } from "@plainva/ui";
 import { isImagePath } from "@plainva/ui";
 import { COMPARISON_PREFIX } from "../../services/comparisonWindow";
 
@@ -47,7 +48,7 @@ const VIRTUAL_TAB_META: Record<string, VirtualTabMeta> = {
   [COMMENTS_TAB_PATH]: { labelKey: "comments.commentOverview", defaultLabel: "Kommentare", icon: MessageSquare },
   [JOURNAL_TAB_PATH]: { labelKey: "journal.title", defaultLabel: "Journal", icon: NotebookText },
   // The phone's Today tab wears the sun (`MOBILE_BAR_IDS`); the desktop's is the same surface.
-  [TODAY_TAB_PATH]: { labelKey: "mobile.tabToday", defaultLabel: "Today", icon: Sun },
+  [TODAY_TAB_PATH]: { labelKey: "mobile.tabToday", defaultLabel: "Today", icon: TODAY_ICON },
   [AI_TAB_PATH]: { labelKey: "ai.title", defaultLabel: "AI", icon: Sparkles },
 };
 

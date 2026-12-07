@@ -1,6 +1,6 @@
 # Assistente IA (Beta)
 
-Ultimo aggiornamento: 2026-11-27
+Ultimo aggiornamento: 2026-12-06
 
 Plainva può rispondere a domande sulle tue note con un modello IA di tua scelta. Legge il tuo vault, cita le note su cui si basa, apre note e viste per te e propone modifiche — come proposte su una nota, come bozze di qualcosa di nuovo o come un piano che confermi tu. Cambia una nota da solo soltanto dove lo consenti (**Applica direttamente**). L'assistente è **sperimentale** ed è disattivato finché non lo attivi, singolarmente su ogni dispositivo.
 
@@ -118,7 +118,7 @@ Le **Sintesi** (in inglese «gists») sono brevi riassunti. Con **Sintesi con il
 Seleziona del testo in una nota e l'IA lavora solo su quel passaggio.
 
 - **Desktop:** mentre modifichi, **IA** nella barra di selezione offre **Come proposta** — **Riscrivi**, **Accorcia**, **Traduci…**, **Crea attività** — e **Chiedi nella conversazione** — **Spiega** e **Domanda sulla selezione…** (**Ctrl+J**, ⌘J su macOS).
-- **Telefono:** **IA** nella barra sopra una selezione — in lettura come in modifica — apre il foglio IA.
+- **Telefono:** finché c'è testo selezionato, **IA** nella barra in fondo allo schermo — la barra di modifica mentre scrivi, la barra di lettura mentre leggi — apre il foglio IA.
 - **In ogni conversazione:** finché nella nota aperta c'è del testo selezionato, la riga **Con la selezione** sopra l'input offre le stesse azioni, tranne **Domanda sulla selezione…**: quella è ciò che scrivi nel campo.
 
 Un'azione di proposta invia il passaggio selezionato con il nome e il percorso della sua nota — non il resto della nota, nessuna nota fissata, nessuna memoria, nessuno strumento — e chiede con lo stesso riepilogo di una domanda. La risposta torna nella nota come un giro di proposte, come quello di una persona: in **Proposte** accetti o rifiuti ogni modifica o l'intero giro, e nella nota non cambia nulla prima che tu lo faccia. La riga dell'autore del giro dice **Plainva IA · ⟨modello⟩**, così resta visibile quale passaggio ha scritto un'IA. **Crea attività** aggiunge le attività sotto il passaggio invece di sostituirlo. Ogni azione conserva la sua conversazione nella cronologia.

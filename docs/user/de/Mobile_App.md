@@ -1,6 +1,6 @@
 # Die mobile App
 
-Stand: 2026-12-01
+Stand: 2026-12-07
 
 Plainva gibt es auch als App für Android und iOS. Sie arbeitet mit denselben Markdown-Dateien, demselben **OKF**-Format und derselben Sync-Technik wie die Desktop-App — Dein Vault bleibt in beiden Welten identisch.
 
@@ -31,7 +31,7 @@ Es ist eine frühe Version: Halte eine Sicherung Deines Vaults bereit und sag Be
 
 Notizen öffnen **gerendert und schreibgeschützt** (eine frisch angelegte Notiz öffnet sofort in der **Bearbeitungsansicht**); der Stift oben rechts wechselt ins Bearbeiten (mit Werkzeugleiste über der Tastatur: Formatierung, Listen, Wiki-Link, Slash-Befehle, Foto einfügen). Am rechten Ende der Werkzeugleiste blendet **Tastatur ausblenden** die Tastatur aus, ohne die Bearbeitung zu beenden; derselbe Knopf holt sie als **Tastatur einblenden** an die alte Stelle zurück. Steht die Schreibmarke in einer Liste oder Checkliste, erscheinen gleich hinter **+** die Knöpfe **Ausrücken** und **Einrücken**. `![[Notiz]]`-Einbettungen erscheinen als antippbare Vorschau-Karten.
 
-Halte ein Wort gedrückt, um Text zu markieren. Die Auswahlleiste bietet **Kopieren** und **Alles auswählen**; damit lässt sich auch eine lange Notiz vollständig kopieren. Verborgene YAML-Eigenschaften und Markdown-Formatzeichen werden dabei nicht mitkopiert. **Bearbeiten** wechselt genau an der markierten Stelle ins Schreiben, sofern Du die Notiz bearbeiten darfst.
+Halte ein Wort gedrückt, um Text zu markieren. Die Auswahlleiste am unteren Rand bietet **Kopieren** und **Alles auswählen**; damit lässt sich auch eine lange Notiz vollständig kopieren. Verborgene YAML-Eigenschaften und Markdown-Formatzeichen werden dabei nicht mitkopiert. **Bearbeiten** wechselt genau an der markierten Stelle ins Schreiben, sofern Du die Notiz bearbeiten darfst.
 
 **Die Befehlspalette** ist das Suchfeld: Tippe auf die Lupe und gib `>` ein — statt Notizen stehen dort Befehle, darunter der Import, eine Sicherung, der Neuaufbau des Index und die offenen Kommentare. Aus einer offenen Notiz führt das **⋮**-Menü mit **Befehle** dorthin; dann listet die Palette auch, was diese Notiz betrifft: Umbenennen, Versionsverlauf, Markdown-Quelltext, Vorlagen und den Versand per E-Mail.
 
@@ -236,7 +236,7 @@ Die **Unterschiede** öffnen dieselbe Vergleichsfläche wie am Desktop: links di
 
 Teile Text, Links, Bilder oder Dateien aus einer anderen App mit Plainva. Plainva bewahrt zunächst eine private lokale Kopie auf. Öffne Plainva, prüfe **Geteilte Inhalte**, wähle Vault und Ordner und bestätige **Übernehmen**. **Später übernehmen**, Schließen des Blatts, Sperren des Vaults oder ein Neustart erhalten die wartenden Inhalte. Ein begonnener Import behält beim Wiederholen sein ursprüngliches Ziel. Eine unvollständige Quellübertragung muss erneut geteilt werden; verwirf ihren wartenden Eintrag, wenn Du ihn nicht mehr brauchst.
 
-Grenzen je Übergabe: 10 Dateien, 25 MiB je Datei, insgesamt 50 MiB und 512 KiB Text einschließlich Betreff. Die Warteschlange enthält höchstens 20 wartende Übergaben und reserviert Platz innerhalb eines Anhangbudgets von 200 MiB. Plainva entfernt die zwischengespeicherte Kopie erst nach geschriebenen und geprüften Notizen und Anhängen oder nach ausdrücklichem Verwerfen. Verwerfen entfernt keine bereits ins Vault übernommenen Dateien. Auf Android bietet langes Drücken des App-Symbols **Neue Notiz** und **Heute**. Am Desktop stehen die vorhandenen Einfüge- und Dateiimport-Aktionen bereit.
+Grenzen je Übergabe: 10 Dateien, 25 MiB je Datei, insgesamt 50 MiB und 512 KiB Text einschließlich Betreff. Die Warteschlange enthält höchstens 20 wartende Übergaben und reserviert Platz innerhalb eines Anhangbudgets von 200 MiB. Plainva entfernt die zwischengespeicherte Kopie erst nach geschriebenen und geprüften Notizen und Anhängen oder nach ausdrücklichem Verwerfen. Verwerfen entfernt keine bereits ins Vault übernommenen Dateien. Auf Android bietet langes Drücken des App-Symbols **Neue Notiz** und **Tagesnotiz**. Am Desktop stehen die vorhandenen Einfüge- und Dateiimport-Aktionen bereit.
 
 ## Ordner, Fotos und Kalender
 
@@ -314,7 +314,7 @@ Das ausgewählte Symbol behält auch in der kompakten Leiste Abstand zum Rand. D
 
 ## Lesefläche und Bilder
 
-Unter **Editor & Notizen** kannst Du **Leisten beim Scrollen ausblenden** abschalten. Standardmäßig fahren Kopfzeile und Bleistift beim Herunterscrollen ein. Die erste Aufwärtsbewegung, der Notizanfang, eine Textauswahl, eine offene Bedienfläche, die Tastatur oder ein Konflikthinweis holen die Bedienelemente zurück. Die Scrollfläche bleibt gleich groß; die Bewegungseinstellung wird berücksichtigt. Das Tablet-Rail bleibt sichtbar. Am Desktop blendet der Fokusmodus die umgebenden Leisten aus. Die Einstellung gilt auch für die Navigationsleiste und **+** auf den Listen. Schreibst Du mit eingeblendeter Tastatur, macht die Kopfzeile dem Text Platz; ein Wischen nach unten im Text oder **Tastatur ausblenden** holt sie zurück.
+Unter **Editor & Notizen** kannst Du **Leisten beim Scrollen ausblenden** abschalten. Standardmäßig fahren Kopfzeile und Bleistift beim Herunterscrollen ein. Die erste Aufwärtsbewegung, der Notizanfang, eine offene Bedienfläche, die Tastatur oder ein Konflikthinweis holen die Bedienelemente zurück; solange Text markiert ist, kommt die Kopfzeile zurück und der Bleistift macht der Auswahlleiste Platz. Die Scrollfläche bleibt gleich groß; die Bewegungseinstellung wird berücksichtigt. Das Tablet-Rail bleibt sichtbar. Am Desktop blendet der Fokusmodus die umgebenden Leisten aus. Die Einstellung gilt auch für die Navigationsleiste und **+** auf den Listen. Schreibst Du mit eingeblendeter Tastatur, macht die Kopfzeile dem Text Platz; ein Wischen nach unten im Text oder **Tastatur ausblenden** holt sie zurück.
 
 Die **Rechtschreibprüfung** im selben Bereich ist in der Voreinstellung aus. Eingeschaltet prüfen Deine Tastatur und Dein System – mit ihren Sprachen – Notizen, Tabellenzellen, E-Mails, Kommentare, Journal-Einträge und Aufgaben; Code, Schlüssel und Passwörter nie. Die Einstellung gehört zu diesem Gerät.
 

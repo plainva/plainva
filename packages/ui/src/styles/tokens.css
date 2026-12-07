@@ -84,6 +84,11 @@
      indicator, so a page that reserved only the bar's own height still
      ended up underneath it on a phone with a gesture bar. */
   --m-docked-h: calc(64px + env(safe-area-inset-bottom, 0px));
+  /* The phone's selection bar (GitHub issue 118): its height and the note
+     column's edges, measured and set by ReaderSelectionDock while it stands. */
+  --m-read-dock-h: 0px;
+  --m-read-dock-left: 0px;
+  --m-read-dock-right: 0px;
   /* The first-start screen covers the app and its bar, but the sheets it
      opens ("I already have a vault", the template choice) must lie on top of
      it: on the overlay layer they rendered behind the screen (O8). */

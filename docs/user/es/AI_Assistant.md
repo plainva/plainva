@@ -1,6 +1,6 @@
 # Asistente de IA (Beta)
 
-Última actualización: 2026-11-27
+Última actualización: 2026-12-06
 
 Plainva puede responder preguntas sobre tus notas con un modelo de IA de tu elección. Lee tu vault, cita las notas que usó, abre notas y vistas por ti y propone cambios — como sugerencias en una nota, como borradores de algo nuevo o como un plan que tú confirmas. Solo cambia una nota por sí mismo donde tú lo permites (**Aplicar directamente**). El asistente es **experimental** y está desactivado hasta que lo actives, por separado en cada dispositivo.
 
@@ -118,7 +118,7 @@ Con **Resúmenes con el modelo local** (en **Configuración → IA**, en la tarj
 Selecciona texto en una nota y la IA trabaja solo con ese fragmento.
 
 - **Escritorio:** mientras editas, **IA** en la barra de selección ofrece **Como sugerencia** — **Reescribir**, **Acortar**, **Traducir…**, **Convertir en tareas** — y **Preguntar en la conversación** — **Explicar** y **Preguntar sobre la selección…** (**Ctrl+J**, ⌘J en macOS).
-- **Teléfono:** **IA** en la barra sobre una selección — al leer como al editar — abre la hoja de IA.
+- **Teléfono:** mientras hay texto seleccionado, **IA** en la barra del borde inferior —la barra de edición al escribir, la barra de lectura al leer— abre la hoja de IA.
 - **En cada conversación:** mientras haya texto seleccionado en la nota abierta, la fila **Con la selección** sobre la entrada ofrece las mismas acciones, salvo **Preguntar sobre la selección…**: eso lo escribes en el campo.
 
 Una acción de sugerencia envía el fragmento seleccionado con el nombre y la ruta de su nota — no el resto de la nota, ni notas fijadas, ni memoria, ni herramientas — y pregunta con el mismo resumen que una pregunta. La respuesta vuelve a la nota como una ronda de sugerencias, igual que la de una persona: en **Sugerencias** aceptas o rechazas cada cambio o la ronda entera, y nada cambia en la nota antes de que lo hagas. La línea de autor de la ronda dice **Plainva IA · ⟨modelo⟩**, para que siempre se vea qué fragmento escribió una IA. **Convertir en tareas** añade las tareas debajo del fragmento en lugar de reemplazarlo. Cada acción conserva su conversación en el historial.

@@ -696,9 +696,10 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "The desktop's read mode is its own renderer without a selection bar; the " +
       "mode switch is Mod+E or the mode button, and a mouse double-click must keep " +
       "selecting the word. The phone's read mode is the editor itself, so the bar " +
-      "over a selection carries Edit (Build-91 feedback, E5), Copy and Select all.",
+      "docked at the bottom while something is selected carries Edit (Build-91 " +
+      "feedback, E5; docked since GitHub issue 118), Copy and Select all.",
     mobile: "yes",
-    verified: "2026-09-15",
+    verified: "2026-12-07",
   },
   {
     id: "reader-chrome-auto-hide",
@@ -716,6 +717,25 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "room from; the tablet navigation rail stays available.",
     mobile: "yes",
     verified: "2026-10-29",
+  },
+  {
+    id: "selection-actions-floating",
+    title: "The actions over a text selection float beside it (formatting while editing; copy, comment, edit while reading)",
+    area: "editor",
+    kind: "decision",
+    desktop: "yes",
+    mobile: null,
+    mobileReason:
+      "A different interaction model for touch (GitHub issue 118, Fassung A " +
+      "decided 2026-12-03): over a selection the phone's own menu stands " +
+      "(Android's text toolbar, the iOS callout) and below it the last lines, " +
+      "so a floating bar covered it or was covered. On the phone the same " +
+      "actions dock at the bottom: in the editing toolbar while something is " +
+      "selected, and in the reader's bar in the place and shape of the tab " +
+      "capsule over the note's column (and, editing a plain text file, the AI " +
+      "in such a bar). " +
+      "Same actions, same results; only where they stand differs.",
+    verified: "2026-12-07",
   },
   {
     id: "tag-pill-open-while-editing",
@@ -925,6 +945,22 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "actions. The width rule, the fixed head grid and the edge column have " +
       "nothing to act on there (findings 2026-10-06, plan Teil R).",
     verified: "2026-10-06",
+  },
+  {
+    id: "daily-note-sign-in-lists",
+    title: "A note of the daily-notes folder wears the daily note's sign in the lists of recent and saved notes",
+    area: "platform",
+    kind: "gap",
+    desktop: "partial",
+    desktopReason:
+      "The phone draws a note of the daily-notes folder with the daily note's sign (DAILY_NOTE_ICON, the calendar " +
+      "leaf) in Recent, in the home screen's band and in the bookmarks (vaultFileIcon). The desktop draws such a " +
+      "note like any other - the note's own icon or a page - in Recently opened, the bookmarks, the quick switcher " +
+      "and the tabs; its rows have no reading of the daily-notes folder yet. Found in review daily-icon-1 " +
+      "(2026-12-07, follow-up 5) as a state of main; recorded, not closed, by the maintainer's open-items plan " +
+      "since 2026-12-07 (Sammelplan § 3.190 Nr. 5).",
+    mobile: "yes",
+    verified: "2026-12-07",
   },
   {
     id: "editor-tabs",

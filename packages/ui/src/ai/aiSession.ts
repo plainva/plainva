@@ -1560,7 +1560,7 @@ const sameChoice = (a: ModelChoice, b: ModelChoice) => a.providerId === b.provid
  * into the vault. The output budget is the run's, tool calls included, and a
  * reasoning model spends part of it on thinking.
  */
-const THREAD_REPLY_LIMITS: RunLimits = { maxSteps: 6, maxToolCalls: 8, maxOutputTokens: 4_000 };
+export const THREAD_REPLY_LIMITS: RunLimits = { maxSteps: 6, maxToolCalls: 8, maxOutputTokens: 4_000 };
 
 const THREAD_REPLY_RULES =
   "Your answer is posted as a reply in this comment thread, under your name, for everyone who reads the note's comments. " +
@@ -6519,12 +6519,17 @@ export class AiSession {
     }
     // The pictures the question was about (plan P7): a note made of the answer shows them.
     const pictures = (run.manifest?.sources ?? []).filter((source) => Boolean(source.image)).map((source) => ({ path: source.path }));
-    const failed = new Set(mine.flatMap((turn) => turn.parts.flatMap((part) => (part.type === "tool_result" && part.isError ? [part.callId] : []))));
+    // A result that failed, or that the model never saw (left out to fit its window), is no source.
+    const failed = new Set(mine.flatMap((turn) => turn.parts.flatMap((part) => (part.type === "tool_result" && (part.isError || part.leftOut) ? [part.callId] : []))));
+    const given = new Map(mine.flatMap((turn) => turn.parts.flatMap((part) => (part.type === "tool_result" ? [[part.callId, part.sources ?? []] as const] : []))));
     for (const turn of mine) {
       for (const part of turn.parts) {
         if (part.type !== "tool_call" || failed.has(part.id)) continue;
         const args = (calledToolName(part) === part.name ? part.args : dispatchedArgs(part.args)) as { path?: unknown } | null;
         if (calledToolName(part) === "read_note" && typeof args?.path === "string" && !notes.has(args.path)) notes.set(args.path, title(args.path));
+        // read_notes reads several: each note whose text its answer carries counts as one read_note gave, as the tool
+        // named them on the result — never told from the answer's text, which a note's own words could imitate.
+        if (calledToolName(part) === "read_notes") for (const path of given.get(part.id) ?? []) if (!notes.has(path)) notes.set(path, title(path));
       }
     }
     // The note inherits the rules of what the answer may rest on: everything the conversation carried up to this answer —
@@ -7409,6 +7414,11 @@ export class AiSession {
     const toolless = this.toolless(provider, choice.model);
     // What a request to this model is told about it: a stated window holds for the page it reads as well.
     const told = this.modelLimits(provider, choice.model);
+    // No run answers at a stated window for 0.9.2, and none reads several notes at once there: an answer that has to
+    // leave results out leaves a conversation over its window, whose next question then fails (review ai-run-limit-3,
+    // round 2, H2-1). The way is built in the core (`answerAtWindow`) and stays off until strand ai-window-answer
+    // answers that next question too; then it is the conversation's alone: `!door && !detached && !routine`.
+    const answersAtWindow = false as boolean;
     const now = this.host.now().toISOString();
 
     // "Send again" goes where the turn stands, or nowhere (B7).
@@ -7444,7 +7454,11 @@ export class AiSession {
       const memory = door || detached || routine?.log ? null : await this.memoryStart(vault, recipient, withWeb);
       // A door answers where it was asked: it reads the vault, it does not move the app — and it looks for no further
       // tool. A routine carries the tools that read, and nothing else (ADR 0033): no call of it is an effect.
-      const all = this.offeredTools(vault, provider, recipient, withWeb);
+      // A run that does not answer at a stated window — a door, a thread reply, a routine, a regression run — reads one
+      // note at a time there: read_notes fills the window up to a reserve that a later call of such a run (a draft of a
+      // few thousand characters) may not fit in, and it has no answer at the window to fall back on (review
+      // ai-run-limit-3). With `answersAtWindow` off, no run reads several notes at once at a stated window.
+      const all = this.offeredTools(vault, provider, recipient, withWeb).filter((name) => name !== "read_notes" || !told.window || answersAtWindow);
       // A folder's log carries no tool at all (plan P8-2): what it is shown, the app found for it.
       const reachable = door || routine?.log ? [] : await this.furtherTools(vault, provider, recipient, !detached && !routine && !skills?.bind, entries);
       // A routine in a vault with a folder that lets changes go without asking (plan "KI direkt schreiben", W4, E3) also
@@ -7886,7 +7900,9 @@ export class AiSession {
       ...(related.length ? { related } : {}),
       // The conversation with the user answers at its limit from what it read; a door, a routine and a regression run
       // end there as they always did — their callers read the limit as the end it is.
+      // At a stated window it answers from what fits too (review ai-run-limit-3; `answersAtWindow` above).
       ...(!door && !detached && !routine ? { answerAtLimit: true } : {}),
+      ...(answersAtWindow ? { answerAtWindow: true } : {}),
     });
   }
 
@@ -8175,6 +8191,8 @@ export class AiSession {
     retry?: { userTurn: number; withoutImages: boolean; sent: readonly string[]; kept: readonly string[] };
     /** The run answers at its limit (`RunInput.answerAtLimit`): the conversation with the user, nothing else. */
     answerAtLimit?: boolean;
+    /** And at a stated window, from what fits (`RunInput.answerAtWindow`). */
+    answerAtWindow?: boolean;
     /** What went redacted as the send overview began (step 8): what it changed of that counts for the conversation too. */
     redactFrom?: readonly string[];
     /** A message of the composer that begins its conversation (step 8): the drafts are its choices. */
@@ -8279,6 +8297,7 @@ export class AiSession {
       signal: controller.signal,
       ...(input.limits ? { limits: input.limits } : {}),
       ...(input.answerAtLimit ? { answerAtLimit: true } : {}),
+      ...(input.answerAtWindow ? { answerAtWindow: true } : {}),
       ...(input.foreign?.length ? { foreign: input.foreign } : {}),
       ...(input.scripts?.length ? { scripts: input.scripts } : {}),
       // Asked by the run for each call with an outside effect while private data is in it (the Rule of Two).

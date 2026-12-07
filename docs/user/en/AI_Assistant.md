@@ -1,6 +1,6 @@
 # AI Assistant (Beta)
 
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-06
 
 Plainva can answer questions about your notes with an AI model of your choice. It reads your vault, cites the notes it used, opens notes and views for you and proposes changes — as suggestions on a note, as drafts of something new, or as a plan you confirm. It changes a note itself only where you let it (**Apply directly**). The assistant is **experimental** and switched off until you switch it on, separately on every device.
 
@@ -118,7 +118,7 @@ With **Short summaries with the local model** (in **Settings → AI**, card **Wi
 Select text in a note, and the AI works on just that passage.
 
 - **Desktop:** while you edit, **AI** in the selection toolbar offers **As a suggestion** — **Rewrite**, **Shorten**, **Translate…**, **Tasks from it** — and **Ask in the conversation** — **Explain** and **Ask about the selection…** (**Ctrl+J**, ⌘J on macOS).
-- **Phone:** **AI** in the bar above a selection — when reading as when editing — opens the AI sheet.
+- **Phone:** while text is selected, **AI** in the bar at the bottom — the editing toolbar while you write, the reading bar while you read — opens the AI sheet.
 - **In every conversation:** as long as text is selected in the open note, the row **With the selection** above the input offers the same actions, except **Ask about the selection…** — that is what you type in the field.
 
 A suggestion action sends the selected passage with the name and path of its note — not the rest of the note, no pinned notes, no memory, no tools — and asks with the same overview as a question. The answer comes back into the note as a round of suggestions, like one from a person: under **Suggestions** you accept or decline each change or the whole round, and nothing in the note changes before you do. The round's author line reads **Plainva AI · ⟨model⟩**, so it stays visible which passage an AI wrote. **Tasks from it** adds the tasks below the passage instead of replacing it. Each action keeps its conversation in the history.

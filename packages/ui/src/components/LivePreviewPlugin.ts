@@ -562,6 +562,9 @@ class TableWidget extends WidgetType {
         // copy and paste, and a right-click on the desktop offers spelling.
         // The table menu here took that over and, by taking the focus, closed
         // the field. It stays the menu of a cell that is not being edited.
+        // On Linux the system's menu takes the keyboard as it opens, and the
+        // blur below would close the field under it (issue 118, 07.12.): the
+        // window's guard holds that one blur back (lib/systemMenuFocus.ts).
         if (e.target instanceof Element && e.target.closest("textarea.cm-md-table-input")) {
           e.stopPropagation();
           return;
