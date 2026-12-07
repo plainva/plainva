@@ -61,7 +61,7 @@
  * prints its seed and number.
  */
 import { bundleSides, compareSides, FINE_STEP_MB, NOISE_MB, noteFile, probeSides, type Probe, type Sides } from "./heapSides.ts";
-import type { FormResult } from "./noteBudgetVerdict.ts";
+import { checkGroups, type FormResult } from "./noteBudgetVerdict.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -570,9 +570,11 @@ function check(args: string[]): boolean {
   }
   const compared = () => (probe ? probeSides(mainSides(), probe) : mainSides());
   const only = args.includes("--forms") ? args[args.indexOf("--forms") + 1].split(",") : null;
-  // `--group k/n`: the k-th of n parts of the forms, every n-th from the k-th (the performance workflow runs them side by side).
+  // `--group k/n`: the k-th of n parts of the forms (the performance workflow runs them side by side): a form that takes a
+  // group's time alone has one of its own, the others go round (`checkGroups`, `noteBudgetVerdict.ts`).
   const [part, parts] = args.includes("--group") ? args[args.indexOf("--group") + 1].split("/").map(Number) : [1, 1];
-  const forms = Object.entries(calibration.forms).filter(([form], i) => (!only || only.includes(form)) && i % parts === part - 1);
+  const groups = checkGroups(Object.keys(calibration.forms), parts);
+  const forms = Object.entries(calibration.forms).filter(([form]) => (!only || only.includes(form)) && groups.get(form) === part);
   let all = true;
   // `--results <file>`: what each reader needs more than `main` at the threshold, written for the verdict over Node
   // versions (`noteBudgetVerdict.ts`): an excess fails this job no more, it is judged there with the other version's.

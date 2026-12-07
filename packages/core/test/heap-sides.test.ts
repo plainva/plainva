@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FINE_STEP_MB, growsWithNote, jitterKb, judgedSides, leastNear, leastOnLadder, NOISE_MB, PLANT_MB, SEEDS } from "../scripts/perf/heapSides.ts";
-import { verdictLines, verdictOf } from "../scripts/perf/noteBudgetVerdict.ts";
+import { CHECKED_ALONE, checkGroups, verdictLines, verdictOf } from "../scripts/perf/noteBudgetVerdict.ts";
+import { readFileSync } from "node:fs";
 
 /**
  * The note budget's check against `main` (`scripts/perf/note-budget.ts`,
@@ -121,5 +122,26 @@ describe("the verdict over Node versions", () => {
     const probe = (node: string, more: number) => ({ ...result(node, "prose", more, null), probe: "plant" });
     expect(verdictLines(verdictOf([probe("22", 8), probe("24", 10)]), "plant").at(-1)).toBe("verdict: the probe is seen");
     expect(verdictLines(verdictOf([probe("22", -8), probe("24", 10)]), "plant").at(-1)).toBe("verdict: FAILED, the probe is not seen");
+  });
+});
+
+describe("the groups of the note budget check", () => {
+  it("checks a form that takes a group's time alone in a group of its own, and every form once", () => {
+    expect.hasAssertions();
+    const shells = JSON.parse(readFileSync(new URL("../scripts/perf/noteBudgetShells.json", import.meta.url), "utf8")).shells as Record<string, { forms: Record<string, unknown> }>;
+    const forms = Object.keys(shells.phone.forms);
+    expect(forms).toContain("tablecols20");
+    for (const parts of [12, 6, 2]) {
+      const groups = checkGroups(forms, parts);
+      expect([...groups.keys()].sort()).toEqual([...forms].sort());
+      for (const group of groups.values()) expect(group >= 1 && group <= parts).toBe(true);
+      for (const form of CHECKED_ALONE) {
+        const own = [...groups].filter(([, group]) => group === groups.get(form)).map(([name]) => name);
+        expect(own, `${form} of ${parts}`).toEqual([form]);
+      }
+      // Every other group holds forms: none is left empty.
+      expect(new Set(groups.values()).size, `${parts} groups`).toBe(parts);
+    }
+    expect(new Set(checkGroups(forms, 1).values())).toEqual(new Set([1]));
   });
 });

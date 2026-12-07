@@ -81,6 +81,27 @@ export function verdictOf(results: readonly FormResult[], versions: readonly str
   return { red, yellow, unchecked, missing: [...missing], green: red.length === 0 && missing.size === 0 };
 }
 
+/**
+ * Forms whose check takes most of a group's time alone: `tablecols20` took 67 of the 85 minutes of its group on the
+ * phone, Node 22 (run 47778182962), and on a runner some 1.4 times slower its group ran into the job's 120 minutes
+ * (run 47894053724) — the verdict then missed every form of that group. Each gets one of the last groups to itself.
+ */
+export const CHECKED_ALONE = ["tablecols20"];
+
+/**
+ * The group (1..`parts`) each form of a shell's calibration is checked in (`note-budget.ts --check --group k/n`):
+ * a form of `CHECKED_ALONE` has one of the last groups to itself, every other goes round the others in the
+ * calibration's order. With one group, every form is in it.
+ */
+export function checkGroups(forms: readonly string[], parts: number): Map<string, number> {
+  const alone = forms.filter((form) => CHECKED_ALONE.includes(form)).slice(0, Math.max(0, parts - 1));
+  const shared = parts - alone.length;
+  const groups = new Map<string, number>();
+  forms.filter((form) => !alone.includes(form)).forEach((form, i) => groups.set(form, (i % shared) + 1));
+  alone.forEach((form, i) => groups.set(form, shared + i + 1));
+  return groups;
+}
+
 /** The verdict as lines for the log and the run's summary. */
 export function verdictLines(verdict: Verdict, probe: string | null): string[] {
   const lines: string[] = [];
