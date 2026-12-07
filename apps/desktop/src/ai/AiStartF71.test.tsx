@@ -237,21 +237,30 @@ describe("the greeting (points 1 and 9)", () => {
   });
 });
 
-describe("“Learn from this conversation” (mockup M7, maintainer 19.11.)", () => {
-  it("is a button of its own under the last answer; the run's menu keeps only the same question to another model", async () => {
-    const { s } = await mcpSession([turn({ text: "The offer stands in [[Offer]]." })]);
+describe("“Learn from this conversation” (plan KI-Gespräch, package 1: in “More”, under the last answer only, as mockup M7)", () => {
+  it("is an entry of the last answer's “More”; every answer's “More” has the details and the same question to another model", async () => {
+    const { s } = await mcpSession([turn({ text: "The offer stands in [[Offer]]." }), turn({ text: "It ends in May." })]);
     await show(s, conversation());
     await act(async () => void (await s.send("What is the offer?")));
     await settle();
-    const learn = q("ai-run-actions")!.querySelectorAll('[data-testid="ai-learn-open"]');
-    // One button in the row itself, not an entry of a menu.
-    expect(learn).toHaveLength(1);
-    expect(learn[0]!.tagName).toBe("BUTTON");
-    expect(learn[0]!.getAttribute("role")).not.toBe("menuitem");
-    expect(text(learn[0])).toBe(i18n.t("ai.learn.action"));
-    // And no menu carries it: the run's "…" (where the run has one) holds the same question to another model alone.
-    const more = q("ai-run-more");
-    if (more) await click(more);
+    await act(async () => void (await s.send("Until when?")));
+    await settle();
+    // No button of its own in the row any more.
+    expect(document.body.querySelectorAll('[data-testid="ai-run-actions"] [data-testid="ai-learn-open"]')).toHaveLength(0);
+    const mores = document.body.querySelectorAll('[data-testid="ai-run-more"]');
+    // "More" stands under every answer, the first one too.
+    expect(mores).toHaveLength(2);
+    await click(mores[0]);
+    expect(document.body.querySelector('[role="menuitem"][data-testid="ai-run-details"]')).not.toBeNull();
+    expect(document.body.querySelector('[role="menuitem"][data-testid="ai-replay-menu"]')).not.toBeNull();
     expect(document.body.querySelectorAll('[role="menuitem"][data-testid="ai-learn-open"]')).toHaveLength(0);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await settle();
+    await click(document.body.querySelectorAll('[data-testid="ai-run-more"]')[1]);
+    const learn = document.body.querySelectorAll('[role="menuitem"][data-testid="ai-learn-open"]');
+    expect(learn).toHaveLength(1);
+    expect(text(learn[0])).toBe(i18n.t("ai.learn.action"));
   });
 });

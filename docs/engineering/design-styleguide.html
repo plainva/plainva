@@ -1228,17 +1228,20 @@
         <div class="pv-ai-lens-sensitive"><span aria-hidden="true">⛨</span><span>Possibly sensitive: password or key · account number</span><button class="pvbtn ghost">Keep on this device</button><button class="pvbtn ghost">Redact in this conversation</button></div>
       </div>
     </div>
-    <p class="sec-sub">Plan Oberfläche O7 (2026-11-16, mockup M6): the conversation docked in the right column — a head with New, Pop out and Close; under an answer one calm line of what it rests on and where it went, then the actions; a warning only where the answer cites a note the run never had.</p>
-    <div class="card" style="max-width: 300px; padding: 0">
-      <div class="pv-ai-dock" style="min-height: 0">
+    <p class="sec-sub">Plan KI-Gespräch, package 1 (2026-12-07, mockup direction 2, replacing M6's calm line): the conversation docked in the right column — a head with New, Pop out and Close; every turn a card with a head; the steps in one line that opens; the sources as chips and the actions as icons, copy first, at the foot of every answer; a warning only where the answer cites a note the run never had.</p>
+    <div class="card" style="max-width: 340px; padding: 0">
+      <div class="pv-ai-dock pv-ai pv-ai--dock" style="min-height: 0; height: auto">
         <div class="pv-ai-dock-head"><span class="pv-ai-headtitle">AI</span><button class="pvbtn ghost">New</button><button class="pvbtn ghost">Pop out</button><button class="pvbtn ghost">Close</button></div>
-        <div style="padding: var(--space-2) var(--space-3)">
-          <div class="pv-ai-msg pv-ai-msg--ai"><div class="pv-ai-answer"><p>Short summary of <b>Website relaunch</b>: three feature pages instead of six.</p></div></div>
-          <div class="pv-ai-run">
+        <p class="pv-ai-marking"><span class="pv-ai-marking-main"><span aria-hidden="true">ⓘ</span>Answers are written by an AI — m-1 via Anthropic. Check them against the sources.</span></p>
+        <div style="display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-2) var(--space-3)">
+          <article class="pv-ai-card pv-ai-card--user"><header class="pv-ai-cardhead"><span>You</span><time class="pv-ai-cardtime">09:12</time></header><div class="pv-ai-ctxline"><span class="pv-ai-ctxchip">Website relaunch</span></div><div class="pv-ai-usertext">Summarize this note.</div></article>
+          <article class="pv-ai-card pv-ai-card--answer">
+            <header class="pv-ai-cardhead"><span class="pv-ai-cardmark" aria-hidden="true">✦</span><span>Plainva AI</span><span class="pv-ai-cardby">Balanced</span><time class="pv-ai-cardtime">09:12</time></header>
+            <button type="button" class="pv-ai-stepsline" aria-expanded="false"><span>3 notes read · 1 search</span></button>
+            <div class="pv-ai-answer"><p class="pv-ai-heading pv-ai-heading--lg" role="heading" aria-level="4">Status</p><p>Three feature pages instead of six.</p></div>
             <p class="pv-ai-nocite">This answer names Pricing 2026 as a source, but that note was neither sent nor read. Check the statement.</p>
-            <p class="pv-ai-quiet"><span>Based on Website relaunch · To Anthropic</span><button class="pvbtn ghost">Details</button></p>
-            <div class="pv-ai-actrow"><button class="pvbtn ghost">Copy</button><button class="pvbtn ghost">Keep as a note</button><button class="pvbtn ghost">…</button></div>
-          </div>
+            <footer class="pv-ai-cardfoot"><div class="pv-ai-sources"><span class="pv-chip">Website relaunch</span><span class="pv-chip">Roadmap</span></div><div class="pv-ai-actbar"><button class="pv-iconbtn" aria-label="Copy">⧉</button><button class="pv-iconbtn" aria-label="Keep as a note">＋</button><button class="pv-iconbtn" aria-label="More actions">…</button></div></footer>
+          </article>
         </div>
       </div>
     </div>
@@ -1302,10 +1305,11 @@
         </dl>
         <div class="pv-ai-overview-actions"><button class="pvbtn ghost">Cancel</button><button class="pvbtn primary">Send</button></div>
       </section>
-      <div class="pv-ai-msg pv-ai-msg--user">
+      <article class="pv-ai-card pv-ai-card--user">
+        <header class="pv-ai-cardhead"><span>You</span></header>
         <figure class="pv-ai-figure"><svg class="pv-ai-picture" viewBox="0 0 160 100" width="160" height="100" role="img" aria-label="Whiteboard kickoff.jpg"><rect width="160" height="100" fill="var(--surface-container)"/><rect x="10" y="22" width="40" height="18" fill="var(--warning-bg)"/><rect x="60" y="22" width="40" height="18" fill="var(--accent-container)"/><rect x="110" y="22" width="40" height="18" fill="var(--success-bg)"/></svg><figcaption>Whiteboard kickoff.jpg</figcaption></figure>
         <div class="pv-ai-usertext">Explain this image.</div>
-      </div>
+      </article>
     </div>
     <p class="sec-sub">AI harness P4.5 (2026-10-07): external tools (MCP). The question about one call to a server the user connected is a fourth form of the approval card (<code>AiEffectApproval</code>, <code>data-kind="mcp"</code>): the server by the user's name for it, the tool, and the arguments in full as a <code>LineCompare</code> block. One yes is for one call — there is no “always”. The review of a server reuses the skills' facts list and adds Checkbox rows whose second line is the server's own words (<code>.pv-ext-group</code>, <code>.pv-ext-note</code>, layout only).</p>
     <div class="card" style="max-width: 460px; display: grid; gap: var(--space-2)">

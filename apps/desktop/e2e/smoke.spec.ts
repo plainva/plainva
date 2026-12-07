@@ -7709,7 +7709,9 @@ test('AI learning: a review suggests an entry, a rule and other instructions for
   // From the docked conversation the dialog opens too; the column lies under a dialog and stays where it is.
   await page.keyboard.press('Control+j');
   const dock = page.getByTestId('ai-dock');
-  await dock.getByTestId('ai-learn-open').last().click();
+  // "Learn" stands in the answer's "More" (plan KI-Gespräch, package 1).
+  await dock.getByTestId('ai-run-more').last().click();
+  await page.getByTestId('ai-learn-open').click();
   await expect(page.getByTestId('ai-learn')).toBeVisible();
   await expect(dock).toBeVisible();
   await page.getByTestId('ai-learn').getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -7720,7 +7722,8 @@ test('AI learning: a review suggests an entry, a rule and other instructions for
   const companion = page.getByTestId('ai-companion');
   await expect(companion).toBeVisible();
   await expect(dock).toHaveCount(0);
-  await companion.getByTestId('ai-learn-open').last().click();
+  await companion.getByTestId('ai-run-more').last().click();
+  await page.getByTestId('ai-learn-open').click();
   await expect(page.getByTestId('ai-learn')).toBeVisible();
   await expect(page.getByTestId('ai-companion')).toHaveCount(0);
   await page.getByTestId('ai-learn').getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -7730,7 +7733,8 @@ test('AI learning: a review suggests an entry, a rule and other instructions for
   expect(await requests()).toHaveLength(1);
 
   // 2. "Learn from this conversation" stands under its last answer. The dialog says what would go where; nothing has gone.
-  await tab.getByTestId('ai-learn-open').last().click();
+  await tab.getByTestId('ai-run-more').last().click();
+  await page.getByTestId('ai-learn-open').click();
   const learn = page.getByTestId('ai-learn');
   await expect(learn.getByTestId('ai-learn-recipient')).toContainText('m-1');
   await expect(learn.getByTestId('ai-learn-kinds')).toHaveText('Entries for the memory · Rules · A skill, or other instructions for one');
@@ -8802,7 +8806,8 @@ test('AI snapshot: an answer keeps the version of what it read and says what cha
   await expect(companion.getByText('The offer names a day rate of 1,800 euros.')).toBeVisible();
 
   // 2. Its line, opened: the version of what the tool read, unchanged; the tool it used; what it left.
-  const line = companion.getByTestId('ai-run-details').first();
+  // The details are an entry of the answer's "More" (plan KI-Gespräch, package 1); each choice opens or closes them.
+  const line = { click: async () => { await companion.getByTestId('ai-run-more').first().click(); await page.getByTestId('ai-run-details').click(); } };
   await line.click();
   const read = companion.getByTestId('ai-snapshot-read');
   await expect(read).toContainText('Offer');
@@ -9703,13 +9708,14 @@ test('under an answer one calm line names what it rests on; a warning only for a
   await expect(dock.getByTestId('ai-consent-send')).toBeInViewport();
   await dock.getByTestId('ai-consent-send').click();
   await expect(dock.getByText('Three feature pages instead of six')).toBeVisible();
-  const grounds = dock.getByTestId('ai-grounds').last();
-  await expect(grounds).toContainText(/Based on Website relaunch|Grundlage: Website relaunch/);
-  await expect(grounds).toContainText(/To Anthropic|An Anthropic/);
+  // What the answer rests on, as a chip that opens its note (plan KI-Gespräch, package 1).
+  const card = dock.getByTestId('ai-answer-card').last();
+  await expect(card.getByTestId('ai-source')).toHaveText(['Website relaunch']);
   // No warning of any kind: the answer cites only the note that went.
   await expect(dock.locator('.pv-ai-nocite')).toHaveCount(0);
   // The coverage is in the details.
-  await grounds.getByTestId('ai-run-details').click();
+  await card.getByTestId('ai-run-more').click();
+  await page.getByTestId('ai-run-details').click();
   await expect(dock.getByTestId('ai-run-full')).toContainText(/coverage|Abdeckung/i);
   if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: test.info().outputPath('ai-column-answer.png') });
 

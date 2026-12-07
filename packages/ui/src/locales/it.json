@@ -14,15 +14,12 @@
     "pending": {
       "answerFirst": "Rispondi prima alla domanda qui sopra"
     },
-    "sentTo": "A {{provider}}",
-    "grounds": "Basata su {{notes}}",
     "groundsMore": "+{{count}}",
     "unfounded_other": "Questa risposta indica {{notes}} come fonti, ma quelle note non sono state né inviate né lette. Verifica le affermazioni.",
     "unfounded_many": "Questa risposta indica {{notes}} come fonti, ma quelle note non sono state né inviate né lette. Verifica le affermazioni.",
     "unfounded_one": "Questa risposta indica {{notes}} come fonte, ma quella nota non è stata né inviata né letta. Verifica l'affermazione.",
     "unfoundedUnchecked": "Non è stato possibile verificare se le note che questa risposta indica come fonti siano state inviate o lette.",
     "details": "Dettagli",
-    "copied": "Risposta copiata",
     "copy": "Copia",
     "placeholderNote": "Fai una domanda su «{{title}}» o sul tuo vault…",
     "setup": {
@@ -2819,6 +2816,40 @@
     "toolFallback": {
       "suggestion": "Come proposta invece che direttamente",
       "draft": "Come bozza invece che direttamente"
+    },
+    "turn": {
+      "you": "Tu",
+      "assistant": "Plainva IA",
+      "steps": {
+        "notes_one": "{{count}} nota letta",
+        "notes_many": "{{count}} note lette",
+        "notes_other": "{{count}} note lette",
+        "searches_one": "{{count}} ricerca",
+        "searches_many": "{{count}} ricerche",
+        "searches_other": "{{count}} ricerche",
+        "pages_one": "{{count}} pagina web letta",
+        "pages_many": "{{count}} pagine web lette",
+        "pages_other": "{{count}} pagine web lette",
+        "more_one": "{{count}} altro passaggio",
+        "more_many": "{{count}} altri passaggi",
+        "more_other": "{{count}} altri passaggi",
+        "only_one": "{{count}} passaggio",
+        "only_many": "{{count}} passaggi",
+        "only_other": "{{count}} passaggi",
+        "failed_one": "{{count}} non riuscito",
+        "failed_many": "{{count}} non riusciti",
+        "failed_other": "{{count}} non riusciti",
+        "declined_one": "{{count}} non consentito",
+        "declined_many": "{{count}} non consentiti",
+        "declined_other": "{{count}} non consentiti"
+      },
+      "copied": "Copiato",
+      "copyCode": "Copia codice",
+      "copyTable": "Copia tabella come Markdown",
+      "rows_one": "{{count}} riga",
+      "rows_many": "{{count}} righe",
+      "rows_other": "{{count}} righe",
+      "sources": "Fonti di questa risposta"
     }
   },
   "settingsSync": {

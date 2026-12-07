@@ -15,8 +15,6 @@
     "pending": {
       "answerFirst": "Najpierw odpowiedz na pytanie powyżej"
     },
-    "sentTo": "Do {{provider}}",
-    "grounds": "Na podstawie: {{notes}}",
     "groundsMore": "+{{count}}",
     "unfounded_other": "Ta odpowiedź podaje {{notes}} jako źródła, ale te notatki nie zostały ani wysłane, ani odczytane. Sprawdź te stwierdzenia.",
     "unfounded_many": "Ta odpowiedź podaje {{notes}} jako źródła, ale te notatki nie zostały ani wysłane, ani odczytane. Sprawdź te stwierdzenia.",
@@ -24,7 +22,6 @@
     "unfounded_one": "Ta odpowiedź podaje {{notes}} jako źródło, ale ta notatka nie została ani wysłana, ani odczytana. Sprawdź to stwierdzenie.",
     "unfoundedUnchecked": "Nie udało się sprawdzić, czy notatki podane w tej odpowiedzi jako źródła zostały wysłane lub odczytane.",
     "details": "Szczegóły",
-    "copied": "Skopiowano odpowiedź",
     "copy": "Kopiuj",
     "placeholderNote": "Zapytaj o „{{title}}” lub o swój vault…",
     "setup": {
@@ -2906,6 +2903,48 @@
     "toolFallback": {
       "suggestion": "Jako propozycja zamiast od razu",
       "draft": "Jako szkic zamiast od razu"
+    },
+    "turn": {
+      "you": "Ty",
+      "assistant": "AI Plainvy",
+      "steps": {
+        "notes_one": "{{count}} notatka przeczytana",
+        "notes_few": "{{count}} notatki przeczytane",
+        "notes_many": "{{count}} notatek przeczytanych",
+        "notes_other": "{{count}} notatki przeczytane",
+        "searches_one": "{{count}} wyszukiwanie",
+        "searches_few": "{{count}} wyszukiwania",
+        "searches_many": "{{count}} wyszukiwań",
+        "searches_other": "{{count}} wyszukiwania",
+        "pages_one": "{{count}} strona przeczytana",
+        "pages_few": "{{count}} strony przeczytane",
+        "pages_many": "{{count}} stron przeczytanych",
+        "pages_other": "{{count}} strony przeczytane",
+        "more_one": "{{count}} kolejny krok",
+        "more_few": "{{count}} kolejne kroki",
+        "more_many": "{{count}} kolejnych kroków",
+        "more_other": "{{count}} kolejnego kroku",
+        "only_one": "{{count}} krok",
+        "only_few": "{{count}} kroki",
+        "only_many": "{{count}} kroków",
+        "only_other": "{{count}} kroku",
+        "failed_one": "{{count}} nieudany",
+        "failed_few": "{{count}} nieudane",
+        "failed_many": "{{count}} nieudanych",
+        "failed_other": "{{count}} nieudanego",
+        "declined_one": "{{count}} niedozwolony",
+        "declined_few": "{{count}} niedozwolone",
+        "declined_many": "{{count}} niedozwolonych",
+        "declined_other": "{{count}} niedozwolonego"
+      },
+      "copied": "Skopiowano",
+      "copyCode": "Kopiuj kod",
+      "copyTable": "Kopiuj tabelę jako Markdown",
+      "rows_one": "{{count}} wiersz",
+      "rows_few": "{{count}} wiersze",
+      "rows_many": "{{count}} wierszy",
+      "rows_other": "{{count}} wiersza",
+      "sources": "Źródła tej odpowiedzi"
     }
   },
   "settingsSync": {

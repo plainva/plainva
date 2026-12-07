@@ -80,7 +80,7 @@ describe("a failed request on the conversation", () => {
     expect(field().value).toBe("Where is the offer?");
     expect(document.body.textContent).toContain("No connection to Anthropic — nothing was sent. Your question is back in the field.");
     // No turn of it stands in the thread.
-    expect(document.body.querySelector(".pv-ai-msg--user")).toBeNull();
+    expect(document.body.querySelector(".pv-ai-card--user")).toBeNull();
     await click("ai-notice-send-again");
     expect(fake.sent).toHaveLength(2);
     expect(s.getState().active!.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant"]);
@@ -100,11 +100,11 @@ describe("a failed request on the conversation", () => {
     expect(banner).not.toContain("nothing was sent");
     // The question stays in the conversation, not in the field.
     expect(field().value).toBe("");
-    expect(document.body.querySelectorAll(".pv-ai-msg--user")).toHaveLength(1);
+    expect(document.body.querySelectorAll(".pv-ai-card--user")).toHaveLength(1);
     await click("ai-notice-send-again");
     expect(fake.sent).toHaveLength(2);
     expect(s.getState().active!.runs.map((run) => run.userTurn)).toEqual([0, 0]);
-    expect(document.body.querySelectorAll(".pv-ai-msg--user")).toHaveLength(1);
+    expect(document.body.querySelectorAll(".pv-ai-card--user")).toHaveLength(1);
   });
 
   it("keeps what the field holds for a conversation on this device, and brings it back when it opens again", async () => {

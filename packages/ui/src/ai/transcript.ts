@@ -8,9 +8,9 @@ import { calledToolName, contextStampPath, directOutcomeOf, EFFECT_DECLINED, ima
  */
 export type TranscriptItem =
   /** `images`: the pictures the message carried (plan KI-Harness P4-5), as they were sent. */
-  | { kind: "user"; key: string; text: string; context: string[]; images?: ImagePart[]; imagesNotSent?: true }
-  | { kind: "answer"; key: string; text: string }
-  | { kind: "steps"; key: string; steps: { id: string; name: string; state: StepState; effect?: StepEffect }[] }
+  | { kind: "user"; key: string; text: string; context: string[]; images?: ImagePart[]; imagesNotSent?: true; at?: string }
+  | { kind: "answer"; key: string; text: string; at?: string }
+  | { kind: "steps"; key: string; steps: { id: string; name: string; state: StepState; effect?: StepEffect }[]; at?: string }
   | { kind: "run"; key: string; run: RunMeta };
 
 /**
@@ -90,18 +90,18 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
       if (words || context.length || images.length) {
         steps = null;
         const notSent = images.length > 0 && Boolean(lastRunOf.get(index)?.left?.includes("image"));
-        items.push({ kind: "user", key: `u${index}`, text: words, context, ...(images.length ? { images } : {}), ...(notSent ? { imagesNotSent: true as const } : {}) });
+        items.push({ kind: "user", key: `u${index}`, text: words, context, ...(images.length ? { images } : {}), ...(notSent ? { imagesNotSent: true as const } : {}), ...(turn.at ? { at: turn.at } : {}) });
       }
     } else {
       const text = turn.parts.filter((p) => p.type === "text").map((p) => p.text).join("");
       if (text.trim()) {
         steps = null;
-        items.push({ kind: "answer", key: `a${index}`, text });
+        items.push({ kind: "answer", key: `a${index}`, text, ...(turn.at ? { at: turn.at } : {}) });
       }
       for (const part of turn.parts) {
         if (part.type !== "tool_call") continue;
         if (!steps) {
-          steps = { kind: "steps", key: `s${index}`, steps: [] };
+          steps = { kind: "steps", key: `s${index}`, steps: [], ...(turn.at ? { at: turn.at } : {}) };
           items.push(steps);
         }
         // A call through the dispatcher is shown as the tool it meant (ADR 0019).

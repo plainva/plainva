@@ -149,13 +149,17 @@ describe("a conversation at its limit", () => {
     // Under an answer at the limit: the answer rests on what was read, not "no answer".
     expect(text).toContain(i18n.t("ai.stopped.limitAnswered"));
     expect(text).not.toContain(i18n.t("ai.stopped.limit"));
+    // The steps line says one failed; opened, the list names it once (plan KI-Gespräch, package 1).
+    expect(container.querySelector('[data-testid="ai-steps-line"]')!.textContent).toContain(i18n.t("ai.turn.steps.failed", { count: 1 }));
+    act(() => (container.querySelector('[data-testid="ai-steps-line"]') as HTMLElement).click());
     const failed = i18n.t("ai.toolFailed", { tool: i18n.t("ai.tool.search_vault") });
-    expect(text.split(failed).length - 1).toBe(1);
+    expect((container.textContent ?? "").split(failed).length - 1).toBe(1);
     expect(session.getState().notice?.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
     // An answer at the limit carries what any answer carries: copy it, learn from it, the run's menu.
     expect(container.querySelector('[data-testid="ai-copy"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="ai-learn-open"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="ai-run-more"]')).not.toBeNull();
+    act(() => (container.querySelector('[data-testid="ai-run-more"]') as HTMLElement).click());
+    expect(document.body.querySelector('[data-testid="ai-learn-open"]')).not.toBeNull();
   });
 
   it("without an answer at the limit, offers nothing to do with one", async () => {
@@ -170,8 +174,11 @@ describe("a conversation at its limit", () => {
     expect(container.textContent ?? "").toContain(i18n.t("ai.stopped.limit"));
     expect(container.textContent ?? "").not.toContain(i18n.t("ai.stopped.limitAnswered"));
     expect(container.querySelector('[data-testid="ai-copy"]')).toBeNull();
-    expect(container.querySelector('[data-testid="ai-learn-open"]')).toBeNull();
-    expect(container.querySelector('[data-testid="ai-run-more"]')).toBeNull();
+    expect(container.querySelector('[data-testid="ai-capture"]')).toBeNull();
+    // The run's details stay within reach (plan KI-Gespräch, package 1: "More" at every run); learning from an answer does not.
+    act(() => (container.querySelector('[data-testid="ai-run-more"]') as HTMLElement).click());
+    expect(document.body.querySelector('[data-testid="ai-run-details"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="ai-learn-open"]')).toBeNull();
   });
 });
 

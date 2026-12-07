@@ -153,7 +153,8 @@ describe("keep as a note, under an answer", () => {
     expect(captureButtons(container)).toHaveLength(0);
     await ask("What is the day rate for 2026?");
     const [button] = captureButtons(container);
-    expect(button!.textContent).toBe("Keep as a note");
+    // An icon of the answer's actions, named for a screen reader (plan KI-Gespräch, package 1).
+    expect(button!.getAttribute("aria-label")).toBe("Keep as a note");
     expect(button!.disabled).toBe(false);
 
     await click(button);

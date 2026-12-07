@@ -1,6 +1,6 @@
 # Skills (Beta)
 
-Stand: 2026-11-20
+Stand: 2026-12-07
 
 Ein Skill ist eine Anleitung für Arbeit, die wiederkommt: ein Meeting vorbereiten, die Aufgaben sortieren, ein Wochenrückblick. Plainva bringt vierzehn davon mit, und Du kannst eigene schreiben. Skills nutzen das offene Format Agent Skills — ein Ordner mit einer `SKILL.md` — und funktionieren deshalb auch in anderen KI-Apps, die das Format lesen.
 
@@ -94,7 +94,7 @@ Jedes Szenario ist ein gewöhnlicher Lauf seines Skills: es liest Deinen Vault w
 
 ## Aus einem Gespräch lernen
 
-Ein Gespräch kann etwas hinterlassen: einen Fakt, der sich zu wissen lohnt, eine Regel oder einen Skill, der nicht weit genug ging. **Aus diesem Gespräch lernen** — im Menü eines Gesprächs in der Liste und unter seiner letzten Antwort — fragt danach. Nichts liest Deine Gespräche im Hintergrund.
+Ein Gespräch kann etwas hinterlassen: einen Fakt, der sich zu wissen lohnt, eine Regel oder einen Skill, der nicht weit genug ging. **Aus diesem Gespräch lernen** — im Menü eines Gesprächs in der Liste und unter **Weitere Aktionen** an seiner letzten Antwort — fragt danach. Nichts liest Deine Gespräche im Hintergrund.
 
 Ein Dialog sagt zuerst, was geschehen würde: das Gespräch geht noch einmal an das Modell, das es geführt hat, und an kein anderes — was Du geschrieben hast und was geantwortet wurde, mit den Namen der benutzten Werkzeuge. Nichts, was ein Werkzeug zurückgab, geht mit, und keine Notiz. Wo ein eigener Skill im Gespräch lief, gehen seine Anweisungen mit, damit eine bessere Fassung vorgeschlagen werden kann. **Lernen** startet die Durchsicht; sie kostet eine Anfrage.
 

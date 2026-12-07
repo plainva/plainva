@@ -5280,13 +5280,17 @@ pre.pv-comment-card__quote { white-space: pre-wrap; }
 .pv-ai--window { --ai-ground: var(--float-surface, var(--bg-primary)); }
 .pv-ai--sheet { --ai-ground: var(--surface, var(--bg-primary)); }
 .pv-ai > .pv-empty { margin: auto; }
+/* The marking (ADR 0023) as the quiet line of the mockup (plan KI-Gespräch, package 1): small, with an icon, no rule
+   under it — said in every dress, never a banner to dismiss. */
 .pv-ai-marking {
   margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--border-color-light);
-  font-size: var(--text-sm);
+  padding: var(--space-2) var(--space-3) 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
   color: var(--text-muted);
 }
+.pv-ai-marking-main { display: flex; align-items: flex-start; gap: var(--space-1); }
+.pv-ai-marking-main > svg { flex: none; margin-top: 0.15em; }
 /* A conversation that may use the internet says so in its first line, for as long as it is open (AI harness P4). */
 .pv-ai-marking-web { display: block; font-weight: 600; }
 .pv-ai-thread {
@@ -5303,26 +5307,73 @@ pre.pv-comment-card__quote { white-space: pre-wrap; }
 .pv-ai-thread > .pv-empty { margin: auto 0; }
 .pv-ai-thread > .pv-ai-hello { margin: 0; align-items: flex-start; text-align: left; padding: var(--space-2) 0; }
 .pv-ai-hello .pv-empty-title { font-size: var(--text-lg); }
-.pv-ai-msg {
-  max-width: 92%;
+.pv-ai-usertext { white-space: pre-wrap; }
+.pv-ai-ctxline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-bottom: var(--space-1); font-size: var(--text-xs); opacity: 0.85; }
+/* A turn as a card (plan KI-Gespräch, package 1, direction 2 "cards"): the user's message and each answer over the
+   full width, each with a head naming who wrote it and when. The user's card lies on the accent pair; an answer on a
+   surface a step off the conversation's ground, with a fine edge — on the dock's tinted ground that is the plain one. */
+.pv-ai-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
   padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-color-light);
   border-radius: var(--radius-md);
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.pv-ai-msg--user {
-  align-self: flex-end;
-  border-bottom-right-radius: var(--radius-xs);
-  background: var(--accent-container);
-  color: var(--on-accent-container);
-}
-.pv-ai-msg--ai {
+.pv-ai-card--user { border-color: transparent; background: var(--accent-container); color: var(--on-accent-container); }
+.pv-ai-card--answer { background: var(--surface-container-low); }
+.pv-ai--dock .pv-ai-card--answer { background: var(--bg-primary); }
+.pv-ai-card--error { border-color: var(--warning-border); background: var(--warning-bg); color: var(--warning-text); }
+.pv-ai-cardhead { display: flex; align-items: center; gap: var(--space-1); min-width: 0; font-size: var(--text-xs); font-weight: 600; color: var(--text-muted); }
+.pv-ai-card--user > .pv-ai-cardhead,
+.pv-ai-card--error > .pv-ai-cardhead { color: inherit; }
+.pv-ai-cardmark { flex: none; color: var(--accent-color); }
+.pv-ai-cardby { min-width: 0; margin-inline-start: auto; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.pv-ai-cardtime { flex: none; margin-inline-start: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
+.pv-ai-cardby + .pv-ai-cardtime { margin-inline-start: var(--space-2); }
+.pv-ai-card > .pv-ai-answer { min-width: 0; }
+/* A pinned note in the user's card, as a chip of the accent pair. */
+.pv-ai-ctxchip { display: inline-flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-2) 0 var(--space-1); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--accent-color) 14%, transparent); }
+.pv-ai-ctxchip > svg { flex: none; }
+/* The steps in one line that opens to the list (plan KI-Gespräch, package 1); while the run goes, the step that runs. */
+.pv-btn.pv-ai-stepsline {
   align-self: flex-start;
-  border-bottom-left-radius: var(--radius-xs);
-  background: var(--surface-container-low);
+  justify-content: flex-start;
+  gap: var(--space-2);
+  max-width: 100%;
+  height: auto;
+  min-height: var(--control-sm);
+  padding: 0 var(--space-1);
+  margin-inline-start: calc(-1 * var(--space-1));
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  white-space: normal;
+  text-align: start;
 }
-.pv-ai-usertext { white-space: pre-wrap; }
-.pv-ai-ctxline { display: flex; align-items: center; gap: var(--space-1); margin-bottom: var(--space-1); font-size: var(--text-xs); opacity: 0.85; }
+.pv-ai-stepsline > svg { flex: none; color: var(--success-text); }
+.pv-ai-stepsline > .pv-ai-spin,
+.pv-ai-stepsline > .pv-ai-stepsline-chev { color: var(--text-faint); }
+.pv-ai-stepsline > .pv-ai-stepsline-warn { color: var(--error-text); }
+.pv-ai-stepsline-chev { transition: transform var(--dur-1) var(--ease-1); }
+.pv-ai-stepsline-chev.is-open { transform: rotate(180deg); }
+/* The foot of an answer: the sources as chips, then the actions as icons, copy first (plan KI-Gespräch, package 1). */
+.pv-ai-cardfoot { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--border-color-light); font-size: var(--text-xs); color: var(--text-faint); }
+.pv-ai-sources { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.pv-ai-sources-beyond { align-self: center; color: var(--text-muted); }
+.pv-ai-actbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-inline-start: calc(-1 * var(--space-1)); }
+.pv-ai-copy.is-done { color: var(--success-text); }
+.pv-ai-errtext { min-width: 0; }
+.pv-ai-erractions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.pv-ai-card--error .pv-ai-sender { margin: 0; }
+/* On the phone every target of a card is at least a thumb's size (plan KI-Gespräch, package 1: 40 px or more): the
+   touch density's full control height for the steps line, the source chips and the copy of code and tables. */
+.pv-ai--touch .pv-btn.pv-ai-stepsline { min-height: var(--control-md); }
+.pv-ai--touch .pv-ai-sources > .pv-chip { height: var(--control-md); }
+.pv-ai--touch .pv-ai-codehead > .pv-iconbtn--sm,
+.pv-ai--touch .pv-ai-tablefoot > .pv-iconbtn--sm { width: var(--control-md); height: var(--control-md); }
 /* A picture in a message (AI harness P4-5): shown as it was sent — the scaled copy that went, never the file. */
 .pv-ai-figure { display: flex; flex-direction: column; gap: var(--space-1); margin: 0 0 var(--space-1); }
 .pv-ai-figure > figcaption { font-size: var(--text-xs); opacity: 0.85; overflow-wrap: anywhere; }
@@ -5340,6 +5391,10 @@ pre.pv-comment-card__quote { white-space: pre-wrap; }
 .pv-ai-answer blockquote { padding-left: var(--space-3); border-left: 2px solid var(--border-color); color: var(--text-muted); }
 .pv-ai-answer hr { border: 0; border-top: 1px solid var(--border-color-light); }
 .pv-ai-heading { font-weight: 600; }
+/* Headings with a size of their own (plan KI-Gespräch, package 1): `#`/`##` a step above the text, `###` a little;
+   none as large as a note's heading — the answer is part of a conversation. */
+.pv-ai-answer .pv-ai-heading--lg { margin-top: var(--space-1); font-size: var(--text-lg); letter-spacing: -0.005em; }
+.pv-ai-answer .pv-ai-heading--md { margin-top: var(--space-1); font-size: var(--text-md); }
 .pv-ai-li--nested[data-depth="1"] { margin-left: 1.2em; }
 .pv-ai-li--nested[data-depth="2"] { margin-left: 2.4em; }
 .pv-ai-li--nested[data-depth="3"],
@@ -5353,10 +5408,29 @@ pre.pv-comment-card__quote { white-space: pre-wrap; }
   font-size: var(--text-sm);
   line-height: 1.5;
 }
+/* Code and tables with a head and a foot (plan KI-Gespräch, package 1): the language and Copy above the code, the number
+   of rows and Copy as Markdown under a table. The block draws the frame; the code inside it none of its own. */
+.pv-ai-codeblock,
+.pv-ai-tableblock { margin: 0 0 var(--space-2); overflow: hidden; border: 1px solid var(--border-color-light); border-radius: var(--radius-md); }
+.pv-ai-codeblock { background: var(--code-bg); }
+.pv-ai-tableblock { background: var(--bg-primary); }
+.pv-ai-codeblock > .pv-ai-code { margin: 0; border-radius: 0; background: transparent; }
+.pv-ai-codehead,
+.pv-ai-tablefoot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 0 var(--space-1) 0 var(--space-2); font-size: var(--text-xs); color: var(--text-muted); }
+.pv-ai-codehead { border-bottom: 1px solid var(--border-color-light); font-family: var(--font-mono); }
+.pv-ai-tablefoot { border-top: 1px solid var(--border-color-light); }
+.pv-ai-codelang { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pv-ai-table { overflow-x: auto; }
+.pv-ai-tableblock > .pv-ai-table { margin: 0; }
 .pv-ai-table table { border-collapse: collapse; font-size: var(--text-sm); }
+.pv-ai-tableblock table { width: 100%; }
 .pv-ai-table th,
 .pv-ai-table td { padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--border-color-light); text-align: left; vertical-align: top; }
+.pv-ai-tableblock th { background: var(--surface-container); font-weight: 600; }
+.pv-ai-tableblock tr:last-child > td { border-bottom: 0; }
+/* Columns aligned as the table's delimiter row says: numbers to the right, in figures of one width. */
+.pv-ai-table .pv-ai-cell--right { text-align: right; font-variant-numeric: tabular-nums; }
+.pv-ai-table .pv-ai-cell--center { text-align: center; }
 .pv-ai-link { color: var(--accent-color); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 /* An address the model put together itself (AI harness P4): marked, because it is the one that could carry something out. */
 .pv-ai-link--noted { color: var(--warning-text); text-decoration-style: dashed; }
@@ -5535,14 +5609,9 @@ pre.pv-comment-card__quote { white-space: pre-wrap; }
    them never shows through (review O7). A line on the foot says that more lies above it, and only then. */
 .pv-ai-pending .pv-ai-overview-actions { position: sticky; bottom: 0; padding-block: var(--space-2); background: inherit; border-top: 1px solid transparent; }
 .pv-ai-pending > [data-more] .pv-ai-overview-actions { border-top-color: var(--border-color-light); }
-/* Under an answer (plan K8): what can be done with it, and the one quiet line of what went where. */
-.pv-ai-actrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
-/* The calm line under an answer (plan Oberfläche O7, M6): what it rests on and where it went, then "Details". */
-.pv-ai-quiet { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin: var(--space-1) 0 0; color: var(--text-faint); overflow-wrap: anywhere; }
 .pv-ai-runfull { margin: var(--space-1) 0 0; color: var(--text-muted); overflow-wrap: anywhere; }
 /* Who a failure comes from (plan K10), ahead of the sentence. */
 .pv-ai-sender { display: inline-block; margin-inline-end: var(--space-2); font-weight: 600; }
-.pv-ai-live { display: flex; flex-direction: column; gap: var(--space-2); }
 .pv-ai-working { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-sm); color: var(--text-muted); }
 .pv-ai-spin { animation: pv-ai-spin 1s linear infinite; }
 @keyframes pv-ai-spin { to { transform: rotate(360deg); } }
@@ -5603,16 +5672,18 @@ pre.pv-comment-card__quote { white-space: pre-wrap; }
 }
 /* The box draws the focus (with the composite fields above); the field inside it draws no edge of its own. */
 .pv-ai-inputrow--box > .pv-ai-input:focus { border: 0; }
+/* The send button of the mockup (plan KI-Gespräch, package 1): round, and filled with the accent once there is
+   something to send. */
+.pv-ai-inputrow--box > .pv-ai-send { margin: var(--space-1); border-radius: var(--radius-pill); }
+.pv-ai-inputrow--box > .pv-ai-send.is-active { background: var(--accent-color); color: var(--accent-on); }
 .pv-ai-foot { display: flex; justify-content: flex-end; min-width: 0; }
 /* The skills of an empty conversation behind one button (plan Oberfläche O7, D2), at the start of the foot. */
 .pv-ai-foot-start { margin-inline-end: auto; }
-.pv-ai--touch .pv-ai-msg { max-width: 96%; }
 /* The dock (plan Oberfläche O7): the conversation in the full height of the right column, under the week strip; the
    thread scrolls inside, the head and the composer stay put. */
 .pv-ai-dock { display: flex; flex: 1; flex-direction: column; min-height: 0; outline: none; }
 .pv-ai-dock > .pv-ai { flex: 1; min-height: 0; }
 .pv-ai-dock-head { display: flex; flex: none; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); border-bottom: 1px solid var(--border-color-light); }
-.pv-ai--dock .pv-ai-msg { max-width: 100%; }
 .pv-ai--dock .pv-ai-overview-list,
 .pv-ai--window .pv-ai-overview-list { grid-template-columns: minmax(0, 1fr); }
 .pv-ai--dock .pv-ai-overview-list dd,

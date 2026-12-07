@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, Ban, Check, ChevronDown, CircleAlert, Copy, Eye, FilePlus2, FileText, Globe, GraduationCap, Languages, ListTodo, LoaderCircle, MessageCircleQuestion, MoreHorizontal, PenLine, Pin, Plug, Plus, Scissors, Send, Signature, Sparkles, Square, Zap } from "lucide-react";
+import { ArrowLeftRight, Ban, Check, ChevronDown, CircleAlert, Eye, FilePlus2, FileText, Globe, GraduationCap, Info, Languages, ListTodo, LoaderCircle, MessageCircleQuestion, MoreHorizontal, PenLine, Pin, Plug, Plus, RotateCcw, Scissors, Send, Signature, Sparkles, Square, Zap } from "lucide-react";
 import { addressOrigin, AI_PROFILE_IDS, answerCoverage, checkWebUrl, choiceOnDevice, comparableAddress, hasImages, hasWebTools, knownAddresses, localAnswerer, providerById, runsOnDevice, type ConversationRecord, type AnswerCoverage, type ModelFailure, type RunMcpQuestions, type RunMeta, type RunStop } from "@plainva/core/ai";
 import { Banner } from "../components/ui/Banner";
 import { Button } from "../components/ui/Button";
@@ -14,6 +14,8 @@ import { ICON } from "../lib/iconSizes";
 import { toast } from "../services/toastStore";
 import { usePendingMore } from "./pendingMore";
 import { AiAnswer } from "./AiAnswer";
+import { AiCopyButton } from "./AiCopyButton";
+import { AiTurnCard } from "./AiTurnCard";
 import { AiContextLens } from "./AiContextLens";
 import { AiEffectApproval } from "./AiEffectApproval";
 import { AiExternalPrompt } from "./AiExternalPrompt";
@@ -28,12 +30,12 @@ import { openLearnSurface } from "./aiLearn";
 import { startAiSkill } from "./aiStart";
 import { aiFailureText, conversationFailureText, departureNames, failureRecipient, failureSender } from "./aiSettingsModel";
 import { aiSetupStep, requestAiSettingsIntent } from "./aiSetup";
-import { GROUNDS_NAMED, groundTitles } from "./answerGrounds";
 import type { AiDress, AiSession } from "./aiSession";
 import { externalFailureText, externalOverviewLines, externalPrompts, externalToolLabel, type ExternalPrompt } from "./externalTools";
 import type { McpPromptReview } from "./mcpSession";
 import { scriptToolLabel } from "./scriptsWorkshop";
 import { runAnswered, transcriptOf, type TranscriptItem } from "./transcript";
+import { answerSources, SOURCES_SHOWN, stepsLineParts, stepsSummary, turnCards, type AnswerCard, type TranscriptStep } from "./turnCards";
 import { cacheShareText } from "./usageLines";
 import { useAiSession, useAiState } from "./useAiSession";
 
@@ -345,11 +347,16 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
 
   const active = state?.active ?? null;
   const items = useMemo(() => (active ? transcriptOf(active) : []), [active]);
-  // The conversation's last run: under it stands the way to learn from the whole of it (plan P6-2).
+  // The transcript as cards: each message of the user's, each run's answer (plan KI-Gespräch, package 1).
+  const cards = useMemo(() => turnCards(items), [items]);
+  // The conversation's last run: in its "More" stands the way to learn from the whole of it (plan P6-2, mockup M7).
   const lastRunKey = useMemo(() => {
     for (let index = items.length - 1; index >= 0; index--) if (items[index]!.kind === "run") return items[index]!.key;
     return null;
   }, [items]);
+  /** The cards whose steps line is open, and those whose sources are all shown. */
+  const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(() => new Set());
+  const [openSources, setOpenSources] = useState<ReadonlySet<string>>(() => new Set());
   // The addresses that stood in front of the model: a link to any other one, the model composed itself (plan P4).
   const known = useMemo(() => (active ? knownAddresses(active.conversation) : null), [active]);
   // A page a run already asked for went out with the user's leave: a link to that very address tells nothing new.
@@ -580,29 +587,6 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
     if (run.unfoundedUnchecked) parts.push(t("ai.unfoundedUnchecked"));
     return parts.join(" · ");
   };
-  /**
-   * The quiet line under an answer (plan Oberfläche O7, M6; KI-Oberflächen K8): what it rests on, by name, to whom it
-   * went and what it cost — coverage and the rest are in the details.
-   */
-  const shortRunLine = (run: RunMeta) => {
-    const parts: string[] = [];
-    const grounds = groundTitles(run);
-    if (grounds.length) {
-      const named = grounds.slice(0, GROUNDS_NAMED).join(", ");
-      const more = grounds.length - GROUNDS_NAMED;
-      parts.push(t("ai.grounds", { notes: more > 0 ? `${named} ${t("ai.groundsMore", { count: more })}` : named }));
-    }
-    parts.push(t("ai.sentTo", { provider: providerLabel(run.providerId) }));
-    if (run.costUsd !== undefined) parts.push(`≈ ${money.format(run.costUsd)}`);
-    return parts.join(" · ");
-  };
-  /** The answer of one run as text, for the clipboard. */
-  const copyAnswer = (text: string) => {
-    void navigator.clipboard
-      .writeText(text)
-      .then(() => toast.success(t("ai.copied")))
-      .catch(() => toast.error(t("connection.clipboardFailed")));
-  };
   /** The profile a choice is, by name: the foot's button says it instead of the model, which the marking line names (plan K7). */
   const profileOf = (model: { providerId: string; model: string }) =>
     AI_PROFILE_IDS.find((id) => {
@@ -678,189 +662,262 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
           ? t("ai.toolDeclined", { tool: toolLabel(name) })
           : doneText(name, effect);
 
-  /** The answer a run line closes: a run that sent notes should name one (§21, citation duty). */
-  const answerBefore = (index: number) => {
-    for (let i = index - 1; i >= 0; i--) {
-      const prior = items[i]!;
-      if (prior.kind === "answer") return prior.text;
-      if (prior.kind === "user") return null;
-    }
-    return null;
+  /**
+   * Who answered, for the card's head: the profile by name where the run's model is one, else the model; and the
+   * provider too where it is another than the one the marking line names (plan KI-Gespräch, package 1).
+   */
+  const answeredBy = (model: { providerId: string; model: string }) => {
+    const profile = profileOf(model);
+    const name = profile ? t(`ai.profile.${profile}`) : model.model;
+    return model.providerId === provider.id ? name : `${name} · ${providerLabel(model.providerId)}`;
   };
-  const renderItem = (item: TranscriptItem, index: number) => {
-    switch (item.kind) {
-      case "user":
-        return (
-          <div key={item.key} className="pv-ai-msg pv-ai-msg--user">
-            {item.context.length > 0 && (
-              <div className="pv-ai-ctxline">
+  const toggleIn = (set: (update: (current: ReadonlySet<string>) => ReadonlySet<string>) => void, key: string) =>
+    set((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  /** The steps of a card as the list they always were — shown when the steps line is opened. */
+  const stepsList = (steps: { id: string; name: string; state: StepLook; effect?: "applied" | "fallback" }[], id: string) => (
+    <ul className="pv-ai-steps" id={id}>
+      {steps.map((step) => (
+        <li key={step.id} className={cx("pv-ai-step", step.state === "failed" && "pv-ai-step--failed", step.state === "declined" && "pv-ai-step--declined", step.state === "running" && "pv-ai-step--open")}>
+          {stepIcon(step.state)}
+          <span>{stepText(step.name, step.state, step.effect)}</span>
+          {step.name === "read_mail" && step.state === "running" && <MailChecking />}
+        </li>
+      ))}
+    </ul>
+  );
+  /** The user's own message: a card on the accent pair with "You" and the time, the pinned notes as chips in it. */
+  const userCard = (item: Extract<TranscriptItem, { kind: "user" }>) => {
+    return (
+      <AiTurnCard key={item.key} voice="user" name={t("ai.turn.you")} at={item.at ?? null} testId="ai-user-card">
+        {item.context.length > 0 && (
+          <div className="pv-ai-ctxline">
+            {item.context.map((path) => (
+              <span key={path} className="pv-ai-ctxchip">
                 <FileText size={ICON.meta} aria-hidden="true" />
-                <span>{item.context.map((path) => path.replace(/^.*\//, "").replace(/\.md$/i, "")).join(", ")}</span>
+                {path.replace(/^.*\//, "").replace(/\.md$/i, "")}
+              </span>
+            ))}
+          </div>
+        )}
+        {/* The pictures the message carried (plan P4-5), as they went. */}
+        {item.images?.map((picture, i) => (
+          <figure key={i} className="pv-ai-figure">
+            <AiPicture picture={picture} alt={picture.name} />
+            <figcaption>
+              {picture.name}
+              {/* Left out when the turn went again (B7): the picture stays in the conversation, it did not go. */}
+              {item.imagesNotSent && (
+                <span className="pv-ai-overview-hint" data-testid="ai-image-not-sent">
+                  {" · "}
+                  {t("ai.image.notSent")}
+                </span>
+              )}
+            </figcaption>
+          </figure>
+        ))}
+        {item.text && <div className="pv-ai-usertext">{item.text}</div>}
+      </AiTurnCard>
+    );
+  };
+  /**
+   * An answer: one card with a head (Plainva AI, who answered, when), the steps in one line that opens to the list, the
+   * answer's words, what the run laid down, and a foot with the sources as chips and the actions as icons (plan
+   * KI-Gespräch, package 1). The card of the run under way shows the step that runs and the words as they come.
+   */
+  const answerCard = (card: AnswerCard | null, liveCard: boolean) => {
+    const key = card?.key ?? "live";
+    const run = card?.run ?? null;
+    // A step that is still running is the live run's to show: listed from the transcript too, it would stand twice.
+    const settledSteps = (card?.steps ?? []).filter((step) => step.state !== "open" || !live?.tools.some((tool) => tool.id === step.id));
+    const steps: { id: string; name: string; state: StepLook; effect?: "applied" | "fallback" }[] = [...settledSteps, ...(liveCard ? liveTools : [])];
+    const runningStep = liveCard ? liveTools.find((tool) => tool.state === "running") : undefined;
+    const stepsOpen = openSteps.has(key);
+    const listId = `pv-ai-steps-${key}`;
+    // What the line counts: every step that ended, the live run's too; the one that runs is said by name instead.
+    const ended: TranscriptStep[] = [...settledSteps, ...(liveCard ? liveTools.flatMap((tool) => (tool.state === "running" ? [] : [{ id: tool.id, name: tool.name, state: tool.state }])) : [])];
+    const parts = stepsLineParts(stepsSummary(ended, run));
+    const answer = card && card.answers.length ? card.answers[card.answers.length - 1]!.text : null;
+    // An answer given at the run's limit carries the same actions as any answer.
+    const answered = run ? (active ? runAnswered(active, run) : run.stop === "answered") : false;
+    const manifest = run?.manifest;
+    const by = run ? answeredBy(run) : answeredBy(choice);
+    const runKey = card?.runKey ?? null;
+    const open = runKey !== null && openRun === runKey;
+    // A picture is no note an answer could cite (plan P4-5): what counts is the text that went.
+    const noteSources = manifest ? manifest.sources.filter((s) => !s.image) : [];
+    // A warning only where the answer names a note as its source that the conversation never had (plan Oberfläche
+    // O7, E2): checked once as the run ended, over every text it gave (`RunMeta.unfounded`) — never while drawing.
+    const unfounded = run?.unfounded ?? [];
+    // Coverage after the answer (plan P2b-5): only where notes went, so a statement could have named one.
+    const coverage = run && noteSources.some((s) => s.tier === "evidence" || s.tier === "card") && answer !== null ? answerCoverage(answer) : null;
+    // The pages the run read (plan P4), whatever the answer says of them: the app's own list, so no source goes unnamed.
+    const pagesRead = (run?.web?.pages ?? []).filter((page) => page.read);
+    const sources = run ? answerSources(run) : [];
+    const allSources = openSources.has(key);
+    const shownSources = allSources ? sources : sources.slice(0, SOURCES_SHOWN);
+    return (
+      <AiTurnCard
+        key={key}
+        voice="answer"
+        name={t("ai.turn.assistant")}
+        mark={<Sparkles size={ICON.meta} aria-hidden="true" className="pv-ai-cardmark" />}
+        by={by}
+        at={liveCard ? null : (card?.at ?? null)}
+        live={liveCard}
+        testId="ai-answer-card"
+      >
+        {(steps.length > 0 || runningStep) && (
+          <Button size="sm" variant="ghost" className="pv-ai-stepsline" aria-expanded={stepsOpen} aria-controls={stepsOpen ? listId : undefined} onClick={() => toggleIn(setOpenSteps, key)} data-testid="ai-steps-line">
+            {runningStep ? <LoaderCircle size={ICON.meta} className="pv-ai-spin" aria-hidden="true" /> : parts.some((part) => part.key === "ai.turn.steps.failed") ? <CircleAlert size={ICON.meta} aria-hidden="true" className="pv-ai-stepsline-warn" /> : <Check size={ICON.meta} aria-hidden="true" />}
+            <span>{runningStep ? stepText(runningStep.name, "running") : parts.map((part) => t(part.key, { count: part.count })).join(" · ")}</span>
+            <ChevronDown size={ICON.meta} aria-hidden="true" className={cx("pv-ai-stepsline-chev", stepsOpen && "is-open")} />
+          </Button>
+        )}
+        {runningStep?.name === "read_mail" && !stepsOpen && <MailChecking />}
+        {stepsOpen && stepsList(steps, listId)}
+        {card?.answers.map((part) => (
+          <AiAnswer key={part.key} text={part.text} onOpenNote={onOpenNote} onOpenUrl={openAnswerUrl} urlNote={urlNote} />
+        ))}
+        {liveCard &&
+          (live?.text ? (
+            <AiAnswer text={live.text} onOpenNote={onOpenNote} onOpenUrl={openAnswerUrl} urlNote={urlNote} />
+          ) : (
+            // While a page or a search waits for its answer, nothing is being thought: the question below is the state.
+            !runningStep &&
+            !effect &&
+            !question &&
+            // Each step waits anew: the line of a model on this device starts to count from its first second.
+            live && <AiWorkingLine key={live.steps} here={runsOnDevice(provider)} />
+          ))}
+        {pagesRead.length > 0 && (
+          <p className="pv-ai-websources" data-testid="ai-web-sources">
+            <span className="pv-ai-websources-label">
+              <Globe size={ICON.meta} aria-hidden="true" />
+              {t("ai.web.sources")}
+            </span>
+            {pagesRead.map((page, i) => (
+              <a
+                key={`${i}:${page.url}`}
+                href={page.url}
+                className="pv-ai-link"
+                onClick={(event) => {
+                  event.preventDefault();
+                  onOpenUrl(page.url);
+                }}
+              >
+                {page.title ? `${page.title} — ${hostOf(page.url)}` : hostOf(page.url)}
+              </a>
+            ))}
+          </p>
+        )}
+        {unfounded.length > 0 && (
+          <p className="pv-ai-nocite" role="note" data-testid="ai-unfounded">
+            {t("ai.unfounded", { count: unfounded.length, notes: unfounded.join(", ") })}
+          </p>
+        )}
+        {/* What the run laid down for the user to decide (plan P5): the notes that carry its proposals, and its drafts. */}
+        {run?.writes && (
+          <AiRunWrites
+            writes={run.writes}
+            state={state.drafts}
+            canCreate={draftActions.canCreate}
+            busy={draftActions.busy || running}
+            onOpenNote={onOpenNote}
+            onCreate={draftActions.create}
+            onDiscard={draftActions.discard}
+            taskList={draftActions.taskList}
+            touch={touch}
+            onUndo={(path) => void undoDirect(active ? active.runs.indexOf(run) : -1, path)}
+          />
+        )}
+        {run && runKey && (
+          <footer className="pv-ai-cardfoot">
+            {/* What the answer rests on, by name, each opening its note (plan KI-Gespräch, package 1; was the line
+                "Based on …" of plan Oberfläche O7, M6). */}
+            {sources.length > 0 && (
+              <div className="pv-ai-sources" role="group" aria-label={t("ai.turn.sources")} data-testid="ai-sources">
+                {shownSources.map((source) => (
+                  <Chip key={source.path} size={chipSize} icon={<FileText size={ICON.meta} />} onClick={() => onOpenNote(source.path)} tip={source.path} testId="ai-source">
+                    {source.title}
+                  </Chip>
+                ))}
+                {sources.length > SOURCES_SHOWN && !allSources && (
+                  <Chip size={chipSize} tone="muted" onClick={() => toggleIn(setOpenSources, key)} testId="ai-sources-more">
+                    {t("ai.groundsMore", { count: sources.length - SOURCES_SHOWN })}
+                  </Chip>
+                )}
+                {/* The run read more than its record keeps: said at the end of the whole list, in the words of the
+                    details, so the chips never look more complete than they are. */}
+                {(allSources || sources.length <= SOURCES_SHOWN) && (run.readMore || run.readUnhashed) && (
+                  <span className="pv-ai-sources-beyond" data-testid="ai-sources-beyond">
+                    {t("ai.snapshot.readBeyond")}
+                  </span>
+                )}
               </div>
             )}
-            {/* The pictures the message carried (plan P4-5), as they went. */}
-            {item.images?.map((picture, i) => (
-              <figure key={i} className="pv-ai-figure">
-                <AiPicture picture={picture} alt={picture.name} />
-                <figcaption>
-                  {picture.name}
-                  {/* Left out when the turn went again (B7): the picture stays in the conversation, it did not go. */}
-                  {item.imagesNotSent && (
-                    <span className="pv-ai-overview-hint" data-testid="ai-image-not-sent">
-                      {" · "}
-                      {t("ai.image.notSent")}
-                    </span>
-                  )}
-                </figcaption>
-              </figure>
-            ))}
-            {item.text && <div className="pv-ai-usertext">{item.text}</div>}
-          </div>
-        );
-      case "answer":
-        return (
-          <div key={item.key} className="pv-ai-msg pv-ai-msg--ai">
-            <AiAnswer text={item.text} onOpenNote={onOpenNote} onOpenUrl={openAnswerUrl} urlNote={urlNote} />
-          </div>
-        );
-      case "steps": {
-        // A step that is still running is the live run's to show: listed here too, it would stand twice — once as done.
-        const steps = item.steps.filter((step) => step.state !== "open" || !live?.tools.some((tool) => tool.id === step.id));
-        if (steps.length === 0) return null;
-        return (
-          <ul key={item.key} className="pv-ai-steps">
-            {steps.map((step) => (
-              <li key={step.id} className={cx("pv-ai-step", step.state === "failed" && "pv-ai-step--failed", step.state === "declined" && "pv-ai-step--declined")}>
-                {stepIcon(step.state)}
-                <span>{stepText(step.name, step.state, step.effect)}</span>
-              </li>
-            ))}
-          </ul>
-        );
-      }
-      case "run": {
-        const manifest = item.run.manifest;
-        const open = openRun === item.key;
-        const answer = answerBefore(index);
-        // An answer given at the run's limit carries the same actions as any answer.
-        const answered = active ? runAnswered(active, item.run) : item.run.stop === "answered";
-        // A picture is no note an answer could cite (plan P4-5): what counts is the text that went.
-        const noteSources = manifest ? manifest.sources.filter((s) => !s.image) : [];
-        // A warning only where the answer names a note as its source that the conversation never had (plan Oberfläche
-        // O7, E2): checked once as the run ended, over every text it gave (`RunMeta.unfounded`) — never while drawing.
-        const unfounded = item.run.unfounded ?? [];
-        // Coverage after the answer (plan P2b-5): only where notes went, so a statement could have named one.
-        const coverage = noteSources.some((s) => s.tier === "evidence" || s.tier === "card") && answer !== null ? answerCoverage(answer) : null;
-        // The pages the run read (plan P4), whatever the answer says of them: the app's own list, so no source goes unnamed.
-        const pagesRead = (item.run.web?.pages ?? []).filter((page) => page.read);
-        return (
-          <div key={item.key} className="pv-ai-run">
-            {pagesRead.length > 0 && (
-              <p className="pv-ai-websources" data-testid="ai-web-sources">
-                <span className="pv-ai-websources-label">
-                  <Globe size={ICON.meta} aria-hidden="true" />
-                  {t("ai.web.sources")}
-                </span>
-                {pagesRead.map((page, i) => (
-                  <a
-                    key={`${i}:${page.url}`}
-                    href={page.url}
-                    className="pv-ai-link"
-                    onClick={(event) => {
-                      event.preventDefault();
-                      onOpenUrl(page.url);
-                    }}
-                  >
-                    {page.title ? `${page.title} — ${hostOf(page.url)}` : hostOf(page.url)}
-                  </a>
-                ))}
-              </p>
-            )}
-            {unfounded.length > 0 && (
-              <p className="pv-ai-nocite" role="note" data-testid="ai-unfounded">
-                {t("ai.unfounded", { count: unfounded.length, notes: unfounded.join(", ") })}
-              </p>
-            )}
-            {/* What the run laid down for the user to decide (plan P5): the notes that carry its proposals, and its drafts. */}
-            {item.run.writes && (
-              <AiRunWrites
-                writes={item.run.writes}
-                state={state.drafts}
-                canCreate={draftActions.canCreate}
-                busy={draftActions.busy || running}
-                onOpenNote={onOpenNote}
-                onCreate={draftActions.create}
-                onDiscard={draftActions.discard}
-                taskList={draftActions.taskList}
-                touch={touch}
-                onUndo={(path) => void undoDirect(active ? active.runs.indexOf(item.run) : -1, path)}
-              />
-            )}
-            {/* Under an answer, one calm line of what it rests on and where it went, with the details on request (plan
-                Oberfläche O7, M6); under it what can be done with it: copy it, keep it as a note, and the rest in "…". */}
-            <p className="pv-ai-quiet" data-testid="ai-grounds">
-              <span>{shortRunLine(item.run)}</span>
-              <Button size="sm" variant="ghost" className="pv-ai-runline" aria-expanded={open} onClick={() => setOpenRun(open ? null : item.key)} data-testid="ai-run-details">
-                {t("ai.details")}
-              </Button>
-            </p>
-            <div className="pv-ai-actrow" data-testid="ai-run-actions">
-              {answer !== null && answered && (
-                <Button size="sm" variant="ghost" icon={<Copy size={ICON.meta} />} onClick={() => copyAnswer(answer)} data-testid="ai-copy">
-                  {t("ai.copy")}
-                </Button>
-              )}
+            {/* What can be done with the answer, as icons at every answer: copy first, keep it as a note, and the rest
+                in "More" — the same question to another model, learning from the conversation, the run's details. */}
+            <div className="pv-ai-actbar" data-testid="ai-run-actions">
+              {answer !== null && answered && <AiCopyButton text={() => answer} label={t("ai.copy")} testId="ai-copy" />}
               {/* The answer becomes a note of the vault, with what it rests on (plan P4-6): the user's own step, never the model's. */}
               {canCapture && answered && answer !== null && (
-                <Button size="sm" variant="ghost" icon={<FilePlus2 size={ICON.meta} />} disabled={capturing !== null || running} onClick={() => capture(item.run.userTurn)} data-testid="ai-capture">
-                  {t("ai.capture.action")}
-                </Button>
+                <IconButton label={t("ai.capture.action")} disabled={capturing !== null || running} onClick={() => capture(run.userTurn)} data-testid="ai-capture">
+                  <FilePlus2 size={ICON.ui} />
+                </IconButton>
               )}
-              {/* What this conversation can teach (plan P6-2): a button of its own under the last answer (mockup M7, maintainer
-                  19.11.) — the same question to another model (P9-2) stays in the run's menu. */}
-              {active && item.key === lastRunKey && answered && (
-                <Button size="sm" variant="ghost" icon={<GraduationCap size={ICON.meta} />} disabled={running || state.learning !== null} onClick={() => openLearnSurface({ kind: "learn", conversationId: active.id })} data-testid="ai-learn-open">
-                  {t("ai.learn.action")}
-                </Button>
-              )}
-              {active && item.key === lastRunKey && answered && manifest && (
-                <span ref={runMenu === item.key ? runMenuAnchor : undefined}>
-                  <IconButton size="sm" label={t("common.moreActions")} onClick={() => setRunMenu(item.key)} data-testid="ai-run-more">
-                    <MoreHorizontal size={ICON.meta} />
-                  </IconButton>
-                </span>
-              )}
+              <span ref={runMenu === runKey ? runMenuAnchor : undefined}>
+                <IconButton label={t("common.moreActions")} onClick={() => setRunMenu(runKey)} aria-haspopup="menu" data-testid="ai-run-more">
+                  <MoreHorizontal size={ICON.ui} />
+                </IconButton>
+              </span>
             </div>
-            {runMenu === item.key && active && (
+            {runMenu === runKey && (
               <MenuSurface open onClose={() => setRunMenu(null)} anchorRef={runMenuAnchor} ariaLabel={t("common.moreActions")}>
-                {manifest && (
-                  <MenuItem icon={<ArrowLeftRight size={ICON.ui} />} onSelect={() => { setRunMenu(null); setOpenRun(item.key); }} data-testid="ai-replay-menu">
+                {/* The same question to another model (plan P9-2): it lives in the run's details. */}
+                {manifest && active && (
+                  <MenuItem icon={<ArrowLeftRight size={ICON.ui} />} onSelect={() => { setRunMenu(null); setOpenRun(runKey); }} data-testid="ai-replay-menu">
                     {t("ai.snapshot.replayAction")}
                   </MenuItem>
                 )}
+                {/* What this conversation can teach (plan P6-2): the whole of it. */}
+                {/* Only under the last answer (mockup KI-Oberflächen M7, kept by plan KI-Gespräch). */}
+                {active && answered && runKey === lastRunKey && (
+                  <MenuItem icon={<GraduationCap size={ICON.ui} />} disabled={running || state.learning !== null} onSelect={() => { setRunMenu(null); openLearnSurface({ kind: "learn", conversationId: active.id }); }} data-testid="ai-learn-open">
+                    {t("ai.learn.action")}
+                  </MenuItem>
+                )}
+                <MenuItem icon={<Info size={ICON.ui} />} active={open} onSelect={() => { setRunMenu(null); setOpenRun(open ? null : runKey); }} data-testid="ai-run-details">
+                  {t("ai.details")}
+                </MenuItem>
               </MenuSurface>
             )}
-            {open && <p className="pv-ai-runfull" data-testid="ai-run-full">{runLine(item.run, coverage)}</p>}
-            {/* Opened, the line is the run's snapshot too (plan P9-2): versions, tools, result — and the same question to another model. */}
+            {/* The run's details (plan Oberfläche O7, M6): to whom it went, what it cost and the rest — and, opened, the
+                run's snapshot (plan P9-2): versions, tools, result, and the same question to another model. */}
+            {open && <p className="pv-ai-runfull" data-testid="ai-run-full">{runLine(run, coverage)}</p>}
             {open && manifest && active && (
               <AiRunOverview
                 record={active}
-                run={item.run}
+                run={run}
                 manifest={manifest}
                 onOpenNote={onOpenNote}
                 touch={touch}
                 coverage={coverage}
-                web={item.run.web ?? null}
-                reading={item.run.reading ?? null}
+                web={run.web ?? null}
+                reading={run.reading ?? null}
                 onOpenUrl={(url) => onOpenUrl(url)}
                 external={externalOverviewLines(t, manifest.more ?? [], state.mcp.servers)}
-                externalCalls={externalCallsOf(item.run)}
+                externalCalls={externalCallsOf(run)}
               />
             )}
-          </div>
-        );
-      }
-    }
+          </footer>
+        )}
+      </AiTurnCard>
+    );
   };
 
   /** A question that waits for the user's answer: shown above the composer, the field says why it is closed (plan K9). */
@@ -937,10 +994,60 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
     return null;
   };
 
+  /** What a notice offers to do at once: the fix, sending again, the settings, a new conversation. */
+  const noticeActions: ReactNode =
+    notice === null ? undefined : notice.kind === "failed" && fixAction(notice.failure) ? (
+      <Button size="sm" variant="secondary" onClick={fixAction(notice.failure)!.run} data-testid="ai-notice-fix">
+        {fixAction(notice.failure)!.label}
+      </Button>
+    ) : notice.kind === "failed" && againAction(notice.failure) ? (
+      <Button size="sm" variant="secondary" icon={<RotateCcw size={ICON.meta} />} onClick={againAction(notice.failure)!.run} data-testid={againAction(notice.failure)!.testId}>
+        {againAction(notice.failure)!.label}
+      </Button>
+    ) : notice.kind === "failed" && SETUP_FAILURES.has(notice.failure.kind) ? (
+      <Button size="sm" variant="secondary" onClick={onOpenSettings}>
+        {t("ai.error.openSetup")}
+      </Button>
+    ) : isKeptOnDevice(notice) ? (
+      <Button size="sm" variant="secondary" onClick={startAnew} data-testid="ai-kept-new">
+        {t("ai.newConversation")}
+      </Button>
+    ) : isLocalOnly(notice) && !localStart ? (
+      <Button size="sm" variant="secondary" onClick={onOpenSettings} data-testid="ai-local-setup">
+        {t("ai.error.openSetup")}
+      </Button>
+    ) : undefined;
+  /** What a notice says: its text, the provider's own words on request, and a picture's hint. */
+  const noticeBody = (
+    <>
+      {noticeText}
+      {providerWords && (
+        <>
+          {" "}
+          <Button size="sm" variant="ghost" onClick={() => setNoticeDetailsFor(noticeDetails ? null : shownNotice)} aria-expanded={noticeDetails} data-testid="ai-notice-details">
+            {t("ai.details")}
+          </Button>
+          {noticeDetails && <span className="pv-ai-overview-hint" data-testid="ai-notice-words">{providerWords}</span>}
+        </>
+      )}
+      {/* The provider turned a message with a picture down (plan P4-5): often the model reads none. */}
+      {pictureRefused && (
+        <span className="pv-ai-overview-hint" data-testid="ai-picture-refused">
+          {t("ai.image.refusedHint")}
+        </span>
+      )}
+    </>
+  );
+
   return (
     <div ref={setRootEl} className={cx("pv-ai", touch && "pv-ai--touch", `pv-ai--${dress}`, side && "pv-ai--withside")} data-testid="ai-conversation">
+      {/* The quiet line of the mockup (plan KI-Gespräch, package 1): an icon and the words; the wording stays until a
+          shorter one is released. */}
       <p className="pv-ai-marking">
-        {t("ai.marking", { model: choice.model, provider: provider.label })}
+        <span className="pv-ai-marking-main">
+          <Info size={ICON.meta} aria-hidden="true" />
+          {t("ai.marking", { model: choice.model, provider: provider.label })}
+        </span>
         {/* A conversation that may use the internet says so for as long as it is open (plan P4). */}
         {active && withWeb && (
           <span className="pv-ai-marking-web" data-testid="ai-web-marking">
@@ -1011,7 +1118,11 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
             {active.replayOf.changed > 0 ? ` ${t("ai.replay.headChanged", { count: active.replayOf.changed })}` : ""}
           </Banner>
         )}
-        {items.map((item, index) => renderItem(item, index))}
+        {cards.map((card, n) =>
+          card.kind === "user" ? userCard(card.item) : answerCard(card, Boolean(live) && n === cards.length - 1 && card.run === null),
+        )}
+        {/* The run under way before it wrote anything of its own: its card stands at once. */}
+        {live && (cards.length === 0 || cards[cards.length - 1]!.kind === "user" || (cards[cards.length - 1] as AnswerCard).run !== null) && answerCard(null, true)}
         {/* A mail too long to check which of its words the reader shows was not read (B7, decision (a)): said here, where the question was asked. */}
         {!live && mailTooLongSinceAsked(active) && (
           <p className="pv-ai-overview-hint" role="status" data-testid="ai-mail-too-long">
@@ -1030,36 +1141,6 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
             <LoaderCircle size={ICON.meta} className="pv-ai-spin" aria-hidden="true" />
             {t("ai.preparingSkill")}
           </p>
-        )}
-        {live && (
-          <div className="pv-ai-live" aria-live="polite">
-            {liveTools.length > 0 && (
-              <ul className="pv-ai-steps">
-                {liveTools.map((tool) => (
-                  <li
-                    key={tool.id}
-                    className={cx("pv-ai-step", tool.state === "failed" && "pv-ai-step--failed", tool.state === "declined" && "pv-ai-step--declined", tool.state === "running" && "pv-ai-step--open")}
-                  >
-                    {stepIcon(tool.state)}
-                    <span>{stepText(tool.name, tool.state, tool.effect)}</span>
-                    {tool.name === "read_mail" && tool.state === "running" && <MailChecking />}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {live.text ? (
-              <div className="pv-ai-msg pv-ai-msg--ai">
-                <AiAnswer text={live.text} onOpenNote={onOpenNote} onOpenUrl={openAnswerUrl} urlNote={urlNote} />
-              </div>
-            ) : (
-              // While a page or a search waits for its answer, nothing is being thought: the question below is the state.
-              !effect &&
-              !question && (
-                // Each step waits anew: the line of a model on this device starts to count from its first second.
-                <AiWorkingLine key={live.steps} here={runsOnDevice(provider)} />
-              )
-            )}
-          </div>
         )}
         {/* An open conversation whose model is not on this device, while the device is fully local (plan P7): said
             before anyone types — no conversation changes its model silently. */}
@@ -1082,54 +1163,28 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
             <span data-testid="ai-local-rests">{t("ai.mode.conversationRests", { model: choice.model, provider: provider.label })}</span>
           </Banner>
         )}
-        {noticeText && !(rests && active && isLocalOnly(notice!)) && (
+        {noticeText && !(rests && active && isLocalOnly(notice!)) && (notice!.kind === "failed" && !isRuleHeld(notice!) ? (
+          // A failure is a card of the conversation with who failed in its head, and what can be done at once
+          // (plan KI-Gespräch, package 1; B7: failures by class, "Send again").
+          <AiTurnCard
+            voice="error"
+            mark={<CircleAlert size={ICON.meta} aria-hidden="true" />}
+            name={sender ? <span className="pv-ai-sender" data-testid="ai-notice-sender">{t(`ai.error.sender.${sender}`)}</span> : null}
+            testId="ai-error-card"
+          >
+            <div className="pv-ai-errtext">{noticeBody}</div>
+            {noticeActions && <div className="pv-ai-erractions">{noticeActions}</div>}
+          </AiTurnCard>
+        ) : (
           <Banner
             // A conversation that stays on this device, a device that is fully local: a rule that held, not something that went wrong.
-            kind={notice!.kind === "failed" && !isRuleHeld(notice!) ? "error" : "info"}
+            kind="info"
             rounded
-            actions={
-              notice!.kind === "failed" && fixAction(notice!.failure) ? (
-                <Button size="sm" variant="secondary" onClick={fixAction(notice!.failure)!.run} data-testid="ai-notice-fix">
-                  {fixAction(notice!.failure)!.label}
-                </Button>
-              ) : notice!.kind === "failed" && againAction(notice!.failure) ? (
-                <Button size="sm" variant="secondary" onClick={againAction(notice!.failure)!.run} data-testid={againAction(notice!.failure)!.testId}>
-                  {againAction(notice!.failure)!.label}
-                </Button>
-              ) : notice!.kind === "failed" && SETUP_FAILURES.has(notice!.failure.kind) ? (
-                <Button size="sm" variant="secondary" onClick={onOpenSettings}>
-                  {t("ai.error.openSetup")}
-                </Button>
-              ) : isKeptOnDevice(notice!) ? (
-                <Button size="sm" variant="secondary" onClick={startAnew} data-testid="ai-kept-new">
-                  {t("ai.newConversation")}
-                </Button>
-              ) : isLocalOnly(notice!) && !localStart ? (
-                <Button size="sm" variant="secondary" onClick={onOpenSettings} data-testid="ai-local-setup">
-                  {t("ai.error.openSetup")}
-                </Button>
-              ) : undefined
-            }
+            actions={noticeActions}
           >
-            {sender && <span className="pv-ai-sender" data-testid="ai-notice-sender">{t(`ai.error.sender.${sender}`)}</span>}
-            {noticeText}
-            {providerWords && (
-              <>
-                {" "}
-                <Button size="sm" variant="ghost" onClick={() => setNoticeDetailsFor(noticeDetails ? null : shownNotice)} aria-expanded={noticeDetails} data-testid="ai-notice-details">
-                  {t("ai.details")}
-                </Button>
-                {noticeDetails && <span className="pv-ai-overview-hint" data-testid="ai-notice-words">{providerWords}</span>}
-              </>
-            )}
-            {/* The provider turned a message with a picture down (plan P4-5): often the model reads none. */}
-            {pictureRefused && (
-              <span className="pv-ai-overview-hint" data-testid="ai-picture-refused">
-                {t("ai.image.refusedHint")}
-              </span>
-            )}
+            {noticeBody}
           </Banner>
-        )}
+        ))}
         {related.length > 0 && (
           <section className="pv-ai-overview" aria-label={t("ai.offline.title")} data-testid="ai-related-notes">
             <span className="pv-ai-overview-hint">{t("ai.offline.title")}</span>
@@ -1362,7 +1417,7 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
               <Square size={touch ? ICON.touch : ICON.ui} />
             </IconButton>
           ) : (
-            <IconButton label={t("ai.send")} active={Boolean(draft.trim()) && !rests && !routine} disabled={!draft.trim() || !state.hasVault || Boolean(consent) || rests || Boolean(routine)} onClick={send} data-testid="ai-send">
+            <IconButton className="pv-ai-send" label={t("ai.send")} active={Boolean(draft.trim()) && !rests && !routine} disabled={!draft.trim() || !state.hasVault || Boolean(consent) || rests || Boolean(routine)} onClick={send} data-testid="ai-send">
               <Send size={touch ? ICON.touch : ICON.ui} />
             </IconButton>
           )}

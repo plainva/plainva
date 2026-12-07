@@ -1,6 +1,6 @@
 # Skills (Beta)
 
-Last reviewed: 2026-11-20
+Last reviewed: 2026-12-07
 
 A skill is a set of instructions for work that comes back: preparing a meeting, sorting your tasks, a weekly review. Plainva comes with fourteen of them, and you can write your own. Skills use the open Agent Skills format — a folder with a `SKILL.md` — so they also work in other AI apps that read the format.
 
@@ -94,7 +94,7 @@ Each scenario is an ordinary run of its skill: it reads your vault like a run by
 
 ## Learning from a conversation
 
-A conversation can leave something behind: a fact worth knowing, a rule, or a skill that did not go far enough. **Learn from this conversation** — in a conversation's menu in the list, and under its last answer — asks for that. Nothing reads your conversations in the background.
+A conversation can leave something behind: a fact worth knowing, a rule, or a skill that did not go far enough. **Learn from this conversation** — in a conversation's menu in the list, and under **More actions** at its last answer — asks for that. Nothing reads your conversations in the background.
 
 A dialog first says what would happen: the conversation goes once more to the model that led it, and to no other — what you wrote and what was answered, with the names of the tools that were used. Nothing a tool returned goes along, and no note. Where a skill of your own ran in the conversation, its instructions go along, so that a better version can be suggested. **Learn** starts the review; it costs one request.
 

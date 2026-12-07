@@ -95,7 +95,7 @@ describe("the conversation's foot and the field", () => {
 });
 
 describe("under an answer", () => {
-  it("copies the answer, keeps the line quiet and opens the details on request", async () => {
+  it("copies the answer with a check for feedback, names who answered and opens the details from More (plan KI-Gespräch, package 1)", async () => {
     const writeText = vi.fn(async () => undefined);
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText }, onLine: true });
     const { s } = await mcpSession([turn({ text: "The offer stands in [[Offer]]." })]);
@@ -103,12 +103,20 @@ describe("under an answer", () => {
     await act(async () => void (await s.send("What is the offer?")));
     await settle();
     expect(q("ai-run-actions")).not.toBeNull();
+    // Copy first, as an icon with its name.
+    const actions = q("ai-run-actions")!.querySelectorAll("button");
+    expect(actions[0]!.getAttribute("data-testid")).toBe("ai-copy");
+    expect(actions[0]!.getAttribute("aria-label")).toBe("Copy");
     await click(q("ai-copy"));
     expect(writeText).toHaveBeenCalledWith("The offer stands in [[Offer]].");
-    // One calm line of what it rests on and where it went, above the actions (plan Oberfläche O7, M6).
-    expect(text(q("ai-grounds"))).toContain("To Anthropic");
-    expect(text(q("ai-run-actions"))).not.toContain("To Anthropic");
+    expect(q("ai-copy")!.getAttribute("aria-label")).toBe("Copied");
+    expect(q("ai-copy")!.hasAttribute("data-copied")).toBe(true);
+    // The head says who answered: the profile, the provider of the marking line left out.
+    expect(text(q("ai-card-by"))).toBe("Balanced");
+    // Where it went and what it cost stand in the details, not under the answer (the line "To …" is gone).
+    expect(text(q("ai-answer-card"))).not.toContain("To Anthropic");
     expect(q("ai-run-full")).toBeNull();
+    await click(q("ai-run-more"));
     await click(q("ai-run-details"));
     expect(text(q("ai-run-full"))).toContain("sent to Anthropic");
   });
@@ -122,7 +130,8 @@ describe("under an answer", () => {
     await act(async () => void (await s.send("And the prices?")));
     await settle();
     expect(q("ai-unfounded")).toBeNull();
-    expect(text(q("ai-grounds"))).not.toContain("could not be checked");
+    expect(text(q("ai-answer-card"))).not.toContain("could not be checked");
+    await click(q("ai-run-more"));
     await click(q("ai-run-details"));
     expect(text(q("ai-run-full"))).toContain("Whether the notes this answer names as sources were sent or read could not be checked.");
   });

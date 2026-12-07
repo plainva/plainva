@@ -12,13 +12,10 @@
     "pending": {
       "answerFirst": "请先回答上面的问题"
     },
-    "sentTo": "发送给 {{provider}}",
-    "grounds": "依据：{{notes}}",
     "groundsMore": "+{{count}}",
     "unfounded_other": "此回答把 {{notes}} 当作来源，但这些笔记既未发送也未读取。请核对相关说法。",
     "unfoundedUnchecked": "无法核实此回答当作来源的笔记是否已发送或读取。",
     "details": "详情",
-    "copied": "回答已复制",
     "copy": "复制",
     "placeholderNote": "询问“{{title}}”或你的仓库…",
     "setup": {
@@ -2645,6 +2642,24 @@
     "toolFallback": {
       "suggestion": "以建议代替直接修改",
       "draft": "以草稿代替直接创建"
+    },
+    "turn": {
+      "you": "你",
+      "assistant": "Plainva AI",
+      "steps": {
+        "notes_other": "已读 {{count}} 条笔记",
+        "searches_other": "{{count}} 次搜索",
+        "pages_other": "已读 {{count}} 个网页",
+        "more_other": "另外 {{count}} 步",
+        "only_other": "{{count}} 步",
+        "failed_other": "{{count}} 步失败",
+        "declined_other": "{{count}} 步未允许"
+      },
+      "copied": "已复制",
+      "copyCode": "复制代码",
+      "copyTable": "以 Markdown 复制表格",
+      "rows_other": "{{count}} 行",
+      "sources": "此回答的来源"
     }
   },
   "settingsSync": {

@@ -13,14 +13,11 @@
     "pending": {
       "answerFirst": "Answer the question above first"
     },
-    "sentTo": "To {{provider}}",
-    "grounds": "Based on {{notes}}",
     "groundsMore": "+{{count}}",
     "unfounded_other": "This answer names {{notes}} as sources, but those notes were neither sent nor read. Check the statements.",
     "unfounded_one": "This answer names {{notes}} as a source, but that note was neither sent nor read. Check the statement.",
     "unfoundedUnchecked": "Whether the notes this answer names as sources were sent or read could not be checked.",
     "details": "Details",
-    "copied": "Answer copied",
     "copy": "Copy",
     "placeholderNote": "Ask about “{{title}}” or your vault…",
     "setup": {
@@ -2732,6 +2729,32 @@
     "toolFallback": {
       "suggestion": "As a suggestion instead of directly",
       "draft": "As a draft instead of directly"
+    },
+    "turn": {
+      "you": "You",
+      "assistant": "Plainva AI",
+      "steps": {
+        "notes_one": "{{count}} note read",
+        "notes_other": "{{count}} notes read",
+        "searches_one": "{{count}} search",
+        "searches_other": "{{count}} searches",
+        "pages_one": "{{count}} web page read",
+        "pages_other": "{{count}} web pages read",
+        "more_one": "{{count}} more step",
+        "more_other": "{{count}} more steps",
+        "only_one": "{{count}} step",
+        "only_other": "{{count}} steps",
+        "failed_one": "{{count}} failed",
+        "failed_other": "{{count}} failed",
+        "declined_one": "{{count}} not allowed",
+        "declined_other": "{{count}} not allowed"
+      },
+      "copied": "Copied",
+      "copyCode": "Copy code",
+      "copyTable": "Copy table as Markdown",
+      "rows_one": "{{count}} row",
+      "rows_other": "{{count}} rows",
+      "sources": "Sources of this answer"
     }
   },
   "settingsSync": {

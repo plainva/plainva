@@ -103,8 +103,9 @@ test("AI usage on the phone: the cache share under the answer and in the month, 
     await conversation.getByTestId("ai-input").fill("Where do you run?");
     await conversation.getByTestId("ai-send").click();
     await expect(conversation.getByText(ANSWER)).toBeVisible({ timeout: 20_000 });
-    // The full line stands in the details under the answer (plan KI-Oberflächen K8).
-    await conversation.getByTestId("ai-run-details").first().click();
+    // The full line stands in the details, an entry of the answer's "More" (plan KI-Gespräch, package 1).
+    await conversation.getByTestId("ai-run-more").first().click();
+    await page.getByTestId("ai-run-details").click();
     const line = conversation.getByTestId("ai-run-full").first();
     await expect(line).toContainText("~1,040 tokens");
     await expect(line).toContainText("70% of the input from the cache");

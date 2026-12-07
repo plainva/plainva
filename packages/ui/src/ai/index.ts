@@ -7,6 +7,8 @@ export * from "./aiSession";
 export * from "./useAiSession";
 export * from "./answerBlocks";
 export * from "./AiAnswer";
+export * from "./AiCopyButton";
+export * from "./turnCards";
 export * from "./vaultTools";
 export * from "./transcript";
 export * from "./limitDiagnostic";

@@ -45,3 +45,20 @@ describe("AiAnswer", () => {
     expect(container.querySelector(".pv-ai-box")).not.toBeNull();
   });
 });
+
+describe("AiAnswer, the blocks with a head and a foot (plan KI-Gespräch, package 1)", () => {
+  it("sizes headings by level and gives code and tables their head and foot — still no HTML", () => {
+    const container = mount(
+      <AiAnswer text={"# One\n\n### Three\n\n#### Four\n\n```html\n<script>alert(1)</script>\n```\n\n| a |\n|---:|\n| <b>1</b> |"} onOpenNote={() => undefined} onOpenUrl={() => undefined} />,
+    );
+    expect(container.querySelector(".pv-ai-heading--lg")?.textContent).toBe("One");
+    expect(container.querySelector(".pv-ai-heading--md")?.textContent).toBe("Three");
+    expect(container.querySelector(".pv-ai-heading--sm")?.textContent).toBe("Four");
+    expect(container.querySelector(".pv-ai-codelang")?.textContent).toBe("html");
+    expect(container.querySelector('[data-testid="ai-code-copy"]')?.getAttribute("aria-label")).toBeTruthy();
+    expect(container.querySelector('[data-testid="ai-table-copy"]')?.getAttribute("aria-label")).toBeTruthy();
+    expect(container.querySelector("td.pv-ai-cell--right")?.textContent).toBe("<b>1</b>");
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.querySelector("b")).toBeNull();
+  });
+});

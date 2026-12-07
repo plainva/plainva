@@ -12,13 +12,10 @@
     "pending": {
       "answerFirst": "先に上の質問に答えてください"
     },
-    "sentTo": "{{provider}}へ",
-    "grounds": "根拠: {{notes}}",
     "groundsMore": "+{{count}}",
     "unfounded_other": "この回答は {{notes}} を出典にしていますが、そのノートは送信も読み込みもされていません。内容を確認してください。",
     "unfoundedUnchecked": "この回答が出典にしているノートが送信または読み込まれたかどうかを確認できませんでした。",
     "details": "詳細",
-    "copied": "回答をコピーしました",
     "copy": "コピー",
     "placeholderNote": "「{{title}}」や保管庫について質問…",
     "setup": {
@@ -2645,6 +2642,24 @@
     "toolFallback": {
       "suggestion": "直接ではなく提案として",
       "draft": "直接ではなく下書きとして"
+    },
+    "turn": {
+      "you": "あなた",
+      "assistant": "Plainva AI",
+      "steps": {
+        "notes_other": "{{count}} 件のノートを読みました",
+        "searches_other": "検索 {{count}} 件",
+        "pages_other": "{{count}} 件のウェブページを読みました",
+        "more_other": "ほか {{count}} ステップ",
+        "only_other": "{{count}} ステップ",
+        "failed_other": "{{count}} 件失敗",
+        "declined_other": "{{count}} 件許可なし"
+      },
+      "copied": "コピーしました",
+      "copyCode": "コードをコピー",
+      "copyTable": "表を Markdown でコピー",
+      "rows_other": "{{count}} 行",
+      "sources": "この回答の出典"
     }
   },
   "settingsSync": {

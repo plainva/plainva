@@ -13,14 +13,11 @@
     "pending": {
       "answerFirst": "Beantwoord eerst de vraag hierboven"
     },
-    "sentTo": "Naar {{provider}}",
-    "grounds": "Gebaseerd op {{notes}}",
     "groundsMore": "+{{count}}",
     "unfounded_other": "Dit antwoord noemt {{notes}} als bronnen, maar die notities zijn niet verzonden en niet gelezen. Controleer de beweringen.",
     "unfounded_one": "Dit antwoord noemt {{notes}} als bron, maar die notitie is niet verzonden en niet gelezen. Controleer de bewering.",
     "unfoundedUnchecked": "Of de notities die dit antwoord als bron noemt zijn verzonden of gelezen, kon niet worden gecontroleerd.",
     "details": "Details",
-    "copied": "Antwoord gekopieerd",
     "copy": "Kopiëren",
     "placeholderNote": "Vraag iets over ‘{{title}}’ of je vault…",
     "setup": {
@@ -2732,6 +2729,32 @@
     "toolFallback": {
       "suggestion": "Als voorstel in plaats van direct",
       "draft": "Als concept in plaats van direct"
+    },
+    "turn": {
+      "you": "Jij",
+      "assistant": "Plainva AI",
+      "steps": {
+        "notes_one": "{{count}} notitie gelezen",
+        "notes_other": "{{count}} notities gelezen",
+        "searches_one": "{{count}} zoekopdracht",
+        "searches_other": "{{count}} zoekopdrachten",
+        "pages_one": "{{count}} webpagina gelezen",
+        "pages_other": "{{count}} webpagina's gelezen",
+        "more_one": "{{count}} andere stap",
+        "more_other": "{{count}} andere stappen",
+        "only_one": "{{count}} stap",
+        "only_other": "{{count}} stappen",
+        "failed_one": "{{count}} mislukt",
+        "failed_other": "{{count}} mislukt",
+        "declined_one": "{{count}} niet toegestaan",
+        "declined_other": "{{count}} niet toegestaan"
+      },
+      "copied": "Gekopieerd",
+      "copyCode": "Code kopiëren",
+      "copyTable": "Tabel als Markdown kopiëren",
+      "rows_one": "{{count}} rij",
+      "rows_other": "{{count}} rijen",
+      "sources": "Bronnen van dit antwoord"
     }
   },
   "settingsSync": {

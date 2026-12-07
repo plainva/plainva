@@ -13,14 +13,11 @@
     "pending": {
       "answerFirst": "Erst die Frage oben beantworten"
     },
-    "sentTo": "An {{provider}}",
-    "grounds": "Grundlage: {{notes}}",
     "groundsMore": "+{{count}}",
     "unfounded_other": "Diese Antwort nennt {{notes}} als Quellen, aber diese Notizen wurden weder gesendet noch gelesen. Prüfe die Aussagen.",
     "unfounded_one": "Diese Antwort nennt {{notes}} als Quelle, aber diese Notiz wurde weder gesendet noch gelesen. Prüfe die Aussage.",
     "unfoundedUnchecked": "Ob die als Quelle genannten Notizen gesendet oder gelesen wurden, ließ sich nicht prüfen.",
     "details": "Einzelheiten",
-    "copied": "Antwort kopiert",
     "copy": "Kopieren",
     "placeholderNote": "Frag zu „{{title}}“ oder zu Deinem Vault …",
     "setup": {
@@ -2732,6 +2729,32 @@
     "toolFallback": {
       "suggestion": "Als Vorschlag statt direkt",
       "draft": "Als Entwurf statt direkt"
+    },
+    "turn": {
+      "you": "Du",
+      "assistant": "Plainva KI",
+      "steps": {
+        "notes_one": "{{count}} Notiz gelesen",
+        "notes_other": "{{count}} Notizen gelesen",
+        "searches_one": "{{count}} Suche",
+        "searches_other": "{{count}} Suchen",
+        "pages_one": "{{count}} Webseite gelesen",
+        "pages_other": "{{count}} Webseiten gelesen",
+        "more_one": "{{count}} weiterer Schritt",
+        "more_other": "{{count}} weitere Schritte",
+        "only_one": "{{count}} Schritt",
+        "only_other": "{{count}} Schritte",
+        "failed_one": "{{count}} fehlgeschlagen",
+        "failed_other": "{{count}} fehlgeschlagen",
+        "declined_one": "{{count}} nicht erlaubt",
+        "declined_other": "{{count}} nicht erlaubt"
+      },
+      "copied": "Kopiert",
+      "copyCode": "Code kopieren",
+      "copyTable": "Tabelle als Markdown kopieren",
+      "rows_one": "{{count}} Zeile",
+      "rows_other": "{{count}} Zeilen",
+      "sources": "Quellen dieser Antwort"
     }
   },
   "settingsSync": {

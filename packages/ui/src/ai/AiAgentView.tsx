@@ -36,6 +36,7 @@ import {
   type SentencePart,
 } from "./agentView";
 import { AiAnswer } from "./AiAnswer";
+import { AiTurnCard } from "./AiTurnCard";
 import { AiDraftCard, useDraftActions } from "./AiWriteCards";
 import { useAiSession, useAiState } from "./useAiSession";
 
@@ -286,13 +287,18 @@ function AgentDrafts({ current, onOpenPath }: { current: AiAcpSession; onOpenPat
 function AgentThread({ current, onOpenNote, onOpenUrl }: { current: AiAcpSession; onOpenNote(target: string): void; onOpenUrl(url: string, composed?: boolean): void }) {
   const { t } = useTranslation();
   const lintNote = t("ai.lint.defused");
-  const out: ReactNode[] = [];
+  // The thread as cards, like the assistant's (plan KI-Gespräch, package 1): each message of the user's a card, and
+  // what the agent did and said after it — its lines, its plan, its words — one card under its name. An agent's card
+  // has no sources and no actions: Plainva did not send it notes, and its words are not an answer of Plainva's.
+  const cards: ReactNode[] = [];
+  let body: ReactNode[] = [];
+  let bodyKey: number | null = null;
   let lines: Line[] = [];
   const flush = () => {
     if (lines.length === 0) return;
     const group = lines;
     lines = [];
-    out.push(
+    body.push(
       <ul key={`lines-${group[0]!.id}`} className="pv-ai-steps">
         {group.map((line) => {
           if (line.kind === "event") {
@@ -319,33 +325,50 @@ function AgentThread({ current, onOpenNote, onOpenUrl }: { current: AiAcpSession
       </ul>,
     );
   };
+  const close = () => {
+    flush();
+    if (body.length === 0) return;
+    cards.push(
+      <AiTurnCard key={`agent-${bodyKey}`} voice="answer" mark={<Bot size={ICON.meta} aria-hidden="true" className="pv-ai-cardmark" />} name={<bdi>{current.label}</bdi>} testId="ai-agent-card">
+        {body}
+      </AiTurnCard>,
+    );
+    body = [];
+    bodyKey = null;
+  };
   for (const item of current.thread) {
+    if (item.kind === "user") {
+      close();
+      cards.push(
+        <AiTurnCard key={item.id} voice="user" name={t("ai.turn.you")} testId="ai-agent-user">
+          {item.note && (
+            <div className="pv-ai-ctxline">
+              <span className="pv-ai-ctxchip">
+                <FileText size={ICON.meta} aria-hidden="true" />
+                {agentNoteName(item.note)}
+              </span>
+            </div>
+          )}
+          <div className="pv-ai-usertext">{item.text}</div>
+        </AiTurnCard>,
+      );
+      continue;
+    }
+    if (bodyKey === null) bodyKey = item.id;
     if (item.kind === "tool" || item.kind === "event") {
       lines.push(item);
       continue;
     }
     flush();
-    if (item.kind === "user") {
-      out.push(
-        <div key={item.id} className="pv-ai-msg pv-ai-msg--user">
-          {item.note && (
-            <div className="pv-ai-ctxline">
-              <FileText size={ICON.meta} aria-hidden="true" />
-              <span>{agentNoteName(item.note)}</span>
-            </div>
-          )}
-          <div className="pv-ai-usertext">{item.text}</div>
-        </div>,
-      );
-    } else if (item.kind === "agent") {
-      out.push(
-        <div key={item.id} className="pv-ai-msg pv-ai-msg--ai" data-testid="ai-agent-text">
+    if (item.kind === "agent") {
+      body.push(
+        <div key={item.id} data-testid="ai-agent-text">
           {/* An agent's text is a stranger's: drawn like any untrusted answer, and an address in it is one a model composed. */}
           <AiAnswer text={item.text} onOpenNote={onOpenNote} onOpenUrl={(url) => onOpenUrl(url, true)} />
         </div>,
       );
     } else {
-      out.push(
+      body.push(
         <ul key={item.id} className="pv-ai-steps" aria-label={t("ai.agent.plan")} data-testid="ai-agent-plan">
           {item.entries.map((entry, index) => (
             <li key={index} className={cx("pv-ai-step", entry.status !== "completed" && "pv-ai-step--open")}>
@@ -357,8 +380,8 @@ function AgentThread({ current, onOpenNote, onOpenUrl }: { current: AiAcpSession
       );
     }
   }
-  flush();
-  return <Fragment>{out}</Fragment>;
+  close();
+  return <Fragment>{cards}</Fragment>;
 }
 
 /**

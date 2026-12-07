@@ -31,7 +31,7 @@ describe("answer blocks", () => {
     expect(blocks[3]).toMatchObject({ kind: "list", ordered: true, start: 1, items: [{ text: "first" }, { text: "second" }] });
     expect(blocks[4]).toEqual({ kind: "quote", blocks: [{ kind: "paragraph", text: "quoted\ntwice" }] });
     expect(blocks[5]).toEqual({ kind: "code", lang: "ts", text: "const a = 1;" });
-    expect(blocks[7]).toEqual({ kind: "table", header: ["Item", "Price"], rows: [["A | B", "1"]] });
+    expect(blocks[7]).toEqual({ kind: "table", header: ["Item", "Price"], rows: [["A | B", "1"]], align: [null, "right"], source: "| Item | Price |\n|---|---:|\n| A \\| B | 1 |" });
   });
 
   it("is total: a half-streamed answer and odd input parse without throwing", () => {
