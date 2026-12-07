@@ -246,7 +246,7 @@ Un élément de liste se replie uniquement après un appui ou un clic terminé s
 
 ## Barres de sélection visibles
 
-Sur ordinateur, la barre de mise en forme suit la sélection pendant le défilement et garde une marge avec les bords de l’écran ; si l’espace manque, elle change de côté ou répartit ses boutons sur plusieurs lignes. Sur le téléphone, rien ne flotte au-dessus d’une sélection, car le menu du système y apparaît : pendant l’écriture, **Code en ligne**, **Surlignage** et **Lien** rejoignent la barre d’édition tant que du texte est sélectionné ; pendant la lecture, **Copier**, **Tout sélectionner** et les actions de modification, de commentaire et d’IA disponibles se trouvent dans une barre en bas de l’écran, qui passe sur une deuxième rangée si tout ne tient pas sur une seule, et affiche ses symboles sur les écrans étroits quand deux rangées ne suffisent pas.
+Sur ordinateur, la barre de mise en forme suit la sélection pendant le défilement et garde une marge avec les bords de l’écran ; si l’espace manque, elle change de côté ou répartit ses boutons sur plusieurs lignes. Sur le téléphone, rien ne flotte au-dessus d’une sélection, car le menu du système y apparaît : pendant l’écriture, **Code en ligne**, **Surlignage** et **Lien** rejoignent la barre d’édition tant que du texte est sélectionné ; pendant la lecture, **Copier**, **Tout sélectionner** et les actions de modification, de commentaire et d’IA disponibles se trouvent dans une barre en bas de l’écran, chacune sous forme de symbole avec un mot court en dessous.
 
 ## Compléter les propriétés
 

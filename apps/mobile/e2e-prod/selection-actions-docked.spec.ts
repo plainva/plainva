@@ -70,6 +70,7 @@ function selectOnce(page: Page, from: string, to: string, press = false) {
     range.setEnd(b.node, b.at + to.length);
     window.getSelection()!.removeAllRanges();
     window.getSelection()!.addRange(range);
+    if (press) a.node.parentElement!.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }));
   }, [from, to, press] as const);
 }
 
@@ -244,29 +245,213 @@ test("reading: a source selection the editor no longer holds takes the bar with 
   await expect(page.getByTestId("note-edit")).toBeVisible();
 });
 
-for (const width of [320, 375, 390, 412]) {
+/**
+ * Form 3 (chosen 07.12.): one row in every language and at every width, each
+ * button its symbol with the word below, inside the bar and the window. The
+ * slots are equal, as in the mockup ("a, gleich breit", 07.12.): a long word
+ * is cut with an ellipsis and takes no room from a short one; no slot is
+ * smaller than a touch target (44 px).
+ */
+async function expectSlots(bar: ReturnType<Page["getByTestId"]>) {
+  const seen = await bar.evaluate((el) => {
+    const bar = el.getBoundingClientRect();
+    return [...el.querySelectorAll("button")].map((b) => {
+      const box = b.getBoundingClientRect();
+      const icon = b.querySelector("svg")!.getBoundingClientRect();
+      const word = b.querySelector("span")!;
+      const wordBox = word.getBoundingClientRect();
+      return {
+        id: b.getAttribute("data-testid"), top: box.top, width: box.width, height: box.height,
+        inside: box.left >= bar.left - 0.5 && box.right <= bar.right + 0.5 && box.right <= innerWidth,
+        stacked: wordBox.top >= icon.bottom - 0.5,
+        word: word.textContent, cut: word.scrollWidth > word.clientWidth + 0.5,
+      };
+    });
+  });
+  expect(new Set(seen.map((b) => Math.round(b.top))).size, "one row").toBe(1);
+  expect(Math.max(...seen.map((b) => b.width)) - Math.min(...seen.map((b) => b.width)), "every slot the same width").toBeLessThanOrEqual(1);
+  for (const b of seen) {
+    expect(b.inside, `${b.id} inside the bar and the window`).toBe(true);
+    expect(b.stacked, `${b.id}: the word below its symbol`).toBe(true);
+    expect(Math.min(b.width, b.height), `${b.id}: a touch target of at least 44 px`).toBeGreaterThanOrEqual(44);
+  }
+  return seen;
+}
+
+for (const width of [320, 360, 375, 390, 412]) {
   for (const language of ["en", "de", "es", "fr", "it", "ja", "nl", "pl", "pt-BR", "zh-CN"]) {
-    test(`reading at ${width}px in ${language}: every action is visible without swiping`, async ({ page }, testInfo) => {
+    test(`reading at ${width}px in ${language}: one row, every action with its symbol and word in the bar`, async ({ page }, testInfo) => {
       await open(page, { size: { width, height: 800 }, language, ai: true });
       await selectSpan(page, "Wort1", "Wort1");
       const bar = page.getByTestId("read-selection-bar");
       await expectDocked(page, bar);
       await expect(page.getByTestId("read-selection-edit")).toBeVisible();
       await expect(page.getByTestId("read-selection-ai")).toBeVisible();
-      const seen = await bar.evaluate((el) => {
-        const tops = [...el.querySelectorAll("button")].map((b) => b.getBoundingClientRect()).sort((a, b) => a.top - b.top);
-        let rows = 0, rowTop = -Infinity;
-        for (const box of tops) if (box.top - rowTop > box.height / 2) { rows++; rowTop = box.top; }
-        return { rows, compact: el.hasAttribute("data-compact") };
-      });
-      expect(seen.rows).toBeLessThanOrEqual(2);
-      console.log(`DOCK ${width} ${language} rows=${seen.rows} compact=${seen.compact}`);
-      if (["en", "de", "pl"].includes(language) && process.env.PLAINVA_EVIDENCE) {
+      const seen = await expectSlots(bar);
+      console.log(`DOCK ${width} ${language} ${seen.map((b) => `${b.word}${b.cut ? "…" : ""}`).join(" | ")}`);
+      if (["en", "de", "pl", "ja"].includes(language) && process.env.PLAINVA_EVIDENCE) {
         await page.screenshot({ path: testInfo.outputPath(`read-dock-${width}-${language}.png`) });
       }
     });
   }
 }
+
+for (const width of [320, 360, 390]) {
+  for (const language of ["en", "de", "nl", "pl"]) {
+    test(`reading at ${width}px in ${language} without the AI: five equal slots, one row`, async ({ page }) => {
+      await open(page, { size: { width, height: 800 }, language });
+      await selectSpan(page, "Wort1", "Wort1");
+      const bar = page.getByTestId("read-selection-bar");
+      await expectDocked(page, bar);
+      await expect(page.getByTestId("read-selection-ai")).toHaveCount(0);
+      const seen = await expectSlots(bar);
+      expect(seen.length, "five actions").toBe(5);
+    });
+  }
+}
+
+test("reading at 320px in German: a word cut short still gives its button the full name", async ({ page }) => {
+  await open(page, { size: { width: 320, height: 800 }, language: "de", ai: true });
+  await selectSpan(page, "Wort1", "Wort1");
+  const seen = await expectSlots(page.getByTestId("read-selection-bar"));
+  // Approved 07.12.: "Bearbeiten" stays and is cut on narrow phones; "Kommentar" too.
+  for (const [id, word, name] of [["read-selection-edit", "Bearbeiten", "Bearbeiten"], ["read-selection-comment", "Kommentar", "Kommentieren"]] as const) {
+    const slot = seen.find((b) => b.id === id)!;
+    expect(slot.word).toBe(word);
+    expect(slot.cut, `${word} is cut at 320 px`).toBe(true);
+    await expect(page.getByTestId(id)).toHaveAccessibleName(name);
+  }
+  expect(seen.find((b) => b.id === "read-selection-all")!.word).toBe("Alles");
+  await expect(page.getByTestId("read-selection-all")).toHaveAccessibleName("Alles auswählen");
+});
+
+for (const [language, name, selectAll] of [["en", "Selection actions", "Select all"], ["de", "Aktionen zur Auswahl", "Alles auswählen"]] as const) {
+  test(`reading in ${language}: the bar carries its name for assistive technology (approved 07.12.), each button its full word`, async ({ page }) => {
+    await open(page, { size: { width: 390, height: 800 }, language });
+    await selectSpan(page, "Wort1", "Wort1");
+    await expect(page.getByRole("toolbar", { name })).toBeVisible();
+    // The word under the symbol may be short or cut; the name spoken stays the full word.
+    await expect(page.getByTestId("read-selection-all")).toHaveAccessibleName(selectAll);
+  });
+}
+
+/** Scrolls the note so that the top of the line with `word` stands `above` px above the bottom of the window. */
+async function lineAtBottom(page: Page, word: string, above: number) {
+  await page.locator(".m-editor .cm-scroller").evaluate((scroller, [word, above]) => {
+    const line = [...document.querySelectorAll(".m-editor .cm-line")].find((l) => new RegExp(`\\b${word}\\b`).test(l.textContent ?? ""))!;
+    scroller.scrollTop += line.getBoundingClientRect().top - (innerHeight - above);
+  }, [word, above] as const);
+}
+
+/** The end of the selection lies on screen above the bar. */
+async function expectEndAbove(page: Page) {
+  await expect.poll(() => page.evaluate(() => {
+    const rects = window.getSelection()!.getRangeAt(0).getClientRects();
+    const end = rects[rects.length - 1];
+    const bar = document.querySelector('[data-testid="read-selection-bar"]')!.getBoundingClientRect();
+    return end.top > 0 && end.bottom <= bar.top;
+  }), { message: "the end of the selection is above the bar" }).toBe(true);
+}
+
+for (const safeArea of [0, 34]) {
+  test(`reading: a selection on the partly shown last line rises above the bar (F1, ${safeArea ? "with" : "without"} a home indicator)`, async ({ page }) => {
+    await open(page, { language: "de", ai: true });
+    // Playwright cannot set env(safe-area-inset-bottom); the indicator's
+    // strip is stood in for by the same extra room below the bar.
+    if (safeArea) await page.addStyleTag({ content: `.m-read-dock { bottom: calc(var(--m-bar-inset) + ${safeArea}px) !important; } .m-page--note .m-editor.is-selection-docked { padding-bottom: calc(var(--m-read-dock-h) + var(--m-bar-inset) + ${safeArea}px) !important; }` });
+    await selectSpan(page, "Wort1", "Wort1");
+    await tapAway(page);
+    await lineAtBottom(page, "Wort12", 8);
+    await selectSpan(page, "Wort12", "Wort12");
+    await expectEndAbove(page);
+  });
+}
+
+test("reading: a selection extended without a finger follows above the bar; while a finger drags it, the note leaves the scrolling to the engine (X11, F2)", async ({ page }) => {
+  await open(page);
+  await selectSpan(page, "Wort3", "Wort3");
+  const scroller = page.locator(".m-editor .cm-scroller");
+  // The keyboard or the system's handles extend the selection with no
+  // pointer down: the end that comes to lie under the bar is scrolled above it.
+  const extendTo = (word: string) => page.evaluate((word) => {
+    const walker = document.createTreeWalker(document.querySelector(".m-editor .cm-content")!, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode, at = node.textContent!.indexOf(word);
+      if (at >= 0 && !/\d/.test(node.textContent![at + word.length] ?? "")) { window.getSelection()!.extend(node, at + word.length); return; }
+    }
+    throw new Error(word);
+  }, word);
+  const underBar = () => page.evaluate(() => {
+    const bar = document.querySelector('[data-testid="read-selection-bar"]')!.getBoundingClientRect();
+    const line = [...document.querySelectorAll(".m-editor .cm-line")].find((l) => {
+      const r = l.getBoundingClientRect();
+      return /^Zeile\d+ /.test(l.textContent ?? "") && r.top > bar.top && r.bottom < innerHeight;
+    });
+    return line?.textContent?.split(" ")[3] ?? null;
+  });
+  const first = await underBar();
+  expect(first, "a line under the bar").not.toBeNull();
+  await extendTo(first!);
+  await expectEndAbove(page);
+  // A finger down (a drag of the selection): the note does not scroll on its
+  // own, however far the end goes, until the finger lets go.
+  const second = await underBar();
+  expect(second, "another line under the bar").not.toBeNull();
+  await page.evaluate(() => document.querySelector(".m-editor .cm-content")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" })));
+  const held = await scroller.evaluate((el) => el.scrollTop);
+  await extendTo(second!);
+  await page.waitForTimeout(300);
+  expect(await scroller.evaluate((el) => el.scrollTop), "no scrolling of its own while the finger is down").toBe(held);
+  await page.evaluate(() => document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" })));
+  await expectEndAbove(page);
+});
+
+test("reading: when the text grows and shrinks again, the bar stays one row and the room kept for it follows (F4)", async ({ page }) => {
+  await open(page, { size: { width: 390, height: 800 }, ai: true });
+  // No transition anywhere: the end of one must not stand in for the text
+  // size, which is what the bar has to notice here.
+  await page.addStyleTag({ content: "*, *::before, *::after { transition: none !important; }" });
+  await selectSpan(page, "Wort1", "Wort1");
+  const bar = page.getByTestId("read-selection-bar");
+  const measure = () => bar.evaluate((el) => ({
+    height: Math.round(el.getBoundingClientRect().height),
+    kept: Math.round(parseFloat(getComputedStyle(document.querySelector(".m-editor")!).getPropertyValue("--m-read-dock-h"))),
+    rows: new Set([...el.querySelectorAll("button")].map((b) => Math.round(b.getBoundingClientRect().top))).size,
+  }));
+  const before = await measure();
+  expect(before.rows).toBe(1);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "24px"; });
+  await expect.poll(async () => { const m = await measure(); return m.height > before.height && m.kept === m.height && m.rows === 1; }, { message: "taller, one row, room kept" }).toBe(true);
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+  await expect.poll(async () => { const m = await measure(); return m.height === before.height && m.kept === before.kept; }, { message: "back as it was" }).toBe(true);
+});
+
+test("reading: a bar that appears while the column still slides in stands over the column once it has arrived (F3)", async ({ page }) => {
+  await open(page);
+  await selectSpan(page, "Wort1", "Wort1");
+  await tapAway(page);
+  // The push after a jump from the search moves the column without resizing
+  // it; the selection that comes with the jump raises the bar meanwhile.
+  await page.evaluate(() => {
+    const col = document.querySelector(".m-page--note")!.closest<HTMLElement>(".m-col")!;
+    // Long enough that the slide is still on when the bar appears, in WebKit too.
+    col.style.animationDuration = "3000ms";
+    // Held where it starts and set down at the end in one step: after that
+    // step nothing changes its size, so only the end of the animation can
+    // tell the bar (the review's 1 in 20 was a bar measured mid-way).
+    col.style.animationTimingFunction = "steps(1, end)";
+    col.classList.add("is-nav-push-0");
+  });
+  await selectOnce(page, "Wort2", "Wort2");
+  const bar = page.getByTestId("read-selection-bar");
+  await expect(bar).toBeVisible();
+  const moving = await page.evaluate(() => document.querySelector(".m-page--note")!.closest<HTMLElement>(".m-col")!.getAnimations().length);
+  expect(moving, "the column is still sliding when the bar appears").toBeGreaterThan(0);
+  await expect.poll(async () => {
+    const [b, col] = [(await bar.boundingBox())!, (await page.locator(".m-page--note").boundingBox())!];
+    return Math.abs(b.x - (col.x + 12)) <= 1 && Math.abs(b.x + b.width - (col.x + col.width - 12)) <= 1;
+  }, { message: "the bar stands over the column once it has arrived", timeout: 6000 }).toBe(true);
+});
 
 test("on a tablet the bar stands over the note's column only, not over the rail", async ({ page }, testInfo) => {
   await open(page, { size: { width: 1180, height: 820 } });
@@ -279,6 +464,26 @@ test("on a tablet the bar stands over the note's column only, not over the rail"
   const rail = page.locator(".m-tabbar--rail");
   if (await rail.count()) expect(overlaps(box, (await rail.boundingBox())!), "the rail stays free").toBe(false);
   if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: testInfo.outputPath("read-dock-tablet.png") });
+  // The navigator folded away while the selection stands (activated without
+  // a tap into the page, as assistive technology does): the bar follows the
+  // column, which changed its size without the window (X12).
+  const toggle = page.getByTestId("rail-nav-toggle");
+  await expect(toggle).toBeVisible();
+  const narrow = (await page.locator(".m-page--note").boundingBox())!;
+  await toggle.evaluate((b) => (b as HTMLButtonElement).click());
+  await expect.poll(async () => (await page.locator(".m-page--note").boundingBox())!.x, { message: "the column widens" }).toBeLessThan(narrow.x);
+  await expect.poll(async () => {
+    const [bar, col] = [(await page.getByTestId("read-selection-bar").boundingBox())!, (await page.locator(".m-page--note").boundingBox())!];
+    return Math.abs(bar.x - col.x) < 24 && bar.x + bar.width <= col.x + col.width + 0.5;
+  }, { message: "the bar follows the wider column" }).toBe(true);
+  // And a column that changes its width at once, with no transition and no
+  // window resize: only the column's own size tells the bar (X12).
+  await page.locator(".m-page--note").evaluate((el) => { (el as HTMLElement).style.transition = "none"; (el as HTMLElement).style.maxWidth = "600px"; });
+  await expect.poll(async () => (await page.locator(".m-page--note").boundingBox())!.width, { message: "the column narrows" }).toBeLessThanOrEqual(601);
+  await expect.poll(async () => {
+    const [bar, col] = [(await page.getByTestId("read-selection-bar").boundingBox())!, (await page.locator(".m-page--note").boundingBox())!];
+    return bar.x + bar.width <= col.x + col.width + 0.5 && bar.x >= col.x - 0.5;
+  }, { message: "the bar follows a column that narrows at once" }).toBe(true);
 });
 
 test("editing with the keyboard open: nothing floats, the docked toolbar carries the formats and the AI while something is selected", async ({ page }) => {

@@ -246,7 +246,7 @@ Ein Listeneintrag wird erst nach einem abgeschlossenen Tipp oder Klick auf seine
 
 ## Auswahlleisten im sichtbaren Bereich
 
-Am Desktop folgt die Formatierungsleiste Deiner Auswahl auch beim Scrollen und bleibt mit Abstand zum Bildschirmrand sichtbar; bei wenig Platz wechselt sie die Seite der Auswahl oder bricht ihre Knöpfe um. Am Telefon schwebt über einer Auswahl nichts, denn dort erscheint das Menü des Systems: Beim Schreiben kommen **Inline-Code**, **Markierung** und **Link** in die Bearbeitungsleiste, solange Text markiert ist; beim Lesen stehen **Kopieren**, **Alles auswählen** und die verfügbaren Bearbeitungs-, Kommentar- und KI-Aktionen in einer Leiste am unteren Rand; passt nicht alles in eine Reihe, bricht sie in eine zweite um; reichen auf schmalen Bildschirmen zwei Reihen nicht, zeigt sie ihre Symbole.
+Am Desktop folgt die Formatierungsleiste Deiner Auswahl auch beim Scrollen und bleibt mit Abstand zum Bildschirmrand sichtbar; bei wenig Platz wechselt sie die Seite der Auswahl oder bricht ihre Knöpfe um. Am Telefon schwebt über einer Auswahl nichts, denn dort erscheint das Menü des Systems: Beim Schreiben kommen **Inline-Code**, **Markierung** und **Link** in die Bearbeitungsleiste, solange Text markiert ist; beim Lesen stehen **Kopieren**, **Alles auswählen** und die verfügbaren Bearbeitungs-, Kommentar- und KI-Aktionen in einer Leiste am unteren Rand, jede als Symbol mit einem kurzen Wort darunter.
 
 ## Eigenschaften vervollständigen
 
