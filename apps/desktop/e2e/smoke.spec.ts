@@ -6483,9 +6483,13 @@ test('AI external tools: a server is added, reviewed and granted; a call asks fi
   await expect(question.getByTestId('ai-effect-tool')).toHaveText('Search issues (search_issues)');
   await expect(question.getByTestId('ai-effect-args')).toContainText('"query": "login"');
   await expect(question.getByTestId('ai-effect-always')).toHaveCount(0);
-  // While the question stands, no step claims to be running — and the search that is over is listed once.
+  // While the question stands, no step claims to be running — and the search that is over is listed once: the steps line
+  // counts it, opened it lists it (plan KI-Gespräch, package 1: the steps in one line).
   await expect(companion.locator('.pv-ai-step--open')).toHaveCount(0);
+  await expect(companion.locator('.pv-ai-stepsline .pv-ai-spin')).toHaveCount(0);
+  await companion.getByTestId('ai-steps-line').last().click();
   await expect(companion.locator('.pv-ai-step')).toHaveCount(1);
+  await expect(companion.locator('.pv-ai-step--open')).toHaveCount(0);
   expect((await mcp()).calls).toEqual([]);
   if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: test.info().outputPath('ai-ext-question-desktop.png') });
   await question.getByTestId('ai-effect-once').click();
