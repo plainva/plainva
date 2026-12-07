@@ -819,8 +819,16 @@ export class CalDavPimTarget implements IPimTarget {
    * the read-back's patience, and where that answers 404, asked for its UID in
    * the calendar - a server may keep it under an address of its own.
    */
-  async eventExists(ref: PimEventRef): Promise<boolean> {
+  async eventExists(ref: PimEventRef, opts: { afterDelete?: boolean } = {}): Promise<boolean> {
     const uid = ref.uid.split("#")[0]!;
+    if (opts.afterDelete && ref.href) {
+      // Deleted here: one read at the address, no patience and no UID query -
+      // both would take a late listing for the event (issue 119, re-add).
+      const res = await this.rawRequest(ref.href, { method: "GET" });
+      if (res.ok) return true;
+      if (isMissing(res.status)) return false;
+      throw await pimRequestError("caldav read", res);
+    }
     if (ref.href) {
       const res = await this.readAfterWrite(ref.href);
       if (res.ok) return true;

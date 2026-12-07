@@ -6,6 +6,7 @@ import {
   PendingEventWrites,
   SETTLED_EVENT_WRITE_TTL_MS,
   seriesDeleteSubject,
+  UNLISTED_WRITE_HOLD_MS,
   showWrittenEvents,
   unsettledEventWrites,
   writeEventOptimistically,
@@ -80,6 +81,9 @@ describe("pending calendar writes (issue 119)", () => {
     expect(applyPendingEventWrites(base, store.snapshot())).toEqual([{ ...row("u1"), title: "New title", start: { ts: 50 } }]);
 
     store.reconcile([row("u1", { title: "New title", start: { ts: 50 } })], 20);
+    // The delete waits for a listing that comes late (issue 119, re-add); it hides nothing meanwhile.
+    expect(applyPendingEventWrites([row("u1", { title: "New title", start: { ts: 50 } })], store.snapshot())).toEqual([row("u1", { title: "New title", start: { ts: 50 } })]);
+    store.reconcile([row("u1", { title: "New title", start: { ts: 50 } })], UNLISTED_WRITE_HOLD_MS + 1);
     expect(store.snapshot()).toEqual([]);
   });
 
@@ -209,9 +213,11 @@ describe("pending calendar writes (issue 119)", () => {
     ];
     const writes = ["s1", "g1", "e1"].map((uid, i) => ({ kind: "delete" as const, ref: ref(uid), id: i + 1, state: "settled" as const, settledAt: 0 }));
     expect(applyPendingEventWrites(shown, writes).map((e) => e.uid)).toEqual(["s1#1-other-calendar", "single"]);
-    // Kept while a pull still lists an occurrence, gone when none does.
+    // Kept while a pull still lists an occurrence, gone when none does - once a
+    // listing that comes late can no longer bring one back (issue 119, re-add).
     expect(unsettledEventWrites(shown, writes, 1).map((w) => (w.kind === "delete" ? w.ref.uid : null))).toEqual(["s1", "g1", "e1"]);
-    expect(unsettledEventWrites([row("single")], writes, 1)).toEqual([]);
+    expect(unsettledEventWrites([row("single")], writes, UNLISTED_WRITE_HOLD_MS)).toHaveLength(3);
+    expect(unsettledEventWrites([row("single")], writes, UNLISTED_WRITE_HOLD_MS + 1)).toEqual([]);
     // Deleting ONE occurrence still takes only that one.
     const one = [{ kind: "delete" as const, ref: ref("s1#1"), id: 9, state: "settled" as const, settledAt: 0 }];
     expect(applyPendingEventWrites([row("s1#1", { seriesMaster: "s1" }), row("s1#2", { seriesMaster: "s1" })], one).map((e) => e.uid)).toEqual(["s1#2"]);

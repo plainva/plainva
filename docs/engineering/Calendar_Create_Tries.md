@@ -50,3 +50,17 @@ Where a key holds the whole draft, a changed draft is a new create with a new ui
 The memory of a create (`createTryFor`) lives for a day and only in the running app; a note-bound create belongs to its vault (the vault's adapter is part of the key), so the same note path and title in another vault is another create.
 
 Google and Microsoft name their own ids and ignore `createAs`/`createSent`: a later try after a lost answer may leave a second event there, as before this change.
+
+## After a write: what ends what the screen lays over the cache
+
+Report of 7 Dec (created, deleted, created again: the deleted event stood beside the new one for a moment). A delete, a change and an etag stamp are laid over the cached rows until the cache agrees (`unsettledEventWrites` in `packages/ui/src/pim/pendingEventWrites.ts`). They used to end after three minutes whatever the cache said; a provider that lists its own writes late (iCloud) still listed the deleted event then, and the next look at the cache - creating the same event is one - drew it again. Now they end on evidence:
+
+| The cache lists the event | Delete | Change | Stamp |
+|---|---|---|---|
+| at an etag a settled write of it was sent against (the state before the write) | hidden | laid over | laid over |
+| at another etag | hidden until the provider is asked; shown again where it holds it (`settleDeletedEvents`, CalDAV reads only the address) | ends: the cache has the newer word | ends |
+| not at all | waits `UNLISTED_WRITE_HOLD_MS` (the clock of `NOT_SHOWN_YET_MS`) for a late listing, then ends | the same | the same |
+
+A delete of one occurrence of a series is not asked about (the series stays); at another etag it ends. A change sent without an etag (the device's own calendars) keeps the three-minute clock. A created event is still settled by `watchCreatedEvents` alone; hidden calendars and switched-off accounts draw nothing from the overlay, as before.
+
+Tasks (`packages/ui/src/pim/taskSync.ts`), same class: a task this device deleted at the provider leaves a tombstone with the etag it was deleted at (`deletedAt`) instead of no state, so a late listing does not bring it back as a new note; listed at another etag, the tombstone goes and the task is taken in again. A push remembers the etags it wrote the task away from (`pushedOver`); a listing at one of them is the state before the push and is not merged into the note. Tests: `apps/desktop/src/readdOverlay.test.ts`, `readdWatchWiring.test.ts`, `services/pim/lateTaskListing.test.ts`.

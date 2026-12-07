@@ -55,6 +55,9 @@ import { TASK_NOTE_PROBLEM_PREFIX } from "./syncProblems";
  *     task needs an explicit list choice; documented follow-up)
  */
 
+/** How many etags of its own pushes a task's base remembers (`PimTaskFields.pushedOver`). */
+const PUSHED_OVER_KEPT = 8;
+
 /** The vault's files: its chain, or a storage with nothing above it (`updateVaultText`). */
 export interface TaskSyncAdapter extends TextUpdateFiles {
   exists(path: string): Promise<boolean>;
@@ -458,7 +461,11 @@ async function reconcileList(
       }
       try {
         await target.deleteTask({ listId, uid: rt.uid, etag: rt.etag, href: rt.href });
-        await cache.deleteTaskState(account.id, listId, rt.uid);
+        // A tombstone, not a forgotten state (issue 119, re-add): a provider
+        // that lists its own writes late lists the deleted task once more, and
+        // with no state it was imported as a new note - the deleted task came
+        // back. Dropped with every other state once no listing names the task.
+        await cache.upsertTaskState({ accountId: account.id, listId, uid: rt.uid, notePath: null, remoteEtag: rt.etag ?? null, baseFields: { ...remoteFields, ...(rt.etag ? { deletedAt: rt.etag } : {}) } });
         opts.onDeletionResolved?.(order, "done");
         result.deletedRemote++;
         // The provider copy is gone; tell the other devices that this was a
@@ -528,7 +535,15 @@ async function reconcileList(
       queueCreate(rt);
       continue;
     }
-    if (st.notePath === null) continue; // tombstone: never re-import
+    if (st.notePath === null) {
+      // A task this device deleted at the provider, listed at another etag than
+      // the one it was deleted at: the provider holds a task under that id again
+      // (restored, or made anew elsewhere). Nothing it holds is kept out: the
+      // tombstone goes, and the next cycle takes the task in like any other.
+      const deletedAt = st.baseFields?.deletedAt;
+      if (deletedAt !== undefined && rt.etag !== undefined && rt.etag !== deletedAt) await cache.deleteTaskState(account.id, listId, rt.uid);
+      continue; // tombstone: never re-import
+    }
 
     // Locate the note — the anchor survives renames/moves inside the vault.
     let notePath: string | null = st.notePath;
@@ -575,6 +590,11 @@ async function reconcileList(
       continue;
     }
     const base = st.baseFields ?? remoteFields;
+    // Listed as it was before this device's own push (issue 119, re-add): a
+    // provider that lists its own writes late. Not a change made elsewhere -
+    // merged, it set the note back to what it said before; the next cycle with
+    // the listing caught up goes on.
+    if (rt.etag !== undefined && base.pushedOver?.includes(rt.etag)) continue;
     // Data safety: when the note's status is empty or an UNRECOGNIZED value we
     // must not read it as an intentional "open" — that would let a garbled /
     // stale / foreign-database status un-complete the remote task (the "all
@@ -717,6 +737,12 @@ async function reconcileList(
     // Whether the note now holds the agreed due date; until it does, a missing
     // due property is not read as a cleared one.
     if (db.dueKey && dueEqual(readNoteFields(content, db).due, agreed.due)) agreed.dueHeldIn = db.dueKey;
+    // What a push wrote the task away from is remembered (issue 119, re-add),
+    // with what earlier pushes did, until a listing has caught up.
+    const pushedFrom = !fieldsEqual(merged, remoteFields) && rt.etag !== undefined ? [...(base.pushedOver ?? []), rt.etag].slice(-PUSHED_OVER_KEPT) : [];
+    if (pushedFrom.length > 0) agreed.pushedOver = pushedFrom;
+    else delete agreed.pushedOver;
+    delete agreed.deletedAt;
     await cache.upsertTaskState({ accountId: account.id, listId, uid: rt.uid, notePath, remoteEtag: missing.length > 0 ? null : newEtag, baseFields: agreed });
   }
 

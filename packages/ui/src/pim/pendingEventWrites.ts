@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { sameStoredValue, type PimEventDraft, type PimEventRow } from "@plainva/core";
+import { NOT_SHOWN_YET_MS, sameStoredValue, type PimEventDraft, type PimEventRow } from "@plainva/core";
 
 /**
  * What the user just did to a calendar event, shown BEFORE the provider has
@@ -30,12 +30,14 @@ export interface PendingEventRef {
   accountId: string;
   calendarId: string;
   uid: string;
+  /** The etag the event had when the write was sent - a row passed as the ref carries it. */
+  etag?: string;
 }
 
 export type PendingEventChange =
   | CreatedEventChange
-  | { kind: "update"; ref: PendingEventRef; patch: Partial<PimEventRow> }
-  | { kind: "delete"; ref: PendingEventRef }
+  | { kind: "update"; ref: PendingEventRef; patch: Partial<PimEventRow>; from?: string }
+  | { kind: "delete"; ref: PendingEventRef; from?: string }
   | EtagStamp;
 
 /**
@@ -108,16 +110,26 @@ export const PENDING_EVENT_UID_PREFIX = "pending:";
 export const isPendingEventUid = (uid: string): boolean => uid.startsWith(PENDING_EVENT_UID_PREFIX);
 
 /**
- * How long a settled overlay waits for the cache to catch up. A provider that
- * accepted a write and then never lists it (a calendar hidden in between, an
- * account switched off) must not leave a ghost on screen.
+ * How often a settled write is asked about at the provider
+ * (`watchCreatedEvents`), and how long a change to an event whose etag the
+ * write did not know waits for the cache to agree.
  *
- * Not for a created event (issue 119): an event that vanished because a sync
- * had not listed it yet was exactly the report. `watchCreatedEvents` settles
- * those - by the cache, whatever range a view shows, and by asking the
- * provider after this long.
+ * It is no longer the end of a change, a delete or a stamp the cache can judge
+ * (issue 119, re-add): a provider that lists its own writes late (iCloud) kept
+ * the deleted event in the cache past this, and the event came back on screen -
+ * beside the same event created again. Those end on evidence
+ * (`unsettledEventWrites`).
  */
 export const SETTLED_EVENT_WRITE_TTL_MS = 3 * 60_000;
+
+/**
+ * How long a settled change, delete or stamp waits for an event the cache does
+ * not list at all (issue 119, re-add): a view's rows are only its range, and a
+ * provider that lists its own writes late may list a deleted or changed event
+ * once more when the next sync comes. The same clock as a create the provider
+ * does not show yet (`NOT_SHOWN_YET_MS`).
+ */
+export const UNLISTED_WRITE_HOLD_MS = NOT_SHOWN_YET_MS;
 
 const sameRef = (row: PendingEventRef, ref: PendingEventRef): boolean =>
   row.accountId === ref.accountId && row.calendarId === ref.calendarId && row.uid === ref.uid;
@@ -223,26 +235,88 @@ export function applyPendingEventWrites(
   return shown;
 }
 
-/** The writes that still have something to say, given what the cache holds now. */
+/**
+ * Whether a cached row shows the event as it was BEFORE a write this overlay
+ * holds (issue 119, re-add): its etag is one a settled change, delete or stamp
+ * of that event was sent against. Such a row is not news from the provider -
+ * it is a listing that has not caught up with the write yet. A provider that
+ * lists its own writes late (iCloud) delivers exactly that, sometimes for
+ * minutes; a row at any other etag is a newer word.
+ */
+export function listedBeforeWrite(row: PimEventRow, writes: readonly PendingEventWrite[]): boolean {
+  if (row.etag === undefined) return false;
+  return writes.some((write) => {
+    if (write.state !== "settled") return false;
+    if (write.kind === "stamp") {
+      const same = write.href
+        ? row.accountId === write.ref.accountId && row.calendarId === write.ref.calendarId && row.href === write.href
+        : sameRef(row, write.ref);
+      return same && write.from === row.etag;
+    }
+    if (write.kind !== "update" && write.kind !== "delete") return false;
+    return write.from === row.etag && reaches(row, write.ref);
+  });
+}
+
+/**
+ * Whether the provider can be asked about a deleted event as a whole
+ * (`eventExists`): not one occurrence of a series, whose object - the series -
+ * stays.
+ */
+export const askableDelete = (ref: PendingEventRef): boolean => !ref.uid.includes("#") && !(ref as Partial<PimEventRow>).seriesMaster;
+
+/**
+ * The writes that still have something to say, given what the cache holds
+ * now. `rows` may be a view's range or the rows of the events the writes name.
+ *
+ * A settled change, delete or stamp ends on evidence, never on a clock alone
+ * (issue 119, re-add): a deleted event came back after three minutes when the
+ * provider still listed it - next to the same event created again.
+ *
+ *  - Listed as it was before the write (`listedBeforeWrite`): the write holds.
+ *  - Listed at a newer etag: the cache has the provider's newer word and the
+ *    write leaves - except a delete of a whole event, which the provider is
+ *    asked about (`watchCreatedEvents`): it is shown again only where the
+ *    provider says it holds it.
+ *  - Not listed: the write waits `UNLISTED_WRITE_HOLD_MS` from the provider's
+ *    answer for a listing that comes late, then leaves.
+ *
+ * A change sent without an etag (the device's own calendars) keeps the clock
+ * it had: it leaves once the cache carries what it set, or after
+ * `SETTLED_EVENT_WRITE_TTL_MS`.
+ */
 export function unsettledEventWrites(rows: readonly PimEventRow[], writes: readonly PendingEventWrite[], now: number): PendingEventWrite[] {
+  const waiting = (write: PendingEventWrite) => now - (write.settledAt ?? now) <= UNLISTED_WRITE_HOLD_MS;
   return writes.filter((write) => {
     if (write.state === "sending") return true;
     // A created event is settled by `watchCreatedEvents`, not by a timeout:
     // the rows here are only the range a view shows.
     if (write.kind === "create") return !listsCreated(rows, write.row);
-    if (now - (write.settledAt ?? now) > SETTLED_EVENT_WRITE_TTL_MS) return false;
-    if (write.kind === "stamp") return rows.some((row) => stamps(row, write));
+    if (write.kind === "stamp") {
+      const listed = rows.filter((row) =>
+        write.href ? row.accountId === write.ref.accountId && row.calendarId === write.ref.calendarId && row.href === write.href : sameRef(row, write.ref),
+      );
+      if (listed.length === 0) return waiting(write);
+      return listed.some((row) => stamps(row, write));
+    }
     // A deleted series waits until none of its occurrences is listed (R7).
-    if (write.kind === "delete") return rows.some((row) => reaches(row, write.ref));
-    const cached = rows.find((row) => sameRef(row, write.ref));
+    if (write.kind === "delete") {
+      const listed = rows.filter((row) => reaches(row, write.ref));
+      if (listed.length === 0) return waiting(write);
+      if (listed.every((row) => listedBeforeWrite(row, writes))) return true;
+      return askableDelete(write.ref);
+    }
+    const listed = rows.filter((row) => sameRef(row, write.ref) || occurrenceOf(row, write.ref));
+    if (listed.length === 0) return waiting(write);
+    if (write.from !== undefined) return listed.some((row) => listedBeforeWrite(row, writes));
+    if (now - (write.settledAt ?? now) > SETTLED_EVENT_WRITE_TTL_MS) return false;
+    const cached = listed.find((row) => sameRef(row, write.ref));
     if (cached) return !patchApplied(cached, write.patch);
     // A changed series whose own row is not among `rows` (the views never hold
     // it): settled once an occurrence carries what the change said about all
     // of them - the pull that brought it brought the whole series.
-    const occurrences = rows.filter((row) => occurrenceOf(row, write.ref));
-    if (occurrences.length === 0) return false; // An event that left the cache has nothing to patch any more.
     const wide = seriesWidePatch(write.patch);
-    return !occurrences.some((row) => patchApplied(row, wide));
+    return !listed.some((row) => patchApplied(row, wide));
   });
 }
 
@@ -254,9 +328,16 @@ export function unsettledEventWrites(rows: readonly PimEventRow[], writes: reado
  * agrees with "undefined" the overlay then stayed until it timed out.
  */
 function statedChange(change: PendingEventChange): PendingEventChange {
+  if (change.kind === "delete") return withFrom(change);
   if (change.kind !== "update") return change;
   const patch = Object.fromEntries(Object.entries(change.patch).filter(([, value]) => value !== undefined)) as Partial<PimEventRow>;
-  return { ...change, patch };
+  return withFrom({ ...change, patch });
+}
+
+/** A change or delete names the etag it was sent against: the one its ref - the row it was made on - carries (issue 119, re-add). */
+function withFrom<C extends { ref: PendingEventRef; from?: string }>(change: C): C {
+  if (change.from !== undefined || change.ref.etag === undefined || change.ref.etag === null) return change;
+  return { ...change, from: change.ref.etag };
 }
 
 export class PendingEventWrites {
@@ -332,6 +413,24 @@ export class PendingEventWrites {
     this.writes = this.writes.map((write) =>
       write.id === id ? { ...write, checkedAt: now, denials: denied === null ? (write.denials ?? 0) : denied ? (write.denials ?? 0) + 1 : 0 } : write,
     );
+  }
+
+  /** The deletes of whole events the provider accepted that still hide a listed row (`watchCreatedEvents` asks about them). */
+  settledDeletes(): Array<{ id: number; ref: PendingEventRef; from?: string; settledAt: number; checkedAt?: number }> {
+    return this.writes
+      .filter((write): write is PendingEventWrite & { kind: "delete" } => write.kind === "delete" && write.state === "settled" && askableDelete(write.ref))
+      .map((write) => ({
+        id: write.id,
+        ref: write.ref,
+        ...(write.from !== undefined ? { from: write.from } : {}),
+        settledAt: write.settledAt ?? 0,
+        ...(write.checkedAt !== undefined ? { checkedAt: write.checkedAt } : {}),
+      }));
+  }
+
+  /** A settled write that has nothing more to say: the provider holds the event it deleted. */
+  dropSettled(id: number): void {
+    if (this.writes.some((write) => write.id === id && write.state === "settled")) this.set(this.writes.filter((write) => write.id !== id));
   }
 
   /** A created event that leaves the overlay: a sync has it, or it is not to be shown, or the provider does not hold it. */

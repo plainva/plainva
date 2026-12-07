@@ -5,7 +5,7 @@ import { logDiagnostic } from "../services/diagnosticsLog";
 import { eventWriteRefusalText } from "../lib/errorText";
 import { toast } from "../services/toastStore";
 import { createCalendarEvent, createChange, draftToRow, type SeriesExpansion } from "./eventWrite";
-import { pendingEventRow, pendingEventWrites, SETTLED_EVENT_WRITE_TTL_MS, writeEventOptimistically, type CreatedEventChange, type PendingEventWrites } from "./pendingEventWrites";
+import { listedBeforeWrite, pendingEventRow, pendingEventWrites, SETTLED_EVENT_WRITE_TTL_MS, writeEventOptimistically, type CreatedEventChange, type PendingEventWrites } from "./pendingEventWrites";
 
 /**
  * A created event the views still draw from the overlay, settled where the
@@ -123,7 +123,56 @@ export async function settleCreatedEvents(store: PendingEventWrites, deps: Creat
   }
 }
 
-/** Runs `settleCreatedEvents` every minute until the returned stop. */
+/**
+ * A deleted event the cache still lists at an etag the delete did not know
+ * (issue 119, re-add). Listed as it was before the delete, it is a listing that
+ * has not caught up and stays hidden without a word (`unsettledEventWrites`).
+ * At any other etag it may be the provider's newer word - restored, or created
+ * anew under the same id elsewhere - or a late listing of a change made just
+ * before the delete. The provider says which: asked at once, then at most
+ * every `CREATED_EVENT_ASK_EVERY_MS`, an event it holds is shown again (nothing it
+ * holds vanishes), one it does not stays hidden until the cache drops it. A
+ * provider that cannot be asked (the device's own calendars, whose store
+ * answers at once) is taken at the cache's word.
+ */
+export async function settleDeletedEvents(store: PendingEventWrites, deps: Pick<CreatedEventWatchDeps, "cache" | "targetFor" | "current">, now: number = Date.now()): Promise<void> {
+  for (const deleted of store.settledDeletes()) {
+    if (!stillCurrent(deps)) return;
+    const { ref } = deleted;
+    const cached = await deps.cache.findEventsByUid(ref.uid).catch(() => null);
+    if (!stillCurrent(deps)) return;
+    if (!cached) continue;
+    const listed = cached.filter((row) => row.accountId === ref.accountId && row.calendarId === ref.calendarId && (row.uid === ref.uid || row.seriesMaster === ref.uid));
+    if (listed.length === 0 || listed.every((row) => listedBeforeWrite(row, store.snapshot()))) continue;
+    // Asked at once the first time - the answer is the truth, and an event the
+    // provider holds again should not wait to be shown - then at most every
+    // `CREATED_EVENT_ASK_EVERY_MS`.
+    if (deleted.checkedAt !== undefined && now - deleted.checkedAt < CREATED_EVENT_ASK_EVERY_MS) continue;
+    const still = () => store.settledDeletes().some((write) => write.id === deleted.id);
+    let held: boolean;
+    try {
+      const target = await deps.targetFor(ref.accountId);
+      if (!stillCurrent(deps)) return;
+      if (!still()) continue;
+      if (!target?.eventExists) {
+        store.dropSettled(deleted.id);
+        continue;
+      }
+      const row = ref as Partial<PimEventRow>;
+      held = await target.eventExists({ calendarId: ref.calendarId, uid: ref.uid, ...(row.etag ? { etag: row.etag } : {}), ...(row.href ? { href: row.href } : {}) }, { afterDelete: true });
+    } catch {
+      if (!stillCurrent(deps)) return;
+      if (still()) store.markAsked(deleted.id, now, null);
+      continue;
+    }
+    if (!stillCurrent(deps)) return;
+    if (!still()) continue;
+    if (held) store.dropSettled(deleted.id);
+    else store.markAsked(deleted.id, now, true);
+  }
+}
+
+/** Runs `settleCreatedEvents` and `settleDeletedEvents` every minute until the returned stop. */
 export function watchCreatedEvents(store: PendingEventWrites, deps: CreatedEventWatchDeps, everyMs = 60_000): () => void {
   let running = false;
   let live = true;
@@ -140,6 +189,8 @@ export function watchCreatedEvents(store: PendingEventWrites, deps: CreatedEvent
     if (running || !live) return;
     running = true;
     void settleCreatedEvents(store, scoped)
+      .catch(() => undefined)
+      .then(() => settleDeletedEvents(store, scoped))
       .catch(() => undefined)
       .finally(() => {
         running = false;

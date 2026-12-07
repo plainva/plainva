@@ -261,7 +261,8 @@ describe("runTaskSync", () => {
     );
     const st = (await cache.getTaskStates("a1", "l1"))[0];
     expect(st.remoteEtag).toBe('"e2"');
-    expect(st.baseFields).toEqual({ title: "T", due: "2026-08-20", completed: true, dueHeldIn: "frist" });
+    // The etag the push wrote the task away from is remembered (issue 119, re-add).
+    expect(st.baseFields).toEqual({ title: "T", due: "2026-08-20", completed: true, dueHeldIn: "frist", pushedOver: ['"e1"'] });
   });
 
   it("merges field-wise when both sides changed — local wins its field, remote keeps its own", async () => {
@@ -735,7 +736,7 @@ describe("runTaskSync confirmed deletions (E4b)", () => {
     };
   }
 
-  it("a confirmed deletion reaches the provider and drops the state row", async () => {
+  it("a confirmed deletion reaches the provider and drops the state row once no listing names the task", async () => {
     await cache.replaceTasks("a1", "l1", [rt({ uid: "u1", title: "T", etag: '"e1"', href: "/t/u1.ics" })]);
     const vault = fakeVault({ "Aufgaben.base": TASK_DB });
     await runTaskSync(opts(vault, null));
@@ -751,10 +752,17 @@ describe("runTaskSync confirmed deletions (E4b)", () => {
 
     expect(target.deleteTask).toHaveBeenCalledWith({ listId: "l1", uid: "u1", etag: '"e1"', href: "/t/u1.ics" });
     expect(res.deletedRemote).toBe(1);
-    // No state row left at all — not a tombstone. The task is gone on both
-    // sides, so there is nothing left to remember.
-    expect(await cache.getTaskStates("a1", "l1")).toHaveLength(0);
     expect(resolved).toEqual([["u1", "done"]]);
+    // A tombstone with the etag it was deleted at, while a listing may still
+    // name the task (issue 119, re-add) ...
+    expect(await cache.getTaskStates("a1", "l1")).toEqual([
+      { accountId: "a1", listId: "l1", uid: "u1", notePath: null, remoteEtag: '"e1"', baseFields: { title: "T", due: null, completed: false, deletedAt: '"e1"' } },
+    ]);
+    // ... and no state row at all once the task is gone from the listing: there
+    // is nothing left to remember.
+    await cache.replaceTasks("a1", "l1", []);
+    await runTaskSync(opts(vault, target));
+    expect(await cache.getTaskStates("a1", "l1")).toHaveLength(0);
   });
 
   it("a merely missing file does NOT reach the provider", async () => {
