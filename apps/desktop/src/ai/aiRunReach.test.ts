@@ -95,20 +95,20 @@ describe("readers past a full read_notes, within a stated window", () => {
 });
 
 /**
- * A conversation begun without a window whose model then states one (0.9.2, review ai-run-limit-3 round 2): it carries
- * read_notes in its fixed list, but no run of it answers at the window, so none reads several notes at once there.
- * Told to read one at a time, the model does: it loses one call and one step against main's tools, and answers
- * wherever they answer.
+ * A run that does not answer at a stated window and carries read_notes in its fixed list (review ai-run-limit-3, rounds
+ * 2 and 3): read_notes reads the first note there, as read_note would, and the model is told to read the rest one at a
+ * time. It reads as far per call as main's tools and answers wherever they answer; a model that asked for all notes
+ * in one step reads the rest in the next one: one step more, never a call more.
  */
-describe("a conversation begun without a window, its model then with one", () => {
+describe("a run that reads one note at a time at a stated window, read_notes in its list", () => {
   const oneByOne = CHAT_TOOL_NAMES.filter((name) => name !== "read_notes");
   for (const window of [16_384, 32_768, 65_536]) {
-    it(`loses at most one call and one step against main's tools: window ${window}`, async () => {
+    it(`needs no call more than main's tools, and at most one step more: window ${window}`, async () => {
       for (const habit of HABITS) {
         const main = await measure(500, habit, oneByOne, { window, answerAtWindow: false });
         const here = await measure(500, habit, CHAT_TOOL_NAMES, { window, answerAtWindow: false });
         if (main.answeredAny) expect(here.answeredAny, `${habit.name}: main ${main.end}, here ${here.end}`).toBe(true);
-        expect(here.calls, habit.name).toBeLessThanOrEqual(main.calls + 1);
+        expect(here.calls, habit.name).toBeLessThanOrEqual(main.calls);
         expect(here.steps, habit.name).toBeLessThanOrEqual(main.steps + 1);
       }
     });

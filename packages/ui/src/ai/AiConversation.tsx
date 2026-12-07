@@ -26,7 +26,7 @@ import { AiRunOverview } from "./AiRunOverview";
 import { AiRunWrites, useDraftActions } from "./AiWriteCards";
 import { openLearnSurface } from "./aiLearn";
 import { startAiSkill } from "./aiStart";
-import { aiFailureText, conversationFailureText, departureNames, failureRecipient, failureSender } from "./aiSettingsModel";
+import { conversationFailureText, departureNames, failureRecipient, failureSender } from "./aiSettingsModel";
 import { aiSetupStep, requestAiSettingsIntent } from "./aiSetup";
 import { GROUNDS_NAMED, groundTitles } from "./answerGrounds";
 import type { AiDress, AiSession } from "./aiSession";
@@ -899,16 +899,16 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
       ? providerWords
         ? t(notice.failure.kind === "refused_by_provider" ? "ai.error.refusedShort" : "ai.error.providerErrorShort", { provider: tried.label })
         : conversationFailureText(t, notice.failure, failureRecipient(tried), triedChoice.model, { returned: shownNotice?.returned === true, images: retryable?.images ?? 0, departedTo: departureNames(t, shownNotice?.departedTo ?? [], { provider: (id) => providerById(id, state.settings.custom)?.label ?? active?.runs.find((run) => run.providerId === id)?.manifest?.providerLabel ?? id, server: (id) => state.mcp.servers.find((server) => server.id === id)?.label ?? id }), locale: i18n.language })
-      : notice.kind === "limit"
-        ? notice.window
-          ? // The answer had to leave results out to fit the model's stated window: the window is said as its cause,
-            // with its remedy, as where nothing could be sent at all — never that the answer rests on all the run read
-            // (review ai-run-limit-3).
-            aiFailureText(t, { kind: "window_too_small", needed: notice.window.needed, window: notice.window.window }, failureRecipient(tried), triedChoice.model, { sent: "" })
-          : t(limitAnswered ? "ai.stopped.limitAnswered" : "ai.stopped.limit")
-        : STOP_KEYS[notice.kind]
-          ? t(STOP_KEYS[notice.kind]!)
-          : null
+      : // The answer had to leave results out to fit the model's stated window — at a limit, at the window, or results
+        // of earlier turns in a later question: it says that it rests on part of what was read, never on all of it
+        // (strand ai-window-answer).
+        (notice.kind === "limit" || notice.kind === "answered") && notice.window
+        ? t("ai.stopped.windowPartial", { model: triedChoice.model, window: notice.window.window, needed: notice.window.needed })
+        : notice.kind === "limit"
+          ? t(limitAnswered ? "ai.stopped.limitAnswered" : "ai.stopped.limit")
+          : STOP_KEYS[notice.kind]
+            ? t(STOP_KEYS[notice.kind]!)
+            : null
     : null;
   const sender = notice?.kind === "failed" && !isRuleHeld(notice) ? failureSender(notice.failure, failureRecipient(tried)) : null;
   const noticeDetails = shownNotice !== null && noticeDetailsFor === shownNotice;

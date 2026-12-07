@@ -82,6 +82,11 @@ export interface ToolOutcome {
    * on the result for what an answer rests on, never told from the text — which a note's own words could imitate.
    */
   sources?: string[];
+  /**
+   * read_notes read its first note only, one at a time at a stated window (`oneAtATime`): what the reader is shown is
+   * one note read, as read_note would have read it — never several.
+   */
+  firstOnly?: true;
 }
 
 /** What Plainva found about a mail it was asked to read: too long to check in time, or not displayable safely. */
@@ -139,7 +144,12 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export type RunStop =
-  | { kind: "answered" }
+  /**
+   * `window`: the request that answered had to leave results of earlier turns out to fit the stated window
+   * (`answerAtWindow`, strand ai-window-answer) — the answer rests on part of what was read; `needed` is what the
+   * request would have taken with them.
+   */
+  | { kind: "answered"; window?: { needed: number; window: number } }
   | { kind: "cancelled" }
   | { kind: "failed"; failure: ModelFailure }
   /**
@@ -217,10 +227,11 @@ export interface RunInput {
    */
   answerAtLimit?: boolean;
   /**
-   * With `answerAtLimit` and a stated `window` (review ai-run-limit-3): a run that has read something and whose next
-   * request no longer fits the window answers as at a limit instead of failing, and the request at any limit is fitted
-   * to the window, results left out for the model in what goes out only. Without it, a run meets the window as it
-   * always did.
+   * With `answerAtLimit` and a stated `window` (review ai-run-limit-3, strand ai-window-answer): a request that does
+   * not fit the window leaves the results of earlier turns out first — the model saw them when they came —, the
+   * largest first; a run that has read something and whose next request does not fit even so answers as at a limit
+   * instead of failing, and the request at any limit is fitted to the window. Results are left out for the model in
+   * what goes out only, never in the conversation as stored. Without it, a run meets the window as it always did.
    */
   answerAtWindow?: boolean;
   /** Test seams: the pause before a retried call, and its jitter. */
@@ -311,14 +322,25 @@ export const WINDOW_FULL =
 export const WINDOW_LEFT_OUT = "[Left out: this result no longer fits the model's window. Answer without it, and say that you could not use it.]";
 
 /**
- * A request at a limit fitted to a stated window: tool results stand as `WINDOW_LEFT_OUT` — first those the model
- * never saw, then the largest —, one at a time until it fits. Null where it does not fit even so.
+ * A request fitted to a stated window: tool results stand as `WINDOW_LEFT_OUT` — first those of earlier turns (the
+ * turns before `earlier`), then those the model never saw, then the largest —, one at a time until it fits. With
+ * `onlyEarlier`, no result of the run itself gives way. Null where it does not fit even so.
  */
-function fittedToWindow(sent: Conversation, fits: (conversation: Conversation) => boolean, fresh: ReadonlySet<string>): { conversation: Conversation; left: string[] } | null {
+function fittedToWindow(
+  sent: Conversation,
+  fits: (conversation: Conversation) => boolean,
+  fresh: ReadonlySet<string>,
+  earlier: number,
+  onlyEarlier = false,
+): { conversation: Conversation; left: string[] } | null {
   if (fits(sent)) return { conversation: sent, left: [] };
   const candidates = sent.turns
-    .flatMap((turn, t) => turn.parts.flatMap((part, i) => (part.type === "tool_result" && part.content.length > WINDOW_LEFT_OUT.length ? [{ t, i, size: part.content.length, fresh: fresh.has(part.callId) }] : [])))
-    .sort((a, b) => Number(b.fresh) - Number(a.fresh) || b.size - a.size);
+    .flatMap((turn, t) =>
+      t >= earlier && onlyEarlier
+        ? []
+        : turn.parts.flatMap((part, i) => (part.type === "tool_result" && part.content.length > WINDOW_LEFT_OUT.length ? [{ t, i, size: part.content.length, old: t < earlier, fresh: fresh.has(part.callId) }] : [])),
+    )
+    .sort((a, b) => Number(b.old) - Number(a.old) || Number(b.fresh) - Number(a.fresh) || b.size - a.size);
   const turns = sent.turns.map((turn) => ({ ...turn, parts: [...turn.parts] }));
   const left: string[] = [];
   for (const { t, i } of candidates) {
@@ -332,11 +354,24 @@ function fittedToWindow(sent: Conversation, fits: (conversation: Conversation) =
 }
 
 /**
- * What a tool held to a stated window (`weighs.window`, read_notes) is answered with in a run that does not answer at
- * the window (no `answerAtWindow`): words to the model only, no error. Its conversation may carry the tool from a time
- * without a window — the list is fixed (ADR 0018) —, but no such run reads several notes at once there (0.9.2).
+ * What a tool held to a stated window (`weighs.window`, read_notes) adds to its result in a run that does not answer
+ * at the window (no `answerAtWindow`): it read the first note only, as read_note would have — such a run reads one
+ * note at a time there, whatever its conversation offers (the list is fixed, ADR 0018) —, and the model is told how
+ * to read the rest. Words to the model only, no error (review ai-run-limit-3, round 3, F2 and F3).
  */
-export const ONE_AT_A_TIME = "Not run: with this model's window, notes are read one at a time: call read_note.";
+export const oneAtATime = (rest: readonly string[]): string =>
+  `[Read the first note only: with this model's window, notes are read one at a time.${rest.length ? ` Read the others with read_note: ${rest.map((path) => JSON.stringify(path)).join(", ")}.` : ""}]`;
+/** The characters a note read one at a time gets: read_note's own default. */
+export const ONE_AT_A_TIME_CHARS = 8_000;
+
+/** The arguments of a read of several notes, read one at a time: its first path, at read_note's characters. */
+function oneAtATimeArgs(args: unknown): { args: unknown; rest: string[] } | null {
+  const value = (args ?? {}) as Record<string, unknown>;
+  const paths = Array.isArray(value.paths) ? value.paths.filter((p): p is string => typeof p === "string") : [];
+  if (!paths.length) return null;
+  const asked = typeof value.maxChars === "number" ? value.maxChars : ONE_AT_A_TIME_CHARS;
+  return { args: { ...value, paths: [paths[0]], maxChars: Math.min(asked, ONE_AT_A_TIME_CHARS) }, rest: paths.slice(1) };
+}
 
 /** The arguments of a tool that counts by what it returns, its character argument capped to the calls left. */
 function weighedArgs(args: unknown, weighs: { arg: string; unit: number }, room: number): unknown {
@@ -391,6 +426,13 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
   const seenCalls = new Map<string, number>();
   let failuresInRow = 0;
   let conversation = input.conversation;
+  // The turns before this run: their results the model saw when they came, and they give way first at a stated window.
+  const earlier = conversation.turns.length;
+  /** The conversation with every result of an earlier turn left out: what a run at a stated window can count on. */
+  const withoutEarlier = (c: Conversation): Conversation =>
+    input.window && input.answerAtWindow
+      ? { ...c, turns: c.turns.map((turn, t) => (t < earlier ? { ...turn, parts: turn.parts.map((p) => (p.type === "tool_result" && p.content.length > WINDOW_LEFT_OUT.length ? { ...p, content: WINDOW_LEFT_OUT } : p)) } : turn)) }
+      : c;
 
   // Words for the model's next request (`answerAtLimit`): sent with it once, never stored as the user's.
   const notes: string[] = [];
@@ -414,7 +456,8 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
    * of the step still to run.
    */
   const windowRoom = (window: number, call: ToolCallPart, calls: readonly ToolCallPart[], results: ToolResultPart[]): number => {
-    const pending = results.length ? appendTurn(conversation, { role: "user", parts: results, at: now() }) : conversation;
+    // Results of earlier turns give way to what this run reads: they are not counted against it.
+    const pending = withoutEarlier(results.length ? appendTurn(conversation, { role: "user", parts: results, at: now() }) : conversation);
     const later = calls.length - 1 - calls.indexOf(call);
     const said = estimatePromptTokens([...notes, LIMIT_REACHED_NOTE].join("\n\n"));
     return window - fitsWindow(pending, tools, window).needed - said - WINDOW_READ_RESERVE - later * WINDOW_CALL_ROOM;
@@ -542,7 +585,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
         // (review ai-run-limit-3, H1 as a class).
         const window = input.window;
         const fits = (c: Conversation) => fitsWindow(shape === "text" ? conversationAsWords(c) : c, shape === "text" ? [] : tools, window).fits;
-        const fitted = fittedToWindow(noted, fits, unseen);
+        const fitted = fittedToWindow(noted, fits, unseen, earlier);
         if (!fitted) {
           tries.push({ shape, outcome: "window" });
           continue;
@@ -570,7 +613,9 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
             : { shape, outcome: wroteCalls ? "calls-only" : "empty" };
       tries.push(outcome);
       if (outcome.outcome === "answered") {
-        if ((left.length || which === "window") && input.window) stop = { kind: "limit", which, window: { needed, window: input.window } };
+        // Said only where this request left something out: an answer at the window that carries all the run read
+        // rests on all of it (review ai-run-limit-3, round 2, F2).
+        if (left.length && input.window) stop = { kind: "limit", which, window: { needed, window: input.window } };
         // The answer to words keeps its words only: reasoning belongs to the request that made it.
         const kept = shape === "text" ? parts.filter((p) => p.type === "text") : parts;
         conversation = appendTurn(conversation, { role: "assistant", parts: kept, provider: input.endpoint.id, model: input.model, at: now() });
@@ -586,17 +631,30 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
   while (true) {
     if (input.signal?.aborted) return { conversation, stop: { kind: "cancelled" }, usage };
     if (usage.steps >= limits.maxSteps) return atLimit("maxSteps");
-    const sent = toSend();
+    // Looked at before it is taken: a run that ends at the window here still tells the model what this request would
+    // have (review ai-run-limit-3, round 2, F7).
+    let sent = toSendPeek();
+    // What this request left out of earlier turns to fit the window, and what it would have taken with them.
+    let leftEarlier: { needed: number; window: number } | null = null;
     if (input.window) {
-      // Held against the stated window before every call: tool results grow a conversation within one run. A run
-      // that has read something answers from it as at a limit, fitted to the window (review ai-run-limit-3, H1 as a
-      // class); one that has not — the question and its instructions alone do not fit — fails as before.
-      const fit = fitsWindow(sent, tools, input.window);
-      if (!fit.fits) {
+      // Held against the stated window before every call: tool results grow a conversation within one run. Results
+      // of earlier turns give way first (strand ai-window-answer: the next question after an answer that had to leave
+      // results out, a model with a smaller window later in a conversation). A run that has read something and still
+      // does not fit answers from it as at a limit, fitted to the window (review ai-run-limit-3, H1 as a class); one
+      // that has not — the question and its instructions alone do not fit — fails as before.
+      const window = input.window;
+      const fit = fitsWindow(sent, tools, window);
+      const fitted = fit.fits || !input.answerAtLimit || !input.answerAtWindow ? null : fittedToWindow(sent, (c) => fitsWindow(c, tools, window).fits, new Set(), earlier, true);
+      if (fitted) {
+        sent = fitted.conversation;
+        leftEarlier = { needed: fit.needed, window };
+      } else if (!fit.fits) {
         if (input.answerAtLimit && input.answerAtWindow && usage.toolCalls > 0) return atLimit("window");
-        return { conversation, stop: { kind: "failed", failure: { kind: "window_too_small", needed: fit.needed, window: input.window } }, usage };
+        return { conversation, stop: { kind: "failed", failure: { kind: "window_too_small", needed: fit.needed, window } }, usage };
       }
     }
+    // Taken now: the words go out with this request.
+    notes.splice(0);
     sentTurns = conversation.turns.length;
     usage.steps++;
     warn("maxSteps", usage.steps);
@@ -615,7 +673,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     if (result.failure) return stopEarly({ kind: "failed", failure: result.failure }, "the request failed");
     if (result.stop === "refusal") return stopEarly({ kind: "refusal" }, "the model refused");
     if (calls.length === 0) {
-      return { conversation, stop: result.stop === "max_tokens" ? { kind: "max_tokens" } : { kind: "answered" }, usage };
+      return { conversation, stop: result.stop === "max_tokens" ? { kind: "max_tokens" } : leftEarlier ? { kind: "answered", window: leftEarlier } : { kind: "answered" }, usage };
     }
 
     const results: ToolResultPart[] = [];
@@ -641,7 +699,10 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       const resolved = resolveToolCall(call, tools, more);
       // What ran, as everything outside the wire sees it: a dispatched call under the name and arguments of its tool.
       const meant: ToolCallPart = "tool" in resolved && resolved.dispatched ? { ...call, name: resolved.tool.name, args: resolved.args } : call;
-      input.onEvent?.({ type: "tool_start", call: meant });
+      // A read of several notes that reads the first one only (`oneAtATime`) is shown as the read of one note it is.
+      const firstOnly = "tool" in resolved && Boolean(resolved.tool.weighs?.window && input.window && !input.answerAtWindow);
+      const shown: ToolCallPart = firstOnly ? { ...meant, name: "read_note" } : meant;
+      input.onEvent?.({ type: "tool_start", call: shown });
       const started = Date.now();
       let outcome: ToolOutcome;
       // A "no" from the user is an answer, not a tool that failed: it does not count towards the circuit breaker.
@@ -667,10 +728,17 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
           // note at a time would have let it answer (review ai-run-limit-3, H1).
           const held = Boolean(tool.weighs?.window && input.window);
           const windowLeft = held && input.answerAtWindow ? windowRoom(input.window!, call, calls, results) : null;
-          if (held && !input.answerAtWindow) {
-            // A run that does not answer at a stated window reads one note at a time there, whatever its conversation
-            // offers and however the call came — by its name or through call_tool (0.9.2, review ai-run-limit-3).
-            outcome = { content: ONE_AT_A_TIME };
+          // A run that does not answer at a stated window reads one note at a time there, whatever its conversation
+          // offers and however the call came — by its name or through call_tool: the first note as read_note would
+          // read it, and the model is told how to read the rest (review ai-run-limit-3, round 3, F2 and F3).
+          const one = held && !input.answerAtWindow ? oneAtATimeArgs(args) : null;
+          if (one) {
+            try {
+              const read = await input.executor.execute(tool, one.args, meant, input.signal);
+              outcome = read.isError ? { ...read, firstOnly: true } : { ...read, content: `${read.content}\n\n${oneAtATime(one.rest)}`, firstOnly: true };
+            } catch (error) {
+              outcome = { content: toolFailureText(error), isError: true, firstOnly: true };
+            }
           } else if (windowLeft !== null && windowLeft < WINDOW_READ_LEAST) {
             outcome = { content: WINDOW_FULL };
           } else {
@@ -696,7 +764,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       }
       if (outcome.declined) declined = true;
       if (!declined) failuresInRow = outcome.isError ? failuresInRow + 1 : 0;
-      input.onEvent?.({ type: "tool_done", call: meant, outcome, ms: Date.now() - started });
+      input.onEvent?.({ type: "tool_done", call: shown, outcome, ms: Date.now() - started });
       // What names an origin is fenced as data — a failure too: one that quotes a stranger (the head of a message whose text
       // no reader could report on) is still a stranger's words, and a failed tool is no way around the fence.
       const fenced = outcome.origin ? fenceUntrusted(payload(outcome.content, outcome.origin)) : outcome.content;
@@ -709,6 +777,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
         ...(outcome.isError ? { isError: true } : {}),
         ...(outcome.finding ? { finding: outcome.finding } : {}),
         ...(outcome.sources ? { sources: outcome.sources } : {}),
+        ...(outcome.firstOnly ? { firstOnly: true as const } : {}),
         ...(meant.name !== call.name ? { tool: meant.name } : {}),
       });
       if (failuresInRow >= 3) {

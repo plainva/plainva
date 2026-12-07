@@ -252,6 +252,7 @@
       "cancelled": "Stopped.",
       "limit": "This run reached its limit, and the model wrote no answer after it. Ask a narrower question, or ask it in a new conversation.",
       "limitAnswered": "This run reached its limit. The answer rests on what had been read up to then.",
+      "windowPartial": "The context window of {{model}} ({{window}} tokens) was full: the answer rests on only part of what was read (all of it would take about {{needed}} tokens). Raise the window at the server and in the profile, or ask a narrower question.",
       "loop": "Stopped: the same lookup kept repeating.",
       "circuit": "Stopped: three tools failed in a row.",
       "maxTokens": "The answer was cut off at its length limit.",

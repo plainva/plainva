@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { appendTurn, startConversation, type Conversation, type ToolResultPart } from "./conversation.js";
 import type { AiEgress, EgressChunk } from "./egress.js";
-import { ONE_AT_A_TIME, runAgent, WINDOW_FULL, WINDOW_LEFT_OUT, type RunLimits, type ToolExecutor } from "./orchestrator.js";
+import { LIMIT_REACHED_NOTE, ONE_AT_A_TIME_CHARS, oneAtATime, runAgent, WINDOW_FULL, WINDOW_LEFT_OUT, type RunLimits, type ToolExecutor } from "./orchestrator.js";
 import { BUILTIN_ENDPOINTS } from "./providers.js";
 import { ROUTINE_RUN_LIMITS } from "./routines.js";
 import { SKILL_TEST_RUN_LIMITS } from "./skills/regression.js";
 import { assistantSystemPrompt } from "./chat.js";
 import { READ_CALL_CHARS, toolByName } from "./tools.js";
-import { estimateRequestTokens } from "./window.js";
+import { estimatePromptTokens } from "./platform.js";
+import { estimateRequestTokens, fitsWindow, WINDOW_CALL_ROOM, WINDOW_READ_RESERVE } from "./window.js";
 
 /**
  * A tool that counts by what it returns (`ToolManifest.weighs`, plan ai-run-limit-3): read_notes reads several notes
@@ -236,6 +237,38 @@ describe("read_notes within a stated window (review ai-run-limit-3, H1)", () => 
     expect(estimateRequestTokens(result.conversation, [toolByName("search_vault")!, toolByName("read_notes")!])).toBeLessThanOrEqual(16_384);
   });
 
+  it("keeps free exactly the reserve, the words to the model and room for each call still to run in the step (review round 2, X01, X02, X12)", async () => {
+    // Fixed call ids: the request before the read is known to the token.
+    const step = [
+      { type: "tool_call" as const, id: "r1", name: "read_notes", args: { paths: ["a.md"] } },
+      { type: "tool_call" as const, id: "s1", name: "search_vault", args: { query: "q" } },
+    ];
+    const fixed = (calls: { id: string; name: string; args: unknown }[] | null): EgressChunk[] => {
+      const events: Array<[string, unknown]> = [["message_start", { type: "message_start", message: { usage: { input_tokens: 10 } } }]];
+      if (!calls) {
+        events.push(["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }]);
+        events.push(["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Done." } }]);
+        events.push(["content_block_stop", { type: "content_block_stop", index: 0 }]);
+      }
+      (calls ?? []).forEach((call, index) => {
+        events.push(["content_block_start", { type: "content_block_start", index, content_block: { type: "tool_use", id: call.id, name: call.name, input: {} } }]);
+        events.push(["content_block_delta", { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(call.args) } }]);
+        events.push(["content_block_stop", { type: "content_block_stop", index }]);
+      });
+      events.push(["message_delta", { type: "message_delta", delta: { stop_reason: calls ? "tool_use" : "end_turn" }, usage: { output_tokens: 4 } }]);
+      events.push(["message_stop", { type: "message_stop" }]);
+      return [{ type: "open", status: 200 }, { type: "data", text: events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join("") }, { type: "done" }];
+    };
+    const tools = [toolByName("search_vault")!, toolByName("read_notes")!];
+    const question = appendTurn(startConversation("c", "s", ["search_vault", "read_notes"]), { role: "user", parts: [{ type: "text", text: "What is open?" }], at });
+    const before = appendTurn(question, { role: "assistant", parts: step, at });
+    const seen: { maxChars: number; windowTokens?: number }[] = [];
+    await run([fixed(step), fixed(null)], windowed(seen), 24, { window: 16_384 });
+    // The read runs first of two calls in its step: one call still to run; the words at a limit are kept free too.
+    const expected = 16_384 - fitsWindow(before, tools, 16_384).needed - estimatePromptTokens(LIMIT_REACHED_NOTE) - WINDOW_READ_RESERVE - WINDOW_CALL_ROOM;
+    expect(seen[0]!.windowTokens).toBe(expected);
+  });
+
   it("is told nothing of a window where none is stated", async () => {
     const seen: { maxChars: number; windowTokens?: number }[] = [];
     await run(threeReads([]), windowed(seen), 24);
@@ -369,6 +402,8 @@ describe("a stated window, whatever tool fills it (review ai-run-limit-3, H1 as 
     expect(JSON.stringify(sent[1])).not.toContain("y".repeat(size));
     expect(JSON.stringify(sent[2])).toContain("y".repeat(size));
     expect(results(result.conversation).map((p) => p.leftOut)).toEqual([undefined]);
+    // Nothing was left out of the request that answered: no window is said under it (review round 2, F2).
+    expect(result.stop).toEqual({ kind: "limit", which: "window" });
   });
 
   it("ends at the window without an answer as main does there: the request did not fit", async () => {
@@ -439,13 +474,15 @@ describe("a stated window, whatever tool fills it (review ai-run-limit-3, H1 as 
   });
 });
 
-describe("read_notes at a stated window in a run that does not answer there (0.9.2, review ai-run-limit-3 round 2)", () => {
+describe("read_notes at a stated window in a run that does not answer there (review ai-run-limit-3 rounds 2 and 3)", () => {
   const results = (conversation: Conversation) => conversation.turns.flatMap((t) => t.parts).filter((p): p is ToolResultPart => p.type === "tool_result");
   const ran: string[] = [];
+  const asked: unknown[] = [];
   const counting: ToolExecutor = {
-    async execute(tool) {
+    async execute(tool, args) {
       ran.push(tool.name);
-      return { content: "Found." };
+      asked.push(args);
+      return { content: "Found.", sources: ["a.md"] };
     },
   };
   function scriptedBodies(steps: { name: string; args: unknown }[][], sent: { tools?: { name: string }[] }[]): AiEgress {
@@ -464,6 +501,7 @@ describe("read_notes at a stated window in a run that does not answer there (0.9
   }
   const reach = async (window: number | undefined, answerAtWindow: boolean, tools: string[], more: string[], calls: { name: string; args: unknown }[]) => {
     ran.length = 0;
+    asked.length = 0;
     const sent: { tools?: { name: string }[] }[] = [];
     const result = await runAgent({
       conversation: appendTurn(startConversation("c", "s", tools, more), { role: "user", parts: [{ type: "text", text: "What is open?" }], at }),
@@ -481,23 +519,40 @@ describe("read_notes at a stated window in a run that does not answer there (0.9
     });
     return { result, sent, ran: [...ran] };
   };
-  const direct = { name: "read_notes", args: { paths: ["a.md"] } };
+  const direct = { name: "read_notes", args: { paths: ["a.md", "c.md", "d.md"] } };
   const dispatched = { name: "call_tool", args: { name: "read_notes", args: { paths: ["b.md"] } } };
 
-  it("runs through no door: by its name or through call_tool, as one of its own tools or a further one — told to read one at a time, no error", async () => {
+  it("reads the first note only through every door: by its name or through call_tool, as one of its own tools or a further one", async () => {
     for (const [tools, more, calls] of [
       [["find_tools", "call_tool", "search_vault", "read_notes"], [], [direct, dispatched]],
       [["find_tools", "call_tool", "search_vault"], ["read_notes"], [dispatched]],
     ] as const) {
       const { result, ran } = await reach(65_536, false, [...tools], [...more], [...calls]);
-      expect(ran).toEqual([]);
+      // It ran — at read_note's characters, its first path, no window of its own (round 3, F2 and F3).
+      expect(ran).toEqual(calls.map(() => "read_notes"));
+      const first = calls.map((c) => ("paths" in c.args ? c.args.paths : c.args.args.paths));
+      expect(asked).toEqual(first.map((paths) => ({ paths: [paths[0]], maxChars: ONE_AT_A_TIME_CHARS })));
       const answers = results(result.conversation);
-      expect(answers.map((p) => p.content)).toEqual(calls.map(() => ONE_AT_A_TIME));
+      // The model is told how to read the rest; a source stays a source.
+      expect(answers.map((p) => p.content)).toEqual(first.map((paths) => `Found.\n\n${oneAtATime(paths.slice(1))}`));
+      expect(answers.map((p) => p.sources)).toEqual(first.map(() => ["a.md"]));
+      // Shown as the read of one note it was (round 3, F3).
+      expect(answers.every((p) => p.firstOnly === true)).toBe(true);
       expect(answers.every((p) => !p.isError)).toBe(true);
-      // One call each, and the run answers.
+      // One call each, as read_note would have counted, and the run answers.
       expect(result.usage.toolCalls).toBe(calls.length);
       expect(result.stop).toEqual({ kind: "answered" });
     }
+  });
+
+  it("names the paths left to read one at a time, and none where there are none", () => {
+    expect(oneAtATime(["x.md", "y z.md"])).toContain('read_note: "x.md", "y z.md".');
+    expect(oneAtATime([])).not.toContain("read_note:");
+  });
+
+  it("keeps a smaller character limit the model asked for", async () => {
+    await reach(65_536, false, ["search_vault", "read_notes"], [], [{ name: "read_notes", args: { paths: ["a.md", "b.md"], maxChars: 3_000 } }]);
+    expect(asked).toEqual([{ paths: ["a.md"], maxChars: 3_000 }]);
   });
 
   it("keeps the conversation's fixed tool list: the request still names it (ADR 0018)", async () => {
@@ -512,7 +567,177 @@ describe("read_notes at a stated window in a run that does not answer there (0.9
     ] as const) {
       const { ran } = await reach(window, answerAtWindow, ["find_tools", "call_tool", "search_vault", "read_notes"], [], [direct, dispatched]);
       expect(ran).toEqual(["read_notes", "read_notes"]);
+      // Every path it was asked for.
+      expect(asked.map((a) => (a as { paths: string[] }).paths)).toEqual([["a.md", "c.md", "d.md"], ["b.md"]]);
     }
+  });
+});
+
+describe("the next question in a conversation over its window (strand ai-window-answer)", () => {
+  const results = (conversation: Conversation) => conversation.turns.flatMap((t) => t.parts).filter((p): p is ToolResultPart => p.type === "tool_result");
+  /** Plays calls step by step while tools may be called, then answers; keeps every request it was sent. */
+  function played(steps: { name: string; args: unknown }[][], sent: string[]): AiEgress {
+    return {
+      async send(_id, spec, onChunk) {
+        sent.push(JSON.stringify(spec.body));
+        const body = spec.body as { tool_choice?: { type?: string }; tools?: unknown[] };
+        const may = Boolean(body.tools) && body.tool_choice?.type !== "none";
+        for (const chunk of turn(may ? (steps.shift() ?? null) : null)) onChunk(chunk);
+      },
+      async cancel() {},
+      async setKey() {},
+      hasKey: async () => true,
+      async deleteKey() {},
+      addEndpoint: async () => true,
+      async removeEndpoint() {},
+    };
+  }
+  /** search_vault answers with as many characters as its query says; read_notes with what it may return. */
+  const windowAsked: number[] = [];
+  const sized: ToolExecutor = {
+    execute: async (tool, args) => {
+      if (tool.name === "read_notes") {
+        windowAsked.push(Number((args as { windowTokens?: number }).windowTokens ?? 0));
+        return { content: "z".repeat(2_000), sources: ["n.md"] };
+      }
+      return { content: "y".repeat(Number((args as { query: string }).query)) };
+    },
+  };
+  const next = (conversation: Conversation, text = "Danke. Fass das bitte in drei Sätzen zusammen.") => appendTurn(conversation, { role: "user", parts: [{ type: "text", text }], at });
+  function again(conversation: Conversation, egress: AiEgress, options: { window?: number; answerAtWindow?: boolean; maxToolCalls?: number } = {}) {
+    return runAgent({
+      conversation,
+      egress,
+      endpoint: anthropic,
+      model: "m",
+      executor: sized,
+      context: { privateContext: true, untrustedContext: true },
+      limits: { maxSteps: 12, maxToolCalls: options.maxToolCalls ?? 24, maxOutputTokens: 10_000 },
+      ...(options.window ? { window: options.window } : {}),
+      answerAtLimit: true,
+      ...(options.answerAtWindow === false ? {} : { answerAtWindow: true }),
+      now: () => at,
+      newRequestId: () => "r",
+    });
+  }
+  /** A first turn that had to leave a result out to answer at the window of 8 192 tokens. */
+  async function overItsWindow(): Promise<Conversation> {
+    const first = await run(played([[{ name: "search_vault", args: { query: "2000" } }], [{ name: "search_vault", args: { query: "60000" } }]], []), sized, 24, { window: 8_192 });
+    expect(first.stop).toMatchObject({ kind: "limit", which: "window", window: { window: 8_192 } });
+    return first.conversation;
+  }
+
+  it("answers the next question after an answer that had to leave results out, as main does (review round 2, H2-1)", async () => {
+    const sent: string[] = [];
+    const conversation = next(await overItsWindow());
+    const result = await again(conversation, played([], sent), { window: 8_192 });
+    // It answers; the notice says that the answer rests on part of what was read.
+    expect(result.stop).toEqual({ kind: "answered", window: { needed: expect.any(Number), window: 8_192 } });
+    expect((result.stop as { window: { needed: number } }).window.needed).toBeGreaterThan(8_192);
+    expect(result.atLimit).toBeUndefined();
+    // The earlier result went out left out, the newest words whole; the request fits.
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(WINDOW_LEFT_OUT.slice(1, 40));
+    expect(sent[0]).not.toContain("y".repeat(60000));
+    expect(sent[0]).toContain("drei Sätzen");
+    expect(sent[0]!.length / 3.2).toBeLessThan(8_192);
+    // Stored as it came: every result whole, and no new mark — the model saw them when they came.
+    expect(results(result.conversation).map((p) => [p.content.length, p.leftOut])).toEqual([
+      [2000, undefined],
+      [60000, "window"],
+    ]);
+  });
+
+  it("sends everything again to a later turn whose window holds it, or where none is stated", async () => {
+    const conversation = next(await overItsWindow());
+    for (const window of [131_072, undefined]) {
+      const sent: string[] = [];
+      const result = await again(conversation, played([], sent), window ? { window } : {});
+      expect(result.stop).toEqual({ kind: "answered" });
+      expect(sent[0]).toContain("y".repeat(60000));
+      expect(sent[0]).not.toContain(WINDOW_LEFT_OUT.slice(1, 40));
+    }
+  });
+
+  it("leaves out the largest earlier result first, and no more than it must", async () => {
+    const sent: string[] = [];
+    const first = await run(played([[{ name: "search_vault", args: { query: "6000" } }], [{ name: "search_vault", args: { query: "9000" } }]], []), sized, 24);
+    expect(first.stop).toEqual({ kind: "answered" });
+    const result = await again(next(first.conversation), played([], sent), { window: 4_000 });
+    expect(result.stop).toMatchObject({ kind: "answered", window: { window: 4_000 } });
+    expect(sent[0]).toContain("y".repeat(6000));
+    expect(sent[0]).not.toContain("y".repeat(9000));
+  });
+
+  it("says nothing where the next question fits as it is", async () => {
+    const first = await run(played([[{ name: "search_vault", args: { query: "2000" } }]], []), sized, 24, { window: 8_192 });
+    expect(first.stop).toEqual({ kind: "answered" });
+    const sent: string[] = [];
+    const result = await again(next(first.conversation), played([], sent), { window: 8_192 });
+    expect(result.stop).toEqual({ kind: "answered" });
+    expect(sent[0]).not.toContain(WINDOW_LEFT_OUT.slice(1, 40));
+  });
+
+  it("answers after a model with a smaller window took over the conversation (review round 3, F1)", async () => {
+    // Begun without a window: it read much. Then a model with a window of 8 192 tokens answers the next question.
+    const first = await run(played([[{ name: "search_vault", args: { query: "40000" } }], [{ name: "search_vault", args: { query: "30000" } }]], []), sized, 24);
+    expect(first.stop).toEqual({ kind: "answered" });
+    const sent: string[] = [];
+    const result = await again(next(first.conversation), played([], sent), { window: 8_192 });
+    expect(result.stop).toMatchObject({ kind: "answered", window: { window: 8_192 } });
+    expect(sent[0]!.length / 3.2).toBeLessThan(8_192);
+  });
+
+  it("reads on in the next question: the earlier results give way to what it reads now", async () => {
+    windowAsked.length = 0;
+    const sent: string[] = [];
+    const conversation = next(await overItsWindow(), "Und was steht in n.md?");
+    const result = await again(conversation, played([[{ name: "read_notes", args: { paths: ["n.md"] } }]], sent), { window: 8_192 });
+    // The read ran with room the earlier results would have taken — they give way — and the run answered.
+    expect(windowAsked).toHaveLength(1);
+    expect(windowAsked[0]).toBeGreaterThan(1_000);
+    expect(results(result.conversation).at(-1)?.content).toBe("z".repeat(2_000));
+    expect(result.stop).toMatchObject({ kind: "answered", window: { window: 8_192 } });
+    expect(sent.at(-1)).toContain("z".repeat(2_000));
+  });
+
+  it("fails the next question as main does without answerAtWindow", async () => {
+    const result = await again(next(await overItsWindow()), played([], []), { window: 8_192, answerAtWindow: false });
+    expect(result.stop).toMatchObject({ kind: "failed", failure: { kind: "window_too_small", window: 8_192 } });
+  });
+
+  it("fails as main does where the question does not fit even with every earlier result left out", async () => {
+    const result = await again(next(await overItsWindow(), "w ".repeat(20_000)), played([], []), { window: 8_192 });
+    expect(result.stop).toMatchObject({ kind: "failed", failure: { kind: "window_too_small", window: 8_192 } });
+    expect(result.atLimit).toBeUndefined();
+  });
+
+  it("sends the run's words to the model with the request at the window (review round 2, F7)", async () => {
+    const sent: string[] = [];
+    // Four of five calls in one step: the budget is said; the next request does not fit, and the run answers at the window.
+    const steps = [
+      [
+        { name: "search_vault", args: { query: "100" } },
+        { name: "search_vault", args: { query: "101" } },
+        { name: "search_vault", args: { query: "102" } },
+        { name: "search_vault", args: { query: "60000" } },
+      ],
+    ];
+    const result = await run(played(steps, sent), sized, 5, { window: 8_192 });
+    expect(result.stop).toMatchObject({ kind: "limit", which: "window" });
+    expect(sent.at(-1)).toContain("Budget of this run: 4 of 5 tool calls used.");
+  });
+
+  it("marks nothing where the run does not answer at the window (review round 3, F4)", async () => {
+    // One call allowed; its result carries the request at the call limit over the window, so none goes out.
+    const result = await again(
+      appendTurn(startConversation("c", "s", ["search_vault"]), { role: "user", parts: [{ type: "text", text: "What is open?" }], at }),
+      played([[{ name: "search_vault", args: { query: "60000" } }, { name: "search_vault", args: { query: "1" } }]], []),
+      { window: 8_192, answerAtWindow: false, maxToolCalls: 1 },
+    );
+    expect(result.atLimit?.which).toBe("maxToolCalls");
+    expect(result.atLimit?.tries.every((t) => t.outcome === "window")).toBe(true);
+    expect(results(result.conversation).every((p) => p.leftOut === undefined)).toBe(true);
   });
 });
 

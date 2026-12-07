@@ -274,6 +274,7 @@
       "cancelled": "Interrotto.",
       "limit": "Questa esecuzione ha raggiunto il limite e il modello non ha scritto alcuna risposta dopo. Fai una domanda più mirata o falla in una nuova conversazione.",
       "limitAnswered": "Questa esecuzione ha raggiunto il limite. La risposta si basa su ciò che era stato letto fino ad allora.",
+      "windowPartial": "La finestra di contesto di {{model}} ({{window}} token) era piena: la risposta si basa solo su una parte di ciò che è stato letto (tutto insieme richiederebbe circa {{needed}} token). Aumenta la finestra sul server e nel profilo, oppure fai una domanda più mirata.",
       "loop": "Interrotto: la stessa ricerca continuava a ripetersi.",
       "circuit": "Interrotto: tre strumenti hanno fallito uno dopo l'altro.",
       "maxTokens": "La risposta è stata troncata al limite di lunghezza.",

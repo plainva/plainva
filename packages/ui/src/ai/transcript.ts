@@ -64,7 +64,7 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
   const lastRunOf = new Map<number, RunMeta>();
   for (const run of runs) lastRunOf.set(run.userTurn, run);
   let steps: Extract<TranscriptItem, { kind: "steps" }> | null = null;
-  const stepIndex = new Map<string, { state: StepState; effect?: StepEffect }>();
+  const stepIndex = new Map<string, { name: string; state: StepState; effect?: StepEffect }>();
   // The group each step stands in: a call that never ran leaves it.
   const groupOf = new Map<string, Extract<TranscriptItem, { kind: "steps" }>>();
   turns.forEach((turn, index) => {
@@ -81,6 +81,8 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
           continue;
         }
         if (step) step.state = !result.isError ? "done" : result.content === EFFECT_DECLINED ? "declined" : "failed";
+        // A read of several notes that read the first one only says so: one note read (review ai-run-limit-3, round 3, F3).
+        if (step && result.firstOnly) step.name = "read_note";
         const effect = step && !result.isError ? directOutcomeOf(result.content) : null;
         if (step && effect) step.effect = effect;
       }

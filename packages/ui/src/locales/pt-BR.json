@@ -274,6 +274,7 @@
       "cancelled": "Parado.",
       "limit": "Esta execução atingiu o limite, e o modelo não escreveu nenhuma resposta depois. Faça uma pergunta mais específica ou faça-a em uma nova conversa.",
       "limitAnswered": "Esta execução atingiu o limite. A resposta se baseia no que havia sido lido até então.",
+      "windowPartial": "A janela de contexto de {{model}} ({{window}} tokens) estava cheia: a resposta se baseia só em parte do que foi lido (tudo junto precisaria de cerca de {{needed}} tokens). Aumente a janela no servidor e no perfil, ou faça uma pergunta mais específica.",
       "loop": "Parado: a mesma consulta continuou se repetindo.",
       "circuit": "Parado: três ferramentas falharam em sequência.",
       "maxTokens": "A resposta foi cortada no limite de tamanho.",

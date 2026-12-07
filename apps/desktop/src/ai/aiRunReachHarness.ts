@@ -13,7 +13,7 @@ import {
   type ToolExecutor,
 } from "@plainva/core/ai";
 import { type PlannerRow } from "@plainva/ui";
-import { CHAT_TOOL_NAMES, createVaultToolExecutor, type VaultToolDeps } from "@plainva/ui/ai";
+import { answersAtWindow, CHAT_TOOL_NAMES, createVaultToolExecutor, type VaultToolDeps } from "@plainva/ui/ai";
 
 /**
  * How far an ordinary broad question gets within a run's limits (finding 2026-12-04: "Gib mir eine Einschätzung zu
@@ -133,9 +133,10 @@ function model(habit: Habit, results: Map<string, string>) {
       return calls;
     }
     for (const call of issued) {
-      if (call.name !== "read_notes" || !(results.get(call.id) ?? "").startsWith("Not run: with this model's window")) continue;
+      // Told that only the first note was read (review ai-run-limit-3, round 3, F2): the rest one at a time.
+      if (call.name !== "read_notes" || !(results.get(call.id) ?? "").includes("[Read the first note only: with this model's window")) continue;
       toldOneAtATime = true;
-      for (const path of (call.args as { paths: string[] }).paths) readIssued.delete(path);
+      for (const path of (call.args as { paths: string[] }).paths.slice(1)) readIssued.delete(path);
       results.delete(call.id);
     }
     const found: string[] = [];
@@ -309,7 +310,7 @@ export interface Reach {
 export interface ReachOptions {
   window?: number;
   long?: boolean;
-  /** At a stated window: whether the run answers there (`RunInput.answerAtWindow`); as the conversation built it, by default. */
+  /** At a stated window: whether the run answers there (`RunInput.answerAtWindow`); as the app runs the conversation, by default. */
   answerAtWindow?: boolean;
 }
 
@@ -363,8 +364,8 @@ export async function measure(size: number, habit: Habit | DoorHabit, tools: rea
     context: { privateContext: true, untrustedContext: true },
     limits: DEFAULT_RUN_LIMITS,
     answerAtLimit: true,
-    // As the conversation with the user ran it before 0.9.2, unless told otherwise.
-    ...(options.answerAtWindow === false ? {} : { answerAtWindow: true }),
+    // As the app runs the conversation with the user (review ai-run-limit-3, round 3, F5), unless told otherwise.
+    ...((options.answerAtWindow ?? answersAtWindow({ door: false, detached: false, routine: false })) ? { answerAtWindow: true } : {}),
     ...(options.window ? { window: options.window } : {}),
     now: () => "2026-12-06T10:00:00Z",
     newRequestId: () => "r",

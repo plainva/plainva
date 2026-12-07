@@ -252,6 +252,7 @@
       "cancelled": "Gestopt.",
       "limit": "Deze run heeft zijn limiet bereikt en het model heeft daarna geen antwoord geschreven. Stel een gerichtere vraag, of stel haar in een nieuw gesprek.",
       "limitAnswered": "Deze run heeft zijn limiet bereikt. Het antwoord berust op wat tot dan toe gelezen was.",
+      "windowPartial": "Het contextvenster van {{model}} ({{window}} tokens) was vol: het antwoord berust maar op een deel van wat gelezen is (alles samen zou ongeveer {{needed}} tokens nodig hebben). Vergroot het venster bij de server en in het profiel, of stel een gerichtere vraag.",
       "loop": "Gestopt: dezelfde opzoekactie herhaalde zich steeds.",
       "circuit": "Gestopt: drie hulpmiddelen mislukten achter elkaar.",
       "maxTokens": "Het antwoord is afgebroken bij de lengtelimiet.",

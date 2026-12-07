@@ -252,6 +252,7 @@
       "cancelled": "Angehalten.",
       "limit": "Dieser Lauf hat seine Grenze erreicht, und das Modell hat danach keine Antwort geschrieben. Stell die Frage enger oder in einem neuen Gespräch.",
       "limitAnswered": "Dieser Lauf hat seine Grenze erreicht. Die Antwort stützt sich auf das, was bis dahin gelesen war.",
+      "windowPartial": "Das Kontextfenster von {{model}} ({{window}} Token) war voll: Die Antwort stützt sich nur auf einen Teil dessen, was gelesen wurde (alles zusammen bräuchte etwa {{needed}} Token). Vergrößere das Fenster am Server und im Profil, oder stell die Frage enger.",
       "loop": "Angehalten: dieselbe Abfrage wiederholte sich.",
       "circuit": "Angehalten: drei Werkzeuge schlugen nacheinander fehl.",
       "maxTokens": "Die Antwort wurde an ihrer Längengrenze abgeschnitten.",

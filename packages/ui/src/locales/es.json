@@ -274,6 +274,7 @@
       "cancelled": "Detenido.",
       "limit": "Esta ejecución alcanzó su límite y el modelo no escribió ninguna respuesta después. Haz una pregunta más concreta o hazla en una conversación nueva.",
       "limitAnswered": "Esta ejecución alcanzó su límite. La respuesta se basa en lo que se había leído hasta entonces.",
+      "windowPartial": "La ventana de contexto de {{model}} ({{window}} tokens) estaba llena: la respuesta se basa solo en una parte de lo que se leyó (todo junto necesitaría unos {{needed}} tokens). Amplía la ventana en el servidor y en el perfil, o haz una pregunta más concreta.",
       "loop": "Detenido: la misma búsqueda seguía repitiéndose.",
       "circuit": "Detenido: tres herramientas fallaron seguidas.",
       "maxTokens": "La respuesta se cortó al alcanzar su límite de longitud.",

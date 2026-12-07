@@ -296,6 +296,7 @@
       "cancelled": "Zatrzymano.",
       "limit": "Ten przebieg osiągnął limit, a model nie napisał potem żadnej odpowiedzi. Zadaj węższe pytanie albo zadaj je w nowej rozmowie.",
       "limitAnswered": "Ten przebieg osiągnął limit. Odpowiedź opiera się na tym, co zostało przeczytane do tego momentu.",
+      "windowPartial": "Okno kontekstowe modelu {{model}} ({{window}} tokenów) było pełne: odpowiedź opiera się tylko na części tego, co zostało przeczytane (całość wymagałaby około {{needed}} tokenów). Zwiększ okno na serwerze i w profilu albo zadaj węższe pytanie.",
       "loop": "Zatrzymano: to samo zapytanie powtarzało się.",
       "circuit": "Zatrzymano: trzy narzędzia zawiodły z rzędu.",
       "maxTokens": "Odpowiedź została ucięta na limicie długości.",
