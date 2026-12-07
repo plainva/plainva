@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error -- a plain Node script without type declarations
-import { releaseToExternalTesters } from "../scripts/testflight-what-to-test.mjs";
+import { answerExportCompliance, releaseToExternalTesters } from "../scripts/testflight-what-to-test.mjs";
 
 /**
  * Handing a TestFlight build to the testers outside the team.
@@ -68,5 +68,40 @@ describe("the public group flag", () => {
       return null;
     });
     await expect(releaseToExternalTesters(asc.request, "app1", "build1", "126", () => {})).rejects.toThrow("409");
+  });
+});
+
+describe("the export compliance answer", () => {
+  function asc(states: (string | null)[]) {
+    const calls: Call[] = [];
+    let i = 0;
+    const request = vi.fn(async (method: string, path: string, body?: unknown): Promise<unknown> => {
+      calls.push(body === undefined ? [method, path] : [method, path, body]);
+      if (method === "GET" && path.endsWith("/buildBetaDetail")) return { data: { attributes: { internalBuildState: states[Math.min(i++, states.length - 1)] } } };
+      return null;
+    });
+    return { request, calls };
+  }
+  const quick = { tries: 3, pause: async () => {} };
+
+  it("answers a build that waits for it, with the flag Info.plist declares, and only that", async () => {
+    const a = asc(["MISSING_EXPORT_COMPLIANCE", "READY_FOR_BETA_TESTING"]);
+    const result = await answerExportCompliance(a.request, "build1", "250", () => {}, quick);
+    expect(a.calls.filter(([method]) => method !== "GET")).toEqual([
+      ["PATCH", "/builds/build1", { data: { type: "builds", id: "build1", attributes: { usesNonExemptEncryption: true } } }],
+    ]);
+    expect(result).toEqual({ answered: true, state: "READY_FOR_BETA_TESTING" });
+  });
+
+  it.each(["READY_FOR_BETA_TESTING", "IN_BETA_TESTING", "PROCESSING", null])("leaves a build that is %s alone", async (state) => {
+    const a = asc([state]);
+    const result = await answerExportCompliance(a.request, "build1", "250", () => {}, quick);
+    expect(a.calls.some(([method]) => method === "PATCH")).toBe(false);
+    expect(result.answered).toBe(false);
+  });
+
+  it("fails loudly when the build still waits after the answer", async () => {
+    const a = asc(["MISSING_EXPORT_COMPLIANCE"]);
+    await expect(answerExportCompliance(a.request, "build1", "250", () => {}, quick)).rejects.toThrow(/still MISSING_EXPORT_COMPLIANCE/);
   });
 });

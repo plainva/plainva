@@ -16,8 +16,13 @@ the forms whenever the app starts touching different data.
 
 - **No new OS permission.** Android already declares `INTERNET`; iOS needs no entitlement for
   outbound TCP/TLS.
-- **`ITSAppUsesNonExemptEncryption` stays `false`.** Mail uses standard TLS/STARTTLS, which is
-  exempt.
+- **Mail adds no encryption of its own.** IMAP/SMTP use the system's TLS on iOS (Network.framework)
+  and Android (JSSE). Since 0.9.2 `ITSAppUsesNonExemptEncryption` is `true` for another reason: the
+  app encrypts with standard algorithms from its own libraries (end-to-end encrypted sync and
+  encrypted workspaces). Until a French declaration yields an `ITSEncryptionExportComplianceCode`,
+  `apps/mobile/scripts/testflight-what-to-test.mjs` answers the export compliance question for each
+  TestFlight build (an app encryption declaration without the French store is refused by the App
+  Store Connect API, HTTP 409, 2026-12-07).
 - **No new Google verification, no CASA**, as long as Gmail is connected the way the desktop does
   it: **app password over IMAP**. Only OAuth against `https://mail.google.com/` would be a
   restricted scope with annual CASA Tier 2 — deliberately avoided.

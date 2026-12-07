@@ -126,6 +126,10 @@ async function main() {
   }
   if (!build) throw new Error(`build ${buildNumber} was not processed within 40 minutes`);
 
+  // Export compliance first: a build App Store Connect holds at
+  // MISSING_EXPORT_COMPLIANCE reaches no tester, internal or external.
+  await answerExportCompliance((method, path, body) => call(jwt, method, path, body), build.id, buildNumber);
+
   // One localisation per language: update the ones App Store Connect created
   // (it seeds the primary locale), create the rest.
   const existing = await call(jwt, "GET", `/builds/${build.id}/betaBuildLocalizations`);
@@ -149,6 +153,49 @@ async function main() {
   }
 
   if (publicGroup) await releaseToExternalTesters((method, path, body) => call(jwt, method, path, body), appId, build.id, buildNumber);
+}
+
+/**
+ * Answers App Store Connect's export compliance question for one build.
+ *
+ * Info.plist says ITSAppUsesNonExemptEncryption = YES: the app encrypts with
+ * standard algorithms from its own libraries (XChaCha20-Poly1305, HPKE with
+ * X25519, Ed25519, scrypt), not only with the system's. Without an
+ * ITSEncryptionExportComplianceCode App Store Connect asks for every build,
+ * and the code exists only once a French declaration is filed — an app
+ * encryption declaration without the French store is refused by the API
+ * (HTTP 409, 2026-12-07). Until then the workflow gives the answer, so no
+ * build waits for a click (internal TestFlight builds included).
+ *
+ * Only a build at MISSING_EXPORT_COMPLIANCE is touched, and only its
+ * usesNonExemptEncryption flag, set to the value Info.plist declares. A build
+ * that stays missing afterwards fails the job: silence would leave it hanging.
+ *
+ * `request(method, path, body)` is the App Store Connect call; passed in so
+ * the steps can be tested without a network.
+ */
+export async function answerExportCompliance(request, buildId, buildNumber, log = console.log, { tries = 6, pause = (ms) => sleep(ms) } = {}) {
+  const state = async () => (await request("GET", `/builds/${buildId}/buildBetaDetail`))?.data?.attributes?.internalBuildState ?? null;
+  const before = await state();
+  if (before !== "MISSING_EXPORT_COMPLIANCE") {
+    log(`export compliance: build ${buildNumber} is ${before ?? "in an unknown state"} — nothing to answer`);
+    return { answered: false, state: before };
+  }
+  await request("PATCH", `/builds/${buildId}`, {
+    data: { type: "builds", id: buildId, attributes: { usesNonExemptEncryption: true } },
+  });
+  log(`export compliance: build ${buildNumber} answered (uses non-exempt encryption: yes, standard algorithms, not on the French store)`);
+  let after = before;
+  for (let i = 0; i < tries; i++) {
+    await pause(20 * 1000);
+    after = await state();
+    if (after !== "MISSING_EXPORT_COMPLIANCE") break;
+  }
+  if (after === "MISSING_EXPORT_COMPLIANCE") {
+    throw new Error(`export compliance: build ${buildNumber} is still MISSING_EXPORT_COMPLIANCE after the answer — it reaches no tester until someone answers in App Store Connect`);
+  }
+  log(`export compliance: build ${buildNumber} is now ${after}`);
+  return { answered: true, state: after };
 }
 
 /**
