@@ -77,19 +77,7 @@ export const drawnSelectionFocus = ViewPlugin.fromClass(class {
       // shows the command's result.
       if (!runScopeHandlers(this.view, event, "editor")) return;
       event.preventDefault();
-      // WebKit puts the caret at the start of the content when it takes the
-      // focus, and CodeMirror would read that back over what the command just
-      // selected (review of 07.12., F4: Ctrl+A in a cell left nothing
-      // selected). The command's selection is set again after the focus, and
-      // once more in the next frame if the engine moved it meanwhile.
-      const chosen = this.view.state.selection;
       this.restoreFocus();
-      if (!this.view.state.selection.eq(chosen)) this.view.dispatch({ selection: chosen });
-      requestAnimationFrame(() => {
-        if (!this.view.state.selection.eq(chosen) && this.view.state.selection.main.empty && this.view.state.selection.main.head === 0) {
-          this.view.dispatch({ selection: chosen });
-        }
-      });
     };
     view.contentDOM.addEventListener("pointerdown", this.onPointerDown, true);
     view.contentDOM.addEventListener("keydown", this.onKeyDown);

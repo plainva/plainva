@@ -20,7 +20,7 @@ import { waitForVaultDirectory, type MobileTestGlobals } from "./exampleVault";
  * review cases G1–G4 of 02./03.12.): there is no floating bar left to place.
  */
 const LINES = Array.from({ length: 40 }, (_, i) => `Zeile${i} hat ein Wort${i} hier.`);
-const NOTE = "# Lage\n\n| Ware | Preis |\n| --- | --- |\n| Brotlaib | 3 |\n\n" + LINES.join("\n\n") + "\n\n![[Anhang]]\n";
+const NOTE = "# Lage\n\n| Ware | Preis |\n| --- | --- |\n| Brotlaib | 3 |\n\n" + LINES.join("\n\n") + "\n\n![[Anhang]]\n\nSchlusswort steht ganz unten.\n";
 const EMBED = "Eingebettet am Ende der Notiz.\n";
 const AI = { enabled: true, providers: ["anthropic"], profiles: { balanced: { providerId: "anthropic", model: "m-1" } } };
 
@@ -144,6 +144,19 @@ test("reading: short, long-to-the-bottom and cell selections dock, the pencil st
   const pencilShown = () => pencil.evaluate((el) => getComputedStyle(el).visibility !== "hidden");
   await expect(pencil).toBeVisible();
 
+  // A line that would lie under the bar where it stands: the note scrolls it above.
+  const under = await page.evaluate(() => {
+    for (const line of document.querySelectorAll(".m-editor .cm-line")) {
+      const r = line.getBoundingClientRect();
+      if (/^Zeile\d+ /.test(line.textContent ?? "") && r.bottom > innerHeight - 70 && r.bottom < innerHeight - 20) return (line.textContent ?? "").split(" ")[3];
+    }
+    return null;
+  });
+  expect(under, "a line near the bottom edge").not.toBeNull();
+  await selectSpan(page, under!, under!);
+  await expectDocked(page, bar);
+  await tapAway(page);
+
   await selectSpan(page, "Wort1", "Wort1");
   const box = await expectDocked(page, bar);
   for (const verb of ["read-selection-copy", "read-selection-all", "read-selection-edit"]) await expect(page.getByTestId(verb)).toBeVisible();
@@ -166,6 +179,13 @@ test("reading: short, long-to-the-bottom and cell selections dock, the pencil st
   await page.locator(".m-editor .cm-scroller").evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await expect(page.locator(".m-editor .cm-line").filter({ hasText: /^Zeile39 / })).toHaveCount(1);
   await selectSpan(page, "Wort39", "Wort39");
+  await expectDocked(page, bar);
+  await tapAway(page);
+  // The very last line of the note: only the room kept free below it lets it rise above the bar.
+  await page.locator(".m-editor .cm-scroller").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(page.locator(".m-editor .cm-line").filter({ hasText: /^Schlusswort/ })).toHaveCount(1);
+  await page.locator(".m-editor .cm-scroller").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await selectSpan(page, "Schlusswort", "Schlusswort");
   await expectDocked(page, bar);
   await tapAway(page);
   // An embedded note at the end (drawn content).
