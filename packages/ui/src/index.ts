@@ -531,6 +531,7 @@ export * from "./components/TaskCaptureField";
 export * from "./components/TaskCaptureDailyHint";
 export * from "./components/JournalCaptureField";
 export * from "./components/JournalDayList";
+export * from "./components/journalStreamRow";
 export * from "./components/JournalCardWall";
 export * from "./components/JournalDaySection";
 export * from "./services/docMeta";

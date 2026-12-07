@@ -5850,9 +5850,6 @@
     "liftEncryptionRunning_many": "Quitando el cifrado · {{count}} archivos aún esperan su subida en texto plano. La subida continúa por la cola de sincronización, incluso si cambias de app.",
     "liftEncryptionRunning_other": "Quitando el cifrado · {{count}} archivos aún esperan su subida en texto plano. La subida continúa por la cola de sincronización, incluso si cambias de app.",
     "openAttachmentFailed": "No se pudo abrir el archivo.",
-    "todayEvents": "Citas",
-    "todayDue": "Vence",
-    "todayNoEvents": "No hay citas este día.",
     "todayNoDue": "Nada vence este día.",
     "swipeHint": "Desliza una fila hacia la izquierda para ver las acciones. Las mismas acciones están en el menú de la fila.",
     "swipeHintAck": "Entendido",
@@ -8356,7 +8353,8 @@
     "weekBar": "Días de la semana",
     "earlierShow_one": "Mostrar 1 entrada anterior",
     "earlierShow_other": "Mostrar {{count}} entradas anteriores",
-    "earlierShow_many": "Mostrar {{count}} entradas anteriores"
+    "earlierShow_many": "Mostrar {{count}} entradas anteriores",
+    "journalAllDays": "Diario: todos los días"
   },
   "quickCapture": {
     "section": "Captura rápida global",

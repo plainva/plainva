@@ -5729,9 +5729,6 @@
     "liftEncryptionRunning_one": "Versleuteling wordt opgeheven · nog {{count}} bestand wacht op de upload als platte tekst. De upload gaat via de synchronisatiewachtrij door, ook na het wisselen van app.",
     "liftEncryptionRunning_other": "Versleuteling wordt opgeheven · nog {{count}} bestanden wachten op de upload als platte tekst. De upload gaat via de synchronisatiewachtrij door, ook na het wisselen van app.",
     "openAttachmentFailed": "Het bestand kon niet worden geopend.",
-    "todayEvents": "Afspraken",
-    "todayDue": "Vervalt",
-    "todayNoEvents": "Geen afspraken op deze dag.",
     "todayNoDue": "Niets vervalt op deze dag.",
     "swipeHint": "Veeg een rij naar links voor acties. Dezelfde acties staan in het menu van de rij.",
     "swipeHintAck": "Begrepen",
@@ -8189,7 +8186,8 @@
     "nowLabel": "Nu, {{time}}",
     "weekBar": "Dagen van de week",
     "earlierShow_one": "1 eerder item tonen",
-    "earlierShow_other": "{{count}} eerdere items tonen"
+    "earlierShow_other": "{{count}} eerdere items tonen",
+    "journalAllDays": "Journaal: alle dagen"
   },
   "quickCapture": {
     "section": "Globale snelle invoer",

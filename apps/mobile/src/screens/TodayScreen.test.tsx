@@ -127,7 +127,16 @@ vi.mock("../components/AppBar", () => ({
 vi.mock("../components/useEventEditor", () => ({
   useEventEditor: () => ({ openEvent: vi.fn(), openCreate: vi.fn(), openCreateWith: vi.fn(), element: null, writableCount: 1, ready: true, idle: true }),
 }));
-vi.mock("../components/TodayJournalSection", () => ({ TodayJournalSection: ({ dayKey }: { dayKey: string }) => <section data-testid="journal-stub">{dayKey}</section> }));
+// The journal's own reading and sheets are tried in TodayJournalSection.test.tsx; here it marks its day and hands the
+// screen an empty journal, so the stream draws the day's appointments and tasks (plan "Heute als Tagesstrom", T1).
+vi.mock("../components/TodayJournalSection", () => ({
+  TodayJournalSection: ({ dayKey, children }: { dayKey: string; children: (journal: unknown) => React.ReactNode }) => (
+    <>
+      <section data-testid="journal-stub">{dayKey}</section>
+      {children({ day: { key: dayKey, date: new Date(), path: `Journal/${dayKey}.md`, entries: [] }, row: () => ({ node: null, title: "", spoken: "", testId: "journal-entry" }), openCapture: () => undefined })}
+    </>
+  ),
+}));
 vi.mock("../components/SheetGrip", () => ({ SheetGrip: () => null }));
 
 // jsdom has no layout: the strip scrolls to the selected day with it.
@@ -172,7 +181,7 @@ async function render(): Promise<HTMLElement> {
 /** What the screen says, section by section, row by row — the comparison of before and after. */
 function readScreen(host: HTMLElement): string[] {
   const out: string[] = [];
-  host.querySelectorAll(".pv-card h4, .pv-grouplabel, [data-testid='pim-event'], [data-testid='today-task-row'], .m-hint, [data-testid='journal-stub'], [data-testid^='today-daily-']").forEach((el) => {
+  host.querySelectorAll(".pv-grouplabel, [data-testid='pim-event'], [data-testid='today-task-row'], .m-hint, [data-testid='journal-stub'], [data-testid='today-daily'], [data-testid^='today-daily-']:not([data-testid='today-daily-sec']), [data-testid='today-edited'], [data-testid='day-stream-now'], [data-testid='day-stream-write']").forEach((el) => {
     out.push(`${el.getAttribute("data-testid") ?? (el.className.split(" ")[0] || el.tagName.toLowerCase())}: ${(el.textContent ?? "").replace(/\s+/g, " ").trim()}`);
   });
   return out;
@@ -200,26 +209,29 @@ describe("the phone's Today screen", () => {
     state.existing = new Set(["Journal/2026-11-11.md"]);
     const host = await render();
     const lines = readScreen(host);
+    // T1 (plan "Heute als Tagesstrom"): the daily note on top, then the day as one stream — all day first, then the
+    // clock, the place of now at 10:30 with the way to write —, then what has no time (late first), then the edits.
     expect(lines).toEqual([
-      "h4: Daily note · November 11, 2026",
-      "today-daily-open: Open",
       "journal-stub: 2026-11-11",
-      "pv-grouplabel: Appointments3",
-      "pim-event: ConferenceAll day",
-      "pim-event: Standup09:00Room 2",
-      "pim-event: Review14:00",
-      "pv-grouplabel: Due2",
+      "today-daily: Daily note",
+      "today-daily-open: Open",
+      "today-daily-excerpt: ",
+      "pv-grouplabel: The day",
+      "pim-event: All dayConference",
+      "pim-event: 09:00Standupuntil 10:00 · Room 2",
+      "day-stream-now: 10:30What is on your mind?",
+      "pim-event: 14:00Reviewuntil 15:00",
+      "pv-grouplabel: No set time2",
       "today-task-row: Late thingdue November 9, 2026Plan",
       "today-task-row: Send draftdue November 11, 2026Plan",
       "pv-grouplabel: Edited on this day",
+      "today-edited: Roadmap",
+      "today-edited: Ideas",
     ]);
-    // The edit log: the daily note left out (it has its card), the other day's note too.
-    const edited = [...host.querySelectorAll(".pv-grouprow")].map((r) => r.textContent ?? "").filter((t) => /Roadmap|Ideas|Old|2026-11-11/.test(t));
-    expect(edited.some((t) => t.includes("Roadmap"))).toBe(true);
-    expect(edited.some((t) => t.includes("Ideas"))).toBe(true);
-    expect(edited.some((t) => t.includes("Old"))).toBe(false);
-    // The day's own daily note has its card; the log does not list it a second time.
-    expect(edited.some((t) => t.includes("2026-11-11"))).toBe(false);
+    // The edit log (chips): the daily note left out (it has its card), the other day's note too; folder and time as the
+    // chip's tip, as the old row said them.
+    const edited = [...host.querySelectorAll("[data-testid='today-edited']")];
+    expect(edited.map((c) => c.getAttribute("data-tip"))).toEqual([expect.stringContaining("Projects ·"), expect.stringContaining("·")]);
     expect(host.querySelector("[data-overdue='true']")?.textContent).toContain("Late thing");
   });
 
@@ -230,12 +242,15 @@ describe("the phone's Today screen", () => {
     state.existing = new Set();
     const host = await render();
     expect(readScreen(host)).toEqual([
-      "h4: Daily note · November 11, 2026",
-      "today-daily-create: Create",
       "journal-stub: 2026-11-11",
-      "pv-grouplabel: Appointments",
-      "m-hint: No appointments on this day.",
-      "pv-grouplabel: Due",
+      "today-daily: Daily note",
+      "today-daily-create: Create",
+      "today-daily-excerpt: No daily note for this day yet.",
+      "today-daily-source: Folder Journal/",
+      "pv-grouplabel: The day",
+      "m-hint: Nothing with a time on this day.",
+      "day-stream-now: 10:30What is on your mind?",
+      "pv-grouplabel: No set time",
       "m-hint: Nothing due on this day.",
       "pv-grouplabel: Edited on this day",
       "m-hint: Nothing was edited on this day.",
@@ -274,7 +289,8 @@ describe("the phone's Today screen", () => {
       await act(async () => { window.dispatchEvent(new Event("focus")); });
       await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
       expect(host.querySelector("[data-testid='journal-stub']")?.textContent).toBe("2026-11-12");
-      expect(readScreen(host)[0]).toBe("h4: Daily note · November 12, 2026");
+      // The card and the strip follow; the place of now stands on the new day.
+      expect(host.querySelector('button[aria-pressed="true"]')?.textContent).toContain("12");
     } finally {
       vi.useRealTimers();
     }

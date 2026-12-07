@@ -17,7 +17,7 @@ const parseSync = await loadParser(repoRoot);
 describe("capture and edit fields of both shells", () => {
   it("ask before their text goes, on the phone too", () => {
     const { found, unguarded } = captureGuardFindings(repoRoot, parseSync as never, { delegates: CAPTURE_DELEGATES, exempt: CAPTURE_EXEMPT });
-    expect(found).toEqual(expect.arrayContaining(["apps/mobile/src/components/TodayJournalSection.tsx::TodayJournalSection", "apps/mobile/src/screens/JournalScreen.tsx::JournalScreen"]));
+    expect(found).toEqual(expect.arrayContaining(["apps/mobile/src/components/TodayJournalSection.tsx::TodayJournalSection", "apps/mobile/src/screens/JournalScreen.tsx::JournalScreen", "apps/desktop/src/components/today/TodayView.tsx::TodayView"]));
     expect(unguarded, "a capture or edit field drops typed text without asking").toEqual([]);
     for (const reason of Object.values(CAPTURE_EXEMPT)) {
       const [file, test] = reason.split(" :: ");

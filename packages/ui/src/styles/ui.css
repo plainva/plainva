@@ -3911,9 +3911,9 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 /* The day stream: a time column, a line with a node per entry, the entry's words. The line runs through the nodes
    from the first to the last; what is past steps back; the place of now is a red node with its clock. */
 .pv-daystream-wrap { display: flex; flex-direction: column; gap: var(--space-2); }
-.pv-daystream { margin: 0; padding: 0; list-style: none; }
+.pv-daystream { margin: 0; padding: 0; list-style: none; font-size: var(--text-sm); }
 .pv-daystream-row { position: relative; display: grid; grid-template-columns: 3.9rem 1.6rem minmax(0, 1fr); gap: 0 var(--space-2); padding: 7px 0; }
-.pv-daystream-time { padding-top: 3px; color: var(--text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.pv-daystream-time { padding-top: 1px; color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
 .pv-daystream-node { position: relative; display: grid; place-items: start center; }
 .pv-daystream-node::before { content: ""; position: absolute; top: -7px; bottom: -7px; left: 50%; width: 2px; margin-left: -1px; background: var(--border-color-light); }
 .pv-daystream-row:first-child .pv-daystream-node::before { top: 12px; }
@@ -3927,12 +3927,11 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
   .pv-daystream-body--acts:hover { background: var(--state-hover); }
 }
 .pv-daystream-body--acts:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.pv-daystream-title { display: block; overflow-wrap: anywhere; font-weight: 550; }
+.pv-daystream-title { display: block; overflow-wrap: anywhere; font-weight: 600; }
 .pv-daystream-row--journal .pv-daystream-title { font-weight: 400; }
 .pv-daystream-title--done { color: var(--text-muted); text-decoration: line-through; }
-.pv-daystream-sub { display: block; color: var(--text-muted); font-size: var(--text-sm); }
-.pv-daystream-row--past .pv-daystream-body, .pv-daystream-row--past .pv-daystream-time,
-.pv-daystream-row--allDay.pv-daystream-row--dim .pv-daystream-body { opacity: 0.72; }
+.pv-daystream-sub { display: block; color: var(--text-muted); font-size: var(--text-xs); }
+.pv-daystream-row--past .pv-daystream-body, .pv-daystream-row--past .pv-daystream-time { opacity: 0.72; }
 .pv-daystream-row--now .pv-daystream-time { color: var(--error-text); font-weight: 650; }
 /* The clock at the place of now: a <time> that takes the column's type. */
 .pv-daystream-clock { font: inherit; color: inherit; }
@@ -3944,14 +3943,22 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 }
 .pv-daystream-foldbtn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .pv-daystream--compact .pv-daystream-row { grid-template-columns: 3.6rem 1.4rem minmax(0, 1fr); }
-.pv-daystream--compact .pv-daystream-time { font-size: var(--text-xs); }
+/* An empty day's sentence stands in the column of the words, over the line to write in. */
+.pv-daystream-empty { padding-inline-start: calc(3.9rem + 1.6rem + 2 * var(--space-2)); }
 /* The capture at the place of now keeps the mockup's soft field: the journal's own capture line, one line high. */
 .pv-daystream-row--now .pv-journal-inline { margin-top: 0; }
 
+/* The phone's line to write at the place of now: the capture field's look, a button that opens the capture sheet. */
+.pv-daystream-write { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--control-md); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-color); border-radius: var(--radius-lg); background: var(--bg-primary); color: var(--text-faint); font: inherit; text-align: start; cursor: pointer; }
+.pv-daystream-write svg { flex: none; color: var(--accent-color); }
+.pv-daystream-write:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.pv-daystream-wrap:has(.pv-daystream--compact) .pv-daystream-empty { padding-inline-start: calc(3.6rem + 1.4rem + 2 * var(--space-2)); }
+
 /* The daily note's card: its name and "Open", then the first words of the note. */
 .pv-dailycard { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) var(--space-3); border-radius: var(--radius-lg); background: var(--accent-container); color: var(--on-accent-container); }
-.pv-dailycard-head { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; }
-.pv-dailycard-head .pv-btn { margin-inline-start: auto; }
+.pv-dailycard-head { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); font-weight: 600; }
+/* "Open" / "Create" as the card's one action, in the accent (mockup D). */
+.pv-dailycard-head .pv-btn { margin-inline-start: auto; color: var(--accent-color); font-weight: 600; }
 .pv-dailycard-excerpt { margin: 0; color: var(--text-muted); font-size: var(--text-sm); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 .pv-journal-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }

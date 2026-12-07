@@ -5729,9 +5729,6 @@
     "liftEncryptionRunning_one": "Lifting encryption · {{count}} file still waits for its plain-text upload. The upload continues through the sync queue, even after you switch apps.",
     "liftEncryptionRunning_other": "Lifting encryption · {{count}} files still wait for their plain-text upload. The upload continues through the sync queue, even after you switch apps.",
     "openAttachmentFailed": "The file could not be opened.",
-    "todayEvents": "Appointments",
-    "todayDue": "Due",
-    "todayNoEvents": "No appointments on this day.",
     "todayNoDue": "Nothing due on this day.",
     "swipeHint": "Swipe a row left for actions. The same actions are in the row's menu.",
     "swipeHintAck": "Got it",
@@ -8189,7 +8186,8 @@
     "nowLabel": "Now, {{time}}",
     "weekBar": "Days of the week",
     "earlierShow_one": "Show 1 earlier entry",
-    "earlierShow_other": "Show {{count}} earlier entries"
+    "earlierShow_other": "Show {{count}} earlier entries",
+    "journalAllDays": "Journal: all days"
   },
   "quickCapture": {
     "section": "Global quick capture",

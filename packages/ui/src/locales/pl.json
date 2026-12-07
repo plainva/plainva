@@ -5971,9 +5971,6 @@
     "liftEncryptionRunning_many": "Zdejmowanie szyfrowania · jeszcze {{count}} plików czeka na wysłanie jako zwykły tekst. Wysyłka trwa przez kolejkę synchronizacji, także po zmianie aplikacji.",
     "liftEncryptionRunning_other": "Zdejmowanie szyfrowania · jeszcze {{count}} pliku czeka na wysłanie jako zwykły tekst. Wysyłka trwa przez kolejkę synchronizacji, także po zmianie aplikacji.",
     "openAttachmentFailed": "Nie udało się otworzyć pliku.",
-    "todayEvents": "Spotkania",
-    "todayDue": "Termin",
-    "todayNoEvents": "Brak spotkań tego dnia.",
     "todayNoDue": "Nic na ten dzień.",
     "swipeHint": "Przesuń wiersz w lewo, aby zobaczyć akcje. Te same akcje są w menu wiersza.",
     "swipeHintAck": "Rozumiem",
@@ -8523,7 +8520,8 @@
     "earlierShow_one": "Pokaż 1 wcześniejszy wpis",
     "earlierShow_few": "Pokaż {{count}} wcześniejsze wpisy",
     "earlierShow_many": "Pokaż {{count}} wcześniejszych wpisów",
-    "earlierShow_other": "Pokaż {{count}} wcześniejszych wpisów"
+    "earlierShow_other": "Pokaż {{count}} wcześniejszych wpisów",
+    "journalAllDays": "Dziennik: wszystkie dni"
   },
   "quickCapture": {
     "section": "Globalne szybkie zapisywanie",

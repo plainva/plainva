@@ -75,13 +75,13 @@ export function DayStreamList({ stream, timeOf, row, write, label, empty, fold, 
       position++;
       return;
     }
-    lines.push(<StreamRow key={item.key} item={item} time={timeOf(item)} view={row(item)} last={position++ === total - 1} dim={hasNow && item.phase === "allDay"} />);
+    lines.push(<StreamRow key={item.key} item={item} time={timeOf(item)} view={row(item)} last={position++ === total - 1} />);
   });
   if (write && writeAt === stream.items.length) lines.push(writeLine(write, hasNow, true));
   // The list stands on an empty day too: the line to write in keeps its place in it.
   return (
     <div className="pv-daystream-wrap" data-testid={testId}>
-      {stream.items.length === 0 && empty}
+      {stream.items.length === 0 && empty !== undefined && <div className="pv-daystream-empty">{empty}</div>}
       {lines.length > 0 && (
         <ol className={cx("pv-daystream", compact && "pv-daystream--compact")} aria-label={label} data-testid={`${testId}-list`}>
           {lines}
@@ -117,7 +117,7 @@ function foldLine(fold: NonNullable<DayStreamListProps["fold"]>) {
   );
 }
 
-function StreamRow({ item, time, view, last, dim }: { item: DayStreamItem; time: string; view: DayStreamRowView; last: boolean; dim: boolean }) {
+function StreamRow({ item, time, view, last }: { item: DayStreamItem; time: string; view: DayStreamRowView; last: boolean }) {
   const acts = view.onActivate !== undefined;
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget) return;
@@ -139,7 +139,7 @@ function StreamRow({ item, time, view, last, dim }: { item: DayStreamItem; time:
   };
   const element = (
     <li
-      className={cx("pv-daystream-row", `pv-daystream-row--${item.kind}`, item.phase !== "plain" && `pv-daystream-row--${item.phase}`, last && "pv-daystream-row--last", dim && "pv-daystream-row--dim")}
+      className={cx("pv-daystream-row", `pv-daystream-row--${item.kind}`, item.phase !== "plain" && `pv-daystream-row--${item.phase}`, last && "pv-daystream-row--last")}
       data-testid={view.testId}
       data-phase={item.phase}
       data-kind={item.kind}

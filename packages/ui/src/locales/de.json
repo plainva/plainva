@@ -5729,9 +5729,6 @@
     "liftEncryptionRunning_one": "Verschlüsselung wird aufgehoben · noch {{count}} Datei wartet auf den Klartext-Upload. Der Upload läuft über die Sync-Warteschlange weiter, auch nach einem App-Wechsel.",
     "liftEncryptionRunning_other": "Verschlüsselung wird aufgehoben · noch {{count}} Dateien warten auf den Klartext-Upload. Der Upload läuft über die Sync-Warteschlange weiter, auch nach einem App-Wechsel.",
     "openAttachmentFailed": "Die Datei konnte nicht geöffnet werden.",
-    "todayEvents": "Termine",
-    "todayDue": "Fällig",
-    "todayNoEvents": "Keine Termine an diesem Tag.",
     "todayNoDue": "Nichts fällig an diesem Tag.",
     "swipeHint": "Zeile nach links wischen für Aktionen. Dieselben Aktionen liegen im Menü der Zeile.",
     "swipeHintAck": "Verstanden",
@@ -8189,7 +8186,8 @@
     "nowLabel": "Jetzt, {{time}}",
     "weekBar": "Tage der Woche",
     "earlierShow_one": "1 früheren Eintrag einblenden",
-    "earlierShow_other": "{{count}} frühere Einträge einblenden"
+    "earlierShow_other": "{{count}} frühere Einträge einblenden",
+    "journalAllDays": "Journal: alle Tage"
   },
   "quickCapture": {
     "section": "Globale Schnellerfassung",

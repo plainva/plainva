@@ -276,12 +276,17 @@ describe("the desktop's Today view, as mockup D draws it (plan \"Heute als Tages
     fullDay();
     const { host } = await mount();
     await goToNextDay(host);
+    // Over the date the day in a word the app already has, on the day after today; over any other day none.
+    expect(text(all(host, "today-kicker")[0])).toBe("Tomorrow");
     expect(all(host, "day-stream-now")).toHaveLength(0);
     const list = all(host, "today-stream-list-list")[0]!;
     const last = list.lastElementChild as HTMLElement;
     expect(last.dataset.testid).toBe("day-stream-write");
     expect(all(last, "today-capture-input")).toHaveLength(1);
     expect([...list.children].every((r) => (r as HTMLElement).dataset.phase === undefined || (r as HTMLElement).dataset.phase === "plain" || (r as HTMLElement).dataset.phase === "allDay")).toBe(true);
+    await goToNextDay(host);
+    expect(all(host, "today-kicker")).toHaveLength(0);
+    expect(text(host.querySelector("h2"))).toBe("Today");
   });
 });
 
@@ -543,6 +548,10 @@ describe("the day a capture writes into (rule 4)", () => {
     await type(input, "From Wednesday");
     expect(all(host, "today-capture-elsewhere")).toHaveLength(0);
     await goToNextDay(host);
+    // The line moved from the place of now to under the last line and kept what was typed: it is the same field,
+    // not one built anew (day stream, finding 2026-12-07).
+    expect(all(host, "today-capture-input")[0]).toBe(input);
+    expect((all(host, "today-capture-input")[0] as HTMLTextAreaElement).value).toBe("From Wednesday");
     expect(text(all(host, "today-capture-elsewhere")[0])).toContain("2026-11-11");
     await enter(all(host, "today-capture-input")[0]!);
     await settle();

@@ -5850,9 +5850,6 @@
     "liftEncryptionRunning_many": "Rimozione della crittografia · {{count}} file attendono ancora il caricamento in chiaro. Il caricamento continua tramite la coda di sincronizzazione, anche dopo un cambio di app.",
     "liftEncryptionRunning_other": "Rimozione della crittografia · {{count}} file attendono ancora il caricamento in chiaro. Il caricamento continua tramite la coda di sincronizzazione, anche dopo un cambio di app.",
     "openAttachmentFailed": "Impossibile aprire il file.",
-    "todayEvents": "Appuntamenti",
-    "todayDue": "In scadenza",
-    "todayNoEvents": "Nessun appuntamento in questo giorno.",
     "todayNoDue": "Niente in scadenza in questo giorno.",
     "swipeHint": "Scorri una riga verso sinistra per le azioni. Le stesse azioni sono nel menu della riga.",
     "swipeHintAck": "Ho capito",
@@ -8356,7 +8353,8 @@
     "weekBar": "Giorni della settimana",
     "earlierShow_one": "Mostra 1 voce precedente",
     "earlierShow_other": "Mostra {{count}} voci precedenti",
-    "earlierShow_many": "Mostra {{count}} voci precedenti"
+    "earlierShow_many": "Mostra {{count}} voci precedenti",
+    "journalAllDays": "Diario: tutti i giorni"
   },
   "quickCapture": {
     "section": "Cattura rapida globale",

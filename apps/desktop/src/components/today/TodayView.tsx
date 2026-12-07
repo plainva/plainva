@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CalendarDays, ChevronLeft, ChevronRight, FileText, PenLine, Plus } from "lucide-react";
+import { CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, FileText, Plus } from "lucide-react";
 import type { JournalEntry, PimEventRow, TaskBoxState } from "@plainva/core";
 import { resolveTaskOrdinal, setChecklistTaskPriority, setChecklistTaskState, updateVaultText, type ChecklistMutationResult } from "@plainva/core";
 import {
@@ -12,11 +12,10 @@ import {
   dailyNoteExcerpt,
   DayStreamList,
   DocIcon,
-  JournalEntryBody,
+  journalStreamRow,
   nextStreamChange,
   StreamClock,
   streamFold,
-  TaskBoxGlyph,
   useDayBoundaryMinutes,
   useStreamNow,
   WeekBar,
@@ -36,7 +35,6 @@ import {
   ICON,
   IconButton,
   isOpenState,
-  JournalCaptureField,
   journalRowActions,
   loadImageBlob,
   MenuItem,
@@ -476,39 +474,17 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
       };
     }
     const entry = item.entry;
-    const closed = entry.task === "done" || entry.task === "cancelled";
-    const editingThis = journalActions.editing && journalActions.editing.path === day.path && journalActions.editing.line === entry.line;
-    return {
-      node: entry.task ? (
-        <IconButton label={closed ? t("tasks.open") : t("tasks.done")} onClick={() => journalActions.toggle(day, entry)} data-testid="journal-entry-toggle">
-          <TaskBoxGlyph state={entry.task} size={ICON.ui} />
-        </IconButton>
-      ) : <PenLine size={ICON.meta} />,
-      nodeIsControl: entry.task !== null,
-      title: <JournalEntryBody entry={entry} notePath={day.path} links={journalLinks} loadImage={loadImage} />,
-      done: closed,
+    return journalStreamRow({
+      t,
+      day,
+      entry,
+      actions: journalActions,
+      links: journalLinks,
+      loadImage,
       spoken: spoken(item, entry.text.split("\n")[0]),
-      onActivate: () => showInNote(day, entry),
+      onOpenEntry: showInNote,
       onMenu: (at) => setJournalMenu({ at, caps: journalActions.capsOf(day, entry) }),
-      testId: "journal-entry",
-      data: { "data-task": entry.task ?? undefined },
-      replace: editingThis ? (
-        <div className="pv-daystream-body pv-journal-editing" data-testid="journal-entry-editing">
-          <JournalCaptureField
-            testId="journal-edit"
-            autoFocus
-            time={entry.time}
-            value={journalActions.editing?.text ?? ""}
-            onChange={(text) => journalActions.setEditing((draft) => (draft ? { ...draft, text } : draft))}
-            asTask={journalActions.editing?.asTask ?? false}
-            onAsTask={(asTask) => journalActions.setEditing((draft) => (draft ? { ...draft, asTask } : draft))}
-            onCancel={() => journalActions.setEditing(null)}
-            onSubmit={() => journalActions.saveEdit(day, entry)}
-            extras={<Button variant="ghost" size="sm" onClick={() => journalActions.setEditing(null)}>{t("common.cancel")}</Button>}
-          />
-        </div>
-      ) : undefined,
-    };
+    });
   };
 
   /** A task without a time, as M10 drew it: its box, its title, after it the day it was due when it is late. */
@@ -539,12 +515,15 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
   ) : null;
   const streamTasks = dayTasks.length - untimed.length;
   const DailyIcon = DAILY_NOTE_ICON;
+  const dayWord = dayKey === diaryToday ? t("mobile.tabToday") : dayKey === shiftDayKey(diaryToday, -1) ? t("journal.yesterday") : dayKey === shiftDayKey(diaryToday, 1) ? t("pim.agendaTomorrow") : null;
   return (
     <div className="pv-today" data-testid="today-view" data-day={dayKey}>
       <div className="pv-today-head pv-today-head--stream">
         <div className="pv-today-heading">
-          {/* The surface's name; over another day than today it is said, not shown (it would read as "today"). */}
-          <h2 className={dayKey === diaryToday ? "pv-today-kicker" : "pv-sr-only"}>{t("mobile.tabToday")}</h2>
+          {/* Over the date, the day in a word where the app has one: "Today", "Yesterday", "Tomorrow" (existing words);
+              over any other day nothing is shown. The surface keeps its name for a screen reader. */}
+          <h2 className="pv-sr-only">{t("mobile.tabToday")}</h2>
+          {dayWord && <p className="pv-today-kicker" data-testid="today-kicker">{dayWord}</p>}
           <p className="pv-today-bigdate" data-testid="today-date">{formats.headDate(date)}</p>
         </div>
         <WeekBar
@@ -575,7 +554,7 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
           </IconButton>
           {onNewEvent && (
             <IconButton label={t("pim.newEvent")} onClick={() => onNewEvent(dayKey)} data-testid="today-new-event">
-              <CalendarDays size={ICON.ui} />
+              <CalendarPlus size={ICON.ui} />
             </IconButton>
           )}
           {/* "+ Entry": a journal entry for the shown day, written at the place of now (or under the day's last line). */}

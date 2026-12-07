@@ -5608,9 +5608,6 @@
     "backupUnreadableShort": "{{folder}} 中的部分文件自重新安装后无法读取；它们不会被统计或清理。",
     "liftEncryptionRunning_other": "正在取消加密 · 还有 {{count}} 个文件等待以明文上传。上传会通过同步队列继续进行，切换应用后也不会中断。",
     "openAttachmentFailed": "无法打开该文件。",
-    "todayEvents": "日程",
-    "todayDue": "到期",
-    "todayNoEvents": "这一天没有日程。",
     "todayNoDue": "这一天没有到期事项。",
     "swipeHint": "向左滑动行可显示操作。相同的操作也在该行的菜单中。",
     "swipeHintAck": "知道了",
@@ -8022,7 +8019,8 @@
     "a11yRunning": "进行中",
     "nowLabel": "现在 {{time}}",
     "weekBar": "本周各天",
-    "earlierShow_other": "显示前面的 {{count}} 项"
+    "earlierShow_other": "显示前面的 {{count}} 项",
+    "journalAllDays": "日志：全部日期"
   },
   "quickCapture": {
     "section": "全局快速记录",

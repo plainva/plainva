@@ -4379,15 +4379,13 @@ describe("a day surface answers the day", () => {
   const today = () => M("screens/TodayScreen.tsx");
 
   it("makes the appointment row a control that opens the appointment", () => {
-    // The row that carries an agenda event must ACT. Since R5 it is the shared
-    // `Row`, which renders a button when it has an `onClick` and a plain div
-    // when it does not — so the thing to insist on is the handler, not the tag.
-    const rows = today().elementsOf("Row").filter((e) => e.has("key", /\.event\.uid$/));
-    expect(rows.length, `Today draws its appointments as rows keyed by the event — ${today().where}`).toBeGreaterThan(0);
-    for (const row of rows) {
-      expect(row.has("onClick"), `the appointment row is a control — ${row.where}`).toBe(true);
-      // …and that handler is the one that opens the appointment.
-      expect(row.inside().calls("openEvent"), `tapping an appointment opens it — ${row.where}`).toBe(true);
+    // Since the day stream (plan "Heute als Tagesstrom", T1, maintainer 2026-12-07) an appointment is a line of the
+    // stream: the screen hands `PhoneDayStream` how an appointment's line acts, and that line must ACT — it opens the
+    // appointment through the shared editor.
+    const streams = today().elementsOf("PhoneDayStream").filter((e) => e.has("eventRow"));
+    expect(streams.length, `Today draws its appointments in the day stream — ${today().where}`).toBeGreaterThan(0);
+    for (const stream of streams) {
+      expect(stream.inside().calls("openEvent"), `tapping an appointment opens it — ${stream.where}`).toBe(true);
     }
   });
 
@@ -4400,30 +4398,32 @@ describe("a day surface answers the day", () => {
     }
   });
 
-  it("shows two named sections with counters instead of one mixed list", () => {
-    // Each section's heading carries its own counter.
-    for (const key of ["mobile.todayEvents", "mobile.todayDue"]) {
-      const heads = today().elementsOf("SectionLabel").filter((e) => e.inside().translates(key));
-      expect(heads.length, `${key}: Today has a section with this heading — ${today().where}`).toBeGreaterThan(0);
-      expect(heads.filter((e) => !e.has("end")).map((e) => e.where), `${key}: the section's heading carries its counter`).toEqual([]);
-    }
+  it("shows the day as one named stream and what has no time under its own counted heading", () => {
+    // T1 (maintainer 2026-12-07): appointments, tasks at a time and journal entries are ONE stream under "The day" —
+    // in the order they happen, which is what the two old lists could not say. What has no time stands under its own
+    // heading, and that heading carries its counter, so "nothing late" and "three late" never read alike.
+    expect(today().elementsOf("SectionLabel").filter((e) => e.inside().translates("today.dayStream")).length, `Today heads the stream — ${today().where}`).toBeGreaterThan(0);
+    const untimed = today().elementsOf("SectionLabel").filter((e) => e.inside().translates("today.noTime"));
+    expect(untimed.length, `Today heads what has no time — ${today().where}`).toBeGreaterThan(0);
+    expect(untimed.filter((e) => !e.has("end")).map((e) => e.where), "the heading of what has no time carries its counter").toEqual([]);
     // The single mixed heading must be gone, here and from every locale.
     expect(today().stringsWhere("mobile.todayAgenda").map((s) => s.where), "the one mixed agenda heading is gone").toEqual([]);
   });
 
-  it("keeps the section standing when the day is empty", () => {
-    // Not gated on there being anything: an empty day is an answer. Whatever
-    // the list is called, the appointments' heading stands behind no
-    // condition about how long a list is.
-    const heads = today().elementsOf("SectionLabel").filter((e) => e.inside().translates("mobile.todayEvents"));
-    expect(heads.length, `Today heads its appointments — ${today().where}`).toBeGreaterThan(0);
-    const gatedOnLength = heads.filter((h) =>
-      today()
-        .conditionsOf(h)
-        .some((c) => c.test.usesOf("length").some((u) => ts.isPropertyAccessExpression(u.node.parent) && u.node.parent.name === u.node)),
-    );
-    expect(gatedOnLength.map((h) => h.where), "the appointments' heading stands even on an empty day").toEqual([]);
-    expect(today().translates("mobile.todayNoEvents"), `an empty day says it has no appointments — ${today().where}`).toBe(true);
+  it("keeps the sections standing when the day is empty", () => {
+    // Not gated on there being anything: an empty day is an answer. The stream's heading and the heading of what has
+    // no time stand behind no condition about how long a list is, and each says it is empty.
+    for (const key of ["today.dayStream", "today.noTime"]) {
+      const heads = today().elementsOf("SectionLabel").filter((e) => e.inside().translates(key));
+      expect(heads.length, `${key}: Today has this heading — ${today().where}`).toBeGreaterThan(0);
+      const gatedOnLength = heads.filter((h) =>
+        today()
+          .conditionsOf(h)
+          .some((c) => c.test.usesOf("length").some((u) => ts.isPropertyAccessExpression(u.node.parent) && u.node.parent.name === u.node)),
+      );
+      expect(gatedOnLength.map((h) => h.where), `${key}: the heading stands even on an empty day`).toEqual([]);
+    }
+    expect(today().translates("today.streamEmpty"), `an empty day says it has nothing with a time — ${today().where}`).toBe(true);
     expect(today().translates("mobile.todayNoDue"), `an empty day says nothing is due — ${today().where}`).toBe(true);
   });
 

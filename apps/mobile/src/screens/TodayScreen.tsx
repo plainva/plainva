@@ -1,13 +1,14 @@
 import { usePimTick } from "../hooks/usePimTick";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { AreaBoundary, consumePendingNew, consumeEventSeed, getPlatformServices, formatDate, formatTime, formatMinuteOfDay, useDateTimeFormat } from "@plainva/ui";
 import { useTranslation } from "react-i18next";
-import { CalendarClock, CalendarDays, ChevronDown, FileText, ListTodo, Trash2 } from "lucide-react";
+import { ArrowRight, CalendarClock, CalendarDays, ChevronDown, FileText, ListTodo, PenLine, Trash2 } from "lucide-react";
 import { doneTasksOnDay, dueTimeOf, errorText, noteDisplayName, setPendingSearchJump, TaskCheckButton, TaskDoneFold, taskDueMovedText, TaskTitle, toast, useDoneFold, useTodayKey, type DuePick, type PlannerRow, type TaskDueChange } from "@plainva/ui";
 import { TaskDueSheet } from "../components/TaskDueSheet";
 import { useCheckboxReminders } from "../hooks/useCheckboxReminders";
 import { announceTaskDue, moveTaskDueOnPhone } from "../services/taskDueAction";
 import { loadPhoneDueTasks, taskJumpTerm, tickPhoneDueTask, type PhoneDueTasks } from "../services/dueTasks";
+import { buildDayStream, DAILY_NOTE_ICON, dailyNoteExcerpt, DayStreamList, nextStreamChange, StreamClock, streamFold, useDayBoundaryMinutes, useStreamNow, type AgendaItem, type DayStreamItem, type DayStreamRowView } from "@plainva/ui";
 import { buildDayAgenda, dateOfDayKey, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, atLocalMinutes, GroupCard, ICON, isOpenState, journalToday, RowList, Row, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
 import { SheetGrip } from "../components/SheetGrip";
 import { isoOf } from "../lib/dates";
@@ -25,7 +26,12 @@ import type { MobileVault } from "../services/vaultService";
 import { AppBar } from "../components/AppBar";
 import { useEventEditor } from "../components/useEventEditor";
 import type { PimEventRow } from "@plainva/core";
-import { TodayJournalSection } from "../components/TodayJournalSection";
+import { TodayJournalSection, type TodayJournal } from "../components/TodayJournalSection";
+import { journalHeading } from "../services/journalService";
+import { vaultOps } from "../services/vaultService";
+
+const noop = () => undefined;
+const DailyIcon = DAILY_NOTE_ICON;
 
 
 /**
@@ -160,8 +166,7 @@ export function TodayScreen({
     () => buildDayAgenda(selectedIso, dayEventItems, dueTasks.rows, { today: calendarToday, diaryToday: todayIso }),
     [selectedIso, dayEventItems, dueTasks.rows, calendarToday, todayIso],
   );
-  const dayEvents = agenda.filter((i) => i.kind === "event");
-  const dayTasks = agenda.filter((i) => i.kind === "task");
+  const dayTasks = agenda.filter((i): i is Extract<AgendaItem, { kind: "task" }> => i.kind === "task");
   /** A database task's day moves through its date column; a checkbox's through its `📅`. */
   const canMoveDue = (row: PlannerRow) => (row.source === "database" ? taskDueKey !== null : row.line !== undefined);
   /** A task opens where it lives: a checkbox at its line, a database entry as its note. */
@@ -209,6 +214,10 @@ export function TodayScreen({
     [dueTasks.rows, selectedIso, todayIso, calendarToday],
   );
   const [doneOpen, toggleDone] = useDoneFold();
+  // What has no time (T1, "Ohne Uhrzeit"): every task the day lists that the stream does not — on today what is late
+  // first, as the phone always led with it (`buildDayAgenda`'s order).
+  const untimed = dayTasks.filter((i) => i.overdue || i.task.due !== selectedIso || i.task.dueMinutes === null || i.task.dueMinutes === undefined);
+
   // Links in a task's title open their note (E3), read from the note the task stands in.
   const titleLinks = useMemo(() => ({
     onOpenNote: (target: string, _newTab: boolean, kind?: "wiki" | "markdown", fromPath?: string) => {
@@ -273,6 +282,29 @@ export function TodayScreen({
         />
       </SwipeRow>
     );
+  };
+  /** A task at a time as a line of the stream: its box in the node, the same swipe, hold and sheet as under Due. */
+  const streamTaskRow = (row: PlannerRow): Omit<DayStreamRowView, "spoken"> => {
+    const closed = !isOpenState(row.state);
+    const acts = taskRows.capsOf(row);
+    return {
+      node: <TaskCheckButton state={row.state} label={closed ? t("tasks.open") : t("tasks.done")} onToggle={() => tick(row)} disabled={row.source === "database" && !dueTasks.databaseTickable} testId="today-task-toggle" />,
+      nodeIsControl: true,
+      title: row.source === "database" ? noteDisplayName(row.title) : <TaskTitle text={row.title} notePath={row.path} links={titleLinks} linkLookup={linkLookup} />,
+      sub: t("today.taskDue"),
+      done: closed,
+      onActivate: () => { if (taskRows.rowPress.clicked()) openTask(row); },
+      onMenu: () => taskRows.setTaskSheet(acts),
+      testId: "today-task-row",
+      data: { "data-source": row.source, "data-state": row.state },
+      wrap: (element) => <SwipeRow actions={taskRows.swipeActions(acts)}>{element}</SwipeRow>,
+      bodyProps: {
+        onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => taskRows.startRowPress(e, () => taskRows.setTaskSheet(acts)),
+        onPointerUp: taskRows.rowPress.clear,
+        onPointerLeave: taskRows.rowPress.clear,
+        onPointerCancel: taskRows.rowPress.clear,
+      },
+    };
   };
   /**
    * Where a new appointment starts when it is created from a day rather than
@@ -341,6 +373,19 @@ export function TodayScreen({
       stale = true;
     };
   }, [vault, selectedIso, dailyPath, bump]);
+
+  // The first words of the daily note (T1): read after the screen stands, never before it; a note that cannot be read
+  // here (a locked encrypted workspace) shows nothing.
+  const [excerptRead, setExcerptRead] = useState<{ path: string; text: string } | null>(null);
+  useEffect(() => {
+    if (!dailyExists) return;
+    let stale = false;
+    void vaultOps.read(vault, dailyPath)
+      .then((text) => { if (!stale) setExcerptRead({ path: dailyPath, text: dailyNoteExcerpt(text, journalHeading()) }); })
+      .catch(() => { if (!stale) setExcerptRead(null); });
+    return () => { stale = true; };
+  }, [vault, dailyPath, dailyExists, bump]);
+  const excerpt = dailyExists && excerptRead && excerptRead.path === dailyPath ? excerptRead.text : null;
 
   // A sync or a write on its way changes the day's appointments, as on the
   // desktop (issue 119): the phone's runtime sends `m-pim-changed` for both.
@@ -464,78 +509,69 @@ export function TodayScreen({
         })}
       </div>
 
-      <div className="pv-card m-bigcard">
-        <h4>
-          {t("mobile.todayDailyCard")} · {longDate.format(selectedDate)}
-        </h4>
-        <p>
-          {settings.dailyTemplate
-            ? `${t("mobile.todayFromTemplate", { name: settings.dailyTemplate.replace(/\.md$/, "") })} · ${t("mobile.todayInFolder", { folder: settings.dailyFolder })}`
-            : t("mobile.todayInFolder", { folder: settings.dailyFolder })}
-        </p>
-        <Button data-testid={dailyExists ? "today-daily-open" : "today-daily-create"} variant="tonal" onClick={() => onOpenDate(selectedIso)}>
-          {dailyExists ? t("mobile.open") : t("mobile.create")}
-        </Button>
-      </div>
+      {/* T1 (plan "Heute als Tagesstrom", chosen 2026-12-07): the daily note on top, then the day as one stream, then
+          what has no time, what was edited, and the way to all days. The journal reads the day's entries and owns
+          what writing them needs; the stream draws them among the appointments and tasks. */}
+      <TodayJournalSection bump={bump} dayKey={selectedIso} onOpenJournal={onOpenJournal ?? noop} onOpenNote={onOpenNote} onOpenTasks={onOpenTasks} vault={vault}>
+        {(journal) => (
+          <>
+            <section className="pv-dailycard m-today-daily" data-testid="today-daily-sec">
+              <div className="pv-dailycard-head">
+                <DailyIcon aria-hidden="true" size={ICON.ui} />
+                <span data-testid="today-daily">{t("mobile.todayDailyCard")}</span>
+                <Button data-testid={dailyExists ? "today-daily-open" : "today-daily-create"} size="sm" variant="ghost" onClick={() => onOpenDate(selectedIso)}>
+                  {dailyExists ? t("mobile.open") : t("mobile.create")}
+                </Button>
+              </div>
+              <p className="pv-dailycard-excerpt" data-testid="today-daily-excerpt">
+                {!dailyExists ? t("today.dailyMissing") : excerpt === "" ? t("today.dailyEmpty") : excerpt ?? ""}
+              </p>
+              {/* Where a new one comes from, as the old card said it (plan, "Bestand gegen neu"). */}
+              {!dailyExists && (
+                <p className="m-hint" data-testid="today-daily-source">
+                  {settings.dailyTemplate
+                    ? `${t("mobile.todayFromTemplate", { name: settings.dailyTemplate.replace(/\.md$/, "") })} · ${t("mobile.todayInFolder", { folder: settings.dailyFolder })}`
+                    : t("mobile.todayInFolder", { folder: settings.dailyFolder })}
+                </p>
+              )}
+            </section>
 
-      {/* The journal of the selected day, right under its daily note — that is
-          where the entries live (plan Journal, J5). */}
-      {onOpenJournal && <TodayJournalSection bump={bump} dayKey={selectedIso} onOpenJournal={onOpenJournal} onOpenNote={onOpenNote} onOpenTasks={onOpenTasks} vault={vault} />}
-
-      {/* Where I have to be, and what I owe — as TWO named sections with
-          counters, the way the mockup shows them. They used to be one mixed
-          list under a single heading, so "two appointments and three things
-          due" read as "five somethings" (Gesamtplan § 3.6).
-
-          Both sections stay when they are empty and offer something, rather
-          than the whole block disappearing: a day with nothing on it is an
-          answer, and vanishing is not one. The task section used to stand only
-          with a task database set; since it reads the checkboxes in notes as
-          well, every vault has tasks it can answer for. */}
-      <SectionLabel end={dayEvents.length > 0 ? dayEvents.length : undefined}>
-        {t("mobile.todayEvents")}
-      </SectionLabel>
-      {dayEvents.length === 0 ? (
-        <GroupCard className="m-daycard-empty">
-          <p className="m-hint">{t("mobile.todayNoEvents")}</p>
-          {editor.writableCount > 0 && (
-            <Button onClick={() => editor.openCreate(newEventStart())} variant="tonal">
-              {t("pim.newEvent")}
-            </Button>
-          )}
-        </GroupCard>
-      ) : (
-        <GroupCard>
-          <RowList>
-            {dayEvents.map((item) => (
-              <Row
-                data-testid="pim-event"
-                icon={<CalendarDays className="m-accent" size={ICON.head} />}
-                key={item.event.uid}
-                onClick={() => {
-                  const row = eventRows.get(item.event.uid);
-                  if (row) void editor.openEvent(row);
-                }}
-                subtitle={
-                  <>
-                    <Chip size="sm">{item.event.allDay ? t("pim.allDay") : item.event.timeLabel}</Chip>
-                    {item.event.location ? <Chip size="sm">{item.event.location}</Chip> : null}
-                  </>
+            <SectionLabel>{t("today.dayStream")}</SectionLabel>
+            <GroupCard className="m-today-stream">
+              <PhoneDayStream
+                agenda={agenda}
+                dayKey={selectedIso}
+                journal={journal}
+                eventRow={(item) => ({
+                  node: <CalendarDays size={ICON.meta} />,
+                  title: item.event.title,
+                  sub: [item.event.endMs !== undefined && !item.event.allDay && item.event.endMs > item.event.startMs ? t("today.eventUntil", { time: timeOf.format(new Date(item.event.endMs)) }) : null, item.event.location || null].filter(Boolean).join(" · ") || undefined,
+                  onActivate: () => {
+                    const row = eventRows.get(item.event.uid);
+                    if (row) void editor.openEvent(row);
+                  },
+                  testId: "pim-event",
+                })}
+                taskRow={(row) => streamTaskRow(row)}
+                empty={
+                  <div className="m-today-empty">
+                    <p className="m-hint">{t("today.streamEmpty")}</p>
+                    {editor.writableCount > 0 && (
+                      <Button onClick={() => editor.openCreate(newEventStart())} variant="tonal">
+                        {t("pim.newEvent")}
+                      </Button>
+                    )}
+                  </div>
                 }
-                title={item.event.title}
-                wrap
               />
-            ))}
-          </RowList>
-        </GroupCard>
-      )}
+            </GroupCard>
+          </>
+        )}
+      </TodayJournalSection>
 
-      <SectionLabel end={dayTasks.length > 0 ? dayTasks.length : undefined}>
-        {t("mobile.todayDue")}
-      </SectionLabel>
-      {/* This card answers for the SELECTED day, from both sources, and on
-          today with what is late; the planner's lists go further (upcoming,
-          inbox, done). A row, because it leads somewhere. */}
+      <SectionLabel end={untimed.length > 0 ? untimed.length : undefined}>{t("today.noTime")}</SectionLabel>
+      {/* This card answers for the SELECTED day, from both sources, and on today with what is late; the planner's
+          lists go further (upcoming, inbox, done). A row, because it leads somewhere. */}
       {onOpenTasks && (
         <GroupCard>
           <RowList>
@@ -543,62 +579,58 @@ export function TodayScreen({
           </RowList>
         </GroupCard>
       )}
-      {dayTasks.length === 0 && (
+      {untimed.length === 0 && doneOnDay.length === 0 && (
         <GroupCard className="m-daycard-empty">
           <p className="m-hint">{t("mobile.todayNoDue")}</p>
         </GroupCard>
       )}
-      {(dayTasks.length > 0 || doneOnDay.length > 0) && (
+      {(untimed.length > 0 || doneOnDay.length > 0) && (
         <GroupCard>
           <RowList>
-            {dayTasks.map((item) => taskRow(item.task, item.overdue))}
-            {/* What was finished on the day (E5): closed until opened, and the
-                device remembers which. A tick in the fold takes the task back
-                up to Due. */}
+            {untimed.map((item) => taskRow(item.task, item.overdue))}
+            {/* What was finished on the day (E5): closed until opened, and the device remembers which. A tick in the
+                fold takes the task back up. */}
             {doneOnDay.length > 0 && <TaskDoneFold count={doneOnDay.length} open={doneOpen} onToggle={toggleDone} />}
             {doneOpen && doneOnDay.map((row) => taskRow(row, false, "done:"))}
           </RowList>
         </GroupCard>
       )}
 
-      {/* No counter here, unlike the two above: those answer "how much is on
-          this day", and this one is a log whose length says nothing. */}
+      {/* No counter here: a log whose length says nothing. The notes as chips (T1); a hold opens their sheet. */}
       <SectionLabel>{t("mobile.todayEdited")}</SectionLabel>
       {edited.length === 0 ? (
         <GroupCard className="m-daycard-empty">
           <p className="m-hint">{t("mobile.todayNothing")}</p>
         </GroupCard>
       ) : (
-        <GroupCard>
-          <RowList>
-            {edited.map((n) => (
-              <Row
-                icon={
-                  docIcons.get(n.path) ? (
-                    <DocIcon color={docIcons.get(n.path)!.color} icon={docIcons.get(n.path)!.icon} size={ICON.head} />
-                  ) : (
-                    <FileText className="m-accent" size={ICON.head} />
-                  )
-                }
+        <div className="pv-chips m-today-edited" data-testid="today-edited-line">
+          {edited.map((n) => {
+            const icon = docIcons.get(n.path);
+            return (
+              <Chip
                 key={n.path}
+                icon={icon ? <DocIcon color={icon.color} icon={icon.icon} size={ICON.meta} /> : <FileText size={ICON.meta} />}
                 onClick={() => { if (rowPress.clicked()) onOpenNote(n.path); }}
-                onContextMenu={(e: React.MouseEvent) => { e.preventDefault(); setSheet(n); }}
                 onPointerCancel={rowPress.clear}
                 onPointerDown={() => rowPress.start(n)}
                 onPointerLeave={rowPress.clear}
                 onPointerUp={rowPress.clear}
-                subtitle={
-                  <>
-                    <Chip size="sm">{folderOf(n.path)}</Chip>
-                    <Chip size="sm">{timeOf.format(new Date(n.editedAt))}</Chip>
-                  </>
-                }
-                title={n.title}
-                wrap
-              />
-            ))}
-          </RowList>
-        </GroupCard>
+                size="sm"
+                testId="today-edited"
+                // What the old row said under the name — the folder and the time of the edit — as the chip's tip.
+                tip={`${folderOf(n.path)} · ${timeOf.format(new Date(n.editedAt))}`}
+              >
+                {n.title}
+              </Chip>
+            );
+          })}
+        </div>
+      )}
+      {onOpenJournal && (
+        <Button className="pv-journal-all" data-testid="journal-section-all" size="sm" variant="ghost" onClick={onOpenJournal}>
+          {t("today.journalAllDays")}
+          <ArrowRight size={ICON.meta} />
+        </Button>
       )}
       {dueTarget && (
         <AreaBoundary area="sheet:taskDue" size="dialog" exit={{ label: t("common.close"), onExit: () => setDueTarget(null) }}>
@@ -636,5 +668,65 @@ export function TodayScreen({
       {taskRows.element}
       {editor.element}
     </div>
+  );
+}
+
+/**
+ * "The day" on the phone (T1): the shared stream (`buildDayStream`, `DayStreamList`) with the journal's entries in it.
+ * The place of now moves only when a line changes side (`useStreamNow`); tapping there opens the capture sheet for the
+ * shown day — on another day the same line stands under the last one.
+ */
+function PhoneDayStream({ agenda, dayKey, journal, eventRow, taskRow, empty }: {
+  agenda: readonly AgendaItem[];
+  dayKey: string;
+  journal: TodayJournal;
+  eventRow: (item: Extract<DayStreamItem, { kind: "event" }>) => Omit<DayStreamRowView, "spoken">;
+  taskRow: (row: PlannerRow) => Omit<DayStreamRowView, "spoken">;
+  empty: ReactNode;
+}) {
+  const { t, i18n } = useTranslation();
+  const language = i18n.language;
+  const boundary = useDayBoundaryMinutes();
+  const [nextChange, setNextChange] = useState<number | null>(null);
+  const now = useStreamNow(dayKey, nextChange);
+  const stream = useMemo(() => buildDayStream({ dayKey, agenda, journal: journal.day.entries, now, boundaryMinutes: boundary }), [dayKey, agenda, journal.day.entries, now, boundary]);
+  useEffect(() => setNextChange(nextStreamChange(stream)), [stream]);
+  const [foldOpen, setFoldOpen] = useState(false);
+  useEffect(() => setFoldOpen(false), [dayKey]);
+  const fold = streamFold(stream);
+  const timeOf = (item: DayStreamItem): string => {
+    if (item.minute === null) return t("pim.allDay");
+    if (item.kind === "event") return item.event.timeLabel || formatTime(new Date(item.event.startMs), { language });
+    if (item.kind === "task") return formatMinuteOfDay(item.task.dueMinutes ?? 0, { language });
+    return formatMinuteOfDay(Math.floor(item.entry.seconds / 60), { language });
+  };
+  const spoken = (item: DayStreamItem, title: string) => {
+    const kind = t(item.kind === "event" ? "today.kindEvent" : item.kind === "task" ? "today.kindTask" : "today.kindJournal");
+    const state = item.phase === "past" ? `, ${t("today.a11yPast")}` : item.phase === "running" ? `, ${t("today.a11yRunning")}` : "";
+    return `${t("today.a11yRow", { time: timeOf(item), kind, title })}${state}`;
+  };
+  const row = (item: DayStreamItem): DayStreamRowView => {
+    if (item.kind === "event") return { ...eventRow(item), spoken: spoken(item, item.event.title) };
+    if (item.kind === "task") return { ...taskRow(item.task), spoken: spoken(item, noteDisplayName(item.task.title)) };
+    return journal.row(item.entry, spoken(item, item.entry.text.split("\n")[0]));
+  };
+  const write = (
+    <button className="pv-daystream-write" data-testid="today-capture-open" onClick={journal.openCapture} type="button">
+      <PenLine aria-hidden="true" size={ICON.meta} />
+      {t("journal.capturePlaceholder")}
+    </button>
+  );
+  return (
+    <DayStreamList
+      compact
+      empty={empty}
+      fold={fold.hidden > 0 ? { ...fold, open: foldOpen, onToggle: () => setFoldOpen((o) => !o), showLabel: t("today.earlierShow", { count: fold.hidden }), hideLabel: t("today.earlierHide") } : undefined}
+      label={t("today.dayStream")}
+      row={row}
+      stream={stream}
+      testId="today-stream"
+      timeOf={timeOf}
+      write={{ slot: write, clock: <StreamClock format={(d) => formatTime(d, { language })} />, spoken: t("today.nowLabel", { time: formatTime(now, { language }) }) }}
+    />
   );
 }

@@ -5850,9 +5850,6 @@
     "liftEncryptionRunning_many": "Removendo a criptografia · {{count}} arquivos ainda aguardam o envio em texto simples. O envio continua pela fila de sincronização, mesmo depois de trocar de app.",
     "liftEncryptionRunning_other": "Removendo a criptografia · {{count}} arquivos ainda aguardam o envio em texto simples. O envio continua pela fila de sincronização, mesmo depois de trocar de app.",
     "openAttachmentFailed": "Não foi possível abrir o arquivo.",
-    "todayEvents": "Compromissos",
-    "todayDue": "Vence",
-    "todayNoEvents": "Nenhum compromisso neste dia.",
     "todayNoDue": "Nada vence neste dia.",
     "swipeHint": "Deslize uma linha para a esquerda para ver as ações. As mesmas ações estão no menu da linha.",
     "swipeHintAck": "Entendi",
@@ -8356,7 +8353,8 @@
     "weekBar": "Dias da semana",
     "earlierShow_one": "Mostrar 1 entrada anterior",
     "earlierShow_other": "Mostrar {{count}} entradas anteriores",
-    "earlierShow_many": "Mostrar {{count}} entradas anteriores"
+    "earlierShow_many": "Mostrar {{count}} entradas anteriores",
+    "journalAllDays": "Diário: todos os dias"
   },
   "quickCapture": {
     "section": "Captura rápida global",
