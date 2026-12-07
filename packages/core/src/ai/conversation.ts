@@ -57,6 +57,11 @@ export interface ToolResultPart {
   notRun?: "limit";
   /** The notes whose text the result carries, as the tool named them (`ToolOutcome.sources`). Never sent. */
   sources?: string[];
+  /**
+   * The result never reached the model: the run's last request, at a limit, left it out to fit the model's stated
+   * window (review ai-run-limit-3). What an answer rests on does not name it. Never sent.
+   */
+  leftOut?: "window";
 }
 
 /** Opaque reasoning (thinking blocks, encrypted reasoning items). */

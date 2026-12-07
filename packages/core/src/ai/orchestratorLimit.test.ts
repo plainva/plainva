@@ -230,18 +230,35 @@ describe("a run at its tool-call limit (answerAtLimit)", () => {
     expect(result.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
   });
 
-  it("sends no last request that does not fit the stated window", async () => {
+  it("fits the last request to the stated window: results it would not hold are left out for the model, kept as stored (review ai-run-limit-3)", async () => {
     // Long results: the first request fits the window, the last one with them would not.
     const big: ToolExecutor = { execute: async () => ({ content: "x".repeat(40_000) }) };
-    const window = fitsWindow(base(), ["search_vault", "read_note"].map((name) => toolByName(name)!), 1_000_000).needed + 2_000;
-    const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), answer({ text: "never asked" })]);
+    const tools = ["search_vault", "read_note"].map((name) => toolByName(name)!);
+    const window = fitsWindow(base(), tools, 1_000_000).needed + 2_000;
+    const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), answer({ text: "From what fits." })]);
     const { result } = await run(egress, { limits, answerAtLimit: true, window, executor: big });
     expect(result.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
-    expect(egress.specs).toHaveLength(1);
-    expect(result.conversation.turns.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
+    expect(egress.specs).toHaveLength(2);
+    expect(JSON.stringify(egress.specs[1]!.body)).not.toContain("x".repeat(40_000));
+    expect(result.atLimit!.tries).toEqual([{ shape: "no-tool", outcome: "answered" }]);
+    // Stored as they came; the two the model never saw are marked so.
+    const results = result.conversation.turns[2]!.parts as ToolResultPart[];
+    expect(results.map((r) => r.content.length)).toEqual([40_000, 40_000, "Not run: the tool-call limit of this run is reached.".length]);
+    expect(results.map((r) => r.leftOut)).toEqual(["window", "window", undefined]);
+  });
+
+  it("where the conversation with its tools does not fit even with every result left out, asks once as words, which carry no tools", async () => {
+    const big: ToolExecutor = { execute: async () => ({ content: "x".repeat(40_000) }) };
+    const window = fitsWindow(base(), ["search_vault", "read_note"].map((name) => toolByName(name)!), 1_000_000).needed + 10;
+    const egress = recording([answer({ calls: [search(1), search(2), search(3)] }), answer({ text: "As words." })]);
+    const { result } = await run(egress, { limits, answerAtLimit: true, window, executor: big });
+    expect(result.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
+    expect(egress.specs).toHaveLength(2);
+    expect(egress.specs[1]!.body).not.toHaveProperty("tools");
+    expect(JSON.stringify(egress.specs[1]!.body)).not.toContain("x".repeat(40_000));
     expect(result.atLimit!.tries).toEqual([
       { shape: "no-tool", outcome: "window" },
-      { shape: "text", outcome: "window" },
+      { shape: "text", outcome: "answered" },
     ]);
   });
 

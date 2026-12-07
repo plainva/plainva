@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CHAT_TOOL_NAMES, THREAD_REPLY_LIMITS } from "@plainva/ui/ai";
-import { HABITS, measure } from "./aiRunReachHarness";
+import { DOOR_HABITS, HABITS, measure } from "./aiRunReachHarness";
 
 /**
  * The broad question from the finding of 2026-12-04 ends with an answer before any limit (plan ai-run-limit-3): a
@@ -60,6 +60,35 @@ describe("a broad question within a stated window", () => {
         const head = await measure(500, habit, CHAT_TOOL_NAMES, { window, long });
         if (main.answeredAny) expect(head.answeredAny, `${habit.name}: main ${main.end}, here ${head.end}`).toBe(true);
         if (head.end === "failed window_too_small") expect(main.end, habit.name).toBe("failed window_too_small");
+      }
+    });
+  }
+});
+
+/**
+ * Habits that read past a full read_notes (review ai-run-limit-3, H1 through a second door): following a cut note's
+ * cursor with read_note, reading one by one after the window is full, mixing read_notes with read_note and a search.
+ * No tool's result ends a run at the window where main's tools with the same habit answer: the run answers from what
+ * fits, as at a limit.
+ */
+describe("readers past a full read_notes, within a stated window", () => {
+  const oneByOne = CHAT_TOOL_NAMES.filter((name) => name !== "read_notes");
+  const cases: { window: number; size: number; long: boolean }[] = [
+    { window: 16_384, size: 500, long: false },
+    { window: 32_768, size: 500, long: false },
+    { window: 32_768, size: 5000, long: false },
+    { window: 65_536, size: 500, long: false },
+    { window: 32_768, size: 500, long: true },
+    { window: 65_536, size: 500, long: true },
+  ];
+  for (const { window, size, long } of cases) {
+    it(`answers wherever main's tools answer: window ${window}, ${size} notes${long ? " of 3 to 30 KB" : ""}`, async () => {
+      for (const habit of DOOR_HABITS) {
+        const main = await measure(size, habit, oneByOne, { window, long });
+        const head = await measure(size, habit, CHAT_TOOL_NAMES, { window, long });
+        if (main.answeredAny) expect(head.answeredAny, `${habit}: main ${main.end}, here ${head.end}`).toBe(true);
+        // Having read, a run never ends at the window without an answer.
+        expect(head.end, habit).not.toBe("failed window_too_small");
       }
     });
   }

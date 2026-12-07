@@ -142,7 +142,8 @@ export type RunStop =
   | { kind: "answered" }
   | { kind: "cancelled" }
   | { kind: "failed"; failure: ModelFailure }
-  | { kind: "limit"; which: keyof RunLimits }
+  /** `window`: the model's stated window holds no more of what the run read (`answerAtLimit` only). */
+  | { kind: "limit"; which: keyof RunLimits | "window" }
   | { kind: "loop"; tool: string }
   | { kind: "circuit_breaker"; tool: string }
   | { kind: "max_tokens" }
@@ -244,7 +245,7 @@ export interface RunResult {
   stop: RunStop;
   usage: RunUsage;
   /** The requests at the limit, where a run with `answerAtLimit` reached one and was not stopped: for the diagnostics. */
-  atLimit?: { which: "maxSteps" | "maxToolCalls"; tries: LimitTry[] };
+  atLimit?: { which: "maxSteps" | "maxToolCalls" | "window"; tries: LimitTry[] };
 }
 
 /**
@@ -291,6 +292,33 @@ export function budgetNote(which: "maxSteps" | "maxToolCalls", used: number, lim
  */
 export const WINDOW_FULL =
   "Not run: the model's window holds no more text in this run. Answer from what you have read, and say what you could not read.";
+
+/**
+ * What stands for a tool result in a request at a limit that would not fit the model's stated window with it
+ * (review ai-run-limit-3, H1 as a class): words to the model in the request that goes out, never stored.
+ */
+export const WINDOW_LEFT_OUT = "[Left out: this result no longer fits the model's window. Answer without it, and say that you could not use it.]";
+
+/**
+ * A request at a limit fitted to a stated window: tool results stand as `WINDOW_LEFT_OUT` — first those the model
+ * never saw, then the largest —, one at a time until it fits. Null where it does not fit even so.
+ */
+function fittedToWindow(sent: Conversation, fits: (conversation: Conversation) => boolean, fresh: (turn: number) => boolean): { conversation: Conversation; left: string[] } | null {
+  if (fits(sent)) return { conversation: sent, left: [] };
+  const candidates = sent.turns
+    .flatMap((turn, t) => turn.parts.flatMap((part, i) => (part.type === "tool_result" && part.content.length > WINDOW_LEFT_OUT.length ? [{ t, i, size: part.content.length, fresh: fresh(t) }] : [])))
+    .sort((a, b) => Number(b.fresh) - Number(a.fresh) || b.size - a.size);
+  const turns = sent.turns.map((turn) => ({ ...turn, parts: [...turn.parts] }));
+  const left: string[] = [];
+  for (const { t, i } of candidates) {
+    const part = turns[t]!.parts[i] as ToolResultPart;
+    turns[t]!.parts[i] = { ...part, content: WINDOW_LEFT_OUT };
+    left.push(part.callId);
+    const conversation = { ...sent, turns };
+    if (fits(conversation)) return { conversation, left };
+  }
+  return null;
+}
 
 /** The arguments of a tool that counts by what it returns, its character argument capped to the calls left. */
 function weighedArgs(args: unknown, weighs: { arg: string; unit: number }, room: number): unknown {
@@ -448,7 +476,9 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
    * The run reached a limit (`answerAtLimit`): one more request, whose calls never run, to answer from what was
    * read. It ends the run as the limit does — a failure, a STOP, a refusal or no words leave it as it was.
    */
-  const atLimit = async (which: "maxSteps" | "maxToolCalls"): Promise<RunResult> => {
+  // How many turns the conversation had when its last request went out: a result after them the model never saw.
+  let sentTurns = conversation.turns.length;
+  const atLimit = async (which: "maxSteps" | "maxToolCalls" | "window"): Promise<RunResult> => {
     const stop: RunStop = { kind: "limit", which };
     if (!input.answerAtLimit || input.signal?.aborted) return { conversation, stop, usage };
     const tries: LimitTry[] = [];
@@ -457,10 +487,28 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     // tool at all — the form a server that refuses the switch takes, and one no model can answer with a call.
     for (const shape of ["no-tool", "text"] as const) {
       const noted = toSend(LIMIT_REACHED_NOTE);
-      const sent = shape === "text" ? conversationAsWords(noted) : noted;
-      if (input.window && !fitsWindow(sent, shape === "text" ? [] : tools, input.window).fits) {
-        tries.push({ shape, outcome: "window" });
-        continue;
+      let sent = shape === "text" ? conversationAsWords(noted) : noted;
+      let left: string[] = [];
+      if (input.window) {
+        // Fitted to the stated window in what goes out only: the conversation as stored keeps every result
+        // (review ai-run-limit-3, H1 as a class).
+        const window = input.window;
+        const fits = (c: Conversation) => fitsWindow(shape === "text" ? conversationAsWords(c) : c, shape === "text" ? [] : tools, window).fits;
+        const fitted = fittedToWindow(noted, fits, (turn) => turn >= sentTurns);
+        if (!fitted) {
+          tries.push({ shape, outcome: "window" });
+          continue;
+        }
+        sent = shape === "text" ? conversationAsWords(fitted.conversation) : fitted.conversation;
+        left = fitted.left;
+      }
+      // A result the model never saw and that was left out here is marked so: what the answer rests on does not name it.
+      const unseen = new Set(left.filter((id) => conversation.turns.some((turn, t) => t >= sentTurns && turn.parts.some((p) => p.type === "tool_result" && p.callId === id))));
+      if (unseen.size) {
+        conversation = {
+          ...conversation,
+          turns: conversation.turns.map((turn, t) => (t < sentTurns ? turn : { ...turn, parts: turn.parts.map((p) => (p.type === "tool_result" && unseen.has(p.callId) ? { ...p, leftOut: "window" as const } : p)) })),
+        };
       }
       if (shape === "text" && usage.outputTokens >= limits.maxOutputTokens) {
         tries.push({ shape, outcome: "budget" });
@@ -497,10 +545,16 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     if (usage.steps >= limits.maxSteps) return atLimit("maxSteps");
     const sent = toSend();
     if (input.window) {
-      // Held against the stated window before every call: tool results grow a conversation within one run.
+      // Held against the stated window before every call: tool results grow a conversation within one run. A run
+      // that has read something answers from it as at a limit, fitted to the window (review ai-run-limit-3, H1 as a
+      // class); one that has not — the question and its instructions alone do not fit — fails as before.
       const fit = fitsWindow(sent, tools, input.window);
-      if (!fit.fits) return { conversation, stop: { kind: "failed", failure: { kind: "window_too_small", needed: fit.needed, window: input.window } }, usage };
+      if (!fit.fits) {
+        if (input.answerAtLimit && usage.toolCalls > 0) return atLimit("window");
+        return { conversation, stop: { kind: "failed", failure: { kind: "window_too_small", needed: fit.needed, window: input.window } }, usage };
+      }
     }
+    sentTurns = conversation.turns.length;
     usage.steps++;
     warn("maxSteps", usage.steps);
     const { parts, result } = await callModel(sent, false);

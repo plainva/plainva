@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { appendTurn, startConversation } from "./conversation.js";
+import { appendTurn, startConversation, type Conversation, type ToolResultPart } from "./conversation.js";
 import type { AiEgress, EgressChunk } from "./egress.js";
-import { runAgent, WINDOW_FULL, type RunLimits, type ToolExecutor } from "./orchestrator.js";
+import { runAgent, WINDOW_FULL, WINDOW_LEFT_OUT, type RunLimits, type ToolExecutor } from "./orchestrator.js";
 import { BUILTIN_ENDPOINTS } from "./providers.js";
 import { ROUTINE_RUN_LIMITS } from "./routines.js";
 import { SKILL_TEST_RUN_LIMITS } from "./skills/regression.js";
@@ -246,5 +246,89 @@ describe("the system prompt (review ai-run-limit-3, M24)", () => {
   it("tells a conversation with read_notes to prefer it to one read_note per note", () => {
     expect(assistantSystemPrompt({ language: "English", today: "2026-12-06", tools: ["read_note", "read_notes"] })).toContain("read_notes reads several whole notes in one call");
     expect(assistantSystemPrompt({ language: "English", today: "2026-12-06", tools: ["read_note"] })).not.toContain("read_notes");
+  });
+});
+
+describe("a stated window, whatever tool fills it (review ai-run-limit-3, H1 as a class)", () => {
+  /** Plays calls step by step, then answers; keeps every request it was sent. */
+  function played(steps: { name: string; args: unknown }[][], sent: unknown[]): AiEgress {
+    return {
+      async send(_id, spec, onChunk) {
+        sent.push(spec.body);
+        const body = spec.body as { tool_choice?: { type?: string }; tools?: unknown[] };
+        const may = Boolean(body.tools) && body.tool_choice?.type !== "none";
+        for (const chunk of turn(may ? (steps.shift() ?? null) : null)) onChunk(chunk);
+      },
+      async cancel() {},
+      async setKey() {},
+      hasKey: async () => true,
+      async deleteKey() {},
+      addEndpoint: async () => true,
+      async removeEndpoint() {},
+    };
+  }
+  /** search_vault answers with as many characters as its query says. */
+  const sized: ToolExecutor = { execute: async (_tool, args) => ({ content: "y".repeat(Number((args as { query: string }).query)) }) };
+  const results = (conversation: Conversation) => conversation.turns.flatMap((t) => t.parts).filter((p): p is ToolResultPart => p.type === "tool_result");
+
+  it("answers from what fits where a result would carry the next request over the window, and keeps the result as it came", async () => {
+    const sent: unknown[] = [];
+    const result = await run(played([[{ name: "search_vault", args: { query: "2000" } }], [{ name: "search_vault", args: { query: "60000" } }]], sent), sized, 24, { window: 8_192 });
+    expect(result.stop).toEqual({ kind: "limit", which: "window" });
+    expect(result.atLimit?.tries.map((t) => t.outcome)).toEqual(["answered"]);
+    // The last request went out with the large result left out, said so to the model, and fits the window.
+    const last = JSON.stringify(sent[sent.length - 1]);
+    expect(last).toContain(WINDOW_LEFT_OUT.slice(1, 40));
+    expect(last).not.toContain("y".repeat(60000));
+    expect(last).toContain("y".repeat(2000));
+    expect(last.length / 3.2).toBeLessThan(8_192);
+    // Stored as it came; marked as never seen by the model.
+    const stored = results(result.conversation);
+    expect(stored.map((p) => p.content.length)).toEqual([2000, 60000]);
+    expect(stored.map((p) => p.leftOut)).toEqual([undefined, "window"]);
+    // The answer is the run's last turn.
+    expect(result.conversation.turns[result.conversation.turns.length - 1]).toMatchObject({ role: "assistant", parts: [{ type: "text", text: "Done." }] });
+  });
+
+  it("leaves out first what the model never saw, before a larger result it read already", async () => {
+    const sent: unknown[] = [];
+    const result = await run(played([[{ name: "search_vault", args: { query: "30000" } }], [{ name: "search_vault", args: { query: "25000" } }]], sent), sized, 24, { window: 16_384 });
+    expect(result.stop).toEqual({ kind: "limit", which: "window" });
+    expect(results(result.conversation).map((p) => p.leftOut)).toEqual([undefined, "window"]);
+    expect(JSON.stringify(sent[sent.length - 1])).toContain("y".repeat(30000));
+  });
+
+  it("fits the request at the call limit too, where it would not fit the window as it is", async () => {
+    const sent: unknown[] = [];
+    // One call allowed: the first search runs, the second is not run, and the request at the limit would not fit.
+    const result = await run(played([[{ name: "search_vault", args: { query: "20000" } }, { name: "search_vault", args: { query: "20001" } }]], sent), sized, 1, { window: 6_000 });
+    expect(result.stop).toEqual({ kind: "limit", which: "maxToolCalls" });
+    expect(result.atLimit?.tries.map((t) => t.outcome)).toEqual(["answered"]);
+    expect(results(result.conversation).map((p) => p.leftOut)).toEqual(["window", undefined]);
+    expect(JSON.stringify(sent[sent.length - 1])).not.toContain("y".repeat(20000));
+  });
+
+  it("fails as before where nothing was read and the question alone does not fit", async () => {
+    const result = await run(played([], []), sized, 24, { window: 200 });
+    expect(result.stop).toMatchObject({ kind: "failed", failure: { kind: "window_too_small" } });
+  });
+
+  it("changes nothing without a stated window, and nothing for a run that does not answer at its limit", async () => {
+    const free = await run(played([[{ name: "search_vault", args: { query: "60000" } }]], []), sized, 24);
+    expect(free.stop).toEqual({ kind: "answered" });
+    // A routine (no answer at the limit) fails at the window as before.
+    const routine = await runAgent({
+      conversation: appendTurn(startConversation("c", "s", ["search_vault"]), { role: "user", parts: [{ type: "text", text: "What is open?" }], at }),
+      egress: played([[{ name: "search_vault", args: { query: "60000" } }]], []),
+      endpoint: anthropic,
+      model: "m",
+      executor: sized,
+      context: { privateContext: true, untrustedContext: true },
+      limits: ROUTINE_RUN_LIMITS,
+      window: 8_192,
+      now: () => at,
+      newRequestId: () => "r",
+    });
+    expect(routine.stop).toMatchObject({ kind: "failed", failure: { kind: "window_too_small" } });
   });
 });

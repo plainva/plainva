@@ -323,8 +323,17 @@ a write or an outside effect.
    thread replies keep their own, smaller limits with the same counting. Where
    the model's window is stated (a model on this device), it also returns no
    more than the window still holds beside the next request and an answer at
-   the limit, and is not run once the window holds no more: a read never ends a
-   run at the window where reading one note at a time would have let it answer.
+   the limit, and is not run once the window holds no more.
+   A conversation's run whose next request would no longer fit a stated window
+   — whatever tool's result grew it — does not fail there once it has read
+   something: like a run at its limit, it sends one last request with no tool to
+   run, fitted to the window. Results stand there as a sentence to the model,
+   first those it never saw, then the largest, in that request only; the stored
+   conversation keeps them as they came, and a result the model never saw is
+   marked so and is no source of what the answer rests on. The request at a
+   limit is fitted the same way. A run that read nothing, whose question alone
+   does not fit, fails as before; routines and other runs that do not answer at
+   their limit keep failing at the window.
    Each note of it passes the same gate as in `read_note`, one by one; the
    notes it gave are named on its result by the tool, never read from its text.
    It is not offered on the MCP surface, whose wall checks path arguments one

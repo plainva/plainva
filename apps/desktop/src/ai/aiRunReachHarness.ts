@@ -158,6 +158,98 @@ function model(habit: Habit, results: Map<string, string>) {
   };
 }
 
+/**
+ * Habits that read past a full read_notes (review ai-run-limit-3, H1 through a second door): `follow` reads each cut
+ * note on with read_note at its cursor; `fallback` reads one by one with read_note once the window is full (and
+ * `fallback-search` searches once more first); `mix-first` and `mix-last` write read_notes, one read_note and a search
+ * in one step. On main's tools the same habits read with read_note: they follow its cursor and mix it with a search.
+ */
+export type DoorHabit = "follow" | "fallback" | "fallback-search" | "mix-first" | "mix-last";
+export const DOOR_HABITS: DoorHabit[] = ["follow", "fallback", "fallback-search", "mix-first", "mix-last"];
+const EXTRA_QUERIES = ["woche", "termin", "plan", "team", "budget", "kunde", "reise", "garten", "familie", "sport", "buch", "film"];
+
+function doorModel(kind: DoorHabit, results: Map<string, string>) {
+  let n = 0;
+  const issued: Call[] = [];
+  let tasksAsked = false;
+  let searchesAsked = 0;
+  let extra = 0;
+  let fellBack = false;
+  let searchedOnFallback = false;
+  const readIssued = new Set<string>();
+  const cursorsDone = new Set<string>();
+  const id = () => `c${++n}`;
+  const found = (): string[] => {
+    const out: string[] = [];
+    for (const call of issued) {
+      if (call.name !== "search_vault") continue;
+      for (const m of (results.get(call.id) ?? "").matchAll(/\(([^()\n]+\.md)\)/g)) if (!out.includes(m[1]!)) out.push(m[1]!);
+    }
+    return out;
+  };
+  // Every cursor a result names that was not followed yet: read_notes names the path, read_note names it by its call.
+  const cursors = (): { path: string; cursor: string }[] => {
+    const out: { path: string; cursor: string }[] = [];
+    for (const call of issued) {
+      const text = results.get(call.id) ?? "";
+      for (const m of text.matchAll(/call read_note with path ("(?:[^"\\]|\\.)*") and cursor "(\d+)"/g)) out.push({ path: JSON.parse(m[1]!) as string, cursor: m[2]! });
+      const single = /call read_note again with cursor "(\d+)"/.exec(text);
+      if (single && call.name === "read_note") out.push({ path: (call.args as { path: string }).path, cursor: single[1]! });
+    }
+    return out.filter((c) => !cursorsDone.has(`${c.path}@${c.cursor}`));
+  };
+  const windowFull = () => issued.some((call) => (results.get(call.id) ?? "").startsWith("Not run: the model's window"));
+  const next = (bundle: boolean): Call[] | null => {
+    if (!tasksAsked) {
+      tasksAsked = true;
+      return [{ id: id(), name: "get_tasks", args: { range: "all", limit: 50 } }];
+    }
+    if (searchesAsked < QUERIES.length) return [{ id: id(), name: "search_vault", args: { query: QUERIES[searchesAsked++], limit: 10 } }];
+    const toRead = found().filter((p) => !readIssued.has(p));
+    if (kind === "follow") {
+      const open = cursors();
+      if (open.length) {
+        open.forEach((c) => cursorsDone.add(`${c.path}@${c.cursor}`));
+        return open.map((c) => ({ id: id(), name: "read_note", args: { path: c.path, cursor: c.cursor } }));
+      }
+      if (!toRead.length) return null;
+      const batch = toRead.slice(0, bundle ? 10 : 1);
+      batch.forEach((p) => readIssued.add(p));
+      return bundle ? [{ id: id(), name: "read_notes", args: { paths: batch } }] : [{ id: id(), name: "read_note", args: { path: batch[0] } }];
+    }
+    if (kind === "fallback" || kind === "fallback-search") {
+      if (bundle && !fellBack && windowFull()) fellBack = true;
+      // main reads one by one throughout; the head, once the window is full, does the same.
+      const single = !bundle || fellBack;
+      if (single && kind === "fallback-search" && !searchedOnFallback && (fellBack || !bundle) && readIssued.size > 0) {
+        searchedOnFallback = true;
+        return [{ id: id(), name: "search_vault", args: { query: "termin", limit: 10 } }];
+      }
+      if (!toRead.length) return null;
+      const batch = toRead.slice(0, single ? 1 : 10);
+      batch.forEach((p) => readIssued.add(p));
+      return single ? [{ id: id(), name: "read_note", args: { path: batch[0] } }] : [{ id: id(), name: "read_notes", args: { paths: batch } }];
+    }
+    // mix: a bundle (or on main one read_note), one read_note more and a search, all in one step.
+    if (!toRead.length) return null;
+    const bundleCount = bundle ? 10 : 1;
+    const first = toRead.slice(0, bundleCount);
+    const single = toRead.slice(bundleCount, bundleCount + 1);
+    [...first, ...single].forEach((p) => readIssued.add(p));
+    const read: Call = bundle ? { id: id(), name: "read_notes", args: { paths: first } } : { id: id(), name: "read_note", args: { path: first[0] } };
+    const others: Call[] = [...single.map((path) => ({ id: id(), name: "read_note", args: { path } })), { id: id(), name: "search_vault", args: { query: EXTRA_QUERIES[extra++ % EXTRA_QUERIES.length], limit: 10 } }];
+    return kind === "mix-first" ? [read, ...others] : [...others, read];
+  };
+  return {
+    turn(callable: boolean, offered: readonly string[]): Call[] | null {
+      if (!callable) return null;
+      const calls = next(offered.includes("read_notes"));
+      if (calls) issued.push(...calls);
+      return calls;
+    },
+  };
+}
+
 function offeredTools(spec: HttpRequestSpec): string[] {
   return ((spec.body as { tools?: { name: string }[] }).tools ?? []).map((tool) => tool.name);
 }
@@ -212,7 +304,7 @@ export interface ReachOptions {
 }
 
 /** One run of the broad question from the finding against a generated vault, with a conversation's own tools. */
-export async function measure(size: number, habit: Habit, tools: readonly string[] = CHAT_TOOL_NAMES, options: ReachOptions = {}): Promise<Reach> {
+export async function measure(size: number, habit: Habit | DoorHabit, tools: readonly string[] = CHAT_TOOL_NAMES, options: ReachOptions = {}): Promise<Reach> {
   const files = vault(size, Boolean(options.long));
   const results = new Map<string, string>();
   let readChars = 0;
@@ -233,7 +325,7 @@ export async function measure(size: number, habit: Habit, tools: readonly string
       return out;
     },
   };
-  const m = model(habit, results);
+  const m = typeof habit === "string" ? doorModel(habit, results) : model(habit, results);
   const egress: AiEgress = {
     async send(_id, spec, onChunk) {
       for (const chunk of sse(spec, m.turn(callable(spec), offeredTools(spec)))) onChunk(chunk);
@@ -267,7 +359,7 @@ export async function measure(size: number, habit: Habit, tools: readonly string
   });
   return {
     vault: size,
-    habit: habit.name,
+    habit: typeof habit === "string" ? habit : habit.name,
     calls: result.usage.toolCalls,
     steps: result.usage.steps,
     notesRead,

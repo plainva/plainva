@@ -6519,7 +6519,8 @@ export class AiSession {
     }
     // The pictures the question was about (plan P7): a note made of the answer shows them.
     const pictures = (run.manifest?.sources ?? []).filter((source) => Boolean(source.image)).map((source) => ({ path: source.path }));
-    const failed = new Set(mine.flatMap((turn) => turn.parts.flatMap((part) => (part.type === "tool_result" && part.isError ? [part.callId] : []))));
+    // A result that failed, or that the model never saw (left out to fit its window), is no source.
+    const failed = new Set(mine.flatMap((turn) => turn.parts.flatMap((part) => (part.type === "tool_result" && (part.isError || part.leftOut) ? [part.callId] : []))));
     const given = new Map(mine.flatMap((turn) => turn.parts.flatMap((part) => (part.type === "tool_result" ? [[part.callId, part.sources ?? []] as const] : []))));
     for (const turn of mine) {
       for (const part of turn.parts) {

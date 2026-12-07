@@ -285,6 +285,26 @@ describe("keep as a note", () => {
     expect(note).not.toContain("Nowhere");
   });
 
+  it("names no note whose result the model never saw: left out to fit a stated window (review ai-run-limit-3, H1 as a class)", async () => {
+    const big = (n: number) => `# Big ${n}\n\n${"word ".repeat(6000)}`;
+    const vault = vaultOf({ notes: { "Projects/Big1.md": big(1), "Projects/Big2.md": big(2), "Projects/Big3.md": big(3) } });
+    const calls = [
+      { id: "c1", name: "read_note", args: { path: "Projects/Rates.md" } },
+      ...[1, 2, 3].map((n) => ({ id: `c${n + 1}`, name: "read_note", args: { path: `Projects/Big${n}.md`, maxChars: 20000 } })),
+    ];
+    const { s, fake } = await session([chat({ calls }), chat({ text: "The rate is 1,800 euros [[Rates]]." })], vault, { ...LOCAL, contextTokens: 16_384 } as typeof LOCAL);
+    expect(await s.send("What is the rate?")).toMatchObject({ kind: "limit", which: "window" });
+    // The answer came from a request that fits the window: the largest results left out, said so to the model.
+    const last = JSON.stringify(fake.sent[fake.sent.length - 1]!.body);
+    const kept = [1, 2, 3].filter((n) => last.includes(`# Big ${n}`));
+    expect(kept.length).toBeLessThan(3);
+    expect(last.split("Left out: this result no longer fits").length - 1).toBe(3 - kept.length);
+    expect(await s.captureAnswer(0)).toMatchObject({ kind: "captured" });
+    const note = [...vault.written.values()][0]!;
+    // Sources: what the model saw — never a note whose result it did not get.
+    expect(readFrontmatterPath(note, ["sources"])).toEqual([{ resource: "Projects/Rates.md", title: "Rates" }, ...kept.map((n) => ({ resource: `Projects/Big${n}.md`, title: `Big${n}` }))]);
+  });
+
   it("gives the note the vault's type for new notes, as the shell names it — and the setting's default where it names none", async () => {
     const typed = vaultOf({ noteType: "Notiz" });
     const one = await session([turn({ text: "The rate is 1,800 euros." })], typed);
