@@ -65,7 +65,11 @@ export function jitterKb(seed: number): number {
   return ((seed * 7919) % 41) * 16;
 }
 export function measureFlags(seed: number): string[] {
-  return ["--predictable", `--min-semi-space-size=${SEMI_SPACE_MB}`, `--max-semi-space-size=${SEMI_SPACE_MB}`, `--random-seed=${seed}`, `--hash-seed=${seed}`];
+  // `HEAP_V8_FLAGS` (by hand, `check_v8_flags`): V8 flags beside these, for a diagnosis — under `--predictable` Node 22
+  // marks incrementally in no steps, and a reading's least heap there follows when its marking begins
+  // (`noteBudgetVerdict.ts`).
+  const extra = (process.env.HEAP_V8_FLAGS ?? "").split(/\s+/).filter((flag) => /^--[a-z0-9-]+(=[\w.-]+)?$/.test(flag));
+  return ["--predictable", `--min-semi-space-size=${SEMI_SPACE_MB}`, `--max-semi-space-size=${SEMI_SPACE_MB}`, `--random-seed=${seed}`, `--hash-seed=${seed}`, ...extra];
 }
 
 /**

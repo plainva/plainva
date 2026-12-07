@@ -34,6 +34,10 @@ on:
         description: "With check_forms: measure each form at twice its threshold as well (printed, each seed, no verdict)"
         type: boolean
         default: false
+      check_v8_flags:
+        description: "V8 flags for every measured child of the note budget check, beside its own (e.g. --no-incremental-marking), for a diagnosis"
+        type: string
+        default: ""
       check_forms:
         description: "With a probe or for a diagnosis: only these forms of the note budget check (comma-separated), every child of their ladders traced (HEAP_TRACE); empty: all forms"
         type: string
@@ -415,6 +419,7 @@ jobs:
           FORMS: ${{ inputs.check_forms }}
           HEAP_TRACE: ${{ inputs.check_forms && '1' || '' }}
           DOUBLE: ${{ inputs.check_double && '1' || '' }}
+          HEAP_V8_FLAGS: ${{ inputs.check_v8_flags }}
         # With a probe (by hand), the comparison with main proven on main itself (scripts/perf/heapSides.ts, probeSides).
         # On the phone it writes what each reader needs more than main, and the plant beside it, for the verdict.
         run: pnpm --filter @plainva/core perf:notes -- --check --shell ${{ matrix.shell }} --group ${{ matrix.group }}/${{ matrix.groups }} ${PROBE:+--probe "$PROBE"} ${FORMS:+--forms "$FORMS"} ${DOUBLE:+--double} ${{ matrix.shell == 'phone' && format('--plant --results {0}/note-budget-results/{1}-{2}-node{3}.json', runner.temp, matrix.shell, matrix.group, inputs.check_node || matrix.node) || '' }}
