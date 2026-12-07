@@ -30,6 +30,10 @@ on:
         description: "The Node.js of the note budget check, for a table beside the CI's (the check's verdict stays on the CI's Node)"
         type: string
         default: "22"
+      check_double:
+        description: "With check_forms: measure each form at twice its threshold as well (printed, each seed, no verdict)"
+        type: boolean
+        default: false
       check_forms:
         description: "With a probe or for a diagnosis: only these forms of the note budget check (comma-separated), every child of their ladders traced (HEAP_TRACE); empty: all forms"
         type: string
@@ -124,7 +128,7 @@ jobs:
 
   tables:
     name: Table budget search
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.least_heap && !inputs.check_probe
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.least_heap && !inputs.check_probe && !inputs.check_forms
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -291,7 +295,7 @@ jobs:
 
   notes:
     name: Note budget search (${{ matrix.shell }})
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.least_heap && !inputs.check_probe
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.least_heap && !inputs.check_probe && !inputs.check_forms
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -393,5 +397,6 @@ jobs:
           PROBE: ${{ inputs.check_probe }}
           FORMS: ${{ inputs.check_forms }}
           HEAP_TRACE: ${{ inputs.check_forms && '1' || '' }}
+          DOUBLE: ${{ inputs.check_double && '1' || '' }}
         # With a probe (by hand), the comparison with main proven on main itself (scripts/perf/heapSides.ts, probeSides).
-        run: pnpm --filter @plainva/core perf:notes -- --check --shell ${{ matrix.shell }} --group ${{ matrix.group }}/${{ matrix.groups }} ${PROBE:+--probe "$PROBE"} ${FORMS:+--forms "$FORMS"}
+        run: pnpm --filter @plainva/core perf:notes -- --check --shell ${{ matrix.shell }} --group ${{ matrix.group }}/${{ matrix.groups }} ${PROBE:+--probe "$PROBE"} ${FORMS:+--forms "$FORMS"} ${DOUBLE:+--double}

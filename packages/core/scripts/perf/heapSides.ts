@@ -212,24 +212,45 @@ export function leastOnLadder(passes: (heap: number) => boolean, most: number, s
   return high;
 }
 
+/** How many steps `leastNear` walks before it halves: a few runs where the sides lie close. */
+const CLOSE_STEPS = 4;
+
 /**
  * The least heap on a ladder of `step` MB, searched from `near` (a least heap
- * found before for the same note): down while it passes, up until it does.
- * The same answer as `leastOnLadder` where the edge is sharp; two or three
- * runs where the sides lie close, as at a threshold.
+ * found before for the same note): down while it passes, up until it does —
+ * `CLOSE_STEPS` steps, then halved. The same answer as `leastOnLadder` where
+ * the edge is sharp; two or three runs where the sides lie close, as at a
+ * threshold, and a few more where one lies far from the other. Walked a step
+ * at a time, the branch's reader of `tablecols20`, 24 MB under `main`'s and
+ * half a minute a run under a tight heap, took a group of the check past its
+ * two hours (2026-12-07).
  */
 export function leastNear(passes: (heap: number) => boolean, most: number, near: number, step = FINE_STEP_MB): number {
   if (near <= 0) return leastOnLadder(passes, most, step);
+  const between = (low: number, high: number): number => {
+    while (high - low > step) {
+      const mid = Math.ceil((low + high) / 2 / step) * step;
+      if (mid >= high || mid <= low) break;
+      if (passes(mid)) high = mid;
+      else low = mid;
+    }
+    return high;
+  };
   let heap = Math.min(most, Math.ceil(near / step) * step);
   if (passes(heap)) {
-    while (heap - step >= step && passes(heap - step)) heap -= step;
-    return heap;
+    for (let down = 0; down < CLOSE_STEPS; down++) {
+      if (heap - step < step || !passes(heap - step)) return heap;
+      heap -= step;
+    }
+    return between(0, heap);
   }
-  while (heap + step <= most) {
+  for (let up = 0; up < CLOSE_STEPS; up++) {
+    if (heap + step > most) return 0;
     heap += step;
     if (passes(heap)) return heap;
   }
-  return 0;
+  if (heap >= most || !passes(most)) return 0;
+  return between(heap, most);
 }
 
 /** The least heap a side's reader reads `file` under, on a ladder of `step` MB: 0 where not even `most` MB does. */

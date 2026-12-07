@@ -595,11 +595,16 @@ function check(args: string[]): boolean {
       const half = Math.max(1, Math.floor(n / 2));
       const file = noteFile(mainSides(), `${form}-${n}`, noteOf(form, n));
       const halfFile = noteFile(mainSides(), `${form}-${half}`, noteOf(form, half));
+      // `--double` (by hand): the note at twice its threshold as well, a third point of what grows with the note
+      // (coordination, 2026-12-07: two points do not show that it does not grow). Printed, each seed with it, no verdict.
+      const doubleFile = args.includes("--double") ? noteFile(mainSides(), `${form}-${2 * n}`, noteOf(form, 2 * n)) : null;
       for (const parse of shellParses) {
         // Each side under every seed, by the median (`SEEDS`, `measureFlags` and `jitterKb` in `heapSides.ts`).
         const sides = compareSides(compared(), file, name, parse, heapMb, FINE_STEP_MB, NOISE_MB);
         const atHalf = compareSides(compared(), halfFile, name, parse, heapMb, FINE_STEP_MB, NOISE_MB);
-        needs.push(`${parse} ${sides.appMedian}/${sides.mainMedian} (more ${sides.more}), at half ${atHalf.appMedian}/${atHalf.mainMedian} (more ${atHalf.more})`);
+        const atDouble = doubleFile ? compareSides(compared(), doubleFile, name, parse, heapMb, FINE_STEP_MB, NOISE_MB) : null;
+        const seeds = (c: typeof sides) => `app ${c.app.join(",")}, main ${c.main.join(",")}`;
+        needs.push(`${parse} ${sides.appMedian}/${sides.mainMedian} (more ${sides.more}), at half ${atHalf.appMedian}/${atHalf.mainMedian} (more ${atHalf.more})` + (atDouble ? `, at double ${atDouble.appMedian}/${atDouble.mainMedian} (more ${atDouble.more}) [half ${seeds(atHalf)}; it ${seeds(sides)}; double ${seeds(atDouble)}]` : ""));
         if (!sides.noMore) more.push(`${parse} needs ${sides.appMedian} MB, main ${sides.mainMedian} and ${NOISE_MB} (app ${sides.app.join(",")}, main ${sides.main.join(",")}; at half more ${atHalf.more})`);
       }
     }

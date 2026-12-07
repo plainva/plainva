@@ -34,6 +34,16 @@ describe("the least heap on a ladder", () => {
     expect(leastNear(needs(73).passes, 128, 0)).toBe(74);
     expect(leastNear(needs(200).passes, 128, 120)).toBe(0);
   });
+
+  it("halves where the edge lies far from where it starts, and finds the same", () => {
+    expect.hasAssertions();
+    // A side far under the other: the branch's `tablecols20` needed 82 MB where main's needed 106, half a minute a run.
+    for (const [least, near] of [[30, 106], [82, 106], [17, 120], [120, 74], [127, 40]] as const) {
+      const reader = needs(least);
+      expect(leastNear(reader.passes, 128, near), `${least} from ${near}`).toBe(leastOnLadder(needs(least).passes, 128, FINE_STEP_MB));
+      expect(reader.asked.length, `${least} from ${near}`).toBeLessThanOrEqual(12);
+    }
+  });
 });
 
 describe("the comparison with main", () => {
