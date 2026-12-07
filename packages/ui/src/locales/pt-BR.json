@@ -5748,7 +5748,6 @@
     "noTags": "Ainda não há tags. Escreva #uma-tag em uma nota ou liste tags no front matter dela.",
     "bookmarks": "Favoritos",
     "noBookmarks": "Ainda não há favoritos. Abra uma nota e toque no ícone de marcador na barra dela.",
-    "bookmarkRemove": "Remover favorito",
     "recentEarlier": "Antes",
     "recentEmpty": "As notas que você abre aparecem aqui, a mais recente primeiro.",
     "toggleBookmark": "Favorito",

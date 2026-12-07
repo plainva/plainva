@@ -5748,7 +5748,6 @@
     "noTags": "Aún no hay etiquetas. Escribe #una-etiqueta en una nota o indica tags en su front matter.",
     "bookmarks": "Marcadores",
     "noBookmarks": "Aún no hay marcadores. Abre una nota y toca el icono de marcador en su barra.",
-    "bookmarkRemove": "Quitar marcador",
     "recentEarlier": "Antes",
     "recentEmpty": "Las notas que abres aparecen aquí, la más reciente primero.",
     "toggleBookmark": "Marcador",

@@ -12,6 +12,8 @@ import { vaultOps, type MobileVault } from "../services/vaultService";
 import { getSyncStatus, isFirstPullPending, subscribeSyncStatus } from "../services/syncService";
 import { loadRecentList } from "../lib/recentList";
 import { vaultFileIcon } from "../lib/vaultFileIcon";
+import { fileRowKind, useFileRowSheet, type FileRowSheetTarget } from "../lib/useFileRowSheet";
+import { useLongPress } from "../lib/useLongPress";
 import { BrowseScreen } from "./BrowseScreen";
 import { DatabasesScreen } from "./DatabasesScreen";
 import { TagsScreen } from "../TagsScreen";
@@ -95,6 +97,10 @@ export function NavigatorScreen({
   const [recent, setRecent] = useState<Array<{ path: string; title: string; rel?: string }>>([]);
   const [marks, setMarks] = useState<BookmarkEntry[]>([]);
   const targets = useBookmarkTargets(vault.adapter, marks, bump);
+  // What a bookmark chip can do on a hold: the sheet of the bookmarks list's row (useFileRowSheet), the one grammar of
+  // a vault row on the phone. A chip whose target is gone holds into a sheet of its own kind ("Remove bookmark" only).
+  const rows = useFileRowSheet({ vault, bump, onOpenNote, onOpenFolder, onOpenBase });
+  const chipHold = useLongPress<FileRowSheetTarget>((x) => rows.setSheet(x));
   const [docIcons, setDocIcons] = useState<Map<string, { icon: string; color?: string }>>(new Map());
   // An empty vault is ONE prompt, "Write your first note" (O8, T11): the
   // tabs, the search field and a listing of the managed index.md said
@@ -206,15 +212,28 @@ export function NavigatorScreen({
           <ScrollEdge axis="x" className="m-chiprow">
             {marks.map((entry) => {
               const missing = targets.get(bookmarkKey(entry)) === false;
-              return <Chip key={bookmarkKey(entry)} disabled={missing} title={entry.path} icon={entry.type === "folder" ? <Folder size={ICON.meta} /> : <Bookmark size={ICON.meta} />}
-                onClick={() => { if (!missing) (entry.type === "folder" ? onOpenFolder : onOpenNote)(entry.path); }}
-                removeLabel={t("mobile.bookmarkRemove")} onRemove={() => { void vaultOps.toggleBookmark(vault, entry.path, entry.type).catch(() => toast.error(t("sidebar.bookmarkSaveFailed"))); }}>
+              // No cross (TestFlight 5.12., maintainer 7.12., variant A): a tap opens, a hold — or a right click, the
+              // context-menu key, a screen reader's long press — opens the row's sheet, as in the bookmarks list and
+              // as the desktop's row menu; a bookmark whose target is gone gets a sheet with "Remove bookmark" alone.
+              const kind = fileRowKind(entry.path, entry.type === "folder");
+              const target = { path: entry.path, title: entry.type === "folder" ? entry.path.split("/").pop()! : noteDisplayName(entry.path) };
+              const sheetFor = { ...target, isFolder: kind === "folder", isBase: kind === "base", missing };
+              const hold = kind === "folder" ? rows.folderPress : kind === "base" ? rows.basePress : rows.press;
+              return <Chip key={bookmarkKey(entry)} disabled={missing} title={entry.path} testId="home-bookmark-chip" icon={entry.type === "folder" ? <Folder size={ICON.meta} /> : <Bookmark size={ICON.meta} />}
+                onClick={() => { if (!hold.clicked() || missing) return; (kind === "folder" ? onOpenFolder : kind === "base" ? onOpenBase : onOpenNote)(entry.path); }}
+                onPointerDown={() => { if (missing) chipHold.start(sheetFor); else hold.start(target); }}
+                onPointerUp={() => { hold.clear(); chipHold.clear(); }}
+                onPointerLeave={() => { hold.clear(); chipHold.clear(); }}
+                onPointerCancel={() => { hold.clear(); chipHold.clear(); }}
+                onContextMenu={(e) => { e.preventDefault(); rows.setSheet(sheetFor); }}>
                 {entry.type === "folder" ? entry.path.split("/").pop() : noteDisplayName(entry.path)}{missing ? ` (${t("sidebar.bookmarkMissing")})` : ""}
               </Chip>;
             })}
           </ScrollEdge>
         </>
       )}
+      {/* Outside the band: a sheet that leads on (move, history) stays when its action empties the bookmarks. */}
+      {rows.sheetLayer}
 
       {/* Only WITH a band above it (N9.1). A rule at the top of an otherwise
           empty page would divide nothing from nothing. */}

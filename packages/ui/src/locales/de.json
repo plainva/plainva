@@ -5632,7 +5632,6 @@
     "noTags": "Noch keine Tags. Schreibe #ein-tag in eine Notiz oder trage tags in ihrem Frontmatter ein.",
     "bookmarks": "Lesezeichen",
     "noBookmarks": "Noch keine Lesezeichen. Öffne eine Notiz und tippe auf das Lesezeichen-Symbol in ihrer Leiste.",
-    "bookmarkRemove": "Lesezeichen entfernen",
     "recentEarlier": "Früher",
     "recentEmpty": "Hier erscheinen die Notizen, die Du öffnest, die neueste zuerst.",
     "toggleBookmark": "Lesezeichen",

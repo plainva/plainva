@@ -5748,7 +5748,6 @@
     "noTags": "Aucun tag pour l’instant. Écrivez #une-etiquette dans une note, ou listez tags dans son front matter.",
     "bookmarks": "Signets",
     "noBookmarks": "Aucun signet pour l’instant. Ouvrez une note et touchez l’icône de signet dans sa barre.",
-    "bookmarkRemove": "Retirer le signet",
     "recentEarlier": "Plus tôt",
     "recentEmpty": "Les notes que vous ouvrez apparaissent ici, la plus récente en premier.",
     "toggleBookmark": "Signet",

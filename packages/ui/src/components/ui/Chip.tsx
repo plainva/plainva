@@ -30,6 +30,11 @@ export interface ChipProps {
   onPointerUp?: () => void;
   onPointerLeave?: () => void;
   onPointerCancel?: () => void;
+  /**
+   * The other options of a chip that acts, for a mouse's right click, the keyboard's context-menu key and a screen
+   * reader's long press — the hold gesture's twin, so a chip whose remove cross gave way to a sheet loses no way in.
+   */
+  onContextMenu?: (event: MouseEvent<HTMLButtonElement>) => void;
   /** Shows the removal cross; the label stays a plain span (see ChipField). */
   onRemove?: () => void;
   removeLabel?: string;
@@ -79,6 +84,7 @@ export function Chip({
   onPointerUp,
   onPointerLeave,
   onPointerCancel,
+  onContextMenu,
   onRemove,
   removeLabel,
   size = "md",
@@ -120,7 +126,7 @@ export function Chip({
     <span className={cls} style={style} title={title} data-testid={testId}>
       <button type="button" className="pv-chip-open" aria-disabled={disabled} aria-pressed={selected}
         onClick={(e) => { if (!disabled) onClick(e); }} onPointerDown={onPointerDown} onPointerUp={onPointerUp}
-        onPointerLeave={onPointerLeave} onPointerCancel={onPointerCancel}>{glyph}{label}</button>
+        onPointerLeave={onPointerLeave} onPointerCancel={onPointerCancel} onContextMenu={onContextMenu}>{glyph}{label}</button>
       {remove}
     </span>
   );
@@ -141,6 +147,7 @@ export function Chip({
         onPointerUp={onPointerUp}
         onPointerLeave={onPointerLeave}
         onPointerCancel={onPointerCancel}
+        onContextMenu={onContextMenu}
       >
         {glyph}
         {label}

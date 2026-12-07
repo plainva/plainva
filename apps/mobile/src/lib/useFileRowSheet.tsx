@@ -39,6 +39,11 @@ export interface FileRowSheetTarget {
   isBase?: boolean;
   /** An attachment (picture, PDF, ...): opened by the list's own handler. */
   attachment?: { isImage: boolean };
+  /**
+   * A bookmark whose target is gone: nothing can be opened or done to it but leaving the list, so the sheet offers
+   * only "Remove bookmark" — otherwise a dead bookmark could not be got rid of where it stands (Home's chips).
+   */
+  missing?: boolean;
 }
 
 export function fileRowKind(path: string, isFolder = false): FileRowKind {
@@ -252,7 +257,10 @@ export function useFileRowSheet({
       });
     }
     if (kind === "base") {
+      // A bookmarked database leaves the bookmarks the way a note does (Home's chips, 2026-12-07).
+      const baseKey = bookmarkKey({ type: "file", path: target.path });
       return fileRowActions(t, {
+        ...(bookmarked.has(baseKey) ? { bookmarked: true, bookmark: () => bookmarkNote(target) } : {}),
         versionHistory: closeThen(() => setHistory({ path: target.path, title: target.title })),
         copyLink: closeThen(() => void copyPhoneNoteLink(target.path)),
         removeFromList: removeFromList && (() => removeFromList(target)),
@@ -297,7 +305,7 @@ export function useFileRowSheet({
                 does rather than what this row does — and because it used to be
                 the gesture itself, with no name anywhere (S22). A list that
                 cannot select several (Recent, Bookmarks) does not offer it. */}
-            {onSelectMany && (
+            {onSelectMany && !sheet.missing && (
               <button
                 className="m-row"
                 data-testid="sheet-select-many"
@@ -311,8 +319,9 @@ export function useFileRowSheet({
                 <span>{t("mobile.selectMany", { defaultValue: "Mehrere auswählen" })}</span>
               </button>
             )}
-            <button
+            {!sheet.missing && <button
               className="m-row"
+              data-testid="sheet-open"
               onClick={() => {
                 const s = sheet;
                 setSheet(null);
@@ -324,12 +333,14 @@ export function useFileRowSheet({
             >
               {sheet.isBase || sheet.attachment ? <Database size={ICON.head} /> : sheet.isFolder ? <Folder size={ICON.head} /> : <FileText size={ICON.head} />}
               <span>{t("mobile.sheetOpen")}</span>
-            </button>
+            </button>}
             {/* The row's actions, from the ONE list both shells read (Design-
                 Runde E2): the same entries, words and order as the desktop's
                 context menu and the swipe on this row. The delete sits last,
                 behind its hairline, because the list says so. */}
-            {rowActionsFor(sheet, sheet.isFolder ? "folder" : sheet.isBase || sheet.attachment ? "base" : "note", sheetIndex).map((a, i, all) => (
+            {(sheet.missing
+              ? pickRowActions(rowActionsFor(sheet, sheet.isFolder ? "folder" : sheet.isBase ? "base" : "note"), ["bookmark"])
+              : rowActionsFor(sheet, sheet.isFolder ? "folder" : sheet.isBase || sheet.attachment ? "base" : "note", sheetIndex)).map((a, i, all) => (
               <button
                 key={a.id}
                 className={a.danger ? "m-row m-danger" : "m-row"}

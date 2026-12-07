@@ -5864,7 +5864,6 @@
     "noTags": "Nie ma jeszcze tagów. Wpisz #jakis-tag w notatce albo dodaj tags w jej front matter.",
     "bookmarks": "Zakładki",
     "noBookmarks": "Nie ma jeszcze zakładek. Otwórz notatkę i dotknij ikony zakładki na jej pasku.",
-    "bookmarkRemove": "Usuń zakładkę",
     "recentEarlier": "Wcześniej",
     "recentEmpty": "Tu pojawiają się otwierane notatki, najnowsze na górze.",
     "toggleBookmark": "Zakładka",

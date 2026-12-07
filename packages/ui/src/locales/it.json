@@ -5748,7 +5748,6 @@
     "noTags": "Ancora nessun tag. Scrivi #un-tag in una nota oppure elenca tags nel suo front matter.",
     "bookmarks": "Segnalibri",
     "noBookmarks": "Ancora nessun segnalibro. Apri una nota e tocca l’icona del segnalibro nella sua barra.",
-    "bookmarkRemove": "Rimuovi segnalibro",
     "recentEarlier": "Prima",
     "recentEmpty": "Le note che apri compaiono qui, la più recente per prima.",
     "toggleBookmark": "Segnalibro",

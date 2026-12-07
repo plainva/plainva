@@ -5516,7 +5516,6 @@
     "noTags": "まだタグがありません。ノートに #タグ と書くか、フロントマターの tags に列挙します。",
     "bookmarks": "ブックマーク",
     "noBookmarks": "まだブックマークがありません。ノートを開き、バーのブックマークアイコンをタップします。",
-    "bookmarkRemove": "ブックマークを削除",
     "recentEarlier": "それ以前",
     "recentEmpty": "開いたノートがここに新しい順に表示されます。",
     "toggleBookmark": "ブックマーク",

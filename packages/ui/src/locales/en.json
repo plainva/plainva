@@ -5632,7 +5632,6 @@
     "noTags": "No tags yet. Write #a-tag in a note, or list tags in its front matter.",
     "bookmarks": "Bookmarks",
     "noBookmarks": "No bookmarks yet. Open a note and tap the bookmark icon in its bar.",
-    "bookmarkRemove": "Remove bookmark",
     "recentEarlier": "Earlier",
     "recentEmpty": "Notes you open show up here, newest first.",
     "toggleBookmark": "Bookmark",
