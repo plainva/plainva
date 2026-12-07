@@ -1024,7 +1024,7 @@ rows passed, four did not. Nothing bounds the memory of a whole note; that is a 
 own. Read as written, 12 000 such rows take 0.3 s and about 120 MB of resident memory at
 the peak.
 
-A long paragraph is linear in its lines since the app patches micromark (`patches/micromark@4.0.3.patch`,
+A long paragraph is linear in its lines since the app patches micromark (`patches/micromark@4.0.3-r2.patch`,
 `Dependency_Updates.md`): its text initializer (`resolveAllText`, 4.0.3 as 4.0.2) merged adjacent `data`
 events with one `splice` each on the paragraph's whole event list, quadratic in the lines of one
 paragraph — it shows past some 20 000 lines: 40 000 table rows read as written took 19.6 s (93 % in that
@@ -1039,6 +1039,33 @@ three; the original merge run as the test's oracle):
 | the same, 20 000 lines | 806 ms | 318 ms |
 | the same, 40 000 lines | 13 557 ms | 660 ms |
 | merge of 100 000 runs of data events | 8 506 ms | 91 ms |
+
+The same patch takes two more quadratic costs out of micromark's document initializer
+(`lib/initialize/document.js`, `Dependency_Updates.md`): where a line closes containers, 4.0.3 moved
+their exits back with an `EditMap` that copied the document's whole event list each time, and for
+every lazy line it searched the flow's events back to the paragraph's start. The patch moves the exits
+in place and looks first where the last lazy line's open token was; every event comes out the same
+(`micromark-text-patch.test.ts`, against the original kept as `document.original.js`). Measured
+2026-12-07 on this machine (Node 24.17, `lib/`, the median of five runs, each in a process of its own;
+the most resident memory of that process):
+
+| form | extensions | before | after |
+|---|---|---:|---:|
+| 8 000 callouts (`> [!note] Title n` and one line) | GFM | 10 528 ms, 549 MB | 625 ms, 404 MB |
+| 2 000 callouts, the same | GFM | 703 ms, 261 MB | 204 ms, 211 MB |
+| a list of 10 000 items, nested up to six levels | GFM | 2 278 ms, 399 MB | 384 ms, 320 MB |
+| a quote, then 40 000 lazy lines of one paragraph | GFM | 23 098 ms, 337 MB | 527 ms, 302 MB |
+| a journal of 2 000 days (headings, timed items, tasks, a callout every third day) | GFM | 3 530 ms, 431 MB | 528 ms, 359 MB |
+| a flat list of 20 000 items | GFM | 583 ms, 474 MB | 583 ms, 474 MB |
+| a quote of 20 000 lines | GFM | 394 ms, 312 MB | 395 ms, 319 MB |
+| a pasted mail thread, 85 messages (46 KB, some 190 lazy lines) | GFM | 61.5 ms, 87 MB | 63.6 ms, 88 MB |
+
+Generated ordinary notes of 1 to 200 KB (frontmatter, headings, lists, tasks, quotes, code, tables,
+footnotes; 30 a size, the app's extensions) take as long or less: the median per size is 0.79 to 1.00
+of before. What stays as costly as before lies in other code of micromark: one line of 100 000 `>`
+(30 s), 3 000 lines each quoting a level deeper (31 s, 7.7 GB), a quote of 20 000 setext headings
+ended by a lazy line (55 s), a list nested 3 000 levels deep (over two minutes); no note we know has
+such a form.
 
 Lists are in the same class as tables for memory (20 000 list items with a link: 409 MB at the peak),
 with no budget of their own.

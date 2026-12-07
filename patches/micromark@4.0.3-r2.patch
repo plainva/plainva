@@ -643,7 +643,7 @@ index af0ff9f50e4f912acde9c93b610413e2c1419254..4b2136b10e7d8c98c24adbd4fb490f5a
    }
  }
 diff --git a/lib/initialize/document.js b/lib/initialize/document.js
-index 0089c9108e77c2d00e711a899ff6c8575deecf52..03b13b5e1f6e9a5a9b5fef76faad01e420e7f4d9 100644
+index 0089c9108e77c2d00e711a899ff6c8575deecf52..bdde62edd1492ec4cd3ae3f9baa4bc035958142d 100644
 --- a/lib/initialize/document.js
 +++ b/lib/initialize/document.js
 @@ -19,7 +19,6 @@
@@ -722,7 +722,9 @@ index 0089c9108e77c2d00e711a899ff6c8575deecf52..03b13b5e1f6e9a5a9b5fef76faad01e4
 @@ -368,3 +373,47 @@ function tokenizeContainer(effects, ok, nok) {
  
    return factorySpace(effects, effects.attempt(this.parser.constructs.document, ok, nok), "linePrefix", this.parser.constructs.disable.null.includes('codeIndented') ? undefined : 4);
- }
+-}
+\ No newline at end of file
++}
 +
 +/**
 + * Moves the exits at the end of `events`, from `from` on, back to `at`, in
@@ -767,6 +769,7 @@ index 0089c9108e77c2d00e711a899ff6c8575deecf52..03b13b5e1f6e9a5a9b5fef76faad01e4
 +function opensAcross(token, offset) {
 +  return token.start.offset < offset && (!token.end || token.end.offset > offset);
 +}
+\ No newline at end of file
 diff --git a/lib/initialize/document.original.js b/lib/initialize/document.original.js
 new file mode 100644
 index 0000000000000000000000000000000000000000..0089c9108e77c2d00e711a899ff6c8575deecf52
