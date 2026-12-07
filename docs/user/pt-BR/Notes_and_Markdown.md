@@ -246,7 +246,7 @@ Um item de lista só é recolhido após concluir um toque ou clique no marcador.
 
 ## Barras de seleção visíveis
 
-No desktop, a barra de formatação acompanha a seleção durante a rolagem e mantém uma margem das bordas; quando falta espaço, muda para o outro lado da seleção ou distribui os botões em mais linhas. No celular nada flutua sobre uma seleção, porque ali aparece o menu do próprio sistema: ao escrever, **Código inline**, **Destaque** e **Link** entram na barra de edição enquanto houver texto selecionado; ao ler, **Copiar**, **Selecionar tudo** e as ações disponíveis de edição, comentários e IA ficam em uma barra na borda inferior da tela, que passa para uma segunda linha quando nem tudo cabe em uma e, em telas estreitas, mostra seus símbolos quando duas linhas não bastam.
+No desktop, a barra de formatação acompanha a seleção durante a rolagem e mantém uma margem das bordas; quando falta espaço, muda para o outro lado da seleção ou distribui os botões em mais linhas. No celular nada flutua sobre uma seleção, porque ali aparece o menu do próprio sistema: ao escrever, **Código inline**, **Destaque** e **Link** entram na barra de edição enquanto houver texto selecionado; ao ler, **Copiar**, **Selecionar tudo** e as ações disponíveis de edição, comentários e IA ficam em uma barra na borda inferior da tela, cada uma como seu símbolo com uma palavra curta embaixo.
 
 ## Completar propriedades
 

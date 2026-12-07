@@ -5101,8 +5101,10 @@ textarea {
    selected (GitHub issue 118, Fassung A): the shape and place of the tab
    capsule, over the note's column only (the column's edges come from
    ReaderSelectionDock), so nothing of Plainva floats over a selection, where
-   the system's own menu stands. The buttons wrap onto a second row; where two
-   rows of words are not enough they show their symbols (`data-compact`).
+   the system's own menu stands. One row, each action its symbol with a short
+   word below, like the tab bar (form 3, chosen 07.12.): the same form in
+   every language and at every width; a word too long for its share is cut
+   with an ellipsis, its full name stays with assistive technology.
    The pencil steps aside meanwhile, out of sight and out of reach of
    keyboard and screen reader alike; "Edit" is in the bar. */
 .m-read-dock {
@@ -5111,10 +5113,10 @@ textarea {
   right: calc(var(--m-read-dock-right) + var(--m-bar-inset));
   bottom: calc(var(--m-bar-inset) + env(safe-area-inset-bottom));
   z-index: var(--z-m-bar);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: center;
   overflow: visible;
-  padding: var(--space-2);
+  padding: var(--space-1);
   border-radius: var(--radius-xl);
   /* Opaque, unlike the tab capsule's glass: these are words to read, and the
      note's text under them must not show through. */
@@ -5122,9 +5124,25 @@ textarea {
   border: 1px solid var(--border-color-light);
   box-shadow: var(--shadow-2);
 }
-.m-read-dock .m-selverb { flex: 0 0 auto; white-space: nowrap; }
-.m-read-dock[data-compact] .m-selverb { width: var(--touch-sm); padding: 0; justify-content: center; }
-.m-read-dock[data-compact] .m-selverb > span { display: none; }
+.m-read-dock .m-selverb {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+  height: auto;
+  min-height: var(--touch-md);
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1) 0;
+}
+.m-read-dock .m-selverb > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.2;
+}
 .m-page--note:has(.m-read-dock) .m-note-pencil {
   visibility: hidden;
 }

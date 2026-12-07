@@ -295,23 +295,53 @@ export function EditorHost({
   useLayoutEffect(() => {
     containerRef.current?.style.setProperty("--m-read-dock-h", `${Math.round(selectionDockHeight)}px`);
   }, [selectionDockHeight]);
+  // Whether a finger or the mouse is down: while a selection is dragged the
+  // engine scrolls at the edge of the view on its own, and the note does not
+  // scroll on top of it (review of 07.12., F2: twice the engine's speed).
+  const pointerHeldRef = useRef(false);
+  useEffect(() => {
+    const down = () => { pointerHeldRef.current = true; };
+    const up = () => { pointerHeldRef.current = false; };
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("pointerup", up, true);
+    document.addEventListener("pointercancel", up, true);
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("pointerup", up, true);
+      document.removeEventListener("pointercancel", up, true);
+    };
+  }, []);
   // A selection never lies under the bar (review of 07.12., H1): when its end
   // would, the note scrolls it above the bar — the room below the last line
-  // is kept free for that while the bar stands.
-  useEffect(() => {
+  // is kept free for that while the bar stands. Measured before the frame is
+  // painted, so the end is never shown cut off for a frame (F10).
+  useLayoutEffect(() => {
     if (!selectionDockShown || selectionDockHeight <= 0) return;
-    const frame = requestAnimationFrame(() => {
+    const keepAbove = () => {
       const bar = selectionDockRef.current, scroller = sessionRef.current?.view.scrollDOM;
       const selection = window.getSelection();
       if (!bar || !scroller || !selection || selection.rangeCount === 0 || selection.isCollapsed) return;
       const rects = selection.getRangeAt(0).getClientRects();
       const end = rects.length ? rects[rects.length - 1] : selection.getRangeAt(0).getBoundingClientRect();
-      const barBox = bar.getBoundingClientRect(), limit = barBox.top - 8;
-      // Only an end that is in view under the bar: one far below the view
-      // (Select all) is not pulled up to the top of the screen.
-      if (end.bottom > limit && end.top < barBox.bottom) scroller.scrollTop += end.bottom - limit;
-    });
-    return () => cancelAnimationFrame(frame);
+      const limit = bar.getBoundingClientRect().top - 8;
+      // Everything still on screen below that line counts as under the bar,
+      // the partly shown last line too (F1); only an end beyond the screen
+      // (Select all) is not pulled up to the top.
+      if (end.bottom > limit && end.top < window.innerHeight) scroller.scrollTop += end.bottom - limit;
+    };
+    // While the selection is being dragged, once, when it is let go.
+    if (pointerHeldRef.current) {
+      let frame = 0;
+      const released = () => { frame = requestAnimationFrame(keepAbove); };
+      document.addEventListener("pointerup", released, { once: true });
+      document.addEventListener("pointercancel", released, { once: true });
+      return () => {
+        document.removeEventListener("pointerup", released);
+        document.removeEventListener("pointercancel", released);
+        cancelAnimationFrame(frame);
+      };
+    }
+    keepAbove();
   }, [selectionDockShown, selectionDockHeight, selectionRange, drawnSelection]);
   const [bases, setBases] = useState<{ path: string; title: string }[]>([]);
   const [colorPick, setColorPick] = useState(false);
@@ -1531,7 +1561,12 @@ export function EditorHost({
           Over a selection nothing of Plainva floats on the phone (GitHub issue
           118, Fassung A of 03.12.): the system's own menu stands there, and
           below it the last lines. The reader's actions dock at the bottom, in
-          the place and shape of the tab bar, while something is selected. */}
+          the place and shape of the tab bar, while something is selected.
+          The word under each symbol has a key of its own (editor.selectionWord*),
+          so a shorter word for this bar can be set per language without touching
+          the full word, which the button keeps as its accessible name (short
+          words approved 07.12.2026; equal slots, a word that does not fit is
+          cut with an ellipsis). */}
       {!editable && readBarShown && readSelectionVerbs({
         canCopy: true,
         canComment: canComment === true && sourceSelection,
@@ -1540,7 +1575,7 @@ export function EditorHost({
         canEdit: !!onEditAt && sourceSelection,
         hasAi: !!onAskAi && sourceSelection,
       }).length > 0 && (
-        <AreaBoundary area="editor:readSelectionBar" size="quiet"><ReaderSelectionDock aria-label={t("contextMenu.label")} ref={selectionDockRef} onHeight={setSelectionDockHeight}>
+        <AreaBoundary area="editor:readSelectionBar" size="quiet"><ReaderSelectionDock aria-label={t("editor.selectionActions")} ref={selectionDockRef} onHeight={setSelectionDockHeight}>
           <button
             type="button"
             className="pv-iconbtn m-selverb"
@@ -1584,7 +1619,7 @@ export function EditorHost({
             }}
           >
             <TextSelect size={ICON.ui} />
-            <span>{t("shortcuts.selectAll")}</span>
+            <span>{t("editor.selectionWordSelectAll")}</span>
           </button>
           {sourceSelection && canComment && onCommentAnchorRequest && (
             <button
@@ -1601,7 +1636,7 @@ export function EditorHost({
               }}
             >
               <MessageSquarePlus size={ICON.ui} />
-              <span>{t("comments.comment")}</span>
+              <span>{t("editor.selectionWordComment")}</span>
             </button>
           )}
           {sourceSelection && onEditAt && (
@@ -1619,7 +1654,7 @@ export function EditorHost({
               }}
             >
               <Pencil size={ICON.ui} />
-              <span>{t("common.edit")}</span>
+              <span>{t("editor.selectionWordEdit")}</span>
             </button>
           )}
           {sourceSelection && canComment && onPassageSuggest && (
@@ -1635,7 +1670,7 @@ export function EditorHost({
               }}
             >
               <PenLine size={ICON.ui} />
-              <span>{t("comments.suggestMode")}</span>
+              <span>{t("editor.selectionWordSuggest")}</span>
             </button>
           )}
           {sourceSelection && onAskAi && (
@@ -1658,7 +1693,7 @@ export function EditorHost({
         </ReaderSelectionDock></AreaBoundary>
       )}
       {textAiDockShown && (
-        <AreaBoundary area="editor:textSelectionBar" size="quiet"><ReaderSelectionDock aria-label={t("contextMenu.label")} data-testid="text-selection-bar" ref={selectionDockRef} onHeight={setSelectionDockHeight}>
+        <AreaBoundary area="editor:textSelectionBar" size="quiet"><ReaderSelectionDock aria-label={t("editor.selectionActions")} data-testid="text-selection-bar" ref={selectionDockRef} onHeight={setSelectionDockHeight}>
           <button
             type="button"
             className="pv-iconbtn m-selverb"
