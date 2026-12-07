@@ -151,11 +151,20 @@ export interface Run {
 
 /** One side's reader of `file` under `heap` MB, in a process of its own. */
 export function runSide(sides: Sides, side: Side, file: string, heap: number, shell: string, reader: string, timeout = 300_000, seed = SEEDS[0]): Run {
+  const started = performance.now();
   const run = spawnSync(process.execPath, [`--max-old-space-size=${heap}`, ...measureFlags(seed), sides.bundles[side], file, side, shell, reader], { encoding: "utf8", timeout, env: { ...process.env, HEAP_JITTER_KB: String(jitterKb(seed)), ...(sides.env?.[side] ?? {}) } });
   const out = /^ok (\d+)/m.exec(run.stdout ?? "");
-  if (run.status === 0 && out) return { ok: true, why: "", ms: Number(out[1]) };
   const late = run.status === null && (run.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
-  return { ok: false, ms: 0, why: /heap out of memory|Allocation failed/i.test(run.stderr ?? "") ? "out of memory" : late ? "over its time" : `exit ${run.status}` };
+  const result: Run = run.status === 0 && out
+    ? { ok: true, why: "", ms: Number(out[1]) }
+    : { ok: false, ms: 0, why: /heap out of memory|Allocation failed/i.test(run.stderr ?? "") ? "out of memory" : late ? "over its time" : `exit ${run.status}` };
+  // `HEAP_TRACE=1`: every child of the ladder, for a diagnosis (which side under which heap failed how, and how long
+  // it took): on stderr, beside the check's own lines.
+  if (process.env.HEAP_TRACE) {
+    const last = (run.stderr ?? "").split("\n").map((line) => line.trim()).filter(Boolean).filter((line) => /fatal|error|failed|limit|mark-compact|scavenge/i.test(line)).slice(-2).join(" | ").slice(0, 300);
+    console.error(`trace    ${path.basename(file)} ${reader} ${side} ${heap} MB seed ${seed}: ${result.ok ? `ok ${result.ms} ms` : `FAIL ${result.why}`} after ${Math.round(performance.now() - started)} ms${last ? `; ${last}` : ""}`);
+  }
+  return result;
 }
 
 /** The ladder's resolution around the edge, in MB: the diagnosis's (`least-heap-ab.ts`). */

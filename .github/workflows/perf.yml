@@ -30,6 +30,10 @@ on:
         description: "The Node.js of the note budget check, for a table beside the CI's (the check's verdict stays on the CI's Node)"
         type: string
         default: "22"
+      check_forms:
+        description: "With a probe or for a diagnosis: only these forms of the note budget check (comma-separated), every child of their ladders traced (HEAP_TRACE); empty: all forms"
+        type: string
+        default: ""
   # Daily on main: the searches for tables and notes the budgets miss run
   # there (and by hand), through, without a push cancelling them (`tables`,
   # `notes` below); a push runs the two gates and, where it changes what the
@@ -387,5 +391,7 @@ jobs:
       - name: The shell's forms at and over the note's budget
         env:
           PROBE: ${{ inputs.check_probe }}
+          FORMS: ${{ inputs.check_forms }}
+          HEAP_TRACE: ${{ inputs.check_forms && '1' || '' }}
         # With a probe (by hand), the comparison with main proven on main itself (scripts/perf/heapSides.ts, probeSides).
-        run: pnpm --filter @plainva/core perf:notes -- --check --shell ${{ matrix.shell }} --group ${{ matrix.group }}/${{ matrix.groups }} ${PROBE:+--probe "$PROBE"}
+        run: pnpm --filter @plainva/core perf:notes -- --check --shell ${{ matrix.shell }} --group ${{ matrix.group }}/${{ matrix.groups }} ${PROBE:+--probe "$PROBE"} ${FORMS:+--forms "$FORMS"}
