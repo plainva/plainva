@@ -1,8 +1,9 @@
 import { Decoration, ViewPlugin, EditorView, ViewUpdate, DecorationSet, WidgetType } from "@codemirror/view";
-import { Range, StateField, EditorState, Extension, EditorSelection, Facet, type ChangeDesc } from "@codemirror/state";
+import { Range, StateField, EditorState, Extension, EditorSelection, Facet, type Text } from "@codemirror/state";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { parseCalloutMarker, calloutColorKey, calloutColor, calloutIconPath, calloutLineClass } from "./callouts";
 import { parseMarkdownTable, serializeTable, setCell, type TableModel, type TableAlign } from "./tableModel";
+import { findCellLines } from "./tableCellCarry";
 import { editTextToTableCell, fitFieldHeight, tableCellToEditText } from "../lib/growingField";
 import { renderInlineMarkdown, type InlineLinkHandlers } from "../lib/inlineMarkdown";
 import { formatRelativeDate, DATE_TOKEN_RE } from "../services/dynamicDate";
@@ -420,13 +421,17 @@ const openCellFields = new WeakMap<HTMLElement, () => void>();
 
 /**
  * The update CodeMirror is applying right now, per view: a table drawn anew
- * gives up its field while the update runs, and that update's changes say
- * where the table went. Plugins see an update before its DOM does.
+ * gives up its field while the update runs, and the text before that update
+ * is where the field's cell was. Plugins see an update before its DOM does.
+ * The generation counts the plugin's lives: `setState` (another note given to
+ * the editor, no update) builds the view's plugins anew.
  */
-const currentUpdate = new WeakMap<EditorView, { changes: ChangeDesc; state: EditorState }>();
-const currentUpdateTracker = ViewPlugin.define(() => ({
-  update(update: ViewUpdate) { currentUpdate.set(update.view, { changes: update.changes, state: update.state }); },
-}));
+const currentUpdate = new WeakMap<EditorView, { before: Text; state: EditorState }>();
+const generations = new WeakMap<EditorView, number>();
+const currentUpdateTracker = ViewPlugin.define((view) => {
+  generations.set(view, (generations.get(view) ?? 0) + 1);
+  return { update(update: ViewUpdate) { currentUpdate.set(update.view, { before: update.startState.doc, state: update.state }); } };
+});
 
 /** What an open cell field holds when its table is drawn anew. */
 interface CarriedCell {
@@ -434,8 +439,12 @@ interface CarriedCell {
   start: number;
   end: number;
   direction: "forward" | "backward" | "none";
-  /** The field holds something other than the cell did when it was opened. */
-  typed: boolean;
+  /**
+   * The cell's raw value when its field was opened — kept across every time
+   * the field is carried over. What was typed, and whether the cell changed
+   * elsewhere, are both measured against it (review of 07.12., rules 1 and 2).
+   */
+  opening: string;
 }
 
 /** A cell field opened in a drawn table, and its way out. */
@@ -453,55 +462,78 @@ export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "writ
 /**
  * A cell field whose table is drawn anew while it is open — the same note
  * changed from outside, a comment frame came or went (issue 118 follow-up
- * `zelle-neuzeichnen`, 07.12.2026). Until then the field went with the table,
- * and what was typed went with it, silently.
+ * `zelle-neuzeichnen`, 07.12.2026; rebuilt after the review of 07.12.). Until
+ * then the field went with the table, and what was typed went with it,
+ * silently.
  *
  * The one place that decides what happens instead, once the update is done:
- *  - the same cell of the table drawn now opens again with what was typed, the
- *    caret and the selection where they were: the editing goes on, and the
- *    cell is written on Enter or when it is left, as always. Was this very
- *    cell changed elsewhere meanwhile, the field still holds the person's
- *    text, over the new value: Enter writes it on purpose, Escape keeps what
- *    came from elsewhere;
- *  - where the new field does not get the focus (a platform that opens no
- *    keyboard without a touch), what was typed is written into the cell and
- *    the field closes — only if the cell still holds what it held when it was
- *    opened, so a cell changed elsewhere is never overwritten;
- *  - otherwise, and where the cell or the table is gone, nothing is written
- *    and the person is told what was typed.
- * The table is found again through the update's changes, never at the old
- * positions. When the editor was given another document meanwhile (a note
- * switched with `setState`, no update), nothing happens at all.
+ *  - The cell is found again by proof, never by its row and column index
+ *    (`findCellLines`, tableCellCarry.ts): the text before the update is
+ *    aligned with the text now, whatever came in between — the smallest
+ *    change, several updates in one tick, or the whole text replaced.
+ *  - What was typed is what differs from the cell's value when the field was
+ *    opened. A field with nothing typed never writes: it opens again on the
+ *    cell's value now, as if just opened, or closes.
+ *  - A field with something typed opens again in the same cell with it, the
+ *    caret and the selection where they were; the cell is written on Enter or
+ *    when it is left, as always. Was this very cell changed elsewhere (against
+ *    its value when opened), the field still holds the person's text, over the
+ *    new value, and says so: Enter writes it on purpose, Escape keeps what came
+ *    from elsewhere.
+ *  - Where the new field does not get the focus (a platform that opens no
+ *    keyboard without a touch), what was typed is written into the proven
+ *    cell and the field closes — only if the cell still holds its value from
+ *    the opening, so a cell changed elsewhere is never overwritten.
+ *  - Where the cell is not proven (gone, moved, not certain), nothing is
+ *    written and the person is told what was typed.
+ * When the editor was given another document meanwhile (a note switched with
+ * `setState`), nothing happens at all.
  */
-function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", rowIndex: number, colIndex: number, original: string, carried: CarriedCell) {
+function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", rowIndex: number, colIndex: number, carried: CarriedCell) {
   const update = currentUpdate.get(view);
   if (!update || update.state !== view.state) return;
-  const at = update.changes.mapPos(oldFrom, 1);
+  const before = update.before;
+  const generation = generations.get(view);
+  const typed = carried.text !== tableCellToEditText(carried.opening);
+  const headLine = before.lineAt(oldFrom).number - 1;
+  const at = { table: headLine, row: kind === "header" ? headLine : headLine + 2 + rowIndex };
   queueMicrotask(() => {
-    if (view.state !== update.state || !view.dom.isConnected) return;
+    // Every update since — one or several — is in the text now.
+    if (generations.get(view) !== generation || !view.dom.isConnected) return;
     const state = view.state;
-    const table = tableStartingAt(state, at);
+    const lines = findCellLines(before.toJSON(), state.doc.toJSON(), at);
+    const table = lines ? tableStartingAt(state, state.doc.line(lines.table + 1).from) : null;
     const model = table ? parseMarkdownTable(state.sliceDoc(table.from, table.to)) : null;
-    const current = model ? (kind === "header" ? model.headers[colIndex] : model.rows[rowIndex]?.[colIndex]) : undefined;
+    const row = lines ? lines.row - lines.table - 2 : -1;
+    const current = model && lines ? (kind === "header" ? model.headers[colIndex] : model.rows[row]?.[colIndex]) : undefined;
     if (!table || !model || current === undefined) {
-      if (carried.typed) tellCarryOver("gone", carried.text);
+      if (typed) tellCarryOver("gone", carried.text);
       return;
     }
-    const changedElsewhere = current !== original;
+    const changedElsewhere = current !== carried.opening;
     let wrap: HTMLElement | null = null;
     for (const candidate of view.contentDOM.querySelectorAll<HTMLElement>(".cm-md-table-wrap")) {
       if (tableOpeners.get(candidate)?.from === table.from) { wrap = candidate; break; }
     }
-    const opened = wrap ? tableOpeners.get(wrap)?.open(kind, rowIndex, colIndex, carried) : undefined;
+    // Nothing typed: the field opens on the cell as it is now, a new opening.
+    const fresh = tableCellToEditText(current);
+    const again: CarriedCell = typed ? carried : {
+      ...carried,
+      text: fresh,
+      start: Math.min(carried.start, fresh.length),
+      end: Math.min(carried.end, fresh.length),
+      opening: current,
+    };
+    const opened = wrap ? tableOpeners.get(wrap)?.open(kind, row, colIndex, again) : undefined;
     if (opened && opened.input.ownerDocument.activeElement === opened.input) {
-      tellCarryOver(changedElsewhere && carried.typed ? "reopened-changed-elsewhere" : "reopened", carried.text);
+      tellCarryOver(typed && changedElsewhere ? "reopened-changed-elsewhere" : "reopened", carried.text);
       return;
     }
     // The field could not have the focus back: it is not left standing.
     opened?.finish(false);
-    if (!carried.typed) return;
+    if (!typed) return;
     if (changedElsewhere) { tellCarryOver("kept-elsewhere", carried.text); return; }
-    replaceTableRange(view, table.from, table.to, setCell(model, kind, rowIndex, colIndex, editTextToTableCell(carried.text)));
+    replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)));
     tellCarryOver("written", carried.text);
   });
 }
@@ -511,9 +543,11 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
  * way it went, never the text (a phone's internal build shows there whether
  * the field opened again or had to be written) — and to the person where the
  * cell came from elsewhere or what was typed could not be put in (texts
- * approved 07.12., mockup Tabellenzelle_Fremdaenderung_2026-12-07).
+ * approved 07.12., mockup Tabellenzelle_Fremdaenderung_2026-12-07: all three
+ * notices with the info symbol). "Copy" closes the notice only once the text
+ * is copied; otherwise the notice stays, and its text can be selected.
  */
-function tellCarryOver(outcome: CarryOverOutcome, text: string) {
+export function tellCarryOver(outcome: CarryOverOutcome, text: string) {
   logDiagnostic("editor", `table cell carried over: ${outcome}`);
   if (outcome === "reopened-changed-elsewhere") {
     toast.info(i18n.t("editor.tableCellChangedKept"));
@@ -522,8 +556,15 @@ function tellCarryOver(outcome: CarryOverOutcome, text: string) {
   if (outcome !== "kept-elsewhere" && outcome !== "gone") return;
   const copy = {
     label: i18n.t("contextMenu.copy"),
-    run: () => {
-      navigator.clipboard?.writeText(text).catch(() => toast.error(i18n.t("contextMenu.copyFailed")));
+    run: async () => {
+      try {
+        if (!navigator.clipboard) throw new Error("no clipboard");
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        toast.error(i18n.t("contextMenu.copyFailed"));
+        return false;
+      }
     },
   };
   toast.heldText(i18n.t(outcome === "gone" ? "editor.tableCellGoneNotAdded" : "editor.tableCellChangedNotAdded", { text }), copy);
@@ -643,12 +684,13 @@ class TableWidget extends WidgetType {
         if (finished) return;
         finished = true;
         openCellFields.delete(wrap);
-        carryOver(view, this.from, kind, rowIndex, colIndex, original, {
+        carryOver(view, this.from, kind, rowIndex, colIndex, {
           text: input.value,
           start: input.selectionStart,
           end: input.selectionEnd,
           direction: input.selectionDirection ?? "none",
-          typed: input.value !== originalText,
+          // The value of the first opening, through every carrying over.
+          opening: carried ? carried.opening : original,
         });
       };
       openCellFields.set(wrap, takeDown);

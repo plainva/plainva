@@ -42,9 +42,9 @@
  *
  * What this does not cover: a field that is taken down while its blur is
  * held — the open table cell when the table is drawn anew because the same
- * note changed from outside — loses what was typed, as it does on every
- * redraw while it is open, held or not (follow-up strand `zelle-neuzeichnen`,
- * fixed at the cell). Nothing is handed to such a field: its positions are
+ * note changed from outside. That cell is carried over by the table itself
+ * (`carryOver` in LivePreviewPlugin.ts, follow-up `zelle-neuzeichnen`), held
+ * or not. Nothing is handed to such a field from here: its positions are
  * stale, and a blur would write the cell over the wrong range.
  *
  * The phone has no right-click. A long press in a field sends `contextmenu`,

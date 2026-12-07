@@ -22,7 +22,7 @@ const DELIM_CELL = /^:?-+:?$/;
 
 // Split a table line into trimmed cells, honoring escaped pipes (\|) and the
 // optional leading/trailing pipes.
-function splitCells(line: string): string[] {
+export function splitCells(line: string): string[] {
   let s = line.trim();
   if (s.startsWith("|")) s = s.slice(1);
   if (s.endsWith("|")) s = s.slice(0, -1);

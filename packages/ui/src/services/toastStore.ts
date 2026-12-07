@@ -10,10 +10,12 @@ import { logDiagnostic } from "./diagnosticsLog";
 export type ToastKind = "info" | "success" | "warning" | "error";
 
 /** Optional call-to-action rendered as a button in the toast (e.g. install an
- *  update). Clicking runs `run` and dismisses the toast. */
+ *  update). Clicking runs `run` and dismisses the toast — unless `run` says
+ *  it did not succeed (`false`, or a promise of it): then the toast stays, so
+ *  what it holds is not lost with it (a text that could not be copied). */
 export interface ToastAction {
   label: string;
-  run: () => void;
+  run: () => void | boolean | Promise<void | boolean>;
 }
 
 export interface ToastItem {
@@ -94,13 +96,14 @@ export const toast = {
    */
   owed: (message: string, action: ToastAction) => push("error", message, action, true, true),
   /**
-   * A warning that holds what the person typed (a table cell whose text could
+   * A notice that holds what the person typed (a table cell whose text could
    * not be put in, LivePreviewPlugin.ts `carryOver`): it stays until it is
    * closed, so the text stays within reach, and it is kept out of the
    * diagnostics trail, which never carries note content — the caller logs
-   * what happened without the text.
+   * what happened without the text. It wears the info symbol, as the mockup
+   * draws it (Tabellenzelle_Fremdaenderung_2026-12-07, review of 07.12., F4).
    */
-  heldText: (message: string, action: ToastAction) => push("warning", message, action, true, false, true),
+  heldText: (message: string, action: ToastAction) => push("info", message, action, true, false, true),
   dismiss: remove,
   /** Hover pause: stop the auto-dismiss timer … */
   pause(id: number) {

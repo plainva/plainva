@@ -1,0 +1,486 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
+import { writeFileSync } from "node:fs";
+
+vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
+
+import type { i18n as I18nInstance } from "i18next";
+import { buildNoteEmbedCoreExtension, createEditorSession, toast, toastStore, type EditorSessionDeps } from "@plainva/ui";
+import { getDiagnostics, clearDiagnosticsForTests } from "../../../../packages/ui/src/services/diagnosticsLog";
+import { findCellLines } from "../../../../packages/ui/src/components/tableCellCarry";
+import { tellCarryOver } from "../../../../packages/ui/src/components/LivePreviewPlugin";
+import { forceFullParse } from "../test-parse";
+import "@plainva/ui/i18n";
+
+/**
+ * An open table cell when its note changes from outside: the matrix of the
+ * review of 07.12.2026 (zelle-neuzeichnen, round 1, section 4), as the shared
+ * editor of both shells runs it — `createEditorSession`, the outside change
+ * through `applyExternalText` as the desktop's and the phone's EditorHost
+ * apply it (or as a whole-text dispatch, as the other ways do).
+ *
+ * Rules (review of 07.12.):
+ *  1. What was not typed is never written.
+ *  2. "Changed elsewhere" is measured against the cell's value when opened.
+ *  3. The same cell is proven, not counted (tableCellCarry.ts); what cannot be
+ *     proven counts as gone: notice (c) with "Copy", nothing written.
+ *  4. The fallback without focus writes only into a proven, unchanged cell.
+ *  5./6. The whole text replaced, and two updates in one tick, carry over.
+ *  7. "Copy" closes the notice only once the text is copied.
+ * In no row of the matrix is anything written to a place it does not belong.
+ *
+ * Each row names what `main` (0f1b50a6b, before carry-over) does: there the
+ * field went with its table and what was typed was lost; nothing was written.
+ */
+
+beforeAll(() => {
+  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+  const w = window as unknown as { requestAnimationFrame?: (cb: (t: number) => void) => number; cancelAnimationFrame?: (id: number) => void };
+  if (!w.requestAnimationFrame) {
+    w.requestAnimationFrame = (cb) => window.setTimeout(() => cb(Date.now()), 0);
+    w.cancelAnimationFrame = (id) => window.clearTimeout(id);
+  }
+  const zeroRect = { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON() { return this; } } as DOMRect;
+  Range.prototype.getBoundingClientRect = () => zeroRect;
+  Range.prototype.getClientRects = () => ({ length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] }) as unknown as DOMRectList;
+});
+
+afterEach(() => {
+  for (const t of toastStore.get()) toast.dismiss(t.id);
+  clearDiagnosticsForTests();
+  document.body.innerHTML = "";
+});
+
+const fakeI18n = { t: (k: string) => k, language: "en" } as unknown as I18nInstance;
+function deps(): EditorSessionDeps {
+  return {
+    queryService: null, vaultContext: null, onOpenPath: undefined, openWikiTarget: vi.fn(), openExternalUrl: vi.fn(),
+    handlePaste: () => false, handleDrop: () => false, onDocChanged: vi.fn(), onSelectionToolbar: vi.fn(), onSelectionStats: vi.fn(),
+    onPickIcon: vi.fn(), onPickColor: vi.fn(), readBinaryFile: async () => new Uint8Array(),
+    buildNoteEmbedExtension: (_ctx, isLive) => buildNoteEmbedCoreExtension({ render: (c) => { c.textContent = "e"; return () => {}; } }, isLive),
+  };
+}
+function session(doc: string) {
+  const parent = document.createElement("div");
+  document.body.appendChild(parent);
+  const s = createEditorSession({
+    parent, doc, mode: "live", vaultPath: "", i18n: fakeI18n,
+    headerTexts: { addIcon: "a", addColor: "b", changeIcon: "c", changeColor: "d" },
+    deps: { current: deps() }, editable: true, touchInput: false,
+  });
+  forceFullParse(s.view, doc.length);
+  return s;
+}
+type S = ReturnType<typeof session>;
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const field = (s: S) => s.view.dom.querySelector<HTMLTextAreaElement>("textarea.cm-md-table-input");
+/** [table, row (-1 for the head), column] of the open field in the drawn tables. */
+function fieldAt(s: S): [number, number, number] | null {
+  const f = field(s);
+  if (!f) return null;
+  const cell = f.closest("th,td") as HTMLTableCellElement;
+  const tr = cell.parentElement as HTMLTableRowElement;
+  const table = cell.closest("table")!;
+  const tables = [...s.view.dom.querySelectorAll("table.cm-md-table")];
+  const row = cell.tagName === "TH" ? -1 : [...table.tBodies[0].rows].indexOf(tr);
+  return [tables.indexOf(table), row, [...tr.cells].indexOf(cell)];
+}
+function openCell(s: S, table: number, row: number, col: number) {
+  const t = s.view.dom.querySelectorAll<HTMLTableElement>("table.cm-md-table")[table];
+  const cell = row < 0 ? t.tHead!.rows[0].cells[col] : t.tBodies[0].rows[row].cells[col];
+  cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  const f = field(s)!;
+  expect(f).toBeTruthy();
+  return f;
+}
+function type(f: HTMLTextAreaElement, text: string) { f.value = text; f.dispatchEvent(new Event("input", { bubbles: true })); }
+const outcome = () => getDiagnostics().map((d) => d.message).find((m) => m.startsWith("table cell carried over: "))?.slice("table cell carried over: ".length) ?? null;
+
+const NOTE = "# Cells\n\nIntro line\n\n| Ware | Preis |\n| --- | --- |\n| Brot | 3 |\n| Milch | 2 |\n\nEnde\n";
+const TASKS = "Intro\n\n| Aufgabe | Erledigt |\n| --- | --- |\n| Bad putzen |  |\n| Einkaufen |  |\n\nEnde\n";
+const ZEROS = "Intro\n\n| T | V |\n| --- | --- |\n| a | 0 |\n| b | 0 |\n| c | 0 |\n\nEnde\n";
+const ONE = "Intro\n\n| Name | Wert |\n| --- | --- |\n| a | 1 |\n\nEnde\n";
+
+type Outcome = "reopened" | "reopened-changed-elsewhere" | "written" | "kept-elsewhere" | "gone" | null;
+interface Row {
+  name: string;
+  /** What main does (0f1b50a6b). */
+  main: string;
+  doc: string;
+  at: [number, number, number];
+  typed: string | null;
+  outside: (d: string) => string;
+  /** How the outside change comes in: the smallest change (default), the whole text, or a function. */
+  extern?: "whole" | ((s: S, next: string) => void);
+  noFocus?: boolean;
+  finish?: "enter" | "blur" | "escape" | "none";
+  expect: {
+    outcome: Outcome;
+    /** Where the field stands after the redraw, or null. */
+    field?: [number, number, number] | null;
+    /** The field's text after the redraw. */
+    value?: string;
+    /** The note when everything is done. */
+    final: (outside: string) => string;
+    /** The notice: (a) info without a button, (b)/(c) info with "Copy", or none. */
+    notice?: "a" | "held" | null;
+  };
+}
+
+const rows: Row[] = [
+  {
+    name: "a line above the table, typed, Enter",
+    main: "typed text lost, nothing written",
+    doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => "Sync\n" + d, finish: "enter",
+    expect: { outcome: "reopened", field: [0, 0, 0], value: "Vollkornbrot", notice: null, final: (o) => o.replace("| Brot | 3 |", "| Vollkornbrot | 3 |") },
+  },
+  {
+    name: "a paragraph right before the table (insertion at the table's start), Enter",
+    main: "typed text lost, nothing written",
+    doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => d.replace("| Ware |", "Neu\n\n| Ware |"), finish: "enter",
+    expect: { outcome: "reopened", field: [0, 0, 0], notice: null, final: (o) => o.replace("| Brot | 3 |", "| Vollkornbrot | 3 |") },
+  },
+  {
+    name: "another cell of the same row changed elsewhere, Enter: both changes stand",
+    main: "typed text lost, the other change stands",
+    doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => d.replace("| Brot | 3 |", "| Brot | 4 |"), finish: "enter",
+    expect: { outcome: "reopened", field: [0, 0, 0], notice: null, final: (o) => o.replace("| Brot | 4 |", "| Vollkornbrot | 4 |") },
+  },
+  {
+    name: "a head cell, another column renamed elsewhere, Enter",
+    main: "typed text lost, the rename stands",
+    doc: NOTE, at: [0, -1, 0], typed: "Artikel", outside: (d) => d.replace("| Ware | Preis |", "| Ware | Kosten |"), finish: "enter",
+    expect: { outcome: "reopened", field: [0, -1, 0], notice: null, final: (o) => o.replace("| Ware | Kosten |", "| Artikel | Kosten |") },
+  },
+  {
+    name: "a row inserted above the cell's row, same value in that column (R2, P2), blur",
+    main: "typed text lost, nothing written",
+    doc: TASKS, at: [0, 1, 1], typed: "ja", outside: (d) => d.replace("| Bad putzen |  |\n", "| Bad putzen |  |\n| Fenster |  |\n"), finish: "blur",
+    expect: { outcome: "reopened", field: [0, 2, 1], notice: null, final: (o) => o.replace("| Einkaufen |  |", "| Einkaufen | ja |") },
+  },
+  {
+    name: "the same on the fallback without focus (P3): written into its own row",
+    main: "typed text lost, nothing written",
+    doc: TASKS, at: [0, 1, 1], typed: "ja", outside: (d) => d.replace("| Bad putzen |  |\n", "| Bad putzen |  |\n| Fenster |  |\n"), noFocus: true, finish: "none",
+    expect: { outcome: "written", field: null, notice: null, final: (o) => o.replace("| Einkaufen |  |", "| Einkaufen | ja |") },
+  },
+  {
+    name: "a row inserted above, another value (R5, P1), Enter: no notice, the own row",
+    main: "typed text lost, nothing written",
+    doc: NOTE, at: [0, 1, 0], typed: "Hafermilch", outside: (d) => d.replace("| Brot | 3 |\n", "| Brot | 3 |\n| Käse | 7 |\n"), finish: "enter",
+    expect: { outcome: "reopened", field: [0, 2, 0], notice: null, final: (o) => o.replace("| Milch | 2 |", "| Hafermilch | 2 |") },
+  },
+  {
+    name: "a row deleted above (P5), fallback: written into its own row",
+    main: "typed text lost, nothing written",
+    doc: ZEROS, at: [0, 2, 1], typed: "9", outside: (d) => d.replace("| a | 0 |\n", ""), noFocus: true, finish: "none",
+    expect: { outcome: "written", notice: null, final: (o) => o.replace("| c | 0 |", "| c | 9 |") },
+  },
+  {
+    name: "the cell's own row deleted, the next one equal (P20), fallback: gone",
+    main: "typed text lost, nothing written",
+    doc: ZEROS, at: [0, 0, 1], typed: "9", outside: (d) => d.replace("| a | 0 |\n", ""), noFocus: true, finish: "none",
+    expect: { outcome: "gone", notice: "held", final: (o) => o },
+  },
+  {
+    name: "the rows swapped (sorted elsewhere), Enter: not proven, gone",
+    main: "typed text lost, nothing written",
+    doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => d.replace("| Brot | 3 |\n| Milch | 2 |", "| Milch | 2 |\n| Brot | 3 |"), finish: "enter",
+    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+  },
+  {
+    name: "a column inserted before the cell (P4), blur: gone",
+    main: "typed text lost, nothing written",
+    doc: "Intro\n\n| A | B |\n| --- | --- |\n| x | x |\n\nEnde\n", at: [0, 0, 1], typed: "neu",
+    outside: (d) => d.replace("| A | B |", "| Z | A | B |").replace("| --- | --- |", "| --- | --- | --- |").replace("| x | x |", "| x | x | x |"), finish: "blur",
+    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+  },
+  {
+    name: "a column before the cell taken away, blur: gone",
+    main: "typed text lost, nothing written",
+    doc: "Intro\n\n| Z | A | B |\n| --- | --- | --- |\n| x | x | x |\n\nEnde\n", at: [0, 0, 2], typed: "neu",
+    outside: (d) => d.replace("| Z | A | B |", "| A | B |").replace("| --- | --- | --- |", "| --- | --- |").replace("| x | x | x |", "| x | x |"), finish: "blur",
+    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+  },
+  {
+    name: "a table of the same head inserted right above (P8), Enter: gone",
+    main: "typed text lost, nothing written",
+    doc: ONE, at: [0, 0, 1], typed: "2", outside: (d) => d.replace("| Name | Wert |", "| Name | Wert |\n| --- | --- |\n| b | 1 |\n\n| Name | Wert |"), finish: "enter",
+    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+  },
+  {
+    name: "another table put in the same place (P7), blur: gone",
+    main: "typed text lost, nothing written",
+    doc: ONE, at: [0, 0, 1], typed: "2", outside: () => "Intro\n\n| Stadt | Wert |\n| --- | --- |\n| Rom | 1 |\n\nEnde\n", finish: "blur",
+    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+  },
+  {
+    name: "the table moved below, unchanged (P12): proven by all its lines, the cell opens again there, Enter",
+    main: "typed text lost, nothing written",
+    doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: () => "# Cells\n\nIntro line\n\nEnde\n\n| Ware | Preis |\n| --- | --- |\n| Brot | 3 |\n| Milch | 2 |\n", finish: "enter",
+    expect: { outcome: "reopened", field: [0, 0, 0], notice: null, final: (o) => o.replace("| Brot | 3 |", "| Vollkornbrot | 3 |") },
+  },
+  {
+    name: "the table removed: gone, the notice holds the text",
+    main: "typed text lost, nothing written",
+    doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: () => "# Cells\n\nIntro line\n\nThe table moved to another note.\n\nEnde\n", finish: "none",
+    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+  },
+  {
+    name: "the whole text replaced, the table unchanged (P10, rule 5), Enter",
+    main: "typed text lost, nothing written",
+    doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => d.replace("Intro line", "Intro"), extern: "whole", finish: "enter",
+    expect: { outcome: "reopened", field: [0, 0, 0], notice: null, final: (o) => o.replace("| Brot | 3 |", "| Vollkornbrot | 3 |") },
+  },
+  {
+    name: "two outside changes in one tick (P9, rule 6), Enter",
+    main: "typed text lost, nothing written",
+    doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => "Zwei\nEins\n" + d, finish: "enter",
+    extern: (s, next) => { s.applyExternalText("Eins\n" + NOTE); s.applyExternalText(next); },
+    expect: { outcome: "reopened", field: [0, 0, 0], notice: null, final: (o) => o.replace("| Brot | 3 |", "| Vollkornbrot | 3 |") },
+  },
+  {
+    name: "an outside change and a selection in the same tick (P9b, rule 6), Enter",
+    main: "typed text lost, nothing written",
+    doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => "Eins\n" + d, finish: "enter",
+    extern: (s, next) => { s.applyExternalText(next); s.view.dispatch({ selection: { anchor: 0 } }); },
+    expect: { outcome: "reopened", field: [0, 0, 0], notice: null, final: (o) => o.replace("| Brot | 3 |", "| Vollkornbrot | 3 |") },
+  },
+  {
+    name: "this cell changed elsewhere, typed, Escape: what came from elsewhere stays",
+    main: "typed text lost, the outside value stands",
+    doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => d.replace("| Brot | 3 |", "| Roggenbrot | 3 |"), finish: "escape",
+    expect: { outcome: "reopened-changed-elsewhere", field: [0, 0, 0], value: "Vollkornbrot", notice: "a", final: (o) => o },
+  },
+  {
+    name: "this cell changed elsewhere, typed, Enter: written on purpose",
+    main: "typed text lost, the outside value stands",
+    doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => d.replace("| Brot | 3 |", "| Roggenbrot | 3 |"), finish: "enter",
+    expect: { outcome: "reopened-changed-elsewhere", notice: "a", final: (o) => o.replace("| Roggenbrot | 3 |", "| Vollkornbrot | 3 |") },
+  },
+  {
+    name: "nothing typed, this cell changed elsewhere, blur (H1): the outside value stays",
+    main: "the outside value stands",
+    doc: NOTE, at: [0, 0, 0], typed: null, outside: (d) => d.replace("| Brot | 3 |", "| Brötchen | 3 |"), finish: "blur",
+    expect: { outcome: "reopened", field: [0, 0, 0], value: "Brötchen", notice: null, final: (o) => o },
+  },
+  {
+    name: "nothing typed, this cell changed elsewhere, Enter (H1)",
+    main: "the outside value stands",
+    doc: NOTE, at: [0, 0, 0], typed: null, outside: (d) => d.replace("| Brot | 3 |", "| Brötchen | 3 |"), finish: "enter",
+    expect: { outcome: "reopened", value: "Brötchen", notice: null, final: (o) => o },
+  },
+  {
+    name: "typed back to the old value, this cell changed elsewhere, blur (H1)",
+    main: "the outside value stands",
+    doc: NOTE, at: [0, 0, 0], typed: "Brot", outside: (d) => d.replace("| Brot | 3 |", "| Brötchen | 3 |"), finish: "blur",
+    expect: { outcome: "reopened", value: "Brötchen", notice: null, final: (o) => o },
+  },
+  {
+    name: "nothing typed, fallback, this cell changed elsewhere: nothing, no notice",
+    main: "the outside value stands",
+    doc: NOTE, at: [0, 0, 0], typed: null, outside: (d) => d.replace("| Brot | 3 |", "| Brötchen | 3 |"), noFocus: true, finish: "none",
+    expect: { outcome: null, field: null, notice: null, final: (o) => o },
+  },
+  {
+    name: "nothing typed, fallback, a row inserted above: nothing written, the table not rewritten",
+    main: "nothing written",
+    doc: "Intro\n\n|Aufgabe|Erledigt|\n|-|-|\n|Bad putzen||\n|Einkaufen||\n\nEnde\n", at: [0, 1, 1], typed: null, outside: (d) => d.replace("|Bad putzen||\n", "|Bad putzen||\n|Fenster||\n"), noFocus: true, finish: "none",
+    expect: { outcome: null, field: null, notice: null, final: (o) => o },
+  },
+  {
+    name: "typed, fallback, this cell changed elsewhere: (b), nothing written",
+    main: "typed text lost, the outside value stands",
+    doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => d.replace("| Brot | 3 |", "| Roggenbrot | 3 |"), noFocus: true, finish: "none",
+    expect: { outcome: "kept-elsewhere", field: null, notice: "held", final: (o) => o },
+  },
+  {
+    name: "only spaces around this cell's text changed elsewhere (P13), Enter",
+    main: "typed text lost, the spacing stands",
+    doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => d.replace("| Brot | 3 |", "|   Brot   | 3 |"), finish: "enter",
+    expect: { outcome: "reopened", field: [0, 0, 0], notice: null, final: (o) => o.replace("|   Brot   | 3 |", "| Vollkornbrot | 3 |") },
+  },
+  {
+    name: "two rows differing in one cell, the one above deleted, fallback: written into its own row",
+    main: "typed text lost, nothing written",
+    doc: "Intro\n\n| K | V |\n| --- | --- |\n| x | 1 |\n| x | 2 |\n\nEnde\n", at: [0, 1, 0], typed: "y", outside: (d) => d.replace("| x | 1 |\n", ""), noFocus: true, finish: "none",
+    expect: { outcome: "written", notice: null, final: (o) => o.replace("| x | 2 |", "| y | 2 |") },
+  },
+  {
+    name: "two rows differing in one cell, the own one deleted, fallback: gone, not the neighbour",
+    main: "typed text lost, nothing written",
+    doc: "Intro\n\n| K | V |\n| --- | --- |\n| x | 1 |\n| x | 2 |\n\nEnde\n", at: [0, 0, 0], typed: "y", outside: (d) => d.replace("| x | 1 |\n", ""), noFocus: true, finish: "none",
+    expect: { outcome: "gone", notice: "held", final: (o) => o },
+  },
+  {
+    name: "two rows differing in one cell, the own one deleted, Enter: gone, not the neighbour",
+    main: "typed text lost, nothing written",
+    doc: "Intro\n\n| K | V |\n| --- | --- |\n| x | 1 |\n| x | 2 |\n\nEnde\n", at: [0, 0, 1], typed: "7", outside: (d) => d.replace("| x | 1 |\n", ""), finish: "enter",
+    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+  },
+  {
+    name: "two equal tables, the second one edited, the first changed (P19): the second is not drawn anew, the field stays, Enter",
+    main: "the field stays, Enter writes the second table, the change stands",
+    doc: "Intro\n\n| A | B |\n| --- | --- |\n| x | 1 |\n\nMitte\n\n| A | B |\n| --- | --- |\n| x | 1 |\n\nEnde\n", at: [1, 0, 1], typed: "2",
+    outside: (d) => d.replace("| x | 1 |\n\nMitte", "| x | 5 |\n\nMitte"), finish: "enter",
+    expect: { outcome: null, field: [1, 0, 1], notice: null, final: (o) => o.replace("| x | 1 |\n\nEnde", "| x | 2 |\n\nEnde") },
+  },
+];
+
+const record: Record<string, unknown> = {};
+
+describe("an open table cell when its note changes from outside (review matrix of 07.12.)", () => {
+  for (const row of rows) {
+    it(row.name, async () => {
+      const s = session(row.doc);
+      const focus = HTMLTextAreaElement.prototype.focus;
+      try {
+        const f = openCell(s, ...row.at);
+        if (row.typed !== null) type(f, row.typed);
+        const outside = row.outside(row.doc);
+        if (row.noFocus) HTMLTextAreaElement.prototype.focus = function () {};
+        if (row.extern === "whole") s.view.dispatch({ changes: { from: 0, to: s.view.state.doc.length, insert: outside } });
+        else if (row.extern) row.extern(s, outside);
+        else s.applyExternalText(outside);
+        await flush(); await flush();
+        HTMLTextAreaElement.prototype.focus = focus;
+        // The outside change arrives (on the fallback, the typed text may be written into it already).
+        expect([outside, row.expect.final(outside)], "the outside change arrives").toContain(s.view.state.doc.toString());
+        const seen = {
+          outcome: outcome(),
+          field: fieldAt(s),
+          value: field(s)?.value ?? null,
+          notices: toastStore.get().map((t) => ({ kind: t.kind, copy: !!t.action, message: t.message })),
+        };
+        const after = field(s);
+        if (after && row.finish && row.finish !== "none") {
+          if (row.finish === "blur") after.blur();
+          else after.dispatchEvent(new KeyboardEvent("keydown", { key: row.finish === "escape" ? "Escape" : "Enter", bubbles: true, cancelable: true }));
+        }
+        await flush();
+        const final = s.view.state.doc.toString();
+        record[row.name] = { ...seen, final: final === row.expect.final(outside) ? "as expected" : final };
+        if (process.env.MATRIX_OUT) writeFileSync(process.env.MATRIX_OUT, JSON.stringify(record, null, 2));
+
+        expect(seen.outcome, "how the field was carried over").toBe(row.expect.outcome);
+        if (row.expect.field !== undefined) expect(seen.field, "where the field stands").toEqual(row.expect.field);
+        if (row.expect.value !== undefined) expect(seen.value, "what the field holds").toBe(row.expect.value);
+        if (row.expect.notice === "a") expect(seen.notices).toEqual([expect.objectContaining({ kind: "info", copy: false })]);
+        if (row.expect.notice === "held") {
+          expect(seen.notices).toEqual([expect.objectContaining({ kind: "info", copy: true })]);
+          expect(seen.notices[0].message).toContain(row.typed);
+        }
+        if (row.expect.notice === null) expect(seen.notices).toEqual([]);
+        expect(final, "the note when everything is done").toBe(row.expect.final(outside));
+        // Nothing typed ever reaches a place it does not belong.
+        if (row.typed && final !== outside) expect(final.split(row.typed).length - 1).toBe(1);
+      } finally {
+        HTMLTextAreaElement.prototype.focus = focus;
+        s.destroy();
+      }
+    });
+  }
+
+  it("a cell changed elsewhere stays marked so through a second carrying over", async () => {
+    const s = session(NOTE);
+    const focus = HTMLTextAreaElement.prototype.focus;
+    try {
+      type(openCell(s, 0, 0, 0), "Vollkornbrot");
+      const changed = NOTE.replace("| Brot | 3 |", "| Roggen | 3 |");
+      s.applyExternalText(changed);
+      await flush(); await flush();
+      expect(outcome()).toBe("reopened-changed-elsewhere");
+      clearDiagnosticsForTests();
+      for (const t of toastStore.get()) toast.dismiss(t.id);
+      // The second change comes where the field cannot have the focus back:
+      // the cell holds the value from elsewhere, not the one it was opened on.
+      HTMLTextAreaElement.prototype.focus = function () {};
+      s.applyExternalText("Sync\n" + changed);
+      await flush(); await flush();
+      HTMLTextAreaElement.prototype.focus = focus;
+      expect(outcome()).toBe("kept-elsewhere");
+      expect(s.view.state.doc.toString()).toBe("Sync\n" + changed);
+    } finally {
+      HTMLTextAreaElement.prototype.focus = focus;
+      s.destroy();
+    }
+  });
+
+  it("another note given to the editor in the same tick as the redraw carries nothing over", async () => {
+    const s = session(NOTE);
+    try {
+      type(openCell(s, 0, 0, 0), "Vollkornbrot");
+      s.applyExternalText("Sync\n" + NOTE);
+      // Before the carrying over runs, the editor shows another note, here one
+      // where the same cell would be proven.
+      s.view.setState(s.view.state.update({ changes: { from: 0, to: s.view.state.doc.length, insert: "Sync\n" + NOTE } }).state);
+      await flush(); await flush();
+      expect(field(s)).toBeNull();
+      expect(outcome()).toBeNull();
+      expect(toastStore.get()).toEqual([]);
+      expect(s.view.state.doc.toString()).toBe("Sync\n" + NOTE);
+    } finally { s.destroy(); }
+  });
+
+  it("a note switched while the cell is open carries nothing over", async () => {
+    const s = session(NOTE);
+    try {
+      type(openCell(s, 0, 0, 0), "Vollkornbrot");
+      s.view.setState(s.view.state.update({ changes: { from: 0, to: s.view.state.doc.length, insert: NOTE.replace("Cells", "Other") } }).state);
+      await flush(); await flush();
+      expect(field(s)).toBeNull();
+      expect(outcome()).toBeNull();
+      expect(toastStore.get()).toEqual([]);
+      expect(s.view.state.doc.toString()).toBe(NOTE.replace("Cells", "Other"));
+    } finally { s.destroy(); }
+  });
+});
+
+describe("the notice that holds what was typed", () => {
+  it("the diagnostics log names the way, never the text", () => {
+    tellCarryOver("gone", "Geheimrezept");
+    tellCarryOver("kept-elsewhere", "Geheimrezept");
+    tellCarryOver("written", "Geheimrezept");
+    const lines = getDiagnostics().map((d) => `${d.source}: ${d.message}`);
+    expect(lines.filter((l) => l.includes("table cell carried over"))).toEqual([
+      "editor: table cell carried over: gone",
+      "editor: table cell carried over: kept-elsewhere",
+      "editor: table cell carried over: written",
+    ]);
+    expect(JSON.stringify(getDiagnostics())).not.toContain("Geheimrezept");
+  });
+
+  it("Copy puts exactly the typed text on the clipboard and closes the notice", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    tellCarryOver("gone", "Vollkornbrot | hell");
+    const [notice] = toastStore.get();
+    expect(notice.kind).toBe("info");
+    expect(await notice.action!.run()).toBe(true);
+    expect(writeText).toHaveBeenCalledWith("Vollkornbrot | hell");
+  });
+
+  it("Copy that fails says so and does not report success, so the notice stays (rule 7)", async () => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn(async () => { throw new Error("denied"); }) } });
+    tellCarryOver("kept-elsewhere", "Vollkornbrot");
+    const held = toastStore.get()[0];
+    expect(await held.action!.run()).toBe(false);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    expect(await held.action!.run()).toBe(false);
+    expect(toastStore.get().map((t) => t.kind)).toContain("error");
+  });
+});
+
+describe("findCellLines: the same cell is proven, not counted", () => {
+  const lines = (s: string) => s.split("\n");
+  it("follows a row inserted above, refuses another table in the same place", () => {
+    expect(findCellLines(lines(NOTE), lines(NOTE.replace("| Brot | 3 |\n", "| Brot | 3 |\n| Käse | 7 |\n")), { table: 4, row: 7 })).toEqual({ table: 4, row: 8 });
+    expect(findCellLines(lines(ONE), lines("Intro\n\n| Stadt | Wert |\n| --- | --- |\n| Rom | 1 |\n\nEnde\n"), { table: 2, row: 4 })).toBeNull();
+  });
+  it("refuses a head no longer right above its delimiter row", () => {
+    expect(findCellLines(lines("| T |\n| - |\n| x |"), lines("| T |\nZwischen\n| - |\n| x |"), { table: 0, row: 2 })).toBeNull();
+  });
+  it("refuses where the text slides: two equal rows, one of them deleted", () => {
+    expect(findCellLines(lines("| T |\n| - |\n| x |\n| x |"), lines("| T |\n| - |\n| x |"), { table: 0, row: 2 })).toBeNull();
+  });
+});

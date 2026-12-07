@@ -186,3 +186,106 @@ test("a note with typing not yet saved: the outside change goes beside it, the o
   await page.keyboard.press("Enter");
   await expect.poll(() => editorText(page)).toBe(draft.replace(row("Brot"), row("Vollkornbrot")));
 });
+
+/*
+ * The review matrix of 07.12. (round 1, section 4) in the built phone app —
+ * the rows that decide where a text may be written; the desktop's
+ * tableCellRedraw.spec.ts runs the same rows. In none of them is anything
+ * written to a place it does not belong; `main` (0f1b50a6b) lost what was
+ * typed in all of them and wrote nothing.
+ */
+const TASKS = "Intro\n\n| Aufgabe | Erledigt |\n| --- | --- |\n| Bad putzen |  |\n| Einkaufen |  |\n\nEnde\n";
+const AB = "Intro\n\n| A | B |\n| --- | --- |\n| x | y |\n\nEnde\n";
+const columnBefore = (d: string) => d.replace("| A | B |", "| Z | A | B |").replace("| --- | --- |", "| --- | --- | --- |").replace("| x | y |", "| x | x | y |");
+
+interface MatrixRow {
+  name: string;
+  doc: string;
+  cell: { row: string; col: number };
+  typed: string | null;
+  outside: (d: string) => string;
+  noFocus?: boolean;
+  leave: "enter" | "none";
+  final: (outside: string) => string;
+  notice: "none" | "held";
+}
+
+const matrix: MatrixRow[] = [
+  { name: "nothing typed, this very cell changed from outside, then Enter (H1): the outside value stays", doc: NOTE, cell: { row: "Brot", col: 0 }, typed: null,
+    outside: (d) => d.replace(row("Brot"), row("Brötchen")), leave: "enter", final: (o) => o, notice: "none" },
+  { name: "a row inserted above, the same value in that column (R2): Enter writes its own row", doc: TASKS, cell: { row: "Einkaufen", col: 1 }, typed: "ja",
+    outside: (d) => d.replace("| Bad putzen |  |\n", "| Bad putzen |  |\n| Fenster |  |\n"), leave: "enter", final: (o) => o.replace("| Einkaufen |  |", "| Einkaufen | ja |"), notice: "none" },
+  { name: "a row inserted above, another value (R5): Enter writes its own row, no notice", doc: NOTE, cell: { row: "Milch", col: 0 }, typed: "Hafermilch",
+    outside: (d) => d.replace("| Brot | 3 |\n", "| Brot | 3 |\n| Käse | 7 |\n"), leave: "enter", final: (o) => o.replace("| Milch | 2 |", "| Hafermilch | 2 |"), notice: "none" },
+  { name: "a row inserted above, on the fallback without focus (P3): its own row", doc: TASKS, cell: { row: "Einkaufen", col: 1 }, typed: "ja", noFocus: true,
+    outside: (d) => d.replace("| Bad putzen |  |\n", "| Bad putzen |  |\n| Fenster |  |\n"), leave: "none", final: (o) => o.replace("| Einkaufen |  |", "| Einkaufen | ja |"), notice: "none" },
+  { name: "a column inserted before the cell: not proven, nothing written, the text held", doc: AB, cell: { row: "x", col: 1 }, typed: "neu",
+    outside: columnBefore, leave: "none", final: (o) => o, notice: "held" },
+  { name: "the rows sorted from outside: not proven, nothing written, the text held", doc: NOTE, cell: { row: "Brot", col: 0 }, typed: "Vollkornbrot",
+    outside: (d) => d.replace("| Brot | 3 |\n| Milch | 2 |", "| Milch | 2 |\n| Brot | 3 |"), leave: "none", final: (o) => o, notice: "held" },
+];
+
+async function openCellIn(page: Page, doc: string, at: { row: string; col: number }, typed: string | null) {
+  await page.addLocatorHandler(page.getByTestId("whats-new-sheet"), async () => page.getByTestId("whats-new-close").click());
+  await page.addInitScript(() => {
+    globalThis.localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off" }));
+  });
+  await page.goto("/");
+  await waitForVaultDirectory(page);
+  await page.evaluate(async (note) => {
+    const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+    await fs.writeFile({ path: "vault/Cells.md", data: note, directory: "DATA" as never, encoding: "utf8" as never, recursive: true });
+  }, doc);
+  await page.reload();
+  await expect(page.locator("#root > *").first()).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: /^Cells / }).first().click();
+  await expect(page.locator(".cm-md-table").first()).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId("note-edit").click();
+  const cell = page.locator(".cm-md-table tbody tr").filter({ hasText: at.row }).first().locator("td").nth(at.col);
+  await expect(cell).toBeVisible();
+  await cell.click();
+  await expect(field(page)).toBeFocused();
+  if (typed !== null) await page.keyboard.type(typed);
+  expect(await editorText(page)).toBe(doc);
+}
+
+for (const m of matrix) {
+  test(`matrix: ${m.name}`, async ({ page }) => {
+    await openCellIn(page, m.doc, m.cell, m.typed);
+    if (m.noFocus) await focusDoesNotHold(page);
+    const outside = m.outside(m.doc);
+    await writeFromOutside(page, outside);
+    await expect.poll(() => editorText(page), { message: "the outside change arrives" }).not.toBe(m.doc);
+    if (m.leave === "enter") { await expect(field(page)).toBeFocused(); await page.keyboard.press("Enter"); }
+    await expect.poll(() => editorText(page)).toBe(m.final(outside));
+    if (m.notice === "held") {
+      const notice = page.locator(".pv-toast").filter({ hasText: `“${m.typed}”` });
+      await expect(notice).toBeVisible();
+      await expect(notice).toHaveClass(/pv-toast--info/);
+    } else {
+      await expect(page.locator(".pv-toast")).toHaveCount(0);
+    }
+    await page.waitForTimeout(400);
+    expect(await editorText(page)).toBe(m.final(outside));
+  });
+}
+
+test("Copy on the notice puts exactly what was typed on the clipboard and closes it; a failed copy leaves it standing", async ({ page }) => {
+  await page.addInitScript(() => {
+    const copied: string[] = [];
+    (window as unknown as { __copied: string[] }).__copied = copied;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { if ((window as unknown as { __refuse?: boolean }).__refuse) throw new Error("denied"); copied.push(text); } } });
+  });
+  await openCellIn(page, AB, { row: "x", col: 1 }, "neu | zwei");
+  await page.evaluate(() => { (window as unknown as { __refuse?: boolean }).__refuse = true; });
+  await writeFromOutside(page, columnBefore(AB));
+  const notice = page.locator(".pv-toast").filter({ hasText: "neu | zwei" });
+  await notice.getByRole("button", { name: "Copy", exact: true }).click();
+  await page.waitForTimeout(300);
+  await expect(notice, "a failed copy leaves the notice").toBeVisible();
+  expect(await notice.locator(".pv-toast-msg").evaluate((el) => getComputedStyle(el).userSelect)).not.toBe("none");
+  await page.evaluate(() => { (window as unknown as { __refuse?: boolean }).__refuse = false; });
+  await notice.getByRole("button", { name: "Copy", exact: true }).click();
+  await expect(notice).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __copied: string[] }).__copied)).toEqual(["neu | zwei"]);
+});
