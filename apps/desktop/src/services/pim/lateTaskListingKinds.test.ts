@@ -215,6 +215,30 @@ describe("three pushes behind a listing that goes back and forth (review 1, M14)
     expect(s.p.current.get("t3")!.due).toBe("2026-12-12");
   });
 
+  it("a later push renews the hold: a listing behind it is skipped within the hold of that push (review 2, N9)", async () => {
+    expect.hasAssertions();
+    rev = 0;
+    const s = await setup(() => `"r${++rev}"`);
+    s.p.add("t8", "Water plants", "2026-12-09");
+    await s.cycle();
+    const [note] = s.notes();
+    s.setDue(note!, "2026-12-10");
+    vi.advanceTimersByTime(MIN);
+    await s.cycle();
+    const afterFirst = { ...s.p.current.get("t8")! };
+    await s.cycle();
+    // A second push much later, from what the first one left.
+    vi.advanceTimersByTime(NOT_SHOWN_YET_MS - 2 * MIN);
+    s.setDue(note!, "2026-12-11");
+    await s.cycle();
+    expect(s.p.current.get("t8")!.due).toBe("2026-12-11");
+    // A late listing of the state the second push wrote away from, past the
+    // first push's hold but within the second's.
+    vi.advanceTimersByTime(3 * MIN);
+    await s.cycle([afterFirst]);
+    expect(s.due(note!)).toBe("2026-12-11");
+  });
+
   it("a listing of a pushed-away state that comes after the hold is the provider's word again", async () => {
     expect.hasAssertions();
     rev = 0;

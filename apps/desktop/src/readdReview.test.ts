@@ -101,6 +101,24 @@ describe("a whole series changed: the new value stays on screen until the cache 
     expect(titles(elsewhere, store)).toEqual(["Weekly sync", "Weekly sync"]);
   });
 
+  it("an etag per occurrence, desktop: a change of several fields ends once an occurrence carries what it says about all of them, not its time (review 2, N2)", async () => {
+    expect.hasAssertions();
+    const { master, occ } = kinds["an etag per occurrence"]();
+    const store = new PendingEventWrites();
+    // The form's whole row: series-wide fields and the series' own time.
+    const patch = { title: "Daily sync", location: "Room 4", color: "#3366cc", start: { ts: T + 3_600_000 }, end: { ts: T + 3_600_001 } } as Partial<PimEventRow>;
+    await changeAll(store, master, patch, '"M2"');
+    store.reconcile(occ, T + MIN);
+    expect(applyPendingEventWrites(occ, store.snapshot()).map((r) => [r.title, r.location, r.color])).toEqual([
+      ["Daily sync", "Room 4", "#3366cc"],
+      ["Daily sync", "Room 4", "#3366cc"],
+    ]);
+    // The pull: every occurrence carries the series-wide fields, each at its own time.
+    const pulled = occ.map((o, i) => ({ ...o, etag: `"O${i + 7}"`, title: "Daily sync", location: "Room 4", color: "#3366cc" }));
+    store.reconcile(pulled, T + 2 * MIN);
+    expect(store.snapshot().filter((w) => w.kind === "update")).toEqual([]);
+  });
+
   it("an etag per occurrence, desktop: a listing that never carries the change ends after the hold, not before", async () => {
     expect.hasAssertions();
     const { master, occ } = kinds["an etag per occurrence"]();
@@ -168,6 +186,30 @@ describe("the watch of a deleted event", () => {
     expect(eventExists.mock.calls).toEqual([[{ calendarId: "home", uid: "u1", href: again.href }, { afterDelete: true }]]);
     store.reconcile([again], T + 31_000);
     expect(applyPendingEventWrites([again], store.snapshot()).map((r) => r.uid)).toEqual(["u1"]);
+  });
+
+  it("asks at every newer address, not only the first: held at the second, it is shown again (review 2, N5)", async () => {
+    expect.hasAssertions();
+    const store = new PendingEventWrites();
+    await deleted(store, ev("u6", { etag: '"e1"', href: "/home/u6.ics" }));
+    const listed = [ev("u6", { etag: '"e5"', href: "/home/u6.ics" }), ev("u6", { etag: '"e9"', href: "/home/elsewhere-6.ics" })];
+    const eventExists = vi.fn(async (ref: { href?: string }) => ref.href === "/home/elsewhere-6.ics");
+    await settleDeletedEvents(store, deps(() => listed, { eventExists } as never), T + 30_000);
+    expect(eventExists.mock.calls.map((c) => (c[0] as { href?: string }).href)).toEqual(["/home/u6.ics", "/home/elsewhere-6.ics"]);
+    expect(store.snapshot()).toEqual([]);
+  });
+
+  it("a delete the provider said it does not hold stays hidden past the hold while the cache lists it at a newer etag (review 2, N19)", async () => {
+    expect.hasAssertions();
+    const store = new PendingEventWrites();
+    await deleted(store, ev("u7", { etag: '"e1"', href: "/home/u7.ics" }));
+    const listed = ev("u7", { etag: '"e2"', href: "/home/u7.ics" });
+    const eventExists = vi.fn(async () => false);
+    for (let at = 30_000; at <= 2 * UNLISTED_WRITE_HOLD_MS; at += MIN) {
+      await settleDeletedEvents(store, deps(() => [listed], { eventExists } as never), T + at);
+      store.reconcile([listed], T + at);
+    }
+    expect(applyPendingEventWrites([listed], store.snapshot())).toEqual([]);
   });
 
   it("no answer (refused, offline): asked again every round, shown as listed once the clock of the old rule passed, and logged (review 1, F2)", async () => {

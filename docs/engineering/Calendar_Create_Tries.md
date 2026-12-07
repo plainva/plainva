@@ -73,4 +73,13 @@ Tasks (`packages/ui/src/pim/taskSync.ts`), same class. What identifies a version
 - A task this device deleted at the provider leaves a tombstone with the etag it was deleted at (`deletedAt`) and the time (`deletedOn`), so a late listing does not bring it back as a new note. Listed at another etag, or still listed `NOT_SHOWN_YET_MS` after the delete (restored unchanged from a trash bin, a provider without etags), the tombstone goes and the task is taken in again.
 - A push remembers the etags it wrote the task away from (`pushedOver`) and when (`pushedOn`); a listing at one of them within `NOT_SHOWN_YET_MS` of the push is the state before the push and is not merged into the note. Earlier pushes' etags are kept only while the listing is at what this device last wrote; an etag the push answered with is never kept (a version that does not move, a hash back at an earlier value).
 
+Named limits (review of the branch, rounds 1 and 2):
+
+- A provider that lists a deleted task more than `NOT_SHOWN_YET_MS` late: the tombstone has ended by then, and the task comes back as a new note (as it did at once before). With the deletion journal the unchanged note follows the delete again once the listing catches up.
+- An event restored at the provider with the very etag it was deleted at (a trash bin that puts the object back unchanged) cannot be told from a late listing: it stays hidden until the app restarts or the vault is left. Tasks have a clock for this (`deletedOn`); events do not.
+- A second writer changes the same series at Google or Microsoft within `UNLISTED_WRITE_HOLD_MS` of a "change all" here: the occurrences' etags are their own, so the other writer's value is not taken as the newer word, and this device's overtaken value stands until the hold ends.
+- A provider that gives a series-wide field back other than it was sent (normalised text, attendees filled in): no occurrence ever carries the change, and it is laid over for the whole hold.
+- The holds of tasks (`deletedOn`, `pushedOn`) count by the device's wall clock. A clock set back lengthens them by the jump (a tombstone still ends at another etag and once unlisted); a clock set forward ends them early, which is how it was before.
+- No etag at all (some device calendars): there is no evidence, and the three-minute clock applies as before.
+
 Tests: `apps/desktop/src/readdOverlay.test.ts`, `readdReview.test.ts`, `readdWatchWiring.test.ts`, `services/pim/lateTaskListing.test.ts`, `services/pim/lateTaskListingKinds.test.ts`.
