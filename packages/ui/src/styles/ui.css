@@ -3916,7 +3916,8 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 .pv-daystream-time { padding-top: 1px; color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
 .pv-daystream-node { position: relative; display: grid; place-items: start center; }
 .pv-daystream-node::before { content: ""; position: absolute; top: -7px; bottom: -7px; left: 50%; width: 2px; margin-left: -1px; background: var(--border-color-light); }
-.pv-daystream-row:first-child .pv-daystream-node::before { top: 12px; }
+.pv-daystream-item { list-style: none; }
+.pv-daystream > .pv-daystream-item:first-child .pv-daystream-node::before { top: 12px; }
 .pv-daystream-row--last .pv-daystream-node::before { bottom: calc(100% - 12px); }
 .pv-daystream-dot { position: relative; display: grid; place-items: center; width: var(--control-sm); height: var(--control-sm); border-radius: var(--radius-pill); background: var(--bg-secondary); color: var(--text-muted); }
 .pv-daystream-row--event .pv-daystream-dot { background: color-mix(in srgb, var(--evt-color, var(--accent-color)) 18%, var(--bg-primary)); color: var(--evt-color, var(--accent-color)); }
@@ -3942,7 +3943,12 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
   .pv-daystream-foldbtn:hover { background: var(--state-hover); }
 }
 .pv-daystream-foldbtn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.pv-daystream--compact .pv-daystream-row { grid-template-columns: 3.6rem 1.4rem minmax(0, 1fr); }
+.pv-daystream--compact .pv-daystream-row { grid-template-columns: 3.6rem 1.9rem minmax(0, 1fr); }
+/* The phone's nodes fit their column (T1: 22 px), the task's box with them. */
+.pv-daystream--compact .pv-daystream-dot { width: 1.4rem; height: 1.4rem; }
+/* The phone's task box is its own, larger control (Tasks.md: "the box on the phone"): it stands in the node without a disc. */
+.pv-daystream--compact .pv-daystream-dot--control { width: auto; height: auto; background: transparent; }
+.pv-daystream--compact .pv-daystream-row--now .pv-daystream-dot { width: 9px; height: 9px; margin-top: 13px; }
 /* An empty day's sentence stands in the column of the words, over the line to write in. */
 .pv-daystream-empty { padding-inline-start: calc(3.9rem + 1.6rem + 2 * var(--space-2)); }
 /* The capture at the place of now keeps the mockup's soft field: the journal's own capture line, one line high. */
@@ -3952,7 +3958,7 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 .pv-daystream-write { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--control-md); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-color); border-radius: var(--radius-lg); background: var(--bg-primary); color: var(--text-faint); font: inherit; text-align: start; cursor: pointer; }
 .pv-daystream-write svg { flex: none; color: var(--accent-color); }
 .pv-daystream-write:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.pv-daystream-wrap:has(.pv-daystream--compact) .pv-daystream-empty { padding-inline-start: calc(3.6rem + 1.4rem + 2 * var(--space-2)); }
+.pv-daystream-wrap:has(.pv-daystream--compact) .pv-daystream-empty { padding-inline-start: calc(3.6rem + 1.9rem + 2 * var(--space-2)); }
 
 /* The daily note's card: its name and "Open", then the first words of the note. */
 .pv-dailycard { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) var(--space-3); border-radius: var(--radius-lg); background: var(--accent-container); color: var(--on-accent-container); }

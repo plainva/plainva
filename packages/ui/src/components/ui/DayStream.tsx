@@ -93,15 +93,12 @@ export function DayStreamList({ stream, timeOf, row, write, label, empty, fold, 
 
 function writeLine(write: NonNullable<DayStreamListProps["write"]>, now: boolean, last: boolean) {
   return (
-    <li
-      key="write"
-      className={cx("pv-daystream-row", now ? "pv-daystream-row--now" : "pv-daystream-row--write", last && "pv-daystream-row--last")}
-      data-testid={now ? "day-stream-now" : "day-stream-write"}
-      aria-label={now ? write.spoken : undefined}
-    >
-      <span className="pv-daystream-time" aria-hidden="true">{now ? write.clock : null}</span>
-      <span className="pv-daystream-node" aria-hidden="true">{now && <span className="pv-daystream-dot" />}</span>
-      <div className="pv-daystream-body">{write.slot}</div>
+    <li key="write" className="pv-daystream-item" data-testid={now ? "day-stream-now" : "day-stream-write"} aria-label={now ? write.spoken : undefined}>
+      <div className={cx("pv-daystream-row", now ? "pv-daystream-row--now" : "pv-daystream-row--write", last && "pv-daystream-row--last")}>
+        <span className="pv-daystream-time" aria-hidden="true">{now ? write.clock : null}</span>
+        <span className="pv-daystream-node" aria-hidden="true">{now && <span className="pv-daystream-dot" />}</span>
+        <div className="pv-daystream-body">{write.slot}</div>
+      </div>
     </li>
   );
 }
@@ -137,15 +134,11 @@ function StreamRow({ item, time, view, last }: { item: DayStreamItem; time: stri
     if ((e.target as HTMLElement).closest("a,button,input,textarea,select,label,audio,video") !== null) return;
     view.onActivate?.();
   };
-  const element = (
-    <li
+  // The list item is plain, so the list stays a list of items for a screen reader; what the phone wraps for its swipe
+  // is the drawn line inside it.
+  const line = (
+    <div
       className={cx("pv-daystream-row", `pv-daystream-row--${item.kind}`, item.phase !== "plain" && `pv-daystream-row--${item.phase}`, last && "pv-daystream-row--last")}
-      data-testid={view.testId}
-      data-phase={item.phase}
-      data-kind={item.kind}
-      {...view.data}
-      onClick={live && acts ? onClick : undefined}
-      onContextMenu={live && view.onMenu ? (e) => { e.preventDefault(); view.onMenu!(dayMenuPoint(e)); } : undefined}
     >
       <span className="pv-daystream-time" aria-hidden="true">{time}</span>
       <span className="pv-daystream-node">
@@ -166,9 +159,21 @@ function StreamRow({ item, time, view, last }: { item: DayStreamItem; time: stri
           {view.sub !== undefined && view.sub !== null && <span className="pv-daystream-sub">{view.sub}</span>}
         </div>
       )}
+    </div>
+  );
+  return (
+    <li
+      className="pv-daystream-item"
+      data-testid={view.testId}
+      data-phase={item.phase}
+      data-kind={item.kind}
+      {...view.data}
+      onClick={live && acts ? onClick : undefined}
+      onContextMenu={live && view.onMenu ? (e) => { e.preventDefault(); view.onMenu!(dayMenuPoint(e)); } : undefined}
+    >
+      {view.wrap ? view.wrap(line) : line}
     </li>
   );
-  return view.wrap ? <>{view.wrap(element)}</> : element;
 }
 
 /**

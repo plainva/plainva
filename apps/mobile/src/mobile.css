@@ -5411,6 +5411,11 @@ textarea {
 }
 .m-today-stream {
   padding: var(--space-2) var(--space-3);
+  background: var(--bg-primary);
+}
+/* The stream's lines slide for their swipe on the card's own fill (T1 draws the stream as one white card). */
+.m-today-stream .m-swipe-front {
+  background: var(--bg-primary);
 }
 .m-today-empty {
   display: flex;
