@@ -274,6 +274,8 @@ export interface BlockFieldConfig<C> {
   triggers(tr: Transaction): boolean;
   /** Whether a transaction changes every decoration besides edits and context (anchor frames). */
   refreshesAll?(tr: Transaction): boolean;
+  /** What the field brings along besides its decorations (a table's open cell carries over with it). */
+  readonly alsoProvides?: Extension;
 }
 
 function assemble(kinds: readonly KindValue[]): DecorationSet {
@@ -372,7 +374,7 @@ export function incrementalBlockField<C>(config: BlockFieldConfig<C>): StateFiel
         return fromScratch(config, tr.state, config.context(tr.state));
       }
     },
-    provide: (f) => EditorView.decorations.from(f, (value) => value.set),
+    provide: (f) => [EditorView.decorations.from(f, (value) => value.set), config.alsoProvides ?? []],
   });
 }
 

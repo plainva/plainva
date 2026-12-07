@@ -56,7 +56,7 @@ function remove(id: number) {
   if (items.length !== before) emit();
 }
 
-function push(kind: ToastKind, message: string, action?: ToastAction, persistent?: boolean, owed?: boolean): number {
+function push(kind: ToastKind, message: string, action?: ToastAction, persistent?: boolean, owed?: boolean, unlogged?: boolean): number {
   const id = nextId++;
   items = [...items, { id, kind, message, action, persistent, ...(owed ? { owed } : {}) }];
   // Persistent toasts (e.g. a running install) stay until dismissed explicitly;
@@ -66,7 +66,7 @@ function push(kind: ToastKind, message: string, action?: ToastAction, persistent
   }
   // Error/warning toasts double as the diagnostics trail (P4.2) — the export
   // shows what the user actually saw, without any note content.
-  if (kind === "error" || kind === "warning") logDiagnostic(`toast.${kind}`, message);
+  if ((kind === "error" || kind === "warning") && !unlogged) logDiagnostic(`toast.${kind}`, message);
   emit();
   return id;
 }
@@ -93,6 +93,14 @@ export const toast = {
    * thing is dealt with, so waving a notice off can never be what loses it.
    */
   owed: (message: string, action: ToastAction) => push("error", message, action, true, true),
+  /**
+   * A warning that holds what the person typed (a table cell whose text could
+   * not be put in, LivePreviewPlugin.ts `carryOver`): it stays until it is
+   * closed, so the text stays within reach, and it is kept out of the
+   * diagnostics trail, which never carries note content — the caller logs
+   * what happened without the text.
+   */
+  heldText: (message: string, action: ToastAction) => push("warning", message, action, true, false, true),
   dismiss: remove,
   /** Hover pause: stop the auto-dismiss timer … */
   pause(id: number) {

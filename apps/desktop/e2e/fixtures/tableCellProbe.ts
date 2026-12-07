@@ -27,6 +27,11 @@ export const TABLE_DOC = [
   "Text below the table",
 ].join("\n");
 
+const extensions = () => [
+  markdown({ base: markdownLanguage }), editorTheme, markdownTheme(), EditorView.lineWrapping, drawSelection(), keymap.of(defaultKeymap),
+  markdownDecorationPlugin(true), tableField(true),
+];
+
 function createProbe() {
   let view: EditorView;
   // As both shells do at start (webviewHardening.ts, the phone's main.tsx).
@@ -39,10 +44,7 @@ function createProbe() {
       document.documentElement.dataset.theme = "light";
       document.documentElement.dataset.themeName = "petrol";
       // The caret parks on the first line, so the table shows as its widget.
-      view = new EditorView({ parent: host, state: EditorState.create({ doc: TABLE_DOC, selection: { anchor: 0 }, extensions: [
-        markdown({ base: markdownLanguage }), editorTheme, markdownTheme(), EditorView.lineWrapping, drawSelection(), keymap.of(defaultKeymap),
-        markdownDecorationPlugin(true), tableField(true),
-      ] }) });
+      view = new EditorView({ parent: host, state: EditorState.create({ doc: TABLE_DOC, selection: { anchor: 0 }, extensions: extensions() }) });
     },
     doc() {
       return view.state.doc.toString();
@@ -57,6 +59,10 @@ function createProbe() {
      */
     writeAbove(text: string) {
       view.dispatch({ changes: { from: 0, insert: text } });
+    },
+    /** Another note in the same editor, as a tab switch gives it (`setState`, no update). */
+    switchTo(text: string) {
+      view.setState(EditorState.create({ doc: text, selection: { anchor: 0 }, extensions: extensions() }));
     },
     /** What the app does before it goes (beforeLeaving.ts). */
     leave() {

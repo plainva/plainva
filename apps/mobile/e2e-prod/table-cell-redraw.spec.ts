@@ -1,0 +1,188 @@
+import { test, expect } from "./clockedTest";
+import type { Page } from "@playwright/test";
+import { waitForVaultDirectory, type MobileTestGlobals } from "./exampleVault";
+
+/**
+ * An open table cell when its note changes from outside (issue 118 follow-up
+ * `zelle-neuzeichnen`, 07.12.2026), the phone's side of the desktop's
+ * tableCellRedraw.spec.ts. The text typed into an open cell is not in the
+ * note until the cell is left, so the note counts as unchanged: the editor
+ * takes the outside version in (EditorHost handleExternalUpdate →
+ * applyExternalText), the table is drawn anew, and the field with what was
+ * typed went with it, silently. The real way in: the file is written from
+ * outside and `m-external-update` names it — what vaultService sends when the
+ * index finds a file changed by a pull or by another program.
+ *
+ * What must hold is the desktop's (`carryOver` in LivePreviewPlugin.ts): the
+ * cell opens again and the editing goes on; where the field cannot have the
+ * focus back, an unchanged cell gets what was typed; a cell changed from
+ * outside is never overwritten unless the person says so.
+ */
+const NOTE = "# Cells\n\nIntro line\n\n| Ware | Preis |\n| --- | --- |\n| Brot | 3 |\n| Milch | 2 |\n\nEnde\n";
+
+const editorText = (page: Page) => page.evaluate(() => (document.querySelector(".cm-content") as unknown as { cmTile: { root: { view: { state: { doc: { toString(): string } } } } } }).cmTile.root.view.state.doc.toString());
+
+async function typeIntoCell(page: Page) {
+  await page.addLocatorHandler(page.getByTestId("whats-new-sheet"), async () => page.getByTestId("whats-new-close").click());
+  await page.addInitScript(() => {
+    globalThis.localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off" }));
+  });
+  await page.goto("/");
+  await waitForVaultDirectory(page);
+  await page.evaluate(async (note) => {
+    const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+    await fs.writeFile({ path: "vault/Cells.md", data: note, directory: "DATA" as never, encoding: "utf8" as never, recursive: true });
+  }, NOTE);
+  await page.reload();
+  await expect(page.locator("#root > *").first()).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: /^Cells / }).first().click();
+  await expect(page.locator(".cm-md-table tbody td").first()).toHaveText("Brot", { timeout: 20_000 });
+  await page.getByTestId("note-edit").click();
+  const cell = page.locator(".cm-md-table tbody td").first();
+  await expect(cell).toHaveText("Brot");
+  await cell.click();
+  const field = cell.locator("textarea.cm-md-table-input");
+  await expect(field).toBeFocused();
+  await page.keyboard.type("Vollkornbrot");
+  expect(await editorText(page)).toBe(NOTE);
+  return field;
+}
+
+/** The file written from outside, and the index saying so. */
+async function writeFromOutside(page: Page, text: string) {
+  await page.evaluate(async (next) => {
+    const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+    await fs.writeFile({ path: "vault/Cells.md", data: next, directory: "DATA" as never, encoding: "utf8" as never });
+    window.dispatchEvent(new CustomEvent("m-external-update", { detail: { path: "Cells.md" } }));
+  }, text);
+}
+
+const row = (cell: string) => `| ${cell} | 3 |`;
+const field = (page: Page) => page.locator("textarea.cm-md-table-input");
+
+test("a change above the table from outside: the cell opens again and the editing goes on", async ({ page }) => {
+  await typeIntoCell(page);
+  const outside = "Sync line from another device\n" + NOTE;
+  await writeFromOutside(page, outside);
+  await expect.poll(() => editorText(page), { message: "the outside line arrives" }).toBe(outside);
+  await expect(field(page)).toBeFocused();
+  expect(await field(page).inputValue()).toBe("Vollkornbrot");
+  if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: test.info().outputPath("phone-case1-reopened.png") });
+  await page.keyboard.type(" hell");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => editorText(page)).toBe(outside.replace(row("Brot"), row("Vollkornbrot hell")));
+});
+
+test("caret and selection come back where they were", async ({ page }) => {
+  await typeIntoCell(page);
+  await field(page).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 5));
+  await writeFromOutside(page, "Sync line\n" + NOTE);
+  await expect(field(page)).toBeFocused();
+  expect(await field(page).evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([2, 5]);
+});
+
+test("the very cell changed from outside: the field keeps the own text, Escape keeps what came from outside", async ({ page }) => {
+  await typeIntoCell(page);
+  const outside = NOTE.replace(row("Brot"), row("Roggenbrot"));
+  await writeFromOutside(page, outside);
+  await expect.poll(() => editorText(page)).toBe(outside);
+  await expect(field(page)).toBeFocused();
+  expect(await field(page).inputValue()).toBe("Vollkornbrot");
+  // The notice of the mockup (case 2, column C), approved 07.12.: no button.
+  await expect(page.getByText("This cell was changed elsewhere. Your text is still in the field.")).toBeVisible();
+  if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: test.info().outputPath("phone-case2-changed-elsewhere.png") });
+  await page.keyboard.press("Escape");
+  await expect(field(page)).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(await editorText(page)).toBe(outside);
+});
+
+test("a table removed from outside gets nothing written from the positions it had", async ({ page }) => {
+  await typeIntoCell(page);
+  const outside = "# Cells\n\nIntro line\n\nThe table moved to another note.\n\nEnde\n";
+  await writeFromOutside(page, outside);
+  await expect.poll(() => editorText(page)).toBe(outside);
+  await expect(field(page)).toHaveCount(0);
+  // Case 3 of the mockup: what was typed stays within reach until closed.
+  await expect(page.getByText("The table cell you were typing in no longer exists. Your text was not added: “Vollkornbrot”")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+  if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: test.info().outputPath("phone-case3-gone.png") });
+  await page.waitForTimeout(500);
+  expect(await editorText(page)).toBe(outside);
+});
+
+test("a change below the table leaves the open cell open, and Enter writes it", async ({ page }) => {
+  await typeIntoCell(page);
+  const outside = NOTE + "Appended from outside\n";
+  await writeFromOutside(page, outside);
+  await expect.poll(() => editorText(page)).toBe(outside);
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => editorText(page)).toBe(outside.replace(row("Brot"), row("Vollkornbrot")));
+});
+
+/** A phone that opens no keyboard without a touch (as iOS may): the field does not take the focus. */
+const focusDoesNotHold = (page: Page) => page.evaluate(() => { HTMLTextAreaElement.prototype.focus = function () {}; });
+
+test("where the cell cannot have the focus back, what was typed is written into the unchanged cell", async ({ page }) => {
+  await typeIntoCell(page);
+  await focusDoesNotHold(page);
+  const outside = "Sync line from another device\n" + NOTE;
+  await writeFromOutside(page, outside);
+  await expect.poll(() => editorText(page)).toBe(outside.replace(row("Brot"), row("Vollkornbrot")));
+  await expect(field(page)).toHaveCount(0);
+});
+
+test("where the cell cannot have the focus back and was changed from outside, nothing is written over it", async ({ page }) => {
+  await typeIntoCell(page);
+  await focusDoesNotHold(page);
+  const outside = NOTE.replace(row("Brot"), row("Roggenbrot"));
+  await writeFromOutside(page, outside);
+  await expect.poll(() => editorText(page)).toBe(outside);
+  await expect(field(page)).toHaveCount(0);
+  await expect(page.getByText("A table cell you were typing in was changed elsewhere. Your text was not added: “Vollkornbrot”")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+  if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: test.info().outputPath("phone-fallback-changed-elsewhere.png") });
+  await page.waitForTimeout(500);
+  expect(await editorText(page)).toBe(outside);
+});
+
+test("a note with typing not yet saved: the outside change goes beside it, the open cell stays open", async ({ page }) => {
+  // The phone's EditorHost decides as the desktop does: a draft that differs
+  // from the outside version is kept, the other version preserved beside it;
+  // the editor's text does not change, the table is not drawn anew. The
+  // note's own save fails here, so it stays unsaved.
+  await typeIntoCell(page);
+  await page.keyboard.press("Escape");
+  const refused = await page.evaluate(async () => {
+    const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem as unknown as { writeFile: (o: { path: string }) => Promise<unknown> };
+    const write = fs.writeFile.bind(fs);
+    (window as unknown as { __outsideWrite: typeof write }).__outsideWrite = write;
+    fs.writeFile = async (o: { path: string }) => {
+      if (o.path === "vault/Cells.md") throw new Error("the disk refuses");
+      return write(o);
+    };
+    // The refusal must really stand, or the note would be saved and the test meaningless.
+    return fs.writeFile({ path: "vault/Cells.md" }).then(() => false, () => true);
+  });
+  expect(refused, "the note's own save is refused").toBe(true);
+  await page.locator(".cm-line", { hasText: "Intro line" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" typed");
+  const draft = NOTE.replace("Intro line", "Intro line typed");
+  await expect.poll(() => editorText(page)).toBe(draft);
+  const cell = page.locator(".cm-md-table tbody td").first();
+  await cell.click();
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.type("Vollkornbrot");
+  await page.evaluate(async (next) => {
+    await (window as unknown as { __outsideWrite: (o: unknown) => Promise<unknown> }).__outsideWrite({ path: "vault/Cells.md", data: next, directory: "DATA", encoding: "utf8" });
+    window.dispatchEvent(new CustomEvent("m-external-update", { detail: { path: "Cells.md" } }));
+  }, "Sync line from another device\n" + NOTE);
+  await page.waitForTimeout(800);
+  await expect(field(page)).toBeFocused();
+  expect(await field(page).inputValue()).toBe("Vollkornbrot");
+  expect(await editorText(page)).toBe(draft);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => editorText(page)).toBe(draft.replace(row("Brot"), row("Vollkornbrot")));
+});
