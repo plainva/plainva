@@ -1636,9 +1636,9 @@ describe("a finding of the ninth review round, with today's outcome: the name ta
   }
 });
 
-describe("a finding of the ninth review round, with today's outcome: an account connected at an earlier address of a removed one", () => {
+describe("a finding of the ninth review round: an account connected at an earlier address of a removed one", () => {
   for (const kind of [undefined, "mail" as const]) {
-    it(`EarlierAddress ${kind ?? "calendar"}: the entry a repair left under the earlier address reaches the new account there`, async () => {
+    it(`EarlierAddress ${kind ?? "calendar"}: the entry a repair left under the earlier address stays out of the new account there, as on main (twelfth round)`, async () => {
       remote = null; clock = 0;
       const N: Row = { id: "n", user: "dora@example.test", kind, at: "a" };
       const M: Row = { id: "m", user: "dora@example.test", kind, at: "a" };
@@ -1656,7 +1656,7 @@ describe("a finding of the ninth review round, with today's outcome: an account 
       d0.rows.push({ ...M });
       await leftByProfile(d1, "n"); d1.rows.push({ ...M });
       await rr([d0, d1], 4);
-      expect([slotOf(d0, "m"), slotOf(d1, "m")], "today: the device that did not remove reads the removed account's password at the earlier address").toEqual(["empty", "P1"]);
+      expect([slotOf(d0, "m"), slotOf(d1, "m")], "the device that did not remove reads nothing at the earlier address (`absentBelow`)").toEqual(["empty", "empty"]);
     });
     it(`EarlierAddress ${kind ?? "calendar"} on main: the repair leaves an absence tombstone under the earlier address, and the new account there stays empty (decided 2026-12-01, a named limit)`, async () => {
       remote = null; clock = 0;
@@ -1680,6 +1680,66 @@ describe("a finding of the ninth review round, with today's outcome: an account 
 });
 
 /**
+ * Connected anew at an address a repair left elsewhere (twelfth round, class
+ * K1): the password that left the address with the repair stays in the
+ * document there (rule 2), where `main` has the tombstone of an absence above
+ * it. It comes into no slot, and a password typed there later reaches every
+ * device it reaches on `main` — except where D1 typed first and D0 later in
+ * one gap each: that case is open under rule 4 of the twelfth round and holds
+ * today's outcome (see "Connected anew at an address a repair left, two
+ * devices type" in `docs/engineering/Secrets_Removal_Rules.md`).
+ */
+describe("connected anew at an address a repair left (twelfth round, K1): the password that left stays out, a password typed later stays", () => {
+  type Typer = "D0" | "D1";
+  for (const kind of [undefined, "mail" as const]) {
+    for (const order of [["D1", "D0"], ["D0", "D1"]] as Typer[][]) {
+      for (const away of [false, true]) {
+        it(`${kind ?? "calendar"}: P1 left address A with a repair, M connected anew at A on both devices; ${order[0]} types, then ${order[1]}${away ? " (the second typed before a round)" : ""}`, async () => {
+          const run = async (onMain: boolean) => {
+            remote = null; clock = 0;
+            const N: Row = { id: "n", user: "dora@example.test", kind, at: "a" };
+            const M: Row = { id: "m", user: "dora@example.test", kind, at: "a" };
+            const port: Kind = onMain ? "v090" : "new";
+            const d0 = device("D0", port, [N, K(kind)], 0, "on");
+            const d1 = device("D1", port, [N, K(kind)], 0, "on");
+            const by = { D0: d0, D1: d1 };
+            typeInto(d0, "k", "K");
+            await rr([d0, d1], 3);
+            typeInto(d0, "n", "P1");
+            await rr([d0, d1], 2);
+            repairAll([d0, d1], "n", "b");
+            await rr([d0, d1], 3);
+            await removeOnPurpose(d0, "n");
+            d0.rows.push({ ...M });
+            await leftByProfile(d1, "n"); d1.rows.push({ ...M });
+            await rr([d0, d1], 3);
+            typeInto(by[order[0]], "m", "FIRST");
+            if (!away) await rr([d0, d1], 2);
+            typeInto(by[order[1]], "m", "LATER");
+            await rr(away ? [by[order[1]], by[order[0]]] : [d0, d1], 4);
+            return [slotOf(d0, "m"), slotOf(d1, "m")];
+          };
+          const onMain = await run(true);
+          const here = await run(false);
+          expect(here, "the password that left with the repair is in no slot").not.toContain("P1");
+          if (order[0] === "D1" && !away) {
+            // Rule 4 of the twelfth round, the decision is open: on `main` D1 follows
+            // LATER only where the repair of D0 reached the document first (D1 then
+            // read the tombstone of another device under A); this version writes
+            // nothing at a repair and cannot tell the two orders apart. Today D1
+            // keeps the password it typed first.
+            expect(onMain).toEqual(["LATER", "LATER"]);
+            expect(here).toEqual(["LATER", "FIRST"]);
+            return;
+          }
+          expect(noWorseThanMain(here, onMain, "LATER")).toEqual([]);
+        });
+      }
+    }
+  }
+});
+
+/**
  * Both ways of a rule (review 2026-11-30, ninth round, rule 4): the removed
  * account's password comes back nowhere, AND a password typed later elsewhere
  * reaches every device that only received — on an updated device, a new one
@@ -1689,6 +1749,90 @@ describe("a finding of the ninth review round, with today's outcome: an account 
  * worse on any device: where `main` ends with the password typed last, so does
  * the branch.
  */
+
+/**
+ * A repair onto the name of an account removed in the same gap (twelfth
+ * round, class K2): a device that gets both with the profile sends the slot's
+ * password under the new name one above what it knew there, as `main` does —
+ * not above what it knew under the old name. Above both, a password typed
+ * there earlier on that device climbed over the one the remover typed in the
+ * save that repaired, which `main` keeps on every device.
+ */
+describe("a repair onto the name of an account removed in the same gap, an older password on the other device (twelfth round, K2)", () => {
+  for (const kind of [undefined, "mail" as const]) {
+    for (const otherFirst of [false, true]) {
+      for (const skew of [0, -3 * 3600_000]) {
+        it(`${kind ?? "calendar"}: D1 typed Y at A twice while D0 was away; D0 removes X at B and repairs Y onto B typing NEWER in that save; ${otherFirst ? "D1" : "D0"} runs first${skew ? ", D1's clock three hours behind" : ""}`, async () => {
+          const run = async (onMain: boolean) => {
+            remote = null; clock = 0;
+            const X: Row = { id: "x", user: "anna", kind, at: "b" };
+            const Y: Row = { id: "y", user: "anna", kind, at: "a" };
+            const port: Kind = onMain ? "v090" : "new";
+            const d0 = device("D0", port, [X, Y, K(kind)], 0, "on");
+            const d1 = device("D1", port, [X, Y, K(kind)], skew, "on");
+            typeInto(d0, "x", "PX"); typeInto(d0, "y", "Y0"); typeInto(d0, "k", "K");
+            await rr([d0, d1], 3);
+            typeInto(d1, "y", "OLD1");
+            await rr([d1], 2);
+            typeInto(d1, "y", "OLDER");
+            await rr([d1], 2);
+            await removeOnPurpose(d0, "x");
+            d0.rows.find((row) => row.id === "y")!.at = "b";
+            typeInto(d0, "y", "NEWER");
+            await leftByProfile(d1, "x");
+            d1.rows.find((row) => row.id === "y")!.at = "b";
+            await rr(otherFirst ? [d1, d0] : [d0, d1], 6);
+            return [slotOf(d0, "y"), slotOf(d1, "y")];
+          };
+          const onMain = await run(true);
+          const here = await run(false);
+          expect(noWorseThanMain(here, onMain, "NEWER")).toEqual([]);
+        });
+      }
+    }
+  }
+});
+
+/**
+ * A device on 0.8.7 after a repair (twelfth round, class K4): it writes the
+ * password its slot still holds under the old spelling of the new name. A
+ * slot whose mark of having received only a repair carried counts that entry
+ * as received only where `main` would: on `main` the slot was written anew
+ * under the new name, typed there, and an older password under the old
+ * spelling does not replace it.
+ */
+describe("a device on 0.8.7 sends an older password under the old spelling of a repaired name (twelfth round, K4)", () => {
+  for (const kind of [undefined, "mail" as const]) {
+    for (const repairer of ["D0", "D1"] as const) {
+      for (const oldKnewA of [true, false]) {
+      it(`${kind ?? "calendar"}: NEWER typed on D0 while the device on 0.8.7 was away; ${repairer} repairs N to B; the device on 0.8.7 comes back with its older password${oldKnewA ? "" : " (it had the account at B only)"}`, async () => {
+        const run = async (onMain: boolean) => {
+          remote = null; clock = 0;
+          const N: Row = { id: "n", user: "dora", kind, at: "a" };
+          const port: Kind = onMain ? "v090" : "new";
+          const d0 = device("D0", port, [N, K(kind)], 0, "on");
+          const d1 = device("D1", port, [N, K(kind)], 0, "on");
+          const old = device("O", "v087", [oldKnewA ? N : { ...N, at: "b" }, K(kind)], 0, "on");
+          typeInto(d0, "n", "P0"); typeInto(d0, "k", "K");
+          if (!oldKnewA) typeInto(old, "n", "P0");
+          await rr(oldKnewA ? [d0, d1, old] : [d0, d1], 3);
+          typeInto(d0, "n", "NEWER");
+          await rr([d0, d1], 3);
+          repairAll([d0, d1, old], "n", "b");
+          const first = repairer === "D0" ? [d0, d1] : [d1, d0];
+          await rr(first, 3);
+          await rr([old], 1);
+          await rr([...first, old], 6);
+          return [slotOf(d0, "n"), slotOf(d1, "n")];
+        };
+        const onMain = await run(true);
+        const here = await run(false);
+        expect(noWorseThanMain(here, onMain, "NEWER")).toEqual([]);
+      });
+      }
+    }
+  }
+});
 
 describe("received belongs to the slot (ninth review round, S1 and rule 1): a repair onto a name with a removal open keeps the slot following", () => {
   type Later = "the remover" | "a device that received" | "a new device before its first round" | "a device on 0.9.0";

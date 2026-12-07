@@ -170,7 +170,14 @@ record of the secrets sync). Three things go along, each by its own rule:
   password typed later on another device reached every device but this one,
   where `main` gives it to all). A password typed later over one whose
   "received" a repair carried is typed here, as on `main`
-  (`carriedReceived`, see "Above a tombstone of another device"). Received needs a proof
+  (`carriedReceived`, see "Above a tombstone of another device"). An entry
+  under the old spelling of the name (one a device up to 0.8.7 writes) counts
+  as received for such a slot only where its own name was received: on
+  `main` the slot was written anew under the new name, typed there, and an
+  older password a device on 0.8.7 sends under the old spelling after the
+  repair does not replace it (twelfth round, class K4, search seeds 107057
+  and 609137; fixed block "a device on 0.8.7 sends an older password under
+  the old spelling of a repaired name"). Received needs a proof
   (seventh and eighth round): a mark of what the sync itself put into the
   slot or sent from it, made with a key this device still has — the
   password it confirmed, sent or took in (`hash` of a settled record), the
@@ -383,6 +390,27 @@ that repaired types afterwards", search seeds 603901 and 600816):
   typed here, not over one received (twelfth round, search seeds 109582 and
   503018; fixed block "an account connected anew under a name another account
   left with a repair" in `secretsRemovalCases.test.ts`).
+- Onto the name of an account with a removal open (removed here, or taken
+  away by the profile, in the same gap), the floor is what this device knew
+  under that name only — the record there and its revisions seen — as `main`
+  writes the slot's password there one above it. Counted above what it knew
+  under the old name too, a password typed earlier on a device that got the
+  repair with the profile climbed over the one typed later in the save that
+  repaired, on the device that repaired (twelfth round, class K2, search
+  seeds 103955, 605897 and 609089; fixed block "a repair onto the name of an
+  account removed in the same gap, an older password on the other device").
+- The password that left a name with a repair stays in the document there
+  (no tombstone), where `main` has the tombstone of an absence above it. A
+  device that carried the slot away notes the name (`leftPending`) and, at
+  its first import after the carry, the revision that tombstone has at
+  least: one above what the document holds there, or the revision of its own
+  (`leftBelow`). An account connected anew under that name, empty, takes in
+  no entry below it (`absentBelow`): on `main` the slot stays empty there.
+  Without it, the new account received the older password, and a password
+  typed into it later on another device could give way to it (twelfth
+  round, class K1, search seeds 302031, 304201, 400479 and 403090; fixed
+  case "EarlierAddress", which now ends as on `main`). The note goes once the
+  document holds an entry at or above it there, or the slot holds a password.
 - No tombstone is written and nothing is taken from another device; a password
   sent unchanged above a tombstone of another device keeps the rule of
   "Above a tombstone of another device" (one above that tombstone, with that
@@ -888,6 +916,28 @@ same revision in the same state.
   empty for that name (connected after the removal); a device whose profile
   brought the new account first and took P keeps it under the rule of 25.11.
   above; (b) as now: same user, same server, so probably the same password —
-  the account reads it. Fixed cases with today's outcome ("EarlierAddress",
-  and the same steps on `main`) in
-  `apps/desktop/src/services/secretsRemovalCases.test.ts`.
+  the account reads it. Narrowed in the twelfth round (class K1, see "The
+  revisions of a repair"): a device that carried the slot away from A with
+  the repair takes nothing below the tombstone `main` has there into an
+  empty account connected anew at A, so the steps above end as on `main`
+  (fixed case "EarlierAddress", and the same steps on `main`, in
+  `apps/desktop/src/services/secretsRemovalCases.test.ts`). The limit stays
+  for a device that never held N at A: it has nothing to count and reads P
+  there.
+
+- **Connected anew at an address a repair left, two devices type (twelfth
+  round, rule 4; the decision is open).** An account N at A repaired to B and
+  removed; an account of that user connected anew at A on two devices; D1
+  types a password, then D0 types a newer one. On `main` D1 follows the newer
+  one only where the repair of another device reached the document first (D1
+  then read that device's tombstone of the absence under A as received);
+  where its own repair came first, it keeps its own, typed there. This
+  version writes nothing at a repair and cannot tell the two orders apart; it
+  takes the second: D1 keeps the password it typed first until one is typed
+  there anew. Keeping the mark of having received instead (way "K1E") ends
+  the steps as on `main`, but brings back search seeds 109582 and 503018
+  (typed into an account connected anew, it followed an older password sent
+  again) and fails the fixed block "scenarios 1–300". Fixed block "connected
+  anew at an address a repair left (twelfth round, K1)" in
+  `apps/desktop/src/services/secretsRemovalCases.test.ts`, with today's
+  outcome.
