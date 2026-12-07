@@ -397,6 +397,14 @@ describe("a line the parser marks lazy", () => {
     }
   });
 
+  it("counts the blank behind a quote's marker as the marker's, not as indent, where a lazy line may begin code", () => {
+    expect.hasAssertions();
+    // `>    x` behind an empty inner quote: behind `>` and its blank three blanks are left, no indented code, and the
+    // line may begin a piece. Counted with the marker's blank it was four, and the line began none (mutation R8M-05 of
+    // the review lived).
+    expect(facts("> >\n>    x [[A]]\n- y\n")[1]).toBe(LINE_PIECE_START);
+  });
+
   it("begins a block and a piece where it reads alone as in the note: a heading right behind a quote or an item", () => {
     expect.hasAssertions();
     for (const text of ["> quote [[A]]\n# Heading\n> quote [[B]]\n", "- item [[A]]\n## Heading\n- item [[B]]\n", ">\nplain text [[A]]\n\nmore\n"]) {
@@ -444,6 +452,57 @@ describe("a paragraph the parser begins in the content of the line before", () =
     for (const text of ["# H\ntext [[A]]\n", "```\ncode\n```\ntext [[A]]\n", "<div>\n\ntext\n"]) {
       const lines = facts(text);
       expect(lines[lines.length - 2] & LINE_PIECE_START, JSON.stringify(text.slice(0, 20))).toBe(LINE_PIECE_START);
+    }
+  });
+});
+
+describe("a line that names the block in front of it", () => {
+  // What such a line means depends on the block in front of it: a block id alone (`^id`, Obsidian's rule in
+  // `noteSource.ts`), a setext underline, a table's delimiter row, a paragraph's next line. A reading that begins there,
+  // or ends in front of it, does not hold that block: the id named nothing, and "copy block link" wrote a second one
+  // whose first then named an empty paragraph (review of L14, round eight). None of them begins a block or a piece.
+  const facts = (text: string) => Array.from(readNoteBlocks(text, lineStartsOf(text), NOTE).lineFacts);
+  const lineOf = (text: string, line: string) => text.slice(0, text.indexOf(line)).split("\n").length - 1;
+
+  it("begins nothing at a block id alone, behind a table, a quote, a callout, a list and a heading, with a blank line or none", () => {
+    expect.hasAssertions();
+    const blocks = ["| a | b |\n|---|---|\n| [[R]] | v |", "> quoted [[Q]]", "> [!tip] Title\n> body [[C]]", "- item [[I]]\n- item two", "# Heading", "a paragraph [[P]]"];
+    for (const block of blocks) {
+      for (const behind of ["\n\n", "\n"]) {
+        for (const id of ["^tid", "  ^tid  ", "> ^tid"]) {
+          const text = `${block}${behind}${id}\n- next [[N]]\n\nafter [[A]]\n`;
+          const at = lineOf(text, id);
+          expect(facts(text)[at], JSON.stringify(text)).toBe(0);
+        }
+      }
+    }
+  });
+
+  it("begins no piece within the block in front of an id on its own line, its first line aside", () => {
+    expect.hasAssertions();
+    // A piece begun within a quote of 6 000 lines held only its end, and `^qid` behind it named that end or nothing
+    // (review of L14, round eight). Without the id a piece may begin in the quote.
+    const quote = "> first [[A]]\n>\n> second [[B]]\n>\n> third [[C]]";
+    for (const [text, held] of [[`intro\n\n${quote}\n\n^qid\n\nafter [[D]]\n`, true], [`intro\n\n${quote}\n\nafter [[D]]\n`, false]] as const) {
+      const lines = facts(text);
+      expect(lines[lineOf(text, "> first")] & LINE_BLOCK_START, JSON.stringify(text)).toBe(LINE_BLOCK_START);
+      for (const line of ["> second", "> third"]) expect(lines[lineOf(text, line)] & LINE_PIECE_START, `${line} in ${JSON.stringify(text)}`).toBe(held ? 0 : LINE_PIECE_START);
+      expect(lines[lineOf(text, "after")] & LINE_PIECE_START).toBe(LINE_PIECE_START);
+    }
+  });
+
+  it("begins nothing at a setext underline, a table's delimiter row or a paragraph's next line", () => {
+    expect.hasAssertions();
+    for (const [text, line] of [["Title [[A]]\n===\n\nmore\n", "==="], ["| a | b |\n|---|---|\n| c | d |\n", "|---|"], ["first [[A]]\nnext [[B]]\n\nmore\n", "next"]] as const) {
+      expect(facts(text)[lineOf(text, line)], JSON.stringify(text)).toBe(0);
+    }
+  });
+
+  it("still begins both at a line that only looks like an id", () => {
+    expect.hasAssertions();
+    for (const line of ["^ id", "^-id", "^id more", "x ^id"]) {
+      const text = `# H\n\n${line}\n\nmore\n`;
+      expect(facts(text)[lineOf(text, line)] & LINE_BLOCK_START, JSON.stringify(text)).toBe(LINE_BLOCK_START);
     }
   });
 });

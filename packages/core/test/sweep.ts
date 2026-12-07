@@ -47,7 +47,8 @@ export const SWEEPS: Record<string, Sweep> = {
   "note-budget-trees.test.ts::is the tree of the note read whole, node for node": { why: "random notes compared node for node with the tree read whole", hook: ["note-budget-trees.test.ts", "ends a fence where the parser ends it"] },
   "note-budget.test.ts::reads every note under a capped heap": { why: "processes under a capped heap", hook: ["note-budget.test.ts", "reads a table twelve and twenty-four quotes deep at its threshold under 128 MB"] },
   "note-budget.test.ts::lists the links, tags and tasks of random notes over the budget": { why: "random notes of 12 000 lines", hook: ["note-budget.test.ts", "keeps the links, tags and tasks of a block read as text for the index, each once"] },
-  "note-budget.test.ts::reads every calibrated form of each shell": { why: "every calibrated form of both shells at its edge", hook: ["note-budget.test.ts", "reads the heaviest blocks as text, keeps the rest"] },
+  "note-budget-calibrated-phone.test.ts::reads every calibrated form of the phone": { why: "every calibrated form of the phone at its edge", hook: ["note-budget.test.ts", "reads the heaviest blocks as text, keeps the rest"] },
+  "note-budget-calibrated-desktop.test.ts::reads every calibrated form of the desktop": { why: "every calibrated form of the desktop at its edge", hook: ["note-budget.test.ts", "reads the heaviest blocks as text, keeps the rest"] },
   "note-budget.test.ts::lists every link of 100 000 items": { why: "100 000 items under 128 MB", hook: ["note-budget.test.ts", "joins a link of a paragraph read as written to that paragraph"] },
   "noteBudgetMixed.ts::reads as the note read whole outside what it does not read": { why: "notes over the budget with every reader, on one shell's budget", hook: ["note-budget-differential.test.ts", "[5, 32, it]"] },
 };

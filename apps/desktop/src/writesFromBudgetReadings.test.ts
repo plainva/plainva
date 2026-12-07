@@ -29,6 +29,13 @@ import { describe, expect, it } from "vitest";
  * Each `independent` and `refuses` entry names the test that injects the fault
  * and holds it. A new file that reads through the budget is red here until it
  * is entered with a verdict.
+ *
+ * The register follows a plan, not the call of a reader: a reading file that
+ * plans a write another file makes (`planBlockLink` in `noteSource.ts`, which
+ * `lineLinks.ts` writes into the editor) is no `reads`, and every file that
+ * calls such a planner is entered with a verdict of its own (review of L14,
+ * round eight: the register named `noteSource.ts` `reads`, and "copy block
+ * link" wrote a second block id from a reading that had lost the first).
  */
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -38,6 +45,8 @@ const SOURCES = ["packages/core/src", "packages/ui/src", "apps/desktop/src", "ap
 const BUDGET_READERS = /\b(parseMarkdownAst|parseMarkdownTree|parseCommonMarkTree|parseReaderTextTree|readAsTextParts|overBudgetInlineRanges|boundMarkdownForParse|analyzeNoteSource|readNoteLinks|renameNoteLinks|notReadForLinks|prepareReaderSource|boundReaderMarkdown|forEachReadPiece)\(/;
 /** What writes a note's text, or a part of it. */
 const WRITES = /\b(updateVaultText|writeTextFile|updateFrontmatterString|upsertFrontmatterKeys|setFrontmatterPath|deleteFrontmatterPath|withNoteProperty|writeNoteProperty)\(/;
+/** A planner a reading file exports: it reads, and hands back a write for another file to make. */
+const PLANNER = /export function (plan[A-Z]\w*)\(/g;
 
 type Verdict = "reads" | "independent" | "refuses" | "budget";
 interface Entry {
@@ -50,6 +59,8 @@ interface Entry {
 const NET_CORE = "packages/core/test/budget-reading-net.test.ts";
 const NET_DESKTOP = "apps/desktop/src/components/budgetReadingWrites.test.ts";
 const NET_MOBILE = "apps/mobile/src/services/budgetReadingWrites.test.ts";
+const BLOCK_LINK_DESKTOP = "apps/desktop/src/blockLinkOverPieces.test.ts";
+const BLOCK_LINK_MOBILE = "apps/mobile/src/services/blockLinkOverPieces.test.ts";
 
 const REGISTER: Record<string, Entry> = {
   "apps/desktop/src/components/MarkdownReader.tsx": { verdict: "reads", why: "the reading view draws the note" },
@@ -63,7 +74,7 @@ const REGISTER: Record<string, Entry> = {
   "packages/core/src/linkEncoding.ts": { verdict: "reads", why: "the URL of one link destination; without a link read it falls back to reading by hand" },
   "packages/core/src/linkRewrite.ts": { verdict: "refuses", why: "a rename writes nothing in a part not read and reports every link it leaves", held: [NET_CORE, "leaves every reader of the note its fixed result, and none throws"] },
   "packages/core/src/markdown-parser.ts": { verdict: "budget", why: "the parse" },
-  "packages/core/src/noteSource.ts": { verdict: "reads", why: "headings and block ids for the outline and a jump" },
+  "packages/core/src/noteSource.ts": { verdict: "refuses", why: "headings and block ids for the outline and a jump; `planBlockLink` plans no id where the reading failed or may have missed one", held: [NET_CORE, "plans no block id in a note whose reading failed: copy block link refuses"] },
   "packages/core/src/readerFormulas.ts": { verdict: "reads", why: "what the reading view draws as a formula" },
   "packages/core/src/vault/propertiesInView.ts": { verdict: "reads", why: "the properties the assistant is shown, read from the block alone" },
   "packages/core/src/vault/searchOccurrences.ts": { verdict: "reads", why: "the places a search shows" },
@@ -72,8 +83,10 @@ const REGISTER: Record<string, Entry> = {
   "packages/ui/src/ai/noteHintsHost.ts": { verdict: "reads", why: "links offered to the assistant as hints" },
   "packages/ui/src/base/writeProperty.ts": { verdict: "independent", why: "every write of one property starts from the properties block, which a failed reading leaves whole", held: [NET_DESKTOP, "sets one property and leaves every other one byte for byte"] },
   "packages/ui/src/components/editorTriggers.ts": { verdict: "reads", why: "headings offered while typing a link" },
+  "packages/ui/src/components/lineLinks.ts": { verdict: "refuses", why: "writes the block id `planBlockLink` plans into the editor: none where the plan refuses, the id behind a piece's edge taken", held: [BLOCK_LINK_DESKTOP, "takes the id that stands on its own line behind the table, and writes nothing"] },
   "packages/ui/src/components/ReadAsTextNotice.tsx": { verdict: "reads", why: "the notice of a part read as text" },
-  "packages/ui/src/components/readAsText.ts": { verdict: "reads", why: "what the editor draws as text" },
+  "packages/ui/src/components/readAsTextScan.ts": { verdict: "reads", why: "what the editor draws as text, on its own thread where it can" },
+  "packages/ui/src/components/readAsTextWorker.ts": { verdict: "reads", why: "the editor's scan on a thread of its own" },
   "packages/ui/src/lib/boundedMarkdown.ts": { verdict: "reads", why: "the source the reading view is handed" },
   "packages/ui/src/lib/memoryProbe.ts": { verdict: "reads", why: "a measurement of the heap" },
   "packages/ui/src/lib/newItemContent.ts": { verdict: "independent", why: "a template's prefills start from its properties block, which a failed reading leaves whole", held: [NET_DESKTOP, "prefills a template's properties only where the template has none"] },
@@ -85,6 +98,8 @@ const REGISTER: Record<string, Entry> = {
 
 /** The phone's own write of a property, through the shared writer. */
 const PHONE_WRITE: [string, string] = [NET_MOBILE, "sets one property on the phone and leaves every other one byte for byte"];
+/** The phone's "copy block link", through the shared one. */
+const PHONE_BLOCK_LINK: [string, string] = [BLOCK_LINK_MOBILE, "takes the id that stands on its own line behind the table, and writes nothing"];
 
 function sourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -102,15 +117,25 @@ function code(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
 }
 
-function readersIn(): Map<string, string> {
+function allSources(): Map<string, string> {
   const found = new Map<string, string>();
-  for (const root of SOURCES) {
-    for (const path of sourceFiles(join(ROOT, root))) {
-      const text = code(readFileSync(path, "utf8"));
-      if (BUDGET_READERS.test(text)) found.set(relative(ROOT, path).split("\\").join("/"), text);
-    }
-  }
+  for (const root of SOURCES) for (const path of sourceFiles(join(ROOT, root))) found.set(relative(ROOT, path).split("\\").join("/"), code(readFileSync(path, "utf8")));
   return found;
+}
+
+function readersIn(sources: Map<string, string>): Map<string, string> {
+  return new Map([...sources].filter(([, text]) => BUDGET_READERS.test(text)));
+}
+
+/** The planners the reading files export, by name, and the files that call each outside its own. */
+function plansIn(sources: Map<string, string>, readers: Map<string, string>): Map<string, { from: string; callers: string[] }> {
+  const plans = new Map<string, { from: string; callers: string[] }>();
+  for (const [path, text] of readers) for (const match of text.matchAll(PLANNER)) plans.set(match[1], { from: path, callers: [] });
+  for (const [name, plan] of plans) {
+    const call = new RegExp(`\\b${name}\\(`);
+    for (const [path, text] of sources) if (path !== plan.from && call.test(text)) plan.callers.push(path);
+  }
+  return plans;
 }
 
 function holds([file, title]: [string, string]): boolean {
@@ -124,14 +149,30 @@ function holds([file, title]: [string, string]): boolean {
 }
 
 describe("writes from a budget reading", () => {
-  const readers = readersIn();
+  const sources = allSources();
+  const readers = readersIn(sources);
+  const plans = plansIn(sources, readers);
+  const executors = new Set([...plans.values()].flatMap((plan) => plan.callers));
 
   it("knows every file that reads through the note budget, with its verdict", () => {
     expect(readers.size).toBeGreaterThan(20);
     const unknown = [...readers.keys()].filter((path) => !REGISTER[path]);
     expect(unknown).toEqual([]);
-    // An entry for a file that reads no longer is stale.
-    expect(Object.keys(REGISTER).filter((path) => !readers.has(path))).toEqual([]);
+    // An entry for a file that reads no longer, and makes no write a reading planned, is stale.
+    expect(Object.keys(REGISTER).filter((path) => !readers.has(path) && !executors.has(path))).toEqual([]);
+  });
+
+  it("follows a write planned in a reading file to the file that makes it", () => {
+    expect(plans.get("planBlockLink")?.callers).toContain("packages/ui/src/components/lineLinks.ts");
+    // The file that plans is no `reads`, and each file that makes what it plans has a verdict that a test holds.
+    const planning = [...new Set([...plans.values()].map((plan) => plan.from))].filter((path) => REGISTER[path]?.verdict === "reads");
+    expect(planning).toEqual([]);
+    const unheld = [...executors].filter((path) => {
+      const entry = REGISTER[path];
+      return !entry || (entry.verdict !== "independent" && entry.verdict !== "refuses") || !entry.held || !holds(entry.held);
+    });
+    expect(unheld).toEqual([]);
+    expect(holds(PHONE_BLOCK_LINK)).toBe(true);
   });
 
   it("finds no write in a file whose readings are never written back", () => {
@@ -152,5 +193,6 @@ describe("writes from a budget reading", () => {
     expect(BUDGET_READERS.test(code("// parseMarkdownAst(text) in a comment"))).toBe(false);
     expect(WRITES.test(code("await updateVaultText(files, path, (text) => text);"))).toBe(true);
     expect(WRITES.test(code("/* withNoteProperty(text, k, v) */"))).toBe(false);
+    expect([...plansIn(new Map([["a.ts", "export function planThing(x) {}"], ["b.ts", "planThing(1);"]]), new Map([["a.ts", "export function planThing(x) {}"]]))]).toEqual([["planThing", { from: "a.ts", callers: ["b.ts"] }]]);
   });
 });

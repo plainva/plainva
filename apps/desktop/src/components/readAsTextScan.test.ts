@@ -1,0 +1,140 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { NOTE_BUDGET, readAsTextParts, setNoteBudget } from "@plainva/core";
+import { readAsText, readAsTextField, SCAN_PAUSE_MS } from "../../../../packages/ui/src/components/readAsText";
+import { noteScanner, scanHere, type ReadAsTextReply, type ReadAsTextRequest, type ReadAsTextState } from "../../../../packages/ui/src/components/readAsTextScan";
+
+/**
+ * The editor's scan after a pause in typing runs on a thread of its own
+ * (review of L14, round eight: it held the editor's thread for most of a
+ * second at every pause at a journal of 300 KB with the phone's budget; `main`
+ * has no such scan). Both shells build the editor from the one session, with
+ * the one scanner. Its stretches move with what is typed while it runs; a
+ * later scan replaces one that waited; a worker that fails hands the scan back
+ * to the editor's thread.
+ */
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  setNoteBudget(NOTE_BUDGET);
+});
+
+/** A note over the phone's budget: a list of linked tasks. */
+const note = `# Title\n\nBefore [[Kept]].\n\n${Array.from({ length: 20_000 }, (_, i) => `- [ ] item ${i} [[Note ${i}]]`).join("\n")}\n\nThe end.\n`;
+
+/** A worker in this thread that answers when told: the scan as `scanHere` reads it, or an error. */
+function heldWorker() {
+  const asked: ReadAsTextRequest[] = [];
+  const worker = {
+    onmessage: null as ((event: { data: unknown }) => void) | null,
+    onerror: null as ((event: unknown) => void) | null,
+    terminated: false,
+    postMessage(request: ReadAsTextRequest) {
+      asked.push(request);
+    },
+    terminate() {
+      worker.terminated = true;
+    },
+  };
+  const answer = (index = asked.length - 1) => {
+    const request = asked[index];
+    setNoteBudget(request.budget);
+    const state = scanHere(request.text, request.previous);
+    worker.onmessage?.({ data: { id: request.id, ...state } satisfies ReadAsTextReply });
+  };
+  const fail = (index = asked.length - 1) => worker.onmessage?.({ data: { id: asked[index].id, error: "a fault" } satisfies ReadAsTextReply });
+  return { worker, asked, answer, fail };
+}
+
+describe("the editor's scan after a pause in typing", () => {
+  it("leaves the editor's thread at the pause and takes the worker's stretches, moved with what was typed meanwhile", async () => {
+    expect.hasAssertions();
+    const held = heldWorker();
+    const seen: ReadAsTextState[] = [];
+    // Opened as it is where no worker can be had: scanned as it opens (the test after the next covers the other way).
+    const view = new EditorView({ state: EditorState.create({ doc: note, extensions: [readAsText((state) => seen.push(state), () => noteScanner(() => held.worker), false)] }) });
+    const opened = view.state.field(readAsTextField).ranges;
+    expect(opened.length).toBeGreaterThan(0);
+    // An edit in front of the list, then the pause: the scan is asked of the worker, and the editor reads nothing itself.
+    view.dispatch({ changes: { from: 0, insert: "AB " } });
+    await vi.advanceTimersByTimeAsync(SCAN_PAUSE_MS);
+    expect(held.asked).toHaveLength(1);
+    expect(held.asked[0].text).toBe(view.state.doc.toString());
+    expect(held.asked[0].budget).toBe(NOTE_BUDGET);
+    // Until the worker answers, the stretches are those of the opened note, moved with the edit.
+    expect(view.state.field(readAsTextField).ranges[0].from).toBe(opened[0].from + 3);
+    // Typed while it runs: the worker's stretches arrive for the text it was given, and move with these edits.
+    view.dispatch({ changes: { from: 0, insert: "1234567" } });
+    held.answer();
+    await vi.advanceTimersByTimeAsync(0);
+    const expected = readAsTextParts(view.state.doc.toString(), undefined, view.state.field(readAsTextField).ranges);
+    expect(view.state.field(readAsTextField).ranges.map((range) => range.from)).toEqual(expected.ranges.map((range) => range.from));
+    expect(view.state.field(readAsTextField).ranges[0].from).toBe(opened[0].from + 10);
+    view.destroy();
+    expect(held.worker.terminated).toBe(true);
+  });
+
+  it("opens a note without a scan on the editor's thread where a worker can be had, and asks the worker at once", async () => {
+    expect.hasAssertions();
+    // The scan of the opened note held the editor's thread as long as one at a pause (review of L14, round nine:
+    // 1.8 s at a journal of 300 KB, Chromium at a quarter of the speed): with a worker it runs there too.
+    const held = heldWorker();
+    const seen: ReadAsTextState[] = [];
+    const view = new EditorView({ state: EditorState.create({ doc: note, extensions: [readAsText((state) => seen.push(state), () => noteScanner(() => held.worker), true)] }) });
+    // Opened with no stretches yet — drawn as `main` draws it — and nothing scanned here.
+    expect(view.state.field(readAsTextField).ranges).toEqual([]);
+    expect(seen.map((state) => state.ranges.length)).toEqual([0]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(held.asked).toHaveLength(1);
+    expect(held.asked[0].previous).toBeUndefined();
+    // Typed before the answer: its stretches move with the edit.
+    view.dispatch({ changes: { from: 0, insert: "12345" } });
+    held.answer(0);
+    await vi.advanceTimersByTimeAsync(0);
+    const opened = scanHere(note);
+    expect(opened.ranges.length).toBeGreaterThan(0);
+    expect(view.state.field(readAsTextField).ranges.map((range) => range.from)).toEqual(opened.ranges.map((range) => range.from + 5));
+    expect(seen[seen.length - 1]?.ranges.length).toBe(opened.ranges.length);
+    view.destroy();
+  });
+
+  it("scans the opened note as it opens where no worker can be had", () => {
+    expect.hasAssertions();
+    const view = new EditorView({ state: EditorState.create({ doc: note, extensions: [readAsText(undefined, () => noteScanner(() => null), false)] }) });
+    expect(view.state.field(readAsTextField).ranges).toEqual(scanHere(note).ranges);
+    view.destroy();
+  });
+
+  it("drops a scan a later one replaced, and runs only the newest of those that waited", async () => {
+    expect.hasAssertions();
+    const held = heldWorker();
+    const scanner = noteScanner(() => held.worker);
+    const first = scanner.scan("a", []);
+    const second = scanner.scan("b", []);
+    const third = scanner.scan("c", []);
+    expect(held.asked.map((request) => request.text)).toEqual(["a"]);
+    await expect(second).resolves.toBeNull();
+    held.answer(0);
+    await expect(first).resolves.toEqual(scanHere("a"));
+    expect(held.asked.map((request) => request.text)).toEqual(["a", "c"]);
+    held.answer(1);
+    await expect(third).resolves.toEqual(scanHere("c"));
+  });
+
+  it("scans on the editor's thread where the worker fails, the scan it failed included", async () => {
+    expect.hasAssertions();
+    const held = heldWorker();
+    const scanner = noteScanner(() => held.worker);
+    const failed = scanner.scan(note, []);
+    held.fail();
+    await expect(failed).resolves.toEqual(scanHere(note));
+    expect(held.worker.terminated).toBe(true);
+    // From then on, at once.
+    expect(scanner.scan("x", [])).toEqual(scanHere("x"));
+    // And where no worker can be had at all.
+    expect(noteScanner(() => null).scan("y", [])).toEqual(scanHere("y"));
+  });
+});

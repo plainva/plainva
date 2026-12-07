@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { NOTE_BUDGET, overBudgetInlineRanges, boundMarkdownForParse, readAsTextParts, restoreBoundedTree, setNoteBudget } from "../src/inlineParseBudget.ts";
+import { NOTE_BUDGET, overBudgetInlineRanges, boundMarkdownForParse, readAsTextParts, restoreBoundedTree } from "../src/inlineParseBudget.ts";
 import { parseMarkdownAst, parseMarkdownTree, type MarkdownTreeNode } from "../src/markdown-parser.ts";
 import { analyzeNoteSource } from "../src/noteSource.ts";
 import { renameNoteLinks } from "../src/linkRewrite.ts";
@@ -17,7 +16,6 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { within } from "./helpers/timeBudget.js";
 import { shapeTable } from "../scripts/perf/table-budget.ts";
-import { NOTE_FORMS } from "../scripts/perf/note-budget.ts";
 import { sweep } from "./sweep.ts";
 
 const SECONDS = 1000;
@@ -307,36 +305,6 @@ describe("the note's budget (L14)", () => {
       expect(parseMarkdownTree(text).children!.some(function table(node: MarkdownTreeNode): boolean { return node.type === "table" || (node.children ?? []).some(table); }), name).toBe(true);
     }
   });
-
-  sweep("reads every calibrated form of each shell formatted up to no more than main reads under its heap, and no earlier than calibrated", () => {
-    expect.hasAssertions();
-    // `noteBudgetShells.json`: per shell, main's limit under the shell's heap and readers per form, and the ratio of the
-    // calibration (2026-11-25). Every ratio keeps 1.13 or more (main's limit is known to some 5 to 8 %). At main's limit
-    // the shell's budget reads a block as text (the safe side: what it keeps formatted, main reads under the heap too); at
-    // main's limit over the calibrated ratio plus 5 % it does not yet (a change of the weights that reads a form as text
-    // earlier shows here). `perf:notes -- --check` reads the notes at the thresholds themselves.
-    const { shells } = JSON.parse(readFileSync(new URL("../scripts/perf/noteBudgetShells.json", import.meta.url), "utf8")) as { shells: Record<string, { factor: number; parses: string[]; forms: Record<string, { main: number; ratio: number; lowerBound?: boolean }> }> };
-    const wrap = (body: string) => `---\ntitle: T\n---\n\n# Title\n\n${body}\n`;
-    const asText = (form: string, n: number) => overBudgetInlineRanges(wrap(NOTE_FORMS[form](n))).some((range) => range.block);
-    expect(Object.keys(shells.phone.forms).length).toBeGreaterThanOrEqual(42);
-    try {
-      for (const [shell, { factor, parses, forms }] of Object.entries(shells)) {
-        // The editor's limit is a named one: its parse is the whole note, whatever the budget.
-        if (parses.includes("editor")) continue;
-        setNoteBudget(NOTE_BUDGET * factor);
-        for (const [form, { main, ratio, lowerBound }] of Object.entries(forms)) {
-          expect(ratio, `${shell} ${form}: the safe side`).toBeGreaterThanOrEqual(1.13);
-          expect(asText(form, main), `${shell} ${form}: formatted at main's limit ${main}`).toBe(true);
-          // A form measured on its safe side only holds a lower bound of main's limit, no ratio of the early side.
-          if (lowerBound) continue;
-          const earliest = Math.floor(main / (ratio * 1.05));
-          expect(asText(form, earliest), `${shell} ${form}: text at ${earliest}, below the calibrated ratio ${ratio}`).toBe(false);
-        }
-      }
-    } finally {
-      setNoteBudget(NOTE_BUDGET);
-    }
-  }, 1_500 * SECONDS);
 
   it("reads a table twelve and twenty-four quotes deep at its threshold under 128 MB, and one row more as text", () => {
     expect.hasAssertions();

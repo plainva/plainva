@@ -190,6 +190,11 @@ describe("the places a definition elsewhere may change", () => {
       // Where `y_` is defined, `_x … #ab_` pairs around the reference and the tag is `ab`; where not, `_x [y_` pairs and
       // the tag is `ab_`. A name that ends where the note's does not is not fixed.
       ["p _x [y_] #ab_ end", ["[y_]: d.md"]],
+      // A callout's title asks for a label (`[!tip]`); a tag on its body's line in front of a link, a code span or a
+      // wiki link reads alike, whatever is defined (review of L14, round eight).
+      ["> [!tip] Title [b]\n> body #t and [x](X.md) more", ["[!tip]: d.md", "[b]: d.md"]],
+      ["> [!tip] Title\n> body #t and `code` and [[W]]", ["[!tip]: d.md"]],
+      ["p [b] one\nq #t then [b] two", ["[b]: d.md"]],
     ];
     for (const [paragraph, definitions] of cases) {
       for (const obsidian of [false, true]) {
@@ -198,6 +203,37 @@ describe("the places a definition elsewhere may change", () => {
         expect([...disagreements(none, some), ...disagreements(some, none)], JSON.stringify(paragraph)).toEqual([]);
       }
     }
+  });
+
+  it("calls a tag fixed on a paragraph's later line that goes on behind it in another node", () => {
+    expect.hasAssertions();
+    // A callout's body line ends in a link: the text node's line ends at the link, the note's line behind it. The tag
+    // was asked for at the end of the note's line and never found, and a note with a footnote anywhere lost the tags of
+    // most callouts in a piece (review of L14, round eight: 3 275 of 6 000 on the phone).
+    for (const [note, name] of [["> [!tip] Title 0\n> body 0 #t0 and [x](X0.md)\n", "t0"], ["- item [b]\n  next #n and `code` here\n", "n"], ["> > a [b]\n> > #q [[W]]\n", "q"]] as const) {
+      for (const obsidian of [false, true]) {
+        const tree = parseMarkdownAst(note, { preserveObsidianSyntax: obsidian });
+        const reach = definitionReach(note, parseMarkdownAst(note));
+        let fixed: boolean | null = null;
+        const walk = (node: { type: string; value?: string; children?: unknown[]; position?: { start: { offset: number } } }): void => {
+          if (node.type === "text") for (const tag of findInlineTags(node.value ?? "")) if (tag.name === name) fixed = fixedTag(note, node.position?.start.offset, node.value ?? "", tag.from, tag.to, reach.open);
+          for (const child of (node.children ?? []) as never[]) walk(child);
+        };
+        walk(tree as never);
+        expect(reach.untagged.length, JSON.stringify(note)).toBeGreaterThan(0);
+        expect(fixed, `${JSON.stringify(note)} (${obsidian ? "the index's" : "a rename's"} parse)`).toBe(true);
+      }
+    }
+  });
+
+  it("looks for a node's later line behind the note's markers only, not further on the line", () => {
+    expect.hasAssertions();
+    // A node whose second line is `#q` where the note's second line reads `zz #q`: the node's line is not the note's
+    // line behind its markers, and its place is not known — though `#q` stands further on (mutation R9-4).
+    expect(fixedTag("a\nzz #q\n", 0, "a\n#q", 2, 4, [])).toBe(false);
+    // Behind markers and blanks it is found, where the node holds them or not.
+    expect(fixedTag("a\n> > #q x\n", 0, "a\n#q x", 2, 4, [])).toBe(true);
+    expect(fixedTag("a\n> > #q x\n", 0, "a\n> > #q x", 6, 8, [])).toBe(true);
   });
 
   it("calls a note's usual links fixed", () => {
