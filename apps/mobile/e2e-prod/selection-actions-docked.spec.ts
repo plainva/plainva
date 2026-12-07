@@ -52,7 +52,7 @@ async function open(page: Page, o: { size?: { width: number; height: number }; l
 }
 
 /** Selects from the start of `from` to the end of `to` in the editor, as the platform would after a long press. */
-function selectSpan(page: Page, from: string, to: string, press = false) {
+function selectOnce(page: Page, from: string, to: string, press = false) {
   return page.locator(".m-editor .cm-content").evaluate((el, [from, to, press]) => {
     const find = (text: string) => {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -71,6 +71,20 @@ function selectSpan(page: Page, from: string, to: string, press = false) {
     window.getSelection()!.removeAllRanges();
     window.getSelection()!.addRange(range);
   }, [from, to, press] as const);
+}
+
+/**
+ * Selects as above and waits for the bar it raises. Right after a note opens,
+ * its first frames still place the caret and the focus; a person never
+ * selects that early, a test can. So the selection is made again until the
+ * bar stands (or fails after ten seconds).
+ */
+async function selectSpan(page: Page, from: string, to: string, press = false, bar: string | null = "read-selection-bar") {
+  if (!bar) return selectOnce(page, from, to, press);
+  await expect(async () => {
+    await selectOnce(page, from, to, press);
+    await expect(page.getByTestId(bar)).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 10_000 });
 }
 
 /** The selection's rectangle as it stands now. */
@@ -256,7 +270,7 @@ test("editing with the keyboard open: nothing floats, the docked toolbar carries
   await expect(page.getByTestId("toolbar-code")).toHaveCount(0);
   await expect(page.getByTestId("selection-ai")).toHaveCount(0);
 
-  await selectSpan(page, "Wort5", "Wort5");
+  await selectSpan(page, "Wort5", "Wort5", false, null);
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("Wort5");
   for (const id of ["toolbar-code", "toolbar-highlight", "toolbar-link", "selection-ai"]) await expect(page.getByTestId(id)).toBeVisible();
   expect(await page.locator(".pv-seltoolbar").count(), "no floating bar").toBe(0);
@@ -276,7 +290,7 @@ test("editing a plain text file: the AI over a selection is still there, in a ba
   await page.getByTestId("note-edit").click();
   await expect(page.locator(".m-editor .cm-content")).toHaveAttribute("contenteditable", "true");
   await expect(page.locator(".m-edit-toolbar")).toHaveCount(0);
-  await selectSpan(page, "zweite", "zweite");
+  await selectSpan(page, "zweite", "zweite", false, "text-selection-bar");
   const bar = page.getByTestId("text-selection-bar");
   await expect(bar).toBeVisible();
   await expect(bar.getByTestId("selection-ai")).toBeVisible();
