@@ -1,6 +1,6 @@
 # L'application mobile
 
-Dernière mise à jour : 2026-12-06
+Dernière mise à jour : 2026-12-07
 
 Plainva est aussi disponible sous forme d'application pour Android et iOS. Elle fonctionne sur les mêmes fichiers Markdown, le même format **OKF** et le même moteur de synchronisation que l'application de bureau — votre vault reste identique dans les deux mondes.
 
@@ -236,7 +236,7 @@ Les instantanés (historique des versions), un journal des brouillons (après un
 
 Partagez du texte, des liens, des images ou des fichiers vers Plainva depuis une autre application. Plainva conserve d’abord une copie locale privée. Ouvrez Plainva, examinez le contenu partagé, choisissez un vault et un dossier, puis confirmez l’importation. Reporter l’importation, fermer le panneau, verrouiller le vault ou redémarrer l’application conserve le contenu en attente. Une importation commencée garde sa destination initiale lors d’une nouvelle tentative. Une transmission source incomplète doit être partagée à nouveau ; supprimez son entrée en attente lorsque vous n’en avez plus besoin.
 
-Limites par transfert : 10 fichiers, 25 Mio par fichier, 50 Mio au total et 512 Kio de texte, objet compris. La file accueille au plus 20 transferts en attente et réserve de la place dans un budget de pièces jointes de 200 Mio. La copie temporaire est supprimée seulement après l’écriture et la vérification de la note et des pièces jointes, ou après l’abandon explicite de l’entrée. Abandonner ne supprime pas les fichiers déjà importés dans le vault. Sur Android, maintenez l’icône de l’application pour **Nouvelle note** et **Aujourd’hui**. Sur ordinateur, utilisez les actions existantes de collage et d’importation de fichiers.
+Limites par transfert : 10 fichiers, 25 Mio par fichier, 50 Mio au total et 512 Kio de texte, objet compris. La file accueille au plus 20 transferts en attente et réserve de la place dans un budget de pièces jointes de 200 Mio. La copie temporaire est supprimée seulement après l’écriture et la vérification de la note et des pièces jointes, ou après l’abandon explicite de l’entrée. Abandonner ne supprime pas les fichiers déjà importés dans le vault. Sur Android, maintenez l’icône de l’application pour **Nouvelle note** et **Note quotidienne**. Sur ordinateur, utilisez les actions existantes de collage et d’importation de fichiers.
 
 ## Dossiers, photos et calendrier
 

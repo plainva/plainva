@@ -7,7 +7,7 @@
     <string name="shortcut_new_note">New note</string>
     <string name="shortcut_new_task">New task</string>
     <string name="shortcut_journal">Journal entry</string>
-    <string name="shortcut_today">Today</string>
+    <string name="shortcut_today">Daily note</string>
     <string name="widget_today_label">Today</string>
     <string name="widget_today_description">What is due today, and one tap to add something.</string>
     <string name="widget_capture_label">Quick capture</string>
