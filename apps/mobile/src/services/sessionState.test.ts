@@ -118,6 +118,27 @@ describe("sessionState", () => {
     expect(await restoreNavState(initialNavState("notes"), { exists: async () => true, visible: ["notes"] })).toBeNull();
   });
 
+  it("brings a stored database entry on another file back as what the file is; a PDF leaves the screen beneath (home-bookmark-chips-nachzug)", async () => {
+    const stored: NavState = {
+      ...initialNavState("notes"),
+      stacks: { ...initialNavState("notes").stacks, notes: [{ kind: "folder", path: "Inbox" }, { kind: "base", path: "Inbox/Doc.pdf" }] },
+      overlay: [
+        { kind: "base", path: "Real.base" },
+        { kind: "base", path: "Zoom.svg" },
+        { kind: "base", path: "Data.csv" },
+        { kind: "base", path: "Doc.pdf" },
+      ],
+    };
+    const next = (await restoreNavState(stored, { exists: async () => true, visible: ["notes"] }))!;
+    expect(next.overlay).toEqual([
+      { kind: "base", path: "Real.base" },
+      { kind: "imageviewer", path: "Zoom.svg" },
+      { kind: "note", path: "Data.csv" },
+    ]);
+    // The PDF on top of the folder is dropped: the folder it was opened from is what shows.
+    expect(next.stacks.notes).toEqual([{ kind: "folder", path: "Inbox" }]);
+  });
+
   it("writes debounced, never before the stored session was read, and flushes on demand", () => {
     const storage = fakeStorage();
     scheduleNavSave("local", session(), storage);

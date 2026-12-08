@@ -18,6 +18,7 @@
  * callback, and when the page goes away (a reload).
  */
 import { useEffect } from "react";
+import { resolveOpenAction } from "@plainva/ui";
 import { NAV_KINDS, INPUT_KINDS, emptyStacks, ensureVisibleTab, type NavEntry, type NavKind, type NavState, type TabScreenId } from "../navigation";
 
 interface StorageLike {
@@ -103,6 +104,21 @@ export function writeNavState(vaultKey: string, nav: NavState, storage: StorageL
 }
 
 /**
+ * Only a .base is a database (review home-bookmark-chips-1, follow-up 2): a stored database entry on any other file —
+ * written before the gate in App.openBase — comes back as what the file is, as a tap on it opens it: a picture in the
+ * viewer, a text in the note screen. A file the system opens (a PDF) is no screen of the app; a restart does not open
+ * another app, so its entry is dropped and the screen beneath it shows.
+ */
+function asItIs(e: NavEntry): NavEntry | null {
+  if (e.kind !== "base") return e;
+  const action = resolveOpenAction(e.path);
+  if (action === "base") return e;
+  if (action === "image") return { kind: "imageviewer", path: e.path };
+  if (action === "editor" || action === "text") return { kind: "note", path: e.path };
+  return null;
+}
+
+/**
  * Drops entries whose file or folder no longer exists (the root folder ""
  * always exists) and keeps the active tab inside the bar. Returns the state
  * to boot into, or null when nothing of it survived.
@@ -113,7 +129,9 @@ export async function restoreNavState(
 ): Promise<NavState | null> {
   const keep = async (entries: NavEntry[]): Promise<NavEntry[]> => {
     const out: NavEntry[] = [];
-    for (const e of entries) {
+    for (const stored of entries) {
+      const e = asItIs(stored);
+      if (!e) continue;
       if (PATH_KINDS.has(e.kind) && e.path !== "") {
         const ok = await Promise.resolve()
           .then(() => opts.exists(e.path))
