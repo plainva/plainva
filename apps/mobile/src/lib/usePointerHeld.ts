@@ -18,71 +18,103 @@ export interface PointerHeld {
  * engine while a selection is dragged to the edge (GitHub issue 118, review
  * of 07.12., F2) and catches up once it is let go.
  *
+ * Every pointer that goes down is followed by its id, so a second finger
+ * lifting leaves the first one held (review of fix-118-nachzug-3, point 4).
  * A pointer that goes down always comes up again for this hook (review of
  * fix-118-nachzug-2, 07.12., point 1): a press the system takes over may send
  * neither `pointerup` nor `pointercancel`, and the selection would stay under
- * the reader's bar. So it also counts as let go on `touchend`/`touchcancel`,
- * when the window loses the focus or the page is hidden, when the mouse that
- * is down moves with no button pressed, and after a silence of POINTER_RELEASE_SILENCE_MS.
+ * the reader's bar. So every pointer counts as let go on a `touchend` or
+ * `touchcancel` that leaves no finger on the screen, when the window loses the
+ * focus or the page is hidden; a mouse that is down counts as let go when it
+ * moves with no button pressed; and all of them after a silence of
+ * POINTER_RELEASE_SILENCE_MS. A pointer let go by the silence that then moves
+ * with a button pressed is held again (review of fix-118-nachzug-3, point 1):
+ * a mouse, pen or trackpad kept still at the edge is still dragging.
  *
  * A gesture, not a surface: it listens at the document for every press and
  * never closes anything (interactionGrammar.test.ts names it).
  */
 export function usePointerHeld(): PointerHeld {
-  const state = useRef({ held: false, pointer: -1, timer: 0, waiting: new Set<() => void>() });
+  const state = useRef({ down: new Set<number>(), silenced: new Set<number>(), timer: 0, waiting: new Set<() => void>() });
   useEffect(() => {
     const s = state.current;
-    const release = () => {
+    const settle = () => {
+      if (s.down.size > 0) return;
       window.clearTimeout(s.timer);
-      if (!s.held) return;
-      s.held = false;
       const waiting = [...s.waiting];
       s.waiting.clear();
       for (const then of waiting) then();
     };
     const arm = () => {
       window.clearTimeout(s.timer);
-      s.timer = window.setTimeout(release, POINTER_RELEASE_SILENCE_MS);
+      s.timer = window.setTimeout(silent, POINTER_RELEASE_SILENCE_MS);
     };
-    const down = (e: PointerEvent) => { s.held = true; s.pointer = e.pointerId; arm(); };
-    // Only the pointer that is down counts: WebKit sends a mouse move without
-    // buttons beside a touch (a compatibility event), which says nothing about
-    // the finger.
+    // Silent too long: let go, but kept in mind, should it move on pressed.
+    const silent = () => {
+      for (const id of s.down) s.silenced.add(id);
+      s.down.clear();
+      settle();
+    };
+    const lift = (id: number) => {
+      s.silenced.delete(id);
+      if (s.down.delete(id)) settle();
+    };
+    const releaseAll = () => {
+      s.silenced.clear();
+      s.down.clear();
+      settle();
+    };
+    const down = (e: PointerEvent) => {
+      s.silenced.delete(e.pointerId);
+      s.down.add(e.pointerId);
+      arm();
+    };
+    // Only a pointer that is down counts: WebKit sends a mouse move without
+    // buttons beside a touch (a compatibility event, another id), which says
+    // nothing about the finger.
     const move = (e: PointerEvent) => {
-      if (!s.held || e.pointerId !== s.pointer) return;
-      if (e.pointerType === "mouse" && e.buttons === 0) release();
-      else arm();
+      if (s.down.has(e.pointerId)) {
+        if (e.pointerType === "mouse" && e.buttons === 0) lift(e.pointerId);
+        else arm();
+      } else if (s.silenced.has(e.pointerId) && e.buttons !== 0) {
+        s.silenced.delete(e.pointerId);
+        s.down.add(e.pointerId);
+        arm();
+      }
     };
-    const hidden = () => { if (document.visibilityState === "hidden") release(); };
+    const up = (e: PointerEvent) => lift(e.pointerId);
+    // A finger still on the screen keeps its pointer; the last one off ends all.
+    const touchEnd = (e: Event) => { if (((e as TouchEvent).touches?.length ?? 0) === 0) releaseAll(); };
+    const hidden = () => { if (document.visibilityState === "hidden") releaseAll(); };
     // Written out one by one, so the interaction guard sees every press.
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("pointermove", move, true);
-    document.addEventListener("pointerup", release, true);
-    document.addEventListener("pointercancel", release, true);
-    document.addEventListener("touchend", release, true);
-    document.addEventListener("touchcancel", release, true);
+    document.addEventListener("pointerup", up, true);
+    document.addEventListener("pointercancel", up, true);
+    document.addEventListener("touchend", touchEnd, true);
+    document.addEventListener("touchcancel", touchEnd, true);
     document.addEventListener("visibilitychange", hidden, true);
-    window.addEventListener("blur", release);
-    window.addEventListener("pagehide", release);
+    window.addEventListener("blur", releaseAll);
+    window.addEventListener("pagehide", releaseAll);
     return () => {
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("pointermove", move, true);
-      document.removeEventListener("pointerup", release, true);
-      document.removeEventListener("pointercancel", release, true);
-      document.removeEventListener("touchend", release, true);
-      document.removeEventListener("touchcancel", release, true);
+      document.removeEventListener("pointerup", up, true);
+      document.removeEventListener("pointercancel", up, true);
+      document.removeEventListener("touchend", touchEnd, true);
+      document.removeEventListener("touchcancel", touchEnd, true);
       document.removeEventListener("visibilitychange", hidden, true);
-      window.removeEventListener("blur", release);
-      window.removeEventListener("pagehide", release);
+      window.removeEventListener("blur", releaseAll);
+      window.removeEventListener("pagehide", releaseAll);
       window.clearTimeout(s.timer);
       s.waiting.clear();
     };
   }, []);
   return useMemo<PointerHeld>(() => ({
-    isHeld: () => state.current.held,
+    isHeld: () => state.current.down.size > 0,
     whenReleased(then) {
       const s = state.current;
-      if (!s.held) { then(); return () => {}; }
+      if (s.down.size === 0) { then(); return () => {}; }
       s.waiting.add(then);
       return () => { s.waiting.delete(then); };
     },

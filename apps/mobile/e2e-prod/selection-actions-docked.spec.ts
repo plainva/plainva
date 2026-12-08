@@ -371,18 +371,82 @@ test("reading: a pointer that never says it was let go still lets the note keep 
   await expectEndAbove(page);
 });
 
-test("reading: touchend ends a held pointer as pointerup does", async ({ page }) => {
+/**
+ * Each signal that ends a held pointer, measured well before the silence after
+ * which it counts as let go anyway (review of fix-118-nachzug-3, point 3): the
+ * press is repeated right before, and the note must catch up within 1.5 s.
+ */
+const RELEASES: Array<{ name: string; pointerType: "touch" | "mouse"; signal: string }> = [
+  { name: "pointerup", pointerType: "touch", signal: `document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", pointerId: 7 }))` },
+  { name: "pointercancel", pointerType: "touch", signal: `document.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch", pointerId: 7 }))` },
+  { name: "touchend with no finger left", pointerType: "touch", signal: `document.dispatchEvent(new Event("touchend", { bubbles: true }))` },
+  { name: "touchcancel with no finger left", pointerType: "touch", signal: `document.dispatchEvent(new Event("touchcancel", { bubbles: true }))` },
+  { name: "the window losing the focus", pointerType: "touch", signal: `window.dispatchEvent(new Event("blur"))` },
+  { name: "the page hidden", pointerType: "touch", signal: `Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" }); document.dispatchEvent(new Event("visibilitychange"))` },
+  { name: "the mouse moving with no button", pointerType: "mouse", signal: `document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", pointerId: 7, buttons: 0 }))` },
+];
+
+/** Puts pointer 7 down on the note (again: the silence starts anew). */
+const press = (page: Page, pointerType: "touch" | "mouse", pointerId = 7) => page.evaluate(([pointerType, pointerId]) => {
+  document.querySelector(".m-editor .cm-content")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: pointerType as string, pointerId: pointerId as number, buttons: 1 }));
+}, [pointerType, pointerId] as const);
+const scrollTop = (page: Page) => page.locator(".m-editor .cm-scroller").evaluate((el) => el.scrollTop);
+
+for (const release of RELEASES) {
+  test(`reading: ${release.name} ends a held pointer before the silence`, async ({ page }) => {
+    await open(page);
+    await lineAtBottom(page, "Wort12", 30);
+    await press(page, release.pointerType);
+    await selectSpan(page, "Wort12", "Wort12");
+    await press(page, release.pointerType);
+    await page.waitForTimeout(300);
+    const before = await scrollTop(page);
+    await page.evaluate(release.signal);
+    await expectEndAbove(page, 1500);
+    expect(await scrollTop(page), "the note caught up once the pointer was let go").toBeGreaterThan(before);
+  });
+}
+
+test("reading: a mouse moving with no button beside a finger, or a second finger lifted, leaves the finger held", async ({ page }) => {
   await open(page);
   await lineAtBottom(page, "Wort12", 30);
-  await page.locator(".m-editor .cm-content").evaluate((el) => el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" })));
+  await press(page, "touch", 7);
   await selectSpan(page, "Wort12", "Wort12");
+  await press(page, "touch", 7);
+  await press(page, "touch", 8);
   await page.waitForTimeout(300);
-  const before = await page.locator(".m-editor .cm-scroller").evaluate((el) => el.scrollTop);
-  await page.evaluate(() => document.dispatchEvent(new Event("touchend", { bubbles: true })));
-  // Well within the silence after which the pointer counts as let go anyway:
-  // only the touchend can have ended it.
+  const held = await scrollTop(page);
+  await page.evaluate(() => {
+    // WebKit's compatibility move beside a touch: another pointer, no button.
+    document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", pointerId: 1, buttons: 0 }));
+    // The second finger lifts; the first is still on the screen.
+    document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", pointerId: 8 }));
+    const end = new Event("touchend", { bubbles: true });
+    Object.defineProperty(end, "touches", { value: { length: 1 } });
+    document.dispatchEvent(end);
+  });
+  await page.waitForTimeout(1000);
+  expect(await scrollTop(page), "the first finger is still down: no scrolling of its own").toBe(held);
+  await page.evaluate(() => document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", pointerId: 7 })));
   await expectEndAbove(page, 1500);
-  expect(await page.locator(".m-editor .cm-scroller").evaluate((el) => el.scrollTop), "the note caught up once the finger was off").toBeGreaterThan(before);
+});
+
+test("reading: a mouse let go by the silence is held again when it moves with its button down", async ({ page }) => {
+  await open(page);
+  await lineAtBottom(page, "Wort12", 30);
+  await press(page, "mouse");
+  await selectSpan(page, "Wort12", "Wort12");
+  // Still past the silence: the note catches up, the mouse counts as let go.
+  await expectEndAbove(page);
+  // It moves on with the button down: a drag again, the note leaves the scrolling to the engine.
+  await page.evaluate(() => document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", pointerId: 7, buttons: 1 })));
+  await lineAtBottom(page, "Wort14", 30);
+  const held = await scrollTop(page);
+  await selectSpan(page, "Wort12", "Wort14");
+  await page.waitForTimeout(300);
+  expect(await scrollTop(page), "held again: no scrolling of its own").toBe(held);
+  await page.evaluate(() => document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "mouse", pointerId: 7 })));
+  await expectEndAbove(page, 1500);
 });
 
 /** Scrolls the note so that the top of the line with `word` stands `above` px above the bottom of the window. */
