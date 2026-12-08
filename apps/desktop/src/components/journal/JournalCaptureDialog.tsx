@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type FocusEvent, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type Dispatch, type FocusEvent, type Ref, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { NotebookPen } from "lucide-react";
@@ -15,6 +15,21 @@ import { getSettingsStore } from "../../services/settingsStore";
  * write a journal entry (finding 2026-09-22): the embedded line is this same form in another frame, with the same
  * field, the same Enter rule, the same placeholder and the same task chip.
  */
+/**
+ * An entry the capture line released and is writing, or has written but the surface has not read back yet (F7). The
+ * surface draws it as a waiting row of `dayKey` and drops it once its read of the day comes after the write.
+ */
+export interface WaitingEntry {
+  id: number;
+  text: string;
+  task: boolean;
+  dayKey: string;
+  /** When it was released (ms): the minute the row shows. */
+  at: number;
+  written: boolean;
+}
+let waitingIds = 0;
+
 export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoiceActive, onPlaceActive, onContent }: {
   initialText?: string;
   date: Date | null;
@@ -66,15 +81,21 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
    */
   const [writing, setWriting] = useState(0);
   const chain = useRef<Promise<unknown>>(Promise.resolve());
-  const submitReleasing = (written: () => void, notWritten?: () => void) => {
+  const submitReleasing = (written: () => void, notWritten?: () => void, onWay?: { dayKey: string; track: Dispatch<SetStateAction<WaitingEntry[]>> }) => {
     const text = value;
     if (!text.trim()) return;
     const task = asTask;
     const at = day;
+    const id = ++waitingIds;
     setValue("");
     setAsTask(false);
     setWriting((n) => n + 1);
+    // The entry stands as a waiting row of the day until it is written or given back (review, round 2, F7): released
+    // from the field, it is never out of sight.
+    onWay?.track((list) => [...list, { id, text, task, dayKey: onWay.dayKey, at: Date.now(), written: false }]);
     const giveBack = () => {
+      // In the same turn as the text comes back: never both, never neither.
+      onWay?.track((list) => list.filter((w) => w.id !== id));
       setValue((now) => (now.trim() ? `${text}\n${now}` : text));
       setAsTask(task);
       notWritten?.();
@@ -84,7 +105,12 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
     const run = chain.current.then(() => capture({ text, task, date: at ?? undefined }));
     chain.current = run.catch(() => undefined);
     void run
-      .then((saved) => { if (saved) written(); else giveBack(); })
+      .then((saved) => {
+        if (!saved) return giveBack();
+        // Written: the row stays until the surface has read the entry back, so it is never out of sight in between.
+        onWay?.track((list) => list.map((w) => (w.id === id ? { ...w, written: true } : w)));
+        written();
+      })
       .catch(giveBack)
       .finally(() => setWriting((n) => n - 1));
   };
@@ -254,9 +280,12 @@ export function JournalCaptureInline({
   onHandoverTask,
   onSaved,
   inputRef,
+  onWaiting,
 }: {
   /** The day the surface shows, `YYYY-MM-DD`. */
   dayKey: string;
+  /** Where the entries on their way are kept, so the surface draws them (`WaitingEntry`). */
+  onWaiting?: Dispatch<SetStateAction<WaitingEntry[]>>;
   onHandoverTask?: (text: string, outcome?: HandoverOutcome) => void;
   onSaved?: () => void;
   inputRef?: Ref<HTMLTextAreaElement>;
@@ -284,7 +313,7 @@ export function JournalCaptureInline({
     const begun = begunFor ?? dayKey;
     setBegunFor(null);
     // What could not be written comes back with the day it was begun for.
-    form.submitReleasing(() => onSaved?.(), () => setBegunFor(begun));
+    form.submitReleasing(() => onSaved?.(), () => setBegunFor(begun), onWaiting ? { dayKey: begun, track: onWaiting } : undefined);
   };
   useImperativeHandle(inputRef, () => form.inputRef.current as HTMLTextAreaElement, [form.inputRef]);
   const onChange = (text: string) => {

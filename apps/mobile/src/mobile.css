@@ -5460,3 +5460,12 @@ textarea {
   align-items: center;
   gap: var(--space-2);
 }
+/* A task's date chip is a control of its own (it opens the date sheet) but only a line of text high. Under a
+   finger its hit area grows past the chip to the touch size without moving it, as a heading's link does
+   (.pv-grouplabel-link): 18 px seen, 42 px to hit (review of the day stream, round 2, F11). */
+.m-today-duechip { position: relative; }
+[data-density="touch"] .m-today-duechip::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--space-3) * -1) calc(var(--space-1) * -1);
+}

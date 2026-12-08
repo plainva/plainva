@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JournalEntry } from "@plainva/core";
 import {
   buildDayStream,
@@ -8,6 +8,7 @@ import {
   STREAM_FOLD_FROM,
   STREAM_FOLD_KEEP,
   streamFold,
+  streamMoment,
   untimedTasks,
   wallMinuteOfDay,
   type AgendaEvent,
@@ -216,5 +217,19 @@ describe("buildDayStream: a long day", () => {
     expect(streamFold(buildDayStream({ dayKey: DAY, agenda: [], journal: few, now: at(DAY, 23) })).hidden).toBe(0);
     expect(streamFold(buildDayStream({ dayKey: "2026-12-06", agenda: [], journal: fifty, now: at(DAY, 23) })).hidden).toBe(0);
     expect(streamFold(buildDayStream({ dayKey: DAY, agenda: [], journal: fifty, now: at(DAY, 5) })).hidden).toBe(0);
+  });
+});
+
+describe("streamMoment: the stream is built with now, never with an older tick (review of the day stream, round 2, M17)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("gives now when the last tick lies minutes back, and the tick when it lies ahead", () => {
+    expect.hasAssertions();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 11, 14, 5));
+    // The last tick was at 10:30; an entry saved at 14:05 must stand before the line to write in at once (H2).
+    expect(streamMoment(new Date(2026, 10, 11, 10, 30)).getTime()).toBe(new Date(2026, 10, 11, 14, 5).getTime());
+    // A tick that a timer set for the next boundary already reached is not taken back.
+    expect(streamMoment(new Date(2026, 10, 11, 14, 6)).getTime()).toBe(new Date(2026, 10, 11, 14, 6).getTime());
   });
 });

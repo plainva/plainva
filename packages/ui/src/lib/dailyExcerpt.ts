@@ -29,14 +29,18 @@ export function dailyNoteExcerpt(text: string, journalHeading: string): string {
   const words: string[] = [];
   let length = 0;
   for (; i < lines.length && length < EXCERPT_CHARS; i++) {
-    // What a reader never sees stays out first: Obsidian's `%% … %%` and HTML comments, also over several lines.
-    const trimmed = withoutHidden(lines[i], hidden).trim();
-    if (trimmed === "") continue;
-    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+    // A code block is read as it stands: a `%%` or `<!--` in code is code, not the start of a comment that would
+    // swallow the rest of the note (review of the day stream, round 2, F5). Its fences are found before comments.
+    const open = hidden.percent || hidden.html;
+    const raw = lines[i].trim();
+    if (!open && (raw.startsWith("```") || raw.startsWith("~~~"))) {
       fence = !fence;
       continue;
     }
     if (fence) continue;
+    // What a reader never sees stays out: Obsidian's `%% … %%` and HTML comments, also over several lines.
+    const trimmed = withoutHidden(lines[i], hidden).trim();
+    if (trimmed === "") continue;
     // A formula block between `$$` lines is not words; a one-line `$$ … $$` neither.
     if (trimmed.startsWith("$$")) {
       if (!(trimmed.length > 2 && trimmed.endsWith("$$"))) math = !math;
@@ -92,11 +96,14 @@ interface HiddenState {
 
 /**
  * A line without the parts a reader never sees: Obsidian comments (`%% … %%`) and HTML comments (`<!-- … -->`),
- * both also running over lines (`state` carries an open one to the next line). One pass with `indexOf`, linear.
+ * both also running over lines (`state` carries an open one to the next line). Inline code is kept as it stands: a
+ * marker inside backticks starts nothing (F5). One pass with `indexOf`, linear: a backtick run that finds no closer of
+ * its length is remembered, so no later run of that length searches again.
  */
 function withoutHidden(line: string, state: HiddenState): string {
   let out = "";
   let at = 0;
+  const unclosed = new Set<number>();
   while (at < line.length) {
     if (state.percent) {
       const end = line.indexOf("%%", at);
@@ -116,6 +123,18 @@ function withoutHidden(line: string, state: HiddenState): string {
     const html = line.indexOf("<!--", at);
     const next = percent < 0 ? html : html < 0 ? percent : Math.min(percent, html);
     if (next < 0) return out + line.slice(at);
+    const tick = line.indexOf("`", at);
+    if (tick >= 0 && tick < next) {
+      let run = tick;
+      while (run < line.length && line[run] === "`") run++;
+      const ticks = line.slice(tick, run);
+      const close = unclosed.has(ticks.length) ? -1 : closingTicks(line, run, ticks);
+      if (close < 0) unclosed.add(ticks.length);
+      const upTo = close < 0 ? run : close + ticks.length;
+      out += line.slice(at, upTo);
+      at = upTo;
+      continue;
+    }
     out += line.slice(at, next);
     if (next === percent) {
       state.percent = true;
@@ -126,4 +145,16 @@ function withoutHidden(line: string, state: HiddenState): string {
     }
   }
   return out;
+}
+
+/** Where a code span opened by `ticks` closes: the next run of exactly that many backticks after `from`, or -1. */
+function closingTicks(line: string, from: number, ticks: string): number {
+  let at = line.indexOf(ticks, from);
+  while (at >= 0) {
+    let end = at + ticks.length;
+    if (line[end] !== "`") return at;
+    while (end < line.length && line[end] === "`") end++;
+    at = line.indexOf(ticks, end);
+  }
+  return -1;
 }

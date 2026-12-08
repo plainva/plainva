@@ -1282,7 +1282,10 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "the day); \"New event\" in the head (the phone shows it under the stream on a day without an " +
       "appointment, and its FAB); no row \"All tasks for today\", no fold \"Done (n)\" and no link \"Journal: " +
       "all days\" (D draws none; the rail and the journal tab are one click away); a task's date is changed from " +
-      "its menu (the phone's chip is its touch target).",
+      "its menu (the phone's chip is its touch target). Because the line stays in the stream while it " +
+      "writes, an entry on its way stands as a waiting row before it (\"Saving...\") until it is written; " +
+      "the phone's sheet keeps its field locked with the text while it saves, as on main, so it needs none " +
+      "(review of the day stream, round 2, F7).",
     mobile: "partial",
     mobileReason:
       "Mockup T1, chosen by the maintainer on 2026-12-07: the daily note on top, then the stream, then what " +

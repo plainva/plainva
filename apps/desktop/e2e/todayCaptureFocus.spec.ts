@@ -16,8 +16,12 @@ async function openToday(page: Page) {
     const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown, options: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
     const invoke = internals.invoke.bind(internals);
     const slow = new Set(['plugin:fs|exists', 'plugin:fs|write_text_file', 'plugin:fs|write_file', 'write_file_atomic']);
+    // A disk that holds every write until it is let go (`__holdWrites`, `__letWritesGo`): the entries wait on their way.
+    const writes = new Set(['plugin:fs|write_text_file', 'plugin:fs|write_file', 'write_file_atomic']);
+    const w = window as unknown as { __slowDisk?: boolean; __holdWrites?: Promise<void>; __letWritesGo?: () => void };
     internals.invoke = async (cmd, args, options) => {
-      if ((window as unknown as { __slowDisk?: boolean }).__slowDisk && slow.has(cmd)) await new Promise((r) => setTimeout(r, 150));
+      if (w.__slowDisk && slow.has(cmd)) await new Promise((r) => setTimeout(r, 150));
+      if (w.__holdWrites && writes.has(cmd)) await w.__holdWrites;
       return invoke(cmd, args, options);
     };
   });
@@ -75,3 +79,44 @@ for (const day of [{ name: 'without its daily note', key: '2026-11-12', file: '/
     });
   }
 }
+
+test('entries on their way stand as waiting rows before the line, which keeps its place and the focus (review of the day stream, round 2, F7)', async ({ page }) => {
+  const view = await openToday(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { __holdWrites?: Promise<void>; __letWritesGo?: () => void };
+    w.__holdWrites = new Promise<void>((resolve) => { w.__letWritesGo = resolve; });
+  });
+  const list = view.getByTestId('today-stream-list-list');
+  // The line to write in is marked, so a move of it (a new node, or the same node taken out and put back) shows.
+  await list.getByTestId('day-stream-now').evaluate((li) => { (li as unknown as { __mark?: boolean }).__mark = true; });
+  const removed = await list.evaluateHandle((ol) => {
+    const out = { moved: false };
+    new MutationObserver((records) => {
+      for (const r of records) for (const n of r.removedNodes) if ((n as unknown as { __mark?: boolean }).__mark) out.moved = true;
+    }).observe(ol, { childList: true });
+    return out;
+  });
+  const field = view.getByTestId('today-capture-input');
+  await field.focus();
+  for (const text of ['Wartet eins', 'Wartet zwei']) {
+    await page.keyboard.type(text);
+    await page.keyboard.press('Enter');
+  }
+  const rows = list.getByTestId('day-stream-waiting');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.locator('.pv-daystream-title')).toHaveText(['Wartet eins', 'Wartet zwei']);
+  const order = await list.locator(':scope > li').evaluateAll((items) => items.map((r) => (r as HTMLElement).dataset.testid));
+  const now = order.indexOf('day-stream-now');
+  expect(order.slice(now - 2, now)).toEqual(['day-stream-waiting', 'day-stream-waiting']);
+  await expect(field).toBeFocused();
+  // Typed straight on while both wait: no letter is lost.
+  await page.keyboard.type('Dritter');
+  await expect(field).toHaveValue('Dritter');
+  await page.evaluate(() => (window as unknown as { __letWritesGo?: () => void }).__letWritesGo?.());
+  await expect.poll(() => fileOf(page, '/test-vault/Journal/2026-11-11.md'), { timeout: 15000 }).toMatch(/- \d\d:\d\d Wartet eins\n- \d\d:\d\d Wartet zwei\n/);
+  await expect(rows).toHaveCount(0);
+  await expect(list.locator('.pv-daystream-title', { hasText: 'Wartet zwei' })).toHaveCount(1);
+  await expect(field).toBeFocused();
+  expect(await removed.evaluate((r) => r.moved)).toBe(false);
+  expect(await list.getByTestId('day-stream-now').evaluate((li) => (li as unknown as { __mark?: boolean }).__mark === true)).toBe(true);
+});

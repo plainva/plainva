@@ -3934,7 +3934,9 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 .pv-daystream-sub { display: block; color: var(--text-muted); font-size: var(--text-xs); }
 /* What is past steps back by colour, not by opacity: its words take --text-muted (5.58:1 light, 6.78:1 dark on
    --bg-primary), its time and its line under it keep theirs — every text stays at least 4.5:1 (review, round 1, rule 8). */
-.pv-daystream-row--past .pv-daystream-title { color: var(--text-muted); }
+/* An entry on its way into the note (F7) steps back the same way until it is written. */
+.pv-daystream-row--past .pv-daystream-title,
+.pv-daystream-row--waiting .pv-daystream-title { color: var(--text-muted); }
 .pv-daystream-row--now .pv-daystream-time { color: var(--error-text); font-weight: 650; }
 /* The clock at the place of now: a <time> that takes the column's type. */
 .pv-daystream-clock { font: inherit; color: inherit; }

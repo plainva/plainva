@@ -259,6 +259,7 @@ export function TodayScreen({
                   size="sm"
                   tone={overdue ? "warning" : undefined}
                   icon={move ? <CalendarClock size={ICON.meta} /> : undefined}
+                  className="m-today-duechip"
                   testId="today-task-due"
                   onClick={move}
                 >
@@ -298,6 +299,7 @@ export function TodayScreen({
             <Chip
               size="sm"
               icon={canMoveDue(row) ? <CalendarClock size={ICON.meta} /> : undefined}
+              className="m-today-duechip"
               testId="today-task-due"
               onClick={canMoveDue(row) ? () => setDueTarget(row) : undefined}
             >

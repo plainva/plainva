@@ -58,6 +58,21 @@ describe("dailyNoteExcerpt", () => {
     expect(dailyNoteExcerpt("Inline $$x^2$$ Formel", "Journal")).toBe("Inline Formel");
   });
 
+  it("reads a comment mark in code as code: it swallows nothing after it (review of the day stream, round 2, F5)", () => {
+    expect.hasAssertions();
+    // In a fenced block: the block stays out, the words after it stay in.
+    expect(dailyNoteExcerpt("```\nx %% y\n```\nDanach", "Journal")).toBe("Danach");
+    expect(dailyNoteExcerpt("~~~html\n<!-- Vorlage\n~~~\nDanach", "Journal")).toBe("Danach");
+    // In inline code, of one or more backticks.
+    expect(dailyNoteExcerpt("Rechne `a %% b` aus\nZweite Zeile", "Journal")).toBe("Rechne a %% b aus Zweite Zeile");
+    expect(dailyNoteExcerpt("Ein ``<!--`` Zeichen\nweiter", "Journal")).toBe("Ein <!-- Zeichen weiter");
+    // A real comment after the code still hides, and a lone backtick opens no code.
+    expect(dailyNoteExcerpt("`%%` und %% geheim %% offen", "Journal")).toBe("%% und offen");
+    expect(dailyNoteExcerpt("Ein ` allein %% geheim %% sichtbar", "Journal")).toBe("Ein ` allein sichtbar");
+    // A fence inside a comment is the comment's.
+    expect(dailyNoteExcerpt("%%\n```\n%%\nSichtbar", "Journal")).toBe("Sichtbar");
+  });
+
   it("stays linear on comment marks that never close", () => {
     expect.hasAssertions();
     const text = `${"%% ".repeat(20_000)}\n${"<!-- ".repeat(20_000)}`;

@@ -445,6 +445,78 @@ describe("the capture line while a write is on its way (review of the day stream
     expect(state.captured.map((c) => c.text)).toEqual(["Eins", "Zwei", "Drei"]);
   });
 
+  it("keeps the field enabled and focused while it writes, so the next entry can be typed at once (review, round 2, M25)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Eins");
+    await enter(input);
+    // A field locked for the write loses the focus in WebKit and drops the first letters of the next entry (F14).
+    expect(input.disabled).toBe(false);
+    expect(input.readOnly).toBe(false);
+    expect(input.getAttribute("aria-disabled")).not.toBe("true");
+    expect(document.activeElement).toBe(input);
+    await type(input, "Zwei");
+    expect(input.value).toBe("Zwei");
+    await release();
+    await settle();
+  });
+
+  it("draws entries on their way as waiting rows right before the line, in typed order, until they are written (F7)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    for (const text of ["Eins", "Zwei"]) {
+      await type(input, text);
+      await enter(input);
+    }
+    const order = () => [...host.querySelectorAll<HTMLElement>("[data-testid='today-stream-list-list'] > li")].map((li) => li.dataset.testid);
+    const now = order().indexOf("day-stream-now");
+    expect(order().slice(now - 2, now)).toEqual(["day-stream-waiting", "day-stream-waiting"]);
+    const waiting = all(host, "day-stream-waiting");
+    expect(waiting.map((li) => li.querySelector(".pv-daystream-title")!.textContent)).toEqual(["Eins", "Zwei"]);
+    expect(waiting.map((li) => li.querySelector(".pv-daystream-sub")!.textContent)).toEqual(["Saving...", "Saving..."]);
+    // No action on a waiting row: no button, nothing to focus.
+    expect(waiting.some((li) => li.querySelector("[role='button'],button,[tabindex]") !== null)).toBe(false);
+    // Said once for all that wait, not once for each.
+    expect(text(all(host, "day-stream-status")[0])).toBe("Saving...");
+    expect(document.activeElement).toBe(input);
+    // Both land in the note; the day's next read shows them as lines of the stream, and the waiting rows are gone.
+    state.files.set("Journal/2026-11-11.md", `${state.files.get("Journal/2026-11-11.md")!}- 10:30 Eins\n- 10:30 Zwei\n`);
+    await release();
+    await settle();
+    expect(all(host, "day-stream-waiting")).toHaveLength(0);
+    expect(text(all(host, "day-stream-status")[0])).toBe("");
+    expect(text(host.querySelector("[data-testid='today-stream-list-list']"))).toContain("Eins");
+    expect(text(host.querySelector("[data-testid='today-stream-list-list']"))).toContain("Zwei");
+  });
+
+  it("takes a failed entry's waiting row out as its text comes back into the field (F7)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    state.captureFails = true;
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Alt");
+    await enter(input);
+    expect(all(host, "day-stream-waiting")).toHaveLength(1);
+    // Every drawing after the release has the text in exactly one place: the row or the field.
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => seen.push(`${all(host, "day-stream-waiting").length}:${input.value}`));
+    watch.observe(host, { childList: true, subtree: true, characterData: true, attributes: true });
+    await release();
+    await settle();
+    watch.disconnect();
+    expect(all(host, "day-stream-waiting")).toHaveLength(0);
+    expect(input.value).toBe("Alt");
+    expect(seen.filter((at) => at === "1:Alt" || at === "0:")).toEqual([]);
+  });
+
   it("holds the tab while a write is on its way or waits in the chain, and lets go once all are written", async () => {
     fullDay();
     const { holdsWorkAt } = await import("../../services/windowCloseGuard");
