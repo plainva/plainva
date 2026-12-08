@@ -8174,7 +8174,7 @@
     "pickDay": "Datum …",
     "newEntry": "Item",
     "dayStream": "De dag",
-    "noTime": "Zonder tijd",
+    "noTime": "Zonder tijdstip",
     "streamEmpty": "Niets met een tijd op deze dag.",
     "eventUntil": "tot {{time}}",
     "taskDue": "Taak · vervalt",

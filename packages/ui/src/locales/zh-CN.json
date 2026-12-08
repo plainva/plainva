@@ -8008,7 +8008,7 @@
     "pickDay": "日期…",
     "newEntry": "条目",
     "dayStream": "这一天",
-    "noTime": "无时间",
+    "noTime": "无具体时间",
     "streamEmpty": "这一天没有带时间的事项。",
     "eventUntil": "至 {{time}}",
     "taskDue": "任务 · 到期",
