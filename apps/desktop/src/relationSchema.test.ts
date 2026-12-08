@@ -122,11 +122,10 @@ describe("relation writes", () => {
       expect(shown()).toEqual([["error", i18n.t("writeFailed.databaseSave", { reason: i18n.t("writeFailed.databaseFileChanging", { name: "" }) })]]);
     });
 
-    it("says 'already exists' only for a target already as wanted, and nothing when written", () => {
+    it("says nothing for a reverse column written or already as wanted", () => {
       sayRelationWrite({ status: "written" });
-      expect(shown()).toEqual([]);
       sayRelationWrite({ status: "unchanged" });
-      expect(shown()).toEqual([["warning", i18n.t("properties.relationReverseExists")]]);
+      expect(shown()).toEqual([]);
     });
   });
 

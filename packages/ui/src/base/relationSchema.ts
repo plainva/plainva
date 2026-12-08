@@ -1,6 +1,5 @@
 import i18n from "i18next";
 import { reportVisible } from "../services/backgroundErrors";
-import { toast } from "../services/toastStore";
 import { errorText } from "../lib/errorText";
 import {
   addReverseColumnToConfig,
@@ -126,10 +125,11 @@ export function reverseIntentFor(
 /**
  * What both shells say after a relation edit (home-bookmark-chips-nachzug): a reverse column that could not be
  * written as any database that could not be saved (`writeFailed.databaseSave`, the reason in the error's words, and
- * a line in the diagnostics); "already exists" only where the target already is as wanted. The forward column is
- * saved in the owning database in every case — the notice is about the other database.
+ * a line in the diagnostics). Written or unchanged says nothing: neither the add nor the removal of a reverse column
+ * comes back empty (review nachzug-1, N4), and the column editors of both shells say "already exists" themselves,
+ * before a write, where the target has one. The forward column is saved in the owning database in every case — the
+ * notice is about the other database.
  */
 export function sayRelationWrite(result: RelationWriteResult): void {
   if (result.status === "failed") reportVisible("base:reverse-column", result.error, i18n.t("writeFailed.databaseSave", { reason: errorText(result.error) }));
-  else if (result.status === "unchanged") toast.warning(i18n.t("properties.relationReverseExists"));
 }
