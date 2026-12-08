@@ -45,7 +45,7 @@ const state = vi.hoisted(() => ({
   tasks: [] as unknown[],
   edited: [] as Array<{ path: string; title: string; editedAt: number }>,
   files: new Map<string, string>(),
-  captured: [] as Array<{ text: string; task: boolean; date?: Date }>,
+  captured: [] as Array<{ text: string; task: boolean; date?: Date; at?: Date }>,
   captureHold: null as Promise<void> | null,
   captureFails: false,
   deleted: [] as string[][],
@@ -114,7 +114,7 @@ vi.mock("../../hooks/useJournal", () => ({
   readJournalHeading: async () => "Journal",
   useJournalFiles: () => null,
   journalFailureKey: () => "journal.failed",
-  useJournalCapture: () => async (input: { text: string; task: boolean; date?: Date }) => {
+  useJournalCapture: () => async (input: { text: string; task: boolean; date?: Date; at?: Date }) => {
     state.captured.push(input);
     // A write can be held on its way (`captureHold`) and can fail (`captureFails`: nothing was written).
     if (state.captureHold) await state.captureHold;
@@ -445,6 +445,55 @@ describe("the capture line while a write is on its way (review of the day stream
     expect(state.captured.map((c) => c.text)).toEqual(["Eins", "Zwei", "Drei"]);
   });
 
+  it("hands each entry the moment of its Enter, however long it waits in the chain (follow-up review, N2)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Eins");
+    await enter(input);
+    await type(input, "Zwei");
+    const before = Date.now();
+    await enter(input);
+    const after = Date.now();
+    // The second waits behind the first; its write starts only after a while.
+    await new Promise((r) => setTimeout(r, 40));
+    const released = Date.now();
+    await release();
+    await settle();
+    const second = state.captured.find((c) => c.text === "Zwei")!;
+    expect(second.at!.getTime()).toBeGreaterThanOrEqual(before);
+    expect(second.at!.getTime()).toBeLessThanOrEqual(after);
+    expect(second.at!.getTime()).toBeLessThan(released);
+  });
+
+  it("is waited for when the window or the app goes, as every write still to come, up to the deadline (follow-up review, N8)", async () => {
+    fullDay();
+    const { settleBeforeLeaving } = await import("../../services/beforeLeaving");
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    for (const text of ["Eins", "Zwei"]) {
+      await type(input, text);
+      await enter(input);
+    }
+    // A write that does not come back within the deadline: the way out goes, and says it was cut short.
+    let first: string | undefined;
+    await act(async () => { first = await settleBeforeLeaving(150); });
+    expect(first).toBe("cut");
+    // Writes that come back in time are all waited for, the one on its way and the one behind it.
+    let second: string | undefined;
+    await act(async () => {
+      const settled = settleBeforeLeaving(3_000);
+      setTimeout(() => void release(), 30);
+      second = await settled;
+    });
+    expect(second).toBe("settled");
+    expect(state.captured.map((c) => c.text)).toEqual(["Eins", "Zwei"]);
+  });
+
   it("keeps the field enabled and focused while it writes, so the next entry can be typed at once (review, round 2, M25)", async () => {
     fullDay();
     const { host } = await mount();
@@ -493,6 +542,69 @@ describe("the capture line while a write is on its way (review of the day stream
     expect(text(all(host, "day-stream-status")[0])).toBe("");
     expect(text(host.querySelector("[data-testid='today-stream-list-list']"))).toContain("Eins");
     expect(text(host.querySelector("[data-testid='today-stream-list-list']"))).toContain("Zwei");
+  });
+
+  it("keeps a written entry's waiting row until the day's line stands: never neither (follow-up review, N3, W2b)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Eins");
+    await enter(input);
+    const stream = () => host.querySelector("[data-testid='today-stream-list-list']")!;
+    const shown = () => {
+      const waiting = all(host, "day-stream-waiting").some((li) => li.textContent?.includes("Eins"));
+      const line = [...stream().querySelectorAll("li")].some((li) => li.dataset.testid !== "day-stream-waiting" && li.dataset.testid !== "day-stream-now" && (li.textContent ?? "").includes("Eins"));
+      return `${waiting ? "row" : ""}${line ? "line" : ""}`;
+    };
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => seen.push(shown()));
+    watch.observe(host, { childList: true, subtree: true, characterData: true });
+    state.files.set("Journal/2026-11-11.md", `${state.files.get("Journal/2026-11-11.md")!}- 10:30 Eins\n`);
+    await release();
+    await settle();
+    watch.disconnect();
+    expect(shown()).toBe("line");
+    // Every drawing in between had the entry in one place at least, and never twice.
+    expect(seen.filter((at) => at === "" || at === "rowline")).toEqual([]);
+  });
+
+  it("draws a waiting task with its open box and names it a task (follow-up review, N4)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Anrufen");
+    await act(async () => { (all(host, "today-capture-task")[0] as HTMLElement).click(); });
+    await act(async () => { input.focus(); });
+    await enter(input);
+    const [row] = all(host, "day-stream-waiting");
+    expect(row!.querySelector(".pv-taskbox-face[data-state='open']")).not.toBeNull();
+    expect(row!.getAttribute("aria-label")).toMatch(/, Task: Anrufen, Saving\.\.\.$/);
+    await release();
+    await settle();
+  });
+
+  it("shows a waiting row only on the day it was typed for (follow-up review, N3, W7)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Für den elften");
+    await enter(input);
+    expect(all(host, "day-stream-waiting")).toHaveLength(1);
+    await act(async () => { (all(host, "today-next")[0] as HTMLElement).click(); });
+    await settle();
+    expect(host.querySelector("[data-testid='today-view']")?.getAttribute("data-day")).toBe("2026-11-12");
+    expect(all(host, "day-stream-waiting")).toHaveLength(0);
+    await act(async () => { (all(host, "today-prev")[0] as HTMLElement).click(); });
+    await settle();
+    expect(all(host, "day-stream-waiting")).toHaveLength(1);
+    await release();
+    await settle();
   });
 
   it("takes a failed entry's waiting row out as its text comes back into the field (F7)", async () => {

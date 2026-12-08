@@ -14,6 +14,7 @@ import {
   DayStreamList,
   DocIcon,
   journalStreamRow,
+  TaskBoxGlyph,
   nextStreamChange,
   StreamClock,
   streamFold,
@@ -532,10 +533,11 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
       return {
         key: String(w.id),
         time,
-        node: <PenLine size={ICON.meta} />,
+        // A task entry shows its open box and is named a task, as its line will be (follow-up review, N4).
+        node: w.task ? <TaskBoxGlyph state="open" size={ICON.ui} /> : <PenLine size={ICON.meta} />,
         title: w.text,
         sub: t("editor.saving"),
-        spoken: `${t("today.a11yRow", { time, kind: t("today.kindJournal"), title: w.text })}, ${t("editor.saving")}`,
+        spoken: `${t("today.a11yRow", { time, kind: t(w.task ? "today.kindTask" : "today.kindJournal"), title: w.text })}, ${t("editor.saving")}`,
       };
     });
   const streamTasks = dayTasks.length - untimed.length;

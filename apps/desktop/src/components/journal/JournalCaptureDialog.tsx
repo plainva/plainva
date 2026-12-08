@@ -8,6 +8,7 @@ import { useJournalCapture } from "../../hooks/useJournal";
 import { TODAY_TAB_PATH } from "../graph/virtualPaths";
 import { readDailyNoteConfig } from "../../services/dailyNotes";
 import { getSettingsStore } from "../../services/settingsStore";
+import { onBeforeLeaving } from "../../services/beforeLeaving";
 
 /**
  * What the desktop's capture does, whatever hosts it — the dialog below and the line embedded in "Today" (mockup
@@ -86,13 +87,15 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
     if (!text.trim()) return;
     const task = asTask;
     const at = day;
+    // The moment of Enter: the waiting row, the file and the stream show its minute, however long the chain takes (N2).
+    const moment = new Date();
     const id = ++waitingIds;
     setValue("");
     setAsTask(false);
     setWriting((n) => n + 1);
     // The entry stands as a waiting row of the day until it is written or given back (review, round 2, F7): released
     // from the field, it is never out of sight.
-    onWay?.track((list) => [...list, { id, text, task, dayKey: onWay.dayKey, at: Date.now(), written: false }]);
+    onWay?.track((list) => [...list, { id, text, task, dayKey: onWay.dayKey, at: moment.getTime(), written: false }]);
     const giveBack = () => {
       // In the same turn as the text comes back: never both, never neither.
       onWay?.track((list) => list.filter((w) => w.id !== id));
@@ -102,8 +105,12 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
     };
     // One after the other, in the order they were typed: two writes side by side could both find the day's note
     // missing and create it twice, the second over the first entry (finding on the day stream, round 2).
-    const run = chain.current.then(() => capture({ text, task, date: at ?? undefined }));
+    const run = chain.current.then(() => capture({ text, task, date: at ?? undefined, at: moment }));
     chain.current = run.catch(() => undefined);
+    // A write still to come, as an editor's save is: the window and the app wait for it on their way out, up to their
+    // deadline (`beforeLeaving.ts`; follow-up review, N8). Per entry, not per line, so it holds after Today was closed.
+    const leaving = onBeforeLeaving(() => run.catch(() => undefined));
+    void run.catch(() => undefined).finally(leaving);
     void run
       .then((saved) => {
         if (!saved) return giveBack();

@@ -5460,12 +5460,18 @@ textarea {
   align-items: center;
   gap: var(--space-2);
 }
-/* A task's date chip is a control of its own (it opens the date sheet) but only a line of text high. Under a
-   finger its hit area grows past the chip to the touch size without moving it, as a heading's link does
-   (.pv-grouplabel-link): 18 px seen, 42 px to hit (review of the day stream, round 2, F11). */
-.m-today-duechip { position: relative; }
+/* A task's date chip is a control of its own (it opens the date sheet) but only a line of text high (18 px). Under a
+   finger its hit area grows past the chip into the free space around it, and no further: not over the title above,
+   the box beside it or the next row (follow-up review of the day stream, N1). Measured in the production build
+   (e2e-prod/today-stream.spec.ts): 32 px under "No set time" (4 px free above, 14 px below), 21 px in the stream
+   (nothing free above, 7 px below). 40 px would take the title's lowest line. The chip clips what overflows it
+   (.pv-chip); its label carries its own ellipsis (.pv-chip-text), so this one may let its hit area out. */
+.m-today-duechip { position: relative; overflow: visible; }
 [data-density="touch"] .m-today-duechip::after {
   content: "";
   position: absolute;
-  inset: calc(var(--space-3) * -1) calc(var(--space-1) * -1);
+  inset: calc(var(--space-1) * -1) calc(var(--space-1) * -1) calc(var(--space-3) * -1);
+}
+[data-density="touch"] .pv-daystream .m-today-duechip::after {
+  inset: 0 calc(var(--space-1) * -1) calc(var(--space-1) * -1);
 }

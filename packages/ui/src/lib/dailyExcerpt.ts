@@ -10,7 +10,7 @@
  * one, and the excerpt never waits for the whole file to be parsed. Linear scanning only (Text_Scanning.md): every
  * pattern below is anchored or bounded and runs on single lines.
  */
-import { noteBodyOf } from "@plainva/core";
+import { createFenceTracker, noteBodyOf } from "@plainva/core";
 
 export const EXCERPT_READ_CHARS = 4000;
 export const EXCERPT_CHARS = 240;
@@ -23,21 +23,17 @@ export function dailyNoteExcerpt(text: string, journalHeading: string): string {
   let i = 0;
   const wanted = journalHeading.trim().toLowerCase();
   let skipBelow = 0; // >0: inside the journal section, until a heading of this level or higher
-  let fence = false;
+  const fence = createFenceTracker();
   let math = false; // inside a `$$` block
   const hidden: HiddenState = { percent: false, html: false };
   const words: string[] = [];
   let length = 0;
   for (; i < lines.length && length < EXCERPT_CHARS; i++) {
     // A code block is read as it stands: a `%%` or `<!--` in code is code, not the start of a comment that would
-    // swallow the rest of the note (review of the day stream, round 2, F5). Its fences are found before comments.
-    const open = hidden.percent || hidden.html;
-    const raw = lines[i].trim();
-    if (!open && (raw.startsWith("```") || raw.startsWith("~~~"))) {
-      fence = !fence;
-      continue;
-    }
-    if (fence) continue;
+    // swallow the rest of the note (review of the day stream, round 2, F5). Its fences are found before comments, by
+    // the one rule every scanner reads (core `markdownFence.ts`: a fence's length, a fence in a quote or a callout;
+    // follow-up review, N6). Inside a comment nothing is a fence.
+    if (!(hidden.percent || hidden.html) && fence.step(lines[i]) !== null) continue;
     // What a reader never sees stays out: Obsidian's `%% … %%` and HTML comments, also over several lines.
     const trimmed = withoutHidden(lines[i], hidden).trim();
     if (trimmed === "") continue;

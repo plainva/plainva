@@ -73,6 +73,15 @@ describe("dailyNoteExcerpt", () => {
     expect(dailyNoteExcerpt("%%\n```\n%%\nSichtbar", "Journal")).toBe("Sichtbar");
   });
 
+  it("finds code blocks by the one fence rule: a longer fence holds a shorter one, a fence in a quote or a callout is one (follow-up review, N6)", () => {
+    expect.hasAssertions();
+    // A fence of four holds a fence of three: the inner one neither ends the block nor lets a mark out.
+    expect(dailyNoteExcerpt("````\n```\nx %% y\n```\n````\nDanach", "Journal")).toBe("Danach");
+    // In a quote and in a callout: the code stays out, the words around it stay in.
+    expect(dailyNoteExcerpt("> Zitat\n> ```\n> a <!-- b\n> ```\nDanach", "Journal")).toBe("Zitat Danach");
+    expect(dailyNoteExcerpt("> [!note] Hinweis\n> ```\n> %% nicht geheim\n> ```\n> Text", "Journal")).toBe("Hinweis Text");
+  });
+
   it("stays linear on comment marks that never close", () => {
     expect.hasAssertions();
     const text = `${"%% ".repeat(20_000)}\n${"<!-- ".repeat(20_000)}`;

@@ -99,7 +99,16 @@ const FAILURE_KEY: Record<JournalWriteFailure, string> = {
 /** The sentence for a change that was refused. */
 export const journalFailureKey = (reason: JournalWriteFailure): string => FAILURE_KEY[reason];
 
-export interface JournalCaptureInput { text: string; task: boolean; date?: Date }
+export interface JournalCaptureInput {
+  text: string;
+  task: boolean;
+  date?: Date;
+  /**
+   * When it was captured (Enter): the entry's minute, and without `date` its diary day. A caller that writes later —
+   * behind another write, or after a wait — passes it; without it the moment is when the capture starts.
+   */
+  at?: Date;
+}
 
 /** What a capture came to. `message` is the sentence for a refusal; `null` = nothing worth a sentence (empty text). */
 type CaptureOutcome = { ok: true; path: string; entry: JournalEntry } | { ok: false; message: string | null };
@@ -126,14 +135,16 @@ function useCaptureWithOutcome(): (input: JournalCaptureInput) => Promise<Captur
     }
   });
 
-  return useStableHandler(async ({ text, task, date }: JournalCaptureInput): Promise<CaptureOutcome> => {
+  return useStableHandler(async ({ text, task, date, at }: JournalCaptureInput): Promise<CaptureOutcome> => {
+    // The moment of capture, before anything is waited for: its minute and, without a day, its diary day (N2).
+    const moment = at ?? new Date();
     if (!files || !vaultPath) return { ok: false, message: t("quickCapture.noVault") };
     try {
       const heading = await readJournalHeading(vaultPath);
       // `journalToday()`, not `new Date()`: with a day boundary set, an entry at
       // 01:30 joins yesterday's note — and is still stamped 01:30, because the
       // moment of writing travels separately (plan Journal-Erweiterungen, X1).
-      const result = await appendJournalEntry(files, { date: date ?? journalToday(), text, heading, task });
+      const result = await appendJournalEntry(files, { date: date ?? journalToday(moment), now: moment, text, heading, task });
       if (!result.ok) {
         // An empty text is not an error worth a sentence; the field simply stays.
         return { ok: false, message: result.reason === "empty" ? null : t(journalFailureKey(result.reason)) };
