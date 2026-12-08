@@ -6,6 +6,7 @@ import { resolveTaskOrdinal, setChecklistTaskPriority, setChecklistTaskState, up
 import {
   applyTaskDueChanges,
   buildDayStream,
+  streamMoment,
   Button,
   Chip,
   DAILY_NOTE_ICON,
@@ -172,7 +173,7 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
   // (review of the day stream, round 1, H2).
   const streamTick = useStreamNow(dayKey, nextChange);
   const stream = useMemo(
-    () => buildDayStream({ dayKey, agenda: data.agenda, journal: journal.entries, now: new Date(Math.max(Date.now(), streamTick.getTime())), boundaryMinutes: boundary }),
+    () => buildDayStream({ dayKey, agenda: data.agenda, journal: journal.entries, now: streamMoment(streamTick), boundaryMinutes: boundary }),
     [dayKey, data.agenda, journal.entries, streamTick, boundary],
   );
   const now = streamTick;

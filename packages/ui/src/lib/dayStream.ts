@@ -200,6 +200,16 @@ export function nextStreamChange(stream: DayStream): number | null {
   return next;
 }
 
+/**
+ * The moment a stream is built at: now, and never earlier than the last tick of `useStreamNow`. The stream is built
+ * with it whenever its inputs change, so an entry saved minutes after the last tick stands before the line to write in
+ * at once (review of the day stream, round 1, H2); the tick only says WHEN to build again. Reading the clock here is
+ * the point of the call, which is why it is one named place and not a `Date.now()` in a component.
+ */
+export function streamMoment(tick: Date): Date {
+  return new Date(Math.max(Date.now(), tick.getTime()));
+}
+
 /** From how many past lines a long day folds the past away, and how many of the last it keeps showing. */
 export const STREAM_FOLD_FROM = 12;
 export const STREAM_FOLD_KEEP = 3;

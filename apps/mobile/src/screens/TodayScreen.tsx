@@ -8,7 +8,7 @@ import { TaskDueSheet } from "../components/TaskDueSheet";
 import { useCheckboxReminders } from "../hooks/useCheckboxReminders";
 import { announceTaskDue, moveTaskDueOnPhone } from "../services/taskDueAction";
 import { loadPhoneDueTasks, taskJumpTerm, tickPhoneDueTask, type PhoneDueTasks } from "../services/dueTasks";
-import { buildDayStream, untimedTasks, DAILY_NOTE_ICON, dailyNoteExcerpt, DayStreamList, nextStreamChange, StreamClock, streamFold, useDayBoundaryMinutes, useStreamNow, type AgendaItem, type DayStreamItem, type DayStreamRowView } from "@plainva/ui";
+import { buildDayStream, streamMoment, untimedTasks, DAILY_NOTE_ICON, dailyNoteExcerpt, DayStreamList, nextStreamChange, StreamClock, streamFold, useDayBoundaryMinutes, useStreamNow, type AgendaItem, type DayStreamItem, type DayStreamRowView } from "@plainva/ui";
 import { buildDayAgenda, dateOfDayKey, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, atLocalMinutes, GroupCard, ICON, isOpenState, journalToday, RowList, Row, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
 import { SheetGrip } from "../components/SheetGrip";
 import { isoOf } from "../lib/dates";
@@ -718,7 +718,7 @@ function PhoneDayStream({ agenda, dayKey, journal, eventRow, taskRow, empty }: {
   // The timer only says when to read again; the stream is built with the moment it is built at (as on the desktop).
   const tick = useStreamNow(dayKey, nextChange);
   const stream = useMemo(
-    () => buildDayStream({ dayKey, agenda, journal: journal.day.entries, now: new Date(Math.max(Date.now(), tick.getTime())), boundaryMinutes: boundary }),
+    () => buildDayStream({ dayKey, agenda, journal: journal.day.entries, now: streamMoment(tick), boundaryMinutes: boundary }),
     [dayKey, agenda, journal.day.entries, tick, boundary],
   );
   const now = tick;
