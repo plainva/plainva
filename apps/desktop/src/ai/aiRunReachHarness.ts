@@ -33,7 +33,20 @@ function words(r: () => number, n: number) {
   for (let i = 0; i < n; i++) out.push(WORDS[Math.floor(r() * WORDS.length)]!);
   return out.join(" ");
 }
-function vault(n: number, long = false, seed = 7): Map<string, string> {
+/**
+ * The generated vaults, built once per size and kind: every run reads the same notes, and none writes (the deps have no
+ * writing call). Building 5 000 notes anew for each of a case's ten runs cost more than the runs (CI, 8.12.2026).
+ */
+const built = new Map<string, ReadonlyMap<string, string>>();
+function vault(n: number, long = false, seed = 7): ReadonlyMap<string, string> {
+  const key = `${n}|${long}|${seed}`;
+  const known = built.get(key);
+  if (known) return known;
+  const files = generated(n, long, seed);
+  built.set(key, files);
+  return files;
+}
+function generated(n: number, long: boolean, seed: number): Map<string, string> {
   const r = rng(seed + n);
   const files = new Map<string, string>();
   files.set("Über mich.md", `# Über mich\n\nIch arbeite als Entwickler. Ich mag ${words(r, 60)}.\n\n## Ziele\n\nIch will ${words(r, 80)}.\n`);
@@ -58,29 +71,44 @@ function vault(n: number, long = false, seed = 7): Map<string, string> {
   return files;
 }
 
-function depsOf(files: Map<string, string>): VaultToolDeps {
-  const lower = new Map([...files].map(([p, t]) => [p, t.toLowerCase()]));
+/**
+ * What a vault answers that does not change between runs: its notes in lower case, the whole ranked list of a query, its
+ * task rows. Worked out once per vault; each run still asks for its own page of it.
+ */
+type Hit = { path: string; score: number; snippet: string };
+const answers = new WeakMap<ReadonlyMap<string, string>, { lower: Map<string, string>; hits: Map<string, Hit[]>; rows: PlannerRow[] | null }>();
+function depsOf(files: ReadonlyMap<string, string>): VaultToolDeps {
+  const known = answers.get(files) ?? { lower: new Map([...files].map(([p, t]) => [p, t.toLowerCase()])), hits: new Map(), rows: null };
+  answers.set(files, known);
+  const lower = known.lower;
+  const ranked = (query: string): Hit[] => {
+    const cached = known.hits.get(query);
+    if (cached) return cached;
+    const terms = query.toLowerCase().split(/\s+/).filter((t) => t && !t.startsWith("path:"));
+    const hits: Hit[] = [];
+    for (const [path, text] of lower) {
+      if (!terms.every((t) => text.includes(t))) continue;
+      let score = 0;
+      for (const t of terms) score += text.split(t).length - 1;
+      const raw = files.get(path)!;
+      const at = text.indexOf(terms[0]!);
+      const before = raw.slice(0, at).split(/\s+/).slice(-6).join(" ");
+      const after = raw.slice(at + terms[0]!.length).split(/\s+/).slice(0, 6).join(" ");
+      hits.push({ path, score, snippet: `…${before}\u0001${raw.slice(at, at + terms[0]!.length)}\u0002${after}…` });
+    }
+    hits.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
+    known.hits.set(query, hits);
+    return hits;
+  };
   return {
     async search(query, limit, offset) {
-      const terms = query.toLowerCase().split(/\s+/).filter((t) => t && !t.startsWith("path:"));
-      const hits: { path: string; score: number; snippet: string }[] = [];
-      for (const [path, text] of lower) {
-        if (!terms.every((t) => text.includes(t))) continue;
-        let score = 0;
-        for (const t of terms) score += text.split(t).length - 1;
-        const raw = files.get(path)!;
-        const at = text.indexOf(terms[0]!);
-        const before = raw.slice(0, at).split(/\s+/).slice(-6).join(" ");
-        const after = raw.slice(at + terms[0]!.length).split(/\s+/).slice(0, 6).join(" ");
-        hits.push({ path, score, snippet: `…${before}\u0001${raw.slice(at, at + terms[0]!.length)}\u0002${after}…` });
-      }
-      hits.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
-      return hits.slice(offset, offset + limit).map((h) => ({ path: h.path, title: h.path.replace(/^.*\//, "").replace(/\.md$/, ""), snippet: h.snippet }));
+      return ranked(query).slice(offset, offset + limit).map((h) => ({ path: h.path, title: h.path.replace(/^.*\//, "").replace(/\.md$/, ""), snippet: h.snippet }));
     },
     readNote: async (path) => files.get(path) ?? null,
     resolveLink: async (target) => (files.has(`${target}.md`) ? `${target}.md` : null),
     policyOf: async (path) => effectivePolicy(path, notePolicyFrom({}), []),
     async taskRows(): Promise<PlannerRow[]> {
+      if (known.rows) return known.rows.map((row) => ({ ...row, tags: [...row.tags] }));
       const rows: PlannerRow[] = [];
       for (const [path, text] of files) {
         let ordinal = 0;
@@ -88,7 +116,8 @@ function depsOf(files: Map<string, string>): VaultToolDeps {
           rows.push({ id: `${path}#${ordinal}`, source: "note", path, noteTitle: path.replace(/^.*\//, "").replace(/\.md$/, ""), ordinal: ordinal++, title: m[2]!, state: m[1] === " " ? "open" : "done", due: null, dueMinutes: null, priority: 0, tags: [] });
         }
       }
-      return rows;
+      known.rows = rows;
+      return rows.map((row) => ({ ...row, tags: [...row.tags] }));
     },
     notesAsSeen: async () => new Map(),
     todayKey: () => "2026-12-06",
