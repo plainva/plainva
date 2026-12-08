@@ -84,4 +84,36 @@ describe("the daily note and Today wear two signs", () => {
     expect(wrong('const s = [{ name: "daily-orientation", key: "daily", icon: CalendarCheck }];').places).toBe(0);
     expect(wrong('const r = { daily: { key: "daily", label: t(NEW_ITEMS.daily.titleKey), icon: <TODAY_ICON size={1} /> } };')).toEqual({ sun: false, places: 1, right: false });
   });
+
+  // The ways that survived the first round of review daily-icon-nachzug (follow-up 2), and its false alarm (3).
+  it("sees the sun through a .mjs path, a deep re-export, the lucide package, a cast and a name given as a string", () => {
+    const sun = (code: string) => readDayIcons(code, "probe.tsx", parseSync as never).sunImport;
+    expect(sun('import Sun from "lucide-react/dist/esm/icons/sun.mjs";'), ".mjs").toBe(true);
+    expect(sun('export { default as Day } from "lucide-react/dist/esm/icons/sun";'), "deep re-export").toBe(true);
+    expect(sun('import { Sun } from "lucide";'), "the lucide package").toBe(true);
+    expect(sun('import * as L from "lucide"; const x = L.Sun;'), "the lucide package's namespace").toBe(true);
+    expect(sun('import * as D from "lucide-react"; const x = (D as any).Sun;'), "a cast").toBe(true);
+    expect(sun('import * as D from "lucide-react"; const x = D!.Sun;'), "a non-null assertion").toBe(true);
+    expect(sun('const e = <DocIcon icon="lucide:sun" />;'), "the sun as an icon string").toBe(true);
+    expect(sun('const e = <DynamicIcon name="sun" />;'), "the sun by name").toBe(true);
+    // Not the sun: another icon by name, a "sun" that is no icon's name, the moon through a cast.
+    expect(sun('const e = <DynamicIcon name="moon" />;')).toBe(false);
+    expect(sun('const e = <Theme name="sun" />;')).toBe(false);
+    expect(sun('import * as D from "lucide-react"; const x = (D as any).Moon;')).toBe(false);
+  });
+
+  it("takes a handler that creates a daily note for no daily-note place", () => {
+    const places = (code: string) => readDayIcons(code, "probe.tsx", parseSync as never).places.length;
+    expect(places('const a = { icon: Plus, run: () => create(NEW_ITEMS.daily.commandId) };'), "run").toBe(0);
+    expect(places('const e = <MenuItem icon={<Plus />} onSelect={() => create(NEW_ITEMS.daily.commandId)}>{t("common.new")}</MenuItem>;'), "onSelect").toBe(0);
+    // Its label still makes it one.
+    expect(places('const a = { icon: Plus, label: t(NEW_ITEMS.daily.titleKey), run: () => create(NEW_ITEMS.daily.commandId) };')).toBe(1);
+  });
+
+  it("finds no file of the app that imports from a folder it skips", () => {
+    const scan = scanDayIcons(ROOT, parseSync as never);
+    expect(scan.skippedImports, "code under testing/, __tests__/ or __fixtures__/ is not read: do not import it").toEqual([]);
+    expect(readDayIcons('import { x } from "../services/__fixtures__/old";', "probe.ts", parseSync as never).skippedImport).toBe("../services/__fixtures__/old");
+    expect(readDayIcons('import { x } from "../testingTools";', "probe.ts", parseSync as never).skippedImport).toBeNull();
+  });
 });

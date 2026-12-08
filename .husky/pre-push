@@ -19,4 +19,9 @@
 # Lint and typecheck first, then the test suites ONE AFTER ANOTHER: a few suites
 # boot a large module graph in `beforeAll`, and next to three other suites they
 # ran past their hook timeouts although nothing was wrong (2026-09-28).
-pnpm turbo run lint typecheck --filter="...[origin/main]" && pnpm turbo run test --filter="...[origin/main]" --concurrency=1
+#
+# A change under scripts/guards (no package's file) adds the two packages that
+# run the guards, as in pre-commit.
+guards=""
+if git diff --name-only origin/main -- scripts/guards | grep -q .; then guards='--filter=desktop --filter=mobile'; fi
+pnpm turbo run lint typecheck --filter="...[origin/main]" $guards && pnpm turbo run test --filter="...[origin/main]" $guards --concurrency=1
