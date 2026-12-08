@@ -75,7 +75,13 @@ export interface WhatsNewItem {
    * release ships (`localeParity.test.ts` pins the pair).
    */
   highlights: WhatsNewHighlight[];
+  /**
+   * The release's blog post. Every release from 0.9.2 on has one, in ten
+   * languages, except a hotfix (`releaseBlog.test.ts` holds this).
+   */
   blogUrl?: string;
+  /** A hotfix: out of turn, without a blog post (no `blogUrl`). */
+  hotfix?: boolean;
   /** Languages actually published for this post; older entries default to EN/DE. */
   blogLanguages?: string[];
 }
