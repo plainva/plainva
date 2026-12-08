@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { useTranslation } from "react-i18next";
-import { AreaBoundary, EmptyState, toast } from "@plainva/ui";
+import { AreaBoundary, EmptyState, isBaseConfigPath, toast } from "@plainva/ui";
 import { todayRequests } from "./today/todayRequests";
 import { useDailyNoteAction } from "../hooks/useDailyNoteAction";
 import { useCloudServices } from "../hooks/useCloudServices";
@@ -90,7 +90,7 @@ export function AuxPane({ path, onCloseTab, isActivePane, onOpenPath, onOpenInSp
         // AI v1 runs in the central window: it owns the write paths, and the
         // native egress answers no other window. Said, not silently drawn as a note.
         <EmptyState>{t("ai.empty.mainWindowOnly")}</EmptyState>
-      ) : path.endsWith(".base") ? (
+      ) : isBaseConfigPath(path) ? (
         <BaseViewer key={path} activePath={path} onOpenPath={(p) => onOpenPath(p)} onCloseTab={onCloseTab} />
       ) : (
         <Editor

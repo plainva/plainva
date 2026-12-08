@@ -1,4 +1,5 @@
-import { updateVaultText, type TextUpdateFiles } from "@plainva/core";
+import type { TextUpdateFiles } from "@plainva/core";
+import { updateBaseConfigText } from "../base/baseConfigChange";
 import i18n from "i18next";
 import { toast } from "../services/toastStore";
 import { errorText } from "./errorText";
@@ -58,7 +59,7 @@ export async function shouldOfferDueTimeColumn(
 
 /** Retypes the due column as date & time. Returns the column's key, or null when there was nothing to do. */
 export async function convertDueColumnToDateTime(adapter: TextUpdateFiles, dbPath: string): Promise<string | null> {
-  const update = await updateVaultText(adapter, dbPath, (text) => {
+  const update = await updateBaseConfigText(adapter, dbPath, (text) => {
     const config = parseBaseConfig(text);
     const found = dayOnlyDueColumn(config);
     if (!found) return null;

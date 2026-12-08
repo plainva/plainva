@@ -21,7 +21,7 @@ const ImageViewer = deferredPart(() => import("./components/ImageViewer").then((
 import { RecentSearchesPopover } from "./components/RecentSearchesPopover";
 import { VaultSwitcher } from "./components/VaultSwitcher";
 import type { ShellCapabilities } from "./shellCapabilities";
-import { AreaBoundary, EmptyState, FirstNotePrompt, GRAPH_TRAIL_EVENT, ICON, IconButton, isImagePath, journalToday, noteDisplayName, RECENTS_MAX, parkTreeReveal, rememberSearch, SearchField, ShortcutHints, useStableHandler, useVaultEmptiness } from "@plainva/ui";
+import { AreaBoundary, EmptyState, FirstNotePrompt, GRAPH_TRAIL_EVENT, ICON, IconButton, isBaseConfigPath, isImagePath, journalToday, noteDisplayName, RECENTS_MAX, parkTreeReveal, rememberSearch, SearchField, ShortcutHints, useStableHandler, useVaultEmptiness } from "@plainva/ui";
 import { aiModule, AiSessionContext, LocalModelsProvider, reportingTo } from "@plainva/ui";
 import { createIndexAutoUpdater, notifyFileOps, updateAllManagedIndexes, type FileOp } from "./services/indexMdAutoUpdate";
 import { FileTree } from "./components/FileTree";
@@ -1392,7 +1392,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
     // "virtual" doc so the status bar shows the tab name (and the view fills in
     // a live info line). The label is derived from the path by the status bar.
     else if (isVirtualPath(activePath)) activeDocument.set({ path: activePath, content: "", kind: "virtual", meta: {} });
-    else if (activePath.endsWith(".base")) activeDocument.set({ path: activePath, content: "", kind: "base", meta: {} });
+    else if (isBaseConfigPath(activePath)) activeDocument.set({ path: activePath, content: "", kind: "base", meta: {} });
   }, [activePath]);
   const showVerticalPreview = drag.splitPreview === "vertical";
   const showHorizontalPreview = drag.splitPreview === "horizontal";
@@ -1997,7 +1997,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
                           activeSplitDirection={activeSplitDirection}
                         />
                       </Suspense>
-                    ) : path.endsWith('.base') ? (
+                    ) : isBaseConfigPath(path) ? (
                       <Suspense fallback={<div style={{ padding: "2rem", color: "var(--text-muted)" }}>{t("splash.initializing", "Lade...")}</div>}>
                       <BaseViewer
                         key={path}

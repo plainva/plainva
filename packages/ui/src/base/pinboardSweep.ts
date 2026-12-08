@@ -1,4 +1,5 @@
-import { updateVaultText, type TextUpdateFiles } from "@plainva/core";
+import type { TextUpdateFiles } from "@plainva/core";
+import { updateBaseConfigText } from "./baseConfigChange";
 import { parseBaseConfig, serializeBaseConfig } from "./baseFormat";
 import { retargetPinboardPaths } from "./pinboardModel";
 
@@ -88,7 +89,7 @@ export async function sweepPinboardRefs(
     if (retargeted(text) === null) continue;
     try {
       // Through the caller's adapter chain (backup/sync like every write), read and written in one step.
-      if ((await updateVaultText(deps.adapter, basePath, retargeted)).changed) changed.push(basePath);
+      if ((await updateBaseConfigText(deps.adapter, basePath, retargeted)).changed) changed.push(basePath);
     } catch (e) {
       // One unwritable base must never break the rename/move itself.
       console.warn("[pinboardSweep] rewriting", basePath, "failed", e);
