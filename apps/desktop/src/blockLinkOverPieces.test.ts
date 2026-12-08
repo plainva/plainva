@@ -35,9 +35,11 @@ describe("copy block link over a piece's edge on the desktop", () => {
 
   it("names a list read in pieces whole by the id behind it, and copies that id from its line", () => {
     expect.hasAssertions();
-    // Review of L14, round nine, F-1: the list was held whole for its id and not read at all.
-    setNoteBudget(DESKTOP_NOTE_BUDGET);
-    const note = `# T\n\n${fill(24_000, "a")}\n\n^bid\n\nafter [[A]]\n`;
+    // Review of L14, round nine, F-1: the list was held whole for its id and not read at all. The phone's budget: the
+    // same function through the desktop's editor at a quarter of the length (24 000 items took a unit job past
+    // `main`'s longest, round ten).
+    setNoteBudget(NOTE_BUDGET);
+    const note = `# T\n\n${fill(6_000, "a")}\n\n^bid\n\nafter [[A]]\n`;
     const list = note.indexOf("- a item 0");
     expect(readAsTextParts(note).pieces.some((piece) => piece.continues === list), "the list is read in pieces").toBe(true);
     const found = selectNoteFragment(note, "^bid");
