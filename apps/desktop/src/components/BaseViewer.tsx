@@ -22,6 +22,8 @@ import { Button, calendarPickerOptions, dueModelOf, resolveTaskCompletionModel, 
 import { newWriteAction, withWriteAttempt } from "../services/pim/remotePimTarget";
 import {
   applyRelationWrite,
+  sayRelationWrite,
+  type RelationWriteResult,
   enableSubItemsConfig,
   findReverseColumn,
   removeReverseColumnFromConfig,
@@ -2172,9 +2174,9 @@ export function BaseViewer({
       relationBase: s?.relationBase as string | undefined,
       reverseIntent,
     };
-    let ok: boolean;
+    let result: RelationWriteResult;
     try {
-      ok = await applyRelationWrite(vaultAdapter, write, async (foldIntoOwn) => {
+      result = await applyRelationWrite(vaultAdapter, write, async (foldIntoOwn) => {
         if (newName) {
           // A rename that did not happen — a note cannot take the new name,
           // the question was declined, the database could not be saved — ends
@@ -2200,7 +2202,8 @@ export function BaseViewer({
       if (e instanceof ColumnChangeNotDone) return;
       throw e;
     }
-    if (!ok) console.error("[BaseViewer] applying the reverse column to the target base failed", s?.relationBase);
+    // The one notice of both shells (home-bookmark-chips-nachzug); the column itself is saved in this database already.
+    sayRelationWrite(result);
     if (dateSwitch && notConverted && !newName) showConvertedDates([column], dateSwitch, notConverted);
   };
 
