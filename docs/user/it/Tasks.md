@@ -1,6 +1,6 @@
 # Attività
 
-Ultimo aggiornamento: 2026-11-16
+Ultimo aggiornamento: 2026-12-08
 
 La vista Attività raccoglie in un unico posto ogni casella di controllo del tuo vault: tutte le voci di elenco `- [ ]` e `- [x]` in tutte le tue note, raggruppate per la nota in cui si trovano. È la vista "cosa devo ancora fare?" sul puro Markdown — nessun plugin, nessun file speciale.
 
@@ -269,6 +269,6 @@ La casella del widget **Oggi** registra una richiesta: la spunta compare subito,
 
 Entrambi sono attivi finché non li disattivi: **Sottoattività** ed **Elenchi puntati** stanno insieme agli altri filtri (caselle su desktop, chip su telefono) e vengono ricordati con essi.
 
-**Completate oggi.** Sotto **Oggi** una riga compressa **Completate (n)** raccoglie ciò che è stato spuntato oggi — una casella secondo la sua data di completamento `✅` (che Plainva scrive a ogni spunta), una voce del database attività secondo il giorno in cui la sua nota è stata modificata l'ultima volta, perché un database non ha una propria data di completamento. Una casella completata senza data non conta: niente dice quando è stata completata. La riga è chiusa finché non la apri; il dispositivo ricorda la tua scelta. La schermata **Oggi** del telefono mostra la stessa riga sotto **In scadenza**.
+**Completate oggi.** Sotto **Oggi** una riga compressa **Completate (n)** raccoglie ciò che è stato spuntato oggi — una casella secondo la sua data di completamento `✅` (che Plainva scrive a ogni spunta), una voce del database attività secondo il giorno in cui la sua nota è stata modificata l'ultima volta, perché un database non ha una propria data di completamento. Una casella completata senza data non conta: niente dice quando è stata completata. La riga è chiusa finché non la apri; il dispositivo ricorda la tua scelta. La schermata **Oggi** del telefono mostra la stessa riga sotto **Senza orario**.
 
 **La casella sul telefono.** Nell'editor, in modalità lettura, nell'area Attività e sotto **Oggi**, il telefono disegna ogni casella di attività allo stesso modo: grande e arrotondata, riempita con una spunta se completata, riempita a metà se **In corso**, barrata se **Annullata**. Il desktop mantiene le sue caselle più piccole, pensate per il mouse.

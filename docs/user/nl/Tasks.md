@@ -1,6 +1,6 @@
 # Taken
 
-Laatst bijgewerkt: 2026-11-16
+Laatst bijgewerkt: 2026-12-08
 
 De Taken-weergave verzamelt elk selectievakje in je vault op één plek: alle `- [ ]`- en `- [x]`-lijstitems uit al je notities, gegroepeerd per notitie waarin ze staan. De Taken-weergave is de "wat moet ik nog doen?"-weergave over gewone Markdown — geen plugin, geen speciaal bestand.
 
@@ -269,6 +269,6 @@ Het vakje in de widget **Vandaag** neemt een verzoek op: het vinkje verschijnt m
 
 Beide staan aan tot je ze uitzet: **Subtaken** en **Opsommingen** staan bij de andere filters (selectievakjes op de desktop, chips op de telefoon) en worden samen met die onthouden.
 
-**Vandaag klaar.** Onder **Vandaag** verzamelt een ingeklapte regel **Klaar (n)** wat vandaag is afgevinkt — een vakje op zijn afrondingsdatum `✅` (die Plainva bij elk vinkje schrijft), een item van de takendatabase op de dag waarop zijn notitie voor het laatst is gewijzigd, omdat een database geen eigen afrondingsdatum heeft. Een afgevinkt vakje zonder datum telt niet mee: niets zegt wanneer het is afgerond. De regel is dicht tot je hem opent; het apparaat onthoudt je keuze. Het scherm **Vandaag** van de telefoon toont dezelfde regel onder **Vervalt**.
+**Vandaag klaar.** Onder **Vandaag** verzamelt een ingeklapte regel **Klaar (n)** wat vandaag is afgevinkt — een vakje op zijn afrondingsdatum `✅` (die Plainva bij elk vinkje schrijft), een item van de takendatabase op de dag waarop zijn notitie voor het laatst is gewijzigd, omdat een database geen eigen afrondingsdatum heeft. Een afgevinkt vakje zonder datum telt niet mee: niets zegt wanneer het is afgerond. De regel is dicht tot je hem opent; het apparaat onthoudt je keuze. Het scherm **Vandaag** van de telefoon toont dezelfde regel onder **Zonder tijd**.
 
 **Het vakje op de telefoon.** In de editor, in de leesmodus, in het onderdeel Taken en onder **Vandaag** tekent de telefoon elk taakvakje hetzelfde: groot en afgerond, gevuld met een vinkje als het klaar is, half gevuld bij **Bezig**, doorgestreept bij **Geannuleerd**. De desktop houdt zijn kleinere vakjes, gemaakt voor de muis.

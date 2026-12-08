@@ -1,6 +1,6 @@
 # Tarefas
 
-Última revisão: 2026-11-16
+Última revisão: 2026-12-08
 
 A visualização de Tarefas reúne todas as caixas de seleção do seu vault em um só lugar: todos os itens de lista `- [ ]` e `- [x]` de todas as suas notas, agrupados pela nota a que pertencem. É a visualização "o que ainda preciso fazer?" sobre Markdown puro — sem plugin, sem arquivo especial.
 
@@ -269,6 +269,6 @@ A caixa do widget **Hoje** registra um pedido: a marca aparece na hora, a nota m
 
 Ambos ficam ligados até você desligá-los: **Subtarefas** e **Marcadores** ficam junto com os outros filtros (caixas de seleção no desktop, chips no telefone) e são lembrados com eles.
 
-**Concluídas hoje.** Sob **Hoje**, uma linha recolhida **Concluídas (n)** reúne o que foi marcado hoje — uma caixa de seleção pela data de conclusão `✅` (que o Plainva escreve a cada marcação), uma entrada do banco de tarefas pelo dia em que a nota dela mudou pela última vez, porque um banco de dados não tem data de conclusão própria. Uma caixa concluída sem data não conta: nada diz quando foi concluída. A linha fica fechada até você abri-la; o dispositivo lembra a sua escolha. A tela **Hoje** do telefone mostra a mesma linha em **Vence**.
+**Concluídas hoje.** Sob **Hoje**, uma linha recolhida **Concluídas (n)** reúne o que foi marcado hoje — uma caixa de seleção pela data de conclusão `✅` (que o Plainva escreve a cada marcação), uma entrada do banco de tarefas pelo dia em que a nota dela mudou pela última vez, porque um banco de dados não tem data de conclusão própria. Uma caixa concluída sem data não conta: nada diz quando foi concluída. A linha fica fechada até você abri-la; o dispositivo lembra a sua escolha. A tela **Hoje** do telefone mostra a mesma linha em **Sem horário**.
 
 **A caixa no telefone.** No editor, no modo de leitura, na área Tarefas e sob **Hoje**, o telefone desenha toda caixa de tarefa do mesmo jeito: grande e arredondada, preenchida com um visto quando concluída, meio preenchida em **Em andamento**, tachada em **Cancelada**. O desktop mantém suas caixas menores, feitas para o mouse.
