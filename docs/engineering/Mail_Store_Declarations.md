@@ -1,6 +1,6 @@
 # Store declarations for the mobile mail client
 
-Last reviewed: 2026-12-04 (Play data safety re-read against the console export) · Status: **filed** — the maintainer submitted the mail and calendar
+Last reviewed: 2026-12-08 (Apple section revised to Apple's definition of "collect"; Play data safety re-read against the console export on 2026-12-04) · Status: **filed** — the maintainer submitted the mail and calendar
 declarations in Google Play and App Store Connect on 2026-07-26. This file stays as the record of
 what was answered and why, so a later change can be diffed against it rather than re-derived.
 
@@ -61,23 +61,30 @@ provider, and captured mail syncs into the user's own cloud vault.
 
 ### 3. Apple — App Privacy labels and `PrivacyInfo.xcprivacy`
 
-`apps/mobile/ios/App/App/PrivacyInfo.xcprivacy` currently declares an **empty**
-`NSPrivacyCollectedDataTypes` array. Add:
+Revised 2026-12-08: Apple's definition of "collect" differs from Google's, so the two stores get
+different answers for the same behaviour.
 
-```xml
-<dict>
-  <key>NSPrivacyCollectedDataType</key>
-  <string>NSPrivacyCollectedDataTypeEmailsOrTextMessages</string>
-  <key>NSPrivacyCollectedDataTypeLinked</key><true/>
-  <key>NSPrivacyCollectedDataTypeTracking</key><false/>
-  <key>NSPrivacyCollectedDataTypePurposes</key>
-  <array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array>
-</dict>
-```
-
-plus `NSPrivacyCollectedDataTypeEmailAddress` with the same three attributes. The matching
-App Privacy answers in App Store Connect: *Emails or Text Messages* and *Email Address*, linked to
-the user, not used for tracking, purpose App Functionality.
+- **Apple's definition** ([App privacy details](https://developer.apple.com/app-store/app-privacy-details/),
+  "Data collection"): data is collected when it leaves the device in a way that lets **the developer
+  and/or its third-party partners** access it for longer than needed to service the request in real
+  time. Third-party partners are analytics tools, ad networks, third-party SDKs or other external
+  vendors **whose code is added to the app**. Data processed only on the device is not collected.
+- **What Plainva does:** mail, calendar, sync and the AI assistant talk directly from the device to
+  a service the user chose and signed in to (their mail provider, their cloud storage, their AI
+  provider with their own key). Plainva runs no servers, receives none of that data and ships no
+  analytics, crash-reporting or provider SDK.
+- **Therefore:** `apps/mobile/ios/App/App/PrivacyInfo.xcprivacy` declares an **empty**
+  `NSPrivacyCollectedDataTypes` array, and the App Privacy answer in App Store Connect is
+  **"Data Not Collected"**. The required-reason API entries (`NSPrivacyAccessedAPITypes`) are
+  unaffected.
+- **Before 2026-12-08** the manifest listed *Emails or Text Messages* and *Email Address* (linked,
+  not tracking, App Functionality), and App Store Connect additionally listed *Contacts*. That
+  followed Google's definition (section 2) and did not match Apple's; the app never read the
+  address book.
+- **Play is unchanged:** section 2 stays as filed, because Google counts data that leaves the
+  device even when the developer never sees it.
+- **Consent for AI** (App Review Guideline 5.1.2(i)) is not part of the label: the app asks before
+  the first request of a session and names the provider and what is sent.
 
 ### 4. Release gate
 

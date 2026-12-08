@@ -2123,6 +2123,13 @@ let piecesApart = false;
 export interface ReadPiece {
   from: number;
   to: number;
+  /**
+   * Where the note's block begins that this piece begins within — a list, a quote, a table cut at its items or lines —
+   * where that is before the piece; absent where the piece begins a block. A block id on a line of its own names the
+   * whole block (`noteSource.ts`): the readers bind it there, not to the part a piece holds (review of L14, round nine,
+   * F-1: a list of 6 000 items held whole for its id was not read at all).
+   */
+  continues?: number;
 }
 
 /**
@@ -2225,6 +2232,16 @@ function scannedParts(text: string, reading: MarkdownReading, previous?: readonl
     for (let at = from + 1; at <= to; at++) if (facts[at] & LINE_PIECE_START && !(kinds[at] !== LINE_CODE && isBlank(lines[at].text))) cuts.push(at);
     return cuts;
   };
+  // The line each line's block of the note begins on (`LINE_BLOCK_START` at or before it), found once for the note.
+  let beginsOn: Int32Array | null = null;
+  const blockBegins = (line: number): number => {
+    let on = beginsOn;
+    if (!on) {
+      on = beginsOn = new Int32Array(lines.length);
+      for (let at = 0, last = 0; at < lines.length; at++) on[at] = last = facts[at] & LINE_BLOCK_START ? at : last;
+    }
+    return on[line];
+  };
   for (const block of found.blocks) {
     const first = lineAt(lines, block.from);
     let last = first;
@@ -2250,7 +2267,11 @@ function scannedParts(text: string, reading: MarkdownReading, previous?: readonl
     type Gathered = { from: number; to: number; weight: number };
     let piece: Gathered | null = null;
     const flush = () => {
-      if (piece) pieces.push({ from: piece.from, to: piece.to });
+      if (piece) {
+        const first = lineAt(lines, piece.from);
+        const begins = blockBegins(first);
+        pieces.push(begins < first ? { from: piece.from, to: piece.to, continues: lines[begins].from } : { from: piece.from, to: piece.to });
+      }
       piece = null;
     };
     const take = (from: number, to: number, weight: number) => {
@@ -2357,6 +2378,11 @@ export interface BoundedMarkdown {
   ranges: BoundedRange[];
   /** The text the ranges were measured in, which `restoreBoundedTree` gives the characters back from. */
   original: string;
+  /**
+   * Where `text` goes on behind the original with the definitions of the blocks read as text (`readerDefinitions`):
+   * every node from there on is dropped again (`restoreBoundedTree`). Absent where nothing is appended.
+   */
+  appendedFrom?: number;
 }
 
 /**
@@ -2402,8 +2428,14 @@ function keptPrefix(text: string, at: number, to: number): number {
 /** Whether `range` keeps the markers its lines begin with (`keptPrefix`). */
 const keepsMarkers = (range: BoundedRange): boolean => !range.table && !range.block;
 
-/** `text` with `ranges` read as written (`boundMarkdownForParse`), for a caller that unites the ranges of more than one reading. */
-export function boundMarkdownInRanges(text: string, ranges: BoundedRange[]): BoundedMarkdown {
+/**
+ * `text` with `ranges` read as written (`boundMarkdownForParse`), for a caller that unites the ranges of more than one
+ * reading. With `definitions` (the reading view's), the definitions that stand in a block read as text — a footnote's
+ * `[^label]:`, a link reference's `[label]: destination` — are given the parser behind the text, so that a call or a
+ * reference outside the block reads as in the note read whole (review of L14, round nine, F-4: `- [ ] [^c]` read as
+ * text where `[^c]:` stood in a block read as text, and the item's paragraph began four characters later).
+ */
+export function boundMarkdownInRanges(text: string, ranges: BoundedRange[], options: { definitions?: boolean } = {}): BoundedMarkdown {
   if (ranges.length === 0) return { text, ranges, original: text };
   // One replace a stretch, not a string grown by a character: a range of a million `[` held a million pieces (review, 2026-11-16).
   const pieces: string[] = [];
@@ -2428,7 +2460,72 @@ export function boundMarkdownInRanges(text: string, ranges: BoundedRange[]): Bou
     at = range.to;
   }
   pieces.push(text.slice(at));
-  return { text: pieces.join(""), ranges, original: text };
+  const definitions = options.definitions ? readerDefinitions(text, ranges) : [];
+  if (definitions.length === 0) return { text: pieces.join(""), ranges, original: text };
+  return { text: `${pieces.join("")}\n\n${definitions.join("\n\n")}\n`, ranges, original: text, appendedFrom: text.length };
+}
+
+/**
+ * The definitions of the blocks `ranges` reads as text, each as a line a parser reads as that definition: a footnote's
+ * label with a content of one character, a link reference's label with the rest of its line (or the next line, where
+ * the destination stands there). A definition begins a line behind its container's markers, indented by at most three
+ * blanks, behind a blank line, at the block's start or behind another definition: it cannot go on a paragraph.
+ */
+function readerDefinitions(text: string, ranges: readonly BoundedRange[]): string[] {
+  const out: string[] = [];
+  for (const range of ranges) {
+    if (!range.block) continue;
+    let previousBlank = true;
+    let previousDefinition = false;
+    // A line a paragraph or a table row cannot go on behind: an HTML block, a heading, a fence.
+    let previousEnds = false;
+    for (let line = range.from; line < range.to; ) {
+      let end = text.indexOf("\n", line);
+      if (end < 0 || end > range.to) end = range.to;
+      const lineEnd = end > line && text.charCodeAt(end - 1) === 0x0d ? end - 1 : end;
+      const at = line + keptPrefix(text, line, lineEnd);
+      let indent = 0;
+      while (indent < at - line && (text.charCodeAt(at - 1 - indent) === 0x20 || text.charCodeAt(at - 1 - indent) === 0x09)) indent++;
+      const blank = at >= lineEnd;
+      let definition = false;
+      if (!blank && indent <= 3 && (previousBlank || previousDefinition || previousEnds || line === range.from) && text.charCodeAt(at) === 0x5b) {
+        let close = -1;
+        for (let i = at + 1; i < lineEnd && i - at <= 1000; i++) {
+          const code = text.charCodeAt(i);
+          if (code === 0x5c) i++;
+          else if (code === 0x5b) break;
+          else if (code === 0x5d) {
+            close = i;
+            break;
+          }
+        }
+        const label = close > at + 1 ? text.slice(at + 1, close) : "";
+        if (label.trim() !== "" && text.charCodeAt(close + 1) === 0x3a) {
+          if (label.startsWith("^")) {
+            out.push(`[${label}]: x`);
+            definition = true;
+          } else {
+            let rest = text.slice(close + 2, lineEnd).trim();
+            if (rest === "" && end < range.to) {
+              let next = text.indexOf("\n", end + 1);
+              if (next < 0 || next > range.to) next = range.to;
+              rest = text.slice(end + 1 + keptPrefix(text, end + 1, next), next).trim();
+            }
+            if (rest !== "") {
+              out.push(`[${label}]: ${rest}`);
+              definition = true;
+            }
+          }
+        }
+      }
+      previousBlank = blank;
+      previousDefinition = definition;
+      const first = text.charCodeAt(at);
+      previousEnds = !blank && (first === 0x3c || ((first === 0x60 || first === 0x7e) && text.startsWith(text[at].repeat(3), at)) || (first === 0x23 && /^#{1,6}(?:[ \t]|$)/.test(text.slice(at, Math.min(lineEnd, at + 8)))));
+      line = end + 1;
+    }
+  }
+  return out;
 }
 
 /**
@@ -2534,6 +2631,19 @@ function placeAgain(point: PlacedPoint | undefined, lineStarts: Int32Array): voi
  */
 export function restoreBoundedTree(tree: unknown, bounded: BoundedMarkdown): void {
   if (bounded.ranges.length === 0) return;
+  // The definitions given behind the text (`readerDefinitions`) are not the note's: every node there goes again.
+  if (bounded.appendedFrom !== undefined) {
+    const cut = bounded.appendedFrom;
+    const prune = (node: PlacedTreeNode): void => {
+      // A node that ran on into them (the root) ends where the note ends; its line and column follow from the place.
+      const end = node.position?.end;
+      if (end && typeof end.offset === "number" && end.offset > cut) end.offset = cut;
+      if (!node.children) return;
+      node.children = node.children.filter((child) => !(typeof child.position?.start?.offset === "number" && child.position.start.offset >= cut));
+      for (const child of node.children) prune(child);
+    };
+    prune(tree as PlacedTreeNode);
+  }
   const cursor = { range: 0 };
   // A block read as text is one line in the parsed text: every point gets its line and column back from its place in the original.
   const lineStarts = bounded.ranges.some((range) => range.block) ? lineStartsOf(bounded.original) : null;

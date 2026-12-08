@@ -310,30 +310,144 @@ for (const width of [320, 360, 390]) {
   }
 }
 
-test("reading at 320px in German: a word cut short still gives its button the full name", async ({ page }) => {
+/**
+ * Every word under a symbol, as approved on 07.12. (short words only where
+ * approved, every other word the app's own), and the name each button gives
+ * assistive technology: it contains the visible word (review of
+ * fix-118-nachzug-2, point 3) — the full word where the short one is part of
+ * it, else the short word as the name and the full word as the description.
+ */
+const WORDS: Record<string, { bar: string; words: [string, string, string, string, string, string]; full: [string, string, string, string, string, string] }> = {
+  en: { bar: "Selection actions", words: ["Copy", "All", "Comment", "Edit", "Suggest", "AI"], full: ["Copy", "Select all", "Comment", "Edit", "Suggest", "AI"] },
+  de: { bar: "Aktionen zur Auswahl", words: ["Kopieren", "Alles", "Kommentar", "Bearbeiten", "Vorschlag", "KI"], full: ["Kopieren", "Alles auswählen", "Kommentieren", "Bearbeiten", "Vorschlagen", "KI"] },
+  fr: { bar: "Actions sur la sélection", words: ["Copier", "Tout", "Commenter", "Modifier", "Proposer", "IA"], full: ["Copier", "Tout sélectionner", "Commenter", "Modifier", "Proposer", "IA"] },
+  es: { bar: "Acciones de la selección", words: ["Copiar", "Todo", "Comentar", "Editar", "Sugerir", "IA"], full: ["Copiar", "Seleccionar todo", "Comentar", "Editar", "Sugerir", "IA"] },
+  it: { bar: "Azioni sulla selezione", words: ["Copia", "Tutto", "Commenta", "Modifica", "Proponi", "IA"], full: ["Copia", "Seleziona tutto", "Commenta", "Modifica", "Proponi", "IA"] },
+  nl: { bar: "Acties voor de selectie", words: ["Kopiëren", "Alles", "Reageren", "Wijzig", "Voorstel", "AI"], full: ["Kopiëren", "Alles selecteren", "Reageren", "Bewerken", "Voorstellen", "AI"] },
+  pl: { bar: "Działania na zaznaczeniu", words: ["Kopiuj", "Wszystko", "Komentarz", "Edytuj", "Proponuj", "AI"], full: ["Kopiuj", "Zaznacz wszystko", "Komentowanie", "Edytuj", "Proponuj", "AI"] },
+  "pt-BR": { bar: "Ações da seleção", words: ["Copiar", "Tudo", "Comentar", "Editar", "Sugerir", "IA"], full: ["Copiar", "Selecionar tudo", "Comentar", "Editar", "Sugerir", "IA"] },
+  ja: { bar: "選択範囲の操作", words: ["コピー", "全選択", "コメント", "編集", "提案", "AI"], full: ["コピー", "すべて選択", "コメント", "編集", "提案", "AI"] },
+  "zh-CN": { bar: "选中内容操作", words: ["复制", "全选", "评论", "编辑", "建议", "AI"], full: ["复制", "全选", "评论", "编辑", "建议", "AI"] },
+};
+const IDS = ["read-selection-copy", "read-selection-all", "read-selection-comment", "read-selection-edit", "read-selection-suggest", "read-selection-ai"];
+
+for (const [language, w] of Object.entries(WORDS)) {
+  test(`reading in ${language}: the approved words, a name that contains each, the bar's name`, async ({ page }) => {
+    await open(page, { size: { width: 412, height: 800 }, language, ai: true });
+    await selectSpan(page, "Wort1", "Wort1");
+    const bar = page.getByTestId("read-selection-bar");
+    await expect(page.getByRole("toolbar", { name: w.bar })).toBeVisible();
+    for (const [i, id] of IDS.entries()) {
+      const button = bar.getByTestId(id);
+      expect(await button.locator("span").textContent(), `${id}: the word under the symbol`).toBe(w.words[i]);
+      const contained = w.full[i].toLocaleLowerCase().includes(w.words[i].toLocaleLowerCase());
+      await expect(button, `${id}: the name contains the visible word`).toHaveAccessibleName(contained ? w.full[i] : w.words[i]);
+      if (!contained) await expect(button, `${id}: the full word as the description`).toHaveAccessibleDescription(w.full[i]);
+    }
+    // The words stand in the tab bar's size (12 px on the phone, --text-xs), not the mockup's 10.5 px.
+    expect(await bar.locator(".m-selverb > span").first().evaluate((el) => getComputedStyle(el).fontSize)).toBe("12px");
+  });
+}
+
+test("reading at 320px in German: a word cut short keeps a name that contains it", async ({ page }) => {
   await open(page, { size: { width: 320, height: 800 }, language: "de", ai: true });
   await selectSpan(page, "Wort1", "Wort1");
   const seen = await expectSlots(page.getByTestId("read-selection-bar"));
-  // Approved 07.12.: "Bearbeiten" stays and is cut on narrow phones; "Kommentar" too.
-  for (const [id, word, name] of [["read-selection-edit", "Bearbeiten", "Bearbeiten"], ["read-selection-comment", "Kommentar", "Kommentieren"]] as const) {
-    const slot = seen.find((b) => b.id === id)!;
-    expect(slot.word).toBe(word);
-    expect(slot.cut, `${word} is cut at 320 px`).toBe(true);
-    await expect(page.getByTestId(id)).toHaveAccessibleName(name);
-  }
-  expect(seen.find((b) => b.id === "read-selection-all")!.word).toBe("Alles");
-  await expect(page.getByTestId("read-selection-all")).toHaveAccessibleName("Alles auswählen");
+  for (const id of ["read-selection-edit", "read-selection-comment"]) expect(seen.find((b) => b.id === id)!.cut, `${id} is cut at 320 px`).toBe(true);
+  await expect(page.getByTestId("read-selection-edit")).toHaveAccessibleName("Bearbeiten");
+  await expect(page.getByTestId("read-selection-comment")).toHaveAccessibleName("Kommentar");
+  await expect(page.getByTestId("read-selection-comment")).toHaveAccessibleDescription("Kommentieren");
 });
 
-for (const [language, name, selectAll] of [["en", "Selection actions", "Select all"], ["de", "Aktionen zur Auswahl", "Alles auswählen"]] as const) {
-  test(`reading in ${language}: the bar carries its name for assistive technology (approved 07.12.), each button its full word`, async ({ page }) => {
-    await open(page, { size: { width: 390, height: 800 }, language });
-    await selectSpan(page, "Wort1", "Wort1");
-    await expect(page.getByRole("toolbar", { name })).toBeVisible();
-    // The word under the symbol may be short or cut; the name spoken stays the full word.
-    await expect(page.getByTestId("read-selection-all")).toHaveAccessibleName(selectAll);
+test("reading: a pointer that never says it was let go still lets the note keep the selection above the bar", async ({ page }) => {
+  await open(page);
+  await lineAtBottom(page, "Wort12", 30);
+  // A press the system takes over: pointerdown, then neither pointerup nor pointercancel.
+  await page.locator(".m-editor .cm-content").evaluate((el) => el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" })));
+  await selectSpan(page, "Wort12", "Wort12");
+  // Held: the note leaves the end where it is for now (F2) ...
+  await page.waitForTimeout(300);
+  // ... and once the pointer has been silent long enough, it counts as let go.
+  await expectEndAbove(page);
+});
+
+/**
+ * Each signal that ends a held pointer, measured well before the silence after
+ * which it counts as let go anyway (review of fix-118-nachzug-3, point 3): the
+ * press is repeated right before, and the note must catch up within 1.5 s.
+ */
+const RELEASES: Array<{ name: string; pointerType: "touch" | "mouse"; signal: string }> = [
+  { name: "pointerup", pointerType: "touch", signal: `document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", pointerId: 7 }))` },
+  { name: "pointercancel", pointerType: "touch", signal: `document.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch", pointerId: 7 }))` },
+  { name: "touchend with no finger left", pointerType: "touch", signal: `document.dispatchEvent(new Event("touchend", { bubbles: true }))` },
+  { name: "touchcancel with no finger left", pointerType: "touch", signal: `document.dispatchEvent(new Event("touchcancel", { bubbles: true }))` },
+  { name: "the window losing the focus", pointerType: "touch", signal: `window.dispatchEvent(new Event("blur"))` },
+  { name: "the page hidden", pointerType: "touch", signal: `Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" }); document.dispatchEvent(new Event("visibilitychange"))` },
+  { name: "the mouse moving with no button", pointerType: "mouse", signal: `document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", pointerId: 7, buttons: 0 }))` },
+];
+
+/** Puts pointer 7 down on the note (again: the silence starts anew). */
+const press = (page: Page, pointerType: "touch" | "mouse", pointerId = 7) => page.evaluate(([pointerType, pointerId]) => {
+  document.querySelector(".m-editor .cm-content")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: pointerType as string, pointerId: pointerId as number, buttons: 1 }));
+}, [pointerType, pointerId] as const);
+const scrollTop = (page: Page) => page.locator(".m-editor .cm-scroller").evaluate((el) => el.scrollTop);
+
+for (const release of RELEASES) {
+  test(`reading: ${release.name} ends a held pointer before the silence`, async ({ page }) => {
+    await open(page);
+    await lineAtBottom(page, "Wort12", 30);
+    await press(page, release.pointerType);
+    await selectSpan(page, "Wort12", "Wort12");
+    await press(page, release.pointerType);
+    await page.waitForTimeout(300);
+    const before = await scrollTop(page);
+    await page.evaluate(release.signal);
+    await expectEndAbove(page, 1500);
+    expect(await scrollTop(page), "the note caught up once the pointer was let go").toBeGreaterThan(before);
   });
 }
+
+test("reading: a mouse moving with no button beside a finger, or a second finger lifted, leaves the finger held", async ({ page }) => {
+  await open(page);
+  await lineAtBottom(page, "Wort12", 30);
+  await press(page, "touch", 7);
+  await selectSpan(page, "Wort12", "Wort12");
+  await press(page, "touch", 7);
+  await press(page, "touch", 8);
+  await page.waitForTimeout(300);
+  const held = await scrollTop(page);
+  await page.evaluate(() => {
+    // WebKit's compatibility move beside a touch: another pointer, no button.
+    document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", pointerId: 1, buttons: 0 }));
+    // The second finger lifts; the first is still on the screen.
+    document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", pointerId: 8 }));
+    const end = new Event("touchend", { bubbles: true });
+    Object.defineProperty(end, "touches", { value: { length: 1 } });
+    document.dispatchEvent(end);
+  });
+  await page.waitForTimeout(1000);
+  expect(await scrollTop(page), "the first finger is still down: no scrolling of its own").toBe(held);
+  await page.evaluate(() => document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", pointerId: 7 })));
+  await expectEndAbove(page, 1500);
+});
+
+test("reading: a mouse let go by the silence is held again when it moves with its button down", async ({ page }) => {
+  await open(page);
+  await lineAtBottom(page, "Wort12", 30);
+  await press(page, "mouse");
+  await selectSpan(page, "Wort12", "Wort12");
+  // Still past the silence: the note catches up, the mouse counts as let go.
+  await expectEndAbove(page);
+  // It moves on with the button down: a drag again, the note leaves the scrolling to the engine.
+  await page.evaluate(() => document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", pointerId: 7, buttons: 1 })));
+  await lineAtBottom(page, "Wort14", 30);
+  const held = await scrollTop(page);
+  await selectSpan(page, "Wort12", "Wort14");
+  await page.waitForTimeout(300);
+  expect(await scrollTop(page), "held again: no scrolling of its own").toBe(held);
+  await page.evaluate(() => document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "mouse", pointerId: 7 })));
+  await expectEndAbove(page, 1500);
+});
 
 /** Scrolls the note so that the top of the line with `word` stands `above` px above the bottom of the window. */
 async function lineAtBottom(page: Page, word: string, above: number) {
@@ -344,13 +458,13 @@ async function lineAtBottom(page: Page, word: string, above: number) {
 }
 
 /** The end of the selection lies on screen above the bar. */
-async function expectEndAbove(page: Page) {
+async function expectEndAbove(page: Page, timeout?: number) {
   await expect.poll(() => page.evaluate(() => {
     const rects = window.getSelection()!.getRangeAt(0).getClientRects();
     const end = rects[rects.length - 1];
     const bar = document.querySelector('[data-testid="read-selection-bar"]')!.getBoundingClientRect();
     return end.top > 0 && end.bottom <= bar.top;
-  }), { message: "the end of the selection is above the bar" }).toBe(true);
+  }), { message: "the end of the selection is above the bar", timeout }).toBe(true);
 }
 
 for (const safeArea of [0, 34]) {
@@ -519,5 +633,6 @@ test("editing a plain text file: the AI over a selection is still there, in a ba
   const bar = page.getByTestId("text-selection-bar");
   await expect(bar).toBeVisible();
   await expect(bar.getByTestId("selection-ai")).toBeVisible();
+  await expect(bar, "the bar is named as the reader's is").toHaveAccessibleName("Selection actions");
   expect(await page.locator(".pv-seltoolbar").count(), "no floating bar").toBe(0);
 });

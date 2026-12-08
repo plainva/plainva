@@ -12,8 +12,9 @@ import { setNoteBudget } from "@plainva/core";
 export interface PlatformServices {
   /**
    * The note's budget this shell reads with (`setNoteBudget` in core, L14):
-   * one value for its index, its editor and its reading view. Both shells
-   * pass `NOTE_BUDGET`, calibrated on 128 MB, today.
+   * one value for its index, its editor and its reading view. Without it the
+   * core's own, `NOTE_BUDGET` (calibrated on 128 MB), holds: the phone passes
+   * none, the desktop `DESKTOP_NOTE_BUDGET`.
    */
   noteBudget?: number;
   /** Loads (or returns) the app-wide settings store. */

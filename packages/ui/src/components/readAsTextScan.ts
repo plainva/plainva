@@ -1,4 +1,5 @@
-import { currentNoteBudget, readAsTextParts, type BoundedRange } from "@plainva/core";
+import { currentNoteBudget, mayReachABudget, readAsTextParts, type BoundedRange } from "@plainva/core";
+import { logDiagnostic } from "../services/diagnosticsLog";
 
 /** What of the note is read as text, and what of that is not read for its links at all (`readAsTextParts`). */
 export interface ReadAsTextState {
@@ -57,22 +58,64 @@ export function spawnReadAsTextWorker(): WorkerLike | null {
   }
 }
 
+/** The least a worker is given to answer a scan before the editor stops it and scans here (`noteScanner`). */
+export const SCAN_DEADLINE_MS = 30_000;
+
+/** Whether a fall back to the editor's thread was said in the diagnostics already: once a session, with no content. */
+let fallBackSaid = false;
+
+/** For tests: the diagnostics line may be said again. */
+export function resetScanFallBackNotice(): void {
+  fallBackSaid = false;
+}
+
+/** What a scanner needs besides its worker: a clock and timers, swapped in tests. */
+export interface ScannerClock {
+  now(): number;
+  setTimeout(run: () => void, ms: number): unknown;
+  clearTimeout(timer: unknown): void;
+}
+
+const realClock: ScannerClock = {
+  now: () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
+  setTimeout: (run, ms) => setTimeout(run, ms),
+  clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+};
+
 /**
  * The scanner: on a worker where `spawn` gives one, here otherwise. One scan at a time; a later one waits for the
- * one running and replaces any that waited before it (only the newest text counts). A worker that fails hands every
- * scan, the one failing included, to this thread from then on.
+ * one running and replaces any that waited before it (only the newest text counts). A worker that fails, or that does
+ * not answer within its deadline (`SCAN_DEADLINE_MS`, or ten times its slowest answer so far), is stopped and hands
+ * every scan, the one failing included, to this thread from then on; the diagnostics say so once a session, with no
+ * content (review of L14, round nine, F-2). A note the budget can never reach (`mayReachABudget`) is scanned here at
+ * once — its scan is that check alone — and starts no worker (F-3: a worker and a copy of the text for every note).
  */
-export function noteScanner(spawn: () => WorkerLike | null = spawnReadAsTextWorker): NoteScanner {
+export function noteScanner(spawn: () => WorkerLike | null = spawnReadAsTextWorker, clock: ScannerClock = realClock): NoteScanner {
   let worker: WorkerLike | null | undefined;
   let nextId = 1;
   type Job = { text: string; previous?: readonly BoundedRange[]; resolve: (state: ReadAsTextState | null) => void };
-  let running: (Job & { id: number }) | null = null;
+  let running: (Job & { id: number; sent: number }) | null = null;
   let waiting: Job | null = null;
+  let timer: unknown = null;
+  let slowest = 0;
+  const say = (why: string) => {
+    if (fallBackSaid) return;
+    fallBackSaid = true;
+    logDiagnostic("read-as-text", `the editor's scan runs on its own thread from now on: the worker ${why}`);
+  };
   const send = (job: Job) => {
-    running = { id: nextId++, ...job };
-    worker!.postMessage({ id: running.id, text: job.text, previous: job.previous, budget: currentNoteBudget() });
+    running = { id: nextId++, sent: clock.now(), ...job };
+    const id = running.id;
+    timer = clock.setTimeout(() => {
+      if (running?.id !== id) return;
+      say(`did not answer in ${Math.round(Math.max(SCAN_DEADLINE_MS, 10 * slowest) / 1000)} s`);
+      fallBack();
+    }, Math.max(SCAN_DEADLINE_MS, 10 * slowest));
+    worker!.postMessage({ id, text: job.text, previous: job.previous, budget: currentNoteBudget() });
   };
   const fallBack = () => {
+    if (timer !== null) clock.clearTimeout(timer);
+    timer = null;
     worker?.terminate();
     worker = null;
     for (const job of [running, waiting]) if (job) job.resolve(scanHere(job.text, job.previous));
@@ -86,11 +129,15 @@ export function noteScanner(spawn: () => WorkerLike | null = spawnReadAsTextWork
       worker.onmessage = (event) => {
         const reply = event.data as ReadAsTextReply;
         if (!running || !reply || reply.id !== running.id) return;
+        if (timer !== null) clock.clearTimeout(timer);
+        timer = null;
         if ("error" in reply) {
+          say("threw");
           fallBack();
           return;
         }
         const done = running;
+        slowest = Math.max(slowest, clock.now() - done.sent);
         running = null;
         done.resolve({ ranges: reply.ranges, unread: reply.unread });
         if (waiting) {
@@ -99,12 +146,16 @@ export function noteScanner(spawn: () => WorkerLike | null = spawnReadAsTextWork
           send(next);
         }
       };
-      worker.onerror = () => fallBack();
-    }
+      worker.onerror = () => {
+        say("failed to load or threw");
+        fallBack();
+      };
+    } else if (typeof Worker !== "undefined") say("could not be started");
     return worker;
   };
   return {
     scan(text, previous) {
+      if (!mayReachABudget(text, undefined, previous)) return scanHere(text, previous);
       if (!started()) return scanHere(text, previous);
       return new Promise<ReadAsTextState | null>((resolve) => {
         if (running) {
@@ -115,6 +166,8 @@ export function noteScanner(spawn: () => WorkerLike | null = spawnReadAsTextWork
       });
     },
     dispose() {
+      if (timer !== null) clock.clearTimeout(timer);
+      timer = null;
       worker?.terminate();
       worker = null;
     },

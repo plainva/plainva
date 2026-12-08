@@ -49,7 +49,24 @@ afterEach(async () => {
 const vault = { vaultId: "v1", adapter: {} } as unknown as MobileVault;
 const render = (dayKey: string) =>
   act(async () => {
-    root!.render(<TodayJournalSection vault={vault} bump={0} dayKey={dayKey} onOpenNote={() => undefined} onOpenJournal={() => undefined} />);
+    root!.render(
+      <TodayJournalSection vault={vault} bump={0} dayKey={dayKey} onOpenNote={() => undefined} onOpenJournal={() => undefined}>
+        {(journal) => (
+          <>
+            {/* The screen's way to write (the line at the place of now) and the stream's journal lines, drawn plainly. */}
+            <button data-testid="journal-section-new" onClick={journal.openCapture} type="button" />
+            {journal.day.entries.map((entry) => {
+              const view = journal.row(entry, "");
+              return (
+                <div key={entry.line} data-testid="journal-entry" onContextMenu={(e) => { e.preventDefault(); view.onMenu?.({ x: 0, y: 0 }); }}>
+                  {view.replace ?? view.title}
+                </div>
+              );
+            })}
+          </>
+        )}
+      </TodayJournalSection>,
+    );
   });
 
 describe("the phone's Today journal section", () => {
@@ -83,7 +100,8 @@ describe("the phone's Today journal section", () => {
     await act(async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0)); });
     const entry = host.querySelector<HTMLElement>('[data-testid="journal-entry"]');
     expect(entry, "the day's entry is drawn").toBeTruthy();
-    await act(async () => { entry!.querySelector<HTMLElement>('[data-testid="journal-entry-menu"]')!.click(); });
+    // The hold or the context menu of the line opens its sheet (the stream's line has no "more" button).
+    await act(async () => { entry!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     await act(async () => { host!.querySelector<HTMLElement>('[data-testid="journal-ctx-edit"]')!.click(); });
     expect(isLeaveGuardArmed("today-journal-edit")).toBe(false);
     const field = host.querySelector<HTMLTextAreaElement>('[data-testid="journal-edit-input"]')!;

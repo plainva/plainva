@@ -1,6 +1,6 @@
 # Notities & Markdown
 
-Laatst bijgewerkt: 2026-12-07
+Laatst bijgewerkt: 2026-12-08
 
 Elke notitie in Plainva is een gewoon Markdown-bestand (`.md`). Deze pagina legt uit hoe je comfortabel schrijft en wat er daadwerkelijk in het bestand terechtkomt — want juist dat maakt je notities draagbaar: elke teksteditor, Obsidian of een git-diff kan ze lezen.
 
@@ -161,7 +161,7 @@ Sjablonen maken kan overal vandaan: de opdrachtenpalet (`Ctrl+P`) biedt **Nieuw 
 
 ## Dagelijkse notities
 
-**Dagnotitie openen** (zijbalk) of een klik in de **Kalender** maakt de notitie van vandaag aan volgens je **datumformaat** in de ingestelde **basismap voor dagelijkse notities**, optioneel vanuit een sjabloon.
+**Dagnotitie** (zijbalk) of een klik in de **Kalender** maakt de notitie van vandaag aan volgens het **Datumformaat voor dagnotities** in de ingestelde **Map voor dagnotities**, optioneel vanuit een sjabloon.
 
 Een dagnotitie kan ook een **journaal** bevatten: korte items met een tijdstip (`- 14:05 Tekst`) onder de kop **Journal**, geschreven met `Ctrl+Shift+J` of **Journaalitem** en gelezen over alle dagen heen in de journaalweergave. Het zijn gewone lijstregels — zie [Journaal](Journal.md).
 

@@ -1350,7 +1350,14 @@ scan runs on the editor's thread as before. Both shells build the worker with a 
 export where it has one (`scripts/vite/workerConditions.mjs`): Vite resolves a worker's imports with
 the client's conditions, `decode-named-character-reference` came as its build for the document, and the
 worker failed as it loaded, so that every scan had fallen back without a word
-(`workerBundles.test.ts` builds it as each shell does and runs it on a thread without a document).
+(`workerBundles.test.ts` builds it as each shell does and runs it on a thread without a document;
+each shell's production bundle is run in its browser, `e2e-prod/read-as-text-worker.spec.ts`).
+Since round nine of the review the worker starts only for a note the budget may reach
+(`mayReachABudget`: a linear look at the note, which the scan does first anyway) — a worker of its
+own and a copy of the text at every scan cost a 5 MB note in Node some 360 MB at their peak against
+some 140 MB on the editor's thread (the review's measure); a worker that does not answer within 30 s
+(or ten times its slowest answer) is stopped, and every scan runs on the editor's thread from then
+on; the diagnostics say so once a session, without the note's text.
 
 **What a part read as text keeps (2026-11-25).** In both shells a notice over the note says that
 part of it is read as text (`ReadAsTextNotice`), with its ⓘ and the way to its place; the reading

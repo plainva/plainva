@@ -217,7 +217,7 @@ function readRowLinks<Tree>(tree: LinkNode, text: string, ranges: readonly Bound
       // Where a definition the row does not see may change it: no link there, and the place joins the note's.
       const open = elsewhere || definitionsOutside(text, rowStart, rowStart + row.length) ? definitionReach(mini, parsed).open.filter((place) => place.from >= at && place.from < at + row.length) : [];
       if (open.length > 0) {
-        reach ??= { open: [], untagged: [] };
+        reach ??= { open: [], untagged: [], unfixed: [] };
         for (const place of open) reach.open.push({ from: place.from + rowStart - at, to: Math.min(place.to, at + row.length) + rowStart - at });
       }
       const shift = (node: LinkNode) => {
@@ -454,7 +454,7 @@ export function forEachReadPiece(text: string, parts: ReadAsTextParts, options: 
     const reach = definitionReachOf(own);
     if (reach) {
       const onto = (ranges: readonly BoundedRange[]) => ranges.map((range) => ({ from: Math.max(piece.from, range.from + shift), to: Math.min(piece.to, range.to + shift) })).filter((range) => range.to > range.from);
-      own.data = { ...own.data, [REACH]: { open: onto(reach.open), untagged: onto(reach.untagged) } };
+      own.data = { ...own.data, [REACH]: { open: onto(reach.open), untagged: onto(reach.untagged), unfixed: onto(reach.unfixed) } };
     }
     visit(own as unknown as MarkdownTreeNode, piece);
   }

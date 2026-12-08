@@ -1,4 +1,5 @@
-import { deleteFrontmatterPath, setFrontmatterPath, updateVaultText, type TextUpdateFiles } from "@plainva/core";
+import { deleteFrontmatterPath, setFrontmatterPath, type TextUpdateFiles } from "@plainva/core";
+import { updateBaseConfigText } from "../base/baseConfigChange";
 import { parseBaseConfig, serializeBaseConfig } from "../base/baseFormat";
 import type { TaskPriority } from "./taskPlanner";
 import { priorityValue, resolveTaskPriorityModel, withPriorityColumn } from "./taskPriority";
@@ -39,7 +40,7 @@ export async function setDbTaskPriority(
     if (rank === 0) return { columnAdded };
     // The column goes into the database as it lies there — and only where it
     // still has none: somebody may have added one since it was looked for.
-    const update = await updateVaultText(deps, dbPath, (text) => {
+    const update = await updateBaseConfigText(deps, dbPath, (text) => {
       const read = parseBaseConfig(text);
       return resolveTaskPriorityModel(read) ? null : serializeBaseConfig(withPriorityColumn(read, labels.key, labels.options));
     });

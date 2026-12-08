@@ -4,7 +4,8 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { NOTE_BUDGET, readAsTextParts, setNoteBudget } from "@plainva/core";
 import { readAsText, readAsTextField, SCAN_PAUSE_MS } from "../../../../packages/ui/src/components/readAsText";
-import { noteScanner, scanHere, type ReadAsTextReply, type ReadAsTextRequest, type ReadAsTextState } from "../../../../packages/ui/src/components/readAsTextScan";
+import { noteScanner, resetScanFallBackNotice, SCAN_DEADLINE_MS, scanHere, type ReadAsTextReply, type ReadAsTextRequest, type ReadAsTextState } from "../../../../packages/ui/src/components/readAsTextScan";
+import { clearDiagnosticsForTests, getDiagnostics } from "../../../../packages/ui/src/services/diagnosticsLog";
 
 /**
  * The editor's scan after a pause in typing runs on a thread of its own
@@ -16,7 +17,11 @@ import { noteScanner, scanHere, type ReadAsTextReply, type ReadAsTextRequest, ty
  * to the editor's thread.
  */
 
-beforeEach(() => vi.useFakeTimers());
+beforeEach(() => {
+  vi.useFakeTimers();
+  resetScanFallBackNotice();
+  clearDiagnosticsForTests();
+});
 afterEach(() => {
   vi.useRealTimers();
   setNoteBudget(NOTE_BUDGET);
@@ -112,16 +117,17 @@ describe("the editor's scan after a pause in typing", () => {
     expect.hasAssertions();
     const held = heldWorker();
     const scanner = noteScanner(() => held.worker);
-    const first = scanner.scan("a", []);
-    const second = scanner.scan("b", []);
-    const third = scanner.scan("c", []);
-    expect(held.asked.map((request) => request.text)).toEqual(["a"]);
+    const [a, b, c] = [`${note}a`, `${note}b`, `${note}c`];
+    const first = scanner.scan(a, []);
+    const second = scanner.scan(b, []);
+    const third = scanner.scan(c, []);
+    expect(held.asked.map((request) => request.text)).toEqual([a]);
     await expect(second).resolves.toBeNull();
     held.answer(0);
-    await expect(first).resolves.toEqual(scanHere("a"));
-    expect(held.asked.map((request) => request.text)).toEqual(["a", "c"]);
+    await expect(first).resolves.toEqual(scanHere(a));
+    expect(held.asked.map((request) => request.text)).toEqual([a, c]);
     held.answer(1);
-    await expect(third).resolves.toEqual(scanHere("c"));
+    await expect(third).resolves.toEqual(scanHere(c));
   });
 
   it("scans on the editor's thread where the worker fails, the scan it failed included", async () => {
@@ -133,8 +139,51 @@ describe("the editor's scan after a pause in typing", () => {
     await expect(failed).resolves.toEqual(scanHere(note));
     expect(held.worker.terminated).toBe(true);
     // From then on, at once.
-    expect(scanner.scan("x", [])).toEqual(scanHere("x"));
+    expect(scanner.scan(`${note}x`, [])).toEqual(scanHere(`${note}x`));
     // And where no worker can be had at all.
-    expect(noteScanner(() => null).scan("y", [])).toEqual(scanHere("y"));
+    expect(noteScanner(() => null).scan(`${note}y`, [])).toEqual(scanHere(`${note}y`));
+    // Said once in the diagnostics, without the note's text.
+    const said = getDiagnostics().filter((entry) => entry.source === "read-as-text");
+    expect(said.map((entry) => entry.message)).toEqual(["the editor's scan runs on its own thread from now on: the worker threw"]);
+  });
+
+  it("stops a worker that does not answer within its deadline and scans on the editor's thread", async () => {
+    expect.hasAssertions();
+    // Review of L14, round nine, F-2: a worker that hung kept every later scan waiting, with no word.
+    const held = heldWorker();
+    const scanner = noteScanner(() => held.worker);
+    const hung = scanner.scan(note, []);
+    const later = scanner.scan(`${note}z`, []);
+    await vi.advanceTimersByTimeAsync(SCAN_DEADLINE_MS - 1);
+    expect(held.worker.terminated).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(hung).resolves.toEqual(scanHere(note));
+    await expect(later).resolves.toEqual(scanHere(`${note}z`));
+    expect(held.worker.terminated).toBe(true);
+    expect(getDiagnostics().filter((entry) => entry.source === "read-as-text").map((entry) => entry.message)).toEqual([`the editor's scan runs on its own thread from now on: the worker did not answer in ${SCAN_DEADLINE_MS / 1000} s`]);
+    // A worker that answers in time is not stopped.
+    const next = heldWorker();
+    const kept = noteScanner(() => next.worker);
+    const answered = kept.scan(note, []);
+    await vi.advanceTimersByTimeAsync(SCAN_DEADLINE_MS / 2);
+    next.answer();
+    await expect(answered).resolves.toEqual(scanHere(note));
+    await vi.advanceTimersByTimeAsync(2 * SCAN_DEADLINE_MS);
+    expect(next.worker.terminated).toBe(false);
+  });
+
+  it("starts no worker for a note its budget can never reach", () => {
+    expect.hasAssertions();
+    // Review of L14, round nine, F-3: a worker, and a copy of the text at every scan, for every note opened.
+    let started = 0;
+    const scanner = noteScanner(() => {
+      started++;
+      return heldWorker().worker;
+    });
+    const small = "# A note\n\nA few lines [[Link]] and a #tag.\n";
+    expect(scanner.scan(small, [])).toEqual(scanHere(small));
+    expect(started).toBe(0);
+    void scanner.scan(note, []);
+    expect(started).toBe(1);
   });
 });

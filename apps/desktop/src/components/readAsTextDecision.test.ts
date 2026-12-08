@@ -192,8 +192,8 @@ describe("what of a note is read as text (L14)", () => {
     expect.hasAssertions();
     // The reading view was given the definitions of blocks read as text in front of its text (review of L14,
     // 2026-11-26, S5 and M3): a footnote given so took a note that begins with indented lines for its own text, and the
-    // first block was gone; and its node taken out again left the reference without its definition. A reading reads
-    // the text it is handed, nothing more: here the indented first line stays the code it is.
+    // first block was gone. A reading reads the text it is handed first, as it is: here the indented first line stays
+    // the code it is.
     const { createRequire } = await import("node:module");
     const { pathToFileURL } = await import("node:url");
     const fromReader = createRequire(createRequire(import.meta.url).resolve("react-markdown"));
@@ -216,12 +216,21 @@ describe("what of a note is read as text (L14)", () => {
     const text = note(n);
     const source = prepareReaderSource(text);
     const bounded = boundReaderMarkdown(source.text, { original: text, source });
-    expect(bounded.text.length).toBe(source.text.length);
+    // Since round nine of the review (F-4) the definitions of blocks read as text are given behind the text, never in
+    // front of it, and their nodes are dropped again: the shown text comes first, as it is.
+    expect(bounded.appendedFrom).toBe(source.text.length);
+    expect(bounded.text.length).toBeGreaterThan(source.text.length);
     const tree = unified().use(remarkParse).use(remarkGfm).parse(bounded.text);
     bounded.remarkRestore()(tree);
-    const first = (tree as { children: Array<{ type: string; value?: string; position?: { start?: { offset?: number } } }> }).children[0];
-    expect(first.type).toBe("code");
-    expect(first.position?.start?.offset).toBe(0);
+    type Node = { type: string; value?: string; children?: Node[]; position?: { start?: { offset?: number }; end?: { offset?: number } } };
+    const children = (tree as { children: Node[] }).children;
+    expect(children[0].type).toBe("code");
+    expect(children[0].position?.start?.offset).toBe(0);
+    // The call beside it reads as in the note read whole, and nothing of the given definitions stays in the tree.
+    expect(children[1].type).toBe("paragraph");
+    expect(children[1].children?.some((child) => child.type === "footnoteReference")).toBe(true);
+    const beyond = (node: Node): boolean => (node.position?.start?.offset ?? 0) >= source.text.length || (node.children ?? []).some(beyond);
+    expect(children.some(beyond)).toBe(false);
   });
 
   it("is in the editor of both shells, and so is the notice over the note", () => {
@@ -235,7 +244,8 @@ describe("what of a note is read as text (L14)", () => {
     // One note budget a shell, set at its start: the phone's calibrated on 128 MB, the desktop's on 512 MB — an
     // asymmetry with its entry in the parity catalog.
     expect(read("../main.tsx")).toMatch(/setPlatformServices\(\{\n(?:\s*\/\/[^\n]*\n)*\s*noteBudget: DESKTOP_NOTE_BUDGET,/);
-    expect(read("../../../mobile/src/main.tsx")).toMatch(/setPlatformServices\(\{\n(?:\s*\/\/[^\n]*\n)*\s*noteBudget: NOTE_BUDGET,/);
+    // The phone reads with the core's own budget and passes none (`apps/mobile/src/readAsTextNotice.test.ts`).
+    expect(read("../../../mobile/src/main.tsx")).not.toMatch(/noteBudget|setNoteBudget/);
     expect(read("../../../../packages/ui/src/lib/featureParity.ts")).toMatch(/id: "note-read-formatted-up-to",/);
     // The reading view reads the note's stretches (the original and its preparation handed in), the editor's.
     expect(read("./MarkdownReader.tsx")).toMatch(/boundReaderMarkdown\(source\.text, \{ original: content, source \}\)/);

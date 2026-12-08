@@ -26,4 +26,16 @@ describe("copy block link over a piece's edge on the phone", () => {
     expect(found.status === "found" && found.range.from === note.indexOf("| a | b |"), "the id names the table").toBe(true);
     expect(planBlockLink(note, note.indexOf("| [[R0]]") + 2, () => 0.3)).toEqual({ kind: "block", id: "tid", insert: null });
   }, 120_000);
+
+  it("names a list read in pieces whole by the id behind it, and copies that id from its line", () => {
+    expect.hasAssertions();
+    // Review of L14, round nine, F-1: the list was held whole for its id and not read at all on the phone.
+    setNoteBudget(NOTE_BUDGET);
+    const note = `# T\n\n${fill(6_000, "a")}\n\n^bid\n\nafter [[A]]\n`;
+    const list = note.indexOf("- a item 0");
+    expect(readAsTextParts(note).pieces.some((piece) => piece.continues === list), "the list is read in pieces").toBe(true);
+    const found = selectNoteFragment(note, "^bid");
+    expect(found.status === "found" && found.range.from, "the id names the whole list").toBe(list);
+    expect(planBlockLink(note, note.indexOf("^bid"), () => 0.3)).toEqual({ kind: "block", id: "bid", insert: null });
+  }, 120_000);
 });

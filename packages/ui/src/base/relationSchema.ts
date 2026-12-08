@@ -1,4 +1,7 @@
-import { reportBackground } from "../services/backgroundErrors";
+import i18n from "i18next";
+import { reportVisible } from "../services/backgroundErrors";
+import { toast } from "../services/toastStore";
+import { errorText } from "../lib/errorText";
 import {
   addReverseColumnToConfig,
   findReverseColumn,
@@ -52,19 +55,26 @@ export interface RelationSchemaWrite {
  * has to be folded into THAT save — writing it twice would either lose the
  * schema change or race with it.
  *
- * Returns false when the target base could not be written; the owning base is
- * saved either way, so a failure leaves a relation without its reverse column
- * rather than a half-written pair.
+ * The owning base is saved first, either way, so a failure leaves a relation
+ * without its reverse column rather than a half-written pair. What happened to
+ * the reverse column comes back for the shell to say (home-bookmark-chips-
+ * nachzug): `written`, `unchanged` (the target already is as wanted: nothing
+ * to write), or `failed` with the error — a write that failed, or a target that
+ * is no database (`BaseConfigChangeRefusedError`). It used to come back as
+ * `false` for both of the last two: the desktop said nothing and the phone said
+ * the reverse column already existed.
  */
+export type RelationWriteResult = { status: "written" } | { status: "unchanged" } | { status: "failed"; error: unknown };
+
 export async function applyRelationWrite(
   adapter: BaseFileAdapter,
   write: RelationSchemaWrite,
   saveOwn: (foldIntoOwn: ((cfg: any) => any) | null) => Promise<void>,
-): Promise<boolean> {
+): Promise<RelationWriteResult> {
   const { basePath, property, relationBase, reverseIntent } = write;
   if (!reverseIntent || !relationBase) {
     await saveOwn(null);
-    return true;
+    return { status: "written" };
   }
   const mutate = (cfg: any) =>
     reverseIntent.action === "create"
@@ -74,15 +84,14 @@ export async function applyRelationWrite(
   if (relationBase === basePath) {
     // Self-relation: one file, one write.
     await saveOwn(mutate);
-    return true;
+    return { status: "written" };
   }
   await saveOwn(null);
   try {
-    return await writeReverseColumnChange(adapter, relationBase, mutate);
+    return (await writeReverseColumnChange(adapter, relationBase, mutate)) ? { status: "written" } : { status: "unchanged" };
   } catch (error) {
-    // `false` goes back to the shell, which decides what the person sees; the reason goes into the diagnostics.
-    reportBackground("base:reverse-column", error);
-    return false;
+    // The shell says it, as it says any database that could not be saved, and that reports it to the diagnostics.
+    return { status: "failed", error };
   }
 }
 
@@ -112,4 +121,15 @@ export function reverseIntentFor(
   if (wanted && existing == null) return { action: "create", name: name.trim() };
   if (!wanted && existing != null) return { action: "remove", name: existing };
   return undefined;
+}
+
+/**
+ * What both shells say after a relation edit (home-bookmark-chips-nachzug): a reverse column that could not be
+ * written as any database that could not be saved (`writeFailed.databaseSave`, the reason in the error's words, and
+ * a line in the diagnostics); "already exists" only where the target already is as wanted. The forward column is
+ * saved in the owning database in every case — the notice is about the other database.
+ */
+export function sayRelationWrite(result: RelationWriteResult): void {
+  if (result.status === "failed") reportVisible("base:reverse-column", result.error, i18n.t("writeFailed.databaseSave", { reason: errorText(result.error) }));
+  else if (result.status === "unchanged") toast.warning(i18n.t("properties.relationReverseExists"));
 }

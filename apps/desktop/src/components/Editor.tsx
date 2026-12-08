@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo } from "react";
-import { reportingTo, suggestionRoundEnds, suggestionToSend, type SuggestionToSend, formatDateTime } from "@plainva/ui";
+import { isBaseConfigPath, reportingTo, suggestionRoundEnds, suggestionToSend, type SuggestionToSend, formatDateTime } from "@plainva/ui";
 import { BookOpen, Code, Pencil, ArrowLeft, ArrowRight, MoreVertical, Bookmark, Trash2, FoldHorizontal, UnfoldHorizontal, Copy, History, ClipboardCopy, Link2, FolderOpen, FolderTree, Printer, FileDown, ExternalLink, Database, Mail, Paperclip, FileX, FolderInput, MessageSquare, PenLine } from "lucide-react";
 import { printElement } from "../services/printView";
 import { EditorView } from '@codemirror/view';
@@ -1336,7 +1336,7 @@ export const Editor: React.FC<{
     const adapter = dbCtxAdapter;
     const queryService = dbCtxQuery;
     const fileTreeVersion = dbCtxVersion;
-    if (!activePath || !adapter || !queryService || isVirtualPath(activePath) || activePath.endsWith(".base")) {
+    if (!activePath || !adapter || !queryService || isVirtualPath(activePath) || isBaseConfigPath(activePath)) {
       setDbContext(EMPTY_NOTE_DATABASE_CONTEXT);
       return;
     }

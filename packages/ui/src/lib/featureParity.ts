@@ -1299,23 +1299,47 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-10-29",
   },
   {
-    id: "today-desktop-m10-form",
-    title: "Today: how the day is drawn — the desktop after mockup M10, the phone as its screen",
+    id: "today-day-stream-form",
+    title: "Today: the day as one stream — the desktop after mockup D, the phone after T1",
     area: "platform",
     kind: "decision",
     desktop: "partial",
     desktopReason:
-      "Mockup M10, Maintainer 1.12.2026 (\"build after the mockup\"): the desktop's Today " +
-      "is two columns of flat dense lines (DayLine) without cards, counters, the row " +
-      "\"All tasks for today\", the fold \"Done (n)\" and the link \"All days\"; the " +
-      "journal reads the day as it went (oldest entry on top) with the capture line " +
-      "embedded under it, the daily note is one quiet line, the edited notes one line " +
-      "of names, a task's date is changed from its menu, and Due lists what is due on " +
-      "the day before what is late. The phone keeps its screen of cards (newest entry " +
-      "on top, the pen opening the capture sheet, the date chip opening the due sheet, " +
-      "what is late first) - the same day from the same blocks (dayOverview.ts).",
-    mobile: "yes",
-    verified: "2026-12-01",
+      "Mockup D, chosen by the maintainer on 2026-12-07 (plan \"Heute als Tagesstrom\"): both shells draw the " +
+      "same stream from the same blocks (buildDayStream, DayStreamList, journalStreamRow, untimedTasks - one " +
+      "order, what is late first). What differs is the frame D gives the desktop: the week of the day in the " +
+      "head (the phone keeps its strip of four weeks, which a phone scrolls and a desktop head has no room for); " +
+      "the capture line embedded at the place of now (the phone opens its capture sheet from that place - its " +
+      "keyboard needs the sheet); the word Today/Yesterday/Tomorrow over the date (the phone's app bar names " +
+      "the day); \"New event\" in the head (the phone shows it under the stream on a day without an " +
+      "appointment, and its FAB); no row \"All tasks for today\", no fold \"Done (n)\" and no link \"Journal: " +
+      "all days\" (D draws none; the rail and the journal tab are one click away); a task's date is changed from " +
+      "its menu (the phone's chip is its touch target). Because the line stays in the stream while it " +
+      "writes, an entry on its way stands as a waiting row before it (\"Saving...\") until it is written, " +
+      "and the window, the app and a closing vault wait for it when they go - leaving asks only about " +
+      "text in the field; " +
+      "the phone's sheet keeps its field locked with the text while it saves, as on main, so it needs none " +
+      "(review of the day stream, round 2, F7).",
+    mobile: "partial",
+    mobileReason:
+      "Mockup T1, chosen by the maintainer on 2026-12-07: the daily note on top, then the stream, then what " +
+      "has no time; the edited notes are chips whose hold sheet names folder and time. The rows under \"No " +
+      "set time\" are their own entry (today-phone-untimed-rows).",
+    verified: "2026-12-08",
+  },
+  {
+    id: "today-phone-untimed-rows",
+    title: "Today on the phone: the task rows under \"No set time\" after mockup T1",
+    area: "platform",
+    kind: "gap",
+    desktop: "yes",
+    mobile: "partial",
+    mobileReason:
+      "Under \"No set time\" the phone still draws its task rows of before (box, date chip, note chip, swipe) " +
+      "and the row \"All tasks for today\"; T1's plainer rows are decided (maintainer, 2026-12-08: \"Wie " +
+      "empfohlen\") and built as the follow-up today-phone-untimed-rows for 0.9.3 (plan \"Heute als " +
+      "Tagesstrom\", Umsetzungsplan 0.9.x, Folgestränge), keeping everything the rows can do today.",
+    verified: "2026-12-08",
   },
   {
     id: "today-task-row-planner-actions",

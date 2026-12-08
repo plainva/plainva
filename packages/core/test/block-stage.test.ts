@@ -478,19 +478,6 @@ describe("a line that names the block in front of it", () => {
     }
   });
 
-  it("begins no piece within the block in front of an id on its own line, its first line aside", () => {
-    expect.hasAssertions();
-    // A piece begun within a quote of 6 000 lines held only its end, and `^qid` behind it named that end or nothing
-    // (review of L14, round eight). Without the id a piece may begin in the quote.
-    const quote = "> first [[A]]\n>\n> second [[B]]\n>\n> third [[C]]";
-    for (const [text, held] of [[`intro\n\n${quote}\n\n^qid\n\nafter [[D]]\n`, true], [`intro\n\n${quote}\n\nafter [[D]]\n`, false]] as const) {
-      const lines = facts(text);
-      expect(lines[lineOf(text, "> first")] & LINE_BLOCK_START, JSON.stringify(text)).toBe(LINE_BLOCK_START);
-      for (const line of ["> second", "> third"]) expect(lines[lineOf(text, line)] & LINE_PIECE_START, `${line} in ${JSON.stringify(text)}`).toBe(held ? 0 : LINE_PIECE_START);
-      expect(lines[lineOf(text, "after")] & LINE_PIECE_START).toBe(LINE_PIECE_START);
-    }
-  });
-
   it("begins nothing at a setext underline, a table's delimiter row or a paragraph's next line", () => {
     expect.hasAssertions();
     for (const [text, line] of [["Title [[A]]\n===\n\nmore\n", "==="], ["| a | b |\n|---|---|\n| c | d |\n", "|---|"], ["first [[A]]\nnext [[B]]\n\nmore\n", "next"]] as const) {

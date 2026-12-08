@@ -4,6 +4,7 @@ import { buildMobilePlanDeps } from "./cascadeDelete";
 import { configuredNoteType } from "./newNote";
 import {
   applyRelationWrite,
+  type RelationWriteResult,
   assertFileStillThere,
   baseStemOf,
   buildContextScopeRelation,
@@ -305,7 +306,7 @@ export async function writeRelationSchema(
   column: string,
   schema: { relationBase?: string; relationLimit?: "one" },
   reverseIntent?: ReverseIntent,
-): Promise<boolean> {
+): Promise<RelationWriteResult> {
   const adapter = {
     readTextFile: (p: string) => vaultOps.read(v, p),
     writeTextFile: async (p: string, text: string) => {

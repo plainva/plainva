@@ -119,6 +119,7 @@ export function dayAgendaEvents(
       title: e.title,
       allDay: e.allDay,
       startMs: e.start.ts,
+      endMs: e.end.ts,
       timeLabel: e.allDay ? "" : timeLabel(e.start.ts),
       location: e.location,
     };

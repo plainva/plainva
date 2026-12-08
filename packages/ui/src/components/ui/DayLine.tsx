@@ -89,6 +89,14 @@ export function DayLine({
       }}
       onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
         if (e.target !== e.currentTarget) return;
+        // Shift+F10 and the menu key open the line's menu here, not through the browser's own `contextmenu`: WebKit
+        // sends none for them (found by the Today E2E in WebKit, 2026-12-08), Chromium does.
+        if (onMenu && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) {
+          e.preventDefault();
+          const r = e.currentTarget.getBoundingClientRect();
+          onMenu({ x: r.left + 24, y: r.bottom - 4 });
+          return;
+        }
         if (e.key !== "Enter" && e.key !== " ") return;
         e.preventDefault();
         onActivate();

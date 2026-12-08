@@ -26,9 +26,10 @@ export function boundReaderMarkdown(text: string, from?: { original: string; sou
   // original (the index, the outline) is read as written here as well, at its
   // place in the shown text: one decision for every reader, the heavier one.
   // The note's budget decides on the original alone, out to this reading's block edges (`readerRanges` in core).
-  const bounded = boundMarkdownInRanges(text, readerRanges(text, from ? { original: from.original, toRendered: (offset, edge) => from.source.toRendered(offset, edge) } : undefined));
-  // The shown text is parsed as it is, and given nothing: a reference whose definition stands in a block read as text
-  // reads as the text it is (docs/engineering/Note_Budget_Readings.md, table A).
+  // The definitions of a block read as text are given the parser behind the text (`boundMarkdownInRanges`,
+  // `definitions`): a footnote's call or a reference outside the block reads as in the note read whole
+  // (docs/engineering/Note_Budget_Readings.md, table A; review of L14, round nine, F-4).
+  const bounded = boundMarkdownInRanges(text, readerRanges(text, from ? { original: from.original, toRendered: (offset, edge) => from.source.toRendered(offset, edge) } : undefined), { definitions: true });
   return {
     ...bounded,
     remarkRestore: () => (tree: unknown) => restoreBoundedTree(tree, bounded),

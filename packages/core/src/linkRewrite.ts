@@ -291,6 +291,8 @@ export function readNoteLinks(content: string): NoteLinks {
   const out: NoteLinks = { links: [], unplaced: [], unread: [] };
   const tree = parseMarkdownAst(content);
   const open: BoundedRange[] = [...(definitionReachOf(tree)?.open ?? [])];
+  // Tags the index does not take where a definition may change their paragraph (`DefinitionReach.unfixed`): not read.
+  const unfixed: BoundedRange[] = [...(definitionReachOf(tree)?.unfixed ?? [])];
   collect(content, tree as unknown as TreeNode, false, false, out, open);
   // A block the note's budget reads as text is one paragraph of its characters in the tree: its links are read from
   // its pieces, by the parser itself (`forEachReadPiece`, L14), as the index reads them.
@@ -299,9 +301,11 @@ export function readNoteLinks(content: string): NoteLinks {
     const own = definitionReachOf(piece)?.open ?? [];
     collect(content, piece as unknown as TreeNode, false, false, out, own);
     open.push(...own);
+    unfixed.push(...(definitionReachOf(piece)?.unfixed ?? []));
   });
-  // What is not read: what the budget leaves, and where a definition the reading did not see may change the brackets.
-  out.unread = joined(parts.unread, open);
+  // What is not read: what the budget leaves, where a definition the reading did not see may change the brackets, and
+  // the tags the index does not take there.
+  out.unread = joined(parts.unread, [...open, ...unfixed]);
   out.links.sort((a, b) => a.start - b.start);
   return out;
 }

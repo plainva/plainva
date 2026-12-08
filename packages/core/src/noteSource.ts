@@ -1,5 +1,5 @@
-import { forEachReadPiece, parseMarkdownTree } from "./markdown-parser.js";
-import { inBoundedRanges, readAsTextParts } from "./inlineParseBudget.js";
+import { definitionReachOf, forEachReadPiece, parseMarkdownTree } from "./markdown-parser.js";
+import { inBoundedRanges, readAsTextParts, type ReadPiece } from "./inlineParseBudget.js";
 import { stripAnchorMarkers } from "./workspace/commentAnchor.js";
 import { readerWikiLink, readerWikiLinkLead, type ReaderEmbedKind } from "./readerWikiLink.js";
 import { SOURCE_LINE_END } from "./sourceLines.js";
@@ -115,6 +115,18 @@ export function analyzeNoteSource(raw: string): { headings: NoteHeading[]; block
   // (`[^c]`, a footnote's call in the note, text alone in the piece) that is its text as written, and the place is
   // reported unread (`definitionReach.ts`). Until round eight such a heading was left out, and the outline, a jump to
   // it and an embed of its section lost it without a word (review of L14, round eight).
+  // A piece that begins within a block of the note (a list, a quote, a table cut at its items or lines) holds part of
+  // it: an id on its own line behind that part names the whole block, from where the note's block begins
+  // (`ReadPiece.continues`), as the note read whole names it (review of L14, round nine, F-1).
+  let within: ReadPiece | null = null;
+  const lineOf = (at: number) => {
+    let line = 1;
+    for (let i = 0; i < at; i++) {
+      const code = raw.charCodeAt(i);
+      if (code === 0x0a || (code === 0x0d && raw.charCodeAt(i + 1) !== 0x0a)) line++;
+    }
+    return line;
+  };
   const walk = (parent: SourceNode, ancestors: SourceNode[]) => {
     for (const [index, node] of (parent.children ?? []).entries()) {
       if (!node.position || node.type === "code" || node.type === "yaml" || node.type === "html") continue;
@@ -129,7 +141,12 @@ export function analyzeNoteSource(raw: string): { headings: NoteHeading[]; block
           const addressed = own ? listItem ?? node : parent.children?.[index - 1];
           if (addressed?.position && addressed.type !== "yaml") {
             const start = node.position.start.offset + marker.index;
-            blocks.push({ ...range(addressed), id: marker[1], markerFrom: clean.toRaw(start), markerTo: clean.toRaw(node.position.end.offset, "before") });
+            let place = range(addressed);
+            if (!own && within?.continues !== undefined && addressed.position.start.offset === within.from) {
+              const from = clean.toRaw(within.continues);
+              place = { ...place, from, line: lineOf(from) };
+            }
+            blocks.push({ ...place, id: marker[1], markerFrom: clean.toRaw(start), markerTo: clean.toRaw(node.position.end.offset, "before") });
           }
         }
       }
@@ -137,7 +154,11 @@ export function analyzeNoteSource(raw: string): { headings: NoteHeading[]; block
     }
   };
   walk(root, []);
-  forEachReadPiece(clean.text, parts, { places: true }, (tree) => walk(tree as unknown as SourceNode, []));
+  forEachReadPiece(clean.text, parts, { places: true }, (tree, piece) => {
+    within = piece;
+    walk(tree as unknown as SourceNode, []);
+    within = null;
+  });
   if (parts.pieces.length > 0) {
     headings.sort((a, b) => a.from - b.from);
     blocks.sort((a, b) => a.from - b.from);
@@ -521,8 +542,9 @@ export function planBlockLink(raw: string, offset: number, random: () => number 
   // (`forEachReadPiece`); a part not read at all cannot be linked to.
   const parts = readAsTextParts(clean.text);
   const cleanAt = clean.toClean(lineFrom);
+  let piece: ReadPiece | undefined;
   if (inBoundedRanges(parts.ranges.filter((part) => part.block), cleanAt)) {
-    const piece = parts.pieces.find((candidate) => candidate.from <= cleanAt && cleanAt <= candidate.to);
+    piece = parts.pieces.find((candidate) => candidate.from <= cleanAt && cleanAt <= candidate.to);
     if (!piece) return { kind: "refused", reason: "unsupported" };
     forEachReadPiece(clean.text, { ...parts, pieces: [piece] }, { places: true }, (tree) => (root = tree as unknown as SourceNode));
   }
@@ -544,7 +566,15 @@ export function planBlockLink(raw: string, offset: number, random: () => number 
   if (!leaf) return { kind: "refused", reason: "empty" };
   if (leaf.type === "yaml" || leaf.type === "toml") return { kind: "refused", reason: "frontmatter" };
   if (leaf.type === "code" || leaf.type === "math") return { kind: "refused", reason: "code" };
-  if (leaf.type === "heading") return { kind: "heading", text: textOf(leaf) };
+  // A heading whose text a definition the reading does not see may change is listed as written (`analyzeNoteSource`):
+  // its link would name a text the note read whole does not have. Refused, as for a block (review of L14, round
+  // nine, F-5: `[[N#text[^1] #t2 …]]` went to the clipboard where `main` gave the heading as it reads).
+  if (leaf.type === "heading") {
+    const asked = definitionReachOf(root)?.untagged ?? [];
+    const at = leaf.position?.start.offset ?? -1;
+    if (asked.some((range) => range.from <= at && at < range.to)) return { kind: "refused", reason: "unsupported" };
+    return { kind: "heading", text: textOf(leaf) };
+  }
   if (leaf.type !== "paragraph" && leaf.type !== "table") return { kind: "refused", reason: "unsupported" };
   const leafRange = range(leaf);
   const source = raw.slice(leafRange.from, leafRange.to);
@@ -564,6 +594,19 @@ export function planBlockLink(raw: string, offset: number, random: () => number 
   if (structured && chain[0] !== structured) return { kind: "refused", reason: "unsupported" };
   const listItem = !structured && leaf.type === "paragraph" ? [...chain].reverse().find((node) => node.type === "listItem") : undefined;
   const addressed = range(structured ?? listItem ?? leaf);
+  // A block of the note its piece holds only part of — the piece begins within it (`ReadPiece.continues`), or the
+  // next piece goes on with it: its id on a line of its own names the whole block, from where the note's block begins.
+  // That id is taken where the block has one; otherwise nothing is written, as the end of the whole block is not in
+  // this piece (review of L14, round nine, F-1: the block is read in pieces again, and no second id is written).
+  if (piece && chain[0] === (structured ?? listItem ?? leaf) && chain[0].position) {
+    const startsAt = chain[0].position.start.offset;
+    const whole = piece.continues !== undefined && startsAt === piece.from ? piece.continues : startsAt;
+    const next = parts.pieces[parts.pieces.indexOf(piece) + 1];
+    if (whole !== startsAt || next?.continues === whole) {
+      const named = blocks.find((block) => block.from === clean.toRaw(whole) && block.markerFrom >= addressed.to);
+      return named ? { kind: "block", id: named.id, insert: null } : { kind: "refused", reason: "unsupported" };
+    }
+  }
   // An id the block already carries, in either place: on a line of its own
   // behind it, or — as Obsidian also writes it for a quote — at the end of
   // the paragraph the line belongs to.

@@ -39,7 +39,8 @@ test("a bookmark chip on Home opens on a tap, holds into its row's sheet, and le
     await expect(page.locator(".m-chiprow .pv-chip-x")).toHaveCount(0);
     await expect(chip(page, "Gone")).toHaveAttribute("aria-disabled", "true");
     // Assistive technology hears that the chip has more actions (review round 1, F4), with no visible text.
-    await expect(chip(page, "Alpha")).toHaveAttribute("aria-haspopup", "dialog");
+    // A tap opens the note, so no popup is promised on activation; the hint names the further actions (follow-up 5).
+    await expect(chip(page, "Alpha")).not.toHaveAttribute("aria-haspopup");
     await expect(chip(page, "Alpha")).toHaveAttribute("aria-description", "More actions");
 
     // A short tap opens, as before.
@@ -54,6 +55,8 @@ test("a bookmark chip on Home opens on a tap, holds into its row's sheet, and le
     await expect(sheet(page)).toBeVisible();
     await expect(page.getByRole("button", { name: /^Back$/ })).toHaveCount(0);
     await expect(sheet(page).getByTestId("sheet-open")).toBeVisible();
+    // The sheet is a dialog named for its row, for assistive tech (follow-up 5).
+    await expect(page.getByRole("dialog", { name: "Alpha" })).toBeVisible();
     await sheet(page).getByTestId("sheet-bookmark").click();
     await expect(chip(page, "Alpha")).toHaveCount(0);
     await expect.poll(() => onDisk(page)).not.toContain("file:Alpha.md");
@@ -117,6 +120,8 @@ test("a picture, a PDF and a CSV open as files from every list, a .base as a dat
     await page.reload();
     await expect(page.getByTestId("home-bookmark-chip")).toHaveCount(4, { timeout: 20_000 });
     const svgBefore = await readFile(page, "Zoom.svg");
+    const pdfBefore = await readFile(page, "Doc.pdf");
+    const baseBefore = await readFile(page, "Real.base");
 
     // Home, a tap.
     await chip(page, "Zoom").click();
@@ -179,9 +184,20 @@ test("a picture, a PDF and a CSV open as files from every list, a .base as a dat
     await page.reload();
     await expect(page.getByText("a,b")).toBeVisible({ timeout: 20_000 });
     await expect(configure(page)).toHaveCount(0);
+    // A picture stored there comes back in the viewer; a PDF, which the system opens, is dropped and the screen beneath
+    // it shows — Home, not an empty stack (home-bookmark-chips-nachzug, 2).
+    for (const [path, shown] of [["Zoom.svg", () => page.getByTestId("image-zoom-stage")], ["Doc.pdf", () => page.getByTestId("home-bookmarks-open")]] as const) {
+      await page.addInitScript((p) => localStorage.setItem("plainva-nav-local", JSON.stringify({ activeTab: "notes", stacks: {}, overlay: [{ kind: "base", path: p }] })), path);
+      await page.reload();
+      await expect(shown()).toBeVisible({ timeout: 20_000 });
+      await expect(configure(page)).toHaveCount(0);
+    }
 
     // Nothing was written into any of them.
     expect(await readFile(page, "Zoom.svg")).toBe(svgBefore);
+    expect(await readFile(page, "Doc.pdf")).toBe(pdfBefore);
+    // The real database was opened and looked at, nothing more: it is not rewritten either (follow-up 4).
+    expect(await readFile(page, "Real.base")).toBe(baseBefore);
     expect(await page.evaluate(async () => String((await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.readFile({ path: "vault/Data.csv", directory: "DATA", encoding: "utf8" })).data))).toBe(CSV);
   } finally {
     sql.close();

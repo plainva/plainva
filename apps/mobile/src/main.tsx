@@ -92,7 +92,6 @@ class FatalBoundary extends React.Component<{ children: React.ReactNode }, { fai
 import { getMobileVault, noteSaver } from "./services/vaultService";
 import { openExternalUrl } from "./services/openExternal";
 import { mobileAppVersion } from "./services/mobileWhatsNew";
-import { NOTE_BUDGET } from "@plainva/core";
 import { loadPart } from "@plainva/ui/partLoad";
 
 // First: every plugin call from here on is measured (release list F51, `bridgeMeter.ts`).
@@ -100,10 +99,11 @@ installBridgeMeter();
 // First: no plugin call leaves the page with more than the bridge can take (release list F51).
 installBridgeLimit();
 
+// The note's budget this shell reads with is the core's own, `NOTE_BUDGET`, calibrated on 128 MB, for its index, its
+// note source and its editor: nothing to pass (the desktop passes four times it, parity entry
+// note-read-formatted-up-to). Passed here, the line took the phone's entry 37 bytes past its gate (review of L14,
+// round nine, SP-B; `readAsTextNotice.test.ts` holds the budget).
 setPlatformServices({
-  // The note's budget this shell reads with: one value for its index, its note source and its editor, calibrated on
-  // 128 MB (the desktop's is four times it, parity entry note-read-formatted-up-to).
-  noteBudget: NOTE_BUDGET,
   loadSettings: async () => capacitorSettingsStore,
   credentials: secureCredentialStore,
   // The phone's editor queues its saves in the coordinator; a shared write

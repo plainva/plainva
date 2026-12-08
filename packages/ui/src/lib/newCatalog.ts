@@ -45,7 +45,7 @@ export const NEW_ITEMS: Record<NewItemId, NewItemMeta> = {
   // and CalendarRange for the calendar, two glyphs of one family side by
   // side. The sun is free since the calendar mark stopped using it
   // (finding 2026-09-22, E17/E19).
-  daily: { commandId: "daily-note", icon: DAILY_NOTE_ICON, titleKey: "sidebar.newDaily", titleDefault: "Tageseintrag", hint: "Mod+Shift+D" },
+  daily: { commandId: "daily-note", icon: DAILY_NOTE_ICON, titleKey: "sidebar.newDaily", titleDefault: "Tagesnotiz", hint: "Mod+Shift+D" },
   // A line in today's daily note, not a file of its own (plan Journal, J4) - it
   // stands next to the daily note because that is where it lands.
   journal: { commandId: "journal-entry", icon: NotebookPen, titleKey: "journal.newEntry", titleDefault: "Journal-Eintrag", hint: "Mod+Shift+J" },
