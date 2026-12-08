@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 
 /**
@@ -32,9 +32,10 @@ const { setDayBoundary } = await import("@plainva/ui");
 const { useJournalCapture } = await import("./useJournal");
 
 type Capture = ReturnType<typeof useJournalCapture>;
-let capture: Capture | null = null;
+const held: { capture: Capture | null } = { capture: null };
 function Probe() {
-  capture = useJournalCapture();
+  const capture = useJournalCapture();
+  useEffect(() => { held.capture = capture; }, [capture]);
   return null;
 }
 const host = document.body.appendChild(document.createElement("div"));
@@ -55,7 +56,7 @@ describe("useJournalCapture: the moment of capture", () => {
     setDayBoundary(240);
     vi.setSystemTime(new Date(2026, 10, 12, 5, 0));
     const at = new Date(2026, 10, 12, 1, 30);
-    await act(async () => { await capture!({ text: "nach Mitternacht", task: false, at }); });
+    await act(async () => { await held.capture!({ text: "nach Mitternacht", task: false, at }); });
     expect(calls.append).toHaveLength(1);
     expect(calls.append[0]!.now?.getTime()).toBe(at.getTime());
     expect(calls.append[0]!.date.toDateString()).toBe(new Date(2026, 10, 11).toDateString());
@@ -67,7 +68,7 @@ describe("useJournalCapture: the moment of capture", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 12, 13, 31));
     const at = new Date(2026, 10, 12, 12, 30);
-    await act(async () => { await capture!({ text: "für den zehnten", task: false, date: new Date(2026, 10, 10), at }); });
+    await act(async () => { await held.capture!({ text: "für den zehnten", task: false, date: new Date(2026, 10, 10), at }); });
     expect(calls.append[0]!.now?.getTime()).toBe(at.getTime());
     expect(calls.append[0]!.date.toDateString()).toBe(new Date(2026, 10, 10).toDateString());
   });
