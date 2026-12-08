@@ -42,4 +42,26 @@ describe("dailyNoteExcerpt", () => {
     expect.hasAssertions();
     expect(dailyNoteExcerpt("## Tagebuch\n- 09:00 x\n## Rest\nbleibt", "tagebuch")).toBe("bleibt");
   });
+
+  it("never shows what is hidden — Obsidian and HTML comments, also over lines — nor a callout's mark or a formula (review, round 1, rule 9)", () => {
+    expect.hasAssertions();
+    expect(dailyNoteExcerpt("Sichtbar %% geheim %% weiter", "Journal")).toBe("Sichtbar weiter");
+    expect(dailyNoteExcerpt("Vorn %% Beginn\nnoch geheim\nEnde %% hinten", "Journal")).toBe("Vorn hinten");
+    expect(dailyNoteExcerpt("%%\nganz geheim\n%%\nDanach", "Journal")).toBe("Danach");
+    expect(dailyNoteExcerpt("A <!-- still --> B", "Journal")).toBe("A B");
+    expect(dailyNoteExcerpt("<!--\nverborgen\n-->\nSichtbar", "Journal")).toBe("Sichtbar");
+    expect(dailyNoteExcerpt("> [!note] Titel des Hinweises\n> Inhalt", "Journal")).toBe("Titel des Hinweises Inhalt");
+    expect(dailyNoteExcerpt("> [!tip]- Zugeklappt", "Journal")).toBe("Zugeklappt");
+    expect(dailyNoteExcerpt("$$ x^2 $$\nText", "Journal")).toBe("Text");
+    expect(dailyNoteExcerpt("$$\nx^2 + y^2\n$$\nNach der Formel", "Journal")).toBe("Nach der Formel");
+    expect(dailyNoteExcerpt("Inline $$x^2$$ Formel", "Journal")).toBe("Inline Formel");
+  });
+
+  it("stays linear on comment marks that never close", () => {
+    expect.hasAssertions();
+    const started = performance.now();
+    const text = `${"%% ".repeat(20_000)}\n${"<!-- ".repeat(20_000)}`;
+    expect(dailyNoteExcerpt(text, "Journal")).toBe("");
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
 });

@@ -3890,7 +3890,7 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 .pv-today-side { flex: 1 1 18rem; min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4) var(--space-5) var(--space-5); background: var(--bg-secondary); border-inline-start: 1px solid var(--border-color-light); border-top: 1px solid var(--border-color-light); margin-inline-start: -1px; margin-top: -1px; }
 .pv-today-block { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 /* The count beside a section's name ("Ohne Uhrzeit 2"). */
-.pv-today-count { padding: 0 var(--space-2); border-radius: var(--radius-pill); background: var(--bg-primary); color: var(--text-muted); font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.pv-today-count { margin-inline-start: var(--space-2); padding: 0 var(--space-2); border-radius: var(--radius-pill); background: var(--bg-primary); color: var(--text-muted); font-variant-numeric: tabular-nums; letter-spacing: 0; }
 
 /* The week of the shown day: seven days, the shown one filled, today outlined, a dot under days with a daily note —
    the phone's date strip, at the width of one week. */
@@ -3932,7 +3932,9 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 .pv-daystream-row--journal .pv-daystream-title { font-weight: 400; }
 .pv-daystream-title--done { color: var(--text-muted); text-decoration: line-through; }
 .pv-daystream-sub { display: block; color: var(--text-muted); font-size: var(--text-xs); }
-.pv-daystream-row--past .pv-daystream-body, .pv-daystream-row--past .pv-daystream-time { opacity: 0.72; }
+/* What is past steps back by colour, not by opacity: its words take --text-muted (5.58:1 light, 6.78:1 dark on
+   --bg-primary), its time and its line under it keep theirs — every text stays at least 4.5:1 (review, round 1, rule 8). */
+.pv-daystream-row--past .pv-daystream-title { color: var(--text-muted); }
 .pv-daystream-row--now .pv-daystream-time { color: var(--error-text); font-weight: 650; }
 /* The clock at the place of now: a <time> that takes the column's type. */
 .pv-daystream-clock { font: inherit; color: inherit; }
@@ -3943,14 +3945,16 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
   .pv-daystream-foldbtn:hover { background: var(--state-hover); }
 }
 .pv-daystream-foldbtn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.pv-daystream--compact .pv-daystream-row { grid-template-columns: 3.6rem 1.9rem minmax(0, 1fr); }
+.pv-daystream--compact .pv-daystream-row { grid-template-columns: 3.6rem 1.9rem minmax(0, 1fr); min-height: 44px; }
 /* The phone's nodes fit their column (T1: 22 px), the task's box with them. */
 .pv-daystream--compact .pv-daystream-dot { width: 1.4rem; height: 1.4rem; }
 /* The phone's task box is its own, larger control (Tasks.md: "the box on the phone"): it stands in the node without a disc. */
-.pv-daystream--compact .pv-daystream-dot--control { width: auto; height: auto; background: transparent; }
+.pv-daystream--compact .pv-daystream-dot--control { width: auto; height: auto; margin-top: -11px; background: transparent; }
 .pv-daystream--compact .pv-daystream-row--now .pv-daystream-dot { width: 9px; height: 9px; margin-top: 13px; }
 /* An empty day's sentence stands in the column of the words, over the line to write in. */
 .pv-daystream-empty { padding-inline-start: calc(3.9rem + 1.6rem + 2 * var(--space-2)); }
+/* What stands under the phone's stream ("New event" on a day without an appointment) starts in the column of the words. */
+.pv-daystream-after { margin: var(--space-1) 0 var(--space-2) calc(3.6rem + 1.9rem + 2 * var(--space-2)); }
 /* The capture at the place of now keeps the mockup's soft field: the journal's own capture line, one line high. */
 .pv-daystream-row--now .pv-journal-inline { margin-top: 0; }
 

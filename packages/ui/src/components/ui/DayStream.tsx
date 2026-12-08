@@ -35,7 +35,7 @@ export interface DayStreamRowView {
   replace?: ReactNode;
   /** The phone wraps a row for its swipe actions. */
   wrap?: (element: ReactNode) => ReactNode;
-  /** Pointer handlers of the phone's hold. */
+  /** Pointer handlers of the phone's hold, on the whole drawn line. */
   bodyProps?: Omit<HTMLAttributes<HTMLDivElement>, "onClick" | "onContextMenu" | "onKeyDown" | "title" | "className">;
 }
 
@@ -63,13 +63,21 @@ export interface DayStreamListProps {
 
 export function DayStreamList({ stream, timeOf, row, write, label, empty, fold, compact, testId = "day-stream" }: DayStreamListProps) {
   const hasNow = stream.nowIndex !== null;
-  const writeAt = write ? (hasNow ? stream.nowIndex! : stream.items.length) : -1;
+  // While the line to write in has the focus it keeps its place before the same line (or at the end): lines that
+  // arrive are put before or after it, it is never moved itself. WebKit takes the focus from a moved element, and
+  // the next entry would go nowhere (review of the day stream, round 1, H2). It finds its place again on blur.
+  const [heldBefore, setHeldBefore] = useState<string | null>(null);
+  const splitAt = hasNow ? stream.nowIndex! : stream.items.length;
+  const heldAt = heldBefore === null ? -1 : heldBefore === WRITE_AT_END ? stream.items.length : stream.items.findIndex((i) => i.key === heldBefore);
+  const writeAt = write ? (heldAt >= 0 ? heldAt : splitAt) : -1;
+  const hold = () => setHeldBefore((held) => held ?? (stream.items[writeAt]?.key ?? WRITE_AT_END));
+  const release = () => setHeldBefore(null);
   const foldFrom = fold && fold.hidden > 0 ? fold.firstShown - fold.hidden : -1;
   const lines: ReactNode[] = [];
   const total = stream.items.length + (write ? 1 : 0);
   let position = 0;
   stream.items.forEach((item, index) => {
-    if (write && writeAt === index) lines.push(writeLine(write, hasNow, position++ === total - 1));
+    if (write && writeAt === index) lines.push(writeLine(write, hasNow, position++ === total - 1, hold, release));
     if (fold && index === foldFrom) lines.push(foldLine(fold));
     if (fold && !fold.open && foldFrom >= 0 && index >= foldFrom && index < fold.firstShown) {
       position++;
@@ -77,7 +85,7 @@ export function DayStreamList({ stream, timeOf, row, write, label, empty, fold, 
     }
     lines.push(<StreamRow key={item.key} item={item} time={timeOf(item)} view={row(item)} last={position++ === total - 1} />);
   });
-  if (write && writeAt === stream.items.length) lines.push(writeLine(write, hasNow, true));
+  if (write && writeAt === stream.items.length) lines.push(writeLine(write, hasNow, true, hold, release));
   // The list stands on an empty day too: the line to write in keeps its place in it.
   return (
     <div className="pv-daystream-wrap" data-testid={testId}>
@@ -91,9 +99,18 @@ export function DayStreamList({ stream, timeOf, row, write, label, empty, fold, 
   );
 }
 
-function writeLine(write: NonNullable<DayStreamListProps["write"]>, now: boolean, last: boolean) {
+const WRITE_AT_END = "\u0000end";
+
+function writeLine(write: NonNullable<DayStreamListProps["write"]>, now: boolean, last: boolean, hold: () => void, release: () => void) {
   return (
-    <li key="write" className="pv-daystream-item" data-testid={now ? "day-stream-now" : "day-stream-write"} aria-label={now ? write.spoken : undefined}>
+    <li
+      key="write"
+      className="pv-daystream-item"
+      data-testid={now ? "day-stream-now" : "day-stream-write"}
+      aria-label={now ? write.spoken : undefined}
+      onFocus={hold}
+      onBlur={(e) => { if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) release(); }}
+    >
       <div className={cx("pv-daystream-row", now ? "pv-daystream-row--now" : "pv-daystream-row--write", last && "pv-daystream-row--last")}>
         <span className="pv-daystream-time" aria-hidden="true">{now ? write.clock : null}</span>
         <span className="pv-daystream-node" aria-hidden="true">{now && <span className="pv-daystream-dot" />}</span>
@@ -138,6 +155,9 @@ function StreamRow({ item, time, view, last }: { item: DayStreamItem; time: stri
   // is the drawn line inside it.
   const line = (
     <div
+      // The phone's hold answers on the whole drawn line — time, node and words —, not only on the words (review of
+      // the day stream, round 1, rule 7: every target at least 40 px).
+      {...view.bodyProps}
       className={cx("pv-daystream-row", `pv-daystream-row--${item.kind}`, item.phase !== "plain" && `pv-daystream-row--${item.phase}`, last && "pv-daystream-row--last")}
     >
       <span className="pv-daystream-time" aria-hidden="true">{time}</span>
@@ -148,7 +168,6 @@ function StreamRow({ item, time, view, last }: { item: DayStreamItem; time: stri
       </span>
       {view.replace ?? (
         <div
-          {...view.bodyProps}
           className={cx("pv-daystream-body", acts && "pv-daystream-body--acts")}
           role={acts ? "button" : undefined}
           tabIndex={acts ? 0 : undefined}

@@ -8,7 +8,7 @@ import { TaskDueSheet } from "../components/TaskDueSheet";
 import { useCheckboxReminders } from "../hooks/useCheckboxReminders";
 import { announceTaskDue, moveTaskDueOnPhone } from "../services/taskDueAction";
 import { loadPhoneDueTasks, taskJumpTerm, tickPhoneDueTask, type PhoneDueTasks } from "../services/dueTasks";
-import { buildDayStream, DAILY_NOTE_ICON, dailyNoteExcerpt, DayStreamList, nextStreamChange, StreamClock, streamFold, useDayBoundaryMinutes, useStreamNow, type AgendaItem, type DayStreamItem, type DayStreamRowView } from "@plainva/ui";
+import { buildDayStream, untimedTasks, DAILY_NOTE_ICON, dailyNoteExcerpt, DayStreamList, nextStreamChange, StreamClock, streamFold, useDayBoundaryMinutes, useStreamNow, type AgendaItem, type DayStreamItem, type DayStreamRowView } from "@plainva/ui";
 import { buildDayAgenda, dateOfDayKey, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, atLocalMinutes, GroupCard, ICON, isOpenState, journalToday, RowList, Row, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
 import { SheetGrip } from "../components/SheetGrip";
 import { isoOf } from "../lib/dates";
@@ -149,8 +149,8 @@ export function TodayScreen({
   // needs the whole row, so it is kept beside the list under the same key.
   const [eventRows, setEventRows] = useState<Map<string, PimEventRow>>(new Map());
   const [docIcons, setDocIcons] = useState<Map<string, { icon: string; color?: string }>>(new Map());
-  const [sheet, setSheet] = useState<{ path: string; title: string } | null>(null);
-  const rowPress = useLongPress<{ path: string; title: string }>((x) => setSheet(x));
+  const [sheet, setSheet] = useState<{ path: string; title: string; editedAt?: number } | null>(null);
+  const rowPress = useLongPress<{ path: string; title: string; editedAt?: number }>((x) => setSheet(x));
   const settings = getMobileSettings();
   // Through the configured format, never hard ISO (Build-91 feedback, P4):
   // a vault set to `YY.MM.DD` had this card say "create" for a note that
@@ -166,7 +166,6 @@ export function TodayScreen({
     () => buildDayAgenda(selectedIso, dayEventItems, dueTasks.rows, { today: calendarToday, diaryToday: todayIso }),
     [selectedIso, dayEventItems, dueTasks.rows, calendarToday, todayIso],
   );
-  const dayTasks = agenda.filter((i): i is Extract<AgendaItem, { kind: "task" }> => i.kind === "task");
   /** A database task's day moves through its date column; a checkbox's through its `📅`. */
   const canMoveDue = (row: PlannerRow) => (row.source === "database" ? taskDueKey !== null : row.line !== undefined);
   /** A task opens where it lives: a checkbox at its line, a database entry as its note. */
@@ -216,7 +215,7 @@ export function TodayScreen({
   const [doneOpen, toggleDone] = useDoneFold();
   // What has no time (T1, "Ohne Uhrzeit"): every task the day lists that the stream does not — on today what is late
   // first, as the phone always led with it (`buildDayAgenda`'s order).
-  const untimed = dayTasks.filter((i) => i.overdue || i.task.due !== selectedIso || i.task.dueMinutes === null || i.task.dueMinutes === undefined);
+  const untimed = untimedTasks(selectedIso, agenda);
 
   // Links in a task's title open their note (E3), read from the note the task stands in.
   const titleLinks = useMemo(() => ({
@@ -291,7 +290,22 @@ export function TodayScreen({
       node: <TaskCheckButton state={row.state} label={closed ? t("tasks.open") : t("tasks.done")} onToggle={() => tick(row)} disabled={row.source === "database" && !dueTasks.databaseTickable} testId="today-task-toggle" />,
       nodeIsControl: true,
       title: row.source === "database" ? noteDisplayName(row.title) : <TaskTitle text={row.title} notePath={row.path} links={titleLinks} linkLookup={linkLookup} />,
-      sub: t("today.taskDue"),
+      // The date stays a control of its own, as under "No set time" and on main (W2): a tap on it opens the date sheet.
+      sub: (
+        <span className="m-today-tasksub">
+          {t("today.kindTask")}
+          {row.due && (
+            <Chip
+              size="sm"
+              icon={canMoveDue(row) ? <CalendarClock size={ICON.meta} /> : undefined}
+              testId="today-task-due"
+              onClick={canMoveDue(row) ? () => setDueTarget(row) : undefined}
+            >
+              {t("pim.dueAt", { time: formatMinuteOfDay(row.dueMinutes ?? 0, { language: i18nInstance.language }) })}
+            </Chip>
+          )}
+        </span>
+      ),
       done: closed,
       onActivate: () => { if (taskRows.rowPress.clicked()) openTask(row); },
       onMenu: () => taskRows.setTaskSheet(acts),
@@ -444,7 +458,7 @@ export function TodayScreen({
   };
 
   return (
-    <div className="m-page m-page--today" ref={ptrRef}>
+    <div className="m-page m-page--today" data-day={selectedIso} data-testid="today-screen" ref={ptrRef}>
       <AppBar
         large={!onBack}
         onBack={onBack}
@@ -556,14 +570,16 @@ export function TodayScreen({
                 empty={
                   <div className="m-today-empty">
                     <p className="m-hint">{t("today.streamEmpty")}</p>
-                    {editor.writableCount > 0 && (
-                      <Button onClick={() => editor.openCreate(newEventStart())} variant="tonal">
-                        {t("pim.newEvent")}
-                      </Button>
-                    )}
                   </div>
                 }
               />
+              {/* On a day without an appointment "New event" stands under the stream, as it stood in the empty
+                  appointments section on main (review of the day stream, round 1, rule 6). */}
+              {!agenda.some((i) => i.kind === "event") && editor.writableCount > 0 && (
+                <Button className="pv-daystream-after" data-testid="today-new-event" onClick={() => editor.openCreate(newEventStart())} variant="tonal">
+                  {t("pim.newEvent")}
+                </Button>
+              )}
             </GroupCard>
           </>
         )}
@@ -659,6 +675,14 @@ export function TodayScreen({
         <AreaBoundary area="sheet:rowAction" size="dialog" exit={{ label: t("common.close"), onExit: () => setSheet(null) }}>
         <RowActionSheet
           title={sheet.title}
+          // Where the note lives and when it was edited — what its row said on main, the chip only names it (review of
+          // the day stream, round 1, rule 7).
+          detail={sheet.editedAt !== undefined ? (
+            <>
+              <p className="m-sheet-title">{sheet.title}</p>
+              <p className="m-hint" data-testid="today-edited-where">{`${folderOf(sheet.path)} · ${timeOf.format(new Date(sheet.editedAt))}`}</p>
+            </>
+          ) : undefined}
           onClose={() => setSheet(null)}
           actions={[
             { icon: <FileText size={ICON.head} />, label: t("mobile.sheetOpen"), onClick: () => { const s = sheet; setSheet(null); onOpenNote(s.path); } },
@@ -691,8 +715,13 @@ function PhoneDayStream({ agenda, dayKey, journal, eventRow, taskRow, empty }: {
   const language = i18n.language;
   const boundary = useDayBoundaryMinutes();
   const [nextChange, setNextChange] = useState<number | null>(null);
-  const now = useStreamNow(dayKey, nextChange);
-  const stream = useMemo(() => buildDayStream({ dayKey, agenda, journal: journal.day.entries, now, boundaryMinutes: boundary }), [dayKey, agenda, journal.day.entries, now, boundary]);
+  // The timer only says when to read again; the stream is built with the moment it is built at (as on the desktop).
+  const tick = useStreamNow(dayKey, nextChange);
+  const stream = useMemo(
+    () => buildDayStream({ dayKey, agenda, journal: journal.day.entries, now: new Date(Math.max(Date.now(), tick.getTime())), boundaryMinutes: boundary }),
+    [dayKey, agenda, journal.day.entries, tick, boundary],
+  );
+  const now = tick;
   useEffect(() => setNextChange(nextStreamChange(stream)), [stream]);
   const [foldOpen, setFoldOpen] = useState(false);
   useEffect(() => setFoldOpen(false), [dayKey]);

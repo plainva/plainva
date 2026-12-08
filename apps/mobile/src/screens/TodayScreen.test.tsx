@@ -124,8 +124,9 @@ vi.mock("../components/AppBar", () => ({
     </header>
   ),
 }));
+const editorCalls = vi.hoisted(() => ({ openEvent: vi.fn(), openCreate: vi.fn() }));
 vi.mock("../components/useEventEditor", () => ({
-  useEventEditor: () => ({ openEvent: vi.fn(), openCreate: vi.fn(), openCreateWith: vi.fn(), element: null, writableCount: 1, ready: true, idle: true }),
+  useEventEditor: () => ({ openEvent: editorCalls.openEvent, openCreate: editorCalls.openCreate, openCreateWith: vi.fn(), element: null, writableCount: 1, ready: true, idle: true }),
 }));
 // The journal's own reading and sheets are tried in TodayJournalSection.test.tsx; here it marks its day and hands the
 // screen an empty journal, so the stream draws the day's appointments and tasks (plan "Heute als Tagesstrom", T1).
@@ -233,6 +234,33 @@ describe("the phone's Today screen", () => {
     const edited = [...host.querySelectorAll("[data-testid='today-edited']")];
     expect(edited.map((c) => c.getAttribute("data-tip"))).toEqual([expect.stringContaining("Projects ·"), expect.stringContaining("·")]);
     expect(host.querySelector("[data-overdue='true']")?.textContent).toContain("Late thing");
+  });
+
+  it("opens an appointment of the stream with a tap, and offers New event on a day without one (review, round 1, rules 6 and 10)", async () => {
+    editorCalls.openEvent.mockClear();
+    editorCalls.openCreate.mockClear();
+    state.events = [event("a", "Standup", day("2026-11-11", 9), false, "Room 2")];
+    state.tasks = [];
+    state.edited = [];
+    state.existing = new Set();
+    let host = await render();
+    const appointment = host.querySelector<HTMLElement>("[data-testid='pim-event']")!;
+    await act(async () => { appointment.click(); });
+    expect(editorCalls.openEvent).toHaveBeenCalledTimes(1);
+    expect((editorCalls.openEvent.mock.calls[0]![0] as { uid: string }).uid).toBe("a");
+    // A day with an appointment needs no button under the stream; the FAB and the palette still make one.
+    expect(host.querySelector("[data-testid='today-new-event']")).toBeNull();
+    // A day without one — even with other lines in the stream — offers it under the stream, as main did.
+    state.events = [];
+    state.tasks = [checkbox("1", "Send draft 📅 2026-11-11 12:00", "open", "2026-11-11")];
+    (state.tasks[0] as { dueTime?: string }).dueTime = "12:00";
+    unmount?.();
+    unmount = null;
+    host = await render();
+    const create = host.querySelector<HTMLElement>("[data-testid='today-new-event']");
+    expect(create).not.toBeNull();
+    await act(async () => { create!.click(); });
+    expect(editorCalls.openCreate).toHaveBeenCalledTimes(1);
   });
 
   it("says so for an empty day without a daily note", async () => {

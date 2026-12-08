@@ -56,7 +56,7 @@ export interface DayStream {
   nowIndex: number | null;
   /** The minute the stream was split at; `null` off today. */
   nowMinute: number | null;
-  /** In the agenda's order: what is due on the day first, then what is late (the source decides; the shells may lead with late). */
+  /** What has no set time, late first (`untimedTasks`): the order both shells show. */
   untimed: UntimedTask[];
 }
 
@@ -129,14 +129,11 @@ export function buildDayStream(input: DayStreamInput): DayStream {
       continue;
     }
     const task = entry.task;
-    // In the stream only what is due ON the shown day at a time. Late tasks, and on the diary's today before the
-    // boundary the calendar's today, carry another day: they stay beside the stream with their date.
-    if (!entry.overdue && task.due === input.dayKey && task.dueMinutes !== null && task.dueMinutes !== undefined) {
-      timed.push({ item: { kind: "task", key: `task:${task.id}`, minute: task.dueMinutes, phase: "plain", task }, order: order++ });
-    } else {
-      untimed.push({ task, overdue: entry.overdue });
+    if (streamsTask(input.dayKey, entry)) {
+      timed.push({ item: { kind: "task", key: `task:${task.id}`, minute: task.dueMinutes!, phase: "plain", task }, order: order++ });
     }
   }
+  untimed.push(...untimedTasks(input.dayKey, input.agenda));
   for (const entry of input.journal) {
     // Line and source keep entries with the same time apart; the first line is the one that finds an entry again.
     timed.push({
@@ -157,6 +154,25 @@ export function buildDayStream(input: DayStreamInput): DayStream {
   }
   if (nowMinute !== null && nowIndex === null) nowIndex = items.length;
   return { items, nowIndex, nowMinute, untimed };
+}
+
+/**
+ * Whether a task of the agenda stands IN the stream: due on the shown day at a time. A late task, and on the diary's
+ * today before the boundary the calendar's today, carries another day and stays beside the stream with its date.
+ */
+function streamsTask(dayKey: string, entry: Extract<AgendaItem, { kind: "task" }>): boolean {
+  const { task } = entry;
+  return !entry.overdue && task.due === dayKey && task.dueMinutes !== null && task.dueMinutes !== undefined;
+}
+
+/**
+ * What has no set time, in the one order both shells show it (mockups D and T1): what is late first — oldest first, as
+ * the agenda gives it —, then what is due on the day without a time. The phone and the desktop read it from here; the
+ * desktop's own order after M10 (due first) is gone with the day stream (review of the day stream, round 1, rule 4).
+ */
+export function untimedTasks(dayKey: string, agenda: readonly AgendaItem[]): UntimedTask[] {
+  const tasks = agenda.filter((i): i is Extract<AgendaItem, { kind: "task" }> => i.kind === "task" && !streamsTask(dayKey, i));
+  return [...tasks.filter((i) => i.overdue), ...tasks.filter((i) => !i.overdue)].map((i) => ({ task: i.task, overdue: i.overdue }));
 }
 
 function phaseAt(item: DayStreamItem, now: number): DayStreamPhase {

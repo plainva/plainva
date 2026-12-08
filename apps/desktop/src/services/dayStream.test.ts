@@ -8,6 +8,7 @@ import {
   STREAM_FOLD_FROM,
   STREAM_FOLD_KEEP,
   streamFold,
+  untimedTasks,
   wallMinuteOfDay,
   type AgendaEvent,
   type AgendaItem,
@@ -69,7 +70,7 @@ describe("buildDayStream: the order", () => {
     expect(new Set(early.items.map((i) => i.key)).size).toBe(2);
   });
 
-  it("streams only tasks due on the day at a time; the rest stays beside it in the agenda's order", () => {
+  it("streams only tasks due on the day at a time; the rest stays beside it, what is late first (mockups D and T1)", () => {
     expect.hasAssertions();
     const stream = buildDayStream({
       dayKey: DAY,
@@ -78,7 +79,9 @@ describe("buildDayStream: the order", () => {
       now: null,
     });
     expect(titles(stream)).toEqual(["mittags"]);
-    expect(stream.untimed.map((u) => [u.task.title, u.overdue])).toEqual([["ohne Zeit", false], ["spät", true], ["spät ohne", true]]);
+    expect(stream.untimed.map((u) => [u.task.title, u.overdue])).toEqual([["spät", true], ["spät ohne", true], ["ohne Zeit", false]]);
+    // The phone reads the same order from the same function.
+    expect(untimedTasks(DAY, [task("ohne Zeit", DAY, null), task("spät", "2026-12-05", 9 * 60, true), task("mittags", DAY, 12 * 60)]).map((u) => u.task.title)).toEqual(["spät", "ohne Zeit"]);
   });
 
   it("draws an empty day as no lines, with the place of now on today only", () => {

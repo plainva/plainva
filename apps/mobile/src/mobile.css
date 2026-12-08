@@ -5445,3 +5445,18 @@ textarea {
 .m-today-edited {
   padding: 0 var(--space-1) var(--space-2);
 }
+/* Every target of Today on the phone is at least 40 px high (review of the day stream, round 1, rule 7): the edited
+   notes' chips, the daily note's action and the way to all days. */
+.m-today-edited .pv-chip,
+.m-today-daily .pv-btn,
+.m-page--today .pv-journal-all {
+  /* 44 px on a touch screen ([data-density="touch"]). */
+  min-height: var(--control-md);
+}
+/* A task with a time in the stream: "Task" and its date as a chip of its own (W2, as under "No set time"). */
+.m-today-tasksub {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}

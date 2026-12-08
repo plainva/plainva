@@ -4385,8 +4385,16 @@ describe("a day surface answers the day", () => {
     const streams = today().elementsOf("PhoneDayStream").filter((e) => e.has("eventRow"));
     expect(streams.length, `Today draws its appointments in the day stream — ${today().where}`).toBeGreaterThan(0);
     for (const stream of streams) {
-      expect(stream.inside().calls("openEvent"), `tapping an appointment opens it — ${stream.where}`).toBe(true);
+      // The appointment's line ACTS: its view carries `onActivate`, and that handler is the one that opens the
+      // appointment — as strict as main's rule on the row's `onClick` (review of the day stream, round 1, rule 10).
+      const acts = stream.inside().propertiesOf("onActivate");
+      expect(acts.length, `the appointment's line is a control — ${stream.where}`).toBeGreaterThan(0);
+      expect(acts.some((p) => p.inside().calls("openEvent")), `tapping an appointment opens it — ${stream.where}`).toBe(true);
     }
+    // …and the stream hands that view to the line it draws for an appointment.
+    const phoneStream = today().functionsWhere((f) => f.elementsOf("DayStreamList").length > 0);
+    expect(phoneStream.length, `the phone's stream draws DayStreamList — ${today().where}`).toBeGreaterThan(0);
+    expect(phoneStream.some((f) => f.calls("eventRow")), `the stream asks the screen how an appointment's line acts — ${today().where}`).toBe(true);
   });
 
   it("opens it through the shared editor rather than its own copy", () => {

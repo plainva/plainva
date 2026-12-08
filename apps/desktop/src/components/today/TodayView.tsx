@@ -167,18 +167,22 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
   // side (`useStreamNow`): nothing runs between two such minutes.
   const boundary = useDayBoundaryMinutes();
   const [nextChange, setNextChange] = useState<number | null>(null);
-  const now = useStreamNow(dayKey, nextChange);
+  // The timer only says WHEN to read again (a line changes side); the stream is always built with the moment it is
+  // built at, so an entry saved a few minutes after the last tick stands before the line to write in at once
+  // (review of the day stream, round 1, H2).
+  const streamTick = useStreamNow(dayKey, nextChange);
   const stream = useMemo(
-    () => buildDayStream({ dayKey, agenda: data.agenda, journal: journal.entries, now, boundaryMinutes: boundary }),
-    [dayKey, data.agenda, journal.entries, now, boundary],
+    () => buildDayStream({ dayKey, agenda: data.agenda, journal: journal.entries, now: new Date(Math.max(Date.now(), streamTick.getTime())), boundaryMinutes: boundary }),
+    [dayKey, data.agenda, journal.entries, streamTick, boundary],
   );
+  const now = streamTick;
   useEffect(() => setNextChange(nextStreamChange(stream)), [stream]);
   // A long day folds its past; a new day starts folded.
   const [foldOpen, setFoldOpen] = useState(false);
   useEffect(() => setFoldOpen(false), [dayKey]);
   const fold = streamFold(stream);
-  // What has no time, as M10 listed it: what is due on the day before what is late (maintainer 1.12.2026).
-  const untimed = useMemo(() => [...stream.untimed.filter((u) => !u.overdue), ...stream.untimed.filter((u) => u.overdue)], [stream.untimed]);
+  // What has no time, in the one order both shells show (mockups D and T1): what is late first (`untimedTasks`).
+  const untimed = stream.untimed;
   // Every task the surface shows, in the order their boxes stand on it: the stream's first, then those without a time.
   const dayTasks = useMemo(
     () => [
@@ -595,7 +599,8 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
 
           <aside className="pv-today-side" data-testid="today-side">
             <section className="pv-today-block" data-testid="today-due" ref={dueRef} tabIndex={-1} aria-label={t("today.noTime")}>
-              <SectionLabel end={untimed.length > 0 ? <span className="pv-today-count">{untimed.length}</span> : undefined}>{t("today.noTime")}</SectionLabel>
+              {/* The count right after the heading, as mockup D draws it ("OHNE UHRZEIT 2"). */}
+              <SectionLabel>{t("today.noTime")}{untimed.length > 0 && <span className="pv-today-count" data-testid="today-untimed-count">{untimed.length}</span>}</SectionLabel>
               {untimed.length === 0 ? (
                 <EmptyState className="pv-today-empty" testId="today-due-empty">{t("mobile.todayNoDue")}</EmptyState>
               ) : (

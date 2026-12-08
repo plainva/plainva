@@ -225,6 +225,9 @@ describe("the desktop's Today view, as mockup D draws it (plan \"Heute als Tages
     const week = [...all(host, "today-week")[0]!.querySelectorAll<HTMLButtonElement>("button")];
     expect(week).toHaveLength(7);
     expect(week.filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.day)).toEqual(["2026-11-11"]);
+    // A dot under exactly the days that have a daily note (the fixture has the 11th and the 12th).
+    await settle();
+    expect(week.filter((b) => !b.querySelector(".pv-weekbar-dot")!.classList.contains("pv-weekbar-dot--off")).map((b) => b.dataset.day)).toEqual(["2026-11-11", "2026-11-12"]);
     // The stream: all day first, then the clock; at 10:30 the place of now stands after what began before it.
     const list = all(host, "today-stream-list-list")[0]!;
     const rows = [...list.children] as HTMLElement[];
@@ -661,16 +664,17 @@ describe("tasks, notes and menus", () => {
     state.tasks = [state.tasks[0], checkbox(4, "Second today 📅 2026-11-11", "2026-11-11"), state.tasks[1]];
     state.files.set("Projects/Plan.md", state.files.get("Projects/Plan.md")! + "- [ ] Second today 📅 2026-11-11\n");
     const { host, handlers } = await mount();
-    expect(all(host, "today-task-row").map(text)).toEqual(["12:00Send draftTask · due", "Second today", "Late thingsince Nov 9"]);
-    const second = all(host, "today-task-row")[1]!;
-    const box = second.querySelector<HTMLElement>('[data-testid="today-task-toggle"]')!;
+    // The stream's task, then what has no time — what is late first (mockups D and T1, review round 1, rule 4).
+    expect(all(host, "today-task-row").map(text)).toEqual(["12:00Send draftTask · due", "Late thingsince Nov 9", "Second today"]);
+    const late = all(host, "today-task-row")[1]!;
+    const box = late.querySelector<HTMLElement>('[data-testid="today-task-toggle"]')!;
     await act(async () => { box.focus(); });
     await click(box);
     await settle();
-    expect(state.files.get("Projects/Plan.md")).toMatch(/- \[x\] Second today 📅 2026-11-11 ✅ 2026-11-11/);
+    expect(state.files.get("Projects/Plan.md")).toMatch(/- \[x\] Late thing 📅 2026-11-09 ✅ 2026-11-11/);
     // The box is the line's own control: the tick does not open the task as well.
     expect(handlers.onOpenPath).not.toHaveBeenCalled();
-    expect(all(host, "today-task-row").map(text)).toEqual(["12:00Send draftTask · due", "Late thingsince Nov 9"]);
+    expect(all(host, "today-task-row").map(text)).toEqual(["12:00Send draftTask · due", "Second today"]);
     expect(document.activeElement).toBe(all(host, "today-task-toggle")[1]);
   });
 

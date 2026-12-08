@@ -58,6 +58,33 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
   };
 
   /**
+   * The capture LINE's Enter (Today): the text leaves the field at once and is written behind it, so the field stays
+   * enabled and focused and the next entry can be typed straight away. A field that is disabled while it writes loses
+   * the focus in WebKit and drops what is typed meanwhile — the first letter of the next entry (review of the day
+   * stream, round 1, F14; on main before). Two quick Enters write once: the second finds the field empty. What could
+   * not be written comes back into the field, in front of anything typed since, so nothing is lost.
+   */
+  const [writing, setWriting] = useState(0);
+  const submitReleasing = (written: () => void, notWritten?: () => void) => {
+    const text = value;
+    if (!text.trim()) return;
+    const task = asTask;
+    const at = day;
+    setValue("");
+    setAsTask(false);
+    setWriting((n) => n + 1);
+    const giveBack = () => {
+      setValue((now) => (now.trim() ? `${text}\n${now}` : text));
+      setAsTask(task);
+      notWritten?.();
+    };
+    void capture({ text, task, date: at ?? undefined })
+      .then((saved) => { if (saved) written(); else giveBack(); })
+      .catch(giveBack)
+      .finally(() => setWriting((n) => n - 1));
+  };
+
+  /**
    * A voice memo goes the way every attachment goes: into the attachment
    * folder, embedded by name (plan Journal-Erweiterungen, X4). The name
    * carries the date and the minute, so a day of memos reads as a list of
@@ -129,7 +156,7 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
       <PlaceStampButton disabled={busy} onStamped={onPlace} onActiveChange={onPlaceActive} />
     </>
   );
-  return { value, setValue, asTask, setAsTask, busy, inputRef, submit, onPaste, targetLine, extras };
+  return { value, setValue, asTask, setAsTask, busy, writing: writing > 0, inputRef, submit, submitReleasing, onPaste, targetLine, extras };
 }
 
 /**
@@ -243,13 +270,17 @@ export function JournalCaptureInline({
     onPlaceActive: setPlaceActive,
     // A memo, a place or a picture takes the day as typing does.
     onContent: () => setBegunFor((prev) => prev ?? dayKey),
-    onSaved: () => {
-      form.setValue("");
-      form.setAsTask(false);
-      setBegunFor(null);
-      onSaved?.();
-    },
+    // The line's own Enter releases the text before it is written (`submitReleasing`); this only tells the surface.
+    onSaved: () => onSaved?.(),
   });
+  const submit = () => {
+    if (!form.value.trim()) return;
+    // The day the text was begun for goes with it; what is typed next begins anew on the day shown.
+    const begun = begunFor ?? dayKey;
+    setBegunFor(null);
+    // What could not be written comes back with the day it was begun for.
+    form.submitReleasing(() => onSaved?.(), () => setBegunFor(begun));
+  };
   useImperativeHandle(inputRef, () => form.inputRef.current as HTMLTextAreaElement, [form.inputRef]);
   const onChange = (text: string) => {
     form.setValue(text);
@@ -292,7 +323,7 @@ export function JournalCaptureInline({
   // a pane that stops showing it, closing the window and switching the vault ask first.
   useDiscardGuard(form.value.trim() !== "" && !handing, () => undefined, undefined, { path: TODAY_TAB_PATH });
 
-  const resting = !focusIn && form.value.trim() === "" && !form.asTask && !voiceActive && !placeActive && !form.busy;
+  const resting = !focusIn && form.value.trim() === "" && !form.asTask && !voiceActive && !placeActive && !form.busy && !form.writing;
   return (
     <div ref={lineRef} className="pv-journal-inline" onPaste={form.onPaste} onFocus={onFocus} onBlur={onBlur} data-day={key} data-testid="today-capture-line">
       <JournalCaptureField
@@ -304,7 +335,7 @@ export function JournalCaptureInline({
         onChange={onChange}
         asTask={form.asTask}
         onAsTask={form.setAsTask}
-        onSubmit={form.submit}
+        onSubmit={submit}
         onHandover={onHandoverTask && (() => {
           // The line's own question steps aside at once (its hold goes with this render), so leaving for the tasks view
           // asks only about other work; the text leaves the line once the tasks view took it, and stays if it did not.
@@ -312,7 +343,8 @@ export function JournalCaptureInline({
           flushSync(() => setHanding(true));
           onHandoverTask(text, { done: () => { onChange(""); setHanding(false); }, kept: () => setHanding(false) });
         })}
-        disabled={form.busy}
+        // Never disabled while it writes: a disabled field loses the focus (WebKit) and what is typed meanwhile.
+        disabled={false}
         rows={1}
         target={begunFor !== null && begunFor !== dayKey && form.targetLine ? <strong data-testid="today-capture-elsewhere">{form.targetLine}</strong> : form.targetLine}
         extras={form.extras}

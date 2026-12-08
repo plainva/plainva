@@ -152,7 +152,10 @@ test("Today: the date under the title jumps past the strip, and Today brings the
   await expect(selected).toHaveCount(1);
   await expect(selected.locator(".m-datestrip-num")).toHaveText("19");
   await expect(selected).toBeInViewport();
-  await expect(page.locator(".m-bigcard h4")).toContainText("December 19, 2026");
+  // The screen — its stream and its daily-note card — now shows that day (the card's own date line went with T1;
+  // the date stands in the app bar, checked above).
+  await expect(page.getByTestId("today-screen")).toHaveAttribute("data-day", "2026-12-19");
+  await expect(page.getByTestId("today-daily-sec")).toBeVisible();
 
   await date.click();
   await page.getByTestId("today-jump-grid-today").click();
