@@ -45,8 +45,27 @@ const SOURCES = ["packages/core/src", "packages/ui/src", "apps/desktop/src", "ap
 const BUDGET_READERS = /\b(parseMarkdownAst|parseMarkdownTree|parseCommonMarkTree|parseReaderTextTree|readAsTextParts|overBudgetInlineRanges|boundMarkdownForParse|analyzeNoteSource|readNoteLinks|renameNoteLinks|notReadForLinks|prepareReaderSource|boundReaderMarkdown|forEachReadPiece)\(/;
 /** What writes a note's text, or a part of it. */
 const WRITES = /\b(updateVaultText|writeTextFile|updateFrontmatterString|upsertFrontmatterKeys|setFrontmatterPath|deleteFrontmatterPath|withNoteProperty|writeNoteProperty)\(/;
-/** A planner a reading file exports: it reads, and hands back a write for another file to make. */
-const PLANNER = /export function (plan[A-Z]\w*)\(/g;
+/**
+ * A planner a reading file exports: it reads, and hands back a write for another file to make — by its name
+ * (`plan…`), or by what it hands back: an insertion, edits or changes to the text (review of L14, round nine, F-7: the
+ * register knew a planner by its name alone).
+ */
+const EXPORTED = /export (?:async )?function (\w+)\(/g;
+const PLANNED_WRITE = /\b(?:insert|inserts|edits?|changes)\b(?!\s*\()/;
+function plannersIn(text: string): string[] {
+  const found: string[] = [];
+  const starts = [...text.matchAll(EXPORTED)];
+  starts.forEach((match, i) => {
+    const body = text.slice(match.index ?? 0, starts[i + 1]?.index ?? text.length);
+    if (/^plan[A-Z]/.test(match[1]) || returnsPlan(body)) found.push(match[1]);
+  });
+  return found;
+}
+/** Whether a function's body hands back an object with a planned write (`return { …, insert: … }`). */
+function returnsPlan(body: string): boolean {
+  for (const ret of body.matchAll(/return\s*\{([^;]*)\}/g)) if (PLANNED_WRITE.test(ret[1])) return true;
+  return false;
+}
 
 type Verdict = "reads" | "independent" | "refuses" | "budget";
 interface Entry {
@@ -94,6 +113,10 @@ const REGISTER: Record<string, Entry> = {
   "packages/ui/src/lib/outline.ts": { verdict: "reads", why: "the outline" },
   "packages/ui/src/lib/remoteImages.ts": { verdict: "refuses", why: "in a part not read every picture is made harmless: the safe side for a mail filed as a note", held: [NET_DESKTOP, "makes every picture from the web in it harmless when a mail is filed"] },
   "packages/ui/src/lib/renameNote.ts": { verdict: "refuses", why: "counts the links to a renamed note it cannot place and reports them", held: [NET_CORE, "leaves every reader of the note its fixed result, and none throws"] },
+  // Found by the planners' shape (review of L14, round nine, F-7): `planLinkUpdates` is an `async` planner the register's
+  // name pattern did not see. Both write what it plans through `applyLinkUpdates` (`renameNote.ts`) and nothing else.
+  "packages/ui/src/lib/indexMd.ts": { verdict: "refuses", why: "an index note's links by name and by title, planned by planLinkUpdates and written by applyLinkUpdates: nothing in a part not read, each link left reported", held: [NET_CORE, "leaves every reader of the note its fixed result, and none throws"] },
+  "packages/ui/src/hooks/useTaskNameCleanup.ts": { verdict: "refuses", why: "a task note's rename plans its links by planLinkUpdates and writes them by applyLinkUpdates: nothing in a part not read, each link left reported", held: [NET_CORE, "leaves every reader of the note its fixed result, and none throws"] },
 };
 
 /** The phone's own write of a property, through the shared writer. */
@@ -130,7 +153,7 @@ function readersIn(sources: Map<string, string>): Map<string, string> {
 /** The planners the reading files export, by name, and the files that call each outside its own. */
 function plansIn(sources: Map<string, string>, readers: Map<string, string>): Map<string, { from: string; callers: string[] }> {
   const plans = new Map<string, { from: string; callers: string[] }>();
-  for (const [path, text] of readers) for (const match of text.matchAll(PLANNER)) plans.set(match[1], { from: path, callers: [] });
+  for (const [path, text] of readers) for (const name of plannersIn(text)) plans.set(name, { from: path, callers: [] });
   for (const [name, plan] of plans) {
     const call = new RegExp(`\\b${name}\\(`);
     for (const [path, text] of sources) if (path !== plan.from && call.test(text)) plan.callers.push(path);
@@ -194,5 +217,8 @@ describe("writes from a budget reading", () => {
     expect(WRITES.test(code("await updateVaultText(files, path, (text) => text);"))).toBe(true);
     expect(WRITES.test(code("/* withNoteProperty(text, k, v) */"))).toBe(false);
     expect([...plansIn(new Map([["a.ts", "export function planThing(x) {}"], ["b.ts", "planThing(1);"]]), new Map([["a.ts", "export function planThing(x) {}"]]))]).toEqual([["planThing", { from: "a.ts", callers: ["b.ts"] }]]);
+    // A planner by what it hands back, whatever its name.
+    const reading = "export function linkFor(raw: string) {\n  return { kind: \"block\", insert: { at: 1, text: \" ^x\" } };\n}\nexport function shown(raw: string) {\n  return { text: raw };\n}\n";
+    expect([...plansIn(new Map([["c.ts", reading], ["d.ts", "linkFor(t); shown(t);"]]), new Map([["c.ts", reading]]))]).toEqual([["linkFor", { from: "c.ts", callers: ["d.ts"] }]]);
   });
 });

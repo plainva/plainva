@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { overBudgetInlineRanges } from "@plainva/core";
+import { currentNoteBudget, NOTE_BUDGET, overBudgetInlineRanges } from "@plainva/core";
 
 /**
  * The phone reads what of a note is read as text as the desktop does (L14):
@@ -24,7 +24,11 @@ describe("a note read partly as text, on the phone (L14)", () => {
 
   it("reads with its own note budget, calibrated on 128 MB, set at the start (the desktop's is four times it, a catalog entry)", () => {
     expect.hasAssertions();
-    expect(readFileSync(new URL("./main.tsx", import.meta.url), "utf8")).toMatch(/setPlatformServices\(\{\n(?:\s*\/\/[^\n]*\n)*\s*noteBudget: NOTE_BUDGET,/);
+    // The core's own budget, which the phone does not pass (the line cost its entry 37 bytes past the bundle gate):
+    // set nowhere else at its start, it is the one it reads with.
+    const main = readFileSync(new URL("./main.tsx", import.meta.url), "utf8");
+    expect(main).not.toMatch(/noteBudget|setNoteBudget/);
+    expect(currentNoteBudget()).toBe(NOTE_BUDGET);
   });
 
   it("decides on the same scan as the desktop", () => {

@@ -21,7 +21,6 @@ const firstLine = (value: string) => {
 
 function placed(text: string): Array<{ value: string; at: number }> {
   const out: Array<{ value: string; at: number }> = [];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const walk = (node: any) => {
     if ((node.type === "text" || node.type === "html") && typeof node.position?.start?.offset === "number") out.push({ value: node.value, at: node.position.start.offset });
     for (const child of node.children ?? []) walk(child);

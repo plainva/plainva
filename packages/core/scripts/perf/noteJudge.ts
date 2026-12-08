@@ -87,7 +87,7 @@ type Node = any;
 /** The nodes the reading view draws, in the note's own places, and the ranges it reads as text. */
 function readerNodes(note: string): { nodes: string[]; ranges: Range[] } {
   const source = ns.prepareReaderSource(note);
-  const bounded = ib.boundMarkdownInRanges(source.text, ib.readerRanges(source.text, { original: note, toRendered: (offset, edge) => source.toRendered(offset, edge) }));
+  const bounded = ib.boundMarkdownInRanges(source.text, ib.readerRanges(source.text, { original: note, toRendered: (offset, edge) => source.toRendered(offset, edge) }), { definitions: true });
   const tree = unified().use(remarkParse).use(remarkGfm).parse(bounded.text);
   ib.restoreBoundedTree(tree, bounded);
   const out: string[] = [];
@@ -458,7 +458,34 @@ export function roundNineBlock(r: () => number): string {
   return p(forms)();
 }
 
-export function ownNote(r: () => number, minChars = 0, roundNine: (() => number) | null = null): string {
+/**
+ * The forms of the review's round nine (SP-A), put into the notes of the seeds from `ROUND_TEN_SEED` on beside those of
+ * round eight: tags with a `_` inside, in front and doubled, behind an escape (`\\*`, `\\[`) and a character
+ * reference, beside a footnote's call, a bracketed word and a callout's marker — in callouts, items, tasks, quotes,
+ * paragraphs and cells, with a link behind them or none.
+ */
+export const ROUND_TEN_SEED = 80;
+export function roundTenBlock(r: () => number): string {
+  const p = pickOf(r);
+  const k = id();
+  const tag = p([`t${k}`, `to_do${k}`, `_t${k}`, `__t${k}`, `t${k}_x`, `a-b${k}`, `p/q${k}`, `grün${k}`]);
+  const before = p(["", "\\* ", "\\[x] ", "&amp; ", "\\_ ", "met \\[[P" + k + "]] about "]);
+  const beside = p(["[^1]", "[WIP]", "[r]", "see[^1]", ""]);
+  const behind = p([` and [x](X${k}.md)`, ` and [[W${k}]]`, "", " `c`"]);
+  const body = `${before}item ${k} #${tag} ${beside}${behind}`;
+  const forms = [
+    () => `> [!${p(["tip", "note"])}] Title ${k}\n> ${body}`,
+    () => `- ${body}\n- second ${k} #${tag}`,
+    () => `- [ ] ${body}`,
+    () => `> ${body}`,
+    () => body,
+    () => `| a | b |\n|---|---|\n| ${body.replace(/\|/g, "")} | z |`,
+  ];
+  const block = p(forms)();
+  return r() < 0.5 ? `${block}\n\n[^1]: A footnote [[F${k}]].` : block;
+}
+
+export function ownNote(r: () => number, minChars = 0, roundNine: (() => number) | null = null, roundTen: (() => number) | null = null): string {
   const parts: string[] = [];
   const n = 4 + Math.floor(r() * 18);
   for (let i = 0; i < n; i++) {
@@ -469,6 +496,7 @@ export function ownNote(r: () => number, minChars = 0, roundNine: (() => number)
   }
   // From a seed's own second draw, so that the note of an older seed stays the same.
   if (roundNine) for (let i = 1 + Math.floor(roundNine() * 4); i > 0; i--) parts.splice(Math.floor(roundNine() * (parts.length + 1)), 0, roundNineBlock(roundNine));
+  if (roundTen) for (let i = 1 + Math.floor(roundTen() * 5); i > 0; i--) parts.splice(Math.floor(roundTen() * (parts.length + 1)), 0, roundTenBlock(roundTen));
   let text = parts.reduce((acc, part, i) => (i === 0 ? part : acc + (r() < 0.4 ? "\n\n" : r() < 0.6 ? "\n" : "\n\n\n") + part), "");
   const top = r();
   if (top < 0.1) text = `---\ntitle: T\nlinks: "[[L0]]"\n---\n${text}`;
@@ -491,5 +519,6 @@ export function noteOf(seed: number, k: number, minChars = 5_200): string {
   const r = rng(Math.imul(seed, 1_000_003) ^ (k * 7919 + 13));
   K = k * 10_000;
   const roundNine = seed >= ROUND_NINE_SEED ? rng(Math.imul(seed, 2_000_003) ^ (k * 104_729 + 7)) : null;
-  return ownNote(r, minChars + Math.floor(r() * 3000), roundNine);
+  const roundTen = seed >= ROUND_TEN_SEED ? rng(Math.imul(seed, 3_000_017) ^ (k * 130_363 + 11)) : null;
+  return ownNote(r, minChars + Math.floor(r() * 3000), roundNine, roundTen);
 }

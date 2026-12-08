@@ -1,4 +1,5 @@
 import type { BoundedRange } from "./inlineParseBudget.ts";
+import { findInlineTags } from "./tagRule.js";
 
 /**
  * Where a reading of a note may read what a definition elsewhere in the note
@@ -46,11 +47,14 @@ import type { BoundedRange } from "./inlineParseBudget.ts";
  *    the container is open from its first bracket still open to its end.
  * 6. In a container that asks the parser anything, a tag is read only where
  *    its reading is the same under every definition (`fixedTag`): in a text
- *    whose characters are the note's own, behind a blank, outside what is
- *    open, its name without `_` and ending where the note's name ends. What
- *    the parser makes a reference of moves the edges of the text around it
- *    (`[a]#tag` is a tag beside a reference, none beside text), and emphasis
- *    pairs otherwise across it (`#a_b_`).
+ *    whose characters are the note's own (behind an escape or a character
+ *    reference, as they stand for them), behind a blank, outside what is
+ *    open, no `_` of its name able to open or close emphasis with another
+ *    `_` of its container, and its name ending where the note's name ends.
+ *    What the parser makes a reference of moves the edges of the text around
+ *    it (`[a]#tag` is a tag beside a reference, none beside text), and
+ *    emphasis pairs otherwise across it (`#_a` with a `_` behind it). Every
+ *    tag the rule does not read is reported where it stands (`unfixed`).
  *
  * The rule reads the parser's own tree, before any plugin works on it (a
  * callout's `[!note]` is a reference then, not the HTML the Obsidian plugin
@@ -63,6 +67,7 @@ import type { BoundedRange } from "./inlineParseBudget.ts";
 
 interface PlacedNode {
   type: string;
+  value?: unknown;
   children?: PlacedNode[];
   position?: { start?: { offset?: number }; end?: { offset?: number } };
 }
@@ -81,6 +86,13 @@ export interface DefinitionReach {
   open: BoundedRange[];
   /** The containers (by their stretch) that ask the parser for a label: only fixed tags from them (`fixedTag`). */
   untagged: BoundedRange[];
+  /**
+   * In text order: where a tag of such a container stands that is not fixed — not taken by the index, and so reported
+   * as a part not read (`readNoteLinks`), never left out without a word (review of L14, round nine: `#to_do` and a tag
+   * behind `\*` beside a `[^1]` were missing on the phone, nothing reported). Where its place is not known, the
+   * stretch of its text.
+   */
+  unfixed: BoundedRange[];
 }
 
 /**
@@ -130,12 +142,17 @@ export function definitionsWithin(text: string, ranges: readonly BoundedRange[])
  * the reading's own (blocks read as text stand in there): they are not read.
  */
 export function definitionReach(text: string, tree: unknown, skip: readonly BoundedRange[] = []): DefinitionReach {
-  const reach: DefinitionReach = { open: [], untagged: [] };
+  const reach: DefinitionReach = { open: [], untagged: [], unfixed: [] };
+  const asking: Array<{ node: PlacedNode; from: number; to: number }> = [];
   const visit = (node: PlacedNode): void => {
     if (CONTAINERS.has(node.type)) {
       const from = node.position?.start?.offset;
       const to = node.position?.end?.offset;
-      if (typeof from === "number" && typeof to === "number" && !skip.some((range) => range.from <= from && from < range.to)) readContainer(text, node, from, to, reach);
+      if (typeof from === "number" && typeof to === "number" && !skip.some((range) => range.from <= from && from < range.to)) {
+        const before = reach.untagged.length;
+        readContainer(text, node, from, to, reach);
+        if (reach.untagged.length > before) asking.push({ node, from, to });
+      }
       return;
     }
     for (const child of node.children ?? []) visit(child);
@@ -143,7 +160,30 @@ export function definitionReach(text: string, tree: unknown, skip: readonly Boun
   visit(tree as PlacedNode);
   reach.open.sort((a, b) => a.from - b.from);
   reach.untagged.sort((a, b) => a.from - b.from);
+  // Every tag the index does not take from such a container is reported where it stands (`unfixed`): the index reads a
+  // tag there only where it is fixed, and one it leaves must not be missing without a word.
+  for (const { node, from, to } of asking) unfixedTagsOf(text, node, from, to, reach);
+  reach.unfixed.sort((a, b) => a.from - b.from);
   return reach;
+}
+
+/** The tags of a container that asks for a label which `fixedTag` does not call fixed, onto `reach.unfixed` by their places. */
+function unfixedTagsOf(text: string, container: PlacedNode, from: number, to: number, reach: DefinitionReach): void {
+  const visit = (node: PlacedNode): void => {
+    if (node.type === "text" && typeof node.value === "string") {
+      const start = node.position?.start?.offset;
+      const end = node.position?.end?.offset;
+      for (const tag of findInlineTags(node.value)) {
+        if (fixedTag(text, start, node.value, tag.from, tag.to, reach.open, { from, to })) continue;
+        const place = typeof start === "number" ? tagPlace(text, start, node.value, tag.from, tag.to) : -1;
+        if (place >= 0) reach.unfixed.push({ from: place, to: place + (tag.to - tag.from) });
+        else reach.unfixed.push(typeof start === "number" && typeof end === "number" ? { from: start, to: end } : { from, to });
+      }
+      return;
+    }
+    for (const child of node.children ?? []) visit(child);
+  };
+  for (const child of container.children ?? []) visit(child);
 }
 
 function readContainer(text: string, container: PlacedNode, from: number, to: number, reach: DefinitionReach): void {
@@ -241,9 +281,10 @@ const TAG_NAME = /[\p{L}\p{N}_/-]/u;
 /**
  * Whether the tag at `from`..`to` of a text node's `value`, the node starting at `start` in `text`, reads alike under
  * every set of definitions (rule 6): the node holds the note's own characters up to the tag's end, a blank stands in front of the
- * `#` in the note, nothing of the tag is open, its name holds no `_` and ends where the note's name ends.
+ * `#` in the note, nothing of the tag is open, no `_` of its name may open or close emphasis with another of its
+ * container `within` (`underscoreMayEmphasize`), and its name ends where the note's name ends.
  */
-export function fixedTag(text: string, start: number | undefined, value: string, from: number, to: number, open: readonly BoundedRange[]): boolean {
+export function fixedTag(text: string, start: number | undefined, value: string, from: number, to: number, open: readonly BoundedRange[], within?: BoundedRange): boolean {
   if (typeof start !== "number") return false;
   const place = tagPlace(text, start, value, from, to);
   if (place < 0) return false;
@@ -251,8 +292,46 @@ export function fixedTag(text: string, start: number | undefined, value: string,
   const end = place + (to - from);
   if (at === 0 || !/\s/.test(text[at - 1])) return false;
   if (open.some((range) => range.from < end && range.to > at)) return false;
-  const name = value.slice(from + 1, to);
-  return !name.includes("_") && !(end < text.length && TAG_NAME.test(text[end]));
+  if (underscoreMayEmphasize(text, at + 1, end) && !(within && aloneInContainer(text, at, end, within))) return false;
+  return !(end < text.length && TAG_NAME.test(text[end]));
+}
+
+/**
+ * Whether the tag's `_` are the only ones of its container `within` (a paragraph, heading or cell): then none of them
+ * pairs with another, whatever a definition makes of the brackets between, and the tag reads alike.
+ */
+function aloneInContainer(text: string, at: number, end: number, within: BoundedRange): boolean {
+  const before = text.indexOf("_", within.from);
+  if (before >= 0 && before < at) return false;
+  const behind = text.indexOf("_", end);
+  return behind < 0 || behind >= within.to;
+}
+
+/** Unicode whitespace and punctuation as CommonMark reads a delimiter run's neighbours (the start and end of the text count as whitespace). */
+const isWhite = (char: string | undefined): boolean => char === undefined || /\s/u.test(char);
+const isPunct = (char: string | undefined): boolean => char !== undefined && /[\p{P}\p{S}]/u.test(char);
+
+/**
+ * Whether a run of `_` in the tag's name, `text[from, to)`, may open or close emphasis (CommonMark's flanking rules for
+ * `_`). A definition the reading does not see may make a bracket before it a link, and the runs pair otherwise: the
+ * tag is then not fixed. A `_` within a word — `#to_do`, `#project_x` — never opens or closes, and the tag reads alike
+ * (review of L14, round nine: every tag with a `_` was left out, half of them in a callout of the smallest form).
+ */
+function underscoreMayEmphasize(text: string, from: number, to: number): boolean {
+  for (let i = from; i < to; i++) {
+    if (text.charCodeAt(i) !== 0x5f) continue;
+    let end = i;
+    while (end < to && text.charCodeAt(end) === 0x5f) end++;
+    // The run's neighbours are the note's: a run at the name's end is followed by what stands behind the tag.
+    while (end < text.length && text.charCodeAt(end) === 0x5f) end++;
+    const before = i > 0 ? text[i - 1] : undefined;
+    const after = end < text.length ? text[end] : undefined;
+    const left = !isWhite(after) && (!isPunct(after) || isWhite(before) || isPunct(before));
+    const right = !isWhite(before) && (!isPunct(before) || isWhite(after) || isPunct(after));
+    if ((left && (!right || isPunct(before))) || (right && (!left || isPunct(after)))) return true;
+    i = end - 1;
+  }
+  return false;
 }
 
 /**
@@ -273,7 +352,7 @@ function tagPlace(text: string, start: number, value: string, from: number, to: 
     lineFrom = next;
     i = next;
   }
-  if (line === 0) return text.slice(start, start + to) === value.slice(0, to) ? start + from : -1;
+  if (line === 0) return sourceOf(text, start, endOfLine(text, start), value, 0, from, to);
   // The note's line the node's line stands on: as many line ends behind the node's start as the node has before it.
   let at = start;
   for (let k = 0; k < line; k++) {
@@ -288,15 +367,59 @@ function tagPlace(text: string, start: number, value: string, from: number, to: 
   // one place only: what the node holds of markers and blanks lines up with the note's, and its first other character
   // — the `#` at the latest — with the note's first behind them. A node's line that does not stand there is not looked
   // for further on the line, where its text may stand again in other words.
-  const own = value.slice(lineFrom, to);
-  if (own.length === 0) return -1;
+  if (to <= lineFrom) return -1;
   const lineEnd = endOfLine(text, at);
-  for (let lineStart = at; lineStart + own.length <= lineEnd; lineStart++) {
-    if (text.startsWith(own, lineStart)) return lineStart + (from - lineFrom);
+  for (let lineStart = at; lineStart < lineEnd; lineStart++) {
+    const place = sourceOf(text, lineStart, lineEnd, value, lineFrom, from, to);
+    if (place >= 0) return place;
     const code = text.charCodeAt(lineStart);
     if (code !== 0x20 && code !== 0x09 && code !== 0x3e) break;
   }
   return -1;
+}
+
+/** ASCII punctuation, which a backslash escapes (CommonMark). */
+const ESCAPABLE = /[!-/:-@[-`{-~]/;
+/** The character references a node's text may hold decoded beside numeric ones: the common named ones. */
+const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
+
+/**
+ * Where `value[at]` stands in `text` when `value[from, to)` is read from `text` at `start` (before `end`), or -1: the
+ * node's characters as the note writes them, a backslash before ASCII punctuation and a character reference (numeric,
+ * or one of `NAMED`) read as what they stand for (review of L14, round nine: a tag behind `\*` or `\[` was never placed,
+ * and in a paragraph that asks for a label it was missing without a word).
+ */
+function sourceOf(text: string, start: number, end: number, value: string, from: number, at: number, to: number): number {
+  let j = start;
+  let found = -1;
+  for (let i = from; i < to; ) {
+    if (i === at) found = j;
+    if (j >= end) return -1;
+    if (text[j] === value[i]) {
+      i++;
+      j++;
+      continue;
+    }
+    if (text.charCodeAt(j) === 0x5c && j + 1 < end && ESCAPABLE.test(text[j + 1]) && text[j + 1] === value[i]) {
+      i++;
+      j += 2;
+      continue;
+    }
+    if (text.charCodeAt(j) === 0x26) {
+      const reference = /^&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z]{2,6}));/.exec(text.slice(j, Math.min(end, j + 12)));
+      const code = !reference ? -1 : reference[1] !== undefined ? Number(reference[1]) : reference[2] !== undefined ? parseInt(reference[2], 16) : -1;
+      // CommonMark reads 0, a surrogate and anything past U+10FFFF as U+FFFD.
+      const point = code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? 0xfffd : code;
+      const decoded = !reference ? null : point >= 0 ? String.fromCodePoint(point) : (NAMED[reference[3]] ?? null);
+      if (reference && decoded !== null && value.startsWith(decoded, i)) {
+        i += decoded.length;
+        j += reference[0].length;
+        continue;
+      }
+    }
+    return -1;
+  }
+  return at === to ? j : found;
 }
 
 function nextLineStart(text: string, at: number): number {

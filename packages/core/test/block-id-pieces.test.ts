@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { analyzeNoteSource } from "../src/noteSource.ts";
+import { analyzeNoteSource, planBlockLink, selectNoteFragment } from "../src/noteSource.ts";
+import { readNoteLinks } from "../src/linkRewrite.ts";
 import { NOTE_BUDGET, PIECE_SHARE, readAsTextParts, setNoteBudget, setPieceShare } from "../src/inlineParseBudget.ts";
 
 /**
@@ -54,5 +55,44 @@ describe("a block id alone behind a block, in a note its budget reads in pieces"
     }
     // The note is read in pieces under each budget: the test sees what it guards.
     expect(inPieces).toBeGreaterThan(400);
+  }, 120_000);
+});
+
+describe("a block too heavy for one piece, with an id on its own line behind it", () => {
+  // Round nine held such a block in one piece for its id: a list of 6 000 items behind which `^bid` stood was then
+  // not read at all — 300 of 6 600 links and tags, the jump to `^bid` missing, "copy block link" refused (review of
+  // L14, round nine, F-1). The block is read in pieces again, and its id names the whole block (`ReadPiece.continues`).
+  const list = (n: number) => Array.from({ length: n }, (_, i) => `- item ${i} [[L${i}]]`).join("\n");
+  // Paragraphs of a quote, apart: a quote of one paragraph is too heavy for a piece and not read, with an id or none.
+  const quote = (n: number) => Array.from({ length: n }, (_, i) => `> line ${i} [[Q${i}]]`).join("\n>\n");
+
+  it("reads its links, names the whole block by its id, and writes no second id", () => {
+    expect.hasAssertions();
+    setNoteBudget(NOTE_BUDGET);
+    for (const [shape, body, n] of [["list", list(6_000), 6_000], ["quote", quote(6_000), 6_000]] as const) {
+      const text = `# Note\n\nintro\n\n${body}\n\n^bid\n\nafter [[A]]\n`;
+      const parts = readAsTextParts(text);
+      const start = text.indexOf(shape === "list" ? "- item 0" : "> line 0");
+      expect(parts.pieces.some((piece) => piece.continues === start), `${shape}: read in pieces`).toBe(true);
+      const links = readNoteLinks(text);
+      const unread = links.unread.filter((range) => range.from < text.indexOf("^bid") && range.to > start);
+      if (shape === "list") {
+        expect(links.links.filter((link) => link.target.startsWith("L")).length, "every item's link").toBe(n);
+        expect(unread, "nothing of the list unread").toEqual([]);
+      }
+      const named = analyzeNoteSource(text).blocks.filter((block) => block.id === "bid");
+      expect(named.map((block) => block.from), `${shape}: the id names the whole block`).toEqual([start]);
+      const jump = selectNoteFragment(text, "#^bid");
+      expect(jump.status === "found" && jump.range.from, `${shape}: the jump`).toBe(start);
+      // Copying a block link anywhere in the whole block takes its id, or refuses: never a second one.
+      for (const line of [0, Math.floor(n / 2), n - 1]) {
+        const at = text.indexOf(shape === "list" ? `- item ${line} ` : `> line ${line} `);
+        const plan = planBlockLink(text, at + 3);
+        if (shape === "list") expect(plan.kind === "block" && plan.insert?.text.trim(), `${shape} line ${line}: an item names itself`).toMatch(/^\^[a-z0-9]{6}$/);
+        else expect(plan.kind === "refused" || (plan.kind === "block" && plan.id === "bid" && plan.insert === null), `${shape} line ${line}: ${JSON.stringify(plan)}`).toBe(true);
+      }
+      const onId = planBlockLink(text, text.indexOf("^bid"));
+      expect(onId, `${shape}: on the id's line`).toEqual({ kind: "block", id: "bid", insert: null });
+    }
   }, 120_000);
 });

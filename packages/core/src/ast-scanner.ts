@@ -65,18 +65,18 @@ export function extractLinksAndTags(ast: MarkdownAst, text?: string): ExtractedD
   // `untagged`: the walk is inside a paragraph, heading or cell that asks the parser for a label — only fixed tags from
   // the text below it (`fixedTag`); none from a text node without a place (one a plugin made, as the autolink literals
   // split the text).
-  const walk = (node: any, inPiece = false, untagged = false): void => {
+  const walk = (node: any, inPiece = false, untagged: { from: number; to: number } | null = null): void => {
     if (!inPiece && blocks.length > 0 && node.type !== "root" && inRanges(blocks, node.position?.start?.offset)) return;
     const at = node.position?.start?.offset;
     if (reach && (node.type === "wikiLink" || node.type === "link") && inRanges(reach.open, at)) return;
-    if (reach && !untagged && (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") && inRanges(reach.untagged, at)) untagged = true;
+    if (reach && !untagged && (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") && inRanges(reach.untagged, at)) untagged = { from: at, to: node.position?.end?.offset ?? at };
     if (placed && (node.type === "wikiLink" || node.type === "link")) placed.push(at ?? 0);
     if (node.type === "text") {
       // Inline tags: the one rule in tagRule.ts (the task scan, the rename and
       // the editor's pill read the same one).
       // In a container that asks the parser for a label, only a tag that reads alike under every definition (`fixedTag`).
       for (const tag of findInlineTags(node.value)) {
-        if (untagged && !(reach && text !== undefined && fixedTag(text, at, node.value, tag.from, tag.to, reach.open))) continue;
+        if (untagged && !(reach && text !== undefined && fixedTag(text, at, node.value, tag.from, tag.to, reach.open, untagged))) continue;
         result.tags.push({ name: tag.name, source: "inline" });
       }
     } else if (node.type === "wikiLink") {

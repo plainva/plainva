@@ -32,4 +32,20 @@ describe("copy block link over a piece's edge on the desktop", () => {
     expect(view.state.doc.toString()).toBe(note);
     view.destroy();
   }, 120_000);
+
+  it("names a list read in pieces whole by the id behind it, and copies that id from its line", () => {
+    expect.hasAssertions();
+    // Review of L14, round nine, F-1: the list was held whole for its id and not read at all.
+    setNoteBudget(DESKTOP_NOTE_BUDGET);
+    const note = `# T\n\n${fill(24_000, "a")}\n\n^bid\n\nafter [[A]]\n`;
+    const list = note.indexOf("- a item 0");
+    expect(readAsTextParts(note).pieces.some((piece) => piece.continues === list), "the list is read in pieces").toBe(true);
+    const found = selectNoteFragment(note, "^bid");
+    expect(found.status === "found" && found.range.from, "the id names the whole list").toBe(list);
+    const view = new EditorView({ state: EditorState.create({ doc: note }) });
+    expect(lineLinkText(view, note.indexOf("^bid") + 1, "wiki", { notePath: "T.md", vaultName: null, wikiName: "T" })).toBe("[[T#^bid]]");
+    expect(view.state.doc.toString()).toBe(note);
+    view.destroy();
+  }, 180_000);
 });
+
