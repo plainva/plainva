@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, Ban, Check, ChevronDown, CircleAlert, Eye, FilePlus2, FileText, Globe, GraduationCap, Info, Languages, ListTodo, LoaderCircle, MessageCircleQuestion, MoreHorizontal, PenLine, Pin, Plug, Plus, RotateCcw, Scissors, Send, Signature, Sparkles, Square, Zap } from "lucide-react";
+import { ArrowLeftRight, Ban, Check, ChevronDown, ChevronRight, CircleAlert, Eye, FilePlus2, FileText, Globe, GraduationCap, Info, Languages, ListTodo, LoaderCircle, MessageCircleQuestion, MoreHorizontal, PenLine, Pin, Plug, Plus, RotateCcw, Scissors, Send, Signature, Sparkles, Square, Zap } from "lucide-react";
 import { addressOrigin, AI_PROFILE_IDS, answerCoverage, checkWebUrl, choiceOnDevice, comparableAddress, hasImages, hasWebTools, knownAddresses, localAnswerer, providerById, runsOnDevice, type ConversationRecord, type AnswerCoverage, type ModelFailure, type RunMcpQuestions, type RunMeta, type RunStop } from "@plainva/core/ai";
 import { Banner } from "../components/ui/Banner";
 import { Button } from "../components/ui/Button";
@@ -188,6 +188,19 @@ function useComposerDraft(
     return () => clearTimeout(timer);
   }, [session, ready, key, epoch, draft, touchedRef]);
 }
+
+/**
+ * A card that is drawn again only when something it shows changed (review ki-chat-1-turn-1, H1): a key in the field
+ * or a word streamed into the run under way leaves every finished card as it stands. `deps` names everything the card
+ * reads — its turn, its open parts, the state of its actions, the callbacks of the shell —; `draw` is called only when
+ * one of them is another value than before, so whatever `draw` reads must be named in `deps`.
+ */
+const StableCard = memo(
+  function StableCard({ draw }: { deps: readonly unknown[]; draw: () => ReactNode }) {
+    return <>{draw()}</>;
+  },
+  (before, after) => before.deps.length === after.deps.length && before.deps.every((dep, i) => Object.is(dep, after.deps[i])),
+);
 
 /** Seconds of silence after which the line of a model on this device says where the thinking happens, and counts. */
 export const WORKING_HERE_AFTER = 10;
@@ -742,6 +755,11 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
     const ended: TranscriptStep[] = [...settledSteps, ...(liveCard ? liveTools.flatMap((tool) => (tool.state === "running" ? [] : [{ id: tool.id, name: tool.name, state: tool.state }])) : [])];
     const parts = stepsLineParts(stepsSummary(ended, run));
     const answer = card && card.answers.length ? card.answers[card.answers.length - 1]!.text : null;
+    // What the card shows of the model's words, every part of it: copied as one (review ki-chat-1-turn-1, rule 8).
+    const shownText = card && card.answers.length ? card.answers.map((part) => part.text).join("\n\n") : null;
+    // While the run is under way the line names its step — the one that runs, else the last one that ended —, never a
+    // count the run has not finished (rule 5); counted once the run is over.
+    const lastStep = liveCard && !runningStep ? steps[steps.length - 1] : undefined;
     // An answer given at the run's limit carries the same actions as any answer.
     const answered = run ? (active ? runAnswered(active, run) : run.stop === "answered") : false;
     const manifest = run?.manifest;
@@ -757,7 +775,8 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
     const coverage = run && noteSources.some((s) => s.tier === "evidence" || s.tier === "card") && answer !== null ? answerCoverage(answer) : null;
     // The pages the run read (plan P4), whatever the answer says of them: the app's own list, so no source goes unnamed.
     const pagesRead = (run?.web?.pages ?? []).filter((page) => page.read);
-    const sources = run ? answerSources(run) : [];
+    // Sources of an answer only where there is one (rule 4): a run that wrote nothing rests on nothing.
+    const sources = run && shownText !== null ? answerSources(run, card?.steps ?? []) : [];
     const allSources = openSources.has(key);
     const shownSources = allSources ? sources : sources.slice(0, SOURCES_SHOWN);
     return (
@@ -773,9 +792,9 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
       >
         {(steps.length > 0 || runningStep) && (
           <Button size="sm" variant="ghost" className="pv-ai-stepsline" aria-expanded={stepsOpen} aria-controls={stepsOpen ? listId : undefined} onClick={() => toggleIn(setOpenSteps, key)} data-testid="ai-steps-line">
-            {runningStep ? <LoaderCircle size={ICON.meta} className="pv-ai-spin" aria-hidden="true" /> : parts.some((part) => part.key === "ai.turn.steps.failed") ? <CircleAlert size={ICON.meta} aria-hidden="true" className="pv-ai-stepsline-warn" /> : <Check size={ICON.meta} aria-hidden="true" />}
-            <span>{runningStep ? stepText(runningStep.name, "running") : parts.map((part) => t(part.key, { count: part.count })).join(" · ")}</span>
-            <ChevronDown size={ICON.meta} aria-hidden="true" className={cx("pv-ai-stepsline-chev", stepsOpen && "is-open")} />
+            {runningStep ? <LoaderCircle size={ICON.meta} className="pv-ai-spin" aria-hidden="true" /> : (lastStep ? lastStep.state === "failed" : parts.some((part) => part.key === "ai.turn.steps.failed")) ? <CircleAlert size={ICON.meta} aria-hidden="true" className="pv-ai-stepsline-warn" /> : <Check size={ICON.meta} aria-hidden="true" />}
+            <span>{runningStep ? stepText(runningStep.name, "running") : lastStep ? stepText(lastStep.name, lastStep.state, lastStep.effect) : parts.map((part) => t(part.key, { count: part.count })).join(" · ")}</span>
+            <ChevronRight size={ICON.meta} aria-hidden="true" className={cx("pv-ai-stepsline-chev", stepsOpen && "is-open")} />
           </Button>
         )}
         {runningStep?.name === "read_mail" && !stepsOpen && <MailChecking />}
@@ -842,13 +861,22 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
             {sources.length > 0 && (
               <div className="pv-ai-sources" role="group" aria-label={t("ai.turn.sources")} data-testid="ai-sources">
                 {shownSources.map((source) => (
-                  <Chip key={source.path} size={chipSize} icon={<FileText size={ICON.meta} />} onClick={() => onOpenNote(source.path)} tip={source.path} testId="ai-source">
+                  // Named by its title as it reads (review ki-chat-1-turn-1, rule 9): a voice command saying what it sees reaches it.
+                  <Chip key={source.path} size={chipSize} icon={<FileText size={ICON.meta} />} onClick={() => onOpenNote(source.path)} testId="ai-source">
                     {source.title}
                   </Chip>
                 ))}
-                {sources.length > SOURCES_SHOWN && !allSources && (
-                  <Chip size={chipSize} tone="muted" onClick={() => toggleIn(setOpenSources, key)} testId="ai-sources-more">
-                    {t("ai.groundsMore", { count: sources.length - SOURCES_SHOWN })}
+                {/* The rest behind "+N", and back again: named for a screen reader as what it opens (rule 9). */}
+                {sources.length > SOURCES_SHOWN && (
+                  <Chip
+                    size={chipSize}
+                    tone="muted"
+                    onClick={() => toggleIn(setOpenSources, key)}
+                    expanded={allSources}
+                    ariaLabel={`${t("ai.turn.sources")}: ${allSources ? t("ai.overview.lessDetails") : t("ai.groundsMore", { count: sources.length - SOURCES_SHOWN })}`}
+                    testId="ai-sources-more"
+                  >
+                    {allSources ? t("ai.overview.lessDetails") : t("ai.groundsMore", { count: sources.length - SOURCES_SHOWN })}
                   </Chip>
                 )}
                 {/* The run read more than its record keeps: said at the end of the whole list, in the words of the
@@ -863,7 +891,7 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
             {/* What can be done with the answer, as icons at every answer: copy first, keep it as a note, and the rest
                 in "More" — the same question to another model, learning from the conversation, the run's details. */}
             <div className="pv-ai-actbar" data-testid="ai-run-actions">
-              {answer !== null && answered && <AiCopyButton text={() => answer} label={t("ai.copy")} testId="ai-copy" />}
+              {shownText !== null && answered && <AiCopyButton text={() => shownText} label={t("ai.copy")} testId="ai-copy" />}
               {/* The answer becomes a note of the vault, with what it rests on (plan P4-6): the user's own step, never the model's. */}
               {canCapture && answered && answer !== null && (
                 <IconButton label={t("ai.capture.action")} disabled={capturing !== null || running} onClick={() => capture(run.userTurn)} data-testid="ai-capture">
@@ -918,6 +946,43 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
         )}
       </AiTurnCard>
     );
+  };
+
+  /**
+   * Everything a finished answer card reads (H1): it is drawn again when one of these changes, and only then. A card
+   * whose steps still run reads the live run's steps too.
+   */
+  const answerDeps = (card: AnswerCard): readonly unknown[] => {
+    const runKey = card.runKey;
+    return [
+      card,
+      card.steps.some((step) => step.state === "open") ? live?.tools : null,
+      openSteps.has(card.key),
+      openSources.has(card.key),
+      runKey !== null && openRun === runKey,
+      runKey !== null && runMenu === runKey,
+      runKey !== null && lastRunKey === runKey,
+      active,
+      state.settings,
+      provider.id,
+      capturing !== null,
+      running,
+      canCapture,
+      state.drafts,
+      draftActions.busy,
+      draftActions.canCreate,
+      draftActions.taskList,
+      state.learning,
+      state.mcp.servers,
+      t,
+      i18n.language,
+      touch,
+      onOpenNote,
+      onOpenUrl,
+      onOpenCreated,
+      known,
+      requested,
+    ];
   };
 
   /** A question that waits for the user's answer: shown above the composer, the field says why it is closed (plan K9). */
@@ -1118,9 +1183,14 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
             {active.replayOf.changed > 0 ? ` ${t("ai.replay.headChanged", { count: active.replayOf.changed })}` : ""}
           </Banner>
         )}
-        {cards.map((card, n) =>
-          card.kind === "user" ? userCard(card.item) : answerCard(card, Boolean(live) && n === cards.length - 1 && card.run === null),
-        )}
+        {cards.map((card, n) => {
+          if (card.kind === "user") return <StableCard key={card.key} deps={[card.item, t, i18n.language]} draw={() => userCard(card.item)} />;
+          // The card of the run under way changes with each word: drawn as it comes, never held.
+          if (Boolean(live) && n === cards.length - 1 && card.run === null) return answerCard(card, true);
+          // A run that wrote nothing and took no step has no answer to show (rule 4): its notice says what became of it.
+          if (card.run && card.answers.length === 0 && card.steps.length === 0) return null;
+          return <StableCard key={card.key} deps={answerDeps(card)} draw={() => answerCard(card, false)} />;
+        })}
         {/* The run under way before it wrote anything of its own: its card stands at once. */}
         {live && (cards.length === 0 || cards[cards.length - 1]!.kind === "user" || (cards[cards.length - 1] as AnswerCard).run !== null) && answerCard(null, true)}
         {/* A mail too long to check which of its words the reader shows was not read (B7, decision (a)): said here, where the question was asked. */}

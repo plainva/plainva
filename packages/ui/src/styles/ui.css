@@ -5358,7 +5358,7 @@ pre.pv-comment-card__quote { white-space: pre-wrap; }
 .pv-ai-stepsline > .pv-ai-stepsline-chev { color: var(--text-faint); }
 .pv-ai-stepsline > .pv-ai-stepsline-warn { color: var(--error-text); }
 .pv-ai-stepsline-chev { transition: transform var(--dur-1) var(--ease-1); }
-.pv-ai-stepsline-chev.is-open { transform: rotate(180deg); }
+.pv-ai-stepsline-chev.is-open { transform: rotate(90deg); }
 /* The foot of an answer: the sources as chips, then the actions as icons, copy first (plan KI-Gespräch, package 1). */
 .pv-ai-cardfoot { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--border-color-light); font-size: var(--text-xs); color: var(--text-faint); }
 .pv-ai-sources { display: flex; flex-wrap: wrap; gap: var(--space-1); }
@@ -5371,6 +5371,10 @@ pre.pv-comment-card__quote { white-space: pre-wrap; }
 /* On the phone every target of a card is at least a thumb's size (plan KI-Gespräch, package 1: 40 px or more): the
    touch density's full control height for the steps line, the source chips and the copy of code and tables. */
 .pv-ai--touch .pv-btn.pv-ai-stepsline { min-height: var(--control-md); }
+/* … and every other button a card carries — "Send again" of a failure, the actions of what a run laid down (review
+   ki-chat-1-turn-1, rule 6). */
+.pv-ai--touch .pv-ai-card .pv-btn { min-height: var(--control-md); }
+.pv-ai--touch .pv-ai-card .pv-iconbtn { min-width: var(--control-md); min-height: var(--control-md); }
 .pv-ai--touch .pv-ai-sources > .pv-chip { height: var(--control-md); }
 .pv-ai--touch .pv-ai-codehead > .pv-iconbtn--sm,
 .pv-ai--touch .pv-ai-tablefoot > .pv-iconbtn--sm { width: var(--control-md); height: var(--control-md); }
@@ -5391,10 +5395,11 @@ pre.pv-comment-card__quote { white-space: pre-wrap; }
 .pv-ai-answer blockquote { padding-left: var(--space-3); border-left: 2px solid var(--border-color); color: var(--text-muted); }
 .pv-ai-answer hr { border: 0; border-top: 1px solid var(--border-color-light); }
 .pv-ai-heading { font-weight: 600; }
-/* Headings with a size of their own (plan KI-Gespräch, package 1): `#`/`##` a step above the text, `###` a little;
-   none as large as a note's heading — the answer is part of a conversation. */
-.pv-ai-answer .pv-ai-heading--lg { margin-top: var(--space-1); font-size: var(--text-lg); letter-spacing: -0.005em; }
-.pv-ai-answer .pv-ai-heading--md { margin-top: var(--space-1); font-size: var(--text-md); }
+/* Headings with a size of their own (plan KI-Gespräch, package 1; review ki-chat-1-turn-1, rule 2): measured from the
+   answer's own text, so each stands above it in every dress and theme — `#`/`##` a step above, `###` a little, deeper
+   ones the text's size in bold; none smaller than the text, none as large as a note's heading. */
+.pv-ai-answer .pv-ai-heading--lg { margin-top: var(--space-1); font-size: 1.15em; letter-spacing: -0.005em; }
+.pv-ai-answer .pv-ai-heading--md { margin-top: var(--space-1); font-size: 1.07em; }
 .pv-ai-li--nested[data-depth="1"] { margin-left: 1.2em; }
 .pv-ai-li--nested[data-depth="2"] { margin-left: 2.4em; }
 .pv-ai-li--nested[data-depth="3"],

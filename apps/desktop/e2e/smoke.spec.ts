@@ -6487,6 +6487,9 @@ test('AI external tools: a server is added, reviewed and granted; a call asks fi
   // counts it, opened it lists it (plan KI-Gespräch, package 1: the steps in one line).
   await expect(companion.locator('.pv-ai-step--open')).toHaveCount(0);
   await expect(companion.locator('.pv-ai-stepsline .pv-ai-spin')).toHaveCount(0);
+  // While the run is under way the line names its last step instead of counting what is not finished (review
+  // ki-chat-1-turn-1, rule 5).
+  await expect(companion.getByTestId('ai-steps-line').last()).not.toHaveText(/\d/);
   await companion.getByTestId('ai-steps-line').last().click();
   await expect(companion.locator('.pv-ai-step')).toHaveCount(1);
   await expect(companion.locator('.pv-ai-step--open')).toHaveCount(0);

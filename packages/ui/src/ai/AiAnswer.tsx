@@ -71,7 +71,8 @@ function block(b: AnswerBlock, key: string, handlers: InlineReactHandlers, t: TF
       return (
         <div key={key} className="pv-ai-codeblock" data-testid="ai-code">
           <div className="pv-ai-codehead">
-            <span className="pv-ai-codelang">{b.lang}</span>
+            {/* The language as the answer named it, and none where it named none — never one made up. */}
+            {b.lang && <span className="pv-ai-codelang">{b.lang}</span>}
             <AiCopyButton size="sm" text={() => b.text} label={t("ai.turn.copyCode")} testId="ai-code-copy" />
           </div>
           <pre className="pv-ai-code" data-lang={b.lang || undefined}>

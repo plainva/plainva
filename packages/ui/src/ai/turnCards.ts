@@ -77,26 +77,44 @@ export interface StepsSummary {
   declined: number;
 }
 
+/** What a run's record vouches for as read: the notes whose text a tool read (`readHashes`) or that passed its gate (`read`). */
+type ReadRecord = Pick<RunMeta, "readHashes" | "read">;
+
 /**
- * Counts what a card's steps did. "Notes read" are the different notes whose text a tool gave the model in this run,
- * whole or in part (`RunMeta.readHashes`): one note read in two calls is one note, a hit of a search is none. Where the
- * run cannot say which notes those were — a run under way, a conversation kept before the record had them, a run that
- * read more than its record keeps (`readUnhashed`) —, a call that read is counted as a step, never as a number of
- * notes the line cannot know. A step that failed or was not allowed is counted as that, never as done.
+ * The notes whose text the card's steps gave the model (review ki-chat-1-turn-1, rule 7), each once, in the order they
+ * came: what a `read_note` read and what a `read_notes` answer carried (`TranscriptStepEntry.gave`) — never an outline,
+ * links or a history, never an answer that failed or was left out —, and of those only the ones the run's record
+ * keeps as read, so a chip never names more than the source check counts as had. Empty without a run's record.
  */
-export function stepsSummary(steps: readonly TranscriptStep[], run: Pick<RunMeta, "readHashes" | "readUnhashed"> | null): StepsSummary {
+export function givenNotes(steps: readonly TranscriptStep[], run: ReadRecord | null): string[] {
+  if (!run) return [];
+  const had = new Set([...(run.readHashes ?? []).map((entry) => entry.path), ...(run.read ?? [])]);
+  const out: string[] = [];
+  for (const step of steps) {
+    if (step.state !== "done") continue;
+    for (const path of step.gave ?? []) if (had.has(path) && !out.includes(path)) out.push(path);
+  }
+  return out;
+}
+
+/**
+ * Counts what a card's steps did. "Notes read" are the different notes whose text a step gave the model in this run
+ * (`givenNotes`): one note read in two calls is one note, a hit of a search is none, an outline is none. Each call is
+ * counted once: a call that gave a note's text is in the number of notes, any other call that read — an outline, one
+ * whose notes were all left out — is a step. A step that failed or was not allowed is counted as that, never as done.
+ */
+export function stepsSummary(steps: readonly TranscriptStep[], run: ReadRecord | null): StepsSummary {
   const summary: StepsSummary = { notes: 0, searches: 0, pages: 0, more: 0, failed: 0, declined: 0 };
-  const known = Boolean(run?.readHashes?.length) && !run?.readUnhashed;
+  const given = new Set(givenNotes(steps, run));
   for (const step of steps) {
     if (step.state === "failed") summary.failed++;
     else if (step.state === "declined") summary.declined++;
-    else if (NOTE_TOOLS.has(step.name)) {
-      if (!known) summary.more++;
-    } else if (SEARCH_TOOLS.has(step.name)) summary.searches++;
+    else if (NOTE_TOOLS.has(step.name) && step.state === "done" && (step.gave ?? []).some((path) => given.has(path))) continue;
+    else if (SEARCH_TOOLS.has(step.name)) summary.searches++;
     else if (PAGE_TOOLS.has(step.name)) summary.pages++;
     else summary.more++;
   }
-  if (known) summary.notes = new Set(run!.readHashes!.map((entry) => entry.path)).size;
+  summary.notes = given.size;
   return summary;
 }
 
@@ -117,14 +135,13 @@ export function stepsLineParts(summary: StepsSummary): { key: string; count: num
 export const SOURCES_SHOWN = 5;
 
 /**
- * The sources of an answer, as chips (plan KI-Gespräch, package 1; decided 7.12.2026): the notes whose text the model
- * saw for it — the notes that went with the request (a picture is none), and the notes a tool gave the model text of,
- * whole or in part (`RunMeta.readHashes`) —, each once, in the order they first came. A note that was only a hit of a
- * search is no source: its steps say it. Each chip lies within what the source check of an answer counts as had
- * (`conversationGrounding`), so no chip is ever "neither sent nor read" in the warning. Where the run read more than
- * its record keeps (`readUnhashed`), the chips show what is recorded.
+ * The sources of an answer, as chips (plan KI-Gespräch, package 1; decided 7.12.2026; review ki-chat-1-turn-1, rule 7):
+ * the notes whose text the model got for it — the notes that went with the request (a picture is none), and the notes
+ * a step gave the model the text of (`givenNotes`) —, each once, in the order they first came. A note that was only a
+ * hit of a search, an outline, a backlink, is no source: its steps say it. Each chip lies within what the source check
+ * of an answer counts as had (`conversationGrounding`), so no chip is ever "neither sent nor read" in the warning.
  */
-export function answerSources(run: Pick<RunMeta, "sent" | "manifest" | "readHashes">): { path: string; title: string }[] {
+export function answerSources(run: Pick<RunMeta, "sent" | "manifest" | "readHashes" | "read">, steps: readonly TranscriptStep[]): { path: string; title: string }[] {
   const seen = new Set<string>();
   const out: { path: string; title: string }[] = [];
   const titles = new Map<string, string>();
@@ -136,6 +153,6 @@ export function answerSources(run: Pick<RunMeta, "sent" | "manifest" | "readHash
   };
   for (const source of run.manifest?.sources ?? []) if (!source.image) add(source.path);
   for (const path of run.sent) add(path);
-  for (const entry of run.readHashes ?? []) add(entry.path);
+  for (const path of givenNotes(steps, run)) add(path);
   return out;
 }

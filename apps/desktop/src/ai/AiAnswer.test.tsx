@@ -61,4 +61,15 @@ describe("AiAnswer, the blocks with a head and a foot (plan KI-Gespräch, packag
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("b")).toBeNull();
   });
+
+  it("names a code block's language only where the answer named one (review ki-chat-1-turn-1, rule 10)", () => {
+    const container = mount(<AiAnswer text={"```\nplain words\n```\n\n```python\nprint(1)\n```"} onOpenNote={() => undefined} onOpenUrl={() => undefined} />);
+    const heads = Array.from(container.querySelectorAll(".pv-ai-codehead"));
+    expect(heads).toHaveLength(2);
+    // The block without a language: its head carries the copy and nothing that claims a language.
+    expect(heads[0]!.querySelector(".pv-ai-codelang")).toBeNull();
+    expect(heads[0]!.textContent).toBe("");
+    expect(container.querySelectorAll("pre")[0]!.hasAttribute("data-lang")).toBe(false);
+    expect(heads[1]!.querySelector(".pv-ai-codelang")?.textContent).toBe("python");
+  });
 });

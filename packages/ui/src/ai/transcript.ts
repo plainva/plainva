@@ -1,4 +1,4 @@
-import { calledToolName, contextStampPath, directOutcomeOf, EFFECT_DECLINED, imagesOf, type ConversationRecord, type ImagePart, type RunMeta } from "@plainva/core/ai";
+import { calledToolName, contextStampPath, directOutcomeOf, dispatchedArgs, EFFECT_DECLINED, imagesOf, type ConversationRecord, type ImagePart, type RunMeta } from "@plainva/core/ai";
 
 /**
  * What a reader sees of a conversation (P1a): the user's words, the answers,
@@ -10,7 +10,7 @@ export type TranscriptItem =
   /** `images`: the pictures the message carried (plan KI-Harness P4-5), as they were sent. */
   | { kind: "user"; key: string; text: string; context: string[]; images?: ImagePart[]; imagesNotSent?: true; at?: string }
   | { kind: "answer"; key: string; text: string; at?: string }
-  | { kind: "steps"; key: string; steps: { id: string; name: string; state: StepState; effect?: StepEffect }[]; at?: string }
+  | { kind: "steps"; key: string; steps: TranscriptStepEntry[]; at?: string }
   | { kind: "run"; key: string; run: RunMeta };
 
 /**
@@ -24,6 +24,27 @@ export type StepState = "done" | "failed" | "declined" | "open";
  * suggestion or a draft after all. Absent for every other step. Read from the step's answer (`directOutcomeOf`).
  */
 export type StepEffect = "applied" | "fallback";
+
+/**
+ * One tool step. `gave`: the notes whose text the step's answer gave the model (review ki-chat-1-turn-1, rule 7) —
+ * the note a `read_note` read, the notes a `read_notes` answer carries as it named them —, never a note a tool only
+ * showed to the gate (an outline, links, a history) and never one whose answer failed or was left out to fit the
+ * model's window. Absent where the step gave no note's text.
+ */
+export interface TranscriptStepEntry {
+  id: string;
+  name: string;
+  state: StepState;
+  effect?: StepEffect;
+  gave?: string[];
+}
+
+/** The path a model named, as the tools read it: trimmed, without a leading "./". */
+const namedPath = (raw: unknown): string | null => {
+  if (typeof raw !== "string") return null;
+  const path = raw.trim().replace(/^\.\//, "");
+  return path || null;
+};
 
 /** The path of a context stamp (`path#hash`): the core's one reading of it. */
 export function stampPath(stamp: string): string {
@@ -64,7 +85,9 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
   const lastRunOf = new Map<number, RunMeta>();
   for (const run of runs) lastRunOf.set(run.userTurn, run);
   let steps: Extract<TranscriptItem, { kind: "steps" }> | null = null;
-  const stepIndex = new Map<string, { state: StepState; effect?: StepEffect }>();
+  const stepIndex = new Map<string, TranscriptStepEntry>();
+  // Each call's tool and arguments, by id: what its answer gave is told from them.
+  const callOf = new Map<string, { name: string; args: unknown }>();
   // The group each step stands in: a call that never ran leaves it.
   const groupOf = new Map<string, Extract<TranscriptItem, { kind: "steps" }>>();
   turns.forEach((turn, index) => {
@@ -81,6 +104,12 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
           continue;
         }
         if (step) step.state = !result.isError ? "done" : result.content === EFFECT_DECLINED ? "declined" : "failed";
+        // The notes whose text the answer gave the model: only an answer the model saw.
+        const call = callOf.get(result.callId);
+        if (step && call && !result.isError && !result.leftOut) {
+          const gave = call.name === "read_note" ? [namedPath((call.args as { path?: unknown } | null)?.path)].filter((path): path is string => path !== null) : call.name === "read_notes" ? [...(result.sources ?? [])] : [];
+          if (gave.length) step.gave = gave;
+        }
         const effect = step && !result.isError ? directOutcomeOf(result.content) : null;
         if (step && effect) step.effect = effect;
       }
@@ -105,7 +134,8 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
           items.push(steps);
         }
         // A call through the dispatcher is shown as the tool it meant (ADR 0019).
-        const step: { id: string; name: string; state: StepState; effect?: StepEffect } = { id: part.id, name: calledToolName(part), state: "open" };
+        const step: TranscriptStepEntry = { id: part.id, name: calledToolName(part), state: "open" };
+        callOf.set(part.id, { name: step.name, args: step.name === part.name ? part.args : dispatchedArgs(part.args) });
         steps.steps.push(step);
         stepIndex.set(part.id, step);
         groupOf.set(part.id, steps);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunMeta } from "@plainva/core/ai";
-import { answerSources, conversationGrounding, parseAnswer, SOURCES_SHOWN, stepsLineParts, stepsSummary, turnCards, type TranscriptItem } from "@plainva/ui/ai";
+import { answerSources, conversationGrounding, givenNotes, parseAnswer, SOURCES_SHOWN, stepsLineParts, stepsSummary, turnCards, type TranscriptItem } from "@plainva/ui/ai";
 
 /** The pure rules behind the cards of the conversation (plan KI-Gespräch, package 1). */
 
@@ -50,8 +50,8 @@ describe("turnCards", () => {
 
 describe("the steps line", () => {
   const steps = [
-    { id: "1", name: "read_note", state: "done" as const },
-    { id: "2", name: "read_note", state: "done" as const },
+    { id: "1", name: "read_note", state: "done" as const, gave: ["A.md"] },
+    { id: "2", name: "read_note", state: "done" as const, gave: ["A.md"] },
     { id: "3", name: "search_vault", state: "done" as const },
     { id: "4", name: "web_search", state: "done" as const },
     { id: "5", name: "fetch_url", state: "declined" as const },
@@ -68,14 +68,39 @@ describe("the steps line", () => {
   });
 
   it("counts every note one call read, each once", () => {
-    const summary = stepsSummary([{ id: "1", name: "read_notes", state: "done" }], { readHashes: [{ path: "A.md", hash: "1" }, { path: "B.md", hash: "2" }] });
+    const summary = stepsSummary([{ id: "1", name: "read_notes", state: "done", gave: ["A.md", "B.md"] }], { readHashes: [{ path: "A.md", hash: "1" }, { path: "B.md", hash: "2" }] });
     expect(summary).toMatchObject({ notes: 2, more: 0 });
   });
 
-  it("claims no number of notes it cannot know: a run under way, an old record, a record that read past its bound", () => {
-    for (const run of [null, {}, { readHashes: [{ path: "A.md", hash: "1" }], readUnhashed: true as const }]) {
+  it("claims no number of notes it cannot know: a run under way, a record that kept none of them", () => {
+    for (const run of [null, {}, { readHashes: [{ path: "Z.md", hash: "1" }] }]) {
       expect(stepsSummary(steps, run)).toEqual({ notes: 0, searches: 2, pages: 1, more: 3, failed: 2, declined: 1 });
     }
+  });
+
+  // Review ki-chat-1-turn-1, rule 7: a call counts once, and a note is "read" only where the model got its text. The
+  // gate saw the note's text for every one of these tools (it is in `readHashes`); the model got only an outline, a
+  // list of links, a history — or nothing at all.
+  it.each(["get_outline", "open_in_app", "get_backlinks", "graph_neighborhood", "get_changes", "get_note_history", "query_base"])(
+    "takes %s for one step and for no note read",
+    (name) => {
+      const run = { readHashes: [{ path: "Outline.md", hash: "1" }], read: ["Outline.md"] };
+      const alone = [{ id: "1", name, state: "done" as const }];
+      expect(stepsSummary(alone, run)).toEqual({ notes: 0, searches: 0, pages: 0, more: 1, failed: 0, declined: 0 });
+      expect(stepsLineParts(stepsSummary(alone, run))).toEqual([{ key: "ai.turn.steps.only", count: 1 }]);
+      expect(answerSources({ sent: [], manifest: undefined, ...run }, alone)).toEqual([]);
+    },
+  );
+
+  it("takes a read_notes whose notes the window left out for a step, never for notes read", () => {
+    const run = { readHashes: [{ path: "A.md", hash: "1" }, { path: "B.md", hash: "2" }], read: ["A.md", "B.md"] };
+    // `gave` is what the answer carried: B was read by the gate, and cut to fit the model's window.
+    const given = [{ id: "1", name: "read_notes", state: "done" as const, gave: ["A.md"] }];
+    expect(stepsSummary(given, run)).toMatchObject({ notes: 1, more: 0 });
+    expect(answerSources({ sent: [], manifest: undefined, ...run }, given).map((s) => s.path)).toEqual(["A.md"]);
+    const none = [{ id: "1", name: "read_notes", state: "done" as const }];
+    expect(stepsSummary(none, run)).toMatchObject({ notes: 0, more: 1 });
+    expect(answerSources({ sent: [], manifest: undefined, ...run }, none)).toEqual([]);
   });
 
   it("calls other steps 'more' beside named ones, and simply steps alone", () => {
@@ -87,33 +112,50 @@ describe("the steps line", () => {
   });
 });
 
+describe("the notes a run gave the model", () => {
+  it("are what read_note read and what read_notes carried, never a failed answer, and only what the record keeps as read", () => {
+    const steps = [
+      { id: "1", name: "read_note", state: "done" as const, gave: ["A.md"] },
+      { id: "2", name: "read_notes", state: "done" as const, gave: ["B.md", "A.md", "C.md"] },
+      { id: "3", name: "read_note", state: "failed" as const, gave: ["D.md"] },
+    ];
+    expect(givenNotes(steps, { readHashes: [{ path: "A.md", hash: "1" }], read: ["B.md", "D.md"] })).toEqual(["A.md", "B.md"]);
+    expect(givenNotes(steps, null)).toEqual([]);
+  });
+});
+
 describe("the sources of an answer", () => {
-  it("are the notes whose text the model saw — sent, then given by a tool —, each once; no picture, no mere hit", () => {
-    const sources = answerSources({
-      sent: ["Projects/Offer.md"],
-      manifest: { sources: [{ path: "Projects/Offer.md", title: "Offer" }, { path: "Assets/Board.jpg", title: "Board", image: true }] } as never,
-      readHashes: [{ path: "Projects/Offer.md", hash: "1" }, { path: "Notes/Prices.md", hash: "2" }],
-    });
+  it("are the notes whose text the model got — sent, then given by a step —, each once; no picture, no mere hit", () => {
+    const sources = answerSources(
+      {
+        sent: ["Projects/Offer.md"],
+        manifest: { sources: [{ path: "Projects/Offer.md", title: "Offer" }, { path: "Assets/Board.jpg", title: "Board", image: true }] } as never,
+        readHashes: [{ path: "Projects/Offer.md", hash: "1" }, { path: "Notes/Prices.md", hash: "2" }],
+      },
+      [{ id: "1", name: "read_note", state: "done", gave: ["Notes/Prices.md"] }],
+    );
     expect(sources).toEqual([
       { path: "Projects/Offer.md", title: "Offer" },
       { path: "Notes/Prices.md", title: "Prices" },
     ]);
     // A hit of a search (in `read`, with no text) is no source.
-    expect(answerSources({ sent: [], manifest: undefined, readHashes: undefined, read: ["Hit.md"] } as never)).toEqual([]);
+    expect(answerSources({ sent: [], manifest: undefined, readHashes: undefined, read: ["Hit.md"] }, [{ id: "1", name: "search_vault", state: "done" }])).toEqual([]);
   });
 
   it("lie within what the source check counts as had: a chip is never 'neither sent nor read'", () => {
     const runs = [run(0, { sent: ["A.md"], read: ["B.md", "Hit.md"], readHashes: [{ path: "B.md", hash: "1" }] }), run(2, { sent: [], read: ["C.md"], readHashes: [{ path: "C.md", hash: "2" }] })];
+    // The model named more than the record keeps (a note past its bound, a spelling of its own): no chip for it.
+    const steps = [{ id: "1", name: "read_notes", state: "done" as const, gave: ["B.md", "C.md", "Hit.md", "Elsewhere.md"] }];
     runs.forEach((r, i) => {
       const had = conversationGrounding(runs, i);
       const known = new Set([...(had.sent ?? []), ...(had.read ?? [])]);
-      for (const source of answerSources(r)) expect(known.has(source.path)).toBe(true);
+      for (const source of answerSources(r, steps)) expect(known.has(source.path)).toBe(true);
     });
-    expect(answerSources(runs[0]!).map((s) => s.path)).toEqual(["A.md", "B.md"]);
+    expect(answerSources(runs[0]!, steps).map((s) => s.path)).toEqual(["A.md", "B.md", "Hit.md"]);
   });
 
   it("names a note by its path where the run kept no title", () => {
-    expect(answerSources({ sent: ["A/B.md"], manifest: undefined, readHashes: undefined })).toEqual([{ path: "A/B.md", title: "B" }]);
+    expect(answerSources({ sent: ["A/B.md"], manifest: undefined, readHashes: undefined }, [])).toEqual([{ path: "A/B.md", title: "B" }]);
     expect(SOURCES_SHOWN).toBe(5);
   });
 });

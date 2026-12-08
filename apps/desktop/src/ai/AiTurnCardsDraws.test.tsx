@@ -1,0 +1,109 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import i18n from "@plainva/ui/i18n";
+import { AiConversation, AiSessionContext, type AiSession } from "@plainva/ui/ai";
+import type { AiTurnCardProps } from "../../../../packages/ui/src/ai/AiTurnCard";
+import { mcpSession, turn } from "./mcpSessionHarness";
+
+/**
+ * Typing does not draw the conversation again (review ki-chat-1-turn-1, H1): a key in the field of a long conversation
+ * used to draw every card of it anew, and with the cards of package 1 that cost twice what it did before them. Each
+ * finished card is drawn again only when something it shows changed. Counted at the card's own building block, which
+ * every card of the conversation is drawn with.
+ */
+
+const draws = vi.hoisted(() => ({ user: 0, answer: 0, error: 0 }));
+vi.mock("../../../../packages/ui/src/ai/AiTurnCard", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../../packages/ui/src/ai/AiTurnCard")>();
+  return {
+    ...actual,
+    AiTurnCard: (props: AiTurnCardProps) => {
+      if (!props.live) draws[props.voice]++;
+      return actual.AiTurnCard(props);
+    },
+  };
+});
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+
+beforeAll(async () => {
+  await i18n.changeLanguage("en");
+});
+
+afterEach(() => {
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+});
+
+const settle = async () => {
+  await act(async () => {
+    for (let turns = 0; turns < 12; turns++) await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+};
+
+async function show(session: AiSession): Promise<void> {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => {
+    root!.render(
+      <AiSessionContext.Provider value={session}>
+        <AiConversation dress="dock" activeNote={null} onOpenNote={() => undefined} onOpenUrl={() => undefined} onOpenSettings={() => undefined} />
+      </AiSessionContext.Provider>,
+    );
+  });
+}
+
+/** Types into the field the way a person does: one key, one change. */
+async function type(words: string): Promise<void> {
+  const field = document.body.querySelector('[data-testid="ai-input"]') as HTMLTextAreaElement;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+  for (const key of words) {
+    await act(async () => {
+      setValue.call(field, field.value + key);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+}
+
+describe("a key in the field", () => {
+  it("draws no finished card again: neither a message nor an answer", async () => {
+    const answer = "## Status\n\nThe rate stands.\n\n```js\nconst rate = 1800;\n```\n\n| Item | Days |\n|---|---:|\n| Design | 3 |";
+    const { s } = await mcpSession([turn({ calls: [{ id: "r1", name: "read_note", args: { path: "Projects/Offer.md" } }] }), turn({ text: answer }), turn({ text: answer })]);
+    await show(s);
+    await act(async () => void (await s.send("What does the offer say?")));
+    await settle();
+    await act(async () => void (await s.send("And the rate?")));
+    await settle();
+    expect(document.body.querySelectorAll('[data-testid="ai-answer-card"]')).toHaveLength(2);
+    expect(document.body.querySelectorAll('[data-testid="ai-user-card"]')).toHaveLength(2);
+
+    draws.user = 0;
+    draws.answer = 0;
+    await type("When does the offer run out?");
+    expect((document.body.querySelector('[data-testid="ai-input"]') as HTMLTextAreaElement).value).toBe("When does the offer run out?");
+    // The send button follows the words — the field is drawn —, the cards above it are not.
+    expect(document.body.querySelector('[data-testid="ai-send"]')!.hasAttribute("disabled")).toBe(false);
+    expect(draws).toMatchObject({ user: 0, answer: 0 });
+  });
+
+  it("still draws a card again when what it shows changes: its steps line opened", async () => {
+    const { s } = await mcpSession([turn({ calls: [{ id: "r1", name: "read_note", args: { path: "Projects/Offer.md" } }] }), turn({ text: "It stands." })]);
+    await show(s);
+    await act(async () => void (await s.send("What does the offer say?")));
+    await settle();
+    draws.answer = 0;
+    await act(async () => {
+      (document.body.querySelector('[data-testid="ai-steps-line"]') as HTMLElement).click();
+    });
+    expect(draws.answer).toBe(1);
+    expect(document.body.querySelectorAll(".pv-ai-step")).toHaveLength(1);
+  });
+});

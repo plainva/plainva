@@ -841,6 +841,10 @@
     inset -1px -1px 0 #808080;
 }
 [data-theme-name="win95"] .pv-ai-cardhead { color: #000000; }
+/* The head of the user's card and of a failure reads in the card's own colour: white on the navy bar (16:1), black on
+   the panel grey (11.6:1) — never the answer's black head on navy (review ki-chat-1-turn-1, rule 3). */
+[data-theme-name="win95"] .pv-ai-card--user > .pv-ai-cardhead,
+[data-theme-name="win95"] .pv-ai-card--error > .pv-ai-cardhead { color: inherit; }
 [data-theme-name="win95"] .pv-ai-cardmark { color: #000080; }
 [data-theme-name="win95"] .pv-ai-cardfoot { border-top: 1px solid #808080; }
 [data-theme-name="win95"] .pv-ai-ctxchip { border-radius: 0; background: #C0C0C0; color: #000000; }

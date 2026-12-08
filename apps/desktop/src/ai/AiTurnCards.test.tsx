@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import i18n from "@plainva/ui/i18n";
 import { AiConversation, AiSessionContext, COPIED_MS, type AiDress, type AiSession } from "@plainva/ui/ai";
-import { mcpSession, turn } from "./mcpSessionHarness";
+import { mcpSession, NOTES, turn } from "./mcpSessionHarness";
 
 /**
  * The conversation as cards (plan KI-Gespräch, package 1, direction 2 of the mockup KI_Gespraech_2026-12-07): the
@@ -20,6 +20,8 @@ let host: HTMLElement | null = null;
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
+  for (let i = 1; i <= 7; i++) NOTES[`P/N${i}.md`] = `# N${i}\n\nText ${i}.`;
+  NOTES["P/Outline.md"] = "# Outline\n\n## A\n\nThe body the outline does not give.\n\n## B\n";
 });
 
 afterEach(() => {
@@ -171,5 +173,73 @@ describe("the parts of an answer card", () => {
     expect(card.getAttribute("role")).toBe("alert");
     expect(text(card.querySelector(".pv-ai-cardhead"))).toBe("Provider");
     expect(card.querySelector('[data-testid="ai-notice-fix"]')).not.toBeNull();
+    // Nothing came back: no answer card stands over the failure (review ki-chat-1-turn-1, rule 4).
+    expect(all("ai-answer-card")).toHaveLength(0);
+  });
+});
+
+/** Review ki-chat-1-turn-1, rules 4 and 7–10. */
+describe("what a card says it rests on, and what it copies", () => {
+  it("takes a lone outline for one step and names no note it never gave the model (rule 7)", async () => {
+    const { s } = await mcpSession([turn({ calls: [{ id: "o1", name: "get_outline", args: { path: "P/Outline.md" } }] }), turn({ text: "It has two sections." })]);
+    await show(s, "dock");
+    await act(async () => void (await s.send("What sections?")));
+    await settle();
+    // The gate saw the note's text; the model got its headings.
+    expect(s.getState().active!.runs.at(-1)!.readHashes?.map((read) => read.path)).toEqual(["P/Outline.md"]);
+    expect(text(q("ai-steps-line"))).toBe("1 step");
+    expect(all("ai-source")).toHaveLength(0);
+  });
+
+  it("names its sources by their titles, folds the rest behind \"+N\" and back (rules 7 and 9)", async () => {
+    const paths = [1, 2, 3, 4, 5, 6, 7].map((i) => `P/N${i}.md`);
+    const { s } = await mcpSession([turn({ calls: [{ id: "m1", name: "read_notes", args: { paths } }] }), turn({ text: "All read." })]);
+    await show(s, "dock");
+    await act(async () => void (await s.send("Read them all")));
+    await settle();
+    expect(text(q("ai-steps-line"))).toBe("7 notes read");
+    expect(all("ai-source").map(text)).toEqual(["N1", "N2", "N3", "N4", "N5"]);
+    // A chip's name is what it reads, never its path.
+    for (const chip of all("ai-source")) expect(chip.getAttribute("aria-label")).toBeNull();
+    const more = q("ai-sources-more")!;
+    expect(text(more)).toBe("+2");
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(more.getAttribute("aria-label")).toBe("Sources of this answer: +2");
+    await click(more);
+    expect(all("ai-source")).toHaveLength(7);
+    expect(q("ai-sources-more")!.getAttribute("aria-expanded")).toBe("true");
+    expect(text(q("ai-sources-more"))).toBe("Less");
+    await click(q("ai-sources-more"));
+    expect(all("ai-source")).toHaveLength(5);
+    expect(q("ai-sources-more")!.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("says at the end of the chips that the run read more than its record keeps (rule 10)", async () => {
+    const paths = [1, 2, 3, 4, 5, 6, 7].map((i) => `P/N${i}.md`);
+    const { s } = await mcpSession([turn({ calls: [{ id: "m1", name: "read_notes", args: { paths } }] }), turn({ text: "All read." }), turn({ text: "Short." })]);
+    await act(async () => void (await s.send("Read them all")));
+    await settle();
+    // A record that read past its bound, as a run over 200 notes keeps it.
+    s.getState().active!.runs.at(-1)!.readUnhashed = true;
+    await show(s, "dock");
+    await settle();
+    // Folded, the hint waits for the whole list; at its end once opened.
+    expect(q("ai-sources-beyond")).toBeNull();
+    await click(q("ai-sources-more"));
+    const beyond = q("ai-sources-beyond")!;
+    expect(text(beyond)).toBe(i18n.t("ai.snapshot.readBeyond"));
+    expect(beyond.parentElement!.lastElementChild).toBe(beyond);
+  });
+
+  it("copies every part of the words it shows: text, a tool, text (rule 8)", async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText }, onLine: true });
+    const { s } = await mcpSession([turn({ text: "First part.", calls: [{ id: "r1", name: "read_note", args: { path: "Projects/Offer.md" } }] }), turn({ text: "Second part." })]);
+    await show(s, "dock");
+    await act(async () => void (await s.send("Both?")));
+    await settle();
+    expect(all("ai-answer-card")).toHaveLength(1);
+    await click(q("ai-copy"));
+    expect(writeText).toHaveBeenLastCalledWith("First part.\n\nSecond part.");
   });
 });

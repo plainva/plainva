@@ -40,6 +40,9 @@ const reads = (path: string) => sse([
 const TABLE = '| Page | Open |\n|---|---:|\n| Start | 2 |\n| Prices | 1 |';
 const ANSWER = `## Status\n\nThree feature pages instead of six; see [[Website relaunch]].\n\n\`\`\`js\nconst hero = "Your notes, plain Markdown.";\n\`\`\`\n\n${TABLE}`;
 
+/** A provider that fails with a server error: the request arrived and was turned down (a failure card, never "nothing was sent"). */
+const FAILS = 'HTTP500';
+
 async function withAi(page: Page, script: string[]) {
   await installMailMock(page);
   await page.addInitScript(({ script }) => {
@@ -60,6 +63,7 @@ async function withAi(page: Page, script: string[]) {
         const text = script.shift();
         const send = (chunk: unknown) => args.onEvent.onmessage(chunk);
         if (text === undefined) send({ type: 'failed', code: 'network', message: 'offline' });
+        else if (text === 'HTTP500') { send({ type: 'open', status: 500 }); send({ type: 'data', text: '{"error":{"message":"internal error"}}' }); send({ type: 'done' }); }
         else { send({ type: 'open', status: 200 }); send({ type: 'data', text }); send({ type: 'done' }); }
         return null;
       }
@@ -106,3 +110,96 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(card.locator('.pv-ai-step')).toHaveCount(1);
   });
 }
+
+/** Every bundled theme in each of its modes, and LCARS in each of its variants (themeRegistry.ts). */
+const THEMES: Array<{ name: string; mode: 'light' | 'dark'; variant?: string }> = [
+  ...['petrol', 'nord', 'solarized', 'gruvbox', 'catppuccin', 'paper', 'sepia', 'forest', 'high-contrast'].flatMap((name) => (['light', 'dark'] as const).map((mode) => ({ name, mode }))),
+  ...['midnight', 'phosphor-green', 'phosphor-amber'].map((name) => ({ name, mode: 'dark' as const })),
+  { name: 'win95', mode: 'light' },
+  ...['make-it-so', 'live-long', 'engage', 'resistance', 'tea', 'fascinating', 'space-frontier', 'hailing', 'beam-me-up', 'darmok', 'qapla', 'four-lights', 'red-alert'].map((variant) => ({ name: 'lcars', mode: 'dark' as const, variant })),
+];
+
+/**
+ * The contrast of an element's text against what it stands on, as WCAG 2 counts it: its colour and every background
+ * up the tree composited by their alpha, from the page's own white or black.
+ */
+async function contrasts(page: Page, selectors: Record<string, string>): Promise<Record<string, number | null>> {
+  return page.evaluate((selectors) => {
+    const rgba = (value: string): [number, number, number, number] => {
+      const m = value.match(/rgba?\(([^)]+)\)/);
+      if (!m) return [0, 0, 0, 0];
+      const p = m[1]!.split(/[ ,/]+/).filter(Boolean).map(Number);
+      return [p[0]!, p[1]!, p[2]!, p[3] ?? 1];
+    };
+    const over = (top: number[], below: number[]) => [0, 1, 2].map((i) => top[i]! * top[3]! + below[i]! * (1 - top[3]!));
+    const lum = (c: number[]) => {
+      const [r, g, b] = c.map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const out: Record<string, number | null> = {};
+    for (const [name, selector] of Object.entries(selectors)) {
+      const el = document.querySelector(selector);
+      if (!el) { out[name] = null; continue; }
+      const layers: number[][] = [];
+      for (let node: Element | null = el; node; node = node.parentElement) layers.push(rgba(getComputedStyle(node).backgroundColor));
+      let bg = document.documentElement.getAttribute('data-theme') === 'dark' ? [0, 0, 0] : [255, 255, 255];
+      for (const layer of layers.reverse()) bg = over(layer, bg);
+      const fg = over(rgba(getComputedStyle(el).color), bg);
+      const [hi, lo] = [lum(fg), lum(bg)].sort((a, b) => b - a);
+      out[name] = Math.round(((hi! + 0.05) / (lo! + 0.05)) * 100) / 100;
+    }
+    return out;
+  }, selectors);
+}
+
+test('the heads of the cards read in every theme, and headings stand above the text (review ki-chat-1-turn-1, rules 2 and 3)', async ({ page }) => {
+  test.setTimeout(180_000);
+  await withAi(page, [reads('Website relaunch.md'), says(`### Next\n\nThe text under it.\n\n## Status\n\nMore text.`), FAILS]);
+  await page.goto('/');
+  await expect(page.getByText('Website relaunch', { exact: true })).toBeVisible({ timeout: 20000 });
+  await page.getByText('Website relaunch', { exact: true }).click();
+  await page.keyboard.press('Control+j');
+  const dock = page.getByTestId('ai-dock');
+  await dock.getByTestId('ai-input').fill('What is next?');
+  await dock.getByTestId('ai-send').click();
+  await dock.getByTestId('ai-consent-send').click();
+  const card = dock.getByTestId('ai-answer-card').last();
+  await expect(card.getByText('The text under it.')).toBeVisible();
+  // No heading is smaller than the text it heads.
+  const sizes = await card.evaluate((el) => {
+    const px = (sel: string) => parseFloat(getComputedStyle(el.querySelector(sel)!).fontSize);
+    return { text: px('.pv-ai-answer p:not(.pv-ai-heading)'), lg: px('.pv-ai-heading--lg'), md: px('.pv-ai-heading--md') };
+  });
+  expect(sizes.md).toBeGreaterThan(sizes.text);
+  expect(sizes.lg).toBeGreaterThan(sizes.md);
+  // A second question the provider turns down: a failure card with its sender.
+  await dock.getByTestId('ai-input').fill('And the prices?');
+  await dock.getByTestId('ai-send').click();
+  const consent = dock.getByTestId('ai-consent-send');
+  if (await consent.isVisible({ timeout: 2000 }).catch(() => false)) await consent.click();
+  await expect(dock.getByTestId('ai-error-card')).toBeVisible();
+  const heads = {
+    user: '[data-testid="ai-dock"] .pv-ai-card--user > .pv-ai-cardhead',
+    answer: '[data-testid="ai-dock"] .pv-ai-card--answer > .pv-ai-cardhead',
+    steps: '[data-testid="ai-dock"] .pv-ai-stepsline',
+    error: '[data-testid="ai-dock"] .pv-ai-card--error > .pv-ai-cardhead',
+  };
+  const table: string[] = [];
+  const below: string[] = [];
+  for (const theme of THEMES) {
+    await page.evaluate(({ name, mode, variant }) => {
+      const root = document.documentElement;
+      root.setAttribute('data-theme-name', name);
+      root.setAttribute('data-theme', mode);
+      if (variant) root.setAttribute('data-theme-variant', variant);
+      else root.removeAttribute('data-theme-variant');
+    }, theme);
+    const measured = await contrasts(page, heads);
+    const label = `${theme.name}${theme.variant ? `/${theme.variant}` : ''} ${theme.mode}`;
+    table.push(`${label}: ${Object.entries(measured).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    for (const [k, v] of Object.entries(measured)) if (v === null || v < 4.5) below.push(`${label} ${k} ${v}`);
+  }
+  await test.info().attach('card-head-contrast.txt', { body: table.join('\n'), contentType: 'text/plain' });
+  if (process.env.PLAINVA_EVIDENCE) console.log(table.join('\n'));
+  expect(below).toEqual([]);
+});

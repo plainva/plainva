@@ -52,6 +52,13 @@ export interface ChipProps {
    * the accessible name ("Suggested value for stage: sent").
    */
   tip?: string;
+  /**
+   * The accessible name where it is to say more than the visible text — which it then starts with, so a voice
+   * command that reads the chip still reaches it ("+2" → "Sources of this answer: +2"). `tip` wins where both are set.
+   */
+  ariaLabel?: string;
+  /** For a chip that shows or hides more: whether that is shown now (`aria-expanded`). */
+  expanded?: boolean;
   title?: string;
   testId?: string;
   className?: string;
@@ -84,6 +91,8 @@ export function Chip({
   size = "md",
   tone = "default",
   tip,
+  ariaLabel,
+  expanded,
   title,
   testId,
   className,
@@ -131,7 +140,8 @@ export function Chip({
         className={cls}
         style={style}
         aria-pressed={selected}
-        aria-label={tip}
+        aria-expanded={expanded}
+        aria-label={tip ?? ariaLabel}
         data-tip={tip}
         title={title}
         data-testid={testId}
