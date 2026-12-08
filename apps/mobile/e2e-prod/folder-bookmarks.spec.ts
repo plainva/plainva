@@ -15,7 +15,7 @@ test("folder bookmarks import into the navigator and follow nested rename and mo
       for (const [path, data] of [["Projects/Sub/Note.md", "# Note"], ["Archive/Other.md", "# Other"], [".obsidian/bookmarks.json", source]]) await fs.writeFile({ path: "vault/" + path, data, directory: "DATA", encoding: "utf8", recursive: true });
     }, source);
     await page.reload();
-    const chip = (name: string) => page.locator(".m-chiprow .pv-chip-open").filter({ hasText: name });
+    const chip = (name: string) => page.getByTestId("home-bookmark-chip").filter({ hasText: name });
     await expect(chip("Sub")).toBeVisible();
     await expect(chip("Gone")).toHaveAttribute("aria-disabled", "true");
     if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: test.info().outputPath("bookmarks-mobile.png") });
@@ -38,7 +38,9 @@ test("folder bookmarks import into the navigator and follow nested rename and mo
     expect(await page.evaluate(async () => (await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.readFile({ path: "vault/.obsidian/bookmarks.json", directory: "DATA", encoding: "utf8" })).data)).toBe(source);
     await page.getByRole("button", { name: /^Back$/ }).click();
     await expect(chip("Renamed")).toBeVisible();
-    await chip("Gone").locator("..").getByRole("button", { name: /Remove bookmark/ }).click();
+    // A dead bookmark leaves through its sheet (no cross on Home since 7.12.).
+    await chip("Gone").dispatchEvent("contextmenu");
+    await page.locator(".m-sheet").getByTestId("sheet-bookmark").click();
     await expect(chip("Gone")).toHaveCount(0);
   } finally { sql.close(); }
 });
@@ -61,7 +63,7 @@ test("bookmarks are arranged with the grip at a row's end, and the order is the 
     await expect(page.locator(".m-tabbar")).toBeVisible({ timeout: 20_000 });
     // The navigator shows the bookmarks as a band that scrolls sideways; the
     // one action at its heading opens the list in which they are arranged.
-    const chips = page.locator(".m-chiprow .pv-chip-open");
+    const chips = page.getByTestId("home-bookmark-chip");
     await expect(chips).toHaveText(["Alpha", "Projects", "Beta", "Gamma"]);
     await page.getByTestId("home-bookmarks-open").click();
 

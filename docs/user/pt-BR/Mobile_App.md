@@ -1,6 +1,6 @@
 # O app mobile
 
-Última atualização: 2026-12-06
+Última atualização: 2026-12-07
 
 O Plainva também está disponível como aplicativo para Android e iOS. Ele funciona com os mesmos arquivos Markdown, o mesmo formato **OKF** e o mesmo mecanismo de sincronização do app de desktop — seu vault permanece idêntico nos dois mundos.
 
@@ -236,7 +236,7 @@ Snapshots (histórico de versões), um diário de rascunhos (depois de uma falha
 
 Compartilhe texto, links, imagens ou arquivos com o Plainva a partir de outro app. O Plainva primeiro mantém uma cópia local privada. Abra o Plainva, confira o conteúdo compartilhado, escolha um vault e uma pasta e confirme a importação. Importar depois, fechar o painel, bloquear o vault ou reiniciar o app preserva o conteúdo pendente. Uma importação iniciada mantém o destino original ao tentar novamente. Uma transferência incompleta da origem precisa ser compartilhada novamente; descarte sua entrada pendente quando não precisar mais dela.
 
-Limites por transferência: 10 arquivos, 25 MiB por arquivo, 50 MiB no total e 512 KiB de texto incluindo o assunto. A fila aceita no máximo 20 transferências pendentes e reserva espaço dentro de um orçamento de anexos de 200 MiB. A cópia temporária só é removida após gravar e conferir a nota e os anexos, ou após descartar explicitamente a entrada. Descartar não remove arquivos já importados para o vault. No Android, toque e segure o ícone do app para **Nova nota** e **Hoje**. No desktop, use as ações existentes de colar e importar arquivos.
+Limites por transferência: 10 arquivos, 25 MiB por arquivo, 50 MiB no total e 512 KiB de texto incluindo o assunto. A fila aceita no máximo 20 transferências pendentes e reserva espaço dentro de um orçamento de anexos de 200 MiB. A cópia temporária só é removida após gravar e conferir a nota e os anexos, ou após descartar explicitamente a entrada. Descartar não remove arquivos já importados para o vault. No Android, toque e segure o ícone do app para **Nova nota** e **Nota diária**. No desktop, use as ações existentes de colar e importar arquivos.
 
 ## Pastas, fotos e calendário
 

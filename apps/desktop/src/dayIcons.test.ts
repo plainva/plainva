@@ -1,4 +1,6 @@
-import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { barDef, DAILY_NOTE_ICON, NEW_ITEMS, TODAY_ICON } from "@plainva/ui";
 import { CalendarFold, Sun } from "lucide-react";
@@ -8,12 +10,27 @@ import { readDayIcons, scanDayIcons } from "../../../scripts/guards/dayIcons.mjs
 /**
  * "Today" is the sun, the daily note a calendar leaf with a folded corner (maintainer, 2026-12-07: "Tageseintrag:
  * Variante A bitte"). The reading lives in `scripts/guards/dayIcons.mjs`; the phone's package runs it too
- * (`apps/mobile/src/dayIcons.test.ts`).
+ * (`apps/mobile/src/dayIcons.test.tsx`).
  */
 const ROOT = resolve(__dirname, "../../..");
 const parseSync = await loadParser(ROOT);
 
 describe("the daily note and Today wear two signs", () => {
+  it("holds a daily-note place in a file named for the sun too, and reads no frozen fixture", () => {
+    const root = mkdtempSync(join(tmpdir(), "day-icons-"));
+    try {
+      const at = (rel: string, code: string) => { mkdirSync(join(root, dirname(rel)), { recursive: true }); writeFileSync(join(root, rel), code); };
+      for (const dir of ["apps/desktop/src", "apps/mobile/src", "packages/ui/src"]) mkdirSync(join(root, dir), { recursive: true });
+      at("packages/ui/src/components/ui/DuePicker.tsx", 'import { Sun } from "lucide-react"; const a = { labelKey: "sidebar.newDaily", icon: Sun };');
+      at("apps/desktop/src/services/__fixtures__/old.ts", 'import { Sun } from "lucide-react"; const a = { labelKey: "sidebar.newDaily", icon: Sun };');
+      const scan = scanDayIcons(root, parseSync as never);
+      expect(scan.wrong.map((w) => w.split(":")[0])).toEqual(["packages/ui/src/components/ui/DuePicker.tsx"]);
+      expect(scan.sunUnnamed).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("has one source for each, and they differ", () => {
     expect(TODAY_ICON).toBe(Sun);
     expect(DAILY_NOTE_ICON).toBe(CalendarFold);
@@ -44,12 +61,25 @@ describe("the daily note and Today wear two signs", () => {
       const r = readDayIcons(code, "probe.tsx", parseSync as never);
       return { sun: r.sunImport, places: r.places.length, right: r.places.every((p) => p.names.has("DAILY_NOTE_ICON") && !p.names.has("TODAY_ICON") && !p.names.has("Sun")) };
     };
-    expect(wrong('import { Sun } from "lucide-react"; const a = { id: "daily", icon: Sun };')).toEqual({ sun: true, places: 1, right: false });
+    expect(wrong('import { Sun } from "lucide-react"; const a = { labelKey: "sidebar.newDaily", icon: Sun };')).toEqual({ sun: true, places: 1, right: false });
     expect(wrong('import { Sun as Day } from "lucide-react"; const a = { titleKey: "sidebar.newDaily", icon: Day };')).toEqual({ sun: true, places: 1, right: false });
     expect(wrong('import { TODAY_ICON } from "@plainva/ui"; const a = { labelKey: "sidebar.newDaily", icon: TODAY_ICON };').right).toBe(false);
     expect(wrong('const e = <MenuItem icon={<TODAY_ICON size={1} />}>{t("sidebar.newDaily")}</MenuItem>;').right).toBe(false);
     expect(wrong('const e = <Row icon={<DAILY_NOTE_ICON size={1} />} title={t("journal.dailyCard", { date })} />;')).toEqual({ sun: false, places: 1, right: true });
     expect(wrong('const e = <Row icon={<TODAY_ICON size={1} />} title={t("today.open")} />;').places).toBe(0);
+    // Every way to the sun (review daily-icon-1, follow-up 2).
+    expect(wrong('import * as L from "lucide-react"; const x = L.Sun;').sun, "namespace").toBe(true);
+    expect(wrong('import { icons } from "lucide-react"; const x = icons.Sun;').sun, "the icons map").toBe(true);
+    expect(wrong('import Sun from "lucide-react/dist/esm/icons/sun";').sun, "deep import").toBe(true);
+    expect(wrong('export { Sun } from "lucide-react";').sun, "re-export").toBe(true);
+    expect(wrong('export * from "lucide-react";').sun, "re-export of all").toBe(true);
+    expect(wrong('import * as L from "lucide-react"; const x = L.Moon;').sun).toBe(false);
+    // New daily-note places under other words and keys.
+    expect(wrong('const a = { label: "sidebar.newDaily", icon: TODAY_ICON };')).toEqual({ sun: false, places: 1, right: false });
+    expect(wrong('const e = <Row icon={<TODAY_ICON size={1} />} title={t("mobile.todayDailyCard")} />;')).toEqual({ sun: false, places: 1, right: false });
+    expect(wrong('const e = <MenuItem icon={<TODAY_ICON size={1} />}>{t(NEW_ITEMS.daily.titleKey)}</MenuItem>;')).toEqual({ sun: false, places: 1, right: false });
+    // No false alarm: an id "daily" alone is no daily note (a repetition "daily" with a sign of its own).
+    expect(wrong('const f = [{ id: "daily", label: t("tasks.repeatDaily"), icon: Repeat }];').places, "repetition").toBe(0);
     // The AI's "daily orientation" is no daily note.
     expect(wrong('const s = [{ name: "daily-orientation", key: "daily", icon: CalendarCheck }];').places).toBe(0);
     expect(wrong('const r = { daily: { key: "daily", label: t(NEW_ITEMS.daily.titleKey), icon: <TODAY_ICON size={1} /> } };')).toEqual({ sun: false, places: 1, right: false });

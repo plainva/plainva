@@ -947,6 +947,22 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-10-06",
   },
   {
+    id: "daily-note-sign-in-lists",
+    title: "A note of the daily-notes folder wears the daily note's sign in the lists of recent and saved notes",
+    area: "platform",
+    kind: "gap",
+    desktop: "partial",
+    desktopReason:
+      "The phone draws a note of the daily-notes folder with the daily note's sign (DAILY_NOTE_ICON, the calendar " +
+      "leaf) in Recent, in the home screen's band and in the bookmarks (vaultFileIcon). The desktop draws such a " +
+      "note like any other - the note's own icon or a page - in Recently opened, the bookmarks, the quick switcher " +
+      "and the tabs; its rows have no reading of the daily-notes folder yet. Found in review daily-icon-1 " +
+      "(2026-12-07, follow-up 5) as a state of main; recorded, not closed, by the maintainer's open-items plan " +
+      "since 2026-12-07 (Sammelplan § 3.190 Nr. 5).",
+    mobile: "yes",
+    verified: "2026-12-07",
+  },
+  {
     id: "editor-tabs",
     title: "Tabs: closing one, reopening the last one closed, new notes in a new tab",
     area: "platform",

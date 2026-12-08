@@ -1,6 +1,6 @@
 # L'app mobile
 
-Ultimo aggiornamento: 2026-12-06
+Ultimo aggiornamento: 2026-12-07
 
 Plainva è disponibile anche come app per Android e iOS. Funziona con gli stessi file Markdown, lo stesso formato **OKF** e lo stesso motore di sincronizzazione dell'app desktop — il tuo vault resta identico in entrambi i mondi.
 
@@ -236,7 +236,7 @@ Gli snapshot (cronologia delle versioni), un diario delle bozze (dopo un arresto
 
 Condividi testo, link, immagini o file con Plainva da un’altra app. Plainva conserva prima una copia locale privata. Apri Plainva, controlla i contenuti condivisi, scegli vault e cartella e conferma l’importazione. Rimandare l’importazione, chiudere il pannello, bloccare il vault o riavviare l’app conserva i contenuti in attesa. Un’importazione già iniziata mantiene la destinazione originale quando riprovi. Un trasferimento dalla sorgente incompleto deve essere condiviso di nuovo; elimina la sua voce in attesa quando non serve più.
 
-Limiti per trasferimento: 10 file, 25 MiB per file, 50 MiB complessivi e 512 KiB di testo, oggetto incluso. La coda accetta al massimo 20 trasferimenti in attesa e riserva spazio entro un budget di allegati di 200 MiB. La copia temporanea viene eliminata solo dopo la scrittura e la verifica della nota e degli allegati, oppure dopo aver scartato esplicitamente la voce. Scartare non elimina i file già importati nel vault. Su Android, tieni premuta l’icona dell’app per **Nuova nota** e **Oggi**. Sul desktop usa le azioni esistenti per incollare e importare file.
+Limiti per trasferimento: 10 file, 25 MiB per file, 50 MiB complessivi e 512 KiB di testo, oggetto incluso. La coda accetta al massimo 20 trasferimenti in attesa e riserva spazio entro un budget di allegati di 200 MiB. La copia temporanea viene eliminata solo dopo la scrittura e la verifica della nota e degli allegati, oppure dopo aver scartato esplicitamente la voce. Scartare non elimina i file già importati nel vault. Su Android, tieni premuta l’icona dell’app per **Nuova nota** e **Nota giornaliera**. Sul desktop usa le azioni esistenti per incollare e importare file.
 
 ## Cartelle, foto e calendario
 

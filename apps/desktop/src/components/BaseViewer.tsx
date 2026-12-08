@@ -14,7 +14,7 @@ import { PLAINVA_NAMESPACE_KEY, updateVaultText } from "@plainva/core";
 import { type WorkspaceCommentRecord } from "@plainva/core/workspace";
 import { AreaBoundary, deletePropertyFromConfig, EmptyState, ICON, renamePropertyInConfig, Modal, MenuSurface, MenuItem, MenuLabel, MenuSeparator, SelectionBar, useRowSelection, checkboxSelectionMode, bulkSetProperty, fillMissingProperty, notesMissingProperty, convertDateColumns, convertDateValue, dateInputSwitch, dateSwitchLosesTime, renamePropertyAcrossNotes, removePropertyAcrossNotes, renameRefusedText, notesCarryingProperty, computedFieldKind, isLargeBulkChange, BULK_SETTABLE_INPUTS } from "@plainva/ui";
 import { activeIn, addView as addViewEdit, duplicateView as duplicateViewEdit, moveView as moveViewEdit, patchAllViews, patchView, removeView as removeViewEdit, renameView as renameViewEdit, setViewOrder, setViewSort, setViewSummary, setViewType as setViewTypeEdit, setViewWidth, updateView, withColumn, withDateColumn, type ViewPatch } from "@plainva/ui";
-import { BaseConfigChangeRefusedError, composeLineage, lineageBetween, type ViewLineage, type ViewsChange, buildPropertyCommentCells, errorText, findPropertyCommentThread, parseBaseConfig, propertyAliasResolver, requestCommentJump, serializeBaseConfig, loadBaseConfigText, useStableHandler, writeBaseConfigChange } from "@plainva/ui";
+import { BaseConfigChangeRefusedError, assertBaseConfigPath, composeLineage, lineageBetween, type ViewLineage, type ViewsChange, buildPropertyCommentCells, errorText, findPropertyCommentThread, parseBaseConfig, propertyAliasResolver, requestCommentJump, serializeBaseConfig, loadBaseConfigText, useStableHandler, writeBaseConfigChange } from "@plainva/ui";
 import { buildProposedCells, decideProposedCells, listProposedCells, proposalColumns, proposedBy, proposedCellComments, proposedOutcomeWords, ProposedValuesBar, readTextShape, withProposedValue, type ProposedCell } from "@plainva/ui";
 import { FillPlanBody, FillProgressBanner, inferColumnType, useAiModule, useAiSession, useBaseAi, type FillPlan } from "@plainva/ui";
 import type { FillColumn } from "@plainva/ui/ai";
@@ -1741,7 +1741,11 @@ export function BaseViewer({
       // should. Where a file stands there again, the change goes onto it as
       // it lies there (B20).
       if (await vaultAdapter.exists(activePath)) await writeBaseConfigChange(vaultAdapter, activePath, pendingConfig.shown, pendingConfig.next, { lineage: pendingConfig.lineage });
-      else await vaultAdapter.writeTextFile(activePath, serializeBaseConfig(pendingConfig.next));
+      else {
+        // Never a database config into a file that is not a database (review home-bookmark-chips-1).
+        assertBaseConfigPath(activePath);
+        await vaultAdapter.writeTextFile(activePath, serializeBaseConfig(pendingConfig.next));
+      }
       if (indexer) await applyIndexChanges(indexer, { added: [activePath] }).catch(() => {});
     } catch (e) {
       console.error("[BaseViewer] saving the database back failed", e);

@@ -2298,7 +2298,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
             </RowActionList>
           </SelectionBar>
         ) : (
-          <div style={{ display: "flex", gap: 6, padding: "0 var(--space-2) var(--space-2)", alignItems: "center", flexWrap: "wrap" }} data-testid="mail-filters">
+          <div className="pv-mail-filters" data-testid="mail-filters">
             <Button
               size="sm"
               variant={filterUnread ? "primary" : "ghost"}

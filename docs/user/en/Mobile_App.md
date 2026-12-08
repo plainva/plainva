@@ -1,6 +1,6 @@
 # The mobile app
 
-Last updated: 2026-12-06
+Last updated: 2026-12-07
 
 Plainva is also available as an app for Android and iOS. It works on the same Markdown files, the same **OKF** format and the same sync engine as the desktop app — your vault stays identical in both worlds.
 
@@ -236,7 +236,7 @@ Snapshots (version history), a draft journal (after a crash the note offers your
 
 Share text, links, images or files to Plainva from another app. Plainva first keeps a private local copy. Open Plainva to review **Shared content**, select a vault and folder, then confirm **Import**. **Import later**, closing the sheet, locking the vault or restarting the app keeps the waiting content. An import that has started keeps its original destination when retried. An incomplete source transfer must be shared again; discard its waiting entry when no longer needed.
 
-Limits per transfer: 10 files, 25 MiB per file, 50 MiB in total and 512 KiB of text including the subject. The queue holds at most 20 waiting transfers and reserves space within a 200 MiB attachment budget. Plainva removes its staged copy only after the note and attachments have been written and checked, or after you explicitly discard the entry. Discarding does not remove files already imported into a vault. On Android, long-press the app icon for **New note** and **Today**. On desktop, use the existing paste and file-import actions.
+Limits per transfer: 10 files, 25 MiB per file, 50 MiB in total and 512 KiB of text including the subject. The queue holds at most 20 waiting transfers and reserves space within a 200 MiB attachment budget. Plainva removes its staged copy only after the note and attachments have been written and checked, or after you explicitly discard the entry. Discarding does not remove files already imported into a vault. On Android, long-press the app icon for **New note** and **Daily note**. On desktop, use the existing paste and file-import actions.
 
 ## Folders, photos, and calendar
 

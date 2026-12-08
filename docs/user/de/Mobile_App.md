@@ -1,6 +1,6 @@
 # Die mobile App
 
-Stand: 2026-12-06
+Stand: 2026-12-07
 
 Plainva gibt es auch als App für Android und iOS. Sie arbeitet mit denselben Markdown-Dateien, demselben **OKF**-Format und derselben Sync-Technik wie die Desktop-App — Dein Vault bleibt in beiden Welten identisch.
 
@@ -236,7 +236,7 @@ Die **Unterschiede** öffnen dieselbe Vergleichsfläche wie am Desktop: links di
 
 Teile Text, Links, Bilder oder Dateien aus einer anderen App mit Plainva. Plainva bewahrt zunächst eine private lokale Kopie auf. Öffne Plainva, prüfe **Geteilte Inhalte**, wähle Vault und Ordner und bestätige **Übernehmen**. **Später übernehmen**, Schließen des Blatts, Sperren des Vaults oder ein Neustart erhalten die wartenden Inhalte. Ein begonnener Import behält beim Wiederholen sein ursprüngliches Ziel. Eine unvollständige Quellübertragung muss erneut geteilt werden; verwirf ihren wartenden Eintrag, wenn Du ihn nicht mehr brauchst.
 
-Grenzen je Übergabe: 10 Dateien, 25 MiB je Datei, insgesamt 50 MiB und 512 KiB Text einschließlich Betreff. Die Warteschlange enthält höchstens 20 wartende Übergaben und reserviert Platz innerhalb eines Anhangbudgets von 200 MiB. Plainva entfernt die zwischengespeicherte Kopie erst nach geschriebenen und geprüften Notizen und Anhängen oder nach ausdrücklichem Verwerfen. Verwerfen entfernt keine bereits ins Vault übernommenen Dateien. Auf Android bietet langes Drücken des App-Symbols **Neue Notiz** und **Heute**. Am Desktop stehen die vorhandenen Einfüge- und Dateiimport-Aktionen bereit.
+Grenzen je Übergabe: 10 Dateien, 25 MiB je Datei, insgesamt 50 MiB und 512 KiB Text einschließlich Betreff. Die Warteschlange enthält höchstens 20 wartende Übergaben und reserviert Platz innerhalb eines Anhangbudgets von 200 MiB. Plainva entfernt die zwischengespeicherte Kopie erst nach geschriebenen und geprüften Notizen und Anhängen oder nach ausdrücklichem Verwerfen. Verwerfen entfernt keine bereits ins Vault übernommenen Dateien. Auf Android bietet langes Drücken des App-Symbols **Neue Notiz** und **Tagesnotiz**. Am Desktop stehen die vorhandenen Einfüge- und Dateiimport-Aktionen bereit.
 
 ## Ordner, Fotos und Kalender
 

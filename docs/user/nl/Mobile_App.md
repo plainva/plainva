@@ -1,6 +1,6 @@
 # De mobiele app
 
-Laatst bijgewerkt: 2026-12-06
+Laatst bijgewerkt: 2026-12-07
 
 Plainva is ook beschikbaar als app voor Android en iOS. Ze werkt met dezelfde Markdown-bestanden, hetzelfde **OKF**-formaat en dezelfde synchronisatie-engine als de desktop-app — je kluis blijft in beide werelden identiek.
 
@@ -236,7 +236,7 @@ Snapshots (versiegeschiedenis), een conceptlogboek (na een crash biedt de notiti
 
 Deel tekst, links, afbeeldingen of bestanden met Plainva vanuit een andere app. Plainva bewaart eerst een lokale privékopie. Open Plainva, bekijk de gedeelde inhoud, kies een vault en map en bevestig de import. Later importeren, het venster sluiten, de vault vergrendelen of de app herstarten behoudt de wachtende inhoud. Een begonnen import houdt bij opnieuw proberen de oorspronkelijke bestemming. Een onvolledige bronoverdracht moet opnieuw worden gedeeld; verwijder de wachtende overdracht als die niet meer nodig is.
 
-Limieten per overdracht: 10 bestanden, 25 MiB per bestand, 50 MiB totaal en 512 KiB tekst inclusief onderwerp. De wachtrij bevat maximaal 20 wachtende overdrachten en reserveert ruimte binnen een bijlagenbudget van 200 MiB. De tijdelijke kopie wordt pas verwijderd nadat de notitie en bijlagen zijn geschreven en gecontroleerd, of nadat je de overdracht uitdrukkelijk weggooit. Dit verwijdert geen bestanden die al in de vault zijn geïmporteerd. Houd op Android het app-pictogram ingedrukt voor **Nieuwe notitie** en **Vandaag**. Gebruik op de desktop de bestaande plak- en bestandsimportacties.
+Limieten per overdracht: 10 bestanden, 25 MiB per bestand, 50 MiB totaal en 512 KiB tekst inclusief onderwerp. De wachtrij bevat maximaal 20 wachtende overdrachten en reserveert ruimte binnen een bijlagenbudget van 200 MiB. De tijdelijke kopie wordt pas verwijderd nadat de notitie en bijlagen zijn geschreven en gecontroleerd, of nadat je de overdracht uitdrukkelijk weggooit. Dit verwijdert geen bestanden die al in de vault zijn geïmporteerd. Houd op Android het app-pictogram ingedrukt voor **Nieuwe notitie** en **Dagnotitie**. Gebruik op de desktop de bestaande plak- en bestandsimportacties.
 
 ## Mappen, foto’s en agenda
 

@@ -1,6 +1,6 @@
 # Aplikacja mobilna
 
-Stan na: 2026-12-06
+Stan na: 2026-12-07
 
 Plainva jest też dostępna jako aplikacja na Androida i iOS. Działa na tych samych plikach Markdown, tym samym formacie **OKF** i tym samym mechanizmie synchronizacji co aplikacja desktopowa — Twój sejf pozostaje identyczny w obu światach.
 
@@ -236,7 +236,7 @@ Migawki (historia wersji), dziennik wersji roboczych (po awarii notatka oferuje 
 
 Udostępnij Plainva tekst, linki, obrazy lub pliki z innej aplikacji. Plainva najpierw zachowuje prywatną kopię lokalną. Otwórz Plainva, przejrzyj udostępnioną zawartość, wybierz vault i folder, a następnie potwierdź import. Odłożenie importu, zamknięcie panelu, zablokowanie vaultu lub ponowne uruchomienie aplikacji zachowuje oczekującą zawartość. Ponowna próba rozpoczętego importu zachowuje pierwotne miejsce docelowe. Niepełny transfer ze źródła trzeba udostępnić ponownie; odrzuć jego oczekujący wpis, gdy nie jest już potrzebny.
 
-Limity transferu: 10 plików, 25 MiB na plik, 50 MiB łącznie oraz 512 KiB tekstu wraz z tematem. Kolejka mieści maksymalnie 20 oczekujących transferów i rezerwuje miejsce w budżecie załączników 200 MiB. Kopia tymczasowa jest usuwana dopiero po zapisaniu i sprawdzeniu notatki oraz załączników albo po wyraźnym odrzuceniu wpisu. Odrzucenie nie usuwa plików już zaimportowanych do vaultu. Na Androidzie przytrzymaj ikonę aplikacji, aby wybrać **Nowa notatka** lub **Dzisiaj**. Na komputerze użyj istniejących działań wklejania i importowania plików.
+Limity transferu: 10 plików, 25 MiB na plik, 50 MiB łącznie oraz 512 KiB tekstu wraz z tematem. Kolejka mieści maksymalnie 20 oczekujących transferów i rezerwuje miejsce w budżecie załączników 200 MiB. Kopia tymczasowa jest usuwana dopiero po zapisaniu i sprawdzeniu notatki oraz załączników albo po wyraźnym odrzuceniu wpisu. Odrzucenie nie usuwa plików już zaimportowanych do vaultu. Na Androidzie przytrzymaj ikonę aplikacji, aby wybrać **Nowa notatka** lub **Notatka dzienna**. Na komputerze użyj istniejących działań wklejania i importowania plików.
 
 ## Foldery, zdjęcia i kalendarz
 

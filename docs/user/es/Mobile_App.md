@@ -1,6 +1,6 @@
 # La aplicación móvil
 
-Última actualización: 2026-12-06
+Última actualización: 2026-12-07
 
 Plainva también está disponible como aplicación para Android e iOS. Funciona sobre los mismos archivos Markdown, el mismo formato **OKF** y el mismo motor de sincronización que la aplicación de escritorio — tu bóveda se mantiene idéntica en ambos mundos.
 
@@ -236,7 +236,7 @@ Los snapshots (historial de versiones), un diario de borradores (tras un fallo, 
 
 Comparte texto, enlaces, imágenes o archivos con Plainva desde otra app. Plainva guarda primero una copia local privada. Abre Plainva, revisa el contenido compartido, elige un vault y una carpeta y confirma la importación. Importar más tarde, cerrar la hoja, bloquear el vault o reiniciar la app conserva el contenido pendiente. Al reintentar una importación iniciada se mantiene su destino original. Si la transferencia de origen está incompleta, vuelve a compartirla; descarta su entrada pendiente cuando ya no la necesites.
 
-Límites por transferencia: 10 archivos, 25 MiB por archivo, 50 MiB en total y 512 KiB de texto incluido el asunto. La cola admite hasta 20 transferencias pendientes y reserva espacio dentro de un presupuesto de adjuntos de 200 MiB. La copia temporal solo se elimina tras escribir y comprobar la nota y los adjuntos, o al descartar expresamente la entrada. Descartar no elimina archivos ya importados al vault. En Android, mantén pulsado el icono de la app para **Nueva nota** y **Hoy**. En escritorio, usa las acciones existentes de pegar e importar archivos.
+Límites por transferencia: 10 archivos, 25 MiB por archivo, 50 MiB en total y 512 KiB de texto incluido el asunto. La cola admite hasta 20 transferencias pendientes y reserva espacio dentro de un presupuesto de adjuntos de 200 MiB. La copia temporal solo se elimina tras escribir y comprobar la nota y los adjuntos, o al descartar expresamente la entrada. Descartar no elimina archivos ya importados al vault. En Android, mantén pulsado el icono de la app para **Nueva nota** y **Nota diaria**. En escritorio, usa las acciones existentes de pegar e importar archivos.
 
 ## Carpetas, fotos y calendario
 

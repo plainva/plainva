@@ -70,7 +70,7 @@ export * from "./viewLineage";
  *   a cell, Sammelplan § 3.87); the screen goes on with the file's.
  */
 
-export type BaseConfigRefusal = "viewGone" | "viewUnclear" | "fileChanging";
+export type BaseConfigRefusal = "viewGone" | "viewUnclear" | "fileChanging" | "notADatabase";
 
 /** A change to a view that cannot be found in the file with certainty: nothing was written. */
 export class BaseConfigChangeRefusedError extends Error {
@@ -83,10 +83,31 @@ export class BaseConfigChangeRefusedError extends Error {
         ? `The view "${viewName}" is no longer in this database; it was removed or renamed elsewhere. The database was not changed.`
         : reason === "viewUnclear"
           ? `The view "${viewName}" cannot be told apart from the other views of this database since it was changed elsewhere. The database was not changed.`
-          : "The file of this database is being written elsewhere right now. The database was not changed.",
+          : reason === "notADatabase"
+            ? "This file is not a database (.base), so no database settings are written into it. The file was not changed."
+            : "The file of this database is being written elsewhere right now. The database was not changed.",
     );
     this.name = "BaseConfigChangeRefusedError";
   }
+}
+
+/**
+ * Whether a path may hold a database config: only a `.base` file (review home-bookmark-chips-1, 2026-12-07). A list
+ * that opened a picture, a PDF or a CSV as a database wrote its view settings as YAML over the file; a config is
+ * never written into any other file, whatever screen asks.
+ */
+export function isBaseConfigPath(path: string): boolean {
+  return /\.base$/i.test(path);
+}
+
+/**
+ * The one check every write of a database config passes, in both shells — the change written onto the file
+ * (`writeBaseConfigChange`) and the whole config written where the file is new or gone (the phone's
+ * `saveBaseConfig`, the desktop's "Save here again"). Throws `BaseConfigChangeRefusedError("notADatabase")`:
+ * nothing is written, and the screen says why as it says any refused save.
+ */
+export function assertBaseConfigPath(path: string): void {
+  if (!isBaseConfigPath(path)) throw new BaseConfigChangeRefusedError("notADatabase", "");
 }
 
 /** The text each config was read from or written as: the first, cheapest look whether the file is still that text. */
@@ -725,6 +746,11 @@ function holdsAnything(cfg: unknown): boolean {
  * take the change before for one undone elsewhere.
  */
 export function writeBaseConfigChange(files: TextUpdateFiles, path: string, shown: BaseConfig | null | undefined, next: BaseConfig, options: BaseConfigChangeOptions = {}): Promise<BaseConfigWritten> {
+  try {
+    assertBaseConfigPath(path);
+  } catch (e) {
+    return Promise.reject(e);
+  }
   let byPath = inFlight.get(files);
   if (!byPath) inFlight.set(files, (byPath = new Map()));
   const before = byPath.get(path) ?? Promise.resolve();

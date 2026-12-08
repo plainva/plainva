@@ -1,8 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { copyPhoneNoteLink } from "../services/noteLinkRoute";
 import { CheckSquare, Database, FileText, Folder } from "lucide-react";
-import { AreaBoundary, bookmarkKey, fileRowActions, ICON, isLargeDeletion, pickRowActions, toast, type RowActionSpec } from "@plainva/ui";
+import { AreaBoundary, bookmarkKey, fileRowActions, ICON, isBaseConfigPath, isLargeDeletion, pickRowActions, toast, type RowActionSpec } from "@plainva/ui";
 import { SheetGrip } from "../components/SheetGrip";
 import { FolderPickerSheet } from "../components/FolderPickerSheet";
 import { VersionsPanel } from "../components/VersionsPanel";
@@ -28,9 +28,13 @@ import { reportMoveFailure, vaultOps, type MobileVault } from "../services/vault
  * (`fileRowActions`, Design-Runde E2) that the desktop's context menu reads.
  */
 
-/** What kind of row a vault path is. Anything that is neither a note nor a
- *  database (an attachment) gets the database's verbs: it can be deleted. */
-export type FileRowKind = "note" | "folder" | "base";
+/**
+ * What kind of row a vault path is: a note (`.md`), a database (`.base` and nothing else), a folder, or any other
+ * file (a picture, a PDF, a CSV). Only a `.base` is ever opened as a database (review home-bookmark-chips-1,
+ * 2026-12-07: a CSV opened as one had its view settings written over it); another file opens through the one router
+ * (`openNote` → `routeVaultPath`) and carries a file's verbs: it can be deleted, never configured.
+ */
+export type FileRowKind = "note" | "folder" | "base" | "file";
 
 export interface FileRowSheetTarget {
   path: string;
@@ -39,11 +43,24 @@ export interface FileRowSheetTarget {
   isBase?: boolean;
   /** An attachment (picture, PDF, ...): opened by the list's own handler. */
   attachment?: { isImage: boolean };
+  /** A file that is neither a note nor a database (kind "file"): opened through the router, never as a database. */
+  isFile?: boolean;
+  /**
+   * A bookmark whose target is gone: nothing can be opened or done to it but leaving the list, so the sheet offers
+   * only "Remove bookmark" — otherwise a dead bookmark could not be got rid of where it stands (Home's chips).
+   */
+  missing?: boolean;
 }
 
 export function fileRowKind(path: string, isFolder = false): FileRowKind {
   if (isFolder) return "folder";
-  return /\.md$/i.test(path) ? "note" : "base";
+  if (/\.md$/i.test(path)) return "note";
+  return isBaseConfigPath(path) ? "base" : "file";
+}
+
+/** The kind a sheet target stands for, from its flags. */
+function sheetKind(s: FileRowSheetTarget): FileRowKind {
+  return s.isFolder ? "folder" : s.isBase ? "base" : s.isFile || s.attachment ? "file" : "note";
 }
 
 export function useFileRowSheet({
@@ -79,6 +96,7 @@ export function useFileRowSheet({
     return () => { alive = false; window.removeEventListener("m-bookmarks-changed", read); };
   }, [vault, bump, t]);
   const [sheet, setSheet] = useState<FileRowSheetTarget | null>(null);
+  const downOnBackdrop = useRef(false);
   /**
    * Which overview action the open folder sheet offers — read when it opens,
    * not held for the whole listing: the answer is a file read per folder, and
@@ -101,6 +119,7 @@ export function useFileRowSheet({
   const folderPress = useLongPress<{ path: string; title: string }>((x) =>
     setSheet({ ...x, isFolder: true }),
   );
+  const filePress = useLongPress<{ path: string; title: string }>((x) => setSheet({ ...x, isFile: true }));
   const basePress = useLongPress<{ path: string; title: string }>((x) =>
     setSheet({ ...x, isBase: true }),
   );
@@ -251,8 +270,11 @@ export function useFileRowSheet({
         delete: () => deleteFolder(target),
       });
     }
-    if (kind === "base") {
+    if (kind === "base" || kind === "file") {
+      // A bookmarked database or file leaves the bookmarks the way a note does (Home's chips, 2026-12-07).
+      const baseKey = bookmarkKey({ type: "file", path: target.path });
       return fileRowActions(t, {
+        ...(bookmarked.has(baseKey) ? { bookmarked: true, bookmark: () => bookmarkNote(target) } : {}),
         versionHistory: closeThen(() => setHistory({ path: target.path, title: target.title })),
         copyLink: closeThen(() => void copyPhoneNoteLink(target.path)),
         removeFromList: removeFromList && (() => removeFromList(target)),
@@ -283,13 +305,25 @@ export function useFileRowSheet({
     asSheet(
       kind === "folder"
         ? pickRowActions(rowActionsFor(target, "folder"), ["rename", "delete"])
-        : rowActionsFor(target, kind).filter((a) => a.swipe),
+        // A database's and a file's swipe stays the one action it always was (review home-bookmark-chips-1, F3):
+        // their sheet's "Remove bookmark" is no swipe.
+        : rowActionsFor(target, kind).filter((a) => a.swipe && (kind === "note" || a.id !== "bookmark")),
     );
 
   const sheetLayer: ReactNode = (
     <>
       {sheet && (
-        <div className="m-sheet-backdrop" onClick={() => setSheet(null)}>
+        <div
+          className="m-sheet-backdrop"
+          // Closed by a tap that BEGAN on the backdrop (review home-bookmark-chips-1, F7): the release of the hold that
+          // opened the sheet lands on the backdrop as a click and closed it again at once.
+          onPointerDown={(e) => { downOnBackdrop.current = e.target === e.currentTarget; }}
+          onClick={(e) => {
+            const began = downOnBackdrop.current;
+            downOnBackdrop.current = false;
+            if (began && e.target === e.currentTarget) setSheet(null);
+          }}
+        >
           <div className="pv-sheet m-sheet" onClick={(e) => e.stopPropagation()}>
             <SheetGrip onClose={() => setSheet(null)} />
             <p className="m-sheet-title">{sheet.title}</p>
@@ -297,7 +331,7 @@ export function useFileRowSheet({
                 does rather than what this row does — and because it used to be
                 the gesture itself, with no name anywhere (S22). A list that
                 cannot select several (Recent, Bookmarks) does not offer it. */}
-            {onSelectMany && (
+            {onSelectMany && !sheet.missing && (
               <button
                 className="m-row"
                 data-testid="sheet-select-many"
@@ -311,25 +345,30 @@ export function useFileRowSheet({
                 <span>{t("mobile.selectMany", { defaultValue: "Mehrere auswählen" })}</span>
               </button>
             )}
-            <button
+            {!sheet.missing && <button
               className="m-row"
+              data-testid="sheet-open"
               onClick={() => {
                 const s = sheet;
                 setSheet(null);
-                if (s.attachment) onOpenAttachment?.(s.path, s.attachment.isImage);
-                else if (s.isBase) openBase(s.path);
+                // One way in per kind (review home-bookmark-chips-1, F2): a database through openBase, a folder
+                // as a folder, every other file through the router — never a picture or a CSV as a database.
+                if (s.attachment && onOpenAttachment) onOpenAttachment(s.path, s.attachment.isImage);
+                else if (s.isBase && isBaseConfigPath(s.path)) openBase(s.path);
                 else if (s.isFolder) onOpenFolder(s.path);
                 else onOpenNote(s.path);
               }}
             >
-              {sheet.isBase || sheet.attachment ? <Database size={ICON.head} /> : sheet.isFolder ? <Folder size={ICON.head} /> : <FileText size={ICON.head} />}
+              {sheet.isBase ? <Database size={ICON.head} /> : sheet.isFolder ? <Folder size={ICON.head} /> : <FileText size={ICON.head} />}
               <span>{t("mobile.sheetOpen")}</span>
-            </button>
+            </button>}
             {/* The row's actions, from the ONE list both shells read (Design-
                 Runde E2): the same entries, words and order as the desktop's
                 context menu and the swipe on this row. The delete sits last,
                 behind its hairline, because the list says so. */}
-            {rowActionsFor(sheet, sheet.isFolder ? "folder" : sheet.isBase || sheet.attachment ? "base" : "note", sheetIndex).map((a, i, all) => (
+            {(sheet.missing
+              ? pickRowActions(rowActionsFor(sheet, sheetKind(sheet)), ["bookmark"])
+              : rowActionsFor(sheet, sheetKind(sheet), sheetIndex)).map((a, i, all) => (
               <button
                 key={a.id}
                 className={a.danger ? "m-row m-danger" : "m-row"}
@@ -385,5 +424,7 @@ export function useFileRowSheet({
     setSheet({ path: x.path, title: x.title, attachment: { isImage: x.isImage } }),
   );
 
-  return { sheet, setSheet, press, folderPress, basePress, attachmentPress, rowActionsFor, asSheet, swipeFor, sheetLayer };
+  /** The press a row of this kind holds with. */
+  const pressFor = (kind: FileRowKind) => (kind === "folder" ? folderPress : kind === "base" ? basePress : kind === "file" ? filePress : press);
+  return { sheet, setSheet, press, folderPress, basePress, filePress, attachmentPress, pressFor, rowActionsFor, asSheet, swipeFor, sheetLayer };
 }
