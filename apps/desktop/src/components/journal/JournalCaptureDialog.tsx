@@ -65,6 +65,7 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
    * not be written comes back into the field, in front of anything typed since, so nothing is lost.
    */
   const [writing, setWriting] = useState(0);
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
   const submitReleasing = (written: () => void, notWritten?: () => void) => {
     const text = value;
     if (!text.trim()) return;
@@ -78,7 +79,11 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
       setAsTask(task);
       notWritten?.();
     };
-    void capture({ text, task, date: at ?? undefined })
+    // One after the other, in the order they were typed: two writes side by side could both find the day's note
+    // missing and create it twice, the second over the first entry (finding on the day stream, round 2).
+    const run = chain.current.then(() => capture({ text, task, date: at ?? undefined }));
+    chain.current = run.catch(() => undefined);
+    void run
       .then((saved) => { if (saved) written(); else giveBack(); })
       .catch(giveBack)
       .finally(() => setWriting((n) => n - 1));
@@ -321,7 +326,9 @@ export function JournalCaptureInline({
   // What is typed — text, the chip, a pasted picture, a finished voice memo (both land in the text) — is never lost
   // unasked (c5 review, round 2, S-3; finding 2026-10-22, as the dialog): held for the Today tab, so every change of
   // a pane that stops showing it, closing the window and switching the vault ask first.
-  useDiscardGuard(form.value.trim() !== "" && !handing, () => undefined, undefined, { path: TODAY_TAB_PATH });
+  // An entry whose write is on its way or waits in the line's chain is not saved yet either: closing the tab, the window
+  // or the app asks, as main's field asked while it was locked for the write (review of the day stream, round 2).
+  useDiscardGuard((form.value.trim() !== "" || form.writing) && !handing, () => undefined, undefined, { path: TODAY_TAB_PATH });
 
   const resting = !focusIn && form.value.trim() === "" && !form.asTask && !voiceActive && !placeActive && !form.busy && !form.writing;
   return (

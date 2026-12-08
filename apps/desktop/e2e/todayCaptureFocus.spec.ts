@@ -10,6 +10,17 @@ import { installTodayVault } from './fixtures/todayVault';
 async function openToday(page: Page) {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.addInitScript(installTodayVault);
+  // A disk that takes its time, switched on once Today stands: every check and every write waits 150 ms, so writes that
+  // overlap do overlap here as they do on a real disk (the played file system answers at once).
+  await page.addInitScript(() => {
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown, options: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const invoke = internals.invoke.bind(internals);
+    const slow = new Set(['plugin:fs|exists', 'plugin:fs|write_text_file', 'plugin:fs|write_file', 'write_file_atomic']);
+    internals.invoke = async (cmd, args, options) => {
+      if ((window as unknown as { __slowDisk?: boolean }).__slowDisk && slow.has(cmd)) await new Promise((r) => setTimeout(r, 150));
+      return invoke(cmd, args, options);
+    };
+  });
   await page.goto('/');
   await expect(page.getByTestId('file-tree').getByText('Ideas', { exact: true })).toBeVisible({ timeout: 20000 });
   await page.getByTestId('ribbon-today').click();
@@ -40,3 +51,27 @@ test('two entries one after the other, minutes after Today was opened: both land
   expect(order.indexOf('NOW')).toBeGreaterThan(order.findIndex((t) => t.includes('Zweiter')));
 });
 
+
+for (const day of [{ name: 'without its daily note', key: '2026-11-12', file: '/test-vault/Journal/2026-11-12.md', next: true }, { name: 'with its daily note', key: '2026-11-11', file: '/test-vault/Journal/2026-11-11.md', next: false }]) {
+  for (const count of [2, 5]) {
+    test(`${count} entries typed one right after the other on a day ${day.name}: each lands once, in the order typed, the note made once (review of the day stream, round 2)`, async ({ page }) => {
+      const view = await openToday(page);
+      if (day.next) await view.getByTestId('today-next').click();
+      await expect(view).toHaveAttribute('data-day', day.key);
+      await page.evaluate(() => { (window as unknown as { __slowDisk?: boolean }).__slowDisk = true; });
+      const field = view.getByTestId('today-capture-input');
+      await field.focus();
+      const texts = Array.from({ length: count }, (_, n) => `Eintrag Nummer ${n + 1} vom Tag`);
+      for (const text of texts) {
+        await page.keyboard.type(text);
+        await page.keyboard.press('Enter');
+      }
+      const lines = new RegExp(texts.map((t) => `- \\d\\d:\\d\\d ${t}\\n`).join(''));
+      await expect.poll(() => fileOf(page, day.file), { timeout: 15000 }).toMatch(lines);
+      const file = (await fileOf(page, day.file)) as string;
+      for (const text of texts) expect(file.split(text).length - 1, text).toBe(1);
+      // The note was made once: its journal heading stands once.
+      expect(file.split('## Journal').length - 1).toBe(1);
+    });
+  }
+}

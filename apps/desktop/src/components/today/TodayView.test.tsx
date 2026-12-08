@@ -46,6 +46,8 @@ const state = vi.hoisted(() => ({
   edited: [] as Array<{ path: string; title: string; editedAt: number }>,
   files: new Map<string, string>(),
   captured: [] as Array<{ text: string; task: boolean; date?: Date }>,
+  captureHold: null as Promise<void> | null,
+  captureFails: false,
   deleted: [] as string[][],
   taskDatabase: null as string | null,
   dbRows: [] as Array<Record<string, unknown>>,
@@ -114,7 +116,9 @@ vi.mock("../../hooks/useJournal", () => ({
   journalFailureKey: () => "journal.failed",
   useJournalCapture: () => async (input: { text: string; task: boolean; date?: Date }) => {
     state.captured.push(input);
-    return { path: "x", entry: {} };
+    // A write can be held on its way (`captureHold`) and can fail (`captureFails`: nothing was written).
+    if (state.captureHold) await state.captureHold;
+    return state.captureFails ? null : { path: "x", entry: {} };
   },
 }));
 vi.mock("../../hooks/useCheckboxReminders", () => ({ useCheckboxReminders: () => null }));
@@ -129,6 +133,8 @@ const mounted: Array<{ root: Root; host: HTMLDivElement }> = [];
 beforeEach(() => {
   vaultRef.current = makeVault("one");
   state.captured = [];
+  state.captureHold = null;
+  state.captureFails = false;
   state.deleted = [];
   state.toggled = [];
   state.editsAsked = [];
@@ -411,6 +417,64 @@ describe("typed text never goes unasked (c5 review, round 2, S-3)", () => {
     const id = input.getAttribute("aria-describedby");
     expect(id).toBeTruthy();
     expect(document.getElementById(id!)?.textContent?.trim()).toBeTruthy();
+  });
+});
+
+describe("the capture line while a write is on its way (review of the day stream, round 2)", () => {
+  const gate = () => {
+    let open!: () => void;
+    state.captureHold = new Promise<void>((resolve) => { open = resolve; });
+    return () => act(async () => { open(); await new Promise((r) => setTimeout(r, 0)); });
+  };
+
+  it("writes entries one after the other, in the order they were typed", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    for (const text of ["Eins", "Zwei", "Drei"]) {
+      await type(input, text);
+      await enter(input);
+    }
+    // The first is on its way; the others wait in the line's chain and have not started.
+    expect(state.captured.map((c) => c.text)).toEqual(["Eins"]);
+    expect(input.value).toBe("");
+    await release();
+    await settle();
+    expect(state.captured.map((c) => c.text)).toEqual(["Eins", "Zwei", "Drei"]);
+  });
+
+  it("holds the tab while a write is on its way or waits in the chain, and lets go once all are written", async () => {
+    fullDay();
+    const { holdsWorkAt } = await import("../../services/windowCloseGuard");
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Unterwegs");
+    await enter(input);
+    // The field is empty, the entry not yet written: closing the tab, the window or the app asks (as main's locked field).
+    expect(input.value).toBe("");
+    expect(holdsWorkAt(["plainva://today"])).toBe(true);
+    await release();
+    await settle();
+    expect(holdsWorkAt(["plainva://today"])).toBe(false);
+  });
+
+  it("gives a text that could not be written back in front of what was typed since — nothing is lost (a deliberate choice)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    state.captureFails = true;
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Alt");
+    await enter(input);
+    await type(input, "Neu");
+    await release();
+    await settle();
+    expect(input.value).toBe("Alt\nNeu");
   });
 });
 
