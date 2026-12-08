@@ -32,18 +32,23 @@ export interface PointerHeld {
  * then moves with a button pressed is held again (review of
  * fix-118-nachzug-3, point 1).
  *
- * While a pointer is held, a scroll anywhere on the page counts as a sign of
- * life (review of fix-118-nachzug-4, point 1): a mouse kept still at the edge
- * sends no event, but the engine scrolls the note on under it, and that
- * scrolling must stand alone. It cannot keep a pointer held for ever: an
- * engine scrolls at the edge only while a button is down, a fling slows to a
- * stop, and the note's own catching up never runs while a pointer is held.
+ * While a mouse or a pen is held, a scroll of the element that holds the
+ * selection counts as a sign of life (review of fix-118-nachzug-4, point 1):
+ * a mouse kept still at the edge sends no event, but the engine scrolls the
+ * note on under it, and that scrolling must stand alone. Only for those: a
+ * finger cannot lie still at the edge while the engine scrolls, so while only
+ * fingers are held, nothing changes against nachzug-4 (review of
+ * fix-118-nachzug-5, point 1: a fling or another element scrolling on its own
+ * kept a finger whose lift was lost held for seconds). A pointer whose type is
+ * empty or unknown falls with the mouse and the pen, here as for a move with
+ * no button. A scroll keeps a pointer held only as long as the selection's
+ * own element scrolls, and never brings back one the silence let go.
  *
  * A gesture, not a surface: it listens at the document for every press and
  * never closes anything (interactionGrammar.test.ts names it).
  */
 export function usePointerHeld(): PointerHeld {
-  const state = useRef({ down: new Set<number>(), silenced: new Set<number>(), timer: 0, waiting: new Set<() => void>() });
+  const state = useRef({ down: new Map<number, string>(), silenced: new Set<number>(), timer: 0, waiting: new Set<() => void>() });
   useEffect(() => {
     const s = state.current;
     const settle = () => {
@@ -59,7 +64,7 @@ export function usePointerHeld(): PointerHeld {
     };
     // Silent too long: let go, but kept in mind, should it move on pressed.
     const silent = () => {
-      for (const id of s.down) s.silenced.add(id);
+      for (const id of s.down.keys()) s.silenced.add(id);
       s.down.clear();
       settle();
     };
@@ -74,7 +79,7 @@ export function usePointerHeld(): PointerHeld {
     };
     const down = (e: PointerEvent) => {
       s.silenced.delete(e.pointerId);
-      s.down.add(e.pointerId);
+      s.down.set(e.pointerId, e.pointerType);
       arm();
     };
     // Only a pointer that is down counts: WebKit sends a mouse move without
@@ -86,7 +91,7 @@ export function usePointerHeld(): PointerHeld {
         else arm();
       } else if (s.silenced.has(e.pointerId) && e.buttons !== 0) {
         s.silenced.delete(e.pointerId);
-        s.down.add(e.pointerId);
+        s.down.set(e.pointerId, e.pointerType);
         arm();
       }
     };
@@ -94,7 +99,13 @@ export function usePointerHeld(): PointerHeld {
     // A finger still on the screen keeps its pointer; the last one off ends all.
     const touchEnd = (e: Event) => { if (((e as TouchEvent).touches?.length ?? 0) === 0) releaseAll(); };
     const hidden = () => { if (document.visibilityState === "hidden") releaseAll(); };
-    const scrolled = () => { if (s.down.size > 0) arm(); };
+    // Only a mouse or a pen held, and only the element that holds the selection.
+    const scrolled = (e: Event) => {
+      if (![...s.down.values()].some((type) => type !== "touch")) return;
+      const at = window.getSelection()?.focusNode;
+      if (!at || !(e.target instanceof Node) || !e.target.contains(at)) return;
+      arm();
+    };
     // Written out one by one, so the interaction guard sees every press.
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("pointermove", move, true);

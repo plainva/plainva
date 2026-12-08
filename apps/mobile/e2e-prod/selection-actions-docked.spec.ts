@@ -542,17 +542,72 @@ test("reading: while a still mouse holds the selection at the edge, the engine's
   await expectEndAbove(page, 4500);
 });
 
-test("reading: a press the system took over, with a scroll after it, is still let go once the scrolling stops", async ({ page }) => {
-  await open(page);
-  await lineAtBottom(page, "Wort12", 30);
-  await press(page, "touch");
-  await selectSpan(page, "Wort12", "Wort12");
-  // A fling slowing down after the lost lift: two seconds of scrolling, then rest.
-  const scroller = page.locator(".m-editor .cm-scroller");
-  for (let k = 0; k < 10; k++) { await scroller.evaluate((el, k) => { el.scrollTop += 10 - k; }, k); await page.waitForTimeout(200); }
+/** Milliseconds from the page's `since` until the selection's end stands above the bar (polled in the page), or null after 8 s. */
+const msUntilAbove = (page: Page, since: number) => page.evaluate((since) => new Promise<number | null>((resolve) => {
+  const check = () => {
+    const sel = window.getSelection()!;
+    const rects = sel.rangeCount ? sel.getRangeAt(0).getClientRects() : null;
+    const end = rects && rects.length ? rects[rects.length - 1] : null;
+    const bar = document.querySelector('[data-testid="read-selection-bar"]')?.getBoundingClientRect();
+    if (end && bar && end.top > 0 && end.bottom <= bar.top) return resolve(Math.round(performance.now() - since));
+    if (performance.now() - since > 8000) return resolve(null);
+    requestAnimationFrame(check);
+  };
+  check();
+}), since);
+const pageNow = (page: Page) => page.evaluate(() => performance.now());
+
+/**
+ * A press whose lift was lost (no pointerup, no touchend), the selection's end
+ * under the bar, and something scrolling after it: a finger is let go by the
+ * silence as before (review of nachzug-5, point 1), measured from the last
+ * pointer event. A mouse is too when what scrolls is not the note.
+ */
+for (const c of [
+  { name: "a finger, then a fling of the note", pointerType: "touch" as const, foreign: false },
+  { name: "a finger, beside another element scrolling on its own", pointerType: "touch" as const, foreign: true },
+  { name: "a mouse, beside another element scrolling on its own", pointerType: "mouse" as const, foreign: true },
+]) {
+  test(`reading: a lost lift, ${c.name}: let go by the silence`, async ({ page }) => {
+    await open(page);
+    await lineAtBottom(page, "Wort12", 30);
+    await press(page, c.pointerType);
+    await selectSpan(page, "Wort12", "Wort12");
+    if (c.foreign) {
+      await page.evaluate(() => {
+        const box = document.createElement("div");
+        box.id = "zz-roller";
+        box.style.cssText = "position:fixed;top:0;left:0;width:40px;height:40px;overflow:auto";
+        box.innerHTML = '<div style="height:100000px"></div>';
+        document.body.appendChild(box);
+        window.setInterval(() => { box.scrollTop += 5; }, 50);
+      });
+    }
+    await press(page, c.pointerType);
+    const since = await pageNow(page);
+    if (!c.foreign) {
+      // A fling slowing down over two seconds; the engine's selection follows to the line under the bar.
+      const scroller = page.locator(".m-editor .cm-scroller");
+      for (let k = 0; k < 10; k++) {
+        await scroller.evaluate((el, k) => { el.scrollTop += 10 - k; }, k);
+        const word = await wordUnderBar(page);
+        if (word) await extendEndTo(page, word);
+        await page.waitForTimeout(200);
+      }
+    }
+    const ms = await msUntilAbove(page, since);
+    expect(ms, "the end stands above the bar").not.toBeNull();
+    expect(ms!, "within the silence and a frame, as on main").toBeLessThanOrEqual(3500);
+  });
+}
+
+test("reading: a scroll of the note never brings back a mouse the silence let go (S2)", async ({ page }) => {
+  await silencedMouse(page);
+  await page.locator(".m-editor .cm-scroller").evaluate((el) => { el.scrollTop += 15; });
   const word = await wordUnderBar(page);
-  if (word) await extendEndTo(page, word);
-  await expectEndAbove(page, 4500);
+  expect(word, "a line under the bar").not.toBeNull();
+  await extendEndTo(page, word!);
+  await expectEndAbove(page, 1500);
 });
 
 /** Scrolls the note so that the top of the line with `word` stands `above` px above the bottom of the window. */
