@@ -346,8 +346,10 @@ jobs:
     needs: note-budget-inputs
     if: needs.note-budget-inputs.outputs.changed == 'true' && !inputs.least_heap
     runs-on: ubuntu-latest
-    # The desktop reads notes four times the phone's under 512 MB: one form there can take half an hour.
-    timeout-minutes: 120
+    # The desktop reads notes four times the phone's under 512 MB: one form there can take half an hour. Node 22 marks
+    # without increments (`measureFlags`): tablecols20 alone took 88 minutes of 120 (run 47936564972), and a runner 1.4
+    # times slower ran a group past them (run 47894053724).
+    timeout-minutes: 180
     strategy:
       # At most six jobs at once: a measuring run holds no more of the organisation's runners than that, beside
       # the other strands' CI (coordination, 2026-12-07: the check's 37 jobs took 13 of some 20 runners).

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FINE_STEP_MB, growsWithNote, jitterKb, judgedSides, leastNear, leastOnLadder, NOISE_MB, PLANT_MB, SEEDS } from "../scripts/perf/heapSides.ts";
-import { CHECKED_ALONE, checkGroups, verdictLines, verdictOf } from "../scripts/perf/noteBudgetVerdict.ts";
+import { CHECKED_ALONE, checkGroups, detectionLimit, verdictLines, verdictOf } from "../scripts/perf/noteBudgetVerdict.ts";
 import { readFileSync } from "node:fs";
 
 /**
@@ -108,6 +108,24 @@ describe("the verdict over Node versions", () => {
     expect(verdict.unchecked["24"]).toEqual(["phone callouts index (plant not measured)"]);
     expect(verdict.green).toBe(true);
     expect(verdictLines(verdict, null)).toContain("unchecked on Node 22: 1 — phone prose index (plant +-8)");
+  });
+
+  it("names a form main does not read at its threshold apart from the unchecked, and the least excess each seen form shows", () => {
+    expect.hasAssertions();
+    // Review of L14, round nine: links, embeds and three table forms stood as blind on both versions; `main` reads
+    // none of them at the threshold under the shell's heap (least heap 0), and the plant beside it reads them neither.
+    const fails = (node: string) => ({ ...result(node, "links", Number.NEGATIVE_INFINITY, 0), app: 102, main: 0 });
+    const seen = (node: string, plantMore: number) => ({ ...result(node, "prose", 0, plantMore), app: 60, main: 60 });
+    const verdict = verdictOf([fails("22"), fails("24"), seen("22", 8), seen("24", 4)]);
+    expect(verdict.mainFails["22"]).toEqual(["phone links index (the app 102 MB)"]);
+    expect(verdict.unchecked["22"]).toEqual([]);
+    expect(verdict.unchecked["24"]).toEqual(["phone prose index (plant +4)"]);
+    expect(verdict.limits).toEqual([]);
+    // Seen on both: the plant at +8 and +6 — red from an excess the larger of what each version needs.
+    const both = verdictOf([seen("22", 8), seen("24", 6)]);
+    expect(both.limits).toEqual([`phone prose index: from about ${Math.max(detectionLimit(8), detectionLimit(6))} MB`]);
+    expect(detectionLimit(8)).toBe(NOISE_MB + 2);
+    expect(verdictLines(verdict, null)).toContain("main does not read at the threshold on Node 22: 1 — phone links index (the app 102 MB)");
   });
 
   it("is not green where a form was not read on one of the versions", () => {

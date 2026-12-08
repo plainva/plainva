@@ -25,7 +25,7 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { NOISE_MB } from "./heapSides.ts";
+import { FINE_STEP_MB, NOISE_MB, PLANT_MB } from "./heapSides.ts";
 
 /** One reader of one form at its threshold, on one Node version. */
 export interface FormResult {
@@ -39,6 +39,9 @@ export interface FormResult {
   plantMore: number | null;
   /** The probe in the app's place, if any (a probe's run judges the probe). */
   probe?: string | null;
+  /** The least heaps by the median (0: not read under the shell's heap at all); absent in results of before 2026-12-08. */
+  app?: number;
+  main?: number;
 }
 
 export interface Verdict {
@@ -46,6 +49,18 @@ export interface Verdict {
   yellow: string[];
   /** Per Node version, the forms (`form parse`) at which the plant was not seen. */
   unchecked: Record<string, string[]>;
+  /**
+   * Per Node version, the forms `main` does not read at their threshold under the shell's heap at all: there is
+   * nothing to compare with, the app reads them (with the MB named). Not unchecked — the plant beside `main` is not
+   * read either — and no excess can stand there (review of L14, round nine: links, embeds and three table forms were
+   * named blind on both versions; `main` fails there).
+   */
+  mainFails: Record<string, string[]>;
+  /**
+   * Per form seen on both versions, the least excess that could have turned it red: an excess shows in the
+   * comparison as the plant does, `PLANT_MB` as `plantMore`, and red is over `NOISE_MB` on both versions.
+   */
+  limits: string[];
   /** Versions every form should have been read on and were not. */
   missing: string[];
   green: boolean;
@@ -67,18 +82,41 @@ export function verdictOf(results: readonly FormResult[], versions: readonly str
   const yellow: string[] = [];
   const missing = new Set<string>();
   const unchecked: Record<string, string[]> = Object.fromEntries(versions.map((version) => [version, [] as string[]]));
+  const mainFails: Record<string, string[]> = Object.fromEntries(versions.map((version) => [version, [] as string[]]));
+  const limits: string[] = [];
   for (const [name, at] of [...byKey].sort(([a], [b]) => a.localeCompare(b))) {
     for (const version of versions) if (!at.has(version)) missing.add(`${name} on Node ${version}`);
     const over = versions.filter((version) => (at.get(version)?.more ?? 0) > NOISE_MB);
     const numbers = versions.map((version) => `Node ${version}: ${at.has(version) ? `+${at.get(version)!.more}` : "not read"}`).join(", ");
     if (over.length === versions.length) red.push(`${name} needs more than main and ${NOISE_MB} MB on every Node version (${numbers})`);
     else if (over.length > 0) yellow.push(`${name} only on Node ${over.join(", ")} (${numbers})`);
+    const seen: number[] = [];
     for (const version of versions) {
       const result = at.get(version);
-      if (result && !result.probe && (result.plantMore === null || result.plantMore <= NOISE_MB)) unchecked[version].push(`${name}${result.plantMore === null ? " (plant not measured)" : ` (plant +${result.plantMore})`}`);
+      if (!result || result.probe) continue;
+      if (result.main === 0) {
+        mainFails[version].push(`${name} (the app ${result.app ? `${result.app} MB` : "not read either"})`);
+        continue;
+      }
+      // A plant `main` no longer reads under the shell's heap at all (+Infinity) is seen: an excess of its size fails.
+      if (result.plantMore === null || result.plantMore <= NOISE_MB || Number.isNaN(result.plantMore)) {
+        unchecked[version].push(`${name}${result.plantMore === null ? " (plant not measured)" : ` (plant +${result.plantMore})`}`);
+        continue;
+      }
+      seen.push(detectionLimit(result.plantMore));
     }
+    if (seen.length === versions.length) limits.push(`${name}: from about ${Math.max(...seen)} MB`);
   }
-  return { red, yellow, unchecked, missing: [...missing], green: red.length === 0 && missing.size === 0 };
+  return { red, yellow, unchecked, mainFails, limits, missing: [...missing], green: red.length === 0 && missing.size === 0 };
+}
+
+/**
+ * The least excess the comparison turns red at a form where the plant (`PLANT_MB`) shows as `plantMore`: it shows in
+ * the same proportion, on the ladder's steps, and red is the first step over `NOISE_MB`.
+ */
+export function detectionLimit(plantMore: number): number {
+  if (plantMore === Number.POSITIVE_INFINITY) return PLANT_MB();
+  return Math.ceil(((NOISE_MB + FINE_STEP_MB) * PLANT_MB()) / plantMore);
 }
 
 /**
@@ -112,6 +150,10 @@ export function verdictLines(verdict: Verdict, probe: string | null): string[] {
   for (const [version, forms] of Object.entries(verdict.unchecked)) {
     lines.push(`unchecked on Node ${version}: ${forms.length}${forms.length ? ` — ${forms.join("; ")}` : ""}`);
   }
+  for (const [version, forms] of Object.entries(verdict.mainFails)) {
+    if (forms.length) lines.push(`main does not read at the threshold on Node ${version}: ${forms.length} — ${forms.join("; ")}`);
+  }
+  if (verdict.limits.length) lines.push(`seen on every version, red from an excess of: ${verdict.limits.join("; ")}`);
   lines.push(probe ? (verdict.red.length > 0 ? "verdict: the probe is seen" : "verdict: FAILED, the probe is not seen") : verdict.green ? "verdict: green" : "verdict: FAILED");
   return lines;
 }

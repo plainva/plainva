@@ -616,7 +616,7 @@ function check(args: string[]): boolean {
         const seeds = (c: typeof sides) => `app ${c.app.join(",")}, main ${c.main.join(",")}`;
         needs.push(`${parse} ${sides.appMedian}/${sides.mainMedian} (more ${sides.more}), at half ${atHalf.appMedian}/${atHalf.mainMedian} (more ${atHalf.more})` + (atDouble ? `, at double ${atDouble.appMedian}/${atDouble.mainMedian} (more ${atDouble.more}) [half ${seeds(atHalf)}; it ${seeds(sides)}; double ${seeds(atDouble)}]` : ""));
         if (sides.plant) needs.push(`${parse} plant ${sides.plant.appMedian}/${sides.plant.mainMedian} (more ${sides.plant.more}${sides.plant.noMore ? ", NOT SEEN: unchecked" : ""}) [plant ${sides.plant.app.join(",")}]`);
-        results.push({ node, shell: name, form, parse, more: sides.more, plantMore: sides.plant ? sides.plant.more : null, probe });
+        results.push({ node, shell: name, form, parse, more: sides.more, plantMore: sides.plant ? sides.plant.more : null, probe, app: sides.appMedian, main: sides.mainMedian });
         if (!sides.noMore) more.push(`${parse} needs ${sides.appMedian} MB, main ${sides.mainMedian} and ${NOISE_MB} (app ${sides.app.join(",")}, main ${sides.main.join(",")}; at half more ${atHalf.more})`);
       }
     }

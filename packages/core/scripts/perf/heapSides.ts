@@ -69,7 +69,11 @@ export function measureFlags(seed: number): string[] {
   // marks incrementally in no steps, and a reading's least heap there follows when its marking begins
   // (`noteBudgetVerdict.ts`).
   const extra = (process.env.HEAP_V8_FLAGS ?? "").split(/\s+/).filter((flag) => /^--[a-z0-9-]+(=[\w.-]+)?$/.test(flag));
-  return ["--predictable", `--min-semi-space-size=${SEMI_SPACE_MB}`, `--max-semi-space-size=${SEMI_SPACE_MB}`, `--random-seed=${seed}`, `--hash-seed=${seed}`, ...extra];
+  // On Node 22 every reading marks without increments: there the plant held from the start began the marking earlier
+  // and lowered the least heap, and an excess of its size could not be seen at prose, escapes, emails and callouts
+  // (run 47765027621); without increments it shows 8 to 10 MB, as on Node 24 (run 47778266857). Both sides alike.
+  const node22 = process.versions.node.split(".")[0] === "22" && !extra.includes("--no-incremental-marking") ? ["--no-incremental-marking"] : [];
+  return ["--predictable", `--min-semi-space-size=${SEMI_SPACE_MB}`, `--max-semi-space-size=${SEMI_SPACE_MB}`, `--random-seed=${seed}`, `--hash-seed=${seed}`, ...node22, ...extra];
 }
 
 /**
