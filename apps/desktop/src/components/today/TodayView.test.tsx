@@ -494,6 +494,48 @@ describe("the capture line while a write is on its way (review of the day stream
     expect(state.captured.map((c) => c.text)).toEqual(["Eins", "Zwei"]);
   });
 
+  it("joins the way out for each entry while it is on its way, and leaves it once written or failed (follow-up review 2, F3)", async () => {
+    fullDay();
+    const { BEFORE_LEAVING_EVENT } = await import("../../services/beforeLeaving");
+    let joined = 0;
+    const add = window.addEventListener.bind(window);
+    const remove = window.removeEventListener.bind(window);
+    const added = vi.spyOn(window, "addEventListener").mockImplementation((type: string, ...rest: unknown[]) => {
+      if (type === BEFORE_LEAVING_EVENT) joined++;
+      return (add as (...a: unknown[]) => void)(type, ...rest);
+    });
+    const removed = vi.spyOn(window, "removeEventListener").mockImplementation((type: string, ...rest: unknown[]) => {
+      if (type === BEFORE_LEAVING_EVENT) joined--;
+      return (remove as (...a: unknown[]) => void)(type, ...rest);
+    });
+    try {
+      const { host } = await mount();
+      const before = joined;
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      // Written: joined while on its way, gone after.
+      let release = gate();
+      await type(input, "Eins");
+      await enter(input);
+      expect(joined).toBe(before + 1);
+      await release();
+      await settle();
+      expect(joined).toBe(before);
+      // Failed: the same.
+      release = gate();
+      state.captureFails = true;
+      await type(input, "Zwei");
+      await enter(input);
+      expect(joined).toBe(before + 1);
+      await release();
+      await settle();
+      expect(joined).toBe(before);
+    } finally {
+      added.mockRestore();
+      removed.mockRestore();
+    }
+  });
+
   it("keeps the field enabled and focused while it writes, so the next entry can be typed at once (review, round 2, M25)", async () => {
     fullDay();
     const { host } = await mount();
