@@ -8019,7 +8019,7 @@
     "a11yRow": "{{time}}、{{kind}}：{{title}}",
     "kindEvent": "予定",
     "kindTask": "タスク",
-    "leaveWaiting_other": "入力欄のテキストは保存されません。保存中の {{count}} 件のエントリはデイリーノートに入ります。",
+    "leaveWaiting_other": "入力欄のテキストは保存されません。保存中の {{count}} 件のエントリには影響しません。",
     "kindJournal": "ジャーナルエントリ",
     "a11yPast": "終了",
     "a11yRunning": "進行中",

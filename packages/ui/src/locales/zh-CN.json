@@ -8019,7 +8019,7 @@
     "a11yRow": "{{time}}，{{kind}}：{{title}}",
     "kindEvent": "事件",
     "kindTask": "任务",
-    "leaveWaiting_other": "输入框中的文字不会被保存。正在保存的 {{count}} 个条目仍会写入日记。",
+    "leaveWaiting_other": "输入框中的文字不会被保存。正在保存的 {{count}} 个条目不受影响。",
     "kindJournal": "日志条目",
     "a11yPast": "已过",
     "a11yRunning": "进行中",
