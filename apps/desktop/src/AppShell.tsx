@@ -2082,7 +2082,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
                             hints={[
                               { keys: [modKey, "O"], label: t("editor.openFile", { defaultValue: "Datei öffnen" }) },
                               { keys: [modKey, "N"], label: t("common.newNote", { defaultValue: "Neue Notiz" }) },
-                              { keys: [modKey, "Shift", "D"], label: t("sidebar.newDaily", { defaultValue: "Tageseintrag" }) },
+                              { keys: [modKey, "Shift", "D"], label: t("sidebar.newDaily", { defaultValue: "Tagesnotiz" }) },
                             ]}
                           />
                         </span>
