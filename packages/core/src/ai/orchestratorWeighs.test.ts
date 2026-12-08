@@ -669,6 +669,24 @@ describe("the next question in a conversation over its window (strand ai-window-
     expect(sent[0]).not.toContain("y".repeat(9000));
   });
 
+  it("at a limit, leaves out an earlier turn's result before one the run read itself", async () => {
+    // An earlier turn read 15 000 characters; this one reads 15 000 more and meets its call limit.
+    const first = await run(played([[{ name: "search_vault", args: { query: "15000" } }]], []), sized, 24);
+    expect(first.stop).toEqual({ kind: "answered" });
+    const sent: string[] = [];
+    const result = await again(next(first.conversation), played([[{ name: "search_vault", args: { query: "15001" } }, { name: "search_vault", args: { query: "1" } }]], sent), { window: 8_192, maxToolCalls: 1 });
+    expect(result.stop).toMatchObject({ kind: "limit", which: "maxToolCalls", window: { window: 8_192 } });
+    // The earlier result gave way; what the run read itself went out, and is no unseen result.
+    expect(sent.at(-1)).toContain("y".repeat(15001));
+    expect(sent.at(-1)!.split("Left out: this result no longer fits").length - 1).toBe(1);
+    expect(sent.at(-1)!.length / 3.2).toBeLessThan(8_192);
+    expect(results(result.conversation).map((p) => [p.content.length, p.leftOut])).toEqual([
+      [15000, undefined],
+      [15001, undefined],
+      [expect.any(Number), undefined],
+    ]);
+  });
+
   it("says nothing where the next question fits as it is", async () => {
     const first = await run(played([[{ name: "search_vault", args: { query: "2000" } }]], []), sized, 24, { window: 8_192 });
     expect(first.stop).toEqual({ kind: "answered" });
