@@ -89,57 +89,64 @@ test("Today on the phone: the daily note on top, the day as one stream, what has
   }
 });
 
-test("a task's date chip grows into the free space around it for a finger, and takes nothing from the title, the box or the next row (follow-up review, N1)", async ({ page, context }) => {
-  test.setTimeout(120_000);
-  const sql = await installSqlBridge(context);
-  try {
-    await start(page, context, sql, [["Journal/2026-09-20.md", DAILY], ["Haushalt.md", HOUSEHOLD]]);
-    await page.locator(".m-tabbar .m-tab", { hasText: "Today" }).click();
-    const chips = page.getByTestId("today-task-due");
-    // The chip in the stream (noon) and the two under "No set time".
-    await expect(chips).toHaveCount(3, { timeout: 20_000 });
-    const report = await chips.evaluateAll((els) => els.map((chip) => {
-      const box = chip.getBoundingClientRect();
-      const x = box.left + box.width / 2;
-      const owner = (y: number) => {
-        const hit = document.elementFromPoint(x, y);
-        return hit !== null && (hit === chip || chip.contains(hit));
-      };
-      // How far up and down from its middle a finger still hits the chip.
-      const mid = box.top + box.height / 2;
-      let up = 0;
-      while (up < 40 && owner(mid - up - 1)) up++;
-      let down = 0;
-      while (down < 40 && owner(mid + down + 1)) down++;
-      const row = chip.closest("li, .pv-grouprow")!;
-      const title = row.querySelector(".pv-daystream-title, .pv-grouprow-title")!.getBoundingClientRect();
-      const box2 = row.querySelector("[data-testid='today-task-toggle'], .pv-taskcheck, button[role='checkbox']")?.getBoundingClientRect() ?? null;
-      const next = (row.nextElementSibling as HTMLElement | null)?.getBoundingClientRect() ?? null;
-      // The title's lowest line, the box's middle and the next row's top edge, straight above or below the chip.
-      const taken = (y: number | null) => { if (y === null) return false; const hit = document.elementFromPoint(x, y); return hit !== null && (hit === chip || chip.contains(hit)); };
-      const takenAt = (r: DOMRect | null, y: (r: DOMRect) => number) => { if (r === null) return false; const hit = document.elementFromPoint(r.left + r.width / 2, y(r)); return hit !== null && (hit === chip || chip.contains(hit)); };
-      return {
-        inStream: chip.closest(".pv-daystream") !== null,
-        above: Math.round(box.top - title.bottom),
-        below: Math.round((next?.top ?? row.getBoundingClientRect().bottom) - box.bottom),
-        rowBelow: Math.round(row.getBoundingClientRect().bottom - box.bottom),
-        seen: Math.round(box.height),
-        target: up + down + 1,
-        titleTaken: title.bottom <= box.top ? taken(title.bottom - 2) : false,
-        boxTaken: takenAt(box2, (r) => r.top + r.height / 2),
-        nextTaken: next !== null && next.top >= box.bottom ? taken(next.top + 2) : false,
-      };
-    }));
-    console.log("N1", JSON.stringify(report));
-    // The free space measured on 2026-12-08: in the stream nothing above and 7 px below, under "No set time" 4 px above
-    // and 14 px below — 21 and 32 px measured to hit, where the chip alone is 18.
-    for (const chip of report) {
-      expect(chip.target).toBeGreaterThanOrEqual(chip.inStream ? 21 : 32);
-      expect(chip.titleTaken).toBe(false);
-      expect(chip.boxTaken).toBe(false);
-      expect(chip.nextTaken).toBe(false);
-    }
-  } finally {
-    sql.close();
+/** A note whose long name makes its chip wrap under the date chip at a phone's width (follow-up review 2, F1). */
+const LONG = ["# Projekt", "", "- [ ] Aufgabe aus einer Notiz mit langem Namen 📅 2026-09-20", ""].join("\n");
+
+for (const language of ["en", "de"] as const) {
+  for (const width of [320, 360, 390, 412]) {
+    test(`a task's date chip grows for a finger only into free space, and takes nothing from the title, the box, a chip beside or under it, or the next row — ${language}, ${width} px (follow-up reviews, N1 and F1)`, async ({ page, context }) => {
+      test.setTimeout(120_000);
+      await page.setViewportSize({ width, height: 900 });
+      await context.addInitScript((lang) => {
+        localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: lang, motion: "off", dailyFolder: "Journal", dailyFormat: "YYYY-MM-DD" }));
+      }, language);
+      const sql = await installSqlBridge(context);
+      try {
+        await start(page, context, sql, [["Journal/2026-09-20.md", DAILY], ["Haushalt.md", HOUSEHOLD], ["Projekt mit einem sehr langen Namen.md", LONG]]);
+        await page.locator(".m-tabbar .m-tab", { hasText: language === "de" ? "Heute" : "Today" }).click();
+        const chips = page.getByTestId("today-task-due");
+        // The chip in the stream (noon) and the three under "No set time".
+        await expect(chips).toHaveCount(4, { timeout: 20_000 });
+        const report = await chips.evaluateAll((els) => els.map((chip) => {
+          // In the middle of the screen, clear of the app bar and the tab bar.
+          chip.scrollIntoView({ block: "center" });
+          const box = chip.getBoundingClientRect();
+          const mine = (x: number, y: number) => { const hit = document.elementFromPoint(x, y); return hit !== null && (hit === chip || chip.contains(hit)); };
+          // How far up and down from its middle a finger still hits the chip.
+          const x = box.left + box.width / 2;
+          const mid = box.top + box.height / 2;
+          let up = 0;
+          while (up < 40 && mine(x, mid - up - 1)) up++;
+          let down = 0;
+          while (down < 40 && mine(x, mid + down + 1)) down++;
+          // Every other part of the row and the next row, every 2 px over its whole box: none of it is the chip's.
+          const row = chip.closest("li, .pv-grouprow")!;
+          const others = [
+            ...row.querySelectorAll(".pv-daystream-title, .pv-grouprow-title, [data-testid='today-task-toggle'], .pv-taskcheck, .pv-chip"),
+            ...(row.nextElementSibling ? [row.nextElementSibling] : []),
+          ].filter((el) => el !== chip && !chip.contains(el) && !el.contains(chip));
+          const taken: string[] = [];
+          for (const el of others) {
+            const r = el.getBoundingClientRect();
+            for (let py = Math.ceil(r.top); py < r.bottom; py += 2) {
+              for (let px = Math.ceil(r.left); px < r.right; px += 2) {
+                if (mine(px, py)) { taken.push(`${el.className || el.tagName} at ${Math.round(px - r.left)},${Math.round(py - r.top)}`); break; }
+              }
+              if (taken.length > 0 && taken[taken.length - 1]!.startsWith(el.className || el.tagName)) break;
+            }
+          }
+          return { inStream: chip.closest(".pv-daystream") !== null, seen: Math.round(box.height), target: up + down + 1, taken };
+        }));
+        console.log(`N1 ${language} ${width}`, JSON.stringify(report.map(({ taken, ...rest }) => ({ ...rest, taken: taken.length }))));
+        // Measured on 2026-12-08: the chip alone is 18 px; it grows by the sub line's gap (4 px) down, and under "No set
+        // time" by the 4 px above it too — 21 px in the stream, 24 px under "No set time".
+        for (const chip of report) {
+          expect(chip.target).toBeGreaterThanOrEqual(chip.inStream ? 21 : 24);
+          expect(chip.taken).toEqual([]);
+        }
+      } finally {
+        sql.close();
+      }
+    });
   }
-});
+}
