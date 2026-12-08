@@ -8185,6 +8185,8 @@
     "a11yRow": "{{time}}, {{kind}}: {{title}}",
     "kindEvent": "Termin",
     "kindTask": "Aufgabe",
+    "leaveWaiting_one": "Der Text im Feld wird nicht gespeichert. Der Eintrag, der gerade gespeichert wird, kommt trotzdem in die Tagesnotiz.",
+    "leaveWaiting_other": "Der Text im Feld wird nicht gespeichert. Die {{count}} Einträge, die gerade gespeichert werden, kommen trotzdem in die Tagesnotiz.",
     "kindJournal": "Journal-Eintrag",
     "a11yPast": "vorbei",
     "a11yRunning": "läuft gerade",
