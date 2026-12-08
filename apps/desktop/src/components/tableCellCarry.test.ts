@@ -5,6 +5,7 @@ import { writeFileSync } from "node:fs";
 vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 
 import type { i18n as I18nInstance } from "i18next";
+import { EditorState, Prec, StateEffect } from "@codemirror/state";
 import { buildNoteEmbedCoreExtension, createEditorSession, toast, toastStore, type EditorSessionDeps } from "@plainva/ui";
 import { getDiagnostics, clearDiagnosticsForTests } from "../../../../packages/ui/src/services/diagnosticsLog";
 import { findCellLines } from "../../../../packages/ui/src/components/tableCellCarry";
@@ -421,6 +422,30 @@ describe("an open table cell when its note changes from outside (review matrix o
       expect(s.view.state.doc.toString()).toBe("Sync\n" + NOTE);
     } finally { s.destroy(); }
   });
+
+  for (const noFocus of [false, true]) {
+    it(`read mode coming in the same tick as the redraw opens nothing and writes nothing${noFocus ? " (fallback)" : ""} (F6)`, async () => {
+      const s = session(NOTE);
+      const focus = HTMLTextAreaElement.prototype.focus;
+      try {
+        type(openCell(s, 0, 0, 0), "Vollkornbrot");
+        if (noFocus) HTMLTextAreaElement.prototype.focus = function () {};
+        s.applyExternalText("Sync\n" + NOTE);
+        // Read mode as the phone sets it: read-only, ahead of the session's own value.
+        s.view.dispatch({ effects: StateEffect.appendConfig.of(Prec.highest(EditorState.readOnly.of(true))) });
+        expect(s.view.state.readOnly).toBe(true);
+        await flush(); await flush();
+        HTMLTextAreaElement.prototype.focus = focus;
+        expect(field(s)).toBeNull();
+        expect(outcome()).toBe("gone");
+        expect(toastStore.get()).toEqual([expect.objectContaining({ kind: "info", message: expect.stringContaining("Vollkornbrot") })]);
+        expect(s.view.state.doc.toString()).toBe("Sync\n" + NOTE);
+      } finally {
+        HTMLTextAreaElement.prototype.focus = focus;
+        s.destroy();
+      }
+    });
+  }
 
   it("a note switched while the cell is open carries nothing over", async () => {
     const s = session(NOTE);

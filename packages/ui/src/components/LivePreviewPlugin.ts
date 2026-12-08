@@ -487,7 +487,9 @@ export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "writ
  *  - Where the cell is not proven (gone, moved, not certain), nothing is
  *    written and the person is told what was typed.
  * When the editor was given another document meanwhile (a note switched with
- * `setState`), nothing happens at all.
+ * `setState`), nothing happens at all. When the note is no longer being edited
+ * (read mode), nothing is opened or written; what was typed is held as where
+ * the cell is gone.
  */
 function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", rowIndex: number, colIndex: number, carried: CarriedCell) {
   const update = currentUpdate.get(view);
@@ -501,6 +503,12 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
     // Every update since — one or several — is in the text now.
     if (generations.get(view) !== generation || !view.dom.isConnected) return;
     const state = view.state;
+    // A note that is no longer being edited (read mode came in the same tick,
+    // review of 07.12., F6) gets no field and no write: what was typed is held.
+    if (!isEditorInteractive(state)) {
+      if (typed) tellCarryOver("gone", carried.text);
+      return;
+    }
     const lines = findCellLines(before.toJSON(), state.doc.toJSON(), at);
     const table = lines ? tableStartingAt(state, state.doc.line(lines.table + 1).from) : null;
     const model = table ? parseMarkdownTable(state.sliceDoc(table.from, table.to)) : null;
