@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { SheetGrip } from "../../components/SheetGrip";
 import { useTranslation } from "react-i18next";
 import { FilePlus2, Pencil, Trash2, X, Sparkles } from "lucide-react";
-import { baseStemOf, sayRewriteOutcome, Button, Chip, chipPaletteIndex, type CuratedOption, dateInputSwitch, dateSwitchLosesTime, errorText, ICON, IconButton, isPropertyColumn, isValidNewPropertyName, notesMissingProperty, isValidReverseColumnName, mergeObservedOptions, notesCarryingProperty, PALETTE_NAMES, parseBaseConfig, type PropertyType, renameRefusedText, reverseColumnState, reverseIntentFor, Switch, toast } from "@plainva/ui";
+import { baseStemOf, sayRewriteOutcome, Button, Chip, chipPaletteIndex, type CuratedOption, dateInputSwitch, dateSwitchLosesTime, errorText, ICON, IconButton, isPropertyColumn, isValidNewPropertyName, notesMissingProperty, isValidReverseColumnName, mergeObservedOptions, notesCarryingProperty, PALETTE_NAMES, parseBaseConfig, type PropertyType, renameRefusedText, reverseColumnState, sayRelationWrite, reverseIntentFor, Switch, toast } from "@plainva/ui";
 import { mActions, mConfirm, mPrompt, mSelect } from "../../services/mobileDialogs";
 import { convertBaseDateColumn, deleteBaseProperty, fillBaseProperty, listBasePaths, renameBaseProperty, writeRelationSchema } from "../../services/baseOps";
 import { vaultOps } from "../../services/vaultService";
@@ -277,8 +277,8 @@ export function PropertyEditSheet({
         toast.error(t("properties.renameInvalid"));
         return;
       }
-      const ok = await writeRelationSchema(vault, basePath, config, column, next, intent);
-      if (!ok) toast.warning(t("properties.relationReverseExists"));
+      const result = await writeRelationSchema(vault, basePath, config, column, next, intent);
+      sayRelationWrite(result); // the one notice of both shells (home-bookmark-chips-nachzug)
       onReload();
     })();
   };

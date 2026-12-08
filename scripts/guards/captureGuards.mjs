@@ -6,7 +6,7 @@
  * A component counts as guarded when its own body calls one of the guard hooks (`useDiscardGuard` on the desktop,
  * `useLeaveGuard`/`useSheetGuard` on the phone) or draws a `Modal` with `unsaved={…}`. A DELEGATE draws the field
  * for state its host holds (the journal day section draws the host's edit): then every component that draws the
- * delegate is held to the rule instead. Used by `apps/desktop/src/dialogGuardCoverage.test.ts` and
+ * delegate — or calls it, for a delegate that builds rows — is held to the rule instead. Used by `apps/desktop/src/dialogGuardCoverage.test.ts` and
  * `apps/mobile/src/captureGuardCoverage.test.ts`, so a change in either shell runs it in that shell's pre-commit.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -19,6 +19,8 @@ export const SHELL_DIRS = ["apps/desktop/src", "apps/mobile/src", "packages/ui/s
 /** Components that draw a field for state their HOST holds: each component drawing them answers for it. */
 export const CAPTURE_DELEGATES = {
   JournalDaySection: "draws the edit of the journal actions its host owns (the phone's Today journal section)",
+  // Called, not drawn: it returns a day-stream line whose edit is the host's journal actions (both Today surfaces).
+  journalStreamRow: "builds the day stream's journal line, whose edit belongs to the journal actions its host owns (Today on both shells)",
 };
 /** "file::Component" → "<test file> :: <test name>": the test that proves it loses nothing typed. */
 export const CAPTURE_EXEMPT = {
@@ -113,7 +115,8 @@ export function captureGuardFindings(root, parseSync, { delegates = {}, exempt =
   const found = [];
   const unguarded = [];
   for (const c of all) {
-    const fields = [...c.draws].filter((d) => holders.has(d) || d in delegates);
+    // A delegate counts where it is drawn and where it is called (a builder of rows such as `journalStreamRow`).
+    const fields = [...[...c.draws].filter((d) => holders.has(d) || d in delegates), ...[...c.calls].filter((d) => d in delegates)];
     if (fields.length === 0) continue;
     const ownField = fields.some((f) => FIELDS.includes(f));
     if (ownField && c.name in delegates) continue; // the delegate itself: its hosts answer for it

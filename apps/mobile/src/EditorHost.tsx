@@ -50,6 +50,8 @@ import { EMBED_ROWS, scopedEmbedRows } from "./services/baseOps";
 import { ColorPickSheet } from "./components/ColorPickSheet";
 import { TableMenuSheet, type TableMenuAction } from "./components/TableMenuSheet";
 import { ReaderSelectionDock } from "./components/ReaderSelectionDock";
+import { usePointerHeld } from "./lib/usePointerHeld";
+import { selectionWordName } from "./lib/selectionWordName";
 import { TemplatePickSheet } from "./components/TemplatePickSheet";
 import {
   editorDiskText,
@@ -308,19 +310,7 @@ export function EditorHost({
   // Whether a finger or the mouse is down: while a selection is dragged the
   // engine scrolls at the edge of the view on its own, and the note does not
   // scroll on top of it (review of 07.12., F2: twice the engine's speed).
-  const pointerHeldRef = useRef(false);
-  useEffect(() => {
-    const down = () => { pointerHeldRef.current = true; };
-    const up = () => { pointerHeldRef.current = false; };
-    document.addEventListener("pointerdown", down, true);
-    document.addEventListener("pointerup", up, true);
-    document.addEventListener("pointercancel", up, true);
-    return () => {
-      document.removeEventListener("pointerdown", down, true);
-      document.removeEventListener("pointerup", up, true);
-      document.removeEventListener("pointercancel", up, true);
-    };
-  }, []);
+  const pointer = usePointerHeld();
   // A selection never lies under the bar (review of 07.12., H1): when its end
   // would, the note scrolls it above the bar — the room below the last line
   // is kept free for that while the bar stands. Measured before the frame is
@@ -340,19 +330,13 @@ export function EditorHost({
       if (end.bottom > limit && end.top < window.innerHeight) scroller.scrollTop += end.bottom - limit;
     };
     // While the selection is being dragged, once, when it is let go.
-    if (pointerHeldRef.current) {
+    if (pointer.isHeld()) {
       let frame = 0;
-      const released = () => { frame = requestAnimationFrame(keepAbove); };
-      document.addEventListener("pointerup", released, { once: true });
-      document.addEventListener("pointercancel", released, { once: true });
-      return () => {
-        document.removeEventListener("pointerup", released);
-        document.removeEventListener("pointercancel", released);
-        cancelAnimationFrame(frame);
-      };
+      const cancel = pointer.whenReleased(() => { frame = requestAnimationFrame(keepAbove); });
+      return () => { cancel(); cancelAnimationFrame(frame); };
     }
     keepAbove();
-  }, [selectionDockShown, selectionDockHeight, selectionRange, drawnSelection]);
+  }, [selectionDockShown, selectionDockHeight, selectionRange, drawnSelection, pointer]);
   const [bases, setBases] = useState<{ path: string; title: string }[]>([]);
   const [colorPick, setColorPick] = useState(false);
   /**
@@ -1626,7 +1610,7 @@ export function EditorHost({
             type="button"
             className="pv-iconbtn m-selverb"
             data-testid="read-selection-all"
-            aria-label={t("shortcuts.selectAll")}
+            {...selectionWordName(t("shortcuts.selectAll"), t("editor.selectionWordSelectAll"))}
             data-tip={t("shortcuts.selectAll")}
             onClick={() => {
               const view = sessionRef.current?.view;
@@ -1643,7 +1627,7 @@ export function EditorHost({
               type="button"
               className="pv-iconbtn m-selverb"
               data-testid="read-selection-comment"
-              aria-label={t("comments.comment")}
+              {...selectionWordName(t("comments.comment"), t("editor.selectionWordComment"))}
               data-tip={t("comments.comment")}
               onClick={() => {
                 const range = selectionRange;
@@ -1661,7 +1645,7 @@ export function EditorHost({
               type="button"
               className="pv-iconbtn m-selverb"
               data-testid="read-selection-edit"
-              aria-label={t("common.edit")}
+              {...selectionWordName(t("common.edit"), t("editor.selectionWordEdit"))}
               data-tip={t("common.edit")}
               onClick={() => {
                 const range = selectionRange;
@@ -1679,7 +1663,7 @@ export function EditorHost({
               type="button"
               className="pv-iconbtn m-selverb"
               data-testid="read-selection-suggest"
-              aria-label={t("comments.suggestMode")}
+              {...selectionWordName(t("comments.suggestMode"), t("editor.selectionWordSuggest"))}
               data-tip={t("comments.suggestMode")}
               onClick={() => {
                 setSelectionAt(null);
