@@ -177,7 +177,16 @@ record of the secrets sync). Three things go along, each by its own rule:
   older password a device on 0.8.7 sends under the old spelling after the
   repair does not replace it (twelfth round, class K4, search seeds 107057
   and 609137; fixed block "a device on 0.8.7 sends an older password under
-  the old spelling of a repaired name"). Received needs a proof
+  the old spelling of a repaired name"). The sync filling the empty slot of
+  a second account of that user at that server marks that slot as received
+  (`twinLeft`, with the mark of what it left there), not the name, while
+  another account here holds a password under the name that was not
+  received: that password stays typed here, as on `main`, which fills no
+  second account, and the slot filled follows a change made elsewhere while
+  it holds what the sync left in it (twelfth round, class K5, 15 search
+  seeds, among them 501014 and 607346; fixed cells "a second account under a
+  name a password typed here holds" in `secretsRepairCells.test.ts`; the
+  block "the twin is a dimension" holds the other way). Received needs a proof
   (seventh and eighth round): a mark of what the sync itself put into the
   slot or sent from it, made with a key this device still has — the
   password it confirmed, sent or took in (`hash` of a settled record), the

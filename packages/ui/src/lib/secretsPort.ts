@@ -277,6 +277,14 @@ export interface SecretsPortMeta {
    */
   leftBelow?: Record<string, number>;
   /**
+   * Slots the sync filled under a name another account here holds a password
+   * under that was not received (a second account of that user at that
+   * server), with the mark of what it left there: the slot follows a change
+   * made elsewhere while it holds that password; the name does not count as
+   * received for the other account (twelfth round, K5).
+   */
+  twinLeft?: Record<string, string>;
+  /**
    * Set by the first export of a version that writes every removal as a note
    * (`retired`), once it compared the lists of every kind. A record without it
    * was last written by a version that told a removal by comparing lists —
@@ -442,6 +450,7 @@ const cloneMeta = (source: SecretsPortMeta | null): SecretsPortMeta => ({
   ...(source?.absentBelow ? { absentBelow: { ...source.absentBelow } } : {}),
   ...(source?.leftPending ? { leftPending: { ...source.leftPending } } : {}),
   ...(source?.leftBelow ? { leftBelow: { ...source.leftBelow } } : {}),
+  ...(source?.twinLeft ? { twinLeft: { ...source.twinLeft } } : {}),
   ...(source?.notesRemovals ? { notesRemovals: true as const } : {}),
   ...(source?.comparedKinds ? { comparedKinds: [...source.comparedKinds] } : {}),
   ...(source?.settled ? { settled: source.settled } : {}),
@@ -2027,7 +2036,9 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
         // `main` the slot was written anew under the new name, typed there, and
         // an older password a device on 0.8.7 sends again under the old
         // spelling does not replace it (twelfth round, K4).
-        const pairImported = !!meta.imported[logicalId] || (!!candidate && !!meta.imported[candidate.logicalId] && !(viaOldName && meta.carriedReceived?.[candidate.logicalId] !== undefined));
+        // A second account the sync filled here follows as received while it holds what the sync left in it (`twinLeft`).
+        const twinHolds = !!candidate && !!candidate.secret && meta.twinLeft?.[candidate.slot] !== undefined && meta.twinLeft[candidate.slot] === (await pairMark(mark, candidate.binding, candidate.secret));
+        const pairImported = !!meta.imported[logicalId] || (!!candidate && !!meta.imported[candidate.logicalId] && !(viaOldName && meta.carriedReceived?.[candidate.logicalId] !== undefined)) || twinHolds;
 
         // An entry for no account listed here, of a kind whose list may not
         // be whole: nothing is decided from it — not remembered, not reported
@@ -2171,7 +2182,15 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
           // the document's password of that name now. The floor of the old
           // name still goes along; the note follows the slot.
           if (!viaOldName && logicalId === candidate.logicalId && carryWaits(meta, candidate)) noteCarriedFloor(meta, candidate);
-          meta.imported[logicalId] = true;
+          // Filled under a name another account here holds a password under that
+          // was not received (a second account of that user at that server): the
+          // slot filled is received, the name is not — the other account's
+          // password stays typed here, as on `main`, which fills no second
+          // account (twelfth round, K5: the mark of the name made a password
+          // typed there follow one sent from elsewhere later).
+          const twinFill = !meta.imported[logicalId] && candidates.some((other) => other !== candidate && other.logicalId === candidate.logicalId && other.secret);
+          if (!twinFill) meta.imported[logicalId] = true;
+          else meta.twinLeft = { ...(meta.twinLeft ?? {}), [candidate.slot]: await pairMark(mark, candidate.binding, entry.secret) };
           // Read under its old name (`oldNameId`): the account's exact name was written with it.
           if (viaOldName) meta.imported[candidate.logicalId] = true;
           // What the sync left in a slot whose mark of having received a repair carried (`carriedReceived`).

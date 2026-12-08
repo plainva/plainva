@@ -848,3 +848,51 @@ for (const kind of ["calendar", "mail"] as const) {
     });
   });
 }
+
+/**
+ * A second account of the same user at the same server (twelfth round, class
+ * K5, search seeds 501014, 607346 and 13 more): the sync fills its empty slot
+ * with the password the document holds under the shared name. That marks the
+ * slot it filled as received (`twinLeft`), not the name: the other account
+ * here, whose password was typed on this device, stays typed here, as on
+ * `main`. Without it, once the second account was gone again, a password sent
+ * from elsewhere under the name replaced the one typed here.
+ */
+for (const kind of ["calendar", "mail"] as const) {
+  describe(`${kind}: a second account under a name a password typed here holds (twelfth round, K5)`, () => {
+    for (const gone of [true, false]) {
+      it(`the sync fills the second account's empty slot${gone ? ", the second account goes again" : ""}; a password sent from elsewhere under the name does not replace the one typed here`, async () => {
+        const run = async (main: boolean) => {
+          onMain = main;
+          clock = 0;
+          doc = { format: "plainva-secrets", version: 1, bundleRev: 0, updatedAt: now(), entries: {} };
+          const b: Row = { id: "b", user: "bert", at: "b" };
+          const t: Row = { id: "t", user: "bert", at: "b" };
+          const d: Device = { kind, rows: [{ ...b }], slots: new Map(), keyring: new Map(), meta: null };
+          d.slots.set("b", "MINE");
+          await round(d);
+          await round(d);
+          d.rows.push({ ...t });
+          // Something else in the document changes, so the import runs.
+          put(kind, { id: "z", user: "zed", at: "a" }, { rev: 1, device: "O", pass: "Z" });
+          await round(d);
+          await round(d);
+          const twin = d.slots.get("t") ?? "empty";
+          if (gone) {
+            d.rows = d.rows.filter((row) => row.id !== "t");
+            d.slots.delete("t");
+          }
+          put(kind, b, { rev: 9, device: "O", pass: "OTHER" });
+          await round(d);
+          await round(d);
+          onMain = false;
+          return { twin, b: d.slots.get("b") };
+        };
+        const onMainEnds = await run(true);
+        const here = await run(false);
+        expect(onMainEnds.b, "on main the password typed here stays").toBe("MINE");
+        expect(here.b, `typed here, not replaced from elsewhere (the second account took ${here.twin})`).toBe("MINE");
+      });
+    }
+  });
+}
