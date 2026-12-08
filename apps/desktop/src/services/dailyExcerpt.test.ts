@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dailyNoteExcerpt, EXCERPT_CHARS, EXCERPT_READ_CHARS } from "@plainva/ui";
+import { within } from "../../../../packages/core/test/helpers/timeBudget";
 
 /** The daily note's first words on Today's card (plan "Heute als Tagesstrom"): what Today does not show already. */
 describe("dailyNoteExcerpt", () => {
@@ -59,9 +60,8 @@ describe("dailyNoteExcerpt", () => {
 
   it("stays linear on comment marks that never close", () => {
     expect.hasAssertions();
-    const started = performance.now();
     const text = `${"%% ".repeat(20_000)}\n${"<!-- ".repeat(20_000)}`;
-    expect(dailyNoteExcerpt(text, "Journal")).toBe("");
-    expect(performance.now() - started).toBeLessThan(1000);
+    // The budget through the shared helper, scaled to the core the test runs on (time-budgets.test.ts).
+    expect(within(200, () => dailyNoteExcerpt(text, "Journal"))).toBe("");
   });
 });
