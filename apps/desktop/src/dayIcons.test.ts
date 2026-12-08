@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { barDef, DAILY_NOTE_ICON, NEW_ITEMS, TODAY_ICON } from "@plainva/ui";
 import { CalendarFold, Sun } from "lucide-react";
 import { loadParser } from "../../../scripts/guards/dayArithmetic.mjs";
-import { readDayIcons, scanDayIcons } from "../../../scripts/guards/dayIcons.mjs";
+import { dailyIconRight, PREFILTER, readDayIcons, scanDayIcons } from "../../../scripts/guards/dayIcons.mjs";
 
 /**
  * "Today" is the sun, the daily note a calendar leaf with a folded corner (maintainer, 2026-12-07: "Tageseintrag:
@@ -95,9 +95,9 @@ describe("the daily note and Today wear two signs", () => {
     expect(sun('import * as D from "lucide-react"; const x = (D as any).Sun;'), "a cast").toBe(true);
     expect(sun('import * as D from "lucide-react"; const x = D!.Sun;'), "a non-null assertion").toBe(true);
     expect(sun('const e = <DocIcon icon="lucide:sun" />;'), "the sun as an icon string").toBe(true);
-    expect(sun('const e = <DynamicIcon name="sun" />;'), "the sun by name").toBe(true);
+    expect(sun('import { DynamicIcon } from "lucide-react/dynamic"; const e = <DynamicIcon name="sun" />;'), "the sun by name").toBe(true);
     // Not the sun: another icon by name, a "sun" that is no icon's name, the moon through a cast.
-    expect(sun('const e = <DynamicIcon name="moon" />;')).toBe(false);
+    expect(sun('import { DynamicIcon } from "lucide-react/dynamic"; const e = <DynamicIcon name="moon" />;')).toBe(false);
     expect(sun('const e = <Theme name="sun" />;')).toBe(false);
     expect(sun('import * as D from "lucide-react"; const x = (D as any).Moon;')).toBe(false);
   });
@@ -108,6 +108,52 @@ describe("the daily note and Today wear two signs", () => {
     expect(places('const e = <MenuItem icon={<Plus />} onSelect={() => create(NEW_ITEMS.daily.commandId)}>{t("common.new")}</MenuItem>;'), "onSelect").toBe(0);
     // Its label still makes it one.
     expect(places('const a = { icon: Plus, label: t(NEW_ITEMS.daily.titleKey), run: () => create(NEW_ITEMS.daily.commandId) };')).toBe(1);
+  });
+
+  // The cases of review daily-icon-nachzug-2-1 (out/mutants.txt), each as the reading meets it.
+  it("sees SunIcon and LucideSun, and parses the file that only names them (H2: N1–N4)", () => {
+    const sun = (code: string) => readDayIcons(code, "probe.ts", parseSync as never).sunImport;
+    const cases = [
+      'import { SunIcon } from "lucide-react";\nexport const S = SunIcon;\n',
+      'import { LucideSun } from "lucide-react";\nexport const S = LucideSun;\n',
+      'import * as L from "lucide-react";\nexport const S = L.SunIcon;\n',
+      'export { SunIcon as DaySign } from "lucide-react";\n',
+    ];
+    for (const code of cases) {
+      expect(sun(code), code).toBe(true);
+      expect(PREFILTER.test(code), `parsed at all: ${code}`).toBe(true);
+    }
+  });
+
+  it("takes every neighbour of an icon but a handler for what names the place (H3: P1–P3)", () => {
+    const places = (code: string) => readDayIcons(code, "probe.ts", parseSync as never).places;
+    for (const code of [
+      'const P = { tip: t("sidebar.newDaily"), icon: TODAY_ICON };',
+      'const P = { ariaLabel: t("journal.dailyCard"), icon: TODAY_ICON };',
+      'const P = { descriptionKey: "mobile.todayDailyCard", icon: TODAY_ICON };',
+    ]) {
+      expect(places(code), code).toHaveLength(1);
+      expect(dailyIconRight(places(code)[0]!.names), code).toBe(false);
+    }
+    // Handlers stay quiet (the false alarms of the round before): run, onSelect, onClick.
+    expect(places('const a = { icon: Plus, onClick: () => create(NEW_ITEMS.daily.commandId) };')).toHaveLength(0);
+  });
+
+  it("draws the sun from name=\"sun\" only on an element taken from lucide (F3, N7)", () => {
+    const sun = (code: string) => readDayIcons(code, "probe.tsx", parseSync as never).sunImport;
+    expect(sun('import { DynamicIcon } from "lucide-react/dynamic"; const e = <DynamicIcon name=\'sun\' />;'), "single quotes").toBe(true);
+    expect(sun('import { DynamicIcon } from "lucide-react/dynamic"; const e = <DynamicIcon name={"sun"} />;'), "an expression").toBe(true);
+    expect(sun('const e = <ThemeIcon name="sun" />;'), "an icon of the app's own").toBe(false);
+    // N7 of the round: an element that is not lucide's draws no lucide sun, so it is no finding (rule 6 over rule 7).
+    expect(sun("export const S = () => <AppIcon name='sun' />;")).toBe(false);
+  });
+
+  it("sees a folder index and a dynamic import from a skipped folder (F1: S1)", () => {
+    const skipped = (code: string) => readDayIcons(code, "probe.ts", parseSync as never).skippedImport;
+    const s1 = 'import { x } from "../testing";\nexport const y = x;\n';
+    expect(skipped(s1)).toBe("../testing");
+    expect(PREFILTER.test(s1)).toBe(true);
+    expect(skipped('export const load = () => import("../testing/helpers");')).toBe("../testing/helpers");
   });
 
   it("finds no file of the app that imports from a folder it skips", () => {

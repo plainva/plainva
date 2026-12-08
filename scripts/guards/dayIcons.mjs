@@ -4,14 +4,14 @@
  * folded corner). Read from the syntax tree of both shells and the shared package:
  *  - no file takes the sun from lucide (`lucide-react` or `lucide`) — under any name, through a namespace (also behind a
  *    cast), the `icons` map, a deep import (`.js`, `.mjs`) or a re-export, nor names it as a string (`"lucide:sun"`,
- *    `name="sun"` on an icon element) — but the source itself and the places named in `SUN_ALLOWED` with why; so
+ *    `name="sun"` on an element taken from lucide) — but the source itself and the places named in `SUN_ALLOWED` with why; so
  *    every "Today" reaches it through `TODAY_ICON`, and nothing else draws it unnoticed;
- *  - every daily-note place — an object or element whose label (`LABEL_KEYS`, an element's text) names the daily note
+ *  - every daily-note place — an object or element whose properties or text (but its handlers) name the daily note
  *    by one of its words (`DAILY_KEYS`) or by the "New" catalogue's daily entry — gives its icon from `DAILY_NOTE_ICON`
  *    (or that entry, which is it) and never from `TODAY_ICON` or the sun; in every file, those in `SUN_ALLOWED`
  *    included. A handler that creates a daily note (`run`, `onSelect`) names no place;
- *  - no file of the app imports from the folders it skips (`testing`, `__tests__`, `__fixtures__`), so what lies there
- *    is never drawn unread.
+ *  - no file of the app imports from the folders it skips (`testing`, `__tests__`, `__fixtures__`), statically or by
+ *    `import()`, so what lies there is never drawn unread.
  * Named limits, not read: a member reached through a variable key (`L[k]`, `icons[name]`); a daily-note label held in a
  * constant of another name; an icon given as a child instead of `icon=`; an import from a skipped folder by a package
  * path rather than a relative one.
@@ -41,8 +41,8 @@ const SUN_NAMES = new Set(["Sun", "SunIcon", "LucideSun"]);
 const SKIPPED_DIRS = new Set(["node_modules", "dist", "testing", "__tests__", "__fixtures__"]);
 /** What a file of the app must never import from: the skipped folders above, so code there is never drawn unread. */
 const SKIPPED_IMPORT = /(^|\/)(testing|__tests__|__fixtures__)(\/|$)/;
-/** Properties and attributes that say what a place is; a handler (`run`, `onSelect`, `onClick`) only does something. */
-const LABEL_KEYS = new Set(["label", "labelKey", "title", "titleKey", "key", "name", "aria-label", "text"]);
+/** A handler (`run`, `onSelect`, `onClick`) only does something; every other property or attribute may say what a place is. */
+const isHandler = (key) => key === "run" || /^on[A-Z]/.test(key ?? "");
 /** `(D as any).Sun`, `D!.Sun`, `(D).Sun`: the object behind a cast. */
 const unwrap = (n) => (n && (n.type === "TSAsExpression" || n.type === "TSNonNullExpression" || n.type === "TSSatisfiesExpression" || n.type === "ParenthesizedExpression" || n.type === "TSTypeAssertion") ? unwrap(n.expression) : n);
 
@@ -80,6 +80,8 @@ export function readDayIcons(code, file, parseSync) {
   // namespace or default import (`L.Sun`), the `icons` map (`icons.Sun`), a deep import (`lucide-react/…/sun`), a
   // re-export (`export { Sun } from`, `export * from`).
   const holders = new Set();
+  /** Local names bound to something from lucide: only such an element draws an icon from `name="sun"` (F3). */
+  const fromLucideLocal = new Set();
   let skippedImport = null;
   for (const st of program.body) {
     const src = st.source?.value;
@@ -89,6 +91,7 @@ export function readDayIcons(code, file, parseSync) {
     if (fromLucide && DEEP_SUN.test(src)) sunImport = true;
     if (st.type === "ImportDeclaration") {
       for (const s of st.specifiers ?? []) {
+        if (fromLucide) fromLucideLocal.add(s.local.name);
         if (s.type === "ImportSpecifier") {
           const name = s.imported?.name ?? s.imported?.value;
           local.set(s.local.name, name);
@@ -101,14 +104,18 @@ export function readDayIcons(code, file, parseSync) {
     if (st.type === "ExportAllDeclaration" && fromLucide) sunImport = true;
   }
   walk(program, (n) => {
+    // A dynamic `import("../testing/x")` is an import from a skipped folder as well (F1).
+    if (n.type === "ImportExpression" && typeof str(n.source) === "string" && str(n.source).startsWith(".") && SKIPPED_IMPORT.test(str(n.source))) skippedImport = str(n.source);
     if ((n.type === "MemberExpression" || n.type === "JSXMemberExpression") && n.object && holders.has(unwrap(n.object)?.name)) {
       const prop = n.property?.name ?? str(n.property);
       if (SUN_NAMES.has(prop)) sunImport = true;
     }
     // The sun named as a string: `"lucide:sun"` anywhere, `name="sun"` on an element that draws an icon by name.
     if (SUN_STRINGS.has(str(n) ?? "")) sunImport = true;
-    if (n.type === "JSXOpeningElement" && /Icon$/.test(n.name?.name ?? n.name?.property?.name ?? "")) {
-      for (const a of n.attributes ?? []) if (a.type === "JSXAttribute" && a.name?.name === "name" && str(a.value)?.toLowerCase() === "sun") sunImport = true;
+    if (n.type === "JSXOpeningElement" && (fromLucideLocal.has(n.name?.name) || holders.has(n.name?.object?.name))) {
+      // `name="sun"` and `name={"sun"}` alike.
+      const valueOf = (v) => str(v) ?? (v?.type === "JSXExpressionContainer" ? str(v.expression) : null);
+      for (const a of n.attributes ?? []) if (a.type === "JSXAttribute" && a.name?.name === "name" && valueOf(a.value)?.toLowerCase() === "sun") sunImport = true;
     }
   });
   // Named, not read: a member reached through a variable key (`L[k]`, `icons[name]`) cannot be read without running.
@@ -130,7 +137,8 @@ export function readDayIcons(code, file, parseSync) {
     if (n.type === "ObjectExpression") {
       const props = n.properties.filter((p) => p.type === "Property" || p.type === "ObjectProperty");
       const icon = props.find((p) => keyOf(p) === "icon");
-      if (icon && props.some((p) => p !== icon && LABEL_KEYS.has(keyOf(p)) && namesDaily(p.value))) places.push({ line: code.slice(0, n.start).split("\n").length, names: real(namesIn(icon.value, code)) });
+      // Every neighbour but a handler (review daily-icon-nachzug-2-1, H3): `tip`, `ariaLabel`, `descKey`, `hint` say it too.
+      if (icon && props.some((p) => p !== icon && !isHandler(keyOf(p)) && namesDaily(p.value))) places.push({ line: code.slice(0, n.start).split("\n").length, names: real(namesIn(icon.value, code)) });
     }
     // <Row icon={…} title={t("journal.dailyCard", …)} />, <MenuItem icon={…}>{t("sidebar.newDaily")}</MenuItem>,
     // <MenuItem icon={…}>{t(NEW_ITEMS.daily.titleKey)}</MenuItem>
@@ -139,7 +147,7 @@ export function readDayIcons(code, file, parseSync) {
       const icon = attrs.find((a) => a.type === "JSXAttribute" && a.name?.name === "icon");
       if (!icon) return;
       // What the element says, not what it does: a handler attribute that creates a daily note names no place.
-      const own = [...attrs.filter((a) => a !== icon && !/^on[A-Z]/.test(a.name?.name ?? "") && a.name?.name !== "run"), ...(n.children ?? []).filter((c) => c.type !== "JSXElement")];
+      const own = [...attrs.filter((a) => a !== icon && !isHandler(a.name?.name)), ...(n.children ?? []).filter((c) => c.type !== "JSXElement")];
       if (own.some((a) => namesDaily(a))) places.push({ line: code.slice(0, n.start).split("\n").length, names: real(namesIn(icon.value, code)) });
     }
   });
@@ -148,6 +156,30 @@ export function readDayIcons(code, file, parseSync) {
 
 /** A daily-note icon is right when it names the daily sign and never the sun or "Today". */
 export const dailyIconRight = (names) => (names.has("DAILY_NOTE_ICON") || [...names].some((n) => /^NEW_ITEMS\.daily\.icon$/.test(n))) && !names.has("TODAY_ICON") && !names.has("Sun");
+
+/**
+ * What a file must contain to be parsed at all, built from the same lists the reading uses so the two cannot part
+ * (review daily-icon-nachzug-2-1, H2: `\bSun\b` missed `SunIcon` and `LucideSun`): every name of the sun, the icons
+ * map, a deep path, a re-export of all, the sun as a string or a name in either quote, the skipped folders (also a
+ * folder index, `"../testing"`), and the daily note's words.
+ */
+const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const PREFILTER = new RegExp(
+  [
+    `\\b(?:${[...SUN_NAMES].join("|")})\\b`,
+    "\\bicons\\b",
+    "lucide(?:-react)?\\/",
+    "export \\*",
+    ...[...SUN_STRINGS].map(escape),
+    "name=\\{?[\"']sun[\"']",
+    "(?:testing|__tests__|__fixtures__)[\\/\"']",
+    ...[...DAILY_KEYS].map((k) => escape(k.split(".").pop())),
+    "DailyCard",
+    "NEW_ITEMS\\.daily",
+    "DAILY_NOTE_ICON",
+    "TODAY_ICON",
+  ].join("|"),
+);
 
 function sources(dir, out = []) {
   for (const name of readdirSync(dir)) {
@@ -173,7 +205,7 @@ export function scanDayIcons(root, parseSync) {
       // Only what can take the sun or name the daily note is parsed (review daily-icon-nachzug-1, 6): every file that
       // imports lucide was parsed, about five times the old time. `Sun` covers every named, namespaced, re-exported and
       // cast way; the rest are the icons map, a deep path, a re-export of all, the sun as a string, the skipped folders.
-      if (!/\bSun\b|\bicons\b|lucide(-react)?\/|export \*|lucide:sun|name="sun"|testing\/|__tests__|__fixtures__|newDaily|dailyCard|DailyCard|NEW_ITEMS\.daily|DAILY_NOTE_ICON|TODAY_ICON/.test(code)) continue;
+      if (!PREFILTER.test(code)) continue;
       const r = readDayIcons(code, file, parseSync);
       // SUN_ALLOWED frees a file from the sun rule only: a daily-note place there is held like any other.
       if (r.sunImport && !(file in SUN_ALLOWED)) sunUnnamed.push(file);

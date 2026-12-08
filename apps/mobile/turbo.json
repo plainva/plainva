@@ -7,7 +7,34 @@
     "test": {
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/scripts/guards/**"
+        "$TURBO_ROOT$/scripts/guards/**",
+        "$TURBO_ROOT$/scripts/vite/**",
+        "$TURBO_ROOT$/scripts/build-info.*",
+        "$TURBO_ROOT$/scripts/test-clock.*",
+        "$TURBO_ROOT$/scripts/vitest-shared-setup.mjs",
+        "$TURBO_ROOT$/scripts/ai-test-vault.*"
+      ]
+    },
+    "typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/guards/**",
+        "$TURBO_ROOT$/scripts/vite/**",
+        "$TURBO_ROOT$/scripts/build-info.*",
+        "$TURBO_ROOT$/scripts/test-clock.*",
+        "$TURBO_ROOT$/scripts/vitest-shared-setup.mjs",
+        "$TURBO_ROOT$/scripts/ai-test-vault.*"
+      ]
+    },
+    "build": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/guards/**",
+        "$TURBO_ROOT$/scripts/vite/**",
+        "$TURBO_ROOT$/scripts/build-info.*",
+        "$TURBO_ROOT$/scripts/test-clock.*",
+        "$TURBO_ROOT$/scripts/vitest-shared-setup.mjs",
+        "$TURBO_ROOT$/scripts/ai-test-vault.*"
       ]
     }
   }

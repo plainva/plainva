@@ -5,10 +5,10 @@
 # packages it cannot affect.
 # Suites run one after another, for the same reason as in pre-push.
 #
-# The guards under scripts/guards belong to no package, so `...[HEAD]` does not
-# see a change to them; the two packages that run them (desktop, mobile) are
-# added by name, and their test task hashes the guards (apps/*/turbo.json), so
-# a cached green never stands for a changed guard. Core and ui do not run them.
-guards=""
-if git diff --name-only HEAD -- scripts/guards | grep -q .; then guards='--filter=desktop --filter=mobile'; fi
-pnpm turbo run test --filter="...[HEAD]" $guards --concurrency=1
+# Files outside every package that packages read (the guards, the test clock,
+# the shared vitest setup, the Vite helpers: scripts/shared-inputs.json) are
+# no package's change, so `...[HEAD]` does not see them; the packages that
+# read them are added by name, and their tasks hash them (*/turbo.json), so a
+# cached green never stands for a changed file.
+shared=$(node scripts/shared-inputs.mjs HEAD)
+pnpm turbo run test --filter="...[HEAD]" $shared --concurrency=1
