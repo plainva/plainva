@@ -126,11 +126,16 @@ const THEMES: Array<{ name: string; mode: 'light' | 'dark'; variant?: string }> 
  */
 async function contrasts(page: Page, selectors: Record<string, string>): Promise<Record<string, number | null>> {
   return page.evaluate((selectors) => {
+    // Any colour syntax the engine returns (rgb(), color(srgb …), oklab() of a color-mix) as sRGB bytes, by the engine itself.
+    const ink = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
     const rgba = (value: string): [number, number, number, number] => {
-      const m = value.match(/rgba?\(([^)]+)\)/);
-      if (!m) return [0, 0, 0, 0];
-      const p = m[1]!.split(/[ ,/]+/).filter(Boolean).map(Number);
-      return [p[0]!, p[1]!, p[2]!, p[3] ?? 1];
+      ink.clearRect(0, 0, 1, 1);
+      ink.fillStyle = 'rgba(0, 0, 0, 0)';
+      ink.fillStyle = value;
+      ink.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ink.getImageData(0, 0, 1, 1).data;
+      // getImageData gives the colour itself (not premultiplied) and its alpha.
+      return [r!, g!, b!, a! / 255];
     };
     const over = (top: number[], below: number[]) => [0, 1, 2].map((i) => top[i]! * top[3]! + below[i]! * (1 - top[3]!));
     const lum = (c: number[]) => {
@@ -185,6 +190,8 @@ test('the heads of the cards read in every theme, and headings stand above the t
     steps: '[data-testid="ai-dock"] .pv-ai-stepsline',
     error: '[data-testid="ai-dock"] .pv-ai-card--error > .pv-ai-cardhead',
   };
+  // Colours are read as they stand, not halfway through a button's fade from the theme before.
+  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
   const table: string[] = [];
   const below: string[] = [];
   for (const theme of THEMES) {
