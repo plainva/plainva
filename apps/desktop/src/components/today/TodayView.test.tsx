@@ -114,13 +114,16 @@ vi.mock("../../hooks/useJournal", () => ({
   readJournalHeading: async () => "Journal",
   useJournalFiles: () => null,
   journalFailureKey: () => "journal.failed",
-  useJournalCapture: () => async (input: { text: string; task: boolean; date?: Date; at?: Date }) => {
-    state.captured.push(input);
-    // A write can be held on its way (`captureHold`) and can fail (`captureFails`: nothing was written).
-    if (state.captureHold) await state.captureHold;
-    return state.captureFails ? null : { path: "x", entry: {} };
-  },
+  useJournalCapture: () => fakeCapture,
+  // Today's line binds its capture at Enter (N7); here the same played write, bound to the test's vault.
+  useJournalCaptureHere: () => () => ({ vaultPath: "/vaults/one", capture: fakeCapture }),
 }));
+async function fakeCapture(input: { text: string; task: boolean; date?: Date; at?: Date }) {
+  state.captured.push(input);
+  // A write can be held on its way (`captureHold`) and can fail (`captureFails`: nothing was written).
+  if (state.captureHold) await state.captureHold;
+  return state.captureFails ? null : { path: "x", entry: {} };
+}
 vi.mock("../../hooks/useCheckboxReminders", () => ({ useCheckboxReminders: () => null }));
 vi.mock("../../hooks/useWikiResolver", () => ({ useWikiResolver: () => () => true }));
 vi.mock("../../services/fileActions", () => ({ applyIndexChanges: async () => ({ leftBehind: [] }) }));
@@ -671,21 +674,40 @@ describe("the capture line while a write is on its way (review of the day stream
     expect(seen.filter((at) => at === "1:Alt" || at === "0:")).toEqual([]);
   });
 
-  it("holds the tab while a write is on its way or waits in the chain, and lets go once all are written", async () => {
+  it("asks about what stands in the field, never about entries on their way — and says they still land (follow-up review, N7)", async () => {
     fullDay();
-    const { holdsWorkAt } = await import("../../services/windowCloseGuard");
-    const { host } = await mount();
-    const release = gate();
-    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
-    await act(async () => { input.focus(); });
-    await type(input, "Unterwegs");
-    await enter(input);
-    // The field is empty, the entry not yet written: closing the tab, the window or the app asks (as main's locked field).
-    expect(input.value).toBe("");
-    expect(holdsWorkAt(["plainva://today"])).toBe(true);
-    await release();
-    await settle();
-    expect(holdsWorkAt(["plainva://today"])).toBe(false);
+    const { holdsWorkAt, holdWindowClose, askHeldWorkAt, resetWindowCloseGuardForTest } = await import("../../services/windowCloseGuard");
+    const { registerDiscardQuestion } = await import("@plainva/ui");
+    const { desktopDiscardHost } = await import("../../services/discardQuestion");
+    const asked: string[] = [];
+    resetWindowCloseGuardForTest();
+    registerDiscardQuestion({ ask: async (message) => { asked.push(message); return false; }, hold: (question, scope) => holdWindowClose(question, scope?.path) });
+    try {
+      const { host } = await mount();
+      const release = gate();
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      for (const text of ["Eins", "Zwei"]) {
+        await type(input, text);
+        await enter(input);
+      }
+      // (a) Only entries on their way, the field empty: nothing to ask — they are written whatever the answer.
+      expect(input.value).toBe("");
+      expect(holdsWorkAt(["plainva://today"])).toBe(false);
+      // (b) Text in the field as well: the question stays, and says that the waiting entries still land.
+      await type(input, "Noch im Feld");
+      expect(holdsWorkAt(["plainva://today"])).toBe(true);
+      await act(async () => { await askHeldWorkAt(["plainva://today"]); });
+      expect(asked[asked.length - 1]).toBe("The text in the field will not be saved. The 2 entries being saved still go into the daily note.");
+      await release();
+      await settle();
+      // (c) Only text in the field: the question as before.
+      await act(async () => { await askHeldWorkAt(["plainva://today"]); });
+      expect(asked[asked.length - 1]).toBe("What you entered here will not be saved.");
+    } finally {
+      resetWindowCloseGuardForTest();
+      registerDiscardQuestion(desktopDiscardHost);
+    }
   });
 
   it("gives a text that could not be written back in front of what was typed since — nothing is lost (a deliberate choice)", async () => {

@@ -4,11 +4,12 @@ import { useTranslation } from "react-i18next";
 import { NotebookPen } from "lucide-react";
 import { Button, ICON, JournalCaptureField, Modal, useDiscardGuard, useOutsidePress, PlaceStampButton, VoiceMemoButton, buildDailyNotePath, dateOfDayKey, errorText, importAttachment, journalToday, toast, voiceMemoFileName, type VoiceMemoResult } from "@plainva/ui";
 import { attachmentFolderKey, useVault } from "../../contexts/VaultContext";
-import { useJournalCapture } from "../../hooks/useJournal";
+import { useJournalCapture, useJournalCaptureHere } from "../../hooks/useJournal";
 import { TODAY_TAB_PATH } from "../graph/virtualPaths";
 import { readDailyNoteConfig } from "../../services/dailyNotes";
 import { getSettingsStore } from "../../services/settingsStore";
 import { onBeforeLeaving } from "../../services/beforeLeaving";
+import { trackPendingWrite } from "../../services/pendingWrites";
 
 /**
  * What the desktop's capture does, whatever hosts it — the dialog below and the line embedded in "Today" (mockup
@@ -44,6 +45,7 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
   const { t } = useTranslation();
   const { vaultPath, vaultAdapter, indexer, triggerFileTreeUpdate } = useVault();
   const capture = useJournalCapture();
+  const captureHere = useJournalCaptureHere();
   const [value, setValue] = useState(initialText);
   const [asTask, setAsTask] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -89,6 +91,8 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
     const at = day;
     // The moment of Enter: the waiting row, the file and the stream show its minute, however long the chain takes (N2).
     const moment = new Date();
+    // And the vault of Enter: the write goes into it whenever its turn comes, also after another vault was opened (N7).
+    const here = captureHere();
     const id = ++waitingIds;
     setValue("");
     setAsTask(false);
@@ -105,12 +109,19 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
     };
     // One after the other, in the order they were typed: two writes side by side could both find the day's note
     // missing and create it twice, the second over the first entry (finding on the day stream, round 2).
-    const run = chain.current.then(() => capture({ text, task, date: at ?? undefined, at: moment }));
+    const run = chain.current.then(() => here.capture({ text, task, date: at ?? undefined, at: moment }));
     chain.current = run.catch(() => undefined);
     // A write still to come, as an editor's save is: the window and the app wait for it on their way out, up to their
     // deadline (`beforeLeaving.ts`; follow-up review, N8). Per entry, not per line, so it holds after Today was closed.
     const leaving = onBeforeLeaving(() => run.catch(() => undefined));
     void run.catch(() => undefined).finally(leaving);
+    // A vault that closes waits for it as for a note's save, and its notice names the day's note (`closeRuntime.ts`;
+    // follow-up review of the day stream, N7): nothing waiting is lost when the vault is switched without a question.
+    // Under a key of its own, never the note's path: the write itself waits for the note's pending writes, and would
+    // wait for itself.
+    if (here.vaultPath) {
+      void trackPendingWrite(here.vaultPath, `${TODAY_TAB_PATH}/${target?.name ?? "journal"}.md`, run.then(() => undefined, () => undefined));
+    }
     void run
       .then((saved) => {
         if (!saved) return giveBack();
@@ -194,7 +205,7 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
       <PlaceStampButton disabled={busy} onStamped={onPlace} onActiveChange={onPlaceActive} />
     </>
   );
-  return { value, setValue, asTask, setAsTask, busy, writing: writing > 0, inputRef, submit, submitReleasing, onPaste, targetLine, extras };
+  return { value, setValue, asTask, setAsTask, busy, writing: writing > 0, waiting: writing, inputRef, submit, submitReleasing, onPaste, targetLine, extras };
 }
 
 /**
@@ -297,6 +308,7 @@ export function JournalCaptureInline({
   onSaved?: () => void;
   inputRef?: Ref<HTMLTextAreaElement>;
 }) {
+  const { t } = useTranslation();
   const [begunFor, setBegunFor] = useState<string | null>(null);
   // While the text is being handed to the tasks view, the line does not ask about it: it is not lost but passed on.
   const [handing, setHanding] = useState(false);
@@ -362,9 +374,11 @@ export function JournalCaptureInline({
   // What is typed — text, the chip, a pasted picture, a finished voice memo (both land in the text) — is never lost
   // unasked (c5 review, round 2, S-3; finding 2026-10-22, as the dialog): held for the Today tab, so every change of
   // a pane that stops showing it, closing the window and switching the vault ask first.
-  // An entry whose write is on its way or waits in the line's chain is not saved yet either: closing the tab, the window
-  // or the app asks, as main's field asked while it was locked for the write (review of the day stream, round 2).
-  useDiscardGuard((form.value.trim() !== "" || form.writing) && !handing, () => undefined, undefined, { path: TODAY_TAB_PATH });
+  // An entry whose write is on its way or waits in the line's chain is not asked about: it is written whatever the
+  // answer, and closing the window, the app or the vault waits for it (`onBeforeLeaving`, `trackPendingWrite`). Only
+  // what stands in the field is lost — so only that asks, and the question says the waiting entries still land
+  // (follow-up review of the day stream, N7, decided by the maintainer on 2026-12-08: "Wie empfohlen").
+  useDiscardGuard(form.value.trim() !== "" && !handing, () => undefined, form.waiting > 0 ? t("today.leaveWaiting", { count: form.waiting }) : undefined, { path: TODAY_TAB_PATH });
 
   const resting = !focusIn && form.value.trim() === "" && !form.asTask && !voiceActive && !placeActive && !form.busy && !form.writing;
   return (
