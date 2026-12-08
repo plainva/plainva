@@ -14,7 +14,17 @@ import { mcpSession, turn } from "./mcpSessionHarness";
  * every card of the conversation is drawn with.
  */
 
-const draws = vi.hoisted(() => ({ user: 0, answer: 0, error: 0 }));
+const draws = vi.hoisted(() => ({ user: 0, answer: 0, error: 0, words: new Map<string, number>() }));
+vi.mock("../../../../packages/ui/src/ai/AiAnswer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../../packages/ui/src/ai/AiAnswer")>();
+  return {
+    ...actual,
+    AiAnswer: (props: Parameters<typeof actual.AiAnswer>[0]) => {
+      draws.words.set(props.text, (draws.words.get(props.text) ?? 0) + 1);
+      return actual.AiAnswer(props);
+    },
+  };
+});
 vi.mock("../../../../packages/ui/src/ai/AiTurnCard", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../../packages/ui/src/ai/AiTurnCard")>();
   return {
@@ -73,7 +83,7 @@ async function type(words: string): Promise<void> {
   }
 }
 
-describe("a key in the field", () => {
+describe("a key in the field, a message sent", () => {
   it("draws no finished card again: neither a message nor an answer", async () => {
     const answer = "## Status\n\nThe rate stands.\n\n```js\nconst rate = 1800;\n```\n\n| Item | Days |\n|---|---:|\n| Design | 3 |";
     const { s } = await mcpSession([turn({ calls: [{ id: "r1", name: "read_note", args: { path: "Projects/Offer.md" } }] }), turn({ text: answer }), turn({ text: answer })]);
@@ -92,6 +102,25 @@ describe("a key in the field", () => {
     // The send button follows the words — the field is drawn —, the cards above it are not.
     expect(document.body.querySelector('[data-testid="ai-send"]')!.hasAttribute("disabled")).toBe(false);
     expect(draws).toMatchObject({ user: 0, answer: 0 });
+  });
+
+  it("is matched by a message sent: the cards before it are not drawn again, only the new ones", async () => {
+    const { s } = await mcpSession([turn({ text: "First." }), turn({ text: "Second." }), turn({ text: "Third." })]);
+    await show(s);
+    await act(async () => void (await s.send("One?")));
+    await settle();
+    await act(async () => void (await s.send("Two?")));
+    await settle();
+    draws.user = 0;
+    draws.words.clear();
+    await act(async () => void (await s.send("Three?")));
+    await settle();
+    expect(document.body.querySelectorAll('[data-testid="ai-answer-card"]')).toHaveLength(3);
+    // The new message once, and the new answer as it comes and settles — never the answers before it.
+    expect(draws.user).toBe(1);
+    expect(draws.words.get("First.") ?? 0).toBe(0);
+    expect(draws.words.get("Second.") ?? 0).toBe(0);
+    expect(draws.words.get("Third.") ?? 0).toBeGreaterThan(0);
   });
 
   it("still draws a card again when what it shows changes: its steps line opened", async () => {

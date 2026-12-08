@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeftRight, Ban, Check, ChevronDown, ChevronRight, CircleAlert, Eye, FilePlus2, FileText, Globe, GraduationCap, Info, Languages, ListTodo, LoaderCircle, MessageCircleQuestion, MoreHorizontal, PenLine, Pin, Plug, Plus, RotateCcw, Scissors, Send, Signature, Sparkles, Square, Zap } from "lucide-react";
 import { addressOrigin, AI_PROFILE_IDS, answerCoverage, checkWebUrl, choiceOnDevice, comparableAddress, hasImages, hasWebTools, knownAddresses, localAnswerer, providerById, runsOnDevice, type ConversationRecord, type AnswerCoverage, type ModelFailure, type RunMcpQuestions, type RunMeta, type RunStop } from "@plainva/core/ai";
@@ -34,8 +34,8 @@ import type { AiDress, AiSession } from "./aiSession";
 import { externalFailureText, externalOverviewLines, externalPrompts, externalToolLabel, type ExternalPrompt } from "./externalTools";
 import type { McpPromptReview } from "./mcpSession";
 import { scriptToolLabel } from "./scriptsWorkshop";
-import { runAnswered, transcriptOf, type TranscriptItem } from "./transcript";
-import { answerSources, SOURCES_SHOWN, stepsLineParts, stepsSummary, turnCards, type AnswerCard, type TranscriptStep } from "./turnCards";
+import { runAnswered, runIndexIn, transcriptOf, type TranscriptItem } from "./transcript";
+import { answerSources, keepUnchanged, SOURCES_SHOWN, stepsLineParts, stepsSummary, turnCards, type AnswerCard, type TranscriptStep, type TurnCard } from "./turnCards";
 import { cacheShareText } from "./usageLines";
 import { useAiSession, useAiState } from "./useAiSession";
 
@@ -202,6 +202,29 @@ const StableCard = memo(
   (before, after) => before.deps.length === after.deps.length && before.deps.every((dep, i) => Object.is(dep, after.deps[i])),
 );
 
+const NO_SUBSCRIBE = () => () => {};
+
+/**
+ * "Keep as a note" at an answer: closed while a run goes. Asks the session only whether one goes, so a finished card is
+ * not drawn again for each word of the run under way (H1).
+ */
+function AiCaptureButton({ label, busy, onCapture }: { label: string; busy: boolean; onCapture: () => void }) {
+  const session = useAiSession();
+  const running = useSyncExternalStore(session ? session.subscribe : NO_SUBSCRIBE, () => Boolean(session?.getState().live));
+  return (
+    <IconButton label={label} disabled={busy || running} onClick={onCapture} data-testid="ai-capture">
+      <FilePlus2 size={ICON.ui} />
+    </IconButton>
+  );
+}
+
+/** The same value as before where it says the same (`signature`): what depends on it is not drawn again for a copy. */
+function useSameAs<T>(value: T, signature: string): T {
+  const kept = useRef<{ value: T; signature: string } | null>(null);
+  if (!kept.current || kept.current.signature !== signature) kept.current = { value, signature };
+  return kept.current.value;
+}
+
 /** Seconds of silence after which the line of a model on this device says where the thinking happens, and counts. */
 export const WORKING_HERE_AFTER = 10;
 
@@ -361,7 +384,12 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
   const active = state?.active ?? null;
   const items = useMemo(() => (active ? transcriptOf(active) : []), [active]);
   // The transcript as cards: each message of the user's, each run's answer (plan KI-Gespräch, package 1).
-  const cards = useMemo(() => turnCards(items), [items]);
+  // Each card that says the same as at the last drawing stays the object it was, and is not drawn again (H1).
+  const drawnCards = useRef<ReadonlyMap<string, TurnCard>>(new Map());
+  const cards = useMemo(() => keepUnchanged(turnCards(items), drawnCards.current), [items]);
+  useEffect(() => {
+    drawnCards.current = new Map(cards.map((card) => [card.key, card]));
+  }, [cards]);
   // The conversation's last run: in its "More" stands the way to learn from the whole of it (plan P6-2, mockup M7).
   const lastRunKey = useMemo(() => {
     for (let index = items.length - 1; index >= 0; index--) if (items[index]!.kind === "run") return items[index]!.key;
@@ -371,9 +399,12 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
   const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(() => new Set());
   const [openSources, setOpenSources] = useState<ReadonlySet<string>>(() => new Set());
   // The addresses that stood in front of the model: a link to any other one, the model composed itself (plan P4).
-  const known = useMemo(() => (active ? knownAddresses(active.conversation) : null), [active]);
+  const knownNow = useMemo(() => (active ? knownAddresses(active.conversation) : null), [active]);
+  // Kept while it says the same: a card that shows a link is drawn again only when what counts as known changed (H1).
+  const known = useSameAs(knownNow, knownNow ? `${[...knownNow.user].join("\n")}\u0000${[...knownNow.source].join("\n")}` : "");
   // A page a run already asked for went out with the user's leave: a link to that very address tells nothing new.
-  const requested = useMemo(() => new Set((active?.runs ?? []).flatMap((run) => (run.web?.pages ?? []).map((page) => comparableAddress(page.url) ?? page.url))), [active]);
+  const requestedNow = useMemo(() => new Set((active?.runs ?? []).flatMap((run) => (run.web?.pages ?? []).map((page) => comparableAddress(page.url) ?? page.url))), [active]);
+  const requested = useSameAs(requestedNow, [...requestedNow].join("\n"));
   const number = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language]);
   const money = useMemo(() => new Intl.NumberFormat(i18n.language, { style: "currency", currency: "USD", maximumFractionDigits: 4 }), [i18n.language]);
   const replayDate = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }), [i18n.language]);
@@ -851,7 +882,7 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
             onDiscard={draftActions.discard}
             taskList={draftActions.taskList}
             touch={touch}
-            onUndo={(path) => void undoDirect(active ? active.runs.indexOf(run) : -1, path)}
+            onUndo={(path) => void undoDirect(runIndexIn(session.getState().active, run), path)}
           />
         )}
         {run && runKey && (
@@ -893,11 +924,7 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
             <div className="pv-ai-actbar" data-testid="ai-run-actions">
               {shownText !== null && answered && <AiCopyButton text={() => shownText} label={t("ai.copy")} testId="ai-copy" />}
               {/* The answer becomes a note of the vault, with what it rests on (plan P4-6): the user's own step, never the model's. */}
-              {canCapture && answered && answer !== null && (
-                <IconButton label={t("ai.capture.action")} disabled={capturing !== null || running} onClick={() => capture(run.userTurn)} data-testid="ai-capture">
-                  <FilePlus2 size={ICON.ui} />
-                </IconButton>
-              )}
+              {canCapture && answered && answer !== null && <AiCaptureButton label={t("ai.capture.action")} busy={capturing !== null} onCapture={() => capture(run.userTurn)} />}
               <span ref={runMenu === runKey ? runMenuAnchor : undefined}>
                 <IconButton label={t("common.moreActions")} onClick={() => setRunMenu(runKey)} aria-haspopup="menu" data-testid="ai-run-more">
                   <MoreHorizontal size={ICON.ui} />
@@ -961,12 +988,18 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
       openSources.has(card.key),
       runKey !== null && openRun === runKey,
       runKey !== null && runMenu === runKey,
-      runKey !== null && lastRunKey === runKey,
-      active,
+      // "Learn" stands in the menu of the last answer only: read where the menu is open.
+      runKey !== null && runMenu === runKey ? lastRunKey === runKey : null,
+      // Of the conversation's record only what the card reads of it: whether its run answered, and the record itself
+      // only while its details are open.
+      active?.id,
+      card.run && active ? runAnswered(active, card.run) : null,
+      runKey !== null && openRun === runKey ? active : null,
       state.settings,
       provider.id,
       capturing !== null,
-      running,
+      // While a run goes, what a run laid down waits and the menu's "Learn" is closed: read only where the card has them.
+      card.run?.writes || (runKey !== null && runMenu === runKey) ? running : null,
       canCapture,
       state.drafts,
       draftActions.busy,
@@ -1187,8 +1220,9 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
           if (card.kind === "user") return <StableCard key={card.key} deps={[card.item, t, i18n.language]} draw={() => userCard(card.item)} />;
           // The card of the run under way changes with each word: drawn as it comes, never held.
           if (Boolean(live) && n === cards.length - 1 && card.run === null) return answerCard(card, true);
-          // A run that wrote nothing and took no step has no answer to show (rule 4): its notice says what became of it.
-          if (card.run && card.answers.length === 0 && card.steps.length === 0) return null;
+          // A run that ended without an answer, wrote nothing and took no step has no answer to show (rule 4): its notice
+          // says what became of it. One that answered with nothing keeps its card — nothing else would say it ran.
+          if (card.run && card.run.stop !== "answered" && card.answers.length === 0 && card.steps.length === 0) return null;
           return <StableCard key={card.key} deps={answerDeps(card)} draw={() => answerCard(card, false)} />;
         })}
         {/* The run under way before it wrote anything of its own: its card stands at once. */}

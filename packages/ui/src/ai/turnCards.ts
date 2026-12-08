@@ -1,3 +1,4 @@
+import { sameStoredValue } from "@plainva/core";
 import type { RunMeta } from "@plainva/core/ai";
 import type { TranscriptItem } from "./transcript";
 
@@ -155,4 +156,44 @@ export function answerSources(run: Pick<RunMeta, "sent" | "manifest" | "readHash
   for (const path of run.sent) add(path);
   for (const path of givenNotes(steps, run)) add(path);
   return out;
+}
+
+/** Whether two runs' records say the same: the same object, or the same content (a record read anew carries new objects). */
+function sameRun(a: RunMeta | null, b: RunMeta | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return sameStoredValue(a, b);
+}
+
+const sameSteps = (a: readonly TranscriptStep[], b: readonly TranscriptStep[]) =>
+  a.length === b.length &&
+  a.every((step, i) => {
+    const other = b[i]!;
+    return step.id === other.id && step.name === other.name && step.state === other.state && step.effect === other.effect && (step.gave ?? []).join("\n") === (other.gave ?? []).join("\n");
+  });
+
+/** Whether a card says the same as one drawn before: then the one drawn before is kept, and drawn no more. */
+export function sameCard(a: TurnCard, b: TurnCard): boolean {
+  if (a.key !== b.key || a.kind !== b.kind) return false;
+  if (a.kind === "user" && b.kind === "user") {
+    const x = a.item;
+    const y = b.item;
+    return x.text === y.text && x.at === y.at && x.imagesNotSent === y.imagesNotSent && x.context.join("\n") === y.context.join("\n") && (x.images ?? []).length === (y.images ?? []).length && (x.images ?? []).every((image, i) => image === y.images![i] || sameStoredValue(image, y.images![i]));
+  }
+  if (a.kind === "answer" && b.kind === "answer") {
+    return a.runKey === b.runKey && a.at === b.at && a.answers.length === b.answers.length && a.answers.every((part, i) => part.key === b.answers[i]!.key && part.text === b.answers[i]!.text) && sameSteps(a.steps, b.steps) && sameRun(a.run, b.run);
+  }
+  return false;
+}
+
+/**
+ * The cards of a transcript drawn anew, with each card that says the same as before kept as the object it was
+ * (review ki-chat-1-turn-1, H1): a message sent or a run ended touches the conversation's record, and every card was a
+ * new object — and so drawn again — though only the last ones changed. `before`: the cards of the last drawing, by key.
+ */
+export function keepUnchanged(next: readonly TurnCard[], before: ReadonlyMap<string, TurnCard>): TurnCard[] {
+  return next.map((card) => {
+    const old = before.get(card.key);
+    return old && sameCard(old, card) ? old : card;
+  });
 }

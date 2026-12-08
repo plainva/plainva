@@ -1,3 +1,4 @@
+import { sameStoredValue } from "@plainva/core";
 import { calledToolName, contextStampPath, directOutcomeOf, dispatchedArgs, EFFECT_DECLINED, imagesOf, type ConversationRecord, type ImagePart, type RunMeta } from "@plainva/core/ai";
 
 /**
@@ -56,12 +57,23 @@ export function stampPath(stamp: string): string {
  * answered from what it read in the request at the limit — its last turn is the model's words, no call. A run that
  * stopped at its limit without that answer gave none.
  */
+/**
+ * Where a run stands in its conversation's record: the same object, or — for a card kept from an earlier drawing of a
+ * record read anew — the run that says the same. -1 where there is none.
+ */
+export function runIndexIn(record: ConversationRecord | null | undefined, run: RunMeta): number {
+  if (!record) return -1;
+  const index = record.runs.indexOf(run);
+  if (index >= 0) return index;
+  return record.runs.findIndex((other) => sameStoredValue(other, run));
+}
+
 export function runAnswered(record: ConversationRecord, run: RunMeta): boolean {
   if (run.stop === "answered") return true;
   if (run.stop !== "limit") return false;
   // A turn sent again in place (B7): its turns after the first run are the later run's, so an earlier run's answer
   // at the limit cannot be told from them — the answer the user takes on is the latest run's.
-  const index = record.runs.indexOf(run);
+  const index = runIndexIn(record, run);
   if (record.runs.some((other, i) => i > index && other.userTurn === run.userTurn)) return false;
   const turns = record.conversation.turns;
   const end = Math.min(...record.runs.map((other) => other.userTurn).filter((turn) => turn > run.userTurn), turns.length) - 1;
@@ -76,9 +88,19 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
   // A run's line goes after the last turn before the next run began.
   // Two runs of one turn (B7, "Send again" in place) both keep their line: the first's record is not overwritten.
   const runAfter = new Map<number, RunMeta[]>();
+  // A run ends before the next message of the user — the next run's, or one whose run is not recorded yet: while a
+  // message is on its way its turn stands before its run, and the run before it keeps its place above it (review
+  // ki-chat-1-turn-1, H1: the answer card before a new question lost its run for that moment, and was drawn anew).
+  const nextMessage = (after: number) => {
+    for (let index = after + 1; index < turns.length; index++) {
+      const turn = turns[index]!;
+      if (turn.role === "user" && turn.parts.length > 0 && !turn.parts.some((part) => part.type === "tool_result")) return index;
+    }
+    return turns.length;
+  };
   runs.forEach((run, i) => {
     const next = runs.slice(i + 1).find((later) => later.userTurn !== run.userTurn);
-    const end = (next?.userTurn ?? turns.length) - 1;
+    const end = Math.min(next?.userTurn ?? turns.length, nextMessage(run.userTurn)) - 1;
     runAfter.set(end, [...(runAfter.get(end) ?? []), run]);
   });
   // The pictures of a turn whose last run left them out (B7): they stay in the conversation, said as not sent.

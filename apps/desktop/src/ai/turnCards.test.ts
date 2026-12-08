@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunMeta } from "@plainva/core/ai";
-import { answerSources, conversationGrounding, givenNotes, parseAnswer, SOURCES_SHOWN, stepsLineParts, stepsSummary, turnCards, type TranscriptItem } from "@plainva/ui/ai";
+import { answerSources, conversationGrounding, givenNotes, keepUnchanged, parseAnswer, SOURCES_SHOWN, stepsLineParts, stepsSummary, transcriptOf, turnCards, type TranscriptItem } from "@plainva/ui/ai";
 
 /** The pure rules behind the cards of the conversation (plan KI-Gespräch, package 1). */
 
@@ -164,5 +164,33 @@ describe("a table's alignment and source", () => {
   it("reads each column's alignment from the delimiter row and keeps the table's own lines", () => {
     const [table] = parseAnswer("| a | b | c | d |\n|:---|---:|:---:|---|\n| 1 | 2 | 3 | 4 |\n\nAfter.");
     expect(table).toMatchObject({ kind: "table", align: ["left", "right", "center", null], source: "| a | b | c | d |\n|:---|---:|:---:|---|\n| 1 | 2 | 3 | 4 |" });
+  });
+});
+
+describe("a message on its way (review ki-chat-1-turn-1, H1)", () => {
+  const record = (turns: { role: "user" | "assistant"; text: string }[], runs: RunMeta[]) =>
+    ({ id: "c1", runs, conversation: { turns: turns.map((t) => ({ role: t.role, parts: [{ type: "text", text: t.text }] })) } }) as never;
+
+  it("leaves the run before it above it, where it was before the message was sent", () => {
+    const answered = [{ role: "user" as const, text: "One?" }, { role: "assistant" as const, text: "First." }];
+    const runs = [run(0)];
+    const before = transcriptOf(record(answered, runs));
+    const sending = transcriptOf(record([...answered, { role: "user", text: "Two?" }], runs));
+    expect(sending.map((item) => item.key)).toEqual(["u0", "a1", "r1", "u2"]);
+    expect(before.map((item) => item.key)).toEqual(["u0", "a1", "r1"]);
+  });
+
+  it("keeps each card that says the same as the object drawn before", () => {
+    const answered = [{ role: "user" as const, text: "One?" }, { role: "assistant" as const, text: "First." }];
+    const first = turnCards(transcriptOf(record(answered, [run(0)])));
+    // The record read anew: new objects that say the same.
+    const again = turnCards(transcriptOf(record([...answered, { role: "user", text: "Two?" }], [run(0)])));
+    const kept = keepUnchanged(again, new Map(first.map((card) => [card.key, card])));
+    expect(kept[0]).toBe(first[0]);
+    expect(kept[1]).toBe(first[1]);
+    expect(kept[2]).toBe(again[2]);
+    // A card that changed is the new one.
+    const changed = turnCards(transcriptOf(record([{ role: "user", text: "One?" }, { role: "assistant", text: "First, and more." }], [run(0)])));
+    expect(keepUnchanged(changed, new Map(first.map((card) => [card.key, card])))[1]).toBe(changed[1]);
   });
 });

@@ -63,7 +63,8 @@ async function withAi(page: Page, script: string[]) {
         const text = script.shift();
         const send = (chunk: unknown) => args.onEvent.onmessage(chunk);
         if (text === undefined) send({ type: 'failed', code: 'network', message: 'offline' });
-        else if (text === 'HTTP500') { send({ type: 'open', status: 500 }); send({ type: 'data', text: '{"error":{"message":"internal error"}}' }); send({ type: 'done' }); }
+        // As the native egress says a status that is no success (ai_egress.rs, `AiChunk::HttpError`): one chunk, never a stream.
+        else if (text === 'HTTP500') send({ type: 'httpError', status: 500, body: '{"error":{"message":"internal error"}}' });
         else { send({ type: 'open', status: 200 }); send({ type: 'data', text }); send({ type: 'done' }); }
         return null;
       }
