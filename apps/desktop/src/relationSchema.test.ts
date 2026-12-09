@@ -102,24 +102,28 @@ describe("relation writes", () => {
     expect(saveOwn).toHaveBeenCalledWith(null);
   });
 
-  // What both shells say (sayRelationWrite, home-bookmark-chips-nachzug): a failed reverse column as any database that
-  // could not be saved, never as "already exists"; "already exists" only for a target already as wanted.
+  // What both shells say (sayRelationWrite; texts approved 2026-12-08, "Wie empfohlen"): a failed reverse column by its
+  // own sentence — the column is saved, the other database is named, the reason given in the app's language — never
+  // "the database could not be saved", which the own one was.
   describe("the notice", () => {
     afterEach(() => toast.clearAll());
     const shown = () => toastStore.get().map((t) => [t.kind, t.message]);
 
-    it("says a target that is no database as a database that could not be saved", async () => {
-      const result = await applyRelationWrite(adapterWith({ "Data.csv": "a,b" }), { basePath: "Tasks.base", property: "p", relationBase: "Data.csv", reverseIntent: { action: "create", name: "tasks" } }, async () => {});
+    it("names the other database and says, in the app's language, that it is no database", async () => {
+      const result = await applyRelationWrite(adapterWith({ "Projekte/Data.csv": "a,b" }), { basePath: "Tasks.base", property: "p", relationBase: "Projekte/Data.csv", reverseIntent: { action: "create", name: "tasks" } }, async () => {});
       sayRelationWrite(result);
-      expect(shown()).toHaveLength(1);
-      expect(shown()[0]![0]).toBe("error");
-      expect(shown()[0]![1]).toBe(i18n.t("writeFailed.databaseSave", { reason: errorText((result as { error: unknown }).error) }));
-      expect(shown()[0]![1]).not.toBe(i18n.t("properties.relationReverseExists"));
+      const refusal = i18n.t("writeFailed.databaseNotADatabase");
+      expect(shown()).toEqual([["error", i18n.t("writeFailed.relationReverse", { base: "Data.csv", reason: refusal })]]);
+      expect(shown()[0]![1]).toContain("Data.csv");
+      expect(shown()[0]![1]).toContain(refusal);
+      // Not the error's own (English) message, not the save of the own database.
+      expect(shown()[0]![1]).not.toContain((result as { error: Error }).error.message);
+      expect(shown()[0]![1]).not.toContain(i18n.t("writeFailed.databaseSave", { reason: "" }).trim());
     });
 
-    it("says an ordinary failed write at the target the same way, not as 'already exists'", () => {
-      sayRelationWrite({ status: "failed", error: new BaseConfigChangeRefusedError("fileChanging", "") });
-      expect(shown()).toEqual([["error", i18n.t("writeFailed.databaseSave", { reason: i18n.t("writeFailed.databaseFileChanging", { name: "" }) })]]);
+    it("says an ordinary failed write at the target the same way, naming the database without its .base", () => {
+      sayRelationWrite({ status: "failed", error: new BaseConfigChangeRefusedError("fileChanging", ""), base: "Ordner/Projekte.base" });
+      expect(shown()).toEqual([["error", i18n.t("writeFailed.relationReverse", { base: "Projekte", reason: i18n.t("writeFailed.databaseFileChanging", { name: "" }) })]]);
     });
 
     it("says nothing for a reverse column written or already as wanted", () => {
@@ -127,6 +131,20 @@ describe("relation writes", () => {
       sayRelationWrite({ status: "unchanged" });
       expect(shown()).toEqual([]);
     });
+  });
+
+  it("tells the refusal of a file that is no database in the app's language (writeFailed.databaseNotADatabase)", async () => {
+    const error = new BaseConfigChangeRefusedError("notADatabase", "");
+    const before = i18n.language;
+    try {
+      await i18n.changeLanguage("de");
+      expect(errorText(error)).toBe("Diese Datei ist keine Datenbank (.base). Plainva schreibt keine Datenbank-Einstellungen hinein; die Datei bleibt unverändert.");
+      await i18n.changeLanguage("en");
+      expect(errorText(error)).toBe("This file is not a database (.base). Plainva writes no database settings into it; the file stays unchanged.");
+      expect(errorText(error)).not.toBe(error.message);
+    } finally {
+      await i18n.changeLanguage(before);
+    }
   });
 
   it("derives the intent from what the target already has", () => {

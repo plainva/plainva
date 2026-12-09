@@ -8231,6 +8231,8 @@
     "databaseViewGone": "A visualização “{{name}}” não está mais neste banco de dados: foi removida ou renomeada em outro lugar.",
     "databaseViewUnclear": "A visualização “{{name}}” não pode mais ser identificada com certeza neste banco de dados desde que foi alterada em outro lugar.",
     "databaseFileChanging": "O arquivo deste banco de dados está sendo gravado em outro lugar agora. Tente novamente daqui a pouco.",
+    "databaseNotADatabase": "Este arquivo não é um banco de dados (.base). O Plainva não grava nele configurações de banco de dados; o arquivo permanece inalterado.",
+    "relationReverse": "A coluna foi salva; não foi possível atualizar a coluna reversa em \"{{base}}\": {{reason}}",
     "overview": "Não foi possível gravar a visão geral: {{reason}}",
     "adopt": "“{{file}}” não pôde virar a visão geral: {{reason}}",
     "promote": "Não foi possível mover a tarefa: {{reason}}",

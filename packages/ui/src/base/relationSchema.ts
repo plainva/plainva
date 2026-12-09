@@ -1,6 +1,7 @@
 import i18n from "i18next";
 import { reportVisible } from "../services/backgroundErrors";
 import { errorText } from "../lib/errorText";
+import { baseStemOf } from "./newItemNaming";
 import {
   addReverseColumnToConfig,
   findReverseColumn,
@@ -63,7 +64,7 @@ export interface RelationSchemaWrite {
  * `false` for both of the last two: the desktop said nothing and the phone said
  * the reverse column already existed.
  */
-export type RelationWriteResult = { status: "written" } | { status: "unchanged" } | { status: "failed"; error: unknown };
+export type RelationWriteResult = { status: "written" } | { status: "unchanged" } | { status: "failed"; error: unknown; base: string };
 
 export async function applyRelationWrite(
   adapter: BaseFileAdapter,
@@ -90,7 +91,7 @@ export async function applyRelationWrite(
     return (await writeReverseColumnChange(adapter, relationBase, mutate)) ? { status: "written" } : { status: "unchanged" };
   } catch (error) {
     // The shell says it, as it says any database that could not be saved, and that reports it to the diagnostics.
-    return { status: "failed", error };
+    return { status: "failed", error, base: relationBase };
   }
 }
 
@@ -124,12 +125,13 @@ export function reverseIntentFor(
 
 /**
  * What both shells say after a relation edit (home-bookmark-chips-nachzug): a reverse column that could not be
- * written as any database that could not be saved (`writeFailed.databaseSave`, the reason in the error's words, and
- * a line in the diagnostics). Written or unchanged says nothing: neither the add nor the removal of a reverse column
+ * written by its own sentence (`writeFailed.relationReverse`): the column is saved, the other database is named and
+ * the reason given, with a line in the diagnostics. Written or unchanged says nothing: neither the add nor the removal of a reverse column
  * comes back empty (review nachzug-1, N4), and the column editors of both shells say "already exists" themselves,
  * before a write, where the target has one. The forward column is saved in the owning database in every case — the
  * notice is about the other database.
  */
 export function sayRelationWrite(result: RelationWriteResult): void {
-  if (result.status === "failed") reportVisible("base:reverse-column", result.error, i18n.t("writeFailed.databaseSave", { reason: errorText(result.error) }));
+  // The own database is saved; the sentence names the other one and why (maintainer, 2026-12-08, "Wie empfohlen").
+  if (result.status === "failed") reportVisible("base:reverse-column", result.error, i18n.t("writeFailed.relationReverse", { base: baseStemOf(result.base), reason: errorText(result.error) }));
 }
