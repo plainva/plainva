@@ -1,0 +1,38 @@
+{
+  "$comment": "Files outside every package that a package's tasks read (review daily-icon-nachzug-2-1, H1 and F5). Each pattern names the packages whose test, typecheck and build read it. apps/*/turbo.json and packages/core/turbo.json take these patterns as inputs (so a cached result never stands for a changed file), and .husky/pre-commit and pre-push add these packages by name when a file here changed (turbo's ...[ref] sees no file outside a package). apps/desktop/src/sharedInputs.test.ts holds the three together.",
+  "inputs": {
+    "scripts/guards/**": [
+      "desktop",
+      "mobile"
+    ],
+    "scripts/vite/**": [
+      "desktop",
+      "mobile"
+    ],
+    "scripts/build-info.*": [
+      "desktop",
+      "mobile"
+    ],
+    "scripts/test-clock.*": [
+      "@plainva/core",
+      "desktop",
+      "mobile"
+    ],
+    "scripts/vitest-shared-setup.mjs": [
+      "@plainva/core",
+      "desktop",
+      "mobile"
+    ],
+    "scripts/ai-test-vault.*": [
+      "@plainva/core",
+      "desktop",
+      "mobile"
+    ],
+    "scripts/shared-inputs.*": [
+      "desktop"
+    ],
+    "scripts/perf/startFiles.*": [
+      "desktop"
+    ]
+  }
+}

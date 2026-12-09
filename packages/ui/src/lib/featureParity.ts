@@ -955,12 +955,12 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     desktopReason:
       "The phone draws a note of the daily-notes folder with the daily note's sign (DAILY_NOTE_ICON, the calendar " +
       "leaf) in Recent, in the home screen's band and in the bookmarks (vaultFileIcon). The desktop draws such a " +
-      "note like any other - the note's own icon or a page - in Recently opened, the bookmarks, the quick switcher " +
-      "and the tabs; its rows have no reading of the daily-notes folder yet. Found in review daily-icon-1 " +
+      "note like any other - the note's own icon or a page in Recently opened, the bookmarks and the tabs, a clock " +
+      "for a recent entry in the quick switcher; its rows have no reading of the daily-notes folder yet. Found in review daily-icon-1 " +
       "(2026-12-07, follow-up 5) as a state of main; recorded, not closed, by the maintainer's open-items plan " +
       "since 2026-12-07 (Sammelplan § 3.190 Nr. 5).",
     mobile: "yes",
-    verified: "2026-12-07",
+    verified: "2026-12-08",
   },
   {
     id: "editor-tabs",
