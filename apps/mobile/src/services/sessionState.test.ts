@@ -139,6 +139,23 @@ describe("sessionState", () => {
     expect(next.stacks.notes).toEqual([{ kind: "folder", path: "Inbox" }]);
   });
 
+  it("makes one entry of a note and its database entry next to it, and keeps a later visit of the same file (nachzug-1, N6)", async () => {
+    const stored: NavState = {
+      ...initialNavState("notes"),
+      stacks: {
+        ...initialNavState("notes").stacks,
+        notes: [{ kind: "folder", path: "" }, { kind: "note", path: "Data.csv" }, { kind: "base", path: "Data.csv" }, { kind: "note", path: "Other.md" }, { kind: "note", path: "Data.csv" }],
+      },
+    };
+    const next = (await restoreNavState(stored, { exists: async () => true, visible: ["notes"] }))!;
+    expect(next.stacks.notes).toEqual([
+      { kind: "folder", path: "" },
+      { kind: "note", path: "Data.csv" },
+      { kind: "note", path: "Other.md" },
+      { kind: "note", path: "Data.csv" },
+    ]);
+  });
+
   it("writes debounced, never before the stored session was read, and flushes on demand", () => {
     const storage = fakeStorage();
     scheduleNavSave("local", session(), storage);

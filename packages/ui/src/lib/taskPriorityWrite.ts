@@ -1,5 +1,5 @@
 import { deleteFrontmatterPath, setFrontmatterPath, type TextUpdateFiles } from "@plainva/core";
-import { updateBaseConfigText } from "../base/baseConfigChange";
+import { assertBaseConfigPath, updateBaseConfigText } from "../base/baseConfigChange";
 import { parseBaseConfig, serializeBaseConfig } from "../base/baseFormat";
 import type { TaskPriority } from "./taskPlanner";
 import { priorityValue, resolveTaskPriorityModel, withPriorityColumn } from "./taskPriority";
@@ -34,6 +34,8 @@ export async function setDbTaskPriority(
   rank: TaskPriority,
   labels: TaskPriorityLabels
 ): Promise<{ columnAdded: string | null }> {
+  // A task database is a .base: checked before anything is read (review nachzug-1, N10), as the write below checks it.
+  assertBaseConfigPath(dbPath);
   let model = resolveTaskPriorityModel(parseBaseConfig(await deps.readTextFile(dbPath)));
   let columnAdded: string | null = null;
   if (!model) {
