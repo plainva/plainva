@@ -10,6 +10,7 @@ import { readDailyNoteConfig } from "../../services/dailyNotes";
 import { getSettingsStore } from "../../services/settingsStore";
 import { onBeforeLeaving } from "../../services/beforeLeaving";
 import { trackPendingWrite } from "../../services/pendingWrites";
+import { keepOnTheWay, returnOnTheWay, settleOnTheWay } from "../../services/capturesOnTheWay";
 
 /**
  * What the desktop's capture does, whatever hosts it — the dialog below and the line embedded in "Today" (mockup
@@ -32,8 +33,10 @@ export interface WaitingEntry {
 }
 let waitingIds = 0;
 
-export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoiceActive, onPlaceActive, onContent }: {
+export function useJournalCaptureForm({ initialText = "", initialTask = false, date, onSaved, onVoiceActive, onPlaceActive, onContent }: {
   initialText?: string;
+  /** Starts as a task entry: a returned task comes back as one. */
+  initialTask?: boolean;
   date: Date | null;
   onSaved: () => void;
   onVoiceActive?: (active: boolean) => void;
@@ -47,7 +50,7 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
   const capture = useJournalCapture();
   const captureHere = useJournalCaptureHere();
   const [value, setValue] = useState(initialText);
-  const [asTask, setAsTask] = useState(false);
+  const [asTask, setAsTask] = useState(initialTask);
   const [busy, setBusy] = useState(false);
   const [target, setTarget] = useState<{ name: string; exists: boolean; folder: string } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -84,7 +87,13 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
    */
   const [writing, setWriting] = useState(0);
   const chain = useRef<Promise<unknown>>(Promise.resolve());
-  const submitReleasing = (written: () => void, notWritten?: () => void, onWay?: { dayKey: string; track: Dispatch<SetStateAction<WaitingEntry[]>> }) => {
+  // Whether the line is still there when a write ends: a text that failed goes back into its field only then.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+  const submitReleasing = (written: () => void, notWritten?: () => void, onWay?: { dayKey: string; track?: Dispatch<SetStateAction<WaitingEntry[]>> }) => {
     const text = value;
     if (!text.trim()) return;
     const task = asTask;
@@ -99,10 +108,22 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
     setWriting((n) => n + 1);
     // The entry stands as a waiting row of the day until it is written or given back (review, round 2, F7): released
     // from the field, it is never out of sight.
-    onWay?.track((list) => [...list, { id, text, task, dayKey: onWay.dayKey, at: moment.getTime(), written: false }]);
+    onWay?.track?.((list) => [...list, { id, text, task, dayKey: onWay.dayKey, at: moment.getTime(), written: false }]);
+    // And it is kept outside the line until it is written: the line may be gone when its write ends (tab, window,
+    // vault or app closed), and nothing asked before it went (`capturesOnTheWay.ts`; follow-up review, FA).
+    const kept = here.vaultPath && onWay ? keepOnTheWay({ vaultPath: here.vaultPath, dayKey: onWay.dayKey, text, task, at: moment.getTime() }) : null;
+    // Set once the window or the app waits for it on the way out: the line is still drawn then, but not for long.
+    let goingAway = false;
     const giveBack = () => {
+      if (!alive.current || goingAway) {
+        // The line is gone, or about to go: the window of its vault opens the capture dialog with the text — now, or
+        // at the next start if the app is quitting.
+        if (kept) returnOnTheWay(kept);
+        return;
+      }
+      if (kept) settleOnTheWay(kept);
       // In the same turn as the text comes back: never both, never neither.
-      onWay?.track((list) => list.filter((w) => w.id !== id));
+      onWay?.track?.((list) => list.filter((w) => w.id !== id));
       setValue((now) => (now.trim() ? `${text}\n${now}` : text));
       setAsTask(task);
       notWritten?.();
@@ -113,7 +134,10 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
     chain.current = run.catch(() => undefined);
     // A write still to come, as an editor's save is: the window and the app wait for it on their way out, up to their
     // deadline (`beforeLeaving.ts`; follow-up review, N8). Per entry, not per line, so it holds after Today was closed.
-    const leaving = onBeforeLeaving(() => run.catch(() => undefined));
+    const leaving = onBeforeLeaving(() => {
+      goingAway = true;
+      return run.catch(() => undefined);
+    });
     void run.catch(() => undefined).finally(leaving);
     // A vault that closes waits for it as for a note's save, and its notice names the day's note (`closeRuntime.ts`;
     // follow-up review of the day stream, N7): nothing waiting is lost when the vault is switched without a question.
@@ -125,8 +149,9 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
     void run
       .then((saved) => {
         if (!saved) return giveBack();
+        if (kept) settleOnTheWay(kept);
         // Written: the row stays until the surface has read the entry back, so it is never out of sight in between.
-        onWay?.track((list) => list.map((w) => (w.id === id ? { ...w, written: true } : w)));
+        onWay?.track?.((list) => list.map((w) => (w.id === id ? { ...w, written: true } : w)));
         written();
       })
       .catch(giveBack)
@@ -223,11 +248,13 @@ export function useJournalCaptureForm({ initialText = "", date, onSaved, onVoice
  */
 export function JournalCaptureDialog({
   initialText = "",
+  initialTask = false,
   date,
   onClose,
   onHandoverTask,
 }: {
   initialText?: string;
+  initialTask?: boolean;
   /** The day the entry goes to; today when omitted. */
   date?: Date;
   onClose: () => void;
@@ -235,7 +262,7 @@ export function JournalCaptureDialog({
   onHandoverTask?: (text: string) => void;
 }) {
   const { t } = useTranslation();
-  const form = useJournalCaptureForm({ initialText, date: date ?? null, onSaved: onClose });
+  const form = useJournalCaptureForm({ initialText, initialTask, date: date ?? null, onSaved: onClose });
   // What is typed — or was handed over and not yet saved — is asked about (finding 2026-10-22).
   const close = useDiscardGuard(form.value.trim() !== "", onClose);
 
@@ -332,7 +359,7 @@ export function JournalCaptureInline({
     const begun = begunFor ?? dayKey;
     setBegunFor(null);
     // What could not be written comes back with the day it was begun for.
-    form.submitReleasing(() => onSaved?.(), () => setBegunFor(begun), onWaiting ? { dayKey: begun, track: onWaiting } : undefined);
+    form.submitReleasing(() => onSaved?.(), () => setBegunFor(begun), { dayKey: begun, track: onWaiting });
   };
   useImperativeHandle(inputRef, () => form.inputRef.current as HTMLTextAreaElement, [form.inputRef]);
   const onChange = (text: string) => {
@@ -375,9 +402,10 @@ export function JournalCaptureInline({
   // unasked (c5 review, round 2, S-3; finding 2026-10-22, as the dialog): held for the Today tab, so every change of
   // a pane that stops showing it, closing the window and switching the vault ask first.
   // An entry whose write is on its way or waits in the line's chain is not asked about: it is written whatever the
-  // answer, and closing the window, the app or the vault waits for it (`onBeforeLeaving`, `trackPendingWrite`). Only
-  // what stands in the field is lost — so only that asks, and the question says the waiting entries still land
-  // (follow-up review of the day stream, N7, decided by the maintainer on 2026-12-08: "Wie empfohlen").
+  // answer, closing the window, the app or the vault waits for it (`onBeforeLeaving`, `trackPendingWrite`), and one
+  // that fails after the line is gone comes back in the capture dialog (`capturesOnTheWay.ts`). Only what stands in
+  // the field is lost by leaving — so only that asks, and the question says the entries on their way still land
+  // (follow-up review of the day stream, N7).
   useDiscardGuard(form.value.trim() !== "" && !handing, () => undefined, form.waiting > 0 ? t("today.leaveWaiting", { count: form.waiting }) : undefined, { path: TODAY_TAB_PATH });
 
   const resting = !focusIn && form.value.trim() === "" && !form.asTask && !voiceActive && !placeActive && !form.busy && !form.writing;

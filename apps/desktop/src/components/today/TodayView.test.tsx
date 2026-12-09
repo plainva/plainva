@@ -539,6 +539,73 @@ describe("the capture line while a write is on its way (review of the day stream
     }
   });
 
+  describe("a write that fails after the line is gone is never lost (follow-up review 3, FA)", () => {
+    const claim = async () => (await import("../../services/capturesOnTheWay")).claimOnTheWay("/vaults/one", false).map((e) => `${e.text}${e.task ? " (task)" : ""}`);
+    afterEach(() => localStorage.removeItem("plainva:captures-on-the-way"));
+
+    it("Today's tab closed: the text comes back to the window of its vault", async () => {
+      fullDay();
+      const { host } = await mount();
+      const release = gate();
+      state.captureFails = true;
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      await type(input, "Weg mit dem Tab");
+      await enter(input);
+      // The tab closes while the entry is on its way: the line is taken down.
+      const { root } = mounted[mounted.length - 1]!;
+      act(() => root.unmount());
+      await release();
+      await settle();
+      expect(await claim()).toEqual(["Weg mit dem Tab"]);
+    });
+
+    it("the window or the app going: the text comes back although the line is still drawn while it waits", async () => {
+      fullDay();
+      const { settleBeforeLeaving } = await import("../../services/beforeLeaving");
+      const { host } = await mount();
+      const release = gate();
+      state.captureFails = true;
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      await type(input, "Beim Beenden");
+      await act(async () => { (all(host, "today-capture-task")[0] as HTMLElement).click(); });
+      await act(async () => { input.focus(); });
+      await enter(input);
+      await act(async () => {
+        const going = settleBeforeLeaving(3_000);
+        setTimeout(() => void release(), 20);
+        await going;
+      });
+      await settle();
+      // Not into a field that goes with the window: kept outside it, with its kind, for the next start.
+      expect(input.value).toBe("");
+      expect(await claim()).toEqual(["Beim Beenden (task)"]);
+    });
+
+    it("with the line still there the text goes back into its field, and nothing is kept outside it; a written one neither", async () => {
+      fullDay();
+      const { host } = await mount();
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      let release = gate();
+      await type(input, "Geschrieben");
+      await enter(input);
+      expect(localStorage.getItem("plainva:captures-on-the-way")).toContain("Geschrieben");
+      await release();
+      await settle();
+      expect(localStorage.getItem("plainva:captures-on-the-way")).toBeNull();
+      release = gate();
+      state.captureFails = true;
+      await type(input, "Zurück ins Feld");
+      await enter(input);
+      await release();
+      await settle();
+      expect(input.value).toBe("Zurück ins Feld");
+      expect(localStorage.getItem("plainva:captures-on-the-way")).toBeNull();
+    });
+  });
+
   it("keeps the field enabled and focused while it writes, so the next entry can be typed at once (review, round 2, M25)", async () => {
     fullDay();
     const { host } = await mount();
@@ -698,7 +765,7 @@ describe("the capture line while a write is on its way (review of the day stream
       await type(input, "Noch im Feld");
       expect(holdsWorkAt(["plainva://today"])).toBe(true);
       await act(async () => { await askHeldWorkAt(["plainva://today"]); });
-      expect(asked[asked.length - 1]).toBe("The text in the field will not be saved. The 2 entries being saved still go into the daily note.");
+      expect(asked[asked.length - 1]).toBe("The text in the field will not be saved. The 2 entries being saved are not affected.");
       await release();
       await settle();
       // (c) Only text in the field: the question as before.
