@@ -850,7 +850,9 @@ describe("where a table ends", () => {
       for (let k = 0; k < tableRows.length; k += 10) links += linksOf(`# N\n\n${head}${tableRows.slice(k, k + 10).join("\n")}\n${after}`);
       expect(linksOf(note) - linksOf(after), `table ${t}`).toBe(links - linksOf(after) * Math.ceil(tableRows.length / 10));
     }
-  });
+    // A correctness test, not a timing one: it parses 2 700 rows and 60 tables of up to 400 rows whole and in tens.
+    // On the CI runner it took 10 to 19 s in 23 runs (2026-12-01 to 12-09) and 23 s once, over the suite's 20 s.
+  }, 60_000);
 
   it("weighs references and links without blanks, and dates as the reading view writes them", () => {
     // `[^1][^1]…` is one word but as many pieces of the cell's text: each

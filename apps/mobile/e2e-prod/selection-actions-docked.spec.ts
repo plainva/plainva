@@ -387,7 +387,7 @@ const RELEASES: Array<{ name: string; pointerType: "touch" | "mouse"; signal: st
 ];
 
 /** Puts pointer 7 down on the note (again: the silence starts anew). */
-const press = (page: Page, pointerType: "touch" | "mouse", pointerId = 7) => page.evaluate(([pointerType, pointerId]) => {
+const press = (page: Page, pointerType: "touch" | "mouse" | "pen", pointerId = 7) => page.evaluate(([pointerType, pointerId]) => {
   document.querySelector(".m-editor .cm-content")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: pointerType as string, pointerId: pointerId as number, buttons: 1 }));
 }, [pointerType, pointerId] as const);
 const scrollTop = (page: Page) => page.locator(".m-editor .cm-scroller").evaluate((el) => el.scrollTop);
@@ -446,6 +446,167 @@ test("reading: a mouse let go by the silence is held again when it moves with it
   await page.waitForTimeout(300);
   expect(await scrollTop(page), "held again: no scrolling of its own").toBe(held);
   await page.evaluate(() => document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "mouse", pointerId: 7 })));
+  await expectEndAbove(page, 1500);
+});
+
+/** Extends the selection's end to the line of `word`. */
+const extendEndTo = (page: Page, word: string) => page.evaluate((word) => {
+  const walker = document.createTreeWalker(document.querySelector(".m-editor .cm-content")!, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode, at = node.textContent!.indexOf(word);
+    if (at >= 0 && !/\d/.test(node.textContent![at + word.length] ?? "")) { window.getSelection()!.extend(node, at + word.length); return; }
+  }
+  throw new Error(word);
+}, word);
+/** The word of a line that stands under the bar, on screen, or null. */
+const wordUnderBar = (page: Page) => page.evaluate(() => {
+  const bar = document.querySelector('[data-testid="read-selection-bar"]')!.getBoundingClientRect();
+  const line = [...document.querySelectorAll(".m-editor .cm-line")].find((l) => {
+    const r = l.getBoundingClientRect();
+    return /^Zeile\d+ /.test(l.textContent ?? "") && r.top > bar.top && r.bottom < innerHeight;
+  });
+  return line?.textContent?.split(" ")[3] ?? null;
+});
+const pointer = (page: Page, type: string, pointerType: string, pointerId: number, buttons: number) => page.evaluate(([type, pointerType, pointerId, buttons]) => {
+  document.querySelector(".m-editor .cm-content")!.dispatchEvent(new PointerEvent(type as string, { bubbles: true, pointerType: pointerType as string, pointerId: pointerId as number, buttons: buttons as number }));
+}, [type, pointerType, pointerId, buttons] as const);
+
+/** A selection whose end stands above the bar, and a mouse let go by the silence. */
+async function silencedMouse(page: Page) {
+  await open(page);
+  await lineAtBottom(page, "Wort12", 30);
+  await press(page, "mouse");
+  await selectSpan(page, "Wort12", "Wort12");
+  await expectEndAbove(page);
+}
+
+test("reading: a re-held mouse that then goes still is let go by the silence again (review of nachzug-4, O1)", async ({ page }) => {
+  await silencedMouse(page);
+  await pointer(page, "pointermove", "mouse", 7, 1);
+  const word = await wordUnderBar(page);
+  expect(word, "a line under the bar").not.toBeNull();
+  await extendEndTo(page, word!);
+  // No event at all after the move: within the silence and a little more, the note catches up.
+  await expectEndAbove(page, 4500);
+});
+
+test("reading: a mouse let go by the silence that moves with no button is not held again (O2)", async ({ page }) => {
+  await silencedMouse(page);
+  await pointer(page, "pointermove", "mouse", 7, 0);
+  const word = await wordUnderBar(page);
+  await extendEndTo(page, word!);
+  await expectEndAbove(page, 1500);
+});
+
+test("reading: a pointer never pressed that moves with a button is not held (O4)", async ({ page }) => {
+  await open(page);
+  await selectSpan(page, "Wort3", "Wort3");
+  await pointer(page, "pointermove", "mouse", 9, 1);
+  const word = await wordUnderBar(page);
+  expect(word, "a line under the bar").not.toBeNull();
+  await extendEndTo(page, word!);
+  await expectEndAbove(page, 1500);
+});
+
+test("reading: a pen whose lift was missed is let go when it hovers", async ({ page }) => {
+  await open(page);
+  await lineAtBottom(page, "Wort12", 30);
+  await press(page, "pen", 3);
+  await selectSpan(page, "Wort12", "Wort12");
+  await press(page, "pen", 3);
+  await page.waitForTimeout(300);
+  await pointer(page, "pointermove", "pen", 3, 0);
+  await expectEndAbove(page, 1500);
+});
+
+test("reading: while a still mouse holds the selection at the edge, the engine's scrolling keeps it held, and the note adds none of its own", async ({ page }) => {
+  await open(page);
+  await lineAtBottom(page, "Wort12", 30);
+  await press(page, "mouse");
+  await selectSpan(page, "Wort12", "Wort12");
+  await press(page, "mouse");
+  const scroller = page.locator(".m-editor .cm-scroller");
+  // The engine scrolling at the edge, for longer than the silence: 15 px
+  // every 150 ms, the selection's end following the line at the bottom.
+  const start = await scrollTop(page);
+  let moved = 0;
+  for (let k = 0; k < 26; k++) {
+    await scroller.evaluate((el) => { el.scrollTop += 15; });
+    moved += 15;
+    const word = await wordUnderBar(page);
+    if (word) await extendEndTo(page, word);
+    await page.waitForTimeout(150);
+  }
+  expect(await scrollTop(page) - start, "only the engine's scrolling, none of the note's own").toBe(moved);
+  // The engine stops (the mouse still, the note at rest): the silence lets go and the note catches up.
+  await expectEndAbove(page, 4500);
+});
+
+/** Milliseconds from the page's `since` until the selection's end stands above the bar (polled in the page), or null after 8 s. */
+const msUntilAbove = (page: Page, since: number) => page.evaluate((since) => new Promise<number | null>((resolve) => {
+  const check = () => {
+    const sel = window.getSelection()!;
+    const rects = sel.rangeCount ? sel.getRangeAt(0).getClientRects() : null;
+    const end = rects && rects.length ? rects[rects.length - 1] : null;
+    const bar = document.querySelector('[data-testid="read-selection-bar"]')?.getBoundingClientRect();
+    if (end && bar && end.top > 0 && end.bottom <= bar.top) return resolve(Math.round(performance.now() - since));
+    if (performance.now() - since > 8000) return resolve(null);
+    requestAnimationFrame(check);
+  };
+  check();
+}), since);
+const pageNow = (page: Page) => page.evaluate(() => performance.now());
+
+/**
+ * A press whose lift was lost (no pointerup, no touchend), the selection's end
+ * under the bar, and something scrolling after it: a finger is let go by the
+ * silence as before (review of nachzug-5, point 1), measured from the last
+ * pointer event. A mouse is too when what scrolls is not the note.
+ */
+for (const c of [
+  { name: "a finger, then a fling of the note", pointerType: "touch" as const, foreign: false },
+  { name: "a finger, beside another element scrolling on its own", pointerType: "touch" as const, foreign: true },
+  { name: "a mouse, beside another element scrolling on its own", pointerType: "mouse" as const, foreign: true },
+]) {
+  test(`reading: a lost lift, ${c.name}: let go by the silence`, async ({ page }) => {
+    await open(page);
+    await lineAtBottom(page, "Wort12", 30);
+    await press(page, c.pointerType);
+    await selectSpan(page, "Wort12", "Wort12");
+    if (c.foreign) {
+      await page.evaluate(() => {
+        const box = document.createElement("div");
+        box.id = "zz-roller";
+        box.style.cssText = "position:fixed;top:0;left:0;width:40px;height:40px;overflow:auto";
+        box.innerHTML = '<div style="height:100000px"></div>';
+        document.body.appendChild(box);
+        window.setInterval(() => { box.scrollTop += 5; }, 50);
+      });
+    }
+    await press(page, c.pointerType);
+    const since = await pageNow(page);
+    if (!c.foreign) {
+      // A fling slowing down over two seconds; the engine's selection follows to the line under the bar.
+      const scroller = page.locator(".m-editor .cm-scroller");
+      for (let k = 0; k < 10; k++) {
+        await scroller.evaluate((el, k) => { el.scrollTop += 10 - k; }, k);
+        const word = await wordUnderBar(page);
+        if (word) await extendEndTo(page, word);
+        await page.waitForTimeout(200);
+      }
+    }
+    const ms = await msUntilAbove(page, since);
+    expect(ms, "the end stands above the bar").not.toBeNull();
+    expect(ms!, "within the silence and a frame, as on main").toBeLessThanOrEqual(3500);
+  });
+}
+
+test("reading: a scroll of the note never brings back a mouse the silence let go (S2)", async ({ page }) => {
+  await silencedMouse(page);
+  await page.locator(".m-editor .cm-scroller").evaluate((el) => { el.scrollTop += 15; });
+  const word = await wordUnderBar(page);
+  expect(word, "a line under the bar").not.toBeNull();
+  await extendEndTo(page, word!);
   await expectEndAbove(page, 1500);
 });
 

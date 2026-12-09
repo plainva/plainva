@@ -114,13 +114,16 @@ vi.mock("../../hooks/useJournal", () => ({
   readJournalHeading: async () => "Journal",
   useJournalFiles: () => null,
   journalFailureKey: () => "journal.failed",
-  useJournalCapture: () => async (input: { text: string; task: boolean; date?: Date; at?: Date }) => {
-    state.captured.push(input);
-    // A write can be held on its way (`captureHold`) and can fail (`captureFails`: nothing was written).
-    if (state.captureHold) await state.captureHold;
-    return state.captureFails ? null : { path: "x", entry: {} };
-  },
+  useJournalCapture: () => fakeCapture,
+  // Today's line binds its capture at Enter (N7); here the same played write, bound to the test's vault.
+  useJournalCaptureHere: () => () => ({ vaultPath: "/vaults/one", capture: fakeCapture }),
 }));
+async function fakeCapture(input: { text: string; task: boolean; date?: Date; at?: Date }) {
+  state.captured.push(input);
+  // A write can be held on its way (`captureHold`) and can fail (`captureFails`: nothing was written).
+  if (state.captureHold) await state.captureHold;
+  return state.captureFails ? null : { path: "x", entry: {} };
+}
 vi.mock("../../hooks/useCheckboxReminders", () => ({ useCheckboxReminders: () => null }));
 vi.mock("../../hooks/useWikiResolver", () => ({ useWikiResolver: () => () => true }));
 vi.mock("../../services/fileActions", () => ({ applyIndexChanges: async () => ({ leftBehind: [] }) }));
@@ -494,6 +497,115 @@ describe("the capture line while a write is on its way (review of the day stream
     expect(state.captured.map((c) => c.text)).toEqual(["Eins", "Zwei"]);
   });
 
+  it("joins the way out for each entry while it is on its way, and leaves it once written or failed (follow-up review 2, F3)", async () => {
+    fullDay();
+    const { BEFORE_LEAVING_EVENT } = await import("../../services/beforeLeaving");
+    let joined = 0;
+    const add = window.addEventListener.bind(window);
+    const remove = window.removeEventListener.bind(window);
+    const added = vi.spyOn(window, "addEventListener").mockImplementation((type: string, ...rest: unknown[]) => {
+      if (type === BEFORE_LEAVING_EVENT) joined++;
+      return (add as (...a: unknown[]) => void)(type, ...rest);
+    });
+    const removed = vi.spyOn(window, "removeEventListener").mockImplementation((type: string, ...rest: unknown[]) => {
+      if (type === BEFORE_LEAVING_EVENT) joined--;
+      return (remove as (...a: unknown[]) => void)(type, ...rest);
+    });
+    try {
+      const { host } = await mount();
+      const before = joined;
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      // Written: joined while on its way, gone after.
+      let release = gate();
+      await type(input, "Eins");
+      await enter(input);
+      expect(joined).toBe(before + 1);
+      await release();
+      await settle();
+      expect(joined).toBe(before);
+      // Failed: the same.
+      release = gate();
+      state.captureFails = true;
+      await type(input, "Zwei");
+      await enter(input);
+      expect(joined).toBe(before + 1);
+      await release();
+      await settle();
+      expect(joined).toBe(before);
+    } finally {
+      added.mockRestore();
+      removed.mockRestore();
+    }
+  });
+
+  describe("a write that fails after the line is gone is never lost (follow-up review 3, FA)", () => {
+    const claim = async () => (await import("../../services/capturesOnTheWay")).claimOnTheWay("/vaults/one", false).map((e) => `${e.text}${e.task ? " (task)" : ""}`);
+    afterEach(() => localStorage.removeItem("plainva:captures-on-the-way"));
+
+    it("Today's tab closed: the text comes back to the window of its vault", async () => {
+      fullDay();
+      const { host } = await mount();
+      const release = gate();
+      state.captureFails = true;
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      await type(input, "Weg mit dem Tab");
+      await enter(input);
+      // The tab closes while the entry is on its way: the line is taken down.
+      const { root } = mounted[mounted.length - 1]!;
+      act(() => root.unmount());
+      await release();
+      await settle();
+      expect(await claim()).toEqual(["Weg mit dem Tab"]);
+    });
+
+    it("the window or the app going: the text comes back although the line is still drawn while it waits", async () => {
+      fullDay();
+      const { settleBeforeLeaving } = await import("../../services/beforeLeaving");
+      const { host } = await mount();
+      const release = gate();
+      state.captureFails = true;
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      await type(input, "Beim Beenden");
+      await act(async () => { (all(host, "today-capture-task")[0] as HTMLElement).click(); });
+      await act(async () => { input.focus(); });
+      await enter(input);
+      await act(async () => {
+        const going = settleBeforeLeaving(3_000);
+        setTimeout(() => void release(), 20);
+        await going;
+      });
+      await settle();
+      // Not into a field that goes with the window: kept outside it, with its kind, for the next start.
+      expect(input.value).toBe("");
+      expect(await claim()).toEqual(["Beim Beenden (task)"]);
+    });
+
+    it("with the line still there the text goes back into its field, and nothing is kept outside it; a written one neither", async () => {
+      fullDay();
+      const { host } = await mount();
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      let release = gate();
+      await type(input, "Geschrieben");
+      await enter(input);
+      expect(localStorage.getItem("plainva:captures-on-the-way")).toContain("Geschrieben");
+      await release();
+      await settle();
+      expect(localStorage.getItem("plainva:captures-on-the-way")).toBeNull();
+      release = gate();
+      state.captureFails = true;
+      await type(input, "Zurück ins Feld");
+      await enter(input);
+      await release();
+      await settle();
+      expect(input.value).toBe("Zurück ins Feld");
+      expect(localStorage.getItem("plainva:captures-on-the-way")).toBeNull();
+    });
+  });
+
   it("keeps the field enabled and focused while it writes, so the next entry can be typed at once (review, round 2, M25)", async () => {
     fullDay();
     const { host } = await mount();
@@ -629,21 +741,40 @@ describe("the capture line while a write is on its way (review of the day stream
     expect(seen.filter((at) => at === "1:Alt" || at === "0:")).toEqual([]);
   });
 
-  it("holds the tab while a write is on its way or waits in the chain, and lets go once all are written", async () => {
+  it("asks about what stands in the field, never about entries on their way — and says they still land (follow-up review, N7)", async () => {
     fullDay();
-    const { holdsWorkAt } = await import("../../services/windowCloseGuard");
-    const { host } = await mount();
-    const release = gate();
-    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
-    await act(async () => { input.focus(); });
-    await type(input, "Unterwegs");
-    await enter(input);
-    // The field is empty, the entry not yet written: closing the tab, the window or the app asks (as main's locked field).
-    expect(input.value).toBe("");
-    expect(holdsWorkAt(["plainva://today"])).toBe(true);
-    await release();
-    await settle();
-    expect(holdsWorkAt(["plainva://today"])).toBe(false);
+    const { holdsWorkAt, holdWindowClose, askHeldWorkAt, resetWindowCloseGuardForTest } = await import("../../services/windowCloseGuard");
+    const { registerDiscardQuestion } = await import("@plainva/ui");
+    const { desktopDiscardHost } = await import("../../services/discardQuestion");
+    const asked: string[] = [];
+    resetWindowCloseGuardForTest();
+    registerDiscardQuestion({ ask: async (message) => { asked.push(message); return false; }, hold: (question, scope) => holdWindowClose(question, scope?.path) });
+    try {
+      const { host } = await mount();
+      const release = gate();
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      for (const text of ["Eins", "Zwei"]) {
+        await type(input, text);
+        await enter(input);
+      }
+      // (a) Only entries on their way, the field empty: nothing to ask — they are written whatever the answer.
+      expect(input.value).toBe("");
+      expect(holdsWorkAt(["plainva://today"])).toBe(false);
+      // (b) Text in the field as well: the question stays, and says that the waiting entries still land.
+      await type(input, "Noch im Feld");
+      expect(holdsWorkAt(["plainva://today"])).toBe(true);
+      await act(async () => { await askHeldWorkAt(["plainva://today"]); });
+      expect(asked[asked.length - 1]).toBe("The text in the field will not be saved. The 2 entries being saved are not affected.");
+      await release();
+      await settle();
+      // (c) Only text in the field: the question as before.
+      await act(async () => { await askHeldWorkAt(["plainva://today"]); });
+      expect(asked[asked.length - 1]).toBe("What you entered here will not be saved.");
+    } finally {
+      resetWindowCloseGuardForTest();
+      registerDiscardQuestion(desktopDiscardHost);
+    }
   });
 
   it("gives a text that could not be written back in front of what was typed since — nothing is lost (a deliberate choice)", async () => {

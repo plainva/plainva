@@ -6,8 +6,9 @@
  * its binary target, so this runs before Xcode resolves packages.
  *
  * The source is Microsoft's NuGet package `Microsoft.ML.OnnxRuntime` from
- * api.nuget.org — the package the desktop bundle falls back to
- * (apps/desktop/scripts/fetch-onnxruntime.mjs, PACKAGES), pinned by size and
+ * api.nuget.org — the package whose bytes the desktop bundle ships
+ * (apps/desktop/scripts/fetch-onnxruntime.mjs, PACKAGES: asked first for
+ * macOS arm64, and wherever GitHub cannot deliver), pinned by size and
  * SHA-256. The iOS framework is `runtimes/ios/native/onnxruntime.xcframework.zip`
  * in it, pinned by size and SHA-256 too (XCFRAMEWORKS). Its trust rests on
  * nuget.org and the package's signature by Microsoft Corporation.

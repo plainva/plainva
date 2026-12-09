@@ -1,5 +1,6 @@
 import { useWindowBookmarks } from "./hooks/useWindowBookmarks";
 import { useTabTransferSource, useTabTransferTarget } from "./hooks/useTabTransfer";
+import { useReturnedCaptures } from "./hooks/useReturnedCaptures";
 import { COMPARISON_PREFIX } from "./services/comparisonWindow";
 import { PATH_RENAMED_EVENT, type FileMovedDetail } from "./services/fileMoved";
 const ComparisonWindow = deferredPart(() => import("./components/ComparisonWindow").then((m) => m.ComparisonWindow));
@@ -21,7 +22,7 @@ const ImageViewer = deferredPart(() => import("./components/ImageViewer").then((
 import { RecentSearchesPopover } from "./components/RecentSearchesPopover";
 import { VaultSwitcher } from "./components/VaultSwitcher";
 import type { ShellCapabilities } from "./shellCapabilities";
-import { AreaBoundary, EmptyState, FirstNotePrompt, GRAPH_TRAIL_EVENT, ICON, IconButton, isBaseConfigPath, isImagePath, journalToday, noteDisplayName, RECENTS_MAX, parkTreeReveal, rememberSearch, SearchField, ShortcutHints, useStableHandler, useVaultEmptiness } from "@plainva/ui";
+import { AreaBoundary, dateOfDayKey, EmptyState, FirstNotePrompt, GRAPH_TRAIL_EVENT, ICON, IconButton, isBaseConfigPath, isImagePath, journalToday, noteDisplayName, RECENTS_MAX, parkTreeReveal, rememberSearch, SearchField, ShortcutHints, useStableHandler, useVaultEmptiness } from "@plainva/ui";
 import { aiModule, AiSessionContext, LocalModelsProvider, reportingTo } from "@plainva/ui";
 import { createIndexAutoUpdater, notifyFileOps, updateAllManagedIndexes, type FileOp } from "./services/indexMdAutoUpdate";
 import { FileTree } from "./components/FileTree";
@@ -237,6 +238,9 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
   // `date` is the day the entry goes to — the sidebar's pen captures into the
   // day the sidebar is about, not blindly into today (finding 2026-09-22).
   const [journalCapture, setJournalCapture] = useState<{ text: string; date?: Date } | null>(null);
+  // An entry of Today's capture line whose write failed after the line was gone comes back here, in the capture
+  // dialog with its text, its kind and its day — never lost (follow-up review of the day stream, FA).
+  const returnedCapture = useReturnedCaptures(vaultPath);
   const [showTemplatePicker, setShowTemplatePicker] = useState(false);
   const [showVaultMenu, setShowVaultMenu] = useState(false);
   // A client window follows the owner's vault (plan E7): it shows WHICH vault it
@@ -2082,7 +2086,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
                             hints={[
                               { keys: [modKey, "O"], label: t("editor.openFile", { defaultValue: "Datei öffnen" }) },
                               { keys: [modKey, "N"], label: t("common.newNote", { defaultValue: "Neue Notiz" }) },
-                              { keys: [modKey, "Shift", "D"], label: t("sidebar.newDaily", { defaultValue: "Tageseintrag" }) },
+                              { keys: [modKey, "Shift", "D"], label: t("sidebar.newDaily", { defaultValue: "Tagesnotiz" }) },
                             ]}
                           />
                         </span>
@@ -2227,6 +2231,20 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
           <Suspense fallback={null}>
             <AreaBoundary area="dialog:findReplace" size="dialog" exit={{ label: t("common.close"), onExit: () => setShowFindReplace(false) }}>
             <VaultFindReplaceModal onClose={() => setShowFindReplace(false)} onOpenPath={openInFocusedPane} />
+            </AreaBoundary>
+          </Suspense>
+        )}
+        {!journalCapture && returnedCapture.current && (
+          <Suspense fallback={null}>
+            <AreaBoundary area="dialog:journalCapture" size="dialog" exit={{ label: t("common.close"), onExit: returnedCapture.done }}>
+            <JournalCaptureDialog
+              key={returnedCapture.current.id}
+              initialText={returnedCapture.current.text}
+              initialTask={returnedCapture.current.task}
+              date={dateOfDayKey(returnedCapture.current.dayKey)}
+              onClose={returnedCapture.done}
+              onHandoverTask={(text) => { returnedCapture.done(); handoverToTasks(text, { kept: () => setJournalCapture({ text }) }); }}
+            />
             </AreaBoundary>
           </Suspense>
         )}

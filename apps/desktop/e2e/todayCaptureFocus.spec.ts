@@ -18,10 +18,12 @@ async function openToday(page: Page) {
     const slow = new Set(['plugin:fs|exists', 'plugin:fs|write_text_file', 'plugin:fs|write_file', 'write_file_atomic']);
     // A disk that holds every write until it is let go (`__holdWrites`, `__letWritesGo`): the entries wait on their way.
     const writes = new Set(['plugin:fs|write_text_file', 'plugin:fs|write_file', 'write_file_atomic']);
-    const w = window as unknown as { __slowDisk?: boolean; __holdWrites?: Promise<void>; __letWritesGo?: () => void };
+    const w = window as unknown as { __slowDisk?: boolean; __holdWrites?: Promise<void>; __letWritesGo?: () => void; __failWrites?: boolean };
     internals.invoke = async (cmd, args, options) => {
       if (w.__slowDisk && slow.has(cmd)) await new Promise((r) => setTimeout(r, 150));
       if (w.__holdWrites && writes.has(cmd)) await w.__holdWrites;
+      // A disk that refuses every write (`__failWrites`): the entry finds no way into its note.
+      if (w.__failWrites && writes.has(cmd)) throw new Error("The disk refused the write");
       return invoke(cmd, args, options);
     };
   });
@@ -119,4 +121,34 @@ test('entries on their way stand as waiting rows before the line, which keeps it
   await expect(field).toBeFocused();
   expect(await removed.evaluate((r) => r.moved)).toBe(false);
   expect(await list.getByTestId('day-stream-now').evaluate((li) => (li as unknown as { __mark?: boolean }).__mark === true)).toBe(true);
+});
+
+test('an entry whose write fails after Today was closed comes back in the capture dialog, with its text (follow-up review 3, FA)', async ({ page }) => {
+  const view = await openToday(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { __holdWrites?: Promise<void>; __letWritesGo?: () => void };
+    w.__holdWrites = new Promise<void>((resolve) => { w.__letWritesGo = resolve; });
+  });
+  const field = view.getByTestId('today-capture-input');
+  await field.focus();
+  await page.keyboard.type('Nach dem Schließen gescheitert');
+  await page.keyboard.press('Enter');
+  await expect(view.getByTestId('day-stream-waiting')).toHaveCount(1);
+  // Today's tab closes without a question (only an entry on its way), then the write fails.
+  await page.locator('[data-pv-tabstrip] [role="tab"]').filter({ hasText: 'Today' }).locator('.pv-tab-close').click();
+  await expect(page.getByTestId('today-view')).toHaveCount(0);
+  await page.evaluate(() => {
+    const w = window as unknown as { __failWrites?: boolean; __letWritesGo?: () => void };
+    w.__failWrites = true;
+    w.__letWritesGo?.();
+  });
+  const dialogField = page.getByTestId('journal-capture-input');
+  await expect(dialogField).toBeVisible({ timeout: 15000 });
+  await expect(dialogField).toHaveValue('Nach dem Schließen gescheitert');
+  // Saved from there once the disk takes it again.
+  await page.evaluate(() => { (window as unknown as { __failWrites?: boolean }).__failWrites = false; });
+  await dialogField.focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => fileOf(page, '/test-vault/Journal/2026-11-11.md'), { timeout: 15000 }).toMatch(/- \d\d:\d\d Nach dem Schließen gescheitert\n/);
+  await expect(dialogField).toHaveCount(0);
 });

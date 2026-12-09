@@ -1,6 +1,6 @@
 # Tâches
 
-Dernière mise à jour : 2026-11-16
+Dernière mise à jour : 2026-12-08
 
 La vue Tâches réunit en un seul endroit chaque case à cocher de votre vault : tous les éléments de liste `- [ ]` et `- [x]` de toutes vos notes, regroupés par la note où ils se trouvent. C'est la vue « qu'est-ce qu'il me reste à faire ? » sur du Markdown pur — aucun plugin, aucun fichier spécial.
 
@@ -269,6 +269,6 @@ La case du widget **Aujourd’hui** enregistre une demande : la coche apparaît 
 
 Les deux sont activées tant que vous ne les désactivez pas : **Sous-tâches** et **Puces** se trouvent avec les autres filtres (cases à cocher sur le bureau, rangée de filtres sur le téléphone) et sont mémorisées avec eux.
 
-**Terminées aujourd'hui.** Sous **Aujourd'hui**, une ligne repliée **Terminées (n)** rassemble ce qui a été coché aujourd'hui — une case à cocher selon sa date d'achèvement `✅` (que Plainva écrit à chaque coche), une entrée de la base de tâches selon le jour où sa note a été modifiée pour la dernière fois, car une base n'a pas de date d'achèvement propre. Une case terminée sans date n'est pas comptée : rien n'indique quand elle a été terminée. Le pli est fermé tant que vous ne l'ouvrez pas ; l'appareil mémorise votre choix. L'écran **Aujourd'hui** du téléphone montre le même pli sous **À échéance**.
+**Terminées aujourd'hui.** Sous **Aujourd'hui**, une ligne repliée **Terminées (n)** rassemble ce qui a été coché aujourd'hui — une case à cocher selon sa date d'achèvement `✅` (que Plainva écrit à chaque coche), une entrée de la base de tâches selon le jour où sa note a été modifiée pour la dernière fois, car une base n'a pas de date d'achèvement propre. Une case terminée sans date n'est pas comptée : rien n'indique quand elle a été terminée. Le pli est fermé tant que vous ne l'ouvrez pas ; l'appareil mémorise votre choix. L'écran **Aujourd'hui** du téléphone montre le même pli sous **Sans heure**.
 
 **La case sur le téléphone.** Dans l'éditeur, en mode lecture, dans la zone Tâches et sous **Aujourd'hui**, le téléphone dessine chaque case de tâche de la même façon : grande et arrondie, remplie d'une coche quand elle est terminée, à moitié remplie pour **En cours**, barrée pour **Annulée**. Le bureau garde ses cases plus petites, conçues pour la souris.

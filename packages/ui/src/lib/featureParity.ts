@@ -1284,15 +1284,29 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "all days\" (D draws none; the rail and the journal tab are one click away); a task's date is changed from " +
       "its menu (the phone's chip is its touch target). Because the line stays in the stream while it " +
       "writes, an entry on its way stands as a waiting row before it (\"Saving...\") until it is written, " +
-      "and the window and the app wait for it when they go; " +
+      "and the window, the app and a closing vault wait for it when they go - leaving asks only about " +
+      "text in the field; " +
       "the phone's sheet keeps its field locked with the text while it saves, as on main, so it needs none " +
       "(review of the day stream, round 2, F7).",
     mobile: "partial",
     mobileReason:
       "Mockup T1, chosen by the maintainer on 2026-12-07: the daily note on top, then the stream, then what " +
-      "has no time. Under \"No set time\" the phone keeps its task rows of before (box, date chip, note chip, " +
-      "swipe) and the row \"All tasks for today\" until the maintainer decides on T1's plainer rows (review of " +
-      "the day stream, round 1); the edited notes are chips whose hold sheet names folder and time.",
+      "has no time; the edited notes are chips whose hold sheet names folder and time. The rows under \"No " +
+      "set time\" are their own entry (today-phone-untimed-rows).",
+    verified: "2026-12-08",
+  },
+  {
+    id: "today-phone-untimed-rows",
+    title: "Today on the phone: the task rows under \"No set time\" after mockup T1",
+    area: "platform",
+    kind: "gap",
+    desktop: "yes",
+    mobile: "partial",
+    mobileReason:
+      "Under \"No set time\" the phone still draws its task rows of before (box, date chip, note chip, swipe) " +
+      "and the row \"All tasks for today\"; T1's plainer rows are decided (maintainer, 2026-12-08: \"Wie " +
+      "empfohlen\") and built as the follow-up today-phone-untimed-rows for 0.9.3 (plan \"Heute als " +
+      "Tagesstrom\", Umsetzungsplan 0.9.x, Folgestränge), keeping everything the rows can do today.",
     verified: "2026-12-08",
   },
   {
