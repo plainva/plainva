@@ -401,8 +401,13 @@ function parserFor(reading: BlockReading, first: boolean): ReturnType<typeof par
 /** The block stage over `slice`, its places moved by `base`: every container, leaf and quote marker, and the lazy lines. */
 function readWindow(slice: string, base: number, reading: BlockReading, first: boolean): WindowRead {
   const parser = parserFor(reading, first);
-  const events = parser.document().write(preprocess()(slice, undefined, true));
-  // The windows begin at the budget's lines, the first behind a byte order mark: no window's text begins with one.
+  // The windows begin at the budget's lines, the first behind a byte order mark, which the parser of the note skipped.
+  // A mark at a window's start is a character of the note (a second one behind the first): the preprocessor skips a
+  // mark in the first text it is handed only, so it is handed none first. Skipped, every place of the window was one
+  // short, and the stage held blocks open the parser had ended (review of L14, round ten: the judge, seed 87).
+  const pre = preprocess();
+  pre("", undefined, false);
+  const events = parser.document().write(pre(slice, undefined, true));
   // The flow tokenizers the document drove: each run of flow holds its leaves.
   const flows = new Set<{ events: typeof events }>();
   for (const [, token] of events) if (token.type === "chunkFlow" && token._tokenizer) flows.add(token._tokenizer as never);

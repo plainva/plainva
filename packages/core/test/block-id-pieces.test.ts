@@ -127,6 +127,40 @@ describe("a list right behind a paragraph, read in pieces, with an id on its own
   }, 120_000);
 });
 
+describe("a block whose lines are indented, read in pieces, with an id on its own line behind it", () => {
+  // Review of L14, round ten (the judge, seeds 80 to 87: 38 notes): a block of the note's top level may stand up to three
+  // blanks in. The block begins behind them, the line before them: a piece that began on such a line was not seen to begin
+  // its own block where the note's begins, and where the note's block began on one, the piece named it from the line's
+  // start. Either way the id behind the block named another place than the note read whole names, and nothing was
+  // reported there.
+  const items = (n: number, line: (i: number) => string) => Array.from({ length: n }, (_, i) => line(i)).join("\n");
+
+  it("names the block from where the note read whole begins it, and jumps there", () => {
+    expect.hasAssertions();
+    const shapes: Array<[string, string, RegExp]> = [
+      ["a list two blanks in", items(6_000, (i) => `  - item ${i} [[L${i}]]`), /^ {2}- item 0 /m],
+      ["a list three blanks in", items(6_000, (i) => `   - item ${i} [[L${i}]]`), /^ {3}- item 0 /m],
+      ["a list whose items go on two blanks in", `-\t- ### S\n${items(6_000, (i) => `  - item ${i} [[L${i}]]`)}`, /^-\t- ### S/m],
+      ["a quote two blanks in", items(6_000, (i) => `  > line ${i} [[Q${i}]]\n  >`), /^ {2}> line 0 /m],
+      ["a quote whose lines go on two blanks in", `> first [[F]]\n>\n${items(6_000, (i) => `  > line ${i} [[Q${i}]]\n  >`)}`, /^> first /m],
+    ];
+    for (const [shape, body, first] of shapes) {
+      const text = `# Note\n\n${body}\n\n^bid\n\nafter [[A]]\n`;
+      setNoteBudget(Number.MAX_SAFE_INTEGER);
+      const whole = analyzeNoteSource(text).blocks.filter((block) => block.id === "bid").map((block) => block.from);
+      setNoteBudget(NOTE_BUDGET);
+      expect(readAsTextParts(text).pieces.length, `${shape}: read in pieces`).toBeGreaterThan(1);
+      const line = text.search(first);
+      const start = line + /^ */.exec(text.slice(line))![0].length;
+      expect(whole, `${shape}: read whole, behind the blanks`).toEqual([start]);
+      expect(analyzeNoteSource(text).blocks.filter((block) => block.id === "bid").map((block) => block.from), shape).toEqual(whole);
+      const jump = selectNoteFragment(text, "#^bid");
+      expect(jump.status === "found" && jump.range.from, `${shape}: the jump`).toBe(start);
+      expect(planBlockLink(text, text.indexOf("^bid")), `${shape}: on the id's line`).toEqual({ kind: "block", id: "bid", insert: null });
+    }
+  }, 180_000);
+});
+
 describe("an id behind a task item whose first words ask for a label, in a note read in pieces", () => {
   // Review of L14, round nine, F-4, and round ten (`cls9`, five of 297 notes): the first paragraph of a task item begins
   // at its checkbox where a footnote's call stands right behind it and is defined in the note, four characters later

@@ -2125,7 +2125,7 @@ export interface ReadPiece {
   to: number;
   /**
    * Where the note's block begins that this piece begins within — a list, a quote, a table cut at its items or lines —
-   * where that is before the piece; absent where the piece begins a block. A block id on a line of its own names the
+   * where that is before the piece (behind the blanks its line may begin with, `blockStartOn`); absent where the piece begins a block. A block id on a line of its own names the
    * whole block (`noteSource.ts`): the readers bind it there, not to the part a piece holds (review of L14, round nine,
    * F-1: a list of 6 000 items held whole for its id was not read at all).
    */
@@ -2156,6 +2156,24 @@ export interface ReadAsTextParts {
 }
 
 /** The index of the first of `lines` that ends at or after `at`. */
+/**
+ * Where a block of the note's top level that begins on the line at `from` begins: behind up to three blanks, where the
+ * parser begins it (a list two blanks in begins at its marker); at the line's start where the line is indented as code.
+ * A piece's own block and the note's are compared there, never at a line's start (review of L14, round ten: the judge
+ * found 32 notes whose id behind a block indented by a blank or two named another place in pieces than whole).
+ */
+export function blockStartOn(text: string, from: number): number {
+  let column = 0;
+  for (let at = from; at < text.length; at++) {
+    const code = text.charCodeAt(at);
+    if (code === 0x20) column++;
+    else if (code === 0x09) column += 4 - (column % 4);
+    else return at;
+    if (column >= 4) return from;
+  }
+  return text.length;
+}
+
 function lineAt(lines: ScanLine[], at: number): number {
   let lo = 0;
   let hi = lines.length - 1;
@@ -2272,7 +2290,7 @@ function scannedParts(text: string, reading: MarkdownReading, previous?: readonl
       if (piece) {
         const first = lineAt(lines, piece.from);
         const begins = blockBegins(first);
-        pieces.push(begins < first ? { from: piece.from, to: piece.to, continues: lines[begins].from } : { from: piece.from, to: piece.to });
+        pieces.push(begins < first ? { from: piece.from, to: piece.to, continues: blockStartOn(text, lines[begins].from) } : { from: piece.from, to: piece.to });
       }
       piece = null;
     };
