@@ -67,6 +67,8 @@ export interface Facts {
   /** Where each of `headings` ends, by its key: a heading over a part reported unread may be missing. */
   headingEnds?: Record<string, number>;
   blockIds: string[];
+  /** Where the `^id` of each of `blockIds` stands, by its key: an id in a part reported unread may be missing. */
+  blockIdMarkers?: Record<string, number>;
   unread: Range[];
   ranges: Range[];
   reader: string[];
@@ -121,6 +123,7 @@ export function factsOf(note: string, renames: Map<string, string>, withReader =
       headings: src.headings.map((h: Node) => `${h.from}:${h.level}:${h.text}`),
       headingEnds: Object.fromEntries(src.headings.map((h: Node) => [`${h.from}:${h.level}:${h.text}`, h.to])),
       blockIds: src.blocks.map((b: Node) => `${b.from}:${b.id}`),
+      blockIdMarkers: Object.fromEntries(src.blocks.map((b: Node) => [`${b.from}:${b.id}`, b.markerFrom])),
       unread: (rl.unread ?? []).map((r: Range) => ({ from: r.from, to: r.to })),
       ranges: parts.ranges.map((r) => ({ from: r.from, to: r.to })),
       reader: rd.nodes,
@@ -208,7 +211,15 @@ export function judge(note: string, b: Facts, w: Facts): string[] {
     const end = (k: string, from = w) => (kind === "HEADING" ? (from.headingEnds?.[k] ?? Number(k.split(":")[0]) + 1) : Number(k.split(":")[0]) + 1);
     for (const [k, n] of bm) if ((wm.get(k) ?? 0) < n && !(kind === "HEADING" && overlaps([...b.unread, ...b.editorUnread], Number(k.split(":")[0]), end(k, b)))) out.push(`EXTRA-${kind} ${k.slice(0, 80)} ${n}/${wm.get(k) ?? 0}`);
     // A heading read whole that is missing may stand over a part reported unread anywhere in it: its text depends on it.
-    for (const [k, n] of wm) if ((bm.get(k) ?? 0) < n && !overlaps([...b.unread, ...b.editorUnread], Number(k.split(":")[0]), end(k))) out.push(`SILENT-MISSING-${kind} ${k.slice(0, 80)}`);
+    // A block id is read where its `^id` stands: one in a part reported unread is reported, wherever its block begins
+    // (a list whose first item a piece holds, its id on a line the budget left unread).
+    const unread = [...b.unread, ...b.editorUnread];
+    const caret = (k: string) => {
+      const at = w.blockIdMarkers?.[k];
+      return at === undefined ? -1 : /\s/.test(note[at]) ? at + 1 : at;
+    };
+    const reported = (k: string) => overlaps(unread, Number(k.split(":")[0]), end(k)) || (kind === "BLOCKID" && caret(k) >= 0 && inside(unread, caret(k)));
+    for (const [k, n] of wm) if ((bm.get(k) ?? 0) < n && !reported(k)) out.push(`SILENT-MISSING-${kind} ${k.slice(0, 80)}`);
   }
   if (b.renamed !== w.renamed) {
     let i = 0;
@@ -221,12 +232,15 @@ export function judge(note: string, b: Facts, w: Facts): string[] {
     // part and runs into it — an item, a quote, a code block whose rest the budget reads as text — is compared up to
     // where that part begins, blanks in front of it left out: the view draws it so, and its rest as the part.
     const ranges = [...b.readerRanges].sort((x, y) => x.from - y.from);
+    const reportedUnread = [...b.unread, ...b.editorUnread];
     // Every node's end is taken without the blanks it ends on: a node the parser ends behind a blank line where the
     // next block begins (an HTML block in an item) ends before it where that blank line stands in front of a part.
     const clipped = (k: string): string | null => {
       const [type, a, z, ...rest] = k.split(":");
       const from = Number(a);
-      if (inside(ranges, from)) return null;
+      // A node that begins in a place the note reports unread (`definitionReach.ts`: a task item's head, a label a
+      // definition elsewhere may change) is drawn as its piece reads it, as a link or a tag there is read: not compared.
+      if (inside(ranges, from) || inside(reportedUnread, from)) return null;
       const part = ranges.find((r) => r.from > from && r.from < Number(z));
       let end = part ? part.from : Number(z);
       while (end > from && /\s/.test(note[end - 1])) end--;

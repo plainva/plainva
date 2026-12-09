@@ -265,6 +265,34 @@ describe("what a definition outside a piece may change in a heading", () => {
   });
 });
 
+describe("the judge's block ids and the places reported unread", () => {
+  // A block id is read where its `^id` stands. A list whose first item a piece holds, its id on a line the budget left
+  // unread, is reported there, wherever the list begins: the judge named it missing silently (round ten, seeds 80 to 87,
+  // 17 notes under 60 000), with the id in a part the notice names.
+  const facts = (blockIds: string[], unread: Facts["unread"] = [], markers: Record<string, number> = {}): Facts => ({ index: [], tags: [], props: "", links: [], renamed: "", renamedCount: 0, unplaced: 0, headings: [], blockIds, blockIdMarkers: markers, unread, ranges: [], reader: [], readerRanges: [], pieces: 0, blocks: 0, editorUnread: [] });
+  const note = `${"x".repeat(50)} ^r1${"y".repeat(50)}`;
+
+  it("lets an id be missing where its marker stands in a part reported unread, and only there", () => {
+    expect.hasAssertions();
+    const whole = facts(["0:r1"], [], { "0:r1": 50 });
+    expect(judge(note, facts([], [{ from: 45, to: 60 }]), whole)).toEqual([]);
+    expect(judge(note, facts([], [{ from: 55, to: 60 }]), whole)).toEqual(["SILENT-MISSING-BLOCKID 0:r1"]);
+  });
+});
+
+describe("the judge's reading view over a place reported unread", () => {
+  // A task item's head whose label a definition elsewhere may change (`[ ] [^c]:`) is reported unread
+  // (`definitionReach.ts`); the view draws its paragraph as the piece reads it, behind the checkbox or in front of it.
+  const facts = (reader: string[], unread: Facts["unread"] = []): Facts => ({ index: [], tags: [], props: "", links: [], renamed: "", renamedCount: 0, unplaced: 0, headings: [], blockIds: [], unread, ranges: [], reader, readerRanges: [], pieces: 0, blocks: 0, editorUnread: [] });
+  const note = "x".repeat(100);
+
+  it("does not compare a node that begins in a place reported unread, and compares every other", () => {
+    expect.hasAssertions();
+    expect(judge(note, facts(["paragraph:14:60"], [{ from: 10, to: 18 }]), facts(["paragraph:10:60"]))).toEqual([]);
+    expect(judge(note, facts(["paragraph:14:60"], [{ from: 30, to: 38 }]), facts(["paragraph:10:60"]))).toEqual(["READER-MISSING paragraph:10:60", "READER-EXTRA paragraph:14:60"]);
+  });
+});
+
 describe("the judge's comparison of the reading view", () => {
   // A node the view draws up to a part it reads as text — an item, a quote, a code block whose rest the budget reads
   // as text — is compared up to where that part begins: read whole the node runs on, under the budget its rest is the
