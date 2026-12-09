@@ -1,5 +1,5 @@
 import type { markdown } from "@codemirror/lang-markdown";
-import { boundMarkdownInRanges, exceedsInlineParseBudget, readerRanges, restoreBoundedTree, type BoundedMarkdown, type ReaderSource } from "@plainva/core";
+import { boundMarkdownInRanges, exceedsInlineParseBudget, readerRanges, remarkBoundedMarkdown, type BoundedMarkdown, type ReaderSource } from "@plainva/core";
 
 /**
  * The parse budget (`inlineParseBudget.ts` in core) for the two parsers that
@@ -19,7 +19,7 @@ import { boundMarkdownInRanges, exceedsInlineParseBudget, readerRanges, restoreB
  * FIRST, before any plugin reads a value; every place in the text stays where
  * it was, so the reader's source mapping holds.
  */
-export function boundReaderMarkdown(text: string, from?: { original: string; source: Pick<ReaderSource, "toRendered"> }): BoundedMarkdown & { remarkRestore: () => (tree: unknown) => void } {
+export function boundReaderMarkdown(text: string, from?: { original: string; source: Pick<ReaderSource, "toRendered"> }): BoundedMarkdown & { remarkRestore: ReturnType<typeof remarkBoundedMarkdown> } {
   // Weighed for the reading view's own parser: GFM without the properties
   // block (MarkdownReader.tsx), which opens quotes and lists behind an
   // unclosed `---`. And what the note's parsers read as written in the
@@ -32,7 +32,9 @@ export function boundReaderMarkdown(text: string, from?: { original: string; sou
   const bounded = boundMarkdownInRanges(text, readerRanges(text, from ? { original: from.original, toRendered: (offset, edge) => from.source.toRendered(offset, edge) } : undefined), { definitions: true });
   return {
     ...bounded,
-    remarkRestore: () => (tree: unknown) => restoreBoundedTree(tree, bounded),
+    // The definitions go to the parser, never into the text (`boundedDefinitionsSyntax` in core); the plugin also
+    // gives the tree its characters back.
+    remarkRestore: remarkBoundedMarkdown(bounded),
   };
 }
 

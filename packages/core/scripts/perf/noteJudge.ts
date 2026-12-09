@@ -90,7 +90,7 @@ type Node = any;
 function readerNodes(note: string): { nodes: string[]; ranges: Range[] } {
   const source = ns.prepareReaderSource(note);
   const bounded = ib.boundMarkdownInRanges(source.text, ib.readerRanges(source.text, { original: note, toRendered: (offset, edge) => source.toRendered(offset, edge) }), { definitions: true });
-  const tree = unified().use(remarkParse).use(remarkGfm).parse(bounded.text);
+  const tree = unified().use(remarkParse).use(remarkGfm).use(ib.remarkBoundedMarkdown(bounded)).parse(bounded.text);
   ib.restoreBoundedTree(tree, bounded);
   const out: string[] = [];
   const walk = (n: Node) => {
@@ -232,15 +232,12 @@ export function judge(note: string, b: Facts, w: Facts): string[] {
     // part and runs into it — an item, a quote, a code block whose rest the budget reads as text — is compared up to
     // where that part begins, blanks in front of it left out: the view draws it so, and its rest as the part.
     const ranges = [...b.readerRanges].sort((x, y) => x.from - y.from);
-    const reportedUnread = [...b.unread, ...b.editorUnread];
     // Every node's end is taken without the blanks it ends on: a node the parser ends behind a blank line where the
     // next block begins (an HTML block in an item) ends before it where that blank line stands in front of a part.
     const clipped = (k: string): string | null => {
       const [type, a, z, ...rest] = k.split(":");
       const from = Number(a);
-      // A node that begins in a place the note reports unread (`definitionReach.ts`: a task item's head, a label a
-      // definition elsewhere may change) is drawn as its piece reads it, as a link or a tag there is read: not compared.
-      if (inside(ranges, from) || inside(reportedUnread, from)) return null;
+      if (inside(ranges, from)) return null;
       const part = ranges.find((r) => r.from > from && r.from < Number(z));
       let end = part ? part.from : Number(z);
       while (end > from && /\s/.test(note[end - 1])) end--;

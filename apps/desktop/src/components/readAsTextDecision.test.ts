@@ -216,12 +216,12 @@ describe("what of a note is read as text (L14)", () => {
     const text = note(n);
     const source = prepareReaderSource(text);
     const bounded = boundReaderMarkdown(source.text, { original: text, source });
-    // Since round nine of the review (F-4) the definitions of blocks read as text are given behind the text, never in
-    // front of it, and their nodes are dropped again: the shown text comes first, as it is.
-    expect(bounded.appendedFrom).toBe(source.text.length);
-    expect(bounded.text.length).toBeGreaterThan(source.text.length);
-    const tree = unified().use(remarkParse).use(remarkGfm).parse(bounded.text);
-    bounded.remarkRestore()(tree);
+    // Since round ten of the review the definitions of blocks read as text go to the parser, not into the text (round
+    // nine gave them behind it, where a note's last open block took them): the shown text is all the parser reads.
+    expect(bounded.defined?.footnotes).toEqual(["N"]);
+    expect(bounded.text.length).toBe(source.text.length);
+    const processor = unified().use(remarkParse).use(remarkGfm).use(bounded.remarkRestore);
+    const tree = processor.runSync(processor.parse(bounded.text));
     type Node = { type: string; value?: string; children?: Node[]; position?: { start?: { offset?: number }; end?: { offset?: number } } };
     const children = (tree as { children: Node[] }).children;
     expect(children[0].type).toBe("code");
@@ -232,6 +232,62 @@ describe("what of a note is read as text (L14)", () => {
     const beyond = (node: Node): boolean => (node.position?.start?.offset ?? 0) >= source.text.length || (node.children ?? []).some(beyond);
     expect(children.some(beyond)).toBe(false);
   });
+
+  it("draws a task item's head and a footnote's call as the note read whole, wherever the definition in a block read as text stands", async () => {
+    expect.hasAssertions();
+    // Review of L14, round ten: under the budget the reading view drew a task item whose call's definition stands in a
+    // block read as text other than read whole (its paragraph four characters later, the call as text), and its
+    // notice did not name the place. The definitions came from rules of lines and stood behind the text: a footnote
+    // behind a paragraph's line was none, a line in an HTML block behind `</div>` was one, a note of CR lines was one
+    // line, and a note ending in an unclosed fence took them in. Each shape here, read whole and under the budget.
+    const { createRequire } = await import("node:module");
+    const { pathToFileURL } = await import("node:url");
+    const fromReader = createRequire(createRequire(import.meta.url).resolve("react-markdown"));
+    const { unified } = await import(pathToFileURL(fromReader.resolve("unified")).href);
+    const remarkParse = (await import(pathToFileURL(fromReader.resolve("remark-parse")).href)).default;
+    const remarkGfm = (await import("remark-gfm")).default;
+    type Node = { type: string; children?: Node[]; position?: { start?: { offset?: number } } };
+    const words = Array.from({ length: 3000 }, (_, i) => `w${i}`).join(" ");
+    const heavy = (k: number) => Array.from({ length: 60 }, (_, i) => `**b${i}** _c_ \`d\` [[Other${k}-${i}]] <e> &amp; ~~s~~ words to read here`).join("\n");
+    const SHAPES: Record<string, { block: string; end?: string; lines?: "\r" }> = {
+      "a footnote behind a paragraph's line in a callout": { block: `> [!note]\n> [^c]: ${words}` },
+      "a line of an HTML block behind </div>": { block: `<div class="x">\n[[NotA]] raw\n</div>\n[^c]: ${words}` },
+      "a note that ends in an unclosed fence": { block: `[^c]: ${words}`, end: "\n~~~~\nunclosed [[NotA]]\n" },
+      "a note of CR lines": { block: `> [!note]\n> [^c]: ${words}`, lines: "\r" },
+    };
+    // The task item's paragraph and whether its call is one, as the reading view parses it.
+    const drawn = (text: string, bounded?: ReturnType<typeof boundReaderMarkdown>) => {
+      const processor = bounded ? unified().use(remarkParse).use(remarkGfm).use(bounded.remarkRestore) : unified().use(remarkParse).use(remarkGfm);
+      const tree = processor.runSync(processor.parse(bounded ? bounded.text : text)) as Node;
+      const found: string[] = [];
+      const walk = (node: Node) => {
+        if (node.type === "listItem") {
+          const head = node.children?.[0];
+          if (head?.type === "paragraph" && (head.position?.start?.offset ?? 0) < 40) found.push(`${head.position?.start?.offset}:${head.children?.some((child) => child.type === "footnoteReference")}`);
+        }
+        for (const child of node.children ?? []) walk(child);
+      };
+      walk(tree);
+      return found;
+    };
+    for (const [name, shape] of Object.entries(SHAPES)) {
+      const note = (n: number) => {
+        const blocks = Array.from({ length: n }, (_, k) => heavy(k));
+        blocks.splice(3, 0, shape.block);
+        const text = `- [ ] [^c]: the head [[A]]\n\n${blocks.join("\n\n")}\n${shape.end ?? ""}`;
+        return shape.lines ? text.replace(/\n/g, shape.lines) : text;
+      };
+      let n = 20;
+      const definitionAsText = (k: number) => readAsTextParts(note(k)).ranges.some((range) => range.block && note(k).slice(range.from, range.to).includes("[^c]: w0"));
+      while (!definitionAsText(n) && n < 2_000) n *= 2;
+      expect(definitionAsText(n), `${name}: the definition stands in a block read as text`).toBe(true);
+      const text = note(n);
+      const source = prepareReaderSource(text);
+      const whole = drawn(source.text);
+      expect(whole, `${name}: the head is drawn`).toHaveLength(1);
+      expect(drawn(source.text, boundReaderMarkdown(source.text, { original: text, source })), name).toEqual(whole);
+    }
+  }, 120_000);
 
   it("is in the editor of both shells, and so is the notice over the note", () => {
     const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");

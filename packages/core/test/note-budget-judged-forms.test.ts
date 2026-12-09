@@ -280,16 +280,19 @@ describe("the judge's block ids and the places reported unread", () => {
   });
 });
 
-describe("the judge's reading view over a place reported unread", () => {
-  // A task item's head whose label a definition elsewhere may change (`[ ] [^c]:`) is reported unread
-  // (`definitionReach.ts`); the view draws its paragraph as the piece reads it, behind the checkbox or in front of it.
+describe("the judge's reading view over a place the link reader reports unread", () => {
+  // The reading view's notice names what `readAsTextParts` reports, not the places the link reader reports for a
+  // definition elsewhere (`definitionReach.ts`). A node of the view that begins there is compared: one missing or extra
+  // there is a difference the view does not name (round ten; the view now reads those definitions as read whole).
   const facts = (reader: string[], unread: Facts["unread"] = []): Facts => ({ index: [], tags: [], props: "", links: [], renamed: "", renamedCount: 0, unplaced: 0, headings: [], blockIds: [], unread, ranges: [], reader, readerRanges: [], pieces: 0, blocks: 0, editorUnread: [] });
   const note = "x".repeat(100);
+  const there = [{ from: 10, to: 18 }];
 
-  it("does not compare a node that begins in a place reported unread, and compares every other", () => {
+  it("names a node read whole there and missing under the budget, one extra there, and a pair moved there", () => {
     expect.hasAssertions();
-    expect(judge(note, facts(["paragraph:14:60"], [{ from: 10, to: 18 }]), facts(["paragraph:10:60"]))).toEqual([]);
-    expect(judge(note, facts(["paragraph:14:60"], [{ from: 30, to: 38 }]), facts(["paragraph:10:60"]))).toEqual(["READER-MISSING paragraph:10:60", "READER-EXTRA paragraph:14:60"]);
+    expect(judge(note, facts([], there), facts(["paragraph:10:60"]))).toEqual(["READER-MISSING paragraph:10:60"]);
+    expect(judge(note, facts(["paragraph:14:60"], there), facts([]))).toEqual(["READER-EXTRA paragraph:14:60"]);
+    expect(judge(note, facts(["paragraph:14:60"], there), facts(["paragraph:10:60"]))).toEqual(["READER-MISSING paragraph:10:60", "READER-EXTRA paragraph:14:60"]);
   });
 });
 
