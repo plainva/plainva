@@ -17,8 +17,13 @@ import { clearDiagnosticsForTests, getDiagnostics } from "../../../../packages/u
  * to the editor's thread.
  */
 
+// A tenth of the phone's budget, and a note twice over it: the scanner's ways are the budget's at any size, and the
+// file's scans of a note over the phone's own budget took a unit job past `main`'s longest (review of L14, round ten).
+const BUDGET = NOTE_BUDGET / 10;
+
 beforeEach(() => {
   vi.useFakeTimers();
+  setNoteBudget(BUDGET);
   resetScanFallBackNotice();
   clearDiagnosticsForTests();
 });
@@ -27,8 +32,8 @@ afterEach(() => {
   setNoteBudget(NOTE_BUDGET);
 });
 
-/** A note over the phone's budget: a list of linked tasks. */
-const note = `# Title\n\nBefore [[Kept]].\n\n${Array.from({ length: 20_000 }, (_, i) => `- [ ] item ${i} [[Note ${i}]]`).join("\n")}\n\nThe end.\n`;
+/** A note over the budget: a list of linked tasks. */
+const note = `# Title\n\nBefore [[Kept]].\n\n${Array.from({ length: 4_000 }, (_, i) => `- [ ] item ${i} [[Note ${i}]]`).join("\n")}\n\nThe end.\n`;
 
 /** A worker in this thread that answers when told: the scan as `scanHere` reads it, or an error. */
 function heldWorker() {
@@ -68,7 +73,7 @@ describe("the editor's scan after a pause in typing", () => {
     await vi.advanceTimersByTimeAsync(SCAN_PAUSE_MS);
     expect(held.asked).toHaveLength(1);
     expect(held.asked[0].text).toBe(view.state.doc.toString());
-    expect(held.asked[0].budget).toBe(NOTE_BUDGET);
+    expect(held.asked[0].budget).toBe(BUDGET);
     // Until the worker answers, the stretches are those of the opened note, moved with the edit.
     expect(view.state.field(readAsTextField).ranges[0].from).toBe(opened[0].from + 3);
     // Typed while it runs: the worker's stretches arrive for the text it was given, and move with these edits.
@@ -142,9 +147,15 @@ describe("the editor's scan after a pause in typing", () => {
     expect(scanner.scan(`${note}x`, [])).toEqual(scanHere(`${note}x`));
     // And where no worker can be had at all.
     expect(noteScanner(() => null).scan(`${note}y`, [])).toEqual(scanHere(`${note}y`));
-    // Said once in the diagnostics, without the note's text.
-    const said = getDiagnostics().filter((entry) => entry.source === "read-as-text");
-    expect(said.map((entry) => entry.message)).toEqual(["the editor's scan runs on its own thread from now on: the worker threw"]);
+    // Said once in the diagnostics, without the note's text — once a session: another worker that then does not
+    // answer adds no second line.
+    const said = () => getDiagnostics().filter((entry) => entry.source === "read-as-text").map((entry) => entry.message);
+    expect(said()).toEqual(["the editor's scan runs on its own thread from now on: the worker threw"]);
+    const second = heldWorker();
+    const late = noteScanner(() => second.worker).scan(`${note}w`, []);
+    await vi.advanceTimersByTimeAsync(SCAN_DEADLINE_MS);
+    await expect(late).resolves.toEqual(scanHere(`${note}w`));
+    expect(said()).toEqual(["the editor's scan runs on its own thread from now on: the worker threw"]);
   });
 
   it("stops a worker that does not answer within its deadline and scans on the editor's thread", async () => {
