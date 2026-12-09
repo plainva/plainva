@@ -55,6 +55,10 @@ import { findInlineTags } from "./tagRule.js";
  *    it (`[a]#tag` is a tag beside a reference, none beside text), and
  *    emphasis pairs otherwise across it (`#_a` with a `_` behind it). Every
  *    tag the rule does not read is reported where it stands (`unfixed`).
+ * 7. Where an open stretch begins a task item's first paragraph, it begins
+ *    at the item's checkbox: the parser begins that paragraph at the
+ *    checkbox where a reference stands right behind it, and behind the
+ *    checkbox where text does (`taskHead`).
  *
  * The rule reads the parser's own tree, before any plugin works on it (a
  * callout's `[!note]` is a reference then, not the HTML the Obsidian plugin
@@ -68,6 +72,7 @@ import { findInlineTags } from "./tagRule.js";
 interface PlacedNode {
   type: string;
   value?: unknown;
+  checked?: boolean | null;
   children?: PlacedNode[];
   position?: { start?: { offset?: number }; end?: { offset?: number } };
 }
@@ -144,18 +149,20 @@ export function definitionsWithin(text: string, ranges: readonly BoundedRange[])
 export function definitionReach(text: string, tree: unknown, skip: readonly BoundedRange[] = []): DefinitionReach {
   const reach: DefinitionReach = { open: [], untagged: [], unfixed: [] };
   const asking: Array<{ node: PlacedNode; from: number; to: number }> = [];
-  const visit = (node: PlacedNode): void => {
+  const visit = (node: PlacedNode, parent?: PlacedNode): void => {
     if (CONTAINERS.has(node.type)) {
       const from = node.position?.start?.offset;
       const to = node.position?.end?.offset;
       if (typeof from === "number" && typeof to === "number" && !skip.some((range) => range.from <= from && from < range.to)) {
         const before = reach.untagged.length;
+        const opened = reach.open.length;
         readContainer(text, node, from, to, reach);
         if (reach.untagged.length > before) asking.push({ node, from, to });
+        if (reach.open.length > opened) taskHead(text, node, parent, from, reach.open[opened]);
       }
       return;
     }
-    for (const child of node.children ?? []) visit(child);
+    for (const child of node.children ?? []) visit(child, node);
   };
   visit(tree as PlacedNode);
   reach.open.sort((a, b) => a.from - b.from);
@@ -165,6 +172,20 @@ export function definitionReach(text: string, tree: unknown, skip: readonly Boun
   for (const { node, from, to } of asking) unfixedTagsOf(text, node, from, to, reach);
   reach.unfixed.sort((a, b) => a.from - b.from);
   return reach;
+}
+
+/**
+ * The first paragraph of a task item begins at its checkbox where the parser reads something other than text right
+ * behind the checkbox's blank, and behind that blank where it reads text there (`mdast-util-gfm-task-list-item`). A
+ * bracket that stands there and asks for a label decides between the two: `- [ ] [^1] x` begins its paragraph at
+ * `[ ]` where `^1` is defined, four characters later where not. The open stretch of that bracket so begins at the
+ * checkbox: what an id on a line of its own behind the item names begins in it (review of L14, round nine, F-4: a
+ * block listed four characters after where the note read whole has it, nothing reported).
+ */
+function taskHead(text: string, paragraph: PlacedNode, item: PlacedNode | undefined, from: number, open: BoundedRange): void {
+  if (paragraph.type !== "paragraph" || item?.type !== "listItem" || typeof item.checked !== "boolean" || open.from !== from || from < 4) return;
+  if (item.children?.find((child) => child.type === "paragraph") !== paragraph) return;
+  if (/^\[[ xX]\][ \t]$/.test(text.slice(from - 4, from))) open.from = from - 4;
 }
 
 /** The tags of a container that asks for a label which `fixedTag` does not call fixed, onto `reach.unfixed` by their places. */
