@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { matcher, packagesFor, sharedInputs } from "../../../scripts/shared-inputs.mjs";
@@ -55,4 +57,60 @@ describe("shared inputs", () => {
     expect(packagesFor(["scripts/measure-performance.mjs"])).toEqual([]);
     expect(packagesFor(["scripts/vite/startChunk.mjs", "scripts/build-info.d.mts"])).toEqual(["desktop", "mobile"]);
   });
+
+  // The entry the hooks run (review daily-icon-nachzug-2-2, S1, S2, F4): `node scripts/shared-inputs.mjs <ref>` in a
+  // repository, started as a child process from folders whose names a URL spells otherwise, and through a link.
+  describe("the hooks' entry", () => {
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" } });
+    /** A repository with the list and its script, a guard committed, at `<tmp>/<name>/repo`. */
+    function repo(name: string): { root: string; dir: string } {
+      const root = mkdtempSync(join(tmpdir(), "shared-inputs-"));
+      const dir = join(root, name, "repo");
+      mkdirSync(join(dir, "scripts", "guards"), { recursive: true });
+      for (const f of ["shared-inputs.mjs", "shared-inputs.json"]) copyFileSync(join(ROOT, "scripts", f), join(dir, "scripts", f));
+      writeFileSync(join(dir, "scripts", "guards", "x.mjs"), "export const x = 1;\n");
+      git(dir, "init", "-q");
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "base");
+      return { root, dir };
+    }
+    const run = (dir: string, script = join(dir, "scripts", "shared-inputs.mjs")) => execFileSync(process.execPath, [script, "HEAD"], { cwd: dir, encoding: "utf8" });
+
+    it("chooses the packages from folders with a space, an umlaut and a percent sign, and through a link (S1)", () => {
+      for (const name of ["with space", "umlaut-ä", "pct%41"]) {
+        const { root, dir } = repo(name);
+        try {
+          writeFileSync(join(dir, "scripts", "guards", "x.mjs"), "export const x = 2;\n");
+          expect(run(dir), name).toBe("--filter=desktop --filter=mobile");
+          const link = join(root, "linked");
+          symlinkSync(dir, link);
+          expect(run(link, join(link, "scripts", "shared-inputs.mjs")), `${name} through a link`).toBe("--filter=desktop --filter=mobile");
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      }
+    });
+
+    it("names both paths of a move out of a pattern (S2)", () => {
+      const { root, dir } = repo("move");
+      try {
+        git(dir, "mv", "scripts/guards/x.mjs", "scripts/x.mjs");
+        expect(run(dir)).toBe("--filter=desktop --filter=mobile");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("is what both hooks run, and every turbo run of theirs takes its filters (F4)", () => {
+      for (const [hook, ref] of [["pre-commit", "HEAD"], ["pre-push", "origin/main"]] as const) {
+        const text = readFileSync(join(ROOT, ".husky", hook), "utf8");
+        const code = text.split("\n").filter((line) => !line.trimStart().startsWith("#"));
+        expect(code.some((line) => line.trim() === `shared=$(node scripts/shared-inputs.mjs ${ref})`), `${hook} asks the list`).toBe(true);
+        const runs = code.join("\n").split(/&&|\n/).filter((part) => part.includes("turbo run"));
+        expect(runs.length, `${hook} runs turbo`).toBeGreaterThan(0);
+        for (const part of runs) expect(part, `${hook}: ${part.trim()}`).toContain("$shared");
+      }
+    });
+  });
 });
+

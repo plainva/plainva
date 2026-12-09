@@ -156,6 +156,21 @@ describe("the daily note and Today wear two signs", () => {
     expect(skipped('export const load = () => import("../testing/helpers");')).toBe("../testing/helpers");
   });
 
+  it("parses a re-export of all in every spacing (review daily-icon-nachzug-2-2, S3)", () => {
+    for (const code of ['export*from "lucide-react";\n', 'export  * from "lucide-react";\n', 'export\n* from "lucide-react";\n']) {
+      expect(PREFILTER.test(code), JSON.stringify(code)).toBe(true);
+      expect(readDayIcons(code, "probe.ts", parseSync as never).sunImport, JSON.stringify(code)).toBe(true);
+    }
+  });
+
+  it("takes only a function for a handler, so a key named like one still names the place (F1)", () => {
+    const places = (code: string) => readDayIcons(code, "probe.tsx", parseSync as never).places;
+    expect(places('const a = { onLabel: "sidebar.newDaily", icon: TODAY_ICON };')).toHaveLength(1);
+    expect(places('const a = { onSelect: () => open(NEW_ITEMS.daily.commandId), icon: Plus };')).toHaveLength(0);
+    expect(places('const e = <Row icon={<Plus />} onTitle="sidebar.newDaily" />;')).toHaveLength(1);
+    expect(places('const e = <Row icon={<Plus />} onClick={() => open(NEW_ITEMS.daily.commandId)} />;')).toHaveLength(0);
+  });
+
   it("finds no file of the app that imports from a folder it skips", () => {
     const scan = scanDayIcons(ROOT, parseSync as never);
     expect(scan.skippedImports, "code under testing/, __tests__/ or __fixtures__/ is not read: do not import it").toEqual([]);

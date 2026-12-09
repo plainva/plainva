@@ -12,9 +12,14 @@
  *    included. A handler that creates a daily note (`run`, `onSelect`) names no place;
  *  - no file of the app imports from the folders it skips (`testing`, `__tests__`, `__fixtures__`), statically or by
  *    `import()`, so what lies there is never drawn unread.
- * Named limits, not read: a member reached through a variable key (`L[k]`, `icons[name]`); a daily-note label held in a
- * constant of another name; an icon given as a child instead of `icon=`; an import from a skipped folder by a package
- * path rather than a relative one.
+ * Named limits, not read: a member reached through a variable key (`L[k]`, `icons[name]`); the sun taken by
+ * destructuring (`const { Sun: D } = L`) or from an awaited import (`(await import("lucide-react")).Sun`); a
+ * `<DynamicIcon name="sun">` whose element comes from a file of the app that re-exports it from lucide; a daily-note
+ * label held in a constant of another name; an icon given as a child instead of `icon=`; an import from a skipped
+ * folder by a package path or a template string rather than a relative string; a new guard file not yet added to git
+ * (the hooks choose nothing for it). Of the list of shared inputs (scripts/shared-inputs.json): its coverage test reads
+ * only relative string paths to the root scripts/, not `join(ROOT, "scripts", …)`; the workflows under .github that
+ * desktop tests read are not in it (review daily-icon-nachzug-2-2, F2, F3, F5, F6, F7).
  * Not read here: the native launcher shortcuts (Swift, Android XML). They are held by
  * `apps/mobile/src/launcherShortcuts.test.ts`, which checks that the daily-note shortcut carries no sun.
  * Run by `apps/desktop/src/dayIcons.test.ts` and `apps/mobile/src/dayIcons.test.tsx`.
@@ -42,7 +47,10 @@ const SKIPPED_DIRS = new Set(["node_modules", "dist", "testing", "__tests__", "_
 /** What a file of the app must never import from: the skipped folders above, so code there is never drawn unread. */
 const SKIPPED_IMPORT = /(^|\/)(testing|__tests__|__fixtures__)(\/|$)/;
 /** A handler (`run`, `onSelect`, `onClick`) only does something; every other property or attribute may say what a place is. */
-const isHandler = (key) => key === "run" || /^on[A-Z]/.test(key ?? "");
+const isHandler = (key, value) =>
+  (key === "run" || /^on[A-Z]/.test(key ?? "")) &&
+  // Only a function is a handler (review daily-icon-nachzug-2-2, F1): `onLabel: "sidebar.newDaily"` still names a place.
+  (value == null || /Function|ArrowFunction/.test(value.type ?? "") || (value.type === "JSXExpressionContainer" && /Function/.test(value.expression?.type ?? "")));
 /** `(D as any).Sun`, `D!.Sun`, `(D).Sun`: the object behind a cast. */
 const unwrap = (n) => (n && (n.type === "TSAsExpression" || n.type === "TSNonNullExpression" || n.type === "TSSatisfiesExpression" || n.type === "ParenthesizedExpression" || n.type === "TSTypeAssertion") ? unwrap(n.expression) : n);
 
@@ -138,7 +146,7 @@ export function readDayIcons(code, file, parseSync) {
       const props = n.properties.filter((p) => p.type === "Property" || p.type === "ObjectProperty");
       const icon = props.find((p) => keyOf(p) === "icon");
       // Every neighbour but a handler (review daily-icon-nachzug-2-1, H3): `tip`, `ariaLabel`, `descKey`, `hint` say it too.
-      if (icon && props.some((p) => p !== icon && !isHandler(keyOf(p)) && namesDaily(p.value))) places.push({ line: code.slice(0, n.start).split("\n").length, names: real(namesIn(icon.value, code)) });
+      if (icon && props.some((p) => p !== icon && !isHandler(keyOf(p), p.value) && namesDaily(p.value))) places.push({ line: code.slice(0, n.start).split("\n").length, names: real(namesIn(icon.value, code)) });
     }
     // <Row icon={…} title={t("journal.dailyCard", …)} />, <MenuItem icon={…}>{t("sidebar.newDaily")}</MenuItem>,
     // <MenuItem icon={…}>{t(NEW_ITEMS.daily.titleKey)}</MenuItem>
@@ -147,7 +155,7 @@ export function readDayIcons(code, file, parseSync) {
       const icon = attrs.find((a) => a.type === "JSXAttribute" && a.name?.name === "icon");
       if (!icon) return;
       // What the element says, not what it does: a handler attribute that creates a daily note names no place.
-      const own = [...attrs.filter((a) => a !== icon && !isHandler(a.name?.name)), ...(n.children ?? []).filter((c) => c.type !== "JSXElement")];
+      const own = [...attrs.filter((a) => a !== icon && !isHandler(a.name?.name, a.value)), ...(n.children ?? []).filter((c) => c.type !== "JSXElement")];
       if (own.some((a) => namesDaily(a))) places.push({ line: code.slice(0, n.start).split("\n").length, names: real(namesIn(icon.value, code)) });
     }
   });
@@ -169,7 +177,8 @@ export const PREFILTER = new RegExp(
     `\\b(?:${[...SUN_NAMES].join("|")})\\b`,
     "\\bicons\\b",
     "lucide(?:-react)?\\/",
-    "export \\*",
+    // `export *`, `export*`, `export  *`, `export\n*` (review daily-icon-nachzug-2-2, S3).
+    "export\\s*\\*",
     ...[...SUN_STRINGS].map(escape),
     "name=\\{?[\"']sun[\"']",
     "(?:testing|__tests__|__fixtures__)[\\/\"']",
