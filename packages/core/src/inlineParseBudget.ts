@@ -50,7 +50,7 @@
 
 import { frontmatterSpan, opensUnclosedProperties } from "./frontmatter-block.js";
 import { readerWikiLink, readerWikiLinkLead } from "./readerWikiLink.js";
-import { BLOCK_STAGE_COST, LEAF_ATX_HEADING, LEAF_FENCED_CODE, LEAF_PARAGRAPH, LEAF_SETEXT_HEADING, LEAF_TABLE, LEAF_TABLE_ROW, LINE_BLOCK_START, LINE_PIECE_START, lineStartsOf as stageLineStarts, readNoteBlocks, type NoteBlocks } from "./blockStage.js";
+import { BLOCK_STAGE_COST, LEAF_ATX_HEADING, LEAF_FENCED_CODE, LEAF_PARAGRAPH, LEAF_SETEXT_HEADING, LEAF_TABLE, LEAF_TABLE_ROW, LINE_BLOCK_START, LINE_PIECE_START, LINE_TOP_BEGINS, lineStartsOf as stageLineStarts, readNoteBlocks, type NoteBlocks } from "./blockStage.js";
 
 /** The most `inlineParseCost` a stretch may have and still be parsed as Markdown. */
 export const INLINE_PARSE_BUDGET = 15_000_000;
@@ -2232,13 +2232,15 @@ function scannedParts(text: string, reading: MarkdownReading, previous?: readonl
     for (let at = from + 1; at <= to; at++) if (facts[at] & LINE_PIECE_START && !(kinds[at] !== LINE_CODE && isBlank(lines[at].text))) cuts.push(at);
     return cuts;
   };
-  // The line each line's block of the note begins on (`LINE_BLOCK_START` at or before it), found once for the note.
+  // The line each line's block of the note begins on (`LINE_TOP_BEGINS` at or before it), found once for the note. Not
+  // `LINE_BLOCK_START`: a list right behind a paragraph begins a block where no reading may begin, and its pieces then
+  // went on with the paragraph in front of it (review of L14, round ten).
   let beginsOn: Int32Array | null = null;
   const blockBegins = (line: number): number => {
     let on = beginsOn;
     if (!on) {
       on = beginsOn = new Int32Array(lines.length);
-      for (let at = 0, last = 0; at < lines.length; at++) on[at] = last = facts[at] & LINE_BLOCK_START ? at : last;
+      for (let at = 0, last = 0; at < lines.length; at++) on[at] = last = facts[at] & LINE_TOP_BEGINS ? at : last;
     }
     return on[line];
   };

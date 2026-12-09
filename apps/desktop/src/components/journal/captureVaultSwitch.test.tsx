@@ -12,6 +12,7 @@ import { createRoot, type Root } from "react-dom/client";
 
 const state = vi.hoisted(() => ({
   hold: null as Promise<void> | null,
+  fails: false,
   writes: [] as Array<{ vault: string; path: string; text: string }>,
 }));
 
@@ -53,6 +54,8 @@ vi.mock("@plainva/ui", async (importOriginal) => {
       // not register its entries under the note's path, or the write would wait for itself.
       const { waitForPendingWrites } = await import("../../services/pendingWrites");
       await waitForPendingWrites("Journal/2026-11-11.md");
+      // A write that finds no place for the entry: nothing written, a sentence instead.
+      if (state.fails) return { ok: false, reason: "unplaceable" };
       await files.writeTextFile("Journal/2026-11-11.md", capture.text);
       return { ok: true, path: "Journal/2026-11-11.md", entry: { text: capture.text }, createdNote: false, undo: null };
     }),
@@ -70,7 +73,9 @@ afterEach(() => {
   root = null;
   host = null;
   state.hold = null;
+  state.fails = false;
   state.writes = [];
+  localStorage.removeItem("plainva:captures-on-the-way");
   resetPendingWritesForTests();
 });
 const settle = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); });
@@ -114,5 +119,43 @@ describe("the capture line when the vault is switched with entries on their way"
     await settle();
     expect(closed).toBe(true);
     expect(state.writes.map((w) => `${w.vault}: ${w.text}`)).toEqual(["/vaults/one: Eins", "/vaults/one: Zwei"]);
+  });
+});
+
+describe("the capture line in the tree as it is: the provider is keyed by the vault (follow-up review 3, FD)", () => {
+  it("is taken down with its vault; its entries still go into that vault, the close waits, and a failed one comes back to that vault", async () => {
+    expect.hasAssertions();
+    const { claimOnTheWay } = await import("../../services/capturesOnTheWay");
+    vaultRef.current = makeVault("one");
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    // As `VaultHost.tsx` does: everything under the provider is built anew for another vault.
+    const draw = () => act(async () => { root!.render(<JournalCaptureInline key={(vaultRef.current as { vaultPath: string }).vaultPath} dayKey="2026-11-11" />); });
+    await draw();
+    await settle();
+    let open!: () => void;
+    state.hold = new Promise<void>((resolve) => { open = resolve; });
+    const input = host.querySelector<HTMLTextAreaElement>("[data-testid='today-capture-input']")!;
+    await act(async () => { input.focus(); });
+    for (const text of ["Eins", "Zwei"]) {
+      await type(input, text);
+      await enter(input);
+    }
+    let closed = false;
+    const closing = settlePendingWrites("/vaults/one").then(() => { closed = true; });
+    vaultRef.current = makeVault("two");
+    await draw();
+    await settle();
+    expect(closed).toBe(false);
+    // Both fail after their line is gone.
+    state.fails = true;
+    open();
+    await closing;
+    await settle();
+    expect(closed).toBe(true);
+    // Nothing went into the vault opened since; what failed waits for vault one's window, not vault two's.
+    expect(state.writes).toEqual([]);
+    expect(claimOnTheWay("/vaults/one", false).map((e) => e.text)).toEqual(["Eins", "Zwei"]);
+    expect(claimOnTheWay("/vaults/two", false)).toEqual([]);
   });
 });

@@ -118,10 +118,19 @@ places whether a definition could change them (`definitionReach.ts`):
 6. In a container that asks the parser anything, a tag is read only where its
    reading is the same under every set of definitions: in text whose
    characters are the note's own up to the tag's end, behind a blank, outside
-   what is open, its name without `_` and ending where the note's name ends.
-   What the parser makes a reference of moves the edges of the text around it
-   (`[a]#tag` is a tag beside a reference, none beside text), and emphasis
-   pairs otherwise across it (`#a_b_`).
+   what is open, no `_` of its name able to open or close emphasis with
+   another `_` of its container (`#to_do` is read, `#_a` before a `_` is
+   not), and ending where the note's name ends. A backslash escape or a
+   character reference counts as the character it stands for. What the parser
+   makes a reference of moves the edges of the text around it (`[a]#tag` is a
+   tag beside a reference, none beside text), and emphasis pairs otherwise
+   across it (`#a_b_`). Every tag not read so is reported where it stands
+   (`DefinitionReach.unfixed`), never missing without a word (round ten).
+7. Where an open stretch begins a task item's first paragraph, it begins at
+   the item's checkbox: the parser begins that paragraph at the checkbox where
+   a reference stands right behind it, and four characters later where text
+   does, so an id on a line of its own behind the item names a block whose
+   start a definition decides (round ten, F-4).
 
 What is open is not read for links (`NoteLinks.unread`): the index lists no
 link and no tag there, a rename writes nothing there and counts each

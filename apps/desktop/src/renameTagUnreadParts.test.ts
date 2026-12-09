@@ -49,8 +49,10 @@ async function renamed(files: MemoryVaultAdapter, from: string, to: string) {
 describe("a tag renamed across the vault on the phone, in callouts", () => {
   it("renames the tag in every callout of a note over its budget with a footnote", async () => {
     expect.hasAssertions();
-    const count = 6_000;
-    setNoteBudget(NOTE_BUDGET);
+    // An eighth of the phone's budget and of its 6 000 callouts: the phone's own form is held by the core's
+    // `untagged-tags.test.ts`, the rename's way through both shells' function here (review of L14, round ten).
+    const count = 750;
+    setNoteBudget(NOTE_BUDGET / 8);
     const note = callouts(count);
     expect(readAsTextParts(note).ranges.some((range) => range.block), "the note is read in parts").toBe(true);
     const files = new MemoryVaultAdapter(1_000);

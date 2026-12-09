@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { LINE_BLOCK_START, LINE_PIECE_START, lineStartsOf, readNoteBlocks, sameLine, type LineState } from "../src/blockStage.ts";
+import { LINE_BLOCK_START, LINE_PIECE_START, LINE_TOP_BEGINS, lineStartsOf, readNoteBlocks, sameLine, type LineState } from "../src/blockStage.ts";
 import { mixedNote, NOTE, READER, rng, windowsAgainstWhole } from "../scripts/perf/blockStageNotes.ts";
 import { NOTE_FORMS } from "../scripts/perf/note-budget.ts";
 import { noteOf } from "../scripts/perf/noteJudge.ts";
@@ -388,7 +388,8 @@ describe("a line the parser marks lazy", () => {
   // changes how it reads the lines below (`>` and then `      code`: the next line's list holds a fence in the note, a
   // paragraph alone). Such a line indented as code begins no block and no piece; the heading behind a quote begins
   // both (review of L14, round seven).
-  const facts = (text: string) => Array.from(readNoteBlocks(text, lineStartsOf(text), NOTE).lineFacts);
+  // Where a reading may begin; where a block of the note begins (`LINE_TOP_BEGINS`) is its own question, below.
+  const facts = (text: string) => Array.from(readNoteBlocks(text, lineStartsOf(text), NOTE).lineFacts, (fact) => fact & ~LINE_TOP_BEGINS);
 
   it("begins nothing where read alone the lines below it read otherwise", () => {
     expect.hasAssertions();
@@ -427,7 +428,8 @@ describe("a paragraph the parser begins in the content of the line before", () =
   // Behind a definition the parser reads `-` and the line behind it as a paragraph: an empty item does not begin
   // there. Read alone from `-`, it is an empty item and its next line indented code: `[[NotA]]` was missing and a
   // rename left it (round eight). Behind a heading a paragraph begins alone as it does in the note.
-  const facts = (text: string) => Array.from(readNoteBlocks(text, lineStartsOf(text), NOTE).lineFacts);
+  // Where a reading may begin; where a block of the note begins (`LINE_TOP_BEGINS`) is its own question, below.
+  const facts = (text: string) => Array.from(readNoteBlocks(text, lineStartsOf(text), NOTE).lineFacts, (fact) => fact & ~LINE_TOP_BEGINS);
 
   it("begins no block and no piece where its first line read alone begins something else", () => {
     expect.hasAssertions();
@@ -461,7 +463,8 @@ describe("a line that names the block in front of it", () => {
   // `noteSource.ts`), a setext underline, a table's delimiter row, a paragraph's next line. A reading that begins there,
   // or ends in front of it, does not hold that block: the id named nothing, and "copy block link" wrote a second one
   // whose first then named an empty paragraph (review of L14, round eight). None of them begins a block or a piece.
-  const facts = (text: string) => Array.from(readNoteBlocks(text, lineStartsOf(text), NOTE).lineFacts);
+  // Where a reading may begin; where a block of the note begins (`LINE_TOP_BEGINS`) is its own question, below.
+  const facts = (text: string) => Array.from(readNoteBlocks(text, lineStartsOf(text), NOTE).lineFacts, (fact) => fact & ~LINE_TOP_BEGINS);
   const lineOf = (text: string, line: string) => text.slice(0, text.indexOf(line)).split("\n").length - 1;
 
   it("begins nothing at a block id alone, behind a table, a quote, a callout, a list and a heading, with a blank line or none", () => {
@@ -490,6 +493,49 @@ describe("a line that names the block in front of it", () => {
     for (const line of ["^ id", "^-id", "^id more", "x ^id"]) {
       const text = `# H\n\n${line}\n\nmore\n`;
       expect(facts(text)[lineOf(text, line)] & LINE_BLOCK_START, JSON.stringify(text)).toBe(LINE_BLOCK_START);
+    }
+  });
+});
+
+describe("where a block of the note's top level begins", () => {
+  // A list right behind a paragraph begins a block where no reading may begin (the line interrupts the paragraph), and
+  // a line that is only a block id begins one behind a blank line. The pieces of such a list went on with the paragraph
+  // in front of it, and an id behind the list named both (review of L14, round ten; `ReadPiece.continues`).
+  const facts = (text: string) => Array.from(readNoteBlocks(text, lineStartsOf(text), NOTE).lineFacts);
+  const lineOf = (text: string, line: string) => text.slice(0, text.indexOf(line)).split("\n").length - 1;
+
+  it("is every line nothing stands open across that is not blank, whether a reading may begin there or not", () => {
+    expect.hasAssertions();
+    const cases: Array<[string, string, boolean]> = [
+      ["intro words\n- item 0 [[A]]\n- item 1 [[B]]\n", "- item 0", true],
+      ["intro words\n- item 0 [[A]]\n- item 1 [[B]]\n", "- item 1", false],
+      ["intro words\n1. item 0 [[A]]\n2. item 1 [[B]]\n", "1. item 0", true],
+      ["before\n\n^pid\n- item 0 [[A]]\n", "^pid", true],
+      ["before\n\n^pid\n- item 0 [[A]]\n", "- item 0", true],
+      ["a paragraph [[P]]\n^tid\n", "^tid", false],
+      ["> quote [[A]]\n> more [[B]]\n", "> more", false],
+      ["> quote [[A]]\nlazy [[B]]\n", "lazy", false],
+      ["```\ncode\n```\nafter [[A]]\n", "code", false],
+      ["```\ncode\n```\nafter [[A]]\n", "after", true],
+      ["text [[A]]\n\nmore [[B]]\n", "more", true],
+    ];
+    for (const [text, line, begins] of cases) {
+      expect((facts(text)[lineOf(text, line)] & LINE_TOP_BEGINS) !== 0, `${JSON.stringify(text)} at ${line}`).toBe(begins);
+    }
+    // No blank line begins a block.
+    expect(facts("text [[A]]\n\nmore [[B]]\n")[1] & LINE_TOP_BEGINS).toBe(0);
+  });
+
+  it("holds every line a reading may begin on as a block (`LINE_BLOCK_START`)", () => {
+    expect.hasAssertions();
+    for (const seed of [11, 21, 56]) {
+      const text = noteOf(seed, 3);
+      const lines = facts(text);
+      const starts = lineStartsOf(text);
+      for (let index = 0; index < lines.length; index++) {
+        const blank = text.slice(starts[index], index + 1 < starts.length ? starts[index + 1] : text.length).trim() === "";
+        if (lines[index] & LINE_BLOCK_START && !blank) expect(lines[index] & LINE_TOP_BEGINS, `seed ${seed} line ${index}`).toBe(LINE_TOP_BEGINS);
+      }
     }
   });
 });

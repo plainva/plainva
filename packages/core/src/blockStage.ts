@@ -94,19 +94,30 @@ interface Token {
 }
 
 /** Facts of a line (`NoteBlocks.lineFacts`). */
-/** A block of the note begins on the line: nothing the parser holds open stands across its start. */
+/**
+ * A reading may begin on the line as a block of the note: nothing the parser holds open stands across its start, and
+ * read from there the line begins what it begins in the note. Not every line a block begins on is one (a list that
+ * interrupts a paragraph, a line that is only a block id): `LINE_TOP_BEGINS` names those.
+ */
 export const LINE_BLOCK_START = 1;
 /** A piece read alone may begin on the line: open across it are only quotes its own markers open, and one list whose item it begins. */
 export const LINE_PIECE_START = 2;
 /** The line stands where the parser holds nothing open but containers; set on the lines of `readTo` and after: unknown. */
 export const LINE_UNKNOWN = 4;
+/**
+ * A block of the note's top level begins on the line: it is not blank, and nothing stands open across its start — no
+ * leaf, quote, list or footnote. A superset of `LINE_BLOCK_START` but for blank lines: a list right behind a paragraph
+ * begins a block here although no reading may begin there (review of L14, round ten: an id behind such a list named
+ * the paragraph in front of it as well, `ReadPiece.continues`).
+ */
+export const LINE_TOP_BEGINS = 8;
 
 /** What the block stage read of a note. */
 export interface NoteBlocks {
   /** The leaves and item starts, three numbers each (kind, from, to), in text order of their starts. */
   leaves: Int32Array;
   count: number;
-  /** Per line (of `lineStarts`): `LINE_BLOCK_START`, `LINE_PIECE_START`, `LINE_UNKNOWN`. */
+  /** Per line (of `lineStarts`): `LINE_BLOCK_START`, `LINE_PIECE_START`, `LINE_UNKNOWN`, `LINE_TOP_BEGINS`. */
   lineFacts: Uint8Array;
   /** Where the reading ended: the note's length, or the start of the window no reading could hold. */
   readTo: number;
@@ -768,7 +779,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
   let reopened: Opener[] = [];
   const openers = new Map<number, Opener>();
   // How the window's first line was reached: at a clean line (a block of the note may begin there), or by a replay.
-  let startFacts = LINE_BLOCK_START | LINE_PIECE_START;
+  let startFacts = LINE_BLOCK_START | LINE_PIECE_START | LINE_TOP_BEGINS;
   let readTo = text.length;
   // A `---` on the first line that nothing closes: the parser's attempt at a properties block there leaves it reading
   // no containers anywhere in the note (`- a` and `> b` are text). Every later window reads that line in front.
@@ -1034,6 +1045,12 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       if (state.markers < state.quotes) return false;
       return state.footnotes === 0 && state.lists <= 1 && (state.lists === 0 || (state.itemOfOpen && !state.listBeginsHere));
     };
+    // A block of the note's top level begins on the line (`LINE_TOP_BEGINS`).
+    const topAt = (index: number): boolean => {
+      const state = states[index - first];
+      if (state.leaves.length > 0 || state.quotes + state.lists + state.footnotes > 0 || lazyLine(index)) return false;
+      return !isBlankLine(text.slice(lineStarts[index], lineEndOf(index)));
+    };
     let cut = -1;
     let leaf: Token | null = null;
     let next = "";
@@ -1111,7 +1128,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     for (const token of kept) push(token.type === "listItemPrefix" ? ITEM_START : LEAF_OF[token.type], token.from, token.to);
     lineFacts[first] = startFacts;
     for (let index = first + 1; index < until; index++) {
-      lineFacts[index] = (cleanAt(index, false) ? LINE_BLOCK_START : 0) | (cleanAt(index, true) ? LINE_PIECE_START : 0);
+      lineFacts[index] = (cleanAt(index, false) ? LINE_BLOCK_START : 0) | (cleanAt(index, true) ? LINE_PIECE_START : 0) | (topAt(index) ? LINE_TOP_BEGINS : 0);
     }
     if (whole) break;
     if (endsHere) {
@@ -1120,7 +1137,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       break;
     }
     // The facts of the line the next window begins on, as this window read it: a cut by a replay is no clean line.
-    startFacts = (cleanAt(cut, false) ? LINE_BLOCK_START : 0) | (cleanAt(cut, true) ? LINE_PIECE_START : 0);
+    startFacts = (cleanAt(cut, false) ? LINE_BLOCK_START : 0) | (cleanAt(cut, true) ? LINE_PIECE_START : 0) | (topAt(cut) ? LINE_TOP_BEGINS : 0);
     pending = leaf;
     replay = next;
     reopened = opened;
