@@ -12,7 +12,7 @@
 import type { LucideIcon } from "lucide-react";
 import { CalendarRange, ListChecks, Mail, MessageSquare, NotebookText, Sparkles, Waypoints } from "lucide-react";
 import { TODAY_ICON } from "@plainva/ui";
-import { isImagePath } from "@plainva/ui";
+import { isBaseConfigPath, isImagePath } from "@plainva/ui";
 import { COMPARISON_PREFIX } from "../../services/comparisonWindow";
 
 export const GRAPH_TAB_PATH = "plainva://graph";
@@ -67,7 +67,7 @@ export function virtualTabMeta(path: string | null | undefined): VirtualTabMeta 
 export function tabAreaName(path: string): string {
   if (path.startsWith(COMPARISON_PREFIX)) return "tab:compare";
   if (isVirtualPath(path)) return `tab:${path.slice("plainva://".length).split(/[/?#]/, 1)[0] || "view"}`;
-  if (path.endsWith(".base")) return "tab:base";
+  if (isBaseConfigPath(path)) return "tab:base";
   if (isImagePath(path)) return "tab:image";
   return "tab:note";
 }

@@ -544,6 +544,9 @@ const THEME_EXEMPT: Record<string, string> = {
   "pv-evtjoin": "layout only — aligns the Join button; the button is a .pv-btn, which both themes restyle",
   "pv-pinentry": "layout only — the pinboard entry window's title field, editor host and line of inherited chips inside .pv-modal; the modal, the field tokens, the Chip primitive and the editor carry every theme",
   "pv-fillplan": "layout only — sentences in --text-main and --text-muted and Chips inside .pv-modal; the modal, the tokens and the Chip primitive carry every theme",
+  "pv-daystream": "Today's day stream (plan Heute als Tagesstrom): a grid of time, node and words on --text-*, --bg-secondary, --border-color-light and --radius-pill, which both themes override; the rows' own controls are .pv-iconbtn and the journal capture, which they restyle",
+  "pv-weekbar": "Today's week: seven buttons on --bg-secondary and --accent-color with --radius-md, tokens both themes override; the shown day uses the same fill as the phone's date strip",
+  "pv-dailycard": "Today's daily-note card: --accent-container and --on-accent-container with --radius-lg, the active-state pair both themes override, and a .pv-btn they restyle",
   "pv-filterwords": "layout only — a .pv-field, .pv-btn Buttons, Chips and a Banner the themes restyle; its one drawn block stands on --bg-secondary, --border-color and --radius-md, which the themes override",
 };
 

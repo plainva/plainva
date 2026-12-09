@@ -1,6 +1,6 @@
 # Erste Schritte
 
-Stand: 2026-12-07
+Stand: 2026-12-08
 
 Diese Seite bringt Dich von der Installation zum ersten Arbeiten: Vault öffnen oder anlegen, die Oberfläche kennenlernen, die drei Editor-Modi verstehen.
 
@@ -64,7 +64,7 @@ Wähle einen neuen, leeren lokalen Ordner und bei einer Online-Neuanlage einen l
 
 ## Die Oberfläche
 
-- **Linke Seitenleiste** — drei Ansichten: **Dateien** (der Dateibaum), **Tags** (alle `#tags` im Vault) und **Datenbanken** (jede `.base` im Vault, nach Ordner gruppiert — ein Klick öffnet sie); **Zuletzt geöffnet** und **Lesezeichen** stehen als Abschnitte über dem Ansichts-Umschalter und bleiben deshalb in allen drei Ansichten sichtbar. Ganz oben liegt das Suchfeld, daneben ein **+** für Neue Notiz, Neuer Ordner, Neue Base und Tageseintrag. Der Platzhalter im Suchfeld sagt, was gerade durchsucht wird, und die Reiter tragen ihren Namen, solange die Leiste breit genug ist — wird sie schmaler, behält zuerst nur noch der aktive Reiter seinen Namen, dann bleiben die Symbole. Unten: Vault-Wechsler, **Tägliche Notiz öffnen** und **Einstellungen**. Ein Klick auf das Doppelpfeil-Symbol neben den Ansichten klappt alle Ordner auf einmal ein oder aus, und **Im Dateibaum anzeigen** im ⋮-Menü des Editors zeigt die geöffnete Notiz direkt im Baum. In der Ansicht **Dateien** zeigt eine Kopfzeile den Namen und das Icon des aktuellen Vaults.
+- **Linke Seitenleiste** — drei Ansichten: **Dateien** (der Dateibaum), **Tags** (alle `#tags` im Vault) und **Datenbanken** (jede `.base` im Vault, nach Ordner gruppiert — ein Klick öffnet sie); **Zuletzt geöffnet** und **Lesezeichen** stehen als Abschnitte über dem Ansichts-Umschalter und bleiben deshalb in allen drei Ansichten sichtbar. Ganz oben liegt das Suchfeld, daneben ein **+** für Neue Notiz, Neuer Ordner, Neue Base und Tagesnotiz. Der Platzhalter im Suchfeld sagt, was gerade durchsucht wird, und die Reiter tragen ihren Namen, solange die Leiste breit genug ist — wird sie schmaler, behält zuerst nur noch der aktive Reiter seinen Namen, dann bleiben die Symbole. Unten: Vault-Wechsler, **Tagesnotiz** und **Einstellungen**. Ein Klick auf das Doppelpfeil-Symbol neben den Ansichten klappt alle Ordner auf einmal ein oder aus, und **Im Dateibaum anzeigen** im ⋮-Menü des Editors zeigt die geöffnete Notiz direkt im Baum. In der Ansicht **Dateien** zeigt eine Kopfzeile den Namen und das Icon des aktuellen Vaults.
 - **Sortieren** — der Knopf neben dem Suchfeld ordnet den Dateibaum nach **Titel**, **Zuletzt geändert** oder **Erstellt**; dieselbe Wahl noch einmal kehrt die Richtung um. Unterordner und die `index.md` eines Ordners bleiben immer vorn; die Wahl merkt sich dieses Gerät. Solange eine Suche aktiv ist, sortiert derselbe Knopf stattdessen die Treffer: **Relevanz**, **Zuletzt geändert**, **Titel** oder **Pfad**.
 - **Titelleiste** — Deine geöffneten Tabs. Tabs lassen sich per Drag umsortieren und zwischen Editor-Bereichen verschieben.
 - **Editor-Bereich** — hier liest und schreibst Du. Über das Tab-Menü (**Rechts teilen** / **Unten teilen**) oder die Kürzel `Strg+Alt+V` / `Strg+Alt+S` teilst Du den Editor in zwei Bereiche (Split), z. B. für Notiz + Datenbank nebeneinander.
@@ -101,11 +101,11 @@ Zusätzlich kannst Du zwischen **Lesbare Breite** und **Volle Breite** umschalte
 
 ## Tägliche Notizen
 
-Der Knopf **Tageseintrag** in der linken Aktionsleiste öffnet bzw. erstellt die Notiz des Tages. Basis-Ordner, Datumsformat und eine optionale Vorlage stellst Du unter **Einstellungen → Vault → Tagesnotizen & Journal** (über **Ordner auswählen…** neben dem Feld wählst Du den Ordner auch direkt im Vault) ein.
+Der Knopf **Tagesnotiz** in der linken Aktionsleiste öffnet bzw. erstellt die Notiz des Tages. Basis-Ordner, Datumsformat und eine optionale Vorlage stellst Du unter **Einstellungen → Vault → Tagesnotizen & Journal** (über **Ordner auswählen…** neben dem Feld wählst Du den Ordner auch direkt im Vault) ein.
 
 Das Datumsformat nutzt dieselben Kürzel wie Obsidian: `YYYY` Jahr, `MM` Monat, `DD` Tag, `dddd` Wochentagsname — `YYYY-MM-DD dddd` ergibt `2026-07-29 Wednesday`. Text, der unverändert bleiben soll, gehört in eckige Klammern: `[Tagebuch] YYYY-MM-DD`. Monats- und Wochentagsnamen sind immer englisch, damit ein Wechsel der App-Sprache Deine vorhandenen Tagesnotizen nicht unauffindbar macht.
 
-Der **Kalender** rechts ist eine Tagesübersicht: Ein **Klick** auf ein Datum öffnet den [Kalender-Tab](Calendar_and_Tasks.md) an diesem Tag; ein **Rechtsklick** öffnet ein Menü, das oben den Tag nennt und **Kalender öffnen**, **Tageseintrag** sowie die Termine und fälligen Aufgaben des Tages anbietet. Tage mit einer Tagesnotiz stehen fett mit einem feinen Ring, Tage mit Terminen tragen farbige Punkte je Kalender. Der **Heute**-Knopf bringt Dich zurück zum aktuellen Monat; ein Klick auf das Monatslabel öffnet eine Schnellauswahl für Monat und Jahr. Dort blendest Du über **Kalenderwochen anzeigen** auch eine KW-Spalte ein — die Einstellung bleibt gespeichert und gilt für jeden Kalender auf diesem Gerät (siehe [Kalender](Calendar_and_Tasks.md)).
+Der **Kalender** rechts ist eine Tagesübersicht: Ein **Klick** auf ein Datum öffnet den [Kalender-Tab](Calendar_and_Tasks.md) an diesem Tag; ein **Rechtsklick** öffnet ein Menü, das oben den Tag nennt und **Kalender öffnen**, **Tagesnotiz** sowie die Termine und fälligen Aufgaben des Tages anbietet. Tage mit einer Tagesnotiz stehen fett mit einem feinen Ring, Tage mit Terminen tragen farbige Punkte je Kalender. Der **Heute**-Knopf bringt Dich zurück zum aktuellen Monat; ein Klick auf das Monatslabel öffnet eine Schnellauswahl für Monat und Jahr. Dort blendest Du über **Kalenderwochen anzeigen** auch eine KW-Spalte ein — die Einstellung bleibt gespeichert und gilt für jeden Kalender auf diesem Gerät (siehe [Kalender](Calendar_and_Tasks.md)).
 
 Der schnellste Weg in die heutige Notiz ist das **Journal**: `Strg+Umschalt+J` nimmt eine Zeile, setzt die Uhrzeit und hängt sie unter der Überschrift **Journal** an die heutige Tagesnotiz an — ohne die Notiz zu öffnen. **Journal öffnen** in der Aktionsleiste zeigt die Einträge aller Tage als einen Strom. Siehe [Journal](Journal.md).
 
@@ -161,7 +161,7 @@ Zwei Vaults nebeneinander — Arbeit und Privat, Projekt und Archiv — brauchen
 
 Die Aktionsleiste ganz links, die Reiter der linken Seitenleiste, die Abschnitte über dem Dateibaum und die Abschnitte der rechten Seitenleiste folgen alle derselben Mechanik.
 
-Die Aktionsleiste bietet **Neue Notiz**, **Neuer Ordner** und **Neue Datenbank (.base)** an. Alle drei legen im **ausgewählten Ordner** des Dateibaums an; ist eine Datei ausgewählt, in deren Ordner; ist nichts ausgewählt, auf der obersten Ebene. Der **Tageseintrag** hält sich nicht daran — er gehört immer in den Ordner, den Du in den Einstellungen dafür festgelegt hast. Brauchst Du eine der drei nicht, blende sie aus.
+Die Aktionsleiste bietet **Neue Notiz**, **Neuer Ordner** und **Neue Datenbank (.base)** an. Alle drei legen im **ausgewählten Ordner** des Dateibaums an; ist eine Datei ausgewählt, in deren Ordner; ist nichts ausgewählt, auf der obersten Ebene. Die **Tagesnotiz** hält sich nicht daran — sie gehört immer in den Ordner, den Du in den Einstellungen dafür festgelegt hast. Brauchst Du eine der drei nicht, blende sie aus.
 
 **Direkt an Ort und Stelle:** **Halte** einen Knopf oder eine Abschnitts-Überschrift gedrückt und ziehe ihn an seine neue Stelle — ein normaler Klick löst weiterhin nur aus, und wer beim Halten scrollt, scrollt (das Ziehen bricht dann ab). Mit `Esc` brichst Du ein laufendes Ziehen ab. Ein **Rechtsklick** bietet dieselben Aktionen ohne Halten: **Nach oben**, **Ausblenden** und **Leisten anpassen…**.
 
@@ -174,7 +174,7 @@ Die Anordnung gehört zum Vault und reist über die [Einstellungs-Synchronisatio
 ## Oberfläche anpassen
 
 - **Seitenleisten ein-/ausblenden**: über die beiden Knöpfe in der Titelleiste oder `Strg+Alt+B` (links) / `Strg+Alt+R` (rechts) — ideal zum fokussierten Schreiben. Plainva merkt sich den Zustand.
-- **Befehls-Palette**: `Strg+P` öffnet **Befehle** — tippen, mit `Enter` ausführen (Neue Notiz, Tageseintrag, Teilen, Seitenleisten, **Jetzt sichern** u. v. m.).
+- **Befehls-Palette**: `Strg+P` öffnet **Befehle** — tippen, mit `Enter` ausführen (Neue Notiz, Tagesnotiz, Teilen, Seitenleisten, **Jetzt sichern** u. v. m.).
 - **Kompaktheitsgrad**: Unter **Einstellungen → App → Erscheinungsbild** wählst Du zwischen **Standard** und **Kompakt** — Kompakt verdichtet Dateibaum, Listen, Menüs und Tabellen; der Notiz-Inhalt bleibt unverändert.
 - **Tags einfärben**: Unter **Einstellungen → App → Erscheinungsbild** schaltest Du **Tags einfärben** ein, und jeder Tag bekommt eine Farbe, die aus seinem Namen folgt — verschachtelte Tags teilen die Farbe ihres obersten Tags — in Notizen, Eigenschaften, Datenbanken und der Tag-Liste. Standardmäßig aus; gilt für dieses Gerät und speichert nichts.
 - **Links**: Unter **Einstellungen → App → Erscheinungsbild** wählst Du, wie **Links zu Notizen** (**Unterstrichen**, **Getönt**, **Nur Farbe**, **Dezent**) und **Links ins Web** (**Unterstrichen**, **Nur Farbe**) aussehen; ein Satz darunter zeigt die Wahl. Voreingestellt ist beides unterstrichen; gilt für dieses Gerät.

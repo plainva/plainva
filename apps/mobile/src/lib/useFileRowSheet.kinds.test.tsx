@@ -55,4 +55,37 @@ describe("a row's kind", () => {
     expect(api.rowActionsFor({ path: "Data.csv", title: "Data" }, "file").map((a) => a.id)).toContain("bookmark");
     await act(async () => root.unmount());
   });
+
+  it("closes on a tap that began on its backdrop, and a press that ended elsewhere does not carry over to the next sheet (follow-up 7)", async () => {
+    let api!: ReturnType<typeof useFileRowSheet>;
+    const vault = { vaultId: "v" } as never;
+    const Probe = () => {
+      api = useFileRowSheet({ vault, bump: 0, onOpenNote: () => undefined, onOpenFolder: () => undefined });
+      return <>{api.sheetLayer}</>;
+    };
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => root.render(<Probe />));
+    const backdrop = () => host.querySelector(".m-sheet-backdrop");
+    const fire = (type: string) => act(() => { backdrop()!.dispatchEvent(new MouseEvent(type, { bubbles: true })); });
+
+    // A tap on the backdrop closes the sheet.
+    await act(async () => api.setSheet({ path: "A.md", title: "A" }));
+    fire("pointerdown");
+    fire("click");
+    expect(backdrop()).toBeNull();
+
+    // A press begins on the backdrop and ends elsewhere: no click. The sheet goes by Back, the next one opens by a hold.
+    await act(async () => api.setSheet({ path: "A.md", title: "A" }));
+    fire("pointerdown");
+    await act(async () => api.setSheet(null));
+    await act(async () => api.setSheet({ path: "B.md", title: "B" }));
+    // The hold's release lands on the new backdrop as a click without a press of its own: the sheet stays.
+    fire("click");
+    expect(backdrop()).not.toBeNull();
+    expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("B");
+    await act(async () => root.unmount());
+    host.remove();
+  });
 });

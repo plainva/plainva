@@ -1,6 +1,6 @@
 # Tareas
 
-Última actualización: 2026-11-16
+Última actualización: 2026-12-08
 
 La vista **Tareas** reúne en un solo lugar todas las casillas de tu vault: todos los elementos de lista `- [ ]` y `- [x]` de todas tus notas, agrupados por la nota en la que viven. Es la vista de "¿qué me queda por hacer?" sobre Markdown puro — sin plugin, sin archivo especial.
 
@@ -269,6 +269,6 @@ La casilla del widget **Hoy** recoge un encargo: la marca aparece enseguida, la 
 
 Ambas están activadas hasta que las desactives: **Subtareas** y **Viñetas** están junto a los demás filtros (casillas en el escritorio, chips en el teléfono) y se recuerdan con ellos.
 
-**Hechas hoy.** Bajo **Hoy**, una línea plegada **Hechas (n)** reúne lo que se marcó hoy — una casilla según su fecha de finalización `✅` (que Plainva escribe con cada marca), una entrada de la base de datos de tareas según el día en que su nota cambió por última vez, porque una base de datos no tiene fecha de finalización propia. Una casilla terminada sin fecha no cuenta: nada dice cuándo se terminó. El pliegue está cerrado hasta que lo abras; el dispositivo recuerda tu elección. La pantalla **Hoy** del teléfono muestra el mismo pliegue bajo **Vence**.
+**Hechas hoy.** Bajo **Hoy**, una línea plegada **Hechas (n)** reúne lo que se marcó hoy — una casilla según su fecha de finalización `✅` (que Plainva escribe con cada marca), una entrada de la base de datos de tareas según el día en que su nota cambió por última vez, porque una base de datos no tiene fecha de finalización propia. Una casilla terminada sin fecha no cuenta: nada dice cuándo se terminó. El pliegue está cerrado hasta que lo abras; el dispositivo recuerda tu elección. La pantalla **Hoy** del teléfono muestra el mismo pliegue bajo **Sin hora**.
 
 **La casilla en el teléfono.** En el editor, en el modo de lectura, en el área Tareas y bajo **Hoy**, el teléfono dibuja cada casilla de tarea igual: grande y redondeada, rellena con una marca si está hecha, medio rellena si está **En curso**, tachada si está **Cancelada**. El escritorio mantiene sus casillas más pequeñas, hechas para el ratón.

@@ -1,6 +1,6 @@
 # Zadania
 
-Stan na: 2026-11-16
+Stan na: 2026-12-08
 
 Widok Zadania zbiera w jednym miejscu każde pole wyboru w Twoim vaulcie: wszystkie elementy list `- [ ]` i `- [x]` ze wszystkich Twoich notatek, pogrupowane według notatki, w której się znajdują. To widok „co jeszcze muszę zrobić?" na zwykłym Markdownie — bez wtyczki, bez specjalnego pliku.
 
@@ -269,6 +269,6 @@ Pole w widgecie **Dziś** przyjmuje prośbę: ptaszek pojawia się od razu, nota
 
 Jedno i drugie jest włączone, dopóki tego nie wyłączysz: **Podzadania** i **Wypunktowania** stoją przy pozostałych filtrach (pola wyboru na komputerze, chipy na telefonie) i są zapamiętywane razem z nimi.
 
-**Dziś zrobione.** Pod **Dziś** zwinięty wiersz **Ukończone (n)** zbiera to, co odhaczono dzisiaj — pole wyboru według daty ukończenia `✅` (którą Plainva zapisuje przy każdym odhaczeniu), wpis bazy zadań według dnia, w którym jego notatka ostatnio się zmieniła, bo baza nie ma własnej daty ukończenia. Odhaczone pole bez daty się nie liczy: nic nie mówi, kiedy je ukończono. Wiersz jest zamknięty, dopóki go nie otworzysz; urządzenie pamięta Twój wybór. Ekran **Dzisiaj** na telefonie pokazuje ten sam wiersz pod **Termin**.
+**Dziś zrobione.** Pod **Dziś** zwinięty wiersz **Ukończone (n)** zbiera to, co odhaczono dzisiaj — pole wyboru według daty ukończenia `✅` (którą Plainva zapisuje przy każdym odhaczeniu), wpis bazy zadań według dnia, w którym jego notatka ostatnio się zmieniła, bo baza nie ma własnej daty ukończenia. Odhaczone pole bez daty się nie liczy: nic nie mówi, kiedy je ukończono. Wiersz jest zamknięty, dopóki go nie otworzysz; urządzenie pamięta Twój wybór. Ekran **Dzisiaj** na telefonie pokazuje ten sam wiersz pod **Bez godziny**.
 
 **Pole na telefonie.** W edytorze, w trybie czytania, w obszarze Zadania i pod **Dzisiaj** telefon rysuje każde pole zadania tak samo: duże i zaokrąglone, wypełnione ptaszkiem, gdy ukończone, do połowy wypełnione przy **W toku**, przekreślone przy **Anulowane**. Komputer zachowuje swoje mniejsze pola, zrobione dla myszy.

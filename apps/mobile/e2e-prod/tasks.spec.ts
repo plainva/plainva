@@ -819,8 +819,8 @@ test("the Today screen: a tap on a task's date opens the same date sheet, and th
     await page.locator(".pv-toast").filter({ hasText: "New due date: Thu, 09/24" }).locator(".pv-toast-action").click();
     await expect.poll(() => readFile(page, "Aufgaben/Angebot schicken.md")).toBe(offer("2026-09-20T14:00"));
     await expect(row).toBeVisible();
-    // A tap beside the date still opens the task.
-    await row.locator(".pv-grouprow-title").click();
+    // A tap beside the date still opens the task (the task at 14:00 is a line of the day stream).
+    await row.locator(".pv-daystream-title").click();
     await expect(page.getByTestId("today-task-row")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Back$/ })).toBeVisible();
     expect(errors).toEqual([]);
@@ -960,8 +960,9 @@ test("Today → Due: a held task opens the sheet of the tasks tab, and what was 
     }
     await page.locator(".m-sheet-backdrop").click({ position: { x: 10, y: 10 } });
     await expect(sheet).toHaveCount(0);
-    // The swipe is a row of the same list: every task under Due can be swiped.
-    await expect(page.locator(".m-swipe").filter({ has: row("Angebot schicken") })).toHaveCount(1);
+    // The swipe is a row of the same list: every task can be swiped — the one at a time in the day stream too, whose
+    // swipe sits inside its list item.
+    await expect(row("Angebot schicken").locator(".m-swipe")).toHaveCount(1);
 
     // E5: what was finished today is folded under Due, closed until opened.
     const fold = page.getByTestId("task-done-fold");

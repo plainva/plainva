@@ -45,7 +45,9 @@ const state = vi.hoisted(() => ({
   tasks: [] as unknown[],
   edited: [] as Array<{ path: string; title: string; editedAt: number }>,
   files: new Map<string, string>(),
-  captured: [] as Array<{ text: string; task: boolean; date?: Date }>,
+  captured: [] as Array<{ text: string; task: boolean; date?: Date; at?: Date }>,
+  captureHold: null as Promise<void> | null,
+  captureFails: false,
   deleted: [] as string[][],
   taskDatabase: null as string | null,
   dbRows: [] as Array<Record<string, unknown>>,
@@ -112,11 +114,16 @@ vi.mock("../../hooks/useJournal", () => ({
   readJournalHeading: async () => "Journal",
   useJournalFiles: () => null,
   journalFailureKey: () => "journal.failed",
-  useJournalCapture: () => async (input: { text: string; task: boolean; date?: Date }) => {
-    state.captured.push(input);
-    return { path: "x", entry: {} };
-  },
+  useJournalCapture: () => fakeCapture,
+  // Today's line binds its capture at Enter (N7); here the same played write, bound to the test's vault.
+  useJournalCaptureHere: () => () => ({ vaultPath: "/vaults/one", capture: fakeCapture }),
 }));
+async function fakeCapture(input: { text: string; task: boolean; date?: Date; at?: Date }) {
+  state.captured.push(input);
+  // A write can be held on its way (`captureHold`) and can fail (`captureFails`: nothing was written).
+  if (state.captureHold) await state.captureHold;
+  return state.captureFails ? null : { path: "x", entry: {} };
+}
 vi.mock("../../hooks/useCheckboxReminders", () => ({ useCheckboxReminders: () => null }));
 vi.mock("../../hooks/useWikiResolver", () => ({ useWikiResolver: () => () => true }));
 vi.mock("../../services/fileActions", () => ({ applyIndexChanges: async () => ({ leftBehind: [] }) }));
@@ -129,6 +136,8 @@ const mounted: Array<{ root: Root; host: HTMLDivElement }> = [];
 beforeEach(() => {
   vaultRef.current = makeVault("one");
   state.captured = [];
+  state.captureHold = null;
+  state.captureFails = false;
   state.deleted = [];
   state.toggled = [];
   state.editsAsked = [];
@@ -214,48 +223,82 @@ function fullDay() {
   ]);
 }
 
-describe("the desktop's Today view, as M10 draws it", () => {
-  it("puts the day on the left and what is written about it on the right, in flat lines", async () => {
+describe("the desktop's Today view, as mockup D draws it (plan \"Heute als Tagesstrom\")", () => {
+  it("draws the day as one stream, what has no time beside it, the daily note and the edited notes", async () => {
     fullDay();
     const { host } = await mount();
-    expect(text(host.querySelector(".pv-today-title"))).toBe("Today");
+    expect(text(host.querySelector(".pv-today-kicker"))).toBe("Today");
     expect(text(all(host, "today-date")[0])).toBe("Wednesday, November 11");
     expect(text(all(host, "today-new")[0])).toBe("Entry");
-    const left = all(host, "today-col-day")[0]!;
-    const right = all(host, "today-col-notes")[0]!;
-    // No counters: the mockup has none.
-    expect([...left.querySelectorAll(".pv-grouplabel")].map(text)).toEqual(["Appointments", "Due", "Edited on this day"]);
-    expect([...right.querySelectorAll(".pv-grouplabel")].map(text)).toEqual(["Journal", "Daily note"]);
-    expect(host.querySelectorAll(".pv-card")).toHaveLength(0);
-    // Appointments: the time first, the calendar's colour as a stroke, the title, the place after it.
-    expect(all(left, "today-event").map(text)).toEqual(["All dayConference", "All dayFair", "09:00StandupRoom 2", "14:00Review"]);
-    expect(all(left, "today-event")[2]!.querySelector<HTMLElement>(".pv-dayline-bar")!.style.getPropertyValue("--evt-color")).toBe("#2a9d8f");
-    // Due: what is late first with its date as a warning tag, then today's with its time.
-    const tasks = all(left, "today-task-row");
-    // M10: what is due on the day first, then what is late.
-    expect(tasks.map((r) => `${r.dataset.overdue ?? "-"} ${text(r)}`)).toEqual(["- Send draft12:00", "true Late thingNov 9"]);
-    expect(tasks[1]!.querySelector(".pv-dayline-tag--warning")).not.toBeNull();
-    expect(tasks[0]!.querySelector(".pv-dayline-tag--quiet")).not.toBeNull();
-    // Edited: one line of names, without the day's own daily note and without another day's notes.
-    expect(text(all(left, "today-edited-line")[0])).toBe("Roadmap·Ideas");
-    // The journal of the day, the oldest entry on top, then the capture line.
-    expect(all(right, "journal-entry").map(text)).toEqual(["08:40Checked the offer", "10:15Sorted screenshots"]);
-    expect(all(right, "today-capture-input")).toHaveLength(1);
-    // The daily note as a quiet line: its path and the one action.
-    expect(text(all(right, "today-daily")[0])).toBe("Journal/2026-11-11·Open");
+    // The week of the day: seven days, the shown one pressed.
+    const week = [...all(host, "today-week")[0]!.querySelectorAll<HTMLButtonElement>("button")];
+    expect(week).toHaveLength(7);
+    expect(week.filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.day)).toEqual(["2026-11-11"]);
+    // A dot under exactly the days that have a daily note (the fixture has the 11th and the 12th).
+    await settle();
+    expect(week.filter((b) => !b.querySelector(".pv-weekbar-dot")!.classList.contains("pv-weekbar-dot--off")).map((b) => b.dataset.day)).toEqual(["2026-11-11", "2026-11-12"]);
+    // The stream: all day first, then the clock; at 10:30 the place of now stands after what began before it.
+    const list = all(host, "today-stream-list-list")[0]!;
+    const rows = [...list.children] as HTMLElement[];
+    expect(rows.map((r) => r.dataset.testid)).toEqual(["today-event", "today-event", "journal-entry", "today-event", "journal-entry", "day-stream-now", "today-task-row", "today-event"]);
+    expect(all(list, "today-event").map(text)).toEqual(["All dayConference", "All dayFair", "09:00Standupuntil 10:00 · Room 2", "14:00Reviewuntil 15:00"]);
+    expect(all(list, "journal-entry").map(text)).toEqual(["08:40Checked the offer", "10:15Sorted screenshots"]);
+    expect(all(list, "today-task-row").map(text)).toEqual(["12:00Send draftTask · due"]);
+    expect(rows.map((r) => r.dataset.phase ?? "-")).toEqual(["allDay", "allDay", "past", "past", "past", "-", "upcoming", "upcoming"]);
+    // The calendar's colour tints the appointment's node.
+    expect(all(list, "today-event")[2]!.querySelector<HTMLElement>(".pv-daystream-dot")!.style.getPropertyValue("--evt-color")).toBe("#2a9d8f");
+    // At the place of now: the clock and the capture line.
+    const now = all(list, "day-stream-now")[0]!;
+    expect(text(now.querySelector(".pv-daystream-time"))).toBe("10:30");
+    expect(all(now, "today-capture-input")).toHaveLength(1);
+    expect(all(host, "today-capture-input")).toHaveLength(1);
+    // Spoken as "time, kind: title" with its state.
+    expect(all(list, "journal-entry")[0]!.querySelector(".pv-daystream-body")!.getAttribute("aria-label")).toBe("08:40, Journal entry: Checked the offer, past");
+    // Beside it: what has no time — here only what is late, with its date as a warning tag and the count.
+    const side = all(host, "today-side")[0]!;
+    expect(text(side.querySelector(".pv-grouplabel"))).toBe("No set time1");
+    const late = all(side, "today-task-row");
+    expect(late.map((r) => `${r.dataset.overdue ?? "-"} ${text(r)}`)).toEqual(["true Late thingsince Nov 9"]);
+    expect(late[0]!.querySelector(".pv-dayline-tag--warning")).not.toBeNull();
+    // The daily note's card: its name, "Open", and what the note says beyond its journal (here: nothing yet).
+    expect(text(all(side, "today-daily")[0])).toBe("Daily note");
+    expect(all(side, "today-daily-open")).toHaveLength(1);
+    await settle();
+    expect(text(all(side, "today-daily-excerpt")[0])).toBe("The daily note is still empty.");
+    // Edited: chips, without the day's own daily note and without another day's notes.
+    expect(all(side, "today-edited").map(text)).toEqual(["Roadmap", "Ideas"]);
   });
 
-  it("says so for an empty day without a daily note, every section on its own", async () => {
+  it("says so for an empty day without a daily note, every zone on its own", async () => {
     state.events = [];
     state.tasks = [];
     state.edited = [];
     state.files = new Map();
     const { host } = await mount();
-    expect(text(all(host, "today-events-empty")[0])).toBe("No appointments on this day.");
+    expect(text(all(host, "today-stream-empty")[0])).toBe("Nothing with a time on this day.");
     expect(text(all(host, "today-due-empty")[0])).toBe("Nothing due on this day.");
     expect(text(all(host, "today-edited-empty")[0])).toBe("Nothing was edited on this day.");
-    expect(text(all(host, "today-journal-empty")[0])).toBe("No entries for this day yet.");
-    expect(text(all(host, "today-daily")[0])).toBe("Journal/2026-11-11·Create");
+    expect(text(all(host, "today-daily-excerpt")[0])).toBe("No daily note for this day yet.");
+    expect(all(host, "today-daily-create")).toHaveLength(1);
+    // The capture line still stands at the place of now.
+    expect(all(all(host, "day-stream-now")[0]!, "today-capture-input")).toHaveLength(1);
+  });
+
+  it("puts the capture line under the last line on another day, without a place of now", async () => {
+    fullDay();
+    const { host } = await mount();
+    await goToNextDay(host);
+    // Over the date the day in a word the app already has, on the day after today; over any other day none.
+    expect(text(all(host, "today-kicker")[0])).toBe("Tomorrow");
+    expect(all(host, "day-stream-now")).toHaveLength(0);
+    const list = all(host, "today-stream-list-list")[0]!;
+    const last = list.lastElementChild as HTMLElement;
+    expect(last.dataset.testid).toBe("day-stream-write");
+    expect(all(last, "today-capture-input")).toHaveLength(1);
+    expect([...list.children].every((r) => (r as HTMLElement).dataset.phase === undefined || (r as HTMLElement).dataset.phase === "plain" || (r as HTMLElement).dataset.phase === "allDay")).toBe(true);
+    await goToNextDay(host);
+    expect(all(host, "today-kicker")).toHaveLength(0);
+    expect(text(host.querySelector("h2"))).toBe("Today");
   });
 });
 
@@ -380,6 +423,376 @@ describe("typed text never goes unasked (c5 review, round 2, S-3)", () => {
   });
 });
 
+describe("the capture line while a write is on its way (review of the day stream, round 2)", () => {
+  const gate = () => {
+    let open!: () => void;
+    state.captureHold = new Promise<void>((resolve) => { open = resolve; });
+    return () => act(async () => { open(); await new Promise((r) => setTimeout(r, 0)); });
+  };
+
+  it("writes entries one after the other, in the order they were typed", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    for (const text of ["Eins", "Zwei", "Drei"]) {
+      await type(input, text);
+      await enter(input);
+    }
+    // The first is on its way; the others wait in the line's chain and have not started.
+    expect(state.captured.map((c) => c.text)).toEqual(["Eins"]);
+    expect(input.value).toBe("");
+    await release();
+    await settle();
+    expect(state.captured.map((c) => c.text)).toEqual(["Eins", "Zwei", "Drei"]);
+  });
+
+  it("hands each entry the moment of its Enter, however long it waits in the chain (follow-up review, N2)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Eins");
+    await enter(input);
+    await type(input, "Zwei");
+    const before = Date.now();
+    await enter(input);
+    const after = Date.now();
+    // The second waits behind the first; its write starts only after a while.
+    await new Promise((r) => setTimeout(r, 40));
+    const released = Date.now();
+    await release();
+    await settle();
+    const second = state.captured.find((c) => c.text === "Zwei")!;
+    expect(second.at!.getTime()).toBeGreaterThanOrEqual(before);
+    expect(second.at!.getTime()).toBeLessThanOrEqual(after);
+    expect(second.at!.getTime()).toBeLessThan(released);
+  });
+
+  it("is waited for when the window or the app goes, as every write still to come, up to the deadline (follow-up review, N8)", async () => {
+    fullDay();
+    const { settleBeforeLeaving } = await import("../../services/beforeLeaving");
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    for (const text of ["Eins", "Zwei"]) {
+      await type(input, text);
+      await enter(input);
+    }
+    // A write that does not come back within the deadline: the way out goes, and says it was cut short.
+    let first: string | undefined;
+    await act(async () => { first = await settleBeforeLeaving(150); });
+    expect(first).toBe("cut");
+    // Writes that come back in time are all waited for, the one on its way and the one behind it.
+    let second: string | undefined;
+    await act(async () => {
+      const settled = settleBeforeLeaving(3_000);
+      setTimeout(() => void release(), 30);
+      second = await settled;
+    });
+    expect(second).toBe("settled");
+    expect(state.captured.map((c) => c.text)).toEqual(["Eins", "Zwei"]);
+  });
+
+  it("joins the way out for each entry while it is on its way, and leaves it once written or failed (follow-up review 2, F3)", async () => {
+    fullDay();
+    const { BEFORE_LEAVING_EVENT } = await import("../../services/beforeLeaving");
+    let joined = 0;
+    const add = window.addEventListener.bind(window);
+    const remove = window.removeEventListener.bind(window);
+    const added = vi.spyOn(window, "addEventListener").mockImplementation((type: string, ...rest: unknown[]) => {
+      if (type === BEFORE_LEAVING_EVENT) joined++;
+      return (add as (...a: unknown[]) => void)(type, ...rest);
+    });
+    const removed = vi.spyOn(window, "removeEventListener").mockImplementation((type: string, ...rest: unknown[]) => {
+      if (type === BEFORE_LEAVING_EVENT) joined--;
+      return (remove as (...a: unknown[]) => void)(type, ...rest);
+    });
+    try {
+      const { host } = await mount();
+      const before = joined;
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      // Written: joined while on its way, gone after.
+      let release = gate();
+      await type(input, "Eins");
+      await enter(input);
+      expect(joined).toBe(before + 1);
+      await release();
+      await settle();
+      expect(joined).toBe(before);
+      // Failed: the same.
+      release = gate();
+      state.captureFails = true;
+      await type(input, "Zwei");
+      await enter(input);
+      expect(joined).toBe(before + 1);
+      await release();
+      await settle();
+      expect(joined).toBe(before);
+    } finally {
+      added.mockRestore();
+      removed.mockRestore();
+    }
+  });
+
+  describe("a write that fails after the line is gone is never lost (follow-up review 3, FA)", () => {
+    const claim = async () => (await import("../../services/capturesOnTheWay")).claimOnTheWay("/vaults/one", false).map((e) => `${e.text}${e.task ? " (task)" : ""}`);
+    afterEach(() => localStorage.removeItem("plainva:captures-on-the-way"));
+
+    it("Today's tab closed: the text comes back to the window of its vault", async () => {
+      fullDay();
+      const { host } = await mount();
+      const release = gate();
+      state.captureFails = true;
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      await type(input, "Weg mit dem Tab");
+      await enter(input);
+      // The tab closes while the entry is on its way: the line is taken down.
+      const { root } = mounted[mounted.length - 1]!;
+      act(() => root.unmount());
+      await release();
+      await settle();
+      expect(await claim()).toEqual(["Weg mit dem Tab"]);
+    });
+
+    it("the window or the app going: the text comes back although the line is still drawn while it waits", async () => {
+      fullDay();
+      const { settleBeforeLeaving } = await import("../../services/beforeLeaving");
+      const { host } = await mount();
+      const release = gate();
+      state.captureFails = true;
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      await type(input, "Beim Beenden");
+      await act(async () => { (all(host, "today-capture-task")[0] as HTMLElement).click(); });
+      await act(async () => { input.focus(); });
+      await enter(input);
+      await act(async () => {
+        const going = settleBeforeLeaving(3_000);
+        setTimeout(() => void release(), 20);
+        await going;
+      });
+      await settle();
+      // Not into a field that goes with the window: kept outside it, with its kind, for the next start.
+      expect(input.value).toBe("");
+      expect(await claim()).toEqual(["Beim Beenden (task)"]);
+    });
+
+    it("with the line still there the text goes back into its field, and nothing is kept outside it; a written one neither", async () => {
+      fullDay();
+      const { host } = await mount();
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      let release = gate();
+      await type(input, "Geschrieben");
+      await enter(input);
+      expect(localStorage.getItem("plainva:captures-on-the-way")).toContain("Geschrieben");
+      await release();
+      await settle();
+      expect(localStorage.getItem("plainva:captures-on-the-way")).toBeNull();
+      release = gate();
+      state.captureFails = true;
+      await type(input, "Zurück ins Feld");
+      await enter(input);
+      await release();
+      await settle();
+      expect(input.value).toBe("Zurück ins Feld");
+      expect(localStorage.getItem("plainva:captures-on-the-way")).toBeNull();
+    });
+  });
+
+  it("keeps the field enabled and focused while it writes, so the next entry can be typed at once (review, round 2, M25)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Eins");
+    await enter(input);
+    // A field locked for the write loses the focus in WebKit and drops the first letters of the next entry (F14).
+    expect(input.disabled).toBe(false);
+    expect(input.readOnly).toBe(false);
+    expect(input.getAttribute("aria-disabled")).not.toBe("true");
+    expect(document.activeElement).toBe(input);
+    await type(input, "Zwei");
+    expect(input.value).toBe("Zwei");
+    await release();
+    await settle();
+  });
+
+  it("draws entries on their way as waiting rows right before the line, in typed order, until they are written (F7)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    for (const text of ["Eins", "Zwei"]) {
+      await type(input, text);
+      await enter(input);
+    }
+    const order = () => [...host.querySelectorAll<HTMLElement>("[data-testid='today-stream-list-list'] > li")].map((li) => li.dataset.testid);
+    const now = order().indexOf("day-stream-now");
+    expect(order().slice(now - 2, now)).toEqual(["day-stream-waiting", "day-stream-waiting"]);
+    const waiting = all(host, "day-stream-waiting");
+    expect(waiting.map((li) => li.querySelector(".pv-daystream-title")!.textContent)).toEqual(["Eins", "Zwei"]);
+    expect(waiting.map((li) => li.querySelector(".pv-daystream-sub")!.textContent)).toEqual(["Saving...", "Saving..."]);
+    // No action on a waiting row: no button, nothing to focus.
+    expect(waiting.some((li) => li.querySelector("[role='button'],button,[tabindex]") !== null)).toBe(false);
+    // Said once for all that wait, not once for each.
+    expect(text(all(host, "day-stream-status")[0])).toBe("Saving...");
+    expect(document.activeElement).toBe(input);
+    // Both land in the note; the day's next read shows them as lines of the stream, and the waiting rows are gone.
+    state.files.set("Journal/2026-11-11.md", `${state.files.get("Journal/2026-11-11.md")!}- 10:30 Eins\n- 10:30 Zwei\n`);
+    await release();
+    await settle();
+    expect(all(host, "day-stream-waiting")).toHaveLength(0);
+    expect(text(all(host, "day-stream-status")[0])).toBe("");
+    expect(text(host.querySelector("[data-testid='today-stream-list-list']"))).toContain("Eins");
+    expect(text(host.querySelector("[data-testid='today-stream-list-list']"))).toContain("Zwei");
+  });
+
+  it("keeps a written entry's waiting row until the day's line stands: never neither (follow-up review, N3, W2b)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Eins");
+    await enter(input);
+    const stream = () => host.querySelector("[data-testid='today-stream-list-list']")!;
+    const shown = () => {
+      const waiting = all(host, "day-stream-waiting").some((li) => li.textContent?.includes("Eins"));
+      const line = [...stream().querySelectorAll("li")].some((li) => li.dataset.testid !== "day-stream-waiting" && li.dataset.testid !== "day-stream-now" && (li.textContent ?? "").includes("Eins"));
+      return `${waiting ? "row" : ""}${line ? "line" : ""}`;
+    };
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => seen.push(shown()));
+    watch.observe(host, { childList: true, subtree: true, characterData: true });
+    state.files.set("Journal/2026-11-11.md", `${state.files.get("Journal/2026-11-11.md")!}- 10:30 Eins\n`);
+    await release();
+    await settle();
+    watch.disconnect();
+    expect(shown()).toBe("line");
+    // Every drawing in between had the entry in one place at least, and never twice.
+    expect(seen.filter((at) => at === "" || at === "rowline")).toEqual([]);
+  });
+
+  it("draws a waiting task with its open box and names it a task (follow-up review, N4)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Anrufen");
+    await act(async () => { (all(host, "today-capture-task")[0] as HTMLElement).click(); });
+    await act(async () => { input.focus(); });
+    await enter(input);
+    const [row] = all(host, "day-stream-waiting");
+    expect(row!.querySelector(".pv-taskbox-face[data-state='open']")).not.toBeNull();
+    expect(row!.getAttribute("aria-label")).toMatch(/, Task: Anrufen, Saving\.\.\.$/);
+    await release();
+    await settle();
+  });
+
+  it("shows a waiting row only on the day it was typed for (follow-up review, N3, W7)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Für den elften");
+    await enter(input);
+    expect(all(host, "day-stream-waiting")).toHaveLength(1);
+    await act(async () => { (all(host, "today-next")[0] as HTMLElement).click(); });
+    await settle();
+    expect(host.querySelector("[data-testid='today-view']")?.getAttribute("data-day")).toBe("2026-11-12");
+    expect(all(host, "day-stream-waiting")).toHaveLength(0);
+    await act(async () => { (all(host, "today-prev")[0] as HTMLElement).click(); });
+    await settle();
+    expect(all(host, "day-stream-waiting")).toHaveLength(1);
+    await release();
+    await settle();
+  });
+
+  it("takes a failed entry's waiting row out as its text comes back into the field (F7)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    state.captureFails = true;
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Alt");
+    await enter(input);
+    expect(all(host, "day-stream-waiting")).toHaveLength(1);
+    // Every drawing after the release has the text in exactly one place: the row or the field.
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => seen.push(`${all(host, "day-stream-waiting").length}:${input.value}`));
+    watch.observe(host, { childList: true, subtree: true, characterData: true, attributes: true });
+    await release();
+    await settle();
+    watch.disconnect();
+    expect(all(host, "day-stream-waiting")).toHaveLength(0);
+    expect(input.value).toBe("Alt");
+    expect(seen.filter((at) => at === "1:Alt" || at === "0:")).toEqual([]);
+  });
+
+  it("asks about what stands in the field, never about entries on their way — and says they still land (follow-up review, N7)", async () => {
+    fullDay();
+    const { holdsWorkAt, holdWindowClose, askHeldWorkAt, resetWindowCloseGuardForTest } = await import("../../services/windowCloseGuard");
+    const { registerDiscardQuestion } = await import("@plainva/ui");
+    const { desktopDiscardHost } = await import("../../services/discardQuestion");
+    const asked: string[] = [];
+    resetWindowCloseGuardForTest();
+    registerDiscardQuestion({ ask: async (message) => { asked.push(message); return false; }, hold: (question, scope) => holdWindowClose(question, scope?.path) });
+    try {
+      const { host } = await mount();
+      const release = gate();
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      for (const text of ["Eins", "Zwei"]) {
+        await type(input, text);
+        await enter(input);
+      }
+      // (a) Only entries on their way, the field empty: nothing to ask — they are written whatever the answer.
+      expect(input.value).toBe("");
+      expect(holdsWorkAt(["plainva://today"])).toBe(false);
+      // (b) Text in the field as well: the question stays, and says that the waiting entries still land.
+      await type(input, "Noch im Feld");
+      expect(holdsWorkAt(["plainva://today"])).toBe(true);
+      await act(async () => { await askHeldWorkAt(["plainva://today"]); });
+      expect(asked[asked.length - 1]).toBe("The text in the field will not be saved. The 2 entries being saved are not affected.");
+      await release();
+      await settle();
+      // (c) Only text in the field: the question as before.
+      await act(async () => { await askHeldWorkAt(["plainva://today"]); });
+      expect(asked[asked.length - 1]).toBe("What you entered here will not be saved.");
+    } finally {
+      resetWindowCloseGuardForTest();
+      registerDiscardQuestion(desktopDiscardHost);
+    }
+  });
+
+  it("gives a text that could not be written back in front of what was typed since — nothing is lost (a deliberate choice)", async () => {
+    fullDay();
+    const { host } = await mount();
+    const release = gate();
+    state.captureFails = true;
+    const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+    await act(async () => { input.focus(); });
+    await type(input, "Alt");
+    await enter(input);
+    await type(input, "Neu");
+    await release();
+    await settle();
+    expect(input.value).toBe("Alt\nNeu");
+  });
+});
+
 describe("the capture dialog", () => {
   it("holds what is typed in it for the window, so closing the window or the vault asks", async () => {
     fullDay();
@@ -404,13 +817,13 @@ describe("the day it shows arrives everywhere — tried on a day that is not tod
     await goToNextDay(host);
     expect(all(host, "today-view")[0]!.dataset.day).toBe("2026-11-12");
     expect(text(all(host, "today-date")[0])).toBe("Thursday, November 12");
-    expect(all(host, "today-event").map(text)).toEqual(["All dayFair", "18:00Series", "20:00Series"]);
+    expect(all(host, "today-event").map(text)).toEqual(["All dayFair", "18:00Seriesuntil 19:00", "20:00Seriesuntil 21:00"]);
     // What is late stays on today; only that day's tasks show.
     expect(all(host, "today-task-row").map(text)).toEqual(["Tomorrow thing"]);
     expect(text(all(host, "today-edited-line")[0])).toBe("Next");
     expect(state.editsAsked[state.editsAsked.length - 1]).toEqual([at("2026-11-12", 0), at("2026-11-13", 0)]);
     expect(all(host, "journal-entry").map(text)).toEqual(["07:30Train was late"]);
-    expect(text(all(host, "today-daily")[0])).toBe("Journal/2026-11-12·Open");
+    expect(all(host, "today-daily-open")).toHaveLength(1);
   });
 
   it("opens an appointment — the second occurrence of a series too — on that day", async () => {
@@ -517,6 +930,10 @@ describe("the day a capture writes into (rule 4)", () => {
     await type(input, "From Wednesday");
     expect(all(host, "today-capture-elsewhere")).toHaveLength(0);
     await goToNextDay(host);
+    // The line moved from the place of now to under the last line and kept what was typed: it is the same field,
+    // not one built anew (day stream, finding 2026-12-07).
+    expect(all(host, "today-capture-input")[0]).toBe(input);
+    expect((all(host, "today-capture-input")[0] as HTMLTextAreaElement).value).toBe("From Wednesday");
     expect(text(all(host, "today-capture-elsewhere")[0])).toContain("2026-11-11");
     await enter(all(host, "today-capture-input")[0]!);
     await settle();
@@ -588,7 +1005,7 @@ describe("a sync that wrote to the cache", () => {
     state.events = [...state.events, event("synced", "Dentist", at("2026-11-11", 16))];
     await act(async () => { window.dispatchEvent(new CustomEvent("plainva-pim-changed")); });
     await settle();
-    expect(all(host, "today-event").map(text)).toContain("16:00Dentist");
+    expect(all(host, "today-event").map(text)).toContain("16:00Dentistuntil 17:00");
   });
 });
 
@@ -597,10 +1014,10 @@ describe("the writes on their way (issue 119's class)", () => {
   it("drops an appointment that is being deleted, at once and without a network", async () => {
     fullDay();
     const { host } = await mount();
-    expect(all(host, "today-event").map(text)).toContain("09:00StandupRoom 2");
+    expect(all(host, "today-event").map(text)).toContain("09:00Standupuntil 10:00 · Room 2");
     await act(async () => { pendingEventWrites.begin({ kind: "delete", ref }); });
     await settle();
-    expect(all(host, "today-event").map(text)).not.toContain("09:00StandupRoom 2");
+    expect(all(host, "today-event").map(text)).not.toContain("09:00Standupuntil 10:00 · Room 2");
   });
 
   it("shows a changed appointment as it was changed", async () => {
@@ -608,7 +1025,7 @@ describe("the writes on their way (issue 119's class)", () => {
     const { host } = await mount();
     await act(async () => { pendingEventWrites.begin({ kind: "update", ref, patch: { title: "Standup moved" } }); });
     await settle();
-    expect(all(host, "today-event").map(text)).toContain("09:00Standup movedRoom 2");
+    expect(all(host, "today-event").map(text)).toContain("09:00Standup moveduntil 10:00 · Room 2");
   });
 
   it("shows an appointment that is being created", async () => {
@@ -616,7 +1033,7 @@ describe("the writes on their way (issue 119's class)", () => {
     const { host } = await mount();
     await act(async () => { pendingEventWrites.begin({ kind: "create", row: event("plainva-new", "Dentist", at("2026-11-11", 16)) }); });
     await settle();
-    expect(all(host, "today-event").map(text)).toContain("16:00Dentist");
+    expect(all(host, "today-event").map(text)).toContain("16:00Dentistuntil 17:00");
   });
 });
 
@@ -626,16 +1043,17 @@ describe("tasks, notes and menus", () => {
     state.tasks = [state.tasks[0], checkbox(4, "Second today 📅 2026-11-11", "2026-11-11"), state.tasks[1]];
     state.files.set("Projects/Plan.md", state.files.get("Projects/Plan.md")! + "- [ ] Second today 📅 2026-11-11\n");
     const { host, handlers } = await mount();
-    expect(all(host, "today-task-row").map(text)).toEqual(["Send draft12:00", "Second today", "Late thingNov 9"]);
-    const second = all(host, "today-task-row")[1]!;
-    const box = second.querySelector<HTMLElement>('[data-testid="today-task-toggle"]')!;
+    // The stream's task, then what has no time — what is late first (mockups D and T1, review round 1, rule 4).
+    expect(all(host, "today-task-row").map(text)).toEqual(["12:00Send draftTask · due", "Late thingsince Nov 9", "Second today"]);
+    const late = all(host, "today-task-row")[1]!;
+    const box = late.querySelector<HTMLElement>('[data-testid="today-task-toggle"]')!;
     await act(async () => { box.focus(); });
     await click(box);
     await settle();
-    expect(state.files.get("Projects/Plan.md")).toMatch(/- \[x\] Second today 📅 2026-11-11 ✅ 2026-11-11/);
+    expect(state.files.get("Projects/Plan.md")).toMatch(/- \[x\] Late thing 📅 2026-11-09 ✅ 2026-11-11/);
     // The box is the line's own control: the tick does not open the task as well.
     expect(handlers.onOpenPath).not.toHaveBeenCalled();
-    expect(all(host, "today-task-row").map(text)).toEqual(["Send draft12:00", "Late thingNov 9"]);
+    expect(all(host, "today-task-row").map(text)).toEqual(["12:00Send draftTask · due", "Second today"]);
     expect(document.activeElement).toBe(all(host, "today-task-toggle")[1]);
   });
 
@@ -654,7 +1072,7 @@ describe("tasks, notes and menus", () => {
   it("opens a task at its line, and an edited note by its name", async () => {
     fullDay();
     const { host, handlers } = await mount();
-    await click(all(host, "today-task-row").find((r) => text(r).startsWith("Send draft"))!);
+    await click(all(host, "today-task-row").find((r) => text(r).includes("Send draft"))!);
     expect(handlers.onOpenPath).toHaveBeenCalledWith("Projects/Plan.md", false);
     await click(all(host, "today-edited").find((b) => text(b) === "Ideas")!);
     expect(handlers.onOpenPath).toHaveBeenLastCalledWith("Ideas.md", false);
@@ -729,7 +1147,7 @@ describe("what the view reads is bound to its day and its vault", () => {
   it("paints an appointment in its calendar's colour as the calendar's colours change", async () => {
     fullDay();
     const { host } = await mount();
-    const bar = () => all(host, "today-event")[2]!.querySelector<HTMLElement>(".pv-dayline-bar")!.style.getPropertyValue("--evt-color");
+    const bar = () => all(host, "today-event")[2]!.querySelector<HTMLElement>(".pv-daystream-dot")!.style.getPropertyValue("--evt-color");
     expect(bar()).toBe("#2a9d8f");
     state.colors = { "acc cal": "#ff6600" };
     await act(async () => { window.dispatchEvent(new CustomEvent("plainva-calendar-colors-changed")); });
@@ -746,7 +1164,7 @@ describe("what the view reads is bound to its day and its vault", () => {
     await render();
     await settle();
     expect(all(host, "today-event").length).toBeGreaterThan(0);
-    expect(all(host, "today-event")[2]!.querySelector<HTMLElement>(".pv-dayline-bar")!.style.getPropertyValue("--evt-color")).toBe("var(--accent-color)");
+    expect(all(host, "today-event")[2]!.querySelector<HTMLElement>(".pv-daystream-dot")!.style.getPropertyValue("--evt-color")).toBe("var(--accent-color)");
   });
 });
 

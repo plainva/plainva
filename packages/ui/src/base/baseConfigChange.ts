@@ -1,4 +1,4 @@
-import { applyTextShape, editorTextOf, readTextShape, updateVaultText, type TextFileUpdate, type TextUpdateFiles } from "@plainva/core";
+import { applyTextShape, editorTextOf, readTextShape, updateVaultText, type TextChange, type TextFileUpdate, type TextUpdateFiles } from "@plainva/core";
 import { fromPropId, parseBaseConfig, serializeBaseConfig, toPropId } from "./baseFormat";
 import { migrateFiltersToPerView } from "./filterExpr";
 import type { BaseConfig } from "./baseConfigTypes";
@@ -108,6 +108,21 @@ export function isBaseConfigPath(path: string): boolean {
  */
 export function assertBaseConfigPath(path: string): void {
   if (!isBaseConfigPath(path)) throw new BaseConfigChangeRefusedError("notADatabase", "");
+}
+
+/**
+ * The one way a database config is changed in a file that already exists (home-bookmark-chips-nachzug, 3): the check
+ * above, then the vault's text update. The writers that change another database's config — the reverse column of a
+ * relation, the task database's due and priority columns, the pinboard sweep — and the view change itself go through
+ * here; `apps/desktop/src/baseConfigWriters.test.ts` fails a text update that writes `serializeBaseConfig` elsewhere.
+ */
+export function updateBaseConfigText(files: TextUpdateFiles, path: string, change: TextChange): Promise<TextFileUpdate> {
+  try {
+    assertBaseConfigPath(path);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  return updateVaultText(files, path, change);
 }
 
 /** The text each config was read from or written as: the first, cheapest look whether the file is still that text. */
@@ -826,7 +841,7 @@ async function writeOnce(files: TextUpdateFiles, path: string, shown: BaseConfig
   } else {
     // A storage with no chain above it: one reading, settled, then the change of exactly that text.
     await settleOn(await files.readTextFile(path));
-    update = await updateVaultText(files, path, ofFile);
+    update = await updateBaseConfigText(files, path, ofFile);
   }
   const mine = made.get(update.before);
   const config = mine ? mine.config : next;
