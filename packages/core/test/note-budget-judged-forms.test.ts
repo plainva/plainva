@@ -265,6 +265,37 @@ describe("what a definition outside a piece may change in a heading", () => {
   });
 });
 
+describe("the judge's block ids and the places reported unread", () => {
+  // A block id is read where its `^id` stands. A list whose first item a piece holds, its id on a line the budget left
+  // unread, is reported there, wherever the list begins: the judge named it missing silently (round ten, seeds 80 to 87,
+  // 17 notes under 60 000), with the id in a part the notice names.
+  const facts = (blockIds: string[], unread: Facts["unread"] = [], markers: Record<string, number> = {}): Facts => ({ index: [], tags: [], props: "", links: [], renamed: "", renamedCount: 0, unplaced: 0, headings: [], blockIds, blockIdMarkers: markers, unread, ranges: [], reader: [], readerRanges: [], pieces: 0, blocks: 0, editorUnread: [] });
+  const note = `${"x".repeat(50)} ^r1${"y".repeat(50)}`;
+
+  it("lets an id be missing where its marker stands in a part reported unread, and only there", () => {
+    expect.hasAssertions();
+    const whole = facts(["0:r1"], [], { "0:r1": 50 });
+    expect(judge(note, facts([], [{ from: 45, to: 60 }]), whole)).toEqual([]);
+    expect(judge(note, facts([], [{ from: 55, to: 60 }]), whole)).toEqual(["SILENT-MISSING-BLOCKID 0:r1"]);
+  });
+});
+
+describe("the judge's reading view over a place the link reader reports unread", () => {
+  // The reading view's notice names what `readAsTextParts` reports, not the places the link reader reports for a
+  // definition elsewhere (`definitionReach.ts`). A node of the view that begins there is compared: one missing or extra
+  // there is a difference the view does not name (round ten; the view now reads those definitions as read whole).
+  const facts = (reader: string[], unread: Facts["unread"] = []): Facts => ({ index: [], tags: [], props: "", links: [], renamed: "", renamedCount: 0, unplaced: 0, headings: [], blockIds: [], unread, ranges: [], reader, readerRanges: [], pieces: 0, blocks: 0, editorUnread: [] });
+  const note = "x".repeat(100);
+  const there = [{ from: 10, to: 18 }];
+
+  it("names a node read whole there and missing under the budget, one extra there, and a pair moved there", () => {
+    expect.hasAssertions();
+    expect(judge(note, facts([], there), facts(["paragraph:10:60"]))).toEqual(["READER-MISSING paragraph:10:60"]);
+    expect(judge(note, facts(["paragraph:14:60"], there), facts([]))).toEqual(["READER-EXTRA paragraph:14:60"]);
+    expect(judge(note, facts(["paragraph:14:60"], there), facts(["paragraph:10:60"]))).toEqual(["READER-MISSING paragraph:10:60", "READER-EXTRA paragraph:14:60"]);
+  });
+});
+
 describe("the judge's comparison of the reading view", () => {
   // A node the view draws up to a part it reads as text — an item, a quote, a code block whose rest the budget reads
   // as text — is compared up to where that part begins: read whole the node runs on, under the budget its rest is the

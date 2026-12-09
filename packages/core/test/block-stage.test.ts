@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { LINE_BLOCK_START, LINE_PIECE_START, LINE_TOP_BEGINS, lineStartsOf, readNoteBlocks, sameLine, type LineState } from "../src/blockStage.ts";
 import { mixedNote, NOTE, READER, rng, windowsAgainstWhole } from "../scripts/perf/blockStageNotes.ts";
+import { parseMarkdownTree } from "../src/markdown-parser.ts";
 import { NOTE_FORMS } from "../scripts/perf/note-budget.ts";
 import { noteOf } from "../scripts/perf/noteJudge.ts";
 import { shapeTable } from "../scripts/perf/table-budget.ts";
@@ -535,6 +536,34 @@ describe("where a block of the note's top level begins", () => {
       for (let index = 0; index < lines.length; index++) {
         const blank = text.slice(starts[index], index + 1 < starts.length ? starts[index + 1] : text.length).trim() === "";
         if (lines[index] & LINE_BLOCK_START && !blank) expect(lines[index] & LINE_TOP_BEGINS, `seed ${seed} line ${index}`).toBe(LINE_TOP_BEGINS);
+      }
+    }
+  });
+});
+
+describe("a note that begins with two byte order marks", () => {
+  // The parser skips one mark; a second one behind it is a character of the note. The block stage read its windows
+  // from behind the first mark, and the parser skipped the second one there as well: every place of the window was one
+  // short, and the stage held blocks open the parser had ended. No line of the note began a block of the top level, and
+  // a piece began on a line whose blanks read alone make code — a link in it was missing and a rename left it (review of
+  // L14, round ten: the judge, seed 87, note 2293).
+  const B = "\uFEFF";
+  const facts = (text: string) => Array.from(readNoteBlocks(text, lineStartsOf(text), NOTE).lineFacts);
+
+  it("begins the blocks of the top level where the note read whole begins them, as with one mark", () => {
+    expect.hasAssertions();
+    const body = "\tbom code [[A]]\n<span>x</span>\n\n\n[^c]: - 1. y\n\n- item [[I]]\n    > q [[Q]]\n\n\t> ![[E]] and more\n\n> quote [[R]]\n";
+    for (const text of [`${B}${B}${body}`, `${B}${B}${B}${body}`]) {
+      const starts = lineStartsOf(text);
+      const lineOfPlace = (at: number) => {
+        let line = 0;
+        while (line + 1 < starts.length && starts[line + 1] <= at) line++;
+        return line;
+      };
+      const tops = new Set((parseMarkdownTree(text) as { children: Array<{ position: { start: { offset: number } } }> }).children.map((node) => lineOfPlace(node.position.start.offset)));
+      const lines = facts(text);
+      for (let index = 0; index < starts.length; index++) {
+        expect((lines[index] & LINE_TOP_BEGINS) !== 0, `${JSON.stringify(text.slice(0, 3))} line ${index}`).toBe(tops.has(index));
       }
     }
   });

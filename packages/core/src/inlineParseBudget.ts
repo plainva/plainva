@@ -50,7 +50,7 @@
 
 import { frontmatterSpan, opensUnclosedProperties } from "./frontmatter-block.js";
 import { readerWikiLink, readerWikiLinkLead } from "./readerWikiLink.js";
-import { BLOCK_STAGE_COST, LEAF_ATX_HEADING, LEAF_FENCED_CODE, LEAF_PARAGRAPH, LEAF_SETEXT_HEADING, LEAF_TABLE, LEAF_TABLE_ROW, LINE_BLOCK_START, LINE_PIECE_START, LINE_TOP_BEGINS, lineStartsOf as stageLineStarts, readNoteBlocks, type NoteBlocks } from "./blockStage.js";
+import { BLOCK_STAGE_COST, ITEM_START, LEAF_ATX_HEADING, LEAF_FENCED_CODE, LEAF_PARAGRAPH, LEAF_SETEXT_HEADING, LEAF_TABLE, LEAF_TABLE_ROW, LINE_BLOCK_START, LINE_PIECE_START, LINE_TOP_BEGINS, lineStartsOf as stageLineStarts, readNoteBlocks, type NoteBlocks } from "./blockStage.js";
 
 /** The most `inlineParseCost` a stretch may have and still be parsed as Markdown. */
 export const INLINE_PARSE_BUDGET = 15_000_000;
@@ -2125,7 +2125,7 @@ export interface ReadPiece {
   to: number;
   /**
    * Where the note's block begins that this piece begins within — a list, a quote, a table cut at its items or lines —
-   * where that is before the piece; absent where the piece begins a block. A block id on a line of its own names the
+   * where that is before the piece (behind the blanks its line may begin with, `blockStartOn`); absent where the piece begins a block. A block id on a line of its own names the
    * whole block (`noteSource.ts`): the readers bind it there, not to the part a piece holds (review of L14, round nine,
    * F-1: a list of 6 000 items held whole for its id was not read at all).
    */
@@ -2155,7 +2155,49 @@ export interface ReadAsTextParts {
   behindUnclosedProperties?: boolean;
 }
 
+/**
+ * The leaf of `blocks` that holds the place `at` (begins at or before it and ends behind it), its kind and start; null
+ * where none does. An item's marker and a table's row are no leaves of their own here: a row's table holds it.
+ */
+function leafAt(blocks: NoteBlocks, at: number): { kind: number; from: number } | null {
+  const { leaves, count } = blocks;
+  let lo = 0;
+  let hi = count - 1;
+  let last = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (leaves[3 * mid + 1] <= at) {
+      last = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  for (let k = last; k >= 0; k--) {
+    const kind = leaves[3 * k];
+    if (kind === ITEM_START || kind === LEAF_TABLE_ROW) continue;
+    return leaves[3 * k + 2] > at ? { kind, from: leaves[3 * k + 1] } : null;
+  }
+  return null;
+}
+
 /** The index of the first of `lines` that ends at or after `at`. */
+/**
+ * Where a block of the note's top level that begins on the line at `from` begins: behind up to three blanks, where the
+ * parser begins it (a list two blanks in begins at its marker); at the line's start where the line is indented as code.
+ * A piece's own block and the note's are compared there, never at a line's start (review of L14, round ten: the judge
+ * found 32 notes whose id behind a block indented by a blank or two named another place in pieces than whole).
+ */
+export function blockStartOn(text: string, from: number): number {
+  let column = 0;
+  for (let at = from; at < text.length; at++) {
+    const code = text.charCodeAt(at);
+    if (code === 0x20) column++;
+    else if (code === 0x09) column += 4 - (column % 4);
+    else return at;
+    if (column >= 4) return from;
+  }
+  return text.length;
+}
+
 function lineAt(lines: ScanLine[], at: number): number {
   let lo = 0;
   let hi = lines.length - 1;
@@ -2272,7 +2314,7 @@ function scannedParts(text: string, reading: MarkdownReading, previous?: readonl
       if (piece) {
         const first = lineAt(lines, piece.from);
         const begins = blockBegins(first);
-        pieces.push(begins < first ? { from: piece.from, to: piece.to, continues: lines[begins].from } : { from: piece.from, to: piece.to });
+        pieces.push(begins < first ? { from: piece.from, to: piece.to, continues: blockStartOn(text, lines[begins].from) } : { from: piece.from, to: piece.to });
       }
       piece = null;
     };
@@ -2381,10 +2423,11 @@ export interface BoundedMarkdown {
   /** The text the ranges were measured in, which `restoreBoundedTree` gives the characters back from. */
   original: string;
   /**
-   * Where `text` goes on behind the original with the definitions of the blocks read as text (`readerDefinitions`):
-   * every node from there on is dropped again (`restoreBoundedTree`). Absent where nothing is appended.
+   * The labels the definitions in the blocks read as text define (`readerDefinitions`), as the parser compares them
+   * (`normalizeIdentifier`): a reference or a footnote's call outside those blocks reads as in the note read whole. They
+   * are given to the parser, never to its text (`boundedDefinitionsSyntax`). Absent where there are none.
    */
-  appendedFrom?: number;
+  defined?: { links: string[]; footnotes: string[] };
 }
 
 /**
@@ -2462,35 +2505,122 @@ export function boundMarkdownInRanges(text: string, ranges: BoundedRange[], opti
     at = range.to;
   }
   pieces.push(text.slice(at));
-  const definitions = options.definitions ? readerDefinitions(text, ranges) : [];
-  if (definitions.length === 0) return { text: pieces.join(""), ranges, original: text };
-  return { text: `${pieces.join("")}\n\n${definitions.join("\n\n")}\n`, ranges, original: text, appendedFrom: text.length };
+  const defined = options.definitions ? readerDefinitions(text, ranges) : null;
+  if (!defined || defined.links.length + defined.footnotes.length === 0) return { text: pieces.join(""), ranges, original: text };
+  return { text: pieces.join(""), ranges, original: text, defined };
+}
+
+/** A label as the parser compares labels (micromark's `normalizeIdentifier`). */
+function normalizedLabel(label: string): string {
+  return label.replace(/[\t\n\r ]+/g, " ").replace(/^ | $/g, "").toLowerCase().toUpperCase();
+}
+
+/** The parser's state a definition enters its label in (micromark's `parser.defined`, GFM's `parser.gfmFootnotes`). */
+interface DefiningParser {
+  defined: string[];
+  gfmFootnotes?: string[];
 }
 
 /**
- * The definitions of the blocks `ranges` reads as text, each as a line a parser reads as that definition: a footnote's
- * label with a content of one character, a link reference's label with the rest of its line (or the next line, where
- * the destination stands there). A definition begins a line behind its container's markers, indented by at most three
- * blanks, behind a blank line, at the block's start or behind another definition: it cannot go on a paragraph.
+ * The micromark extension that enters the labels of `bounded.defined` in the parser before it reads the text: a flow
+ * construct tried at the first line, which consumes nothing. Null where there are none.
+ *
+ * Until round ten of the review of L14 the definitions were given behind the text and their nodes dropped again. A
+ * note that ends in a block only a marker closes (a fence, `<script`, `$$` of the formulas' plugin) took them into that
+ * block, and the reading view drew a footnote's call and a task item's checkbox as text, without a word.
  */
-function readerDefinitions(text: string, ranges: readonly BoundedRange[]): string[] {
-  const out: string[] = [];
+export function boundedDefinitionsSyntax(bounded: BoundedMarkdown): { flow: Record<string, unknown> } | null {
+  const defined = bounded.defined;
+  if (!defined) return null;
+  const entered = new WeakSet<object>();
+  const construct = {
+    name: "plainvaBoundedDefinitions",
+    tokenize(this: { parser: DefiningParser }, _effects: unknown, _ok: unknown, nok: (code: number | null) => unknown) {
+      const parser = this.parser;
+      if (!entered.has(parser)) {
+        entered.add(parser);
+        parser.defined.push(...defined.links);
+        (parser.gfmFootnotes ??= []).push(...defined.footnotes);
+      }
+      return nok;
+    },
+  };
+  return { flow: { null: [construct] } };
+}
+
+/**
+ * The remark plugin of a bounded text: it gives the parser the definitions of the blocks read as text
+ * (`boundedDefinitionsSyntax`) and the parsed tree its characters back (`restoreBoundedTree`). It runs first.
+ */
+export function remarkBoundedMarkdown(bounded: BoundedMarkdown): (this: { data(): object } | undefined) => (tree: unknown) => void {
+  return function (this: { data(): object } | undefined) {
+    const syntax = boundedDefinitionsSyntax(bounded);
+    // Called without a processor (a tree parsed elsewhere, restored only), there is no parser to give them to.
+    if (syntax && typeof this?.data === "function") {
+      const data = this.data() as { micromarkExtensions?: unknown[] };
+      (data.micromarkExtensions ??= []).push(syntax);
+    }
+    return (tree: unknown) => restoreBoundedTree(tree, bounded);
+  };
+}
+
+/**
+ * The reading view's blocks of `text`, or null where reading them meets an inner error: the reading view then reads
+ * the note whole as text (`overBudgetInlineRanges`), and no reference stands outside it that a definition could
+ * change; the rules of lines stand in, as behind where a block reading ended.
+ */
+function blocksOrNone(text: string): NoteBlocks | null {
+  try {
+    return noteBlocksOf(text, splitLines(text), READER_READING);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The labels the definitions in the blocks `ranges` reads as text define, as the parser compares them: a footnote's,
+ * and a link reference's with a destination on its line or the next. A definition begins a line behind its
+ * container's markers, indented by at most three blanks.
+ *
+ * Which line begins one, the parser's reading of the note's blocks says (`readNoteBlocks`, the reading view's own,
+ * which `atBlockEdges` read): a link reference's definition begins a paragraph's content or follows another in it; a
+ * footnote's begins a block of its own and so interrupts a paragraph; neither stands in an HTML block or in code. The
+ * rules of lines read from the text alone took a footnote behind a paragraph's line for none and a line in an HTML
+ * block behind `</div>` for one: the reading view drew a task item's checkbox, and a footnote's call behind it, other
+ * than the note read whole, and said nothing (review of L14, round ten). Behind where the block reading ended, the
+ * rules of lines stand.
+ */
+function readerDefinitions(text: string, ranges: readonly BoundedRange[]): { links: string[]; footnotes: string[] } {
+  const out = { links: [] as string[], footnotes: [] as string[] };
+  const blocks = ranges.some((range) => range.block) ? blocksOrNone(text) : null;
   for (const range of ranges) {
     if (!range.block) continue;
     let previousBlank = true;
     let previousDefinition = false;
     // A line a paragraph or a table row cannot go on behind: an HTML block, a heading, a fence.
     let previousEnds = false;
+    // Lines end as the parser ends them: CRLF, LF, and CR alone (a note of CR lines was one line here).
+    const lineEndOf = (from: number) => {
+      let end = from;
+      while (end < range.to && text.charCodeAt(end) !== 0x0a && text.charCodeAt(end) !== 0x0d) end++;
+      return end;
+    };
+    const nextLine = (end: number) => (text.charCodeAt(end) === 0x0d && text.charCodeAt(end + 1) === 0x0a ? end + 2 : end + 1);
     for (let line = range.from; line < range.to; ) {
-      let end = text.indexOf("\n", line);
-      if (end < 0 || end > range.to) end = range.to;
-      const lineEnd = end > line && text.charCodeAt(end - 1) === 0x0d ? end - 1 : end;
+      const lineEnd = lineEndOf(line);
+      const end = lineEnd;
       const at = line + keptPrefix(text, line, lineEnd);
       let indent = 0;
       while (indent < at - line && (text.charCodeAt(at - 1 - indent) === 0x20 || text.charCodeAt(at - 1 - indent) === 0x09)) indent++;
       const blank = at >= lineEnd;
       let definition = false;
-      if (!blank && indent <= 3 && (previousBlank || previousDefinition || previousEnds || line === range.from) && text.charCodeAt(at) === 0x5b) {
+      const known = blocks !== null && at < blocks.readTo;
+      const leaf = known ? leafAt(blocks, at) : null;
+      // Of a line the block reading holds: a link reference's definition may begin where a paragraph's content begins,
+      // or behind another definition in it; a footnote's where no leaf holds the line's start (one begins behind it).
+      const mayBegin = (footnote: boolean) =>
+        !known ? previousBlank || previousDefinition || previousEnds || line === range.from : footnote ? leaf === null : leaf !== null && leaf.kind === LEAF_PARAGRAPH && (leaf.from === at || previousDefinition);
+      if (!blank && indent <= 3 && text.charCodeAt(at) === 0x5b) {
         let close = -1;
         for (let i = at + 1; i < lineEnd && i - at <= 1000; i++) {
           const code = text.charCodeAt(i);
@@ -2502,19 +2632,19 @@ function readerDefinitions(text: string, ranges: readonly BoundedRange[]): strin
           }
         }
         const label = close > at + 1 ? text.slice(at + 1, close) : "";
-        if (label.trim() !== "" && text.charCodeAt(close + 1) === 0x3a) {
+        if (label.trim() !== "" && text.charCodeAt(close + 1) === 0x3a && mayBegin(label.startsWith("^"))) {
           if (label.startsWith("^")) {
-            out.push(`[${label}]: x`);
+            out.footnotes.push(normalizedLabel(label.slice(1)));
             definition = true;
           } else {
             let rest = text.slice(close + 2, lineEnd).trim();
             if (rest === "" && end < range.to) {
-              let next = text.indexOf("\n", end + 1);
-              if (next < 0 || next > range.to) next = range.to;
-              rest = text.slice(end + 1 + keptPrefix(text, end + 1, next), next).trim();
+              const following = nextLine(end);
+              const next = lineEndOf(following);
+              rest = text.slice(following + keptPrefix(text, following, next), next).trim();
             }
             if (rest !== "") {
-              out.push(`[${label}]: ${rest}`);
+              out.links.push(normalizedLabel(label));
               definition = true;
             }
           }
@@ -2524,7 +2654,7 @@ function readerDefinitions(text: string, ranges: readonly BoundedRange[]): strin
       previousDefinition = definition;
       const first = text.charCodeAt(at);
       previousEnds = !blank && (first === 0x3c || ((first === 0x60 || first === 0x7e) && text.startsWith(text[at].repeat(3), at)) || (first === 0x23 && /^#{1,6}(?:[ \t]|$)/.test(text.slice(at, Math.min(lineEnd, at + 8)))));
-      line = end + 1;
+      line = nextLine(end);
     }
   }
   return out;
@@ -2633,19 +2763,6 @@ function placeAgain(point: PlacedPoint | undefined, lineStarts: Int32Array): voi
  */
 export function restoreBoundedTree(tree: unknown, bounded: BoundedMarkdown): void {
   if (bounded.ranges.length === 0) return;
-  // The definitions given behind the text (`readerDefinitions`) are not the note's: every node there goes again.
-  if (bounded.appendedFrom !== undefined) {
-    const cut = bounded.appendedFrom;
-    const prune = (node: PlacedTreeNode): void => {
-      // A node that ran on into them (the root) ends where the note ends; its line and column follow from the place.
-      const end = node.position?.end;
-      if (end && typeof end.offset === "number" && end.offset > cut) end.offset = cut;
-      if (!node.children) return;
-      node.children = node.children.filter((child) => !(typeof child.position?.start?.offset === "number" && child.position.start.offset >= cut));
-      for (const child of node.children) prune(child);
-    };
-    prune(tree as PlacedTreeNode);
-  }
   const cursor = { range: 0 };
   // A block read as text is one line in the parsed text: every point gets its line and column back from its place in the original.
   const lineStarts = bounded.ranges.some((range) => range.block) ? lineStartsOf(bounded.original) : null;

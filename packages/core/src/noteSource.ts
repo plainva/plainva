@@ -1,5 +1,5 @@
 import { definitionReachOf, forEachReadPiece, parseMarkdownTree } from "./markdown-parser.js";
-import { inBoundedRanges, readAsTextParts, type ReadPiece } from "./inlineParseBudget.js";
+import { blockStartOn, inBoundedRanges, readAsTextParts, type ReadPiece } from "./inlineParseBudget.js";
 import { stripAnchorMarkers } from "./workspace/commentAnchor.js";
 import { readerWikiLink, readerWikiLinkLead, type ReaderEmbedKind } from "./readerWikiLink.js";
 import { SOURCE_LINE_END } from "./sourceLines.js";
@@ -142,7 +142,7 @@ export function analyzeNoteSource(raw: string): { headings: NoteHeading[]; block
           if (addressed?.position && addressed.type !== "yaml") {
             const start = node.position.start.offset + marker.index;
             let place = range(addressed);
-            if (!own && within?.continues !== undefined && addressed.position.start.offset === within.from) {
+            if (!own && within?.continues !== undefined && addressed.position.start.offset === blockStartOn(clean.text, within.from)) {
               const from = clean.toRaw(within.continues);
               place = { ...place, from, line: lineOf(from) };
             }
@@ -600,7 +600,7 @@ export function planBlockLink(raw: string, offset: number, random: () => number 
   // this piece (review of L14, round nine, F-1: the block is read in pieces again, and no second id is written).
   if (piece && chain[0] === (structured ?? listItem ?? leaf) && chain[0].position) {
     const startsAt = chain[0].position.start.offset;
-    const whole = piece.continues !== undefined && startsAt === piece.from ? piece.continues : startsAt;
+    const whole = piece.continues !== undefined && startsAt === blockStartOn(clean.text, piece.from) ? piece.continues : startsAt;
     const next = parts.pieces[parts.pieces.indexOf(piece) + 1];
     if (whole !== startsAt || next?.continues === whole) {
       const named = blocks.find((block) => block.from === clean.toRaw(whole) && block.markerFrom >= addressed.to);
