@@ -16,13 +16,15 @@ import {
   readZipEntry,
   RELEASES,
   sha256,
+  sourceOrder,
 } from "../scripts/fetch-onnxruntime.mjs";
 
 /**
- * ONNX Runtime for the desktop bundle comes from GitHub's release archives
- * and, when GitHub cannot deliver them (2026-11-18: the whole repository
- * answered 404), from Microsoft's NuGet package. Both ways end at one check:
- * the pinned SHA-256 of the library itself.
+ * ONNX Runtime for the desktop bundle comes from GitHub's release archives or
+ * Microsoft's NuGet package. A platform asks GitHub first only where its
+ * archive was shown to carry the pinned library bytes; elsewhere NuGet comes
+ * first and GitHub only when NuGet cannot deliver. Every way ends at one
+ * check: the pinned SHA-256 of the library itself.
  */
 
 // --- Tiny archive writers for the tests (stored zip, ustar tar.gz) ---------
@@ -89,7 +91,7 @@ const otherLib = Buffer.from("another library\n");
 const licence = "MIT License\n";
 const notices = "Third party notices\n";
 
-function world({ libInArchive = lib, libInPackage = lib }: { libInArchive?: Buffer; libInPackage?: Buffer } = {}) {
+function world({ libInArchive = lib, libInPackage = lib, sameOnGithub = true, githubSha256 }: { libInArchive?: Buffer; libInPackage?: Buffer; sameOnGithub?: boolean; githubSha256?: string } = {}) {
   const archive = tarGz({
     "onnxruntime-linux-x64-9.9.9/lib/libonnxruntime.so.9.9.9": libInArchive,
     "onnxruntime-linux-x64-9.9.9/LICENSE": licence,
@@ -102,7 +104,7 @@ function world({ libInArchive = lib, libInPackage = lib }: { libInArchive?: Buff
   const pins: Pins = {
     archives: { "linux-x64": { version: "9.9.9", name: "onnxruntime-linux-x64-9.9.9.tgz", bytes: archive.length, sha256: sha256(archive), library: "lib/libonnxruntime.so.9.9.9" } },
     packages: { "9.9.9": { bytes: nupkg.length, sha256: sha256(nupkg) } },
-    libraries: { "linux-x64": { rid: "linux-x64", file: "libonnxruntime.so", bytes: lib.length, sha256: sha256(lib), sameOnGithub: true } },
+    libraries: { "linux-x64": { rid: "linux-x64", file: "libonnxruntime.so", bytes: lib.length, sha256: sha256(lib), sameOnGithub, ...(githubSha256 ? { githubSha256 } : {}) } },
   };
   const githubUrl = `${RELEASES}/v9.9.9/onnxruntime-linux-x64-9.9.9.tgz`;
   const nugetUrl = `${NUGET}/9.9.9/microsoft.ml.onnxruntime.9.9.9.nupkg`;
@@ -214,6 +216,46 @@ describe("the choice of source", () => {
     expect(second.asked).toEqual([w.githubUrl]);
   });
 
+  it("asks NuGet first where GitHub was not shown to carry the pinned bytes, and never asks GitHub while NuGet delivers", async () => {
+    const w = world({ sameOnGithub: false });
+    const { fetchImpl, asked } = fetchFrom({ [w.githubUrl]: w.archive, [w.nugetUrl]: w.nupkg });
+    const lines: string[] = [];
+    const got = await fetchLibrary("linux-x64", { fetchImpl, pins: w.pins, log: (l) => lines.push(l) });
+    expect(got.source).toBe("nuget");
+    expect(got.lib.equals(lib)).toBe(true);
+    expect(asked).toEqual([w.nugetUrl]);
+    expect(lines).toEqual(["ONNX Runtime 9.9.9 linux-x64: from NuGet (Microsoft.ML.OnnxRuntime 9.9.9, runtimes/linux-x64/native/libonnxruntime.so)"]);
+  });
+
+  it("takes GitHub on a NuGet-first platform only when NuGet cannot deliver — and says so", async () => {
+    for (const nuget of [404, 503, Object.assign(new TypeError("fetch failed"))] as Answer[]) {
+      const w = world({ sameOnGithub: false });
+      const { fetchImpl, asked } = fetchFrom({ [w.githubUrl]: w.archive, [w.nugetUrl]: nuget });
+      const lines: string[] = [];
+      const got = await fetchLibrary("linux-x64", { fetchImpl, pins: w.pins, log: (l) => lines.push(l) });
+      expect(got.source).toBe("github");
+      expect(asked).toEqual([w.nugetUrl, w.githubUrl]);
+      expect(lines[0]).toMatch(/NuGet cannot deliver .*trying GitHub/);
+      expect(lines[1]).toBe("ONNX Runtime 9.9.9 linux-x64: from GitHub (onnxruntime-linux-x64-9.9.9.tgz)");
+    }
+  });
+
+  it("stops at the library check when NuGet cannot deliver and GitHub carries other bytes, and names them as GitHub's", async () => {
+    const w = world({ sameOnGithub: false, libInArchive: otherLib, githubSha256: sha256(otherLib) });
+    const { fetchImpl, asked } = fetchFrom({ [w.githubUrl]: w.archive, [w.nugetUrl]: 404 });
+    await expect(fetchLibrary("linux-x64", { fetchImpl, pins: w.pins, log: quiet })).rejects.toThrow(
+      /from the GitHub archive .*: the library is not the pinned one .*these are the GitHub archive's bytes, measured and known to differ/,
+    );
+    expect(asked).toEqual([w.nugetUrl, w.githubUrl]);
+  });
+
+  it("stops on a NuGet package that does not meet its pin on a NuGet-first platform, without asking GitHub", async () => {
+    const w = world({ sameOnGithub: false });
+    const { fetchImpl, asked } = fetchFrom({ [w.githubUrl]: w.archive, [w.nugetUrl]: Buffer.concat([w.nupkg, Buffer.from("x")]) });
+    await expect(fetchLibrary("linux-x64", { fetchImpl, pins: w.pins, log: quiet })).rejects.toThrow(/nupkg: size or SHA-256 differs/);
+    expect(asked).toEqual([w.nugetUrl]);
+  });
+
   it("knows which failures mean GitHub cannot deliver", () => {
     expect(githubUnavailable({ httpStatus: 404 })).toBe(true);
     expect(githubUnavailable({ httpStatus: 502 })).toBe(true);
@@ -236,8 +278,31 @@ describe("the pins", () => {
     expect(Object.keys(PACKAGES).sort()).toEqual(["1.23.2", "1.30.0"]);
   });
 
-  it("say where the two sources were shown to carry the same bytes (linux-x64), and nowhere else", () => {
-    expect(Object.entries(LIBRARIES).filter(([, pin]) => pin.sameOnGithub).map(([key]) => key)).toEqual(["linux-x64"]);
+  it("say where the two sources were shown to carry the same bytes (measured 2026-12-09), and keep darwin-arm64's GitHub hash as a named, never accepted value", () => {
+    expect(Object.entries(LIBRARIES).filter(([, pin]) => pin.sameOnGithub).map(([key]) => key).sort()).toEqual(["darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"]);
+    expect(LIBRARIES["darwin-arm64"].sameOnGithub).toBe(false);
+    expect(LIBRARIES["darwin-arm64"].githubSha256).toBe("bcc9110f9d638a119de2db7afb3ba9a1da8085f0cb3401e1c48ae1caf450b6fa");
+    expect(LIBRARIES["darwin-arm64"].githubSha256).not.toBe(LIBRARIES["darwin-arm64"].sha256);
+    // Only a platform whose GitHub copy differs names one.
+    for (const [key, pin] of Object.entries(LIBRARIES)) if (pin.sameOnGithub) expect(pin.githubSha256, key).toBeUndefined();
+  });
+
+  it("put the source the proof names first, per platform", () => {
+    expect(Object.fromEntries(Object.keys(LIBRARIES).sort().map((key) => [key, sourceOrder(key)[0]]))).toEqual({
+      "darwin-arm64": "nuget",
+      "darwin-x64": "github",
+      "linux-arm64": "github",
+      "linux-x64": "github",
+      "win32-arm64": "github",
+      "win32-x64": "github",
+    });
+    for (const key of Object.keys(LIBRARIES)) expect(sourceOrder(key).slice().sort(), key).toEqual(["github", "nuget"]);
+  });
+
+  it("never accept the GitHub hash of darwin-arm64 as the library", () => {
+    const pin = LIBRARIES["darwin-arm64"];
+    const pins = { "darwin-arm64": { ...pin, bytes: otherLib.length, sha256: sha256(lib), githubSha256: sha256(otherLib) } };
+    expect(() => checkLibrary("darwin-arm64", otherLib, "test", pins)).toThrow(/not the pinned one.*GitHub archive's bytes/);
   });
 
   it("check a library by size and hash", () => {

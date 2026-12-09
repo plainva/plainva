@@ -81,7 +81,8 @@ const state = vi.hoisted(() => ({
 
 vi.mock("../hooks/usePimTick", () => ({ usePimTick: () => 0 }));
 vi.mock("../hooks/useCheckboxReminders", () => ({ useCheckboxReminders: () => false }));
-vi.mock("../components/TaskDueSheet", () => ({ TaskDueSheet: () => null }));
+// The sheets say what they were opened with, so a test sees that a tap reached them (review, round 2, M19 and M22).
+vi.mock("../components/TaskDueSheet", () => ({ TaskDueSheet: ({ value, time }: { value: string | null; time: string | null }) => <div data-testid="due-sheet">{`${value ?? ""} ${time ?? ""}`.trim()}</div> }));
 vi.mock("../services/taskDueAction", () => ({ announceTaskDue: vi.fn(), moveTaskDueOnPhone: vi.fn() }));
 vi.mock("../services/pim/pimService", () => ({ listShownPimEvents: vi.fn(async () => state.events), pimSyncNow: vi.fn() }));
 vi.mock("../services/mobileSettings", () => ({
@@ -102,7 +103,7 @@ vi.mock("../services/syncService", () => ({ syncSoon: vi.fn() }));
 vi.mock("../services/taskCompletionAction", () => ({ setTaskDone: vi.fn() }));
 vi.mock("../lib/usePullToRefresh", () => ({ usePullToRefresh: () => null, refreshVaultAction: vi.fn() }));
 vi.mock("../lib/useLinkTargetLookup", () => ({ useLinkTargetLookup: () => () => true }));
-vi.mock("../components/RowActionSheet", () => ({ RowActionSheet: () => null }));
+vi.mock("../components/RowActionSheet", () => ({ RowActionSheet: ({ detail }: { detail?: React.ReactNode }) => <div data-testid="row-sheet">{detail}</div> }));
 vi.mock("../components/SwipeRow", () => ({ SwipeRow: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock("../components/useTaskRowActions", () => ({
   useTaskRowActions: () => ({
@@ -261,6 +262,36 @@ describe("the phone's Today screen", () => {
     expect(create).not.toBeNull();
     await act(async () => { create!.click(); });
     expect(editorCalls.openCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the date sheet from a timed task's date chip in the stream (review of the day stream, round 2, M19)", async () => {
+    state.events = [];
+    state.tasks = [checkbox("1", "Send draft 📅 2026-11-11 12:00", "open", "2026-11-11")];
+    (state.tasks[0] as { dueTime?: string }).dueTime = "12:00";
+    state.edited = [];
+    state.existing = new Set();
+    const host = await render();
+    const chips = [...host.querySelectorAll<HTMLElement>("[data-testid='today-task-due']")];
+    // The task stands in the stream at 12:00 with its date chip, and nowhere else.
+    expect(chips).toHaveLength(1);
+    expect(chips[0]!.closest("ol")).not.toBeNull();
+    expect(host.querySelector("[data-testid='due-sheet']")).toBeNull();
+    await act(async () => { chips[0]!.click(); });
+    expect(host.querySelector("[data-testid='due-sheet']")?.textContent).toBe("2026-11-11 12:00");
+  });
+
+  it("names folder and time of the edit in an edited note's hold sheet (review of the day stream, round 1, rule 7; round 2, M22)", async () => {
+    state.events = [];
+    state.tasks = [];
+    state.edited = [{ path: "Projects/Roadmap.md", title: "Roadmap", editedAt: day("2026-11-11", 9, 15) }];
+    state.existing = new Set();
+    const host = await render();
+    const chip = host.querySelector<HTMLElement>("[data-testid='today-edited']")!;
+    expect(host.querySelector("[data-testid='row-sheet']")).toBeNull();
+    // The hold's twin for a mouse and the menu key opens the same sheet.
+    await act(async () => { chip.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    const where = host.querySelector("[data-testid='row-sheet'] [data-testid='today-edited-where']");
+    expect(where?.textContent).toMatch(/^Projects · \S*9.?15/);
   });
 
   it("says so for an empty day without a daily note", async () => {

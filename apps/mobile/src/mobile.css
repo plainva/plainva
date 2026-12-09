@@ -5460,3 +5460,20 @@ textarea {
   align-items: center;
   gap: var(--space-2);
 }
+/* A task's date chip is a control of its own (it opens the date sheet) but only a line of text high (18 px). Under a
+   finger its hit area grows past the chip, but only by the gap that is always free around it — the sub line's own gap
+   (--space-1) below and beside it, where a chip that wraps (a note with a long name) may stand, and under "No set
+   time" the line's top margin (--space-1) above it; sideways by half the gap, so it never meets a chip beside it.
+   Measured in the production build at 320, 360, 390 and 412 px, en and de (e2e-prod/today-stream.spec.ts): 24 px
+   under "No set time", 21 px in the stream (nothing free above the chip there); never over the title, the box, a
+   chip beside or under it, or the next row (follow-up reviews of the day stream, N1 and F1). The chip clips what
+   overflows it (.pv-chip); its label carries its own ellipsis (.pv-chip-text), so this one may let its hit area out. */
+.m-today-duechip { position: relative; overflow: visible; }
+[data-density="touch"] .m-today-duechip::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--space-1) * -1) calc(var(--space-1) / -2);
+}
+[data-density="touch"] .pv-daystream .m-today-duechip::after {
+  inset: 0 calc(var(--space-1) / -2) calc(var(--space-1) * -1);
+}

@@ -49,7 +49,22 @@ export interface DayStreamListProps {
    * with the clock beside it; on any other day under the last line. It is ONE list item under one key in both places,
    * so moving between days moves it and never builds it anew: what is typed in it stays (c5 rule 4).
    */
-  write?: { slot: ReactNode; clock: ReactNode; spoken: string };
+  write?: {
+    slot: ReactNode;
+    clock: ReactNode;
+    spoken: string;
+    /**
+     * Said once, politely, while entries are on their way (`waiting`): the text does not change from one waiting entry
+     * to the next, so a screen reader is not told again for each (review of the day stream, round 2, F7).
+     */
+    status?: string;
+  };
+  /**
+   * Entries on their way into the day's note — typed and released, not yet written (F7): drawn in the order they were
+   * typed right before the line to write in, as plain rows with no action, no menu and no swipe. A write that never
+   * comes back leaves its row standing; nothing is given back that could still land.
+   */
+  waiting?: readonly DayStreamWaitingRow[];
   /** The list's name for screen readers. */
   label: string;
   /** Shown instead of the list when the day has nothing with a time (and no place of now). */
@@ -61,31 +76,48 @@ export interface DayStreamListProps {
   testId?: string;
 }
 
-export function DayStreamList({ stream, timeOf, row, write, label, empty, fold, compact, testId = "day-stream" }: DayStreamListProps) {
+/** An entry on its way (`DayStreamListProps.waiting`). */
+export interface DayStreamWaitingRow {
+  /** Stable while it waits: the row is drawn once and taken out when it is written or given back. */
+  key: string;
+  time: string;
+  node: ReactNode;
+  title: ReactNode;
+  sub: ReactNode;
+  spoken: string;
+}
+
+export function DayStreamList({ stream, timeOf, row, write, waiting, label, empty, fold, compact, testId = "day-stream" }: DayStreamListProps) {
   const hasNow = stream.nowIndex !== null;
-  // While the line to write in has the focus it keeps its place before the same line (or at the end): lines that
-  // arrive are put before or after it, it is never moved itself. WebKit takes the focus from a moved element, and
-  // the next entry would go nowhere (review of the day stream, round 1, H2). It finds its place again on blur.
-  const [heldBefore, setHeldBefore] = useState<string | null>(null);
+  // The line to write in always stands at the place of now, and it is never moved itself: WebKit takes the focus from
+  // a moved element, and the next entry would go nowhere (review of the day stream, round 1, H2). A row's key names
+  // its side of the line, so a row that crosses it (12:00 turns past while the field has the focus, an entry is saved
+  // at 14:05) is drawn anew on its new side instead of the line being moved past it (round 2, F8). React only moves a
+  // kept node whose old place lies before one already placed; every kept row keeps its side, so the line never is.
   const splitAt = hasNow ? stream.nowIndex! : stream.items.length;
-  const heldAt = heldBefore === null ? -1 : heldBefore === WRITE_AT_END ? stream.items.length : stream.items.findIndex((i) => i.key === heldBefore);
-  const writeAt = write ? (heldAt >= 0 ? heldAt : splitAt) : -1;
-  const hold = () => setHeldBefore((held) => held ?? (stream.items[writeAt]?.key ?? WRITE_AT_END));
-  const release = () => setHeldBefore(null);
+  const writeAt = write ? splitAt : -1;
+  const keyOf = (item: DayStreamItem, index: number) => (write ? `${index < writeAt ? "before" : "after"}:${item.key}` : item.key);
   const foldFrom = fold && fold.hidden > 0 ? fold.firstShown - fold.hidden : -1;
   const lines: ReactNode[] = [];
-  const total = stream.items.length + (write ? 1 : 0);
+  const onWay = write ? waiting ?? [] : [];
+  const total = stream.items.length + (write ? 1 : 0) + onWay.length;
   let position = 0;
+  // The waiting rows stand before the line to write in, on its "before" side: they are put in and taken out around it,
+  // never moved past it.
+  const pushWrite = () => {
+    for (const w of onWay) lines.push(<WaitingRow key={`before:waiting:${w.key}`} row={w} last={position++ === total - 1} />);
+    lines.push(writeLine(write!, hasNow, position++ === total - 1));
+  };
   stream.items.forEach((item, index) => {
-    if (write && writeAt === index) lines.push(writeLine(write, hasNow, position++ === total - 1, hold, release));
+    if (write && writeAt === index) pushWrite();
     if (fold && index === foldFrom) lines.push(foldLine(fold));
     if (fold && !fold.open && foldFrom >= 0 && index >= foldFrom && index < fold.firstShown) {
       position++;
       return;
     }
-    lines.push(<StreamRow key={item.key} item={item} time={timeOf(item)} view={row(item)} last={position++ === total - 1} />);
+    lines.push(<StreamRow key={keyOf(item, index)} item={item} time={timeOf(item)} view={row(item)} last={position++ === total - 1} />);
   });
-  if (write && writeAt === stream.items.length) lines.push(writeLine(write, hasNow, true, hold, release));
+  if (write && writeAt === stream.items.length) pushWrite();
   // The list stands on an empty day too: the line to write in keeps its place in it.
   return (
     <div className="pv-daystream-wrap" data-testid={testId}>
@@ -99,22 +131,38 @@ export function DayStreamList({ stream, timeOf, row, write, label, empty, fold, 
   );
 }
 
-const WRITE_AT_END = "\u0000end";
-
-function writeLine(write: NonNullable<DayStreamListProps["write"]>, now: boolean, last: boolean, hold: () => void, release: () => void) {
+function writeLine(write: NonNullable<DayStreamListProps["write"]>, now: boolean, last: boolean) {
   return (
     <li
       key="write"
       className="pv-daystream-item"
       data-testid={now ? "day-stream-now" : "day-stream-write"}
       aria-label={now ? write.spoken : undefined}
-      onFocus={hold}
-      onBlur={(e) => { if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) release(); }}
     >
       <div className={cx("pv-daystream-row", now ? "pv-daystream-row--now" : "pv-daystream-row--write", last && "pv-daystream-row--last")}>
         <span className="pv-daystream-time" aria-hidden="true">{now ? write.clock : null}</span>
         <span className="pv-daystream-node" aria-hidden="true">{now && <span className="pv-daystream-dot" />}</span>
-        <div className="pv-daystream-body">{write.slot}</div>
+        <div className="pv-daystream-body">
+          {write.slot}
+          <span className="pv-sr-only" role="status" aria-live="polite" data-testid="day-stream-status">{write.status ?? ""}</span>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function WaitingRow({ row, last }: { row: DayStreamWaitingRow; last: boolean }) {
+  return (
+    <li className="pv-daystream-item" data-testid="day-stream-waiting" data-kind="journal" aria-label={row.spoken}>
+      <div className={cx("pv-daystream-row", "pv-daystream-row--journal", "pv-daystream-row--waiting", last && "pv-daystream-row--last")}>
+        <span className="pv-daystream-time" aria-hidden="true">{row.time}</span>
+        <span className="pv-daystream-node">
+          <span className="pv-daystream-dot" aria-hidden="true">{row.node}</span>
+        </span>
+        <div className="pv-daystream-body">
+          <span className="pv-daystream-title">{row.title}</span>
+          <span className="pv-daystream-sub">{row.sub}</span>
+        </div>
       </div>
     </li>
   );

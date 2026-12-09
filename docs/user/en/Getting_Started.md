@@ -1,6 +1,6 @@
 # Getting Started
 
-Last updated: 2026-12-07
+Last updated: 2026-12-08
 
 This page takes you from installation to your first real work: opening or creating a vault, learning the interface, and understanding the three editor modes.
 
@@ -64,7 +64,7 @@ Choose a new, empty local folder and, for online creation, an empty cloud folder
 
 ## The interface
 
-- **Left sidebar** — three views: **Files** (the file tree), **Tags** (all `#tags` in the vault) and **Databases** (every `.base` in the vault, grouped by folder — click one to open it); **Recently opened** and **Bookmarks** are sections above the view switch, so they stay visible in all three views. At the very top sits the search field with a **+** beside it for New Note, New Folder, New Base and Daily Note. The search placeholder says what is being searched, and the tabs carry their names as long as the panel is wide enough — as it narrows, first only the active tab keeps its name, then the icons speak alone. At the bottom: the vault switcher, **Open Daily Note** and **Settings**. The double-chevron button next to the three views collapses or expands all folders at once, and **Reveal in file tree** in the editor's ⋮ menu jumps straight to the open note in the tree. In the **Files** view, a header shows the current vault's name and icon.
+- **Left sidebar** — three views: **Files** (the file tree), **Tags** (all `#tags` in the vault) and **Databases** (every `.base` in the vault, grouped by folder — click one to open it); **Recently opened** and **Bookmarks** are sections above the view switch, so they stay visible in all three views. At the very top sits the search field with a **+** beside it for New Note, New Folder, New Base and Daily note. The search placeholder says what is being searched, and the tabs carry their names as long as the panel is wide enough — as it narrows, first only the active tab keeps its name, then the icons speak alone. At the bottom: the vault switcher, **Daily note** and **Settings**. The double-chevron button next to the three views collapses or expands all folders at once, and **Reveal in file tree** in the editor's ⋮ menu jumps straight to the open note in the tree. In the **Files** view, a header shows the current vault's name and icon.
 - **Sort** — the button next to the search field orders the file tree by **Title**, **Last modified** or **Created**; choosing the same key again reverses the direction. Subfolders and a folder's `index.md` always stay in front; the choice is remembered on this device. While a search is active, the same button sorts the hits instead: **Relevance**, **Last modified**, **Title** or **Path**.
 - **Title bar** — your open tabs. Tabs can be reordered by dragging and moved between editor panes.
 - **Editor area** — where you read and write. Via the tab menu (**Split right** / **Split down**) or the shortcuts `Ctrl+Alt+V` / `Ctrl+Alt+S` you split the editor into two panes, e.g. a note next to a database.
@@ -101,11 +101,11 @@ You can also toggle between **Readable width** and **Full width**.
 
 ## Daily notes
 
-The **Daily Note** button in the left action rail opens or creates today's note. Configure the base folder, date format and an optional template under **Settings → Vault → Daily notes & journal** (**Choose folder…** next to the field lets you pick the folder right inside the vault).
+The **Daily note** button in the left action rail opens or creates today's note. Configure the base folder, date format and an optional template under **Settings → Vault → Daily notes & journal** (**Choose folder…** next to the field lets you pick the folder right inside the vault).
 
 The date format uses the same tokens as Obsidian: `YYYY` year, `MM` month, `DD` day, `dddd` weekday name — `YYYY-MM-DD dddd` gives `2026-07-29 Wednesday`. Text that should stay as it is belongs in square brackets: `[Journal] YYYY-MM-DD`. Month and weekday names are always English, so switching the app language never makes your existing daily notes unfindable.
 
-The **Calendar** on the right is a day overview: **clicking** a date opens the [calendar tab](Calendar_and_Tasks.md) at that day; a **right-click** opens a menu that names the day at the top and offers **Open calendar**, **Daily Note** and that day's events and due tasks. Days with a daily note are set in bold with a quiet ring, days with events carry colored dots per calendar. The **Today** button returns to the current month; clicking the month label opens a quick month/year picker. There you can also enable **Show week numbers** to add an ISO week column — the setting is remembered and applies to every calendar on this device (see [Calendar](Calendar_and_Tasks.md)).
+The **Calendar** on the right is a day overview: **clicking** a date opens the [calendar tab](Calendar_and_Tasks.md) at that day; a **right-click** opens a menu that names the day at the top and offers **Open calendar**, **Daily note** and that day's events and due tasks. Days with a daily note are set in bold with a quiet ring, days with events carry colored dots per calendar. The **Today** button returns to the current month; clicking the month label opens a quick month/year picker. There you can also enable **Show week numbers** to add an ISO week column — the setting is remembered and applies to every calendar on this device (see [Calendar](Calendar_and_Tasks.md)).
 
 The quickest way into today's note is the **journal**: `Ctrl+Shift+J` takes one line, stamps the time and appends it under the **Journal** heading of today's daily note — without opening the note. **Open journal** in the action rail shows the entries of all days as one stream. See [Journal](Journal.md).
 
@@ -161,7 +161,7 @@ Two vaults side by side — work and private, project and archive — need two w
 
 The action rail on the far left, the tabs of the left sidebar, the sections above the file tree and the sections of the right sidebar all work the same way.
 
-The action rail offers **New Note**, **New Folder** and **New database (.base)**. All three create inside the **selected folder** in the file tree; with a file selected, in that file's folder; with nothing selected, at the top level. The **Daily Note** does not follow that — it always belongs in the folder you named for it in the settings. If you do not need one of the three, hide it.
+The action rail offers **New Note**, **New Folder** and **New database (.base)**. All three create inside the **selected folder** in the file tree; with a file selected, in that file's folder; with nothing selected, at the top level. The **Daily note** does not follow that — it always belongs in the folder you named for it in the settings. If you do not need one of the three, hide it.
 
 **Right where they are:** **press and hold** a button or a section heading and drag it to its new place — a plain click still just triggers it, and if you scroll while holding, you scroll (the drag is cancelled). `Esc` cancels a drag in progress. A **right-click** offers the same actions without holding: **Move up**, **Hide** and **Customize bars…**.
 

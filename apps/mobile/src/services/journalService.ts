@@ -115,13 +115,15 @@ export async function appendPlannedJournalEntry(vault: MobileVault, planned: Pla
  * Resolves with the entry, or `null` when nothing was written — the caller
  * keeps the typed text in that case.
  */
-export async function captureJournalEntry(vault: MobileVault, input: { text: string; task: boolean; date?: Date }): Promise<{ path: string; entry: JournalEntry } | null> {
+export async function captureJournalEntry(vault: MobileVault, input: { text: string; task: boolean; date?: Date; at?: Date }): Promise<{ path: string; entry: JournalEntry } | null> {
+  // The moment of capture, before anything is waited for: its minute and, without a day, its diary day (N2).
+  const moment = input.at ?? new Date();
   try {
     const heading = journalHeading();
     // `journalToday()`, not `new Date()`: with a day boundary set, an entry at
     // 01:30 joins yesterday's note — and is still stamped 01:30, because the
     // moment of writing travels separately (plan Journal-Erweiterungen, X1).
-    const result = await appendJournalEntry(journalFiles(vault), { date: input.date ?? journalToday(), text: input.text, heading, task: input.task });
+    const result = await appendJournalEntry(journalFiles(vault), { date: input.date ?? journalToday(moment), now: moment, text: input.text, heading, task: input.task });
     if (!result.ok) {
       // An empty text is not an error worth a sentence; the field simply stays.
       if (result.reason !== "empty") toast.error(journalFailureText(result.reason));

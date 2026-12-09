@@ -7,8 +7,8 @@ import { buildDayStream, DayStreamList, streamFold, STREAM_FOLD_KEEP, useStreamN
 
 /**
  * The day stream's drawing and its clock (plan "Heute als Tagesstrom"; review of the day stream, round 1, rule 10):
- * a folded past hides exactly the lines `streamFold` names and no other, the place to write keeps its item while it
- * holds the focus, and the moment the stream is split at moves on at the next line boundary.
+ * a folded past hides exactly the lines `streamFold` names and no other, the place to write stands at now and is never
+ * moved, and the moment the stream is split at moves on at the next line boundary.
  */
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -65,27 +65,31 @@ describe("DayStreamList: the folded past", () => {
   });
 });
 
-describe("DayStreamList: the place to write holds its item while it has the focus", () => {
-  it("does not move the line to write in when a line arrives before it; it finds its place again on blur", () => {
+describe("DayStreamList: the place to write stands at now and is never moved", () => {
+  it("puts a line that crosses now and a line that arrives on their side of the place to write, without moving it (review of the day stream, round 2, F8)", () => {
     expect.hasAssertions();
     const now = new Date(2026, 10, 11, 10, 30);
     const before = buildDayStream({ dayKey: DAY, agenda: [], journal: [entry(9 * 60, 1), entry(12 * 60, 2)], now });
     draw(before, true);
+    const list = host!.querySelector("ol")!;
     const write = host!.querySelector<HTMLElement>("[data-testid='day-stream-now']")!;
     const field = host!.querySelector<HTMLTextAreaElement>("[data-testid='field']")!;
     act(() => field.focus());
-    // A new entry at 10:30 arrives (it is written while the field has the focus); a line at 12:00 crossing "now" would
-    // too. The write item stays the same node, before the same line (12:00).
-    const after = buildDayStream({ dayKey: DAY, agenda: [], journal: [entry(9 * 60, 1), entry(10 * 60 + 30, 3), entry(12 * 60, 2)], now: new Date(2026, 10, 11, 12, 1) });
+    // Every node the list takes out on the way: the place to write must never be among them (a move is a removal and
+    // an insertion, and WebKit drops the focus of a moved element).
+    const removed: Node[] = [];
+    const watch = new MutationObserver((records) => records.forEach((r) => removed.push(...r.removedNodes)));
+    watch.observe(list, { childList: true });
+    // 12:01: the line at 12:00 has turned past, and an entry written at 12:01 arrives.
+    const after = buildDayStream({ dayKey: DAY, agenda: [], journal: [entry(9 * 60, 1), entry(12 * 60, 2), entry(12 * 60 + 1, 3)], now: new Date(2026, 10, 11, 12, 1) });
     draw(after, true);
-    const items = [...host!.querySelectorAll("ol > li")].map((li) => (li as HTMLElement).dataset.testid === "line" ? li.textContent : "WRITE");
-    expect(items).toEqual([after.items[0].key, after.items[1].key, "WRITE", after.items[2].key]);
+    watch.takeRecords().forEach((r) => removed.push(...r.removedNodes));
+    watch.disconnect();
+    const items = [...list.querySelectorAll(":scope > li")].map((li) => (li as HTMLElement).dataset.testid === "line" ? li.textContent : "WRITE");
+    expect(items).toEqual([after.items[0].key, after.items[1].key, after.items[2].key, "WRITE"]);
     expect(host!.querySelector("[data-testid='day-stream-now']")).toBe(write);
+    expect(removed).not.toContain(write);
     expect(document.activeElement).toBe(field);
-    // Blur: the line takes the place of now again (after 12:00, it is 12:01).
-    act(() => field.blur());
-    const again = [...host!.querySelectorAll("ol > li")].map((li) => (li as HTMLElement).dataset.testid === "line" ? li.textContent : "WRITE");
-    expect(again).toEqual([after.items[0].key, after.items[1].key, after.items[2].key, "WRITE"]);
   });
 });
 

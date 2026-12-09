@@ -58,6 +58,30 @@ describe("dailyNoteExcerpt", () => {
     expect(dailyNoteExcerpt("Inline $$x^2$$ Formel", "Journal")).toBe("Inline Formel");
   });
 
+  it("reads a comment mark in code as code: it swallows nothing after it (review of the day stream, round 2, F5)", () => {
+    expect.hasAssertions();
+    // In a fenced block: the block stays out, the words after it stay in.
+    expect(dailyNoteExcerpt("```\nx %% y\n```\nDanach", "Journal")).toBe("Danach");
+    expect(dailyNoteExcerpt("~~~html\n<!-- Vorlage\n~~~\nDanach", "Journal")).toBe("Danach");
+    // In inline code, of one or more backticks.
+    expect(dailyNoteExcerpt("Rechne `a %% b` aus\nZweite Zeile", "Journal")).toBe("Rechne a %% b aus Zweite Zeile");
+    expect(dailyNoteExcerpt("Ein ``<!--`` Zeichen\nweiter", "Journal")).toBe("Ein <!-- Zeichen weiter");
+    // A real comment after the code still hides, and a lone backtick opens no code.
+    expect(dailyNoteExcerpt("`%%` und %% geheim %% offen", "Journal")).toBe("%% und offen");
+    expect(dailyNoteExcerpt("Ein ` allein %% geheim %% sichtbar", "Journal")).toBe("Ein ` allein sichtbar");
+    // A fence inside a comment is the comment's.
+    expect(dailyNoteExcerpt("%%\n```\n%%\nSichtbar", "Journal")).toBe("Sichtbar");
+  });
+
+  it("finds code blocks by the one fence rule: a longer fence holds a shorter one, a fence in a quote or a callout is one (follow-up review, N6)", () => {
+    expect.hasAssertions();
+    // A fence of four holds a fence of three: the inner one neither ends the block nor lets a mark out.
+    expect(dailyNoteExcerpt("````\n```\nx %% y\n```\n````\nDanach", "Journal")).toBe("Danach");
+    // In a quote and in a callout: the code stays out, the words around it stay in.
+    expect(dailyNoteExcerpt("> Zitat\n> ```\n> a <!-- b\n> ```\nDanach", "Journal")).toBe("Zitat Danach");
+    expect(dailyNoteExcerpt("> [!note] Hinweis\n> ```\n> %% nicht geheim\n> ```\n> Text", "Journal")).toBe("Hinweis Text");
+  });
+
   it("stays linear on comment marks that never close", () => {
     expect.hasAssertions();
     const text = `${"%% ".repeat(20_000)}\n${"<!-- ".repeat(20_000)}`;

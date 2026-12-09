@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -82,6 +82,36 @@ describe("appendJournalEntry", () => {
     const written = await vault.readTextFile(PATH);
     expect(written).toMatch(/^---\n[\s\S]*type: Daily Note[\s\S]*---\n/);
     expect(written.endsWith("# 2026-09-20\n\n## Journal\n\n- 14:05 Hello\n")).toBe(true);
+  });
+
+  it("stamps the minute it was captured at, not the one after the day's note was made (review of the day stream follow-up, N2)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 8, 20, 12, 30, 10));
+      const files = filesOf(vault, { ...CONFIG, template: "" });
+      // Making the day's note takes long: when it is there, the clock says 13:31.
+      const slow: JournalFiles = { ...files, ensureDailyNote: async (date) => { const made = await files.ensureDailyNote(date); vi.setSystemTime(new Date(2026, 8, 20, 13, 31)); return made; } };
+      const result = await appendJournalEntry(slow, { date: DAY, text: "typed at half past twelve", heading: "Journal" });
+      expect(result.ok && result.entry.time).toBe("12:30");
+      expect(await vault.readTextFile(PATH)).toContain("- 12:30 typed at half past twelve\n");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("writes an entry captured at 23:59 into the note of its day with its minute, however late the write runs (W3b, N2)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // Enter fell at 23:59 on the 20th; the write runs after midnight.
+      const at = new Date(2026, 8, 20, 23, 59, 40);
+      vi.setSystemTime(new Date(2026, 8, 21, 0, 2));
+      const result = await appendJournalEntry(filesOf(vault, { ...CONFIG, template: "" }), { date: DAY, now: at, text: "last thought of the day", heading: "Journal" });
+      expect(result.ok && result.path).toBe(PATH);
+      expect(await vault.readTextFile(PATH)).toContain("- 23:59 last thought of the day\n");
+      expect(await vault.exists("Journal/2026-09-21.md")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("appends to an existing note and leaves every other byte alone", async () => {

@@ -2,9 +2,30 @@ import { describe, expect, it } from "vitest";
 import { getWhatsNewBlogUrl, getLatestWhatsNew, getWhatsNewReleaseNotesUrl, WHATS_NEW_CATALOG } from "@plainva/ui";
 
 describe("release blog destinations", () => {
+  // Every release but a hotfix has a blog post in ten languages (since 0.9.2,
+  // 2026-12-08; 0.9.1 was the one weekly release that went without).
+  it("gives every release from 0.9.2 on a blog post in ten languages, a hotfix none", () => {
+    const fromOn = (version: string) => {
+      const [a, b, c] = version.split(".").map(Number);
+      return a > 0 || b > 9 || (b === 9 && c >= 2);
+    };
+    const releases = WHATS_NEW_CATALOG.filter((r) => /^\d+\.\d+\.\d+$/.test(r.version) && fromOn(r.version));
+    for (const release of releases) {
+      if (release.hotfix) {
+        expect(release.blogUrl, `${release.version} is a hotfix`).toBeUndefined();
+        continue;
+      }
+      expect(release.blogUrl, `${release.version} has no blog post`).toBe(`https://plainva.com/blog/plainva-${release.version.replace(/\./g, "-")}`);
+      expect([...(release.blogLanguages ?? [])].sort()).toEqual(["de", "en", "es", "fr", "it", "ja", "nl", "pl", "pt-BR", "zh-CN"]);
+    }
+    expect(fromOn("0.9.1")).toBe(false);
+    expect(fromOn("0.9.2")).toBe(true);
+    expect(fromOn("0.9.10")).toBe(true);
+  });
+
   it("uses each translation declared by the current release", () => {
     const release = getLatestWhatsNew();
-    // A weekly release has no blog post: it carries no blogUrl and links none.
+    // A release without a blog post (0.9.1, or a hotfix) links none.
     if (!release.blogUrl) {
       expect(getWhatsNewBlogUrl(release, "de")).toBeUndefined();
       return;

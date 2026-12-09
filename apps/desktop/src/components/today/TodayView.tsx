@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, FileText, Plus } from "lucide-react";
+import { CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, FileText, PenLine, Plus } from "lucide-react";
 import type { JournalEntry, PimEventRow, TaskBoxState } from "@plainva/core";
 import { resolveTaskOrdinal, setChecklistTaskPriority, setChecklistTaskState, updateVaultText, type ChecklistMutationResult } from "@plainva/core";
 import {
@@ -14,6 +14,7 @@ import {
   DayStreamList,
   DocIcon,
   journalStreamRow,
+  TaskBoxGlyph,
   nextStreamChange,
   StreamClock,
   streamFold,
@@ -86,7 +87,7 @@ import { TODAY_TAB_PATH } from "../graph/virtualPaths";
 import { openExternalUrl as openUrl } from "../../services/openExternal";
 import { openLink } from "../../services/openLink";
 import { tickNoteTask, toggleTaskDone, writeTaskNote } from "../../services/taskCompletion";
-import { JournalCaptureInline, type HandoverOutcome } from "../journal/JournalCaptureDialog";
+import { JournalCaptureInline, type HandoverOutcome, type WaitingEntry } from "../journal/JournalCaptureDialog";
 import { useTodayData } from "./useTodayData";
 
 const NO_ANCHOR = { current: null };
@@ -172,6 +173,12 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
   // built at, so an entry saved a few minutes after the last tick stands before the line to write in at once
   // (review of the day stream, round 1, H2).
   const streamTick = useStreamNow(dayKey, nextChange);
+  // Entries the capture line released (F7). A written one stays until the day's next read, which comes after its write
+  // and holds it as a line of the stream: it is never drawn twice and never missing in between (before the paint).
+  const [waiting, setWaiting] = useState<WaitingEntry[]>([]);
+  useLayoutEffect(() => {
+    setWaiting((list) => (list.some((w) => w.written) ? list.filter((w) => !w.written) : list));
+  }, [journal.entries]);
   const stream = useMemo(
     () => buildDayStream({ dayKey, agenda: data.agenda, journal: journal.entries, now: streamMoment(streamTick), boundaryMinutes: boundary }),
     [dayKey, data.agenda, journal.entries, streamTick, boundary],
@@ -516,8 +523,23 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
   };
 
   const capture = data.daily ? (
-    <JournalCaptureInline dayKey={dayKey} inputRef={captureRef} onSaved={journal.refresh} onHandoverTask={onHandoverTask} />
+    <JournalCaptureInline dayKey={dayKey} inputRef={captureRef} onSaved={journal.refresh} onHandoverTask={onHandoverTask} onWaiting={setWaiting} />
   ) : null;
+  // The entries on their way into this day's note, in the order they were typed (review of the day stream, round 2, F7).
+  const waitingRows = waiting
+    .filter((w) => w.dayKey === dayKey)
+    .map((w) => {
+      const time = formats.time(w.at);
+      return {
+        key: String(w.id),
+        time,
+        // A task entry shows its open box and is named a task, as its line will be (follow-up review, N4).
+        node: w.task ? <TaskBoxGlyph state="open" size={ICON.ui} /> : <PenLine size={ICON.meta} />,
+        title: w.text,
+        sub: t("editor.saving"),
+        spoken: `${t("today.a11yRow", { time, kind: t(w.task ? "today.kindTask" : "today.kindJournal"), title: w.text })}, ${t("editor.saving")}`,
+      };
+    });
   const streamTasks = dayTasks.length - untimed.length;
   const DailyIcon = DAILY_NOTE_ICON;
   const dayWord = dayKey === diaryToday ? t("mobile.tabToday") : dayKey === shiftDayKey(diaryToday, -1) ? t("journal.yesterday") : dayKey === shiftDayKey(diaryToday, 1) ? t("pim.agendaTomorrow") : null;
@@ -591,7 +613,8 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
               timeOf={timeOf}
               row={rowView}
               label={t("today.dayStream")}
-              write={capture ? { clock: <StreamClock format={(d) => formats.time(d.getTime())} />, spoken: t("today.nowLabel", { time: formats.time(now.getTime()) }), slot: capture } : undefined}
+              write={capture ? { clock: <StreamClock format={(d) => formats.time(d.getTime())} />, spoken: t("today.nowLabel", { time: formats.time(now.getTime()) }), slot: capture, status: waitingRows.length > 0 ? t("editor.saving") : "" } : undefined}
+              waiting={waitingRows}
               empty={<EmptyState className="pv-today-empty" testId="today-stream-empty">{t("today.streamEmpty")}</EmptyState>}
               fold={fold.hidden > 0 ? { ...fold, open: foldOpen, onToggle: () => setFoldOpen((o) => !o), showLabel: t("today.earlierShow", { count: fold.hidden }), hideLabel: t("today.earlierHide") } : undefined}
               testId="today-stream-list"
