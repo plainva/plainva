@@ -81,16 +81,21 @@ export function measureFlags(seed: number): string[] {
  * place of the app's side: `self`, `main`'s readers against themselves bundled
  * from a copy in another folder — what the comparison finds there is its noise
  * (`NOISE_MB` is set from it); `plant`, `main`'s readers holding beside the
- * note `PLANT_MB` from the start through the reading — the check must find it.
+ * note `PLANT_MB` from the start through the reading — the check must find it; `blind`, `main`'s readers holding
+ * more than any heap of the ladder (`BLIND_MB`), so that the app's side reads at no step: a reader that does not
+ * read at all (out of memory, a dead child, over its time) — the check must turn it red (review of the memory gate,
+ * round one, H1).
  */
-export type Probe = "self" | "plant";
+export type Probe = "self" | "plant" | "blind";
+/** What the probe `blind` holds: more than the largest heap any side is measured under. */
+export const BLIND_MB = 512;
 /** What the probe `plant` holds: the threshold and two steps of the ladder. */
 export const PLANT_MB = () => NOISE_MB + 2 * FINE_STEP_MB;
 export function probeSides(sides: Sides, probe: Probe): Sides {
   return {
     ...sides,
     bundles: { app: probe === "self" ? (selfBundles.get(sides) ?? selfBundle(sides)) : sides.bundles.main, main: sides.bundles.main },
-    env: probe === "plant" ? { app: { HEAP_PLANT_MB: String(PLANT_MB()) } } : {},
+    env: probe === "plant" ? { app: { HEAP_PLANT_MB: String(PLANT_MB()) } } : probe === "blind" ? { app: { HEAP_PLANT_MB: String(BLIND_MB) } } : {},
   };
 }
 const selfBundles = new Map<Sides, string>();

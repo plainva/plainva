@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FINE_STEP_MB, growsWithNote, jitterKb, judgedSides, leastNear, leastOnLadder, NOISE_MB, PLANT_MB, SEEDS } from "../scripts/perf/heapSides.ts";
-import { CHECKED_ALONE, checkGroups, detectionLimit, verdictLines, verdictOf, verdictPasses } from "../scripts/perf/noteBudgetVerdict.ts";
+import { CHECKED_ALONE, checkGroups, expectedReaders, type FormResult, numberOf, resultsJson, verdictLines, verdictOf, verdictPasses } from "../scripts/perf/noteBudgetVerdict.ts";
 import { readFileSync } from "node:fs";
 
 /**
@@ -120,11 +120,12 @@ describe("the verdict over Node versions", () => {
     expect(verdict.mainFails["22"]).toEqual(["phone links index (the app 102 MB)"]);
     expect(verdict.unchecked["22"]).toEqual([]);
     expect(verdict.unchecked["24"]).toEqual(["phone prose index (plant +4)"]);
-    expect(verdict.limits).toEqual([]);
-    // Seen on both: the plant at +8 and +6 — red from an excess the larger of what each version needs.
+    expect(verdict.seen).toEqual([]);
+    // Seen on both: named as measured in this run, no smaller excess claimed.
     const both = verdictOf([seen("22", 8), seen("24", 6)]);
-    expect(both.limits).toEqual([`phone prose index: from about ${Math.max(detectionLimit(8), detectionLimit(6))} MB`]);
-    expect(detectionLimit(8)).toBe(NOISE_MB + 2);
+    expect(both.seen).toEqual(["phone prose index"]);
+    expect(verdictLines(both, null).join("\n")).not.toMatch(/from about/);
+    expect(verdictLines(verdict, null)).toContain("where unchecked on Node 24, an excess there can at most be yellow (seen on the other version only)");
     expect(verdictLines(verdict, null)).toContain("main does not read at the threshold on Node 22: 1 — phone links index (the app 102 MB)");
   });
 
@@ -152,6 +153,71 @@ describe("the verdict over Node versions", () => {
     expect(verdictPasses(noisy, "self")).toBe(false);
     expect(verdictLines(noisy, "self").at(-1)).toBe("verdict: FAILED");
     expect(verdictPasses(verdictOf([self("22", 8), self("24", 10)]), "plant")).toBe(true);
+  });
+});
+
+describe("no number is ever green (review of the memory gate, round one, H1)", () => {
+  const through = (results: FormResult[]): FormResult[] => JSON.parse(resultsJson(results)) as FormResult[];
+  const reader = (node: string, more: number, app: number, main: number, form = "tablewiki10"): FormResult => ({ node, shell: "phone", form, parse: "index", more, plantMore: 8, app, main });
+
+  it("keeps an infinite excess through the results file: the app that does not read at its threshold is red", () => {
+    expect.hasAssertions();
+    const written = through([reader("22", Number.POSITIVE_INFINITY, 0, 122), reader("24", Number.POSITIVE_INFINITY, 0, 122)]);
+    expect(numberOf(written[0].more)).toBe(Number.POSITIVE_INFINITY);
+    const verdict = verdictOf(written);
+    expect(verdict.red).toEqual([expect.stringContaining("the app does not read it at its threshold")]);
+    expect(verdictPasses(verdict, null)).toBe(false);
+    expect(verdictLines(verdict, null).at(-1)).toBe("verdict: FAILED");
+  });
+
+  it("is red where the app does not read on one version only, as the rule on main before the verdict over versions", () => {
+    expect.hasAssertions();
+    const verdict = verdictOf(through([reader("22", 0, 100, 100), reader("24", Number.POSITIVE_INFINITY, 0, 122)]));
+    expect(verdict.red).toEqual([expect.stringContaining("on Node 24, main does")]);
+  });
+
+  it("reads results written before 2026-12-11, where JSON had made the infinite excess null (run 48543756149)", () => {
+    expect.hasAssertions();
+    // As that run wrote them: `more: null`, the least heaps beside it.
+    const old = [22, 24].map((node) => ({ node: String(node), shell: "phone", form: "tablewiki10", parse: "index", more: null, plantMore: null, app: 0, main: 122 }));
+    expect(verdictOf(old as FormResult[]).green).toBe(false);
+    // A number missing with nothing to read it from is missing, never 0.
+    const bare = [22, 24].map((node) => ({ node: String(node), shell: "phone", form: "prose", parse: "index", more: null, plantMore: 8 }));
+    const verdict = verdictOf(bare as FormResult[]);
+    expect(verdict.missing).toEqual([expect.stringContaining("phone prose index on Node 22 (no number"), expect.stringContaining("on Node 24 (no number")]);
+    expect(verdict.green).toBe(false);
+    const nan = verdictOf(through([{ ...reader("22", Number.NaN, 90, 90), form: "prose" }, { ...reader("24", 0, 90, 90), form: "prose" }]));
+    expect(nan.green).toBe(false);
+  });
+
+  it("names the plant main's reader does not read beside the app as seen, not as not measured", () => {
+    expect.hasAssertions();
+    const planted = (node: string) => ({ ...reader(node, 0, 100, 100), plantMore: Number.POSITIVE_INFINITY, plantApp: 0, plantMain: 122 });
+    const written = through([planted("22"), planted("24")]);
+    expect(verdictOf(written).seen).toEqual(["phone tablewiki10 index"]);
+    const before = written.map((result) => ({ ...result, plantMore: null }));
+    expect(verdictOf(before).seen).toEqual(["phone tablewiki10 index"]);
+  });
+
+  it("misses a group that left no result, and says FAILED in its line as in its exit", () => {
+    expect.hasAssertions();
+    const expected = expectedReaders("phone", { parses: ["index", "tree"], forms: { prose: {}, tasks: {} } });
+    expect(expected).toEqual(["phone prose index", "phone prose tree", "phone tasks index", "phone tasks tree"]);
+    const half = [reader("22", 0, 90, 90, "prose"), reader("24", 0, 90, 90, "prose")].flatMap((result) => [result, { ...result, parse: "tree" }]);
+    const verdict = verdictOf(half, ["22", "24"], expected);
+    expect(verdict.missing).toEqual(["phone tasks index on every Node version (no result: its group did not finish)", "phone tasks tree on every Node version (no result: its group did not finish)"]);
+    expect(verdictPasses(verdict, null)).toBe(false);
+    expect(verdictLines(verdict, null).at(-1)).toBe("verdict: FAILED");
+    // No results at all: every reader missing.
+    expect(verdictOf([], ["22", "24"], expected).missing).toHaveLength(4);
+    // The probe self passes only with nothing missing either.
+    expect(verdictPasses(verdict, "self")).toBe(false);
+    expect(verdictLines(verdict, "self").at(-1)).toBe("verdict: FAILED");
+    // A probe that must turn red passes only with nothing missing.
+    const blind = verdictOf([...half, ...[22, 24].map((node) => ({ ...reader(String(node), Number.POSITIVE_INFINITY, 0, 90, "tasks") }))], ["22", "24"], expected);
+    expect(blind.red).toHaveLength(1);
+    expect(verdictPasses(blind, "blind")).toBe(false);
+    expect(verdictLines(blind, "blind").at(-1)).toBe("verdict: FAILED, readers are missing");
   });
 });
 

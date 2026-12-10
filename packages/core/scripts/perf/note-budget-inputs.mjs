@@ -56,9 +56,33 @@ export function referenceOf({ event, ref, before, prBase, given, newestRelease }
   return "origin/main";
 }
 
-/** Whether the check would compare a state with itself: the core's sources are the same tree (a probe does on purpose). */
-export function comparesWithItself({ referenceCore, headCore, probe }) {
-  return !probe && referenceCore === headCore;
+/**
+ * Whether the check would compare a state with itself: no budget input (`noteBudgetInputs`: the core's modules the
+ * check reads, the calibration, the lockfile, the patches, the workflow) differs between the two. A probe compares
+ * a state with itself on purpose. Until 2026-12-11 only `packages/core/src` was compared, so a branch that changed the
+ * lockfile or the micromark patch alone went unchecked (review of the memory gate, round one, F3).
+ */
+export function comparesWithItself({ differing, probe }) {
+  return !probe && differing.length === 0;
+}
+
+/** The budget inputs among changed paths. */
+export function inputsAmong(changed, inputs = noteBudgetInputs()) {
+  return changed.filter((path) => inputs.some((input) => (input.endsWith("/") ? path.startsWith(input) : path === input)));
+}
+
+/**
+ * The newest release among tags: `vX.Y.Z` only (no `mobile-v…`, no pre-release), by version, not by name
+ * (`v0.9.10` after `v0.9.9`).
+ */
+export function newestReleaseOf(tags) {
+  const releases = tags.filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
+  const parts = (tag) => tag.slice(1).split(".").map(Number);
+  releases.sort((a, b) => {
+    const [x, y] = [parts(a), parts(b)];
+    return y[0] - x[0] || y[1] - x[1] || y[2] - x[2];
+  });
+  return releases[0] ?? "";
 }
 
 const args = process.argv.slice(2);
@@ -70,23 +94,35 @@ if (!asScript) {
 } else if (args[0] === "--reference") {
   // `--reference`: prints `reference=<sha>` and `same=<true|false>` for $GITHUB_OUTPUT, from the event in the environment.
   const env = process.env;
-  const newestRelease = git("tag", "--list", "v[0-9]*", "--sort=-v:refname").split("\n")[0] || "";
+  const newestRelease = newestReleaseOf(git("tag", "--list").split("\n"));
   let reference = referenceOf({ event: env.EVENT, ref: env.REF, before: env.BEFORE, prBase: env.PR_BASE, given: env.GIVEN, newestRelease });
-  try {
-    git("cat-file", "-e", `${reference}^{commit}`);
-  } catch {
-    // A forced push names a commit the clone does not have: then main.
+  const exists = (ref) => {
+    try {
+      git("cat-file", "-e", `${ref}^{commit}`);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!exists(reference)) {
+    // A state named by hand that is not there is an error, never a quiet comparison with another.
+    if (env.GIVEN) {
+      console.error(`check_base ${env.GIVEN} names no commit of this repository: the note budget check has nothing to compare with`);
+      process.exit(1);
+    }
+    // A forced push names a commit the clone does not have: then main, said.
+    console.error(`${reference} is not in this clone (a forced push?): the note budget check compares with origin/main`);
     reference = "origin/main";
   }
   const sha = git("rev-parse", `${reference}^{commit}`);
-  const same = comparesWithItself({ referenceCore: git("rev-parse", `${sha}:packages/core/src`), headCore: git("rev-parse", "HEAD:packages/core/src"), probe: env.PROBE });
-  console.error(same ? `HEAD has the core of ${reference} (${sha}): the check would compare a state with itself; it does not run and judges nothing` : `the note budget check compares with ${reference} (${sha})`);
+  const differing = inputsAmong(git("diff", "--name-only", sha, "HEAD").split("\n").filter(Boolean));
+  const same = comparesWithItself({ differing, probe: env.PROBE });
+  console.error(same ? `no budget input differs from ${reference} (${sha}): the comparison with it is not run; the absolute checks are` : `the note budget check compares with ${reference} (${sha}); budget inputs that differ: ${differing.join(", ") || "none (a probe)"}`);
   console.log(`reference=${sha}`);
-  console.log(`same=${same}`);
+  console.log(`compare=${!same}`);
 } else if (args[0] === "--changed") {
   const changed = execFileSync("git", ["diff", "--name-only", args[1], "HEAD"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(Boolean);
-  const inputs = noteBudgetInputs();
-  const hit = changed.filter((path) => inputs.some((input) => (input.endsWith("/") ? path.startsWith(input) : path === input)));
+  const hit = inputsAmong(changed);
   for (const path of hit) console.error(`changed: ${path}`);
   console.log(hit.length > 0 ? "true" : "false");
 } else {

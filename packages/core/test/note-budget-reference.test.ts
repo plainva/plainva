@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- a plain script of the performance workflow, without types
-import { comparesWithItself, referenceOf } from "../scripts/perf/note-budget-inputs.mjs";
+import { comparesWithItself, inputsAmong, newestReleaseOf, referenceOf } from "../scripts/perf/note-budget-inputs.mjs";
 
 /**
  * What the note budget check compares the app's readers with. On main it fetched `origin/main`, which is main
@@ -26,10 +26,21 @@ describe("the note budget check's reference", () => {
     expect(referenceOf({ event: "workflow_dispatch", ref: "refs/heads/feature/x" })).toBe("origin/main");
   });
 
-  it("is not judged where it has the core of the state measured, unless a probe compares a state with itself on purpose", () => {
+  it("compares wherever any budget input differs, the lockfile and the patches too, and a probe always", () => {
     expect.hasAssertions();
-    expect(comparesWithItself({ referenceCore: "abc", headCore: "abc" })).toBe(true);
-    expect(comparesWithItself({ referenceCore: "abc", headCore: "abd" })).toBe(false);
-    expect(comparesWithItself({ referenceCore: "abc", headCore: "abc", probe: "self" })).toBe(false);
+    const inputs = ["packages/core/src/parse/x.ts", "pnpm-lock.yaml", "patches/"];
+    expect(comparesWithItself({ differing: [] })).toBe(true);
+    expect(comparesWithItself({ differing: [], probe: "self" })).toBe(false);
+    expect(inputsAmong(["pnpm-lock.yaml", "README.md"], inputs)).toEqual(["pnpm-lock.yaml"]);
+    expect(inputsAmong(["patches/micromark@4.0.3-r2.patch"], inputs)).toEqual(["patches/micromark@4.0.3-r2.patch"]);
+    expect(comparesWithItself({ differing: inputsAmong(["patches/micromark@4.0.3-r2.patch"], inputs) })).toBe(false);
+    expect(inputsAmong(["apps/desktop/src/App.tsx"], inputs)).toEqual([]);
+  });
+
+  it("takes the newest release by version, without the phone's tags and pre-releases", () => {
+    expect.hasAssertions();
+    expect(newestReleaseOf(["v0.9.9", "v0.9.10", "mobile-v0.9.11", "v0.9.11-rc1", "v0.8.7", "live-2026-12-03"])).toBe("v0.9.10");
+    expect(newestReleaseOf(["v0.10.0", "v0.9.10"])).toBe("v0.10.0");
+    expect(newestReleaseOf(["mobile-v0.9.2"])).toBe("");
   });
 });

@@ -23,7 +23,7 @@ on:
         type: string
         default: ""
       check_probe:
-        description: "Run the note budget check on the phone with a probe of its comparison with main: self (must pass) or plant (must fail); empty: the check as a push runs it"
+        description: "Run the note budget check on the phone with a probe of its comparison with main: self (must pass), plant (must fail) or blind (an app side that reads at no heap, must fail); empty: the check as a push runs it"
         type: string
         default: ""
       check_node:
@@ -309,7 +309,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      changed: ${{ steps.reference.outputs.same == 'true' && 'false' || steps.inputs.outputs.changed }}
+      changed: ${{ steps.inputs.outputs.changed }}
+      compare: ${{ steps.reference.outputs.compare }}
       reference: ${{ steps.reference.outputs.reference }}
     steps:
       - name: Checkout
@@ -351,8 +352,9 @@ jobs:
           GIVEN: ${{ inputs.check_base }}
           PROBE: ${{ inputs.check_probe }}
         run: |
+          set -o pipefail
           node packages/core/scripts/perf/note-budget-inputs.mjs --reference | tee -a "$GITHUB_OUTPUT"
-          if grep -q '^same=true' "$GITHUB_OUTPUT"; then echo "::notice title=Note budget check::this state has the core it would be compared with; the check does not run and judges nothing"; fi
+          if grep -q '^compare=false' "$GITHUB_OUTPUT"; then echo "::notice title=Note budget check::no budget input (core, scripts, calibration, lockfile, patches, this workflow) differs from the state it would be compared with: the comparison with it is not run and there is no verdict over Node versions; the absolute checks (at it x 1.05 with the budget off, 3 x and 10 x, the ratio, the scan's time) run"; fi
 
   notes:
     name: Note budget search (${{ matrix.shell }})
@@ -465,6 +467,7 @@ jobs:
       # `main`'s core beside the branch: the check and the diagnosis compare the app's readers with `main`'s, each
       # bundled without tsx (scripts/perf/heapSides.ts).
       - name: Main's core
+        if: needs.note-budget-inputs.outputs.compare == 'true'
         env:
           REFERENCE: ${{ needs.note-budget-inputs.outputs.reference }}
         run: |
@@ -485,15 +488,25 @@ jobs:
           HEAP_TRACE: ${{ inputs.check_forms && '1' || '' }}
           DOUBLE: ${{ inputs.check_double && '1' || '' }}
           HEAP_V8_FLAGS: ${{ inputs.check_v8_flags }}
+          SHELL_NAME: ${{ matrix.shell }}
+          GROUP: ${{ matrix.group }}/${{ matrix.groups }}
+          RESULTS: ${{ runner.temp }}/note-budget-results/${{ matrix.shell }}-${{ matrix.group }}-node${{ matrix.node }}.json
+          COMPARE: ${{ needs.note-budget-inputs.outputs.compare }}
         # With a probe (by hand), the comparison with main proven on main itself (scripts/perf/heapSides.ts, probeSides).
         # On the phone it writes what each reader needs more than main, and the plant beside it, for the verdict.
-        run: pnpm --filter @plainva/core perf:notes -- --check --shell ${{ matrix.shell }} --group ${{ matrix.group }}/${{ matrix.groups }} ${PROBE:+--probe "$PROBE"} ${FORMS:+--forms "$FORMS"} ${DOUBLE:+--double} ${{ matrix.shell == 'phone' && format('--plant --results {0}/note-budget-results/{1}-{2}-node{3}.json', runner.temp, matrix.shell, matrix.group, inputs.check_node || matrix.node) || '' }}
+        # Where no budget input differs from the state compared with, only the absolute checks run (`--no-compare`).
+        # The results file is named by the matrix's version, so that a run with `check_node` keeps both entries apart.
+        run: |
+          if [ "$COMPARE" != "true" ]; then extra=(--no-compare)
+          elif [ "$SHELL_NAME" = "phone" ]; then extra=(--plant --results "$RESULTS")
+          else extra=(); fi
+          pnpm --filter @plainva/core perf:notes -- --check --shell "$SHELL_NAME" --group "$GROUP" ${PROBE:+--probe "$PROBE"} ${FORMS:+--forms "$FORMS"} ${DOUBLE:+--double} "${extra[@]}"
 
       - name: Results for the verdict
-        if: always() && matrix.shell == 'phone'
+        if: always() && matrix.shell == 'phone' && needs.note-budget-inputs.outputs.compare == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: note-budget-${{ matrix.shell }}-${{ matrix.group }}-node${{ inputs.check_node || matrix.node }}
+          name: note-budget-${{ matrix.shell }}-${{ matrix.group }}-node${{ matrix.node }}
           path: ${{ runner.temp }}/note-budget-results/
           if-no-files-found: error
 
@@ -503,8 +516,8 @@ jobs:
   # place it must turn red.
   notes-verdict:
     name: Note budget verdict
-    needs: notes-check
-    if: always() && needs.notes-check.result != 'skipped'
+    needs: [note-budget-inputs, notes-check]
+    if: always() && needs.notes-check.result != 'skipped' && needs.note-budget-inputs.outputs.compare == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -530,8 +543,13 @@ jobs:
           pattern: note-budget-phone-*
           path: ${{ runner.temp }}/note-budget-results
 
+      # Every reader of the shell's calibration (or of the forms named) is expected: a group that left no result is
+      # missing, never green.
       - name: The verdict
+        env:
+          PROBE: ${{ inputs.check_probe }}
+          FORMS: ${{ inputs.check_forms }}
         run: |
           set -o pipefail
-          pnpm --filter @plainva/core exec tsx scripts/perf/noteBudgetVerdict.ts "$RUNNER_TEMP/note-budget-results" | tee "$RUNNER_TEMP/verdict.txt"
+          pnpm --filter @plainva/core exec tsx scripts/perf/noteBudgetVerdict.ts "$RUNNER_TEMP/note-budget-results" --shell phone ${FORMS:+--forms "$FORMS"} ${PROBE:+--probe "$PROBE"} | tee "$RUNNER_TEMP/verdict.txt"
           { echo '### Note budget verdict'; echo '```'; cat "$RUNNER_TEMP/verdict.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

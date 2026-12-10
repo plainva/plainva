@@ -61,7 +61,7 @@
  * prints its seed and number.
  */
 import { bundleSides, compareSides, FINE_STEP_MB, NOISE_MB, noteFile, probeSides, type Probe, type Sides } from "./heapSides.ts";
-import { checkGroups, type FormResult } from "./noteBudgetVerdict.ts";
+import { checkGroups, type FormResult, resultsJson } from "./noteBudgetVerdict.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -563,7 +563,7 @@ function check(args: string[]): boolean {
   // `--probe self|plant`: the check's comparison with `main` proven on itself (`probeSides`): `self` must pass, `plant`
   // must fail. Only where the comparison runs: the phone.
   const probe = args.includes("--probe") ? (args[args.indexOf("--probe") + 1] as Probe) : null;
-  if (probe && !["self", "plant"].includes(probe)) throw new Error(`no probe ${probe}: self or plant`);
+  if (probe && !["self", "plant", "blind"].includes(probe)) throw new Error(`no probe ${probe}: self, plant or blind`);
   if (probe && heapMb > HEAP_MB) {
     console.log(`check    ${name}: the probe ${probe} compares nothing here (no comparison with main over ${HEAP_MB} MB)`);
     return true;
@@ -581,6 +581,10 @@ function check(args: string[]): boolean {
   // `--plant`: beside it, what the probe plant needs more there — where it is not seen, the form is unchecked.
   const resultsFile = args.includes("--results") ? args[args.indexOf("--results") + 1] : null;
   const plant = args.includes("--plant") && !probe;
+  // `--no-compare`: no budget input differs from the state the check would compare with (`note-budget-inputs.mjs
+  // --reference`): the comparison is not run, the absolute checks are (review of the memory gate, round one, F3).
+  const compare = !args.includes("--no-compare");
+  if (!compare && (probe || resultsFile)) throw new Error("--no-compare compares nothing: no probe, no --results");
   const results: FormResult[] = [];
   const node = process.versions.node.split(".")[0];
   console.log(`check    ${name}: note budget ${NOTE_BUDGET * budgetFactor}, ${heapMb} MB, ${shellParses.join(" ")}; ${forms.length} forms${probe ? `; probe ${probe}` : ""}; Node ${node}${plant ? "; plant beside each form" : ""}`);
@@ -601,7 +605,7 @@ function check(args: string[]): boolean {
     // Where memory is short: on the phone's 128 MB.
     const more: string[] = [];
     const needs: string[] = [];
-    if (heapMb <= HEAP_MB) {
+    if (heapMb <= HEAP_MB && compare) {
       const half = Math.max(1, Math.floor(n / 2));
       const file = noteFile(mainSides(), `${form}-${n}`, noteOf(form, n));
       const halfFile = noteFile(mainSides(), `${form}-${half}`, noteOf(form, half));
@@ -616,7 +620,7 @@ function check(args: string[]): boolean {
         const seeds = (c: typeof sides) => `app ${c.app.join(",")}, main ${c.main.join(",")}`;
         needs.push(`${parse} ${sides.appMedian}/${sides.mainMedian} (more ${sides.more}), at half ${atHalf.appMedian}/${atHalf.mainMedian} (more ${atHalf.more})` + (atDouble ? `, at double ${atDouble.appMedian}/${atDouble.mainMedian} (more ${atDouble.more}) [half ${seeds(atHalf)}; it ${seeds(sides)}; double ${seeds(atDouble)}]` : ""));
         if (sides.plant) needs.push(`${parse} plant ${sides.plant.appMedian}/${sides.plant.mainMedian} (more ${sides.plant.more}${sides.plant.noMore ? ", NOT SEEN: unchecked" : ""}) [plant ${sides.plant.app.join(",")}]`);
-        results.push({ node, shell: name, form, parse, more: sides.more, plantMore: sides.plant ? sides.plant.more : null, probe, app: sides.appMedian, main: sides.mainMedian });
+        results.push({ node, shell: name, form, parse, more: sides.more, plantMore: sides.plant ? sides.plant.more : null, plantApp: sides.plant?.appMedian, plantMain: sides.plant?.mainMedian, probe, app: sides.appMedian, main: sides.mainMedian });
         if (!sides.noMore) more.push(`${parse} needs ${sides.appMedian} MB, main ${sides.mainMedian} and ${NOISE_MB} (app ${sides.app.join(",")}, main ${sides.main.join(",")}; at half more ${atHalf.more})`);
       }
     }
@@ -638,14 +642,15 @@ function check(args: string[]): boolean {
     all &&= ok;
     console.log(
       `         ${form.padEnd(11)} formatted up to ${String(n).padStart(7)}   main ${String(main).padStart(7)}   ratio ${now.toFixed(2)} (calibrated ${ratio.toFixed(2)})${inRatio ? "" : " FAIL"}` +
-        `   at it x ${margin}, budget off ${at1.ok ? "pass 3/3" : `FAIL (${at1.why})`}   at it ${more.length ? `FAIL (${more.join(", ")})` : heapMb <= HEAP_MB ? `no more than main and ${NOISE_MB} MB (MB app/main: ${needs.join("; ")})` : "(need not measured)"}` +
+        `   at it x ${margin}, budget off ${at1.ok ? "pass 3/3" : `FAIL (${at1.why})`}   at it ${more.length ? `FAIL (${more.join(", ")})` : !compare ? "(not compared: no budget input differs)" : heapMb <= HEAP_MB ? `no more than main and ${NOISE_MB} MB (MB app/main: ${needs.join("; ")})` : "(need not measured)"}` +
         `   at 3 x ${over.ok ? "pass" : `${over.late ? "TIME" : "FAIL"} (${over.why})`}   at 10 x ${far.ok ? "pass" : `${far.late ? "TIME" : "FAIL"} (${far.why})`}` +
         `   scan ${Math.round(scan.with)} / ${Math.round(scan.without)} ms${scanOk ? "" : " FAIL"}`,
     );
   }
   if (resultsFile) {
     mkdirSync(path.dirname(resultsFile), { recursive: true });
-    writeFileSync(resultsFile, JSON.stringify(results, null, 1));
+    // Infinite and NaN as strings: JSON.stringify would write null (`resultsJson`, `noteBudgetVerdict.ts`).
+    writeFileSync(resultsFile, resultsJson(results));
   }
   console.log(`check    ${all ? "every form passes" : "FAILED"}${resultsFile ? " (the comparison with main is judged over Node versions)" : ""}`);
   return all;

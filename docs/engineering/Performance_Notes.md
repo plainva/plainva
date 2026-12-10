@@ -1085,12 +1085,34 @@ seeds each (run 47778254876): `refslinked` needs 6 MB more than `main` at its th
 An excess of at most 6 MB that changes with the Node version is the heap's, not the reading's.
 What the check compares with is one commit for the whole run, chosen in the job "Note budget
 inputs changed" (`note-budget-inputs.mjs --reference`): on a push to main the state before the push
-(what the landing added), on a branch `origin/main`, on a pull request its base, in the daily run the
-newest release tag, by hand `check_base`. Until 2026-12-10 every group fetched `origin/main`, which
-on main is main itself: after L14 landed the old rule compared main with main and was red at one
-step of the ladder (run 48533518501; the tree reader, the same code on both sides, at 5 of 9 forms).
-Where the state measured has the core of the one it is compared with, the check says so and does not
-run; a probe (`check_probe`) compares a state with itself on purpose and runs.
+(what the landing added), on a branch `origin/main`, on a pull request its base, in the daily run
+the newest release tag (`vX.Y.Z` by version; no `mobile-v…`, no pre-release), by hand `check_base`.
+A `check_base` that names no commit stops the job, named. A state before a push the clone does not
+have (a forced push) falls back to `origin/main`, said in the job's log. Until 2026-12-10 every
+group fetched `origin/main`, which on main is main itself: after L14 landed the old rule compared
+main with main and was red at one step of the ladder (run 48533518501: 15 lines of a form with a
+failing comparison over the four phone groups, at both readers).
+Where no budget input differs from the state compared with (the list of `note-budget-inputs.mjs`:
+the core's modules the check reads, the calibration, the lockfile, the patches, the workflow), the
+comparison is not run and there is no verdict over versions; the absolute checks (at the threshold
+times 1.05 with the budget off, three and ten times over it, the ratio, the scan's time) still run,
+and a notice says what was not compared. A probe always compares.
+
+No number is ever green. A reader of the app that does not read the note at its threshold under the
+shell's heap (out of memory, a dead child, over its time at every step) is red, on one version as on
+both, as before the verdict over versions; results carry an infinite or NaN value as a string
+(`resultsJson`), since `JSON.stringify` writes null and null read as 0 had made such a reader green
+(review of the memory gate, round one). A reader without a number, a version without a result and a
+group that left no result (the readers expected come from the calibration) are missing, and the run
+fails. The probe `blind` (an app side that reads at no heap) proves this; `plant` must turn red,
+`self` must not.
+
+Where the plant is not seen on a version (it shows no more than `main` and `NOISE_MB` there), that
+reader is unchecked on that version, and an excess there can at most be yellow: yellow and unchecked
+are named and never fail a run. The verdict names the readers at which the 8 MB plant showed on
+every version in that run; it claims no smaller excess, and a later run may show an excess of that
+size at such a reader on one version only (probe plant, run 48637701589: tables50 tree +8 on Node 22,
++0 on Node 24, yellow).
 
 The early side does not come lower with countable parts, and weighing by what the parser makes of
 a note (L14b, "weight by nodes") is dropped for three reasons, each measured
