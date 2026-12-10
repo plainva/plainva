@@ -4037,3 +4037,20 @@ test('the View menu holds Conversations: a checked entry, keyboard, focus back, 
   await button.click();
   await expect(page.getByTestId('mail-view-threads')).toHaveAttribute('aria-checked', 'false');
 });
+
+test('switching Conversations lets a pick go: a message picked in the flat list does not stay picked out of sight', async ({ page }) => {
+  // Every conversation folds when the drawing changes; a message picked before
+  // stood on as "1 selected", with no row of it to be seen.
+  await openVault(page);
+  await page.getByTestId('ribbon-mail').click();
+  const rows = page.getByTestId('mail-envelope');
+  await expect(rows).toHaveCount(2);
+  await rows.first().click({ modifiers: ['Control'] });
+  await expect(page.getByTestId('mail-bulkbar')).toBeVisible();
+  // The View button stands in the head while the selection bar replaces the filters.
+  await toggleConversations(page);
+  await expect(page.getByTestId('mail-bulkbar')).toHaveCount(0);
+  await expect(page.getByTestId('mail-filters')).toBeVisible();
+  await toggleConversations(page);
+  await expect(page.getByTestId('mail-bulkbar')).toHaveCount(0);
+});

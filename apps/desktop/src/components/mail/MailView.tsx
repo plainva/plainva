@@ -310,6 +310,10 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
     const next = !threadMode;
     setThreadMode(next);
     setOpenThreads(new Set());
+    // Rows picked in one drawing are not rows of the other: every conversation
+    // folds, and a message picked in the flat list stood on picked but out of
+    // sight. Switching lets the pick go, as the switch to All inboxes does.
+    setSelectedIds(new Set());
     if (vaultPath) localStorage.setItem(mailThreadsKey(vaultPath), next ? "1" : "0");
   };
   /** The "View" menu at the head of the list: how the list is drawn, apart from what it filters. */

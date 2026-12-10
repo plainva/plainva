@@ -703,6 +703,26 @@ test("X3: in the dark design a mail without colours of its own reads on the dark
   }
 });
 
+/**
+ * What the mailbox line does wrong in rank, as sentences (empty when right): the
+ * account gives way wholly before the folder's name shortens, and an account too
+ * narrow to read is not drawn at all — no stub like "a." beside a shortened name.
+ */
+async function mailboxLineRanks(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const wrong: string[] = [];
+    const name = document.querySelector<HTMLElement>(".m-mboxline-name");
+    const acct = document.querySelector<HTMLElement>(".m-mboxline-acct");
+    const text = document.querySelector<HTMLElement>(".m-mboxline-acct-text");
+    if (!name || !acct || !text) return ["no mailbox line"];
+    const shown = getComputedStyle(text).visibility !== "hidden" && acct.getBoundingClientRect().width > 0;
+    const nameShort = name.scrollWidth > name.clientWidth + 1;
+    if (nameShort && shown) wrong.push(`the name is shortened (${name.textContent}) while the account still shows (${acct.getBoundingClientRect().width}px)`);
+    if (shown && acct.scrollWidth > acct.clientWidth + 1 && acct.getBoundingClientRect().width < 3.5 * parseFloat(getComputedStyle(acct).fontSize)) wrong.push(`a stub of the account is drawn (${acct.getBoundingClientRect().width}px)`);
+    return wrong;
+  });
+}
+
 test("Conversations live in the View sheet: a switch, the bar keeps filters and search without a gap, and the choice survives a reload", async ({ page, context }, testInfo) => {
   // The switch left the mailbox line for a sheet of its own (maintainer,
   // 2026-12-08, form C): a button in the bar, a sheet from below with a switch.
@@ -728,11 +748,24 @@ test("Conversations live in the View sheet: a switch, the bar keeps filters and 
     for (const part of inside) expect(part.right, `${part.cls} at ${width}px`).toBeLessThanOrEqual(line.right + 0.5);
     const badge = page.locator(".m-mboxline-badge");
     if (await badge.count()) expect((await badge.boundingBox())!.width, `the count stays whole at ${width}px`).toBeGreaterThanOrEqual(16);
-    // The folder's name keeps more room than the account beside it: it says which list this is.
-    const name = (await page.locator(".m-mboxline-name").boundingBox())!.width;
-    const acct = (await page.locator(".m-mboxline-acct").boundingBox())?.width ?? 0;
-    expect(name, `the name gives way after the account at ${width}px`).toBeGreaterThanOrEqual(Math.min(acct, 40));
+    await expect.poll(() => mailboxLineRanks(page), { message: `the account gives way wholly before the name at ${width}px` }).toEqual([]);
   }
+
+  // A folder without a count, and the line with a fifth button (Snoozed): 48 px less for the mailbox, measured as the same line narrower by one button.
+  await openFolder(page, "Archiv");
+  for (const width of [320, 360, 412, 272, 312, 364]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(() => mailboxLineRanks(page), { message: `Archiv at ${width}px` }).toEqual([]);
+  }
+  await page.locator(".m-mboxline").click();
+  await page.locator(".m-sheet button.m-row", { hasText: "Posteingang" }).click();
+  await page.setViewportSize({ width: 412, height: 800 });
+
+  // The folder sheet gives the focus back to the line that opened it.
+  await page.locator(".m-mboxline").focus();
+  await page.locator(".m-mboxline").click();
+  await page.locator(".m-sheet-backdrop").click({ position: { x: 8, y: 8 } });
+  await expect(page.locator(".m-mboxline")).toBeFocused();
 
   const button = page.getByTestId("mail-view-menu");
   await expect(button).toHaveAttribute("aria-label", "View");
@@ -750,6 +783,8 @@ test("Conversations live in the View sheet: a switch, the bar keeps filters and 
   await page.screenshot({ path: testInfo.outputPath("mail-view-sheet.png") });
   await page.locator(".m-sheet-backdrop").click({ position: { x: 8, y: 8 } });
   await expect(sheet).toHaveCount(0);
+  // Closed, the sheet gives the focus back to the button it was opened from.
+  await expect(button).toBeFocused();
   // No standing colour on the button while Conversations are on.
   await expect(button).not.toHaveAttribute("aria-pressed", /.*/);
   await page.screenshot({ path: testInfo.outputPath("mail-view-closed.png") });

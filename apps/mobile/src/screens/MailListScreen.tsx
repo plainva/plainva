@@ -916,6 +916,9 @@ export function MailListScreen({
     const next = !threadMode;
     setThreadMode(next);
     setOpenThreads(new Set());
+    // As on the desktop: a pick made in one drawing of the list does not stay on,
+    // out of sight, in the other.
+    setSelection(null);
     void updateMobileSettings({ mailThreads: next });
   };
 
@@ -1483,7 +1486,7 @@ export function MailListScreen({
             {unified ? t("mail.allInboxes") : mailbox ? mailFolderLabel(mailbox, folders[0]?.delimiter) : "…"}
           </span>
           {!unified && unseen > 0 && <span className="m-mboxline-badge">{unseen}</span>}
-          <span className="m-mboxline-acct">{mailAccountLabel(account?.label)}</span>
+          <span className="m-mboxline-acct"><span className="m-mboxline-acct-text">{mailAccountLabel(account?.label)}</span></span>
           <ChevronDown size={ICON.ui} />
         </button>
         <IconButton

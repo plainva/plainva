@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useStableHandler } from "@plainva/ui";
-import { registerSheet } from "../services/sheetStack";
+import { openSheetCount, registerSheet } from "../services/sheetStack";
 
 /**
  * Drag-to-dismiss grip for bottom sheets (maintainer feedback: the handle
@@ -20,6 +20,21 @@ export function SheetGrip({ onClose }: { onClose: () => void }) {
   // survives a re-render without leaving a stale entry on the stack.
   const close = useStableHandler(onClose);
   useEffect(() => registerSheet(close), [close]);
+  // The focus goes back where the sheet was opened from: a sheet that closes takes
+  // its focused row with it, and the focus fell to the page (`body`), so a screen
+  // reader or a keyboard started over at the top. The giving back has no side
+  // effect: only a focus that was lost is given back, only to a control that opens
+  // no keyboard (`returnsFocusTo`), and not while another sheet is open or opening.
+  useEffect(() => {
+    const opener = returnsFocusTo(document.activeElement);
+    return () => {
+      if (!opener) return;
+      setTimeout(() => {
+        const now = document.activeElement;
+        if ((now === null || now === document.body) && opener.isConnected && openSheetCount() === 0) opener.focus({ preventScroll: true });
+      }, 0);
+    };
+  }, []);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const sheet = (e.currentTarget as HTMLElement).closest<HTMLElement>(".m-sheet");
@@ -58,4 +73,21 @@ export function SheetGrip({ onClose }: { onClose: () => void }) {
       onPointerUp={endDrag}
     />
   );
+}
+
+/** Text fields whose focus brings up the on-screen keyboard. */
+const TYPING_INPUTS = new Set(["", "text", "search", "email", "url", "tel", "password", "number", "date", "datetime-local", "month", "time", "week"]);
+
+/**
+ * The element a closing sheet gives the focus back to, or null: a control that
+ * was focused when the sheet opened and that opens no keyboard. A text field, a
+ * select, the editor or anything editable is never focused again by a sheet —
+ * on a phone that would bring the keyboard up behind the user's back.
+ */
+export function returnsFocusTo(element: Element | null): HTMLElement | null {
+  if (!(element instanceof HTMLElement) || element === document.body) return null;
+  if (element.isContentEditable || element.closest("[contenteditable]:not([contenteditable='false'])")) return null;
+  if (element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) return null;
+  if (element instanceof HTMLInputElement && TYPING_INPUTS.has(element.type)) return null;
+  return element;
 }
