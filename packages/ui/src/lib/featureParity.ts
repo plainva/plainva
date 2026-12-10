@@ -1280,7 +1280,7 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "the capture line embedded at the place of now (the phone opens its capture sheet from that place - its " +
       "keyboard needs the sheet); the word Today/Yesterday/Tomorrow over the date (the phone's app bar names " +
       "the day); \"New event\" in the head (the phone shows it under the stream on a day without an " +
-      "appointment, and its FAB); no row \"All tasks for today\", no fold \"Done (n)\" and no link \"Journal: " +
+      "appointment, and its FAB); no fold \"Done (n)\" and no link \"Journal: " +
       "all days\" (D draws none; the rail and the journal tab are one click away); a task's date is changed from " +
       "its menu (the phone's chip is its touch target). Because the line stays in the stream while it " +
       "writes, an entry on its way stands as a waiting row before it (\"Saving...\") until it is written, " +

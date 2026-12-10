@@ -5773,7 +5773,6 @@
     "plannerEmptyDone": "还没有已完成的任务。",
     "plannerFromDatabase": "任务数据库",
     "plannerTags": "标签",
-    "plannerOpenToday": "今天的所有任务——包括已逾期的任务和笔记中的复选框",
     "capturePlaceholder": "添加任务 – 例如“明天 报价 14:00 !!! #客户”",
     "captureCreate": "添加",
     "insteadJournal": "改为写日志条目",

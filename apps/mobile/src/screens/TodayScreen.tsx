@@ -2,7 +2,7 @@ import { usePimTick } from "../hooks/usePimTick";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { AreaBoundary, consumePendingNew, consumeEventSeed, getPlatformServices, formatDate, formatTime, formatMinuteOfDay, useDateTimeFormat } from "@plainva/ui";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, CalendarClock, CalendarDays, ChevronDown, FileText, ListTodo, PenLine, Trash2 } from "lucide-react";
+import { ArrowRight, CalendarClock, CalendarDays, ChevronDown, FileText, PenLine, Trash2 } from "lucide-react";
 import { doneTasksOnDay, dueTimeOf, errorText, noteDisplayName, setPendingSearchJump, TaskCheckButton, TaskDoneFold, taskDueMovedText, TaskTitle, toast, useDoneFold, useTodayKey, type DuePick, type PlannerRow, type TaskDueChange } from "@plainva/ui";
 import { TaskDueSheet } from "../components/TaskDueSheet";
 import { useCheckboxReminders } from "../hooks/useCheckboxReminders";
@@ -630,15 +630,7 @@ export function TodayScreen({
       </TodayJournalSection>
 
       <SectionLabel end={untimed.length > 0 ? untimed.length : undefined}>{t("today.noTime")}</SectionLabel>
-      {/* This card answers for the SELECTED day, from both sources, and on today with what is late; the planner's
-          lists go further (upcoming, inbox, done). A row, because it leads somewhere. */}
-      {onOpenTasks && (
-        <GroupCard>
-          <RowList>
-            <Row data-testid="today-open-planner" icon={<ListTodo size={ICON.head} />} title={t("tasks.plannerOpenToday")} onClick={onOpenTasks} />
-          </RowList>
-        </GroupCard>
-      )}
+      {/* The heading stands alone, as in mockup T1 and on the desktop: the tasks view is a tap away in the tab bar. */}
       {untimed.length === 0 && doneOnDay.length === 0 && (
         <GroupCard className="m-daycard-empty">
           <p className="m-hint">{t("mobile.todayNoDue")}</p>

@@ -5773,7 +5773,6 @@
     "plannerEmptyDone": "完了したタスクはまだありません。",
     "plannerFromDatabase": "タスクデータベース",
     "plannerTags": "タグ",
-    "plannerOpenToday": "今日のすべてのタスク（期限切れとノート内のチェックボックスを含む）",
     "capturePlaceholder": "タスクを追加 – 例: 「明日 見積もり 14:00 !!! #顧客」",
     "captureCreate": "追加",
     "insteadJournal": "代わりにジャーナルエントリを作成",

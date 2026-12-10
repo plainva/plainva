@@ -5901,7 +5901,6 @@
     "plannerEmptyDone": "Nothing done yet.",
     "plannerFromDatabase": "Task database",
     "plannerTags": "Tags",
-    "plannerOpenToday": "All of today’s tasks – overdue ones and checkboxes from notes included",
     "capturePlaceholder": "Add a task – e.g. “Offer tomorrow 2pm !!! #client”",
     "captureCreate": "Add",
     "insteadJournal": "Write a journal entry instead",
