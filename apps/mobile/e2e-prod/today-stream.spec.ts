@@ -154,6 +154,25 @@ for (const language of ["en", "de"] as const) {
         // The case of F2 is measured at every width: a late task's title wraps (two lines, three at 320 px), and its
         // lines before are not the chip's.
         expect(Math.max(...report.filter((c) => !c.inStream).map((c) => c.lines))).toBeGreaterThanOrEqual(2);
+        // One task box on the phone (wish E9; maintainer 2026-12-10, "Ja, 22 px"): the box under "No set time" is drawn
+        // as large as the tasks tab's — measured against it, not against a number.
+        const faceSize = () => page.locator(".pv-taskbox-face").evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().width > 0).map((el) => {
+          const r = el.getBoundingClientRect();
+          return `${Math.round(r.width)}x${Math.round(r.height)}`;
+        }));
+        const onToday = await page.getByTestId("today-untimed").locator(".pv-taskbox-face").evaluateAll((els) => els.map((el) => {
+          const r = el.getBoundingClientRect();
+          return `${Math.round(r.width)}x${Math.round(r.height)}`;
+        }));
+        expect(onToday.length).toBeGreaterThan(0);
+        // The tab bar leaves while reading downwards ("Hide bars while scrolling", W3) and comes back on the way up.
+        await page.locator(".m-page--today").evaluate((el) => el.scrollTo({ top: 0 }));
+        await page.locator(".m-tabbar .m-tab", { hasText: language === "de" ? "Aufgaben" : "Tasks" }).click();
+        await expect.poll(async () => (await faceSize()).length, { timeout: 20_000 }).toBeGreaterThan(0);
+        const inTasks = new Set(await faceSize());
+        console.log(`E9 ${language} ${width}`, JSON.stringify({ onToday: [...new Set(onToday)], inTasks: [...inTasks] }));
+        expect(inTasks.size).toBe(1);
+        expect(new Set(onToday)).toEqual(inTasks);
       } finally {
         sql.close();
       }

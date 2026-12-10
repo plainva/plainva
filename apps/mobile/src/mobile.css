@@ -5494,13 +5494,14 @@ textarea {
 /* "No set time" as mockup T1 draws it: one white card of plain day lines (`DayLine`, the desktop's line), no
    hairlines — the card is the stream's (`.m-today-stream`, whose fill the lines' swipe also wears). */
 .m-today-untimed { display: flex; flex-direction: column; }
-/* T1's measures under a finger (review of follow-up 5, point 3): the box as drawn (16 px, --dayline-taskbox-size), the
-   line no higher than its targets need. Every target stays 44 px and invisible, and two neighbours' targets never
-   overlap: so a line of one row is 44 px high (T1: 27 px), its title's first line centred on the box's target. The box's
-   target reaches from the card's edge (the card gives its side to the line, so the swipe does not clip it) to the
-   title: the box at 16 px from the edge (T1: 14), the title 12 px after it (T1: 9; 44 px leave no less). */
+/* T1's measures under a finger (review of follow-up 5, point 3), as far as the phone's one task box allows: the box is
+   the one every list, the journal and the note's text draw (--md-task-size, 22 px; wish E9, maintainer 2026-12-10:
+   "Ja, 22 px" — no size of its own here), the line no higher than its targets need. Every target stays 44 px and
+   invisible, and two neighbours' targets never overlap: so a line of one row is 44 px high (T1: 27 px), its title's
+   first line centred on the box's target. The box's target reaches from the card's edge (the card gives its side to
+   the line, so the swipe does not clip it) to the title: the box at 14 px from the edge (T1: 14), the title 8 px
+   after it (T1: 9). */
 .m-today-stream--untimed { padding-inline: 0; }
-[data-density="touch"] .m-today-untimed { --md-task-size: var(--dayline-taskbox-size); }
 [data-density="touch"] .m-today-untimed .pv-dayline {
   align-items: flex-start;
   gap: 0;
@@ -5512,7 +5513,7 @@ textarea {
   width: var(--touch-sm);
   height: var(--touch-sm);
   margin: 0;
-  padding: 0 var(--space-3) 0 0;
+  padding: 0 var(--space-2) 0 0;
 }
 [data-density="touch"] .m-today-untimed .pv-dayline-title {
   padding-block: calc((var(--touch-sm) - 1.5em) / 2);
