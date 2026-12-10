@@ -1346,7 +1346,9 @@ The editor's thread never scans what the worker did not finish in time: those ar
 takes longest, and on the phone it held the thread until the system said the app does not respond
 (review of L14, round ten, F-2). The scan missed keeps the stretches read as text so far and reports
 the whole note as not read for its links, until a scan answers; a scan that waited behind it goes to
-the new worker. The diagnostics say either once a session, without the note's text.
+the new worker. Once a worker of an editor missed a deadline, that editor's thread scans nothing on any
+way: a scan with no worker to be had, or one whose new worker fails, gives the same answer, and the next
+scan asks for a worker again. The diagnostics say either once a session, without the note's text.
 
 **What a part read as text keeps (2026-11-25).** In both shells a notice over the note says that
 part of it is read as text (`ReadAsTextNotice`), with its ⓘ and the way to its place; the reading

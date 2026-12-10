@@ -240,6 +240,51 @@ describe("the editor's scan after a pause in typing", () => {
     expect(next.worker.terminated).toBe(false);
   });
 
+  it("scans nothing on the editor's thread once a worker missed a deadline: no worker to be had, or a new one that fails", async () => {
+    expect.hasAssertions();
+    // Review of L14, round ten, F-2: after a miss the waiting scan, a later one with no worker, and one whose new
+    // worker failed were scanned on the editor's thread — the very note the worker had not finished.
+    const workers: Array<ReturnType<typeof heldWorker> | null> = [];
+    let give: Array<"worker" | "none"> = [];
+    const scanner = noteScanner(() => {
+      const held = give.shift() === "none" ? null : heldWorker();
+      workers.push(held);
+      return held?.worker ?? null;
+    });
+    give = ["worker", "none"];
+    const hung = scanner.scan(note, []);
+    const waited = scanner.scan(`${note}a`, []);
+    vi.mocked(readAsTextParts).mockClear();
+    await vi.advanceTimersByTimeAsync(SCAN_DEADLINE_MS);
+    // 1. The waiting scan, with no worker to be had: not scanned here.
+    await expect(hung).resolves.toBeNull();
+    await expect(waited).resolves.toEqual({ ranges: [], unread: [{ from: 0, to: note.length + 1 }] });
+    // 2. A later scan, again with no worker: not scanned here either, at once.
+    give = ["none"];
+    expect(scanner.scan(`${note}b`, [])).toEqual({ ranges: [], unread: [{ from: 0, to: note.length + 1 }] });
+    // 3. The next one gets a worker again; that worker fails: not scanned here, and the next scan asks for a worker.
+    give = ["worker"];
+    const failing = scanner.scan(`${note}c`, []);
+    const fresh = workers[workers.length - 1]!;
+    expect(fresh.asked.map((request) => request.text)).toEqual([`${note}c`]);
+    fresh.fail();
+    await expect(failing).resolves.toEqual({ ranges: [], unread: [{ from: 0, to: note.length + 1 }] });
+    expect(fresh.worker.terminated).toBe(true);
+    // A worker that fails to load, after the miss: the same.
+    give = ["worker"];
+    const loading = scanner.scan(`${note}d`, []);
+    workers[workers.length - 1]!.worker.onerror?.({});
+    await expect(loading).resolves.toEqual({ ranges: [], unread: [{ from: 0, to: note.length + 1 }] });
+    expect(vi.mocked(readAsTextParts)).not.toHaveBeenCalled();
+    // And a worker that answers is taken again.
+    give = ["worker"];
+    const answered = scanner.scan(`${note}e`, []);
+    workers[workers.length - 1]!.answer();
+    await expect(answered).resolves.toEqual(scanHere(`${note}e`));
+    // No line says the scans run on the editor's thread.
+    expect(getDiagnostics().filter((entry) => entry.source === "read-as-text").map((entry) => entry.message)).toEqual([`the editor's scan worker did not answer in ${SCAN_DEADLINE_MS / 1000} s; it is started anew, and the note is reported as not read for its links until a scan answers`]);
+  });
+
   it("starts no worker for a note its budget can never reach", () => {
     expect.hasAssertions();
     // Review of L14, round nine, F-3: a worker, and a copy of the text at every scan, for every note opened.

@@ -101,8 +101,10 @@ const realClock: ScannerClock = {
  * word — unless a later one waited, which goes to the new worker.
  *
  * A worker that fails to load or answers with an error is stopped, and the scans go to this thread from then on, the
- * newest of those asked only, once, as where no worker can be had. The diagnostics say either once a session, with no
- * content. A note the budget can never reach (`mayReachABudget`) is scanned here at once — its scan is that check
+ * newest of those asked only, once, as where no worker can be had — in an editor whose worker never missed a
+ * deadline. Once one did, this thread scans nothing on any way: a scan with no worker to run it, or one whose new
+ * worker failed, gives the stretches so far and the whole note reported unread, and the next scan tries a worker
+ * again (round ten, F-2). The diagnostics say either once a session, with no content. A note the budget can never reach (`mayReachABudget`) is scanned here at once — its scan is that check
  * alone — and starts no worker (F-3: a worker and a copy of the text for every note).
  */
 export function noteScanner(spawn: () => WorkerLike | null = spawnReadAsTextWorker, clock: ScannerClock = realClock): NoteScanner {
@@ -114,8 +116,13 @@ export function noteScanner(spawn: () => WorkerLike | null = spawnReadAsTextWork
   let timer: unknown = null;
   let slowest = 0;
   let deadline = SCAN_DEADLINE_MS;
+  /** Whether a worker of this editor missed a deadline: from then on this thread scans nothing. */
+  let missedOnce = false;
+  /** A scan no worker answers: here where no worker ever missed, else the stretches so far and the note unread. */
+  const without = (text: string, previous?: readonly BoundedRange[]): ReadAsTextState => (missedOnce ? unanswered(text, previous) : scanHere(text, previous));
   const say = (why: string) => {
-    if (fallBackSaid) return;
+    // After a missed deadline nothing goes to this thread: there is no fall back to say.
+    if (fallBackSaid || missedOnce) return;
     fallBackSaid = true;
     logDiagnostic("read-as-text", `the editor's scan runs on its own thread from now on: the worker ${why}`);
   };
@@ -137,6 +144,7 @@ export function noteScanner(spawn: () => WorkerLike | null = spawnReadAsTextWork
     }
     worker?.terminate();
     worker = undefined;
+    missedOnce = true;
     deadline = 2 * wait;
     const late = running!;
     running = null;
@@ -148,23 +156,29 @@ export function noteScanner(spawn: () => WorkerLike | null = spawnReadAsTextWork
     waiting = null;
     late.resolve(null);
     if (started()) send(next);
-    else next.resolve(scanHere(next.text, next.previous));
+    else next.resolve(without(next.text, next.previous));
   };
   /** The worker failed: stopped, and the newest scan asked runs here, once (the others are replaced by it). */
   const fallBack = () => {
     if (timer !== null) clock.clearTimeout(timer);
     timer = null;
     worker?.terminate();
-    worker = null;
+    // After a missed deadline the next scan tries a worker again; before one, this thread scans from now on.
+    worker = missedOnce ? undefined : null;
     const newest = waiting ?? running;
     if (running && running !== newest) running.resolve(null);
     running = null;
     waiting = null;
-    if (newest) newest.resolve(scanHere(newest.text, newest.previous));
+    if (newest) newest.resolve(without(newest.text, newest.previous));
   };
   const started = (): WorkerLike | null => {
     if (worker !== undefined) return worker;
     worker = spawn();
+    // After a missed deadline a worker that cannot be started now is asked for again at the next scan.
+    if (!worker && missedOnce) {
+      worker = undefined;
+      return null;
+    }
     if (worker) {
       worker.onmessage = (event) => {
         const reply = event.data as ReadAsTextReply;
@@ -196,7 +210,7 @@ export function noteScanner(spawn: () => WorkerLike | null = spawnReadAsTextWork
   return {
     scan(text, previous) {
       if (!mayReachABudget(text, undefined, previous)) return scanHere(text, previous);
-      if (!started()) return scanHere(text, previous);
+      if (!started()) return without(text, previous);
       return new Promise<ReadAsTextState | null>((resolve) => {
         if (running) {
           // A scan that waited before is replaced: its text is older than this one.
