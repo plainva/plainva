@@ -761,9 +761,9 @@ test("Conversations live in the View sheet: a switch, the bar keeps filters and 
   await page.locator(".m-sheet button.m-row", { hasText: "Posteingang" }).click();
   await page.setViewportSize({ width: 412, height: 800 });
 
-  // The folder sheet gives the focus back to the line that opened it.
+  // The folder sheet, opened from the keyboard, gives the focus back to the line that opened it.
   await page.locator(".m-mboxline").focus();
-  await page.locator(".m-mboxline").click();
+  await page.keyboard.press("Enter");
   await page.locator(".m-sheet-backdrop").click({ position: { x: 8, y: 8 } });
   await expect(page.locator(".m-mboxline")).toBeFocused();
 
@@ -783,7 +783,12 @@ test("Conversations live in the View sheet: a switch, the bar keeps filters and 
   await page.screenshot({ path: testInfo.outputPath("mail-view-sheet.png") });
   await page.locator(".m-sheet-backdrop").click({ position: { x: 8, y: 8 } });
   await expect(sheet).toHaveCount(0);
-  // Closed, the sheet gives the focus back to the button it was opened from.
+  // Opened by a tap, closing hands no focus back (a tap leaves none a person follows); opened from the keyboard, it does.
+  await expect(button).not.toBeFocused();
+  await button.focus(); await page.keyboard.press("Enter");
+  await expect(sheet).toBeVisible();
+  await page.locator(".m-sheet-backdrop").click({ position: { x: 8, y: 8 } });
+  await expect(sheet).toHaveCount(0);
   await expect(button).toBeFocused();
   // No standing colour on the button while Conversations are on.
   await expect(button).not.toHaveAttribute("aria-pressed", /.*/);

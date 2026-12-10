@@ -31,9 +31,16 @@ afterEach(() => {
   outside.remove();
 });
 
-/** Opens a sheet with `opener` focused, closes it, and says where the focus is then. */
-async function openAndClose(opener: HTMLElement): Promise<Element | null> {
+/**
+ * Opens a sheet with `opener` focused, closes it, and says where the focus is then.
+ * `byKeyboard` stands for the engine's `:focus-visible` (jsdom does not track how a focus came).
+ */
+async function openAndClose(opener: HTMLElement, { byKeyboard = true } = {}): Promise<Element | null> {
   outside.appendChild(opener);
+  const matches = opener.matches.bind(opener);
+  Object.defineProperty(opener, "matches", {
+    value: (selector: string) => (selector === ":focus-visible" ? byKeyboard && document.activeElement === opener : matches(selector)),
+  });
   opener.focus();
   act(() => root.render(<div className="m-sheet"><SheetGrip onClose={() => {}} /><button type="button">row</button></div>));
   // The sheet's own row takes the focus, and closing takes it away with the sheet.
@@ -44,9 +51,14 @@ async function openAndClose(opener: HTMLElement): Promise<Element | null> {
 }
 
 describe("a closing sheet and the focus", () => {
-  it("goes back to the button that opened it", async () => {
+  it("goes back to the button that opened it from the keyboard", async () => {
     const button = document.createElement("button");
     expect(await openAndClose(button)).toBe(button);
+  });
+
+  it("does not go back to a button that was tapped: a tap leaves no focus a person follows", async () => {
+    const button = document.createElement("button");
+    expect(await openAndClose(button, { byKeyboard: false })).not.toBe(button);
   });
 
   it("does not go back to a field that brings up the keyboard, nor into the editor", async () => {
