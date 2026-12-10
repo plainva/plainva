@@ -174,7 +174,8 @@ describe("a task row can be held too", () => {
     // did not already consume the gesture.
     const opens = openersHandedTo(today);
     expect(opens.length, `Today hands the hook a function to open a task (open) — ${today.where}`).toBeGreaterThan(0);
-    const tap = handlerOf(today, row.attr("onClick")?.initializer);
+    // A row is a `Row` (onClick) or a day line (`DayLine`, onActivate: the tap and Enter; mockup T1).
+    const tap = handlerOf(today, (row.attr("onClick") ?? row.attr("onActivate"))?.initializer);
     const opening = tap.flatMap((h) => opens.flatMap((o) => h.callsOf(o)));
     expect(opening.length, `a tap on the Due row opens the task through the hook's open (${opens.join(", ")}) — ${row.where}`).toBeGreaterThan(0);
     const clicked = hookField(today, HOOK, "rowPress").map((r) => `${r}.clicked`);

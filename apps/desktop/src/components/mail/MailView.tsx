@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactElement, type SyntheticEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { reportingTo } from "@plainva/ui";
 import { useTranslation } from "react-i18next";
-import { Archive, Ban, BellOff, Clock, Copy, ExternalLink, FilePlus2, FileText, Folder, FolderInput, Forward, Inbox, Link2, ListChecks, Mail, MailOpen, MessagesSquare, Paperclip, Pencil, PenLine, RefreshCw, Reply, ReplyAll, Search, Send, ShieldOff, Star, Trash2, TriangleAlert, X } from "lucide-react";
+import { Archive, Ban, BellOff, Clock, Copy, ExternalLink, FilePlus2, FileText, Folder, FolderInput, Forward, Inbox, Link2, ListChecks, Mail, MailOpen, Paperclip, Pencil, PenLine, RefreshCw, Reply, ReplyAll, Search, Send, ShieldOff, SlidersHorizontal, Star, Trash2, TriangleAlert, X } from "lucide-react";
 import { AreaBoundary, Banner, Button, EmptyState, ICON, IconButton, mailboxesSwitchedOn, mailRowActions, MenuItem, MenuLabel, MenuSeparator, MenuSurface, RowActionList, SelectionBar, plainvaProducer, toast, useStableHandler, useWeekStartDay, type LinkTarget, type MailRowCaps } from "@plainva/ui";
 import { CLOUD_ACCOUNTS_EVENT, loadCloudAccounts } from "../../services/cloudAccounts";
 import { openExternalUrl as openUrl } from "../../services/openExternal";
@@ -305,6 +305,20 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
   /** Which conversations are unfolded. Session state: a thread is opened to read
    *  it, not as a setting worth carrying to the next launch. */
   const [openThreads, setOpenThreads] = useState<Set<string>>(() => new Set());
+  /** Conversations on or off, remembered per vault. One way for every place that switches it. */
+  const toggleThreadMode = () => {
+    const next = !threadMode;
+    setThreadMode(next);
+    setOpenThreads(new Set());
+    // Rows picked in one drawing are not rows of the other: every conversation
+    // folds, and a message picked in the flat list stood on picked but out of
+    // sight. Switching lets the pick go, as the switch to All inboxes does.
+    setSelectedIds(new Set());
+    if (vaultPath) localStorage.setItem(mailThreadsKey(vaultPath), next ? "1" : "0");
+  };
+  /** The "View" menu at the head of the list: how the list is drawn, apart from what it filters. */
+  const viewBtnRef = useRef<HTMLButtonElement>(null);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
   // Keyboard navigation (2026-09-04): the row that holds the keyboard — a
   // message id or a conversation header's `threadNavId`. Follows the open
   // message; the arrow keys move it and open what it lands on.
@@ -2274,6 +2288,23 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
             )}
           </span>
           )}
+          {/* How the list is drawn is no filter: it has a menu of its own (maintainer, 2026-12-08, form C). */}
+          <IconButton
+            ref={viewBtnRef}
+            label={t("mail.viewMenu")}
+            aria-haspopup="menu"
+            aria-expanded={viewMenuOpen}
+            onClick={() => setViewMenuOpen((v) => !v)}
+            data-testid="mail-view-menu"
+          >
+            <SlidersHorizontal size={ICON.ui} />
+          </IconButton>
+          <MenuSurface open={viewMenuOpen} anchorRef={viewBtnRef} align="right" onClose={() => setViewMenuOpen(false)} ariaLabel={t("mail.viewMenu")}>
+            <MenuLabel>{t("mail.viewMenu")}</MenuLabel>
+            <MenuItem checked={threadMode} onSelect={toggleThreadMode} data-testid="mail-view-threads">
+              {t("mail.conversations")}
+            </MenuItem>
+          </MenuSurface>
           <IconButton label={t("pim.refreshNow", { defaultValue: "Jetzt aktualisieren" })} onClick={() => void (unified ? loadUnified() : loadList(0))} data-testid="mail-refresh">
             <RefreshCw size={ICON.ui} />
           </IconButton>
@@ -2343,24 +2374,6 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                 {listLabels ? t("mail.showSnoozed") : null}
               </Button>
             )}
-            {/* Off is today's behaviour; the choice is remembered per vault. */}
-            <Button
-              size="sm"
-              variant={threadMode ? "primary" : "ghost"}
-              aria-pressed={threadMode}
-              onClick={() => {
-                const next = !threadMode;
-                setThreadMode(next);
-                setOpenThreads(new Set());
-                if (vaultPath) localStorage.setItem(mailThreadsKey(vaultPath), next ? "1" : "0");
-              }}
-              data-testid="mail-filter-threads"
-              aria-label={t("mail.conversations")}
-              data-tip={t("mail.conversations")}
-              icon={<MessagesSquare size={ICON.ui} />}
-            >
-              {listLabels ? t("mail.conversations", { defaultValue: "Konversationen" }) : null}
-            </Button>
           </div>
         )}
         <MailBulkReport items={bulkReport} busy={bulkRunning} onCancel={() => bulkAbort.current?.abort()} onDismiss={() => setBulkReport([])} />

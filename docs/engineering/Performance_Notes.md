@@ -1345,8 +1345,8 @@ scan of the opened note included; until its first stretches arrive the note has 
 `main` draws it, and edits made while a scan runs move its stretches. Before (review of L14, rounds
 eight and nine) the editor scanned on its own thread: with the phone's budget a journal of 300 KB held
 it for 2.1 s at every pause and 1.8 s at open in Chromium at a quarter of the speed (0.55 s in WebKit
-at full speed), where `main` has no such scan. Where no worker can be had, or the worker fails, the
-scan runs on the editor's thread as before. Both shells build the worker with a package's `worker`
+at full speed), where `main` has no such scan. Where no worker can be had, or the worker fails to load
+or answers with an error, the scan runs on the editor's thread as before (the newest asked, once). Both shells build the worker with a package's `worker`
 export where it has one (`scripts/vite/workerConditions.mjs`): Vite resolves a worker's imports with
 the client's conditions, `decode-named-character-reference` came as its build for the document, and the
 worker failed as it loaded, so that every scan had fallen back without a word
@@ -1355,9 +1355,15 @@ each shell's production bundle is run in its browser, `e2e-prod/read-as-text-wor
 Since round nine of the review the worker starts only for a note the budget may reach
 (`mayReachABudget`: a linear look at the note, which the scan does first anyway) — a worker of its
 own and a copy of the text at every scan cost a 5 MB note in Node some 360 MB at their peak against
-some 140 MB on the editor's thread (the review's measure); a worker that does not answer within 30 s
-(or ten times its slowest answer) is stopped, and every scan runs on the editor's thread from then
-on; the diagnostics say so once a session, without the note's text.
+some 140 MB on the editor's thread (the review's measure). A worker that does not answer within 30 s
+(or ten times its slowest answer) is stopped, and the next scan starts another with twice the deadline.
+The editor's thread never scans what the worker did not finish in time: those are the notes a scan
+takes longest, and on the phone it held the thread until the system said the app does not respond
+(review of L14, round ten, F-2). The scan missed keeps the stretches read as text so far and reports
+the whole note as not read for its links, until a scan answers; a scan that waited behind it goes to
+the new worker. Once a worker of an editor missed a deadline, that editor's thread scans nothing on any
+way: a scan with no worker to be had, or one whose new worker fails, gives the same answer, and the next
+scan asks for a worker again. The diagnostics say either once a session, without the note's text.
 
 **What a part read as text keeps (2026-11-25).** In both shells a notice over the note says that
 part of it is read as text (`ReadAsTextNotice`), with its ⓘ and the way to its place; the reading
