@@ -4409,11 +4409,12 @@ describe("a day surface answers the day", () => {
   it("shows the day as one named stream and what has no time under its own counted heading", () => {
     // T1 (maintainer 2026-12-07): appointments, tasks at a time and journal entries are ONE stream under "The day" —
     // in the order they happen, which is what the two old lists could not say. What has no time stands under its own
-    // heading, and that heading carries its counter, so "nothing late" and "three late" never read alike.
+    // heading, and that heading carries its counter, so "nothing late" and "three late" never read alike — as its `end`
+    // or, as mockup T1 and the desktop (D) draw it, as the pill right after the heading (`pv-today-count`).
     expect(today().elementsOf("SectionLabel").filter((e) => e.inside().translates("today.dayStream")).length, `Today heads the stream — ${today().where}`).toBeGreaterThan(0);
     const untimed = today().elementsOf("SectionLabel").filter((e) => e.inside().translates("today.noTime"));
     expect(untimed.length, `Today heads what has no time — ${today().where}`).toBeGreaterThan(0);
-    expect(untimed.filter((e) => !e.has("end")).map((e) => e.where), "the heading of what has no time carries its counter").toEqual([]);
+    expect(untimed.filter((e) => !e.has("end") && withClass(e.inside(), "pv-today-count").length === 0).map((e) => e.where), "the heading of what has no time carries its counter").toEqual([]);
     // The single mixed heading must be gone, here and from every locale.
     expect(today().stringsWhere("mobile.todayAgenda").map((s) => s.where), "the one mixed agenda heading is gone").toEqual([]);
   });

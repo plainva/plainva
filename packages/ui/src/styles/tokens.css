@@ -110,6 +110,9 @@
   /* The state box of a task row. Its own token: it is a glyph inside a button,
      not a native tick, and it is the one thing on the row a person aims at. */
   --taskbox-size: 18px;
+  /* The box of a task on Today's day lines under "No set time" (mockup T1): drawn at the mockup's size in every
+     density — under a finger inside the same 44 px target (mobile.css, ".m-today-untimed"). */
+  --dayline-taskbox-size: 16px;
   /* The drawn task box of the touch density (wish E9, 2026-10-24): one square
      for the lists, Today and the note's text — its corner and its line. */
   --taskbox-radius: 6px;

@@ -1293,7 +1293,7 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "Mockup T1, chosen by the maintainer on 2026-12-07: the daily note on top, then the stream, then what " +
       "has no time, drawn as the desktop draws it (DayLine: box, title, \"since\" when late, which opens the " +
       "date sheet on the phone); the edited notes are chips whose hold sheet names folder and time.",
-    verified: "2026-12-08",
+    verified: "2026-12-10",
   },
   {
     id: "today-task-row-planner-actions",

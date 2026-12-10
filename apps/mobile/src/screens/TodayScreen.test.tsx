@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { act } from "react";
 import type { PimEventRow, TaskRecord } from "@plainva/core";
 import type { MobileVault } from "../services/vaultService";
+import { setDayBoundary } from "@plainva/ui";
 
 /**
  * The phone's Today screen, rendered (plan C5): the desktop's Today view is
@@ -90,8 +91,14 @@ vi.mock("../services/mobileSettings", () => ({
 }));
 // The lifted loader runs for real (review of c5, round 1, M-6): `loadPhoneDueTasks` → `loadDayDueTasks`, with the
 // phone's settings, its reads and its index. Only the writes and the syncs behind a tick stand in.
+// What a tick writes and what a tap opens, so a test sees which of the two a touch reached (review of follow-up 5, M3).
+const touched = vi.hoisted(() => ({ updated: [] as string[], opened: [] as string[] }));
 vi.mock("../services/vaultService", () => ({
   vaultOps: {
+    update: async (_vault: unknown, path: string) => {
+      touched.updated.push(path);
+      return { changed: true };
+    },
     read: async (_vault: unknown, path: string) => {
       const text = state.files.get(path);
       if (text === undefined) throw new Error(`missing ${path}`);
@@ -177,7 +184,7 @@ async function render(): Promise<HTMLElement> {
   document.body.appendChild(host);
   const root = createRoot(host);
   await act(async () => {
-    root.render(<TodayScreen vault={vault()} onOpenDate={() => undefined} onOpenNote={() => undefined} onOpenTasks={() => undefined} onOpenJournal={() => undefined} />);
+    root.render(<TodayScreen vault={vault()} onOpenDate={() => undefined} onOpenNote={(path: string) => { touched.opened.push(path); }} onOpenTasks={() => undefined} onOpenJournal={() => undefined} />);
   });
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0));
@@ -323,6 +330,53 @@ describe("the phone's Today screen", () => {
     expect(due).toBeDefined();
     await act(async () => { due!.run(); });
     expect(host.querySelector("[data-testid='due-sheet']")?.textContent).toBe("2026-11-11");
+  });
+
+  it("a tap on a late task's \"since\" opens the date sheet and not the task; a tap on its box ticks it and opens nothing (review of follow-up 5, F4 and F5)", async () => {
+    state.events = [];
+    state.tasks = [checkbox("2", "Late thing 📅 2026-11-09", "open", "2026-11-09"), checkbox("1", "Send draft 📅 2026-11-11", "open", "2026-11-11")];
+    state.edited = [];
+    state.existing = new Set();
+    touched.updated = [];
+    touched.opened = [];
+    const host = await render();
+    const rows = () => [...host.querySelectorAll<HTMLElement>("[data-testid='today-untimed'] [data-testid='today-task-row']")];
+    await act(async () => { rows()[0]!.querySelector<HTMLElement>("[data-testid='today-task-due']")!.click(); });
+    expect(host.querySelector("[data-testid='due-sheet']")?.textContent).toBe("2026-11-09");
+    expect(touched.opened).toEqual([]);
+    expect(touched.updated).toEqual([]);
+    // The box under "No set time" ticks the task — it writes its note — and opens nothing.
+    await act(async () => { rows()[1]!.querySelector<HTMLElement>("[data-testid='today-task-toggle']")!.click(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(touched.updated).toEqual(["Projects/Plan.md"]);
+    expect(touched.opened).toEqual([]);
+    // A tap on the line itself opens the task, and writes nothing.
+    await act(async () => { rows()[1]!.querySelector<HTMLElement>(".pv-dayline-title")!.click(); });
+    expect(touched.opened).toEqual(["Projects/Plan.md"]);
+    expect(touched.updated).toEqual(["Projects/Plan.md"]);
+  });
+
+  it("says \"since\" only of what is late: before the day boundary the calendar's today is due, not late (review of follow-up 5, F1)", async () => {
+    state.events = [];
+    // At 02:00 on the 12th with a boundary at 04:00 the screen shows the 11th; what is due on the 12th is due today.
+    state.tasks = [checkbox("1", "Due on the 12th 📅 2026-11-12", "open", "2026-11-12"), checkbox("2", "Due on the 11th 📅 2026-11-11", "open", "2026-11-11"), checkbox("3", "Late thing 📅 2026-11-09", "open", "2026-11-09")];
+    state.edited = [];
+    state.existing = new Set();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    setDayBoundary(240);
+    try {
+      vi.setSystemTime(new Date(2026, 10, 12, 2, 0));
+      const host = await render();
+      expect(host.querySelector("[data-testid='journal-stub']")?.textContent).toBe("2026-11-11");
+      const rows = [...host.querySelectorAll<HTMLElement>("[data-testid='today-untimed'] [data-testid='today-task-row']")];
+      expect(rows.map((r) => r.textContent)).toEqual(["Late thingsince Nov 9", "Due on the 11th", "Due on the 12th"]);
+      expect(rows.map((r) => r.querySelectorAll("[data-testid='today-task-due']").length)).toEqual([1, 0, 0]);
+      // A tag is never quiet here: what is late wears the warning.
+      expect(host.querySelectorAll(".pv-dayline-tag--quiet")).toHaveLength(0);
+    } finally {
+      setDayBoundary(0);
+      vi.useRealTimers();
+    }
   });
 
   it("says so for an empty day without a daily note", async () => {

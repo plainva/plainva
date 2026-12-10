@@ -5494,12 +5494,36 @@ textarea {
 /* "No set time" as mockup T1 draws it: one white card of plain day lines (`DayLine`, the desktop's line), no
    hairlines — the card is the stream's (`.m-today-stream`, whose fill the lines' swipe also wears). */
 .m-today-untimed { display: flex; flex-direction: column; }
-/* A late task's "since …" is the control that opens the date sheet (mockup T1): its hit area grows by its day line's
-   padding above and below it and half a gap beside it, and no further — 26 px, measured the same way at the same
-   widths, never over the title, the box or the next line. */
+/* T1's measures under a finger (review of follow-up 5, point 3): the box as drawn (16 px, --dayline-taskbox-size), the
+   line no higher than its targets need. Every target stays 44 px and invisible, and two neighbours' targets never
+   overlap: so a line of one row is 44 px high (T1: 27 px), its title's first line centred on the box's target. The box's
+   target reaches from the card's edge (the card gives its side to the line, so the swipe does not clip it) to the
+   title: the box at 16 px from the edge (T1: 14), the title 12 px after it (T1: 9; 44 px leave no less). */
+.m-today-stream--untimed { padding-inline: 0; }
+[data-density="touch"] .m-today-untimed { --md-task-size: var(--dayline-taskbox-size); }
+[data-density="touch"] .m-today-untimed .pv-dayline {
+  align-items: flex-start;
+  gap: 0;
+  min-height: var(--touch-sm);
+  padding: 0 var(--space-3) 0 0;
+}
+[data-density="touch"] .m-today-untimed .pv-dayline-lead .pv-iconbtn--taskbox {
+  justify-content: flex-end;
+  width: var(--touch-sm);
+  height: var(--touch-sm);
+  margin: 0;
+  padding: 0 var(--space-3) 0 0;
+}
+[data-density="touch"] .m-today-untimed .pv-dayline-title {
+  padding-block: calc((var(--touch-sm) - 1.5em) / 2);
+}
+/* A late task's "since …" is the control that opens the date sheet (mockup T1): its hit area grows into its title's
+   padding below it and half a gap beside it — never above it, where a title that wraps has its line before (review of
+   follow-up 5, F2: 4 px of that line were the date's) — 26 px, measured in the production build at 320 to 412 px
+   with a title of one line and of two (e2e-prod/today-stream.spec.ts), never over a title, the box or the next line. */
 .m-today-overdue { position: relative; }
 [data-density="touch"] .m-today-overdue::after {
   content: "";
   position: absolute;
-  inset: calc(var(--space-1) * -1) calc(var(--space-1) / -2);
+  inset: 0 calc(var(--space-1) / -2) calc(var(--space-1) * -2);
 }

@@ -3846,10 +3846,14 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 .pv-dayline-title { flex: 1; min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .pv-dayline-title--done { color: var(--text-muted); text-decoration: line-through; }
 .pv-dayline-tag { display: inline-block; margin-inline-start: var(--space-2); font-size: var(--text-xs); white-space: nowrap; }
+/* A tag that is a control of its own (`onTag`: a late task's date opens the date sheet on the phone): the tag's look, a
+   button's behaviour — and never a browser button's look, in any tone: no face, no frame, no padding, no colour of its
+   own (review of the phone's follow-up 5, F1: a quiet tag was the browser's grey). `:where` keeps this rule as weak
+   as the class, so the tones below draw over it. */
+:where(button).pv-dayline-tag { appearance: none; -webkit-appearance: none; border: 0; padding: 0; background: none; color: inherit; font: inherit; font-size: var(--text-xs); line-height: inherit; cursor: pointer; }
 .pv-dayline-tag--quiet { color: var(--text-muted); }
-/* A tag that is a control of its own (`onTag`: a late task's date opens the date sheet on the phone): the tag's look, a button's behaviour. */
-button.pv-dayline-tag { border: 0; font: inherit; font-size: var(--text-xs); line-height: inherit; cursor: pointer; }
-.pv-dayline-tag--warning { padding: 0 var(--space-1); border-radius: var(--radius-xs); background: var(--warning-bg); color: var(--warning-text); }
+/* The chip of mockups D and T1: round ends. */
+.pv-dayline-tag--warning { padding: 0 var(--space-2); border-radius: var(--radius-pill); background: var(--warning-bg); color: var(--warning-text); }
 /* A task's box as the lead: the box itself, no button frame of its own size. */
 .pv-dayline--control { align-items: center; }
 .pv-dayline-lead--control { min-width: 0; }

@@ -91,6 +91,8 @@ test("Today on the phone: the daily note on top, the day as one stream, what has
 
 /** A note whose long name makes its chip wrap under the date chip at a phone's width (follow-up review 2, F1). */
 const LONG = ["# Projekt", "", "- [ ] Aufgabe aus einer Notiz mit langem Namen 📅 2026-09-20", ""].join("\n");
+/** A late task whose title wraps over two lines at 320 px: its "since" stands on the second (review of follow-up 5, F2). */
+const WRAPS = ["# Steuer", "", "- [ ] Steuererklärung für das vergangene Jahr mit allen Belegen und Quittungen vorbereiten 📅 2026-09-18", ""].join("\n");
 
 for (const language of ["en", "de"] as const) {
   for (const width of [320, 360, 390, 412]) {
@@ -102,12 +104,12 @@ for (const language of ["en", "de"] as const) {
       }, language);
       const sql = await installSqlBridge(context);
       try {
-        await start(page, context, sql, [["Journal/2026-09-20.md", DAILY], ["Haushalt.md", HOUSEHOLD], ["Projekt mit einem sehr langen Namen.md", LONG]]);
+        await start(page, context, sql, [["Journal/2026-09-20.md", DAILY], ["Haushalt.md", HOUSEHOLD], ["Projekt mit einem sehr langen Namen.md", LONG], ["Steuer.md", WRAPS]]);
         await page.locator(".m-tabbar .m-tab", { hasText: language === "de" ? "Heute" : "Today" }).click();
         const chips = page.getByTestId("today-task-due");
-        // The chip in the stream (noon) and the late task's "since" under "No set time" (mockup T1: a task due on the
-        // day shows no date there).
-        await expect(chips).toHaveCount(2, { timeout: 20_000 });
+        // The chip in the stream (noon) and the two late tasks' "since" under "No set time" (mockup T1: a task due on
+        // the day shows no date there) — one of them after a title that wraps.
+        await expect(chips).toHaveCount(3, { timeout: 20_000 });
         const report = await chips.evaluateAll((els) => els.map((chip) => {
           // In the middle of the screen, clear of the app bar and the tab bar.
           chip.scrollIntoView({ block: "center" });
@@ -127,24 +129,31 @@ for (const language of ["en", "de"] as const) {
             ...(row.nextElementSibling ? [row.nextElementSibling] : []),
           ].filter((el) => el !== chip && !chip.contains(el) && !el.contains(chip));
           const taken: string[] = [];
+          // A title over several lines is measured line by line (its boxes, not their hull, which holds the chip).
           for (const el of others) {
-            const r = el.getBoundingClientRect();
-            for (let py = Math.ceil(r.top); py < r.bottom; py += 2) {
-              for (let px = Math.ceil(r.left); px < r.right; px += 2) {
-                if (mine(px, py)) { taken.push(`${el.className || el.tagName} at ${Math.round(px - r.left)},${Math.round(py - r.top)}`); break; }
+            for (const r of [...el.getClientRects()]) {
+              for (let py = Math.ceil(r.top); py < r.bottom; py += 2) {
+                for (let px = Math.ceil(r.left); px < r.right; px += 2) {
+                  if (mine(px, py)) { taken.push(`${el.className || el.tagName} at ${Math.round(px - r.left)},${Math.round(py - r.top)}`); break; }
+                }
+                if (taken.length > 0 && taken[taken.length - 1]!.startsWith(el.className || el.tagName)) break;
               }
-              if (taken.length > 0 && taken[taken.length - 1]!.startsWith(el.className || el.tagName)) break;
             }
           }
-          return { inStream: chip.closest(".pv-daystream") !== null, seen: Math.round(box.height), target: up + down + 1, taken };
+          const title = row.querySelector(".pv-dayline-title > bdi");
+          const lines = title ? new Set([...title.getClientRects()].map((r) => Math.round(r.top))).size : 1;
+          return { inStream: chip.closest(".pv-daystream") !== null, seen: Math.round(box.height), target: up + down + 1, lines, taken };
         }));
         console.log(`N1 ${language} ${width}`, JSON.stringify(report.map(({ taken, ...rest }) => ({ ...rest, taken: taken.length }))));
         // Measured on 2026-12-10: the chip alone is 18 px; in the stream it grows by the sub line's gap (4 px) down —
-        // 21 px; under "No set time" the late task's "since" grows into its day line's padding — 26 px.
+        // 21 px; under "No set time" the late task's "since" grows into its title's padding below it, never above — 26 px.
         for (const chip of report) {
           expect(chip.target).toBeGreaterThanOrEqual(chip.inStream ? 21 : 26);
           expect(chip.taken).toEqual([]);
         }
+        // The case of F2 is measured at every width: a late task's title wraps (two lines, three at 320 px), and its
+        // lines before are not the chip's.
+        expect(Math.max(...report.filter((c) => !c.inStream).map((c) => c.lines))).toBeGreaterThanOrEqual(2);
       } finally {
         sql.close();
       }

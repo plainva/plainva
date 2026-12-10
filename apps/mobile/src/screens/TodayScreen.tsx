@@ -221,13 +221,16 @@ export function TodayScreen({
   /**
    * A task without a time, as mockup T1 and the desktop draw it (`DayLine`, one line from `packages/ui` in both shells):
    * its box, its title, and when it is late the day it was due since — a control of its own that opens the date sheet.
-   * A task due on the day shows no date; its date sheet is in its sheet (hold) and its swipe, as every task's. The
-   * note a checkbox stands in is not named on the line any more, as on the desktop; a tap opens the task in it.
+   * Late is what the agenda calls late (`overdue`: due before the day shown, `dueTasksForDay`), never a due day that
+   * merely differs from it: before the day boundary the diary's today also holds what is due on the calendar's today,
+   * and that is due, not late (review of follow-up 5, F1). A task due on the day shows no date; its date sheet is in
+   * its sheet (hold). The note a checkbox stands in is not named on the line any more, as on the desktop; a tap opens
+   * the task in it.
    */
   const untimedRow = (row: PlannerRow, overdue: boolean) => {
     const closed = !isOpenState(row.state);
     const acts = taskRows.capsOf(row);
-    const late = row.due !== null && row.due !== undefined && row.due !== selectedIso;
+    const late = overdue && !!row.due;
     const move = canMoveDue(row) ? () => setDueTarget(row) : undefined;
     return (
       <SwipeRow actions={taskRows.swipeActions(acts)} key={row.id}>
@@ -240,7 +243,7 @@ export function TodayScreen({
           lead={<TaskCheckButton state={row.state} label={closed ? t("tasks.open") : t("tasks.done")} onToggle={() => tick(row)} disabled={row.source === "database" && !dueTasks.databaseTickable} testId="today-task-toggle" />}
           title={row.source === "database" ? noteDisplayName(row.title) : <TaskTitle text={row.title} notePath={row.path} links={titleLinks} linkLookup={linkLookup} />}
           tag={late ? t("today.overdueSince", { date: shortDate.format(dateOfDayKey(row.due!)) }) : undefined}
-          tagTone={overdue ? "warning" : "quiet"}
+          tagTone="warning"
           onTag={late ? move : undefined}
           tagTestId="today-task-due"
           tagClassName="m-today-overdue"
@@ -566,13 +569,14 @@ export function TodayScreen({
       {/* "No set time" as mockup T1 and the desktop draw it: a plain heading with its count, one card of day lines.
           Nothing finished stands here (the desktop shows none either: a ticked task leaves the list); the tasks view's
           "Done" list takes it back. The tasks view itself is a tap away in the tab bar, as the rail is on the desktop. */}
-      <SectionLabel end={untimed.length > 0 ? untimed.length : undefined}>{t("today.noTime")}</SectionLabel>
+      {/* The count stands beside the heading, as mockup T1 and the desktop (D) draw it: one class in both shells. */}
+      <SectionLabel>{t("today.noTime")}{untimed.length > 0 && <span className="pv-today-count" data-testid="today-untimed-count">{untimed.length}</span>}</SectionLabel>
       {untimed.length === 0 ? (
         <GroupCard className="m-daycard-empty">
           <p className="m-hint">{t("mobile.todayNoDue")}</p>
         </GroupCard>
       ) : (
-        <GroupCard className="m-today-stream">
+        <GroupCard className="m-today-stream m-today-stream--untimed">
           <div className="m-today-untimed" data-testid="today-untimed">
             {untimed.map((item) => untimedRow(item.task, item.overdue))}
           </div>
