@@ -2,10 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { NOTE_BUDGET, readAsTextParts, setNoteBudget } from "@plainva/core";
+import { NOTE_BUDGET, readAsTextParts, setNoteBudget, type BoundedRange } from "@plainva/core";
 import { readAsText, readAsTextField, SCAN_PAUSE_MS } from "../../../../packages/ui/src/components/readAsText";
 import { noteScanner, resetScanFallBackNotice, SCAN_DEADLINE_MS, scanHere, type ReadAsTextReply, type ReadAsTextRequest, type ReadAsTextState } from "../../../../packages/ui/src/components/readAsTextScan";
 import { clearDiagnosticsForTests, getDiagnostics } from "../../../../packages/ui/src/services/diagnosticsLog";
+
+// Every scan the editor's thread makes passes here: a count of the work on that thread, not of the time alone.
+vi.mock("@plainva/core", async (importOriginal) => {
+  const core = await importOriginal<typeof import("@plainva/core")>();
+  return { ...core, readAsTextParts: vi.fn(core.readAsTextParts) };
+});
 
 /**
  * The editor's scan after a pause in typing runs on a thread of its own
@@ -152,30 +158,81 @@ describe("the editor's scan after a pause in typing", () => {
     const said = () => getDiagnostics().filter((entry) => entry.source === "read-as-text").map((entry) => entry.message);
     expect(said()).toEqual(["the editor's scan runs on its own thread from now on: the worker threw"]);
     const second = heldWorker();
-    const late = noteScanner(() => second.worker).scan(`${note}w`, []);
+    void noteScanner(() => second.worker).scan(`${note}w`, []);
     await vi.advanceTimersByTimeAsync(SCAN_DEADLINE_MS);
-    await expect(late).resolves.toEqual(scanHere(`${note}w`));
-    expect(said()).toEqual(["the editor's scan runs on its own thread from now on: the worker threw"]);
+    expect(said()[0]).toBe("the editor's scan runs on its own thread from now on: the worker threw");
+    expect(said().filter((message) => message.startsWith("the editor's scan runs on its own thread"))).toHaveLength(1);
   });
 
-  it("stops a worker that does not answer within its deadline and scans on the editor's thread", async () => {
+  it("runs only the newest scan on the editor's thread where the worker fails, once", async () => {
     expect.hasAssertions();
-    // Review of L14, round nine, F-2: a worker that hung kept every later scan waiting, with no word.
     const held = heldWorker();
     const scanner = noteScanner(() => held.worker);
-    const hung = scanner.scan(note, []);
-    const later = scanner.scan(`${note}z`, []);
+    const running = scanner.scan(`${note}a`, []);
+    const newest = scanner.scan(`${note}b`, []);
+    vi.mocked(readAsTextParts).mockClear();
+    held.fail(0);
+    await expect(running).resolves.toBeNull();
+    await expect(newest).resolves.toEqual(scanHere(`${note}b`));
+    // `scanHere` reads twice; the answer above two more: the failure itself scanned the newest note once.
+    expect(vi.mocked(readAsTextParts)).toHaveBeenCalledTimes(4);
+  });
+
+  it("stops a worker that does not answer within its deadline, scans nothing on the editor's thread, and starts another", async () => {
+    expect.hasAssertions();
+    // Review of L14, round nine, F-2: a worker that hung kept every later scan waiting, with no word. Round ten, F-2:
+    // the editor's thread then scanned what the worker had not finished — the notes a scan takes longest, on the phone
+    // until the system says the app does not respond — and the editor never had a worker again.
+    const workers: ReturnType<typeof heldWorker>[] = [];
+    const scanner = noteScanner(() => {
+      workers.push(heldWorker());
+      return workers[workers.length - 1].worker;
+    });
+    const kept: BoundedRange[] = [{ from: 10, to: 20, block: true }];
+    const hung = scanner.scan(note, kept);
     await vi.advanceTimersByTimeAsync(SCAN_DEADLINE_MS - 1);
-    expect(held.worker.terminated).toBe(false);
+    expect(workers[0].worker.terminated).toBe(false);
+    vi.mocked(readAsTextParts).mockClear();
     await vi.advanceTimersByTimeAsync(1);
-    await expect(hung).resolves.toEqual(scanHere(note));
-    await expect(later).resolves.toEqual(scanHere(`${note}z`));
-    expect(held.worker.terminated).toBe(true);
-    expect(getDiagnostics().filter((entry) => entry.source === "read-as-text").map((entry) => entry.message)).toEqual([`the editor's scan runs on its own thread from now on: the worker did not answer in ${SCAN_DEADLINE_MS / 1000} s`]);
+    // No scan on this thread: the stretches so far stay, and the whole note is reported unread.
+    expect(vi.mocked(readAsTextParts)).not.toHaveBeenCalled();
+    await expect(hung).resolves.toEqual({ ranges: kept, unread: [{ from: 0, to: note.length }] });
+    expect(workers[0].worker.terminated).toBe(true);
+    expect(getDiagnostics().filter((entry) => entry.source === "read-as-text").map((entry) => entry.message)).toEqual([`the editor's scan worker did not answer in ${SCAN_DEADLINE_MS / 1000} s; it is started anew, and the note is reported as not read for its links until a scan answers`]);
+    // The next scan runs on a new worker, which answers it.
+    const next = scanner.scan(`${note}x`, []);
+    expect(workers).toHaveLength(2);
+    expect(workers[1].asked.map((request) => request.text)).toEqual([`${note}x`]);
+    workers[1].answer();
+    await expect(next).resolves.toEqual(scanHere(`${note}x`));
+    expect(workers[1].worker.terminated).toBe(false);
+  });
+
+  it("hands a scan that waited behind one the worker missed to the new worker, with twice the deadline", async () => {
+    expect.hasAssertions();
+    const workers: ReturnType<typeof heldWorker>[] = [];
+    const scanner = noteScanner(() => {
+      workers.push(heldWorker());
+      return workers[workers.length - 1].worker;
+    });
+    const hung = scanner.scan(note, []);
+    const waited = scanner.scan(`${note}z`, []);
+    vi.mocked(readAsTextParts).mockClear();
+    await vi.advanceTimersByTimeAsync(SCAN_DEADLINE_MS);
+    expect(vi.mocked(readAsTextParts)).not.toHaveBeenCalled();
+    await expect(hung).resolves.toBeNull();
+    expect(workers).toHaveLength(2);
+    expect(workers[1].asked.map((request) => request.text)).toEqual([`${note}z`]);
+    // The new worker has twice the time: not stopped at the first deadline, stopped at the second.
+    await vi.advanceTimersByTimeAsync(2 * SCAN_DEADLINE_MS - 1);
+    expect(workers[1].worker.terminated).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(workers[1].worker.terminated).toBe(true);
+    expect(vi.mocked(readAsTextParts)).not.toHaveBeenCalled();
+    await expect(waited).resolves.toEqual({ ranges: [], unread: [{ from: 0, to: note.length + 1 }] });
     // A worker that answers in time is not stopped.
     const next = heldWorker();
-    const kept = noteScanner(() => next.worker);
-    const answered = kept.scan(note, []);
+    const answered = noteScanner(() => next.worker).scan(note, []);
     await vi.advanceTimersByTimeAsync(SCAN_DEADLINE_MS / 2);
     next.answer();
     await expect(answered).resolves.toEqual(scanHere(note));

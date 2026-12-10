@@ -58,15 +58,22 @@ export function spawnReadAsTextWorker(): WorkerLike | null {
   }
 }
 
-/** The least a worker is given to answer a scan before the editor stops it and scans here (`noteScanner`). */
+/** The least a worker is given to answer a scan before the editor stops it and starts another (`noteScanner`). */
 export const SCAN_DEADLINE_MS = 30_000;
 
-/** Whether a fall back to the editor's thread was said in the diagnostics already: once a session, with no content. */
+/** Whether a fall back to the editor's thread, and a worker started anew, were said in the diagnostics already: each once a session, with no content. */
 let fallBackSaid = false;
+let restartSaid = false;
 
-/** For tests: the diagnostics line may be said again. */
+/** For tests: the diagnostics lines may be said again. */
 export function resetScanFallBackNotice(): void {
   fallBackSaid = false;
+  restartSaid = false;
+}
+
+/** A scan the worker did not answer in time: the stretches read as text so far, and the whole note reported unread. */
+function unanswered(text: string, previous?: readonly BoundedRange[]): ReadAsTextState {
+  return { ranges: previous ?? [], unread: text.length > 0 ? [{ from: 0, to: text.length }] : [] };
 }
 
 /** What a scanner needs besides its worker: a clock and timers, swapped in tests. */
@@ -84,11 +91,19 @@ const realClock: ScannerClock = {
 
 /**
  * The scanner: on a worker where `spawn` gives one, here otherwise. One scan at a time; a later one waits for the
- * one running and replaces any that waited before it (only the newest text counts). A worker that fails, or that does
- * not answer within its deadline (`SCAN_DEADLINE_MS`, or ten times its slowest answer so far), is stopped and hands
- * every scan, the one failing included, to this thread from then on; the diagnostics say so once a session, with no
- * content (review of L14, round nine, F-2). A note the budget can never reach (`mayReachABudget`) is scanned here at
- * once — its scan is that check alone — and starts no worker (F-3: a worker and a copy of the text for every note).
+ * one running and replaces any that waited before it (only the newest text counts).
+ *
+ * A worker that does not answer within its deadline (`SCAN_DEADLINE_MS`, or ten times its slowest answer so far) is
+ * stopped, and the next scan starts another, with twice the deadline (review of L14, round nine, F-2). This thread
+ * never scans what the worker did not finish in time: those are the notes a scan takes longest, and here it would
+ * hold the editor's thread, on the phone until the system says the app does not respond (round ten, F-2). The scan
+ * missed gives the stretches read as text so far and reports the whole note unread — nothing is missing without a
+ * word — unless a later one waited, which goes to the new worker.
+ *
+ * A worker that fails to load or answers with an error is stopped, and the scans go to this thread from then on, the
+ * newest of those asked only, once, as where no worker can be had. The diagnostics say either once a session, with no
+ * content. A note the budget can never reach (`mayReachABudget`) is scanned here at once — its scan is that check
+ * alone — and starts no worker (F-3: a worker and a copy of the text for every note).
  */
 export function noteScanner(spawn: () => WorkerLike | null = spawnReadAsTextWorker, clock: ScannerClock = realClock): NoteScanner {
   let worker: WorkerLike | null | undefined;
@@ -98,6 +113,7 @@ export function noteScanner(spawn: () => WorkerLike | null = spawnReadAsTextWork
   let waiting: Job | null = null;
   let timer: unknown = null;
   let slowest = 0;
+  let deadline = SCAN_DEADLINE_MS;
   const say = (why: string) => {
     if (fallBackSaid) return;
     fallBackSaid = true;
@@ -106,21 +122,45 @@ export function noteScanner(spawn: () => WorkerLike | null = spawnReadAsTextWork
   const send = (job: Job) => {
     running = { id: nextId++, sent: clock.now(), ...job };
     const id = running.id;
+    const wait = Math.max(deadline, 10 * slowest);
     timer = clock.setTimeout(() => {
-      if (running?.id !== id) return;
-      say(`did not answer in ${Math.round(Math.max(SCAN_DEADLINE_MS, 10 * slowest) / 1000)} s`);
-      fallBack();
-    }, Math.max(SCAN_DEADLINE_MS, 10 * slowest));
+      if (running?.id === id) missed(wait);
+    }, wait);
     worker!.postMessage({ id, text: job.text, previous: job.previous, budget: currentNoteBudget() });
   };
+  /** The worker did not answer in `wait` ms: stopped, nothing scanned here, the next scan on a new worker. */
+  const missed = (wait: number) => {
+    timer = null;
+    if (!restartSaid) {
+      restartSaid = true;
+      logDiagnostic("read-as-text", `the editor's scan worker did not answer in ${Math.round(wait / 1000)} s; it is started anew, and the note is reported as not read for its links until a scan answers`);
+    }
+    worker?.terminate();
+    worker = undefined;
+    deadline = 2 * wait;
+    const late = running!;
+    running = null;
+    if (!waiting) {
+      late.resolve(unanswered(late.text, late.previous));
+      return;
+    }
+    const next = waiting;
+    waiting = null;
+    late.resolve(null);
+    if (started()) send(next);
+    else next.resolve(scanHere(next.text, next.previous));
+  };
+  /** The worker failed: stopped, and the newest scan asked runs here, once (the others are replaced by it). */
   const fallBack = () => {
     if (timer !== null) clock.clearTimeout(timer);
     timer = null;
     worker?.terminate();
     worker = null;
-    for (const job of [running, waiting]) if (job) job.resolve(scanHere(job.text, job.previous));
+    const newest = waiting ?? running;
+    if (running && running !== newest) running.resolve(null);
     running = null;
     waiting = null;
+    if (newest) newest.resolve(scanHere(newest.text, newest.previous));
   };
   const started = (): WorkerLike | null => {
     if (worker !== undefined) return worker;
