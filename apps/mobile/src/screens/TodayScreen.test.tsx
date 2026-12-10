@@ -105,16 +105,22 @@ vi.mock("../lib/usePullToRefresh", () => ({ usePullToRefresh: () => null, refres
 vi.mock("../lib/useLinkTargetLookup", () => ({ useLinkTargetLookup: () => () => true }));
 vi.mock("../components/RowActionSheet", () => ({ RowActionSheet: ({ detail }: { detail?: React.ReactNode }) => <div data-testid="row-sheet">{detail}</div> }));
 vi.mock("../components/SwipeRow", () => ({ SwipeRow: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
-vi.mock("../components/useTaskRowActions", () => ({
-  useTaskRowActions: () => ({
-    capsOf: () => ({ done: false }),
-    swipeActions: () => [],
-    rowPress: { clicked: () => true, clear: () => undefined },
-    startRowPress: () => undefined,
-    setTaskSheet: () => undefined,
-    element: null,
-  }),
-}));
+// The task sheet as the screen fills it: the real rules of `plannerRowCaps` with the handlers this screen hands in
+// (its tick, its open, its date sheet), so a test can run what the sheet would offer.
+const taskSheet = vi.hoisted(() => ({ caps: null as unknown }));
+vi.mock("../components/useTaskRowActions", async () => {
+  const ui = await import("@plainva/ui");
+  return {
+    useTaskRowActions: (o: { open: (r: unknown) => void; toggle: (r: unknown) => void; due: (r: unknown) => void; abilities: Parameters<typeof ui.plannerRowCaps>[2] }) => ({
+      capsOf: (row: Parameters<typeof ui.plannerRowCaps>[0]) => ui.plannerRowCaps(row, { open: o.open, toggle: o.toggle, due: o.due }, o.abilities),
+      swipeActions: () => [],
+      rowPress: { clicked: () => true, clear: () => undefined },
+      startRowPress: () => undefined,
+      setTaskSheet: (caps: unknown) => { taskSheet.caps = caps; },
+      element: null,
+    }),
+  };
+});
 vi.mock("../services/openLink", () => ({ openLink: vi.fn() }));
 vi.mock("../lib/deleteFile", () => ({ confirmDeleteFile: vi.fn() }));
 vi.mock("../components/AppBar", () => ({
@@ -224,8 +230,9 @@ describe("the phone's Today screen", () => {
       "day-stream-now: 10:30What is on your mind?",
       "pim-event: 14:00Reviewuntil 15:00",
       "pv-grouplabel: No set time2",
-      "today-task-row: Late thingdue November 9, 2026Plan",
-      "today-task-row: Send draftdue November 11, 2026Plan",
+      // T1 and the desktop: box, title, and only when late the day since — no note chip, no date on a task due today.
+      "today-task-row: Late thingsince Nov 9",
+      "today-task-row: Send draft",
       "pv-grouplabel: Edited on this day",
       "today-edited: Roadmap",
       "today-edited: Ideas",
@@ -292,6 +299,30 @@ describe("the phone's Today screen", () => {
     await act(async () => { chip.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     const where = host.querySelector("[data-testid='row-sheet'] [data-testid='today-edited-where']");
     expect(where?.textContent).toMatch(/^Projects · \S*9.?15/);
+  });
+
+  it("opens the date sheet from a late task's \"since\" and, for a task due on the day, from its sheet (follow-up 5, T1)", async () => {
+    state.events = [];
+    state.tasks = [checkbox("2", "Late thing 📅 2026-11-09", "open", "2026-11-09"), checkbox("1", "Send draft 📅 2026-11-11", "open", "2026-11-11")];
+    state.edited = [];
+    state.existing = new Set();
+    const host = await render();
+    const rows = [...host.querySelectorAll<HTMLElement>("[data-testid='today-task-row']")];
+    expect(rows.map((r) => r.textContent)).toEqual(["Late thingsince Nov 9", "Send draft"]);
+    // The late one: its "since" is a control of its own.
+    const since = rows[0]!.querySelector<HTMLElement>("[data-testid='today-task-due']")!;
+    expect(since.tagName).toBe("BUTTON");
+    await act(async () => { since.click(); });
+    expect(host.querySelector("[data-testid='due-sheet']")?.textContent).toBe("2026-11-09");
+    // The one due on the day has no date on its line; holding it (here its menu twin) opens its sheet, whose "Change
+    // due date" opens the same date sheet. (The swipe offers done, database and block time — not the date.)
+    expect(rows[1]!.querySelector("[data-testid='today-task-due']")).toBeNull();
+    await act(async () => { rows[1]!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    const { taskRowActions } = await import("@plainva/ui");
+    const due = taskRowActions((k: string) => k, taskSheet.caps as Parameters<typeof taskRowActions>[1]).find((a) => a.id === "due");
+    expect(due).toBeDefined();
+    await act(async () => { due!.run(); });
+    expect(host.querySelector("[data-testid='due-sheet']")?.textContent).toBe("2026-11-11");
   });
 
   it("says so for an empty day without a daily note", async () => {

@@ -9,7 +9,7 @@ import { useCheckboxReminders } from "../hooks/useCheckboxReminders";
 import { announceTaskDue, moveTaskDueOnPhone } from "../services/taskDueAction";
 import { loadPhoneDueTasks, taskJumpTerm, tickPhoneDueTask, type PhoneDueTasks } from "../services/dueTasks";
 import { buildDayStream, streamMoment, untimedTasks, DAILY_NOTE_ICON, dailyNoteExcerpt, DayStreamList, nextStreamChange, StreamClock, streamFold, useDayBoundaryMinutes, useStreamNow, type AgendaItem, type DayStreamItem, type DayStreamRowView } from "@plainva/ui";
-import { buildDayAgenda, dateOfDayKey, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, atLocalMinutes, GroupCard, ICON, isOpenState, journalToday, RowList, Row, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
+import { buildDayAgenda, dateOfDayKey, DayLine, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, atLocalMinutes, GroupCard, ICON, isOpenState, journalToday, RowList, Row, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
 import { SheetGrip } from "../components/SheetGrip";
 import { isoOf } from "../lib/dates";
 import { listShownPimEvents } from "../services/pim/pimService";
@@ -283,6 +283,46 @@ export function TodayScreen({
       </SwipeRow>
     );
   };
+  /**
+   * A task without a time, as mockup T1 and the desktop draw it (`DayLine`, one line from `packages/ui` in both shells):
+   * its box, its title, and when it is late the day it was due since — a control of its own that opens the date sheet.
+   * A task due on the day shows no date; its date sheet is in its sheet (hold) and its swipe, as every task's. The
+   * note a checkbox stands in is not named on the line any more, as on the desktop; a tap opens the task in it.
+   */
+  const untimedRow = (row: PlannerRow, overdue: boolean) => {
+    const closed = !isOpenState(row.state);
+    const acts = taskRows.capsOf(row);
+    const late = row.due !== null && row.due !== undefined && row.due !== selectedIso;
+    const move = canMoveDue(row) ? () => setDueTarget(row) : undefined;
+    return (
+      <SwipeRow actions={taskRows.swipeActions(acts)} key={row.id}>
+        <DayLine
+          testId="today-task-row"
+          data-source={row.source}
+          data-state={row.state}
+          data-overdue={overdue ? "true" : undefined}
+          leadKind="control"
+          lead={<TaskCheckButton state={row.state} label={closed ? t("tasks.open") : t("tasks.done")} onToggle={() => tick(row)} disabled={row.source === "database" && !dueTasks.databaseTickable} testId="today-task-toggle" />}
+          title={row.source === "database" ? noteDisplayName(row.title) : <TaskTitle text={row.title} notePath={row.path} links={titleLinks} linkLookup={linkLookup} />}
+          tag={late ? t("today.overdueSince", { date: shortDate.format(dateOfDayKey(row.due!)) }) : undefined}
+          tagTone={overdue ? "warning" : "quiet"}
+          onTag={late ? move : undefined}
+          tagTestId="today-task-due"
+          tagClassName="m-today-overdue"
+          done={closed}
+          onActivate={() => {
+            if (taskRows.rowPress.clicked()) openTask(row);
+          }}
+          // The hold's twin for a mouse, the menu key and a screen reader's long press: the same sheet.
+          onMenu={() => taskRows.setTaskSheet(acts)}
+          onPointerDown={(e: ReactPointerEvent) => taskRows.startRowPress(e, () => taskRows.setTaskSheet(acts))}
+          onPointerUp={taskRows.rowPress.clear}
+          onPointerLeave={taskRows.rowPress.clear}
+          onPointerCancel={taskRows.rowPress.clear}
+        />
+      </SwipeRow>
+    );
+  };
   /** A task at a time as a line of the stream: its box in the node, the same swipe, hold and sheet as under Due. */
   const streamTaskRow = (row: PlannerRow): Omit<DayStreamRowView, "spoken"> => {
     const closed = !isOpenState(row.state);
@@ -446,6 +486,8 @@ export function TodayScreen({
   }, [vault, bump, dueTick]);
 
   const weekday = { format: (at: Date | number) => formatDate(at, "weekday", { language: i18nInstance.language }) };
+  // The day a late task was due, as the desktop says it ("since Dec 5").
+  const shortDate = { format: (at: Date) => formatDate(at, "dayMonth", { language: i18nInstance.language }) };
   const longDate = { format: (at: Date | number) => formatDate(at, "long", { language: i18nInstance.language }) };
   const timeOf = { format: (at: Date | number) => formatTime(at, { language: i18nInstance.language }) };
   const [sy, sm, sd] = selectedIso.split("-").map(Number);
@@ -602,10 +644,16 @@ export function TodayScreen({
           <p className="m-hint">{t("mobile.todayNoDue")}</p>
         </GroupCard>
       )}
-      {(untimed.length > 0 || doneOnDay.length > 0) && (
+      {untimed.length > 0 && (
+        <GroupCard>
+          <div className="m-today-untimed" data-testid="today-untimed">
+            {untimed.map((item) => untimedRow(item.task, item.overdue))}
+          </div>
+        </GroupCard>
+      )}
+      {doneOnDay.length > 0 && (
         <GroupCard>
           <RowList>
-            {untimed.map((item) => taskRow(item.task, item.overdue))}
             {/* What was finished on the day (E5): closed until opened, and the device remembers which. A tick in the
                 fold takes the task back up. */}
             {doneOnDay.length > 0 && <TaskDoneFold count={doneOnDay.length} open={doneOpen} onToggle={toggleDone} />}

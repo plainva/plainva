@@ -3847,6 +3847,8 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 .pv-dayline-title--done { color: var(--text-muted); text-decoration: line-through; }
 .pv-dayline-tag { display: inline-block; margin-inline-start: var(--space-2); font-size: var(--text-xs); white-space: nowrap; }
 .pv-dayline-tag--quiet { color: var(--text-muted); }
+/* A tag that is a control of its own (`onTag`: a late task's date opens the date sheet on the phone): the tag's look, a button's behaviour. */
+button.pv-dayline-tag { border: 0; font: inherit; font-size: var(--text-xs); line-height: inherit; cursor: pointer; }
 .pv-dayline-tag--warning { padding: 0 var(--space-1); border-radius: var(--radius-xs); background: var(--warning-bg); color: var(--warning-text); }
 /* A task's box as the lead: the box itself, no button frame of its own size. */
 .pv-dayline--control { align-items: center; }

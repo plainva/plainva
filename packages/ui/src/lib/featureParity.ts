@@ -1291,22 +1291,8 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     mobile: "partial",
     mobileReason:
       "Mockup T1, chosen by the maintainer on 2026-12-07: the daily note on top, then the stream, then what " +
-      "has no time; the edited notes are chips whose hold sheet names folder and time. The rows under \"No " +
-      "set time\" are their own entry (today-phone-untimed-rows).",
-    verified: "2026-12-08",
-  },
-  {
-    id: "today-phone-untimed-rows",
-    title: "Today on the phone: the task rows under \"No set time\" after mockup T1",
-    area: "platform",
-    kind: "gap",
-    desktop: "yes",
-    mobile: "partial",
-    mobileReason:
-      "Under \"No set time\" the phone still draws its task rows of before (box, date chip, note chip, swipe) " +
-      "and the row \"All tasks for today\"; T1's plainer rows are decided (maintainer, 2026-12-08: \"Wie " +
-      "empfohlen\") and built as the follow-up today-phone-untimed-rows for 0.9.3 (plan \"Heute als " +
-      "Tagesstrom\", Umsetzungsplan 0.9.x, Folgestränge), keeping everything the rows can do today.",
+      "has no time, drawn as the desktop draws it (DayLine: box, title, \"since\" when late, which opens the " +
+      "date sheet on the phone); the edited notes are chips whose hold sheet names folder and time.",
     verified: "2026-12-08",
   },
   {
