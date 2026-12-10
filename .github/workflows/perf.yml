@@ -18,6 +18,10 @@ on:
         description: "Table budget search only: the seed of its tables (`--hunt 120 --seed <n>`), read under Node 22 and Node 24 side by side; empty: a seed drawn anew, Node 22"
         type: string
         default: ""
+      tables_margin:
+        description: "With tables_seed: also read every fixed shape and the shapes named here (e.g. `gen:777756:119`) at 1.3 x the budget without it, under both runtimes (`--margin`); empty: no margin"
+        type: string
+        default: ""
   # Daily on main: the search for tables the budget misses runs through
   # without a push cancelling it (`tables` below).
   schedule:
@@ -106,7 +110,7 @@ jobs:
   tables:
     name: Table budget search${{ inputs.tables_seed != '' && format(' (seed {0}, Node {1})', inputs.tables_seed, matrix.node) || '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.tables_margin != '' && 60 || 30 }}
     # A seed given by hand reads the same tables under both runtimes: whether a table that failed fails again, and
     # whether Node 22 needs more heap for it than Node 24, the runtime the weights were calibrated on.
     strategy:
@@ -152,3 +156,11 @@ jobs:
           else
             pnpm --filter @plainva/core perf:tables -- --hunt 200 --minutes 20
           fi
+
+      # The room each shape has beyond the budget under this runtime: the calibration keeps about 30 % (Node 24).
+      - name: Room beyond the budget
+        if: ${{ inputs.tables_seed != '' && inputs.tables_margin != '' }}
+        env:
+          SHAPES_NAMED: ${{ inputs.tables_margin }}
+        # SHAPES_NAMED is split into words on purpose: shape names only.
+        run: pnpm --filter @plainva/core exec tsx scripts/perf/table-budget.ts --margin 1.3 fixed $SHAPES_NAMED
