@@ -8244,6 +8244,8 @@
     "databaseViewGone": "La vista «{{name}}» non è più in questo database: è stata rimossa o rinominata altrove.",
     "databaseViewUnclear": "La vista «{{name}}» non si può più riconoscere con certezza in questo database da quando è stata modificata altrove.",
     "databaseFileChanging": "Il file di questo database è in fase di scrittura altrove in questo momento. Riprova tra poco.",
+    "databaseNotADatabase": "Questo file non è un database (.base). Plainva non vi scrive impostazioni di database; il file resta invariato.",
+    "relationReverse": "La colonna è salvata; non è stato possibile aggiornare la sua colonna inversa in \"{{base}}\": {{reason}}",
     "overview": "Non è stato possibile scrivere la panoramica: {{reason}}",
     "adopt": "«{{file}}» non è potuto diventare la panoramica: {{reason}}",
     "promote": "Impossibile spostare l’attività: {{reason}}",

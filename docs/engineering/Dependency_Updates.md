@@ -85,9 +85,20 @@ request turns it red, the fix is `pnpm dedupe` on top of that pull request
 ## micromark: patched, moved only with the patch proven anew
 
 The root `package.json` patches micromark 4.0.3 through pnpm's
-`patchedDependencies` (`patches/micromark@4.0.3.patch`). The patch changes one
-function in both of its builds, `resolveAllText` in `lib/initialize/text.js`
-and `dev/lib/initialize/text.js`, and nothing else.
+`patchedDependencies` (`patches/micromark@4.0.3-r2.patch`, the second form of
+the patch; see "A changed patch takes a new name" below). The patch changes
+three places in both of its builds and nothing else: `resolveAllText` in
+`lib/initialize/text.js` and `dev/lib/initialize/text.js`, and in
+`lib/initialize/document.js` and `dev/lib/initialize/document.js` the moving
+of exits and the check of a lazy line (below). It adds the original `document.js` of each build beside it as
+`document.original.js`, the oracle of the test; nothing loads it at run time.
+The oracle lies in the patch, not in the test folder, because it imports
+micromark's other modules by relative paths and has to stand where it did:
+copied into the repository it would be a second, unpatched copy of a part of
+micromark to keep in step by hand, and the patch already proves on install
+that it is micromark 4.0.3's own file. A guard follows the imports of both
+builds from their entry points and holds that none reaches it, so no bundle
+of the app can take it in.
 
 *What and why.* The text initializer merges each run of adjacent `data` events
 into one. 4.0.3 does it with an `events.splice` per run, and every splice moves
@@ -104,6 +115,48 @@ does and never throws there.
 The events that come out are the same, in the same order: of a run, the first
 enter and exit stay and the token's end is set to the run's end, as before.
 
+*The document initializer.* Where a line closes containers (a quote or an item
+ends) or a lazy line ends one, the document initializer moves the exits of
+those containers back behind the last flow chunk. 4.0.3 does it with an
+`EditMap`, whose `consume` copies the whole event list of the document every
+time: quadratic in such lines. A note of 8 000 callouts (`> [!note] Title n`
+and one line each) took 10.0 s to parse (4 000 2.4 s; `lib/`, no extensions),
+and the note budget's block stage, which reads every note over the budget with
+micromark's document tokenizer, allocated 630 MB of such copies on a note of
+138 KB at its threshold — garbage that raised the least heap the app needed
+over `main`'s. The patch moves the exits in place (`moveExitsBack`): only the
+events between the flow chunk and the exits move, and the list comes out the
+same, event for event. 8 000 callouts take 166 ms. The copies are garbage, so
+they cost allocation and time more than memory at the peak: measured as the
+most resident memory of a process (`lib/`, GFM, 2026-12-07), a list of 10 000
+items nested up to six levels takes 399 MB before and 320 MB after, 8 000
+callouts 549 MB and 404 MB.
+For every lazy line the initializer also asks whether a token of the flow is
+still open across the line's start, and 4.0.3 searches the flow's events
+backwards for one: in a paragraph of lazy lines that token is the paragraph's
+content, so the search went back to its start for every line — 40 000 lazy
+lines in a quote took 15.7 s (20 000 3.9 s). The patch looks first at the event
+the check before found (`lazyOpenAt`): where that
+event is open across the line, the search would find one too and decides the
+same; otherwise it searches as before. 40 000 such lines take 178 ms (`lib/`,
+no extensions); the guard's pasted mail thread (85 messages, each quoting the
+one before a level deeper, 46 KB with some 190 lazy lines) reads in the same
+time with and without the patch (61.5 and 63.6 ms with GFM, within the noise):
+the search costs only where one paragraph runs on lazily for thousands of
+lines. The remembered place is not reset when a flow closes: it
+is only a hint, asked anew each time, so an index of a closed flow can only
+send the check to the search — a reset would change no event, and no test
+could tell it from none.
+
+*What the patch leaves as it was.* It takes out the two quadratic copies and
+searches, not every cost that grows faster than a note. These forms take as
+long with the patch as without it (`lib/`, GFM, measured 2026-12-07): one line
+of 100 000 `>` (30 s), 3 000 lines that each quote a level deeper than the one
+before (31 s, 7.7 GB at the peak), a quote of 20 000 pairs of `> xxx` and
+`> ---` ended by a lazy line (55 s), and a list nested 3 000 levels deep (over
+two minutes). They lie in other code of micromark and in no note we have seen;
+the patch is "linear" only for the forms above.
+
 *How it is proven.* `packages/core/test/micromark-text-patch.test.ts` keeps the
 original function as an oracle. It builds a second micromark parser from the
 installed package's own initializers whose text and string initializers run the
@@ -116,7 +169,42 @@ random notes, each in GFM with wiki links and in plain CommonMark. It feeds the
 resolver the events no tokenizer makes today (a `data` token with a child, an
 enter of `data` last) and holds it to the original there. A time test merges
 50 000 runs of data events within half a second; the original merge takes about
-2 s for them. The file takes some 12 s.
+2 s for them. The document initializer is proven the same way: a second parser
+built with `document.original.js` reads the same corpus and, besides it, the
+forms the note budget weighs (lists, quotes, callouts) and 400 random nests of quotes, items, lazy lines, tables,
+fences and footnotes, every event compared; a note of 8 000 callouts is read
+within 1.5 s (the original takes 10 s), and a paragraph of 40 000 lazy lines in a quote too (the original takes 15.7 s).
+The document initializer's events are compared in every own field of a token
+and its places and in which objects they are: the enter and exit of one token,
+a context, a token's `previous`, `next`, `_tokenizer` or `_container`, so a
+move that copied a token or left a field behind turns it red as well. The file
+takes some 20 s here and up to a minute in CI.
+
+*A changed patch takes a new name.* pnpm 10 calls an install up to date while
+no `package.json` changed since the last one (`node_modules/.pnpm-workspace-state.json`):
+it then looks neither at the lockfile nor at the patch. A patch changed under
+the same file name would stay uninstalled in every existing `node_modules` after
+`git pull && pnpm install` — the developer's, every worktree's — while CI and
+the release install afresh and show nothing; the guard would then turn red on
+the next commit that touches `packages/core`. So every change to the patch
+gives its file the next number (`micromark@4.0.3-r2.patch`, then `-r3`), which
+changes the root `package.json`, and pnpm installs it, going forward and going
+back. The guard holds it: it knows the SHA-256 of every form the patch had
+(`PATCH_REVISIONS`, pnpm's `patch_hash`), fails a patch whose content is not
+the one recorded under its number, and fails where the installed micromark is
+not the one the patch makes, saying to run `pnpm install` (and, where pnpm
+answers "Already up to date", `pnpm install --force`).
+
+*Hunks at a file's end.* micromark 4.0.3's `lib/initialize/document.js` ends
+without a line break. The patch's last hunk on it marks that on both sides
+(`\ No newline at end of file`), so `git apply --check` takes the whole patch
+against an untouched micromark 4.0.3, and pnpm writes the file as it did
+before the mark (without a final line break). A hunk edited by hand at a
+file's end keeps such marks.
+
+*Windows.* No CI job on Windows installs the JavaScript dependencies; the
+patch is first applied on Windows in the release run. `.gitattributes` keeps
+the patch file at LF line endings there.
 
 *On a micromark update.* What happens depends on how the new version comes in.
 Where it replaces 4.0.3, the patch is left without its version and pnpm refuses
@@ -129,11 +217,23 @@ merge, and that the lockfile holds micromark in one version only. Then:
 
 1. If the new version changed `resolveAllText`, or merges data linearly
    itself, compare with the patch; drop the patch if it is no longer needed.
-2. Otherwise apply it to the new version (`pnpm patch micromark@<version>`,
-   carry over the function, `pnpm patch-commit`), and copy the new version's
-   original function into the oracle in the test, word for word.
-3. Move `PATCHED_VERSION` in the test, run it, and commit the patch, the
-   lockfile and the test together.
+2. Compare the new version's `lib/initialize/document.js` and
+   `dev/lib/initialize/document.js` with 4.0.3's. Where they changed — the
+   `EditMap` in `documentContinue` and `writeToChild`, the backwards search of
+   a lazy line, or anything the two touch — carry the move and the look-up over
+   to the new code by reading it, not by applying the old hunks; where the
+   new version no longer copies or searches, drop that part of the patch.
+3. Apply the patch to the new version (`pnpm patch micromark@<version>`,
+   carry over the function, the move and the look-up, copy the new version's
+   own `document.js` of each build to `document.original.js` before changing
+   it — the guard then compares against the new version's original, not
+   4.0.3's — `pnpm patch-commit`; set the patch's hash in the lockfile, the
+   SHA-256 of the patch file, where `patch-commit` leaves the old one), and
+   copy the new version's original function into the oracle in the test, word
+   for word. The patch file takes the next number in its name, and its SHA-256
+   goes into `PATCH_REVISIONS` (above, "A changed patch takes a new name").
+4. Move `PATCHED_VERSION` in the test, run it, and commit the patch, the
+   root `package.json`, the lockfile and the test together.
 
 ## imap-proto: ignored until imap moves
 

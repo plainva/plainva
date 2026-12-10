@@ -8079,6 +8079,8 @@
     "databaseViewGone": "Die Ansicht „{{name}}“ gibt es in dieser Datenbank nicht mehr: Sie wurde anderswo entfernt oder umbenannt.",
     "databaseViewUnclear": "Die Ansicht „{{name}}“ lässt sich in dieser Datenbank nicht mehr sicher wiederfinden, seit sie anderswo geändert wurde.",
     "databaseFileChanging": "Die Datei dieser Datenbank wird gerade anderswo geschrieben. Versuch es gleich noch einmal.",
+    "databaseNotADatabase": "Diese Datei ist keine Datenbank (.base). Plainva schreibt keine Datenbank-Einstellungen hinein; die Datei bleibt unverändert.",
+    "relationReverse": "Die Spalte ist gespeichert; die Gegenspalte in „{{base}}“ konnte nicht angepasst werden: {{reason}}",
     "overview": "Die Übersicht konnte nicht geschrieben werden: {{reason}}",
     "adopt": "„{{file}}“ konnte nicht als Übersicht übernommen werden: {{reason}}",
     "promote": "Die Aufgabe konnte nicht verschoben werden: {{reason}}",

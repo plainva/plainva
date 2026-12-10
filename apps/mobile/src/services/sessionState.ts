@@ -138,6 +138,11 @@ export async function restoreNavState(
           .catch(() => false);
         if (!ok) continue;
       }
+      // A stack stored in 0.9.1 as [note Data.csv, base Data.csv] comes back as one note, not two of the same: "Back"
+      // would show the file again (review nachzug-1, N6). Only entries next to each other are one; the same file further
+      // down the stack is a visit of its own.
+      const last = out[out.length - 1];
+      if (last && last.kind === e.kind && last.path === e.path) continue;
       out.push(e);
     }
     return out;
