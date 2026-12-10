@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   appendJournalEntry,
+  appendJournalEntryOnce,
   appendPlannedJournalEntry,
   deleteJournalEntry,
   editJournalEntry,
@@ -183,6 +184,22 @@ describe("appendJournalEntry", () => {
     const readOnly: JournalFiles = { ...filesOf(vault), writeTextFile: async () => { throw new Error("workspace_write_denied"); } };
     await expect(appendJournalEntry(readOnly, { date: DAY, text: "x", heading: "Journal", now: NOW })).rejects.toThrow("workspace_write_denied");
     expect(await vault.readTextFile(PATH)).toBe("## Journal\n");
+  });
+});
+
+describe("appendJournalEntryOnce — an entry offered again is written once, with its own minute (follow-up review 5)", () => {
+  it("writes nothing when its note already holds it, and writes a missing one with the minute it was captured at", async () => {
+    await vault.createDir("Journal");
+    await vault.writeTextFile(PATH, "# Sunday\n\n## Journal\n\n- 10:15 schon geschrieben\n");
+    const files = filesOf(vault);
+    // Captured at 10:15 and written before the run went; offered again the next morning and saved.
+    const again = await appendJournalEntryOnce(files, { date: DAY, now: new Date(2026, 8, 20, 10, 15), text: "schon geschrieben", heading: "Journal" });
+    expect(again.ok && again.entry.time).toBe("10:15");
+    expect(await vault.readTextFile(PATH)).toBe("# Sunday\n\n## Journal\n\n- 10:15 schon geschrieben\n");
+    // The same words at another minute are another entry; a task is not the same as a plain entry.
+    const missing = await appendJournalEntryOnce(files, { date: DAY, now: new Date(2026, 8, 20, 11, 40), text: "schon geschrieben", heading: "Journal", task: true });
+    expect(missing.ok).toBe(true);
+    expect(await vault.readTextFile(PATH)).toBe("# Sunday\n\n## Journal\n\n- 10:15 schon geschrieben\n- [ ] 11:40 schon geschrieben\n");
   });
 });
 

@@ -101,7 +101,7 @@ import {
 } from "./services/windowManager";
 import { currentWindowParams, isOwnerWindow, windowStateKey } from "./services/windowContext";
 import { detectMac } from "./components/WindowControls";
-import { useQuickCaptureSink } from "./hooks/useJournal";
+import { useJournalEntryStands, useQuickCaptureSink } from "./hooks/useJournal";
 import { useDayBoundary } from "./hooks/useDayBoundary";
 import "./App.css";
 import { newNoteOpensInNewTab } from "./services/newNoteTab";
@@ -240,7 +240,8 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
   const [journalCapture, setJournalCapture] = useState<{ text: string; date?: Date } | null>(null);
   // An entry of Today's capture line whose write failed after the line was gone comes back here, in the capture
   // dialog with its text, its kind and its day — never lost (follow-up review of the day stream, FA).
-  const returnedCapture = useReturnedCaptures(vaultPath);
+  const journalEntryStands = useJournalEntryStands();
+  const returnedCapture = useReturnedCaptures(vaultPath, journalEntryStands);
   const [showTemplatePicker, setShowTemplatePicker] = useState(false);
   const [showVaultMenu, setShowVaultMenu] = useState(false);
   // A client window follows the owner's vault (plan E7): it shows WHICH vault it
@@ -2241,9 +2242,12 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
               key={returnedCapture.current.id}
               initialText={returnedCapture.current.text}
               initialTask={returnedCapture.current.task}
+              initialAt={new Date(returnedCapture.current.at)}
               date={dateOfDayKey(returnedCapture.current.dayKey)}
               onClose={returnedCapture.done}
-              onHandoverTask={(text) => { returnedCapture.done(); handoverToTasks(text, { kept: () => setJournalCapture({ text }) }); }}
+              // Handed to the tasks view, it stays in the list until the view took it; if it comes back, the dialog
+              // shows it again with its day, kind and minute.
+              onHandoverTask={(text) => { returnedCapture.handOff(); handoverToTasks(text, { done: returnedCapture.done, kept: () => returnedCapture.kept(text) }); }}
             />
             </AreaBoundary>
           </Suspense>

@@ -541,7 +541,7 @@ describe("the capture line while a write is on its way (review of the day stream
 
   describe("a write that fails after the line is gone is never lost (follow-up review 3, FA)", () => {
     const claim = async () => (await import("../../services/capturesOnTheWay")).claimOnTheWay("/vaults/one", false).map((e) => `${e.text}${e.task ? " (task)" : ""}`);
-    afterEach(() => localStorage.removeItem("plainva:captures-on-the-way"));
+    afterEach(() => { localStorage.removeItem("plainva-captures-on-the-way-/vaults/one"); localStorage.removeItem("plainva-captures-on-the-way-/vaults/two"); });
 
     it("Today's tab closed: the text comes back to the window of its vault", async () => {
       fullDay();
@@ -591,10 +591,10 @@ describe("the capture line while a write is on its way (review of the day stream
       let release = gate();
       await type(input, "Geschrieben");
       await enter(input);
-      expect(localStorage.getItem("plainva:captures-on-the-way")).toContain("Geschrieben");
+      expect(localStorage.getItem("plainva-captures-on-the-way-/vaults/one")).toContain("Geschrieben");
       await release();
       await settle();
-      expect(localStorage.getItem("plainva:captures-on-the-way")).toBeNull();
+      expect(localStorage.getItem("plainva-captures-on-the-way-/vaults/one")).toBeNull();
       release = gate();
       state.captureFails = true;
       await type(input, "Zurück ins Feld");
@@ -602,7 +602,7 @@ describe("the capture line while a write is on its way (review of the day stream
       await release();
       await settle();
       expect(input.value).toBe("Zurück ins Feld");
-      expect(localStorage.getItem("plainva:captures-on-the-way")).toBeNull();
+      expect(localStorage.getItem("plainva-captures-on-the-way-/vaults/one")).toBeNull();
     });
   });
 

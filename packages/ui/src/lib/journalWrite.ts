@@ -132,6 +132,38 @@ export async function appendJournalEntry(files: JournalFiles, capture: JournalCa
   };
 }
 
+/**
+ * Writes an entry once: when the day's note already holds an entry of the same minute and the same text (a task only
+ * as a task), nothing is written and that entry is answered. For an entry that may have been written already — one
+ * of Today's capture line that a run of the app left on its way, offered again in the capture dialog (follow-up
+ * review of the day stream, nachzug-5) — so that saving it there never writes it a second time. `now` is the moment it
+ * was first captured: its minute stays the one it was typed at.
+ */
+export async function appendJournalEntryOnce(files: JournalFiles, capture: JournalCapture & { now: Date }): Promise<JournalWriteResult> {
+  if (!capture.text.trim()) return { ok: false, reason: "empty" };
+  const time = capture.time ?? journalTimeOf(capture.now);
+  const task: TaskBoxState | null = capture.task ? "open" : null;
+  const probe = insertJournalEntry("", { heading: capture.heading, time, text: capture.text, task });
+  if (!probe.ok) return probe;
+  const note = await files.ensureDailyNote(capture.date);
+  if (!note) return { ok: false, reason: "no-note" };
+  const standing = standingJournalEntry(await files.readTextFile(note.path), { heading: capture.heading, time, text: capture.text, task: capture.task === true });
+  if (standing) return { ok: true, path: note.path, entry: standing, createdNote: note.created, undo: null };
+  return appendJournalEntry(files, { ...capture, time });
+}
+
+/**
+ * The entry of `raw`'s journal that is this one — the same minute, the same text as the writer spells it, a task only
+ * as a task —, or `null`. What `appendJournalEntryOnce` and `appendPlannedJournalEntry` ask before they write.
+ */
+export function standingJournalEntry(raw: string, entry: { heading: string; time: string; text: string; task: boolean }): JournalEntry | null {
+  const probe = insertJournalEntry("", { heading: entry.heading, time: entry.time, text: entry.text, task: entry.task ? "open" : null });
+  if (!probe.ok) return null;
+  return parseJournal(raw, { heading: entry.heading }).entries.find(
+    (e) => e.time === probe.entry.time && e.text === probe.entry.text && (e.task !== null) === entry.task,
+  ) ?? null;
+}
+
 /** An entry whose day, time and text were fixed BEFORE it is written — the share target plans its import durably. */
 export interface PlannedJournalEntry {
   /** Local day `YYYY-MM-DD`. */

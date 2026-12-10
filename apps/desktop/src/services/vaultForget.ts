@@ -8,6 +8,7 @@ import { zipNamePattern } from "./vaultZipBackup";
 import { credentialManager } from "./CredentialManager";
 import { allVaultSlots, vaultSlotIds } from "./keychainSlots";
 import { forgetVaultName } from "./vaultNames";
+import { CAPTURES_ON_THE_WAY_PREFIX } from "./capturesOnTheWay";
 import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
 
 /**
@@ -59,6 +60,9 @@ export function collectPerVaultLocalStorageKeys(vaultPath: string, allKeys: stri
     `plainva-scroll-${vaultPath}`,
     `plainva-last-open-${vaultPath}`,
     `plainva-profile-announced-${vaultPath}`,
+    // Today's journal entries kept until they are written (`capturesOnTheWay.ts`): a forgotten vault's text must not
+    // be offered to a new vault at the same place (review of the day stream follow-up 4, F4).
+    `${CAPTURES_ON_THE_WAY_PREFIX}${vaultPath}`,
   ];
   return allKeys.filter((k) => k === taskViewStateKey(vaultPath) || prefixes.some((p) => k === p || k.startsWith(p)));
 }

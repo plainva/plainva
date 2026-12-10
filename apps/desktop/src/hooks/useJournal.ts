@@ -1,9 +1,13 @@
 import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { normalizeJournalHeading, updateVaultText, type JournalEntry } from "@plainva/core";
+import { journalTimeOf, normalizeJournalHeading, updateVaultText, type JournalEntry } from "@plainva/core";
 import {
   appendJournalEntry,
+  appendJournalEntryOnce,
+  buildDailyNotePath,
+  dateOfDayKey,
   ensureDailyNote,
+  standingJournalEntry,
   errorText,
   journalToday,
   toast,
@@ -108,6 +112,11 @@ export interface JournalCaptureInput {
    * behind another write, or after a wait — passes it; without it the moment is when the capture starts.
    */
   at?: Date;
+  /**
+   * Write it only if the day's note does not hold it yet (same minute, same text): an entry that may have been written
+   * already, offered again in the capture dialog. Needs `at`, the moment it was first captured.
+   */
+  once?: boolean;
 }
 
 /** What a capture came to. `message` is the sentence for a refusal; `null` = nothing worth a sentence (empty text). */
@@ -140,7 +149,7 @@ function useCaptureWithOutcome(): {
     }
   });
 
-  const run = useStableHandler(async ({ files, vaultPath }: CaptureVault, { text, task, date, at }: JournalCaptureInput): Promise<CaptureOutcome> => {
+  const run = useStableHandler(async ({ files, vaultPath }: CaptureVault, { text, task, date, at, once }: JournalCaptureInput): Promise<CaptureOutcome> => {
     // The moment of capture, before anything is waited for: its minute and, without a day, its diary day (N2).
     const moment = at ?? new Date();
     if (!files || !vaultPath) return { ok: false, message: t("quickCapture.noVault") };
@@ -149,7 +158,8 @@ function useCaptureWithOutcome(): {
       // `journalToday()`, not `new Date()`: with a day boundary set, an entry at
       // 01:30 joins yesterday's note — and is still stamped 01:30, because the
       // moment of writing travels separately (plan Journal-Erweiterungen, X1).
-      const result = await appendJournalEntry(files, { date: date ?? journalToday(moment), now: moment, text, heading, task });
+      const capture = { date: date ?? journalToday(moment), now: moment, text, heading, task };
+      const result = once && at ? await appendJournalEntryOnce(files, capture) : await appendJournalEntry(files, capture);
       if (!result.ok) {
         // An empty text is not an error worth a sentence; the field simply stays.
         return { ok: false, message: result.reason === "empty" ? null : t(journalFailureKey(result.reason)) };
@@ -190,6 +200,24 @@ export function useJournalCaptureHere(): () => { vaultPath: string | null; captu
   return useStableHandler(() => {
     const bound = here();
     return { vaultPath: bound.vaultPath, capture: async (input: JournalCaptureInput) => said(await bound.capture(input)) };
+  });
+}
+
+/**
+ * Whether an entry of Today's capture line already stands in its day's note — the same minute and text (`standingJournalEntry`).
+ * The central window asks it before it offers an entry a run of the app left on its way: one that was written before
+ * the run went leaves the list without a dialog (follow-up review of the day stream, nachzug-5). Reads only; a note
+ * that is not there holds nothing.
+ */
+export function useJournalEntryStands(): (entry: { dayKey: string; at: number; text: string; task: boolean }) => Promise<boolean> {
+  const { vaultPath, vaultAdapter } = useVault();
+  return useStableHandler(async ({ dayKey, at, text, task }) => {
+    if (!vaultPath || !vaultAdapter) return false;
+    const config = await readDailyNoteConfig(vaultPath);
+    const { fullPath } = buildDailyNotePath(dateOfDayKey(dayKey), config.format || "YYYY-MM-DD", config.folder);
+    if (!(await vaultAdapter.exists(fullPath))) return false;
+    const heading = await readJournalHeading(vaultPath);
+    return standingJournalEntry(await vaultAdapter.readTextFile(fullPath), { heading, time: journalTimeOf(new Date(at)), text, task }) !== null;
   });
 }
 

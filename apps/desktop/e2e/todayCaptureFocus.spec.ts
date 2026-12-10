@@ -7,7 +7,7 @@ import { installTodayVault } from './fixtures/todayVault';
  * there a field that is disabled while it writes, or an element that is moved in the DOM, loses the focus — the next
  * entry then lost its first letters (main) or went nowhere (the first build of the day stream).
  */
-async function openToday(page: Page) {
+async function openToday(page: Page, today = true) {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.addInitScript(installTodayVault);
   // A disk that takes its time, switched on once Today stands: every check and every write waits 150 ms, so writes that
@@ -29,6 +29,7 @@ async function openToday(page: Page) {
   });
   await page.goto('/');
   await expect(page.getByTestId('file-tree').getByText('Ideas', { exact: true })).toBeVisible({ timeout: 20000 });
+  if (!today) return page.locator('body');
   await page.getByTestId('ribbon-today').click();
   const view = page.getByTestId('today-view');
   await expect(view).toBeVisible({ timeout: 15000 });
@@ -152,3 +153,36 @@ test('an entry whose write fails after Today was closed comes back in the captur
   await expect.poll(() => fileOf(page, '/test-vault/Journal/2026-11-11.md'), { timeout: 15000 }).toMatch(/- \d\d:\d\d Nach dem Schließen gescheitert\n/);
   await expect(dialogField).toHaveCount(0);
 });
+
+for (const standing of [true, false]) {
+  test(`an entry an earlier run left on its way ${standing ? 'that already stands in its note is taken out without a dialog' : 'that is missing is offered and saved once, with its own minute'} (follow-up review 5)`, async ({ page }) => {
+    // What the first version kept, in its format: the next start moves it into the vault's list.
+    await page.addInitScript((standing) => {
+      if (sessionStorage.getItem('seeded')) return;
+      sessionStorage.setItem('seeded', '1');
+      const at = new Date(2026, 10, 11, 10, 15).getTime();
+      const text = standing ? 'Sorted the screenshots for the start page' : 'Left on its way at a quarter past ten';
+      localStorage.setItem('plainva:captures-on-the-way', JSON.stringify([{ id: 'left-1', run: 'a run that went', vaultPath: '/test-vault', dayKey: '2026-11-11', text, task: false, at, returned: false }]));
+    }, standing);
+    // The dialog comes as the vault opens, before any surface is chosen.
+    await openToday(page, false);
+    const file = '/test-vault/Journal/2026-11-11.md';
+    const dialogField = page.getByTestId('journal-capture-input');
+    if (standing) {
+      // Written before the run went: no dialog, no second line, nothing left in the list.
+      await expect.poll(() => page.evaluate(() => localStorage.getItem('plainva-captures-on-the-way-/test-vault')), { timeout: 15000 }).toBeNull();
+      await page.waitForTimeout(500);
+      await expect(dialogField).toHaveCount(0);
+      expect(((await fileOf(page, file)) as string).split('Sorted the screenshots for the start page').length - 1).toBe(1);
+      return;
+    }
+    await expect(dialogField).toBeVisible({ timeout: 15000 });
+    await expect(dialogField).toHaveValue('Left on its way at a quarter past ten');
+    await dialogField.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => fileOf(page, file), { timeout: 15000 }).toContain('- 10:15 Left on its way at a quarter past ten\n');
+    await expect(dialogField).toHaveCount(0);
+    expect(((await fileOf(page, file)) as string).split('Left on its way at a quarter past ten').length - 1).toBe(1);
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('plainva-captures-on-the-way-/test-vault'))).toBeNull();
+  });
+}

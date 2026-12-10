@@ -75,7 +75,7 @@ afterEach(() => {
   state.hold = null;
   state.fails = false;
   state.writes = [];
-  localStorage.removeItem("plainva:captures-on-the-way");
+  localStorage.removeItem("plainva-captures-on-the-way-/vaults/one"); localStorage.removeItem("plainva-captures-on-the-way-/vaults/two");
   resetPendingWritesForTests();
 });
 const settle = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); });

@@ -33,8 +33,13 @@ export interface WaitingEntry {
 }
 let waitingIds = 0;
 
-export function useJournalCaptureForm({ initialText = "", initialTask = false, date, onSaved, onVoiceActive, onPlaceActive, onContent }: {
+export function useJournalCaptureForm({ initialText = "", initialTask = false, initialAt, date, onSaved, onVoiceActive, onPlaceActive, onContent }: {
   initialText?: string;
+  /**
+   * The moment an entry offered again was first captured: it is saved with that minute and only if its note does not
+   * hold it yet (a run of the app may have written it before it went; follow-up review of the day stream, nachzug-5).
+   */
+  initialAt?: Date;
   /** Starts as a task entry: a returned task comes back as one. */
   initialTask?: boolean;
   date: Date | null;
@@ -73,7 +78,7 @@ export function useJournalCaptureForm({ initialText = "", initialTask = false, d
   const submit = () => {
     if (busy || !value.trim()) return;
     setBusy(true);
-    void capture({ text: value, task: asTask, date: day ?? undefined })
+    void capture({ text: value, task: asTask, date: day ?? undefined, ...(initialAt ? { at: initialAt, once: true } : {}) })
       .then((saved) => { if (saved) onSaved(); })
       .finally(() => setBusy(false));
   };
@@ -118,10 +123,10 @@ export function useJournalCaptureForm({ initialText = "", initialTask = false, d
       if (!alive.current || goingAway) {
         // The line is gone, or about to go: the window of its vault opens the capture dialog with the text — now, or
         // at the next start if the app is quitting.
-        if (kept) returnOnTheWay(kept);
+        if (kept && here.vaultPath) returnOnTheWay(kept, here.vaultPath);
         return;
       }
-      if (kept) settleOnTheWay(kept);
+      if (kept && here.vaultPath) settleOnTheWay(kept, here.vaultPath);
       // In the same turn as the text comes back: never both, never neither.
       onWay?.track?.((list) => list.filter((w) => w.id !== id));
       setValue((now) => (now.trim() ? `${text}\n${now}` : text));
@@ -149,7 +154,7 @@ export function useJournalCaptureForm({ initialText = "", initialTask = false, d
     void run
       .then((saved) => {
         if (!saved) return giveBack();
-        if (kept) settleOnTheWay(kept);
+        if (kept && here.vaultPath) settleOnTheWay(kept, here.vaultPath);
         // Written: the row stays until the surface has read the entry back, so it is never out of sight in between.
         onWay?.track?.((list) => list.map((w) => (w.id === id ? { ...w, written: true } : w)));
         written();
@@ -249,12 +254,14 @@ export function useJournalCaptureForm({ initialText = "", initialTask = false, d
 export function JournalCaptureDialog({
   initialText = "",
   initialTask = false,
+  initialAt,
   date,
   onClose,
   onHandoverTask,
 }: {
   initialText?: string;
   initialTask?: boolean;
+  initialAt?: Date;
   /** The day the entry goes to; today when omitted. */
   date?: Date;
   onClose: () => void;
@@ -262,7 +269,7 @@ export function JournalCaptureDialog({
   onHandoverTask?: (text: string) => void;
 }) {
   const { t } = useTranslation();
-  const form = useJournalCaptureForm({ initialText, initialTask, date: date ?? null, onSaved: onClose });
+  const form = useJournalCaptureForm({ initialText, initialTask, initialAt, date: date ?? null, onSaved: onClose });
   // What is typed — or was handed over and not yet saved — is asked about (finding 2026-10-22).
   const close = useDiscardGuard(form.value.trim() !== "", onClose);
 
