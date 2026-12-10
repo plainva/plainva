@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { act } from "react";
 import type { PimEventRow, TaskRecord } from "@plainva/core";
 import type { MobileVault } from "../services/vaultService";
+import { setDayBoundary } from "@plainva/ui";
 
 /**
  * The phone's Today screen, rendered (plan C5): the desktop's Today view is
@@ -90,8 +91,14 @@ vi.mock("../services/mobileSettings", () => ({
 }));
 // The lifted loader runs for real (review of c5, round 1, M-6): `loadPhoneDueTasks` → `loadDayDueTasks`, with the
 // phone's settings, its reads and its index. Only the writes and the syncs behind a tick stand in.
+// What a tick writes and what a tap opens, so a test sees which of the two a touch reached (review of follow-up 5, M3).
+const touched = vi.hoisted(() => ({ updated: [] as string[], opened: [] as string[] }));
 vi.mock("../services/vaultService", () => ({
   vaultOps: {
+    update: async (_vault: unknown, path: string) => {
+      touched.updated.push(path);
+      return { changed: true };
+    },
     read: async (_vault: unknown, path: string) => {
       const text = state.files.get(path);
       if (text === undefined) throw new Error(`missing ${path}`);
@@ -105,16 +112,22 @@ vi.mock("../lib/usePullToRefresh", () => ({ usePullToRefresh: () => null, refres
 vi.mock("../lib/useLinkTargetLookup", () => ({ useLinkTargetLookup: () => () => true }));
 vi.mock("../components/RowActionSheet", () => ({ RowActionSheet: ({ detail }: { detail?: React.ReactNode }) => <div data-testid="row-sheet">{detail}</div> }));
 vi.mock("../components/SwipeRow", () => ({ SwipeRow: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
-vi.mock("../components/useTaskRowActions", () => ({
-  useTaskRowActions: () => ({
-    capsOf: () => ({ done: false }),
-    swipeActions: () => [],
-    rowPress: { clicked: () => true, clear: () => undefined },
-    startRowPress: () => undefined,
-    setTaskSheet: () => undefined,
-    element: null,
-  }),
-}));
+// The task sheet as the screen fills it: the real rules of `plannerRowCaps` with the handlers this screen hands in
+// (its tick, its open, its date sheet), so a test can run what the sheet would offer.
+const taskSheet = vi.hoisted(() => ({ caps: null as unknown }));
+vi.mock("../components/useTaskRowActions", async () => {
+  const ui = await import("@plainva/ui");
+  return {
+    useTaskRowActions: (o: { open: (r: unknown) => void; toggle: (r: unknown) => void; due: (r: unknown) => void; abilities: Parameters<typeof ui.plannerRowCaps>[2] }) => ({
+      capsOf: (row: Parameters<typeof ui.plannerRowCaps>[0]) => ui.plannerRowCaps(row, { open: o.open, toggle: o.toggle, due: o.due }, o.abilities),
+      swipeActions: () => [],
+      rowPress: { clicked: () => true, clear: () => undefined },
+      startRowPress: () => undefined,
+      setTaskSheet: (caps: unknown) => { taskSheet.caps = caps; },
+      element: null,
+    }),
+  };
+});
 vi.mock("../services/openLink", () => ({ openLink: vi.fn() }));
 vi.mock("../lib/deleteFile", () => ({ confirmDeleteFile: vi.fn() }));
 vi.mock("../components/AppBar", () => ({
@@ -171,7 +184,7 @@ async function render(): Promise<HTMLElement> {
   document.body.appendChild(host);
   const root = createRoot(host);
   await act(async () => {
-    root.render(<TodayScreen vault={vault()} onOpenDate={() => undefined} onOpenNote={() => undefined} onOpenTasks={() => undefined} onOpenJournal={() => undefined} />);
+    root.render(<TodayScreen vault={vault()} onOpenDate={() => undefined} onOpenNote={(path: string) => { touched.opened.push(path); }} onOpenTasks={() => undefined} onOpenJournal={() => undefined} />);
   });
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0));
@@ -224,8 +237,9 @@ describe("the phone's Today screen", () => {
       "day-stream-now: 10:30What is on your mind?",
       "pim-event: 14:00Reviewuntil 15:00",
       "pv-grouplabel: No set time2",
-      "today-task-row: Late thingdue November 9, 2026Plan",
-      "today-task-row: Send draftdue November 11, 2026Plan",
+      // T1 and the desktop: box, title, and only when late the day since — no note chip, no date on a task due today.
+      "today-task-row: Late thingsince Nov 9",
+      "today-task-row: Send draft",
       "pv-grouplabel: Edited on this day",
       "today-edited: Roadmap",
       "today-edited: Ideas",
@@ -292,6 +306,77 @@ describe("the phone's Today screen", () => {
     await act(async () => { chip.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     const where = host.querySelector("[data-testid='row-sheet'] [data-testid='today-edited-where']");
     expect(where?.textContent).toMatch(/^Projects · \S*9.?15/);
+  });
+
+  it("opens the date sheet from a late task's \"since\" and, for a task due on the day, from its sheet (follow-up 5, T1)", async () => {
+    state.events = [];
+    state.tasks = [checkbox("2", "Late thing 📅 2026-11-09", "open", "2026-11-09"), checkbox("1", "Send draft 📅 2026-11-11", "open", "2026-11-11")];
+    state.edited = [];
+    state.existing = new Set();
+    const host = await render();
+    const rows = [...host.querySelectorAll<HTMLElement>("[data-testid='today-task-row']")];
+    expect(rows.map((r) => r.textContent)).toEqual(["Late thingsince Nov 9", "Send draft"]);
+    // The late one: its "since" is a control of its own.
+    const since = rows[0]!.querySelector<HTMLElement>("[data-testid='today-task-due']")!;
+    expect(since.tagName).toBe("BUTTON");
+    await act(async () => { since.click(); });
+    expect(host.querySelector("[data-testid='due-sheet']")?.textContent).toBe("2026-11-09");
+    // The one due on the day has no date on its line; holding it (here its menu twin) opens its sheet, whose "Change
+    // due date" opens the same date sheet. (The swipe offers done, database and block time — not the date.)
+    expect(rows[1]!.querySelector("[data-testid='today-task-due']")).toBeNull();
+    await act(async () => { rows[1]!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    const { taskRowActions } = await import("@plainva/ui");
+    const due = taskRowActions((k: string) => k, taskSheet.caps as Parameters<typeof taskRowActions>[1]).find((a) => a.id === "due");
+    expect(due).toBeDefined();
+    await act(async () => { due!.run(); });
+    expect(host.querySelector("[data-testid='due-sheet']")?.textContent).toBe("2026-11-11");
+  });
+
+  it("a tap on a late task's \"since\" opens the date sheet and not the task; a tap on its box ticks it and opens nothing (review of follow-up 5, F4 and F5)", async () => {
+    state.events = [];
+    state.tasks = [checkbox("2", "Late thing 📅 2026-11-09", "open", "2026-11-09"), checkbox("1", "Send draft 📅 2026-11-11", "open", "2026-11-11")];
+    state.edited = [];
+    state.existing = new Set();
+    touched.updated = [];
+    touched.opened = [];
+    const host = await render();
+    const rows = () => [...host.querySelectorAll<HTMLElement>("[data-testid='today-untimed'] [data-testid='today-task-row']")];
+    await act(async () => { rows()[0]!.querySelector<HTMLElement>("[data-testid='today-task-due']")!.click(); });
+    expect(host.querySelector("[data-testid='due-sheet']")?.textContent).toBe("2026-11-09");
+    expect(touched.opened).toEqual([]);
+    expect(touched.updated).toEqual([]);
+    // The box under "No set time" ticks the task — it writes its note — and opens nothing.
+    await act(async () => { rows()[1]!.querySelector<HTMLElement>("[data-testid='today-task-toggle']")!.click(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(touched.updated).toEqual(["Projects/Plan.md"]);
+    expect(touched.opened).toEqual([]);
+    // A tap on the line itself opens the task, and writes nothing.
+    await act(async () => { rows()[1]!.querySelector<HTMLElement>(".pv-dayline-title")!.click(); });
+    expect(touched.opened).toEqual(["Projects/Plan.md"]);
+    expect(touched.updated).toEqual(["Projects/Plan.md"]);
+  });
+
+  it("says \"since\" only of what is late: before the day boundary the calendar's today is due, not late (review of follow-up 5, F1)", async () => {
+    state.events = [];
+    // At 02:00 on the 12th with a boundary at 04:00 the screen shows the 11th; what is due on the 12th is due today.
+    state.tasks = [checkbox("1", "Due on the 12th 📅 2026-11-12", "open", "2026-11-12"), checkbox("2", "Due on the 11th 📅 2026-11-11", "open", "2026-11-11"), checkbox("3", "Late thing 📅 2026-11-09", "open", "2026-11-09")];
+    state.edited = [];
+    state.existing = new Set();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    setDayBoundary(240);
+    try {
+      vi.setSystemTime(new Date(2026, 10, 12, 2, 0));
+      const host = await render();
+      expect(host.querySelector("[data-testid='journal-stub']")?.textContent).toBe("2026-11-11");
+      const rows = [...host.querySelectorAll<HTMLElement>("[data-testid='today-untimed'] [data-testid='today-task-row']")];
+      expect(rows.map((r) => r.textContent)).toEqual(["Late thingsince Nov 9", "Due on the 11th", "Due on the 12th"]);
+      expect(rows.map((r) => r.querySelectorAll("[data-testid='today-task-due']").length)).toEqual([1, 0, 0]);
+      // A tag is never quiet here: what is late wears the warning.
+      expect(host.querySelectorAll(".pv-dayline-tag--quiet")).toHaveLength(0);
+    } finally {
+      setDayBoundary(0);
+      vi.useRealTimers();
+    }
   });
 
   it("says so for an empty day without a daily note", async () => {

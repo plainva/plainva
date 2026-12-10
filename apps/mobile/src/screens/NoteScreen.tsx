@@ -1685,6 +1685,7 @@ export function NoteScreen({
           aria-label={t("mobile.editNote")}
           className={`m-fab-float m-note-pencil${chromeAway ? " is-away" : ""}`}
           data-testid="note-edit"
+          data-reader-chrome=""
           onFocus={focusChrome} onBlur={blurChrome}
           icon={<Pencil size={ICON.touch} />}
           onClick={() => setEditing(true)}

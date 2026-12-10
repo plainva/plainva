@@ -4527,8 +4527,21 @@ textarea {
   text-align: left;
   font-size: var(--text-ui);
 }
-.m-mboxline-name { font-weight: 600; }
+/* The chevron of the folder choice keeps its size at every width. */
+.m-mboxline > svg { flex: none; }
+.m-mboxline-name {
+  flex: 0 1 auto;
+  font-weight: 600;
+  /* The folder's name gives way first: at 320 px the line has room for little
+     more than the icons, and a name that kept its width ran with its count
+     over the filter buttons beside it. Shortened, the count stays whole. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .m-mboxline-badge {
+  flex: none;
   min-width: var(--space-5);
   padding: 0 var(--space-1);
   border-radius: var(--radius-pill);
@@ -4539,16 +4552,22 @@ textarea {
   text-align: center;
 }
 .m-mboxline-acct {
-  margin-left: auto;
-  /* Lets the ellipsis below actually engage: an inline flex item stops at its
-     content width unless it is allowed to go below it, so the address used to
-     push the row wider instead of being shortened. */
+  /* Gives way before the folder's name, wholly: it takes only the room the
+     name, the count and the chevron leave (a basis of 0), so the name shortens
+     only once the account has none left. The account is in the sheet too. */
+  flex: 1 1 0;
   min-width: 0;
+  text-align: end;
+  container-type: inline-size;
   color: var(--text-muted);
   font-size: var(--text-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A stub of an address helps nobody: below a readable width the account is not drawn. */
+@container (width < 3.5em) {
+  .m-mboxline-acct-text { visibility: hidden; }
 }
 
 /* Three lines on a mail-client-sized row: sender, subject, opening words. The
@@ -5453,27 +5472,59 @@ textarea {
   /* 44 px on a touch screen ([data-density="touch"]). */
   min-height: var(--control-md);
 }
-/* A task with a time in the stream: "Task" and its date as a chip of its own (W2, as under "No set time"). */
+/* A task with a time in the stream: "Task" and its date as a chip of its own (W2). */
 .m-today-tasksub {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
-/* A task's date chip is a control of its own (it opens the date sheet) but only a line of text high (18 px). Under a
-   finger its hit area grows past the chip, but only by the gap that is always free around it — the sub line's own gap
-   (--space-1) below and beside it, where a chip that wraps (a note with a long name) may stand, and under "No set
-   time" the line's top margin (--space-1) above it; sideways by half the gap, so it never meets a chip beside it.
-   Measured in the production build at 320, 360, 390 and 412 px, en and de (e2e-prod/today-stream.spec.ts): 24 px
-   under "No set time", 21 px in the stream (nothing free above the chip there); never over the title, the box, a
-   chip beside or under it, or the next row (follow-up reviews of the day stream, N1 and F1). The chip clips what
-   overflows it (.pv-chip); its label carries its own ellipsis (.pv-chip-text), so this one may let its hit area out. */
+/* A task's date chip in the stream is a control of its own (it opens the date sheet) but only a line of text high
+   (18 px). Under a finger its hit area grows past the chip, but only by the gap that is always free around it — the
+   sub line's gap (--space-1) below it, half of it beside it, nothing above (the title stands there). Measured in the
+   production build at 320, 360, 390 and 412 px, en and de (e2e-prod/today-stream.spec.ts): 21 px, never over the
+   title, the box or the next row (follow-up reviews of the day stream, N1 and F1). The chip clips what overflows it
+   (.pv-chip); its label carries its own ellipsis (.pv-chip-text), so this one may let its hit area out. */
 .m-today-duechip { position: relative; overflow: visible; }
 [data-density="touch"] .m-today-duechip::after {
   content: "";
   position: absolute;
-  inset: calc(var(--space-1) * -1) calc(var(--space-1) / -2);
-}
-[data-density="touch"] .pv-daystream .m-today-duechip::after {
   inset: 0 calc(var(--space-1) / -2) calc(var(--space-1) * -1);
+}
+/* "No set time" as mockup T1 draws it: one white card of plain day lines (`DayLine`, the desktop's line), no
+   hairlines — the card is the stream's (`.m-today-stream`, whose fill the lines' swipe also wears). */
+.m-today-untimed { display: flex; flex-direction: column; }
+/* T1's measures under a finger (review of follow-up 5, point 3), as far as the phone's one task box allows: the box is
+   the one every list, the journal and the note's text draw (--md-task-size, 22 px; wish E9, maintainer 2026-12-10:
+   "Ja, 22 px" — no size of its own here), the line no higher than its targets need. Every target stays 44 px and
+   invisible, and two neighbours' targets never overlap: so a line of one row is 44 px high (T1: 27 px), its title's
+   first line centred on the box's target. The box's target reaches from the card's edge (the card gives its side to
+   the line, so the swipe does not clip it) to the title: the box at 14 px from the edge (T1: 14), the title 8 px
+   after it (T1: 9). */
+.m-today-stream--untimed { padding-inline: 0; }
+[data-density="touch"] .m-today-untimed .pv-dayline {
+  align-items: flex-start;
+  gap: 0;
+  min-height: var(--touch-sm);
+  padding: 0 var(--space-3) 0 0;
+}
+[data-density="touch"] .m-today-untimed .pv-dayline-lead .pv-iconbtn--taskbox {
+  justify-content: flex-end;
+  width: var(--touch-sm);
+  height: var(--touch-sm);
+  margin: 0;
+  padding: 0 var(--space-2) 0 0;
+}
+[data-density="touch"] .m-today-untimed .pv-dayline-title {
+  padding-block: calc((var(--touch-sm) - 1.5em) / 2);
+}
+/* A late task's "since …" is the control that opens the date sheet (mockup T1): its hit area grows into its title's
+   padding below it and half a gap beside it — never above it, where a title that wraps has its line before (review of
+   follow-up 5, F2: 4 px of that line were the date's) — 26 px, measured in the production build at 320 to 412 px
+   with a title of one line and of two (e2e-prod/today-stream.spec.ts), never over a title, the box or the next line. */
+.m-today-overdue { position: relative; }
+[data-density="touch"] .m-today-overdue::after {
+  content: "";
+  position: absolute;
+  inset: 0 calc(var(--space-1) / -2) calc(var(--space-1) * -2);
 }
