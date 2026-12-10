@@ -4527,8 +4527,18 @@ textarea {
   text-align: left;
   font-size: var(--text-ui);
 }
-.m-mboxline-name { font-weight: 600; }
+.m-mboxline-name {
+  font-weight: 600;
+  /* The folder's name gives way first: at 320 px the line has room for little
+     more than the icons, and a name that kept its width ran with its count
+     over the filter buttons beside it. Shortened, the count stays whole. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .m-mboxline-badge {
+  flex: none;
   min-width: var(--space-5);
   padding: 0 var(--space-1);
   border-radius: var(--radius-pill);
@@ -4540,6 +4550,9 @@ textarea {
 }
 .m-mboxline-acct {
   margin-left: auto;
+  /* Gives way before the folder's name: on a narrow phone the name says which
+     list this is, the account is in the sheet. */
+  flex-shrink: 100;
   /* Lets the ellipsis below actually engage: an inline flex item stops at its
      content width unless it is allowed to go below it, so the address used to
      push the row wider instead of being shortened. */

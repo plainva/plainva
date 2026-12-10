@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Ban, CheckSquare, ChevronDown, Clock, Folder, FolderInput, Mail, MailOpen, MessagesSquare, Paperclip, PenLine, Search, Settings, Star, Trash2, X } from "lucide-react";
+import { Ban, CheckSquare, ChevronDown, Clock, Folder, FolderInput, Mail, MailOpen, MessagesSquare, Paperclip, PenLine, Search, Settings, SlidersHorizontal, Star, Trash2, X } from "lucide-react";
 import { firstAngleValue } from "@plainva/core";
-import { AreaBoundary, Banner, Button, EmptyState, Fab, formatDateTime, ICON, IconButton, mailRowActions, plainvaProducer, SearchField, toast, useStableHandler, useWeekStartDay } from "@plainva/ui";
+import { AreaBoundary, Banner, Button, EmptyState, Fab, formatDateTime, ICON, IconButton, mailRowActions, plainvaProducer, Row, RowList, SearchField, Switch, toast, useStableHandler, useWeekStartDay } from "@plainva/ui";
 import { mailRowDate } from "./mail/mailRowDate";
 import { addSnooze, filterSnoozedRows, onlySnoozedRows, parseSnoozeState, pruneSnoozes, removeSnooze, SNOOZE_PRESETS, snoozeEntryFor, snoozeUntil, undoSnoozes, type SnoozeEntry, type SnoozePreset, mailErrorText } from "@plainva/ui/mail";
 import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
@@ -244,6 +244,8 @@ export function MailListScreen({
    * look like two different things on two devices.
    */
   const [threadMode, setThreadMode] = useState(() => getMobileSettings().mailThreads === true);
+  /** The "View" sheet: how the list is drawn, apart from what it filters (maintainer, 2026-12-08, form C). */
+  const [viewSheet, setViewSheet] = useState(false);
   const [openThreads, setOpenThreads] = useState<Set<string>>(() => new Set());
   /** Sent read along while grouping: without it a thread shows only the other
    *  side of the exchange, as if you had never answered. */
@@ -899,51 +901,22 @@ export function MailListScreen({
   };
 
   /**
-   * Says what it did, not just that it happened.
+   * Conversations on or off, from the switch in the "View" sheet.
    *
-   * The mode was reported as a switch that "cannot be activated at all".
-   * Measured, it flips correctly and the button shows it — but in a mailbox
-   * where every conversation is a single message the list looks EXACTLY the
-   * same afterwards, because a one-message conversation is deliberately the
-   * same row. Nothing was wrong; nothing was said either, and an action with no
-   * visible consequence reads as an action that failed.
-   *
-   * So the toggle reports its result, and in the confusing case it reports the
-   * REASON rather than a number: "every message is its own conversation". The
-   * count is computed here rather than read from the memo, which still holds
-   * the previous mode at this point.
+   * The toggle used to report its result in a notice ("Conversations on · 2
+   * conversations", or "every message is its own conversation"): a mailbox in
+   * which every conversation is a single message looks the same either way,
+   * and the old button in the mailbox line read as a switch that "cannot be
+   * activated at all". Since the switch moved into the sheet (maintainer,
+   * 2026-12-08, form C, variant A of 2026-12-10) the sheet's switch shows the
+   * state where it was set, and the notice, which covered the sheet, is gone —
+   * as on the desktop, which never had it.
    */
   const toggleThreadMode = () => {
     const next = !threadMode;
     setThreadMode(next);
     setOpenThreads(new Set());
     void updateMobileSettings({ mailThreads: next });
-    if (!next) {
-      toast.info(t("mail.threadsOff"));
-      return;
-    }
-    const source = unified
-      ? unifiedRows.map((m) => {
-          const origin = parseUnifiedId(m.id);
-          return { ...m, mailbox: origin?.mailbox ?? "", account: origin?.accountId };
-        })
-      : [
-          ...rows.map((m) => ({ ...m, mailbox: mailbox ?? "", account: account?.id })),
-          ...sentRows.map((m) => ({ ...m, mailbox: sentBox ?? "", account: account?.id })),
-        ];
-    const grouped = threadRows(source, unified ? {} : { anchorMailbox: mailbox ?? "" });
-    // Counted over the threads that are actually SHOWN, not over the source:
-    // the source carries Sent as well, and the anchor drops whatever has no
-    // message in the open folder — comparing against it would report grouping
-    // that never happened. An empty mailbox falls through to the count and says
-    // "0", which is true, rather than claiming something about messages it does
-    // not have.
-    const messages = grouped.reduce((n, row) => n + row.count, 0);
-    toast.info(
-      grouped.length === messages && messages > 0
-        ? t("mail.threadsOnSingles")
-        : t("mail.threadsOnGrouped", { count: grouped.length }),
-    );
   };
 
 
@@ -1444,6 +1417,19 @@ export function MailListScreen({
   // Every surface carries its own bar since S11 — large at a tab root, compact
   // when pushed. The shell owns no header any more.
   const backHeader = <AppBar large={!onBack} onBack={onBack} onMenu={onMenu} title={t("mail.title")} />;
+  const listHeader = (
+    <AppBar
+      large={!onBack}
+      onBack={onBack}
+      onMenu={onMenu}
+      title={t("mail.title")}
+      actions={
+        <IconButton label={t("mail.viewMenu")} aria-haspopup="dialog" aria-expanded={viewSheet} data-testid="mail-view-menu" onClick={() => setViewSheet(true)}>
+          <SlidersHorizontal size={ICON.head} />
+        </IconButton>
+      }
+    />
+  );
 
   if (accounts.length === 0) {
     return (
@@ -1468,7 +1454,7 @@ export function MailListScreen({
 
   return (
     <div className="m-page m-page--mail-list" ref={ptrRef}>
-      {backHeader}
+      {listHeader}
       {ptrIndicator}
 
       {/* ONE line, ranked (S30). One unreachable account still names itself
@@ -1530,14 +1516,6 @@ export function MailListScreen({
             <Clock size={ICON.head} />
           </IconButton>
         )}
-        <IconButton
-          label={t("mail.conversations")}
-          active={threadMode}
-          data-testid="mail-threads-toggle"
-          onClick={toggleThreadMode}
-        >
-          <MessagesSquare size={ICON.head} />
-        </IconButton>
         {/* The search asks ONE folder on the server; in the merged list it
             would answer a question nobody asked — and its hits could not be
             shown there. Same rule, same place as the desktop (P9.3b). */}
@@ -1956,6 +1934,23 @@ export function MailListScreen({
         ];
         return <AreaBoundary area="sheet:rowAction" size="dialog" exit={{ label: t("common.close"), onExit: () => setRowSheet(null) }}><RowActionSheet actions={actions} onClose={() => setRowSheet(null)} title={m.subject || t("mail.noSubject")} /></AreaBoundary>;
       })()}
+
+      {viewSheet && (
+        <div className="m-sheet-backdrop" onClick={() => setViewSheet(false)}>
+          <div className="pv-sheet m-sheet" role="dialog" aria-label={t("mail.viewMenu")} data-testid="mail-view-sheet" onClick={(e) => e.stopPropagation()}>
+            <SheetGrip onClose={() => setViewSheet(false)} />
+            <p className="m-sheet-title">{t("mail.viewMenu")}</p>
+            {/* A choice that takes effect at once is a switch; the desktop's menu shows the same choice with a tick. */}
+            <RowList>
+              <Row
+                icon={<MessagesSquare size={ICON.ui} />}
+                title={t("mail.conversations")}
+                end={<Switch checked={threadMode} label={t("mail.conversations")} onChange={() => toggleThreadMode()} testId="mail-view-threads" />}
+              />
+            </RowList>
+          </div>
+        </div>
+      )}
 
       {sheet && (
         <div className="m-sheet-backdrop" onClick={() => setSheet(false)}>
