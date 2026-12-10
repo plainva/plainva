@@ -3,13 +3,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { AreaBoundary, consumePendingNew, consumeEventSeed, getPlatformServices, formatDate, formatTime, formatMinuteOfDay, useDateTimeFormat } from "@plainva/ui";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, CalendarClock, CalendarDays, ChevronDown, FileText, PenLine, Trash2 } from "lucide-react";
-import { doneTasksOnDay, dueTimeOf, errorText, noteDisplayName, setPendingSearchJump, TaskCheckButton, TaskDoneFold, taskDueMovedText, TaskTitle, toast, useDoneFold, useTodayKey, type DuePick, type PlannerRow, type TaskDueChange } from "@plainva/ui";
+import { dueTimeOf, errorText, noteDisplayName, setPendingSearchJump, TaskCheckButton, taskDueMovedText, TaskTitle, toast, useTodayKey, type DuePick, type PlannerRow, type TaskDueChange } from "@plainva/ui";
 import { TaskDueSheet } from "../components/TaskDueSheet";
 import { useCheckboxReminders } from "../hooks/useCheckboxReminders";
 import { announceTaskDue, moveTaskDueOnPhone } from "../services/taskDueAction";
 import { loadPhoneDueTasks, taskJumpTerm, tickPhoneDueTask, type PhoneDueTasks } from "../services/dueTasks";
 import { buildDayStream, streamMoment, untimedTasks, DAILY_NOTE_ICON, dailyNoteExcerpt, DayStreamList, nextStreamChange, StreamClock, streamFold, useDayBoundaryMinutes, useStreamNow, type AgendaItem, type DayStreamItem, type DayStreamRowView } from "@plainva/ui";
-import { buildDayAgenda, dateOfDayKey, DayLine, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, atLocalMinutes, GroupCard, ICON, isOpenState, journalToday, RowList, Row, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
+import { buildDayAgenda, dateOfDayKey, DayLine, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, atLocalMinutes, GroupCard, ICON, isOpenState, journalToday, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
 import { SheetGrip } from "../components/SheetGrip";
 import { isoOf } from "../lib/dates";
 import { listShownPimEvents } from "../services/pim/pimService";
@@ -205,14 +205,6 @@ export function TodayScreen({
     due: (row) => setDueTarget(row),
     onChanged: reloadDue,
   });
-  // What was finished on the selected day (E5), folded under Due. On the
-  // diary's today before the vault's day boundary, the calendar's today too —
-  // as Due reaches up to it (`dueTasksForDay`).
-  const doneOnDay = useMemo(
-    () => doneTasksOnDay(dueTasks.rows, selectedIso, selectedIso === todayIso && calendarToday > selectedIso ? calendarToday : selectedIso),
-    [dueTasks.rows, selectedIso, todayIso, calendarToday],
-  );
-  const [doneOpen, toggleDone] = useDoneFold();
   // What has no time (T1, "Ohne Uhrzeit"): every task the day lists that the stream does not — on today what is late
   // first, as the phone always led with it (`buildDayAgenda`'s order).
   const untimed = untimedTasks(selectedIso, agenda);
@@ -226,63 +218,6 @@ export function TodayScreen({
   }), [vault, onOpenNote]);
   // A link to a note that does not exist yet reads as unresolved, as in the editor.
   const linkLookup = useLinkTargetLookup(vault, bump);
-  /** One task row of Due — open, late or (in the fold) finished. */
-  const taskRow = (row: PlannerRow, overdue: boolean, keyPrefix = "") => {
-    const closed = !isOpenState(row.state);
-    const [dy, dm, dd] = (row.due ?? selectedIso).split("-").map(Number);
-    const move = canMoveDue(row) ? () => setDueTarget(row) : undefined;
-    const acts = taskRows.capsOf(row);
-    return (
-      <SwipeRow actions={taskRows.swipeActions(acts)} key={keyPrefix + row.id}>
-        <Row
-          // The box ticks the task where it is stored (the task
-          // screen's write); the row opens it.
-          icon={<TaskCheckButton state={row.state} label={closed ? t("tasks.open") : t("tasks.done")} onToggle={() => tick(row)} disabled={row.source === "database" && !dueTasks.databaseTickable} testId="today-task-toggle" />}
-          onClick={() => {
-            if (taskRows.rowPress.clicked()) openTask(row);
-          }}
-          onPointerDown={(e: ReactPointerEvent) => taskRows.startRowPress(e, () => taskRows.setTaskSheet(acts))}
-          onPointerUp={taskRows.rowPress.clear}
-          onPointerLeave={taskRows.rowPress.clear}
-          onPointerCancel={taskRows.rowPress.clear}
-          // The date is a control of its own (W2): a tap on it opens
-          // the date sheet, a tap beside it still opens the task.
-          controls
-          data-testid="today-task-row"
-          data-source={row.source}
-          data-state={row.state}
-          data-overdue={overdue ? "true" : undefined}
-          subtitle={
-            <>
-              {row.due && (
-                <Chip
-                  size="sm"
-                  tone={overdue ? "warning" : undefined}
-                  icon={move ? <CalendarClock size={ICON.meta} /> : undefined}
-                  className="m-today-duechip"
-                  testId="today-task-due"
-                  onClick={move}
-                >
-                  {/* Its own day: late, or — before the day boundary — the calendar's today. */}
-                  {row.due !== selectedIso || row.dueMinutes === null
-                    ? t("pim.dueOn", { date: longDate.format(new Date(dy, dm - 1, dd)) })
-                    : t("pim.dueAt", { defaultValue: "fällig {{time}}", time: formatMinuteOfDay(row.dueMinutes, { language: i18nInstance.language }) })}
-                </Chip>
-              )}
-              {/* A checkbox says which note it lives in, as in the planner. */}
-              {row.source === "note" && <Chip size="sm" tone="muted">{noteDisplayName(row.noteTitle ?? row.path)}</Chip>}
-            </>
-          }
-          title={
-            <span className={closed ? "pv-planner-closed" : undefined}>
-              {row.source === "database" ? noteDisplayName(row.title) : <TaskTitle text={row.title} notePath={row.path} links={titleLinks} linkLookup={linkLookup} />}
-            </span>
-          }
-          wrap
-        />
-      </SwipeRow>
-    );
-  };
   /**
    * A task without a time, as mockup T1 and the desktop draw it (`DayLine`, one line from `packages/ui` in both shells):
    * its box, its title, and when it is late the day it was due since — a control of its own that opens the date sheet.
@@ -297,7 +232,7 @@ export function TodayScreen({
     return (
       <SwipeRow actions={taskRows.swipeActions(acts)} key={row.id}>
         <DayLine
-          testId="today-task-row"
+          data-testid="today-task-row"
           data-source={row.source}
           data-state={row.state}
           data-overdue={overdue ? "true" : undefined}
@@ -488,7 +423,6 @@ export function TodayScreen({
   const weekday = { format: (at: Date | number) => formatDate(at, "weekday", { language: i18nInstance.language }) };
   // The day a late task was due, as the desktop says it ("since Dec 5").
   const shortDate = { format: (at: Date) => formatDate(at, "dayMonth", { language: i18nInstance.language }) };
-  const longDate = { format: (at: Date | number) => formatDate(at, "long", { language: i18nInstance.language }) };
   const timeOf = { format: (at: Date | number) => formatTime(at, { language: i18nInstance.language }) };
   const [sy, sm, sd] = selectedIso.split("-").map(Number);
   const selectedDate = new Date(sy, sm - 1, sd);
@@ -629,28 +563,19 @@ export function TodayScreen({
         )}
       </TodayJournalSection>
 
+      {/* "No set time" as mockup T1 and the desktop draw it: a plain heading with its count, one card of day lines.
+          Nothing finished stands here (the desktop shows none either: a ticked task leaves the list); the tasks view's
+          "Done" list takes it back. The tasks view itself is a tap away in the tab bar, as the rail is on the desktop. */}
       <SectionLabel end={untimed.length > 0 ? untimed.length : undefined}>{t("today.noTime")}</SectionLabel>
-      {/* The heading stands alone, as in mockup T1 and on the desktop: the tasks view is a tap away in the tab bar. */}
-      {untimed.length === 0 && doneOnDay.length === 0 && (
+      {untimed.length === 0 ? (
         <GroupCard className="m-daycard-empty">
           <p className="m-hint">{t("mobile.todayNoDue")}</p>
         </GroupCard>
-      )}
-      {untimed.length > 0 && (
+      ) : (
         <GroupCard className="m-today-stream">
           <div className="m-today-untimed" data-testid="today-untimed">
             {untimed.map((item) => untimedRow(item.task, item.overdue))}
           </div>
-        </GroupCard>
-      )}
-      {doneOnDay.length > 0 && (
-        <GroupCard>
-          <RowList>
-            {/* What was finished on the day (E5): closed until opened, and the device remembers which. A tick in the
-                fold takes the task back up. */}
-            {doneOnDay.length > 0 && <TaskDoneFold count={doneOnDay.length} open={doneOpen} onToggle={toggleDone} />}
-            {doneOpen && doneOnDay.map((row) => taskRow(row, false, "done:"))}
-          </RowList>
         </GroupCard>
       )}
 
