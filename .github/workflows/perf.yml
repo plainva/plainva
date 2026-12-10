@@ -23,7 +23,7 @@ on:
         type: string
         default: ""
       tables_seed:
-        description: "Table budget search only: the seed of its tables (`--hunt 120 --seed <n>`), read under Node 22 and Node 24 side by side; empty: a seed drawn anew, Node 22"
+        description: "Table budget search only: the seed of its tables (`--hunt 120 --seed <n>`), read under Node 22 and Node 24 side by side; empty: a seed drawn anew, under the calibration's runtime"
         type: string
         default: ""
       tables_margin:
@@ -123,12 +123,13 @@ jobs:
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.least_heap
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # A seed given by hand reads the same tables under both runtimes: whether a table that failed fails again, and
-    # whether Node 22 needs more heap for it than Node 24, the runtime the weights were calibrated on.
+    # The search measures under the runtime the weights were calibrated under (`table-budget.node-version`, which
+    # `--hunt` holds the run to). A seed given by hand reads the same tables under Node 22 and Node 24 side by side
+    # instead, for comparison (`--any-runtime`): whether a table that failed fails again, and under which runtime.
     strategy:
       fail-fast: false
       matrix:
-        node: ${{ fromJSON(inputs.tables_seed != '' && '[22, 24]' || '[22]') }}
+        node: ${{ fromJSON(inputs.tables_seed != '' && '[22, 24]' || '["calibrated"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -141,7 +142,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node }}
+          node-version: ${{ matrix.node != 'calibrated' && matrix.node || '' }}
+          node-version-file: packages/core/scripts/perf/table-budget.node-version
           cache: pnpm
 
       - name: Install dependencies
@@ -164,7 +166,7 @@ jobs:
           SEED: ${{ inputs.tables_seed }}
         run: |
           if [ -n "$SEED" ]; then
-            pnpm --filter @plainva/core perf:tables -- --hunt 120 --minutes 20 --seed "$SEED"
+            pnpm --filter @plainva/core perf:tables -- --hunt 120 --minutes 20 --seed "$SEED" --any-runtime
           else
             pnpm --filter @plainva/core perf:tables -- --hunt 200 --minutes 20
           fi
@@ -181,6 +183,7 @@ jobs:
       # table budget reads as a table is read as a table, the note's budget
       # notwithstanding (L14; 18 of these became text before it held).
       - name: The tables of seed 956860 under a capped heap
+        if: ${{ inputs.tables_seed == '' }}
         run: pnpm --filter @plainva/core perf:tables -- --hunt 200 --seed 956860 --minutes 20
 
   blocks:

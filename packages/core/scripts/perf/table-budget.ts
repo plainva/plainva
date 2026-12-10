@@ -33,6 +33,7 @@
  * when the parser changes; raising the budget beyond what passes here needs a
  * measurement in the phone's WebView first.
  */
+import { runtimeRefusal } from "./calibratedRuntime.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as path from "node:path";
@@ -868,6 +869,13 @@ function margin(args: string[]): boolean {
 }
 
 export async function runTableBudget(args: string[]): Promise<void> {
+  // The gate, its search and a calibration measure under the runtime the weights were calibrated under (`--margin` compares).
+  const refusal = args.includes("--any-runtime") || args.includes("--margin") ? null : runtimeRefusal(process.versions.node);
+  if (refusal) {
+    console.error(refusal);
+    process.exitCode = 2;
+    return;
+  }
   if (args.includes("--margin")) {
     if (!margin(args)) process.exitCode = 1;
     return;
