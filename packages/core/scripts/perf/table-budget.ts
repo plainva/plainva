@@ -33,6 +33,7 @@
  * when the parser changes; raising the budget beyond what passes here needs a
  * measurement in the phone's WebView first.
  */
+import { runtimeRefusal } from "./calibratedRuntime.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as path from "node:path";
@@ -852,11 +853,13 @@ function hunt(args: string[]): boolean {
  * `--margin <factor> <shape…>`: each shape's table at `factor` times the
  * budget, read by every parser without the budget under the capped heap —
  * the room a shape has beyond the budget (`--margin 1.3 refstight mdtight`).
+ * `fixed` stands for every fixed shape (`--margin 1.3 fixed gen:777756:119`).
  */
 function margin(args: string[]): boolean {
   const factor = Number(args[args.indexOf("--margin") + 1]);
   let all = true;
-  for (const name of args.slice(args.indexOf("--margin") + 2)) {
+  const names = args.slice(args.indexOf("--margin") + 2).flatMap((name) => (name === "fixed" ? Object.keys(SHAPES) : [name]));
+  for (const name of names) {
     const rows = rowsAt(name, TABLE_READ_BUDGET * factor);
     const run = passes(name, rows, false);
     all &&= run.ok;
@@ -866,6 +869,13 @@ function margin(args: string[]): boolean {
 }
 
 export async function runTableBudget(args: string[]): Promise<void> {
+  // The gate, its search and a calibration measure under the runtime the weights were calibrated under (`--margin` compares).
+  const refusal = args.includes("--any-runtime") || args.includes("--margin") ? null : runtimeRefusal(process.versions.node);
+  if (refusal) {
+    console.error(refusal);
+    process.exitCode = 2;
+    return;
+  }
   if (args.includes("--margin")) {
     if (!margin(args)) process.exitCode = 1;
     return;

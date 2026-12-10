@@ -46,6 +46,14 @@ on:
         description: "With a probe or for a diagnosis: only these forms of the note budget check (comma-separated), every child of their ladders traced (HEAP_TRACE); empty: all forms"
         type: string
         default: ""
+      tables_seed:
+        description: "Table budget search only: the seed of its tables (`--hunt 120 --seed <n>`), read under Node 22 and Node 24 side by side; empty: a seed drawn anew, under the calibration's runtime"
+        type: string
+        default: ""
+      tables_margin:
+        description: "With tables_seed: also read every fixed shape and the shapes named here (e.g. `gen:777756:119`) at 1.3 x the budget without it, under both runtimes (`--margin`); empty: no margin"
+        type: string
+        default: ""
   # Daily on main: the searches for tables and notes the budgets miss run
   # there (and by hand), through, without a push cancelling them (`tables`,
   # `notes` below); a push runs the two gates and, where it changes what the
@@ -135,10 +143,17 @@ jobs:
           if-no-files-found: ignore
 
   tables:
-    name: Table budget search
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.least_heap && !inputs.check_probe && !inputs.check_forms
+    name: Table budget search${{ inputs.tables_seed != '' && format(' (seed {0}, Node {1})', inputs.tables_seed, matrix.node) || '' }}
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.least_heap && !inputs.check_probe && !inputs.check_forms && !inputs.check_base
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # The search measures under the runtime the weights were calibrated under (`table-budget.node-version`, which
+    # `--hunt` holds the run to). A seed given by hand reads the same tables under Node 22 and Node 24 side by side
+    # instead, for comparison (`--any-runtime`): whether a table that failed fails again, and under which runtime.
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ${{ fromJSON(inputs.tables_seed != '' && '[22, 24]' || '["calibrated"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -151,7 +166,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ matrix.node != 'calibrated' && matrix.node || '' }}
+          node-version-file: packages/core/scripts/perf/table-budget.node-version
           cache: pnpm
 
       - name: Install dependencies
@@ -170,12 +186,28 @@ jobs:
       # app's tag pills and highlights are held by a unit test of their own
       # (`readerTableBudget.test.tsx`), React and the DOM not at all.
       - name: Tables at the budget under a capped heap
-        run: pnpm --filter @plainva/core perf:tables -- --hunt 200 --minutes 20
+        env:
+          SEED: ${{ inputs.tables_seed }}
+        run: |
+          if [ -n "$SEED" ]; then
+            pnpm --filter @plainva/core perf:tables -- --hunt 120 --minutes 20 --seed "$SEED" --any-runtime
+          else
+            pnpm --filter @plainva/core perf:tables -- --hunt 200 --minutes 20
+          fi
+
+      # The room each shape has beyond the budget under this runtime: the calibration keeps about 30 % (Node 24).
+      - name: Room beyond the budget
+        if: ${{ inputs.tables_seed != '' && inputs.tables_margin != '' }}
+        env:
+          SHAPES_NAMED: ${{ inputs.tables_margin }}
+        # SHAPES_NAMED is split into words on purpose: shape names only.
+        run: pnpm --filter @plainva/core exec tsx scripts/perf/table-budget.ts --margin 1.3 fixed $SHAPES_NAMED
 
       # The same 200 tables every run (seed 956860): a note of one table the
       # table budget reads as a table is read as a table, the note's budget
       # notwithstanding (L14; 18 of these became text before it held).
       - name: The tables of seed 956860 under a capped heap
+        if: ${{ inputs.tables_seed == '' }}
         run: pnpm --filter @plainva/core perf:tables -- --hunt 200 --seed 956860 --minutes 20
 
   blocks:
@@ -324,7 +356,7 @@ jobs:
 
   notes:
     name: Note budget search (${{ matrix.shell }})
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.least_heap && !inputs.check_probe && !inputs.check_forms
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.least_heap && !inputs.check_probe && !inputs.check_forms && !inputs.check_base
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:

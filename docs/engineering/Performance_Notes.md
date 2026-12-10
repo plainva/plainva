@@ -683,7 +683,14 @@ link the most rows wins; then every shape still short of the budget / 0.9 lifts 
 of its other parts (references, links, formulas, literals, words, block markers — below), so that
 every limit weighs at least the budget / 0.9. The limit search
 takes about a minute a shape; `-- --calibrate --limits <log>` takes the limits an earlier log holds
-and searches only the new shapes. `-- --check` (about four minutes) holds the constants against the
+and searches only the new shapes. The heap a table takes differs between versions of V8, so the
+gate measures under the runtime of the calibration: `scripts/perf/table-budget.node-version` holds
+its major version, the performance workflow takes its Node from that file, and `--hunt`, `--check`
+and `--calibrate` refuse another (`--any-runtime` measures for comparison; a calibration under
+another runtime changes the file with the weights). Until 2026-12-10 the search ran under Node 22
+against weights calibrated under Node 24 (table seed 777756: one table of 120 ran out of memory
+once; read again, under both runtimes and at 1.3 times the budget, it passed, and neither runtime
+fell short at the fixed shapes). `-- --check` (about four minutes) holds the constants against the
 54 fixed shapes at the budget and at the budget / 0.9 and against 36 generated shapes at the budget:
 seeded (seed and template printed on a failure), 1 to 24 columns, cells of 0 to 80 characters,
 outer pipes and blanks on and off, pipes escaped with one, two and three backslashes, four syntax
