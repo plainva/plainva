@@ -5,6 +5,7 @@ import { buildInfoDefine } from "../../scripts/build-info.mjs";
 import { packageBarrels } from "../../scripts/vite/packageBarrels.mjs";
 import { startChunk } from "../../scripts/vite/startChunk.mjs";
 import { editorInStart } from "../../scripts/vite/editorInStart.mjs";
+import { workerConditions } from "../../scripts/vite/workerConditions.mjs";
 import { pinTestTimeZone } from "../../scripts/test-clock.mjs";
 import { e2eBundleBuild, e2eBundlePlugins } from "./scripts/e2e-bundle.mjs";
 
@@ -73,8 +74,9 @@ export default defineConfig(async ({ mode }) => {
     ],
   },
   // The script worker (packages/ui/src/ai/scripts) is a module worker that loads its engine on demand: that needs
-  // code splitting, which only the `es` format has.
-  worker: { format: "es" as const },
+  // code splitting, which only the `es` format has. A package's `worker` export where it has one: a worker has no
+  // document (scripts/vite/workerConditions.mjs).
+  worker: { format: "es" as const, plugins: () => [workerConditions()] },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

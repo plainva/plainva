@@ -499,10 +499,15 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
     });
   };
 
-  /** A task without a time, as M10 drew it: its box, its title, after it the day it was due when it is late. */
+  /**
+   * A task without a time, as M10 drew it: its box, its title, after it the day it was due when it is late. Late is
+   * what the agenda calls late (`overdue`: due before the day shown), never a due day that merely differs from it:
+   * before the day boundary the diary's today also holds what is due on the calendar's today, and that is due, not
+   * late (review of the phone's follow-up 5, F1 and B1; the phone reads it the same way).
+   */
   const untimedLine = (row: PlannerRow, overdue: boolean, index: number) => {
     const closed = !isOpenState(row.state);
-    const tag = row.due && row.due !== dayKey ? t("today.overdueSince", { date: formats.shortDate(dateOfDayKey(row.due)) }) : undefined;
+    const tag = overdue && row.due ? t("today.overdueSince", { date: formats.shortDate(dateOfDayKey(row.due)) }) : undefined;
     return (
       <DayLine
         key={row.id}
@@ -514,7 +519,7 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
         lead={<TaskCheckButton state={row.state} label={closed ? t("tasks.open") : t("tasks.done")} onToggle={() => tick(row, index)} disabled={row.source === "database" && !data.tasks.databaseTickable} testId="today-task-toggle" />}
         title={row.source === "database" ? noteDisplayName(row.title) : <TaskTitle text={row.title} notePath={row.path} links={titleLinks} linkLookup={linkLookup} />}
         tag={tag}
-        tagTone={overdue ? "warning" : "quiet"}
+        tagTone="warning"
         done={closed}
         onActivate={() => openTask(row)}
         onMenu={(at) => setRowMenu({ at, caps: capsOf(row, at) })}

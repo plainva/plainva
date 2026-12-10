@@ -20,6 +20,8 @@ import { indexedRowStamp, type IndexedRowStamp } from "./indexedRowStamp.js";
 import { segmentedIndexText } from "./spacelessText.js";
 import { fullTextRowOf, INSERT_FULL_TEXT_ROW } from "../db/fullTextRows.js";
 import { fillNoteTasks, noteTasksStatement } from "../db/noteTasks.js";
+import { fillNoteUnread, noteUnreadStatement } from "../db/noteUnread.js";
+import { budgetReadingFailed } from "../inlineParseBudget.js";
 import { INDEX_REMOVED_TABLE } from "../sync/owedToRemote.js";
 import { indexChangeMark, indexChangedSince, noteIndexChange, trimIndexChanges } from "../db/indexChanges.js";
 
@@ -1066,12 +1068,24 @@ export class VaultIndexer {
       if (signal?.aborted) throw error;
       console.warn("[VaultIndexer] could not fill in the task table; the list of tasks reads those notes' text", error);
     }
+    try {
+      // The same for the table of notes with a part not read (db/noteUnread.ts): until it is filled, a rename reads
+      // every large note.
+      await fillNoteUnread(this.dbAdapter, { signal });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      console.warn("[VaultIndexer] could not fill in the table of notes with unread parts; a rename reads every large note", error);
+    }
   }
 
-  /** Writes a note's row of the task table, after its `files` row (db/noteTasks.ts). */
+  /**
+   * Writes a note's rows of the task table and of the table of notes with a part not read, after its `files` row
+   * (db/noteTasks.ts, db/noteUnread.ts).
+   */
   private async writeNoteTasks(path: string, sha256: string | null, content: string, writer: SqlWriter): Promise<void> {
-    const statement = noteTasksStatement(path, sha256, content);
-    await writer.execute(statement.sql, statement.params as unknown[]);
+    for (const statement of [noteTasksStatement(path, sha256, content), noteUnreadStatement(path, sha256, content)]) {
+      await writer.execute(statement.sql, statement.params as unknown[]);
+    }
   }
 
   private async generateFileId(path: string): Promise<string> {
@@ -1397,20 +1411,20 @@ export class VaultIndexer {
     const fileId = await this.rowIdFor(fileInfo.path, tx, lookups);
 
     try {
-      const hasExtremelyLongLines = content.split('\n').some(line => line.length > 10000);
-      
-      let links: any[] = [];
-      let tags: any[] = [];
-      let fmResult: any = { success: false, data: null };
+      // Every note is read, however large: the parse budget reads what would cost the parser more than its budget as
+      // text (`inlineParseBudget.ts`, L14). Until L14 a note with one line over 10 000 characters lost its links, its
+      // tags and its properties here altogether.
+      const ast = parseMarkdownAst(content, { preserveObsidianSyntax: true });
+      // A note whose budget reading met an inner error is read whole as text (`budgetReadingFailed`): it is kept as a
+      // note the parse could not read, below — its text searchable, its row in the table of notes with a part not
+      // read, so that a rename reads it — and the pass goes on with the others.
+      if (budgetReadingFailed(content)) throw new Error("the note's budget reading met an inner error");
+      // With the note: the links and tags of the blocks the parse budget reads as text, read in pieces as a rename reads them (`forEachReadPiece`).
+      const extracted = extractLinksAndTags(ast, content);
+      const links: any[] = extracted.links;
+      const tags: any[] = extracted.tags;
+      const fmResult: any = extractFrontmatter(ast);
 
-      if (!hasExtremelyLongLines) {
-        const ast = parseMarkdownAst(content, { preserveObsidianSyntax: true });
-        const extracted = extractLinksAndTags(ast);
-        links = extracted.links;
-        tags = extracted.tags;
-        fmResult = extractFrontmatter(ast);
-      }
-      
       let title = fileInfo.name.replace(/\.md$/, "");
       let mode = "obsidian";
 

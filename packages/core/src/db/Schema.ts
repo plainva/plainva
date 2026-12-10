@@ -8,6 +8,7 @@ import { FIRST_ROWID_BEFORE, FULL_TEXT_SENTINEL, fullTextRowOf, UNNUMBERED_FLAG 
 import { segmentedIndexText, SPACELESS_GLOB } from "../vault/spacelessText.js";
 import { INDEX_CHANGES_SCHEMA } from "./indexChanges.js";
 import { NOTE_TASKS_GO_WITH_THEIR_FILE, NOTE_TASKS_TABLE } from "./noteTasks.js";
+import { NOTE_UNREAD_GOES_WITH_ITS_FILE, NOTE_UNREAD_TABLE } from "./noteUnreadTable.js";
 import { OWN_REMOVAL_NOTE_PREFIX } from "../sync/ownRemovalNoteKey.js";
 import { FULL_TEXT_DAMAGED_MARK, fullTextDamageNoted, isDamagedFullText, noteFullTextRebuildFailed } from "./fullTextDamage.js";
 
@@ -759,6 +760,10 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
   // tasks reads those notes' text as it always did.
   await db.execute(NOTE_TASKS_TABLE);
   await db.execute(NOTE_TASKS_GO_WITH_THEIR_FILE);
+  // The table of the notes with a part not read for links (db/noteUnread.ts): additive, as the task table. Until it
+  // holds a counting row for every large note, a rename reads every large note, as it always did.
+  await db.execute(NOTE_UNREAD_TABLE);
+  await db.execute(NOTE_UNREAD_GOES_WITH_ITS_FILE);
 
   // A note of the sync's own removal (`ownRemovalNotes.ts`) is bound to the
   // file's sync row: wherever the row goes — recorded, renamed away, dropped

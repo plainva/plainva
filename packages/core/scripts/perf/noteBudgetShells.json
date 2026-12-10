@@ -1,0 +1,705 @@
+{
+  "measured": "2026-11-25, branch feature/l14-note-memory against main 07d3ee30a (the note's budget off, its own paragraph and table budgets kept): main = the most units the shell's readers of main read under the heap, or the most main reads formatted where its paragraph budget reads the form as text before; branch = the most units the note's budget reads with no block as text; ratio = main / branch; 2026-11-30: the thresholds of the parser's block boundaries (L14, round six) — on the phone tablewiki and the new forms tablewiki10 and tablecols20 (main measured), on the desktop footdefs, mailthread and tablewiki (main as measured, the safe side at 1.13 kept), tablewiki10 and tablecols20 on their safe side at 1.13",
+  "shells": {
+    "phone": {
+      "heap": 128,
+      "parses": [
+        "index",
+        "tree"
+      ],
+      "factor": 1,
+      "measured": "2026-11-25: the index (parse, links and tags) and the note source (parse, headings and block ids) under 128 MB; the phone's read mode is its editor",
+      "forms": {
+        "prose": {
+          "main": 19774,
+          "branch": 7625,
+          "ratio": 2.59
+        },
+        "paras": {
+          "main": 13240,
+          "branch": 5433,
+          "ratio": 2.44
+        },
+        "emails": {
+          "main": 23633,
+          "branch": 10361,
+          "ratio": 2.28
+        },
+        "urls": {
+          "main": 9181,
+          "branch": 5870,
+          "ratio": 1.56
+        },
+        "items": {
+          "main": 8876,
+          "branch": 6080,
+          "ratio": 1.46
+        },
+        "linked": {
+          "main": 8253,
+          "branch": 4203,
+          "ratio": 1.96
+        },
+        "tasks": {
+          "main": 7784,
+          "branch": 5263,
+          "ratio": 1.48
+        },
+        "taskem": {
+          "main": 6287,
+          "branch": 3145,
+          "ratio": 2
+        },
+        "done": {
+          "main": 7194,
+          "branch": 3484,
+          "ratio": 2.06
+        },
+        "journal": {
+          "main": 6554,
+          "branch": 3171,
+          "ratio": 2.07
+        },
+        "quotes": {
+          "main": 26507,
+          "branch": 9875,
+          "ratio": 2.68
+        },
+        "callouts": {
+          "main": 5143,
+          "branch": 2792,
+          "ratio": 1.84
+        },
+        "xwords": {
+          "main": 161408,
+          "branch": 135286,
+          "ratio": 1.19
+        },
+        "nested": {
+          "main": 7939,
+          "branch": 4499,
+          "ratio": 1.76
+        },
+        "ordered": {
+          "main": 8431,
+          "branch": 6364,
+          "ratio": 1.32
+        },
+        "loose": {
+          "main": 8758,
+          "branch": 4600,
+          "ratio": 1.9
+        },
+        "quote3": {
+          "main": 20336,
+          "branch": 7993,
+          "ratio": 2.54
+        },
+        "headings": {
+          "main": 19398,
+          "branch": 13506,
+          "ratio": 1.44
+        },
+        "code": {
+          "main": 78694,
+          "branch": 65103,
+          "ratio": 1.21
+        },
+        "links": {
+          "main": 69787,
+          "branch": 58472,
+          "ratio": 1.19
+        },
+        "tagsl": {
+          "main": 50538,
+          "branch": 17903,
+          "ratio": 2.82
+        },
+        "sentences": {
+          "main": 10000,
+          "branch": 3538,
+          "ratio": 2.83
+        },
+        "footnotes": {
+          "main": 3653,
+          "branch": 2292,
+          "ratio": 1.59
+        },
+        "embeds": {
+          "main": 68916,
+          "branch": 57046,
+          "ratio": 1.21
+        },
+        "html": {
+          "main": 16705,
+          "branch": 11075,
+          "ratio": 1.51
+        },
+        "maths": {
+          "main": 18879,
+          "branch": 8063,
+          "ratio": 2.34
+        },
+        "emphasis": {
+          "main": 6991,
+          "branch": 3079,
+          "ratio": 2.27
+        },
+        "opens": {
+          "main": 2638,
+          "branch": 224,
+          "ratio": 11.78
+        },
+        "starred": {
+          "main": 1652,
+          "branch": 957,
+          "ratio": 1.73
+        },
+        "tables2": {
+          "main": 3216,
+          "branch": 2450,
+          "ratio": 1.31
+        },
+        "tables50": {
+          "main": 110,
+          "branch": 59,
+          "ratio": 1.86
+        },
+        "bigtables": {
+          "main": 4,
+          "branch": 2,
+          "ratio": 2
+        },
+        "manytables": {
+          "main": 74,
+          "branch": 37,
+          "ratio": 2
+        },
+        "rules": {
+          "main": 39466,
+          "branch": 18860,
+          "ratio": 2.09
+        },
+        "brackets": {
+          "main": 14000,
+          "branch": 9478,
+          "ratio": 1.48
+        },
+        "stars": {
+          "main": 39423,
+          "branch": 17852,
+          "ratio": 2.21
+        },
+        "images": {
+          "main": 4406,
+          "branch": 1922,
+          "ratio": 2.29
+        },
+        "ticks": {
+          "main": 2115,
+          "branch": 1516,
+          "ratio": 1.4
+        },
+        "entities": {
+          "main": 3596,
+          "branch": 2893,
+          "ratio": 1.24
+        },
+        "escapes": {
+          "main": 2009,
+          "branch": 910,
+          "ratio": 2.21
+        },
+        "angles": {
+          "main": 11767,
+          "branch": 4659,
+          "ratio": 2.53
+        },
+        "densetables": {
+          "main": 26,
+          "branch": 22,
+          "ratio": 1.18
+        },
+        "defs": {
+          "main": 9787,
+          "branch": 6665,
+          "ratio": 1.47
+        },
+        "footdefs": {
+          "main": 5953,
+          "branch": 5014,
+          "ratio": 1.19
+        },
+        "refsdefs": {
+          "main": 5742,
+          "branch": 4829,
+          "ratio": 1.19
+        },
+        "sharedrefs": {
+          "main": 7432,
+          "branch": 4905,
+          "ratio": 1.52
+        },
+        "outline": {
+          "main": 8356,
+          "branch": 3830,
+          "ratio": 2.18
+        },
+        "quotedepth": {
+          "main": 2789,
+          "branch": 1221,
+          "ratio": 2.28
+        },
+        "mailthread": {
+          "main": 15763,
+          "branch": 3441,
+          "ratio": 4.58
+        },
+        "shortlinks": {
+          "main": 4121,
+          "branch": 2791,
+          "ratio": 1.48
+        },
+        "refslinked": {
+          "main": 3427,
+          "branch": 1665,
+          "ratio": 2.06
+        },
+        "bracketparas": {
+          "main": 2968,
+          "branch": 2336,
+          "ratio": 1.27
+        },
+        "tablemd": {
+          "main": 26254,
+          "branch": 21270,
+          "ratio": 1.23
+        },
+        "tablewiki": {
+          "main": 62101,
+          "branch": 34425,
+          "ratio": 1.8
+        },
+        "tablewww": {
+          "main": 32901,
+          "branch": 21270,
+          "ratio": 1.55
+        },
+        "tablemail": {
+          "main": 33146,
+          "branch": 21429,
+          "ratio": 1.55
+        },
+        "tablewiki10": {
+          "main": 33610,
+          "branch": 17270,
+          "ratio": 1.95
+        },
+        "tablecols20": {
+          "main": 16512,
+          "branch": 9971,
+          "ratio": 1.66
+        }
+      }
+    },
+    "desktop": {
+      "heap": 512,
+      "parses": [
+        "index",
+        "tree",
+        "reader"
+      ],
+      "factor": 4,
+      "measured": "2026-11-25: the index, the note source and the reading view under 512 MB, the budget four times NOTE_BUDGET. The seven forms that may bind the factor measured exactly (main = the most units main's readers read under the heap); every other form on its safe side alone (lowerBound: main's readers read 1.13 times its threshold under the heap, which perf:notes -- --check measures on every run)",
+      "forms": {
+        "prose": {
+          "main": 34471,
+          "branch": 30505,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "paras": {
+          "main": 24562,
+          "branch": 21736,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "emails": {
+          "main": 46810,
+          "branch": 41424,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "urls": {
+          "main": 240610,
+          "branch": 212929,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "items": {
+          "main": 27481,
+          "branch": 24319,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "linked": {
+          "main": 39552,
+          "branch": 16812,
+          "ratio": 2.35
+        },
+        "tasks": {
+          "main": 23790,
+          "branch": 21053,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "taskem": {
+          "main": 14218,
+          "branch": 12582,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "done": {
+          "main": 15753,
+          "branch": 13940,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "journal": {
+          "main": 30972,
+          "branch": 12688,
+          "ratio": 2.44
+        },
+        "quotes": {
+          "main": 44630,
+          "branch": 39495,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "callouts": {
+          "main": 23953,
+          "branch": 11170,
+          "ratio": 2.14
+        },
+        "xwords": {
+          "main": 611595,
+          "branch": 541234,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "nested": {
+          "main": 20339,
+          "branch": 17999,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "ordered": {
+          "main": 28767,
+          "branch": 25457,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "loose": {
+          "main": 20794,
+          "branch": 18401,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "quote3": {
+          "main": 36125,
+          "branch": 31969,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "headings": {
+          "main": 61039,
+          "branch": 54016,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "code": {
+          "main": 293760,
+          "branch": 259964,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "links": {
+          "main": 263474,
+          "branch": 233162,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "tagsl": {
+          "main": 80933,
+          "branch": 71622,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "sentences": {
+          "main": 1465615,
+          "branch": 1297004,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "footnotes": {
+          "main": 10361,
+          "branch": 9169,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "embeds": {
+          "main": 257075,
+          "branch": 227500,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "html": {
+          "main": 70751,
+          "branch": 44292,
+          "ratio": 1.6
+        },
+        "maths": {
+          "main": 36443,
+          "branch": 32250,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "emphasis": {
+          "main": 13920,
+          "branch": 12318,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "opens": {
+          "main": 1015,
+          "branch": 898,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "starred": {
+          "main": 7431,
+          "branch": 3831,
+          "ratio": 1.94
+        },
+        "tables2": {
+          "main": 11077,
+          "branch": 9802,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "tables50": {
+          "main": 271,
+          "branch": 239,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "bigtables": {
+          "main": 19,
+          "branch": 10,
+          "ratio": 1.9
+        },
+        "manytables": {
+          "main": 171,
+          "branch": 151,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "rules": {
+          "main": 85257,
+          "branch": 75448,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "brackets": {
+          "main": 42849,
+          "branch": 37919,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "stars": {
+          "main": 80698,
+          "branch": 71414,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "images": {
+          "main": 8692,
+          "branch": 7692,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "ticks": {
+          "main": 9461,
+          "branch": 6064,
+          "ratio": 1.56
+        },
+        "entities": {
+          "main": 13079,
+          "branch": 11574,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "escapes": {
+          "main": 4115,
+          "branch": 3641,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "angles": {
+          "main": 21064,
+          "branch": 18640,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "densetables": {
+          "main": 100,
+          "branch": 88,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "defs": {
+          "main": 43316,
+          "branch": 26656,
+          "ratio": 1.63
+        },
+        "outline": {
+          "main": 37742,
+          "branch": 15324,
+          "ratio": 2.46
+        },
+        "footdefs": {
+          "main": 265879,
+          "branch": 20054,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "refsdefs": {
+          "main": 61272,
+          "branch": 54223,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "sharedrefs": {
+          "main": 64076,
+          "branch": 56704,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "quotedepth": {
+          "main": 5479,
+          "branch": 4848,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "mailthread": {
+          "main": 37011,
+          "branch": 32292,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "shortlinks": {
+          "main": 12775,
+          "branch": 11167,
+          "ratio": 1.14
+        },
+        "bracketparas": {
+          "main": 10758,
+          "branch": 9349,
+          "ratio": 1.15
+        },
+        "refslinked": {
+          "main": 7527,
+          "branch": 6661,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "tablemd": {
+          "main": 96125,
+          "branch": 85066,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "tablewiki": {
+          "main": 216224,
+          "branch": 137628,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "tablewww": {
+          "main": 96125,
+          "branch": 85066,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "tablemail": {
+          "main": 96846,
+          "branch": 85704,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "tablewiki10": {
+          "main": 78050,
+          "branch": 69070,
+          "ratio": 1.13,
+          "lowerBound": true
+        },
+        "tablecols20": {
+          "main": 45063,
+          "branch": 39878,
+          "ratio": 1.13,
+          "lowerBound": true
+        }
+      }
+    },
+    "editor": {
+      "heap": 128,
+      "parses": [
+        "editor"
+      ],
+      "factor": 1,
+      "measured": "2026-11-25: the editor's own parse of the whole note (CodeMirror with the app's syntax extensions, as both shells build it) under 128 MB; branch = the phone's threshold, for comparison — the note's budget does not change the editor's parse, so its limit is a named one",
+      "forms": {
+        "prose": {
+          "main": 181942,
+          "branch": 7625,
+          "ratio": 23.86
+        },
+        "paras": {
+          "main": 82149,
+          "branch": 5433,
+          "ratio": 15.12
+        },
+        "items": {
+          "main": 37926,
+          "branch": 4734,
+          "ratio": 8.01
+        },
+        "linked": {
+          "main": 31086,
+          "branch": 4192,
+          "ratio": 7.42
+        },
+        "tasks": {
+          "main": 30752,
+          "branch": 4223,
+          "ratio": 7.28
+        },
+        "quotes": {
+          "main": 269674,
+          "branch": 9875,
+          "ratio": 27.31
+        },
+        "tables50": {
+          "main": 7265,
+          "branch": 69,
+          "ratio": 105.29
+        },
+        "bigtables": {
+          "main": 290,
+          "branch": 2,
+          "ratio": 145
+        }
+      }
+    }
+  }
+}

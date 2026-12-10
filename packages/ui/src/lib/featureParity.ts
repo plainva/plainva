@@ -673,6 +673,38 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-10-29",
   },
   {
+    id: "note-read-formatted-up-to",
+    title: "How large a note may grow before its heaviest parts are shown as text",
+    area: "editor",
+    kind: "decision",
+    desktop: "yes",
+    mobile: "partial",
+    mobileReason:
+      "The phone reads a note formatted up to a budget calibrated on a heap of " +
+      "128 MB with its index and its note source (its read mode is its editor); " +
+      "the desktop's budget is four times that, calibrated on 512 MB with its " +
+      "reading view among its readers (noteBudgetShells.json). A phone's WebView " +
+      "ends the app's process for its memory without a word, a computer has the " +
+      "memory. Every phone shows the same parts of a note formatted, every " +
+      "desktop the same. A part shown as text is read for its facts in pieces " +
+      "on both shells, the whole note; a part too heavy for a piece and not cut " +
+      "(one paragraph, a list under one item), and the rest of a note behind a " +
+      "single line of megabytes, is not read for its links and " +
+      "tags - on the phone at a smaller size than on the desktop, since a " +
+      "piece's share is of each shell's budget (a single long paragraph from " +
+      "about 250 KB on the phone, 360 KB on the desktop, where the paragraph " +
+      "budget, alike on both, comes first; a list or a quote of one paragraph " +
+      "at a quarter of the desktop's size). Both say so over the note, and a " +
+      "rename on either counts every link-shaped target in such a part that " +
+      "its resolver leads to the renamed note, and says so; where a " +
+      "definition a part does not see may change its brackets, both read " +
+      "nothing there, by one rule (docs/engineering/Note_Budget_Readings.md). " +
+      "What is filed from a mail makes every picture from the web a link on " +
+      "both; in a part not read, every picture whose address is not one on " +
+      "the device.",
+    verified: "2026-11-30",
+  },
+  {
     id: "print-note",
     title: "Print a note or save it as PDF",
     area: "editor",
@@ -1280,9 +1312,9 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "the capture line embedded at the place of now (the phone opens its capture sheet from that place - its " +
       "keyboard needs the sheet); the word Today/Yesterday/Tomorrow over the date (the phone's app bar names " +
       "the day); \"New event\" in the head (the phone shows it under the stream on a day without an " +
-      "appointment, and its FAB); no row \"All tasks for today\", no fold \"Done (n)\" and no link \"Journal: " +
-      "all days\" (D draws none; the rail and the journal tab are one click away); a task's date is changed from " +
-      "its menu (the phone's chip is its touch target). Because the line stays in the stream while it " +
+      "appointment, and its FAB); no link \"Journal: all days\" (D draws none; the journal is one click away " +
+      "in the rail); a task's date is changed from its menu (on the phone a late task's \"since\" is its touch " +
+      "target, a task due on the day changes it from its sheet). Because the line stays in the stream while it " +
       "writes, an entry on its way stands as a waiting row before it (\"Saving...\") until it is written, " +
       "and the window, the app and a closing vault wait for it when they go - leaving asks only about " +
       "text in the field; " +
@@ -1291,23 +1323,9 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     mobile: "partial",
     mobileReason:
       "Mockup T1, chosen by the maintainer on 2026-12-07: the daily note on top, then the stream, then what " +
-      "has no time; the edited notes are chips whose hold sheet names folder and time. The rows under \"No " +
-      "set time\" are their own entry (today-phone-untimed-rows).",
-    verified: "2026-12-08",
-  },
-  {
-    id: "today-phone-untimed-rows",
-    title: "Today on the phone: the task rows under \"No set time\" after mockup T1",
-    area: "platform",
-    kind: "gap",
-    desktop: "yes",
-    mobile: "partial",
-    mobileReason:
-      "Under \"No set time\" the phone still draws its task rows of before (box, date chip, note chip, swipe) " +
-      "and the row \"All tasks for today\"; T1's plainer rows are decided (maintainer, 2026-12-08: \"Wie " +
-      "empfohlen\") and built as the follow-up today-phone-untimed-rows for 0.9.3 (plan \"Heute als " +
-      "Tagesstrom\", Umsetzungsplan 0.9.x, Folgestränge), keeping everything the rows can do today.",
-    verified: "2026-12-08",
+      "has no time, drawn as the desktop draws it (DayLine: box, title, \"since\" when late, which opens the " +
+      "date sheet on the phone); the edited notes are chips whose hold sheet names folder and time.",
+    verified: "2026-12-10",
   },
   {
     id: "today-task-row-planner-actions",

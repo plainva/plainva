@@ -93,7 +93,7 @@ async function start(page: Page, context: BrowserContext, sql: Bridge, files: Ar
   for (const [path] of files) if (path.endsWith(".md")) await expect.poll(() => indexed(sql, path), { timeout: 20_000 }).toBe(1);
 }
 
-const dueTitles = (page: Page) => page.getByTestId("today-task-row").locator(".pv-grouprow-title");
+const dueTitles = (page: Page) => page.getByTestId("today-task-row").locator(".pv-dayline-title > bdi");
 
 test("Today → Due: a checkbox from a note stands beside a database entry, what is late leads, and a tick writes the line", async ({ page, context }) => {
   test.setTimeout(120_000);
@@ -151,7 +151,7 @@ test("Today → Due without a task database: the checkboxes in notes are what is
     await page.locator(".m-tabbar .m-tab", { hasText: "Today" }).click();
     await expect(dueTitles(page)).toHaveText(["Rechnung bezahlen", "Drucker einrichten"], { timeout: 20_000 });
     // A tap on the row opens the note the checkbox lives in.
-    await page.getByTestId("today-task-row").filter({ hasText: "Drucker einrichten" }).locator(".pv-grouprow-title").click();
+    await page.getByTestId("today-task-row").filter({ hasText: "Drucker einrichten" }).locator(".pv-dayline-title > bdi").click();
     await expect(page.getByTestId("today-task-row")).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally {

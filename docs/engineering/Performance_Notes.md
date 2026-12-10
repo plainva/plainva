@@ -730,7 +730,7 @@ calibration measures the heap: besides the fixed shapes, `--calibrate --search <
 limits of n generated tables (words, numbers, every kind of literal, references with their
 definition, tags, formulas, highlights, entities, CJK, emoji, long words, CRLF, a byte order mark,
 in quotes, lists and callouts) and chooses the weights over all of them, and the performance
-workflow runs `--hunt` on every push: 200 generated tables of a seed drawn anew, each at the budget
+workflow runs `--hunt` daily on `main` and by hand (on every push until 2026-11-27): 200 generated tables of a seed drawn anew, each at the budget
 under 128 MB in every reading, at most 20 minutes; a table that does not pass names its seed and
 shape, and goes into the fixed shapes. `--check` also compares with the scan of `origin/main`
 (read through `git show`): every shape this scan reads as a table at more rows than main does must
@@ -934,8 +934,9 @@ nodes in `readerTableBudget.test.tsx`, not by heap. Not covered: what React and 
 beyond the page, a note embedded in a cell (`![[…]]` expands in the reading view), code blocks
 and Mermaid diagrams in cells, and the memory of a note of many tables (L14). The gauge tests
 against events and nodes catch shapes dense in structure; they do not see memory — the heap
-search does, in `--calibrate --search` and in the performance workflow's `--hunt`, which runs on
-every push and daily on `main`, never cancelled by a push. The hunt holds three more things of each
+search does, in `--calibrate --search` and in the performance workflow's `--hunt`, which runs
+daily on `main` and by hand, never cancelled by a push (on every push as well until 2026-11-27,
+twice up to 20 minutes each; the two gates run on every push). The hunt holds three more things of each
 drawn table (since 2026-11-16): every parse ends within 20 s; where the scan reads a table exactly,
 the parser reads one too (an item from 2 inside an item under a paragraph makes the header text
 of the paragraph, and the scan read it as a table, took its rows out of the paragraph's measure,
@@ -1012,63 +1013,568 @@ shows its lines as one paragraph of text with the pipes in it, no table, its quo
 it as it was — and no other block: its `=` and `-` are read as written as well, so that a row of
 `==` cannot underline the rows above it as a heading.
 
-**One note, many tables (open, 2026-11-13).** The memory of a parse is the note's, and the budget
-is the table's. Measured under the same criterion (each parse in its own process, 128 MB): one
-table at the budget passes, two do not; at half the budget three tables of a word and a link
-pass, at a tenth seventeen; of sixteen one-character cells per row, two at half, twelve at a
-tenth. What a parse holds at its peak adds up over the tables of a note — the tree it keeps is
-small, 7 to 10 MB a table at the budget, the peak about ten times that. The fixture's long table
-note (80 × 200 rows) does not pass, 22 of its 80 sections do; a list of 9 500 linked items without
-any table does not either. Before L13 the same was true with the lower rule: three tables of 2 500
-rows passed, four did not. Nothing bounds the memory of a whole note; that is a package of its
-own. Read as written, 12 000 such rows take 0.3 s and about 120 MB of resident memory at
-the peak.
+**One note, many tables — the note's budget (L14, 2026-11-16).** The memory of a parse is the
+note's: micromark holds the events of the whole note until its tree is built, so the peak adds up
+over its blocks. Measured on 2026-11-13: one table at the table budget passes under 128 MB, two do
+not; the fixture's long table note (80 × 200 rows) does not, nor does a list of 9 500 linked items
+without any table, nor — on main as well — a paragraph of 1.5 MB of `x x …` (GFM's table parser
+reads a long line as a header row, a piece for each stretch between blanks, 612 MB) or 4 MB of
+prose.
 
-A long paragraph is linear in its lines since the app patches micromark (`patches/micromark@4.0.3-r2.patch`,
-`Dependency_Updates.md`): its text initializer (`resolveAllText`, 4.0.3 as 4.0.2) merged adjacent `data`
-events with one `splice` each on the paragraph's whole event list, quadratic in the lines of one
-paragraph — it shows past some 20 000 lines: 40 000 table rows read as written took 19.6 s (93 % in that
-function), 50 000 rows 23 s in the reading view. The patch merges them in one pass, event for event the
-same (`micromark-text-patch.test.ts`). Measured 2026-12-03 on this machine (Node 24.17, micromark's
-`lib/` build with GFM and wiki links, a quiet paragraph of `a quiet line n with words`, the median of
-three; the original merge run as the test's oracle):
+Since L14 the scan weighs the whole note (`noteBudgetRanges` in `inlineParseBudget.ts`): each line
+of text by `noteLineCost` — a line, a list item it opens, its quote and list levels, its characters,
+the starts of its words, each run of inline syntax and, beyond that, by its kind (emphasis, code
+span, `<`, `&`), its links, its link literals and footnote references (a `$` is a character of inline syntax and
+nothing more) —, each block (the lines between two blank lines) and each heading once
+more. A table weighs what stays of it once it is resolved: each row a row's and each cell's weight
+of its own and its content as text weighs, the heaviest table's peak (a share of its table weight)
+once on top — two tables at the table budget run 128 MB out, 101 tables of 50 rows do not. Over
+`NOTE_BUDGET` (25 710 000, below) the heaviest blocks are read as text until the note is within it; headings only
+where nothing else is left, the properties block never. The choice depends on the text alone, so
+every device makes the same.
 
-| | before | after |
+A block read as text stands in all its characters, its line ends too (`boundMarkdownInRanges`): a
+line of stand-ins is events of its own — 60 000 lines of them filled 128 MB where ten lines of the
+same length passed in 28 MB —, and blocks with only blank lines between them are one range. The
+places in the text stay where they were; `restoreBoundedTree` gives every value its characters back
+from its place in the original, and every node its line and column. Every stretch read as written,
+a paragraph or a table over its own budget as well, stands in every character but its line ends
+since L14, blanks included: no syntax, no link literal, no word, no cell is left to read, and a
+replace by a pattern over 4 MB, which held 112 MB while it ran, is a repeated run of stand-ins.
+micromark 4.0.3 does not take the quadratic merge out of a long paragraph (below, *Named limits*); a comparison of
+3 707 notes (the fixture vault, the table corpus, every shape, 200 generated tables, hand-made
+emphasis forms, 2 310 notes of three local vaults) gave the same tree in the index parse, the
+note-source parse and the reading view under 4.0.2 and 4.0.3. `micromark-core-commonmark` stays at
+2.0.3: its 2.0.4 changes emphasis next to punctuation.
+
+**The calibration per shell (2026-11-25).** A shell's budget is calibrated on its own readers under its
+own heap (`perf:notes -- --calibrate --shell <name>`, `noteBudgetShells.json`): the phone reads a note
+with the index (the parse, and the reading of its links and tags) and the note source (the parse, its
+headings and block ids) under 128 MB — its read mode is its editor —, the desktop with those and the
+reading view under 512 MB (a named assumption for a computer of 8 GB with several windows; no
+platform limit). For each of 56 forms `main`'s limit is the most units its readers read with the
+note's budget off under the heap — or, where `main`'s own paragraph budget reads the form as text
+before that, the most it reads formatted (one paragraph of sentences) —, against the most the note's
+budget reads with no block as text, its threshold. The safe side is the hard condition: every
+form keeps `main`'s limit at 1.13 times its threshold or more (`main`'s limit is known to some 5 to
+8 %: V8 close to its heap's end varies). The weights are those of 2026-11-19 with the definitions' and the references' of 2026-11-26
+and the links' and the items' of 2026-11-27 (below); on the phone's readers they keep 1.18 to 2.82. `perf:notes -- --check --shell <name>` reads each form at its threshold and
+three and ten times over it under the shell's heap and holds its ratio; the performance workflow
+runs it for both shells.
+
+The early side does not come lower with countable parts, and weighing by what the parser makes of
+a note (L14b, "weight by nodes") is dropped for three reasons, each measured
+(`scripts/perf/note-budget-fit.ts`, its results in `noteBudgetFit.json` beside it, 2026-11-26):
+
+- *Events and nodes do not follow the memory.* At `main`'s limits on the phone — the same 128 MB for
+  every form — the parse makes 44 (one line of words, which the inline budget reads as one line of
+  stand-ins) to 498 264 (paragraphs of `\*`) micromark events, and its tree holds 5 to 141 803
+  nodes (`--counts`). A weight by either would spread the forms wider, not narrower.
+- *No weighting of the counted parts comes much lower.* A linear program over the parts the scan
+  counts (`--lp`: lp_solve over `noteBudgetFit.lp`; every form at 1.13 budgets or more at `main`'s
+  limit, the largest ratio made as small as weights can make it) finds 2.21; the weights in use give
+  1.18 to 2.82. The fitted weights are not taken: they hold the pure forms they are fitted on and
+  weigh the parts of a mixed note too light — the parse of the footnote form, its paragraphs read as
+  text and its definitions left formatted, ran out of 128 MB at 1.4 times its threshold, where the
+  weights of 2026-11-19 hold it at ten times.
+- *An early decision costs formatting only.* Since a block read as text is read for its facts in
+  pieces, a note read as text earlier than needed keeps its links, tags, tasks, headings and its
+  rename; it loses its formatting in that block, until the note is split.
+
+So the spread stays as measured: on the phone the form read as text earliest against `main`'s limit,
+lines of two tags, is text from 17 903 lines (211 KB of note), where `main` reads 50 538 lines
+(2.82 times); the latest, tables of 50 rows of sixteen cells, from 22 tables (41 KB), where `main`
+reads 26 (1.18 times). Over all forms the phone's thresholds lie between 41 KB (tables of 50 rows
+of sixteen cells) and 2.4 MB (paragraphs of eighty `*`).
+
+On the phone (index and note source, 128 MB; `NOTE_BUDGET`, 25 710 000):
+
+| Form | `main` on the phone up to | Formatted up to | Ratio |
+|---|---:|---:|---:|
+| tables of 50 rows of sixteen cells | 26 | 22 | 1.18 |
+| lines of links run together | 69 787 | 58 472 | 1.19 |
+| one line of `x x …` (words) | 161 408 | 135 286 | 1.19 |
+| references `[x][d]` with their link definitions | 5 742 | 4 829 | 1.19 |
+| footnote definitions | 5 953 | 5 014 | 1.19 |
+| lines of fenced code | 78 694 | 65 103 | 1.21 |
+| lines of embeds run together | 68 916 | 57 046 | 1.21 |
+| one table of rows with three Markdown links | 26 254 | 21 270 | 1.23 |
+| paragraphs of `&amp;` × 16 | 3 596 | 2 893 | 1.24 |
+| paragraphs full of brackets beside a footnote | 2 968 | 2 336 | 1.27 |
+| one table of rows with three wiki links | 62 101 | 47 887 | 1.30 |
+| tables of two rows between blank lines | 3 216 | 2 450 | 1.31 |
+| ordered items | 8 431 | 6 364 | 1.32 |
+| paragraphs of `` `a `` × 40 | 2 115 | 1 516 | 1.40 |
+| headings | 19 398 | 13 506 | 1.44 |
+| list items `- item n` | 8 876 | 6 080 | 1.46 |
+| link definitions | 9 787 | 6 665 | 1.47 |
+| paragraphs of eighty `]` | 14 000 | 9 478 | 1.48 |
+| short paragraphs with a link, a picture and a wiki link | 4 121 | 2 791 | 1.48 |
+| tasks `- [ ] task n due` | 7 784 | 5 263 | 1.48 |
+| lines of inline HTML | 16 705 | 11 075 | 1.51 |
+| references `[d]` with their link definitions | 7 432 | 4 905 | 1.52 |
+| one table of rows with three mail addresses | 33 146 | 21 429 | 1.55 |
+| one table of rows with three `www.` addresses | 32 901 | 21 270 | 1.55 |
+| lines of a Markdown link and a URL | 9 181 | 5 870 | 1.56 |
+| footnote references and definitions | 3 653 | 2 292 | 1.59 |
+| paragraphs of `*a` × 40 | 1 652 | 957 | 1.73 |
+| nested items | 7 939 | 4 499 | 1.76 |
+| callouts of two lines with a link | 5 143 | 2 792 | 1.84 |
+| tables of 50 rows of three cells | 110 | 59 | 1.86 |
+| items between blank lines | 8 758 | 4 600 | 1.90 |
+| list items with a wiki link | 8 253 | 4 203 | 1.96 |
+| the performance script's note of tables of 50 rows | 74 | 37 | 2.00 |
+| tables of 1 200 rows | 4 | 2 | 2.00 |
+| tasks with a wiki link and emphasis | 6 287 | 3 145 | 2.00 |
+| done items with a link and a date | 7 194 | 3 484 | 2.06 |
+| references `[t][l](x.md)` with their definitions | 3 427 | 1 665 | 2.06 |
+| journal lines `- 10:00 …` with a link and a tag | 6 554 | 3 171 | 2.07 |
+| thematic breaks between blank lines | 39 466 | 18 860 | 2.09 |
+| a list under one item (an outline) | 8 356 | 3 830 | 2.18 |
+| paragraphs of `\*` × 40 | 2 009 | 910 | 2.21 |
+| paragraphs of eighty `*` (thematic breaks) | 39 423 | 17 852 | 2.21 |
+| lines of emphasis, strike-through and code | 6 991 | 3 079 | 2.27 |
+| a quote of one paragraph whose depth changes every line | 2 789 | 1 221 | 2.28 |
+| lines of a mail address and a `www.` | 23 633 | 10 361 | 2.28 |
+| paragraphs of `![` × 40 | 4 406 | 1 922 | 2.29 |
+| lines of two formulas | 18 879 | 8 063 | 2.34 |
+| short paragraphs between blank lines | 13 240 | 5 433 | 2.44 |
+| paragraphs of `<a` × 40 | 11 767 | 4 659 | 2.53 |
+| lines three quotes deep | 20 336 | 7 993 | 2.54 |
+| prose, lines of twelve words | 19 774 | 7 625 | 2.59 |
+| quote lines | 26 507 | 9 875 | 2.68 |
+| lines of two tags | 50 538 | 17 903 | 2.82 |
+| sentences run together in one paragraph | 10 000 | 3 538 | 2.83 |
+| a mail thread as one quote, eight depths of fifty lines | 15 763 | 3 441 | 4.58 |
+| paragraphs of eighty `[` | 2 638 | 224 | 11.78 |
+
+On the desktop (index, note source and reading view, 512 MB; `DESKTOP_NOTE_BUDGET`, four times
+`NOTE_BUDGET`): the nine forms the reading view could bind and two of definitions and outlines, measured exactly — under 512 MB
+`main` reads 4.6 (short paragraphs with links) to 9.8 (an outline) times the phone's threshold of them, so four
+times the budget keeps every one at 1.14 or more:
+
+| Form | `main` on the desktop up to | Formatted up to | Ratio |
+|---|---:|---:|---:|
+| short paragraphs with a link, a picture and a wiki link | 12 775 | 11 167 | 1.14 |
+| paragraphs full of brackets beside a footnote | 10 758 | 9 349 | 1.15 |
+| paragraphs of `` `a `` × 40 | 9 461 | 6 064 | 1.56 |
+| lines of inline HTML | 70 751 | 44 292 | 1.60 |
+| link definitions | 43 316 | 26 656 | 1.63 |
+| tables of 1 200 rows | 19 | 10 | 1.90 |
+| paragraphs of `*a` × 40 | 7 431 | 3 831 | 1.94 |
+| callouts of two lines with a link | 23 953 | 11 170 | 2.14 |
+| list items with a wiki link | 39 552 | 16 812 | 2.35 |
+| journal lines `- 10:00 …` with a link and a tag | 30 972 | 12 688 | 2.44 |
+| a list under one item (an outline) | 37 742 | 15 324 | 2.46 |
+
+The other 45 forms are measured on their safe side alone: `main`'s readers read 1.13 times their
+threshold at four times the budget under 512 MB, and `perf:notes -- --check --shell desktop` reads
+them there in three runs whenever the performance workflow runs for a change to what the note's
+budget reads, and on its schedule. A search for their exact limits under 512 MB is out of reach: one
+paragraph of 100 000 lines takes micromark minutes a parse (below, *Named limits*).
+
+**Definitions and references (2026-11-26).** micromark keeps about forty events of a definition
+until the end of the parse (10 000 link definitions, 0.18 MB of note, held 99 MB), where a line of
+prose of the same length holds a handful: a line that begins with a definition weighs 2 330 beyond
+its characters (`NOTE_DEFINITION_WEIGHT`, from the forms `defs` and `footdefs`). A reference —
+`[text][label]`, `[label][]`, `[label]` by their brackets, and a footnote's `[^label]` — weighs 888
+(`NOTE_REFERENCE_WEIGHT`; 1 300 between the third and the fourth review of L14, which the edge did not
+need: 24 forms of references read under 128 MB at the larger edge 888 gives): resolved, it holds what a link holds (`main` reads 9 787 definitions
+alone under 128 MB, 5 742 beside a reference each). No reading is given a definition it does not
+see (2026-11-27): where a definition outside a part may change what its brackets are, those places
+of the part are not read (`definitionReach.ts`, `Note_Budget_Readings.md`, "What a definition
+reaches"), so no given line is weighed and none is held. (Until then the note's tree and every piece
+were given the definitions they referred to, as lines of their own, and the budget weighed those
+lines; three reviews in a row found readings that still missed one, and four notes of the hunt ran
+the phone's index out of 128 MB on the lines given.) The forms of definitions and references are
+calibrated and checked with the rest (`refsdefs` with `[x][d]`, `sharedrefs` with `[d]`); on the
+desktop `main` reads 1.13 times the threshold of footnote definitions, of references and their
+definitions under 512 MB (their safe side).
+
+**The weight is an upper bound (2026-11-27).** What the note's budget reads formatted must parse under
+the heap: the weight of every part is at least what the parser holds for it, read without the
+definitions it does not see. Three forms broke it (the third review of L14): short paragraphs each
+with a link, a picture and a wiki link (a blog export, minutes) held some 31 KB each on `main`, a plain
+paragraph 10 KB, and 4 400 of them (0.42 MB) ran the phone's index out of 128 MB, which the budget read
+formatted up to 4 549; paragraphs full of brackets beside a footnote likewise; and references with a
+destination, `[t][l](x.md)`, whose definitions are read as text, read as text and a link each. A link,
+a picture and a wiki link weigh 1 400 now (`NOTE_LINK_WEIGHT`, 214 before); the
+desktop's reading view binds it, which reads 12 775 of the short paragraphs under 512 MB. So forms
+with links are read as text earlier: lines of a Markdown link and a URL from 5 870 lines on the phone
+(8 051 before), callouts from 2 792 (3 205). A list item weighs 2 200 now (`NOTE_ITEM_WEIGHT`, 3 402
+before): with the heavier link it held list items with a wiki link at 3 512 lines, where `main` reads
+8 253, and lists without links far earlier than their parse needs; list items with a wiki link are read
+formatted up to 4 203 lines (4 192 before), journal lines up to 3 171 (3 165), tasks up to 5 263 (4 223),
+list items up to 6 080 (4 734), each at 1.13 times or more under `main`'s limit; the tables above hold
+the rest. The forms `shortlinks`, `bracketparas` and
+`refslinked` are calibrated and checked with the rest, and the edge search (`perf:notes -- --edge`,
+daily in the performance workflow) draws notes of two to six building blocks of every kind
+(`scripts/perf/noteBlocks.ts` and the forms), takes the most units the budget reads as they are, and
+reads them with every reader of the shell and a rename under its heap: a note that runs out of memory
+there names a part the budget weighs lighter than its parse.
+
+**Tables read row by row (2026-11-27).** A table over the table budget is read row by row, each row
+alone under its header (`readRowLinks`), and what each row's reading finds is held to the note's end.
+Weighed as its text alone, a table of rows with three Markdown links was read so up to 56 000 rows on
+the phone, and its index ran out of 128 MB from about 27 000 (as on `main`, which ran out as well; the
+fourth review of L14). A Markdown link, an address or a mail address in such a row weighs 250 beyond
+the row (`NOTE_ROW_FACT_WEIGHT`), a wiki link 100 (`NOTE_ROW_WIKI_WEIGHT`). Calibrated with the forms
+`tablemd`, `tablewiki`, `tablewww` and `tablemail` (one table, three of each in a row): on the phone read
+so up to 21 270, 34 425, 21 270 and 21 429 rows, where `main` reads 26 254, 62 101, 32 901 and 33 146
+(1.23, 1.80, 1.55, 1.55); a larger table is a part not read (the warning strip). A wiki link weighed 30 until
+2026-11-30, fitted to three a row; at that weight a table of ten a row (`tablewiki10`) and one of twenty
+columns of one each (`tablecols20`) ran the phone's index and a rename out of 128 MB at the edge (fifth
+review of L14), and `tablewiki`'s index took 22 s there. At 100 the three forms are read at the edge
+and at three times it by the index, the note source and a rename under 128 MB, and by those and the
+reading view under 512 MB on the desktop; on the phone `main` reads `tablewiki10` up to 33 610 rows and
+`tablecols20` up to 16 512, the budget formatted up to 17 270 and 9 971. A rename of a note that
+rewrites a million links (`tablewiki10` at three times its edge, before the new weight) ran out of
+128 MB as text as well: what a rename holds grows with the links it rewrites, whatever is read as text.
+The edge search draws the tables as well.
+
+**The parser's blocks (2026-11-30).** Until round five of the review of L14 a scan of lines rebuilt
+what the parser decides about blocks — fences, HTML, containers, lazy lines — and where it could not
+know, it held the rest of the note together; behind a fence in a quote it read code as Markdown, and a
+comment in an item made the rest of a note one part not read. The budget now takes its blocks from the
+parser's own block stage (`blockStage.ts`): micromark's document and flow tokenizers without the inline
+stage, run in windows of at most `BLOCK_STAGE_COST` (32 MB of what the stage holds on the phone, four
+times that on the desktop). A window ends at a line nothing open crosses, or behind a replay of what is
+open there — a table's head and delimiter row, a fence's or an HTML block's opening line, a paragraph's
+first line and the line before, the list items and footnotes around — and the parser's reading of the
+replay must agree with the window before it is used. A line of thousands of words
+has the blanks behind its start read as `x` by the stage (the table parser makes a token of every word
+while it asks whether a line is a header row: a line of 232 KB of words between paragraphs, found by the
+hunt, ran the phone's stage out of 128 MB); its markers, its start, its pipes and its trailing blanks are
+kept, and a line of rule characters alone or one that begins with `<` is not touched. Where no window
+holds a line — a line of megabytes without a blank — the rest of the note is one part read as written.
+The stage runs only where some budget may read part of the note as text (`mayReachABudget`): in the test
+vaults 42 of 1 268 and 25 of 1 021 notes, each because it holds a line that may be a table's delimiter
+row. `block-stage.test.ts` holds the windows to the note read in one; the performance workflow searches
+on with a new seed on every push (five minutes) and daily (twenty).
+
+**The comparison with `main` at its threshold (2026-11-29).** `--check` also asks that the app's reader
+needs no more heap at a form's threshold than `main`'s; on the runner it failed once for `bigtables` (the
+note source) and `maths` (the index). The least heap, found five times each in steps of 2 MB on this
+machine: `maths` index `main` 63 65 65 63 63 MB, branch 65 61 63 65 63; note source 63 67 61 63 63 /
+61 61 63 63 63; `bigtables` note source 67 65 67 67 67 / 67 67 67 65 67; index 67 67 67 67 65 / 67 70 65
+67 65. Both need the same, within the few megabytes V8 varies by close to its heap's end; the check reads
+the app's way five times at `main`'s least and passes if one of them reads it.
+
+**Time (2026-11-27).** What the budget reads formatted parses under the heap and in a time that is a
+small multiple of `main`'s for the same note, where `main` reads it at all: the bound is three times.
+A table read row by row asked, for every row, whether the note holds a definition outside it, and a
+remembered answer of one entry let every row search the whole note again: 30 000 rows of wiki links
+took 40 s where `main` took 4.4 s. Two entries (`definitionMarks`) read them in 4.7 s, 8.4 s under
+128 MB; `definition-marks-cost.test.ts` counts the searches of the whole note (one, not one a row or a
+piece). Over the bound, and named as a limit: a form whose parse takes minutes on `main` itself — 18 543
+short callouts (0.66 MB) at the desktop's edge take 57 s to index (`main` 59 s), the reading view up to
+three minutes. The budget bounds what a parse holds, not micromark's own time for such a form; it is
+read as on `main`. Two notes the hunt drew on the desktop (fourth review of L14), measured here on
+`main` (`e008c1467`) and on the branch under the same heap of 4 GB, no cap of the shell's:
+
+| Note | Size | Index, `main` / branch | Note source, `main` / branch |
+|---|---:|---:|---:|
+| `mix:716212:6` (13 217 short callouts among 59 parts) | 1.66 MB | 45.5 s / 21.4 s | 37.7 s / 21.0 s |
+| `mix:716212:2` (brackets, angles, journal lines, tables and more) | 9.84 MB | over 470 s / 258 s | over 470 s / 255 s |
+
+Under 512 MB `main` reads neither: its index runs out of memory. A named limit, as the callouts:
+micromark grows faster than the note for these forms, and the branch reads them in less time than
+`main`. What the user sees meanwhile: the desktop indexes in its window's own thread
+(`VaultIndexer`, created in `VaultContext.tsx`), and a note's parse is one synchronous call — for those
+seconds or minutes the window does not answer, on `main` as well. The hunt (`perf:notes -- --hunt`)
+holds a note it finds slow to this rule: it reads the note again, the branch's way and `main`'s way
+under 4 GB, a quarter of an hour each, and passes it where the branch takes at most three times
+`main`'s time or `main` does not finish. A note the hunt or the edge search fails is named, with its
+seed, in the run's summary on GitHub.
+
+**Quotes whose depth changes (2026-11-27).** A paragraph over the inline budget is read as written,
+and keeps the quote and list markers of its lines: the parser opens their quotes and items on every
+line as anywhere else. Its lines weigh their markers in the note's budget as well (`markerCost`);
+before, they weighed their characters alone, and a quote of one paragraph whose depth changes from
+line to line weighed less the longer it grew — 10 000 lines of depth 1 to 60 weighed 200 M and were
+read as text, 20 000 lines 9.7 M, read formatted, and the phone's index ran out of 128 MB (as on
+`main`, which has no note budget). The forms `quotedepth` (a new depth every line) and `mailthread`
+(eight levels of fifty lines, as long mail threads are pasted) are calibrated and checked with the
+rest, and the hunt draws from them (`mix:<seed>:<k>`).
+
+The editor's own parse is the whole note, whatever the budget (CodeMirror with the app's syntax
+extensions, as both shells build it): measured as a named limit under 128 MB, it reads five to a
+hundred times the phone's threshold.
+
+| Form | The editor under 128 MB up to | The phone's threshold |
 |---|---:|---:|
-| a quiet paragraph of 10 000 lines | 306 ms | 159 ms |
-| the same, 20 000 lines | 806 ms | 318 ms |
-| the same, 40 000 lines | 13 557 ms | 660 ms |
-| merge of 100 000 runs of data events | 8 506 ms | 91 ms |
+| tasks `- [ ] task n due` | 30 752 | 5 263 |
+| list items with a wiki link | 31 086 | 4 203 |
+| list items `- item n` | 37 926 | 6 080 |
+| short paragraphs between blank lines | 82 149 | 5 433 |
+| prose, lines of twelve words | 181 942 | 7 625 |
+| quote lines | 269 674 | 9 875 |
+| tables of 50 rows of three cells | 7 265 | 69 |
+| tables of 1 200 rows | 290 | 2 |
 
-The same patch takes two more quadratic costs out of micromark's document initializer
-(`lib/initialize/document.js`, `Dependency_Updates.md`): where a line closes containers, 4.0.3 moved
-their exits back with an `EditMap` that copied the document's whole event list each time, and for
-every lazy line it searched the flow's events back to the paragraph's start. The patch moves the exits
-in place and looks first where the last lazy line's open token was; every event comes out the same
-(`micromark-text-patch.test.ts`, against the original kept as `document.original.js`). Measured
-2026-12-07 on this machine (Node 24.17, `lib/`, the median of five runs, each in a process of its own;
-the most resident memory of that process):
+At three and ten times their thresholds every form is read under the shell's heap as the app reads
+it, at most 10 MB of note; a note whose text alone, read as one line of stand-ins, outgrows the heap
+— far beyond 10 MB — is not bounded by this; the editor loads such a file as it did before.
 
-| form | extensions | before | after |
-|---|---|---:|---:|
-| 8 000 callouts (`> [!note] Title n` and one line) | GFM | 10 528 ms, 549 MB | 625 ms, 404 MB |
-| 2 000 callouts, the same | GFM | 703 ms, 261 MB | 204 ms, 211 MB |
-| a list of 10 000 items, nested up to six levels | GFM | 2 278 ms, 399 MB | 384 ms, 320 MB |
-| a quote, then 40 000 lazy lines of one paragraph | GFM | 23 098 ms, 337 MB | 527 ms, 302 MB |
-| a journal of 2 000 days (headings, timed items, tasks, a callout every third day) | GFM | 3 530 ms, 431 MB | 528 ms, 359 MB |
-| a flat list of 20 000 items | GFM | 583 ms, 474 MB | 583 ms, 474 MB |
-| a quote of 20 000 lines | GFM | 394 ms, 312 MB | 395 ms, 319 MB |
-| a pasted mail thread, 85 messages (46 KB, some 190 lazy lines) | GFM | 61.5 ms, 87 MB | 63.6 ms, 88 MB |
+The scan weighs every line of a note longer than 5 000 characters, one look into a table of
+character kinds a character (`noteLineCost`). Measured on 2026-11-25 for every form at 4 to 7 MB:
+19 to 241 ms, at most 2.5 times `main`'s scan of the same note and at most twice the same scan
+without the note's budget plus 30 ms; `perf:notes -- --check` holds the second. Its memory is a
+weight and a kind a line beside the lines `main`'s scan holds as well, and a note is scanned once
+for its parse and the reading of its facts (`readAsTextParts` keeps the last note's result). It
+runs where a note is parsed: at open, at each index pass, and in the editor once the typing
+pauses (`readAsText.ts`, 400 ms), never at each key.
 
-Generated ordinary notes of 1 to 200 KB (frontmatter, headings, lists, tasks, quotes, code, tables,
-footnotes; 30 a size, the app's extensions) take as long or less: the median per size is 0.79 to 1.00
-of before. What stays as costly as before lies in other code of micromark: one line of 100 000 `>`
-(30 s), 3 000 lines each quoting a level deeper (31 s, 7.7 GB), a quote of 20 000 setext headings
-ended by a lazy line (55 s), a list nested 3 000 levels deep (over two minutes); no note we know has
-such a form.
+In the editor the scan runs in a worker of its own (`readAsTextScan.ts`, `readAsTextWorker.ts`), the
+scan of the opened note included; until its first stretches arrive the note has none and is drawn as
+`main` draws it, and edits made while a scan runs move its stretches. Before (review of L14, rounds
+eight and nine) the editor scanned on its own thread: with the phone's budget a journal of 300 KB held
+it for 2.1 s at every pause and 1.8 s at open in Chromium at a quarter of the speed (0.55 s in WebKit
+at full speed), where `main` has no such scan. Where no worker can be had, or the worker fails to load
+or answers with an error, the scan runs on the editor's thread as before (the newest asked, once). Both shells build the worker with a package's `worker`
+export where it has one (`scripts/vite/workerConditions.mjs`): Vite resolves a worker's imports with
+the client's conditions, `decode-named-character-reference` came as its build for the document, and the
+worker failed as it loaded, so that every scan had fallen back without a word
+(`workerBundles.test.ts` builds it as each shell does and runs it on a thread without a document;
+each shell's production bundle is run in its browser, `e2e-prod/read-as-text-worker.spec.ts`).
+Since round nine of the review the worker starts only for a note the budget may reach
+(`mayReachABudget`: a linear look at the note, which the scan does first anyway) — a worker of its
+own and a copy of the text at every scan cost a 5 MB note in Node some 360 MB at their peak against
+some 140 MB on the editor's thread (the review's measure). A worker that does not answer within 30 s
+(or ten times its slowest answer) is stopped, and the next scan starts another with twice the deadline.
+The editor's thread never scans what the worker did not finish in time: those are the notes a scan
+takes longest, and on the phone it held the thread until the system said the app does not respond
+(review of L14, round ten, F-2). The scan missed keeps the stretches read as text so far and reports
+the whole note as not read for its links, until a scan answers; a scan that waited behind it goes to
+the new worker. Once a worker of an editor missed a deadline, that editor's thread scans nothing on any
+way: a scan with no worker to be had, or one whose new worker fails, gives the same answer, and the next
+scan asks for a worker again. The diagnostics say either once a session, without the note's text.
 
-Lists are in the same class as tables for memory (20 000 list items with a link: 409 MB at the peak),
-with no budget of their own.
+**What a part read as text keeps (2026-11-25).** In both shells a notice over the note says that
+part of it is read as text (`ReadAsTextNotice`), with its ⓘ and the way to its place; the reading
+view and the live preview show the source there (no table widget, no formatting, no link or tag
+pill). The facts of a block read as text are read by the parser itself, in pieces
+(`readAsTextParts`, `forEachReadPiece`): the block is cut where the note itself begins a block —
+behind a blank line at the start of a line, at a heading and behind it, never at a line that is only
+a block id, which names the block in front of it, a heading too (review of L14, round nine: begun
+there, the id named nothing: some 1 700 findings in 30 000 judged notes); an indented block, and one
+behind a line that may be indented code (micromark holds indented code open across a blank line,
+and reads the next line as interrupting it: `2.` opens no list there, `[a]: b` is no definition),
+stays with the block before it, in the note's budget as in its pieces — and, where a unit is
+heavier than half the budget (`PIECE_SHARE`), at the items of its outermost list, outside fenced
+code and HTML at the list's level. Units and items follow each other into pieces up to a fiftieth
+of the budget: the tree of a list is built in a pass per list that grows faster than the list
+(`prepareList`; 50 000 linked items took 7.4 s in pieces of half the budget and 3.4 s in pieces of
+a fiftieth, with a third of the heap). Each piece is parsed alone behind a blank line (no properties
+block opens there; in a note that begins with a `---` nothing closes, behind a `---` of its own, so
+that the parser reads it in the mode it reads that note in; a piece that begins with that `---`
+holds it) as it is written, given nothing of the rest of the note — where the note holds a
+definition outside it, the places of the piece a definition may change are not read
+(`definitionReach.ts`) —, its places moved onto the note, its facts kept — the index's links and
+tags, a rename's links, headings and block ids, "copy link to line" — and its tree let go before the
+next. The note's tree and the reading view read their text as it is as well: no reading inserts a
+line, takes a node out again or moves a place back (2026-11-27).
+
+The hunt of 2026-11-26 found four notes of 0.9 to 9.3 MB that ran the phone's index out of 128 MB,
+each on the definitions a piece was given behind it; nothing is given now, and the four are read
+under 128 MB (`note-budget-found.test.ts`).
+
+Every block read as text is read in pieces, the whole note: there is no cap (2026-11-26). A cap of
+four budgets left half the links of 1 MB of mixed blocks unread on the phone, and saved no time
+against the parse it replaces. Read in pieces a note takes linear time, where `main`'s parse of the
+same note grows faster than it (this machine, the index's reading, 2026-11-26):
+
+| Note | `main` (note budget off) | In pieces |
+|---|---:|---:|
+| list items with links, 1 MB | 11.0 s, 635 MB | 4.7 s, 84 MB |
+| list items with links, 4 MB | 190 s, 1.8 GB | 5.3 s, 113 MB |
+| mixed blocks (tables, tasks, footnotes, callouts), 1 MB | 38.7 s, 1.1 GB | 7.2 s, 186 MB |
+| mixed blocks, 4 MB | out of 6 GB | 22.4 s, 208 MB |
+| prose with links, 1 MB | 1.2 s | 1.1 s |
+| prose with links, 4 MB | 7.2 s, 1.0 GB | 3.9 s, 187 MB |
+
+A phone is three to five times slower than this machine: a note of 4 MB of mixed blocks takes the
+phone's index a minute or more, where `main` ends the app. 100 000 linked items: every link under
+128 MB.
+`note-budget-pieces.test.ts` reads 50 constructs (the forms of the review of the link search among
+them) and 300 random notes, every block read as text and every cut a piece of its own, against the
+same notes read whole: the same index, rename and note source. Under the budget nothing changes:
+2 610 notes (2 310 of three local vaults, 300 generated) give the same tree, index, rename and note
+source as `main` (2026-11-25).
+
+What is read as text and not read for its facts is named (`ReadAsTextParts.unread`): a paragraph
+over the inline budget, as on `main` (5 478 characters at the least, `SMALLEST_UNREAD_CHARS`), and a
+unit of a block read as text heavier than a piece may weigh that cannot be cut — one paragraph, a
+quote of one paragraph, a list under one item (behind an unclosed `---` no list is cut, there is
+none). It gives no link to the index or a rename. A paragraph over the inline budget gives its tags
+from the tree that holds its text, as on `main` and as the note read whole does; a block not read
+gives none: the tag rule over its characters read `#include` in a fence as a tag the note read whole
+does not have — no tag rather than a wrong one.
+Its tasks come from the line scan (`taskScan.ts`), which reads no tree. The notice then says that its
+links are not read and goes there — by the index's decision, from the text alone, not by the blocks
+the editor holds while it is typed in. A rename counts each link-shaped target in such a stretch that
+its resolver leads to a renamed note with the links it could not rewrite (`unreadLinksTo`) and
+rewrites nothing in it; since the backlinks hold no link of it, a rename also reads every note large
+enough to hold such a part (`notesThatMayNameUnread`, no search: `Note_Budget_Readings.md`). What the notices say
+of such a part is held claim by claim, through the index as the app builds it, with the budget of
+each shell (`note-budget-claims.test.ts`): search finds it, its tasks are found, its links are
+missing from the backlinks and the graph, a paragraph's tags are found and a block's are not, and a
+rename leaves its links and says so; split into smaller notes it is read again — a paragraph or a quote also with blank lines, a
+list under one item also with its items a level up. `Note_Budget_Readings.md` (table B) has it by
+reason.
+
+**Where a note loses links, against `main` (2026-11-26).** For each form, the size from which a
+part is not read (its links missing from the index) against the size from which `main` loses them —
+by its paragraph budget, or because the index ends out of memory and the note keeps no link at all.
+On the phone (128 MB):
+
+| Form | Not read from | `main` loses them from | Ratio |
+|---|---:|---:|---:|
+| sentences run together in one paragraph | 4 288 (319 KB) | 10 000 (748 KB), out of memory | 2.33 |
+| lines of a mail address and a `www.` | 10 368 (341 KB) | 23 633 (805 KB), out of memory | 2.28 |
+| a list under one item (an outline) | 3 840 (106 KB) | 8 356, out of memory | 2.18 |
+| lines of a Markdown link and a URL | 8 064 (570 KB) | 9 181 (650 KB), out of memory | 1.14 |
+| a quote of one paragraph | 9 472 (282 KB) | 10 112 (301 KB), paragraph budget | 1.07 |
+| a quote of one paragraph whose depth changes every line | 1 234 (0.09 MB) | 2 789, out of memory | 2.26 |
+| a mail thread as one quote, eight depths of fifty lines | 3 452 (0.24 MB) | 15 763, out of memory | 4.57 |
+| lines of links, of embeds run together | 6 720 | 6 720, paragraph budget | 1.00 |
+| a table in a list item | 59 392 (1.46 MB) | not measured | — |
+| every other form (lists, tasks, journal lines, callouts, tables, footnotes …) | never | from its limit, out of memory | — |
+
+On the fourth review's forms of L14 (2026-11-27, phone, desktop in brackets): a paragraph of lines with
+a wiki link is not read from 6 930 lines (247 KB; 10 001, 358 KB), where `main`'s paragraph budget
+leaves it from 10 001 lines — in this band such a paragraph loses its links and tags against `main`,
+read as text by the note's budget before the paragraph budget, and a part not read gives no tag; a
+quote of such lines from 6 557 (202 KB; 10 001); a quote of prose with a Markdown link from 3 918
+(417 KB; 15 668, 1.69 MB); a single long callout of lines with a wiki link and a Markdown link from
+4 759 (132 KB; 6 667); lines of a Markdown link and a URL from 6 743 (462 KB; 20 001). With the link's
+weight of the third review these moved down on the phone by 15 to 30 percent.
+
+On the desktop (512 MB, four times the budget) a list under one item is not read from 15 360 items
+(431 KB), lines of a mail address from 41 472 against `main`'s 46 810 (1.13), a quote whose depth
+changes every line from 4 859 lines (0.37 MB), a mail thread as one quote where `main`'s paragraph
+budget leaves it (10 031 lines, 0.69 MB); paragraphs of links,
+URLs, sentences and quotes lose their links where `main`'s paragraph budget does (1.00), and every
+other form keeps them. The three largest gaps, on the phone, and what would close them: one
+paragraph heavier than a piece may weigh (sentences, mail addresses) is read alone where the rest of
+the note is light enough beside it — a piece's share by what the formatted rest leaves, not half the
+budget; a list under one item is cut at the items of its inner lists, each piece read behind the
+lines of its ancestors so that it stands at its depth. Neither is built: each changes the pieces'
+contract with the note read whole (`Note_Budget_Readings.md`) and needs its own differential test.
+
+The editor holds the blocks it reads as text while it is typed in: within a tenth under the
+budget they stay text (`NOTE_HYSTERESIS`), and among blocks of about the same weight the one it
+reads as text stays the one; its notice reads the editor's decision. Every reader of facts, and the
+desktop's reading view, decide from the text alone — the reading view on the original, its own
+text weighed for its paragraphs and tables only (weighed again for the note's budget, its wiki
+links written as Markdown links, it chose more blocks than the editor and the notice).
+
+**A table and the note's budget (L14, 2026-11-19).** The table budget is calibrated for one table
+alone under the same heap, and `main` reads a table within it as a table. So a table read as a table
+weighs to the note's budget at most nine tenths of the note's budget at the table budget
+(`NOTE_TABLE_SHARE`): a note of one such table is never read as text for the note's budget, whatever
+stands around it in a few lines. Before this held, 18 of the 200 tables of the table budget's hunt
+with seed 956860 became text that `main` reads as tables; the performance workflow runs those 200
+tables daily on `main` and by hand since.
+
+**One budget a shell.** The note's budget is a value each shell sets at its start (`setNoteBudget`),
+and every reader of that shell — the index, the note-source parse, the editor and the reading view —
+weighs against it, so that they decide alike. The phone sets `NOTE_BUDGET`, calibrated on 128 MB, the
+desktop `DESKTOP_NOTE_BUDGET`, four times it, calibrated on 512 MB with the reading view among its
+readers; the weights are the same. The asymmetry is a decision of the parity catalog
+(`note-read-formatted-up-to`): what a part shown as text keeps is the same in both shells.
+
+**Named limits of the note's budget (2026-11-25).** Each is wanted, not overlooked:
+
+- *A tag in a code span of an unread stretch counts:* `` `#draft` `` there is the tag `draft`, which the
+  parser would not read; its tags come from the tag rule over its characters. In a block read in pieces
+  the parser decides, as everywhere else.
+- *A bare address is no link in the reading view:* `https://example.org` in a stretch read as text stands
+  as text there (no link literal is read in it: one table at twice its budget made 82 600 of them and ran
+  the parse out of 128 MB). The index and a rename read it from the pieces, as everywhere else.
+- *Formulas weigh nothing of their own:* a `$` is a character of inline syntax to the note's budget as to the
+  table's; KaTeX's layout in the desktop's reading view is not bounded, as on `main` (`$x$` three thousand
+  times in a note is laid out formula for formula).
+- *The desktop's reading view past 5 MB:* the reading view exists on the desktop only (the
+  phone's read mode is its editor). Under 128 MB it is held up to 5 MB of note; the index and the note
+  parse up to 10 MB. Past that a mixed note can fill 128 MB in the reading view with the copies of
+  its text alone, the stand-ins making each a string of two bytes a character — the note budget's
+  hunt of seed 823320 found three of 6.3 to 9.0 MB whose index and note parse passed.
+- *Headings last, properties never:* only where every other block is text and the note is still over its
+  budget are its headings read as text too (a note of 30 000 headings); the properties block never is.
+- *A long paragraph is linear in its lines since 2026-11-26:* micromark's text initializer
+  (`resolveAllText`, 4.0.3 as 4.0.2) merged adjacent `data` events with one `splice` each on the
+  paragraph's whole event list, quadratic in its lines past some 20 000. The app patches it into one
+  pass (`patches/micromark@4.0.3-r2.patch`, `Dependency_Updates.md`), the original's steps one for one,
+  event for event the same (`micromark-text-patch.test.ts`). Measured 2026-12-03 (Node 24.17,
+  micromark's `lib/` build with GFM and wiki links, a quiet paragraph, the median of three):
+
+  | | before | after |
+  |---|---:|---:|
+  | a quiet paragraph of 10 000 lines | 306 ms | 159 ms |
+  | the same, 20 000 lines | 806 ms | 318 ms |
+  | the same, 40 000 lines | 13 557 ms | 660 ms |
+  | merge of 100 000 runs of data events | 8 506 ms | 91 ms |
+
+  The same patch takes two more quadratic costs out of micromark's document initializer
+  (`lib/initialize/document.js`, `Dependency_Updates.md`): where a line closes containers, 4.0.3 moved
+  their exits back with an `EditMap` that copied the document's whole event list each time, and for
+  every lazy line it searched the flow's events back to the paragraph's start. The patch moves the exits
+  in place and looks first where the last lazy line's open token was; every event comes out the same
+  (`micromark-text-patch.test.ts`, against the original kept as `document.original.js`). Measured
+  2026-12-07 on this machine (Node 24.17, `lib/`, the median of five runs, each in a process of its own;
+  the most resident memory of that process):
+
+  | form | extensions | before | after |
+  |---|---|---:|---:|
+  | 8 000 callouts (`> [!note] Title n` and one line) | GFM | 10 528 ms, 549 MB | 625 ms, 404 MB |
+  | 2 000 callouts, the same | GFM | 703 ms, 261 MB | 204 ms, 211 MB |
+  | a list of 10 000 items, nested up to six levels | GFM | 2 278 ms, 399 MB | 384 ms, 320 MB |
+  | a quote, then 40 000 lazy lines of one paragraph | GFM | 23 098 ms, 337 MB | 527 ms, 302 MB |
+  | a journal of 2 000 days (headings, timed items, tasks, a callout every third day) | GFM | 3 530 ms, 431 MB | 528 ms, 359 MB |
+  | a flat list of 20 000 items | GFM | 583 ms, 474 MB | 583 ms, 474 MB |
+  | a quote of 20 000 lines | GFM | 394 ms, 312 MB | 395 ms, 319 MB |
+  | a pasted mail thread, 85 messages (46 KB, some 190 lazy lines) | GFM | 61.5 ms, 87 MB | 63.6 ms, 88 MB |
+
+  Generated ordinary notes of 1 to 200 KB (frontmatter, headings, lists, tasks, quotes, code, tables,
+  footnotes; 30 a size, the app's extensions) take as long or less: the median per size is 0.79 to 1.00
+  of before. What stays as costly as before lies in other code of micromark: one line of 100 000 `>`
+  (30 s), 3 000 lines each quoting a level deeper (31 s, 7.7 GB), a quote of 20 000 setext headings
+  ended by a lazy line (55 s), a list nested 3 000 levels deep (over two minutes); no note we know has
+  such a form.
+
+  Behind an unclosed `---` at a note's start the parser opens no blocks within blocks; `- a` lines
+  there are 8 000 items in 20 ms before and after (no long paragraph), and a quiet paragraph behind it
+  is the long paragraph above. The reading of a note in pieces does not change with it (pieces are
+  short paragraphs): the index of 12 MB read in pieces takes the same time with and without the
+  patch (list items with links 2.25 and 2.29 s, mixed blocks 5.41 and 5.29 s, then with a cap).
+- *The desktop's reading view of many footnotes is slow, as on `main`:* at the desktop's threshold of
+  the footnote form (11 572 references and definitions) the reading view takes 97 s, at 17 000 175 s,
+  most of it in micromark's edit map; three and ten times over the threshold take it more than five
+  minutes. `perf:notes -- --check` holds the memory there and names such a read (`TIME`) without
+  failing it: the budget bounds memory, not this time.
+- *Indented and tabbed lists* are measured by the paragraph budget's own reading of lines, which
+  differs from the parser's where tabs indent (time, no memory), and a table read generously (in a
+  list item, a footnote, behind a lazy line) is measured as paragraph text as well: either reads a
+  stretch as text earlier, never later, as on `main`.
+
+A table deep in quotes is held: at its threshold a table twelve quotes deep (2 011 rows) and one
+twenty-four deep (1 600 rows) are read in the index, the note source and the reading view under
+128 MB (`note-budget.test.ts`); a short row filled up to its header's columns in the reading view
+counts as the cells it is filled to (a header of 2 000 columns reads 10 rows as a table and 20 as
+text, one of 8 000 columns two rows). At the table budget the index and the reading view read the
+same tables as text: 120 tables of ten kinds of cells with wiki links, at and around their
+threshold, none read otherwise (2026-11-25).
+
+128 MB on the phone is an assumption measured on Node's heap: „Speicher messen“ under About &
+Diagnostics (`memoryProbe.ts`, both shells) reads generated notes of growing size as the index
+reads them, up to 8 MB, and puts the largest it read, and a size at which the app was ended, into
+the diagnostics export. It stops a form at a step slower than 5 s and itself where the engine says
+its heap is more than 60 % full (Chromium; WKWebView says nothing, and there the size alone holds
+it). Until 2026-11-25 it read up to 16 MB and ran out of 128 MB itself (`memoryProbe.test.ts`).
+
+Lists are in the same class as tables for memory (20 000 list items with a link: 409 MB at the
+peak on `main`): they are weighed as items by the note's budget, with no budget of their own.
 
 `inline-parse-budget.test.ts` reads a table at the budget (about 2 530 rows) as a table with every
 link, the same table one row longer as written — one paragraph, every other block of the note as
@@ -1734,74 +2240,4 @@ does not load stays held. The update does not install. The editor's save error a
   list, so a second "forget" finishes; an intent whose provider module did not load says nothing about the provider.
   Where holding something was not simply better than `main`, `main`'s behaviour stands (the widget's ticks).
 - Every display of an error goes through `errorText` (`apps/desktop/src/errorDisplay.test.ts`).
-
-## The mail engine pass for the assistant (B7, 2026-11-26)
-
-What the assistant reads of a mail is judged in the engine of the device (`packages/ui/src/mail/engineVisibility.ts`, [AI_Failed_Requests_and_Mail_Visibility.md](AI_Failed_Requests_and_Mail_Visibility.md)). Its cost decides its budget, not the other way round.
-
-**How it is spent.** Each width lays the reader's frame document out once. Every text node is first asked as a whole — its line boxes against every box that paints (a background, a picture, a border) and does not hold it, against later text, clipping boxes and the frame's edge; only a node that meets one of them is asked word by word, at fifteen points across each word (`elementsFromPoint`). Between steps the pass gives the interface its turn after at most 12 ms.
-
-**Measured** in Chromium (Playwright, this repository's dev server, Linux workstation) over the 118 mails of the gate's corpus (`apps/desktop/e2e/fixtures/mailFrameCorpus.ts`, at most 301 words each), and the largest of them repeated 20 and 60 times (6,020 and 18,060 words); CPU throttling 4× and 6× (`Emulation.setCPUThrottlingRate`) as an approximation of a phone. Milliseconds per mail, all widths together:
-
-| CPU | widths | median | 90th pct. | max (corpus) | 6,020 words | 18,060 words | longest task | over the budget |
-|---|---|---|---|---|---|---|---|---|
-| 1× | 2 (343, 760) | 18 | 24 | 48 | 23 | 48 | none over 50 ms | 0 of 118 |
-| 1× | 3 (+ reader 1240) | 23 | 27 | 46 | 39 | 68 | none | 0 |
-| 4× | 2 | 31 | 36 | 117 | 76 | 157 | none | 0 |
-| 4× | 3 | 43 | 48 | 89 | 112 | 239 | none | 0 |
-| 6× | 2 | 48 | 56 | 179 | 116 | 249 | none | 0 |
-| 6× | 3 | 66 | 74 | 142 | 169 | 364 | none | 0 |
-
-**Budget.** `ENGINE_BUDGET_MS = 3000` for one mail, all widths together: eight times the slowest measured case (18,060 words at 6×). Past it the assistant reads nothing of the mail and is told it was too long to check in time (`TOO_LONG_TO_CHECK_BODY`). Not measured on a real phone; the words-by-words path (a mail whose every text runs into something that paints) is the expensive one and is not in the corpus — such a mail is what the gate's cases are made of, each a few words.
-
-**Widths.** The readers' own widths are measured besides 343 and 760 px (`engineWidths`): every reader on screen, then the latest kept, at most three (review B7-2, H13) — five widths at most, so the 6× row above grows by about two thirds in the worst case. The fixed widths 600 and 1024 px are not added: the readers' widths are the ones the person sees; widths nobody shows would only cost.
-
-**Many painting boxes, a hidden window (review B7-2, H14/H15; measured 26.11., the gate's test "keeps its pace", the product's way alone — `readableBodyInEngine` — each measure a mail of its own, since the reader keeps a mail's reading once made).** 3,000 words that all run into the next box: 2.1 s, before with one task of 488 ms (the boxes of every word of a text in one go), now with none over 100 ms — each word's boxes are taken in step with the interface. A mail of 3,000 spans with a background and a border: 1.2–1.4 s with one task of about 155 ms. Taken apart at 760 px: frame 28 ms, fit 14 ms, the boxes that paint 22 ms, gathering the texts 168 ms, the words 20 ms; the mail's own layout alone is 11 ms. The long task lies in gathering the texts, which gives its turn after every text; its cause is not found yet (open). The pass gives the interface its turn through a message task, not a timer: with every timer of the page held to one second — what an engine does to a hidden or minimised window — an ordinary mail took 33 ms, the 3,000 words 2.1 s and the 3,000 spans 1.2 s, as in front; with turns by timer (the state before) the last two ran past the budget. Headless Chromium does not hide a page behind another tab, so the throttling is laid on in the test; not measured in a real minimised window or on a phone.
-
-**Words shown in another order were not looked for from 27.11. to 29.11. (decided 27.11.: (a), as on `main`; measured 27.11. in Playwright's Chromium and WebKit 2388, the reviewer's cost probe of round 5, all widths together). Superseded since review B7-9: the pass measures the order again — see "Words read as they stand on screen" below; this paragraph keeps the numbers of that state.** Then the pass did not measure a block word by word because it may turn words around: a right-to-left mail costs what a left-to-right one does. 50,000 words in 1,000 paragraphs take 527 / 486 ms (Chromium / WebKit) inside `<div dir="rtl">` and 475 / 403 ms inside `<div dir="ltr">`; 20,000 words 211 / 237 ms and 190 / 183 ms; 1,000 right-to-left paragraphs of two words with a direction mark 219 / 183 ms; the gate's heavy mail 499 / 673 ms. Before, 50,000 words in `dir="rtl"` ran past the budget in WebKit. **Limits, with numbers:** one unbroken line of 3,000 words in `dir="rtl"` takes 3.0 s in both engines and runs past the budget in WebKit (the assistant reads nothing): it runs out of the frame on the left, which no reader scrolls to, so each word is asked of the engine; in `dir="ltr"` the same line takes 44 ms. 5,000 paragraphs of two words take 2.8–3.0 s in Chromium in either direction and 1.3–1.5 s in WebKit. The widest gap between two of the interface's tasks: about 420 ms in Chromium with 5,000 short paragraphs, 483 ms with 3,000 buttons and a mark in `dir="ltr"` (WebKit 305 ms) — not from the word order; the 20,000- and 50,000-word mails stay below 50 ms in Chromium and 165 ms in WebKit. The gate's own meter counts the gap still open when the pass ends (review B7-4, H-R4-10); its heavy mail is twenty overflowing lines of 100 words.
-
-**The mail check's budget grows with the mail (B7, the maintainer's decision (a), 28.11.).** 3 s plus 0.5 s per kilobyte of the frame document for two widths, at most 45 s, each further width its share (`engineBudgetFor`); the pass keeps giving the interface its turn every 12 ms, so the widest gap stays what the gate measures (below 50 ms for ordinary mail in Chromium). The answer is kept per mail (`checkedOnce`, the latest 20). Measured 28.11. over the reviewer's table (`review-b7-7` § 4.4; two widths, the probe's way of the product) — every mail is read, none meets the limit:
-
-| Mail | Chromium 4× | Chromium 6× | WebKit (no throttling) |
-|---|---|---|---|
-| newsletter, 800 tiles (305 KB) | 2.4 s, gap 236 ms | 4.1 s, gap 325 ms | 0.5 s, gap 125 ms |
-| 5,000 short paragraphs (214 KB) | 12.0 s, gap 1.7 s | 18.3 s, gap 2.6 s | 1.3 s, gap 156 ms |
-| chain of 80 replies (47 KB) | 20.8 s, gap 119 ms | 31.4 s, gap 172 ms | 4.1 s, gap 43 ms |
-| table of 2,000 rows (175 KB) | 10.4 s, gap 1.2 s | 15.9 s, gap 1.8 s | 1.5 s, gap 171 ms |
-| invoice of 800 items (152 KB) | 4.3 s, gap 186 ms | 6.4 s, gap 277 ms | 0.7 s, gap 80 ms |
-| Hebrew newsletter, 4,000 paragraphs (288 KB) | 8.2 s, gap 1.1 s | 14.5 s, gap 1.7 s | 1.2 s, gap 121 ms |
-
-The chain of 80 replies comes closest to its limit (31.4 s at 6×): the limit is counted from the frame document, which is larger than the mail's own markup. **The widest gap was a step of the pass, not the layout (measured 28.11., Chromium 6×).** Laying the frame out alone, as the reader opens it, holds the interface 190–675 ms (5,000 paragraphs 279 / 191 ms at 343 / 760 px, the table 412 / 173 ms, the Hebrew newsletter 588 / 508 ms), while the pass held it 1.6–2.5 s: every element's path was found by searching all its siblings (`elementPath`), thousands times thousands of steps, the last of them in a loop that never gave the interface its turn. The paths are now found once per pass (`cachedPath`) and that loop steps too. At 6× the pass now takes 2.7 s (5,000 paragraphs, widest gap 275 ms), 5.4 s (table of 2,000 rows, 358 ms) and 4.2 s (Hebrew newsletter, 653 ms) instead of 18.3, 15.9 and 14.5 s — no gap of the pass above what the reader's own layout holds. WebKit cannot be throttled in Playwright.
-
-**What makes a reply chain expensive (part 6, traced per condition, `passTrace`).** Not words running out of their own box: texts running past the frame's reach — at 343 px 40 levels of quoting push them past it (chain of 40: 146 of 606 texts, of 80: 560 of 1,206; of 20: none). Such a text, where nothing else lies over it, is now decided word by word from its boxes alone: a word wholly inside the reach is seen, one wholly outside is not, only a word on the edge is asked of the engine point by point. The chain of 80 takes 2.1 s instead of 5.3 s, of 40 0.24 s instead of 1.2 s (Chromium, unthrottled). The gate compares both measurements over three chains, the gate's right-to-left and direction cases and 30 seeded random nests of boxes, at the gate's widths and a reader's, in both engines: the cheaper one reads no word that asking every word hides.
-
-**Words read as they stand on screen (B7, reviews B7-9 and B7-11).** The sample per stretch of round 8 is gone. Since review B7-11 a word is checked twice — as the assistant gets it (A: every word that runs across texts, or lies in a text not proven one-way, is measured character by character, wherever its characters stand) and as it stands on screen (B: what stands together without an empty gap, punctuation and symbols among it) — and what a character is comes from its Bidi_Class alone (`screenOrder.ts`; the rule and its four conditions are in `AI_Failed_Requests_and_Mail_Visibility.md`). A text node's letters are proven drawn in the order of its text only where its strong characters are all of one class, under no control and no override (an invisible mark is no letter: a text of digits and marks alone is not one-way); it is then measured as a whole by the boxes of its lines, which the pass has anyway, together with the characters of the words it shares with its neighbours and the digits at its edges — in a text written right to left every digit, not only those at its edges (review B7-12, rule 3: the proof covers letters only; only the digits are measured, not the whole text). Ordinary mail stays a matter of its lines; mail with isolates, marks or mixed scripts in one text, words across inline elements and cells of numbers are measured per character. Measured again on 30.11. at the head of round 11 with the reviewer's cost probe of round 12 (`review-b7-12`), the product's way, three widths; Chromium throttled 1×, 4× and 6×. Against the head of round 10 (`8223df254`, the reviewer's table) two rows rise by more than a quarter, both by rule 3 (every digit of a text written right to left measured on its own): the Hebrew newsletter of 4,000 paragraphs 0.8 → 1.4 s (Chromium 1×, 4.9 → 9.2 s at 6×, WebKit 0.7 → 1.2 s) and the Hebrew mail with numbers of 3,000 paragraphs 1.3 → 5.5 s (Chromium 1×, 7.9 → 33.8 s at 6×, WebKit 1.0 → 6.0 s); every other row stays within a few per cent:
-
-| Mail | Chromium 1× | Chromium 4× | Chromium 6× | WebKit 1× |
-|---|---|---|---|---|
-| newsletter, 800 tiles (305 KB) | 0.5 s, gap 73 ms | 2.1 s, gap 284 ms | 3.3 s, gap 426 ms | 0.5 s, gap 188 ms |
-| 5,000 short paragraphs (214 KB) | 0.5 s, gap 43 ms | 2.2 s, gap 193 ms | 3.3 s, gap 295 ms | 0.5 s, gap 82 ms |
-| chain of 80 replies (47 KB) | 2.0 s, gap 26 ms | 8.4 s, gap 129 ms | 12.7 s, gap 177 ms | 1.8 s, gap 73 ms |
-| table of 2,000 rows (175 KB) | 1.4 s, gap 113 ms | 5.6 s, gap 432 ms | 8.9 s, gap 703 ms | 1.4 s, gap 194 ms |
-| invoice of 800 items (125 KB) | 0.8 s, gap 44 ms | 3.4 s, gap 186 ms | 4.9 s, gap 274 ms | 0.5 s, gap 71 ms |
-| Hebrew newsletter, 4,000 paragraphs (288 KB) | 1.4 s, gap 153 ms | 6.0 s, gap 502 ms | 9.2 s, gap 807 ms | 1.2 s, gap 175 ms |
-| Arabic mail with Latin brands, dates, numbers, 300 paragraphs (67 KB) | 1.1 s, gap 46 ms | 4.7 s, gap 164 ms | 7.0 s, gap 248 ms | 1.8 s, gap 71 ms |
-| the same, 1,000 paragraphs (223 KB) | 3.8 s, gap 118 ms | 15.4 s, gap 474 ms | 23.3 s, gap 738 ms | 6.0 s, gap 135 ms |
-| the same, 3,000 paragraphs (670 KB) | 11.4 s, gap 352 ms | 46.2 s, gap 1.5 s | 69.8 s, gap 2.2 s | 18.1 s, gap 274 ms |
-| the same, 5,000 paragraphs (1.1 MB) | 19.1 s, gap 656 ms | too long (77 s) | too long (82 s) | 29.9 s, gap 440 ms |
-| Hebrew mail with Latin brands, prices, addresses, 3,000 paragraphs (360 KB) | 6.0 s, gap 138 ms | 24.8 s, gap 514 ms | 37.5 s, gap 734 ms | 7.9 s, gap 179 ms |
-| Hebrew table of 1,000 rows (66 KB) | 0.7 s, gap 38 ms | 2.9 s, gap 157 ms | 4.6 s, gap 241 ms | 0.7 s, gap 126 ms |
-| Hebrew mail with numbers, 3,000 paragraphs (182 KB) | 5.5 s, gap 82 ms | 22.2 s, gap 343 ms | 33.8 s, gap 581 ms | 6.0 s, gap 155 ms |
-| Arabic newsletter with 600 links (124 KB) | 0.9 s, gap 63 ms | 3.6 s, gap 236 ms | 5.5 s, gap 369 ms | 0.9 s, gap 147 ms |
-| newsletter of 50 / 100 / 300 pictures from the network, widest gap | 8 / 15 / 23 ms | 24 / 32 / 69 ms | 35 / 50 / 127 ms | 39 / 33 / 64 ms |
-| 3,000 paragraphs with a picture each (177 KB) | 1.4 s, gap 115 ms | 6.0 s, gap 502 ms | 8.8 s, gap 739 ms | 1.6 s, gap 113 ms |
-| 20,000 isolates `⁨ab cd⁩` in one paragraph (430 KB) | 5.0 s, gap 19 ms | 20.4 s, gap 83 ms | 31.8 s, gap 440 ms | 14.6 s, gap 65 ms |
-
-All of them are read, except where the table says too long; a mail of 5,000 Arabic paragraphs is read up to 999,971 characters. Three things in the pass were found by these runs and are fixed: the walk that gives the assistant's words found each text's place by searching all its parent's children (5,000 paragraphs: 703 ms of one step, now 54 ms gap; `textPlaces`, a step of the walk of this rule — `main` has no such step), the measured characters of a word were filtered from all of a text's (20,000 isolates: 23 s, now 5.1 s; a binary search), and the characters of one huge word were appended in one call (300,000 letters: not readable at all, a stack overflow; now a loop). **What it costs, named:** a line that does not wrap under an override is one run for the engine, and every query of one of its letters costs as much as the whole line — the reviewer's 29 KB mail of 10,000 words in one line under U+202E takes 28.0 s (Chromium 1×, 27.7 s at 4× and 6×) and 27.0 s (WebKit) and is too long to check: nothing of it is read. A word of 100,000 letters under U+202E takes 4.7 s, 19.0 s and 28.5 s (Chromium 1×, 4×, 6×; widest gap 220, 755 and 1,135 ms) and 12.2 s in WebKit (gap 168 ms); one of 300,000 letters 27.3 s (Chromium, gap 555 ms) and 40.7 s (WebKit, gap 1.6 s), and too long at 4× and 6×. An Arabic mail of 5,000 paragraphs (1.1 MB) is too long at 6× and, since round 11, at 4× (77.1 s; 76.5 s at the head of round 10, a second within the limit, not a change of the pass — its rows at 1× and in WebKit stay within 1 %). **The widest gap at one huge word (review B7-9, H-3, corrected):** it is about twice the reader's own layout of the mail, not the layout alone — the pass lays the mail out once more at each width, the narrowest the dearest. The gate holds the pass to at most 2.5 times what laying the same mail out costs the reader, at least 250 ms. WebKit cannot be throttled in Playwright.
-
-**Round 12 (review B7-13, rules 1, 2 and 6; measured 1.12. with the reviewer's cost probe of round 13, the product's way, three widths).** A break between lines is proven only for two plain characters standing directly in the same lines (`provenBreak`), and two numbers of one word, or a number and a letter, are read only over a plain flow between them (`plainFlowBetween`, `overrideAt`); both ask the styles the pass already has, and the steering characters before a place are counted once per context. Against the head of round 11 (`a139a6c1b`, the reviewer's table) no row rises by more than a quarter in Chromium at 1× and 6×; in WebKit one does, the newsletter of 800 tiles (0.4 → 0.5 s, ×1.30, a tenth of a second; its gap 137 → 120 ms). The two rows that rose with round 11 stay where they were: the Hebrew newsletter of 4,000 paragraphs 1.5 s (Chromium 1×, 9.1 s at 6×, WebKit 1.3 s) and the Hebrew mail with numbers 5.5 s (33.7 s at 6×, WebKit 6.0 s). The pass's modules load with the assistant only (`loadPart` in `checkedOnce`), so their first question about a mail pays for loading them once. The bundle gate (bytes, before at the head of round 11 → after): desktop start 3,894,617 → 3,895,400, shortly after 1,790,609 → 1,763,360, together 5,685,226 → 5,658,760; phone start 4,097,075 → 4,097,765, shortly after 1,003,183 → 1,003,460, together 5,100,258 → 5,101,225. The baseline is unchanged; the gate now also holds `engineVisibility.ts`, `screenOrder.ts` and `bidiClasses.ts` out of the start and of what loads shortly after it, in both shells.
-
-**The text outside the HTML part (review B7-14, rule 4).** Subject, sender, recipients, file names and plain text are measured by the same pass as the HTML part (`fieldsInEngine.ts`): one pass for a message's head, one for its plain text, one for a list's senders and subjects. Measured 2.12. in Playwright's Chromium and WebKit on this machine, each the first pass (nothing kept), the gate's probe "the text outside the HTML part is read in time": a message's head of four fields 56 ms (Chromium) and 74 ms (WebKit); a list of 50 senders and subjects in four scripts with the marks of mail programs (the most `search_mail` lists) 88 and 128 ms, with an override in every subject 111 and 211 ms; a plain text of 40,000 characters (the most the assistant reads of one message) 3.3 s and 12.0 s — it used to cost nothing, and a text mail of that length now takes as long as an HTML mail of the same text; the budget of the pass (`engineBudgetFor`) holds it, past it the assistant reads nothing of the text and is told so. A shorter text mail costs in proportion. Not measured on a real phone.
-
-**Pictures from the network no longer as tall as the mail each (review B7-9, M-2; same probe).** A newsletter of 50 pictures was too long to check in WebKit (14 s) and one of 300 in Chromium at 6× (57 s): the stand-in of 1 × 4000 pixels made a picture of 600 px width 2.4 million pixels tall, and every picture of free height was then set as tall as the whole mail — WebKit stops laying out at about 18 million pixels, every word below collapsed onto one line, and each was asked of the engine. The stand-ins are now 10 × 10, 10 × 12 and 12 × 10 pixels, and only a picture that could take words away is measured tall (`coveringPictures`): now 50 pictures 47 ms (Chromium) / 94 ms (WebKit) / 293 ms (Chromium 6×), 300 pictures 216 ms / 425 ms / 1.3 s, 3,000 paragraphs with a picture each 1.3 s / 1.5 s / 7.7 s instead of 60 s / 48 s / too long. The gate holds 50 and 300 pictures in both engines and at 6×.
 

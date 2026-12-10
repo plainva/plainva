@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { fixtureFiles } from "../scripts/perf/fixtureVault.ts";
 import { tablesNote } from "../scripts/perf/many-tables.ts";
+import { overBudgetInlineRanges } from "../src/inlineParseBudget.ts";
 import { parseMarkdownAst } from "../src/markdown-parser.ts";
 import { NASTY_TABLES, treeDigest } from "./gfmTableCorpus.ts";
 import { within } from "./helpers/timeBudget.ts";
@@ -59,8 +60,12 @@ const PINS: Record<string, string> = {
   thousandRows: "760e3a8b34e4f02cac10a25cabba34be482921ce5344f837d1d19beeee646d12",
   manyTablesInList: "929e81fd000a468f0b4a04ab1a197748ea78472d91c18849d9b1aaed69e280b2",
   manyTablesInQuotes: "1a53d2bd55c1bf3bdae6b230b3ff9217407c7d01355cddc95f1eef0a29252c18",
-  "fixture:all": "adab711456f03d2a4ec36f852b72e739e4a2e4914c130dc81bc815c1514403fb",
+  // Re-pinned in round nine of the review of L14: a text split at a callout's marker ends where it ends in the note
+  // (`remark-obsidian-preserve.ts`). 157 ends in 136 of the vault's notes moved, each onto the text it ends with,
+  // where it stood before the markers of its line; no start moved, nothing else changed.
+  "fixture:all": "0b743e3113902b1b6ef40b2c05c51031ce7a18fce06ab742caa8be70aaf35b8e",
   "fixture:long": "bb12057a4c3d82fdad1aa7ca42fa8b5883947320de146e9e3d2c87322a501356",
+  "fixture:long:note-budget": "b7ef9623284d06e7856d0d7be0377c51580195b6b589fd4306c08761d271d420",
 };
 
 // Guards of the parser upgrade to GFM tables 2.1.2, not of the parse budget:
@@ -75,24 +80,35 @@ describe("GFM tables are read as before, in time linear in the note (guards of t
     expect(actual).toEqual(pinned);
   });
 
-  it("every note of the fixture vault reads into the tree it read into before, the long table note included", () => {
+  it("every note of the fixture vault reads into the tree it read into before; the long table note as the note's budget reads it", () => {
+    // The long table note (80 tables of 200 rows, 1.7 MB) does not fit 128 MB: since L14 the note's budget reads
+    // most of its tables as text. The digest of every note goes into one, the long note's as it was before: every
+    // other note reads as it did.
     const all = createHash("sha256");
     let long = "";
     for (const file of fixtureFiles({ count: 1000 })) {
       if (!file.path.endsWith(".md")) continue;
       const digest = treeDigest(file.data as string);
-      if (file.path.endsWith("Long table note.md")) long = digest;
-      all.update(file.path + "\0" + digest + "\0");
+      const isLong = file.path.endsWith("Long table note.md");
+      if (isLong) long = digest;
+      all.update(file.path + "\0" + (isLong ? PINS["fixture:long"] : digest) + "\0");
     }
-    expect({ all: all.digest("hex"), long }).toEqual({ all: PINS["fixture:all"], long: PINS["fixture:long"] });
+    expect({ all: all.digest("hex"), long }).toEqual({ all: PINS["fixture:all"], long: PINS["fixture:long:note-budget"] });
   }, 60_000);
 
   it("80 tables of 50 rows read in well under a second, not in the square of their cells (time only, the heap uncapped)", () => {
     // Quadratic, this note took 19-39 s on the reference machine (Performance_Notes.md,
     // "Many tables in one note"); linear, about 0.6 s. The budget is five times that,
     // scaled to a slower core by within(), and still misses the quadratic parse.
+    // The note does not fit 128 MB (the note-source parse ran out of it): since L14 the note's budget reads some
+    // of its tables as text; every other one is a table.
     const text = tablesNote(80, 50);
     const tree = within(3_000, () => parseMarkdownAst(text, { preserveObsidianSyntax: true }));
-    expect(tree.children.filter((node) => node.type === "table")).toHaveLength(80);
+    const asText = overBudgetInlineRanges(text).filter((range) => range.block);
+    const headers = [...text.matchAll(/^\|.*\n\|[-| :]+\|$/gm)].map((match) => match.index!);
+    expect(headers).toHaveLength(80);
+    const outside = headers.filter((at) => !asText.some((range) => range.from <= at && at < range.to));
+    expect(asText.length).toBeGreaterThan(0);
+    expect(tree.children.filter((node) => node.type === "table")).toHaveLength(outside.length);
   }, 60_000);
 });

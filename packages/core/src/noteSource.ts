@@ -1,7 +1,9 @@
-import { parseMarkdownTree } from "./markdown-parser.js";
+import { definitionReachOf, forEachReadPiece, parseMarkdownTree } from "./markdown-parser.js";
+import { blockStartOn, inBoundedRanges, readAsTextParts, type ReadPiece } from "./inlineParseBudget.js";
 import { stripAnchorMarkers } from "./workspace/commentAnchor.js";
 import { readerWikiLink, readerWikiLinkLead, type ReaderEmbedKind } from "./readerWikiLink.js";
 import { SOURCE_LINE_END } from "./sourceLines.js";
+import { standaloneBlockId } from "./blockStage.js";
 
 interface SourceNode {
   type: string;
@@ -102,17 +104,34 @@ export const BLOCK_ID_MARKER = /(?:^|\s)\^([A-Za-z0-9][A-Za-z0-9-]*)[ \t]*$/;
 export function analyzeNoteSource(raw: string): { headings: NoteHeading[]; blocks: NoteBlock[] } {
   const clean = stripAnchorMarkers(raw);
   const root = treeFor(clean.text);
-  const headings: NoteHeading[] = [];
+  const headings: Array<Omit<NoteHeading, "slug">> = [];
   const blocks: NoteBlock[] = [];
-  const slug = noteSlugger();
   const range = sourceRanger(raw, clean);
+  // A block the note's budget reads as text is one paragraph of its characters in the tree: its headings and block
+  // ids come from its pieces, read by the parser alone (`forEachReadPiece`).
+  const parts = readAsTextParts(clean.text);
+  const asText = parts.ranges.filter((part) => part.block);
+  // A heading in a piece is listed as the piece reads it. Over a place a definition outside the piece may change
+  // (`[^c]`, a footnote's call in the note, text alone in the piece) that is its text as written, and the place is
+  // reported unread (`definitionReach.ts`). Until round eight such a heading was left out, and the outline, a jump to
+  // it and an embed of its section lost it without a word (review of L14, round eight).
+  // A piece that begins within a block of the note (a list, a quote, a table cut at its items or lines) holds part of
+  // it: an id on its own line behind that part names the whole block, from where the note's block begins
+  // (`ReadPiece.continues`), as the note read whole names it (review of L14, round nine, F-1).
+  let within: ReadPiece | null = null;
+  const lineOf = (at: number) => {
+    let line = 1;
+    for (let i = 0; i < at; i++) {
+      const code = raw.charCodeAt(i);
+      if (code === 0x0a || (code === 0x0d && raw.charCodeAt(i + 1) !== 0x0a)) line++;
+    }
+    return line;
+  };
   const walk = (parent: SourceNode, ancestors: SourceNode[]) => {
     for (const [index, node] of (parent.children ?? []).entries()) {
       if (!node.position || node.type === "code" || node.type === "yaml" || node.type === "html") continue;
-      if (node.type === "heading") {
-        const text = textOf(node);
-        headings.push({ ...range(node), level: node.depth!, text, slug: slug(text) });
-      }
+      if (parent === root && inBoundedRanges(asText, node.position.start.offset)) continue;
+      if (node.type === "heading") headings.push({ ...range(node), level: node.depth!, text: textOf(node) });
       if (node.type === "paragraph" && node.children?.[node.children.length - 1]?.type === "text") {
         const source = clean.text.slice(node.position.start.offset, node.position.end.offset);
         const marker = BLOCK_ID_MARKER.exec(source);
@@ -122,7 +141,12 @@ export function analyzeNoteSource(raw: string): { headings: NoteHeading[]; block
           const addressed = own ? listItem ?? node : parent.children?.[index - 1];
           if (addressed?.position && addressed.type !== "yaml") {
             const start = node.position.start.offset + marker.index;
-            blocks.push({ ...range(addressed), id: marker[1], markerFrom: clean.toRaw(start), markerTo: clean.toRaw(node.position.end.offset, "before") });
+            let place = range(addressed);
+            if (!own && within?.continues !== undefined && addressed.position.start.offset === blockStartOn(clean.text, within.from)) {
+              const from = clean.toRaw(within.continues);
+              place = { ...place, from, line: lineOf(from) };
+            }
+            blocks.push({ ...place, id: marker[1], markerFrom: clean.toRaw(start), markerTo: clean.toRaw(node.position.end.offset, "before") });
           }
         }
       }
@@ -130,7 +154,18 @@ export function analyzeNoteSource(raw: string): { headings: NoteHeading[]; block
     }
   };
   walk(root, []);
-  return { headings, blocks };
+  forEachReadPiece(clean.text, parts, { places: true }, (tree, piece) => {
+    within = piece;
+    walk(tree as unknown as SourceNode, []);
+    within = null;
+  });
+  if (parts.pieces.length > 0) {
+    headings.sort((a, b) => a.from - b.from);
+    blocks.sort((a, b) => a.from - b.from);
+  }
+  // Slugs in the order of the text: a repeated heading's slug counts the ones before it.
+  const slug = noteSlugger();
+  return { headings: headings.map((heading) => ({ ...heading, slug: slug(heading.text) })), blocks };
 }
 
 export type NoteFragment =
@@ -477,6 +512,23 @@ export function newBlockId(taken: Iterable<string>, random: () => number = Math.
   throw new Error("no free block id");
 }
 
+/** Whether the first line behind the line `at` ends that is not blank is only a block id (`standaloneBlockId`). */
+function blockIdLineBehind(raw: string, at: number): boolean {
+  const lineEnd = (from: number) => {
+    let i = from;
+    while (i < raw.length && raw.charCodeAt(i) !== 0x0a && raw.charCodeAt(i) !== 0x0d) i++;
+    return i;
+  };
+  const lineStartBehind = (end: number) => (raw.charCodeAt(end) === 0x0d && raw.charCodeAt(end + 1) === 0x0a ? end + 2 : end + 1);
+  let end = lineEnd(at);
+  while (end < raw.length) {
+    const line = lineStartBehind(end);
+    end = lineEnd(line);
+    if (raw.slice(line, end).trim() !== "") return standaloneBlockId(raw, line, end);
+  }
+  return false;
+}
+
 export function planBlockLink(raw: string, offset: number, random: () => number = Math.random): BlockLinkPlan {
   const at = Math.max(0, Math.min(raw.length, Math.floor(Number(offset) || 0)));
   const lineFrom = Math.max(raw.lastIndexOf("\n", at - 1) + 1, raw.lastIndexOf("\r", at - 1) + 1);
@@ -485,7 +537,17 @@ export function planBlockLink(raw: string, offset: number, random: () => number 
   if (raw.slice(lineFrom, lineTo).trim() === "") return { kind: "refused", reason: "empty" };
   const clean = stripAnchorMarkers(raw);
   const range = sourceRanger(raw, clean);
-  const root = treeFor(clean.text);
+  let root = treeFor(clean.text);
+  // On a line of a block the note's budget reads as text, the block's own nodes are those of its piece, read alone
+  // (`forEachReadPiece`); a part not read at all cannot be linked to.
+  const parts = readAsTextParts(clean.text);
+  const cleanAt = clean.toClean(lineFrom);
+  let piece: ReadPiece | undefined;
+  if (inBoundedRanges(parts.ranges.filter((part) => part.block), cleanAt)) {
+    piece = parts.pieces.find((candidate) => candidate.from <= cleanAt && cleanAt <= candidate.to);
+    if (!piece) return { kind: "refused", reason: "unsupported" };
+    forEachReadPiece(clean.text, { ...parts, pieces: [piece] }, { places: true }, (tree) => (root = tree as unknown as SourceNode));
+  }
   // The chain of nodes from the top down to the block-level node on this line.
   const chain: SourceNode[] = [];
   let parent: SourceNode = root;
@@ -504,7 +566,15 @@ export function planBlockLink(raw: string, offset: number, random: () => number 
   if (!leaf) return { kind: "refused", reason: "empty" };
   if (leaf.type === "yaml" || leaf.type === "toml") return { kind: "refused", reason: "frontmatter" };
   if (leaf.type === "code" || leaf.type === "math") return { kind: "refused", reason: "code" };
-  if (leaf.type === "heading") return { kind: "heading", text: textOf(leaf) };
+  // A heading whose text a definition the reading does not see may change is listed as written (`analyzeNoteSource`):
+  // its link would name a text the note read whole does not have. Refused, as for a block (review of L14, round
+  // nine, F-5: `[[N#text[^1] #t2 …]]` went to the clipboard where `main` gave the heading as it reads).
+  if (leaf.type === "heading") {
+    const asked = definitionReachOf(root)?.untagged ?? [];
+    const at = leaf.position?.start.offset ?? -1;
+    if (asked.some((range) => range.from <= at && at < range.to)) return { kind: "refused", reason: "unsupported" };
+    return { kind: "heading", text: textOf(leaf) };
+  }
   if (leaf.type !== "paragraph" && leaf.type !== "table") return { kind: "refused", reason: "unsupported" };
   const leafRange = range(leaf);
   const source = raw.slice(leafRange.from, leafRange.to);
@@ -524,6 +594,19 @@ export function planBlockLink(raw: string, offset: number, random: () => number 
   if (structured && chain[0] !== structured) return { kind: "refused", reason: "unsupported" };
   const listItem = !structured && leaf.type === "paragraph" ? [...chain].reverse().find((node) => node.type === "listItem") : undefined;
   const addressed = range(structured ?? listItem ?? leaf);
+  // A block of the note its piece holds only part of — the piece begins within it (`ReadPiece.continues`), or the
+  // next piece goes on with it: its id on a line of its own names the whole block, from where the note's block begins.
+  // That id is taken where the block has one; otherwise nothing is written, as the end of the whole block is not in
+  // this piece (review of L14, round nine, F-1: the block is read in pieces again, and no second id is written).
+  if (piece && chain[0] === (structured ?? listItem ?? leaf) && chain[0].position) {
+    const startsAt = chain[0].position.start.offset;
+    const whole = piece.continues !== undefined && startsAt === blockStartOn(clean.text, piece.from) ? piece.continues : startsAt;
+    const next = parts.pieces[parts.pieces.indexOf(piece) + 1];
+    if (whole !== startsAt || next?.continues === whole) {
+      const named = blocks.find((block) => block.from === clean.toRaw(whole) && block.markerFrom >= addressed.to);
+      return named ? { kind: "block", id: named.id, insert: null } : { kind: "refused", reason: "unsupported" };
+    }
+  }
   // An id the block already carries, in either place: on a line of its own
   // behind it, or — as Obsidian also writes it for a quote — at the end of
   // the paragraph the line belongs to.
@@ -531,6 +614,11 @@ export function planBlockLink(raw: string, offset: number, random: () => number 
     blocks.find((block) => block.from === addressed.from && block.to === addressed.to) ??
     (structured && leaf.type === "paragraph" ? blocks.find((block) => block.markerFrom >= leafRange.from && block.markerFrom <= leafRange.to) : undefined);
   if (existing) return { kind: "block", id: existing.id, insert: null };
+  // A line that is only an id right behind a block of the note's top level names that block (above). In a note its
+  // budget reads in parts no reading begins or ends at such a line (`standaloneBlockId`, `blockStage.ts`); should one
+  // still miss it, no second id is written where the note read whole takes that one (review of L14, round eight: the
+  // first id then named an empty paragraph, and every link to it elsewhere with it).
+  if (parts.ranges.length > 0 && chain[0] === (structured ?? listItem ?? leaf) && blockIdLineBehind(raw, addressed.to)) return { kind: "refused", reason: "unsupported" };
   const id = newBlockId(blocks.map((block) => block.id), random);
   const eol = /\r\n/.test(raw) ? "\r\n" : /\r/.test(raw) && !/\n/.test(raw) ? "\r" : "\n";
   let insert: { at: number; text: string };
