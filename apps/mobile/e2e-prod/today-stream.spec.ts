@@ -57,7 +57,7 @@ test("Today on the phone: the daily note on top, the day as one stream, what has
     // The daily note's first words, not its journal.
     await expect(page.getByTestId("today-daily-excerpt")).toHaveText(/Schwerpunkt heute: das Release vorbereiten/);
     // What has no set time: the late task first, then the day's own.
-    await expect(page.getByTestId("today-task-row").locator(".pv-grouprow-title")).toHaveText(["Rechnung bezahlen", "Drucker einrichten"]);
+    await expect(page.getByTestId("today-task-row").locator(".pv-dayline-title > bdi")).toHaveText(["Rechnung bezahlen", "Drucker einrichten"]);
     // Tapping at the place of now opens the capture sheet for the day.
     await stream.getByTestId("today-capture-open").click();
     await expect(page.getByTestId("journal-capture-sheet")).toBeVisible();
@@ -105,8 +105,9 @@ for (const language of ["en", "de"] as const) {
         await start(page, context, sql, [["Journal/2026-09-20.md", DAILY], ["Haushalt.md", HOUSEHOLD], ["Projekt mit einem sehr langen Namen.md", LONG]]);
         await page.locator(".m-tabbar .m-tab", { hasText: language === "de" ? "Heute" : "Today" }).click();
         const chips = page.getByTestId("today-task-due");
-        // The chip in the stream (noon) and the three under "No set time".
-        await expect(chips).toHaveCount(4, { timeout: 20_000 });
+        // The chip in the stream (noon) and the late task's "since" under "No set time" (mockup T1: a task due on the
+        // day shows no date there).
+        await expect(chips).toHaveCount(2, { timeout: 20_000 });
         const report = await chips.evaluateAll((els) => els.map((chip) => {
           // In the middle of the screen, clear of the app bar and the tab bar.
           chip.scrollIntoView({ block: "center" });
@@ -120,9 +121,9 @@ for (const language of ["en", "de"] as const) {
           let down = 0;
           while (down < 40 && mine(x, mid + down + 1)) down++;
           // Every other part of the row and the next row, every 2 px over its whole box: none of it is the chip's.
-          const row = chip.closest("li, .pv-grouprow")!;
+          const row = chip.closest("li, .m-swipe, .pv-dayline")!;
           const others = [
-            ...row.querySelectorAll(".pv-daystream-title, .pv-grouprow-title, [data-testid='today-task-toggle'], .pv-taskcheck, .pv-chip"),
+            ...row.querySelectorAll(".pv-daystream-title, .pv-dayline-title > bdi, [data-testid='today-task-toggle'], .pv-taskcheck, .pv-chip"),
             ...(row.nextElementSibling ? [row.nextElementSibling] : []),
           ].filter((el) => el !== chip && !chip.contains(el) && !el.contains(chip));
           const taken: string[] = [];
@@ -138,10 +139,10 @@ for (const language of ["en", "de"] as const) {
           return { inStream: chip.closest(".pv-daystream") !== null, seen: Math.round(box.height), target: up + down + 1, taken };
         }));
         console.log(`N1 ${language} ${width}`, JSON.stringify(report.map(({ taken, ...rest }) => ({ ...rest, taken: taken.length }))));
-        // Measured on 2026-12-08: the chip alone is 18 px; it grows by the sub line's gap (4 px) down, and under "No set
-        // time" by the 4 px above it too — 21 px in the stream, 24 px under "No set time".
+        // Measured on 2026-12-10: the chip alone is 18 px; in the stream it grows by the sub line's gap (4 px) down —
+        // 21 px; under "No set time" the late task's "since" grows into its day line's padding — 26 px.
         for (const chip of report) {
-          expect(chip.target).toBeGreaterThanOrEqual(chip.inStream ? 21 : 24);
+          expect(chip.target).toBeGreaterThanOrEqual(chip.inStream ? 21 : 26);
           expect(chip.taken).toEqual([]);
         }
       } finally {

@@ -645,7 +645,7 @@ export function TodayScreen({
         </GroupCard>
       )}
       {untimed.length > 0 && (
-        <GroupCard>
+        <GroupCard className="m-today-stream">
           <div className="m-today-untimed" data-testid="today-untimed">
             {untimed.map((item) => untimedRow(item.task, item.overdue))}
           </div>
