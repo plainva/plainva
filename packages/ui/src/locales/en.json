@@ -8079,6 +8079,8 @@
     "databaseViewGone": "The view “{{name}}” is no longer in this database: it was removed or renamed elsewhere.",
     "databaseViewUnclear": "The view “{{name}}” can no longer be told apart for certain in this database since it was changed elsewhere.",
     "databaseFileChanging": "The file of this database is being written elsewhere right now. Try again in a moment.",
+    "databaseNotADatabase": "This file is not a database (.base). Plainva writes no database settings into it; the file stays unchanged.",
+    "relationReverse": "The column is saved; its reverse column in “{{base}}” could not be updated: {{reason}}",
     "overview": "The overview could not be written: {{reason}}",
     "adopt": "“{{file}}” could not become the overview: {{reason}}",
     "promote": "The task could not be moved: {{reason}}",

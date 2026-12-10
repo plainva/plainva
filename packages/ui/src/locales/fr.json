@@ -8244,6 +8244,8 @@
     "databaseViewGone": "La vue « {{name}} » n’existe plus dans cette base de données : elle a été supprimée ou renommée ailleurs.",
     "databaseViewUnclear": "La vue « {{name}} » ne peut plus être identifiée avec certitude dans cette base de données depuis qu’elle a été modifiée ailleurs.",
     "databaseFileChanging": "Le fichier de cette base de données est en cours d’écriture ailleurs. Réessayez dans un instant.",
+    "databaseNotADatabase": "Ce fichier n’est pas une base de données (.base). Plainva n’y écrit aucun réglage de base de données ; le fichier reste inchangé.",
+    "relationReverse": "La colonne est enregistrée ; sa colonne inverse dans « {{base}} » n’a pas pu être mise à jour : {{reason}}",
     "overview": "L’aperçu n’a pas pu être écrit : {{reason}}",
     "adopt": "« {{file}} » n’a pas pu devenir l’aperçu : {{reason}}",
     "promote": "La tâche n’a pas pu être déplacée : {{reason}}",

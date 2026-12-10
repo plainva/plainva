@@ -56,3 +56,16 @@ export function refusedVaultPaths(patch: Record<string, unknown>, keyIsPath: (ke
     .filter(([key, value]) => keyIsPath(key) && typeof value === "string" && !isVaultPathSetting(value))
     .map(([key]) => key);
 }
+
+/**
+ * The task database is a database (review home-bookmark-chips-nachzug-1, N8): where its path is typed — the desktop's
+ * field, shown when the vault has no .base yet — a file that is no .base is refused with the sentence its writers
+ * would give (`writeFailed.databaseNotADatabase`), before the setting holds it. Empty is "unset". The phone only picks
+ * from the vault's databases or makes a new one.
+ */
+export function refuseTaskDatabaseSetting(value: string): boolean {
+  if (refuseVaultPathSetting(value)) return true;
+  if (value === "" || /\.base$/i.test(value)) return false;
+  toast.error(i18n.t("writeFailed.databaseNotADatabase"));
+  return true;
+}

@@ -84,58 +84,107 @@ function checkedBefore(node: ts.Node, fn: ts.Node | null): boolean {
   return found;
 }
 
-function read() {
-  const updates: string[] = [];
-  const wholes: string[] = [];
-  const unchecked: string[] = [];
-  const caseSensitive: string[] = [];
-  let seenUpdates = 0;
+type Findings = { updates: string[]; wholes: string[]; unchecked: string[]; caseSensitive: string[]; seenUpdates: number };
+
+/** One file's findings, from its text: the scan below reads every file this way, the probes read made-up code. */
+function readSource(file: string, code: string, acc: Findings = { updates: [], wholes: [], unchecked: [], caseSensitive: [], seenUpdates: 0 }): Findings {
+  const { updates, wholes, unchecked, caseSensitive } = acc;
+  const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  // Functions of this file by name, so a change handed over by name is read where it is written.
+  const named = new Map<string, ts.Node>();
+  const collect = (n: ts.Node) => {
+    if (ts.isFunctionDeclaration(n) && n.name) named.set(n.name.text, n);
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))) named.set(n.name.text, n.initializer);
+    ts.forEachChild(n, collect);
+  };
+  collect(sf);
+  // Imported under another name (`import { updateVaultText as uvt }`): read as what it is (review nachzug-1, N1).
+  const imported = new Map<string, string>();
+  for (const st of sf.statements) {
+    const bindings = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : undefined;
+    if (bindings && ts.isNamedImports(bindings)) for (const el of bindings.elements) if (el.propertyName) imported.set(el.name.text, el.propertyName.text);
+  }
+  // Values of this file by name, so a text handed over in a variable is read where it is made.
+  const values = new Map<string, ts.Node>();
+  const collectValues = (n: ts.Node) => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) values.set(n.name.text, n.initializer);
+    ts.forEachChild(n, collectValues);
+  };
+  collectValues(sf);
+  /** The function a change argument stands for: inline, by name, or what a factory named here returns. */
+  const changeBody = (arg: ts.Node): ts.Node | undefined => {
+    if (ts.isIdentifier(arg)) return named.get(arg.text) ?? values.get(arg.text);
+    if (ts.isCallExpression(arg)) {
+      const made = ts.isIdentifier(arg.expression) ? named.get(arg.expression.text) : undefined;
+      return made ?? arg;
+    }
+    return arg;
+  };
+  const written = (arg: ts.Node): boolean => serializes(arg) || (ts.isIdentifier(arg) && !!values.get(arg.text) && serializes(values.get(arg.text)!));
+  const visit = (n: ts.Node) => {
+    // Every other spelling of "ends in .base" (N1): a regex without the i flag, extname, split(".").pop(), slice(-5).
+    // A regex that TELLS (`.test`, `.exec`, `match`, `search`) — not one that trims a name Plainva built itself.
+    const tells = (r: ts.Node) => {
+      const up = r.parent;
+      if (ts.isPropertyAccessExpression(up) && up.expression === r) return ["test", "exec"].includes(up.name.text);
+      return ts.isCallExpression(up) && up.arguments[0] === r && ts.isPropertyAccessExpression(up.expression) && ["match", "search"].includes(up.expression.name.text);
+    };
+    if (n.kind === ts.SyntaxKind.RegularExpressionLiteral && tells(n)) {
+      const text = n.getText(sf);
+      const flags = text.slice(text.lastIndexOf("/") + 1);
+      if (/\\\.base(\$|\\b)/.test(text) && !flags.includes("i")) caseSensitive.push(`${file}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
+    }
+    if (ts.isBinaryExpression(n) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken].includes(n.operatorToken.kind)) {
+      for (const [lit, other] of [[n.left, n.right], [n.right, n.left]] as const) {
+        if (!ts.isStringLiteralLike(lit) || ![".base", "base"].includes(lit.text) || !ts.isCallExpression(other)) continue;
+        const via = calleeName(other);
+        const lowered = ts.isPropertyAccessExpression(other.expression) && ts.isCallExpression(other.expression.expression) && calleeName(other.expression.expression) === "toLowerCase";
+        if (["extname", "pop", "slice", "substring", "substr", "at"].includes(via ?? "") && !lowered) caseSensitive.push(`${file}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
+      }
+    }
+    if (ts.isCallExpression(n)) {
+      const raw = calleeName(n);
+      const name = (raw && imported.get(raw)) ?? raw;
+      const line = sf.getLineAndCharacterOfPosition(n.getStart()).line + 1;
+      // The vault's text update, and a file layer's own `updateTextFile(path, change)` (N1).
+      const changeAt = name === "updateVaultText" ? 2 : name === "updateTextFile" ? 1 : -1;
+      if (changeAt >= 0 && n.arguments.length > changeAt) {
+        const body = changeBody(n.arguments[changeAt]!);
+        if (body && serializes(body) && file !== HELPER) updates.push(`${file}:${line}`);
+      }
+      // The helper's callers, read the same way: the guard sees what it is meant to see.
+      if (name === "updateBaseConfigText" && n.arguments.length >= 3) {
+        const body = changeBody(n.arguments[2]!);
+        if (body && serializes(body)) acc.seenUpdates++;
+      }
+      if (name === "writeTextFile" && n.arguments.length >= 2 && written(n.arguments[1]!)) {
+        const at = enclosing(n);
+        wholes.push(`${file}#${at.name}`);
+        if (!checkedBefore(n, at.fn)) unchecked.push(`${file}#${at.name}`);
+      }
+      // `x.endsWith(".base")` on a path not lower-cased first: Foo.BASE was a database on the phone and in an embed,
+      // a text in the desktop's tab and side pane (home-bookmark-chips-nachzug, 6). One spelling: isBaseConfigPath.
+      const receiver = ts.isPropertyAccessExpression(n.expression) ? n.expression.expression : null;
+      const lowered = receiver && ts.isCallExpression(receiver) && calleeName(receiver) === "toLowerCase";
+      if (name === "endsWith" && !lowered && n.arguments[0] && ts.isStringLiteralLike(n.arguments[0]) && [".base", "base"].includes(n.arguments[0].text)) caseSensitive.push(`${file}:${line}`);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return acc;
+}
+
+function read(): Findings {
+  const acc: Findings = { updates: [], wholes: [], unchecked: [], caseSensitive: [], seenUpdates: 0 };
   for (const dir of DIRS) {
     for (const path of sources(join(ROOT, dir))) {
       const file = relative(ROOT, path).split("\\").join("/");
       const code = readFileSync(path, "utf8");
-      if (!code.includes("serializeBaseConfig") && !code.includes(".base")) continue;
-      const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-      // Functions of this file by name, so a change handed over by name is read where it is written.
-      const named = new Map<string, ts.Node>();
-      const collect = (n: ts.Node) => {
-        if (ts.isFunctionDeclaration(n) && n.name) named.set(n.name.text, n);
-        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))) named.set(n.name.text, n.initializer);
-        ts.forEachChild(n, collect);
-      };
-      collect(sf);
-      const visit = (n: ts.Node) => {
-        if (ts.isCallExpression(n)) {
-          const name = calleeName(n);
-          const line = sf.getLineAndCharacterOfPosition(n.getStart()).line + 1;
-          if (name === "updateVaultText" && n.arguments.length >= 3) {
-            const change = n.arguments[2]!;
-            const body = ts.isIdentifier(change) ? named.get(change.text) : change;
-            if (body && serializes(body) && file !== HELPER) updates.push(`${file}:${line}`);
-          }
-          // The helper's callers, read the same way: the guard sees what it is meant to see.
-          if (name === "updateBaseConfigText" && n.arguments.length >= 3) {
-            const change = n.arguments[2]!;
-            const body = ts.isIdentifier(change) ? named.get(change.text) : change;
-            if (body && serializes(body)) seenUpdates++;
-          }
-          if (name === "writeTextFile" && n.arguments.length >= 2 && serializes(n.arguments[1]!)) {
-            const at = enclosing(n);
-            wholes.push(`${file}#${at.name}`);
-            if (!checkedBefore(n, at.fn)) unchecked.push(`${file}#${at.name}`);
-          }
-          // `x.endsWith(".base")` on a path not lower-cased first: Foo.BASE was a database on the phone and in an embed,
-          // a text in the desktop's tab and side pane (home-bookmark-chips-nachzug, 6). One spelling: isBaseConfigPath.
-          const receiver = ts.isPropertyAccessExpression(n.expression) ? n.expression.expression : null;
-          const lowered = receiver && ts.isCallExpression(receiver) && calleeName(receiver) === "toLowerCase";
-          if (name === "endsWith" && !lowered && n.arguments[0] && ts.isStringLiteralLike(n.arguments[0]) && n.arguments[0].text === ".base") caseSensitive.push(`${file}:${line}`);
-        }
-        ts.forEachChild(n, visit);
-      };
-      visit(sf);
+      if (!code.includes("serializeBaseConfig") && !code.includes("base")) continue;
+      readSource(file, code, acc);
     }
   }
-  return { updates, wholes, unchecked, seenUpdates, caseSensitive };
+  return acc;
 }
 
 describe("database configs are written only into a .base", () => {
@@ -174,6 +223,26 @@ describe("database configs are written only into a .base", () => {
     const gate = first as ts.IfStatement;
     expect(gate.expression.getText(sf)).toBe("!isBaseConfigPath(path)");
     expect(gate.thenStatement.getText(sf)).toMatch(/openNote\(path\)/);
+  });
+});
+
+// Each way the first review round (nachzug-1, N1) got past the guard, as made-up code the reader must flag.
+describe("the guard's reading", () => {
+  const probe = (code: string) => readSource("probe.ts", code);
+  it("sees a text update under another name, from a factory, and a file layer's own updateTextFile", () => {
+    expect(probe('import { updateVaultText as uvt } from "@plainva/core"; uvt(f, p, (t) => serializeBaseConfig(c));').updates).toHaveLength(1);
+    expect(probe('function make() { return (t) => serializeBaseConfig(c); } updateVaultText(f, p, make());').updates).toHaveLength(1);
+    expect(probe('files.updateTextFile(p, (t) => serializeBaseConfig(c));').updates).toHaveLength(1);
+    expect(probe('updateVaultText(f, p, (t) => withNoteProperty(t));').updates).toHaveLength(0);
+  });
+  it("sees a whole write of a config held in a variable first", () => {
+    expect(probe('async function w() { const text = serializeBaseConfig(c); await a.writeTextFile(p, text); }').wholes).toEqual(["probe.ts#w"]);
+  });
+  it("sees every case-sensitive spelling of the .base test", () => {
+    for (const code of ['const x = /\\.base$/.test(p);', 'const x = extname(p) === ".base";', 'const x = p.split(".").pop() === "base";', 'const x = p.slice(-5) === ".base";', 'const x = p.endsWith(".base");', 'const x = p.match(/\\.base$/);'])
+      expect(probe(code).caseSensitive, code).toHaveLength(1);
+    for (const code of ['const x = /\\.base$/i.test(p);', 'const x = p.replace(/\\.base$/, "");', 'const x = extname(p).toLowerCase() === ".base";', 'const x = p.toLowerCase().endsWith(".base");', 'const x = kind === "base";'])
+      expect(probe(code).caseSensitive, code).toHaveLength(0);
   });
 });
 
@@ -216,6 +285,8 @@ describe("a writer handed a file that is no database", () => {
   it("the task database's priority column", async () => {
     const { disk, adapter } = files();
     await expect(setDbTaskPriority(adapter, "Tasks.csv", "Tasks/One.md", 1, { key: "priority", options: ["High", "Medium", "Low"] })).rejects.toMatchObject(refused);
+    // Refused before anything is read (N10).
+    expect(adapter.readTextFile).not.toHaveBeenCalled();
     expect(adapter.writeTextFile).not.toHaveBeenCalled();
     expect(adapter.writeNote).not.toHaveBeenCalled();
     expect(disk["Tasks.csv"]).toBe(csv);
