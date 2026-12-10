@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FINE_STEP_MB, growsWithNote, jitterKb, judgedSides, leastNear, leastOnLadder, NOISE_MB, PLANT_MB, SEEDS } from "../scripts/perf/heapSides.ts";
-import { CHECKED_ALONE, checkGroups, detectionLimit, verdictLines, verdictOf } from "../scripts/perf/noteBudgetVerdict.ts";
+import { CHECKED_ALONE, checkGroups, detectionLimit, verdictLines, verdictOf, verdictPasses } from "../scripts/perf/noteBudgetVerdict.ts";
 import { readFileSync } from "node:fs";
 
 /**
@@ -140,6 +140,18 @@ describe("the verdict over Node versions", () => {
     const probe = (node: string, more: number) => ({ ...result(node, "prose", more, null), probe: "plant" });
     expect(verdictLines(verdictOf([probe("22", 8), probe("24", 10)]), "plant").at(-1)).toBe("verdict: the probe is seen");
     expect(verdictLines(verdictOf([probe("22", -8), probe("24", 10)]), "plant").at(-1)).toBe("verdict: FAILED, the probe is not seen");
+  });
+
+  it("passes the probe self (main against main) where nothing is red, and fails it where something is", () => {
+    expect.hasAssertions();
+    const self = (node: string, more: number) => ({ ...result(node, "prose", more, null), probe: "self" });
+    const quiet = verdictOf([self("22", 0), self("24", 2)]);
+    expect(verdictPasses(quiet, "self")).toBe(true);
+    expect(verdictLines(quiet, "self").at(-1)).toBe("verdict: green");
+    const noisy = verdictOf([self("22", 8), self("24", 10)]);
+    expect(verdictPasses(noisy, "self")).toBe(false);
+    expect(verdictLines(noisy, "self").at(-1)).toBe("verdict: FAILED");
+    expect(verdictPasses(verdictOf([self("22", 8), self("24", 10)]), "plant")).toBe(true);
   });
 });
 

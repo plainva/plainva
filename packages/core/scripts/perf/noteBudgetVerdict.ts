@@ -13,7 +13,8 @@
  *   seen an excess the size of the plant there. Unchecked forms are counted
  *   and named per version; a run is green only where every judged form sees
  *   the plant on both versions or stands in that list;
- * - with the probe `plant` in the app's place, the same rule must turn red.
+ * - with the probe `plant` in the app's place, the same rule must turn red;
+ *   with the probe `self` (main in the app's place) nothing may.
  *
  * Why a form may hide the plant (Node 22): under `--predictable` V8 12.4 marks
  * incrementally in no steps until the heap is at its limit, so a reading's
@@ -140,10 +141,22 @@ export function checkGroups(forms: readonly string[], parts: number): Map<string
   return groups;
 }
 
+/**
+ * Whether a run passes: without a probe, green; with the probe `plant` in the app's place, red (the check sees
+ * it); with the probe `self` (main in the app's place), nothing red, as without a probe, and every form read on
+ * every version. Until 2026-12-10 every probe had to turn red, so `self`, the A/A run, failed where it passed (run
+ * 48628649360: nothing red, "FAILED, the probe is not seen").
+ */
+export function verdictPasses(verdict: Verdict, probe: string | null): boolean {
+  if (probe === "plant") return verdict.red.length > 0;
+  return verdict.green;
+}
+
 /** The verdict as lines for the log and the run's summary. */
 export function verdictLines(verdict: Verdict, probe: string | null): string[] {
   const lines: string[] = [];
-  if (probe) lines.push(`probe ${probe}: ${verdict.red.length ? `red, as it must be (${verdict.red.length} readers)` : "NOT red — the check does not see it"}`);
+  if (probe === "plant") lines.push(`probe plant: ${verdict.red.length ? `red, as it must be (${verdict.red.length} readers)` : "NOT red — the check does not see it"}`);
+  else if (probe) lines.push(`probe ${probe}: ${verdict.red.length ? `RED where it compares main with main (${verdict.red.length} readers): the comparison judges noise` : "nothing red, as it must be"}`);
   for (const line of verdict.red) lines.push(`RED     ${line}`);
   for (const line of verdict.yellow) lines.push(`yellow  ${line}`);
   for (const line of verdict.missing) lines.push(`MISSING ${line}`);
@@ -154,7 +167,8 @@ export function verdictLines(verdict: Verdict, probe: string | null): string[] {
     if (forms.length) lines.push(`main does not read at the threshold on Node ${version}: ${forms.length} — ${forms.join("; ")}`);
   }
   if (verdict.limits.length) lines.push(`seen on every version, red from an excess of: ${verdict.limits.join("; ")}`);
-  lines.push(probe ? (verdict.red.length > 0 ? "verdict: the probe is seen" : "verdict: FAILED, the probe is not seen") : verdict.green ? "verdict: green" : "verdict: FAILED");
+  const passes = verdictPasses(verdict, probe);
+  lines.push(probe === "plant" ? (passes ? "verdict: the probe is seen" : "verdict: FAILED, the probe is not seen") : passes ? "verdict: green" : "verdict: FAILED");
   return lines;
 }
 
@@ -172,5 +186,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
   const probe = results.find((result) => result.probe)?.probe ?? null;
   const verdict = verdictOf(results);
   for (const line of verdictLines(verdict, probe)) console.log(line);
-  process.exit(probe ? (verdict.red.length > 0 ? 0 : 1) : verdict.green ? 0 : 1);
+  process.exit(verdictPasses(verdict, probe) ? 0 : 1);
 }
