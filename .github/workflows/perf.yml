@@ -38,6 +38,10 @@ on:
         description: "V8 flags for every measured child of the note budget check, beside its own (e.g. --no-incremental-marking), for a diagnosis"
         type: string
         default: ""
+      check_base:
+        description: "The state the note budget check compares with, a commit or a tag (e.g. 04e3bfee0); empty: before the push on main, origin/main on a branch, the newest release tag in the daily run"
+        type: string
+        default: ""
       check_forms:
         description: "With a probe or for a diagnosis: only these forms of the note budget check (comma-separated), every child of their ladders traced (HEAP_TRACE); empty: all forms"
         type: string
@@ -273,7 +277,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      changed: ${{ steps.inputs.outputs.changed }}
+      changed: ${{ steps.reference.outputs.same == 'true' && 'false' || steps.inputs.outputs.changed }}
+      reference: ${{ steps.reference.outputs.reference }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -299,6 +304,23 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           echo "changed=$(node packages/core/scripts/perf/note-budget-inputs.mjs --changed "$base")" >> "$GITHUB_OUTPUT"
+
+      # What the check compares the app's readers with, one commit for every group of the run: on a push to main the
+      # state before it (what the landing added), on a branch or a pull request main, in the daily run the newest
+      # release, by hand `check_base`. Where that state's core is this one's, the check would compare a state with
+      # itself and judge noise (main, 2026-12-10: red at one step of the ladder); it says so and does not run.
+      - name: The state to compare with
+        id: reference
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          GIVEN: ${{ inputs.check_base }}
+          PROBE: ${{ inputs.check_probe }}
+        run: |
+          node packages/core/scripts/perf/note-budget-inputs.mjs --reference | tee -a "$GITHUB_OUTPUT"
+          if grep -q '^same=true' "$GITHUB_OUTPUT"; then echo "::notice title=Note budget check::this state has the core it would be compared with; the check does not run and judges nothing"; fi
 
   notes:
     name: Note budget search (${{ matrix.shell }})
@@ -411,8 +433,11 @@ jobs:
       # `main`'s core beside the branch: the check and the diagnosis compare the app's readers with `main`'s, each
       # bundled without tsx (scripts/perf/heapSides.ts).
       - name: Main's core
+        env:
+          REFERENCE: ${{ needs.note-budget-inputs.outputs.reference }}
         run: |
-          git fetch --no-tags --depth=1 origin main
+          echo "Compared with $REFERENCE (job \"Note budget inputs changed\" says why)"
+          git fetch --no-tags --depth=1 origin "$REFERENCE"
           mkdir -p "$RUNNER_TEMP/main-core"
           git archive FETCH_HEAD packages/core/src | tar -x -C "$RUNNER_TEMP/main-core"
           echo "PLAINVA_MAIN_CORE=$RUNNER_TEMP/main-core/packages/core/src" >> "$GITHUB_ENV"

@@ -1076,6 +1076,14 @@ seeds each (run 47778254876): `refslinked` needs 6 MB more than `main` at its th
 0 on Node 24, `taskem` 0 on Node 22 and 6 on Node 24; at half the note both are within 2 MB of
 `main`, and at twice it they read in parts and need 46 and 20 MB where `main` needs 126 and 128 MB.
 An excess of at most 6 MB that changes with the Node version is the heap's, not the reading's.
+What the check compares with is one commit for the whole run, chosen in the job "Note budget
+inputs changed" (`note-budget-inputs.mjs --reference`): on a push to main the state before the push
+(what the landing added), on a branch `origin/main`, on a pull request its base, in the daily run the
+newest release tag, by hand `check_base`. Until 2026-12-10 every group fetched `origin/main`, which
+on main is main itself: after L14 landed the old rule compared main with main and was red at one
+step of the ladder (run 48533518501; the tree reader, the same code on both sides, at 5 of 9 forms).
+Where the state measured has the core of the one it is compared with, the check says so and does not
+run; a probe (`check_probe`) compares a state with itself on purpose and runs.
 
 The early side does not come lower with countable parts, and weighing by what the parser makes of
 a note (L14b, "weight by nodes") is dropped for three reasons, each measured
