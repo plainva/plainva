@@ -16,7 +16,8 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const ENTRY = resolve(ROOT, "packages/core/scripts/perf/note-budget.ts");
-const BESIDE = ["packages/core/scripts/perf/noteBudgetShells.json", "packages/core/package.json", "package.json", "pnpm-lock.yaml", "patches/", ".github/workflows/perf.yml"];
+// `heapChild.ts`, the measuring child of both sides, is named by path in `heapSides.ts`, not imported.
+const BESIDE = ["packages/core/scripts/perf/heapChild.ts", "packages/core/scripts/perf/noteBudgetShells.json", "packages/core/package.json", "package.json", "pnpm-lock.yaml", "patches/", ".github/workflows/perf.yml"];
 
 function resolved(from, spec) {
   if (!spec.startsWith(".")) return null;
@@ -66,17 +67,57 @@ export function comparesWithItself({ differing, probe }) {
   return !probe && differing.length === 0;
 }
 
+/** The budget inputs that are the dependencies: both sides bundle this state's `node_modules`, so a comparison cannot see them. */
+export const DEPENDENCY_INPUTS = ["pnpm-lock.yaml", "patches/"];
+const isDependency = (path) => DEPENDENCY_INPUTS.some((input) => (input.endsWith("/") ? path.startsWith(input) : path === input));
+
+/**
+ * Whether the check compares with its reference, and why not: nothing differs, or only the dependencies (the
+ * lockfile, the patches) — both bundles take the libraries from this state's installation (`heapSides.ts`,
+ * `bundleCore`), so the comparison would be main against main for them, five hours that see nothing (review of the
+ * memory gate, round two, F1). A probe always compares.
+ */
+export function comparisonOf({ differing, probe }) {
+  if (probe) return { compare: true, why: "a probe" };
+  if (differing.length === 0) return { compare: false, why: "no budget input differs" };
+  if (differing.every(isDependency)) return { compare: false, why: "only dependencies differ (the lockfile, the patches); both sides bundle this state's node_modules, so a comparison cannot see them" };
+  return { compare: true, why: `budget inputs that differ: ${differing.join(", ")}` };
+}
+
+/**
+ * What `--reference` prints, from the event and a repository (`git`: tags, whether a commit exists, its sha, the
+ * paths that differ from HEAD). A state named by hand that is not in the clone is an error, never a quiet comparison
+ * with another; a state before a forced push falls back to main, said.
+ */
+export function referenceFor(env, git) {
+  const newestRelease = newestReleaseOf(git.tags());
+  let reference = referenceOf({ event: env.EVENT, ref: env.REF, before: env.BEFORE, prBase: env.PR_BASE, given: env.GIVEN, newestRelease });
+  const said = [];
+  if (!git.exists(reference)) {
+    if (env.GIVEN) throw new Error(`check_base ${env.GIVEN} is not a commit in this clone: the note budget check has nothing to compare with`);
+    said.push(`${reference} is not in this clone (a forced push?): the note budget check compares with origin/main`);
+    reference = "origin/main";
+  }
+  const sha = git.sha(reference);
+  const { compare, why } = comparisonOf({ differing: inputsAmong(git.differing(sha)), probe: env.PROBE });
+  said.push(compare ? `the note budget check compares with ${reference} (${sha}); ${why}` : `the note budget check does not compare with ${reference} (${sha}): ${why}; the absolute checks run`);
+  return { reference, sha, compare, why, said };
+}
+
 /** The budget inputs among changed paths. */
 export function inputsAmong(changed, inputs = noteBudgetInputs()) {
   return changed.filter((path) => inputs.some((input) => (input.endsWith("/") ? path.startsWith(input) : path === input)));
 }
+
+/** A release tag: `vX.Y.Z`, nothing after it. */
+export const RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
 
 /**
  * The newest release among tags: `vX.Y.Z` only (no `mobile-v…`, no pre-release), by version, not by name
  * (`v0.9.10` after `v0.9.9`).
  */
 export function newestReleaseOf(tags) {
-  const releases = tags.filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
+  const releases = tags.filter((tag) => RELEASE_TAG.test(tag));
   const parts = (tag) => tag.slice(1).split(".").map(Number);
   releases.sort((a, b) => {
     const [x, y] = [parts(a), parts(b)];
@@ -92,10 +133,8 @@ const git = (...rest) => execFileSync("git", rest, { cwd: ROOT, encoding: "utf8"
 if (!asScript) {
   // Imported: nothing to print.
 } else if (args[0] === "--reference") {
-  // `--reference`: prints `reference=<sha>` and `same=<true|false>` for $GITHUB_OUTPUT, from the event in the environment.
-  const env = process.env;
-  const newestRelease = newestReleaseOf(git("tag", "--list").split("\n"));
-  let reference = referenceOf({ event: env.EVENT, ref: env.REF, before: env.BEFORE, prBase: env.PR_BASE, given: env.GIVEN, newestRelease });
+  // `--reference`: prints `reference=<sha>`, `compare=<true|false>` and `why=<text>` for $GITHUB_OUTPUT, from the event
+  // in the environment.
   const exists = (ref) => {
     try {
       git("cat-file", "-e", `${ref}^{commit}`);
@@ -104,22 +143,21 @@ if (!asScript) {
       return false;
     }
   };
-  if (!exists(reference)) {
-    // A state named by hand that is not there is an error, never a quiet comparison with another.
-    if (env.GIVEN) {
-      console.error(`check_base ${env.GIVEN} names no commit of this repository: the note budget check has nothing to compare with`);
-      process.exit(1);
-    }
-    // A forced push names a commit the clone does not have: then main, said.
-    console.error(`${reference} is not in this clone (a forced push?): the note budget check compares with origin/main`);
-    reference = "origin/main";
+  try {
+    const { sha, compare, why, said } = referenceFor(process.env, {
+      tags: () => git("tag", "--list").split("\n"),
+      exists,
+      sha: (ref) => git("rev-parse", `${ref}^{commit}`),
+      differing: (sha) => git("diff", "--name-only", sha, "HEAD").split("\n").filter(Boolean),
+    });
+    for (const line of said) console.error(line);
+    console.log(`reference=${sha}`);
+    console.log(`compare=${compare}`);
+    console.log(`why=${why}`);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
   }
-  const sha = git("rev-parse", `${reference}^{commit}`);
-  const differing = inputsAmong(git("diff", "--name-only", sha, "HEAD").split("\n").filter(Boolean));
-  const same = comparesWithItself({ differing, probe: env.PROBE });
-  console.error(same ? `no budget input differs from ${reference} (${sha}): the comparison with it is not run; the absolute checks are` : `the note budget check compares with ${reference} (${sha}); budget inputs that differ: ${differing.join(", ") || "none (a probe)"}`);
-  console.log(`reference=${sha}`);
-  console.log(`compare=${!same}`);
 } else if (args[0] === "--changed") {
   const changed = execFileSync("git", ["diff", "--name-only", args[1], "HEAD"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(Boolean);
   const hit = inputsAmong(changed);

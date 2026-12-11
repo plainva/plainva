@@ -570,6 +570,9 @@ function check(args: string[]): boolean {
   }
   const compared = () => (probe ? probeSides(mainSides(), probe) : mainSides());
   const only = args.includes("--forms") ? args[args.indexOf("--forms") + 1].split(",") : null;
+  // A form named that the calibration does not know measures nothing: an error, never a check that passes.
+  const unknownForms = (only ?? []).filter((form) => !(form in calibration.forms));
+  if (unknownForms.length) throw new Error(`no form ${unknownForms.join(", ")} in the ${name}'s calibration (noteBudgetShells.json)`);
   // `--group k/n`: the k-th of n parts of the forms (the performance workflow runs them side by side): a form that takes a
   // group's time alone has one of its own, the others go round (`checkGroups`, `noteBudgetVerdict.ts`).
   const [part, parts] = args.includes("--group") ? args[args.indexOf("--group") + 1].split("/").map(Number) : [1, 1];

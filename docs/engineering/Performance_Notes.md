@@ -1114,6 +1114,24 @@ every version in that run; it claims no smaller excess, and a later run may show
 size at such a reader on one version only (probe plant, run 48637701589: tables50 tree +8 on Node 22,
 +0 on Node 24, yellow).
 
+What the comparison cannot see: both sides bundle the libraries of the state measured
+(`heapSides.ts`, `bundleCore`, the same `node_modules`, the micromark patch in it). A change of the
+lockfile or the patches alone is therefore not compared: the check runs its absolute checks
+(`--no-compare`) and the notice says that the dependencies were not compared. Every Dependabot
+branch is such a change. Where a branch changes the core as well, the comparison runs and still sees
+only the core's part. The measuring child `heapChild.ts`, named by path rather than imported, counts
+among the budget inputs. A form named in `check_forms` that the calibration does not know stops the
+check; a verdict with no reader judged is not green. Where neither the app nor `main` reads a
+reader at its threshold, it is red and says so.
+
+On Node 24 three table readers vary beyond the plant: `tablemail`, `tablemd` and `tablewww` at the
+index reader showed up to +10 MB over `main` in runs that compared a state with itself or with one
+that did not change them (push run 48666479445; probe self 48709138753), on Node 22 +0. There an
+excess can be seen on Node 22 only, the verdict rests on Node 22, and Node 24 shows yellow. A cheap
+way to narrow it, unmeasured: more seeds at these three readers on Node 24 only (nine instead of
+five, some ten runner minutes a run); whether that brings their spread under `NOISE_MB` is not
+known.
+
 The early side does not come lower with countable parts, and weighing by what the parser makes of
 a note (L14b, "weight by nodes") is dropped for three reasons, each measured
 (`scripts/perf/note-budget-fit.ts`, its results in `noteBudgetFit.json` beside it, 2026-11-26):

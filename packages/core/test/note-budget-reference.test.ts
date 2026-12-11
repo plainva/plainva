@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- a plain script of the performance workflow, without types
-import { comparesWithItself, inputsAmong, newestReleaseOf, referenceOf } from "../scripts/perf/note-budget-inputs.mjs";
+import { comparesWithItself, comparisonOf, inputsAmong, newestReleaseOf, noteBudgetInputs, referenceFor, referenceOf } from "../scripts/perf/note-budget-inputs.mjs";
 
 /**
  * What the note budget check compares the app's readers with. On main it fetched `origin/main`, which is main
@@ -42,5 +42,49 @@ describe("the note budget check's reference", () => {
     expect(newestReleaseOf(["v0.9.9", "v0.9.10", "mobile-v0.9.11", "v0.9.11-rc1", "v0.8.7", "live-2026-12-03"])).toBe("v0.9.10");
     expect(newestReleaseOf(["v0.10.0", "v0.9.10"])).toBe("v0.10.0");
     expect(newestReleaseOf(["mobile-v0.9.2"])).toBe("");
+  });
+
+  it("does not compare where only the dependencies differ, and says why: both sides bundle this state's node_modules", () => {
+    expect.hasAssertions();
+    expect(comparisonOf({ differing: ["pnpm-lock.yaml"] })).toEqual({ compare: false, why: expect.stringContaining("only dependencies differ") });
+    expect(comparisonOf({ differing: ["pnpm-lock.yaml", "patches/micromark@4.0.3-r2.patch"] }).compare).toBe(false);
+    expect(comparisonOf({ differing: ["pnpm-lock.yaml", "packages/core/src/parse/x.ts"] }).compare).toBe(true);
+    expect(comparisonOf({ differing: [] })).toEqual({ compare: false, why: "no budget input differs" });
+    expect(comparisonOf({ differing: ["pnpm-lock.yaml"], probe: "self" }).compare).toBe(true);
+  });
+
+  it("counts the measuring child among the budget inputs", () => {
+    expect.hasAssertions();
+    expect(noteBudgetInputs()).toContain("packages/core/scripts/perf/heapChild.ts");
+  });
+
+  const repository = (commits: string[], tags: string[] = [], differing: string[] = ["packages/core/src/parse/x.ts"]) => ({
+    tags: () => tags,
+    exists: (ref: string) => commits.includes(ref),
+    sha: (ref: string) => `sha-of-${ref}`,
+    differing: () => differing,
+  });
+
+  it("stops where a state named by hand is not in the clone, never comparing quietly with main", () => {
+    expect.hasAssertions();
+    expect(() => referenceFor({ EVENT: "workflow_dispatch", REF: "refs/heads/x", GIVEN: "deadbeef" }, repository(["origin/main"]))).toThrow(/check_base deadbeef is not a commit in this clone/);
+    expect(referenceFor({ EVENT: "workflow_dispatch", REF: "refs/heads/x", GIVEN: "04e3bfee0" }, repository(["origin/main", "04e3bfee0"])).sha).toBe("sha-of-04e3bfee0");
+  });
+
+  it("falls back to main, said, where the state before a push is not in the clone", () => {
+    expect.hasAssertions();
+    const result = referenceFor({ EVENT: "push", REF: "refs/heads/main", BEFORE: "1234567" }, repository(["origin/main"]));
+    expect(result.reference).toBe("origin/main");
+    expect(result.said[0]).toMatch(/1234567 is not in this clone/);
+  });
+
+  it("takes in the daily run the newest release, never a pre-release, and does not compare dependencies alone", () => {
+    expect.hasAssertions();
+    const daily = { EVENT: "schedule", REF: "refs/heads/main" };
+    expect(referenceFor(daily, repository(["origin/main", "v0.9.2", "v0.9.3-rc1"], ["v0.9.2", "v0.9.3-rc1", "mobile-v0.9.4"])).reference).toBe("v0.9.2");
+    expect(newestReleaseOf(["v0.9.3-rc1"])).toBe("");
+    const lock = referenceFor(daily, repository(["origin/main", "v0.9.2"], ["v0.9.2"], ["pnpm-lock.yaml"]));
+    expect(lock.compare).toBe(false);
+    expect(lock.said.at(-1)).toMatch(/does not compare with v0.9.2 .*only dependencies differ/);
   });
 });

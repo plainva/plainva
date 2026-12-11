@@ -221,6 +221,27 @@ describe("no number is ever green (review of the memory gate, round one, H1)", (
   });
 });
 
+describe("nothing measured is never green (review of the memory gate, round two)", () => {
+  it("refuses a form the calibration does not know, and judges no result with nothing expected as missing", () => {
+    expect.hasAssertions();
+    expect(() => expectedReaders("phone", { parses: ["index"], forms: { prose: {} } }, ["prsoe"])).toThrow(/no form prsoe/);
+    const nothing = verdictOf([], ["22", "24"], []);
+    expect(nothing.green).toBe(false);
+    expect(verdictPasses(nothing, "self")).toBe(false);
+  });
+
+  it("says nor does main where main does not read the reader either, and stays red", () => {
+    expect.hasAssertions();
+    const both = (node: string) => ({ node, shell: "phone", form: "links", parse: "index", more: Number.NaN, plantMore: null, app: 0, main: 0 });
+    const verdict = verdictOf(JSON.parse(resultsJson([both("22"), both("24")])) as FormResult[]);
+    expect(verdict.red).toEqual([expect.stringContaining("on Node 22, 24, nor does main (")]);
+    expect(verdict.red[0]).not.toMatch(/main does/);
+    // On one version only: named per version.
+    const one = verdictOf(JSON.parse(resultsJson([both("22"), { ...both("24"), main: 90 }])) as FormResult[]);
+    expect(one.red).toEqual([expect.stringContaining("on Node 22, 24, nor does main on Node 22 (")]);
+  });
+});
+
 describe("the groups of the note budget check", () => {
   it("checks a form that takes a group's time alone in a group of its own, and every form once", () => {
     expect.hasAssertions();

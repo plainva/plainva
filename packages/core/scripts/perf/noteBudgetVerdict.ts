@@ -133,6 +133,10 @@ function plantOf(result: FormResult): number | null {
  * forms named, at each of its readers. A group that left no result is missing from the results, not from this.
  */
 export function expectedReaders(shell: string, calibration: { parses: string[]; forms: Record<string, unknown> }, only: readonly string[] | null = null): string[] {
+  // A form named that the calibration does not know is an error: measured nothing is never green (review of the
+  // memory gate, round two, F6: `check_forms` with a typo judged no reader and said green).
+  const unknown = (only ?? []).filter((form) => !(form in calibration.forms));
+  if (unknown.length) throw new Error(`no form ${unknown.join(", ")} in the ${shell}'s calibration (noteBudgetShells.json)`);
   return Object.keys(calibration.forms)
     .filter((form) => !only || only.includes(form))
     .flatMap((form) => calibration.parses.map((parse) => `${shell} ${form} ${parse}`));
@@ -151,6 +155,8 @@ export function verdictOf(results: readonly FormResult[], versions: readonly str
   const unchecked: Record<string, string[]> = Object.fromEntries(versions.map((version) => [version, [] as string[]]));
   const mainFails: Record<string, string[]> = Object.fromEntries(versions.map((version) => [version, [] as string[]]));
   const seen: string[] = [];
+  // Nothing judged is never green: no result and nothing expected (no form, no group that wrote) says so.
+  if (byKey.size === 0 && expected.length === 0) missing.push("every reader (no result, and none expected)");
   for (const name of expected) if (!byKey.has(name)) missing.push(`${name} on every Node version (no result: its group did not finish)`);
   for (const [name, at] of [...byKey].sort(([a], [b]) => a.localeCompare(b))) {
     const readings = new Map<string, Reading>();
@@ -160,6 +166,8 @@ export function verdictOf(results: readonly FormResult[], versions: readonly str
       else readings.set(version, readingOf(result));
     }
     const blind = versions.filter((version) => readings.get(version)?.kind === "blind");
+    // Where `main` does not read it either, the text says so: still red, the app does not read at its threshold.
+    const mainBlind = blind.filter((version) => numberOf(at.get(version)?.main) === 0);
     for (const version of versions) {
       const reading = readings.get(version);
       if (reading?.kind === "noNumber") missing.push(`${name} on Node ${version} (no number: ${reading.why})`);
@@ -176,7 +184,7 @@ export function verdictOf(results: readonly FormResult[], versions: readonly str
       })
       .join(", ");
     const over = versions.filter((version) => (excessOn(version) ?? Number.NEGATIVE_INFINITY) > NOISE_MB);
-    if (blind.length > 0) red.push(`${name}: the app does not read it at its threshold under the shell's heap on Node ${blind.join(", ")}, main does (${numbers})`);
+    if (blind.length > 0) red.push(`${name}: the app does not read it at its threshold under the shell's heap on Node ${blind.join(", ")}, ${mainBlind.length === blind.length ? "nor does main" : mainBlind.length ? `nor does main on Node ${mainBlind.join(", ")}` : "main does"} (${numbers})`);
     else if (over.length === versions.length) red.push(`${name} needs more than main and ${NOISE_MB} MB on every Node version (${numbers})`);
     else if (over.length > 0) yellow.push(`${name} only on Node ${over.join(", ")} (${numbers})`);
     let seenOn = 0;
