@@ -1114,6 +1114,13 @@ every version in that run; it claims no smaller excess, and a later run may show
 size at such a reader on one version only (probe plant, run 48637701589: tables50 tree +8 on Node 22,
 +0 on Node 24, yellow).
 
+When the comparison runs: on a push to main that changes a budget input, against the state before
+the push, in a run of its own that the next landing does not cancel; daily against the newest
+release, unless no budget input differs since the last green daily run (a notice says so); and by
+hand (`workflow_dispatch`). On a branch or a pull request it does not run by itself: a push there
+that changes a budget input runs the absolute checks, and the notice says the comparison runs with
+the landing or by hand. Landings do not wait for it; a red verdict on main belongs to that landing.
+
 What the comparison cannot see: both sides bundle the libraries of the state measured
 (`heapSides.ts`, `bundleCore`, the same `node_modules`, the micromark patch in it). A change of the
 lockfile or the patches alone is therefore not compared: the check runs its absolute checks

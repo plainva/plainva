@@ -87,4 +87,17 @@ describe("the note budget check's reference", () => {
     expect(lock.compare).toBe(false);
     expect(lock.said.at(-1)).toMatch(/does not compare with v0.9.2 .*only dependencies differ/);
   });
+
+  it("does not compare by itself on a branch or in a pull request; on main, by hand and in the daily run it does (run rule A)", () => {
+    expect.hasAssertions();
+    const core = ["packages/core/scripts/perf/heapChild.ts"];
+    const on = (env: Record<string, string>) => referenceFor(env, repository(["origin/main", "before1", "v0.9.2"], ["v0.9.2"], core));
+    expect(on({ EVENT: "push", REF: "refs/heads/feature/x" })).toMatchObject({ compare: false, why: expect.stringContaining("runs with the landing on main") });
+    expect(on({ EVENT: "pull_request", REF: "refs/pull/1/merge", PR_BASE: "before1" }).compare).toBe(false);
+    expect(on({ EVENT: "push", REF: "refs/heads/main", BEFORE: "before1" })).toMatchObject({ compare: true, sha: "sha-of-before1" });
+    expect(on({ EVENT: "workflow_dispatch", REF: "refs/heads/feature/x" }).compare).toBe(true);
+    expect(on({ EVENT: "schedule", REF: "refs/heads/main" }).compare).toBe(true);
+    // A probe by hand on a branch compares.
+    expect(on({ EVENT: "workflow_dispatch", REF: "refs/heads/feature/x", PROBE: "self" }).compare).toBe(true);
+  });
 });

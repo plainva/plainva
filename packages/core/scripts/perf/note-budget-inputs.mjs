@@ -75,11 +75,15 @@ const isDependency = (path) => DEPENDENCY_INPUTS.some((input) => (input.endsWith
  * Whether the check compares with its reference, and why not: nothing differs, or only the dependencies (the
  * lockfile, the patches) — both bundles take the libraries from this state's installation (`heapSides.ts`,
  * `bundleCore`), so the comparison would be main against main for them, five hours that see nothing (review of the
- * memory gate, round two, F1). A probe always compares.
+ * memory gate, round two, F1). On a branch or a pull request it does not compare by itself (run rule A). A probe
+ * always compares.
  */
-export function comparisonOf({ differing, probe }) {
+export function comparisonOf({ differing, probe, onBranch = false }) {
   if (probe) return { compare: true, why: "a probe" };
   if (differing.length === 0) return { compare: false, why: "no budget input differs" };
+  // Run rule A (maintainer, 2026-12-11): on a branch or a pull request the comparison does not run by itself, some
+  // 25 runner hours a push; it runs with the landing on main (against the state before it) or by hand.
+  if (onBranch) return { compare: false, why: "on a branch or a pull request the comparison runs with the landing on main (against the state before it) or by hand (workflow_dispatch)" };
   if (differing.every(isDependency)) return { compare: false, why: "only dependencies differ (the lockfile, the patches); both sides bundle this state's node_modules, so a comparison cannot see them" };
   return { compare: true, why: `budget inputs that differ: ${differing.join(", ")}` };
 }
@@ -99,7 +103,8 @@ export function referenceFor(env, git) {
     reference = "origin/main";
   }
   const sha = git.sha(reference);
-  const { compare, why } = comparisonOf({ differing: inputsAmong(git.differing(sha)), probe: env.PROBE });
+  const onBranch = env.EVENT === "pull_request" || (env.EVENT === "push" && env.REF !== "refs/heads/main");
+  const { compare, why } = comparisonOf({ differing: inputsAmong(git.differing(sha)), probe: env.PROBE, onBranch });
   said.push(compare ? `the note budget check compares with ${reference} (${sha}); ${why}` : `the note budget check does not compare with ${reference} (${sha}): ${why}; the absolute checks run`);
   return { reference, sha, compare, why, said };
 }

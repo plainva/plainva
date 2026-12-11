@@ -62,14 +62,22 @@ on:
     - cron: "17 3 * * *"
 
 concurrency:
-  # A push cancels the run of an earlier push of its branch; a scheduled run and one started by hand have a group of
-  # their own, so that neither cancels the other nor is cancelled by a push.
-  group: perf-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && 'push' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+  # A push to a branch or a pull request cancels the run of an earlier push of its ref; a scheduled run and one started
+  # by hand have a group of their own, so that neither cancels the other nor is cancelled by a push. A push to main
+  # has a group of its own too: the note budget's check there judges what that landing added (against the state before
+  # it) and is not cancelled by the next landing. The gates of every push (`core`, `bundle`, `blocks`) keep being
+  # cancelled by the next push of their ref, by a group of their own (`gates` below).
+  group: perf-${{ github.ref }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.sha || (github.event_name == 'push' || github.event_name == 'pull_request') && 'push' || github.run_id }}
+  cancel-in-progress: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/main') || github.event_name == 'pull_request' }}
 
 jobs:
   core:
     name: Performance budget (core)
+    # As the run's group was before the note budget's check on main had a group per commit: a push cancels this job of
+    # an earlier push of its ref, on main too.
+    concurrency:
+      group: perf-core-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && 'push' || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -107,6 +115,11 @@ jobs:
 
   bundle:
     name: Bundle budget
+    # As the run's group was before the note budget's check on main had a group per commit: a push cancels this job of
+    # an earlier push of its ref, on main too.
+    concurrency:
+      group: perf-bundle-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && 'push' || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -212,6 +225,11 @@ jobs:
 
   blocks:
     name: Block stage search
+    # As the run's group was before the note budget's check on main had a group per commit: a push cancels this job of
+    # an earlier push of its ref, on main too.
+    concurrency:
+      group: perf-blocks-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && 'push' || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -301,13 +319,18 @@ jobs:
   # Whether this push changes what the note budget's check measures: the modules `note-budget.ts`
   # reads, the calibration, the dependencies (every change of the lockfile) and their patches, this file
   # (scripts/perf/note-budget-inputs.mjs).
-  # The check takes about three runner hours; it runs when it does, on every scheduled run (daily on
-  # main) and by hand. On a branch the push is compared with where it leaves main, on main and in a
-  # pull request with what it builds on.
+  # The check runs where they change (on a branch or in a pull request against where it leaves main, on
+  # main against the state before the push), daily where they changed since the last green daily run,
+  # and by hand. It compares with a reference only on main, daily and by hand (run rule A, 2026-12-11;
+  # note-budget-inputs.mjs --reference); elsewhere it runs the absolute checks.
   note-budget-inputs:
     name: Note budget inputs changed
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # To read the last green daily run (`gh run list`).
+    permissions:
+      contents: read
+      actions: read
     outputs:
       changed: ${{ steps.inputs.outputs.changed }}
       compare: ${{ steps.reference.outputs.compare }}
@@ -325,11 +348,17 @@ jobs:
           REF: ${{ github.ref }}
           BEFORE: ${{ github.event.before }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$EVENT" = "schedule" ] || [ "$EVENT" = "workflow_dispatch" ]; then
+          if [ "$EVENT" = "workflow_dispatch" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if [ "$EVENT" = "pull_request" ]; then base="$PR_BASE"
+          # The daily run: against the last green daily run. Where no budget input differs since, it is skipped, said;
+          # where there is none (or it is not in the clone), it runs.
+          if [ "$EVENT" = "schedule" ]; then
+            base="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow perf.yml --event schedule --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // ""')"
+            echo "The last green daily run: ${base:-none}"
+          elif [ "$EVENT" = "pull_request" ]; then base="$PR_BASE"
           elif [ "$REF" = "refs/heads/main" ]; then base="$BEFORE"
           else base="$(git merge-base origin/main HEAD)"; fi
           # A new branch or a forced push may name no commit here: then everything runs.
@@ -343,6 +372,9 @@ jobs:
             true|false) echo "changed=$changed" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error title=Note budget inputs::note-budget-inputs.mjs --changed said '$changed', not true or false"; exit 1 ;;
           esac
+          if [ "$EVENT" = "schedule" ] && [ "$changed" = "false" ]; then
+            echo "::notice title=Note budget check::the daily check does not run: no budget input differs since the last green daily run ($base)"
+          fi
 
       # What the check compares the app's readers with, one commit for every group of the run: on a push to main the
       # state before it (what the landing added), on a branch or a pull request main, in the daily run the newest
@@ -362,7 +394,7 @@ jobs:
           node packages/core/scripts/perf/note-budget-inputs.mjs --reference | tee -a "$GITHUB_OUTPUT"
           if grep -q '^compare=false' "$GITHUB_OUTPUT"; then
             why="$(sed -n 's/^why=//p' "$GITHUB_OUTPUT" | tail -1)"
-            echo "::notice title=Note budget check::not compared with the state before: ${why}. There is no verdict over Node versions; the absolute checks (at it x 1.05 with the budget off, 3 x and 10 x, the ratio, the scan's time) run"
+            echo "::notice title=Note budget check::not compared: ${why}. There is no verdict over Node versions; the absolute checks (at it x 1.05 with the budget off, 3 x and 10 x, the ratio, the scan's time) run"
           fi
 
   notes:
