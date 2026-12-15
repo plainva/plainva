@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LIMIT_REACHED_NOTE } from "@plainva/core/ai";
+import { LIMIT_REACHED_NOTE, type ModelChoice } from "@plainva/core/ai";
 import { toolNames, turn } from "./mcpSessionHarness";
 import { memorySession, memoryVault } from "./memorySessionHarness";
 import { ownSkill, routineSession, routineVault } from "./routineSessionHarness";
@@ -73,7 +73,7 @@ describe("a run at its limit outside the conversation with the user", () => {
 
   it("a routine whose skill names read_notes reads one note at a time at a stated window, and several at once without one (review ai-window-answer round 1, M6b)", async () => {
     const reading = ownSkill("lookback", "search_vault read_note read_notes");
-    const tools = async (model?: { providerId: string; model: string }) => {
+    const tools = async (model?: ModelChoice) => {
       const h = await routineSession([turn({ text: "Nothing new." })], routineVault({ ...NOTES, ".agent/skills/lookback/SKILL.md": reading }), model ? { model } : {});
       for (const entry of (await h.s.refreshSkills()).filter((candidate) => candidate.source.origin === "vault" && candidate.status !== "active")) {
         expect(await h.s.approveSource(entry.source.id, Object.fromEntries(entry.source.files.map((file) => [file.path, file.sha256])))).toBeNull();
@@ -83,7 +83,7 @@ describe("a run at its limit outside the conversation with the user", () => {
       expect(h.sent.length).toBeGreaterThan(0);
       return toolNames(h.sent[0]);
     };
-    const windowed = await tools({ providerId: "anthropic", model: "m-1", contextTokens: 65_536 } as { providerId: string; model: string });
+    const windowed = await tools({ providerId: "anthropic", model: "m-1", contextTokens: 65_536 });
     expect(windowed).toContain("read_note");
     expect(windowed).not.toContain("read_notes");
     expect(await tools()).toContain("read_notes");

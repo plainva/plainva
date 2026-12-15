@@ -8,7 +8,7 @@ import { SKILL_TEST_RUN_LIMITS } from "./skills/regression.js";
 import { assistantSystemPrompt } from "./chat.js";
 import { READ_CALL_CHARS, toolByName } from "./tools.js";
 import { estimatePromptTokens } from "./platform.js";
-import { estimateRequestTokens, fitsWindow, WINDOW_CALL_ROOM, WINDOW_READ_RESERVE } from "./window.js";
+import { estimateRequestTokens, fitsWindow, WINDOW_ANSWER_ROOM, WINDOW_CALL_ROOM, WINDOW_READ_RESERVE } from "./window.js";
 
 /**
  * A tool that counts by what it returns (`ToolManifest.weighs`, plan ai-run-limit-3): read_notes reads several notes
@@ -667,6 +667,81 @@ describe("the next question in a conversation over its window (strand ai-window-
     expect(result.stop).toMatchObject({ kind: "answered", window: { window: 4_000 } });
     expect(sent[0]).toContain("y".repeat(6000));
     expect(sent[0]).not.toContain("y".repeat(9000));
+  });
+
+  /**
+   * What a request sent to Anthropic takes of a window, counted from the body as it went out — not from the
+   * orchestrator's own measure, so a shortcut in that measure cannot hide a request over the window (review
+   * ai-window-answer round 2, N1).
+   */
+  function sentTokens(json: string): number {
+    const body = JSON.parse(json) as { system?: unknown; messages: { content: unknown }[]; tools?: { name: string; description?: string; input_schema?: unknown }[] };
+    const system = typeof body.system === "string" ? body.system : Array.isArray(body.system) ? (body.system as { text?: string }[]).map((x) => x.text ?? "").join("") : "";
+    let tokens = estimatePromptTokens(system) + 4;
+    for (const message of body.messages) {
+      tokens += 4;
+      const blocks = typeof message.content === "string" ? [{ type: "text", text: message.content }] : (message.content as Record<string, unknown>[]);
+      for (const block of blocks) {
+        if (block.type === "text") tokens += estimatePromptTokens(String(block.text));
+        else if (block.type === "tool_use") tokens += estimatePromptTokens(String(block.name)) + estimatePromptTokens(JSON.stringify(block.input ?? {})) + 4;
+        else if (block.type === "tool_result") tokens += estimatePromptTokens(typeof block.content === "string" ? block.content : (block.content as { text?: string }[]).map((c) => c.text ?? "").join("")) + 4;
+      }
+    }
+    for (const tool of body.tools ?? []) tokens += estimatePromptTokens(tool.name) + estimatePromptTokens(tool.description ?? "") + estimatePromptTokens(JSON.stringify(tool.input_schema ?? {})) + 12;
+    return tokens + WINDOW_ANSWER_ROOM;
+  }
+
+  it("never sends a request over the window, however many results give way (review ai-window-answer round 2, N1)", async () => {
+    // Earlier turns that read results of many sizes; then the next question, alone and with a call limit, at windows
+    // that make one to all of them give way.
+    const first = await run(played([[{ name: "search_vault", args: { query: "3000" } }, { name: "search_vault", args: { query: "5200" } }], [{ name: "search_vault", args: { query: "7100" } }, { name: "search_vault", args: { query: "900" } }], [{ name: "search_vault", args: { query: "4400" } }]], []), sized, 24);
+    expect(first.stop).toEqual({ kind: "answered" });
+    const conversation = next(first.conversation);
+    let fitted = 0;
+    let answered = 0;
+    for (let window = 2_500; window <= 9_000; window += 37) {
+      for (const atLimit of [false, true]) {
+        const sent: string[] = [];
+        const steps = atLimit ? [[{ name: "search_vault", args: { query: "1500" } }, { name: "search_vault", args: { query: "1" } }]] : [];
+        const result = await again(conversation, played(steps, sent), atLimit ? { window, maxToolCalls: 1 } : { window });
+        for (const request of sent) expect(sentTokens(request), `window ${window}${atLimit ? ", at the call limit" : ""}`).toBeLessThanOrEqual(window);
+        fitted += sent.filter((request) => request.includes(WINDOW_LEFT_OUT.slice(1, 40))).length;
+        answered += Number(result.stop.kind === "answered" || result.stop.kind === "limit");
+      }
+    }
+    // The lanes reach the fitting: many requests went out with results left out, and most runs answered.
+    expect(fitted).toBeGreaterThan(100);
+    expect(answered).toBeGreaterThan(200);
+  });
+
+  it("sends a request that takes exactly the window as it is, and fits one that takes a token more (review ai-window-answer round 2, N2)", async () => {
+    const first = await run(played([[{ name: "search_vault", args: { query: "6000" } }]], []), sized, 24);
+    expect(first.stop).toEqual({ kind: "answered" });
+    const conversation = next(first.conversation);
+    // What the next question takes, as the run itself says it where it has to leave the result out.
+    const over = await again(conversation, played([], []), { window: 2_000 });
+    const needed = (over.stop as { window: { needed: number } }).window.needed;
+    expect(needed).toBeGreaterThan(2_000);
+    const exactly: string[] = [];
+    expect((await again(conversation, played([], exactly), { window: needed })).stop).toEqual({ kind: "answered" });
+    expect(exactly[0]).toContain("y".repeat(6000));
+    expect(sentTokens(exactly[0]!)).toBe(needed);
+    const short: string[] = [];
+    expect((await again(conversation, played([], short), { window: needed - 1 })).stop).toEqual({ kind: "answered", window: { needed, window: needed - 1 } });
+    expect(short[0]).not.toContain("y".repeat(6000));
+    // The same at a limit, where the request is fitted without asking first whether it fits as it is.
+    const limited = (window: number, sent: string[]) => again(conversation, played([[{ name: "search_vault", args: { query: "1500" } }, { name: "search_vault", args: { query: "1" } }]], sent), { window, maxToolCalls: 1 });
+    const atLimit = (await limited(2_000, [])).stop as { window: { needed: number } };
+    expect(atLimit).toMatchObject({ kind: "limit", which: "maxToolCalls" });
+    const neededAtLimit = atLimit.window.needed;
+    const whole: string[] = [];
+    expect((await limited(neededAtLimit, whole)).stop).toEqual({ kind: "limit", which: "maxToolCalls" });
+    expect(whole.at(-1)).toContain("y".repeat(6000));
+    // The body joins the note to the turn before it, so it counts one turn less than the run does.
+    expect(sentTokens(whole.at(-1)!)).toBeLessThanOrEqual(neededAtLimit);
+    const fitted: string[] = [];
+    expect((await limited(neededAtLimit - 1, fitted)).stop).toEqual({ kind: "limit", which: "maxToolCalls", window: { needed: neededAtLimit, window: neededAtLimit - 1 } });
+    expect(fitted.at(-1)).not.toContain("y".repeat(6000));
   });
 
   it("at a limit, leaves out an earlier turn's result before one the run read itself", async () => {

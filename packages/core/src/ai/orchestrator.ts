@@ -30,6 +30,21 @@ import { toolFailureText } from "./toolFailure.js";
  * Rule of Two, a skill's narrowing, the approval of an outside effect) meets
  * that tool and not the dispatcher. The dispatcher is a spelling, never a way
  * around a rule.
+ *
+ * Named limits of answering at a stated window (review ai-window-answer
+ * round 2):
+ * - N3: a run that does not answer at the window but offers read_notes in its
+ *   fixed list reads the first note only (`firstOnly`); at a window of 8 192
+ *   the model may then fill the window note by note and the run ends with
+ *   window_too_small where main answered (1 lane in 12 per door). The app never
+ *   gets there: it takes read_notes out of such a run's list at a window
+ *   (`answersAtWindow` in aiSession.ts). Answers equal main at the windows
+ *   0, 16 384 and 32 768 only.
+ * - N4: from about 20 earlier turns with ten results each, the placeholders
+ *   alone fill a window of 8 192; the run then fails as main does, though
+ *   leaving whole earlier turns out would fit.
+ * - Every new placeholder changes the front of the request, so a local server
+ *   loses its prefix cache from there: more time on the server, no tokens.
  */
 
 /**
@@ -270,16 +285,16 @@ export interface RunResult {
   atLimit?: { which: "maxSteps" | "maxToolCalls" | "window"; tries: LimitTry[] };
 }
 
-/**
- * A conversation as words for a request that offers no tool at all (the second try at a limit): every call and
- * every result is said as text in its turn, so the model still has what it read. Results were fenced as data when
- * they came back, and stay so. Pictures stay; reasoning goes — it belongs to the request that made it.
- */
 /** A tool result as the words a request without tools carries it in (`conversationAsWords`). */
 function resultAsWords(part: ToolResultPart): string {
   return `[Result of ${part.tool ?? part.name}${part.isError ? " (an error)" : ""}]\n${part.content}`;
 }
 
+/**
+ * A conversation as words for a request that offers no tool at all (the second try at a limit): every call and
+ * every result is said as text in its turn, so the model still has what it read. Results were fenced as data when
+ * they came back, and stay so. Pictures stay; reasoning goes — it belongs to the request that made it.
+ */
 export function conversationAsWords(conversation: Conversation): Conversation {
   const turns: Turn[] = [];
   for (const turn of conversation.turns) {
