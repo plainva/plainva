@@ -397,3 +397,49 @@ describe("a held card after midnight (review ki-gespraech-p1-nachzug-1, B2)", ()
     });
   }
 });
+
+describe("what is open in a conversation (review ki-gespraech-p1-nachzug-2, N3)", () => {
+  it("stays with that conversation: another one opens with its steps closed, and the first finds them open again", async () => {
+    const read = (path: string) => turn({ calls: [{ id: `r-${path}`, name: "read_note", args: { path } }] });
+    const { s } = await mcpSession([read("Projects/Offer.md"), turn({ text: "It stands." }), read("Projects/Plan.md"), turn({ text: "It holds." })]);
+    await show(s);
+    const line = () => document.body.querySelector('[data-testid="ai-steps-line"]') as HTMLElement;
+    await act(async () => void (await s.send("What does the offer say?")));
+    await settle();
+    const first = s.getState().active!.id;
+    await act(async () => line().click());
+    expect(line().getAttribute("aria-expanded")).toBe("true");
+
+    await act(async () => s.newConversation());
+    await settle();
+    await act(async () => void (await s.send("What does the plan say?")));
+    await settle();
+    expect(s.getState().active!.id).not.toBe(first);
+    // Its first answer has the key the first conversation's had; what was open there is not open here.
+    expect(line().getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => void (await s.open(first)));
+    await settle();
+    expect(line().getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+describe("the end of a run (review ki-gespraech-p1-nachzug-2, N4)", () => {
+  it("never shows two answer cards for one run, not for a moment", async () => {
+    const { s } = await mcpSession([turn({ calls: [{ id: "r1", name: "read_note", args: { path: "Projects/Offer.md" } }] }), turn({ text: "It stands." })]);
+    await show(s);
+    const seen: number[] = [];
+    const observer = new MutationObserver(() => seen.push(document.body.querySelectorAll('[data-testid="ai-answer-card"]').length));
+    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      await act(async () => void (await s.send("What does the offer say?")));
+      await settle();
+    } finally {
+      observer.disconnect();
+    }
+    expect(s.getState().live).toBeNull();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(Math.max(...seen)).toBe(1);
+    expect(document.body.querySelectorAll('[data-testid="ai-answer-card"]')).toHaveLength(1);
+  });
+});

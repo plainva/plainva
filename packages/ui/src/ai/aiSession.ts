@@ -1023,6 +1023,11 @@ export interface LiveRun {
   /** `effect`: what became of a write the user let go directly — written at once, or a suggestion after all. */
   tools: { id: string; name: string; state: "running" | "done" | "failed" | "declined"; effect?: "applied" | "fallback" }[];
   steps: number;
+  /**
+   * How many runs the conversation's record held when this run began: once it holds more, this run's own record is
+   * in it, and its card is the closed one (review ki-gespraech-p1-nachzug-2, N4).
+   */
+  runsBefore?: number;
 }
 
 export type AiDress = "window" | "tab" | "dock" | "sheet" | "screen";
@@ -8280,7 +8285,7 @@ export class AiSession {
     if (!input.background) {
       // An opening that comes back after this does not take the screen from the run (step 8).
       this.started++;
-      this.set({ active: record, ...drafts, notice: null, live: { conversationId: record.id, text: "", tools: [], steps: 0 } });
+      this.set({ active: record, ...drafts, notice: null, live: { conversationId: record.id, text: "", tools: [], steps: 0, runsBefore: record.runs.length } });
     }
 
     const carriesVault = input.carriesVault;

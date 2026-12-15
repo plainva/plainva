@@ -410,7 +410,11 @@ export function AiConversation(props: AiConversationProps) {
   // The run under way before it wrote anything of its own: its card stands at once, under the key and in the place of
   // the card it becomes, so it stays one element when its first words come (review ki-gespraech-p1-nachzug-1, B1).
   const lastCard = cards.length ? cards[cards.length - 1]! : null;
-  const ahead = Boolean(state?.live) && (lastCard === null || lastCard.kind === "user" || lastCard.run !== null);
+  // Not once the run's own record is stored: its card is closed then, and a second, empty card would stand for a moment
+  // until the run lets go of the screen (review ki-gespraech-p1-nachzug-2, N4).
+  const liveRun = state?.live ?? null;
+  const stored = liveRun?.runsBefore !== undefined && active?.id === liveRun.conversationId && active.runs.length > liveRun.runsBefore;
+  const ahead = liveRun !== null && !stored && (lastCard === null || lastCard.kind === "user" || lastCard.run !== null);
   const aheadKey = ahead ? nextAnswerKey(cards) : null;
   // Today on the calendar, from the one store every view shares (one timer, re-checked when the window comes back): a
   // held card that says "10:42" says the day as well once its day is over (review ki-gespraech-p1-nachzug-1, B2).
@@ -424,6 +428,9 @@ export function AiConversation(props: AiConversationProps) {
   /** The cards whose steps line is open, and those whose sources are all shown. */
   const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(() => new Set());
   const [openSources, setOpenSources] = useState<ReadonlySet<string>>(() => new Set());
+  // What is open belongs to its conversation: every conversation's first answer is "cu0", so a card's key alone would
+  // carry an open steps line into the next conversation opened (review ki-gespraech-p1-nachzug-2, N3).
+  const openKey = (key: string) => `${active?.id ?? ""}\u0000${key}`;
   // The addresses that stood in front of the model: a link to any other one, the model composed itself (plan P4).
   const knownNow = useMemo(() => (active ? knownAddresses(active.conversation) : null), [active]);
   // Kept while it says the same: a card that shows a link is drawn again only when what counts as known changed (H1).
@@ -806,7 +813,7 @@ export function AiConversation(props: AiConversationProps) {
     const settledSteps = (card?.steps ?? []).filter((step) => step.state !== "open" || !live?.tools.some((tool) => tool.id === step.id));
     const steps: { id: string; name: string; state: StepLook; effect?: "applied" | "fallback" }[] = [...settledSteps, ...(liveCard ? liveTools : [])];
     const runningStep = liveCard ? liveTools.find((tool) => tool.state === "running") : undefined;
-    const stepsOpen = openSteps.has(key);
+    const stepsOpen = openSteps.has(openKey(key));
     const listId = `pv-ai-steps-${key}`;
     // What the line counts: every step that ended, the live run's too; the one that runs is said by name instead.
     const ended: TranscriptStep[] = [...settledSteps, ...(liveCard ? liveTools.flatMap((tool) => (tool.state === "running" ? [] : [{ id: tool.id, name: tool.name, state: tool.state }])) : [])];
@@ -834,7 +841,7 @@ export function AiConversation(props: AiConversationProps) {
     const pagesRead = (run?.web?.pages ?? []).filter((page) => page.read);
     // Sources of an answer only where there is one (rule 4): a run that wrote nothing rests on nothing.
     const sources = run && shownText !== null ? answerSources(run, card?.steps ?? []) : [];
-    const allSources = openSources.has(key);
+    const allSources = openSources.has(openKey(key));
     const shownSources = allSources ? sources : sources.slice(0, SOURCES_SHOWN);
     return (
       <AiTurnCard
@@ -848,7 +855,7 @@ export function AiConversation(props: AiConversationProps) {
         testId="ai-answer-card"
       >
         {(steps.length > 0 || runningStep) && (
-          <Button size="sm" variant="ghost" className="pv-ai-stepsline" aria-expanded={stepsOpen} aria-controls={stepsOpen ? listId : undefined} onClick={() => toggleIn(setOpenSteps, key)} data-testid="ai-steps-line">
+          <Button size="sm" variant="ghost" className="pv-ai-stepsline" aria-expanded={stepsOpen} aria-controls={stepsOpen ? listId : undefined} onClick={() => toggleIn(setOpenSteps, openKey(key))} data-testid="ai-steps-line">
             {runningStep ? <LoaderCircle size={ICON.meta} className="pv-ai-spin" aria-hidden="true" /> : (lastStep ? lastStep.state === "failed" : parts.some((part) => part.key === "ai.turn.steps.failed")) ? <CircleAlert size={ICON.meta} aria-hidden="true" className="pv-ai-stepsline-warn" /> : <Check size={ICON.meta} aria-hidden="true" />}
             <span>{runningStep ? stepText(runningStep.name, "running") : lastStep ? stepText(lastStep.name, lastStep.state, lastStep.effect) : parts.map((part) => t(part.key, { count: part.count })).join(" · ")}</span>
             <ChevronRight size={ICON.meta} aria-hidden="true" className={cx("pv-ai-stepsline-chev", stepsOpen && "is-open")} />
@@ -928,7 +935,7 @@ export function AiConversation(props: AiConversationProps) {
                   <Chip
                     size={chipSize}
                     tone="muted"
-                    onClick={() => toggleIn(setOpenSources, key)}
+                    onClick={() => toggleIn(setOpenSources, openKey(key))}
                     expanded={allSources}
                     ariaLabel={`${t("ai.turn.sources")}: ${allSources ? t("ai.overview.lessDetails") : t("ai.groundsMore", { count: sources.length - SOURCES_SHOWN })}`}
                     testId="ai-sources-more"
@@ -1010,8 +1017,8 @@ export function AiConversation(props: AiConversationProps) {
     return [
       card,
       card.steps.some((step) => step.state === "open") ? live?.tools : null,
-      openSteps.has(card.key),
-      openSources.has(card.key),
+      openSteps.has(openKey(card.key)),
+      openSources.has(openKey(card.key)),
       runKey !== null && openRun === runKey,
       runKey !== null && runMenu === runKey,
       // "Learn" stands in the menu of the last answer only: read where the menu is open.
