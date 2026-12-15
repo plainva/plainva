@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunMeta } from "@plainva/core/ai";
-import { answerSources, conversationGrounding, givenNotes, keepUnchanged, parseAnswer, SOURCES_SHOWN, stepsLineParts, stepsSummary, transcriptOf, turnCards, type TranscriptItem } from "@plainva/ui/ai";
+import { answerSources, conversationGrounding, givenNotes, keepUnchanged, parseAnswer, runIndexIn, SOURCES_SHOWN, stepsLineParts, stepsSummary, transcriptOf, turnCards, type TranscriptItem } from "@plainva/ui/ai";
 
 /** The pure rules behind the cards of the conversation (plan KI-Gespräch, package 1). */
 
@@ -196,3 +196,37 @@ describe("a message on its way (review ki-chat-1-turn-1, H1)", () => {
     expect(keepUnchanged(turnCards(transcriptOf(record(answered, [run(0)]))), first)).toBe(first);
   });
 });
+
+describe("what a read_notes step gave (review ki-chat-1-turn-2, F6)", () => {
+  it("is the notes its answer carried, never the ones it asked for: a note the limit left out is no source", () => {
+    const record = {
+      id: "c1",
+      runs: [run(0, { read: ["A.md", "B.md"] })],
+      conversation: {
+        turns: [
+          { role: "user", parts: [{ type: "text", text: "Read them." }] },
+          { role: "assistant", parts: [{ type: "tool_call", id: "m1", name: "read_notes", args: { paths: ["A.md", "B.md", "C.md"] } }] },
+          { role: "user", parts: [{ type: "tool_result", callId: "m1", name: "read_notes", content: "…", sources: ["A.md", "B.md"] }] },
+          { role: "assistant", parts: [{ type: "text", text: "Read." }] },
+        ],
+      },
+    } as never;
+    const items = transcriptOf(record);
+    const steps = items.flatMap((item) => (item.kind === "steps" ? item.steps : []));
+    expect(steps.map((step) => step.gave)).toEqual([["A.md", "B.md"]]);
+  });
+});
+
+describe("where a run stands in its record (review ki-chat-1-turn-2, F5)", () => {
+  it("is found by the same object, and by one that says the same in a record read anew; -1 where none is", () => {
+    const first = run(0);
+    const second = run(2, { read: ["A.md"] });
+    const record = { id: "c1", runs: [first, second], conversation: { turns: [] } } as never;
+    expect(runIndexIn(record, second)).toBe(1);
+    // A card kept from an earlier drawing holds the run as it was read then: another object, the same words.
+    expect(runIndexIn(record, structuredClone(second))).toBe(1);
+    expect(runIndexIn(record, run(4))).toBe(-1);
+    expect(runIndexIn(null, second)).toBe(-1);
+  });
+});
+

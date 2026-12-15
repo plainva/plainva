@@ -11,6 +11,7 @@ import { IconButton } from "../components/ui/IconButton";
 import { MenuItem, MenuSeparator, MenuSurface } from "../components/ui/Menu";
 import { cx } from "../components/ui/cx";
 import { ICON } from "../lib/iconSizes";
+import { useStableHandler } from "../lib/useStableHandler";
 import { toast } from "../services/toastStore";
 import { usePendingMore } from "./pendingMore";
 import { AiAnswer } from "./AiAnswer";
@@ -336,7 +337,20 @@ function useHasDirectFolders(session: AiSession | null, key: string): boolean | 
   return found?.key === key ? found.direct : null;
 }
 
-export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, onOpenUrl, onOpenSettings, onPickNote, selection, start, onOpenSkills }: AiConversationProps) {
+export function AiConversation(props: AiConversationProps) {
+  const { dress, activeNote, selection, start } = props;
+  // The shell's callbacks, steady across its renders (review ki-chat-1-turn-2, F1): a shell passes arrows made anew
+  // each time it draws, and a card that names them would be drawn again with it. Each calls the shell's latest one;
+  // an optional one stays absent where the shell gives none, as what it offers depends on it.
+  const onOpenNote = useStableHandler((...args: Parameters<AiConversationProps["onOpenNote"]>) => props.onOpenNote(...args));
+  const onOpenUrl = useStableHandler((...args: Parameters<AiConversationProps["onOpenUrl"]>) => props.onOpenUrl(...args));
+  const onOpenSettings = useStableHandler(() => props.onOpenSettings());
+  const openCreated = useStableHandler((path: string) => props.onOpenCreated?.(path));
+  const onOpenCreated = props.onOpenCreated ? openCreated : undefined;
+  const pickNote = useStableHandler(() => props.onPickNote?.());
+  const onPickNote = props.onPickNote ? pickNote : undefined;
+  const openSkills = useStableHandler(() => props.onOpenSkills?.());
+  const onOpenSkills = props.onOpenSkills ? openSkills : undefined;
   const { t, i18n } = useTranslation();
   const session = useAiSession();
   const state = useAiState();
@@ -999,6 +1013,8 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
       runKey !== null && openRun === runKey ? active : null,
       state.settings,
       provider.id,
+      // A card without its run's record names the profile chosen now (review ki-chat-1-turn-2, F2).
+      card.run ? null : `${choice.providerId}\u0000${choice.model}`,
       capturing !== null,
       // While a run goes, what a run laid down waits and the menu's "Learn" is closed: read only where the card has them.
       card.run?.writes || (runKey !== null && runMenu === runKey) ? running : null,
@@ -1220,8 +1236,11 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
         )}
         {cards.map((card, n) => {
           if (card.kind === "user") return <StableCard key={card.key} deps={[card.item, t, i18n.language]} draw={() => userCard(card.item)} />;
-          // The card of the run under way changes with each word: drawn as it comes, never held.
-          if (Boolean(live) && n === cards.length - 1 && card.run === null) return answerCard(card, true);
+          // The card of the run under way changes with each word: drawn as it comes, never held. It is a StableCard
+          // too, so the card stays the same element when its run ends and a focus in it stays (review
+          // ki-chat-1-turn-2, F3); the run under way and the questions that stand for its steps are in its deps, so each
+          // word draws it.
+          if (Boolean(live) && n === cards.length - 1 && card.run === null) return <StableCard key={card.key} deps={[live, effect, question, ...answerDeps(card)]} draw={() => answerCard(card, true)} />;
           // A run that ended without an answer, wrote nothing and took no step has no answer to show (rule 4): its notice
           // says what became of it. One that answered with nothing keeps its card — nothing else would say it ran.
           if (card.run && card.run.stop !== "answered" && card.answers.length === 0 && card.steps.length === 0) return null;

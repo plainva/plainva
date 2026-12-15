@@ -58,18 +58,26 @@ const settle = async () => {
   });
 };
 
-async function show(session: AiSession): Promise<void> {
-  host = document.createElement("div");
-  document.body.appendChild(host);
-  root = createRoot(host);
+/** Draws the conversation the way a shell does: with callbacks it makes anew each time it draws. */
+async function draw(session: AiSession, onOpenNote: (target: string) => void = () => undefined): Promise<void> {
   await act(async () => {
     root!.render(
       <AiSessionContext.Provider value={session}>
-        <AiConversation dress="dock" activeNote={null} onOpenNote={() => undefined} onOpenUrl={() => undefined} onOpenSettings={() => undefined} />
+        <AiConversation dress="dock" activeNote={null} onOpenNote={(target) => onOpenNote(target)} onOpenUrl={() => undefined} onOpenSettings={() => undefined} onPickNote={() => undefined} />
       </AiSessionContext.Provider>,
     );
   });
 }
+
+async function show(session: AiSession): Promise<void> {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await draw(session);
+}
+
+/** Sets the session's state as its own steps would: for what no scripted step of this test reaches. */
+const setState = (session: AiSession, patch: Record<string, unknown>) => act(() => (session as unknown as { set(patch: Record<string, unknown>): void }).set(patch));
 
 /** Types into the field the way a person does: one key, one change. */
 async function type(words: string): Promise<void> {
@@ -135,4 +143,81 @@ describe("a key in the field, a message sent", () => {
     expect(draws.answer).toBe(1);
     expect(document.body.querySelectorAll(".pv-ai-step")).toHaveLength(1);
   });
+
+  it("draws no finished card again when the shell draws itself with new callbacks, and a card still calls the newest (F1)", async () => {
+    const { s } = await mcpSession([turn({ calls: [{ id: "r1", name: "read_note", args: { path: "Projects/Offer.md" } }] }), turn({ text: "It stands." })]);
+    await show(s);
+    await act(async () => void (await s.send("What does the offer say?")));
+    await settle();
+    draws.user = 0;
+    draws.answer = 0;
+    draws.words.clear();
+    const opened: string[] = [];
+    await draw(s, (target) => opened.push(`newest:${target}`));
+    expect(draws).toMatchObject({ user: 0, answer: 0 });
+    expect(draws.words.get("It stands.") ?? 0).toBe(0);
+    await act(async () => {
+      (document.body.querySelector('[data-testid="ai-source"]') as HTMLElement).click();
+    });
+    expect(opened).toEqual(["newest:Projects/Offer.md"]);
+  });
+
+  it("draws a card that names no run of its own again when another model is chosen (F2)", async () => {
+    const { s } = await mcpSession([turn({ text: "It stands." })]);
+    await show(s);
+    await act(async () => void (await s.send("What does the offer say?")));
+    await settle();
+    // A conversation kept before its runs were recorded: its answer names the model chosen now.
+    await setState(s, { active: { ...s.getState().active!, runs: [] } });
+    const head = () => document.body.querySelector('[data-testid="ai-answer-card"] .pv-ai-cardhead')!.textContent ?? "";
+    expect(head()).toContain("Balanced");
+    // Another model of the same provider: nothing else the card reads changes with it.
+    await act(async () => void (await s.setChoice({ providerId: "anthropic", model: "m-other" })));
+    await settle();
+    expect(head()).toContain("m-other");
+    expect(head()).not.toContain("Balanced");
+  });
+
+  it("keeps the card of a run that ends: a focus in it stays where it was (F3)", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { s } = await mcpSession([turn({ calls: [{ id: "r1", name: "read_note", args: { path: "Projects/Offer.md" } }] }), turn({ text: "It stands." })], { hold: (call) => (call === 1 ? held : undefined) });
+    await show(s);
+    let sent: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      sent = s.send("What does the offer say?");
+    });
+    await settle();
+    const line = document.body.querySelector('[data-testid="ai-steps-line"]') as HTMLElement;
+    expect(line).not.toBeNull();
+    line.focus();
+    expect(document.activeElement).toBe(line);
+    await act(async () => {
+      release();
+      await sent;
+    });
+    await settle();
+    expect(document.body.querySelector('[data-testid="ai-answer-card"] .pv-ai-answer')).not.toBeNull();
+    expect(document.activeElement).toBe(line);
+    expect(line.isConnected).toBe(true);
+  });
+
+  it("draws a finished card again when the drafts change or the language does (F7)", async () => {
+    const { s } = await mcpSession([turn({ calls: [{ id: "r1", name: "read_note", args: { path: "Projects/Offer.md" } }] }), turn({ text: "It stands." })]);
+    await show(s);
+    await act(async () => void (await s.send("What does the offer say?")));
+    await settle();
+    draws.answer = 0;
+    await setState(s, { drafts: { ...s.getState().drafts } });
+    expect(draws.answer).toBe(1);
+    draws.answer = 0;
+    await act(async () => void (await i18n.changeLanguage("de")));
+    try {
+      expect(draws.answer).toBeGreaterThan(0);
+      expect(document.body.querySelector('[data-testid="ai-steps-line"]')!.textContent).toContain("1 Notiz gelesen");
+    } finally {
+      await act(async () => void (await i18n.changeLanguage("en")));
+    }
+  });
 });
+
