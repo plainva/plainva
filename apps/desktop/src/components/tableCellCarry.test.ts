@@ -839,6 +839,17 @@ describe("findCellLines: the same cell is proven, not counted", () => {
     // Two rows of the own table changed in place; the other table, unchanged, shares as many lines with the own one.
     expect(findCellLines(lines(`${w3}\n\n${w4}`), lines(`${w3.replace("| Mo | 8 |\n| Di | 8 |", "| Mo | 7 |\n| Di | 7 |")}\n\n${w4}`), { table: 0, row: 4 })).toEqual({ table: 0, row: 4 });
   });
+  it("a table standing whole elsewhere is not taken where the alignment found the own one changed beside it (round 5)", () => {
+    const own = "| T | U |\n| --- | --- |\n| a | 1 |\n| b | 2 |";
+    // The own table's head renamed in place, and an unchanged copy of the old one put below: the copy is not proven.
+    expect(findCellLines(lines(`I\n\n${own}\n\nE`), lines(`I\n\n${own.replace("| T | U |", "| T | V |")}\n\nE\n\n${own}`), { table: 2, row: 5 })).toBeNull();
+  });
+  it("a tie between the own table changed and a new table of another head is doubt (round 5)", () => {
+    const own = "| H | K |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n| c | 3 |";
+    // Two rows of the own table changed; a new table below holds the two old rows: both share three lines with the own table.
+    const after = `${own.replace("| a | 1 |\n| b | 2 |", "| x | 1 |\n| y | 2 |")}\n\nE\n\n| G | K |\n| --- | --- |\n| a | 1 |\n| b | 2 |`;
+    expect(findCellLines(lines(`${own}\n\nE`), lines(after), { table: 0, row: 4 })).toBeNull();
+  });
   it("counts an equal row as often as it stands in both tables (round 4, F2: R4)", () => {
     expect(sharedLines(["h", "x", "x", "y"], ["x", "y", "z"])).toBe(2);
     expect(sharedLines(["h", "x", "y"], ["x", "x", "y"])).toBe(2);

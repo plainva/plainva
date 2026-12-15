@@ -247,8 +247,11 @@ export function sharedLines(own: readonly string[], table: readonly string[]): n
  *  - A table of the text now that stands whole as another table of the text
  *    before is that other table: it does not compete.
  *  - Of the rest, the one sharing the most lines with the own table is its
- *    candidate; a tie is doubt. It must also share more lines with the own
- *    table than with any other table of the text before.
+ *    candidate; a tie is doubt. (Round 5 also held the candidate against the
+ *    other tables of the text before, as round 4 proposed for H2; H2 is a
+ *    table of the same head, and where the heads differ the alignment never
+ *    puts the own head on another table changed: no case in 40 000 and none
+ *    by hand, so the rule went.)
  *  - The candidate standing whole as the own table is the own one, on the same
  *    row (also where the alignment found nothing: a table moved far, or with
  *    its delimiter row normalized), unless the alignment found another table
@@ -273,7 +276,6 @@ function provenAgainstAllTables(before: readonly string[], after: readonly strin
     else if (shared === bestShared && shared > 0) tie = true;
   }
   if (!best || tie) return null;
-  for (const other of othersBefore) if (sharedLines(other, best.lines) >= bestShared) return null;
   const whole = best.lines.length === own.length && best.lines.every((line, i) => line === own[i]);
   if (whole) {
     // The alignment found another table that is not accounted for: it may be
