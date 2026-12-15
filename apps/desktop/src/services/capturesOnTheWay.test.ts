@@ -149,22 +149,29 @@ describe("capturesOnTheWay", () => {
     expect((await main.claimOnTheWay(ONE, true, true)).map((e) => e.text)).toEqual(["vom letzten Start"]);
   });
 
-  it("drops what is older than the draft journal keeps a draft (seven days)", async () => {
+  it("drops what is older than the draft journal keeps a draft (seven days) — never an entry whose owner lives", async () => {
     expect.hasAssertions();
+    const gone = runOf("gone");
+    const old = gone.keepOnTheWay(entry(ONE, "alt", clock - CAPTURES_RETENTION_MS - 60_000));
+    await gone.writeOwned(old, ONE, async () => "failed", () => false);
+    gone.dispose();
     const ways = runOf("main");
-    const old = ways.keepOnTheWay(entry(ONE, "alt", clock - CAPTURES_RETENTION_MS - 60_000));
+    // The window's own: its dialog may be open, so it stays past the seven days while the window lives (second
+    // review of nachzug-5a, F1).
+    const mine = ways.keepOnTheWay(entry(ONE, "alt, eigenes", clock - CAPTURES_RETENTION_MS - 60_000));
     const fresh = ways.keepOnTheWay(entry(ONE, "frisch"));
-    await ways.writeOwned(old, ONE, async () => "failed", () => false);
+    await ways.writeOwned(mine, ONE, async () => "failed", () => false);
     await ways.writeOwned(fresh, ONE, async () => "failed", () => false);
-    expect((await ways.claimOnTheWay(ONE, false)).map((e) => e.text)).toEqual(["frisch"]);
-    expect(keysOf(ONE)).toHaveLength(1);
+    clock += RUN_GONE_MS + 1;
+    expect((await ways.claimOnTheWay(ONE, true)).map((e) => e.text)).toEqual(["alt, eigenes", "frisch"]);
+    expect(keysOf(ONE)).toHaveLength(2);
   });
 
   it("moves the single list of v0.9.2 into one key per entry and removes it", async () => {
     expect.hasAssertions();
     const old = [
-      { id: "old-1", run: "old", vaultPath: ONE, dayKey: DAY, text: "aus der alten Liste", task: false, at: clock, returned: true },
-      { id: "old-2", run: "old", vaultPath: TWO, dayKey: DAY, text: "auch", task: true, at: clock, returned: false },
+      { id: "old-1", run: "old", vaultPath: ONE, dayKey: DAY, text: "aus der alten Liste", task: false, at: clock - 60_000, returned: true },
+      { id: "old-2", run: "old", vaultPath: TWO, dayKey: DAY, text: "auch", task: true, at: clock - 60_000, returned: false },
     ];
     localStorage.setItem("plainva:captures-on-the-way", JSON.stringify(old));
     const main = runOf("main");
@@ -276,5 +283,207 @@ describe("one entry, two windows: one line in the note (S1, rules 1 and 8)", () 
     expect(await writing).toBe("written");
     expect(await main.claimOnTheWay(ONE, true)).toEqual([]);
     expect(entriesIn(note.value)).toEqual(["10:15 langsame Platte"]);
+  });
+});
+
+/**
+ * "Not there" is never "somebody else has it" (second review of nachzug-5a, S2, rules 1 to 3 and 7): only a key that
+ * names another owner proves a takeover. The window's storage that refuses the copy, an entry dropped while its
+ * dialog is open, a window that wrote and let go: the entry is written, once.
+ */
+describe("a missing or refused key is never a takeover (second review of nachzug-5a)", () => {
+  const PATH = `Journal/${DAY}.md`;
+  function chainOver(note: { value: string }): JournalFiles {
+    let gate = Promise.resolve();
+    return {
+      ensureDailyNote: async () => ({ path: PATH, created: false }),
+      readTextFile: async () => note.value,
+      writeTextFile: async (_p, next) => { note.value = next; },
+      updateTextFile: (_p, change) => {
+        const run = gate.then(() => {
+          const before = note.value;
+          const next = change(before);
+          if (next === null || next === before) return { before, text: before, changed: false, conflict: null };
+          note.value = next;
+          return { before, text: next, changed: true, conflict: null };
+        });
+        gate = run.then(() => undefined, () => undefined);
+        return run;
+      },
+    };
+  }
+  const entriesIn = (text: string) => parseJournal(text, { heading: "Journal" }).entries.map((e) => `${e.time} ${e.text}`);
+  const write = (files: JournalFiles, text: string, owns: () => boolean, once = false) =>
+    appendJournalEntry(files, { date: new Date(AT), now: new Date(AT), text, heading: "Journal", owns, ...(once ? { once } : {}) })
+      .then((r) => (r.ok ? ("written" as const) : r.reason === "handed-over" ? ("handed-over" as const) : ("failed" as const)));
+  /** The window's storage refuses what `refuses` names, as a full quota does (`QuotaExceededError`). */
+  function refusing(refuses: (key: string) => boolean) {
+    const real = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (refuses(key)) throw new DOMException("full", "QuotaExceededError");
+      return real.call(this, key, value);
+    });
+    return () => spy.mockRestore();
+  }
+  const isCapture = (key: string) => key.startsWith("plainva-captures-on-the-way-");
+
+  it("the storage refuses the copy at Enter: the line writes the entry all the same, once (S2, rule 1)", async () => {
+    expect.hasAssertions();
+    const note = { value: "## Journal\n" };
+    const main = runOf("main");
+    const restore = refusing(isCapture);
+    try {
+      const id = main.keepOnTheWay(entry(ONE, "bei voller Ablage getippt"));
+      expect(keysOf(ONE)).toEqual([]);
+      expect(await main.writeOwned(id, ONE, (owns) => write(chainOver(note), "bei voller Ablage getippt", owns), () => true)).toBe("written");
+    } finally { restore(); }
+    expect(entriesIn(note.value)).toEqual(["10:15 bei voller Ablage getippt"]);
+  });
+
+  it("a storage filled to its quota, and a pasted text longer than it still takes (the review's probes A1, A2)", async () => {
+    expect.hasAssertions();
+    const note = { value: "## Journal\n" };
+    const main = runOf("main");
+    // Fill the storage (jsdom: 5 MB, as the engines) until less than 100 000 characters fit.
+    let i = 0;
+    for (const size of [1_000_000, 100_000]) {
+      const filler = "x".repeat(size);
+      try { for (;;) localStorage.setItem(`f${i++}`, filler); } catch { /* full at this size */ }
+    }
+    const long = "y".repeat(200_000);
+    const id = main.keepOnTheWay(entry(ONE, long));
+    expect(keysOf(ONE)).toEqual([]);
+    expect(await main.writeOwned(id, ONE, (owns) => write(chainOver(note), long, owns), () => true)).toBe("written");
+    // And full to the last character: a short one is refused as well, and written.
+    for (const size of [10_000, 1_000, 100, 10, 1]) {
+      const filler = "x".repeat(size);
+      try { for (;;) localStorage.setItem(`f${i++}`, filler); } catch { /* full at this size */ }
+    }
+    const full = main.keepOnTheWay(entry(ONE, "bei voller Ablage"));
+    expect(keysOf(ONE)).toEqual([]);
+    expect(await main.writeOwned(full, ONE, (owns) => write(chainOver(note), "bei voller Ablage", owns), () => true)).toBe("written");
+    expect(entriesIn(note.value)).toHaveLength(2);
+  });
+
+  it("refused, with the line gone: the entry still reaches its window's dialog, from the run's memory", async () => {
+    expect.hasAssertions();
+    const main = runOf("main");
+    const heard: string[] = [];
+    main.onReturnedOnTheWay((e) => heard.push(e.text));
+    const restore = refusing(isCapture);
+    try {
+      const id = main.keepOnTheWay(entry(ONE, "Zeile weg, Ablage voll"));
+      expect(await main.writeOwned(id, ONE, async () => "failed", () => false)).toBe("returned");
+    } finally { restore(); }
+    expect(heard).toEqual(["Zeile weg, Ablage voll"]);
+  });
+
+  it("an entry dropped while its dialog is open — \"Forget this vault\" — is written by the dialog's save, once (F1, rule 3)", async () => {
+    expect.hasAssertions();
+    const note = { value: "## Journal\n" };
+    const aux = runOf("aux");
+    const id = aux.keepOnTheWay(entry(ONE, "im Dialog"));
+    aux.dispose();
+    clock += RUN_GONE_MS + 1;
+    const main = runOf("main");
+    expect(await main.claimOnTheWay(ONE, true)).toHaveLength(1);
+    for (const key of collectPerVaultLocalStorageKeys(ONE, Object.keys(localStorage))) localStorage.removeItem(key);
+    expect(await main.writeOwned(id, ONE, (owns) => write(chainOver(note), "im Dialog, ergänzt", owns, true))).toBe("written");
+    // And a second save — the person pressed twice — finds it standing: one line.
+    expect(await main.writeOwned(id, ONE, (owns) => write(chainOver(note), "im Dialog, ergänzt", owns, true))).toBe("written");
+    expect(entriesIn(note.value)).toEqual(["10:15 im Dialog, ergänzt"]);
+  });
+
+  it("seven days pass while the dialog is open and the beat claims again: saving writes it (the review's probe E1)", async () => {
+    expect.hasAssertions();
+    const note = { value: "## Journal\n" };
+    const old = runOf("old");
+    const id = old.keepOnTheWay(entry(ONE, "kurz vor dem Verfall", clock - CAPTURES_RETENTION_MS + 60_000));
+    old.dispose();
+    clock += RUN_GONE_MS + 1;
+    const main = runOf("main");
+    expect(await main.claimOnTheWay(ONE, true)).toHaveLength(1);
+    clock += 120_000;
+    await main.claimOnTheWay(ONE, true);
+    expect(keysOf(ONE)).toHaveLength(1);
+    expect(await main.writeOwned(id, ONE, (owns) => write(chainOver(note), "kurz vor dem Verfall, ergänzt", owns, true))).toBe("written");
+    expect(entriesIn(note.value)).toEqual(["10:15 kurz vor dem Verfall, ergänzt"]);
+  });
+
+  it("the central window saved what it took over: its mark names it, and the typing run lets go — also after the mark is the only trace", async () => {
+    expect.hasAssertions();
+    const note = { value: "## Journal\n" };
+    const aux = runOf("aux");
+    const id = aux.keepOnTheWay(entry(ONE, "übernommen"));
+    aux.dispose();
+    clock += RUN_GONE_MS + 1;
+    const main = runOf("main");
+    await main.claimOnTheWay(ONE, true);
+    expect(await main.writeOwned(id, ONE, (owns) => write(chainOver(note), "übernommen, geändert", owns, true))).toBe("written");
+    // The mark is never offered again.
+    expect(await main.claimOnTheWay(ONE, true)).toEqual([]);
+    expect(await aux.writeOwned(id, ONE, (owns) => write(chainOver(note), "übernommen", owns), () => true)).toBe("handed-over");
+    expect(entriesIn(note.value)).toEqual(["10:15 übernommen, geändert"]);
+    // After the seven days the mark goes too.
+    clock += CAPTURES_RETENTION_MS;
+    await main.claimOnTheWay(ONE, true);
+    expect(keysOf(ONE)).toEqual([]);
+  });
+
+  it("a takeover the storage does not take is none: the entry stays its owner's, which writes it", async () => {
+    expect.hasAssertions();
+    const note = { value: "## Journal\n" };
+    const aux = runOf("aux");
+    const id = aux.keepOnTheWay(entry(ONE, "nicht übernommen"));
+    aux.dispose();
+    clock += RUN_GONE_MS + 1;
+    const main = runOf("main");
+    const restore = refusing(isCapture);
+    try {
+      expect(await main.claimOnTheWay(ONE, true)).toEqual([]);
+    } finally { restore(); }
+    expect(await aux.writeOwned(id, ONE, (owns) => write(chainOver(note), "nicht übernommen", owns), () => true)).toBe("written");
+    expect(entriesIn(note.value)).toEqual(["10:15 nicht übernommen"]);
+  });
+
+  it("the old list of v0.9.2 stays until each of its entries stands in a key of its own", async () => {
+    expect.hasAssertions();
+    const old = [{ id: "old-1", run: "old", vaultPath: ONE, dayKey: DAY, text: "aus der alten Liste", task: false, at: clock - 60_000, returned: true }];
+    localStorage.setItem("plainva:captures-on-the-way", JSON.stringify(old));
+    const main = runOf("main");
+    const restore = refusing(isCapture);
+    try {
+      expect(await main.claimOnTheWay(ONE, true)).toEqual([]);
+    } finally { restore(); }
+    expect(localStorage.getItem("plainva:captures-on-the-way")).not.toBeNull();
+    expect((await main.claimOnTheWay(ONE, true)).map((e) => e.text)).toEqual(["aus der alten Liste"]);
+    expect(localStorage.getItem("plainva:captures-on-the-way")).toBeNull();
+  });
+
+  it("without shared locks, the typing window's write lands after the takeover: the dialog's save writes only what is not there (the review's F4)", async () => {
+    expect.hasAssertions();
+    for (const [text, expected] of [
+      ["live im Nebenfenster", ["10:15 live im Nebenfenster"]],
+      // A named limit: both texts stand (v0.9.2 wrote the unchanged one twice); nothing is lost.
+      ["live im Nebenfenster, ergänzt", ["10:15 live im Nebenfenster", "10:15 live im Nebenfenster, ergänzt"]],
+    ] as const) {
+      localStorage.clear();
+      const note = { value: "## Journal\n" };
+      const aux = runOf(`aux-${text.length}`, { shared: false });
+      const id = aux.keepOnTheWay(entry(ONE, "live im Nebenfenster"));
+      aux.dispose();
+      clock += 1_000;
+      const main = runOf(`main-${text.length}`, { shared: false });
+      // The typing window decided under its own owner; its write lands after the central window's start took it.
+      const auxWrite = aux.writeOwned(id, ONE, async (owns) => {
+        expect(owns()).toBe(true);
+        const taken = await main.claimOnTheWay(ONE, true, true);
+        expect(taken).toHaveLength(1);
+        return write(chainOver(note), "live im Nebenfenster", () => true);
+      }, () => true);
+      expect(await auxWrite).toBe("written");
+      expect(await main.writeOwned(id, ONE, (owns) => write(chainOver(note), text, owns, true))).toBe("written");
+      expect(entriesIn(note.value)).toEqual(expected);
+    }
   });
 });

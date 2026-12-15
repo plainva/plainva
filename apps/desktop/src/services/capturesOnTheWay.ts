@@ -26,6 +26,27 @@
  * included; the windows that offer entries (`useReturnedCaptures`) beat as long as they are open. One key per run, so
  * two windows beating at once never overwrite each other's sign.
  *
+ * **"Not there" is never "somebody else has it" (second review of nachzug-5a, S2 and rules 1 to 3).** Only a key that
+ * names another owner proves that another window has the entry. A key that is missing or cannot be read proves
+ * nothing, and the window that holds the entry writes it, as v0.9.2 did: the window's storage refused the copy (its
+ * quota full, a very long text), the entry was dropped after seven days or by "Forget this vault" while its dialog was
+ * open, or another window wrote and let go of it. Everything that is written once at most is still decided in the gate
+ * of the vault's chain (`once`), so writing where the key is gone never writes a line twice that stands there already.
+ * For the one case where a missing key WOULD mean "taken over and done" — the central window saved an entry it took
+ * over — it leaves a mark in its place (`settled`), which names it as the owner: the run that typed the entry sees the
+ * mark and lets go. A mark goes after the seven days, like an entry. Where the mark itself cannot be stored, the
+ * entry it would replace stays, which names the same owner. What each place concludes from a missing or unreadable key:
+ * - `owns` (the line's write, the dialog's save, and again in the gate): missing or unreadable is owned — it writes.
+ * - The line's write that failed with its line gone: the entry goes to its window's dialog from this run's memory, not
+ *   from the storage.
+ * - Letting go (written, saved, discarded): a missing key is nothing to remove; a key another owner holds is left to it.
+ * - The central window's takeover: an entry it cannot read is not offered (there is nothing to offer), and a takeover
+ *   whose key it cannot store is no takeover — the entry stays its owner's and is not shown.
+ * - A run whose sign of life is missing (never stored, or v0.9.2's, which had none) looks gone: that decides only WHEN
+ *   the central window tries a takeover — under the entry's lock, which a run in the middle of its write holds, and
+ *   with a key that then names the central window, so the typing run lets go on proof, never on a missing key.
+ * - The move of v0.9.2's list: the old list goes only once each of its entries stands in a key of its own.
+ *
  * The same rules as the draft journal hold it (`services/draftJournal.ts`, which keeps a note's unsaved text the same
  * way, outside the vault): the keys of one vault start with that vault's own prefix (`capturesOnTheWayVaultPrefix`,
  * which ends after the vault's encoded path, so no other vault's keys start with it), and "Forget this vault" clears
@@ -41,7 +62,17 @@
  *   found at the configured place and is offered once more; the person decides in the dialog.
  * - Entries older than seven days are dropped without a question, as the draft journal drops its files.
  * - Without a lock manager shared by the windows (`navigator.locks` missing), the central window takes over only at
- *   its own start, and only entries whose owner had stopped beating before that start — the behaviour of v0.9.2.
+ *   its own start, and only entries whose owner had stopped beating before that start — the behaviour of v0.9.2. If
+ *   the window that typed such an entry still lives and its write lands after the takeover, and the person then changes
+ *   the text in the dialog, both texts stand (v0.9.2 wrote the unchanged text twice); an unchanged text stands once.
+ * - The owner is kept in the window's storage and the lock in `navigator.locks`: no engine promises that another
+ *   process sees a new owner in the storage at once when it gets the lock after a takeover (a gap of milliseconds, only
+ *   after fifteen seconds without a sign of life; an unchanged text is caught by `once` in the gate, one changed in the
+ *   dialog could stand twice).
+ * - "Forget this vault" also removes the marks of entries the central window saved: a line of a window beside it that
+ *   is still waiting to write such an entry at that moment writes it.
+ * - An entry handed to the tasks view that takes it and then crashes before it answers is offered again at the next
+ *   start: it may then stand as a task and as a journal entry.
  */
 
 export interface CaptureOnTheWay {
@@ -59,6 +90,11 @@ export interface CaptureOnTheWay {
   at: number;
   /** Its write failed after the line was gone, or the central window took it over: a window shows it in the dialog. */
   returned: boolean;
+  /**
+   * A mark, no entry: the central window saved (or let go of) this entry after taking it over. It keeps naming the
+   * owner, so the run that typed it never takes the missing entry for its own; its text is gone. Never offered.
+   */
+  settled?: boolean;
 }
 
 /** The keys of the entries on their way; one vault's start with `capturesOnTheWayVaultPrefix(vaultPath)`. */
@@ -154,8 +190,11 @@ export function createCapturesOnTheWay(options: CapturesOnTheWayOptions = {}): C
   const runStart = now();
   const locks = options.locks ?? browserCaptureLocks();
   const listeners = new Set<(entry: CaptureOnTheWay) => void>();
-  /** This run's entries on their way: while there is one, it beats (rule 2). */
-  const onItsWay = new Set<string>();
+  /**
+   * This run's entries on their way, as they were kept: while there is one, it beats (rule 2), and an entry whose copy
+   * the storage refused still reaches its window's dialog from here when its write fails with its line gone.
+   */
+  const onItsWay = new Map<string, CaptureOnTheWay>();
   let beating: ReturnType<typeof setInterval> | null = null;
   let counter = 0;
   const runKey = `${RUN_KEY_PREFIX}${run}`;
@@ -173,12 +212,22 @@ export function createCapturesOnTheWay(options: CapturesOnTheWayOptions = {}): C
     }
   }
 
-  function storeEntry(key: string, entry: CaptureOnTheWay | null): void {
+  /**
+   * Stores or removes an entry's key and answers whether it took: what stands there afterwards is what was asked. A
+   * storage that refuses (its quota full, a very long text) leaves the key as it was; nothing that is written depends
+   * on it — a missing key is owned (see the head of this file), so the write goes on without the copy.
+   */
+  function storeEntry(key: string, entry: CaptureOnTheWay | null): boolean {
     try {
       if (entry) localStorage.setItem(key, JSON.stringify(entry));
       else localStorage.removeItem(key);
     } catch {
-      // silent: without the window's storage only the copy outside the line is missing, the write goes on.
+      // silent: the caller is told by the answer; a refused copy only means it is missing outside the line.
+    }
+    try {
+      return localStorage.getItem(key) === (entry ? JSON.stringify(entry) : null);
+    } catch {
+      return false;
     }
   }
 
@@ -205,14 +254,20 @@ export function createCapturesOnTheWay(options: CapturesOnTheWayOptions = {}): C
     } catch {
       // silent: a list that cannot be read is removed below; nothing of it could be offered anyway.
     }
+    let allMoved = true;
     if (Array.isArray(old)) {
       for (const entry of old as CaptureOnTheWay[]) {
         if (!entry || typeof entry.vaultPath !== "string" || typeof entry.id !== "string") continue;
         const key = entryKey(entry.vaultPath, entry.id);
-        if (!readStored(key)) storeEntry(key, { ...entry, owner: entry.owner ?? entry.run, returned: entry.returned === true });
+        if (readStored(key)) continue;
+        if (!storeEntry(key, { ...entry, owner: entry.owner ?? entry.run, returned: entry.returned === true })) allMoved = false;
       }
     }
-    try { localStorage.removeItem(OLD_KEY); } catch { /* silent: tried again at the next read */ }
+    // The old list goes only once each of its entries stands in a key of its own: a storage that refused one keeps the
+    // list, and the move is tried again at the next read.
+    if (allMoved) {
+      try { localStorage.removeItem(OLD_KEY); } catch { /* silent: tried again at the next read */ }
+    }
   }
 
   function entriesOf(vaultPath: string): CaptureOnTheWay[] {
@@ -223,7 +278,9 @@ export function createCapturesOnTheWay(options: CapturesOnTheWayOptions = {}): C
       if (!key.startsWith(prefix)) continue;
       const entry = readStored(key);
       if (!entry) continue;
-      if (now() - entry.at > CAPTURES_RETENTION_MS) storeEntry(key, null);
+      // After seven days an entry goes — but never one whose owner lives: its dialog may be open (second review of
+      // nachzug-5a, F1). A mark goes after the seven days whoever made it.
+      if (now() - entry.at > CAPTURES_RETENTION_MS && (entry.settled || !ownerLives(entry))) storeEntry(key, null);
       else out.push(entry);
     }
     return out.sort((a, b) => a.at - b.at);
@@ -238,14 +295,20 @@ export function createCapturesOnTheWay(options: CapturesOnTheWayOptions = {}): C
     }
   }
 
-  function ownerGone(owner: string, atStart: boolean): boolean {
-    if (owner === run) return false;
-    const seen = lastSeen(owner);
+  function ownerLives(entry: CaptureOnTheWay): boolean {
+    if (entry.owner === run) return true;
+    const seen = lastSeen(entry.owner);
+    return seen !== undefined && now() - seen <= RUN_GONE_MS;
+  }
+
+  function ownerGone(entry: CaptureOnTheWay, atStart: boolean): boolean {
+    if (entry.owner === run) return false;
+    const seen = lastSeen(entry.owner);
     if (!locks.shared) {
       // Without shared locks only a run that stopped before this one started may be taken over (v0.9.2's rule).
       return atStart && (seen === undefined || seen < runStart);
     }
-    return seen === undefined || now() - seen > RUN_GONE_MS;
+    return !ownerLives(entry);
   }
 
   function beatRun(): void {
@@ -262,6 +325,23 @@ export function createCapturesOnTheWay(options: CapturesOnTheWayOptions = {}): C
         try { localStorage.removeItem(key); } catch { /* silent: an old sign of life only takes room */ }
       }
     }
+  }
+
+  /**
+   * This run is done with the entry under `key` (under its lock): written, saved, given back or discarded. Its own
+   * entry leaves. One the central window took over from another run leaves a mark in its place, naming this run as the
+   * owner, so the run that typed it never writes it (see the head of the file). A key another owner holds is not this
+   * run's to remove, and a missing key is nothing to remove.
+   */
+  function letGo(key: string): void {
+    const entry = readStored(key);
+    if (!entry || entry.owner !== run) return;
+    if (entry.run === run) {
+      storeEntry(key, null);
+      return;
+    }
+    // Where the mark cannot be stored, the entry stays, and names the same owner.
+    storeEntry(key, { id: entry.id, run: entry.run, owner: run, vaultPath: entry.vaultPath, dayKey: entry.dayKey, text: "", task: entry.task, at: entry.at, returned: false, settled: true });
   }
 
   function startBeating(): void {
@@ -284,8 +364,10 @@ export function createCapturesOnTheWay(options: CapturesOnTheWayOptions = {}): C
     /** Keeps an entry from Enter until it is settled; returns its id. Its run beats while it is on its way. */
     keepOnTheWay(entry) {
       const id = `${run}-${++counter}`;
-      storeEntry(entryKey(entry.vaultPath, id), { ...entry, id, run, owner: run, returned: false });
-      onItsWay.add(id);
+      const kept: CaptureOnTheWay = { ...entry, id, run, owner: run, returned: false };
+      // Whether the copy took does not matter to what is written: a missing key is this run's (see the head of the file).
+      storeEntry(entryKey(entry.vaultPath, id), kept);
+      onItsWay.set(id, kept);
       startBeating();
       return id;
     },
@@ -299,7 +381,11 @@ export function createCapturesOnTheWay(options: CapturesOnTheWayOptions = {}): C
      */
     writeOwned(id, vaultPath, writeIt, lineThere) {
       const key = entryKey(vaultPath, id);
-      const owns = () => readStored(key)?.owner === run;
+      // Only a key that names another owner says no; a missing or unreadable one is owned (second review, rule 2).
+      const owns = () => {
+        const stored = readStored(key);
+        return stored === null || stored.owner === run;
+      };
       return locks.request(lockName(id), { ifAvailable: false }, async (): Promise<OwnedWrite> => {
         try {
           if (!owns()) return "handed-over";
@@ -310,16 +396,18 @@ export function createCapturesOnTheWay(options: CapturesOnTheWayOptions = {}): C
             outcome = "failed";
           }
           if (outcome === "written") {
-            storeEntry(key, null);
+            letGo(key);
             return "written";
           }
           if (outcome === "handed-over" || !owns()) return "handed-over";
           if (!lineThere) return "failed";
           if (lineThere()) {
-            storeEntry(key, null);
+            letGo(key);
             return "back";
           }
-          const returned = { ...readStored(key)!, returned: true };
+          const kept = readStored(key) ?? onItsWay.get(id);
+          if (!kept) return "failed";
+          const returned = { ...kept, owner: run, returned: true };
           storeEntry(key, returned);
           for (const listener of listeners) listener(returned);
           return "returned";
@@ -334,9 +422,8 @@ export function createCapturesOnTheWay(options: CapturesOnTheWayOptions = {}): C
       const key = entryKey(vaultPath, id);
       return locks.request(lockName(id), { ifAvailable: false }, async () => {
         const entry = readStored(key);
-        if (!entry) return true;
-        if (entry.owner !== run) return false;
-        storeEntry(key, null);
+        if (entry && entry.owner !== run) return false;
+        letGo(key);
         return true;
       });
     },
@@ -349,19 +436,20 @@ export function createCapturesOnTheWay(options: CapturesOnTheWayOptions = {}): C
     async claimOnTheWay(vaultPath, takesLeftovers, atStart = false) {
       const shown: CaptureOnTheWay[] = [];
       for (const entry of entriesOf(vaultPath)) {
+        if (entry.settled) continue;
         if (entry.owner === run) {
           if (entry.returned) shown.push(entry);
           continue;
         }
-        if (!takesLeftovers || !ownerGone(entry.owner, atStart)) continue;
+        if (!takesLeftovers || !ownerGone(entry, atStart)) continue;
         const key = entryKey(vaultPath, entry.id);
         const taken = await locks.request(lockName(entry.id), { ifAvailable: true }, async (held) => {
           if (!held) return null;
           const fresh = readStored(key);
-          if (!fresh || fresh.owner === run || !ownerGone(fresh.owner, atStart)) return null;
+          if (!fresh || fresh.settled || fresh.owner === run || !ownerGone(fresh, atStart)) return null;
           const mine = { ...fresh, owner: run, returned: true };
-          storeEntry(key, mine);
-          return mine;
+          // A takeover the storage did not take is none: the entry stays its owner's and is not shown here.
+          return storeEntry(key, mine) ? mine : null;
         });
         if (taken) shown.push(taken);
       }

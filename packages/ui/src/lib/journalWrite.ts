@@ -144,14 +144,17 @@ export async function appendJournalEntry(files: JournalFiles, capture: JournalCa
   if (!probe.ok) return probe;
   const note = await files.ensureDailyNote(capture.date);
   if (!note) return { ok: false, reason: "no-note" };
-  // Decided in the gate, on the text the write replaces — the last decision is the one that was applied (a chain over a
-  // bus asks again when another writer came first).
+  // Decided in the gate, on the text the write replaces. The change is asked more than once: a chain over a bus asks
+  // again when another writer came first, and a note with an open conflict is asked for the file and then for the
+  // user's own version (`changeOf`). What is answered is the decision on the FILE's text as it stood when the write was
+  // applied (`before`), never the last one asked: the working copy may hold the entry where the file does not, or the
+  // other way round (second review of nachzug-5a, rule 4).
   type Decision =
     | { kind: "insert"; content: string; entry: JournalEntry }
     | { kind: "standing"; entry: JournalEntry }
     | { kind: "handed-over" }
     | { kind: "refused"; reason: JournalEditFailure };
-  let decision: Decision = { kind: "handed-over" };
+  const decided = new Map<string, Decision>();
   const decide = (raw: string): Decision => {
     if (capture.owns && !capture.owns()) return { kind: "handed-over" };
     if (capture.once) {
@@ -166,14 +169,17 @@ export async function appendJournalEntry(files: JournalFiles, capture: JournalCa
   let before: string, after: string;
   try {
     ({ before, text: after } = await updateVaultText(files, note.path, (raw) => {
-      decision = decide(raw);
+      const decision = decide(raw);
+      decided.set(raw, decision);
       return decision.kind === "insert" ? decision.content : null;
     }));
   } catch (error) {
     if (error instanceof TextFileChangedError) return { ok: false, reason: "changed" };
     throw error;
   }
-  const done = decision as Decision;
+  const done = decided.get(before);
+  // Nothing was decided on the text the files say they changed: nothing of this entry was written there.
+  if (!done) return { ok: false, reason: "changed" };
   switch (done.kind) {
     case "handed-over": return { ok: false, reason: "handed-over" };
     case "refused": return { ok: false, reason: done.reason };

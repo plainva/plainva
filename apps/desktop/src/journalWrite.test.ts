@@ -161,6 +161,40 @@ describe("appendJournalEntry", () => {
     } finally { await close(); }
   });
 
+  // The change is asked for the file and then for the user's own version; what is answered is what happened to the
+  // FILE, never the decision on the working copy that was asked last (second review of nachzug-5a, rule 4, F2).
+  it("at an open conflict the answer says what was written to the note: standing there, while only the version typed here lacked it", async () => {
+    const { chain, close } = await chainOver(vault);
+    try {
+      await vault.createDir("Journal");
+      await chain.writeTextFile(PATH, "## Journal\n- 09:00 early\n");
+      await vault.writeTextFile(PATH, "## Journal\n- 09:00 early, as another device left it\n- 14:05 mine\n");
+      const saved = await chain.writeEditorText(PATH, "## Journal\n- 09:00 early, as it was typed here\n", "## Journal\n- 09:00 early\n");
+      const copy = saved.session!.workingCopyPath;
+      const result = await appendJournalEntry(filesOf(chain), { date: DAY, text: "mine", heading: "Journal", now: NOW, once: true });
+      // It stood in the note: nothing written there, and no undo that would take the line out of it.
+      expect(result.ok && result.undo).toBe(null);
+      expect(await vault.readTextFile(PATH)).toBe("## Journal\n- 09:00 early, as another device left it\n- 14:05 mine\n");
+      expect(await vault.readTextFile(copy)).toBe("## Journal\n- 09:00 early, as it was typed here\n- 14:05 mine\n");
+    } finally { await close(); }
+  });
+
+  it("at an open conflict the answer says what was written to the note: written there, while the version typed here held it already", async () => {
+    const { chain, close } = await chainOver(vault);
+    try {
+      await vault.createDir("Journal");
+      await chain.writeTextFile(PATH, "## Journal\n- 09:00 early\n");
+      await vault.writeTextFile(PATH, "## Journal\n- 09:00 early, as another device left it\n");
+      const saved = await chain.writeEditorText(PATH, "## Journal\n- 09:00 early, as it was typed here\n- 14:05 mine\n", "## Journal\n- 09:00 early\n");
+      const copy = saved.session!.workingCopyPath;
+      const result = await appendJournalEntry(filesOf(chain), { date: DAY, text: "mine", heading: "Journal", now: NOW, once: true });
+      expect(await vault.readTextFile(PATH)).toBe("## Journal\n- 09:00 early, as another device left it\n- 14:05 mine\n");
+      expect(await vault.readTextFile(copy)).toBe("## Journal\n- 09:00 early, as it was typed here\n- 14:05 mine\n");
+      // Written to the note: answered with the undo of exactly that write.
+      expect(result.ok && result.undo?.before).toBe("## Journal\n- 09:00 early, as another device left it\n");
+    } finally { await close(); }
+  });
+
   it("gives up rather than overwrite a note that never holds still — in a window beside the main one, whose change kept losing", async () => {
     await vault.createDir("Journal");
     await vault.writeTextFile(PATH, "## Journal\n- 14:05 mine\n");

@@ -587,6 +587,30 @@ describe("the capture line while a write is on its way (review of the day stream
       expect(await claim()).toEqual(["Beim Beenden (task)"]);
     });
 
+    it("the window's storage refuses the copy at Enter (quota): the entry is still written (second review of nachzug-5a, S2)", async () => {
+      fullDay();
+      const { host } = await mount();
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      const real = Storage.prototype.setItem;
+      const refuse = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+        if (k.startsWith("plainva-captures-on-the-way-")) throw new DOMException("full", "QuotaExceededError");
+        return real.call(this, k, v);
+      });
+      try {
+        const release = gate();
+        await type(input, "Bei voller Ablage");
+        await enter(input);
+        expect(kept("/vaults/one")).toEqual([]);
+        await release();
+        await settle();
+      } finally {
+        refuse.mockRestore();
+      }
+      expect(state.captured.map((c) => c.text)).toEqual(["Bei voller Ablage"]);
+      expect(input.value).toBe("");
+    });
+
     it("with the line still there the text goes back into its field, and nothing is kept outside it; a written one neither", async () => {
       fullDay();
       const { host } = await mount();

@@ -87,7 +87,10 @@ export function useJournalCaptureForm({ initialText = "", initialTask = false, i
             const saved = await capture({ ...input, owns });
             return saved === null ? "failed" : "handedOver" in saved ? "handed-over" : "written";
           })
-          // Taken over by another window (a later start of the central one): that window has it now.
+          // The dialog closes only on an outcome that is shown (second review of nachzug-5a, rule 3): written, or standing
+          // in the note with exactly this text (`once`), or taken over by a window whose key names it as the owner. An
+          // entry whose key went missing while the dialog was open is this dialog's and is written; only a failure keeps
+          // it open, with its text.
           .then((outcome) => outcome !== "failed")
       : capture(input).then((saved) => saved !== null);
     void saving
@@ -182,7 +185,8 @@ export function useJournalCaptureForm({ initialText = "", initialTask = false, i
         } else if (outcome === "back") {
           giveBack();
         } else {
-          // Returned to the dialog of its vault's window, or taken over by the central window: it is shown there.
+          // Returned to the dialog of its vault's window, or taken over by the central window — shown by its key, which
+          // names that window, never concluded from a missing one: it is shown there.
           dropRow();
         }
       })

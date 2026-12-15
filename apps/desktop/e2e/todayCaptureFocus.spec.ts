@@ -169,8 +169,9 @@ for (const standing of [true, false]) {
     const file = '/test-vault/Journal/2026-11-11.md';
     const dialogField = page.getByTestId('journal-capture-input');
     if (standing) {
-      // Written before the run went: no dialog, no second line, nothing left in the list.
-      await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('plainva-captures-on-the-way-')).length), { timeout: 15000 }).toBe(0);
+      // Written before the run went: no dialog, no second line, nothing left to offer (a mark naming the window that took
+      // it over stays for the seven days: the run that typed it never writes it).
+      await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('plainva-captures-on-the-way-') && !JSON.parse(localStorage.getItem(k) ?? '{}').settled).length), { timeout: 15000 }).toBe(0);
       await page.waitForTimeout(500);
       await expect(dialogField).toHaveCount(0);
       expect(((await fileOf(page, file)) as string).split('Sorted the screenshots for the start page').length - 1).toBe(1);
@@ -183,6 +184,6 @@ for (const standing of [true, false]) {
     await expect.poll(() => fileOf(page, file), { timeout: 15000 }).toContain('- 10:15 Left on its way at a quarter past ten\n');
     await expect(dialogField).toHaveCount(0);
     expect(((await fileOf(page, file)) as string).split('Left on its way at a quarter past ten').length - 1).toBe(1);
-    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('plainva-captures-on-the-way-')).length)).toBe(0);
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('plainva-captures-on-the-way-') && !JSON.parse(localStorage.getItem(k) ?? '{}').settled).length)).toBe(0);
   });
 }
