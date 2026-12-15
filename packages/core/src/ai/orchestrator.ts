@@ -275,6 +275,11 @@ export interface RunResult {
  * every result is said as text in its turn, so the model still has what it read. Results were fenced as data when
  * they came back, and stay so. Pictures stay; reasoning goes — it belongs to the request that made it.
  */
+/** A tool result as the words a request without tools carries it in (`conversationAsWords`). */
+function resultAsWords(part: ToolResultPart): string {
+  return `[Result of ${part.tool ?? part.name}${part.isError ? " (an error)" : ""}]\n${part.content}`;
+}
+
 export function conversationAsWords(conversation: Conversation): Conversation {
   const turns: Turn[] = [];
   for (const turn of conversation.turns) {
@@ -282,7 +287,7 @@ export function conversationAsWords(conversation: Conversation): Conversation {
     for (const part of turn.parts) {
       if (part.type === "text" || part.type === "image") parts.push(part.type === "text" ? { type: "text", text: part.text } : part);
       else if (part.type === "tool_call") parts.push({ type: "text", text: `[Called the tool ${part.name} with ${JSON.stringify(part.args)}]` });
-      else if (part.type === "tool_result") parts.push({ type: "text", text: `[Result of ${part.tool ?? part.name}${part.isError ? " (an error)" : ""}]\n${part.content}` });
+      else if (part.type === "tool_result") parts.push({ type: "text", text: resultAsWords(part) });
     }
     if (!parts.length) continue;
     const before = turns[turns.length - 1];
@@ -322,18 +327,26 @@ export const WINDOW_FULL =
 export const WINDOW_LEFT_OUT = "[Left out: this result no longer fits the model's window. Answer without it, and say that you could not use it.]";
 
 /**
+ * How a request is held against a stated window while results give way: what the whole request takes (`needed`, the
+ * answer's room included), and what one result takes of it in the form it goes out in (`result`). A request's tokens
+ * are the sum of its parts' (`estimateRequestTokens`), so leaving a result out takes off exactly what it took less what
+ * its placeholder takes — the whole request is estimated once, not once per result that gives way (review
+ * ai-window-answer round 1, F5: a long conversation and a small window).
+ */
+interface WindowMeasure {
+  window: number;
+  needed: (conversation: Conversation) => number;
+  result: (part: ToolResultPart) => number;
+}
+
+/**
  * A request fitted to a stated window: tool results stand as `WINDOW_LEFT_OUT` — first those of earlier turns (the
  * turns before `earlier`), then those the model never saw, then the largest —, one at a time until it fits. With
  * `onlyEarlier`, no result of the run itself gives way. Null where it does not fit even so.
  */
-function fittedToWindow(
-  sent: Conversation,
-  fits: (conversation: Conversation) => boolean,
-  fresh: ReadonlySet<string>,
-  earlier: number,
-  onlyEarlier = false,
-): { conversation: Conversation; left: string[] } | null {
-  if (fits(sent)) return { conversation: sent, left: [] };
+function fittedToWindow(sent: Conversation, measure: WindowMeasure, fresh: ReadonlySet<string>, earlier: number, onlyEarlier = false): { conversation: Conversation; left: string[] } | null {
+  let needed = measure.needed(sent);
+  if (needed <= measure.window) return { conversation: sent, left: [] };
   const candidates = sent.turns
     .flatMap((turn, t) =>
       t >= earlier && onlyEarlier
@@ -345,10 +358,15 @@ function fittedToWindow(
   const left: string[] = [];
   for (const { t, i } of candidates) {
     const part = turns[t]!.parts[i] as ToolResultPart;
-    turns[t]!.parts[i] = { ...part, content: WINDOW_LEFT_OUT };
+    const placeholder = { ...part, content: WINDOW_LEFT_OUT };
+    turns[t]!.parts[i] = placeholder;
     left.push(part.callId);
+    needed -= measure.result(part) - measure.result(placeholder);
+    if (needed > measure.window) continue;
+    // Held against the whole request once it should fit: what goes out is never sent on the sum alone.
     const conversation = { ...sent, turns };
-    if (fits(conversation)) return { conversation, left };
+    needed = measure.needed(conversation);
+    if (needed <= measure.window) return { conversation, left };
   }
   return null;
 }
@@ -584,8 +602,12 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
         // Fitted to the stated window in what goes out only: the conversation as stored keeps every result
         // (review ai-run-limit-3, H1 as a class).
         const window = input.window;
-        const fits = (c: Conversation) => fitsWindow(shape === "text" ? conversationAsWords(c) : c, shape === "text" ? [] : tools, window).fits;
-        const fitted = fittedToWindow(noted, fits, unseen, earlier);
+        const measure: WindowMeasure = {
+          window,
+          needed: (c) => fitsWindow(shape === "text" ? conversationAsWords(c) : c, shape === "text" ? [] : tools, window).needed,
+          result: (part) => estimatePromptTokens(shape === "text" ? resultAsWords(part) : part.content),
+        };
+        const fitted = fittedToWindow(noted, measure, unseen, earlier);
         if (!fitted) {
           tries.push({ shape, outcome: "window" });
           continue;
@@ -644,7 +666,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       // that has not — the question and its instructions alone do not fit — fails as before.
       const window = input.window;
       const fit = fitsWindow(sent, tools, window);
-      const fitted = fit.fits || !input.answerAtLimit || !input.answerAtWindow ? null : fittedToWindow(sent, (c) => fitsWindow(c, tools, window).fits, new Set(), earlier, true);
+      const fitted = fit.fits || !input.answerAtLimit || !input.answerAtWindow ? null : fittedToWindow(sent, { window, needed: (c) => fitsWindow(c, tools, window).needed, result: (part) => estimatePromptTokens(part.content) }, new Set(), earlier, true);
       if (fitted) {
         sent = fitted.conversation;
         leftEarlier = { needed: fit.needed, window };
