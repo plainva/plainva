@@ -1133,12 +1133,15 @@ in a group of its own; each group has 180 minutes, its measuring step 170, so th
 by form is uploaded where it runs out of time. Nearly all of a group's time is the comparison: without
 it `tablecols20` takes 3 minutes. With it, it took 2 h 15 min to 3 h on Node 22 and twice ran into the
 group's time on main (run 48780700678), 49 to 78 minutes on Node 24. A trace of every child (run
-49494771950, Node 24) put 47 of its 59 minutes at the threshold, 24 of them on the plant, and 12 at
-half the note. The plant needs `main`'s least heap and 8 MB where the check sees it; searched from
-`main`'s least it walked up a step at a time, each run at the edge of its heap (up to eleven runs a
-seed), and is now searched from there and 8 MB (`searchedFrom`): replayed on the same trace, the
-same least heaps in 9 instead of 24 minutes. Half the note, printed and never judged, is read only
-where a reader shows an excess at the threshold (`measuresHalf`).
+49494771950) put on Node 22 92 of its 116 minutes of children at the threshold, 41 of them on the
+plant, and 24 at half the note; on Node 24 47 of 59, 24 on the plant, and 12. The plant needs
+`main`'s least heap and 8 MB where the check sees it; searched from `main`'s least it walked up a
+step at a time, each run at the edge of its heap (up to eleven runs a seed), and is now searched from
+there and 8 MB (`searchedFrom`): replayed on the same traces, the same least heaps in 16 instead of
+41 minutes (Node 22) and 9 instead of 24 (Node 24). Half the note, printed and never judged, is read
+only where a reader shows an excess at the threshold (`measuresHalf`). Together some 69 of 118
+minutes on Node 22, some 105 on the slowest runner seen (1.5 times), under two thirds of the group's
+time.
 
 What the comparison cannot see: both sides bundle the libraries of the state measured
 (`heapSides.ts`, `bundleCore`, the same `node_modules`, the micromark patch in it). A change of the
