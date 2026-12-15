@@ -3,7 +3,7 @@ import { Decoration, ViewPlugin, EditorView, ViewUpdate, DecorationSet, WidgetTy
 import { Range, StateField, EditorState, Extension, EditorSelection, Facet, type Text } from "@codemirror/state";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { parseCalloutMarker, calloutColorKey, calloutColor, calloutIconPath, calloutLineClass } from "./callouts";
-import { parseMarkdownTable, serializeTable, setCell, type TableModel, type TableAlign } from "./tableModel";
+import { parseMarkdownTable, serializeTableInPlace, setCell, type TableModel, type TableAlign } from "./tableModel";
 import { findCellLines } from "./tableCellCarry";
 import { editTextToTableCell, fitFieldHeight, tableCellToEditText } from "../lib/growingField";
 import { renderInlineMarkdown, type InlineLinkHandlers } from "../lib/inlineMarkdown";
@@ -397,7 +397,7 @@ function alignToCss(a: TableAlign): "left" | "center" | "right" | "start" {
 // keeps rendering (a caret inside the range would flip it back to raw markdown).
 function replaceTableRange(view: EditorView, from: number, to: number, model: TableModel) {
   const safeTo = Math.min(to, view.state.doc.length);
-  view.dispatch({ changes: { from, to: safeTo, insert: serializeTable(model) }, userEvent: "input" });
+  view.dispatch({ changes: { from, to: safeTo, insert: serializeTableInPlace(view.state.sliceDoc(from, safeTo), model) }, userEvent: "input" });
 }
 
 // Renders a GFM table as a real <table>. Clicking a cell opens a native field
@@ -565,6 +565,7 @@ export function tellCarryOver(outcome: CarryOverOutcome, text: string) {
   if (outcome !== "kept-elsewhere" && outcome !== "gone") return;
   const copy = {
     label: i18n.t("contextMenu.copy"),
+    closesOnSuccess: true,
     run: async () => {
       try {
         if (!navigator.clipboard) throw new Error("no clipboard");
@@ -711,7 +712,11 @@ class TableWidget extends WidgetType {
         if (save && !cell.isConnected) { takeDown(); return; }
         finished = true;
         openCellFields.delete(wrap);
-        const changed = save && input.value !== originalText;
+        // A field carried over measures what was typed against the value of
+        // its first opening, as `carryOver` does: typed back to that value is
+        // nothing typed, and a cell changed elsewhere meanwhile keeps the
+        // outside value (review of 15.12., G2).
+        const changed = save && input.value !== originalText && (!carried || input.value !== tableCellToEditText(carried.opening));
         const value = changed ? editTextToTableCell(input.value) : original;
         renderCell(cell, value); // remove the field, restore the rendered cell
         cell.style.minWidth = heldWidth;

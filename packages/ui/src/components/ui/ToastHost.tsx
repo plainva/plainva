@@ -39,10 +39,13 @@ export function ToastHost() {
                 onClick={() => {
                   // A notice for something still owed stays until its owner
                   // takes it down: the action only asks for the way back. An
-                  // action that says it did not succeed leaves the notice up.
+                  // action that closes on success only leaves the notice up
+                  // where it did not succeed.
+                  const action = item.action!;
                   const close = (done: void | boolean) => { if (!item.owed && done !== false) toast.dismiss(item.id); };
-                  const done = item.action!.run();
-                  if (done instanceof Promise) void done.then(close, () => {});
+                  const done = action.run();
+                  if (!action.closesOnSuccess) close(undefined);
+                  else if (done instanceof Promise) void done.then(close, () => {});
                   else close(done);
                 }}
               >

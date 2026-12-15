@@ -407,6 +407,73 @@ describe("an open table cell when its note changes from outside (review matrix o
     }
   });
 
+  for (const finish of ["blur", "enter"] as const) {
+    it(`after notice (a), typing back the value of the first opening writes nothing, ${finish} (G2)`, async () => {
+      const s = session(NOTE);
+      try {
+        type(openCell(s, 0, 0, 0), "Vollkorn");
+        const changed = NOTE.replace("| Brot | 3 |", "| Brötchen | 3 |");
+        s.applyExternalText(changed);
+        await flush(); await flush();
+        expect(outcome()).toBe("reopened-changed-elsewhere");
+        // The field still holds what was typed; the person takes it back to the old value.
+        const f = field(s)!;
+        expect(f.value).toBe("Vollkorn");
+        type(f, "Brot");
+        if (finish === "blur") f.blur();
+        else f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        await flush();
+        expect(s.view.state.doc.toString()).toBe(changed);
+      } finally {
+        s.destroy();
+      }
+    });
+  }
+
+  it("after notice (a), anything else typed is written on purpose (G2)", async () => {
+    const s = session(NOTE);
+    try {
+      type(openCell(s, 0, 0, 0), "Vollkorn");
+      const changed = NOTE.replace("| Brot | 3 |", "| Brötchen | 3 |");
+      s.applyExternalText(changed);
+      await flush(); await flush();
+      const f = field(s)!;
+      type(f, "Roggen");
+      f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await flush();
+      expect(s.view.state.doc.toString()).toBe(NOTE.replace("| Brot | 3 |", "| Roggen | 3 |"));
+    } finally {
+      s.destroy();
+    }
+  });
+
+  it("a cell written in a table inside a list item keeps the table in the list item (G3)", async () => {
+    const doc = "Intro\n\n- Einkauf\n\n  | Ware | Preis |\n  | --- | --- |\n  | Brot | 3 |\n\nEnde\n";
+    const s = session(doc);
+    try {
+      const f = openCell(s, 0, 0, 0);
+      type(f, "Vollkornbrot");
+      f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await flush();
+      expect(s.view.state.doc.toString()).toBe(doc.replace("| Brot | 3 |", "| Vollkornbrot | 3 |"));
+      // The same through the fallback, carried over after a change elsewhere.
+      const focus = HTMLTextAreaElement.prototype.focus;
+      try {
+        const now = s.view.state.doc.toString();
+        type(openCell(s, 0, 0, 1), "4");
+        HTMLTextAreaElement.prototype.focus = function () {};
+        s.applyExternalText("Sync\n" + now);
+        await flush(); await flush();
+      } finally {
+        HTMLTextAreaElement.prototype.focus = focus;
+      }
+      expect(outcome()).toBe("written");
+      expect(s.view.state.doc.toString()).toBe("Sync\n" + doc.replace("| Brot | 3 |", "| Vollkornbrot | 4 |"));
+    } finally {
+      s.destroy();
+    }
+  });
+
   it("another note given to the editor in the same tick as the redraw carries nothing over", async () => {
     const s = session(NOTE);
     try {
@@ -504,6 +571,19 @@ describe("findCellLines: the same cell is proven, not counted", () => {
   });
   it("refuses a head no longer right above its delimiter row", () => {
     expect(findCellLines(lines("| T |\n| - |\n| x |"), lines("| T |\nZwischen\n| - |\n| x |"), { table: 0, row: 2 })).toBeNull();
+  });
+  it("pairs changed lines only between runs of the same length: a row inserted above a row changed elsewhere is never taken for it", () => {
+    // The own row "| 2 | b |" changed to "| 2 | X |", and "| 2 | c |" (one cell
+    // from the own row) inserted right above it: two changed lines against one.
+    expect(findCellLines(lines("| T | U |\n| - | - |\n| 2 | b |\nEnde"), lines("| T | U |\n| - | - |\n| 2 | c |\n| 2 | X |\nEnde"), { table: 0, row: 2 })).toBeNull();
+  });
+  it("takes a delimiter row by its alignments: padded or short, the same row (G6)", () => {
+    const before = "Intro\n\n| Ware    | Preis |\n| ------- | ----: |\n| Brot    | 3     |\n| Milch   | 2     |\n\nEnde";
+    // Normalized on another device, and another row changed there.
+    const after = "Intro\n\n| Ware | Preis |\n| --- | --: |\n| Brot | 3 |\n| Milch | 4 |\n\nEnde";
+    expect(findCellLines(lines(before), lines(after), { table: 2, row: 4 })).toEqual({ table: 2, row: 4 });
+    // An alignment changed counts as a changed cell: with the own row changed too, not proven.
+    expect(findCellLines(lines(before), lines(after.replace("| --- | --: |", "| :-: | --: |").replace("| Brot | 3 |", "| Brot | 5 |")), { table: 2, row: 4 })).toBeNull();
   });
   it("refuses where the text slides: two equal rows, one of them deleted", () => {
     expect(findCellLines(lines("| T |\n| - |\n| x |\n| x |"), lines("| T |\n| - |\n| x |"), { table: 0, row: 2 })).toBeNull();

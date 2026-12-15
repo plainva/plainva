@@ -10,12 +10,17 @@ import { logDiagnostic } from "./diagnosticsLog";
 export type ToastKind = "info" | "success" | "warning" | "error";
 
 /** Optional call-to-action rendered as a button in the toast (e.g. install an
- *  update). Clicking runs `run` and dismisses the toast — unless `run` says
- *  it did not succeed (`false`, or a promise of it): then the toast stays, so
- *  what it holds is not lost with it (a text that could not be copied). */
+ *  update). Clicking runs `run` and dismisses the toast. */
 export interface ToastAction {
   label: string;
   run: () => void | boolean | Promise<void | boolean>;
+  /**
+   * The toast waits for `run` and stays unless it succeeded (`false`, a
+   * rejection, or a promise of either keep it up), so what it holds is not
+   * lost with it — a text that could not be copied. Only actions that ask for
+   * it; every other action dismisses at once, as always (review of 15.12., G7).
+   */
+  closesOnSuccess?: boolean;
 }
 
 export interface ToastItem {

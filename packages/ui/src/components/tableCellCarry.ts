@@ -25,7 +25,18 @@ import { splitCells } from "./tableModel";
  *    from elsewhere: this one, another of the row, or a column renamed. Two
  *    changed cells among them (another table put in the same place, rows
  *    swapped in place) or another number of cells (a column added or taken
- *    away) are not proven to be the same.
+ *    away) are not proven to be the same. The delimiter row counts by its
+ *    alignments only: padded by hand or written short, it is the same row.
+ *
+ * What the text cannot tell apart, this does not either (review of 15.12.,
+ * G4): of two tables or rows that are equal line for line, the text says
+ * nothing about which one was the open one. The common start and end are
+ * matched the same way in both alignments, so there the earlier and the later
+ * one cannot disagree; a copy kept as it was beside an original edited
+ * elsewhere reads as the smallest change — an edited copy put beside an
+ * untouched table — and the untouched one is taken. Either way the cell taken
+ * holds the same text as the one opened, and a field with nothing typed
+ * writes nothing.
  *
  * The alignment is made from the two texts alone, so it does not matter how
  * the change came in — as the smallest change, as several changes in one
@@ -118,6 +129,11 @@ export function changedCells(before: string, after: string): number | null {
   return differing;
 }
 
+/** A delimiter row in its plain form: each cell `---`, `:--`, `--:` or `:-:` (anything else as it is). */
+function delimiterForm(line: string): string {
+  return splitCells(line).map((c) => (/^:?-+:?$/.test(c) ? `${c.startsWith(":") ? ":" : "-"}-${c.endsWith(":") ? ":" : "-"}` : c)).join("|");
+}
+
 export interface CellLines {
   /** The line (0-based) of the table's head. */
   readonly table: number;
@@ -140,7 +156,10 @@ export function findCellLines(before: readonly string[], after: readonly string[
     for (const line of new Set(lines)) {
       const k = line < before.length ? alignment.to[line] : -1;
       if (k < 0) return null;
-      const cells = changedCells(before[line], after[k]);
+      // The delimiter row says only how each column is aligned: "| ------- |"
+      // padded by hand and "| --- |" written by Plainva are the same row
+      // (review of 15.12., G6: a table normalized on another device).
+      const cells = line === at.table + 1 ? changedCells(delimiterForm(before[line]), delimiterForm(after[k])) : changedCells(before[line], after[k]);
       if (cells === null) return null;
       changed += cells;
       mapped.push(k);

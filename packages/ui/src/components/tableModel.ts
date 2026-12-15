@@ -76,6 +76,25 @@ export function serializeTable(m: TableModel): string {
   return [header, delimiter, ...body].join("\n");
 }
 
+/** What stands before a table line that belongs to its container: indentation, `>`. */
+const CONTAINER_PREFIX = /^[ \t>]*/;
+
+/**
+ * A table model written back over the table's old source `old`, which starts
+ * at the start of its first line: every line keeps what stood before the
+ * table on that line — a list item's indentation, a blockquote's `>` — the
+ * first line its own, every following line the one of the old second line.
+ * `serializeTable` alone writes the table at the start of the line, and a
+ * table in a list item fell out of it on every write (review of 15.12., G3).
+ * Every writer of a whole table uses this.
+ */
+export function serializeTableInPlace(old: string, m: TableModel): string {
+  const oldLines = old.split("\n");
+  const first = oldLines[0].match(CONTAINER_PREFIX)![0];
+  const rest = oldLines.length > 1 ? oldLines[1].match(CONTAINER_PREFIX)![0] : first;
+  return serializeTable(m).split("\n").map((line, i) => (i === 0 ? first : rest) + line).join("\n");
+}
+
 // --- Pure model mutations (used by the live table widget for inline editing
 // and the row/column context menu). Each returns a NEW model; inputs are never
 // mutated, so they stay easy to unit-test and safe to use in render code.
