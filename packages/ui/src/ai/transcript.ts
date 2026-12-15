@@ -100,7 +100,12 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
   };
   runs.forEach((run, i) => {
     const next = runs.slice(i + 1).find((later) => later.userTurn !== run.userTurn);
-    const end = Math.min(next?.userTurn ?? turns.length, nextMessage(run.userTurn)) - 1;
+    // A run of a turn sent again after it (B7, "Send again" in place) wrote nothing: the turn may only go again while it
+    // is the conversation's last (`AiSession.retryable`; guarded by aiRetryPlaces.test.ts). It ends at its turn, so the
+    // words and steps that follow are the later run's, under its card (review ki-gespraech-p1-nachzug-2, "Erneut
+    // senden"). Only the turn's last run ends where the next message begins.
+    const sentAgain = runs.slice(i + 1).some((later) => later.userTurn === run.userTurn);
+    const end = sentAgain ? run.userTurn : Math.min(next?.userTurn ?? turns.length, nextMessage(run.userTurn)) - 1;
     runAfter.set(end, [...(runAfter.get(end) ?? []), run]);
   });
   // The pictures of a turn whose last run left them out (B7): they stay in the conversation, said as not sent.

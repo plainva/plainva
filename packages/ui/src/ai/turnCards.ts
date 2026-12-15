@@ -43,18 +43,19 @@ export function nextAnswerKey(cards: readonly TurnCard[]): string {
     if (card.kind === "user") return answerKey(card.key, since);
     since++;
   }
-  // Without a message to answer, the key is the first item's, unknown before it comes.
-  return "clive";
+  // Before any message of the user's: counted from "", as turnCards names them (review ki-gespraech-p1-nachzug-2, N2).
+  return answerKey("", since);
 }
 
 export function turnCards(items: readonly TranscriptItem[]): TurnCard[] {
   const cards: TurnCard[] = [];
   let open: AnswerCard | null = null;
-  let asked: string | null = null;
+  // Answers before any message of the user's (a start without words) count from "": "c", "c-1" (N2).
+  let asked = "";
   let since = 0;
-  const card = (key: string): AnswerCard => {
+  const card = (): AnswerCard => {
     if (!open) {
-      open = { kind: "answer", key: asked === null ? `c${key}` : answerKey(asked, since), steps: [], answers: [], run: null, runKey: null, at: null };
+      open = { kind: "answer", key: answerKey(asked, since), steps: [], answers: [], run: null, runKey: null, at: null };
       since++;
       cards.push(open);
     }
@@ -67,15 +68,15 @@ export function turnCards(items: readonly TranscriptItem[]): TurnCard[] {
       since = 0;
       cards.push({ kind: "user", key: item.key, item });
     } else if (item.kind === "steps") {
-      const into = card(item.key);
+      const into = card();
       into.steps.push(...item.steps);
       if (item.at) into.at = item.at;
     } else if (item.kind === "answer") {
-      const into = card(item.key);
+      const into = card();
       into.answers.push({ key: item.key, text: item.text });
       if (item.at) into.at = item.at;
     } else {
-      const into = card(item.key);
+      const into = card();
       into.run = item.run;
       into.runKey = item.key;
       open = null;

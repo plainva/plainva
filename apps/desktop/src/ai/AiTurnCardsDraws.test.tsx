@@ -443,3 +443,54 @@ describe("the end of a run (review ki-gespraech-p1-nachzug-2, N4)", () => {
     expect(document.body.querySelectorAll('[data-testid="ai-answer-card"]')).toHaveLength(1);
   });
 });
+
+describe("the card of a turn sent again (review ki-gespraech-p1-nachzug-2, N1 and Erneut senden)", () => {
+  it("is the card the run's work then stands in: a focus in its steps line stays through its first step and its end", async () => {
+    let releaseFirst: () => void = () => undefined;
+    let releaseSecond: () => void = () => undefined;
+    const first = new Promise<void>((resolve) => (releaseFirst = resolve));
+    const second = new Promise<void>((resolve) => (releaseSecond = resolve));
+    // The first run fails before a model answered; the turn goes again, its two requests held.
+    const { s } = await mcpSession(
+      [[{ type: "failed", code: "network", message: "offline" }], turn({ calls: [{ id: "r1", name: "read_note", args: { path: "Projects/Offer.md" } }] }), turn({ text: "It stands." })],
+      { hold: (call) => (call === 1 ? first : call === 2 ? second : undefined) },
+    );
+    await show(s);
+    await act(async () => void (await s.send("What does the offer say?")));
+    await settle();
+    expect(s.retryable()).not.toBeNull();
+    let again: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      again = s.retryLast();
+    });
+    await settle();
+    expect(s.getState().live).not.toBeNull();
+    const live = s.getState().live!;
+    await setState(s, { live: { ...live, tools: [{ id: "r0", name: "search_notes", state: "running" }] } });
+    const lines = () => [...document.body.querySelectorAll('[data-testid="ai-steps-line"]')];
+    expect(lines()).toHaveLength(1);
+    const line = lines()[0] as HTMLElement;
+    line.focus();
+    expect(document.activeElement).toBe(line);
+
+    // Its first step lands: the steps stand in the card ahead, never in the failed run's.
+    await act(async () => releaseFirst());
+    await settle();
+    expect(s.getState().live).not.toBeNull();
+    expect(line.isConnected).toBe(true);
+    expect(document.activeElement).toBe(line);
+
+    await act(async () => {
+      releaseSecond();
+      await again;
+    });
+    await settle();
+    expect(s.getState().live).toBeNull();
+    expect(s.getState().active!.runs.map((run) => run.stop)).toEqual(["failed", "answered"]);
+    const cards = [...document.body.querySelectorAll('[data-testid="ai-answer-card"]')];
+    expect(cards.filter((card) => card.textContent?.includes("It stands."))).toHaveLength(1);
+    expect(line.isConnected).toBe(true);
+    expect(document.activeElement).toBe(line);
+    expect(line.closest('[data-testid="ai-answer-card"]')!.textContent).toContain("It stands.");
+  });
+});

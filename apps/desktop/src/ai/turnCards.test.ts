@@ -245,3 +245,104 @@ describe("where a run stands in its record (review ki-chat-1-turn-2, F5)", () =>
   });
 });
 
+
+describe("a turn sent again (review ki-gespraech-p1-nachzug-2, Erneut senden)", () => {
+  type T = { role: "user" | "assistant"; text?: string; call?: string; result?: string };
+  const record = (turns: T[], runs: RunMeta[]) =>
+    ({
+      id: "c1",
+      runs,
+      conversation: {
+        turns: turns.map((t) =>
+          t.call
+            ? { role: t.role, parts: [{ type: "tool_call", id: t.call, name: "read_note", args: { path: "Projects/Offer.md" } }] }
+            : t.result
+              ? { role: t.role, parts: [{ type: "tool_result", callId: t.result, content: "text", isError: false }] }
+              : { role: t.role, parts: [{ type: "text", text: t.text ?? "" }] },
+        ),
+      },
+    }) as never;
+  const view = (rec: never) =>
+    turnCards(transcriptOf(rec)).map((card) =>
+      card.kind === "user" ? { key: card.key, user: card.item.text } : { key: card.key, words: card.answers.map((a) => a.text), steps: card.steps.map((s) => s.id), stop: card.run?.stop ?? null },
+    );
+  const asked: T = { role: "user", text: "Where is the offer?" };
+  const worked: T[] = [{ role: "assistant", call: "c1" }, { role: "user", result: "c1" }, { role: "assistant", text: "In the folder." }];
+
+  it("puts the work of the run that went again under its own card, never under the one that failed", () => {
+    expect(view(record([asked, ...worked], [run(0, { stop: "failed" }), run(0)]))).toEqual([
+      { key: "u0", user: "Where is the offer?" },
+      { key: "cu0", words: [], steps: [], stop: "failed" },
+      { key: "cu0-1", words: ["In the folder."], steps: ["c1"], stop: "answered" },
+    ]);
+  });
+
+  it("does so after it went again more than once: each failure its own empty card, the answer under the run that gave it", () => {
+    expect(view(record([asked, ...worked], [run(0, { stop: "failed" }), run(0, { stop: "failed" }), run(0)]))).toEqual([
+      { key: "u0", user: "Where is the offer?" },
+      { key: "cu0", words: [], steps: [], stop: "failed" },
+      { key: "cu0-1", words: [], steps: [], stop: "failed" },
+      { key: "cu0-2", words: ["In the folder."], steps: ["c1"], stop: "answered" },
+    ]);
+  });
+
+  it("keeps the last run that went again at its place before the next message, and the next answer under its own card", () => {
+    const later: T[] = [{ role: "user", text: "And the rate?" }, { role: "assistant", text: "1,800." }];
+    expect(view(record([asked, ...worked, ...later], [run(0, { stop: "failed" }), run(0), run(4)]))).toEqual([
+      { key: "u0", user: "Where is the offer?" },
+      { key: "cu0", words: [], steps: [], stop: "failed" },
+      { key: "cu0-1", words: ["In the folder."], steps: ["c1"], stop: "answered" },
+      { key: "u4", user: "And the rate?" },
+      { key: "cu4", words: ["1,800."], steps: [], stop: "answered" },
+    ]);
+  });
+
+  it("changes nothing for a turn that ran once: an answer at the limit, a run stopped, conversations from before B7", () => {
+    // At the limit with a part of an answer.
+    expect(view(record([asked, ...worked], [run(0, { stop: "limit" })]))).toEqual([
+      { key: "u0", user: "Where is the offer?" },
+      { key: "cu0", words: ["In the folder."], steps: ["c1"], stop: "limit" },
+    ]);
+    // Stopped after a step.
+    expect(view(record([asked, worked[0]!, worked[1]!], [run(0, { stop: "cancelled" })]))).toEqual([
+      { key: "u0", user: "Where is the offer?" },
+      { key: "cu0", words: [], steps: ["c1"], stop: "cancelled" },
+    ]);
+    // Before B7 every run had a turn of its own, also a failed one after which the user asked anew.
+    expect(view(record([asked, { role: "assistant", text: "Let me" }, { role: "user", text: "Again?" }, { role: "assistant", text: "Here." }], [run(0, { stop: "failed" }), run(2)]))).toEqual([
+      { key: "u0", user: "Where is the offer?" },
+      { key: "cu0", words: ["Let me"], steps: [], stop: "failed" },
+      { key: "u2", user: "Again?" },
+      { key: "cu2", words: ["Here."], steps: [], stop: "answered" },
+    ]);
+  });
+
+  it("loses nothing: every word and every step stands in exactly one card", () => {
+    const cards = view(record([asked, ...worked], [run(0, { stop: "failed" }), run(0, { stop: "failed" }), run(0)]));
+    const answers = cards.flatMap((card) => ("words" in card ? card.words : []));
+    const steps = cards.flatMap((card) => ("steps" in card ? card.steps : []));
+    expect(answers).toEqual(["In the folder."]);
+    expect(steps).toEqual(["c1"]);
+    // Each run keeps a card of its own.
+    expect(cards.filter((card) => "stop" in card).map((card) => ("stop" in card ? card.stop : null))).toEqual(["failed", "failed", "answered"]);
+  });
+
+  it("is a reading of the record only: its turns and runs are as they were", () => {
+    const rec = record([asked, ...worked], [run(0, { stop: "failed" }), run(0)]) as unknown as { runs: RunMeta[]; conversation: unknown };
+    const before = structuredClone(rec);
+    transcriptOf(rec as never);
+    turnCards(transcriptOf(rec as never));
+    expect(rec).toEqual(before);
+  });
+});
+
+describe("answers before any message of the user's (review ki-gespraech-p1-nachzug-2, N2)", () => {
+  it("are named from the start, so the card ahead of the run has the key its card then has", () => {
+    expect(nextAnswerKey([])).toBe("c");
+    const first = turnCards([{ kind: "answer", key: "a0", text: "Hello." }, { kind: "run", key: "r0", run: run(0) }]);
+    expect(first.map((card) => card.key)).toEqual(["c"]);
+    expect(nextAnswerKey(first)).toBe("c-1");
+    const second = turnCards([{ kind: "answer", key: "a0", text: "Hello." }, { kind: "run", key: "r0", run: run(0) }, { kind: "steps", key: "s1", steps: [{ id: "x", name: "read_note", state: "open" }] }]);
+    expect(second.map((card) => card.key)).toEqual(["c", "c-1"]);
+  });
+});
