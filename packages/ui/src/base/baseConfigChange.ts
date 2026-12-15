@@ -3,6 +3,7 @@ import { fromPropId, parseBaseConfig, serializeBaseConfig, toPropId } from "./ba
 import { migrateFiltersToPerView } from "./filterExpr";
 import type { BaseConfig } from "./baseConfigTypes";
 import { fittingLineage, type ViewLineage } from "./viewLineage";
+import { isBaseConfigPath } from "./basePath";
 // Which view is which, as the screens say it: part of this building block's interface.
 export * from "./viewLineage";
 
@@ -91,14 +92,7 @@ export class BaseConfigChangeRefusedError extends Error {
   }
 }
 
-/**
- * Whether a path may hold a database config: only a `.base` file (review home-bookmark-chips-1, 2026-12-07). A list
- * that opened a picture, a PDF or a CSV as a database wrote its view settings as YAML over the file; a config is
- * never written into any other file, whatever screen asks.
- */
-export function isBaseConfigPath(path: string): boolean {
-  return /\.base$/i.test(path);
-}
+export { isBaseConfigPath } from "./basePath";
 
 /**
  * The one check every write of a database config passes, in both shells — the change written onto the file
