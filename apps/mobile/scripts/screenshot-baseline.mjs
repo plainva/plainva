@@ -362,12 +362,12 @@ const SURFACES = [
   { id: "mail", requires: "button.m-mailrow", steps: area("mail"), expectedCount: ["button.m-mailrow", 3] },
   {
     id: "mail-threads", requires: '[data-testid="mail-thread-count"]',
-    steps: [...area("mail"), { click: '[data-testid="mail-threads-toggle"]' }],
+    steps: [...area("mail"), { click: '[data-testid="mail-view-menu"]' }, { click: '[data-testid="mail-view-threads"]' }, { click: ".m-sheet-backdrop" }],
     expectedText: ['[data-testid="mail-thread-count"]', "2"],
   },
   {
     id: "mail-message", requires: ".m-mailtext",
-    steps: [...area("mail"), { click: '[data-testid="mail-threads-toggle"][aria-pressed="true"]', optional: true }, { click: "button.m-mailrow", nth: 0 }, { wait: 500 }],
+    steps: [...area("mail"), { click: '[data-testid="mail-view-menu"]' }, { click: '[data-testid="mail-view-threads"][aria-checked="true"]', optional: true }, { click: ".m-sheet-backdrop" }, { click: "button.m-mailrow", nth: 0 }, { wait: 500 }],
     expectedText: [".m-mailtext", "Die Projektplanung liegt im gemeinsamen Vault."],
   },
   /**

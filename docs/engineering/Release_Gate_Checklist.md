@@ -1,6 +1,6 @@
 # Release Gate Checklist
 
-Last reviewed: 2026-12-02 (release forms: the weekly release with its automated gate). Before: 2026-11-16 (the Windows signature check as a script of its own; recovery of drafts older than that script); 2026-10-30 (the release gate replaces the per-platform unit run; recovery of Windows artifacts from an existing draft).
+Last reviewed: 2026-12-08 (release forms: the weekly release has a blog post in ten languages and social posts on all six channels; only a hotfix goes without). Before: 2026-12-02 (release forms: the weekly release with its automated gate); 2026-11-16 (the Windows signature check as a script of its own; recovery of drafts older than that script); 2026-10-30 (the release gate replaces the per-platform unit run; recovery of Windows artifacts from an existing draft).
 
 For every public release, record the actual automated test, native build, signature, artifact and publication results in the maintainer workspace's release protocol. Since 2026-09-07, the maintainer tests native scenarios freely and reports findings; new manual acceptance checklists are no longer required. The scenarios below remain historical reference material, rather than a blank checklist to copy.
 
@@ -18,17 +18,18 @@ To recover Windows artifacts after a release-workflow correction, explicitly dis
 
 ## Release forms
 
-Since 0.9.1 (2026-12) releases run on a weekly to fortnightly train under `v0.9.x`: the train carries what is on `main` at the landing cut. There are three forms. Everything this checklist asks of a full release still applies to a full release; the weekly form only says which parts a weekly release may leave out.
+Since 0.9.1 (2026-12) releases run on a weekly to fortnightly train under `v0.9.x`: the train carries what is on `main` at the landing cut. There are three forms. Everything this checklist asks of a full release still applies to a full release; the weekly form only says which parts a weekly release may leave out. Since 2026-12-08 every release but a hotfix has a blog post and social posts: a release that nobody hears about does not reach anyone.
 
 | | Weekly release (the regular case) | Full release | Hotfix |
 |---|---|---|---|
 | When | every one to two weeks, with what is on `main` | when a large feature ships and gets a blog post | out of turn, at once |
 | What's New entry (section 8) | **required**, ten languages; without a new feature one general highlight | required | required (minimal-hotfix rule in section 8) |
-| `blogUrl` and blog post | **none**; the catalog entry carries no `blogUrl`, so the store notes carry no link | blog in ten languages, `blogUrl` must resolve | may be waived explicitly |
+| `blogUrl` and blog post | **required**: blog in ten languages, `blogUrl` and `blogLanguages` in the catalog entry, so the store notes carry the link | blog in ten languages, `blogUrl` must resolve | none; the entry carries `hotfix: true` and no `blogUrl` |
 | Store notes, GitHub release notes | required (store notes from the catalog) | required | required |
 | User guide | every user-visible change, all ten languages | same | same |
 | Replies to reporters of fixed issues | required | required | as far as they apply |
-| Social posts (section 10), landing page | only when the maintainer asks | required, all six channels | no |
+| Social posts (section 10) | **required**, all six channels | required, all six channels | no |
+| Landing page | where the release changes what it says | required | no |
 
 **The gate of a weekly release is the automated part:** CI green on the release commit with every required check (section 7), the release run's `release-gate`, the native smoke, the updater manifest and its signatures, the AppImage on six distributions, the bundle and core performance gates, and the rehearsal of the release workflow (`release.yml` with `rehearsal`) on the candidate. The manual parts — install smoke (section 1), update round trip (2), sync round trip with real providers (3), backup and restore (4), the kill drill (5), OS dialogs (6), encrypted workspaces (9) and multiple windows (12) — are due only where the release touches that area; the release record names which areas were touched and which manual parts ran for them. A full release runs them as before.
 
@@ -139,7 +140,7 @@ Per provider, a file round trip (create → appears on device B → change on B 
 - [ ] WebDriver smoke: the job `native-smoke` of the release run (`.github/workflows/native-smoke.yml`, called from `release.yml`, parallel to the build legs) — the built app on Linux, Windows and macOS: start → vault opens → a typed note in the file → spell checking → quick capture shortcut → a second window writes. **Linux and Windows block:** red there turns the release run red. **macOS is on probation** until it has been green five runs in a row: it runs, its result goes into the release record, it does not stop the release. Every release leg also checks its binary for the smoke build's embedded WebDriver server (step "No embedded WebDriver server in the release binary"); that one always blocks. See `WebDriver_Smoke.md`.
 - [ ] AppImage on six distributions: the step "The AppImage starts on the distributions" of the Linux leg (`apps/desktop/scripts/appimage-distros.sh`) — the built AppImage, in one container each on Debian stable, Ubuntu 24.04 LTS, Fedora, Arch Linux, openSUSE Tumbleweed and Debian without Enchant, under Xvfb: it starts, loads no language without a dictionary and `de_DE` with the distribution's Hunspell dictionary. **It blocks:** a red distribution turns the Linux leg and the release run red. The rehearsal runs the same, so it shows before the tag. The job summary records the image digest each floating tag resolved to; copy the table into the release record. It runs on the runner that built the AppImage — on the tag path the file stays in the draft until it is published. What it proves: WebKit reports the loaded language; that a misspelt word is underlined is not measured. Not covered: NixOS, Fedora Silverblue, dictionaries under `~/.local/share/hunspell`.
 - [ ] AppImage licences: "Check the Linux AppImage" (`check-appimage.sh`) fails when a bundled library has no copyright file of its package under `usr/share/doc` or Enchant lacks its `COPYING.LIB`; a new library is added to `copyright_packages` in `build-appimage-enchant.sh`.
-- [ ] ONNX Runtime from two sources: "Fetch ONNX Runtime" (`apps/desktop/scripts/fetch-onnxruntime.mjs`) names the source it used, GitHub or Microsoft's NuGet package. If GitHub serves again and one of the five archives carries library bytes that differ from the NuGet package, the build stops at `checkLibrary`. The rehearsal shows that before the release, not the tag run. The pinned checksum is then decided anew, never widened silently.
+- [ ] ONNX Runtime from two sources: "Fetch ONNX Runtime" (`apps/desktop/scripts/fetch-onnxruntime.mjs`) names the source it used, GitHub or Microsoft's NuGet package. The library pins are the NuGet bytes that shipped in 0.9.0 and 0.9.1. A platform asks GitHub first only where its archive was shown to carry those bytes (`sameOnGithub: true`; measured 2026-12-09 for win32-x64, win32-arm64, linux-x64, linux-arm64 and darwin-x64), and NuGet first where it was not: darwin-arm64, whose GitHub library has the same size, load commands, UUID, code and data, and differs only inside its `LC_CODE_SIGNATURE` blob (347 504 bytes) — the same build, signed apart; its GitHub hash stays in the table as `githubSha256`, named in the error and never accepted. The second source is asked only when the first cannot deliver (HTTP 404, 5xx or no answer). If a source ever carries other bytes, the build stops at `checkLibrary`. The rehearsal shows that before the release, not the tag run. The pinned checksum is then decided anew, never widened silently.
 - [ ] `cargo test` + `cargo clippy -- -D warnings` in `apps/desktop/src-tauri`.
 - [ ] Performance: `node scripts/measure-performance.mjs` (one command — generates the vaults,
       measures, and rewrites its own block in `Performance_Notes.md`). It covers the harness
@@ -154,18 +155,20 @@ who updates, in every language.
 
 - [ ] `packages/ui/src/lib/whatsNew.ts`: a new catalog entry at the TOP with this
       version, its date, one `highlights` element per point (icon; `experimental`
-      where it applies — the lead comes first) and, for a full release, the blog
-      URL (a weekly release has none; see "Release forms").
+      where it applies — the lead comes first) and the blog URL with its
+      `blogLanguages` (every release but a hotfix; a hotfix carries
+      `hotfix: true` instead, see "Release forms").
 - [ ] `whatsNew.highlightNTitle` and `whatsNew.highlightN` in ALL ten locales,
       one headline and ONE sentence each; `localeParity.test.ts` fails if the
       catalog and the texts disagree.
-- [ ] For a full release, publish the release blog post in all ten languages
-      (the `blogUrl` above must resolve once the website is deployed). The
-      explicitly approved minimal-hotfix exception is documented below.
+- [ ] For every release but a hotfix, publish the release blog post in all ten
+      languages (the `blogUrl` above must resolve once the website is
+      deployed). The explicitly approved minimal-hotfix exception is documented
+      below.
 - [ ] For an explicitly approved minimal hotfix, the catalog entry and one
       concise translated highlight remain mandatory so the app cannot announce
-      the previous release again; `blogUrl`, blog and social material may be
-      omitted when the maintainer explicitly waives the full release routine.
+      the previous release again; the entry carries `hotfix: true`, and
+      `blogUrl`, blog and social material are omitted.
 - [ ] **Does the landing page still tell the truth?** Only when the release adds
       or changes something user-visible. Docs and the blog are kept current by
       habit; the landing page is not, and it had drifted far enough that six
@@ -203,7 +206,10 @@ who updates, in every language.
 
 ## 10. Social posts carry hashtags
 
-Without them a post is effectively invisible to anyone who does not already
+Every release but a hotfix has social posts on all six channels (see "Release
+forms"); they are posted after the release, on the maintainer's word.
+
+Without hashtags a post is effectively invisible to anyone who does not already
 follow the account — which is precisely the audience a release announcement
 exists for. This is a checkbox because the practice eroded twice unnoticed:
 Bluesky lost its tags from 0.6.0, all three English channels from 0.6.3, and no

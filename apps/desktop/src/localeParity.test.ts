@@ -329,6 +329,9 @@ describe("locale parity", () => {
 const VERBATIM_THRESHOLD = 6;
 
 const VERBATIM_ALLOWED = new Set<string>([
+  // How a line of Today's day stream is spoken (plan "Heute als Tagesstrom"): only placeholders and punctuation, which
+  // most languages write alike; ja, zh-CN and fr carry their own marks.
+  "today.a11yRow",
   // "+n" after the notes an answer rests on (plan Oberfläche O7): a sign and a number, the same in every script.
   "ai.groundsMore",
   // The setup's second answer (plan Oberfläche O7, M7) is a list of provider names, which are names in every language.

@@ -1896,7 +1896,7 @@ test('Sidebar calendar: a day click opens the calendar tab; right-click offers a
 
   // The daily action creates (opens) the daily note straight away — no
   // confirmation, the same as every other entry point since plan § 7.2.
-  await menu.getByRole('menuitem', { name: /Tageseintrag|Daily Note/i }).click();
+  await menu.getByRole('menuitem', { name: /Tagesnotiz|Daily note/i }).click();
   await expect
     .poll(() => page.evaluate((key) => (window as any).mockFs['/test-vault/' + key + '.md'] ?? null, todayKey))
     .toBeTruthy();

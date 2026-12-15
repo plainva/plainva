@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { within } from "./helpers/timeBudget.js";
 import { extractLinksAndTags } from "../src/ast-scanner.js";
-import { readNoteLinks, renameNoteLinks, rewriteNoteLinks, wikiLinkCanName } from "../src/linkRewrite.js";
+import { readNoteLinks, renameNoteLinks, rewriteNoteLinks, ROUNDS_PER_CONTAINER, setRenameRounds, unreadLinksTo, wikiLinkCanName } from "../src/linkRewrite.js";
 import { parseMarkdownAst } from "../src/markdown-parser.js";
 import { serializeMarkdownAst } from "../src/markdown-serializer.js";
 
@@ -205,7 +205,7 @@ describe("what is a link, and what only looks like one", () => {
     // spelled as a character reference.
     const none = "\\[[Old]] and [\\[Old]] and &#91;[Old]] and &#91;&#91;Old]]\n";
     expect(rename(none, { Old: "New" })).toEqual({ content: none, renamed: 0, unplaced: 0 });
-    expect(readNoteLinks(none)).toEqual({ links: [], unplaced: [] });
+    expect(readNoteLinks(none)).toEqual({ links: [], unplaced: [], unread: [] });
     // The brackets that are written open one, whatever stands in front of
     // them: a `[` or a `!` by reference is text, a backslash behind a
     // backslash is one.
@@ -312,7 +312,7 @@ describe("what is a link, and what only looks like one", () => {
     for (const [note, renamed, count] of [...taken, ...read]) {
       expect(rename(note, { Old: "New" }), note).toEqual({ content: renamed, renamed: count, unplaced: 0 });
       // The links read are the ones the index lists.
-      const indexed = extractLinksAndTags(parseMarkdownAst(note, { preserveObsidianSyntax: true })).links.filter((link) => link.type !== "markdown-link");
+      const indexed = extractLinksAndTags(parseMarkdownAst(note, { preserveObsidianSyntax: true }), note).links.filter((link) => link.type !== "markdown-link");
       expect(readNoteLinks(note).links.map((link) => `${link.type} ${link.target}`), note).toEqual(indexed.map((link) => `${link.type} ${link.target}`));
       // A second run finds nothing left to do.
       expect(rename(renamed, { Old: "New" }), renamed).toEqual({ content: renamed, renamed: 0, unplaced: 0 });
@@ -325,7 +325,7 @@ describe("what is a link, and what only looks like one", () => {
     expect(rename(note, { "Old.md": "New.md", Old: "New" })).toEqual({ content: `${MARK}${MARK}[x](New.md) and [[New]]\n`, renamed: 2, unplaced: 0 });
     // Behind the second mark `---` opens no properties block: its links are links of the text.
     const fenced = `${MARK}${MARK}---\nrelated: "[[Old]]"\n---\nbody [[Old]] x\n`;
-    const indexed = extractLinksAndTags(parseMarkdownAst(fenced, { preserveObsidianSyntax: true })).links.map((link) => `${link.type} ${link.target}`);
+    const indexed = extractLinksAndTags(parseMarkdownAst(fenced, { preserveObsidianSyntax: true }), fenced).links.map((link) => `${link.type} ${link.target}`);
     expect(indexed).toEqual(["wikilink Old", "wikilink Old"]);
     expect(readNoteLinks(fenced).links.map((link) => `${link.type} ${link.target}`)).toEqual(indexed);
     expect(rename(fenced, { Old: "New" })).toEqual({ content: swapped(fenced, "Old", "New"), renamed: 2, unplaced: 0 });
@@ -512,7 +512,7 @@ describe("the links as they are read", () => {
     ["text the parser cut up after reading", "[[A]] [john@example.com] [www.example.com] {http://example.com} [[B]]\n\n<b>www.example.com</b> [[C]]\n\n# H [www.example.com] [[D]]\n\nx&#32;www.example.com [[E|e]] ![[F]]\n"],
   ];
   it.each(corpus)("lists the links the index lists: %s", (_name, text) => {
-    const indexed = extractLinksAndTags(parseMarkdownAst(text, { preserveObsidianSyntax: true })).links.map((link) => `${link.type} ${link.target}`);
+    const indexed = extractLinksAndTags(parseMarkdownAst(text, { preserveObsidianSyntax: true }), text).links.map((link) => `${link.type} ${link.target}`);
     const read = readNoteLinks(text);
     const listed = [...read.links, ...read.unplaced].map((link) => `${link.type} ${link.target}`);
     // Every link the rewriter reads is one the index lists…
@@ -598,5 +598,89 @@ describe("leaving out the links that would not read back, in linear time", () =>
       expect(rename(`[[Other]] [[Alt]] \` ${tail}\n`, { Alt: "Neu`x", Other: "O`x" }).renamed).toBe(2);
       expect(rename(`\` ${tail}[[B]]\n`, { Alt: "Neu`x", B: "x>y" })).toEqual({ content: `\` ${tail}[[x>y]]\n`, renamed: 1, unplaced: after });
     }
+  });
+});
+
+/**
+ * The rounds a paragraph leaves out one lost link each before it leaves out
+ * the rest at once (`ROUNDS_PER_CONTAINER`) bound the time and change nothing
+ * that is rewritten, under the budget as over it (review of L14, 2026-11-26):
+ * the same note as with a link left out each round, however many rounds.
+ */
+describe("the rounds of a rename in one paragraph", () => {
+  it("rewrite random paragraphs of links and backticks as one link left out a round does", () => {
+    expect.hasAssertions();
+    const tokens = ["[[Alt]]", "`", "x", "``", "[t](Alt.md)", "[u](<Alt.md>)", "[[Alt|a`b]]", "[[Alt#h]]", "![[Alt]]"];
+    let seed = 20261126;
+    const random = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const renames = new Map([["Alt", "N`x"], ["Alt.md", "N`x.md"]]);
+    let differing = 0;
+    let most = 0;
+    // Random paragraphs, and cascades behind an open backtick long enough to pass the rounds: each link left out hands
+    // its backtick to the next one.
+    const cascades = [8, 17, 40, 120].flatMap((n) => [`\` ${"[[Alt]] ".repeat(n)}\n`, `[[Alt]] x \` ${"[t](Alt.md) [[Alt]] ".repeat(n)}\n`, `${"[[Alt]] ` ".repeat(n)}\n`]);
+    try {
+      for (let k = 0; k < 3_000 + cascades.length; k++) {
+        const note = k < cascades.length ? cascades[k] : `${Array.from({ length: 3 + Math.floor(random() * 40) }, () => tokens[Math.floor(random() * tokens.length)]).join(" ")}\n`;
+        setRenameRounds(Number.MAX_SAFE_INTEGER);
+        const one = renameNoteLinks(note, renames);
+        setRenameRounds();
+        const bounded = renameNoteLinks(note, renames);
+        if (bounded.content !== one.content || bounded.renamed !== one.renamed || bounded.unplaced !== one.unplaced) differing++;
+        most = Math.max(most, one.unplaced);
+      }
+    } finally {
+      setRenameRounds();
+    }
+    // Some paragraph loses more links than the rounds leave out one by one: the rest is left at once there.
+    expect(most).toBeGreaterThan(ROUNDS_PER_CONTAINER);
+    expect(differing).toBe(0);
+  }, 120_000);
+});
+
+describe("unreadLinksTo: what a part not read may name", () => {
+  // A link can name a note only inside a wiki link's brackets or in a Markdown link's destination, read as the index
+  // reads a target; the name as a word of the text alone is no link (review of L14, 2026-11-26: renaming `a.md` said
+  // links had been left in every large note that held the word "a"), and a spelling the resolver accepts is never
+  // missed (round four: escapes, entities and ASCII written partly encoded were).
+  const whole = (text: string) => [{ from: 0, to: text.length }];
+  const named = (name: string) => (target: string) => (target.split("/").pop() ?? "").replace(/\.md$/i, "").normalize("NFC").toLowerCase() === name;
+  it("counts each link-shaped target that leads to the note, however it is written", () => {
+    expect.hasAssertions();
+    for (const text of ["see [[a]] here", "see [[folder/a|alias]]", "see [t](a.md)", "see [t](<a.md>)", "see ![[a]]", "[t](\n  a.md)", "> [t\n> x](a.md)", "> see [[a#^blk]] here", "> see [[[draft] x]] and [[a]]", "[t\n]: a.md", "> - - [t]:\n>     a.md", "[t](%61.md)", "[t](&#97;.md)", "[r]: a.md", "> - [r]: <a.md>"]) {
+      expect(unreadLinksTo(text, whole(text), named("a")), text).toBe(1);
+    }
+    for (const text of ["[t](Note%20\\(1\\).md)", "[t](<Note \\(1\\).md>)", "[t](NoTE%20%28%31%29.MD \"ti\")", "[t](./Note&#32;%28%31&#41;)", "[t](<%4eote (1)>)"]) {
+      expect(unreadLinksTo(text, whole(text), named("note (1)")), text).toBe(1);
+    }
+    // Across a line end of every kind the parser reads: `\n`, `\r\n`, and a `\r` alone (old Mac files).
+    for (const end of ["\n", "\r\n", "\r"]) {
+      for (const text of [`> [t](${end}> a.md)`, `> [t](${end}> <a.md>)`, `[r]:${end}  a.md`, `> [t${end}> x](a.md)`]) {
+        expect(unreadLinksTo(text, whole(text), named("a")), JSON.stringify(text)).toBe(1);
+      }
+      const broken = `[t](<a${end}.md>)`;
+      expect(unreadLinksTo(broken, whole(broken), named("a")), JSON.stringify(end)).toBe(0);
+    }
+    expect(unreadLinksTo("[t](G%72&ouml;%C3%9Fe&#32;%78.md)", whole("x"), named("größe x"))).toBe(0);
+    const entity = "[t](G%72&ouml;%C3%9Fe&#32;%78.md)";
+    expect(unreadLinksTo(entity, whole(entity), named("größe x"))).toBe(1);
+  });
+  it("does not count the name as a word of the text", () => {
+    expect.hasAssertions();
+    for (const text of ["a line with a word", "[a](x.md) and a", "(b) a", "[[x]] a", "<b> a", "(x\n\na", "(a) and <a>", "[[a b]]", "see [[\na]] here", "[^a]: a", "[^n]:\n  a.md"]) {
+      expect(unreadLinksTo(text, whole(text), named("a")), text).toBe(0);
+    }
+  });
+  it("names an embed as the note read whole names it, and an escaped `!` in front of a wiki link none", () => {
+    expect.hasAssertions();
+    // The resolver reads both alike; what the rename reports and what the note read whole has name the same kind.
+    const kinds = (text: string) => {
+      const found: string[] = [];
+      unreadLinksTo(text, whole(text), (target, type) => (found.push(`${target} ${type}`), false));
+      return found;
+    };
+    expect(kinds("see ![[a]] and [[b]] and \\![[c]]")).toEqual(["a embed", "b wikilink", "c wikilink"]);
+    const read = extractLinksAndTags(parseMarkdownAst("see ![[a]] and [[b]]", { preserveObsidianSyntax: true })).links.map((link) => `${link.target} ${link.type}`);
+    expect(read).toEqual(["a embed", "b wikilink"]);
   });
 });

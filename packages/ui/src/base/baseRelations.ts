@@ -1,4 +1,5 @@
-import { foldPathNormalization, updateVaultText, type TextUpdateFiles } from "@plainva/core";
+import { foldPathNormalization, type TextUpdateFiles } from "@plainva/core";
+import { updateBaseConfigText } from "./baseConfigChange";
 import { parseBaseConfig, serializeBaseConfig } from "./baseFormat";
 import { parseSourceClause, type SourceClause } from "./filterExpr";
 import { isValidNewPropertyName } from "./renameProperty";
@@ -276,7 +277,7 @@ export async function writeReverseColumnChange(
   // The file says whether there is something to write, as it lies there when
   // it is written. Where it has an open conflict, `mutate` is asked again for
   // the user's own version of it.
-  const update = await updateVaultText(adapter, targetBasePath, (text) => {
+  const update = await updateBaseConfigText(adapter, targetBasePath, (text) => {
     const next = mutate(parseBaseConfig(text));
     return next == null ? null : serializeBaseConfig(next);
   });

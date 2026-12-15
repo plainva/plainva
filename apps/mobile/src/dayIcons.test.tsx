@@ -27,5 +27,8 @@ describe("the daily note's sign on the phone", () => {
     const scan = scanDayIcons(ROOT, (await loadParser(ROOT)) as never);
     expect(scan.wrong).toEqual([]);
     expect(scan.sunUnnamed).toEqual([]);
+    // A change to the phone alone runs only this test in the pre-commit (review daily-icon-nachzug-2-1, F2).
+    expect(scan.skippedImports, "code under testing/, __tests__/ or __fixtures__/ is not read: do not import it").toEqual([]);
+    expect(scan.staleAllowed).toEqual([]);
   });
 });

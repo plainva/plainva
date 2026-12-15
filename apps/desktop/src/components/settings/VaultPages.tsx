@@ -1,7 +1,7 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { Folder, X } from "lucide-react";
-import { Button, choicesWith, CommittedTextInput, refuseVaultPathSetting, DAY_END_CHOICES, VERSION_INTERVAL_CHOICES, VERSION_MAX_AGE_CHOICES, versionIntervalLabel, ICON, IconButton, SettingCard, SettingCardNote, SettingRow, Switch, boundaryLabel, clampBoundary, okfBundleStatusLines, sanitizeDailyNoteFormat, travelsWithVault, type CloudServiceId } from "@plainva/ui";
+import { Button, choicesWith, CommittedTextInput, refuseTaskDatabaseSetting, refuseVaultPathSetting, DAY_END_CHOICES, VERSION_INTERVAL_CHOICES, VERSION_MAX_AGE_CHOICES, versionIntervalLabel, ICON, IconButton, SettingCard, SettingCardNote, SettingRow, Switch, boundaryLabel, clampBoundary, okfBundleStatusLines, sanitizeDailyNoteFormat, travelsWithVault, type CloudServiceId } from "@plainva/ui";
 import { Select } from "../Select";
 import { AreaHead } from "./AppPages";
 import { ReminderSettings } from "../pim/ReminderSettings";
@@ -301,7 +301,7 @@ export const ContentPage: React.FC<ContentPageProps> = (p) => {
                 />
               </div>
             ) : (
-              <CommittedTextInput autoComplete="off" value={p.taskDatabase} onSave={p.onTaskDatabase} refuse={refuseVaultPathSetting} placeholder="Tasks.base" style={{ flex: 1, minWidth: 0 }} />
+              <CommittedTextInput autoComplete="off" value={p.taskDatabase} onSave={p.onTaskDatabase} refuse={refuseTaskDatabaseSetting} placeholder="Tasks.base" style={{ flex: 1, minWidth: 0 }} />
             )}
             <button
               onClick={p.onCreateTaskDb}

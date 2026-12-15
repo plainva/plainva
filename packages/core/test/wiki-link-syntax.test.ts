@@ -5,6 +5,8 @@ import { parseMarkdownAst, parseMarkdownTree, type MarkdownTreeNode } from "../s
 import { serializeMarkdownAst } from "../src/markdown-serializer.js";
 import { prepareReaderSource } from "../src/noteSource.js";
 import { plainWikiLinkInner, wikiLinkParts } from "../src/wikiLink.js";
+import { wikiLinkShapes, wikiLinkSyntax } from "../src/wikiLinkSyntax.js";
+import { within } from "./helpers/timeBudget.ts";
 
 /**
  * A wiki link is read by the tokenizer, before anything is read into it
@@ -222,5 +224,68 @@ describe("a tree written back", () => {
     const written = serializeMarkdownAst({ type: "root", children: [{ type: "paragraph", children: [{ type: "text", value: "Hello!" }, { type: "wikiLink", value: "[[x]]", embed: false }] }] } as never);
     expect(written).toBe("Hello\\![[x]]\n");
     expect(indexed(written).map((row) => row[0])).toEqual(["wikilink"]);
+  });
+});
+
+/**
+ * Where a part of a note is not read, a rename finds what it may name by the
+ * construct's own form (`wikiLinkShapes`), not by a search for it (review of
+ * the note's budget, round five: `[[[draft] x]]` stayed on the old name in a
+ * part not read, without a word).
+ */
+describe("wikiLinkShapes: the construct's own form, from every [[", () => {
+  /** What the construct reads when it is started at `at`: run as the tokenizer runs it, a code at a time. */
+  function constructAt(text: string, at: number): string | null {
+    const construct = (wikiLinkSyntax.text as Record<number, { tokenize: (this: unknown, effects: unknown, ok: unknown, nok: unknown) => (code: number | null) => unknown }>)[91];
+    let offset = at;
+    let result: "ok" | "nok" | null = null;
+    const effects = { enter: () => undefined, exit: () => undefined, consume: (code: number | null) => void (offset += code === -3 ? 2 : 1) };
+    const ok = () => ((result = "ok"), undefined);
+    const nok = () => ((result = "nok"), undefined);
+    let state = construct.tokenize.call({ now: () => ({ offset }), parser: {} }, effects, ok, nok) as ((code: number | null) => unknown) | undefined;
+    let before = offset;
+    while (state && result === null) {
+      const unit = offset < text.length ? text.charCodeAt(offset) : null;
+      const code = unit === null ? null : unit === 13 ? (text.charCodeAt(offset + 1) === 10 ? -3 : -5) : unit === 10 ? -4 : unit === 9 ? -2 : unit;
+      before = offset;
+      state = state(code) as typeof state;
+    }
+    return result === "ok" ? text.slice(at + 2, before - 2) : null;
+  }
+
+  const PIECES = ["[", "]", "[[", "]]", "|", "\\|", "\\", "#", "^", " ", " ", "\t", "a", "Name", "draft", "\n", "\r\n", "\r", "`", "!"];
+
+  it("takes the target the construct and wikiLinkParts read, at every [[, in texts of brackets, bars, marks and line ends", () => {
+    expect.hasAssertions();
+    let seed = 5;
+    const r = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    let compared = 0;
+    for (let k = 0; k < 3000; k++) {
+      const text = Array.from({ length: 2 + Math.floor(r() * 24) }, () => PIECES[Math.floor(r() * PIECES.length)]).join("");
+      const shapes = new Map(wikiLinkShapes(text).map((shape) => [shape.at, shape.target]));
+      for (let at = text.indexOf("[["); at >= 0; at = text.indexOf("[[", at + 1)) {
+        const inner = constructAt(text, at);
+        expect({ text, at, target: shapes.get(at) }).toEqual({ text, at, target: inner === null ? undefined : wikiLinkParts(inner).target });
+        compared++;
+      }
+      for (const at of shapes.keys()) expect(text.slice(at, at + 2)).toBe("[[");
+    }
+    expect(compared).toBeGreaterThan(2000);
+  });
+
+  it("reads a name with brackets, as the parse does", () => {
+    expect.hasAssertions();
+    expect(wikiLinkShapes("x [[[draft] x]] y").map((shape) => shape.target)).toEqual(["[draft] x", "draft] x"]);
+    expect(wikiLinkShapes("> [[Meeting [2026-01-12]|m]] [[a]b]]").map((shape) => shape.target)).toEqual(["Meeting [2026-01-12]", "a]b"]);
+    expect(wikiLinkShapes("[[Note\\|alias]] [[n#h]] [[  sp  ^b]]").map((shape) => shape.target)).toEqual(["Note", "n", "sp"]);
+  });
+
+  it("reads in time linear in the text: runs of [[ with and without a ]], and many line ends", () => {
+    expect.hasAssertions();
+    const texts = ["[[".repeat(400_000) + "]]", "[[".repeat(400_000), ("[[ a" + "\n> ").repeat(150_000) + "]]", ("`[[x` [[".repeat(2_000) + "]]\n").repeat(40)];
+    for (const text of texts) {
+      const shapes = within(3_000, () => wikiLinkShapes(text));
+      expect(shapes.every((shape) => shape.target.length <= 16_384)).toBe(true);
+    }
   });
 });

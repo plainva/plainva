@@ -113,6 +113,14 @@ const rows = (page: Page) => page.locator("button.m-mailrow");
  * The merged list, with this many rows in it. Chosen again after a message as
  * well: kept while the app runs, it is read again when chosen once more.
  */
+/** Conversations on or off: the switch in the "View" sheet behind the button in the bar; the sheet closes on a tap beside it. */
+async function toggleConversations(page: Page) {
+  await page.getByTestId("mail-view-menu").click();
+  await page.getByTestId("mail-view-threads").click();
+  await page.locator(".m-sheet-backdrop").click({ position: { x: 8, y: 8 } });
+  await expect(page.getByTestId("mail-view-sheet")).toHaveCount(0);
+}
+
 async function showAllInboxes(page: Page, count: number) {
   await page.locator(".m-mboxline").click();
   await page.getByTestId("mail-all-inboxes").click();
@@ -196,7 +204,7 @@ test("all inboxes: a row leads to its own message in its own mailbox — in the 
     // Conversations on: either mailbox has a conversation of two, and a
     // message on its own is a row like any other.
     await showAllInboxes(page, 7);
-    await page.getByTestId("mail-threads-toggle").click();
+    await toggleConversations(page);
     await expect(page.getByTestId("mail-thread-row")).toHaveCount(2);
     await expect(rows(page)).toHaveCount(5);
     from = await tap(mail, rows(page).filter({ hasText: "Mitgliedsbeitrag" }));
@@ -380,11 +388,11 @@ test("all inboxes: a row offers what it offers on the desktop — no move, spam 
     await expect(offered).toHaveCount(1);
     await expect(offered).toHaveText([/Snooze/]);
     // A conversation of the merged list, swiped as a whole: nothing to delete.
-    await page.getByTestId("mail-threads-toggle").click();
+    await toggleConversations(page);
     await expect(page.getByTestId("mail-thread-row")).toHaveCount(2);
     const thread = page.locator(".m-swipe").filter({ has: page.getByTestId("mail-thread-row").filter({ hasText: "Wohnung" }) });
     await expect(await swipeOpen(page, thread)).toHaveCount(0);
-    await page.getByTestId("mail-threads-toggle").click();
+    await toggleConversations(page);
     // In the mailbox's own folder a row still offers all of it.
     await page.locator(".m-mboxline").click();
     await page.locator(".m-sheet button.m-row", { hasText: "Posteingang" }).click();
@@ -393,7 +401,7 @@ test("all inboxes: a row offers what it offers on the desktop — no move, spam 
     await expect(await swipeOpen(page, own)).toHaveText([/Snooze/, /Spam/, /Delete/]);
     // And a conversation there, swiped as a whole the same way, offers to
     // delete it: the empty swipe in the merged list is the list, not the gesture.
-    await page.getByTestId("mail-threads-toggle").click();
+    await toggleConversations(page);
     const ownThread = page.locator(".m-swipe").filter({ has: page.getByTestId("mail-thread-row").filter({ hasText: "Projektübersicht" }) });
     await expect(await swipeOpen(page, ownThread)).toHaveText([/Delete/]);
   } finally {
@@ -529,7 +537,7 @@ test("all inboxes: the Snoozed list shows what is put aside and brings a message
     await expect(rows(page)).toHaveCount(7);
     await expect(rows(page).filter({ hasText: "Kontoauszug" })).toHaveCount(1);
 
-    await page.getByTestId("mail-threads-toggle").click();
+    await toggleConversations(page);
     await expect(page.getByTestId("mail-row-account").first()).toBeVisible();
     const labelled = await page.getByTestId("mail-row-account").count();
     expect(labelled).toBeGreaterThanOrEqual(5);

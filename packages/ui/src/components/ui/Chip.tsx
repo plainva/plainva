@@ -154,7 +154,9 @@ export function Chip({
         onPointerLeave={onPointerLeave}
         onPointerCancel={onPointerCancel}
         onContextMenu={onContextMenu}
-        {...(actionsHint ? { "aria-haspopup": "dialog" as const, "aria-description": actionsHint } : {})}
+        // A hint, not a popup: a tap opens the chip's target, a hold or the context menu its actions — so no
+        // aria-haspopup, which promises the popup on activation (home-bookmark-chips-nachzug, 5).
+        {...(actionsHint ? { "aria-description": actionsHint } : {})}
       >
         {glyph}
         {label}
