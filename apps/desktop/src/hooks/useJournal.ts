@@ -96,6 +96,10 @@ const FAILURE_KEY: Record<JournalWriteFailure, string> = {
   time: "journal.failedUnplaceable",
   missing: "journal.failedMissing",
   unplaceable: "journal.failedUnplaceable",
+  // The daily note is over its budget and the journal's section could not be read for certain (finding
+  // journal-eintrag-sehr-gross, 2026-12-15; `parseJournal` → `unread`). A sentence of its own is proposed, not yet
+  // approved; until then the nearest one: nothing was written.
+  unread: "journal.failedUnplaceable",
   "no-note": "journal.failedNoNote",
   changed: "journal.failedChanged",
   // Never said: the line drops its copy, the window that took the entry over has it (`capturesOnTheWay.ts`).

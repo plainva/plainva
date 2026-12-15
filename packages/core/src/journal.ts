@@ -20,7 +20,7 @@
  * directly under the heading instead, and if that fails too the edit is refused
  * rather than written somewhere it cannot be read from.
  */
-import { analyzeNoteOutline, type NoteOutlineNode } from "./noteSource.js";
+import { readNoteOutline, type NoteOutlineNode } from "./noteSource.js";
 import { stripAnchorMarkers } from "./workspace/commentAnchor.js";
 import { findInlineTagsInLine } from "./tagRule.js";
 import { isOpenTaskState, scanTasks, taskBoxChar, taskBoxState, type TaskBoxState } from "./vault/taskScan.js";
@@ -65,12 +65,18 @@ export interface JournalSection {
   /** The heading the entries stand under; `null` when the note has none. */
   heading: { line: number; level: number; text: string } | null;
   entries: JournalEntry[];
+  /**
+   * The journal of the note could not be read with certainty (`readNoteOutline`): part of the note's blocks is not
+   * known, or a heading may or may not be the journal's. The entries are then none, and nothing is written.
+   */
+  unread?: true;
 }
 
 /** Enough of an entry to find it again. */
 export type JournalEntryRef = Pick<JournalEntry, "line" | "source">;
 
-export type JournalEditFailure = "empty" | "time" | "missing" | "unplaceable";
+/** `unread`: where the journal of the note stands is not known with certainty (`JournalSection.unread`). */
+export type JournalEditFailure = "empty" | "time" | "missing" | "unplaceable" | "unread";
 export type JournalEdit =
   | { ok: true; content: string; entry: JournalEntry; createdHeading: boolean }
   | { ok: false; reason: JournalEditFailure };
@@ -229,6 +235,8 @@ interface ParsedSection {
   entries: ParsedEntry[];
   /** The last top-level block inside the section, if any. */
   lastNode: NoteOutlineNode | null;
+  /** The section is not known with certainty (`JournalSection.unread`): no entries, and nothing is written. */
+  unread?: true;
 }
 
 const sameHeading = (a: string, b: string): boolean => a.normalize("NFC").trim().toLowerCase() === b.normalize("NFC").trim().toLowerCase();
@@ -238,6 +246,14 @@ function dedent(text: string, column: number): string {
   let cut = 0;
   while (cut < column && text[cut] === " ") cut++;
   return text.slice(cut);
+}
+
+/** The letters and digits of a text, folded: what a heading's text keeps of its lines whatever the parse makes of them. */
+const lettersOf = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** Whether a heading of the lines `written`, read some way, may be the heading `wanted` (`NoteOutlineNode.uncertain`). */
+function mayNameHeading(written: string, wanted: string): boolean {
+  return lettersOf(written).includes(lettersOf(wanted));
 }
 
 function parseSection(raw: string, options: JournalOptions): ParsedSection {
@@ -250,7 +266,10 @@ function parseSection(raw: string, options: JournalOptions): ParsedSection {
   const text = mark ? raw.slice(mark.length) : raw;
   const lines = splitLines(text);
   const wanted = normalizeJournalHeading(options.heading);
-  const outline = analyzeNoteOutline(text);
+  // The outline of the whole note, whatever its size (`readNoteOutline`): over its budget the note's tree holds a
+  // block read as text as a paragraph, and the journal found neither its list nor, at times, its heading.
+  const read = readNoteOutline(text);
+  const outline = read.nodes;
   const starts: number[] = [];
   let offset = 0;
   for (const line of lines) { starts.push(offset); offset += line.text.length + line.eol.length; }
@@ -261,10 +280,17 @@ function parseSection(raw: string, options: JournalOptions): ParsedSection {
   };
   const lastLineOf = (node: { from: number; to: number }) => lineOf(Math.max(node.from, node.to - 1));
 
+  const unread = (): ParsedSection => ({ mark, lines, heading: null, endLine: lines.length, entries: [], lastNode: null, unread: true });
+  // A heading whose text a reference definition may change, where only one of its two readings is the journal's.
+  if (outline.some((node) => node.type === "heading" && node.alternative !== undefined && sameHeading(node.alternative, wanted) !== sameHeading(node.text ?? "", wanted))) return unread();
+  // A heading whose text is not known (`NoteOutlineNode.uncertain`) that may be the journal's.
+  if (outline.some((node) => node.type === "heading" && node.uncertain && mayNameHeading(node.text ?? "", wanted))) return unread();
   const at = outline.findIndex((node) => node.type === "heading" && sameHeading(node.text ?? "", wanted));
-  if (at < 0) return { mark, lines, heading: null, endLine: lines.length, entries: [], lastNode: null };
+  // Behind `unreadFrom` the blocks are not known: the heading may stand there, or the section may go on there.
+  if (at < 0) return read.unreadFrom !== undefined ? unread() : { mark, lines, heading: null, endLine: lines.length, entries: [], lastNode: null };
   const head = outline[at];
   const closing = outline.find((node, i) => i > at && node.type === "heading" && node.level! <= head.level!);
+  if (!closing && read.unreadFrom !== undefined) return unread();
   const endLine = closing ? closing.line - 1 : lines.length;
   const inside = outline.filter((node, i) => i > at && node.line - 1 < endLine);
   const entries: ParsedEntry[] = [];
@@ -306,6 +332,7 @@ const publicEntry = ({ marker: _marker, loose: _loose, ...entry }: ParsedEntry):
 /** The journal of one note: the heading that carries it and its entries in file order. */
 export function parseJournal(raw: string, options: JournalOptions = {}): JournalSection {
   const section = parseSection(raw, options);
+  if (section.unread) return { heading: null, entries: [], unread: true };
   return {
     heading: section.heading ? { line: section.heading.line, level: section.heading.level, text: section.heading.text } : null,
     entries: section.entries.map(publicEntry),
@@ -325,7 +352,10 @@ const sameSource = (a: string[], b: string[]): boolean => a.length === b.length 
 /** The edit counts only when a fresh parse finds the entry exactly where it was put. `mark` goes back in front of the lines. */
 function confirmed(mark: string, lines: SourceLine[], line: number, source: string[], options: JournalOptions, createdHeading: boolean): JournalEdit | null {
   const content = mark + joinLines(lines);
-  const entry = parseJournal(content, options).entries.find((e) => e.line === line && sameSource(e.source, source));
+  const read = parseJournal(content, options);
+  // Read again, the journal is not known with certainty: nothing is written, and that is the reason.
+  if (read.unread) return { ok: false, reason: "unread" };
+  const entry = read.entries.find((e) => e.line === line && sameSource(e.source, source));
   return entry ? { ok: true, content, entry, createdHeading } : null;
 }
 
@@ -339,6 +369,7 @@ export interface JournalInsert extends JournalOptions {
 
 function placeEntry(raw: string, options: JournalOptions, build: (marker: string) => string[], place: { seconds: number } | "end"): JournalEdit {
   const section = parseSection(raw, options);
+  if (section.unread) return { ok: false, reason: "unread" };
   const { lines } = section;
   const lastEntry = section.entries[section.entries.length - 1];
   const source = build(lastEntry?.marker ?? "-");
@@ -433,6 +464,7 @@ export function replaceJournalEntry(raw: string, ref: JournalEntryRef, change: {
     if (!parts || secondsOf(parts[1], parts[2], parts[3]) === null) return { ok: false, reason: "time" };
   }
   const section = parseSection(raw, options);
+  if (section.unread) return { ok: false, reason: "unread" };
   const entry = locate(section, ref);
   const groups = entry && entryLineParts(entry.source[0]);
   if (!entry || !groups) return { ok: false, reason: "missing" };
@@ -446,6 +478,7 @@ export function replaceJournalEntry(raw: string, ref: JournalEntryRef, change: {
 /** Makes an entry a task (`- [ ] 14:05 …`), sets what its box holds, or — with `null` — takes the box away. */
 export function setJournalEntryTask(raw: string, ref: JournalEntryRef, task: TaskBoxState | null, options: JournalOptions = {}): JournalEdit {
   const section = parseSection(raw, options);
+  if (section.unread) return { ok: false, reason: "unread" };
   const entry = locate(section, ref);
   const groups = entry && entryLineParts(entry.source[0]);
   if (!entry || !groups) return { ok: false, reason: "missing" };
@@ -461,7 +494,9 @@ export function setJournalEntryTask(raw: string, ref: JournalEntryRef, task: Tas
  * behave exactly as they do there.
  */
 export function toggleJournalTask(raw: string, ref: JournalEntryRef, options: JournalOptions & ChecklistMutationOptions = {}): JournalEdit {
-  const entry = locate(parseSection(raw, options), ref);
+  const section = parseSection(raw, options);
+  if (section.unread) return { ok: false, reason: "unread" };
+  const entry = locate(section, ref);
   if (!entry || entry.task === null) return { ok: false, reason: "missing" };
   const task = scanTasks(raw).find((t) => t.line === entry.line);
   if (!task) return { ok: false, reason: "missing" };
@@ -469,7 +504,9 @@ export function toggleJournalTask(raw: string, ref: JournalEntryRef, options: Jo
   if (!result.changed) return { ok: false, reason: "missing" };
   // A repeating task writes its successor ABOVE itself: the toggled entry moved down by that much.
   const moved = splitLines(result.content).length - splitLines(raw).length;
-  const after = parseJournal(result.content, options).entries.find((e) => e.line === entry.line + moved);
+  const read = parseJournal(result.content, options);
+  if (read.unread) return { ok: false, reason: "unread" };
+  const after = read.entries.find((e) => e.line === entry.line + moved);
   return after ? { ok: true, content: result.content, entry: after, createdHeading: false } : { ok: false, reason: "unplaceable" };
 }
 
@@ -480,6 +517,7 @@ export function toggleJournalTask(raw: string, ref: JournalEntryRef, options: Jo
  */
 export function removeJournalEntry(raw: string, ref: JournalEntryRef, options: JournalOptions = {}): JournalRemoval {
   const section = parseSection(raw, options);
+  if (section.unread) return { ok: false, reason: "unread" };
   const entry = locate(section, ref);
   if (!entry) return { ok: false, reason: "missing" };
   const next = section.lines.map((line) => ({ ...line }));

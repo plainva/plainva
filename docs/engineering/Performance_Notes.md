@@ -1561,6 +1561,20 @@ desktop `DESKTOP_NOTE_BUDGET`, four times it, calibrated on 512 MB with the read
 readers; the weights are the same. The asymmetry is a decision of the parity catalog
 (`note-read-formatted-up-to`): what a part shown as text keeps is the same in both shells.
 
+**The journal reads a note over its budget whole (finding 2026-12-15).** The journal
+(`packages/core/src/journal.ts`) finds, places and changes entries by the note's outline: its headings,
+its lists and their items. Over the budget the note's tree holds a block read as text as one paragraph,
+so the journal lost its list and at times its heading: every entry into a daily note past the budget was
+refused, and the day read as empty. Over the budget the journal now takes the outline from the block stage
+(`readNoteOutline`, `blockNoteOutline` in `packages/core/src/noteSource.ts`): the top-level blocks, the
+items of each list, each heading parsed alone (a heading of plain text not at all), and never a tree of the
+whole note; within the budget it reads the tree as before. What it writes does not depend on the budget:
+held to the journal with the budget off (the whole tree), every read and every write over daily notes past
+the budget is the same byte for byte (`test/journal-large-note.test.ts`), and the outline is the tree's
+(`test/block-outline.test.ts`). Where the block stage cannot know — it stops before the note's end, or a
+heading's text turns on a reference definition it cannot place — the journal says so (`unread`) and writes
+nothing.
+
 **Named limits of the note's budget (2026-11-25).** Each is wanted, not overlooked:
 
 - *A tag in a code span of an unread stretch counts:* `` `#draft` `` there is the tag `draft`, which the
