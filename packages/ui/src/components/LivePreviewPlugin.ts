@@ -442,11 +442,19 @@ interface CarriedCell {
   end: number;
   direction: "forward" | "backward" | "none";
   /**
-   * The cell's raw value when its field was opened — kept across every time
-   * the field is carried over. What was typed, and whether the cell changed
-   * elsewhere, are both measured against it (review of 07.12., rules 1 and 2).
+   * The cell's raw value when its field was first opened — kept across every
+   * time the field is carried over. Whether the cell changed elsewhere, and
+   * what the fallback without focus may write over, are measured against it
+   * (review of 07.12., rules 2 and 4).
    */
   opening: string;
+  /**
+   * The cell's raw value under the field when it was taken down: the value of
+   * the latest opening, set anew at every carrying over. What was typed is
+   * measured against it, by the field and by the carrying over (rule 1;
+   * round 4, F6: after notice (a) the old value typed back is typed).
+   */
+  shown: string;
 }
 
 /** A cell field opened in a drawn table, and its way out. */
@@ -473,15 +481,17 @@ export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "writ
  *    (`findCellLines`, tableCellCarry.ts): the text before the update is
  *    aligned with the text now, whatever came in between — the smallest
  *    change, several updates in one tick, or the whole text replaced.
- *  - What was typed is what differs from the cell's value when the field was
- *    opened. A field with nothing typed never writes: it opens again on the
- *    cell's value now, as if just opened, or closes.
+ *  - What was typed is what differs from the value the field stands over (the
+ *    cell's value when it was opened, or opened again). A field with nothing
+ *    typed never writes: it opens again on the cell's value now, as if just
+ *    opened, or closes.
  *  - A field with something typed opens again in the same cell with it, the
  *    caret and the selection where they were; the cell is written on Enter or
  *    when it is left, as always. Was this very cell changed elsewhere (against
  *    its value when opened), the field still holds the person's text, over the
  *    new value, and says so: Enter writes it on purpose, Escape keeps what came
- *    from elsewhere.
+ *    from elsewhere. From then on the field is measured against the value it
+ *    stands over, set anew at every carrying over (round 4, F6).
  *  - Where the new field does not get the focus (a platform that opens no
  *    keyboard without a touch), what was typed is written into the proven
  *    cell and the field closes — only if the cell still holds its value from
@@ -498,7 +508,7 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
   if (!update || update.state !== view.state) return;
   const before = update.before;
   const generation = generations.get(view);
-  const typed = carried.text !== tableCellToEditText(carried.opening);
+  const typed = carried.text !== tableCellToEditText(carried.shown);
   const headLine = before.lineAt(oldFrom).number - 1;
   const at = { table: headLine, row: kind === "header" ? headLine : headLine + 2 + rowIndex };
   queueMicrotask(() => {
@@ -533,6 +543,7 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
       start: Math.min(carried.start, fresh.length),
       end: Math.min(carried.end, fresh.length),
       opening: current,
+      shown: current,
     };
     const opened = wrap ? tableOpeners.get(wrap)?.open(kind, row, colIndex, again) : undefined;
     if (opened && opened.input.ownerDocument.activeElement === opened.input) {
@@ -711,6 +722,7 @@ class TableWidget extends WidgetType {
           direction: input.selectionDirection ?? "none",
           // The value of the first opening, through every carrying over.
           opening: carried ? carried.opening : original,
+          shown: original,
         });
       };
       openCellFields.set(wrap, takeDown);
@@ -722,11 +734,16 @@ class TableWidget extends WidgetType {
         if (save && !cell.isConnected) { takeDown(); return; }
         finished = true;
         openCellFields.delete(wrap);
-        // A field carried over measures what was typed against the value of
-        // its first opening, as `carryOver` does: typed back to that value is
-        // nothing typed, and a cell changed elsewhere meanwhile keeps the
-        // outside value (review of 15.12., G2).
-        const changed = save && input.value !== originalText && (!carried || input.value !== tableCellToEditText(carried.opening));
+        // The field is measured against the value it stands over: the cell's
+        // value when this field opened, which every carrying over sets anew.
+        // After notice (a) — the cell changed elsewhere, the field still holds
+        // the person's text — Enter or leaving writes what the field holds on
+        // purpose, also the old value typed back (review of 15.12., round 4,
+        // F6; before, typed back to the first opening it wrote nothing, and
+        // the value from elsewhere stayed without a word). Only the fallback
+        // without focus, which writes without the person seeing it, still
+        // measures against the first opening (`carryOver`).
+        const changed = save && input.value !== originalText;
         const value = changed ? editTextToTableCell(input.value) : original;
         renderCell(cell, value); // remove the field, restore the rendered cell
         cell.style.minWidth = heldWidth;

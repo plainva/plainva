@@ -33,19 +33,19 @@ import { splitCells } from "./tableModel";
  *    build as well, and two such tables can change places.
  *
  * What the text cannot tell apart, this does not either (review of 15.12.,
- * G4): of two tables or rows that are equal line for line, the text says
- * nothing about which one was the open one. The common start and end are
- * matched the same way in both alignments, so there the earlier and the later
- * one cannot disagree; a copy kept as it was beside an original edited
- * elsewhere reads as the smallest change — an edited copy put beside an
- * untouched table — and the untouched one is taken, wherever in the note it
- * stands (review of 15.12., round 3, F5); the field opening there is brought
- * into view. Either way the cell taken
- * holds the same text as the one opened, and a field with nothing typed
- * writes nothing. Named limit, in the words of a person: when a change from
- * outside puts an unchanged copy of the table beside it and changes the
- * original, Plainva writes into the unchanged one; the changed table stays as
- * the change left it.
+ * G4, rounds 4 and 5): of two tables that are equal line for line, the text
+ * says nothing about which one was the open one, and two such twins can trade
+ * places without a byte changing. A table beside another of its head is
+ * therefore never proven (see `provenAgainstAllTables`); what was typed is
+ * held, never written. One case stays that the text cannot show: an unchanged
+ * copy of the table put beside it while the original is rebuilt so far that
+ * not one of its lines stays (another head, a column added). To the text that
+ * is a new table put beside an untouched one, and the untouched one is taken,
+ * wherever in the note it stands (round 3, F5; the field opening there is
+ * brought into view); it holds the text the cell was opened on. Named limit,
+ * in the words of a person: when a change from outside puts an unchanged copy
+ * of a table beside it and rebuilds the original in every line, Plainva
+ * writes into the unchanged copy.
  *
  * The alignment is made from the two texts alone, so it does not matter how
  * the change came in — as the smallest change, as several changes in one
@@ -182,8 +182,10 @@ function alignedCell(before: readonly string[], after: readonly string[], at: Ce
     if (mapped.length === 2) mapped.push(mapped[0]); // a head cell: its row is the head
     const [head, delimiter, row] = mapped;
     if (delimiter !== head + 1) return null;
-    // A head cell stays on the head; a body row stays below the delimiter.
-    if (at.row === at.table ? row !== head : row < head + 2) return null;
+    // A head cell stays on the head; a body row stays below the delimiter and
+    // inside the table (round 5: both alignments put an open row on an equal
+    // row of a table further down, and the head on the own one).
+    if (at.row === at.table ? row !== head : row < head + 2 || row >= head + tableLines(after, head).length) return null;
     const here = { table: head, row };
     if (found && (found.table !== here.table || found.row !== here.row)) return null;
     found = here;
@@ -217,7 +219,7 @@ function tableHeads(lines: readonly string[]): number[] {
 }
 
 /** How many lines of `own` stand in `table` as well, each line of `table` counted once. */
-function sharedLines(own: readonly string[], table: readonly string[]): number {
+export function sharedLines(own: readonly string[], table: readonly string[]): number {
   const left = new Map<string, number>();
   for (const line of table) left.set(line, (left.get(line) ?? 0) + 1);
   let shared = 0;
@@ -229,48 +231,55 @@ function sharedLines(own: readonly string[], table: readonly string[]): number {
 }
 
 /**
- * The cell's table held against every table of the text now (review of
- * 15.12., round 3, H1: two tables of the same build swapped places, and the
- * three lines the alignment proves — head, delimiter row, the cell's row —
- * stood in the other table as well).
+ * The cell's table held against every table of the text now and of the text
+ * before (review of 15.12., rounds 3 and 4: H1, H1-new, H2). A cell is
+ * carried over only on proof; every doubt is "gone", and what was typed stays
+ * within reach.
  *
- *  - Where the own table stands whole, line for line, in exactly one place of
- *    the text now, that table is the own one, and the cell is on the same row
- *    of it, whatever the alignment found (also where it found nothing: a
- *    table moved far, or moved with its delimiter row normalized). Where it stands whole in two places
- *    or more, the text cannot tell which one was open: gone.
- *  - Where the own table had a twin before, equal line for line, and it no
- *    longer stands whole, only the place told the two apart: gone.
- *  - A table that stands whole as ANOTHER table of the text before is that
- *    other table: it does not compete, and when the alignment found it, that
- *    is doubt: gone.
- *  - Otherwise the table the alignment found must share more lines with the
- *    own table than any other table of the text: its other rows speak for it.
- *    A tie, or another table sharing more, is doubt: gone.
+ *  - Beside a table of the same head the text does not prove which one was
+ *    open: the own table had another of its head before (a twin, a weekly
+ *    template), or the text now has two tables of its head (a copy put beside
+ *    it). Gone, whatever changed: two twins that changed places, or one of
+ *    them moved, leave the text as it was, and no rule over the text can see
+ *    it (measured in round 5: a rule taking a side of the note left untouched
+ *    as proof sent about 200 of 5 000 cells into the other twin). Tables of
+ *    different heads are the common case.
+ *  - A table of the text now that stands whole as another table of the text
+ *    before is that other table: it does not compete.
+ *  - Of the rest, the one sharing the most lines with the own table is its
+ *    candidate; a tie is doubt. It must also share more lines with the own
+ *    table than with any other table of the text before.
+ *  - The candidate standing whole as the own table is the own one, on the same
+ *    row (also where the alignment found nothing: a table moved far, or with
+ *    its delimiter row normalized), unless the alignment found another table
+ *    that is not accounted for: the own one changed beside an untouched copy.
+ *  - A changed candidate is the own one only where the alignment found it.
  */
 function provenAgainstAllTables(before: readonly string[], after: readonly string[], at: CellLines, found: CellLines | null): CellLines | null {
   const own = tableLines(before, at.table);
+  const ownHead = before[at.table];
+  const othersBefore = tableHeads(before)
+    .filter((head) => head !== at.table)
+    .map((head) => tableLines(before, head));
   const tables = tableHeads(after).map((head) => ({ head, lines: tableLines(after, head) }));
-  const whole = tables.filter((t) => t.lines.length === own.length && t.lines.every((line, i) => line === own[i]));
-  if (whole.length === 1) return { table: whole[0].head, row: whole[0].head + (at.row - at.table) };
-  if (whole.length > 1 || !found) return null;
-  // A table of the text now that stands whole as another table of the text
-  // before is that table, not a changed own one: it does not compete, and
-  // when the alignment found it, the alignment was misled.
-  const ownKey = own.join("\n");
-  const beforeKeys = tableHeads(before).filter((head) => head !== at.table).map((head) => tableLines(before, head).join("\n"));
-  // The own table had a twin, equal line for line: only its place told them
-  // apart, and neither stands whole any more. Which one was open is not in
-  // the text: gone.
-  if (beforeKeys.includes(ownKey)) return null;
-  const otherTables = new Set(beforeKeys);
-  let mine = -1, others = -1;
+  if (othersBefore.some((t) => t[0] === ownHead) || tables.filter((t) => t.lines[0] === ownHead).length > 1) return null;
+  const accounted = new Set(othersBefore.map((t) => t.join("\n")));
+  let best: { head: number; lines: string[] } | null = null;
+  let bestShared = 0, tie = false;
   for (const t of tables) {
-    // (Found by the alignment, it keeps `mine` at -1, and it never wins.)
-    if (otherTables.has(t.lines.join("\n"))) continue;
+    if (accounted.has(t.lines.join("\n"))) continue;
     const shared = sharedLines(own, t.lines);
-    if (t.head === found.table) mine = shared;
-    else others = Math.max(others, shared);
+    if (shared > bestShared) { best = t; bestShared = shared; tie = false; }
+    else if (shared === bestShared && shared > 0) tie = true;
   }
-  return mine > others ? found : null;
+  if (!best || tie) return null;
+  for (const other of othersBefore) if (sharedLines(other, best.lines) >= bestShared) return null;
+  const whole = best.lines.length === own.length && best.lines.every((line, i) => line === own[i]);
+  if (whole) {
+    // The alignment found another table that is not accounted for: it may be
+    // the own one changed, beside an untouched copy. Doubt.
+    if (found && found.table !== best.head && !tables.some((t) => t.head === found.table && accounted.has(t.lines.join("\n")))) return null;
+    return { table: best.head, row: best.head + (at.row - at.table) };
+  }
+  return found && found.table === best.head ? found : null;
 }

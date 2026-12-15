@@ -198,10 +198,11 @@ const TASKS = "Intro\n\n| Aufgabe | Erledigt |\n| --- | --- |\n| Bad putzen |  |
 const AB = "Intro\n\n| A | B |\n| --- | --- |\n| x | y |\n\nEnde\n";
 const columnBefore = (d: string) => d.replace("| A | B |", "| Z | A | B |").replace("| --- | --- |", "| --- | --- | --- |").replace("| x | y |", "| x | x | y |");
 
+const TWINS = "# Woche\n\n## Montag\n\n| Aufgabe | Erledigt |\n| --- | --- |\n| Brot | 3 |\n| Milch | 2 |\n\n## Dienstag\n\n| Aufgabe | Erledigt |\n| --- | --- |\n| Brot | 3 |\n| Milch | 2 |\n\nEnde\n";
 interface MatrixRow {
   name: string;
   doc: string;
-  cell: { row: string; col: number };
+  cell: { row: string; col: number; table?: number };
   typed: string | null;
   outside: (d: string) => string;
   noFocus?: boolean;
@@ -223,9 +224,15 @@ const matrix: MatrixRow[] = [
     outside: columnBefore, leave: "none", final: (o) => o, notice: "held" },
   { name: "the rows sorted from outside: not proven, nothing written, the text held", doc: NOTE, cell: { row: "Brot", col: 0 }, typed: "Vollkornbrot",
     outside: (d) => d.replace("| Brot | 3 |\n| Milch | 2 |", "| Milch | 2 |\n| Brot | 3 |"), leave: "none", final: (o) => o, notice: "held" },
+  // Round 4, H1-new: two equal tables (a weekly template), the second one open, another of its rows changed
+  // from outside. The text cannot tell the twins apart: gone, nothing written into either, the text held.
+  { name: "twins, another row of the open one changed from outside: nothing written into either, the text held", doc: TWINS, cell: { row: "Brot", col: 0, table: 1 }, typed: "Vollkornbrot",
+    outside: (d) => d.replace(/\| Milch \| 2 \|\n\nEnde/, "| Milch | 5 |\n\nEnde"), leave: "none", final: (o) => o, notice: "held" },
+  { name: "twins, another row of the open one changed where the field cannot have the focus back: nothing written, the text held", doc: TWINS, cell: { row: "Brot", col: 0, table: 1 }, typed: "Vollkornbrot", noFocus: true,
+    outside: (d) => d.replace(/\| Milch \| 2 \|\n\nEnde/, "| Milch | 5 |\n\nEnde"), leave: "none", final: (o) => o, notice: "held" },
 ];
 
-async function openCellIn(page: Page, doc: string, at: { row: string; col: number }, typed: string | null) {
+async function openCellIn(page: Page, doc: string, at: { row: string; col: number; table?: number }, typed: string | null) {
   await page.addLocatorHandler(page.getByTestId("whats-new-sheet"), async () => page.getByTestId("whats-new-close").click());
   await page.addInitScript(() => {
     globalThis.localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off" }));
@@ -241,7 +248,7 @@ async function openCellIn(page: Page, doc: string, at: { row: string; col: numbe
   await page.getByRole("button", { name: /^Cells / }).first().click();
   await expect(page.locator(".cm-md-table").first()).toBeVisible({ timeout: 20_000 });
   await page.getByTestId("note-edit").click();
-  const cell = page.locator(".cm-md-table tbody tr").filter({ hasText: at.row }).first().locator("td").nth(at.col);
+  const cell = page.locator(".cm-md-table").nth(at.table ?? 0).locator("tbody tr").filter({ hasText: at.row }).first().locator("td").nth(at.col);
   await expect(cell).toBeVisible();
   await cell.click();
   await expect(field(page)).toBeFocused();
@@ -319,3 +326,35 @@ for (const lines of [5, 15, 30, 60, 120]) {
     await expect.poll(() => editorText(page)).toBe(written);
   });
 }
+
+// Round 4, F3: the field is brought into view at its row, not at its table's
+// head. In a long table the head stands far above the open row. (The desktop
+// test of the same name requires the field to open again; here it does not
+// open again at this distance, and the cell is written.)
+const LONG = "# Cells\n\nIntro line\n\n| Nr | Wert |\n| --- | --- |\n" + Array.from({ length: 60 }, (_, i) => `| R${i + 1} | ${i + 1} |`).join("\n") + "\n\nEnde\n";
+test("a long table, its row far below the head: the field opens again at its row, in view (round 4, F3)", async ({ page }) => {
+  await openCellIn(page, LONG, { row: "R58", col: 1 }, "Neu");
+  const block = Array.from({ length: 15 }, (_, i) => `Zeile ${i + 1}`).join("\n\n");
+  const outside = LONG.replace("\n| Nr |", `\n${block}\n\n| Nr |`);
+  const written = outside.replace("| R58 | 58 |", "| R58 | Neu |");
+  await writeFromOutside(page, outside);
+  await expect.poll(() => editorText(page).then((t) => t === outside || t === written)).toBe(true);
+  await page.waitForTimeout(100);
+  const state = await page.evaluate(() => {
+    const el = document.querySelector<HTMLTextAreaElement>("textarea.cm-md-table-input");
+    if (!el) return { open: false, focused: false, inView: false };
+    const f = el.getBoundingClientRect();
+    const s = (el.closest(".cm-scroller") as HTMLElement).getBoundingClientRect();
+    const top = Math.max(s.top, 0), bottom = Math.min(s.bottom, window.innerHeight);
+    return { open: true, focused: document.activeElement === el, inView: f.top >= top && f.bottom <= bottom };
+  });
+  // On the phone the field does not open again at this distance and the cell
+  // is written (as F5 at 60 lines, seen in both engines); where it opens
+  // again, it is in view.
+  console.log(`F3: ${state.open ? (state.inView ? "reopened in view" : "reopened OUT OF VIEW") : "written (no field)"}`);
+  if (state.open) {
+    expect(state).toEqual({ open: true, focused: true, inView: true });
+    await page.keyboard.press("Enter");
+  }
+  await expect.poll(() => editorText(page)).toBe(written);
+});

@@ -10,7 +10,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { buildNoteEmbedCoreExtension, createEditorSession, toast, toastStore, ToastHost, type EditorSessionDeps } from "@plainva/ui";
 import { getDiagnostics, clearDiagnosticsForTests } from "../../../../packages/ui/src/services/diagnosticsLog";
-import { findCellLines } from "../../../../packages/ui/src/components/tableCellCarry";
+import { findCellLines, sharedLines } from "../../../../packages/ui/src/components/tableCellCarry";
 import { tellCarryOver } from "../../../../packages/ui/src/components/LivePreviewPlugin";
 import { forceFullParse } from "../test-parse";
 import "@plainva/ui/i18n";
@@ -206,12 +206,14 @@ const rows: Row[] = [
     expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
   },
   {
-    // Round 1 found the alignment sliding here (gone); since round 3 (H1) the
-    // own table, standing whole in exactly one place, is proven the own one.
-    name: "a table of the same head inserted right above (P8), Enter: the own table, standing whole below it",
+    // Round 1 found the alignment sliding here (gone); round 3 took the own
+    // table standing whole below; since round 5 a table beside another of its
+    // head is never proven (round 4, H1-new: two twins can trade places
+    // without a byte changing).
+    name: "a table of the same head inserted right above (P8), blur: gone",
     main: "typed text lost, nothing written",
-    doc: ONE, at: [0, 0, 1], typed: "2", outside: (d) => d.replace("| Name | Wert |", "| Name | Wert |\n| --- | --- |\n| b | 1 |\n\n| Name | Wert |"), finish: "enter",
-    expect: { outcome: "reopened", field: [1, 0, 1], notice: null, final: (o) => o.replace("| a | 1 |", "| a | 2 |") },
+    doc: ONE, at: [0, 0, 1], typed: "2", outside: (d) => d.replace("| Name | Wert |", "| Name | Wert |\n| --- | --- |\n| b | 1 |\n\n| Name | Wert |"), finish: "blur",
+    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
   },
   {
     name: "another table put in the same place (P7), blur: gone",
@@ -412,7 +414,7 @@ describe("an open table cell when its note changes from outside (review matrix o
   });
 
   for (const finish of ["blur", "enter"] as const) {
-    it(`after notice (a), typing back the value of the first opening writes nothing, ${finish} (G2)`, async () => {
+    it(`after notice (a), the old value typed back is written on purpose, ${finish} (round 4, F6)`, async () => {
       const s = session(NOTE);
       try {
         type(openCell(s, 0, 0, 0), "Vollkorn");
@@ -420,19 +422,66 @@ describe("an open table cell when its note changes from outside (review matrix o
         s.applyExternalText(changed);
         await flush(); await flush();
         expect(outcome()).toBe("reopened-changed-elsewhere");
-        // The field still holds what was typed; the person takes it back to the old value.
+        // The field still holds what was typed; told the cell changed, the person takes it back to the old value.
         const f = field(s)!;
         expect(f.value).toBe("Vollkorn");
         type(f, "Brot");
         if (finish === "blur") f.blur();
         else f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
         await flush();
-        expect(s.view.state.doc.toString()).toBe(changed);
+        expect(s.view.state.doc.toString()).toBe(NOTE);
       } finally {
         s.destroy();
       }
     });
   }
+
+  it("the value the field stands over is set anew at every carrying over; the fallback still measures against the first opening (round 4, F6)", async () => {
+    const s = session(NOTE);
+    const focus = HTMLTextAreaElement.prototype.focus;
+    try {
+      type(openCell(s, 0, 0, 0), "Vollkorn");
+      const first = NOTE.replace("| Brot | 3 |", "| Brötchen | 3 |");
+      s.applyExternalText(first);
+      await flush(); await flush();
+      type(field(s)!, "Brot");
+      // A second change, to the same cell: the old value typed back is still typed and opens again with the field.
+      const second = NOTE.replace("| Brot | 3 |", "| Semmel | 3 |");
+      clearDiagnosticsForTests();
+      s.applyExternalText(second);
+      await flush(); await flush();
+      expect(outcome()).toBe("reopened-changed-elsewhere");
+      expect(field(s)!.value).toBe("Brot");
+      // A third change where the field cannot have the focus back: the cell holds a value from elsewhere, nothing is written over it.
+      clearDiagnosticsForTests();
+      HTMLTextAreaElement.prototype.focus = function () {};
+      s.applyExternalText("Sync\n" + second);
+      await flush(); await flush();
+      HTMLTextAreaElement.prototype.focus = focus;
+      expect(outcome()).toBe("kept-elsewhere");
+      expect(s.view.state.doc.toString()).toBe("Sync\n" + second);
+    } finally {
+      HTMLTextAreaElement.prototype.focus = focus;
+      s.destroy();
+    }
+  });
+
+  it("after notice (a), Escape keeps what came from elsewhere (round 4, F6)", async () => {
+    const s = session(NOTE);
+    try {
+      type(openCell(s, 0, 0, 0), "Vollkorn");
+      const changed = NOTE.replace("| Brot | 3 |", "| Brötchen | 3 |");
+      s.applyExternalText(changed);
+      await flush(); await flush();
+      const f = field(s)!;
+      type(f, "Brot");
+      f.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await flush();
+      expect(s.view.state.doc.toString()).toBe(changed);
+    } finally {
+      s.destroy();
+    }
+  });
 
   it("after notice (a), anything else typed is written on purpose (G2)", async () => {
     const s = session(NOTE);
@@ -479,7 +528,7 @@ describe("an open table cell when its note changes from outside (review matrix o
   });
 
   for (const noFocus of [false, true]) {
-    it(`a copy of the table kept as it was beside the original edited elsewhere: the untouched one takes the text, the edited one stays as it came${noFocus ? " (fallback)" : ""} (G4)`, async () => {
+    it(`a copy of the table kept as it was beside the original rebuilt in every line: the untouched one takes the text, the rebuilt one stays as it came${noFocus ? " (fallback)" : ""} (G4, named limit)`, async () => {
       const s = session(NOTE);
       const focus = HTMLTextAreaElement.prototype.focus;
       try {
@@ -582,8 +631,10 @@ describe("two tables of one build change places (round 3, H1)", () => {
   const lastReplaced = (text: string, from: string, to: string) => { const i = text.lastIndexOf(from); return text.slice(0, i) + to + text.slice(i + from.length); };
   // [name, before, after, the cell opened [table, row, column], the row typed into, the value typed, written (the own table stands whole) or gone]
   const CASES: Array<[string, string, string, [number, number, number], string, string, boolean]> = [
-    ["with headings", `# Plan\n\n## Woche 1\n\n${t1}\n\n## Woche 2\n\n${t2}\n\nEnde`, `# Plan\n\n## Woche 2\n\n${t2}\n\n## Woche 1\n\n${t1}\n\nEnde`, [0, 1, 1], "| Di | 8 |", "| Di | 8X |", true],
-    ["without headings, the same head", `Intro\n\n${t1}\n\n${t2}\n\nEnde`, `Intro\n\n${t2}\n\n${t1}\n\nEnde`, [0, 1, 1], "| Di | 8 |", "| Di | 8X |", true],
+    // The same head: never proven since round 5, whatever moved (round 4, H1-new).
+    ["with headings, the same head", `# Plan\n\n## Woche 1\n\n${t1}\n\n## Woche 2\n\n${t2}\n\nEnde`, `# Plan\n\n## Woche 2\n\n${t2}\n\n## Woche 1\n\n${t1}\n\nEnde`, [0, 1, 1], "", "", false],
+    ["without headings, the same head", `Intro\n\n${t1}\n\n${t2}\n\nEnde`, `Intro\n\n${t2}\n\n${t1}\n\nEnde`, [0, 1, 1], "", "", false],
+    ["with headings, heads differing in one cell", `# Plan\n\n## Woche 1\n\n${w1}\n\n## Woche 2\n\n${w2}\n\nEnde`, `# Plan\n\n## Woche 2\n\n${w2}\n\n## Woche 1\n\n${w1}\n\nEnde`, [0, 1, 1], "| Di | 8 |", "| Di | 8X |", true],
     ["heads differing in one cell", `Intro\n\n${w1}\n\n${w2}\n\nEnde`, `Intro\n\n${w2}\n\n${w1}\n\nEnde`, [0, 1, 1], "| Di | 8 |", "| Di | 8X |", true],
     ["one column", `Intro\n\n${n1}\n\n${n2}\n\nEnde`, `Intro\n\n${n2}\n\n${n1}\n\nEnde`, [0, 1, 0], "| 0 |", "| 0X |", true],
     ["heads differing in one cell, another row of the own table changed", `Intro\n\n${w1}\n\n${w2}\n\nEnde`, `Intro\n\n${w2}\n\n${w1.replace("| Mo | 8 |", "| Mo | 7 |")}\n\nEnde`, [0, 1, 1], "", "", false],
@@ -617,6 +668,42 @@ describe("two tables of one build change places (round 3, H1)", () => {
             expect(outcome()).toBe("written");
           }
           expect(s.view.state.doc.toString()).toBe(lastReplaced(after, row, typedRow));
+        } finally {
+          HTMLTextAreaElement.prototype.focus = focus;
+          s.destroy();
+        }
+      });
+    }
+  }
+});
+
+describe("twins: the own table changed from outside beside an equal one (round 4, H1-new)", () => {
+  const t = "| Aufgabe | Erledigt |\n| --- | --- |\n| Brot | 3 |\n| Milch | 2 |";
+  const twins = `# Woche\n\n## Montag\n\n${t}\n\n## Dienstag\n\n${t}\n\nEnde`;
+  const tuesday = (x: string) => `# Woche\n\n## Montag\n\n${t}\n\n## Dienstag\n\n${x}\n\nEnde`;
+  const FORMS: Array<[string, string]> = [
+    ["another row of the own table", tuesday(t.replace("| Milch | 2 |", "| Milch | 5 |"))],
+    ["the same cell", tuesday(t.replace("| Brot | 3 |", "| Roggen | 3 |"))],
+    ["the head renamed in one cell", tuesday(t.replace("| Erledigt |", "| Fertig |"))],
+    ["a row appended", tuesday(`${t}\n| Eier | 1 |`)],
+    ["the twin deleted", `# Woche\n\n## Dienstag\n\n${t}\n\nEnde`],
+    ["nothing near it, a line far above", `Sync\n${twins}`],
+  ];
+  for (const [name, after] of FORMS) {
+    for (const noFocus of [false, true]) {
+      it(`${name}: gone, nothing written anywhere, the text held${noFocus ? " (fallback)" : ""}`, async () => {
+        const s = session(twins);
+        const focus = HTMLTextAreaElement.prototype.focus;
+        try {
+          type(openCell(s, 1, 0, 0), "Vollkornbrot");
+          if (noFocus) HTMLTextAreaElement.prototype.focus = function () {};
+          s.applyExternalText(after);
+          await flush(); await flush();
+          HTMLTextAreaElement.prototype.focus = focus;
+          expect(outcome()).toBe("gone");
+          expect(field(s)).toBeNull();
+          expect(s.view.state.doc.toString()).toBe(after);
+          expect(toastStore.get().some((x) => JSON.stringify(x).includes("Vollkornbrot"))).toBe(true);
         } finally {
           HTMLTextAreaElement.prototype.focus = focus;
           s.destroy();
@@ -707,26 +794,61 @@ describe("findCellLines: the same cell is proven, not counted", () => {
   });
   it("holds the cell against every table: the own table standing whole takes it, a tie or a better table elsewhere is doubt (round 3, H1)", () => {
     const own = "| T | U |\n| - | - |\n| a | 1 |\n| b | 2 |";
-    const other = "| T | U |\n| - | - |\n| b | 2 |\n| c | 3 |";
+    const other = "| T | V |\n| - | - |\n| b | 2 |\n| c | 3 |";
     // Swapped: the own table stands whole as the second one.
     expect(findCellLines(lines(`${own}\n\n${other}`), lines(`${other}\n\n${own}`), { table: 0, row: 3 })).toEqual({ table: 5, row: 8 });
-    // Two whole copies of the own table: the text cannot tell which one was open.
-    expect(findCellLines(lines(`${own}\n\nx`), lines(`${own}\n\n${own}`), { table: 0, row: 3 })).toBeNull();
-    // Swapped and a row of the own table changed: the other rows tie, doubt.
-    expect(findCellLines(lines(`${own}\n\n${other}`), lines(`${other}\n\n${own.replace("| a | 1 |", "| a | 9 |")}`), { table: 0, row: 3 })).toBeNull();
-    // Two twins before, both changed and moved (fuzz seed 3): only the place told them apart.
-    expect(findCellLines(lines(`${own}\n\n${own}`), lines(`${own.replace("| a | 1 |\n| b | 2 |", "| b | 2 |\n| a | 1 |")}\n\n${own.replace("| - | - |", "| -: | - |")}`), { table: 0, row: 3 })).toBeNull();
-    // Fuzz seed 3, as found: two twins, the own one moved and its delimiter changed, the other's rows reordered.
-    const twin = "| B | B | T |\n| --- | --- | --- |\n| 1 | a | x |\n| b | 0 | 1 |\n| x | ja | 0 |\n| ja | 1 | b |";
-    const reordered = twin.replace("| 1 | a | x |\n| b | 0 | 1 |", "| b | 0 | 1 |\n| 1 | a | x |");
-    expect(findCellLines(lines(`Intro\n\n${twin}\n\n${twin}\n\nEnde`), lines(`Intro\n\n${reordered}\n\n${twin.replace("| --- | --- | --- |", "| --: | --- | --- |")}\n\nEnde`), { table: 2, row: 7 })).toBeNull();
-    // Both tables edited in place, one row each: the other rows tie, doubt even where nothing moved.
-    expect(findCellLines(lines(`${own}\n\n${other}`), lines(`${own.replace("| a | 1 |", "| a | 9 |")}\n\n${other.replace("| c | 3 |", "| c | 4 |")}`), { table: 0, row: 3 })).toBeNull();
     // Swapped, and the own delimiter row normalized on another device: still the own table standing whole.
     const padded = own.replace("| - | - |", "| ----- | - |");
     expect(findCellLines(lines(`${padded}\n\n${other}`), lines(`${other}\n\n${own}`), { table: 0, row: 3 })).toEqual({ table: 5, row: 8 });
+    // Swapped and a row of the own table changed: not where the alignment can follow it, doubt.
+    expect(findCellLines(lines(`${own}\n\n${other}`), lines(`${other}\n\n${own.replace("| a | 1 |", "| a | 9 |")}`), { table: 0, row: 3 })).toBeNull();
     // Edited in place, nothing moved: the own table shares the most lines.
     expect(findCellLines(lines(`${own}\n\n${other}`), lines(`${own.replace("| a | 1 |", "| a | 9 |")}\n\n${other}`), { table: 0, row: 3 })).toEqual({ table: 0, row: 3 });
+    // Both tables edited in place, one row each: the own one still shares the most.
+    expect(findCellLines(lines(`${own}\n\n${other}`), lines(`${own.replace("| a | 1 |", "| a | 9 |")}\n\n${other.replace("| c | 3 |", "| c | 4 |")}`), { table: 0, row: 3 })).toEqual({ table: 0, row: 3 });
+  });
+  it("never proves a table beside another of its head, whatever changed (round 4, H1-new; round 5)", () => {
+    const same = "| T | U |\n| - | - |\n| b | 2 |\n| c | 3 |";
+    const own = "| T | U |\n| - | - |\n| a | 1 |\n| b | 2 |";
+    // Swapped: the same head.
+    expect(findCellLines(lines(`${own}\n\n${same}`), lines(`${same}\n\n${own}`), { table: 0, row: 3 })).toBeNull();
+    // A copy of the own table put beside it (a second table of its head now).
+    expect(findCellLines(lines(`${own}\n\nx`), lines(`${own}\n\n${own}`), { table: 0, row: 3 })).toBeNull();
+    // Twins: the second one open, every form of round 4 changes it from outside, and even nothing near it.
+    const tpl = "| Aufgabe | Erledigt |\n| --- | --- |\n|  |  |\n|  |  |";
+    const twins = `## Mo\n\n${tpl}\n\n## Di\n\n${tpl}`;
+    const at = { table: 9, row: 11 };
+    const forms = [
+      twins.replace(/\|  \|  \|$/, "| Einkauf |  |"), // another row of the own table (the smallest example of round 4)
+      `## Mo\n\n${tpl}\n\n## Di\n\n${tpl.replace("|  |  |\n|  |  |", "| Brot |  |\n|  |  |")}`, // the same cell
+      `## Mo\n\n${tpl}\n\n## Di\n\n${tpl.replace("| Erledigt |", "| Fertig |")}`, // the head renamed in one cell
+      `${twins}\n| x | y |`, // a row appended
+      `## Mo\n\n${tpl}\n\n## Di\n`, // one of them deleted
+      `Neu\n\n${twins}`, // a line far above
+    ];
+    for (const after of forms) expect(findCellLines(lines(twins), lines(after), at)).toBeNull();
+  });
+  it("counts the tables of the text before as well: a table found that is another one changed is doubt (round 4, H2)", () => {
+    // The reviewer's example: the head cell of C open; C deleted, A moved behind B and given a row.
+    const A = "| V | U |\n| --- | --- |\n| a | b |", B = "| V | T |\n| --- | --- |\n| a | b |", C = "| V | U |\n| --- | --- |\n| a | 8 |\n| a | 0 |", D = "| W |\n| --- |\n| q |";
+    expect(findCellLines(lines(`${A}\n\n${B}\n\n${C}\n\n${D}`), lines(`${B}\n\n${A}\n| 8 | b |\n\n${D}`), { table: 8, row: 8 })).toBeNull();
+  });
+  it("a table standing whole as another table of the text before does not compete (round 4, F2: R3)", () => {
+    const w3 = "| Woche 1 | Stunden |\n| --- | --- |\n| Mo | 8 |\n| Di | 8 |\n| Mi | 8 |";
+    const w4 = "| Woche 2 | Stunden |\n| --- | --- |\n| Di | 8 |\n| Mi | 8 |";
+    // Two rows of the own table changed in place; the other table, unchanged, shares as many lines with the own one.
+    expect(findCellLines(lines(`${w3}\n\n${w4}`), lines(`${w3.replace("| Mo | 8 |\n| Di | 8 |", "| Mo | 7 |\n| Di | 7 |")}\n\n${w4}`), { table: 0, row: 4 })).toEqual({ table: 0, row: 4 });
+  });
+  it("counts an equal row as often as it stands in both tables (round 4, F2: R4)", () => {
+    expect(sharedLines(["h", "x", "x", "y"], ["x", "y", "z"])).toBe(2);
+    expect(sharedLines(["h", "x", "y"], ["x", "x", "y"])).toBe(2);
+    expect(sharedLines(["x", "x"], ["x", "x", "x"])).toBe(2);
+  });
+  it("keeps the open row inside its own table: an equal row of a table further down is not it (round 5)", () => {
+    const o = "| A | B |\n| --- | --- |\n| x | 1 |\n| x | 1 |\n| y | 2 |";
+    // The equal rows of the own table changed; a new table below holds one of them and the open row as well.
+    const after = `${o.replace("| x | 1 |\n| x | 1 |", "| x | 9 |\n| x | 8 |")}\n\n| G | H |\n| :-- | --- |\n| x | 1 |\n| y | 2 |\n\nEnde`;
+    expect(findCellLines(lines(`${o}\n\nEnde`), lines(after), { table: 0, row: 4 })).toBeNull();
   });
   it("reads only the delimiter row by its alignments: a row of dashes as content is compared as written (round 3, F8)", () => {
     // Head renamed in one cell, and the own row's "-" written "---" elsewhere: two changed cells, not proven.

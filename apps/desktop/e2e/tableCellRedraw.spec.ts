@@ -243,11 +243,12 @@ test('a note with typing not yet saved: the outside change goes beside it, the o
 const TASKS = 'Intro\n\n| Aufgabe | Erledigt |\n| --- | --- |\n| Bad putzen |  |\n| Einkaufen |  |\n\nEnde\n';
 const AB = 'Intro\n\n| A | B |\n| --- | --- |\n| x | y |\n\nEnde\n';
 
+const TWINS = '# Woche\n\n## Montag\n\n| Aufgabe | Erledigt |\n| --- | --- |\n| Brot | 3 |\n| Milch | 2 |\n\n## Dienstag\n\n| Aufgabe | Erledigt |\n| --- | --- |\n| Brot | 3 |\n| Milch | 2 |\n\nEnde\n';
 interface MatrixRow {
   name: string;
   doc: string;
   /** The row (by a text in it) and the column of the cell. */
-  cell: { row: string; col: number };
+  cell: { row: string; col: number; table?: number };
   typed: string | null;
   outside: (d: string) => string;
   noFocus?: boolean;
@@ -270,14 +271,20 @@ const matrix: MatrixRow[] = [
     outside: (d) => d.replace('| A | B |', '| Z | A | B |').replace('| --- | --- |', '| --- | --- | --- |').replace('| x | y |', '| x | x | y |'), leave: 'none', final: (o) => o, notice: 'held' },
   { name: 'the rows sorted from outside: not proven, nothing written, the text held', doc: NOTE, cell: { row: 'Brot', col: 0 }, typed: 'Vollkornbrot',
     outside: (d) => d.replace('| Brot | 3 |\n| Milch | 2 |', '| Milch | 2 |\n| Brot | 3 |'), leave: 'none', final: (o) => o, notice: 'held' },
+  // Round 4, H1-new: two equal tables (a weekly template), the second one open, another of its rows changed
+  // from outside. The text cannot tell the twins apart: gone, nothing written into either, the text held.
+  { name: 'twins, another row of the open one changed from outside: nothing written into either, the text held', doc: TWINS, cell: { row: 'Brot', col: 0, table: 1 }, typed: 'Vollkornbrot',
+    outside: (d) => d.replace(/\| Milch \| 2 \|\n\nEnde/, '| Milch | 5 |\n\nEnde'), leave: 'none', final: (o) => o, notice: 'held' },
+  { name: 'twins, another row of the open one changed where the field cannot have the focus back: nothing written, the text held', doc: TWINS, cell: { row: 'Brot', col: 0, table: 1 }, typed: 'Vollkornbrot', noFocus: true,
+    outside: (d) => d.replace(/\| Milch \| 2 \|\n\nEnde/, '| Milch | 5 |\n\nEnde'), leave: 'none', final: (o) => o, notice: 'held' },
 ];
 
-async function openCellIn(page: Page, doc: string, at: { row: string; col: number }, typed: string | null) {
+async function openCellIn(page: Page, doc: string, at: { row: string; col: number; table?: number }, typed: string | null) {
   await page.addInitScript((raw) => { (window as any).mockFs['/test-vault/Cells.md'] = raw; }, doc);
   await page.goto('/');
   await expect(page.getByText('Cells', { exact: true })).toBeVisible({ timeout: 10000 });
   await page.getByText('Cells', { exact: true }).click();
-  const cell = page.locator('.cm-md-table tbody tr').filter({ hasText: at.row }).first().locator('td').nth(at.col);
+  const cell = page.locator('.cm-md-table').nth(at.table ?? 0).locator('tbody tr').filter({ hasText: at.row }).first().locator('td').nth(at.col);
   await expect(cell).toBeVisible({ timeout: 10000 });
   await cell.click();
   await expect(field(page)).toBeFocused();
@@ -360,3 +367,26 @@ for (const lines of [5, 15, 30, 60, 120]) {
     await expect.poll(() => editorText(page)).toBe(written);
   });
 }
+
+// Round 4, F3: the field is brought into view at its row, not at its table's
+// head. In a long table the head stands far above the open row.
+const LONG = '# Cells\n\nIntro line\n\n| Nr | Wert |\n| --- | --- |\n' + Array.from({ length: 60 }, (_, i) => `| R${i + 1} | ${i + 1} |`).join('\n') + '\n\nEnde\n';
+test('a long table, its row far below the head: the field opens again at its row, in view (round 4, F3)', async ({ page }) => {
+  await openCellIn(page, LONG, { row: 'R58', col: 1 }, 'Neu');
+  const block = Array.from({ length: 15 }, (_, i) => `Zeile ${i + 1}`).join('\n\n');
+  const outside = LONG.replace('\n| Nr |', `\n${block}\n\n| Nr |`);
+  await writeFromOutside(page, outside);
+  await expect.poll(() => editorText(page)).toBe(outside);
+  await page.waitForTimeout(100);
+  const state = await page.evaluate(() => {
+    const el = document.querySelector<HTMLTextAreaElement>('textarea.cm-md-table-input');
+    if (!el) return { open: false, focused: false, inView: false };
+    const f = el.getBoundingClientRect();
+    const s = (el.closest('.cm-scroller') as HTMLElement).getBoundingClientRect();
+    const top = Math.max(s.top, 0), bottom = Math.min(s.bottom, window.innerHeight);
+    return { open: true, focused: document.activeElement === el, inView: f.top >= top && f.bottom <= bottom };
+  });
+  expect(state).toEqual({ open: true, focused: true, inView: true });
+  await page.keyboard.press('Enter');
+  await expect.poll(() => editorText(page)).toBe(outside.replace('| R58 | 58 |', '| R58 | Neu |'));
+});
