@@ -189,11 +189,14 @@ export function sameCard(a: TurnCard, b: TurnCard): boolean {
 /**
  * The cards of a transcript drawn anew, with each card that says the same as before kept as the object it was
  * (review ki-chat-1-turn-1, H1): a message sent or a run ended touches the conversation's record, and every card was a
- * new object — and so drawn again — though only the last ones changed. `before`: the cards of the last drawing, by key.
+ * new object — and so drawn again — though only the last ones changed. `before`: the cards of the last drawing. Where
+ * every card is kept, the list of the last drawing itself.
  */
-export function keepUnchanged(next: readonly TurnCard[], before: ReadonlyMap<string, TurnCard>): TurnCard[] {
-  return next.map((card) => {
-    const old = before.get(card.key);
+export function keepUnchanged(next: readonly TurnCard[], before: readonly TurnCard[]): readonly TurnCard[] {
+  const byKey = new Map(before.map((card) => [card.key, card]));
+  const kept = next.map((card) => {
+    const old = byKey.get(card.key);
     return old && sameCard(old, card) ? old : card;
   });
+  return kept.length === before.length && kept.every((card, i) => card === before[i]) ? before : kept;
 }

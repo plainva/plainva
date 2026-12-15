@@ -220,9 +220,11 @@ function AiCaptureButton({ label, busy, onCapture }: { label: string; busy: bool
 
 /** The same value as before where it says the same (`signature`): what depends on it is not drawn again for a copy. */
 function useSameAs<T>(value: T, signature: string): T {
-  const kept = useRef<{ value: T; signature: string } | null>(null);
-  if (!kept.current || kept.current.signature !== signature) kept.current = { value, signature };
-  return kept.current.value;
+  const [kept, setKept] = useState({ value, signature });
+  if (kept.signature === signature) return kept.value;
+  // Another signature: this value from now on (state adjusted while rendering, as React's docs show for props).
+  setKept({ value, signature });
+  return value;
 }
 
 /** Seconds of silence after which the line of a model on this device says where the thinking happens, and counts. */
@@ -385,11 +387,11 @@ export function AiConversation({ dress, activeNote, onOpenNote, onOpenCreated, o
   const items = useMemo(() => (active ? transcriptOf(active) : []), [active]);
   // The transcript as cards: each message of the user's, each run's answer (plan KI-Gespräch, package 1).
   // Each card that says the same as at the last drawing stays the object it was, and is not drawn again (H1).
-  const drawnCards = useRef<ReadonlyMap<string, TurnCard>>(new Map());
-  const cards = useMemo(() => keepUnchanged(turnCards(items), drawnCards.current), [items]);
-  useEffect(() => {
-    drawnCards.current = new Map(cards.map((card) => [card.key, card]));
-  }, [cards]);
+  const freshCards = useMemo(() => turnCards(items), [items]);
+  const [drawnCards, setDrawnCards] = useState<readonly TurnCard[]>([]);
+  const cards = useMemo(() => keepUnchanged(freshCards, drawnCards), [freshCards, drawnCards]);
+  // The cards drawn now are what the next drawing compares with; the same list again changes nothing.
+  if (cards !== drawnCards) setDrawnCards(cards);
   // The conversation's last run: in its "More" stands the way to learn from the whole of it (plan P6-2, mockup M7).
   const lastRunKey = useMemo(() => {
     for (let index = items.length - 1; index >= 0; index--) if (items[index]!.kind === "run") return items[index]!.key;

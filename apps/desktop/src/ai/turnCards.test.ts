@@ -185,12 +185,14 @@ describe("a message on its way (review ki-chat-1-turn-1, H1)", () => {
     const first = turnCards(transcriptOf(record(answered, [run(0)])));
     // The record read anew: new objects that say the same.
     const again = turnCards(transcriptOf(record([...answered, { role: "user", text: "Two?" }], [run(0)])));
-    const kept = keepUnchanged(again, new Map(first.map((card) => [card.key, card])));
+    const kept = keepUnchanged(again, first);
     expect(kept[0]).toBe(first[0]);
     expect(kept[1]).toBe(first[1]);
     expect(kept[2]).toBe(again[2]);
     // A card that changed is the new one.
     const changed = turnCards(transcriptOf(record([{ role: "user", text: "One?" }, { role: "assistant", text: "First, and more." }], [run(0)])));
-    expect(keepUnchanged(changed, new Map(first.map((card) => [card.key, card])))[1]).toBe(changed[1]);
+    expect(keepUnchanged(changed, first)[1]).toBe(changed[1]);
+    // Nothing changed: the list drawn before, itself.
+    expect(keepUnchanged(turnCards(transcriptOf(record(answered, [run(0)]))), first)).toBe(first);
   });
 });
