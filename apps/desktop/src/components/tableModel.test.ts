@@ -250,6 +250,15 @@ describe("serializeTableInPlace: a table written back where it stands", () => {
     expect(out.slice(0, 2)).toEqual(["| c | b |", "| --- | --- |"]);
   });
 
+  it("an old text that is no table: the table written fresh, each line with the indentation of the old line at its place (review of 15.12., F4)", () => {
+    // No writer reaches this today (each reads the table it writes over); it is
+    // held so that a writer that does never loses what the model holds.
+    const m = parseMarkdownTable("| a | b |\n| --- | --- |\n| 1 | 2 |")!;
+    expect(serializeTableInPlace("  kein Tisch", m)).toBe("  | a | b |\n  | --- | --- |\n  | 1 | 2 |");
+    expect(serializeTableInPlace("\t| a |\n\t  nichts", m)).toBe("\t| a | b |\n\t  | --- | --- |\n\t  | 1 | 2 |");
+    expect(serializeTableInPlace("", m)).toBe(serializeTable(m));
+  });
+
   it("a table whose first line starts behind a > or a list marker is written as before (named limit), and a second write changes nothing", () => {
     // Markdown counts the marker to the quote or list item, the table parser reads it as one more head cell.
     for (const old of ["> | Ware | Preis |\n| --- | --- |\n| Brot | 3 |", "- | a | b |\n  | --- | --- |\n  | 1 | 2 |", "1. | a |\n   | :-- |\n   | 1 |"]) {
