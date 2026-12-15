@@ -76,6 +76,61 @@ export function serializeTable(m: TableModel): string {
   return [header, delimiter, ...body].join("\n");
 }
 
+/** What stands before a table line and is not read as part of a cell: its indentation. */
+const LINE_INDENT = /^[ \t]*/;
+
+const sameCells = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/**
+ * A table model written back over the table's old source `old` (from the
+ * start of its first line to the end of its last row). `serializeTable` alone
+ * wrote every line anew at the start of the line, and a table in a list item
+ * fell out of it on every write from the cell field or the row and column
+ * menu.
+ *
+ *  - A line whose content did not change stays as it was, byte for byte.
+ *  - A changed line keeps its own indentation; only its content is written
+ *    anew.
+ *  - A new row takes the indentation of the line above it.
+ *
+ * Only the indentation is kept, because it is the only part of what stands
+ * before a line that `parseMarkdownTable` does not read as a cell. A `>` or a
+ * list marker before the first line is read as the first head cell and is
+ * written back as that cell; adding it again in front would grow the table by
+ * one column on every write.
+ *
+ * Every writer of a whole table uses this.
+ */
+export function serializeTableInPlace(old: string, m: TableModel): string {
+  const oldLines = old.split("\n").map((l) => l.replace(/\r$/, "")).filter((l) => l.trim() !== "");
+  const was = parseMarkdownTable(old);
+  const fresh = serializeTable(m).split("\n");
+  const indent = (line: string | undefined) => (line ?? "").match(LINE_INDENT)![0];
+  if (!was || oldLines.length < 2) return fresh.map((line, i) => indent(oldLines[Math.min(i, oldLines.length - 1)]) + line).join("\n");
+  const out: string[] = [];
+  const put = (oldLine: string, unchanged: boolean, freshLine: string) => out.push(unchanged ? oldLine : indent(oldLine) + freshLine);
+  put(oldLines[0], sameCells(was.headers, m.headers), fresh[0]);
+  put(oldLines[1], sameCells(was.aligns, m.aligns), fresh[1]);
+  // The rows: the same ones at the start and at the end stay; between them,
+  // old and new rows are paired one to one, and what is left over is a row
+  // added (indented like the line above) or a row taken away.
+  const oldRows = was.rows, newRows = m.rows, oldRowLines = oldLines.slice(2), freshRows = fresh.slice(2);
+  const shorter = Math.min(oldRows.length, newRows.length);
+  let start = 0;
+  while (start < shorter && sameCells(oldRows[start], newRows[start])) start++;
+  let end = 0;
+  while (end < shorter - start && sameCells(oldRows[oldRows.length - 1 - end], newRows[newRows.length - 1 - end])) end++;
+  for (let i = 0; i < newRows.length; i++) {
+    if (i < start) { out.push(oldRowLines[i]); continue; }
+    const fromEnd = newRows.length - 1 - i;
+    if (fromEnd < end) { out.push(oldRowLines[oldRows.length - 1 - fromEnd]); continue; }
+    const paired = i < oldRows.length - end ? oldRowLines[i] : undefined;
+    if (paired !== undefined) put(paired, sameCells(oldRows[i], newRows[i]), freshRows[i]);
+    else out.push(indent(out[out.length - 1]) + freshRows[i]);
+  }
+  return out.join("\n");
+}
+
 // --- Pure model mutations (used by the live table widget for inline editing
 // and the row/column context menu). Each returns a NEW model; inputs are never
 // mutated, so they stay easy to unit-test and safe to use in render code.

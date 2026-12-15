@@ -3,7 +3,7 @@ import { Decoration, ViewPlugin, EditorView, ViewUpdate, DecorationSet, WidgetTy
 import { Range, StateField, EditorState, Extension, EditorSelection, Facet } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
 import { parseCalloutMarker, calloutColorKey, calloutColor, calloutIconPath, calloutLineClass } from "./callouts";
-import { parseMarkdownTable, serializeTable, setCell, type TableModel, type TableAlign } from "./tableModel";
+import { parseMarkdownTable, serializeTableInPlace, setCell, type TableModel, type TableAlign } from "./tableModel";
 import { editTextToTableCell, fitFieldHeight, tableCellToEditText } from "../lib/growingField";
 import { renderInlineMarkdown, type InlineLinkHandlers } from "../lib/inlineMarkdown";
 import { formatRelativeDate, DATE_TOKEN_RE } from "../services/dynamicDate";
@@ -390,12 +390,13 @@ function alignToCss(a: TableAlign): "left" | "center" | "right" | "start" {
   return a === "center" ? "center" : a === "right" ? "right" : a === "left" ? "left" : "start";
 }
 
-// Replace the table's source range [from, to] with a freshly serialized model.
+// Replace the table's source range [from, to] with the model, written in place
+// (`serializeTableInPlace`: unchanged lines stay, the indentation is kept).
 // No `selection` is set so the caret stays outside the table and the widget
 // keeps rendering (a caret inside the range would flip it back to raw markdown).
 function replaceTableRange(view: EditorView, from: number, to: number, model: TableModel) {
   const safeTo = Math.min(to, view.state.doc.length);
-  view.dispatch({ changes: { from, to: safeTo, insert: serializeTable(model) }, userEvent: "input" });
+  view.dispatch({ changes: { from, to: safeTo, insert: serializeTableInPlace(view.state.sliceDoc(from, safeTo), model) }, userEvent: "input" });
 }
 
 // Renders a GFM table as a real <table>. Clicking a cell opens a native field

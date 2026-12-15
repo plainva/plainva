@@ -4,6 +4,7 @@ import {
   planTableInsertion,
   parseMarkdownTable,
   serializeTable,
+  serializeTableInPlace,
   setCell,
   insertRow,
   deleteRow,
@@ -188,5 +189,66 @@ describe("table model mutations", () => {
   it("mutations round-trip back to valid GFM markdown", () => {
     const next = setColumnAlign(insertColumn(setCell(sample(), "body", 0, 0, "z"), 0), 0, "center");
     expect(serializeTable(next)).toBe("|  | H1 | H2 |\n| :-: | :-- | --: |\n|  | z | b |\n|  | c | d |");
+  });
+});
+
+describe("serializeTableInPlace: a table written back where it stands", () => {
+  /** Writes `op` over `old` and checks the result parses to exactly the intended model. */
+  const write = (old: string, op: (m: NonNullable<ReturnType<typeof parseMarkdownTable>>) => NonNullable<ReturnType<typeof parseMarkdownTable>>) => {
+    const next = op(parseMarkdownTable(old)!);
+    const out = serializeTableInPlace(old, next);
+    expect(parseMarkdownTable(out)).toEqual(parseMarkdownTable(serializeTable(next)));
+    return out;
+  };
+  // Each line with its own indentation; the delimiter padded by hand.
+  const OLD = ["  | Ware | Preis |", "   | ------- | --- |", "  | Brot | 3 |", "\t| Milch | 2 |", "    | Käse | 7 |"].join("\n");
+
+  it("changes only the changed line, which keeps its own indentation", () => {
+    const out = write(OLD, (m) => setCell(m, "body", 1, 1, "4")).split("\n");
+    const old = OLD.split("\n");
+    expect(out).toEqual([old[0], old[1], old[2], "\t| Milch | 4 |", old[4]]);
+  });
+
+  it("a changed head and a changed delimiter row keep their own indentation", () => {
+    expect(write(OLD, (m) => setCell(m, "header", 0, 0, "Artikel")).split("\n")[0]).toBe("  | Artikel | Preis |");
+    const out = write(OLD, (m) => setColumnAlign(m, 1, "right")).split("\n");
+    expect(out[1]).toBe("   | --- | --: |");
+    expect(out.slice(2)).toEqual(OLD.split("\n").slice(2));
+  });
+
+  it("a new row takes the indentation of the line above it; a row taken away leaves the others as they were", () => {
+    const old = OLD.split("\n");
+    expect(write(OLD, (m) => insertRow(m, 1)).split("\n")).toEqual([old[0], old[1], old[2], "  |  |  |", old[3], old[4]]);
+    expect(write(OLD, (m) => insertRow(m, 0)).split("\n")).toEqual([old[0], old[1], "   |  |  |", old[2], old[3], old[4]]);
+    expect(write(OLD, (m) => insertRow(m, 3)).split("\n")).toEqual([...old, "    |  |  |"]);
+    expect(write(OLD, (m) => deleteRow(m, 1)).split("\n")).toEqual([old[0], old[1], old[2], old[4]]);
+  });
+
+  it("a column added or taken away rewrites every line, each with its own indentation", () => {
+    expect(write(OLD, (m) => insertColumn(m, 0)).split("\n").map((l) => l.match(/^[ \t]*/)![0])).toEqual(["  ", "   ", "  ", "\t", "    "]);
+    expect(write(OLD, (m) => deleteColumn(m, 1))).toBe("  | Ware |\n   | --- |\n  | Brot |\n\t| Milch |\n    | Käse |");
+  });
+
+  it("of two equal rows, the changed one is written and the other stays as it was", () => {
+    const old = "| T |\n| - |\n|   x |\n| x |";
+    expect(write(old, (m) => setCell(m, "body", 1, 0, "y"))).toBe("| T |\n| - |\n|   x |\n| y |");
+  });
+
+  it("a table without indentation, unchanged lines as they were, the changed row in the plain form", () => {
+    expect(write("Ware | Preis\n--- | ---\nBrot | 3", (m) => setCell(m, "body", 0, 1, "4"))).toBe("Ware | Preis\n--- | ---\n| Brot | 4 |");
+  });
+
+  it("never writes a > or a list marker read as a head cell in front of the line again: a second write of the same value changes nothing", () => {
+    // A quote whose only first line carries the >: the parser reads it as the first head cell.
+    const lazy = "> | Ware | Preis |\n| --- | --- |\n| Brot | 3 |";
+    const once = write(lazy, (m) => setCell(m, "body", 0, 2, "4"));
+    expect(once.split("\n")[0]).toBe("> | Ware | Preis |");
+    expect(write(once, (m) => setCell(m, "body", 0, 2, "4"))).toBe(once);
+    // A column added: the > stays one head cell, and the next write of the same table adds nothing.
+    const col = write(lazy, (m) => insertColumn(m, 1));
+    expect(col.split("\n")[0]).toBe("| > |  | Ware | Preis |");
+    expect(write(col, (m) => setCell(m, "body", 0, 1, ""))).toBe(col);
+    // A list marker before the first line: read as a head cell as well (named limit: it stays a cell).
+    expect(write("- | a | b |\n  | --- | --- |\n  | 1 | 2 |", (m) => setCell(m, "header", 0, 1, "c")).split("\n")[0]).toBe("| - | c | b |");
   });
 });
