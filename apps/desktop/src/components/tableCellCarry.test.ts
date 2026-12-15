@@ -819,7 +819,7 @@ describe("findCellLines: the same cell is proven, not counted", () => {
     const twins = `## Mo\n\n${tpl}\n\n## Di\n\n${tpl}`;
     const at = { table: 9, row: 11 };
     const forms = [
-      twins.replace(/\|  \|  \|$/, "| Einkauf |  |"), // another row of the own table (the smallest example of round 4)
+      twins.replace(/\| {2}\| {2}\|$/, "| Einkauf |  |"), // another row of the own table (the smallest example of round 4)
       `## Mo\n\n${tpl}\n\n## Di\n\n${tpl.replace("|  |  |\n|  |  |", "| Brot |  |\n|  |  |")}`, // the same cell
       `## Mo\n\n${tpl}\n\n## Di\n\n${tpl.replace("| Erledigt |", "| Fertig |")}`, // the head renamed in one cell
       `${twins}\n| x | y |`, // a row appended
