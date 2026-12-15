@@ -746,6 +746,26 @@ describe("the next question in a conversation over its window (strand ai-window-
     expect(sent.at(-1)).toContain("Budget of this run: 4 of 5 tool calls used.");
   });
 
+  it("sends the run's words to the model with one request only, with a window and without (review ai-window-answer round 1, M8)", async () => {
+    for (const window of [undefined, 32_768]) {
+      const sent: string[] = [];
+      // Four of five calls in the first step: the budget is said with the next request, and not again after it.
+      const steps = [
+        [
+          { name: "search_vault", args: { query: "100" } },
+          { name: "search_vault", args: { query: "101" } },
+          { name: "search_vault", args: { query: "102" } },
+          { name: "search_vault", args: { query: "103" } },
+        ],
+        [{ name: "search_vault", args: { query: "104" } }],
+      ];
+      await run(played(steps, sent), sized, 5, window ? { window } : {});
+      const told = sent.filter((body) => body.includes("Budget of this run: 4 of 5 tool calls used."));
+      expect(told, String(window)).toHaveLength(1);
+      expect(sent.indexOf(told[0]!), String(window)).toBe(1);
+    }
+  });
+
   it("marks nothing where the run does not answer at the window (review round 3, F4)", async () => {
     // One call allowed; its result carries the request at the call limit over the window, so none goes out.
     const result = await again(
