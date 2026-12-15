@@ -1,6 +1,6 @@
 # Compétences (Bêta)
 
-Dernière mise à jour : 2026-11-20
+Dernière mise à jour : 2026-12-15
 
 Une compétence est un ensemble d'instructions pour un travail qui revient : préparer une réunion, trier vos tâches, un bilan de la semaine. Plainva en fournit quatorze, et vous pouvez écrire les vôtres. Les compétences utilisent le format ouvert Agent Skills — un dossier avec un `SKILL.md` — et fonctionnent donc aussi dans d'autres apps d'IA qui lisent ce format.
 
@@ -94,7 +94,7 @@ Chaque scénario est une exécution ordinaire de sa compétence : il lit votre v
 
 ## Apprendre d'une conversation
 
-Une conversation peut laisser quelque chose derrière elle : un fait bon à savoir, une règle, ou une compétence qui n'est pas allée assez loin. **Apprendre de cette conversation** — dans le menu d'une conversation de la liste et sous sa dernière réponse — permet de le demander. Rien ne lit vos conversations en arrière-plan.
+Une conversation peut laisser quelque chose derrière elle : un fait bon à savoir, une règle, ou une compétence qui n'est pas allée assez loin. **Apprendre de cette conversation** — dans le menu d'une conversation de la liste et sous **Plus d'actions** de sa dernière réponse — permet de le demander. Rien ne lit vos conversations en arrière-plan.
 
 Une boîte de dialogue indique d'abord ce qui se passerait : la conversation part une fois encore vers le modèle qui l'a menée, et vers aucun autre — ce que vous avez écrit et ce qui a été répondu, avec les noms des outils utilisés. Rien de ce qu'un outil a renvoyé n'est joint, et aucune note non plus. Lorsqu'une de vos propres compétences s'est exécutée dans la conversation, ses instructions sont jointes, afin qu'une meilleure version puisse être proposée. **Apprendre** lance la relecture ; elle coûte une requête.
 

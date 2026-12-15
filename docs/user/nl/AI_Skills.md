@@ -1,6 +1,6 @@
 # Vaardigheden (Beta)
 
-Laatst bijgewerkt: 2026-11-17
+Laatst bijgewerkt: 2026-12-15
 
 Een vaardigheid is een set instructies voor werk dat terugkomt: een vergadering voorbereiden, je taken ordenen, een weekoverzicht. Plainva levert er veertien mee, en je kunt je eigen schrijven. Vaardigheden gebruiken het open formaat Agent Skills — een map met een `SKILL.md` — en werken daardoor ook in andere AI-apps die dat formaat lezen.
 
@@ -94,7 +94,7 @@ Elk scenario is een gewone uitvoering van zijn vaardigheid: het leest je vault z
 
 ## Leren van een gesprek
 
-Een gesprek kan iets achterlaten: een feit dat het weten waard is, een regel of een vaardigheid die niet ver genoeg ging. Dat vraag je met **Leren van dit gesprek**: in het menu van een gesprek in de lijst en onder zijn laatste antwoord. Op de achtergrond leest niets je gesprekken.
+Een gesprek kan iets achterlaten: een feit dat het weten waard is, een regel of een vaardigheid die niet ver genoeg ging. Dat vraag je met **Leren van dit gesprek**: in het menu van een gesprek in de lijst en onder **Meer acties** bij zijn laatste antwoord. Op de achtergrond leest niets je gesprekken.
 
 Een dialoogvenster zegt eerst wat er zou gebeuren: het gesprek gaat nog één keer naar het model dat het heeft gevoerd, en naar geen ander — wat je hebt geschreven en wat er is geantwoord, met de namen van de gebruikte hulpmiddelen. Niets wat een hulpmiddel teruggaf, gaat mee, en ook geen notitie. Draaide er een eigen vaardigheid in het gesprek, dan gaan haar instructies mee, zodat een betere versie kan worden voorgesteld. **Leren** start het doornemen van het gesprek; dat kost één verzoek.
 
