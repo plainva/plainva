@@ -36,7 +36,10 @@ import { splitCells } from "./tableModel";
  * elsewhere reads as the smallest change — an edited copy put beside an
  * untouched table — and the untouched one is taken. Either way the cell taken
  * holds the same text as the one opened, and a field with nothing typed
- * writes nothing.
+ * writes nothing. Named limit, in the words of a person: when a change from
+ * outside puts an unchanged copy of the table beside it and changes the
+ * original, Plainva writes into the unchanged one; the changed table stays as
+ * the change left it.
  *
  * The alignment is made from the two texts alone, so it does not matter how
  * the change came in — as the smallest change, as several changes in one

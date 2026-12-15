@@ -474,6 +474,39 @@ describe("an open table cell when its note changes from outside (review matrix o
     }
   });
 
+  for (const noFocus of [false, true]) {
+    it(`a copy of the table kept as it was beside the original edited elsewhere: the untouched one takes the text, the edited one stays as it came${noFocus ? " (fallback)" : ""} (G4)`, async () => {
+      const s = session(NOTE);
+      const focus = HTMLTextAreaElement.prototype.focus;
+      try {
+        type(openCell(s, 0, 0, 0), "Vollkornbrot");
+        // The original got a column elsewhere, and a copy of it as it was stands below.
+        const edited = "| Nr | Ware | Preis |\n| --- | --- | --- |\n| 1 | Brot | 3 |\n| 2 | Milch | 2 |";
+        const kept = "| Ware | Preis |\n| --- | --- |\n| Brot | 3 |\n| Milch | 2 |";
+        const outside = NOTE.replace(kept, `${edited}\n\n${kept}`);
+        if (noFocus) HTMLTextAreaElement.prototype.focus = function () {};
+        s.applyExternalText(outside);
+        await flush(); await flush();
+        HTMLTextAreaElement.prototype.focus = focus;
+        if (!noFocus) {
+          expect(outcome()).toBe("reopened");
+          expect(fieldAt(s)).toEqual([1, 0, 0]);
+          field(s)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+          await flush();
+        } else {
+          expect(outcome()).toBe("written");
+        }
+        const final = s.view.state.doc.toString();
+        expect(final).toBe(outside.replace(`\n\n${kept}`, `\n\n${kept.replace("| Brot | 3 |", "| Vollkornbrot | 3 |")}`));
+        expect(final).toContain(edited);
+        expect(final.split("Vollkornbrot").length - 1).toBe(1);
+      } finally {
+        HTMLTextAreaElement.prototype.focus = focus;
+        s.destroy();
+      }
+    });
+  }
+
   it("another note given to the editor in the same tick as the redraw carries nothing over", async () => {
     const s = session(NOTE);
     try {
