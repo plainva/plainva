@@ -4,31 +4,38 @@
  * P2a-3, ADR 0021) into `src-tauri/resources/onnxruntime/` (not in git). The
  * library is part of the app; a model never is.
  *
- * Two official sources, in this order:
- *   1. the release archives of github.com/microsoft/onnxruntime, pinned by
- *      size and SHA-256 (ARCHIVES);
- *   2. when GitHub cannot deliver them (HTTP 404 or 5xx, or no answer at
- *      all — on 2026-11-18 the whole repository answered 404 for a day and
- *      every release leg failed here), Microsoft's NuGet package
- *      `Microsoft.ML.OnnxRuntime` from api.nuget.org, pinned by size and
- *      SHA-256 of the package (PACKAGES); the library is
- *      `runtimes/<rid>/native/<file>` in it.
- * The log names the source that delivered; nothing switches silently. A
- * GitHub archive that arrives but does not match its pin stops the build — a
- * wrong file is never a reason to try another source.
- *
+ * Two official sources:
+ *   - the release archives of github.com/microsoft/onnxruntime, pinned by
+ *     size and SHA-256 (ARCHIVES);
+ *   - Microsoft's NuGet package `Microsoft.ML.OnnxRuntime` from
+ *     api.nuget.org, pinned by size and SHA-256 of the package (PACKAGES); the
+ *     library is `runtimes/<rid>/native/<file>` in it.
  * The check that counts is on the LIBRARY (LIBRARIES: size and SHA-256 of the
- * file that ships), and both ways end at it. Where the two sources carry the
- * same bytes was proven, not assumed (2026-11-18): linux-x64 — the library in
- * the GitHub archive (pinned archive hash, kept from an earlier run) and the
- * one in the NuGet package are byte-identical. For the other five no GitHub
- * copy could be had while GitHub was down (the release rehearsals keep no
- * bundles, and the archives are on no mirror); their library pins are the
- * bytes of the NuGet packages, whose trust rests on nuget.org and the
- * packages' signature by Microsoft Corporation (author) and the NuGet.org
- * repository. Should a GitHub archive for one of them carry other bytes, the
- * build stops at the library check and names both hashes: then the pin is
- * decided again, not widened silently.
+ * file that ships), and every way ends at it. The library pins are the bytes
+ * of the NuGet packages, whose trust rests on nuget.org and the packages'
+ * signature by Microsoft Corporation (author) and the NuGet.org repository;
+ * they are the bytes `0.9.0` and `0.9.1` shipped.
+ *
+ * Which source is asked first follows what was proven (2026-12-09, every
+ * archive downloaded and checked against its pin, the library in it hashed,
+ * nothing executed):
+ *   - `sameOnGithub: true` — the library in the GitHub archive is byte-identical
+ *     to the NuGet one: win32-x64, win32-arm64, linux-x64, linux-arm64 and
+ *     darwin-x64. GitHub first, NuGet when GitHub cannot deliver (HTTP 404 or
+ *     5xx, or no answer at all — on 2026-11-18 the whole repository answered
+ *     404, until 2026-12 it did for every release run).
+ *   - `sameOnGithub: false` — the GitHub archive carries OTHER bytes:
+ *     darwin-arm64. Same size, same load commands, same UUID, same code and
+ *     data; all 347 504 differing bytes lie inside the LC_CODE_SIGNATURE blob,
+ *     so it is the same build, signed apart. NuGet first; GitHub only when
+ *     NuGet cannot deliver, and then the library check stops the build. The
+ *     GitHub hash is kept as `githubSha256` so the error names it — it is a
+ *     measured fact, never a second accepted value.
+ * The log names the source that delivered; nothing switches silently. An
+ * archive or package that arrives but does not match its pin stops the build
+ * — a wrong file is never a reason to try another source. Should a source
+ * change its bytes again, the build stops at the library check and names both
+ * hashes: then the pin is decided again, not widened silently.
  *
  * macOS ships one universal app: the arm64 library of 1.30 and, for Intel
  * Macs, the x86_64 library of 1.23.2 — the last release Microsoft built for
@@ -71,15 +78,17 @@ export const PACKAGES = {
 /**
  * The library file that ships, by platform: the pin both sources must meet.
  * `rid` and `file` place it in the NuGet package (`runtimes/<rid>/native/<file>`);
- * `sameOnGithub` says whether the GitHub archive was shown to carry these bytes.
+ * `sameOnGithub` says whether the GitHub archive was shown to carry these bytes
+ * (and so which source is asked first); `githubSha256`, where it is not, is the
+ * hash measured in the GitHub archive — named in the error, never accepted.
  */
 export const LIBRARIES = {
-  "win32-x64": { rid: "win-x64", file: "onnxruntime.dll", bytes: 16_462_648, sha256: "7e39e2bdbba836d98071ef28620735ba36a47c554cf794585269aecc50fab0da", sameOnGithub: false },
-  "win32-arm64": { rid: "win-arm64", file: "onnxruntime.dll", bytes: 16_728_888, sha256: "46b7ec24a6ee2932bb315edb39d26d6b2d51eef21f02c8e1ceafe801fe991a89", sameOnGithub: false },
+  "win32-x64": { rid: "win-x64", file: "onnxruntime.dll", bytes: 16_462_648, sha256: "7e39e2bdbba836d98071ef28620735ba36a47c554cf794585269aecc50fab0da", sameOnGithub: true },
+  "win32-arm64": { rid: "win-arm64", file: "onnxruntime.dll", bytes: 16_728_888, sha256: "46b7ec24a6ee2932bb315edb39d26d6b2d51eef21f02c8e1ceafe801fe991a89", sameOnGithub: true },
   "linux-x64": { rid: "linux-x64", file: "libonnxruntime.so", bytes: 28_985_152, sha256: "245a6f8c38127551057a1cd1ffd59f0a186a227ade4f3492dea2494eb565542e", sameOnGithub: true },
-  "linux-arm64": { rid: "linux-arm64", file: "libonnxruntime.so", bytes: 25_135_496, sha256: "64e903a43a041240fd6bcffe0ac6d4fea47ef87bf24b9d097801bd00a9612a4b", sameOnGithub: false },
-  "darwin-arm64": { rid: "osx-arm64", file: "libonnxruntime.dylib", bytes: 43_879_424, sha256: "bffaa6ef856dba2c26f09c7c0e7018fd1562625f3485292c7ad28b83748c6879", sameOnGithub: false },
-  "darwin-x64": { rid: "osx-x64", file: "libonnxruntime.dylib", bytes: 39_742_608, sha256: "8c9c78de65ea3786f987c0d980e9c1b13a3a5fbc6b3e2965ba05b450e6e4c054", sameOnGithub: false },
+  "linux-arm64": { rid: "linux-arm64", file: "libonnxruntime.so", bytes: 25_135_496, sha256: "64e903a43a041240fd6bcffe0ac6d4fea47ef87bf24b9d097801bd00a9612a4b", sameOnGithub: true },
+  "darwin-arm64": { rid: "osx-arm64", file: "libonnxruntime.dylib", bytes: 43_879_424, sha256: "bffaa6ef856dba2c26f09c7c0e7018fd1562625f3485292c7ad28b83748c6879", sameOnGithub: false, githubSha256: "bcc9110f9d638a119de2db7afb3ba9a1da8085f0cb3401e1c48ae1caf450b6fa" },
+  "darwin-x64": { rid: "osx-x64", file: "libonnxruntime.dylib", bytes: 39_742_608, sha256: "8c9c78de65ea3786f987c0d980e9c1b13a3a5fbc6b3e2965ba05b450e6e4c054", sameOnGithub: true },
 };
 
 export const NOTICES = ["LICENSE", "ThirdPartyNotices.txt"];
@@ -191,7 +200,8 @@ export function checkLibrary(key, bytes, source, libraries = LIBRARIES) {
   const digest = sha256(bytes);
   if (bytes.length !== pin.bytes || digest !== pin.sha256) {
     throw new Error(
-      `ONNX Runtime ${key} from ${source}: the library is not the pinned one (${bytes.length} bytes, SHA-256 ${digest}; expected ${pin.bytes} bytes, ${pin.sha256})`,
+      `ONNX Runtime ${key} from ${source}: the library is not the pinned one (${bytes.length} bytes, SHA-256 ${digest}; expected ${pin.bytes} bytes, ${pin.sha256})` +
+        (pin.githubSha256 && digest === pin.githubSha256 ? "; these are the GitHub archive's bytes, measured and known to differ from the pinned ones, never shipped" : ""),
     );
   }
 }
@@ -214,28 +224,21 @@ function fromNuget(key, nupkg, { archives, libraries }) {
   return { lib, notices };
 }
 
-/**
- * The library of one platform and its notices, with the source that
- * delivered it: GitHub first, NuGet when GitHub cannot deliver, the library
- * pin on both ways.
- */
-export async function fetchLibrary(key, { fetchImpl = fetch, cacheDir = null, log = console.log, pins = { archives: ARCHIVES, packages: PACKAGES, libraries: LIBRARIES } } = {}) {
+/** Whether a failed fetch means "this source cannot deliver" (then the other one is asked). */
+export const sourceUnavailable = githubUnavailable;
+
+async function viaGithub(key, { fetchImpl, cacheDir, log, pins }) {
   const archive = pins.archives[key];
-  if (!archive || !pins.libraries[key]) throw new Error(`no ONNX Runtime for ${key}`);
-  let githubError;
-  try {
-    const bytes = await pinned(`${RELEASES}/v${archive.version}/${archive.name}`, archive.name, archive, { fetchImpl, cacheDir });
-    const got = fromGithub(key, bytes, pins);
-    checkLibrary(key, got.lib, `the GitHub archive ${archive.name}`, pins.libraries);
-    log(`ONNX Runtime ${archive.version} ${key}: from GitHub (${archive.name})`);
-    return { ...got, source: "github" };
-  } catch (error) {
-    if (!githubUnavailable(error)) throw error;
-    githubError = error;
-  }
-  const version = archive.version;
+  const bytes = await pinned(`${RELEASES}/v${archive.version}/${archive.name}`, archive.name, archive, { fetchImpl, cacheDir });
+  const got = fromGithub(key, bytes, pins);
+  checkLibrary(key, got.lib, `the GitHub archive ${archive.name}`, pins.libraries);
+  log(`ONNX Runtime ${archive.version} ${key}: from GitHub (${archive.name})`);
+  return { ...got, source: "github" };
+}
+
+async function viaNuget(key, { fetchImpl, cacheDir, log, pins }) {
+  const version = pins.archives[key].version;
   const name = `microsoft.ml.onnxruntime.${version}.nupkg`;
-  log(`ONNX Runtime ${version} ${key}: GitHub cannot deliver (${githubError.message}); trying the NuGet package Microsoft.ML.OnnxRuntime ${version}`);
   const packagePin = pins.packages[version];
   if (!packagePin) throw new Error(`no pinned NuGet package for ONNX Runtime ${version}`);
   const nupkg = await pinned(`${NUGET}/${version}/${name}`, name, packagePin, { fetchImpl, cacheDir });
@@ -243,6 +246,31 @@ export async function fetchLibrary(key, { fetchImpl = fetch, cacheDir = null, lo
   checkLibrary(key, got.lib, `the NuGet package ${name}`, pins.libraries);
   log(`ONNX Runtime ${version} ${key}: from NuGet (Microsoft.ML.OnnxRuntime ${version}, runtimes/${pins.libraries[key].rid}/native/${pins.libraries[key].file})`);
   return { ...got, source: "nuget" };
+}
+
+/** Which source a platform asks first: GitHub only where it was shown to carry the pinned bytes. */
+export function sourceOrder(key, libraries = LIBRARIES) {
+  return libraries[key]?.sameOnGithub ? ["github", "nuget"] : ["nuget", "github"];
+}
+
+/**
+ * The library of one platform and its notices, with the source that
+ * delivered it: first the source the proof names (`sourceOrder`), the other
+ * one only when the first cannot deliver, the library pin on every way.
+ */
+export async function fetchLibrary(key, { fetchImpl = fetch, cacheDir = null, log = console.log, pins = { archives: ARCHIVES, packages: PACKAGES, libraries: LIBRARIES } } = {}) {
+  const archive = pins.archives[key];
+  if (!archive || !pins.libraries[key]) throw new Error(`no ONNX Runtime for ${key}`);
+  const ways = { github: viaGithub, nuget: viaNuget };
+  const label = { github: "GitHub", nuget: `the NuGet package Microsoft.ML.OnnxRuntime ${archive.version}` };
+  const [first, second] = sourceOrder(key, pins.libraries);
+  try {
+    return await ways[first](key, { fetchImpl, cacheDir, log, pins });
+  } catch (error) {
+    if (!sourceUnavailable(error)) throw error;
+    log(`ONNX Runtime ${archive.version} ${key}: ${first === "github" ? "GitHub" : "NuGet"} cannot deliver (${error.message}); trying ${label[second]}`);
+  }
+  return ways[second](key, { fetchImpl, cacheDir, log, pins });
 }
 
 async function main() {

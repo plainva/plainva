@@ -673,6 +673,38 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-10-29",
   },
   {
+    id: "note-read-formatted-up-to",
+    title: "How large a note may grow before its heaviest parts are shown as text",
+    area: "editor",
+    kind: "decision",
+    desktop: "yes",
+    mobile: "partial",
+    mobileReason:
+      "The phone reads a note formatted up to a budget calibrated on a heap of " +
+      "128 MB with its index and its note source (its read mode is its editor); " +
+      "the desktop's budget is four times that, calibrated on 512 MB with its " +
+      "reading view among its readers (noteBudgetShells.json). A phone's WebView " +
+      "ends the app's process for its memory without a word, a computer has the " +
+      "memory. Every phone shows the same parts of a note formatted, every " +
+      "desktop the same. A part shown as text is read for its facts in pieces " +
+      "on both shells, the whole note; a part too heavy for a piece and not cut " +
+      "(one paragraph, a list under one item), and the rest of a note behind a " +
+      "single line of megabytes, is not read for its links and " +
+      "tags - on the phone at a smaller size than on the desktop, since a " +
+      "piece's share is of each shell's budget (a single long paragraph from " +
+      "about 250 KB on the phone, 360 KB on the desktop, where the paragraph " +
+      "budget, alike on both, comes first; a list or a quote of one paragraph " +
+      "at a quarter of the desktop's size). Both say so over the note, and a " +
+      "rename on either counts every link-shaped target in such a part that " +
+      "its resolver leads to the renamed note, and says so; where a " +
+      "definition a part does not see may change its brackets, both read " +
+      "nothing there, by one rule (docs/engineering/Note_Budget_Readings.md). " +
+      "What is filed from a mail makes every picture from the web a link on " +
+      "both; in a part not read, every picture whose address is not one on " +
+      "the device.",
+    verified: "2026-11-30",
+  },
+  {
     id: "print-note",
     title: "Print a note or save it as PDF",
     area: "editor",
@@ -955,12 +987,12 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     desktopReason:
       "The phone draws a note of the daily-notes folder with the daily note's sign (DAILY_NOTE_ICON, the calendar " +
       "leaf) in Recent, in the home screen's band and in the bookmarks (vaultFileIcon). The desktop draws such a " +
-      "note like any other - the note's own icon or a page - in Recently opened, the bookmarks, the quick switcher " +
-      "and the tabs; its rows have no reading of the daily-notes folder yet. Found in review daily-icon-1 " +
+      "note like any other - the note's own icon or a page in Recently opened, the bookmarks and the tabs, a clock " +
+      "for a recent entry in the quick switcher; its rows have no reading of the daily-notes folder yet. Found in review daily-icon-1 " +
       "(2026-12-07, follow-up 5) as a state of main; recorded, not closed, by the maintainer's open-items plan " +
       "since 2026-12-07 (Sammelplan § 3.190 Nr. 5).",
     mobile: "yes",
-    verified: "2026-12-07",
+    verified: "2026-12-08",
   },
   {
     id: "editor-tabs",
@@ -1267,23 +1299,33 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-10-29",
   },
   {
-    id: "today-desktop-m10-form",
-    title: "Today: how the day is drawn — the desktop after mockup M10, the phone as its screen",
+    id: "today-day-stream-form",
+    title: "Today: the day as one stream — the desktop after mockup D, the phone after T1",
     area: "platform",
     kind: "decision",
     desktop: "partial",
     desktopReason:
-      "Mockup M10, Maintainer 1.12.2026 (\"build after the mockup\"): the desktop's Today " +
-      "is two columns of flat dense lines (DayLine) without cards, counters, the row " +
-      "\"All tasks for today\", the fold \"Done (n)\" and the link \"All days\"; the " +
-      "journal reads the day as it went (oldest entry on top) with the capture line " +
-      "embedded under it, the daily note is one quiet line, the edited notes one line " +
-      "of names, a task's date is changed from its menu, and Due lists what is due on " +
-      "the day before what is late. The phone keeps its screen of cards (newest entry " +
-      "on top, the pen opening the capture sheet, the date chip opening the due sheet, " +
-      "what is late first) - the same day from the same blocks (dayOverview.ts).",
-    mobile: "yes",
-    verified: "2026-12-01",
+      "Mockup D, chosen by the maintainer on 2026-12-07 (plan \"Heute als Tagesstrom\"): both shells draw the " +
+      "same stream from the same blocks (buildDayStream, DayStreamList, journalStreamRow, untimedTasks - one " +
+      "order, what is late first). What differs is the frame D gives the desktop: the week of the day in the " +
+      "head (the phone keeps its strip of four weeks, which a phone scrolls and a desktop head has no room for); " +
+      "the capture line embedded at the place of now (the phone opens its capture sheet from that place - its " +
+      "keyboard needs the sheet); the word Today/Yesterday/Tomorrow over the date (the phone's app bar names " +
+      "the day); \"New event\" in the head (the phone shows it under the stream on a day without an " +
+      "appointment, and its FAB); no link \"Journal: all days\" (D draws none; the journal is one click away " +
+      "in the rail); a task's date is changed from its menu (on the phone a late task's \"since\" is its touch " +
+      "target, a task due on the day changes it from its sheet). Because the line stays in the stream while it " +
+      "writes, an entry on its way stands as a waiting row before it (\"Saving...\") until it is written, " +
+      "and the window, the app and a closing vault wait for it when they go - leaving asks only about " +
+      "text in the field; " +
+      "the phone's sheet keeps its field locked with the text while it saves, as on main, so it needs none " +
+      "(review of the day stream, round 2, F7).",
+    mobile: "partial",
+    mobileReason:
+      "Mockup T1, chosen by the maintainer on 2026-12-07: the daily note on top, then the stream, then what " +
+      "has no time, drawn as the desktop draws it (DayLine: box, title, \"since\" when late, which opens the " +
+      "date sheet on the phone); the edited notes are chips whose hold sheet names folder and time.",
+    verified: "2026-12-10",
   },
   {
     id: "today-task-row-planner-actions",

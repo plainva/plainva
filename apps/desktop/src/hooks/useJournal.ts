@@ -99,7 +99,16 @@ const FAILURE_KEY: Record<JournalWriteFailure, string> = {
 /** The sentence for a change that was refused. */
 export const journalFailureKey = (reason: JournalWriteFailure): string => FAILURE_KEY[reason];
 
-export interface JournalCaptureInput { text: string; task: boolean; date?: Date }
+export interface JournalCaptureInput {
+  text: string;
+  task: boolean;
+  date?: Date;
+  /**
+   * When it was captured (Enter): the entry's minute, and without `date` its diary day. A caller that writes later —
+   * behind another write, or after a wait — passes it; without it the moment is when the capture starts.
+   */
+  at?: Date;
+}
 
 /** What a capture came to. `message` is the sentence for a refusal; `null` = nothing worth a sentence (empty text). */
 type CaptureOutcome = { ok: true; path: string; entry: JournalEntry } | { ok: false; message: string | null };
@@ -110,13 +119,18 @@ type CaptureOutcome = { ok: true; path: string; entry: JournalEntry } | { ok: fa
  * caller decides where it is said: as a toast in this window, or inside the
  * quick-capture window, where a toast over here would not be seen.
  */
-function useCaptureWithOutcome(): (input: JournalCaptureInput) => Promise<CaptureOutcome> {
+/** The vault a capture writes into: its files and its path, as they were when it was taken. */
+interface CaptureVault { files: JournalFiles | null; vaultPath: string | null }
+
+function useCaptureWithOutcome(): {
+  capture: (input: JournalCaptureInput) => Promise<CaptureOutcome>;
+  here: () => { vaultPath: string | null; capture: (input: JournalCaptureInput) => Promise<CaptureOutcome> };
+} {
   const { vaultPath } = useVault();
   const files = useJournalFiles();
   const { t } = useTranslation();
 
-  const undo = useStableHandler(async (token: JournalUndo, heading: string) => {
-    if (!files) return;
+  const undo = useStableHandler(async (files: JournalFiles, token: JournalUndo, heading: string) => {
     try {
       const done = await undoJournalChange(files, token, heading);
       if (done) toast.info(t("journal.undone"));
@@ -126,25 +140,36 @@ function useCaptureWithOutcome(): (input: JournalCaptureInput) => Promise<Captur
     }
   });
 
-  return useStableHandler(async ({ text, task, date }: JournalCaptureInput): Promise<CaptureOutcome> => {
+  const run = useStableHandler(async ({ files, vaultPath }: CaptureVault, { text, task, date, at }: JournalCaptureInput): Promise<CaptureOutcome> => {
+    // The moment of capture, before anything is waited for: its minute and, without a day, its diary day (N2).
+    const moment = at ?? new Date();
     if (!files || !vaultPath) return { ok: false, message: t("quickCapture.noVault") };
     try {
       const heading = await readJournalHeading(vaultPath);
       // `journalToday()`, not `new Date()`: with a day boundary set, an entry at
       // 01:30 joins yesterday's note — and is still stamped 01:30, because the
       // moment of writing travels separately (plan Journal-Erweiterungen, X1).
-      const result = await appendJournalEntry(files, { date: date ?? journalToday(), text, heading, task });
+      const result = await appendJournalEntry(files, { date: date ?? journalToday(moment), now: moment, text, heading, task });
       if (!result.ok) {
         // An empty text is not an error worth a sentence; the field simply stays.
         return { ok: false, message: result.reason === "empty" ? null : t(journalFailureKey(result.reason)) };
       }
       const token = result.undo;
-      toast.success(t("journal.saved"), token ? { label: t("common.undo"), run: () => void undo(token, heading) } : undefined);
+      toast.success(t("journal.saved"), token ? { label: t("common.undo"), run: () => void undo(files, token, heading) } : undefined);
       return { ok: true, path: result.path, entry: result.entry };
     } catch (error) {
       return { ok: false, message: errorText(error) };
     }
   });
+  // Into the vault open when it is called.
+  const capture = useStableHandler((input: JournalCaptureInput) => run({ files, vaultPath }, input));
+  // Bound to the vault open NOW: a write that runs later — behind another in Today's line — still goes into the vault
+  // it was typed in, also after another one was opened (follow-up review of the day stream, N7).
+  const here = useStableHandler(() => {
+    const at: CaptureVault = { files, vaultPath };
+    return { vaultPath, capture: (input: JournalCaptureInput) => run(at, input) };
+  });
+  return { capture, here };
 }
 
 /**
@@ -152,13 +177,27 @@ function useCaptureWithOutcome(): (input: JournalCaptureInput) => Promise<Captur
  * nothing was written — the caller keeps the typed text in that case.
  */
 export function useJournalCapture(): (input: JournalCaptureInput) => Promise<{ path: string; entry: JournalEntry } | null> {
-  const capture = useCaptureWithOutcome();
-  return useStableHandler(async (input: JournalCaptureInput) => {
-    const outcome = await capture(input);
-    if (outcome.ok) return { path: outcome.path, entry: outcome.entry };
-    if (outcome.message) toast.error(outcome.message);
-    return null;
+  const { capture } = useCaptureWithOutcome();
+  return useStableHandler(async (input: JournalCaptureInput) => said(await capture(input)));
+}
+
+/**
+ * The same capture, bound when it is called to the vault open then: `here()` at Enter, the write whenever its turn
+ * comes. Today's line writes this way, so an entry waiting in its chain is never written into a vault opened since.
+ */
+export function useJournalCaptureHere(): () => { vaultPath: string | null; capture: (input: JournalCaptureInput) => Promise<{ path: string; entry: JournalEntry } | null> } {
+  const { here } = useCaptureWithOutcome();
+  return useStableHandler(() => {
+    const bound = here();
+    return { vaultPath: bound.vaultPath, capture: async (input: JournalCaptureInput) => said(await bound.capture(input)) };
   });
+}
+
+/** A capture's outcome as this window says it: the entry, or `null` with the refusal as a toast. */
+function said(outcome: CaptureOutcome): { path: string; entry: JournalEntry } | null {
+  if (outcome.ok) return { path: outcome.path, entry: outcome.entry };
+  if (outcome.message) toast.error(outcome.message);
+  return null;
 }
 
 /**
@@ -169,7 +208,7 @@ export function useJournalCapture(): (input: JournalCaptureInput) => Promise<{ p
 export function useQuickCaptureSink(): void {
   const { vaultPath } = useVault();
   const { t } = useTranslation();
-  const capture = useCaptureWithOutcome();
+  const { capture } = useCaptureWithOutcome();
   const sink = useStableHandler(async ({ text, task }: { text: string; task: boolean }) => {
     const outcome = await capture({ text, task });
     return outcome.ok ? ({ ok: true } as const) : ({ ok: false, message: outcome.message ?? t("quickCapture.failed") } as const);

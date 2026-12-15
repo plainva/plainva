@@ -352,7 +352,7 @@ export const CalendarWidget: React.FC<CalendarWidgetProps> = ({ onOpenDaily, onO
               onOpenDaily(d);
             }}
           >
-            {t("sidebar.newDaily", { defaultValue: "Tageseintrag" })}
+            {t("sidebar.newDaily", { defaultValue: "Tagesnotiz" })}
           </MenuItem>
           {menuEvents.length > 0 && <MenuLabel>{t("pim.eventsLabel", { defaultValue: "Termine" })}</MenuLabel>}
           {menuEvents.map((e) => (

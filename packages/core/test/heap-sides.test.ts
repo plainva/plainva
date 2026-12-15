@@ -1,0 +1,264 @@
+import { describe, expect, it } from "vitest";
+import { FINE_STEP_MB, growsWithNote, jitterKb, judgedSides, leastNear, leastOnLadder, NOISE_MB, PLANT_MB, SEEDS } from "../scripts/perf/heapSides.ts";
+import { CHECKED_ALONE, checkGroups, expectedReaders, type FormResult, numberOf, resultsJson, verdictLines, verdictOf, verdictPasses } from "../scripts/perf/noteBudgetVerdict.ts";
+import { readFileSync } from "node:fs";
+
+/**
+ * The note budget's check against `main` (`scripts/perf/note-budget.ts`,
+ * `--check`): the least heap of each side on a ladder, compared by the
+ * median, with the fixed cost of the budget's code and no more where the
+ * note grows. The runs themselves spawn readers; what they decide is held
+ * here, with a reader stood in by the heap it needs.
+ */
+
+describe("the least heap on a ladder", () => {
+  const needs = (least: number) => {
+    const asked: number[] = [];
+    return { asked, passes: (heap: number) => (asked.push(heap), heap >= least) };
+  };
+
+  it("finds the least heap to the ladder's step, and none above the most", () => {
+    expect.hasAssertions();
+    expect(leastOnLadder(needs(73).passes, 128, FINE_STEP_MB)).toBe(74);
+    expect(leastOnLadder(needs(73).passes, 128, 8)).toBe(80);
+    expect(leastOnLadder(needs(16).passes, 128, FINE_STEP_MB)).toBe(16);
+    expect(leastOnLadder(needs(200).passes, 128, FINE_STEP_MB)).toBe(0);
+  });
+
+  it("finds the same from a heap found before, in a few runs where it lies close", () => {
+    expect.hasAssertions();
+    for (const near of [70, 72, 74, 76, 80]) {
+      const reader = needs(73);
+      expect(leastNear(reader.passes, 128, near), String(near)).toBe(74);
+      // One run a step between where it starts and the edge, and the two on either side of the edge.
+      expect(reader.asked.length, String(near)).toBeLessThanOrEqual(2 + Math.abs(near - 74) / FINE_STEP_MB);
+    }
+    expect(leastNear(needs(73).passes, 128, 0)).toBe(74);
+    expect(leastNear(needs(200).passes, 128, 120)).toBe(0);
+  });
+
+  it("halves where the edge lies far from where it starts, and finds the same", () => {
+    expect.hasAssertions();
+    // A side far under the other: the branch's `tablecols20` needed 82 MB where main's needed 106, half a minute a run.
+    for (const [least, near] of [[30, 106], [82, 106], [17, 120], [120, 74], [127, 40]] as const) {
+      const reader = needs(least);
+      expect(leastNear(reader.passes, 128, near), `${least} from ${near}`).toBe(leastOnLadder(needs(least).passes, 128, FINE_STEP_MB));
+      expect(reader.asked.length, `${least} from ${near}`).toBeLessThanOrEqual(12);
+    }
+  });
+});
+
+describe("the comparison with main", () => {
+  it("lets the app need no more than main and the budget's code, by the median", () => {
+    expect.hasAssertions();
+    expect(judgedSides([74, 76, 74], [72, 72, 74], 2)).toMatchObject({ appMedian: 74, mainMedian: 72, more: 2, noMore: true });
+    expect(judgedSides([76, 76, 74], [72, 72, 74], 2)).toMatchObject({ more: 4, noMore: false });
+    expect(judgedSides([74, 74, 74], [72, 72, 72], 0).noMore).toBe(false);
+    // A side that reads the note under no heap up to the most needs more than any that does.
+    expect(judgedSides([0, 0, 74], [72, 72, 72], 2).noMore).toBe(false);
+    expect(judgedSides([74, 74, 74], [0, 0, 0], 2).noMore).toBe(true);
+  });
+
+  it("names a more that grows with the note, also under the budget's code", () => {
+    expect.hasAssertions();
+    expect(growsWithNote({ more: 2 }, { more: 2 })).toBe(false);
+    expect(growsWithNote({ more: 2 }, { more: 4 })).toBe(false);
+    expect(growsWithNote({ more: 0 }, { more: -2 })).toBe(false);
+    expect(growsWithNote({ more: 2 }, { more: 0 })).toBe(true);
+    expect(growsWithNote({ more: 2 }, { more: -2 })).toBe(true);
+    expect(growsWithNote({ more: Number.POSITIVE_INFINITY }, { more: 2 })).toBe(true);
+  });
+
+  it("holds the threshold to steps of the ladder, and the probe plant above it by two", () => {
+    expect.hasAssertions();
+    // Set from the probe self on the runner (the largest difference of main against main, and a step).
+    expect(NOISE_MB % FINE_STEP_MB).toBe(0);
+    expect(PLANT_MB()).toBe(NOISE_MB + 2 * FINE_STEP_MB);
+  });
+
+  it("moves the heap's layout from seed to seed", () => {
+    expect.hasAssertions();
+    const jitters = SEEDS.map(jitterKb);
+    expect(new Set(jitters).size).toBe(SEEDS.length);
+    for (const kb of jitters) expect(kb).toBeGreaterThan(0);
+  });
+});
+
+describe("the verdict over Node versions", () => {
+  const result = (node: string, form: string, more: number, plantMore: number | null = NOISE_MB + 8, parse = "index") => ({ node, shell: "phone", form, parse, more, plantMore });
+
+  it("is red only where a reader needs more than main and the noise at the same form on every Node version", () => {
+    expect.hasAssertions();
+    const both = verdictOf([result("22", "prose", NOISE_MB + 2), result("24", "prose", NOISE_MB + 6)]);
+    expect(both.red).toHaveLength(1);
+    expect(both.green).toBe(false);
+    // On one version only: named, yellow, and the run stays green.
+    const one = verdictOf([result("22", "prose", NOISE_MB + 2), result("24", "prose", NOISE_MB)]);
+    expect(one.red).toEqual([]);
+    expect(one.yellow).toEqual([expect.stringContaining("only on Node 22")]);
+    expect(one.green).toBe(true);
+    // Another reader or another form is another question.
+    expect(verdictOf([result("22", "prose", 10), result("24", "prose", 10, NOISE_MB + 8, "tree")]).red).toEqual([]);
+  });
+
+  it("counts and names per version the forms at which the plant is not seen, as unchecked", () => {
+    expect.hasAssertions();
+    const verdict = verdictOf([result("22", "prose", 0, -8), result("24", "prose", 0, 10), result("22", "callouts", 0, 6), result("24", "callouts", 0, null)]);
+    expect(verdict.unchecked["22"]).toEqual(["phone prose index (plant +-8)"]);
+    expect(verdict.unchecked["24"]).toEqual(["phone callouts index (plant not measured)"]);
+    expect(verdict.green).toBe(true);
+    expect(verdictLines(verdict, null)).toContain("unchecked on Node 22: 1 — phone prose index (plant +-8)");
+  });
+
+  it("names a form main does not read at its threshold apart from the unchecked, and the least excess each seen form shows", () => {
+    expect.hasAssertions();
+    // Review of L14, round nine: links, embeds and three table forms stood as blind on both versions; `main` reads
+    // none of them at the threshold under the shell's heap (least heap 0), and the plant beside it reads them neither.
+    const fails = (node: string) => ({ ...result(node, "links", Number.NEGATIVE_INFINITY, 0), app: 102, main: 0 });
+    const seen = (node: string, plantMore: number) => ({ ...result(node, "prose", 0, plantMore), app: 60, main: 60 });
+    const verdict = verdictOf([fails("22"), fails("24"), seen("22", 8), seen("24", 4)]);
+    expect(verdict.mainFails["22"]).toEqual(["phone links index (the app 102 MB)"]);
+    expect(verdict.unchecked["22"]).toEqual([]);
+    expect(verdict.unchecked["24"]).toEqual(["phone prose index (plant +4)"]);
+    expect(verdict.seen).toEqual([]);
+    // Seen on both: named as measured in this run, no smaller excess claimed.
+    const both = verdictOf([seen("22", 8), seen("24", 6)]);
+    expect(both.seen).toEqual(["phone prose index"]);
+    expect(verdictLines(both, null).join("\n")).not.toMatch(/from about/);
+    expect(verdictLines(verdict, null)).toContain("where unchecked on Node 24, an excess there can at most be yellow (seen on the other version only)");
+    expect(verdictLines(verdict, null)).toContain("main does not read at the threshold on Node 22: 1 — phone links index (the app 102 MB)");
+  });
+
+  it("is not green where a form was not read on one of the versions", () => {
+    expect.hasAssertions();
+    const verdict = verdictOf([result("22", "prose", 0)]);
+    expect(verdict.missing).toEqual(["phone prose index on Node 24"]);
+    expect(verdict.green).toBe(false);
+  });
+
+  it("turns red with the probe plant in the app's place by the same rule, and says so where it does not", () => {
+    expect.hasAssertions();
+    const probe = (node: string, more: number) => ({ ...result(node, "prose", more, null), probe: "plant" });
+    expect(verdictLines(verdictOf([probe("22", 8), probe("24", 10)]), "plant").at(-1)).toBe("verdict: the probe is seen");
+    expect(verdictLines(verdictOf([probe("22", -8), probe("24", 10)]), "plant").at(-1)).toBe("verdict: FAILED, the probe is not seen");
+  });
+
+  it("passes the probe self (main against main) where nothing is red, and fails it where something is", () => {
+    expect.hasAssertions();
+    const self = (node: string, more: number) => ({ ...result(node, "prose", more, null), probe: "self" });
+    const quiet = verdictOf([self("22", 0), self("24", 2)]);
+    expect(verdictPasses(quiet, "self")).toBe(true);
+    expect(verdictLines(quiet, "self").at(-1)).toBe("verdict: green");
+    const noisy = verdictOf([self("22", 8), self("24", 10)]);
+    expect(verdictPasses(noisy, "self")).toBe(false);
+    expect(verdictLines(noisy, "self").at(-1)).toBe("verdict: FAILED");
+    expect(verdictPasses(verdictOf([self("22", 8), self("24", 10)]), "plant")).toBe(true);
+  });
+});
+
+describe("no number is ever green (review of the memory gate, round one, H1)", () => {
+  const through = (results: FormResult[]): FormResult[] => JSON.parse(resultsJson(results)) as FormResult[];
+  const reader = (node: string, more: number, app: number, main: number, form = "tablewiki10"): FormResult => ({ node, shell: "phone", form, parse: "index", more, plantMore: 8, app, main });
+
+  it("keeps an infinite excess through the results file: the app that does not read at its threshold is red", () => {
+    expect.hasAssertions();
+    const written = through([reader("22", Number.POSITIVE_INFINITY, 0, 122), reader("24", Number.POSITIVE_INFINITY, 0, 122)]);
+    expect(numberOf(written[0].more)).toBe(Number.POSITIVE_INFINITY);
+    const verdict = verdictOf(written);
+    expect(verdict.red).toEqual([expect.stringContaining("the app does not read it at its threshold")]);
+    expect(verdictPasses(verdict, null)).toBe(false);
+    expect(verdictLines(verdict, null).at(-1)).toBe("verdict: FAILED");
+  });
+
+  it("is red where the app does not read on one version only, as the rule on main before the verdict over versions", () => {
+    expect.hasAssertions();
+    const verdict = verdictOf(through([reader("22", 0, 100, 100), reader("24", Number.POSITIVE_INFINITY, 0, 122)]));
+    expect(verdict.red).toEqual([expect.stringContaining("on Node 24, main does")]);
+  });
+
+  it("reads results written before 2026-12-11, where JSON had made the infinite excess null (run 48543756149)", () => {
+    expect.hasAssertions();
+    // As that run wrote them: `more: null`, the least heaps beside it.
+    const old = [22, 24].map((node) => ({ node: String(node), shell: "phone", form: "tablewiki10", parse: "index", more: null, plantMore: null, app: 0, main: 122 }));
+    expect(verdictOf(old as FormResult[]).green).toBe(false);
+    // A number missing with nothing to read it from is missing, never 0.
+    const bare = [22, 24].map((node) => ({ node: String(node), shell: "phone", form: "prose", parse: "index", more: null, plantMore: 8 }));
+    const verdict = verdictOf(bare as FormResult[]);
+    expect(verdict.missing).toEqual([expect.stringContaining("phone prose index on Node 22 (no number"), expect.stringContaining("on Node 24 (no number")]);
+    expect(verdict.green).toBe(false);
+    const nan = verdictOf(through([{ ...reader("22", Number.NaN, 90, 90), form: "prose" }, { ...reader("24", 0, 90, 90), form: "prose" }]));
+    expect(nan.green).toBe(false);
+  });
+
+  it("names the plant main's reader does not read beside the app as seen, not as not measured", () => {
+    expect.hasAssertions();
+    const planted = (node: string) => ({ ...reader(node, 0, 100, 100), plantMore: Number.POSITIVE_INFINITY, plantApp: 0, plantMain: 122 });
+    const written = through([planted("22"), planted("24")]);
+    expect(verdictOf(written).seen).toEqual(["phone tablewiki10 index"]);
+    const before = written.map((result) => ({ ...result, plantMore: null }));
+    expect(verdictOf(before).seen).toEqual(["phone tablewiki10 index"]);
+  });
+
+  it("misses a group that left no result, and says FAILED in its line as in its exit", () => {
+    expect.hasAssertions();
+    const expected = expectedReaders("phone", { parses: ["index", "tree"], forms: { prose: {}, tasks: {} } });
+    expect(expected).toEqual(["phone prose index", "phone prose tree", "phone tasks index", "phone tasks tree"]);
+    const half = [reader("22", 0, 90, 90, "prose"), reader("24", 0, 90, 90, "prose")].flatMap((result) => [result, { ...result, parse: "tree" }]);
+    const verdict = verdictOf(half, ["22", "24"], expected);
+    expect(verdict.missing).toEqual(["phone tasks index on every Node version (no result: its group did not finish)", "phone tasks tree on every Node version (no result: its group did not finish)"]);
+    expect(verdictPasses(verdict, null)).toBe(false);
+    expect(verdictLines(verdict, null).at(-1)).toBe("verdict: FAILED");
+    // No results at all: every reader missing.
+    expect(verdictOf([], ["22", "24"], expected).missing).toHaveLength(4);
+    // The probe self passes only with nothing missing either.
+    expect(verdictPasses(verdict, "self")).toBe(false);
+    expect(verdictLines(verdict, "self").at(-1)).toBe("verdict: FAILED");
+    // A probe that must turn red passes only with nothing missing.
+    const blind = verdictOf([...half, ...[22, 24].map((node) => ({ ...reader(String(node), Number.POSITIVE_INFINITY, 0, 90, "tasks") }))], ["22", "24"], expected);
+    expect(blind.red).toHaveLength(1);
+    expect(verdictPasses(blind, "blind")).toBe(false);
+    expect(verdictLines(blind, "blind").at(-1)).toBe("verdict: FAILED, readers are missing");
+  });
+});
+
+describe("nothing measured is never green (review of the memory gate, round two)", () => {
+  it("refuses a form the calibration does not know, and judges no result with nothing expected as missing", () => {
+    expect.hasAssertions();
+    expect(() => expectedReaders("phone", { parses: ["index"], forms: { prose: {} } }, ["prsoe"])).toThrow(/no form prsoe/);
+    const nothing = verdictOf([], ["22", "24"], []);
+    expect(nothing.green).toBe(false);
+    expect(verdictPasses(nothing, "self")).toBe(false);
+  });
+
+  it("says nor does main where main does not read the reader either, and stays red", () => {
+    expect.hasAssertions();
+    const both = (node: string) => ({ node, shell: "phone", form: "links", parse: "index", more: Number.NaN, plantMore: null, app: 0, main: 0 });
+    const verdict = verdictOf(JSON.parse(resultsJson([both("22"), both("24")])) as FormResult[]);
+    expect(verdict.red).toEqual([expect.stringContaining("on Node 22, 24, nor does main (")]);
+    expect(verdict.red[0]).not.toMatch(/main does/);
+    // On one version only: named per version.
+    const one = verdictOf(JSON.parse(resultsJson([both("22"), { ...both("24"), main: 90 }])) as FormResult[]);
+    expect(one.red).toEqual([expect.stringContaining("on Node 22, 24, nor does main on Node 22 (")]);
+  });
+});
+
+describe("the groups of the note budget check", () => {
+  it("checks a form that takes a group's time alone in a group of its own, and every form once", () => {
+    expect.hasAssertions();
+    const shells = JSON.parse(readFileSync(new URL("../scripts/perf/noteBudgetShells.json", import.meta.url), "utf8")).shells as Record<string, { forms: Record<string, unknown> }>;
+    const forms = Object.keys(shells.phone.forms);
+    expect(forms).toContain("tablecols20");
+    for (const parts of [12, 6, 2]) {
+      const groups = checkGroups(forms, parts);
+      expect([...groups.keys()].sort()).toEqual([...forms].sort());
+      for (const group of groups.values()) expect(group >= 1 && group <= parts).toBe(true);
+      for (const form of CHECKED_ALONE) {
+        const own = [...groups].filter(([, group]) => group === groups.get(form)).map(([name]) => name);
+        expect(own, `${form} of ${parts}`).toEqual([form]);
+      }
+      // Every other group holds forms: none is left empty.
+      expect(new Set(groups.values()).size, `${parts} groups`).toBe(parts);
+    }
+    expect(new Set(checkGroups(forms, 1).values())).toEqual(new Set([1]));
+  });
+});

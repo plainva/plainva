@@ -1,0 +1,47 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": [
+    "//"
+  ],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/guards/**",
+        "$TURBO_ROOT$/scripts/vite/**",
+        "$TURBO_ROOT$/scripts/build-info.*",
+        "$TURBO_ROOT$/scripts/test-clock.*",
+        "$TURBO_ROOT$/scripts/vitest-shared-setup.mjs",
+        "$TURBO_ROOT$/scripts/ai-test-vault.*",
+        "$TURBO_ROOT$/scripts/shared-inputs.*",
+        "$TURBO_ROOT$/scripts/perf/startFiles.*"
+      ]
+    },
+    "typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/guards/**",
+        "$TURBO_ROOT$/scripts/vite/**",
+        "$TURBO_ROOT$/scripts/build-info.*",
+        "$TURBO_ROOT$/scripts/test-clock.*",
+        "$TURBO_ROOT$/scripts/vitest-shared-setup.mjs",
+        "$TURBO_ROOT$/scripts/ai-test-vault.*",
+        "$TURBO_ROOT$/scripts/shared-inputs.*",
+        "$TURBO_ROOT$/scripts/perf/startFiles.*"
+      ]
+    },
+    "build": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/guards/**",
+        "$TURBO_ROOT$/scripts/vite/**",
+        "$TURBO_ROOT$/scripts/build-info.*",
+        "$TURBO_ROOT$/scripts/test-clock.*",
+        "$TURBO_ROOT$/scripts/vitest-shared-setup.mjs",
+        "$TURBO_ROOT$/scripts/ai-test-vault.*",
+        "$TURBO_ROOT$/scripts/shared-inputs.*",
+        "$TURBO_ROOT$/scripts/perf/startFiles.*"
+      ]
+    }
+  }
+}

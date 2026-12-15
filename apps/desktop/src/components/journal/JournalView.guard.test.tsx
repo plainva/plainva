@@ -41,6 +41,7 @@ vi.mock("../../hooks/useJournal", () => ({
   useJournalFiles: () => null,
   journalFailureKey: () => "journal.failed",
   useJournalCapture: () => async () => ({ path: "x", entry: {} }),
+  useJournalCaptureHere: () => () => ({ vaultPath: "/v", capture: async () => ({ path: "x", entry: {} }) }),
 }));
 vi.mock("../../services/openExternal", () => ({ openExternalUrl: async () => undefined }));
 vi.mock("../../services/openLink", () => ({ openLink: async () => undefined }));
