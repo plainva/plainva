@@ -48,7 +48,18 @@ export interface Sides {
  * times, 68 once; the app 72 six times, 70 twice). The same engine: the flags
  * change how it collects, not what it reads.
  */
-export const SEEDS = [1, 2, 3, 4, 5];
+export const SEEDS = seedsOf(process.env.HEAP_SEEDS);
+
+/**
+ * The seeds `1..n`: five, or `HEAP_SEEDS` (by hand, `check_seeds`), a diagnosis of the spread — its first five are the
+ * five of every check, so one run shows the median of five beside the median of all. Anything but a whole number from
+ * 1 to 15 stops the check, named.
+ */
+export function seedsOf(given: string | undefined): number[] {
+  const n = given === undefined || given === "" ? 5 : Number(given);
+  if (!Number.isInteger(n) || n < 1 || n > 15) throw new Error(`HEAP_SEEDS: ${given} is not a number of seeds from 1 to 15`);
+  return Array.from({ length: n }, (_, i) => i + 1);
+}
 /**
  * And with a young generation of a fixed size: V8 sizes it by the heap's
  * limit, so that a reader passed under 72 MB, failed under 112 and 128 MB and

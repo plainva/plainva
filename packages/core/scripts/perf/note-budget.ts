@@ -60,7 +60,7 @@
  * times the note, at most sixteen times the time). A note that does not pass
  * prints its seed and number.
  */
-import { bundleSides, compareSides, FINE_STEP_MB, NOISE_MB, noteFile, probeSides, type Probe, type Sides } from "./heapSides.ts";
+import { bundleSides, compareSides, FINE_STEP_MB, NOISE_MB, noteFile, probeSides, type Probe, SEEDS, type Sides } from "./heapSides.ts";
 import { checkGroups, type FormResult, resultsJson } from "./noteBudgetVerdict.ts";
 import { growsLinearly, judgedTimes, type JudgedTimes, timed } from "./scanTiming.ts";
 import { spawn, spawnSync } from "node:child_process";
@@ -628,7 +628,7 @@ function check(args: string[]): boolean {
   const notCompared = compare ? "" : `; not compared: ${process.env.NOT_COMPARED || "--no-compare"}`;
   const results: FormResult[] = [];
   const node = process.versions.node.split(".")[0];
-  console.log(`check    ${name}: note budget ${NOTE_BUDGET * budgetFactor}, ${heapMb} MB, ${shellParses.join(" ")}; ${forms.length} forms${probe ? `; probe ${probe}` : ""}; Node ${node}${plant ? "; plant beside each form" : ""}${notCompared}`);
+  console.log(`check    ${name}: note budget ${NOTE_BUDGET * budgetFactor}, ${heapMb} MB, ${shellParses.join(" ")}; ${forms.length} forms${probe ? `; probe ${probe}` : ""}; Node ${node}${SEEDS.length === 5 ? "" : `; ${SEEDS.length} seeds`}${plant ? "; plant beside each form" : ""}${notCompared}`);
   for (const [form, { main, ratio, lowerBound }] of forms) {
     const n = readAsItIs(form);
     // The safe side, stable rather than close: the note at its threshold times 1.05, read formatted with the note's

@@ -34,6 +34,10 @@ on:
         description: "With check_forms: measure each form at twice its threshold as well (printed, each seed, no verdict)"
         type: boolean
         default: false
+      check_seeds:
+        description: "How many seeds each side of the note budget check's comparison is measured under, for a diagnosis of the spread (empty: five; its first five are those of every check)"
+        type: string
+        default: ""
       check_v8_flags:
         description: "V8 flags for every measured child of the note budget check, beside its own (e.g. --no-incremental-marking), for a diagnosis"
         type: string
@@ -336,6 +340,7 @@ jobs:
       compare: ${{ steps.reference.outputs.compare }}
       reference: ${{ steps.reference.outputs.reference }}
       why: ${{ steps.reference.outputs.why }}
+      matrix: ${{ steps.reference.outputs.matrix }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -453,41 +458,12 @@ jobs:
       # the other strands' CI (coordination, 2026-12-07: the check's 37 jobs took 13 of some 20 runners).
       max-parallel: 6
       fail-fast: false
-      matrix:
-        include:
-          # The phone compares each form with main under five seeds (scripts/perf/heapSides.ts), and the probe plant
-          # beside it: twelve groups of some five forms, each about an hour, on Node 22 and on Node 24 — an excess over
-          # main counts where it shows on both (note-budget-verdict below; coordination, 2026-12-07).
-          - { shell: phone, groups: 12, group: 1, node: "22" }
-          - { shell: phone, groups: 12, group: 2, node: "22" }
-          - { shell: phone, groups: 12, group: 3, node: "22" }
-          - { shell: phone, groups: 12, group: 4, node: "22" }
-          - { shell: phone, groups: 12, group: 5, node: "22" }
-          - { shell: phone, groups: 12, group: 6, node: "22" }
-          - { shell: phone, groups: 12, group: 7, node: "22" }
-          - { shell: phone, groups: 12, group: 8, node: "22" }
-          - { shell: phone, groups: 12, group: 9, node: "22" }
-          - { shell: phone, groups: 12, group: 10, node: "22" }
-          - { shell: phone, groups: 12, group: 11, node: "22" }
-          - { shell: phone, groups: 12, group: 12, node: "22" }
-          - { shell: phone, groups: 12, group: 1, node: "24" }
-          - { shell: phone, groups: 12, group: 2, node: "24" }
-          - { shell: phone, groups: 12, group: 3, node: "24" }
-          - { shell: phone, groups: 12, group: 4, node: "24" }
-          - { shell: phone, groups: 12, group: 5, node: "24" }
-          - { shell: phone, groups: 12, group: 6, node: "24" }
-          - { shell: phone, groups: 12, group: 7, node: "24" }
-          - { shell: phone, groups: 12, group: 8, node: "24" }
-          - { shell: phone, groups: 12, group: 9, node: "24" }
-          - { shell: phone, groups: 12, group: 10, node: "24" }
-          - { shell: phone, groups: 12, group: 11, node: "24" }
-          - { shell: phone, groups: 12, group: 12, node: "24" }
-          - { shell: desktop, groups: 6, group: 1, node: "22" }
-          - { shell: desktop, groups: 6, group: 2, node: "22" }
-          - { shell: desktop, groups: 6, group: 3, node: "22" }
-          - { shell: desktop, groups: 6, group: 4, node: "22" }
-          - { shell: desktop, groups: 6, group: 5, node: "22" }
-          - { shell: desktop, groups: 6, group: 6, node: "22" }
+      # The jobs come from the inputs (scripts/perf/note-budget-inputs.mjs, `checkMatrix`). The phone compares each form
+      # with main under five seeds (scripts/perf/heapSides.ts), and the probe plant beside it: twelve groups of some
+      # five forms on Node 22 and on Node 24 — an excess over main counts where it shows on both (note-budget-verdict
+      # below; coordination, 2026-12-07); the desktop's six groups on Node 22. On a branch or in a pull request, where
+      # it does not compare (run rule A), the phone's absolute checks run on Node 22 only.
+      matrix: ${{ fromJSON(needs.note-budget-inputs.outputs.matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -537,6 +513,7 @@ jobs:
           HEAP_TRACE: ${{ inputs.check_forms && '1' || '' }}
           DOUBLE: ${{ inputs.check_double && '1' || '' }}
           HEAP_V8_FLAGS: ${{ inputs.check_v8_flags }}
+          HEAP_SEEDS: ${{ inputs.check_seeds }}
           SHELL_NAME: ${{ matrix.shell }}
           GROUP: ${{ matrix.group }}/${{ matrix.groups }}
           RESULTS: ${{ runner.temp }}/note-budget-results/${{ matrix.shell }}-${{ matrix.group }}-node${{ matrix.node }}.json

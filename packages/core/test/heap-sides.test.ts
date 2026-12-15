@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FINE_STEP_MB, growsWithNote, jitterKb, judgedSides, leastNear, leastOnLadder, NOISE_MB, PLANT_MB, searchedFrom, SEEDS } from "../scripts/perf/heapSides.ts";
+import { FINE_STEP_MB, growsWithNote, jitterKb, judgedSides, leastNear, leastOnLadder, NOISE_MB, PLANT_MB, searchedFrom, SEEDS, seedsOf } from "../scripts/perf/heapSides.ts";
 import { CHECKED_ALONE, checkGroups, expectedReaders, type FormResult, numberOf, resultsJson, verdictLines, verdictOf, verdictPasses } from "../scripts/perf/noteBudgetVerdict.ts";
 import { readFileSync } from "node:fs";
 
@@ -342,5 +342,14 @@ describe("the libraries of main's side (`modulesOf`)", () => {
     // Not asked: this state's, as before (a comparison of the core's part only, said in the check's log).
     expect(modulesOf(core, false)[0]).toMatch(/packages[\\/]core[\\/]node_modules$/);
     expect(modulesOf(core, false)[0].startsWith(checkout)).toBe(false);
+  });
+});
+
+describe("the seeds (`seedsOf`, HEAP_SEEDS by hand)", () => {
+  it("are five by default, the first n by hand, and stop the check where the number is not one", () => {
+    expect.hasAssertions();
+    expect([seedsOf(undefined), seedsOf("")]).toEqual([[1, 2, 3, 4, 5], [1, 2, 3, 4, 5]]);
+    expect(seedsOf("9")).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    for (const bad of ["0", "16", "2.5", "nine"]) expect(() => seedsOf(bad)).toThrow(/HEAP_SEEDS: .* is not a number of seeds from 1 to 15/);
   });
 });

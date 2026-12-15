@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- a plain script of the performance workflow, without types
-import { comparesWithItself, comparisonOf, inputsAmong, newestReleaseOf, noteBudgetInputs, referenceFor, referenceOf } from "../scripts/perf/note-budget-inputs.mjs";
+import { checkMatrix, CHECK_NODES, comparesWithItself, comparisonOf, inputsAmong, newestReleaseOf, noteBudgetInputs, referenceFor, referenceOf } from "../scripts/perf/note-budget-inputs.mjs";
+import { NODE_VERSIONS } from "../scripts/perf/noteBudgetVerdict.ts";
 
 /**
  * What the note budget check compares the app's readers with. On main it fetched `origin/main`, which is main
@@ -99,5 +100,29 @@ describe("the note budget check's reference", () => {
     expect(on({ EVENT: "schedule", REF: "refs/heads/main" }).compare).toBe(true);
     // A probe by hand on a branch compares.
     expect(on({ EVENT: "workflow_dispatch", REF: "refs/heads/feature/x", PROBE: "self" }).compare).toBe(true);
+  });
+
+  it("runs every job where it compares, and the phone on Node 22 only where a branch does not compare", () => {
+    expect.hasAssertions();
+    type Job = { shell: string; group: number; groups: number; node: string };
+    const key = (jobs: Job[]) => jobs.map((job) => `${job.shell} ${job.group}/${job.groups} ${job.node}`).sort();
+    const full: Job[] = checkMatrix();
+    // The verdict judges the comparison over exactly the versions the full run measures.
+    expect(CHECK_NODES).toEqual(NODE_VERSIONS);
+    expect(full).toHaveLength(30);
+    for (const node of NODE_VERSIONS) for (let group = 1; group <= 12; group++) expect(key(full)).toContain(`phone ${group}/12 ${node}`);
+    for (let group = 1; group <= 6; group++) expect(key(full)).toContain(`desktop ${group}/6 22`);
+    const lean: Job[] = checkMatrix({ lean: true });
+    expect(key(lean)).toEqual(key(full.filter((job) => !(job.shell === "phone" && job.node === "24"))));
+    const core = ["packages/core/scripts/perf/heapChild.ts"];
+    const on = (env: Record<string, string>) => referenceFor(env, repository(["origin/main", "before1", "v0.9.2"], ["v0.9.2"], core));
+    const branch = on({ EVENT: "push", REF: "refs/heads/feature/x" });
+    expect([branch.compare, branch.lean, branch.matrix]).toEqual([false, true, lean]);
+    expect(branch.said.at(-1)).toMatch(/Node 22 only; on Node 24 they run on main with the landing and daily/);
+    expect(on({ EVENT: "pull_request", REF: "refs/pull/1/merge", PR_BASE: "before1" }).lean).toBe(true);
+    const compared: Record<string, string>[] = [{ EVENT: "push", REF: "refs/heads/main", BEFORE: "before1" }, { EVENT: "schedule", REF: "refs/heads/main" }, { EVENT: "workflow_dispatch", REF: "refs/heads/feature/x" }];
+    for (const env of compared) {
+      expect(on(env)).toMatchObject({ compare: true, lean: false, matrix: full });
+    }
   });
 });
