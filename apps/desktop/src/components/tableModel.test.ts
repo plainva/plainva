@@ -240,6 +240,16 @@ describe("serializeTableInPlace: a table written back where it stands", () => {
     expect(write("Ware | Preis\n--- | ---\nBrot | 3", (m) => setCell(m, "body", 0, 1, "4"))).toBe("Ware | Preis\n--- | ---\n| Brot | 4 |");
   });
 
+  it("writes a > that the parser reads as a cell as that cell, never in front of the line again", () => {
+    expect(write("| a | b |\n| --- | --- |\n> | 1 |", (m) => setCell(m, "body", 0, 1, "2"))).toBe("| a | b |\n| --- | --- |\n| > | 2 |");
+  });
+
+  it("after any write, the head and the delimiter row have as many cells as the table has columns", () => {
+    // A delimiter row with a cell too few reads as unchanged once padded; it is written anew.
+    const out = write("| a | b |\n| --- |\n| 1 | 2 |", (m) => setCell(m, "header", 0, 0, "c")).split("\n");
+    expect(out.slice(0, 2)).toEqual(["| c | b |", "| --- | --- |"]);
+  });
+
   it("a table whose first line starts behind a > or a list marker is written as before (named limit), and a second write changes nothing", () => {
     // Markdown counts the marker to the quote or list item, the table parser reads it as one more head cell.
     for (const old of ["> | Ware | Preis |\n| --- | --- |\n| Brot | 3 |", "- | a | b |\n  | --- | --- |\n  | 1 | 2 |", "1. | a |\n   | :-- |\n   | 1 |"]) {
