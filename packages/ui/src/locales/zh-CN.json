@@ -371,7 +371,7 @@
       "modelPlaceholder": "模型ID，与服务商的叫法一致",
       "modelFromList": "来自服务商列表",
       "modelWindow": "上下文窗口",
-      "modelWindowDesc": "模型一次最多能读取多少个 Token。此设备上的服务器不会把这个数字告诉 Plainva——留空表示未知。窗口较小时，Plainva 会随请求附带更少、更短的笔记，并在发出放不下的请求之前先停下，而不是让服务器静默截断。",
+      "modelWindowDesc": "模型一次最多能读取多少个 Token。此设备上的服务器不会把这个数字告诉 Plainva——留空表示未知。窗口较小时，Plainva 会随请求附带更少、更短的笔记，发出的内容绝不会超过窗口能放下的量；放不下的部分，对话会略去，并在回答下方说明。",
       "modelWindowPlaceholder": "Token 数，例如 8192",
       "modelWindowInvalid": "{{min}} 到 {{max}} 之间的整数，或留空。",
       "modelTools": "可调用工具",

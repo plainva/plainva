@@ -417,7 +417,7 @@
       "modelPlaceholder": "Identifiant du modèle, tel que le fournisseur le nomme",
       "modelFromList": "Depuis la liste du fournisseur",
       "modelWindow": "Fenêtre de contexte",
-      "modelWindowDesc": "Le nombre de jetons que le modèle peut lire à la fois. Un serveur sur cet appareil ne l'indique pas à Plainva — vide signifie inconnu. Avec une petite fenêtre, Plainva joint moins de notes, et plus courtes. Il s'arrête avant d'envoyer une requête qui ne tiendrait pas, au lieu de laisser le serveur la couper sans prévenir.",
+      "modelWindowDesc": "Le nombre de jetons que le modèle peut lire à la fois. Un serveur sur cet appareil ne l'indique pas à Plainva — vide signifie inconnu. Avec une petite fenêtre, Plainva joint moins de notes, et plus courtes, et n'envoie jamais plus que ce qui tient ; ce qui ne tient plus, la conversation le laisse de côté et le signale sous la réponse.",
       "modelWindowPlaceholder": "Jetons, par exemple 8192",
       "modelWindowInvalid": "Un nombre entier entre {{min}} et {{max}}, ou vide.",
       "modelTools": "Peut appeler des outils",

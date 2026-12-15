@@ -1,6 +1,6 @@
 # AI Assistant (Beta)
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-15
 
 Plainva can answer questions about your notes with an AI model of your choice. It reads your vault, cites the notes it used, opens notes and views for you and proposes changes — as suggestions on a note, as drafts of something new, or as a plan you confirm. It changes a note itself only where you let it (**Apply directly**). The assistant is **experimental** and switched off until you switch it on, separately on every device.
 
@@ -36,7 +36,7 @@ In the card **Models**, four profiles — **Fast**, **Balanced**, **Strong** and
 
 Under the note “More models: audio for voice notes, and the model of search by meaning.” stand two more slots. **Audio** holds the model that transcribes voice notes; it is never the default for a conversation. **Search model** holds the model search by meaning computes with when you choose **Own provider** under **Search by meaning** — see [Search](Search.md). The profiles and these two slots show only once a provider is there.
 
-**A model on this computer.** A server on your own computer names its models, but not how much one of them can read at once, or whether it can call tools. When you choose such a model for a profile you can say both: **Context window**, in tokens — leave it empty if you do not know — and **Can call tools**. With a small window Plainva sends along fewer and shorter notes, and it stops before a request that would not fit instead of letting the server cut it silently; the notice then says how many tokens the request needs and what you stated. With the tools switched off the model answers from what goes along: without tools, without the internet and without looking anything up. A model on this device is given time: it may stay silent for up to fifteen minutes before its first word, and the conversation counts along while it works.
+**A model on this computer.** A server on your own computer names its models, but not how much one of them can read at once, or whether it can call tools. When you choose such a model for a profile you can say both: **Context window**, in tokens — leave it empty if you do not know — and **Can call tools**. With a small window Plainva sends along fewer and shorter notes, and it never sends more than fits instead of letting the server cut it silently. Where the conversation has already read something, it answers from what fits and says under the answer that it rests on only part of what was read. Where the question alone does not fit, the notice says how many tokens the request needs and what you stated. With the tools switched off the model answers from what goes along: without tools, without the internet and without looking anything up. A model on this device is given time: it may stay silent for up to fifteen minutes before its first word, and the conversation counts along while it works.
 
 ## Fully local
 

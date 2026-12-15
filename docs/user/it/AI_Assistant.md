@@ -1,6 +1,6 @@
 # Assistente IA (Beta)
 
-Ultimo aggiornamento: 2026-12-06
+Ultimo aggiornamento: 2026-12-15
 
 Plainva può rispondere a domande sulle tue note con un modello IA di tua scelta. Legge il tuo vault, cita le note su cui si basa, apre note e viste per te e propone modifiche — come proposte su una nota, come bozze di qualcosa di nuovo o come un piano che confermi tu. Cambia una nota da solo soltanto dove lo consenti (**Applica direttamente**). L'assistente è **sperimentale** ed è disattivato finché non lo attivi, singolarmente su ogni dispositivo.
 
@@ -36,7 +36,7 @@ Quattro profili — **Veloce**, **Bilanciato**, **Potente** e **Locale** — son
 
 Sotto la nota **Altri modelli: audio per le note vocali e il modello della ricerca per significato.** trovi altri due posti. **Audio** contiene il modello che trascrive le note vocali; non è mai quello predefinito per una conversazione. **Modello di ricerca** contiene il modello con cui Plainva calcola la ricerca per significato quando scegli **Provider proprio** in **Ricerca per significato** — vedi [Ricerca](Search.md). I profili e questi due posti compaiono solo quando c'è un provider.
 
-**Un modello su questo computer.** Un server sul tuo computer elenca i suoi modelli per nome, ma non dice quanto ciascuno può leggere in una volta sola né se può chiamare strumenti. Quando scegli un modello del genere per un profilo, puoi indicare entrambe le cose: **Finestra di contesto**, in token — lasciala vuota se non lo sai — e **Può chiamare strumenti**. Con una finestra piccola Plainva invia meno note e più brevi, e si ferma prima di inviare una richiesta che non rientrerebbe nella finestra, invece di lasciare che il server la tronchi senza avvisare; l'avviso indica allora quanti token servono alla richiesta e quanti ne hai indicati. Con gli strumenti disattivati il modello risponde in base a ciò che viene inviato insieme alla richiesta: senza strumenti, senza Internet e senza consultare nulla. A un modello su questo dispositivo viene dato tempo: può restare in silenzio fino a quindici minuti prima della prima parola, e la conversazione mostra il tempo trascorso mentre elabora.
+**Un modello su questo computer.** Un server sul tuo computer elenca i suoi modelli per nome, ma non dice quanto ciascuno può leggere in una volta sola né se può chiamare strumenti. Quando scegli un modello del genere per un profilo, puoi indicare entrambe le cose: **Finestra di contesto**, in token — lasciala vuota se non lo sai — e **Può chiamare strumenti**. Con una finestra piccola Plainva invia meno note e più brevi, e non invia mai più di quanto rientra nella finestra, invece di lasciare che il server tronchi senza avvisare. Se la conversazione ha già letto qualcosa, risponde in base a ciò che rientra e indica sotto la risposta che si basa solo su una parte di ciò che è stato letto. Se già la sola domanda non rientra, l'avviso indica quanti token servono alla richiesta e quanti ne hai indicati. Con gli strumenti disattivati il modello risponde in base a ciò che viene inviato insieme alla richiesta: senza strumenti, senza Internet e senza consultare nulla. A un modello su questo dispositivo viene dato tempo: può restare in silenzio fino a quindici minuti prima della prima parola, e la conversazione mostra il tempo trascorso mentre elabora.
 
 ## Completamente locale
 

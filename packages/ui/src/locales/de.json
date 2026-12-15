@@ -394,7 +394,7 @@
       "modelPlaceholder": "Modell-ID, wie der Anbieter sie nennt",
       "modelFromList": "Aus der Liste des Anbieters",
       "modelWindow": "Kontextfenster",
-      "modelWindowDesc": "Wie viele Token das Modell auf einmal lesen kann. Ein Server auf diesem Gerät sagt es Plainva nicht — leer heißt: unbekannt. Mit einem kleinen Fenster gibt Plainva weniger und kürzere Notizen mit, und es hält vor einer Anfrage an, die nicht hineinpasst, statt dass der Server still abschneidet.",
+      "modelWindowDesc": "Wie viele Token das Modell auf einmal lesen kann. Ein Server auf diesem Gerät sagt es Plainva nicht — leer heißt: unbekannt. Mit einem kleinen Fenster gibt Plainva weniger und kürzere Notizen mit und schickt nie mehr, als hineinpasst; was nicht mehr passt, lässt das Gespräch weg und sagt es unter der Antwort.",
       "modelWindowPlaceholder": "Token, zum Beispiel 8192",
       "modelWindowInvalid": "Eine ganze Zahl zwischen {{min}} und {{max}}, oder leer.",
       "modelTools": "Kann Werkzeuge aufrufen",

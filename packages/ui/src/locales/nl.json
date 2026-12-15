@@ -394,7 +394,7 @@
       "modelPlaceholder": "Model-id, zoals de provider het noemt",
       "modelFromList": "Uit de lijst van de provider",
       "modelWindow": "Contextvenster",
-      "modelWindowDesc": "Hoeveel tokens het model in één keer kan lezen. Een server op dit apparaat meldt dat niet aan Plainva — leeg betekent onbekend. Bij een klein venster stuurt Plainva minder en kortere notities mee, en het stopt vóór een verzoek dat niet zou passen, in plaats van dat de server het stilzwijgend afkapt.",
+      "modelWindowDesc": "Hoeveel tokens het model in één keer kan lezen. Een server op dit apparaat meldt dat niet aan Plainva — leeg betekent onbekend. Bij een klein venster stuurt Plainva minder en kortere notities mee en stuurt het nooit meer dan er past; wat niet meer past, laat het gesprek weg en dat zegt het onder het antwoord.",
       "modelWindowPlaceholder": "Tokens, bijvoorbeeld 8192",
       "modelWindowInvalid": "Een geheel getal tussen {{min}} en {{max}}, of leeg.",
       "modelTools": "Kan hulpmiddelen aanroepen",

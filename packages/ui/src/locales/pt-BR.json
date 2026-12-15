@@ -417,7 +417,7 @@
       "modelPlaceholder": "ID do modelo, como o provedor o chama",
       "modelFromList": "Da lista do provedor",
       "modelWindow": "Janela de contexto",
-      "modelWindowDesc": "Quantos tokens o modelo consegue ler de uma vez. Um servidor neste dispositivo não informa isso ao Plainva — vazio significa desconhecido. Com uma janela pequena, o Plainva envia junto menos notas, e mais curtas. Ele também para antes de uma solicitação que não caberia, em vez de deixar o servidor cortá-la sem avisar.",
+      "modelWindowDesc": "Quantos tokens o modelo consegue ler de uma vez. Um servidor neste dispositivo não informa isso ao Plainva — vazio significa desconhecido. Com uma janela pequena, o Plainva envia junto menos notas, e mais curtas, e nunca envia mais do que cabe; o que não cabe mais, a conversa deixa de fora e avisa abaixo da resposta.",
       "modelWindowPlaceholder": "Tokens, por exemplo 8192",
       "modelWindowInvalid": "Um número inteiro entre {{min}} e {{max}}, ou vazio.",
       "modelTools": "Pode chamar ferramentas",

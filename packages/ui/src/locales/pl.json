@@ -440,7 +440,7 @@
       "modelPlaceholder": "Identyfikator modelu, tak jak nazywa go dostawca",
       "modelFromList": "Z listy dostawcy",
       "modelWindow": "Okno kontekstowe",
-      "modelWindowDesc": "Ile tokenów model może przeczytać naraz. Plainva nie dowiaduje się tego od serwera na tym urządzeniu — puste pole oznacza: nieznane. Przy małym oknie Plainva dołącza mniej notatek, i to krótszych, a przed zapytaniem, które by się nie zmieściło, zatrzymuje się, zamiast pozwolić serwerowi po cichu je ucinać.",
+      "modelWindowDesc": "Ile tokenów model może przeczytać naraz. Plainva nie dowiaduje się tego od serwera na tym urządzeniu — puste pole oznacza: nieznane. Przy małym oknie Plainva dołącza mniej notatek, i to krótszych, i nigdy nie wysyła więcej, niż się zmieści; to, co już się nie mieści, rozmowa pomija i informuje o tym pod odpowiedzią.",
       "modelWindowPlaceholder": "Liczba tokenów, na przykład 8192",
       "modelWindowInvalid": "Liczba całkowita od {{min}} do {{max}} albo puste pole.",
       "modelTools": "Może wywoływać narzędzia",

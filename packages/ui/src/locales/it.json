@@ -417,7 +417,7 @@
       "modelPlaceholder": "ID del modello, come lo chiama il provider",
       "modelFromList": "Dalla lista del provider",
       "modelWindow": "Finestra di contesto",
-      "modelWindowDesc": "Quanti token il modello può leggere in una volta sola. Un server su questo dispositivo non lo dice a Plainva — vuoto significa sconosciuto. Con una finestra piccola Plainva invia meno note e più brevi, e si ferma prima di inviare una richiesta che non rientrerebbe nella finestra, invece di lasciare che il server la tronchi senza avvisare.",
+      "modelWindowDesc": "Quanti token il modello può leggere in una volta sola. Un server su questo dispositivo non lo dice a Plainva — vuoto significa sconosciuto. Con una finestra piccola Plainva invia meno note e più brevi, e non invia mai più di quanto rientra nella finestra; ciò che non rientra più, la conversazione lo tralascia e lo indica sotto la risposta.",
       "modelWindowPlaceholder": "Token, per esempio 8192",
       "modelWindowInvalid": "Un numero intero tra {{min}} e {{max}}, oppure vuoto.",
       "modelTools": "Può chiamare strumenti",

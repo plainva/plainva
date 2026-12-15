@@ -394,7 +394,7 @@
       "modelPlaceholder": "Model ID, as the provider names it",
       "modelFromList": "From the provider's list",
       "modelWindow": "Context window",
-      "modelWindowDesc": "How many tokens the model can read at once. A server on this device does not tell Plainva — empty means unknown. With a small window Plainva sends along fewer and shorter notes, and it stops before a request that would not fit instead of letting the server cut it silently.",
+      "modelWindowDesc": "How many tokens the model can read at once. A server on this device does not tell Plainva — empty means unknown. With a small window Plainva sends along fewer and shorter notes and never sends more than fits; what no longer fits, the conversation leaves out and says so under the answer.",
       "modelWindowPlaceholder": "Tokens, for example 8192",
       "modelWindowInvalid": "A whole number between {{min}} and {{max}}, or empty.",
       "modelTools": "Can call tools",
