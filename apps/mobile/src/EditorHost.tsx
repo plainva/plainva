@@ -42,7 +42,7 @@ import {
   Link as LinkIcon,
 } from "lucide-react";
 import { copyPhoneLineLink } from "./services/noteLinkRoute";
-import { answerEditorPathProbe, noteEmbedPreview, resolveNoteEmbed, registerCommentEditor, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, applySelectionFormat, ANCHOR_JUMP_EVENT, consumePendingAnchorJump, requestAnchorJump, resolveAnchor, type AnchorFrameHint, type AnchorHighlight, baseEmbedText, createInlineBase, folderOf, resolveOpenAction, planPaste, importAttachment, errorText, useStableHandler, applyBlockAction, type BlockAction, type BlockTarget, buildMarkdownTable, buildNoteEmbedCoreExtension, buildWikiTargetSet, embedTargetKindOf, isEditorInteractive, mountFileEmbedCard, Button, Chip, consumePendingSearchJump, consumePendingTemplateCaret, templateInsertInEditor, createEditorSession, cycleHeading, deleteColumn, deleteRow, DockedToolbar, type EditorSession, type EditorSessionDeps, resolveSearchJump, getPlatformServices, ICON, IconButton, insertColumn, jumpToLineTop, selectAndCenter, insertRow, insertWikiLink, markdownToPlainText, openFindPanel, openSlashMenu, parseMarkdownTable, performBlockMove, planTableInsertion, redo, serializeTable, setColumnAlign, setWikiResolver, type TemplateItem, TextInput, toggleInlineMark, toggleLinePrefix, undo, shiftListIndent } from "@plainva/ui";
+import { answerEditorPathProbe, noteEmbedPreview, resolveNoteEmbed, registerCommentEditor, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, applySelectionFormat, ANCHOR_JUMP_EVENT, consumePendingAnchorJump, requestAnchorJump, resolveAnchor, type AnchorFrameHint, type AnchorHighlight, baseEmbedText, createInlineBase, folderOf, resolveOpenAction, planPaste, importAttachment, errorText, useStableHandler, applyBlockAction, type BlockAction, type BlockTarget, buildMarkdownTable, buildNoteEmbedCoreExtension, buildWikiTargetSet, embedTargetKindOf, isEditorInteractive, mountFileEmbedCard, Button, Chip, consumePendingSearchJump, consumePendingTemplateCaret, templateInsertInEditor, createEditorSession, cycleHeading, deleteColumn, deleteRow, DockedToolbar, type EditorSession, type EditorSessionDeps, resolveSearchJump, getPlatformServices, ICON, IconButton, insertColumn, jumpToLineTop, selectAndCenter, insertRow, insertWikiLink, markdownToPlainText, openFindPanel, openSlashMenu, parseMarkdownTable, performBlockMove, planTableInsertion, redo, serializeTable, setColumnAlign, setWikiResolver, type TemplateItem, TextInput, toggleInlineMark, toggleLinePrefix, undo, shiftListIndent, ReadAsTextNotice, type ReadAsTextState } from "@plainva/ui";
 import { Camera, MediaTypeSelection } from "@capacitor/camera";
 import { selectNoteFragment, commentActionController, CommentActionNotStartedError, noteBodyOf, writeParkedSuggestion, clearParkedSuggestion } from "@plainva/core";
 import { buildCommentAnchor, createWorkspaceObjectId, mintAnchorMarkerId, MAX_ANCHOR_QUOTE_BYTES } from "@plainva/core/workspace";
@@ -50,6 +50,8 @@ import { EMBED_ROWS, scopedEmbedRows } from "./services/baseOps";
 import { ColorPickSheet } from "./components/ColorPickSheet";
 import { TableMenuSheet, type TableMenuAction } from "./components/TableMenuSheet";
 import { ReaderSelectionDock } from "./components/ReaderSelectionDock";
+import { usePointerHeld } from "./lib/usePointerHeld";
+import { selectionWordName } from "./lib/selectionWordName";
 import { TemplatePickSheet } from "./components/TemplatePickSheet";
 import {
   editorDiskText,
@@ -110,6 +112,7 @@ export function EditorHost({
   onSuggestionDecline,
   onReaderBlockedChange,
   onFindPanelChange,
+  onReadAsTextChange,
   onVanished,
 }: {
   vault: MobileVault;
@@ -163,6 +166,13 @@ export function EditorHost({
    */
   onFindPanelChange?: (open: boolean) => void;
   /**
+   * The note's notice that part of it is read as text shows (L14,
+   * `ReadAsTextNotice`). It stands at the top of the editor as the find panel
+   * does, so the page gives it a place of its own: the controls floating over
+   * the editor in read mode covered it and took its taps.
+   */
+  onReadAsTextChange?: (shown: boolean) => void;
+  /**
    * The file under this editor is gone — moved or deleted outside Plainva, or
    * by sync, while the note was open (issue 110, E9). The screen looks for it.
    */
@@ -174,6 +184,8 @@ export function EditorHost({
   useEffect(() => answerEditorPathProbe(() => ({ vaultKey: vault.vaultId, path })), [vault.vaultId, path]);
   const containerRef = useRef<HTMLDivElement>(null);
   const sessionRef = useRef<EditorSession | null>(null);
+  // What the editor reads as text (L14, `ReadAsTextNotice`): its own decision, heard at every scan of the note.
+  const [readAsTextState, setReadAsTextState] = useState<ReadAsTextState | null>(null);
   const highlightsRef = useRef<readonly AnchorHighlight[]>([]);
   const editableRef = useRef(editable);
   const onVanishedRef = useRef(onVanished);
@@ -298,19 +310,7 @@ export function EditorHost({
   // Whether a finger or the mouse is down: while a selection is dragged the
   // engine scrolls at the edge of the view on its own, and the note does not
   // scroll on top of it (review of 07.12., F2: twice the engine's speed).
-  const pointerHeldRef = useRef(false);
-  useEffect(() => {
-    const down = () => { pointerHeldRef.current = true; };
-    const up = () => { pointerHeldRef.current = false; };
-    document.addEventListener("pointerdown", down, true);
-    document.addEventListener("pointerup", up, true);
-    document.addEventListener("pointercancel", up, true);
-    return () => {
-      document.removeEventListener("pointerdown", down, true);
-      document.removeEventListener("pointerup", up, true);
-      document.removeEventListener("pointercancel", up, true);
-    };
-  }, []);
+  const pointer = usePointerHeld();
   // A selection never lies under the bar (review of 07.12., H1): when its end
   // would, the note scrolls it above the bar — the room below the last line
   // is kept free for that while the bar stands. Measured before the frame is
@@ -330,19 +330,13 @@ export function EditorHost({
       if (end.bottom > limit && end.top < window.innerHeight) scroller.scrollTop += end.bottom - limit;
     };
     // While the selection is being dragged, once, when it is let go.
-    if (pointerHeldRef.current) {
+    if (pointer.isHeld()) {
       let frame = 0;
-      const released = () => { frame = requestAnimationFrame(keepAbove); };
-      document.addEventListener("pointerup", released, { once: true });
-      document.addEventListener("pointercancel", released, { once: true });
-      return () => {
-        document.removeEventListener("pointerup", released);
-        document.removeEventListener("pointercancel", released);
-        cancelAnimationFrame(frame);
-      };
+      const cancel = pointer.whenReleased(() => { frame = requestAnimationFrame(keepAbove); });
+      return () => { cancel(); cancelAnimationFrame(frame); };
     }
     keepAbove();
-  }, [selectionDockShown, selectionDockHeight, selectionRange, drawnSelection]);
+  }, [selectionDockShown, selectionDockHeight, selectionRange, drawnSelection, pointer]);
   const [bases, setBases] = useState<{ path: string; title: string }[]>([]);
   const [colorPick, setColorPick] = useState(false);
   /**
@@ -518,6 +512,7 @@ export function EditorHost({
         noteSaver.schedule(vault, path, view.state.doc.toString());
         window.dispatchEvent(new CustomEvent("m-editor-document", { detail: { vaultId: vault.vaultId, path, text: view.state.doc.toString() } }));
       },
+      onReadAsText: (found) => setReadAsTextState(found),
       onSuggestionChunks: (count) => {
         window.dispatchEvent(new CustomEvent("m-editor-suggest-chunks", { detail: { vaultId: vault.vaultId, path, count } }));
         schedulePark();
@@ -1538,6 +1533,12 @@ export function EditorHost({
       {conflict && (
         <NoteConflictCard conflict={conflict} path={path} vault={vault} onOpenCopy={() => onOpenNote(conflict.copyPath)} onShowDiff={() => setConflictDiff(true)} />
       )}
+      {/* Part of the note is read as text (L14): said over the note, with a way to its first place. */}
+      <ReadAsTextNotice state={readAsTextState} onShownChange={onReadAsTextChange} onJump={(offset) => {
+        const view = sessionRef.current?.view;
+        if (!view) return;
+        jumpToLineTop(view, view.state.doc.lineAt(Math.min(offset, view.state.doc.length)).number);
+      }} />
       <div
         className={`m-editor${showEditToolbar ? " is-docked" : ""}${selectionDockShown ? " is-selection-docked" : ""}`}
         ref={containerRef}
@@ -1609,7 +1610,7 @@ export function EditorHost({
             type="button"
             className="pv-iconbtn m-selverb"
             data-testid="read-selection-all"
-            aria-label={t("shortcuts.selectAll")}
+            {...selectionWordName(t("shortcuts.selectAll"), t("editor.selectionWordSelectAll"))}
             data-tip={t("shortcuts.selectAll")}
             onClick={() => {
               const view = sessionRef.current?.view;
@@ -1626,7 +1627,7 @@ export function EditorHost({
               type="button"
               className="pv-iconbtn m-selverb"
               data-testid="read-selection-comment"
-              aria-label={t("comments.comment")}
+              {...selectionWordName(t("comments.comment"), t("editor.selectionWordComment"))}
               data-tip={t("comments.comment")}
               onClick={() => {
                 const range = selectionRange;
@@ -1644,7 +1645,7 @@ export function EditorHost({
               type="button"
               className="pv-iconbtn m-selverb"
               data-testid="read-selection-edit"
-              aria-label={t("common.edit")}
+              {...selectionWordName(t("common.edit"), t("editor.selectionWordEdit"))}
               data-tip={t("common.edit")}
               onClick={() => {
                 const range = selectionRange;
@@ -1662,7 +1663,7 @@ export function EditorHost({
               type="button"
               className="pv-iconbtn m-selverb"
               data-testid="read-selection-suggest"
-              aria-label={t("comments.suggestMode")}
+              {...selectionWordName(t("comments.suggestMode"), t("editor.selectionWordSuggest"))}
               data-tip={t("comments.suggestMode")}
               onClick={() => {
                 setSelectionAt(null);

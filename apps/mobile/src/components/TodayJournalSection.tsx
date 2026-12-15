@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { JournalEntry } from "@plainva/core";
-import { AreaBoundary, ICON, JournalDaySection, journalRowActions, loadImageBlob, requestNew, setPendingSearchJump, journalEditDirty, useJournalActions, useJournalDay, useJournalDayKey, type JournalDay, type JournalRowCaps, getPlatformServices } from "@plainva/ui";
+import { AreaBoundary, ICON, journalRowActions, journalStreamRow, type DayStreamRowView, loadImageBlob, requestNew, setPendingSearchJump, journalEditDirty, useJournalActions, useJournalDay, type JournalDay, type JournalRowCaps, getPlatformServices } from "@plainva/ui";
 import { JournalCaptureSheet } from "./JournalCaptureSheet";
 import { RowActionSheet } from "./RowActionSheet";
 import { SwipeRow } from "./SwipeRow";
@@ -12,16 +12,25 @@ import { getMobileSettings } from "../services/mobileSettings";
 import { openLink } from "../services/openLink";
 import { vaultOps, type MobileVault } from "../services/vaultService";
 
+/** What the Today screen gets from its journal: the day's entries and how each one stands in the day stream. */
+export interface TodayJournal {
+  day: JournalDay;
+  /** A journal entry as a line of the stream (plan "Heute als Tagesstrom", T1): swipe, hold and sheet as before. */
+  row: (entry: JournalEntry, spoken: string) => DayStreamRowView;
+  /** Opens the ordinary capture sheet for the shown day. */
+  openCapture: () => void;
+}
+
 /**
- * "Journal" on the Today screen (plan Journal, J5): the entries of the selected
- * day, the way to all days, and a pen that opens the ordinary capture sheet
- * with this day as its target. Rows, swipe, hold and sheet are the journal
- * screen's — one list of actions, one hook that runs them.
+ * The journal of the Today screen (plan Journal, J5; plan "Heute als Tagesstrom", T1): it reads the selected day's
+ * entries and owns what writing them needs — the actions, the question before a changed edit goes, the capture sheet
+ * and the row sheet. Where the entries are DRAWN is the screen's: since the day stream they stand among the
+ * appointments and tasks (`children`), with the journal's own rows, swipe, hold and sheet.
  *
- * The pen replaced an inline one-line input, which was a second way to write an
- * entry, with its own placeholder and no task chip (finding 2026-09-22).
+ * The capture sheet replaced an inline one-line input, which was a second way to write an entry, with its own
+ * placeholder and no task chip (finding 2026-09-22).
  */
-export function TodayJournalSection({ vault, bump, dayKey, onOpenNote, onOpenJournal, onOpenTasks }: {
+export function TodayJournalSection({ vault, bump, dayKey, onOpenNote, onOpenJournal, onOpenTasks, children }: {
   vault: MobileVault;
   bump: number;
   /** The selected day, `YYYY-MM-DD`. */
@@ -30,9 +39,9 @@ export function TodayJournalSection({ vault, bump, dayKey, onOpenNote, onOpenJou
   onOpenJournal: () => void;
   /** The capture sheet's named exit: hands the text to the task capture. */
   onOpenTasks?: () => void;
+  children: (journal: TodayJournal) => ReactNode;
 }) {
   const { t } = useTranslation();
-  const todayKey = useJournalDayKey();
   const ms = getMobileSettings();
   const heading = journalHeading();
   const settings = useMemo(() => ({ folder: ms.dailyFolder, format: ms.dailyFormat, heading }), [ms.dailyFolder, ms.dailyFormat, heading]);
@@ -76,25 +85,31 @@ export function TodayJournalSection({ vault, bump, dayKey, onOpenNote, onOpenJou
 
   return (
     <>
-      <JournalDaySection
-        day={day}
-        todayKey={todayKey}
-        actions={actions}
-        enterSubmits={false}
-        links={links}
-        loadImage={loadImage}
-        onCapture={() => setCapture(date)}
-        onOpenAll={onOpenJournal}
-        onOpenEntry={(target, entry) => { if (rowPress.clicked()) showInNote(target, entry); }}
-        onMenu={(target, entry) => setSheet({ title: sheetTitle(entry), caps: actions.capsOf(target, entry) })}
-        wrapRow={(target, entry, element) => <SwipeRow actions={rowActions(actions.capsOf(target, entry)).filter((a) => a.swipe)}>{element}</SwipeRow>}
-        rowProps={(target, entry) => ({
-          onPointerDown: (e: ReactPointerEvent) => startRowPress(e, () => setSheet({ title: sheetTitle(entry), caps: actions.capsOf(target, entry) })),
-          onPointerUp: rowPress.clear,
-          onPointerLeave: rowPress.clear,
-          onPointerCancel: rowPress.clear,
-        })}
-      />
+      {children({
+        day,
+        openCapture: () => setCapture(date),
+        row: (entry, spoken) => ({
+          ...journalStreamRow({
+            t,
+            day,
+            entry,
+            actions,
+            links,
+            loadImage,
+            spoken,
+            enterSubmits: false,
+            onOpenEntry: (target, e) => { if (rowPress.clicked()) showInNote(target, e); },
+            onMenu: () => setSheet({ title: sheetTitle(entry), caps: actions.capsOf(day, entry) }),
+          }),
+          wrap: (element) => <SwipeRow actions={rowActions(actions.capsOf(day, entry)).filter((a) => a.swipe)}>{element}</SwipeRow>,
+          bodyProps: {
+            onPointerDown: (e: ReactPointerEvent) => startRowPress(e, () => setSheet({ title: sheetTitle(entry), caps: actions.capsOf(day, entry) })),
+            onPointerUp: rowPress.clear,
+            onPointerLeave: rowPress.clear,
+            onPointerCancel: rowPress.clear,
+          },
+        }),
+      })}
       {capture && (
         <AreaBoundary area="sheet:journalCapture" size="dialog" exit={{ label: t("common.close"), onExit: () => setCapture(null) }}>
         <JournalCaptureSheet

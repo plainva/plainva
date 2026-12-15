@@ -184,7 +184,7 @@ function EntrySound({ target, notePath, loadImage }: { target: string; notePath:
   return <AudioEmbed url={url} label={target.split("/").pop() ?? target} compact place={{ notePath, target }} />;
 }
 
-function EntryBody({ entry, notePath, links, loadImage }: { entry: JournalEntry; notePath: string; links?: InlineLinkHandlers; loadImage?: (path: string) => Promise<Blob> }) {
+export function JournalEntryBody({ entry, notePath, links, loadImage }: { entry: JournalEntry; notePath: string; links?: InlineLinkHandlers; loadImage?: (path: string) => Promise<Blob> }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const { prose, images, sounds } = splitMedia(entry.text);
@@ -278,7 +278,7 @@ export function JournalDayList({ days, todayKey, links, loadImage, onToggleTask,
                           </IconButton>
                         </span>
                       )}
-                      <EntryBody entry={entry} notePath={day.path} links={links} loadImage={loadImage} />
+                      <JournalEntryBody entry={entry} notePath={day.path} links={links} loadImage={loadImage} />
                     </>
                   }
                   done={closed}
@@ -388,7 +388,7 @@ export function JournalDayList({ days, todayKey, links, loadImage, onToggleTask,
                             </IconButton>
                           </span>
                         )}
-                        <EntryBody entry={entry} notePath={day.path} links={links} loadImage={loadImage} />
+                        <JournalEntryBody entry={entry} notePath={day.path} links={links} loadImage={loadImage} />
                       </span>
                     }
                     end={

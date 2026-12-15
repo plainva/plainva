@@ -225,7 +225,7 @@ const BUDGET: Record<string, Counts> = {
   "components/mail/ComposeEditor.tsx": {nakedButton:2},
   "components/mail/MailAccountsSection.tsx": {nakedInput:2},
   "components/mail/MailDraftModal.tsx": {nakedInput:1,nakedButton:4,rawSpacing:1},
-  "components/mail/MailView.tsx": {nakedInput:1,nakedButton:13,rawSpacing:1},
+  "components/mail/MailView.tsx": {nakedInput:1,nakedButton:13},
   "components/mail/RulesSettings.tsx": {nakedInput:1},
   "components/mail/VacationSettings.tsx": {nakedInput:2},
   "components/mail/mail.css": {hex:1},

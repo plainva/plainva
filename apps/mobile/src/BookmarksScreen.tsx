@@ -52,7 +52,7 @@ export function BookmarksScreen({
   }, [vault, bump, t]);
 
   const openBase = onOpenBase ?? onOpenNote;
-  const { press, folderPress, basePress, setSheet, rowActionsFor, asSheet, swipeFor, sheetLayer } = useFileRowSheet({
+  const { pressFor, setSheet, rowActionsFor, asSheet, swipeFor, sheetLayer } = useFileRowSheet({
     vault,
     bump,
     onOpenNote,
@@ -104,7 +104,7 @@ export function BookmarksScreen({
           const kind = fileRowKind(path, type === "folder");
           const title = type === "folder" ? path.split("/").pop()! : noteDisplayName(path);
           const target = { path, title };
-          const hold = kind === "folder" ? folderPress : kind === "base" ? basePress : press;
+          const hold = pressFor(kind);
           const state =
             (reorder.dragKey === key ? " is-dragging" : "") +
             (reorder.dropIndex === index && dragIndex !== index ? " is-drop-before" : "") +
@@ -153,7 +153,7 @@ export function BookmarksScreen({
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  if (!missing) setSheet({ ...target, isFolder: kind === "folder", isBase: kind === "base" });
+                  if (!missing) setSheet({ ...target, isFolder: kind === "folder", isBase: kind === "base", isFile: kind === "file" });
                 }}
                 onPointerCancel={hold.clear}
                 onPointerDown={() => { if (!missing) hold.start(target); }}

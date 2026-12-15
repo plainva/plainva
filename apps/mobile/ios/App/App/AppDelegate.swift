@@ -61,18 +61,18 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     /// The app's URL scheme is its bundle id, which the Labs build changes (Info.plist
     /// `PlainvaURLScheme`, docs/engineering/Labs_Channel.md).
     private static let urlScheme = Bundle.main.object(forInfoDictionaryKey: "PlainvaURLScheme") as? String ?? "com.plainva.app"
-    private static let quickActionSymbols = ["new-note": "square.and.pencil", "new-task": "checkmark.circle", "journal": "book", "today": "sun.max"]
+    private static let quickActionSymbols = ["new-note": "square.and.pencil", "new-task": "checkmark.circle", "journal": "book", "today": "calendar"]
     private static let quickActionTitles: [String: [String: String]] = [
-        "en": ["new-note": "New note", "new-task": "New task", "journal": "Journal entry", "today": "Today"],
-        "de": ["new-note": "Neue Notiz", "new-task": "Neue Aufgabe", "journal": "Journal-Eintrag", "today": "Heute"],
-        "es": ["new-note": "Nueva nota", "new-task": "Nueva tarea", "journal": "Entrada de diario", "today": "Hoy"],
-        "fr": ["new-note": "Nouvelle note", "new-task": "Nouvelle tâche", "journal": "Entrée de journal", "today": "Aujourd'hui"],
-        "it": ["new-note": "Nuova nota", "new-task": "Nuova attività", "journal": "Voce di diario", "today": "Oggi"],
-        "ja": ["new-note": "新規ノート", "new-task": "新規タスク", "journal": "ジャーナルに記入", "today": "今日"],
-        "nl": ["new-note": "Nieuwe notitie", "new-task": "Nieuwe taak", "journal": "Journaalitem", "today": "Vandaag"],
-        "pl": ["new-note": "Nowa notatka", "new-task": "Nowe zadanie", "journal": "Wpis do dziennika", "today": "Dzisiaj"],
-        "pt": ["new-note": "Nova nota", "new-task": "Nova tarefa", "journal": "Entrada do diário", "today": "Hoje"],
-        "zh": ["new-note": "新建笔记", "new-task": "新建任务", "journal": "写日志", "today": "今天"],
+        "en": ["new-note": "New note", "new-task": "New task", "journal": "Journal entry", "today": "Daily note"],
+        "de": ["new-note": "Neue Notiz", "new-task": "Neue Aufgabe", "journal": "Journal-Eintrag", "today": "Tagesnotiz"],
+        "es": ["new-note": "Nueva nota", "new-task": "Nueva tarea", "journal": "Entrada de diario", "today": "Nota diaria"],
+        "fr": ["new-note": "Nouvelle note", "new-task": "Nouvelle tâche", "journal": "Entrée de journal", "today": "Note quotidienne"],
+        "it": ["new-note": "Nuova nota", "new-task": "Nuova attività", "journal": "Voce di diario", "today": "Nota giornaliera"],
+        "ja": ["new-note": "新規ノート", "new-task": "新規タスク", "journal": "ジャーナルに記入", "today": "デイリーノート"],
+        "nl": ["new-note": "Nieuwe notitie", "new-task": "Nieuwe taak", "journal": "Journaalitem", "today": "Dagnotitie"],
+        "pl": ["new-note": "Nowa notatka", "new-task": "Nowe zadanie", "journal": "Wpis do dziennika", "today": "Notatka dzienna"],
+        "pt": ["new-note": "Nova nota", "new-task": "Nova tarefa", "journal": "Entrada do diário", "today": "Nota diária"],
+        "zh": ["new-note": "新建笔记", "new-task": "新建任务", "journal": "写日志", "today": "日记"],
     ]
 
     private func installQuickActions(_ application: UIApplication) {

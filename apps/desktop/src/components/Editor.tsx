@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo } from "react";
-import { reportingTo, suggestionRoundEnds, suggestionToSend, type SuggestionToSend, formatDateTime } from "@plainva/ui";
+import { isBaseConfigPath, reportingTo, suggestionRoundEnds, suggestionToSend, type SuggestionToSend, formatDateTime } from "@plainva/ui";
 import { BookOpen, Code, Pencil, ArrowLeft, ArrowRight, MoreVertical, Bookmark, Trash2, FoldHorizontal, UnfoldHorizontal, Copy, History, ClipboardCopy, Link2, FolderOpen, FolderTree, Printer, FileDown, ExternalLink, Database, Mail, Paperclip, FileX, FolderInput, MessageSquare, PenLine } from "lucide-react";
 import { printElement } from "../services/printView";
 import { EditorView } from '@codemirror/view';
@@ -18,7 +18,7 @@ import { Button, buildMarkdownTable, deleteColumn, deleteRow, ICON, insertColumn
 import { MarkdownReader } from "./MarkdownReader";
 import { registerTabDocument, type TransferredDocument } from "../services/tabTransfer";
 import { parkEditorSuggestion, clearEditorSuggestion } from "../services/editorSuggestionPark";
-import { AreaBoundary, askDiscard, readSourceSelection } from "@plainva/ui";
+import { AreaBoundary, askDiscard, ReadAsTextNotice, readSourceSelection, type ReadAsTextState } from "@plainva/ui";
 import { DocumentHeaderRead } from "./DocumentHeaderRead";
 import { NoteDatabaseBar } from "./NoteDatabaseBar";
 import { isVirtualPath } from "./graph/virtualPaths";
@@ -746,6 +746,8 @@ export const Editor: React.FC<{
   }, [vaultPath]);
   // Floating formatting toolbar over a non-empty selection (#5).
   const [selToolbar, setSelToolbar] = useState<SelectionToolbarPosition | null>(null);
+  // What the editor reads as text (L14, `ReadAsTextNotice`): its own decision, heard at every scan of the note.
+  const [readAsTextState, setReadAsTextState] = useState<ReadAsTextState | null>(null);
   // Block handle menu (#7): opened from a block's drag grip.
   const [blockMenu, setBlockMenu] = useState<{ x: number; y: number; from: number } | null>(null);
   // Document icon / header-color pickers (W3), anchored where the user clicked.
@@ -1334,7 +1336,7 @@ export const Editor: React.FC<{
     const adapter = dbCtxAdapter;
     const queryService = dbCtxQuery;
     const fileTreeVersion = dbCtxVersion;
-    if (!activePath || !adapter || !queryService || isVirtualPath(activePath) || activePath.endsWith(".base")) {
+    if (!activePath || !adapter || !queryService || isVirtualPath(activePath) || isBaseConfigPath(activePath)) {
       setDbContext(EMPTY_NOTE_DATABASE_CONTEXT);
       return;
     }
@@ -2758,6 +2760,7 @@ export const Editor: React.FC<{
       handlePaste,
       handleDrop,
       onDocChanged,
+      onReadAsText: setReadAsTextState,
       onSelectionToolbar: setSelToolbar,
       // Selection counts for the status bar (P3.9): only the focused pane that
       // owns the global channel publishes, so split panes (and floating peeks)
@@ -3768,6 +3771,15 @@ export const Editor: React.FC<{
 
       {showTemplateTargets && activePath && (
         <AreaBoundary area="dialog:templateTargets" size="dialog" exit={{ label: t("common.close"), onExit: () => setShowTemplateTargets(false) }}><TemplateTargetsModal templatePath={activePath} onClose={() => setShowTemplateTargets(false)} /></AreaBoundary>
+      )}
+
+      {/* Part of the note is read as text (L14): said over the note in both modes; the button goes to its first place in the editor. */}
+      {!notText && (
+        <ReadAsTextNotice state={isReadMode ? undefined : readAsTextState} content={isReadMode ? content : undefined} onJump={isReadMode ? undefined : (offset) => {
+          const view = sessionRef.current?.view;
+          if (!view) return;
+          jumpToLineTop(view, view.state.doc.lineAt(Math.min(offset, view.state.doc.length)).number, { focus: true });
+        }} />
       )}
 
       {staleSince && (

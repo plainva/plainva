@@ -3,7 +3,7 @@
     <string name="shortcut_new_note">Nouvelle note</string>
     <string name="shortcut_new_task">Nouvelle tâche</string>
     <string name="shortcut_journal">Entrée de journal</string>
-    <string name="shortcut_today">Aujourd\'hui</string>
+    <string name="shortcut_today">Note quotidienne</string>
     <string name="widget_today_label">Aujourd\'hui</string>
     <string name="widget_today_description">Ce qui est prévu aujourd’hui, et un appui pour ajouter.</string>
     <string name="widget_capture_label">Saisie rapide</string>

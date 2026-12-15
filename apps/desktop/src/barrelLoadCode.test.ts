@@ -167,6 +167,7 @@ const KNOWN: Record<string, string> = {
   "packages/core/src/pim/mailColour.ts": "fills its own table of named colours from a string; nothing outside the module",
   "packages/ui/src/mail/net/charsets.ts": "adds aliases to its own table of charsets; nothing outside the module",
   "packages/core/src/inlineParseBudget.ts": "an immediately called function builds its own table of characters (`ROW_CHAR`); nothing outside the module",
+  "packages/core/src/wikiLinkSyntax.ts": "gives its own writer of a wiki link the `peek` the serializer asks for (`writeWikiLink`); nothing outside the module",
   "packages/ui/src/mail/net/mime.ts": "an immediately called function builds its own base64 table (`BASE64_VALUE`); nothing outside the module",
   "packages/ui/src/components/ui/AreaBoundary.tsx":
     "hands the e2e build its crash seam on `window` (`TEST_SEAM`, nothing in a release build); every area imports `AreaBoundary` from it by name, so it runs wherever an area is drawn",

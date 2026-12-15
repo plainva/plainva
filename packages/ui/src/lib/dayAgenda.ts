@@ -35,6 +35,8 @@ export interface AgendaEvent {
   allDay: boolean;
   /** Epoch ms of the start; ignored for all-day entries. */
   startMs: number;
+  /** Epoch ms of the end, where the source has one: the day stream says "until" and knows what still runs. */
+  endMs?: number;
   /** Calendar-local label, e.g. "09:30". Empty for all-day. */
   timeLabel?: string;
   location?: string;

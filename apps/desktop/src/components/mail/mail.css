@@ -209,6 +209,17 @@
   padding: 9px 12px;
   border-bottom: 1px solid var(--border-color-light);
 }
+/* The filter row under the head: its buttons keep the same distance from the
+   head's line as from the list below it. Without the top padding they sat on
+   the line. The phone has no such row: its filters share one line with the
+   mailbox name (`.m-mailbar`). `listHeadGap.spec.ts` measures the distance. */
+.pv-mail-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-2);
+}
 .pv-mail-search {
   flex: 1;
   min-width: 0;
