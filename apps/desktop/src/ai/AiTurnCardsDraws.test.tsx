@@ -312,3 +312,88 @@ describe("the card of the run under way follows what it shows (review ki-gesprae
     expect(q('[data-testid="ai-answer-card"]')!.textContent).toContain("It stands.");
   });
 });
+
+describe("the card of a run that has written nothing yet (review ki-gespraech-p1-nachzug-1, B1)", () => {
+  it("is the card it becomes: a focus in its steps line stays when its first step lands and when the run ends", async () => {
+    let releaseFirst: () => void = () => undefined;
+    let releaseSecond: () => void = () => undefined;
+    const first = new Promise<void>((resolve) => (releaseFirst = resolve));
+    const second = new Promise<void>((resolve) => (releaseSecond = resolve));
+    const { s } = await mcpSession([turn({ calls: [{ id: "r1", name: "read_note", args: { path: "Projects/Offer.md" } }] }), turn({ text: "It stands." })], {
+      hold: (call) => (call === 0 ? first : call === 1 ? second : undefined),
+    });
+    await show(s);
+    let sent: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      sent = s.send("What does the offer say?");
+    });
+    await settle();
+    // Nothing of the run in the transcript yet: the last card is the question, the answer's card stands ahead of it.
+    expect(document.body.querySelectorAll('[data-testid="ai-user-card"]')).toHaveLength(1);
+    const live = s.getState().live!;
+    await setState(s, { live: { ...live, tools: [{ id: "r0", name: "search_notes", state: "running" }] } });
+    const line = document.body.querySelector('[data-testid="ai-steps-line"]') as HTMLElement;
+    line.focus();
+    expect(document.activeElement).toBe(line);
+
+    // The first step lands in the transcript: the card is one of the cards now, and the same element.
+    await act(async () => releaseFirst());
+    await settle();
+    expect(s.getState().live).not.toBeNull();
+    expect(s.getState().active!.conversation.turns.length).toBeGreaterThan(1);
+    expect(line.isConnected).toBe(true);
+    expect(document.activeElement).toBe(line);
+
+    // The run ends: still the same element.
+    await act(async () => {
+      releaseSecond();
+      await sent;
+    });
+    await settle();
+    expect(s.getState().live).toBeNull();
+    expect(document.body.querySelector('[data-testid="ai-answer-card"]')!.textContent).toContain("It stands.");
+    expect(line.isConnected).toBe(true);
+    expect(document.activeElement).toBe(line);
+  });
+});
+
+describe("a held card after midnight (review ki-gespraech-p1-nachzug-1, B2)", () => {
+  // Both nights the clock is put back or forward in Berlin: the day still turns at midnight, once.
+  for (const [night, before] of [
+    ["the night the clocks go back", "2026-10-24T23:58:00+02:00"],
+    ["the night the clocks go forward", "2026-03-28T23:58:00+01:00"],
+  ] as const) {
+    it(`says the day once its day is over, drawing each card exactly once (${night})`, async () => {
+      const zone = process.env.TZ;
+      process.env.TZ = "Europe/Berlin";
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.setSystemTime(new Date(before));
+      try {
+        const { s, clock } = await mcpSession([turn({ text: "It stands." })]);
+        clock.at = Date.parse(before);
+        await show(s);
+        await act(async () => void (await s.send("What does the offer say?")));
+        await settle();
+        const time = (id: string) => document.body.querySelector(`[data-testid="${id}"] time`)!.textContent;
+        expect(time("ai-answer-card")).toBe("23:58");
+        expect(time("ai-user-card")).toBe("23:58");
+        draws.user = 0;
+        draws.answer = 0;
+        await act(async () => void vi.advanceTimersByTime(3 * 60_000));
+        await settle();
+        // Past midnight the time says its day too, and each card was drawn for it once.
+        expect(time("ai-answer-card")).not.toBe("23:58");
+        expect(time("ai-answer-card")).toContain("23:58");
+        expect(time("ai-user-card")).not.toBe("23:58");
+        expect(draws).toMatchObject({ user: 1, answer: 1 });
+        // On through the hour the clock moves: no other day, no other drawing.
+        await act(async () => void vi.advanceTimersByTime(4 * 3_600_000));
+        await settle();
+        expect(draws).toMatchObject({ user: 1, answer: 1 });
+      } finally {
+        vi.useRealTimers();
+        process.env.TZ = zone;
+      }
+    });
+  }
+});

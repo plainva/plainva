@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunMeta } from "@plainva/core/ai";
-import { answerSources, conversationGrounding, givenNotes, keepUnchanged, parseAnswer, runIndexIn, SOURCES_SHOWN, stepsLineParts, stepsSummary, transcriptOf, turnCards, type TranscriptItem } from "@plainva/ui/ai";
+import { answerSources, conversationGrounding, givenNotes, keepUnchanged, nextAnswerKey, parseAnswer, runIndexIn, SOURCES_SHOWN, stepsLineParts, stepsSummary, transcriptOf, turnCards, type TranscriptItem } from "@plainva/ui/ai";
 
 /** The pure rules behind the cards of the conversation (plan KI-Gespräch, package 1). */
 
@@ -37,6 +37,21 @@ describe("turnCards", () => {
     const answers = turnCards(items).filter((card) => card.kind === "answer");
     expect(answers).toHaveLength(2);
     expect(answers.map((card) => (card.kind === "answer" ? card.runKey : null))).toEqual(["r0", "r1"]);
+  });
+
+  it("names each answer card after the message it answers, so a run under way has its key before it writes (B1)", () => {
+    const user: TranscriptItem = { kind: "user", key: "u0", text: "Q", context: [] };
+    // Before the run wrote anything: the card ahead of it is the first answer to u0.
+    expect(nextAnswerKey(turnCards([user]))).toBe("cu0");
+    const failed = turnCards([user, { kind: "run", key: "r0", run: run(0, { stop: "failed" }) }]);
+    expect(failed.map((card) => card.key)).toEqual(["u0", "cu0"]);
+    // Sent again after it failed: the second answer to u0, known before it writes, and the key its card then has.
+    expect(nextAnswerKey(failed)).toBe("cu0-1");
+    const again = turnCards([user, { kind: "run", key: "r0", run: run(0, { stop: "failed" }) }, { kind: "steps", key: "s1", steps: [{ id: "c1", name: "read_note", state: "open" }] }]);
+    expect(again.map((card) => card.key)).toEqual(["u0", "cu0", "cu0-1"]);
+    // The next message starts the count again.
+    const next = turnCards([user, { kind: "run", key: "r0", run: run(0) }, { kind: "user", key: "u2", text: "And?", context: [] }]);
+    expect(nextAnswerKey(next)).toBe("cu2");
   });
 
   it("leaves the card of a run under way open: no run yet", () => {

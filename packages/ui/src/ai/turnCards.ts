@@ -28,12 +28,34 @@ export interface AnswerCard {
   at: string | null;
 }
 
+/**
+ * The key of an answer card: named after the message it answers, and how many answers to it came before (a run sent
+ * again after a failed one is the second). So the card of a run under way has its key before the run wrote anything,
+ * and stays the same element when its first words or steps arrive (review ki-gespraech-p1-nachzug-1, B1).
+ */
+const answerKey = (asked: string, since: number) => (since === 0 ? `c${asked}` : `c${asked}-${since}`);
+
+/** The key the next answer card will have: that of a run under way that has not written anything yet (B1). */
+export function nextAnswerKey(cards: readonly TurnCard[]): string {
+  let since = 0;
+  for (let index = cards.length - 1; index >= 0; index--) {
+    const card = cards[index]!;
+    if (card.kind === "user") return answerKey(card.key, since);
+    since++;
+  }
+  // Without a message to answer, the key is the first item's, unknown before it comes.
+  return "clive";
+}
+
 export function turnCards(items: readonly TranscriptItem[]): TurnCard[] {
   const cards: TurnCard[] = [];
   let open: AnswerCard | null = null;
+  let asked: string | null = null;
+  let since = 0;
   const card = (key: string): AnswerCard => {
     if (!open) {
-      open = { kind: "answer", key: `c${key}`, steps: [], answers: [], run: null, runKey: null, at: null };
+      open = { kind: "answer", key: asked === null ? `c${key}` : answerKey(asked, since), steps: [], answers: [], run: null, runKey: null, at: null };
+      since++;
       cards.push(open);
     }
     return open;
@@ -41,6 +63,8 @@ export function turnCards(items: readonly TranscriptItem[]): TurnCard[] {
   for (const item of items) {
     if (item.kind === "user") {
       open = null;
+      asked = item.key;
+      since = 0;
       cards.push({ kind: "user", key: item.key, item });
     } else if (item.kind === "steps") {
       const into = card(item.key);

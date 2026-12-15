@@ -36,7 +36,8 @@ import { externalFailureText, externalOverviewLines, externalPrompts, externalTo
 import type { McpPromptReview } from "./mcpSession";
 import { scriptToolLabel } from "./scriptsWorkshop";
 import { runAnswered, runIndexIn, transcriptOf, type TranscriptItem } from "./transcript";
-import { answerSources, keepUnchanged, SOURCES_SHOWN, stepsLineParts, stepsSummary, turnCards, type AnswerCard, type TranscriptStep, type TurnCard } from "./turnCards";
+import { useTodayKey } from "../hooks/useTodayKey";
+import { answerSources, keepUnchanged, nextAnswerKey, SOURCES_SHOWN, stepsLineParts, stepsSummary, turnCards, type AnswerCard, type TranscriptStep, type TurnCard } from "./turnCards";
 import { cacheShareText } from "./usageLines";
 import { useAiSession, useAiState } from "./useAiSession";
 
@@ -406,6 +407,15 @@ export function AiConversation(props: AiConversationProps) {
   const cards = useMemo(() => keepUnchanged(freshCards, drawnCards), [freshCards, drawnCards]);
   // The cards drawn now are what the next drawing compares with; the same list again changes nothing.
   if (cards !== drawnCards) setDrawnCards(cards);
+  // The run under way before it wrote anything of its own: its card stands at once, under the key and in the place of
+  // the card it becomes, so it stays one element when its first words come (review ki-gespraech-p1-nachzug-1, B1).
+  const lastCard = cards.length ? cards[cards.length - 1]! : null;
+  const ahead = Boolean(state?.live) && (lastCard === null || lastCard.kind === "user" || lastCard.run !== null);
+  const aheadKey = ahead ? nextAnswerKey(cards) : null;
+  // Today on the calendar, from the one store every view shares (one timer, re-checked when the window comes back): a
+  // held card that says "10:42" says the day as well once its day is over (review ki-gespraech-p1-nachzug-1, B2).
+  const today = useTodayKey();
+  const aheadCard = useMemo<AnswerCard | null>(() => (aheadKey === null ? null : { kind: "answer", key: aheadKey, steps: [], answers: [], run: null, runKey: null, at: null }), [aheadKey]);
   // The conversation's last run: in its "More" stands the way to learn from the whole of it (plan P6-2, mockup M7).
   const lastRunKey = useMemo(() => {
     for (let index = items.length - 1; index >= 0; index--) if (items[index]!.kind === "run") return items[index]!.key;
@@ -1016,6 +1026,8 @@ export function AiConversation(props: AiConversationProps) {
       // A card without its run's record names the profile chosen now (review ki-chat-1-turn-2, F2).
       card.run ? null : `${choice.providerId}\u0000${choice.model}`,
       capturing !== null,
+      // Its time says the day once the day is over (B2).
+      today,
       // While a run goes, what a run laid down waits and the menu's "Learn" is closed: read only where the card has them.
       card.run?.writes || (runKey !== null && runMenu === runKey) ? running : null,
       canCapture,
@@ -1234,8 +1246,8 @@ export function AiConversation(props: AiConversationProps) {
             {active.replayOf.changed > 0 ? ` ${t("ai.replay.headChanged", { count: active.replayOf.changed })}` : ""}
           </Banner>
         )}
-        {cards.map((card, n) => {
-          if (card.kind === "user") return <StableCard key={card.key} deps={[card.item, t, i18n.language]} draw={() => userCard(card.item)} />;
+        {[...cards.map((card, n) => {
+          if (card.kind === "user") return <StableCard key={card.key} deps={[card.item, t, i18n.language, today]} draw={() => userCard(card.item)} />;
           // The card of the run under way changes with each word: drawn as it comes, never held. It is a StableCard
           // too, so the card stays the same element when its run ends and a focus in it stays (review
           // ki-chat-1-turn-2, F3); the run under way and the questions that stand for its steps are in its deps, so each
@@ -1245,9 +1257,9 @@ export function AiConversation(props: AiConversationProps) {
           // says what became of it. One that answered with nothing keeps its card — nothing else would say it ran.
           if (card.run && card.run.stop !== "answered" && card.answers.length === 0 && card.steps.length === 0) return null;
           return <StableCard key={card.key} deps={answerDeps(card)} draw={() => answerCard(card, false)} />;
-        })}
-        {/* The run under way before it wrote anything of its own: its card stands at once. */}
-        {live && (cards.length === 0 || cards[cards.length - 1]!.kind === "user" || (cards[cards.length - 1] as AnswerCard).run !== null) && answerCard(null, true)}
+        }),
+        // The run under way before it wrote anything of its own: in the same list as the cards, so React keeps it (B1).
+        live && aheadCard ? <StableCard key={aheadCard.key} deps={[live, effect, question, ...answerDeps(aheadCard)]} draw={() => answerCard(aheadCard, true)} /> : null]}
         {/* A mail too long to check which of its words the reader shows was not read (B7, decision (a)): said here, where the question was asked. */}
         {!live && mailTooLongSinceAsked(active) && (
           <p className="pv-ai-overview-hint" role="status" data-testid="ai-mail-too-long">
