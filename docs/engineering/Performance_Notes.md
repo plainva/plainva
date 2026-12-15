@@ -1127,6 +1127,10 @@ release, unless no budget input differs since the last green daily run (a notice
 hand (`workflow_dispatch`). On a branch or a pull request it does not run by itself: a push there
 that changes a budget input runs the absolute checks, and the notice says the comparison runs with
 the landing or by hand. Landings do not wait for it; a red verdict on main belongs to that landing.
+There the phone's absolute checks run on Node 22 only, the version its calibration was measured on
+(`checkMatrix` in `note-budget-inputs.mjs`; the job "Note budget inputs changed" says so): on Node 24
+they run on main with the landing, on both versions, and daily. A form that would fail its absolute
+check on Node 24 alone is therefore found on main, not on its branch.
 
 How long it takes: the phone's forms run in twelve groups on Node 22 and on Node 24, `tablecols20`
 in a group of its own; each group has 180 minutes, its measuring step 170, so that what it wrote form
@@ -1280,6 +1284,20 @@ faster runner (run 48759906138) and passed all thirty reads of the ten checks re
 check no longer sees there: a reader that needs up to some 7 % more memory at such a form (1.13 over
 1.05), as at every form whose limit was searched; a calibration measures it. A search for their exact limits under 512 MB is out of reach: one
 paragraph of 100 000 lines takes micromark minutes a parse (below, *Named limits*).
+
+The safe side of every form, in both shells, is read in three runs, each a process of its own; where
+one fails, in six more, and the form is red where a failure comes again (`safeRuns`). One failure
+alone in nine is named in the form's line and fails nothing. Until 2026-12-15 one failed run of three
+was red, and V8, which collects when its threads come to it, failed forms far from their edge: `code`
+on the phone under Node 24 failed one of three runs at 68 359 units on main (run 49499804126), where
+its tree reader read 78 694 in six of six runs and 82 000 in none (locally, Node 24.17), and
+`entities` (phone) and `sentences` (desktop) under Node 22 alike: three form checks
+read since 2026-12-09 (of some 750); the reads at three and ten times, the ratio and the scan never failed there.
+A form at its edge, one run in three failing, is still red in two checks of three (one in three
+passes, against three in ten before). The comparison's flags (`measureFlags`: one thread, a fixed
+young generation, a seed) would make the runs the same every time, but they move the edge itself:
+under them `entities` and `densetables` failed at their margin under every seed, and `tasks` and
+`footdefs` under one, where without them they pass.
 
 **Definitions and references (2026-11-26).** micromark keeps about forty events of a definition
 until the end of the parse (10 000 link definitions, 0.18 MB of note, held 99 MB), where a line of

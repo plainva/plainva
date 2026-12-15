@@ -574,6 +574,30 @@ function mainSides(): Sides {
  * calibration had measured, which can lie at the edge of the heap, where V8 varies from run to run — `sentences` on
  * the desktop under Node 22 failed one of three runs on a faster runner (run 48759906138) and passed in thirty others.
  */
+/** The safe side's first runs, and the runs more where one of them fails (`safeRuns`). */
+export const SAFE_RUNS = 3;
+export const SAFE_MORE = 6;
+
+/**
+ * The safe side's verdict (`--check`, the note at its threshold times its margin with the budget off, each run a
+ * process of its own): `run` reads it once. Three runs; where one fails, six more: a failure that comes again is red
+ * (the form lies within V8's spread of its edge), one alone in nine is named and fails nothing. Until 2026-12-15 one
+ * failed run of three was red, and V8, which collects when its threads come to it, failed a form far from its edge:
+ * `code` on the phone, Node 24, 1 of 3 at 68 359 where its tree reader read to 78 694 in every run (main, run
+ * 49499804126); `entities` (phone, Node 22) and `sentences` (desktop, Node 22) alike, 3 form checks since
+ * 2026-12-09 (of some 750). Under the comparison's flags (`measureFlags`) the runs would be the same every time, but
+ * they move the edge itself: four forms of the phone, at their margin in every run without them, failed under them.
+ */
+export function safeRuns(run: () => { ok: boolean; why: string }, first = SAFE_RUNS, more = SAFE_MORE): { ok: boolean; why: string; runs: number; failed: number } {
+  const runs = Array.from({ length: first }, run);
+  if (runs.filter((r) => !r.ok).length === 1) runs.push(...Array.from({ length: more }, run));
+  const failed = runs.filter((r) => !r.ok);
+  if (failed.length === 0) return { ok: true, why: "", runs: runs.length, failed: 0 };
+  const why = `${failed.length} of ${runs.length} runs ${failed[0].why}`;
+  if (failed.length === runs.length) return { ok: false, why: failed[0].why, runs: runs.length, failed: failed.length };
+  return { ok: failed.length <= 1, why: failed.length === 1 ? `${why}, not again: named` : `${why}, the form varies`, runs: runs.length, failed: failed.length };
+}
+
 export function safeSide({ n, main, ratio, lowerBound }: { n: number; main: number; ratio: number; lowerBound?: boolean }): { margin: number; inRatio: boolean; anew: boolean } {
   const now = main / Math.max(1, n);
   if (!lowerBound) return { margin: 1.05, inRatio: now >= 1 && now <= ratio * 1.05, anew: false };
@@ -632,7 +656,8 @@ function check(args: string[]): boolean {
   for (const [form, { main, ratio, lowerBound }] of forms) {
     const n = readAsItIs(form);
     // The safe side, stable rather than close: the note at its threshold times 1.05, read formatted with the note's
-    // budget off (the branch's readers, not `main`'s), passes in three runs of three, each a process of its own; at
+    // budget off (the branch's readers, not `main`'s), passes in three runs, each a process of its own, and a failure
+    // does not come again in six more (`safeRuns`); at
     // its calibrated ratio only where the calibration does not cover the threshold (`safeSide`).
     const { margin, inRatio, anew } = safeSide({ n, main, ratio, lowerBound });
     // How long each part took, in seconds, at the end of the form's line: what a group's time is spent on.
@@ -642,9 +667,7 @@ function check(args: string[]): boolean {
       took.push(`${part} ${Math.round((performance.now() - since) / 1000)}`);
       since = performance.now();
     };
-    const runs = [0, 1, 2].map(() => passes(form, Math.ceil(n * margin), false));
-    const passed = runs.filter((run) => run.ok).length;
-    const at1 = { ok: passed === 3, why: passed === 0 ? runs[0].why : `${3 - passed} of 3 runs ${runs.find((run) => !run.ok)?.why}, the form varies` };
+    const at1 = safeRuns(() => passes(form, Math.ceil(n * margin), false));
     lap("safe");
     // No more need than `main` beyond what the comparison resolves: each reader of the app reads the note at its
     // threshold under no more heap than the same reader of `main`'s core and `NOISE_MB` — both bundled without tsx, on
@@ -696,7 +719,7 @@ function check(args: string[]): boolean {
     all &&= ok;
     console.log(
       `         ${form.padEnd(11)} formatted up to ${String(n).padStart(7)}   main ${String(main).padStart(7)}   ratio ${now.toFixed(2)} (calibrated ${ratio.toFixed(2)})${inRatio ? "" : " FAIL"}` +
-        `   at it x ${margin}${anew ? " (over the calibration's threshold: its bound read anew)" : ""}, budget off ${at1.ok ? "pass 3/3" : `FAIL (${at1.why})`}   at it ${more.length ? `FAIL (${more.join(", ")})` : !compare ? "(not compared)" : heapMb <= HEAP_MB ? `no more than main and ${NOISE_MB} MB (MB app/main: ${needs.join("; ")})` : "(need not measured)"}` +
+        `   at it x ${margin}${anew ? " (over the calibration's threshold: its bound read anew)" : ""}, budget off ${at1.ok ? (at1.failed ? `pass (${at1.why})` : "pass 3/3") : `FAIL (${at1.why})`}   at it ${more.length ? `FAIL (${more.join(", ")})` : !compare ? "(not compared)" : heapMb <= HEAP_MB ? `no more than main and ${NOISE_MB} MB (MB app/main: ${needs.join("; ")})` : "(need not measured)"}` +
         `   at 3 x ${over.ok ? "pass" : `${over.late ? "TIME" : "FAIL"} (${over.why})`}   at 10 x ${far.ok ? "pass" : `${far.late ? "TIME" : "FAIL"} (${far.why})`}` +
         `   scan ${Math.round(scan.a)} / ${Math.round(scan.b)} ms${scan.runs > 3 ? ` (fastest of ${scan.runs})` : ""}${scanOk ? "" : " FAIL"}   took s: ${took.join(", ")}`,
     );

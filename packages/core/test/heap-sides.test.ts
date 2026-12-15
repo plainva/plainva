@@ -353,3 +353,42 @@ describe("the seeds (`seedsOf`, HEAP_SEEDS by hand)", () => {
     for (const bad of ["0", "16", "2.5", "nine"]) expect(() => seedsOf(bad)).toThrow(/HEAP_SEEDS: .* is not a number of seeds from 1 to 15/);
   });
 });
+
+describe("the safe side's runs (`safeRuns`, note-budget.ts --check)", () => {
+  // The outcomes in order, one per run read; what is not given passes.
+  const runs = (...outcomes: boolean[]) => {
+    let i = 0;
+    return () => {
+      const ok = outcomes[i++] ?? true;
+      return { ok, why: ok ? "" : "tree: out of memory" };
+    };
+  };
+
+  it("takes one failed run of three, not again in six more, for no finding, and names it", async () => {
+    expect.hasAssertions();
+    const { safeRuns } = await import("../scripts/perf/note-budget.ts");
+    expect(safeRuns(runs(true, false, true))).toEqual({ ok: true, why: "1 of 9 runs tree: out of memory, not again: named", runs: 9, failed: 1 });
+    expect(safeRuns(runs())).toEqual({ ok: true, why: "", runs: 3, failed: 0 });
+  });
+
+  it("is red where a failure comes again, in the first three or the six more, and where every run fails", async () => {
+    expect.hasAssertions();
+    const { safeRuns } = await import("../scripts/perf/note-budget.ts");
+    expect(safeRuns(runs(false, true, true, true, true, true, true, true, false))).toMatchObject({ ok: false, runs: 9, failed: 2, why: "2 of 9 runs tree: out of memory, the form varies" });
+    expect(safeRuns(runs(false, false, true))).toMatchObject({ ok: false, runs: 3, failed: 2 });
+    expect(safeRuns(runs(false, false, false))).toEqual({ ok: false, why: "tree: out of memory", runs: 3, failed: 3 });
+  });
+
+  it("finds a form at its edge as before more often than not: a reader that fails one run in three is red in most checks", async () => {
+    expect.hasAssertions();
+    const { safeRuns } = await import("../scripts/perf/note-budget.ts");
+    // Every sequence of nine runs with one failure in three, weighed by its chance: the share of checks that are red.
+    let red = 0;
+    for (let mask = 0; mask < 1 << 9; mask++) {
+      const outcomes = Array.from({ length: 9 }, (_, i) => (mask & (1 << i)) === 0);
+      const fails = outcomes.filter((ok) => !ok).length;
+      if (!safeRuns(runs(...outcomes)).ok) red += (1 / 3) ** fails * (2 / 3) ** (9 - fails);
+    }
+    expect(red).toBeGreaterThan(0.6);
+  });
+});
