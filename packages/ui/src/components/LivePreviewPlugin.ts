@@ -553,33 +553,24 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
       // drawn, the field had the focus and could not be seen, and typing went
       // on there unseen (review of 15.12., round 3, F5, measured in both shells
       // and engines): it is brought into view, as little as it takes.
-      // Through the editor's own scrolling: a scroll of the field alone is
-      // undone by the editor's next measure (seen at 15 lines in all four).
-      view.dispatch({ effects: EditorView.scrollIntoView(state.doc.line(lines!.row + 1).from, { y: "nearest", yMargin: 24 }) });
-      // A table is one block to the editor: its scrolling brings the block
-      // near, not the row in it, and in a long table the row can stay out of
-      // view (round 4, F3: row 30 of 60, both shells and engines). The field
-      // itself is then brought into view in the editor's own measure cycle —
-      // and checked again a frame later, up to three times, because the
-      // editor keeps its scroll anchor after its own measure and can carry
-      // the field out again (measured: one pass in the same or the next cycle
-      // was undone in both).
+      // The field itself, not its line: the editor scrolls a table as one
+      // block, and in a long table the row stayed out of view (round 4, F3:
+      // row 30 of 60, all four). In the editor's measure cycle one frame after
+      // the change, once the editor has laid it out and kept its scroll
+      // anchor: a scroll of the field before that was undone (round 3 at 15
+      // lines; round 5 in the same and in the next measure cycle, all four).
       const input = opened.input;
-      let passes = 0;
-      const intoView = {
+      requestAnimationFrame(() => view.requestMeasure({
         key: "tableCellCarryIntoView",
         read: () => ({ field: input.getBoundingClientRect(), scroller: view.scrollDOM.getBoundingClientRect() }),
-        write: ({ field, scroller }: { field: DOMRect; scroller: DOMRect }) => {
+        write: ({ field, scroller }) => {
           if (!input.isConnected || input.ownerDocument.activeElement !== input) return;
           const top = Math.max(scroller.top, 0) + 24;
           const bottom = Math.min(scroller.bottom, window.innerHeight) - 24;
-          if (field.top >= top && field.bottom <= bottom) return;
           if (field.top < top) view.scrollDOM.scrollTop -= top - field.top;
-          else view.scrollDOM.scrollTop += Math.min(field.bottom - bottom, field.top - top);
-          if (++passes < 3) requestAnimationFrame(() => view.requestMeasure(intoView));
+          else if (field.bottom > bottom) view.scrollDOM.scrollTop += Math.min(field.bottom - bottom, field.top - top);
         },
-      };
-      requestAnimationFrame(() => view.requestMeasure(intoView));
+      }));
       tellCarryOver(typed && changedElsewhere ? "reopened-changed-elsewhere" : "reopened", carried.text);
       return;
     }
