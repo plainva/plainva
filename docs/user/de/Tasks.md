@@ -1,6 +1,6 @@
 # Aufgaben
 
-Stand: 2026-12-08
+Stand: 2026-12-10
 
 Die Aufgabenansicht sammelt jede Checkbox Deines Vaults an einem Ort: alle `- [ ]`- und `- [x]`-Listeneinträge über alle Notizen hinweg, gruppiert nach der Notiz, in der sie stehen. Sie ist die „Was habe ich noch zu tun?"-Ansicht über reines Markdown — kein Plugin, keine Sonderdatei.
 
@@ -269,6 +269,6 @@ Das Kästchen im Widget **Heute** nimmt einen Auftrag auf: der Haken erscheint s
 
 Beides ist an, bis Du es abschaltest: **Unteraufgaben** und **Stichpunkte** stehen bei den anderen Filtern (am Desktop als Häkchen, am Telefon als Chips) und werden mit ihnen gemerkt.
 
-**Heute erledigt.** Unter **Heute** sammelt eine zugeklappte Zeile **Erledigt (n)**, was heute abgehakt wurde — ein Kästchen nach seinem Erledigt-Datum `✅` (das Plainva bei jedem Haken schreibt), ein Eintrag der Aufgaben-Datenbank nach dem Tag, an dem seine Notiz zuletzt geändert wurde, denn eine Datenbank hat kein eigenes Erledigt-Datum. Ein abgehaktes Kästchen ohne Datum zählt nicht mit: Nichts sagt, wann es erledigt wurde. Die Zeile ist zu, bis Du sie öffnest; das Gerät merkt sich Deine Wahl. Der Bildschirm **Heute** am Telefon zeigt dieselbe Zeile unter **Ohne Uhrzeit**.
+**Heute erledigt.** Unter **Heute** sammelt eine zugeklappte Zeile **Erledigt (n)**, was heute abgehakt wurde — ein Kästchen nach seinem Erledigt-Datum `✅` (das Plainva bei jedem Haken schreibt), ein Eintrag der Aufgaben-Datenbank nach dem Tag, an dem seine Notiz zuletzt geändert wurde, denn eine Datenbank hat kein eigenes Erledigt-Datum. Ein abgehaktes Kästchen ohne Datum zählt nicht mit: Nichts sagt, wann es erledigt wurde. Die Zeile ist zu, bis Du sie öffnest; das Gerät merkt sich Deine Wahl. Der Bildschirm **Heute** zeigt Erledigtes nicht: Eine dort abgehakte Aufgabe verlässt die Liste **Ohne Uhrzeit** und steht dann in dieser Zeile.
 
 **Das Kästchen am Telefon.** Im Editor, im Lesemodus, im Bereich Aufgaben und unter **Heute** zeichnet das Telefon jedes Aufgaben-Kästchen gleich: groß und abgerundet, mit Haken gefüllt, wenn erledigt, halb gefüllt bei **In Arbeit**, durchgestrichen bei **Abgebrochen**. Der Desktop behält seine kleineren Kästchen, gemacht für die Maus.

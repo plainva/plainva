@@ -4,6 +4,9 @@ import { extractFrontmatter } from "./metadata-extractor.js";
 import { PLAINVA_NAMESPACE_KEY } from "./metadata.js";
 import { findInlineTags } from "./tagRule.js";
 import { wikiLinkInner, wikiLinkParts } from "./wikiLink.js";
+import { inBoundedRanges as inRanges, readAsTextParts, type BoundedRange } from "./inlineParseBudget.js";
+import { definitionReachOf, forEachReadPiece } from "./markdown-parser.js";
+import { fixedTag, type DefinitionReach } from "./definitionReach.js";
 
 export type TagOccurrence = {
   name: string;
@@ -25,7 +28,15 @@ export type ExtractedData = {
   links: LinkOccurrence[];
 };
 
-export function extractLinksAndTags(ast: MarkdownAst): ExtractedData {
+/**
+ * The tags and links of a note's tree. With the note's `text`, also those of
+ * the blocks the note's budget reads as text, which the tree holds as one
+ * paragraph of their characters (L14): read from their pieces by the parser
+ * itself (`forEachReadPiece`), as a rename reads them (`readNoteLinks`), so
+ * that the index lists what a rename rewrites. What the budget leaves unread
+ * (`readAsTextParts`) gives nothing; the note's notice says so.
+ */
+export function extractLinksAndTags(ast: MarkdownAst, text?: string): ExtractedData {
   const result: ExtractedData = {
     tags: [],
     links: [],
@@ -43,11 +54,31 @@ export function extractLinksAndTags(ast: MarkdownAst): ExtractedData {
   // wiki link is a node of its own (`wikiLinkSyntax.ts`): what stands between
   // its brackets is read as it is written, whatever Markdown would read into
   // it — `[[_private_]]` names the file "_private_" (finding 2026-10-11).
-  const walk = (node: any): void => {
+  // With the note: the blocks read as text, whose characters the tree holds as text — their facts come from their pieces.
+  const parts = text !== undefined ? readAsTextParts(text) : null;
+  const blocks = parts ? parts.ranges.filter((range) => range.block) : [];
+  // Where a definition the parse did not see may change what brackets are (`definitionReach.ts`): no link there, and
+  // no tag from a paragraph that asks the parser for a label. Set for the tree being walked.
+  let reach: DefinitionReach | null = definitionReachOf(ast);
+  /** Where each link pushed from a piece stands, for the order of the text. */
+  let placed: number[] | null = null;
+  // `untagged`: the walk is inside a paragraph, heading or cell that asks the parser for a label — only fixed tags from
+  // the text below it (`fixedTag`); none from a text node without a place (one a plugin made, as the autolink literals
+  // split the text).
+  const walk = (node: any, inPiece = false, untagged: { from: number; to: number } | null = null): void => {
+    if (!inPiece && blocks.length > 0 && node.type !== "root" && inRanges(blocks, node.position?.start?.offset)) return;
+    const at = node.position?.start?.offset;
+    if (reach && (node.type === "wikiLink" || node.type === "link") && inRanges(reach.open, at)) return;
+    if (reach && !untagged && (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") && inRanges(reach.untagged, at)) untagged = { from: at, to: node.position?.end?.offset ?? at };
+    if (placed && (node.type === "wikiLink" || node.type === "link")) placed.push(at ?? 0);
     if (node.type === "text") {
       // Inline tags: the one rule in tagRule.ts (the task scan, the rename and
       // the editor's pill read the same one).
-      for (const tag of findInlineTags(node.value)) result.tags.push({ name: tag.name, source: "inline" });
+      // In a container that asks the parser for a label, only a tag that reads alike under every definition (`fixedTag`).
+      for (const tag of findInlineTags(node.value)) {
+        if (untagged && !(reach && text !== undefined && fixedTag(text, at, node.value, tag.from, tag.to, reach.open, untagged))) continue;
+        result.tags.push({ name: tag.name, source: "inline" });
+      }
     } else if (node.type === "wikiLink") {
       const parts = wikiLinkParts(wikiLinkInner(node));
       result.links.push({
@@ -81,9 +112,27 @@ export function extractLinksAndTags(ast: MarkdownAst): ExtractedData {
         line: node.position?.start?.line,
       });
     }
-    for (const child of node.children ?? []) walk(child);
+    for (const child of node.children ?? []) walk(child, inPiece, untagged);
   };
   walk(ast);
+  // What of a block read as text is not read (`ReadAsTextParts.unread`) gives no link and no tag: the tag rule over its
+  // characters read `#include` in a fence and in a code span as tags the note read whole does not have (review of L14,
+  // 2026-11-26) — no tag rather than a wrong one. A paragraph over the inline budget inside a piece gives its tags from
+  // the piece's tree, once, as one outside the blocks does from the note's tree.
+  if (parts && text !== undefined && parts.pieces.length > 0) {
+    // Each piece's links and tags, at its place in the order of the text: the walk lists the tree's in that order.
+    const fromTree = result.links.length;
+    const places = placesOf(ast, fromTree, blocks, reach);
+    placed = places;
+    forEachReadPiece(text, parts, { preserveObsidianSyntax: true }, (tree) => {
+      reach = definitionReachOf(tree);
+      walk(tree, true);
+    });
+    if (result.links.length > fromTree) {
+      const order = result.links.map((_, i) => i).sort((a, b) => places[a] - places[b] || a - b);
+      result.links = order.map((i) => result.links[i]);
+    }
+  }
 
   return result;
 }
@@ -162,4 +211,17 @@ function parseLinkTarget(raw: string): { target: string; anchor?: string } {
 function getChildrenText(node: any): string {
   if (!node.children || node.children.length === 0) return "";
   return node.children.map((c: any) => c.value || "").join("");
+}
+
+/** Where each of the first `count` links of the tree starts, in the order the walk above lists them, outside `blocks`. */
+function placesOf(ast: MarkdownAst, count: number, blocks: BoundedRange[], reach: DefinitionReach | null): number[] {
+  const places: number[] = [];
+  const visit = (node: any): void => {
+    if (blocks.length > 0 && node.type !== "root" && inRanges(blocks, node.position?.start?.offset)) return;
+    if (reach && (node.type === "wikiLink" || node.type === "link") && inRanges(reach.open, node.position?.start?.offset)) return;
+    if (node.type === "wikiLink" || node.type === "link") places.push(node.position?.start?.offset ?? 0);
+    for (const child of node.children ?? []) visit(child);
+  };
+  visit(ast);
+  return places.slice(0, count);
 }

@@ -1,6 +1,6 @@
 # Tasks
 
-Last updated: 2026-12-08
+Last updated: 2026-12-10
 
 The Tasks view collects every checkbox in your vault into one place: all the `- [ ]` and `- [x]` list items across all your notes, grouped by the note they live in. It is the "what do I still have to do?" view over plain Markdown — no plugin, no special file.
 
@@ -269,6 +269,6 @@ The checkbox in the **Today** widget records a request: the tick appears at once
 
 Both are on until you switch them off: **Subtasks** and **Bullet points** sit with the other filters (checkboxes on the desktop, chips on the phone) and are remembered with them.
 
-**Done today.** Under **Today**, a folded line **Done (n)** collects what was ticked off today — a checkbox by its completion date `✅` (which Plainva writes with every tick), an entry of the task database by the day its note last changed, because a database has no completion date of its own. A finished checkbox without a date is not counted: nothing says when it was done. The fold is closed until you open it; the device remembers your choice. The phone's **Today** screen shows the same fold under **No set time**.
+**Done today.** Under **Today**, a folded line **Done (n)** collects what was ticked off today — a checkbox by its completion date `✅` (which Plainva writes with every tick), an entry of the task database by the day its note last changed, because a database has no completion date of its own. A finished checkbox without a date is not counted: nothing says when it was done. The fold is closed until you open it; the device remembers your choice. The **Today** screen does not show finished tasks: a task ticked off there leaves the **No set time** list and then stands in this fold.
 
 **The box on the phone.** In the editor, in reading mode, in the Tasks area and under **Today**, the phone draws every task box the same way: large and rounded, filled with a tick when done, half filled when **In progress**, struck through when **Cancelled**. The desktop keeps its smaller boxes, made for a mouse.

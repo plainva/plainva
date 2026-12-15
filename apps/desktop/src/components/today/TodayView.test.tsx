@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { PimEventRow, TaskRecord } from "@plainva/core";
-import { pendingEventWrites, setPlaceProvider, setPlaceStampEnabled } from "@plainva/ui";
+import { pendingEventWrites, setDayBoundary, setPlaceProvider, setPlaceStampEnabled } from "@plainva/ui";
 
 /**
  * The desktop's Today view (plan C5), built after mockup M10 (maintainer, 2026-12-01): rendered against a vault of
@@ -982,6 +982,24 @@ describe("over midnight", () => {
     await enter(all(host, "today-capture-input")[0]!);
     await settle();
     expect(state.captured[0]!.date!.getTime()).toBe(at("2026-11-11", 0));
+  });
+
+  it("says \"since\" only of what is late: before the day boundary the calendar's today is due, not late (review of the phone's follow-up 5, F1 and B1)", async () => {
+    fullDay();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    setDayBoundary(240);
+    try {
+      // At 02:00 on the 12th with a boundary at 04:00 the view shows the 11th; what is due on the 12th is due today.
+      vi.setSystemTime(new Date(2026, 10, 12, 2, 0));
+      const { host } = await mount();
+      expect(all(host, "today-view")[0]!.dataset.day).toBe("2026-11-11");
+      const side = all(all(host, "today-side")[0]!, "today-task-row");
+      expect(side.map((r) => `${r.dataset.overdue ?? "-"} ${text(r)}`)).toEqual(["true Late thingsince Nov 9", "- Tomorrow thing"]);
+      expect(side.map((r) => r.querySelectorAll(".pv-dayline-tag").length)).toEqual([1, 0]);
+      expect(host.querySelectorAll(".pv-dayline-tag--quiet")).toHaveLength(0);
+    } finally {
+      setDayBoundary(0);
+    }
   });
 
   it("keeps a day that was picked", async () => {

@@ -34,6 +34,9 @@ export function DayLine({
   done,
   onActivate,
   onMenu,
+  onTag,
+  tagTestId,
+  tagClassName,
   className,
   testId,
   ...rest
@@ -50,6 +53,14 @@ export function DayLine({
   done?: boolean;
   onActivate?: () => void;
   onMenu?: (at: { x: number; y: number }) => void;
+  /**
+   * The tag is a control of its own: a late task's date opens the date sheet on the phone (mockup T1). A tap on it is
+   * the tag's, a tap beside it still the line's.
+   */
+  onTag?: () => void;
+  tagTestId?: string;
+  /** The tag's own class, where a shell lets its hit area grow (`.m-today-overdue`). */
+  tagClassName?: string;
   className?: string;
   testId?: string;
 } & Omit<React.HTMLAttributes<HTMLDivElement>, "onClick" | "title" | "className" | "onContextMenu" | "onKeyDown">) {
@@ -59,7 +70,11 @@ export function DayLine({
       {bar !== undefined && <i className="pv-dayline-bar" aria-hidden="true" style={eventColorVars(bar) as CSSProperties} />}
       <span className={cx("pv-dayline-title", done && "pv-dayline-title--done")}>
         <bdi>{title}</bdi>
-        {tag !== undefined && tag !== null && tag !== "" && <span className={cx("pv-dayline-tag", `pv-dayline-tag--${tagTone}`)}>{tag}</span>}
+        {tag !== undefined && tag !== null && tag !== "" && (onTag ? (
+          <button type="button" className={cx("pv-dayline-tag", `pv-dayline-tag--${tagTone}`, tagClassName)} data-testid={tagTestId} onClick={onTag}>{tag}</button>
+        ) : (
+          <span className={cx("pv-dayline-tag", `pv-dayline-tag--${tagTone}`, tagClassName)} data-testid={tagTestId}>{tag}</span>
+        ))}
       </span>
     </>
   );

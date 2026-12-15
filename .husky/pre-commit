@@ -10,5 +10,6 @@
 # no package's change, so `...[HEAD]` does not see them; the packages that
 # read them are added by name, and their tasks hash them (*/turbo.json), so a
 # cached green never stands for a changed file.
+# Tests that take half a minute or more alone (`sweep`, packages/core/test/sweep.ts) run in CI only.
 shared=$(node scripts/shared-inputs.mjs HEAD)
-pnpm turbo run test --filter="...[HEAD]" $shared --concurrency=1
+PLAINVA_TEST_SCOPE=hook pnpm turbo run test --filter="...[HEAD]" $shared --concurrency=1

@@ -600,6 +600,10 @@ describe("modal, menu and bar grammar (E5)", () => {
       .filter(([, , body]) => /(^|[;\s])container(-type)?\s*:/.test(body))
       .map(([rel, selector]) => `${rel}: ${selector}`);
     expect(inStylesheets, "no stylesheet makes a size container of what opens menus or popovers (a new one is listed here with what it holds)").toEqual([
+      // The account in the phone's mailbox line: the address as text, measured
+      // so a stub of it is not drawn. The folder sheet that line opens is
+      // rendered outside it.
+      `${MOBILE}/mobile.css: .m-mboxline-acct`,
       // The band of the suggestion mode: a sentence, a note field and buttons
       // — nothing that opens over the page.
       `${UI}/styles/ui.css: .pv-suggest-band`,

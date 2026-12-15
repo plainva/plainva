@@ -57,7 +57,7 @@ test("Today on the phone: the daily note on top, the day as one stream, what has
     // The daily note's first words, not its journal.
     await expect(page.getByTestId("today-daily-excerpt")).toHaveText(/Schwerpunkt heute: das Release vorbereiten/);
     // What has no set time: the late task first, then the day's own.
-    await expect(page.getByTestId("today-task-row").locator(".pv-grouprow-title")).toHaveText(["Rechnung bezahlen", "Drucker einrichten"]);
+    await expect(page.getByTestId("today-task-row").locator(".pv-dayline-title > bdi")).toHaveText(["Rechnung bezahlen", "Drucker einrichten"]);
     // Tapping at the place of now opens the capture sheet for the day.
     await stream.getByTestId("today-capture-open").click();
     await expect(page.getByTestId("journal-capture-sheet")).toBeVisible();
@@ -91,6 +91,8 @@ test("Today on the phone: the daily note on top, the day as one stream, what has
 
 /** A note whose long name makes its chip wrap under the date chip at a phone's width (follow-up review 2, F1). */
 const LONG = ["# Projekt", "", "- [ ] Aufgabe aus einer Notiz mit langem Namen 📅 2026-09-20", ""].join("\n");
+/** A late task whose title wraps over two lines at 320 px: its "since" stands on the second (review of follow-up 5, F2). */
+const WRAPS = ["# Steuer", "", "- [ ] Steuererklärung für das vergangene Jahr mit allen Belegen und Quittungen vorbereiten 📅 2026-09-18", ""].join("\n");
 
 for (const language of ["en", "de"] as const) {
   for (const width of [320, 360, 390, 412]) {
@@ -102,11 +104,12 @@ for (const language of ["en", "de"] as const) {
       }, language);
       const sql = await installSqlBridge(context);
       try {
-        await start(page, context, sql, [["Journal/2026-09-20.md", DAILY], ["Haushalt.md", HOUSEHOLD], ["Projekt mit einem sehr langen Namen.md", LONG]]);
+        await start(page, context, sql, [["Journal/2026-09-20.md", DAILY], ["Haushalt.md", HOUSEHOLD], ["Projekt mit einem sehr langen Namen.md", LONG], ["Steuer.md", WRAPS]]);
         await page.locator(".m-tabbar .m-tab", { hasText: language === "de" ? "Heute" : "Today" }).click();
         const chips = page.getByTestId("today-task-due");
-        // The chip in the stream (noon) and the three under "No set time".
-        await expect(chips).toHaveCount(4, { timeout: 20_000 });
+        // The chip in the stream (noon) and the two late tasks' "since" under "No set time" (mockup T1: a task due on
+        // the day shows no date there) — one of them after a title that wraps.
+        await expect(chips).toHaveCount(3, { timeout: 20_000 });
         const report = await chips.evaluateAll((els) => els.map((chip) => {
           // In the middle of the screen, clear of the app bar and the tab bar.
           chip.scrollIntoView({ block: "center" });
@@ -120,30 +123,56 @@ for (const language of ["en", "de"] as const) {
           let down = 0;
           while (down < 40 && mine(x, mid + down + 1)) down++;
           // Every other part of the row and the next row, every 2 px over its whole box: none of it is the chip's.
-          const row = chip.closest("li, .pv-grouprow")!;
+          const row = chip.closest("li, .m-swipe, .pv-dayline")!;
           const others = [
-            ...row.querySelectorAll(".pv-daystream-title, .pv-grouprow-title, [data-testid='today-task-toggle'], .pv-taskcheck, .pv-chip"),
+            ...row.querySelectorAll(".pv-daystream-title, .pv-dayline-title > bdi, [data-testid='today-task-toggle'], .pv-taskcheck, .pv-chip"),
             ...(row.nextElementSibling ? [row.nextElementSibling] : []),
           ].filter((el) => el !== chip && !chip.contains(el) && !el.contains(chip));
           const taken: string[] = [];
+          // A title over several lines is measured line by line (its boxes, not their hull, which holds the chip).
           for (const el of others) {
-            const r = el.getBoundingClientRect();
-            for (let py = Math.ceil(r.top); py < r.bottom; py += 2) {
-              for (let px = Math.ceil(r.left); px < r.right; px += 2) {
-                if (mine(px, py)) { taken.push(`${el.className || el.tagName} at ${Math.round(px - r.left)},${Math.round(py - r.top)}`); break; }
+            for (const r of [...el.getClientRects()]) {
+              for (let py = Math.ceil(r.top); py < r.bottom; py += 2) {
+                for (let px = Math.ceil(r.left); px < r.right; px += 2) {
+                  if (mine(px, py)) { taken.push(`${el.className || el.tagName} at ${Math.round(px - r.left)},${Math.round(py - r.top)}`); break; }
+                }
+                if (taken.length > 0 && taken[taken.length - 1]!.startsWith(el.className || el.tagName)) break;
               }
-              if (taken.length > 0 && taken[taken.length - 1]!.startsWith(el.className || el.tagName)) break;
             }
           }
-          return { inStream: chip.closest(".pv-daystream") !== null, seen: Math.round(box.height), target: up + down + 1, taken };
+          const title = row.querySelector(".pv-dayline-title > bdi");
+          const lines = title ? new Set([...title.getClientRects()].map((r) => Math.round(r.top))).size : 1;
+          return { inStream: chip.closest(".pv-daystream") !== null, seen: Math.round(box.height), target: up + down + 1, lines, taken };
         }));
         console.log(`N1 ${language} ${width}`, JSON.stringify(report.map(({ taken, ...rest }) => ({ ...rest, taken: taken.length }))));
-        // Measured on 2026-12-08: the chip alone is 18 px; it grows by the sub line's gap (4 px) down, and under "No set
-        // time" by the 4 px above it too — 21 px in the stream, 24 px under "No set time".
+        // Measured on 2026-12-10: the chip alone is 18 px; in the stream it grows by the sub line's gap (4 px) down —
+        // 21 px; under "No set time" the late task's "since" grows into its title's padding below it, never above — 26 px.
         for (const chip of report) {
-          expect(chip.target).toBeGreaterThanOrEqual(chip.inStream ? 21 : 24);
+          expect(chip.target).toBeGreaterThanOrEqual(chip.inStream ? 21 : 26);
           expect(chip.taken).toEqual([]);
         }
+        // The case of F2 is measured at every width: a late task's title wraps (two lines, three at 320 px), and its
+        // lines before are not the chip's.
+        expect(Math.max(...report.filter((c) => !c.inStream).map((c) => c.lines))).toBeGreaterThanOrEqual(2);
+        // One task box on the phone (wish E9; maintainer 2026-12-10, "Ja, 22 px"): the box under "No set time" is drawn
+        // as large as the tasks tab's — measured against it, not against a number.
+        const faceSize = () => page.locator(".pv-taskbox-face").evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().width > 0).map((el) => {
+          const r = el.getBoundingClientRect();
+          return `${Math.round(r.width)}x${Math.round(r.height)}`;
+        }));
+        const onToday = await page.getByTestId("today-untimed").locator(".pv-taskbox-face").evaluateAll((els) => els.map((el) => {
+          const r = el.getBoundingClientRect();
+          return `${Math.round(r.width)}x${Math.round(r.height)}`;
+        }));
+        expect(onToday.length).toBeGreaterThan(0);
+        // The tab bar leaves while reading downwards ("Hide bars while scrolling", W3) and comes back on the way up.
+        await page.locator(".m-page--today").evaluate((el) => el.scrollTo({ top: 0 }));
+        await page.locator(".m-tabbar .m-tab", { hasText: language === "de" ? "Aufgaben" : "Tasks" }).click();
+        await expect.poll(async () => (await faceSize()).length, { timeout: 20_000 }).toBeGreaterThan(0);
+        const inTasks = new Set(await faceSize());
+        console.log(`E9 ${language} ${width}`, JSON.stringify({ onToday: [...new Set(onToday)], inTasks: [...inTasks] }));
+        expect(inTasks.size).toBe(1);
+        expect(new Set(onToday)).toEqual(inTasks);
       } finally {
         sql.close();
       }

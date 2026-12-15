@@ -99,6 +99,10 @@ installBridgeMeter();
 // First: no plugin call leaves the page with more than the bridge can take (release list F51).
 installBridgeLimit();
 
+// The note's budget this shell reads with is the core's own, `NOTE_BUDGET`, calibrated on 128 MB, for its index, its
+// note source and its editor: nothing to pass (the desktop passes four times it, parity entry
+// note-read-formatted-up-to). Passed here, the line took the phone's entry 37 bytes past its gate (review of L14,
+// round nine, SP-B; `readAsTextNotice.test.ts` holds the budget).
 setPlatformServices({
   loadSettings: async () => capacitorSettingsStore,
   credentials: secureCredentialStore,

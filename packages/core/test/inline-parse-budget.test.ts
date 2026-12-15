@@ -3,6 +3,7 @@ import { prepareReaderSource } from "../src/noteSource.js";
 import { describe, expect, it } from "vitest";
 import { within } from "./helpers/timeBudget.js";
 import {
+  forgetNoteBlocks,
   boundMarkdownForParse,
   exceedsInlineParseBudget,
   INLINE_PARSE_BUDGET,
@@ -10,7 +11,6 @@ import {
   inlineParseCost,
   overBudgetInlineRanges,
   restoreBoundedTree,
-  restoreBoundedValue,
   TABLE_CELL_WEIGHT,
   TABLE_LINK_WEIGHT,
   TABLE_LITERAL_WEIGHT,
@@ -26,8 +26,8 @@ import {
   tableReadCost,
   tableRowParts,
   COMMONMARK_READING,
-  interruptsParagraph,
   READER_READING,
+  readAsTextParts,
   type MarkdownReading,
 } from "../src/inlineParseBudget.ts";
 import { toHast } from "mdast-util-to-hast";
@@ -41,6 +41,7 @@ import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { sweep } from "./sweep.ts";
 
 /**
  * The parse budget (open-items plan 3.133 no. 4): a line of 100 000 `]` held
@@ -58,6 +59,20 @@ import { unified } from "unified";
  */
 
 const SECONDS = 1000;
+
+/**
+ * The ranges of one table read as written, since L14: one range for each
+ * stretch of its lines with only line ends between them — the markers of a
+ * quote or list in front of each row stay outside, as written — all of them
+ * table ranges, from `from` to `to`, and nothing but line ends, blanks and
+ * markers between two of them.
+ */
+function oneTableRead(text: string, ranges: Array<{ from: number; to: number; table?: boolean }>, from?: number, to?: number): boolean {
+  if (ranges.length === 0 || !ranges.every((range) => range.table)) return false;
+  if (from !== undefined && ranges[0].from !== from) return false;
+  if (to !== undefined && ranges[ranges.length - 1].to !== to) return false;
+  return ranges.every((range, i) => i === 0 || /^\r?\n[ \t>\-*+]*$/.test(text.slice(ranges[i - 1].to, range.from)));
+}
 
 function textsOf(node: MarkdownTreeNode, into: string[] = []): string[] {
   if (typeof node.value === "string") into.push(node.value);
@@ -129,7 +144,7 @@ describe("the inline parse budget", () => {
     expect(tableMarkerCost("  ")).toBe(2 + TABLE_MARKER_WEIGHT);
     expect(tableMarkerCost("- > ")).toBe(4 + 2 * TABLE_MARKER_WEIGHT);
     const deep = `> > | h |\n> > |---|\n${Array.from({ length: Math.ceil(TABLE_READ_BUDGET / (tableReadCost("|a|", 0, 3) + tableMarkerCost("> > "))) + 1 }, () => "> > |a|").join("\n")}\n`;
-    expect(overBudgetInlineRanges(deep)).toHaveLength(1);
+    expect(oneTableRead(deep, overBudgetInlineRanges(deep))).toBe(true);
   });
 
   it("counts a row's cells the way the table parser does", () => {
@@ -239,10 +254,9 @@ describe("the inline parse budget", () => {
       const lines = dense(first, rest, Math.ceil((1.5 * TABLE_READ_BUDGET) / tableReadCost(row, 0, row.length)));
       const note = `# T\n\n${before}${lines.join("\n")}\n\nbelow [[Link]]\n`;
       const ranges = overBudgetInlineRanges(note);
-      expect(ranges, where).toHaveLength(1);
-      // The range is the table's lines behind the markers of the first line: the markers stay as written.
+      // The ranges are the table's lines behind the markers of each line: the markers stay as written.
       const tableStart = note.indexOf(lines[0]) + first.length;
-      expect(ranges[0], where).toEqual({ from: tableStart, to: note.lastIndexOf(lines[lines.length - 1]) + lines[lines.length - 1].length, table: true });
+      expect(oneTableRead(note, ranges, tableStart, note.lastIndexOf(lines[lines.length - 1]) + lines[lines.length - 1].length), where).toBe(true);
       const tree = parseMarkdownTree(note);
       let node = tree.children![1];
       for (const container of containers) {
@@ -270,10 +284,15 @@ describe("the inline parse budget", () => {
     expect(tree.children![1].type).toBe("table");
   }, 240 * SECONDS);
 
-  it("leaves the links of a stretch read as written out of the index's reading", () => {
-    const stretch = `[[Inside]] ${"x]".repeat(20_000)}`;
-    const ast = parseMarkdownAst(`[[Before]]\n\n${stretch}\n\n[[After]]\n`, { preserveObsidianSyntax: true });
-    expect(extractLinksAndTags(ast).links.map((link) => link.target)).toEqual(["Before", "After"]);
+  it("leaves the links of a paragraph over the inline budget unread, as before, and names it as unread", () => {
+    // No second reader judges links where the parser cannot read: such a paragraph gives the index no link, as before
+    // the note's budget, and `readAsTextParts` names it, so that the note's notice can say so.
+    const stretch = `[[Inside]] ${"x]".repeat(20_000)} \`[[InCode]]\``;
+    const note = `[[Before]]\n\n${stretch}\n\n[[After]]\n`;
+    const ast = parseMarkdownAst(note, { preserveObsidianSyntax: true });
+    expect(extractLinksAndTags(ast, note).links.map((link) => link.target)).toEqual(["Before", "After"]);
+    const at = note.indexOf(stretch);
+    expect(readAsTextParts(note).unread).toEqual([{ from: at, to: at + stretch.length }]);
   });
 
   it("keeps every place of a text that starts with a byte order mark", () => {
@@ -397,32 +416,28 @@ describe("the measure and the stand-ins", () => {
     expect(bounded.text).toHaveLength(text.length);
     expect(bounded.text.startsWith("head\n\n")).toBe(true);
     expect(bounded.text.endsWith("\n\ntail")).toBe(true);
-    expect(restoreBoundedValue(bounded.text)).toBe(text);
-    // Nothing of Markdown is left in the stretch for a parser to read.
+    const whole = { type: "text", value: bounded.text, position: { start: { offset: 0 }, end: { offset: text.length } } };
+    restoreBoundedTree(whole, bounded);
+    expect(whole.value).toBe(text);
+    // Nothing is left in the stretch for a parser to read: no syntax, no word, no link literal.
     const inside = bounded.text.slice(bounded.ranges[0].from, bounded.ranges[0].to);
-    expect(inside).not.toMatch(/[\\[\]*_~`<&!$|]/);
+    expect(inside).toMatch(/^[\ufdd0 ]*$/);
   });
 
-  it("restores only what stands inside a stretch: a noncharacter written elsewhere stays", () => {
+  it("restores only what stands inside a stretch, by its place: a noncharacter written elsewhere stays", () => {
     const standIn = String.fromCharCode(0xfdd0);
-    const tree = {
-      type: "root",
-      position: { start: { offset: 0 }, end: { offset: 100 } },
-      children: [
-        { type: "text", value: `out${standIn}`, position: { start: { offset: 0 }, end: { offset: 10 } } },
-        { type: "text", value: `in${standIn}`, position: { start: { offset: 50 }, end: { offset: 60 } } },
-        { type: "text", value: `placeless${standIn}` },
-      ],
-    };
-    restoreBoundedTree(tree, [{ from: 40, to: 70 }]);
-    expect(tree.children.map((child) => child.value)).toEqual([`out${standIn}`, "in\\", "placeless\\"]);
+    const text = `out${standIn} *a*\n\n> in${standIn} ${"]".repeat(20_000)}\n> - b`;
+    const tree = parseMarkdownTree(text);
+    // Outside the stretch the note reads as ever; inside, every character comes back from its place, the noncharacter too.
+    expect(textsOf(tree)).toEqual([`out${standIn} `, "a", `in${standIn} ${"]".repeat(20_000)}`, "b"]);
+    expect(typesOf(tree)).toEqual(expect.arrayContaining(["blockquote", "list", "emphasis"]));
   });
 
-  it("turns a noncharacter inside a stretch into U+FFFD, so it cannot come back as markup", () => {
+  it("gives back a noncharacter inside a stretch as it was written", () => {
     const standIn = String.fromCharCode(0xfdd1);
     const text = `${standIn}${"]".repeat(20_000)}`;
     const tree = parseMarkdownTree(text);
-    expect(textsOf(tree).join("")).toBe(String.fromCharCode(0xfffd) + "]".repeat(20_000));
+    expect(textsOf(tree).join("")).toBe(standIn + "]".repeat(20_000));
   });
 });
 
@@ -480,9 +495,11 @@ describe("where a table ends", () => {
     for (const row of ["", "    a | b", "> q | y", "# h | x", "- x | y", "-", "1.", "2. a | b", "***", "```", "~~~ | b", "[^1]: a | b", "<div>|", "<!-- c | b", "<divx>"]) {
       expect(rowsOf(`| h | h |\n|---|---|\n| a | b |\n${row}\n| z | z |\n`), JSON.stringify(row)).toBe(2);
     }
-    // A table over the budget behind such a line is weighed from its own header.
+    // Behind a list item the rows of a second table go on with the item's paragraph, lazily: the parser reads no table
+    // there, and no budget weighs one (the budget's blocks are the parser's, `blockStage.ts`).
     const behind = `| h |\n|---|\n- x\n${over("a")}`;
-    expect(overBudgetInlineRanges(behind)).toEqual([{ from: behind.indexOf("| h |", 4), to: behind.length - 1, table: true }]);
+    expect(tablesOf(parseMarkdownTree(behind))).toHaveLength(1);
+    expect(overBudgetInlineRanges(behind)).toEqual([]);
   });
 
   it("weighs a table the parser reads where a reader would not expect one", () => {
@@ -503,7 +520,12 @@ describe("where a table ends", () => {
       expect(small.length, before).toBe(1);
       // The header, the delimiter and both rows.
       expect(small[0][1] - small[0][0], before).toBe(3);
-      const ranges = overBudgetInlineRanges(text);
+      // In linear time: a replay of the table that never reads as the note was once tried at each of its rows (37 s).
+      const ranges = within(10 * SECONDS, () => {
+        // Each run reads the blocks anew: the faster of two runs read them from the first one's.
+        forgetNoteBlocks();
+        return overBudgetInlineRanges(text);
+      });
       expect(ranges.length, before).toBeGreaterThan(0);
       expect(ranges[ranges.length - 1].to, before).toBe(text.length - 1);
       expect(typesOf(parseMarkdownTree(text)), before).not.toContain("table");
@@ -661,7 +683,7 @@ describe("where a table ends", () => {
     expect(overBudgetInlineRanges(text)).toHaveLength(1);
   });
 
-  it("weighs a table at least as much as the parsers make of it, over generated tables (the gauge)", () => {
+  sweep("weighs a table at least as much as the parsers make of it, over generated tables (the gauge)", () => {
     // The weight models the parsers; every place it reads otherwise was a
     // hole a review found (`WWW.`, the lone pipe, the wide header, rows of
     // words). Here the weight of each generated table is held against what
@@ -790,7 +812,8 @@ describe("where a table ends", () => {
       const exact: boolean[] = [];
       expect(overBudgetInlineRanges(table(Math.floor((0.95 * TABLE_READ_BUDGET) / cost)), { table: (_first, _last, isExact) => exact.push(isExact) }), prefix.slice(0, 4)).toEqual([]);
       expect(exact, prefix.slice(0, 4)).toEqual([true]);
-      expect(overBudgetInlineRanges(table(Math.ceil((1.05 * TABLE_READ_BUDGET) / cost))), prefix.slice(0, 4)).toHaveLength(1);
+      const over = table(Math.ceil((1.05 * TABLE_READ_BUDGET) / cost));
+      expect(oneTableRead(over, overBudgetInlineRanges(over)), prefix.slice(0, 4)).toBe(true);
     }
   });
 
@@ -820,12 +843,19 @@ describe("where a table ends", () => {
       // 300 rows of it — main reads 1 900 and more of each under 128 MB — are a table, and the index holds every link of every row.
       const note = `# N $x^2$\n\n| a | b | c | d | e |\n|---|---|---|---|---|\n${`${row}\n`.repeat(300)}\nbelow [[Below]]\n\n[a$]: http://u\n`;
       expect(overBudgetInlineRanges(note), row).toEqual([]);
-      const linksOf = (text: string) => extractLinksAndTags(parseMarkdownAst(text, { preserveObsidianSyntax: true })).links.length;
+      const linksOf = (text: string) => extractLinksAndTags(parseMarkdownAst(text, { preserveObsidianSyntax: true }), text).links.length;
       expect(linksOf(note), row).toBe(300 * linksOf(`| a | b | c | d | e |\n|---|---|---|---|---|\n${row}\n\n[a$]: http://u\n`) + 1);
     }
-    // And tables made at random of such pieces, formulas, reference definitions and quotes among them: each table
+  }, 120 * SECONDS);
+
+  it("weighs a `$` as the character it is in tables made at random, and the index holds every link of their rows", () => {
+    expect.hasAssertions();
+    // Tables made at random of such pieces, formulas, reference definitions and quotes among them: each table
     // weighs what its twin with an `S` for each `$` weighs, but for the `$` themselves, and decides as it does; at
     // 150 to 400 rows it is a table, and the index holds every link the parse of its rows ten at a time finds.
+    // Its own time (2026-11-26): about 1.2 MB of tables parsed twice, 6 s without load here and on `main` alike,
+    // linear in the tables (no part of it grows faster); with the rows above in one test it went over the
+    // default 20 s on a loaded runner. Each half gets the time of its work.
     let seed = 20261117;
     const random = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
     const pieces = ["$5", "$12.50", "US$ 3", "$HOME", "`$PATH`", "`echo $1 $2`", "`a$b`", "**$9**", "<b>$</b>", "$ ", "a$", "[$](u)", "<https://a.b/$>", '<i t="$">', "\\$", "$-1", "$x^2$", "$$\\frac{a}{b}$$", "$ y $", "[x][a$]", "[^a$]", "€ 4", "per month", "[[Plans]]", "word", "two words", "x = 3", "*em*", "`code`"];
@@ -845,14 +875,14 @@ describe("where a table ends", () => {
       const twin = note.replaceAll("$", "S");
       expect(weightOf(note), `table ${t}`).toBe(weightOf(twin) + TABLE_SYNTAX_WEIGHT * (`${head}${tableRows.join("\n")}`.split("$").length - 1));
       expect(overBudgetInlineRanges(note), `table ${t}`).toEqual([]);
-      const linksOf = (text: string) => extractLinksAndTags(parseMarkdownAst(text, { preserveObsidianSyntax: true })).links.length;
+      const linksOf = (text: string) => extractLinksAndTags(parseMarkdownAst(text, { preserveObsidianSyntax: true }), text).links.length;
       let links = 0;
       for (let k = 0; k < tableRows.length; k += 10) links += linksOf(`# N\n\n${head}${tableRows.slice(k, k + 10).join("\n")}\n${after}`);
       expect(linksOf(note) - linksOf(after), `table ${t}`).toBe(links - linksOf(after) * Math.ceil(tableRows.length / 10));
     }
     // A correctness test, not a timing one: it parses 2 700 rows and 60 tables of up to 400 rows whole and in tens.
     // On the CI runner it took 10 to 19 s in 23 runs (2026-12-01 to 12-09) and 23 s once, over the suite's 20 s.
-  }, 60_000);
+  }, 120 * SECONDS);
 
   it("weighs references and links without blanks, and dates as the reading view writes them", () => {
     // `[^1][^1]…` is one word but as many pieces of the cell's text: each
@@ -1008,24 +1038,9 @@ describe("where a table ends", () => {
     expect(lighter).toEqual([]);
   }, 120 * SECONDS);
 
-  it("ends a paragraph where the parser ends it, line by line", () => {
-    // Behind a table read as written, a line that ends the paragraph stays
-    // its own block, and every other line is read as written with the table.
-    // A footnote definition ends a paragraph (micromark's GFM footnotes): the
-    // scan read it as text of the table, and the reference above the table
-    // lost its note.
-    const lines = ["[^1]: n", "[^a\\]b]: x", "[^a\\\\]: x", "[^1]:", "  [^1]: n", "    [^1]: n", "[^ 1]: n", "[x]: u", "<div>", "<b>", "</div>", "<!-- c", "<?x", "<!X", "<![CDATA[", "    c", "\tc", "1. a", "1) a", "2. a", "01. a", "- a", "+ a", "* a", "-", "1.", "***", "---", "- - -", "___", "===", "# h", "#h", "```", "~~~", "> q", "| a |", "$$", "\\- a", "*a*", "a", "", " ", "-a", "<script>", "<pre", "<style>"];
-    const parserEnds = (line: string): boolean | null => {
-      const first = rawTree(`x\n${line}\n`).children![0] as { type: string; position: { end: { line: number } } };
-      // A heading's underline or a delimiter row makes something else of the line before: no paragraph to end.
-      if (first.type !== "paragraph") return null;
-      return first.position.end.line === 1;
-    };
-    for (const line of lines) {
-      const verdict = parserEnds(line);
-      if (verdict === null) expect(interruptsParagraph(line), JSON.stringify(line)).toBe(false);
-      else expect(interruptsParagraph(line), JSON.stringify(line)).toBe(verdict);
-    }
+  it("keeps a footnote definition behind a table over its budget its own block", () => {
+    // A footnote definition ends a paragraph (micromark's GFM footnotes): behind a table read as written, the scan read
+    // it as text of the table, and the reference above the table lost its note.
     // Behind a table over its budget, the definition keeps its place, and the reference above the table its note.
     const dense = `|${"a|".repeat(16)}`;
     const count = Math.ceil((1.2 * TABLE_READ_BUDGET) / tableReadCost(dense, 0, dense.length));

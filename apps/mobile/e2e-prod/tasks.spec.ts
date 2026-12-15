@@ -940,7 +940,7 @@ async function holdOn(page: Page, target: Locator) {
   await cdp.detach();
 }
 
-test("Today → Due: a held task opens the sheet of the tasks tab, and what was ticked folds under Done (TestFlight wishes E1, E5)", async ({ page, context }) => {
+test("Today → No set time: a held task opens the sheet of the tasks tab, and what was ticked leaves the list (TestFlight wish E1; mockup T1)", async ({ page, context }) => {
   test.setTimeout(120_000);
   const errors = collectErrors(page);
   const sql = await installSqlBridge(context);
@@ -952,7 +952,7 @@ test("Today → Due: a held task opens the sheet of the tasks tab, and what was 
     await expect(row("Briefmarken kaufen")).toBeVisible({ timeout: 20_000 });
 
     // E1: the same sheet as in the tasks tab — the date among its entries.
-    await holdOn(page, row("Briefmarken kaufen").locator(".pv-grouprow-title"));
+    await holdOn(page, row("Briefmarken kaufen").locator(".pv-dayline-title"));
     const sheet = page.locator(".m-sheet");
     await expect(sheet.locator(".m-sheet-title")).toHaveText("Briefmarken kaufen");
     for (const entry of ["Open", "Done", "Move to database", "Change due date", "Set priority", "Set state"]) {
@@ -964,27 +964,12 @@ test("Today → Due: a held task opens the sheet of the tasks tab, and what was 
     // swipe sits inside its list item.
     await expect(row("Angebot schicken").locator(".m-swipe")).toHaveCount(1);
 
-    // E5: what was finished today is folded under Due, closed until opened.
-    const fold = page.getByTestId("task-done-fold");
-    await expect(fold).toHaveText("Done (1)");
-    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    // What is finished leaves "No set time", as on the desktop (mockup T1); the tasks view's "Done" list keeps it.
     await expect(row("Papier")).toHaveCount(0);
-    await fold.click();
-    await expect(row("Papier")).toHaveAttribute("data-state", "done");
-    await expect(row("Gestern")).toHaveCount(0);
-    // A tick on Due moves the task into the fold, its completion date written.
+    await expect(page.getByTestId("task-done-fold")).toHaveCount(0);
     await row("Briefmarken kaufen").getByTestId("today-task-toggle").click();
     await expect.poll(() => readFile(page, "Errands.md")).toBe(errand.replace("- [ ] Briefmarken kaufen 📅 2026-09-20", "- [x] Briefmarken kaufen 📅 2026-09-20 ✅ 2026-09-20"));
-    await expect(fold).toHaveText("Done (2)");
-    await expect(row("Briefmarken kaufen")).toHaveAttribute("data-state", "done");
-    // …and a tick in the fold takes it back up under Due.
-    await row("Briefmarken kaufen").getByTestId("today-task-toggle").click();
-    await expect(row("Briefmarken kaufen")).toHaveAttribute("data-state", "open");
-    await expect(fold).toHaveText("Done (1)");
-    // The device remembers that the fold stands open.
-    await restart(page);
-    await page.locator(".m-tabbar .m-tab", { hasText: "Today" }).click();
-    await expect(page.getByTestId("task-done-fold")).toHaveAttribute("aria-expanded", "true", { timeout: 20_000 });
+    await expect(row("Briefmarken kaufen")).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally {
     sql.close();

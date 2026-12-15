@@ -4409,11 +4409,12 @@ describe("a day surface answers the day", () => {
   it("shows the day as one named stream and what has no time under its own counted heading", () => {
     // T1 (maintainer 2026-12-07): appointments, tasks at a time and journal entries are ONE stream under "The day" —
     // in the order they happen, which is what the two old lists could not say. What has no time stands under its own
-    // heading, and that heading carries its counter, so "nothing late" and "three late" never read alike.
+    // heading, and that heading carries its counter, so "nothing late" and "three late" never read alike — as its `end`
+    // or, as mockup T1 and the desktop (D) draw it, as the pill right after the heading (`pv-today-count`).
     expect(today().elementsOf("SectionLabel").filter((e) => e.inside().translates("today.dayStream")).length, `Today heads the stream — ${today().where}`).toBeGreaterThan(0);
     const untimed = today().elementsOf("SectionLabel").filter((e) => e.inside().translates("today.noTime"));
     expect(untimed.length, `Today heads what has no time — ${today().where}`).toBeGreaterThan(0);
-    expect(untimed.filter((e) => !e.has("end")).map((e) => e.where), "the heading of what has no time carries its counter").toEqual([]);
+    expect(untimed.filter((e) => !e.has("end") && withClass(e.inside(), "pv-today-count").length === 0).map((e) => e.where), "the heading of what has no time carries its counter").toEqual([]);
     // The single mixed heading must be gone, here and from every locale.
     expect(today().stringsWhere("mobile.todayAgenda").map((s) => s.where), "the one mixed agenda heading is gone").toEqual([]);
   });
@@ -5613,21 +5614,23 @@ describe("the top safe area is one token", () => {
 
   it("the find panel takes the note out of the floating-bar mode", () => {
     const screen = M("screens/NoteScreen.tsx");
-    // The state the editor's find panel reports into: the setter it is handed…
-    const reporters = screen.elementsWith({ onFindPanelChange: true });
-    const setters = reporters.map((e) => g3Bare(e.attr("onFindPanelChange")!.initializer!)).filter(ts.isIdentifier).map((x) => x.text);
-    expect(setters.length, `the editor reports its find panel to a state — ${reporters.map((e) => e.where).join(", ") || screen.where}`).toBeGreaterThan(0);
-    const states = screen.declarations().flatMap((d) => {
-      const decl = d.at.node;
-      if (!ts.isVariableDeclaration(decl) || !ts.isArrayBindingPattern(decl.name)) return [];
-      const [v, s] = decl.name.elements;
-      return v && s && ts.isBindingElement(v) && ts.isBindingElement(s) && ts.isIdentifier(v.name) && ts.isIdentifier(s.name) && setters.includes(s.name.text) ? [v.name.text] : [];
-    });
-    expect(states.length, `the find panel has a state of its own — ${screen.where}`).toBeGreaterThan(0);
-    // …is one of the conditions the floating-bar mode (the reader chrome's overlay) steps aside for.
     const overlay = screen.callsOf("useReaderChrome")[0];
     expect(overlay?.args[2], `the reader chrome hook gets the overlay's condition — ${overlay?.where ?? screen.where}`).toBeDefined();
     const stepsAside = g3Negated(overlay.args[2], overlay.file);
-    expect(states.some((s) => stepsAside.has(s)), `the floating bar steps aside while the find panel is open — ${overlay.where}`).toBe(true);
+    // The find panel and the notice that part of the note is read as text (L14: the floating controls covered it) each
+    // report into a state of their own, and the floating-bar mode (the reader chrome's overlay) steps aside for both.
+    for (const prop of ["onFindPanelChange", "onReadAsTextChange"]) {
+      const reporters = screen.elementsWith({ [prop]: true });
+      const setters = reporters.map((e) => g3Bare(e.attr(prop)!.initializer!)).filter(ts.isIdentifier).map((x) => x.text);
+      expect(setters.length, `the editor reports ${prop} to a state — ${reporters.map((e) => e.where).join(", ") || screen.where}`).toBeGreaterThan(0);
+      const states = screen.declarations().flatMap((d) => {
+        const decl = d.at.node;
+        if (!ts.isVariableDeclaration(decl) || !ts.isArrayBindingPattern(decl.name)) return [];
+        const [v, s] = decl.name.elements;
+        return v && s && ts.isBindingElement(v) && ts.isBindingElement(s) && ts.isIdentifier(v.name) && ts.isIdentifier(s.name) && setters.includes(s.name.text) ? [v.name.text] : [];
+      });
+      expect(states.length, `${prop} has a state of its own — ${screen.where}`).toBeGreaterThan(0);
+      expect(states.some((st) => stepsAside.has(st)), `the floating bar steps aside for ${prop} — ${overlay.where}`).toBe(true);
+    }
   });
 });
