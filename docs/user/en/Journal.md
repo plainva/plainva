@@ -1,6 +1,6 @@
 # Journal
 
-Last updated: 2026-12-08
+Last updated: 2026-12-16
 
 The journal is the quick way to write something down without opening a note: a thought, a phone call, a line about the day. Every entry is a plain list line with a time — `- 14:05 Router is in the basement` — under a heading of **today's daily note**. There is no new file format and no database: the entries live in your daily notes, readable in any editor and compatible with the journal plugins of Obsidian (Thino, Knomo).
 
@@ -59,6 +59,7 @@ The box in front of a task ticks it off; a click on the task opens it, a checkbo
 - **Place:** off by default. Switch on **Allow adding a place to journal entries** (**Settings → Editor & notes → Journal**) and the capture field gains a second button; one press adds your coordinates to the entry as its own line: `📍 52.5200, 13.4050`. Four decimals is about eleven metres — enough for the building, not for the room. You can write the name of the place yourself or delete the line; Plainva asks no online service for it. **Nothing is recorded silently**: no history, no map, no background tracking — only that one position at the moment you press the button. The system asks for permission on the first press. On the phone the button is always available; on a computer only where the operating system gives the app a position — otherwise it is absent rather than always failing.
 - Plainva also reads `- 14:05:30 Text` (with seconds) and entries with a checkbox, and it continues the list the way your note writes it (`-`, `*` or `+`, with or without blank lines between entries). Existing lines are never reformatted.
 - A change that cannot be placed safely — for example because a code block in the section was never closed — is refused with a message, and the field keeps your text.
+- In a very large daily note there are rare cases where Plainva cannot find the journal section for certain. It then writes nothing and says so, and **Today** and the journal give the reason instead of showing the day empty.
 
 The exact format is in the [File Format Reference](File_Format_Reference.md).
 

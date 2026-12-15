@@ -1,6 +1,6 @@
 # Journaal
 
-Laatst bijgewerkt: 2026-12-08
+Laatst bijgewerkt: 2026-12-16
 
 Het journaal is de snelle manier om iets vast te leggen zonder een notitie te openen: een gedachte, een telefoongesprek, een regel over de dag. Elk item is een gewone lijstregel met een tijdstip — `- 14:05 Router staat in de kelder` — onder een kop van de **dagnotitie van vandaag**. Er is geen nieuw bestandsformaat en geen database: de items leven in je dagnotities, leesbaar in elke editor en verenigbaar met de journaal-plugins van Obsidian (Thino, Knomo).
 
@@ -59,6 +59,7 @@ Het vakje voor een taak vinkt haar af; een klik op de taak opent haar, een selec
 - **Plaats:** standaard uit. Zet **Toestaan een plaats aan journaalitems toe te voegen** aan (**Instellingen → Editor en notities → Journaal**) en het invoerveld krijgt een tweede knop; één druk voegt je coördinaten als eigen regel aan het item toe: `📍 52.5200, 13.4050`. Vier decimalen is ongeveer elf meter — genoeg voor het gebouw, niet voor de kamer. De naam van de plaats kun je zelf erbij schrijven of de regel verwijderen; Plainva vraagt het aan geen enkele onlinedienst. **Er wordt niets stilletjes vastgelegd**: geen geschiedenis, geen kaart, geen achtergrondtracking — alleen die ene positie op het moment dat je drukt. Het systeem vraagt bij de eerste druk om toestemming. Op de telefoon is de knop er altijd; op een computer alleen waar het besturingssysteem de app een positie geeft.
 - Plainva leest ook `- 14:05:30 Tekst` (met seconden) en items met een selectievakje, en het zet de lijst voort zoals je notitie ze schrijft (`-`, `*` of `+`, met of zonder lege regels tussen de items). Bestaande regels worden nooit opnieuw opgemaakt.
 - Een wijziging die niet veilig kan worden geplaatst — bijvoorbeeld omdat een codeblok in de sectie nooit is gesloten — wordt met een melding geweigerd, en het veld behoudt je tekst.
+- In een zeer grote dagnotitie zijn er zeldzame gevallen waarin Plainva het journaalgedeelte niet met zekerheid vindt. Het schrijft dan niets en meldt dat, en **Vandaag** en het journaal geven de reden in plaats van de dag leeg te tonen.
 
 Het exacte formaat staat in de [Bestandsformaat-referentie](File_Format_Reference.md).
 

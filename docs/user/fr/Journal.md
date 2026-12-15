@@ -1,6 +1,6 @@
 # Journal
 
-Dernière mise à jour : 2026-12-08
+Dernière mise à jour : 2026-12-16
 
 Le journal est le moyen le plus rapide de noter quelque chose sans ouvrir de note : une pensée, un appel téléphonique, une ligne sur la journée. Chaque entrée est une simple ligne de liste avec une heure — `- 14:05 Le routeur est au sous-sol` — sous un titre de la **note quotidienne d'aujourd'hui**. Il n'y a ni nouveau format de fichier ni base de données : les entrées vivent dans vos notes quotidiennes, lisibles dans n'importe quel éditeur et compatibles avec les plugins de journal d'Obsidian (Thino, Knomo).
 
@@ -59,6 +59,7 @@ La case devant une tâche la coche ; un clic sur la tâche l'ouvre, une case à 
 - **Lieu** : désactivé par défaut. Activez **Autoriser l'ajout d'un lieu aux entrées du journal** (**Paramètres → Éditeur et notes → Journal**) et le champ de saisie gagne un second bouton ; un appui ajoute vos coordonnées à l'entrée sur sa propre ligne : `📍 52.5200, 13.4050`. Quatre décimales font environ onze mètres — assez pour le bâtiment, pas pour la pièce. Vous pouvez écrire le nom du lieu vous-même ou supprimer la ligne ; Plainva ne le demande à aucun service en ligne. **Rien n'est enregistré en silence** : pas d'historique, pas de carte, pas de suivi en arrière-plan — seulement cette position au moment où vous appuyez. Le système demande l'autorisation au premier appui. Sur le téléphone le bouton est toujours là ; sur un ordinateur, seulement là où le système donne une position à l'application.
 - Plainva lit aussi `- 14:05:30 Texte` (avec les secondes) et les entrées avec une case à cocher, et il poursuit la liste de la façon dont votre note l'écrit (`-`, `*` ou `+`, avec ou sans lignes vides entre les entrées). Les lignes existantes ne sont jamais reformatées.
 - Une modification qui ne peut pas être placée en toute sécurité — par exemple parce qu'un bloc de code de la section n'a jamais été refermé — est refusée avec un message, et le champ garde votre texte.
+- Dans une très grande note quotidienne, il existe de rares cas où Plainva ne trouve pas avec certitude la section du journal. Il n'écrit alors rien et le signale, et **Aujourd'hui** et le journal en donnent la raison au lieu d'afficher la journée vide.
 
 Le format exact se trouve dans la [Référence du format de fichier](File_Format_Reference.md).
 

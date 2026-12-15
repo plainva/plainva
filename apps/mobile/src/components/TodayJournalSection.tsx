@@ -47,8 +47,8 @@ export function TodayJournalSection({ vault, bump, dayKey, onOpenNote, onOpenJou
   const settings = useMemo(() => ({ folder: ms.dailyFolder, format: ms.dailyFormat, heading }), [ms.dailyFolder, ms.dailyFormat, heading]);
   const files = useMemo(() => journalFiles(vault), [vault]);
   const readTextFile = useCallback((path: string) => vaultOps.read(vault, path), [vault]);
-  const { path, date, entries, refresh } = useJournalDay({ vaultKey: vault.vaultId, dayKey, settings, readTextFile, version: bump });
-  const day: JournalDay = useMemo(() => ({ key: dayKey, date, path, entries }), [dayKey, date, path, entries]);
+  const { path, date, entries, unread, refresh } = useJournalDay({ vaultKey: vault.vaultId, dayKey, settings, readTextFile, version: bump });
+  const day: JournalDay = useMemo(() => ({ key: dayKey, date, path, entries, ...(unread ? { unread: true as const } : {}) }), [dayKey, date, path, entries, unread]);
   const [sheet, setSheet] = useState<{ title: string; caps: JournalRowCaps } | null>(null);
   // The day the open capture writes into is the one it was opened for: over midnight the screen may follow the
   // new day, the sheet does not (review of c5, round 1).

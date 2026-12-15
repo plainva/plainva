@@ -8460,6 +8460,8 @@
     "undone": "Wpis wycofany",
     "undoFailed": "Nie udało się wycofać wpisu — notatka zmieniła się od tego czasu.",
     "failedUnplaceable": "Wpis nie znalazł miejsca w notatce dziennej — czy został tam otwarty blok kodu? Nic nie zostało zapisane.",
+    "failedUnread": "Ta notatka dzienna jest tak duża, że Plainva nie może z pewnością znaleźć sekcji dziennika. Nic nie zostało zapisane.",
+    "dayUnread": "Dziennika tej bardzo dużej notatki dziennej nie da się tu odczytać z pewnością. Otwórz notatkę w edytorze.",
     "failedChanged": "Notatka dzienna wciąż się zmieniała, więc nic nie zostało zapisane. Spróbuj ponownie.",
     "failedNoNote": "Nie udało się utworzyć notatki dziennej.",
     "failedMissing": "Wpisu nie ma już w notatce — lista została zaktualizowana.",

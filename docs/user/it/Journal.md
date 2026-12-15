@@ -1,6 +1,6 @@
 # Diario
 
-Ultimo aggiornamento: 2026-12-08
+Ultimo aggiornamento: 2026-12-16
 
 Il diario è il modo rapido per annotare qualcosa senza aprire una nota: un pensiero, una telefonata, una riga sulla giornata. Ogni voce è una normale riga di elenco con un orario — `- 14:05 Il router è in cantina` — sotto un'intestazione della **nota giornaliera di oggi**. Non c'è un nuovo formato di file né un database: le voci vivono nelle tue note giornaliere, leggibili in qualsiasi editor e compatibili con i plugin di diario di Obsidian (Thino, Knomo).
 
@@ -59,6 +59,7 @@ La casella davanti a un'attività la spunta; un clic sull'attività la apre, una
 - **Luogo:** disattivato per impostazione predefinita. Attiva **Consenti di aggiungere un luogo alle voci del diario** (**Impostazioni → Editor e note → Diario**) e il campo di acquisizione guadagna un secondo pulsante; una pressione aggiunge le tue coordinate alla voce su una riga propria: `📍 52.5200, 13.4050`. Quattro decimali sono circa undici metri: bastano per l'edificio, non per la stanza. Il nome del luogo puoi scriverlo tu o cancellare la riga; Plainva non lo chiede a nessun servizio online. **Nulla viene registrato in silenzio**: nessuna cronologia, nessuna mappa, nessun tracciamento in background, solo quella posizione nel momento in cui premi. Il sistema chiede il permesso alla prima pressione. Sul telefono il pulsante c'è sempre; su un computer solo dove il sistema operativo dà una posizione all'app.
 - Plainva legge anche `- 14:05:30 Testo` (con i secondi) e le voci con una casella di controllo, e continua l'elenco nel modo in cui la tua nota lo scrive (`-`, `*` o `+`, con o senza righe vuote tra le voci). Le righe esistenti non vengono mai riformattate.
 - Una modifica che non può essere collocata in sicurezza — per esempio perché un blocco di codice nella sezione non è mai stato chiuso — viene rifiutata con un messaggio, e il campo mantiene il tuo testo.
+- In una nota giornaliera molto grande ci sono rari casi in cui Plainva non trova con certezza la sezione del diario. Allora non scrive nulla e lo segnala, e **Oggi** e il diario ne indicano il motivo invece di mostrare il giorno vuoto.
 
 Il formato esatto è nel [File Format Reference](File_Format_Reference.md).
 

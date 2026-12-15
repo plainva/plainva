@@ -1,6 +1,6 @@
 # Dziennik
 
-Stan na: 2026-12-08
+Stan na: 2026-12-16
 
 Dziennik to szybki sposób na zapisanie czegoś bez otwierania notatki: myśl, telefon, zdanie o dniu. Każdy wpis to zwykły wiersz listy z godziną — `- 14:05 Router stoi w piwnicy` — pod nagłówkiem **dzisiejszej notatki dziennej**. Nie ma nowego formatu pliku ani bazy danych: wpisy żyją w Twoich notatkach dziennych, czytelne w dowolnym edytorze i zgodne z wtyczkami Obsidian do prowadzenia dziennika (Thino, Knomo).
 
@@ -59,6 +59,7 @@ Pole przed zadaniem odhacza je; kliknięcie zadania otwiera je, pole wyboru w je
 - **Miejsce:** domyślnie wyłączone. Włącz **Pozwól dodawać miejsce do wpisów dziennika** (**Ustawienia → Edytor i notatki → Dziennik**), a pole zapisu zyska drugi przycisk; jedno naciśnięcie dodaje Twoje współrzędne do wpisu we własnym wierszu: `📍 52.5200, 13.4050`. Cztery miejsca po przecinku to około jedenastu metrów — dość na budynek, za mało na pokój. Nazwę miejsca możesz dopisać sam albo usunąć wiersz; Plainva nie pyta o nią żadnej usługi online. **Nic nie jest zapisywane po cichu**: żadnej historii, żadnej mapy, żadnego śledzenia w tle — tylko ta jedna pozycja w chwili naciśnięcia. System pyta o zgodę przy pierwszym naciśnięciu. Na telefonie przycisk jest zawsze; na komputerze tylko tam, gdzie system operacyjny daje aplikacji pozycję.
 - Plainva odczytuje też `- 14:05:30 Tekst` (z sekundami) oraz wpisy z polem wyboru, i kontynuuje listę tak, jak zapisuje ją Twoja notatka (`-`, `*` lub `+`, z pustymi liniami między wpisami lub bez nich). Istniejące wiersze nigdy nie są przeformatowywane.
 - Zmiana, której nie da się bezpiecznie umieścić — na przykład dlatego, że blok kodu w sekcji nigdy nie został zamknięty — jest odrzucana z komunikatem, a pole zachowuje Twój tekst.
+- W bardzo dużej notatce dziennej zdarzają się rzadkie przypadki, w których Plainva nie może z pewnością znaleźć sekcji dziennika. Wtedy niczego nie zapisuje i informuje o tym, a **Dzisiaj** i dziennik podają powód, zamiast pokazywać pusty dzień.
 
 Dokładny format znajdziesz w [Dokumentacji formatu plików](File_Format_Reference.md).
 

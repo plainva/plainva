@@ -8132,6 +8132,8 @@
     "undone": "Item ongedaan gemaakt",
     "undoFailed": "Het item kon niet ongedaan gemaakt worden — de notitie is intussen gewijzigd.",
     "failedUnplaceable": "Het item kon geen plek vinden in de dagnotitie — staat daar een codeblok open? Er is niets geschreven.",
+    "failedUnread": "Deze dagnotitie is zo groot dat Plainva het journaalgedeelte niet met zekerheid vindt. Er is niets geschreven.",
+    "dayUnread": "Het journaal van deze zeer grote dagnotitie kan hier niet met zekerheid worden gelezen. Open de notitie in de editor.",
     "failedChanged": "De dagnotitie bleef veranderen, dus er is niets geschreven. Probeer het opnieuw.",
     "failedNoNote": "De dagnotitie kon niet worden aangemaakt.",
     "failedMissing": "Het item staat niet meer in de notitie — de lijst is bijgewerkt.",
