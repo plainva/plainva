@@ -4,6 +4,7 @@ import {
   planTableInsertion,
   parseMarkdownTable,
   serializeTable,
+  serializeTableInPlace,
   setCell,
   insertRow,
   deleteRow,
@@ -188,5 +189,82 @@ describe("table model mutations", () => {
   it("mutations round-trip back to valid GFM markdown", () => {
     const next = setColumnAlign(insertColumn(setCell(sample(), "body", 0, 0, "z"), 0), 0, "center");
     expect(serializeTable(next)).toBe("|  | H1 | H2 |\n| :-: | :-- | --: |\n|  | z | b |\n|  | c | d |");
+  });
+});
+
+type Model = NonNullable<ReturnType<typeof parseMarkdownTable>>;
+
+describe("serializeTableInPlace: a table written back where it stands", () => {
+  /** Writes `op` over `old` and checks the result parses to exactly the intended model. */
+  const write = (old: string, op: (m: NonNullable<ReturnType<typeof parseMarkdownTable>>) => NonNullable<ReturnType<typeof parseMarkdownTable>>) => {
+    const next = op(parseMarkdownTable(old)!);
+    const out = serializeTableInPlace(old, next);
+    expect(parseMarkdownTable(out)).toEqual(parseMarkdownTable(serializeTable(next)));
+    return out;
+  };
+  // Each line with its own indentation; the delimiter padded by hand.
+  const OLD = ["  | Ware | Preis |", "   | ------- | --- |", "  | Brot | 3 |", "\t| Milch | 2 |", "    | Käse | 7 |"].join("\n");
+
+  it("changes only the changed line, which keeps its own indentation", () => {
+    const out = write(OLD, (m) => setCell(m, "body", 1, 1, "4")).split("\n");
+    const old = OLD.split("\n");
+    expect(out).toEqual([old[0], old[1], old[2], "\t| Milch | 4 |", old[4]]);
+  });
+
+  it("a changed head and a changed delimiter row keep their own indentation", () => {
+    expect(write(OLD, (m) => setCell(m, "header", 0, 0, "Artikel")).split("\n")[0]).toBe("  | Artikel | Preis |");
+    const out = write(OLD, (m) => setColumnAlign(m, 1, "right")).split("\n");
+    expect(out[1]).toBe("   | --- | --: |");
+    expect(out.slice(2)).toEqual(OLD.split("\n").slice(2));
+  });
+
+  it("a new row takes the indentation of the line above it; a row taken away leaves the others as they were", () => {
+    const old = OLD.split("\n");
+    expect(write(OLD, (m) => insertRow(m, 1)).split("\n")).toEqual([old[0], old[1], old[2], "  |  |  |", old[3], old[4]]);
+    expect(write(OLD, (m) => insertRow(m, 0)).split("\n")).toEqual([old[0], old[1], "   |  |  |", old[2], old[3], old[4]]);
+    expect(write(OLD, (m) => insertRow(m, 3)).split("\n")).toEqual([...old, "    |  |  |"]);
+    expect(write(OLD, (m) => deleteRow(m, 1)).split("\n")).toEqual([old[0], old[1], old[2], old[4]]);
+  });
+
+  it("a column added or taken away rewrites every line, each with its own indentation", () => {
+    expect(write(OLD, (m) => insertColumn(m, 0)).split("\n").map((l) => l.match(/^[ \t]*/)![0])).toEqual(["  ", "   ", "  ", "\t", "    "]);
+    expect(write(OLD, (m) => deleteColumn(m, 1))).toBe("  | Ware |\n   | --- |\n  | Brot |\n\t| Milch |\n    | Käse |");
+  });
+
+  it("of two equal rows, the changed one is written and the other stays as it was", () => {
+    const old = "| T |\n| - |\n|   x |\n| x |";
+    expect(write(old, (m) => setCell(m, "body", 1, 0, "y"))).toBe("| T |\n| - |\n|   x |\n| y |");
+  });
+
+  it("a table without indentation, unchanged lines as they were, the changed row in the plain form", () => {
+    expect(write("Ware | Preis\n--- | ---\nBrot | 3", (m) => setCell(m, "body", 0, 1, "4"))).toBe("Ware | Preis\n--- | ---\n| Brot | 4 |");
+  });
+
+  it("writes a > that the parser reads as a cell as that cell, never in front of the line again", () => {
+    expect(write("| a | b |\n| --- | --- |\n> | 1 |", (m) => setCell(m, "body", 0, 1, "2"))).toBe("| a | b |\n| --- | --- |\n| > | 2 |");
+  });
+
+  it("after any write, the head and the delimiter row have as many cells as the table has columns", () => {
+    // A delimiter row with a cell too few reads as unchanged once padded; it is written anew.
+    const out = write("| a | b |\n| --- |\n| 1 | 2 |", (m) => setCell(m, "header", 0, 0, "c")).split("\n");
+    expect(out.slice(0, 2)).toEqual(["| c | b |", "| --- | --- |"]);
+  });
+
+  it("a table whose first line starts behind a > or a list marker is written as before (named limit), and a second write changes nothing", () => {
+    // Markdown counts the marker to the quote or list item, the table parser reads it as one more head cell.
+    for (const old of ["> | Ware | Preis |\n| --- | --- |\n| Brot | 3 |", "- | a | b |\n  | --- | --- |\n  | 1 | 2 |", "1. | a |\n   | :-- |\n   | 1 |"]) {
+      // [the write, whether writing it a second time is the same value again]
+      const ops: [(m: Model) => Model, boolean][] = [
+        [(m) => setCell(m, "body", 0, 1, "4"), true],
+        [(m) => setCell(m, "header", 0, 1, "Neu"), true],
+        [(m) => setColumnAlign(m, 0, "right"), true],
+        [(m) => insertRow(m, 0), false],
+      ];
+      for (const [op, sameAgain] of ops) {
+        const once = write(old, op);
+        expect(once).toBe(serializeTable(op(parseMarkdownTable(old)!)));
+        if (sameAgain) expect(write(once, op)).toBe(once);
+      }
+    }
   });
 });

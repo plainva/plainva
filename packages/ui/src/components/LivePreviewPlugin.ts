@@ -392,7 +392,8 @@ function alignToCss(a: TableAlign): "left" | "center" | "right" | "start" {
   return a === "center" ? "center" : a === "right" ? "right" : a === "left" ? "left" : "start";
 }
 
-// Replace the table's source range [from, to] with a freshly serialized model.
+// Replace the table's source range [from, to] with the model, written in place
+// (`serializeTableInPlace`: unchanged lines stay, the indentation is kept).
 // No `selection` is set so the caret stays outside the table and the widget
 // keeps rendering (a caret inside the range would flip it back to raw markdown).
 function replaceTableRange(view: EditorView, from: number, to: number, model: TableModel) {
