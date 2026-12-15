@@ -186,7 +186,7 @@ describe("what a card says it rests on, and what it copies", () => {
     await act(async () => void (await s.send("What sections?")));
     await settle();
     // The gate saw the note's text; the model got its headings.
-    expect(s.getState().active!.runs.at(-1)!.readHashes?.map((read) => read.path)).toEqual(["P/Outline.md"]);
+    expect(s.getState().active!.runs[s.getState().active!.runs.length - 1]!.readHashes?.map((read) => read.path)).toEqual(["P/Outline.md"]);
     expect(text(q("ai-steps-line"))).toBe("1 step");
     expect(all("ai-source")).toHaveLength(0);
   });
@@ -220,7 +220,7 @@ describe("what a card says it rests on, and what it copies", () => {
     await act(async () => void (await s.send("Read them all")));
     await settle();
     // A record that read past its bound, as a run over 200 notes keeps it.
-    s.getState().active!.runs.at(-1)!.readUnhashed = true;
+    s.getState().active!.runs[s.getState().active!.runs.length - 1]!.readUnhashed = true;
     await show(s, "dock");
     await settle();
     // Folded, the hint waits for the whole list; at its end once opened.
