@@ -12,7 +12,7 @@ import "@plainva/ui/styles/tokens.css";
 import "@plainva/ui/styles/ui.css";
 import "@plainva/ui/themes/index.css";
 import "./mobile.css";
-import { describeAreaError, installCompositionEnterGuard, logDiagnostic, removeRetiredStorage, sealSecretsAtStart, setPlatformServices, ToastHost } from "@plainva/ui";
+import { describeAreaError, installCompositionEnterGuard, installSystemMenuFocusGuard, logDiagnostic, removeRetiredStorage, sealSecretsAtStart, setPlatformServices, ToastHost } from "@plainva/ui";
 import { initMobileSettings } from "./services/mobileSettings";
 import { initWindowClass } from "./services/windowClass";
 import { initDeviceClock } from "./platform/deviceClock";
@@ -99,6 +99,10 @@ installBridgeMeter();
 // First: no plugin call leaves the page with more than the bridge can take (release list F51).
 installBridgeLimit();
 
+// The note's budget this shell reads with is the core's own, `NOTE_BUDGET`, calibrated on 128 MB, for its index, its
+// note source and its editor: nothing to pass (the desktop passes four times it, parity entry
+// note-read-formatted-up-to). Passed here, the line took the phone's entry 37 bytes past its gate (review of L14,
+// round nine, SP-B; `readAsTextNotice.test.ts` holds the budget).
 setPlatformServices({
   loadSettings: async () => capacitorSettingsStore,
   credentials: secureCredentialStore,
@@ -186,6 +190,9 @@ async function boot(): Promise<void> {
   // The Enter that confirms a Japanese/Chinese/Korean composition is the input
   // method's, not a "submit" (lib/compositionEnter.ts).
   installCompositionEnterGuard();
+  // A field keeps its edit while the system's own text menu stands over it
+  // (lib/systemMenuFocus.ts); the desktop installs the same guard.
+  installSystemMenuFocusGuard();
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
       <FatalBoundary>

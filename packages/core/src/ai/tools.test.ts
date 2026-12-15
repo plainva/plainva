@@ -40,6 +40,8 @@ describe("tool manifests", () => {
     expect(coreTools().map((t) => t.name)).toEqual([
       "search_vault",
       "read_note",
+      // Several notes in one call (plan ai-run-limit-3): a broad question stays within the run's limits.
+      "read_notes",
       "get_outline",
       "query_base",
       "get_tasks",

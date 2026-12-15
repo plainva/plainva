@@ -1,5 +1,5 @@
 import { personWritesInFlight, settleInflightWrites } from "./inflightWrites";
-import { flushGraphStates, flushTaskViewStates } from "@plainva/ui";
+import { flushGraphStates, flushTaskViewStates, releaseHeldFieldBlur } from "@plainva/ui";
 import { getWindowBus } from "./windowBus";
 
 /**
@@ -57,6 +57,10 @@ if (typeof window !== "undefined") {
 export async function settleBeforeLeaving(limitMs: number = SETTLE_LIMIT_MS, onOwed?: () => Promise<unknown>): Promise<"settled" | "cut"> {
   if (typeof document === "undefined" || typeof window === "undefined") return "settled";
   const until = Date.now() + limitMs;
+  // A field whose blur waits behind the system's text menu is left first: the
+  // page has no focus then, and a blur() below would reach it as no event
+  // (lib/systemMenuFocus.ts).
+  releaseHeldFieldBlur();
   const active = document.activeElement;
   if (active instanceof HTMLElement && active !== document.body) active.blur();
   // The field's own handler runs on the blur; its write starts from there.

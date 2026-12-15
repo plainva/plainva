@@ -75,7 +75,13 @@ export interface WhatsNewItem {
    * release ships (`localeParity.test.ts` pins the pair).
    */
   highlights: WhatsNewHighlight[];
+  /**
+   * The release's blog post. Every release from 0.9.2 on has one, in ten
+   * languages, except a hotfix (`releaseBlog.test.ts` holds this).
+   */
   blogUrl?: string;
+  /** A hotfix: out of turn, without a blog post (no `blogUrl`). */
+  hotfix?: boolean;
   /** Languages actually published for this post; older entries default to EN/DE. */
   blogLanguages?: string[];
 }
@@ -83,6 +89,22 @@ export interface WhatsNewItem {
 export { getWhatsNewBlogUrl, getWhatsNewReleaseNotesUrl } from "./releaseBlog.mjs";
 
 export const WHATS_NEW_CATALOG: WhatsNewItem[] = [
+  {
+    version: "0.9.2",
+    releaseDate: "2026-12-09",
+    blogUrl: "https://plainva.com/blog/plainva-0-9-2",
+    blogLanguages: ["de", "en", "es", "fr", "it", "ja", "nl", "pl", "pt-BR", "zh-CN"],
+    highlights: [
+      { icon: "journal" },
+      { icon: "sparkles" },
+      { icon: "message" },
+      { icon: "wand" },
+      { icon: "mail" },
+      { icon: "phone" },
+      { icon: "calendar" },
+      { icon: "shield" },
+    ],
+  },
   {
     version: "0.9.1",
     releaseDate: "2026-12-04",

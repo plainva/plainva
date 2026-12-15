@@ -18,6 +18,13 @@ async function openVault(page: any) {
   await expect(page.getByText('Todo').first()).toBeVisible({ timeout: 20000 });
 }
 
+/** Conversations on or off: an entry of the list head's "View" menu, which closes once it is picked. */
+async function toggleConversations(page: any) {
+  await page.getByTestId('mail-view-menu').click();
+  await page.getByTestId('mail-view-threads').click();
+  await expect(page.getByTestId('mail-view-threads')).toHaveCount(0);
+}
+
 test('bulk results retain failed messages and attachment filtering names the loaded scope', async ({ page }, testInfo) => {
   await openVault(page);
   await page.getByTestId('ribbon-mail').click();
@@ -1354,8 +1361,8 @@ test('a narrow list keeps its filter row inside the column (finding 2026-07-30)'
   const grid = page.getByTestId('mail-view');
   await expect(grid).toBeVisible();
 
-  const threads = page.getByTestId('mail-filter-threads');
-  await expect(threads).toContainText('Conversations');
+  const unread = page.getByTestId('mail-filter-unread');
+  await expect(unread).toContainText('Unread');
 
   // Drag the SECOND grip far left: the list falls to its 240px minimum.
   const grip = page.getByTestId('mail-grip-list');
@@ -1372,15 +1379,18 @@ test('a narrow list keeps its filter row inside the column (finding 2026-07-30)'
 
   // The defect itself, first: nothing sticks out of the column.
   const listBox = (await page.locator('.pv-mail-list').boundingBox())!;
-  for (const id of ['mail-filter-unread', 'mail-filter-flagged', 'mail-filter-threads']) {
+  for (const id of ['mail-filter-unread', 'mail-filter-flagged', 'mail-view-menu']) {
     const b = (await page.getByTestId(id).boundingBox())!;
     expect(b.x + b.width).toBeLessThanOrEqual(listBox.x + listBox.width + 1);
   }
 
   // The mechanism: the words are gone, the button is still named and still a toggle.
-  await expect(threads).not.toContainText('Conversations');
-  await expect(threads).toHaveAttribute('aria-label', 'Conversations');
-  await expect(threads).toHaveAttribute('aria-pressed', 'false');
+  await expect(unread).not.toContainText('Unread');
+  await expect(unread).toHaveAttribute('aria-label', 'Unread');
+  await expect(unread).toHaveAttribute('aria-pressed', 'false');
+  // The "View" button stays a named menu button in the narrow column.
+  await expect(page.getByTestId('mail-view-menu')).toHaveAttribute('aria-label', 'View');
+  await expect(page.getByTestId('mail-view-menu')).toHaveAttribute('aria-haspopup', 'menu');
 });
 
 test('all inboxes: one list across accounts, and every action goes to its own mailbox (P9.3b)', async ({ page }) => {
@@ -2280,7 +2290,7 @@ test('conversations: the reading time does not mark a reply from Sent read in th
   await page.addInitScript(() => { (window as any).__threadFixture = true; });
   await openVault(page);
   await page.getByTestId('ribbon-mail').click();
-  await page.getByTestId('mail-filter-threads').click();
+  await toggleConversations(page);
   await page.getByTestId('mail-thread-row').first().click();
   const fromSent = page.getByTestId('mail-thread-message').filter({ has: page.getByTestId('mail-thread-folder') });
   await fromSent.click();
@@ -2300,7 +2310,7 @@ test('conversations: a reply from Sent with the number of an unread message of t
   await page.addInitScript(() => { (window as any).__threadFixture = true; (window as any).__sentReplyUid = 3; });
   await openVault(page);
   await page.getByTestId('ribbon-mail').click();
-  await page.getByTestId('mail-filter-threads').click();
+  await toggleConversations(page);
   await page.getByTestId('mail-thread-row').first().click();
   const fromSent = page.getByTestId('mail-thread-message').filter({ has: page.getByTestId('mail-thread-folder') });
   await expect(fromSent).toHaveCount(1);
@@ -2332,7 +2342,7 @@ async function openSharedNumberThread(page: any, knobs: Record<string, unknown> 
   }, knobs);
   await openVault(page);
   await page.getByTestId('ribbon-mail').click();
-  await page.getByTestId('mail-filter-threads').click();
+  await toggleConversations(page);
   await page.getByTestId('mail-thread-row').first().click();
   const fromSent = page.getByTestId('mail-thread-message').filter({ has: page.getByTestId('mail-thread-folder') });
   // The inbox's "Re: Rechnung Q3" — number 3 there, unread; the newest of the thread.
@@ -2417,7 +2427,7 @@ test('a conversation in the trash: Delete on your reply from Sent moves it to th
   await page.getByTestId('ribbon-mail').click();
   await page.locator('[data-testid="mail-folder"][data-tip="Trash"]').click();
   await expect(page.locator('.pv-mail-folder.on')).toHaveText(/Trash/);
-  await page.getByTestId('mail-filter-threads').click();
+  await toggleConversations(page);
   await page.getByTestId('mail-thread-row').first().click();
   const fromSent = page.getByTestId('mail-thread-message').filter({ has: page.getByTestId('mail-thread-folder') });
   await fromSent.click();
@@ -2437,7 +2447,7 @@ test('all inboxes with conversations: picked rows are read where they lie, in ea
   // address inside an address. Marking read sent nothing and reported the
   // row as unconfirmed under the first mailbox (open-items plan 3.110 no. 1).
   await openFirstMailbox(page);
-  await page.getByTestId('mail-filter-threads').click();
+  await toggleConversations(page);
   await page.getByTestId('mail-all-inboxes').click();
   const unread = page.getByTestId('mail-envelope').filter({ hasText: 'Rechnung Q3' });
   await expect(unread).toHaveCount(2);
@@ -2587,7 +2597,7 @@ test('conversations: Open in the menu of a message from Sent opens it in Sent, w
   await page.addInitScript(() => { (window as any).__threadFixture = true; });
   await openVault(page);
   await page.getByTestId('ribbon-mail').click();
-  await page.getByTestId('mail-filter-threads').click();
+  await toggleConversations(page);
   await page.getByTestId('mail-thread-row').first().click();
   const fromSent = page.getByTestId('mail-thread-message').filter({ has: page.getByTestId('mail-thread-folder') });
   await expect(fromSent).toHaveCount(1);
@@ -2714,7 +2724,7 @@ test('conversations: a modifier-click still selects, and each message keeps its 
   await page.addInitScript(() => { (window as any).__threadFixture = true; });
   await openVault(page);
   await page.getByTestId('ribbon-mail').click();
-  await page.getByTestId('mail-filter-threads').click();
+  await toggleConversations(page);
   const thread = page.getByTestId('mail-thread-row').first();
   await expect(thread).toBeVisible();
 
@@ -2750,7 +2760,7 @@ test('conversations group a thread across two folders and remember the switch', 
   // The stray Sent reply is not part of this folder in either mode.
   await expect(page.getByText('Rechnung 2019')).toHaveCount(0);
 
-  await page.getByTestId('mail-filter-threads').click();
+  await toggleConversations(page);
 
   // One row now stands for the conversation, and its count includes the reply
   // that lives in Sent — the whole point of reading that folder along.
@@ -2782,7 +2792,8 @@ test('conversations group a thread across two folders and remember the switch', 
   await openVault(page);
   await page.getByTestId('ribbon-mail').click();
   await expect(page.getByTestId('mail-thread-row').first()).toBeVisible();
-  await expect(page.getByTestId('mail-filter-threads')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('mail-view-menu').click();
+  await expect(page.getByTestId('mail-view-threads')).toHaveAttribute('aria-checked', 'true');
 });
 
 
@@ -3604,7 +3615,7 @@ test('conversations: the arrow keys read INTO a folded conversation instead of s
   await page.addInitScript(() => { (window as any).__threadFixture = true; });
   await openVault(page);
   await page.getByTestId('ribbon-mail').click();
-  await page.getByTestId('mail-filter-threads').click();
+  await toggleConversations(page);
   const thread = page.getByTestId('mail-thread-row').first();
   await expect(thread).toBeVisible();
   await expect(thread).toHaveAttribute('aria-expanded', 'false');
@@ -3988,4 +3999,58 @@ test('a mail without colours of its own reads on the dark canvas in the dark des
   await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
   await expect.poll(async () => lum((await look()).bg)).toBeGreaterThan(200);
   if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: testInfo.outputPath('mail-light-canvas.png') });
+});
+
+test('the View menu holds Conversations: a checked entry, keyboard, focus back, and a choice made before the move stays on', async ({ page }) => {
+  // The switch left the filter row for a menu of its own (maintainer,
+  // 2026-12-08, form C). Where it is kept did not move: whoever had
+  // Conversations on before the update has them on after it.
+  await page.addInitScript(() => { localStorage.setItem('plainva-mail-threads-/test-vault', '1'); });
+  await openVault(page);
+  await page.getByTestId('ribbon-mail').click();
+  await expect(page.getByTestId('mail-envelope')).toHaveCount(2);
+  // The filter row carries filters only.
+  await expect(page.getByTestId('mail-filters').getByRole('button', { name: 'Conversations' })).toHaveCount(0);
+
+  const button = page.getByTestId('mail-view-menu');
+  await expect(button).toHaveAttribute('aria-haspopup', 'menu');
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  // No standing colour on the button while Conversations are on.
+  await expect(button).not.toHaveAttribute('aria-pressed', /.*/);
+
+  // By keyboard: open, the entry is a checked menuitemcheckbox, Escape closes and the focus comes back.
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  const entry = page.getByRole('menuitemcheckbox', { name: 'Conversations' });
+  await expect(entry).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('menu', { name: 'View' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(entry).toHaveCount(0);
+  await expect(button).toBeFocused();
+
+  // Picked, the entry switches the list back to flat rows and the menu closes.
+  await button.click();
+  await page.getByTestId('mail-view-threads').click();
+  await expect(page.getByTestId('mail-view-threads')).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('plainva-mail-threads-/test-vault'))).toBe('0');
+  await button.click();
+  await expect(page.getByTestId('mail-view-threads')).toHaveAttribute('aria-checked', 'false');
+});
+
+test('switching Conversations lets a pick go: a message picked in the flat list does not stay picked out of sight', async ({ page }) => {
+  // Every conversation folds when the drawing changes; a message picked before
+  // stood on as "1 selected", with no row of it to be seen.
+  await openVault(page);
+  await page.getByTestId('ribbon-mail').click();
+  const rows = page.getByTestId('mail-envelope');
+  await expect(rows).toHaveCount(2);
+  await rows.first().click({ modifiers: ['Control'] });
+  await expect(page.getByTestId('mail-bulkbar')).toBeVisible();
+  // The View button stands in the head while the selection bar replaces the filters.
+  await toggleConversations(page);
+  await expect(page.getByTestId('mail-bulkbar')).toHaveCount(0);
+  await expect(page.getByTestId('mail-filters')).toBeVisible();
+  await toggleConversations(page);
+  await expect(page.getByTestId('mail-bulkbar')).toHaveCount(0);
 });

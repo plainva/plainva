@@ -70,6 +70,7 @@ const run = (name: string, args: unknown, recipient: EgressRecipient, web: boole
 const CASES: Record<string, Record<string, unknown>> = {
   search_vault: { query: "numbers", limit: 10 },
   read_note: { path: "Projects/Pay.md", maxChars: 8000 },
+  read_notes: { paths: ["Projects/Pay.md"], maxChars: 8000 },
   get_outline: { path: "Projects/Pay.md" },
   query_base: { base: "Projects/Board.base", limit: 20 },
   get_tasks: { range: "all" },

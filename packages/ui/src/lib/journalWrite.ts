@@ -116,10 +116,13 @@ export interface JournalCapture {
 
 /** One thought into the journal of its day. The daily note is created on the way when it is missing. */
 export async function appendJournalEntry(files: JournalFiles, capture: JournalCapture): Promise<JournalWriteResult> {
+  // The minute is the one it was captured at, read before anything is waited for: creating the day's note (or a write
+  // ahead of this one) must not move it (review of the day stream follow-up, N2).
+  const moment = capture.now ?? new Date();
   if (!capture.text.trim()) return { ok: false, reason: "empty" };
   const note = await files.ensureDailyNote(capture.date);
   if (!note) return { ok: false, reason: "no-note" };
-  const time = capture.time ?? journalTimeOf(capture.now ?? new Date());
+  const time = capture.time ?? journalTimeOf(moment);
   const task: TaskBoxState | null = capture.task ? "open" : null;
   const changed = await changeNote(files, note.path, (raw) => insertJournalEntry(raw, { heading: capture.heading, time, text: capture.text, task }));
   if (!changed.ok) return changed;

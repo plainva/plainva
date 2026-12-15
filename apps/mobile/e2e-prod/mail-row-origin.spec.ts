@@ -54,6 +54,14 @@ async function bootMail(context: BrowserContext, page: Page, fixture: Record<str
   return { mail, sql };
 }
 
+/** Conversations on or off: the switch in the "View" sheet behind the button in the bar; the sheet closes on a tap beside it. */
+async function toggleConversations(page: Page) {
+  await page.getByTestId("mail-view-menu").click();
+  await page.getByTestId("mail-view-threads").click();
+  await page.locator(".m-sheet-backdrop").click({ position: { x: 8, y: 8 } });
+  await expect(page.getByTestId("mail-view-sheet")).toHaveCount(0);
+}
+
 async function openFolder(page: Page, label: string) {
   await page.locator(".m-mboxline").click();
   await page.locator(".m-sheet button.m-row", { hasText: label }).click();
@@ -97,7 +105,7 @@ test("one number in two folders: read, star and delete on your reply from Sent c
     extra: { sentitems: [{ id: "fixture-3", subject: "Re: Projektübersicht", conversationId: "project", from: ANNA, isRead: false, bodyPreview: "Meine Antwort aus Gesendet.", receivedDateTime: "2026-09-14T09:30:00Z" }] },
   });
   try {
-    await page.getByTestId("mail-threads-toggle").click();
+    await toggleConversations(page);
     await page.getByTestId("mail-thread-row").filter({ hasText: "Projektübersicht" }).click();
     const inThread = page.getByTestId("mail-thread-message");
     await expect(inThread).toHaveCount(3);
@@ -148,7 +156,7 @@ test("a conversation in the trash: Delete on your reply from Sent moves it to th
   });
   try {
     await openFolder(page, "Papierkorb");
-    await page.getByTestId("mail-threads-toggle").click();
+    await toggleConversations(page);
     await page.getByTestId("mail-thread-row").filter({ hasText: "Angebot" }).click();
     const fromSent = page.getByTestId("mail-thread-message").filter({ has: page.getByTestId("mail-thread-folder") });
     await expect(fromSent).toHaveCount(1);
@@ -249,7 +257,7 @@ test("a conversation swiped open and left with one message by a delete from the 
   // The inbox holds two messages of the conversation "project".
   const { mail, sql } = await bootMail(context, page);
   try {
-    await page.getByTestId("mail-threads-toggle").click();
+    await toggleConversations(page);
     const conversation = page.getByTestId("mail-thread-row").filter({ hasText: "Projektübersicht" });
     await conversation.click();
     const inThread = page.getByTestId("mail-thread-message");

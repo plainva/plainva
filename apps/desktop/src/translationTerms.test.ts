@@ -70,7 +70,8 @@ describe("translation terms", () => {
     // Sanity: the daily note is named in the settings, the calendar, the phone and the journal.
     expect(daily.length).toBeGreaterThan(15);
     const wrong = daily.filter((key) => {
-      const text = zh[key] ?? "";
+      // A plural form zh-CN does not have (it has only "other") is read where zh-CN says it.
+      const text = zh[key] ?? zh[key.replace(/_(zero|one|two|few|many)$/, "_other")] ?? "";
       if (!text.includes("日记")) return true;
       // 日志 belongs to the journal: only where the English speaks of it too.
       return text.includes("日志") && !/journal/i.test(en[key]);

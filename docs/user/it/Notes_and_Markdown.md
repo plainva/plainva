@@ -1,6 +1,6 @@
 # Note e Markdown
 
-Ultimo aggiornamento: 2026-12-07
+Ultimo aggiornamento: 2026-12-08
 
 Ogni nota in Plainva è un normale file Markdown (`.md`). Questa pagina spiega come scrivere comodamente e cosa finisce effettivamente nel file — perché è proprio questo che rende le tue note portabili: qualsiasi editor di testo, Obsidian o un diff di git può leggerle.
 
@@ -161,7 +161,7 @@ Creare modelli funziona da qualsiasi punto: la palette dei comandi (`Ctrl+P`) of
 
 ## Note giornaliere
 
-**Apri nota giornaliera** (barra laterale) o un clic nel **Calendario** crea la nota di oggi usando il tuo **formato data** nella **cartella base delle note giornaliere** configurata, facoltativamente da un modello.
+**Nota giornaliera** (barra laterale) o un clic nel **Calendario** crea la nota di oggi con il **Formato delle note giornaliere** nella **Cartella delle note giornaliere** configurata, facoltativamente da un modello.
 
 Una nota giornaliera può contenere anche un **diario**: brevi voci con un orario (`- 14:05 Testo`) sotto l'intestazione **Journal**, scritte con `Ctrl+Shift+J` o **Voce di diario** e lette su tutti i giorni nella vista del diario. Sono normali righe di elenco — vedi [Diario](Journal.md).
 
@@ -246,7 +246,7 @@ Un elemento si comprime solo dopo un tocco o clic completato sul suo punto elenc
 
 ## Barre di selezione sempre visibili
 
-Sul desktop la barra di formattazione segue la selezione durante lo scorrimento e mantiene un margine dai bordi; se lo spazio manca, passa all’altro lato della selezione o dispone i pulsanti su più righe. Sul telefono sopra una selezione non fluttua nulla, perché lì compare il menu del sistema: mentre scrivi, **Codice in linea**, **Evidenziazione** e **Link** si aggiungono alla barra di modifica finché c’è testo selezionato; mentre leggi, **Copia**, **Seleziona tutto** e le azioni disponibili di modifica, commento e IA stanno in una barra in fondo allo schermo, che va a capo su una seconda riga se non ci stanno tutte in una e, sugli schermi stretti, mostra i suoi simboli quando due righe non bastano.
+Sul desktop la barra di formattazione segue la selezione durante lo scorrimento e mantiene un margine dai bordi; se lo spazio manca, passa all’altro lato della selezione o dispone i pulsanti su più righe. Sul telefono sopra una selezione non fluttua nulla, perché lì compare il menu del sistema: mentre scrivi, **Codice in linea**, **Evidenziazione** e **Link** si aggiungono alla barra di modifica finché c’è testo selezionato; mentre leggi, **Copia**, **Seleziona tutto** e le azioni disponibili di modifica, commento e IA stanno in una barra in fondo allo schermo, ciascuna come simbolo con una parola breve sotto.
 
 ## Completare le proprietà
 
@@ -255,3 +255,13 @@ Aggiungendo una proprietà vengono proposti nomi noti con tipo e frequenza. I no
 ### Apri immagine
 
 **Apri immagine** è disponibile per immagini locali in lettura, anteprima e nel menu contestuale. Nel visualizzatore mobile usa due dita, doppio tocco o pulsanti; **Reimposta zoom** mostra l’intera immagine. Indietro torna alla nota. La pressione prolungata conserva le azioni del sistema e puoi ancora selezionare una regione da commentare.
+
+## Note molto grandi
+
+Una nota può diventare così grande che un dispositivo non riesce più a leggerla formattata: una tabella di migliaia di righe, un elenco di decine di migliaia di voci, megabyte di testo in un paragrafo. Perché si apra comunque su ogni dispositivo, Plainva legge allora le sue parti più pesanti come testo semplice. Su un computer questo limite è circa quattro volte più alto che su un telefono, che ha meno memoria. Sopra la nota compare **Questa nota è molto grande. Una parte viene mostrata come testo.**; la ⓘ accanto spiega cosa significa e **Vai lì** ti porta nell'editor al primo punto interessato.
+
+In queste parti manca solo la formattazione: tabelle, elenchi, link ed enfasi appaiono come testo sorgente. Per il resto il testo conta come qualsiasi altro: la ricerca lo trova, i suoi link compaiono nei backlink e nel grafo, i suoi tag e le sue attività vengono trovati e, quando rinomini una nota, Plainva riscrive anche i suoi link. Se da qualche parte in una nota così compare la sequenza `]:` — in una nota a piè di pagina (`[^1]: …`), in un riferimento (`[1]: https://…`), ma anche nel codice —, Plainva a volte non legge link e tag nei paragrafi con parentesi quadre: che cosa una nota a piè di pagina o un riferimento altrove nella nota faccia di quelle parentesi, Plainva lì non può saperlo. Quando rinomini una nota, Plainva segnala se vi lascia dei link. Titoli e proprietà vengono mantenuti il più a lungo possibile; un titolo con un riferimento come `[testo][1]` può comparire così come è scritto nello schema, nella ricerca e come destinazione di un link, se il titolo stesso o la definizione sta in una parte mostrata come testo. Dividi la nota in più note e tutto torna formattato.
+
+Alcune parti Plainva non le legge nemmeno a pezzi; allora sopra la nota compare **Una parte di questa nota viene mostrata come testo e i suoi link non vengono letti.** Succede con un unico paragrafo troppo grande anche per questo (da circa un quarto di megabyte senza righe vuote, anche in una citazione; in una citazione la cui profondità cambia da una riga all'altra, già da circa 100 kilobyte; su un computer questi limiti sono almeno una volta e mezza più alti) e con un blocco che non si può dividere agli elementi di un elenco, come un lungo elenco sotto un solo elemento, e con il resto della nota dopo una sola riga di oltre 50 megabyte circa (su un computer, circa 200). Raramente Plainva non riesce a stabilire con certezza come è costruita una nota; allora tutto ciò che sta sotto le sue proprietà è una parte così. I link di una parte così mancano allora nei backlink e nel grafo e, rinominando una nota, restano come sono; se una parte così nomina la nota rinominata, Plainva segnala che i riferimenti al vecchio nome possono restare. La ricerca la trova comunque e le sue attività vengono trovate; i suoi tag Plainva non li trova in ogni parte del genere, così che non se ne aggiunga uno sbagliato. **Vai lì** ti porta a quella parte. Dividi la nota in note più piccole e verrà letta di nuovo; un paragrafo lungo anche se lo dividi con righe vuote, una citazione lunga se la dividi in più citazioni (con una riga del tutto vuota, senza `>`), un lungo elenco sotto un elemento anche se sposti i suoi elementi di un livello più in alto.
+
+Mentre scrivi in una nota del genere, una parte mostrata come testo resta testo finché la nota non è diventata chiaramente più piccola: un solo carattere non la fa passare avanti e indietro tra testo e formattazione.

@@ -13,19 +13,71 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-  # Daily on main: the search for tables the budget misses runs through
-  # without a push cancelling it (`tables` below).
+    inputs:
+      least_heap:
+        description: "Only measure the noise of the comparison with main at the threshold (least-heap-ab.ts)"
+        type: boolean
+        default: false
+      least_heap_jobs:
+        description: "With least_heap: the jobs, a JSON list of {form, args} (least-heap-ab.ts); empty: the nine forms, A/A and A/B, ten rounds"
+        type: string
+        default: ""
+      check_probe:
+        description: "Run the note budget check on the phone with a probe of its comparison with main: self (must pass), plant (must fail) or blind (an app side that reads at no heap, must fail); empty: the check as a push runs it"
+        type: string
+        default: ""
+      check_node:
+        description: "One Node.js for every job of the note budget check, for a diagnosis (the verdict then misses the other version); empty: each phone group on Node 22 and on Node 24"
+        type: string
+        default: ""
+      check_double:
+        description: "With check_forms: measure each form at twice its threshold as well (printed, each seed, no verdict)"
+        type: boolean
+        default: false
+      check_v8_flags:
+        description: "V8 flags for every measured child of the note budget check, beside its own (e.g. --no-incremental-marking), for a diagnosis"
+        type: string
+        default: ""
+      check_base:
+        description: "The state the note budget check compares with, a commit or a tag (e.g. 04e3bfee0); empty: before the push on main, origin/main on a branch, the newest release tag in the daily run"
+        type: string
+        default: ""
+      check_forms:
+        description: "With a probe or for a diagnosis: only these forms of the note budget check (comma-separated), every child of their ladders traced (HEAP_TRACE); empty: all forms"
+        type: string
+        default: ""
+      tables_seed:
+        description: "Table budget search only: the seed of its tables (`--hunt 120 --seed <n>`), read under Node 22 and Node 24 side by side; empty: a seed drawn anew, under the calibration's runtime"
+        type: string
+        default: ""
+      tables_margin:
+        description: "With tables_seed: also read every fixed shape and the shapes named here (e.g. `gen:777756:119`) at 1.3 x the budget without it, under both runtimes (`--margin`); empty: no margin"
+        type: string
+        default: ""
+  # Daily on main: the searches for tables and notes the budgets miss run
+  # there (and by hand), through, without a push cancelling them (`tables`,
+  # `notes` below); a push runs the two gates and, where it changes what the
+  # note's budget measures, its check.
   schedule:
     - cron: "17 3 * * *"
 
 concurrency:
-  # A scheduled run is never cancelled by a push.
-  group: perf-${{ github.ref }}-${{ github.event_name == 'schedule' && github.run_id || 'push' }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  # A push to a branch or a pull request cancels the run of an earlier push of its ref; a scheduled run and one started
+  # by hand have a group of their own, so that neither cancels the other nor is cancelled by a push. A push to main
+  # has a group of its own too: the note budget's check there judges what that landing added (against the state before
+  # it) and is not cancelled by the next landing. The gates of every push (`core`, `bundle`, `blocks`) keep being
+  # cancelled by the next push of their ref, by a group of their own (`gates` below).
+  group: perf-${{ github.ref }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.sha || (github.event_name == 'push' || github.event_name == 'pull_request') && 'push' || github.run_id }}
+  cancel-in-progress: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/main') || github.event_name == 'pull_request' }}
 
 jobs:
   core:
     name: Performance budget (core)
+    # As the run's group was before the note budget's check on main had a group per commit: a push cancels this job of
+    # an earlier push of its ref, on main too.
+    concurrency:
+      group: perf-core-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && 'push' || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -63,6 +115,11 @@ jobs:
 
   bundle:
     name: Bundle budget
+    # As the run's group was before the note budget's check on main had a group per commit: a push cancels this job of
+    # an earlier push of its ref, on main too.
+    concurrency:
+      group: perf-bundle-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && 'push' || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -99,9 +156,17 @@ jobs:
           if-no-files-found: ignore
 
   tables:
-    name: Table budget search
+    name: Table budget search${{ inputs.tables_seed != '' && format(' (seed {0}, Node {1})', inputs.tables_seed, matrix.node) || '' }}
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.least_heap && !inputs.check_probe && !inputs.check_forms && !inputs.check_base
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    # The search measures under the runtime the weights were calibrated under (`table-budget.node-version`, which
+    # `--hunt` holds the run to). A seed given by hand reads the same tables under Node 22 and Node 24 side by side
+    # instead, for comparison (`--any-runtime`): whether a table that failed fails again, and under which runtime.
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ${{ fromJSON(inputs.tables_seed != '' && '[22, 24]' || '["calibrated"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -114,7 +179,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ matrix.node != 'calibrated' && matrix.node || '' }}
+          node-version-file: packages/core/scripts/perf/table-budget.node-version
           cache: pnpm
 
       - name: Install dependencies
@@ -133,4 +199,398 @@ jobs:
       # app's tag pills and highlights are held by a unit test of their own
       # (`readerTableBudget.test.tsx`), React and the DOM not at all.
       - name: Tables at the budget under a capped heap
-        run: pnpm --filter @plainva/core perf:tables -- --hunt 200 --minutes 20
+        env:
+          SEED: ${{ inputs.tables_seed }}
+        run: |
+          if [ -n "$SEED" ]; then
+            pnpm --filter @plainva/core perf:tables -- --hunt 120 --minutes 20 --seed "$SEED" --any-runtime
+          else
+            pnpm --filter @plainva/core perf:tables -- --hunt 200 --minutes 20
+          fi
+
+      # The room each shape has beyond the budget under this runtime: the calibration keeps about 30 % (Node 24).
+      - name: Room beyond the budget
+        if: ${{ inputs.tables_seed != '' && inputs.tables_margin != '' }}
+        env:
+          SHAPES_NAMED: ${{ inputs.tables_margin }}
+        # SHAPES_NAMED is split into words on purpose: shape names only.
+        run: pnpm --filter @plainva/core exec tsx scripts/perf/table-budget.ts --margin 1.3 fixed $SHAPES_NAMED
+
+      # The same 200 tables every run (seed 956860): a note of one table the
+      # table budget reads as a table is read as a table, the note's budget
+      # notwithstanding (L14; 18 of these became text before it held).
+      - name: The tables of seed 956860 under a capped heap
+        if: ${{ inputs.tables_seed == '' }}
+        run: pnpm --filter @plainva/core perf:tables -- --hunt 200 --seed 956860 --minutes 20
+
+  blocks:
+    name: Block stage search
+    # As the run's group was before the note budget's check on main had a group per commit: a push cancels this job of
+    # an earlier push of its ref, on main too.
+    concurrency:
+      group: perf-blocks-${{ github.ref }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && 'push' || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Generated notes of a seed drawn anew on every run, every block of the
+      # note budget's tests in containers nested freely, read by the block
+      # stage in windows of a few lines against the same note read in one
+      # (scripts/perf/block-stage-search.ts). The windows' cuts and replays are
+      # the one thing there that is not the parser; a note they read otherwise
+      # names its seed and number in the run's summary. Five minutes on a
+      # push, twenty on the daily run and by hand.
+      - name: Windows against the note read whole
+        run: pnpm --filter @plainva/core exec tsx scripts/perf/block-stage-search.ts --minutes ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 20 || 5 }}
+
+  # By hand only (`least_heap`): the noise of the check's comparison with `main` at a form's threshold, where the check
+  # runs — the least heap of each reader in steps of 2 MB, `main` twice (A/A) and the app (A/B), ten times each, in
+  # turns in one job (scripts/perf/least-heap-ab.ts). Raw numbers in the run's summary; it never fails.
+  least-heap:
+    name: Least heap (${{ matrix.job.form }} ${{ matrix.job.args }})
+    if: github.event_name == 'workflow_dispatch' && inputs.least_heap
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      # At most six jobs at once: a measuring run holds no more of the organisation's runners than that, beside
+      # the other strands' CI (coordination, 2026-12-07: the check's 37 jobs took 13 of some 20 runners).
+      max-parallel: 6
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(inputs.least_heap_jobs || '[{"form":"html","args":"--reps 10"},{"form":"tables2","args":"--reps 10"},{"form":"ticks","args":"--reps 10"},{"form":"angles","args":"--reps 10"},{"form":"maths","args":"--reps 10"},{"form":"bigtables","args":"--reps 10"},{"form":"prose","args":"--reps 10"},{"form":"items","args":"--reps 10"},{"form":"quotes","args":"--reps 10"}]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # `main`'s core beside the branch: the check and the diagnosis compare the app's readers with `main`'s, each
+      # bundled without tsx (scripts/perf/heapSides.ts).
+      - name: Main's core
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          mkdir -p "$RUNNER_TEMP/main-core"
+          git archive FETCH_HEAD packages/core/src | tar -x -C "$RUNNER_TEMP/main-core"
+          echo "PLAINVA_MAIN_CORE=$RUNNER_TEMP/main-core/packages/core/src" >> "$GITHUB_ENV"
+
+      # The form `judge` is the gate before a report on the note's budget: generated notes judged at the block stage's
+      # level and every reader's (scripts/perf/noteJudgeRun.ts, ARGS e.g. `--seed 51 --from 0 --to 3750`).
+      - name: Least heap of main and the app, in turns
+        env:
+          FORM: ${{ matrix.job.form }}
+          ARGS: ${{ matrix.job.args }}
+        # ARGS is split into words on purpose: flags only (least-heap-ab.ts, noteJudgeRun.ts).
+        run: |
+          if [ "$FORM" = judge ]; then
+            pnpm --filter @plainva/core exec tsx scripts/perf/noteJudgeRun.ts $ARGS
+          else
+            pnpm --filter @plainva/core exec tsx scripts/perf/least-heap-ab.ts --form "$FORM" $ARGS
+          fi
+
+  # Whether this push changes what the note budget's check measures: the modules `note-budget.ts`
+  # reads, the calibration, the dependencies (every change of the lockfile) and their patches, this file
+  # (scripts/perf/note-budget-inputs.mjs).
+  # The check runs where they change (on a branch or in a pull request against where it leaves main, on
+  # main against the state before the push), daily where they changed since the last green daily run,
+  # and by hand. It compares with a reference only on main, daily and by hand (run rule A, 2026-12-11;
+  # note-budget-inputs.mjs --reference); elsewhere it runs the absolute checks.
+  note-budget-inputs:
+    name: Note budget inputs changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # To read the last green daily run (`gh run list`).
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      changed: ${{ steps.inputs.outputs.changed }}
+      compare: ${{ steps.reference.outputs.compare }}
+      reference: ${{ steps.reference.outputs.reference }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Compare with the base
+        id: inputs
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # The daily run: against the last green daily run. Where no budget input differs since, it is skipped, said;
+          # where there is none (or it is not in the clone), it runs.
+          if [ "$EVENT" = "schedule" ]; then
+            base="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow perf.yml --event schedule --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // ""')"
+            echo "The last green daily run: ${base:-none}"
+          elif [ "$EVENT" = "pull_request" ]; then base="$PR_BASE"
+          elif [ "$REF" = "refs/heads/main" ]; then base="$BEFORE"
+          else base="$(git merge-base origin/main HEAD)"; fi
+          # A new branch or a forced push may name no commit here: then everything runs.
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # On a line of its own, so that a failing script stops the job (bash -e), and only true or false is taken:
+          # an empty `changed` would skip the check and leave the run green (review of the memory gate, round two, F3).
+          changed="$(node packages/core/scripts/perf/note-budget-inputs.mjs --changed "$base")"
+          case "$changed" in
+            true|false) echo "changed=$changed" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error title=Note budget inputs::note-budget-inputs.mjs --changed said '$changed', not true or false"; exit 1 ;;
+          esac
+          if [ "$EVENT" = "schedule" ] && [ "$changed" = "false" ]; then
+            echo "::notice title=Note budget check::the daily check does not run: no budget input differs since the last green daily run ($base)"
+          fi
+
+      # What the check compares the app's readers with, one commit for every group of the run: on a push to main the
+      # state before it (what the landing added), on a branch or a pull request main, in the daily run the newest
+      # release, by hand `check_base`. Where that state's core is this one's, the check would compare a state with
+      # itself and judge noise (main, 2026-12-10: red at one step of the ladder); it says so and does not run.
+      - name: The state to compare with
+        id: reference
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          GIVEN: ${{ inputs.check_base }}
+          PROBE: ${{ inputs.check_probe }}
+        run: |
+          set -o pipefail
+          node packages/core/scripts/perf/note-budget-inputs.mjs --reference | tee -a "$GITHUB_OUTPUT"
+          if grep -q '^compare=false' "$GITHUB_OUTPUT"; then
+            why="$(sed -n 's/^why=//p' "$GITHUB_OUTPUT" | tail -1)"
+            echo "::notice title=Note budget check::not compared: ${why}. There is no verdict over Node versions; the absolute checks (at it x 1.05 with the budget off, 3 x and 10 x, the ratio, the scan's time) run"
+          fi
+
+  notes:
+    name: Note budget search (${{ matrix.shell }})
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.least_heap && !inputs.check_probe && !inputs.check_forms && !inputs.check_base
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [phone, desktop]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Generated notes of a seed drawn anew on every run, blocks of every kind
+      # mixed, from a tenth to five times the shell's note budget, each read as
+      # the app reads it — the index and the note source, on the desktop the
+      # reading view as well — under the shell's heap, in time, and with a scan
+      # linear in the note (scripts/perf/note-budget.ts, `--hunt`). A note that
+      # does not pass names its seed and number.
+      - name: Notes over the budget under a capped heap
+        run: pnpm --filter @plainva/core perf:notes -- --hunt 40 --minutes 20 --shell ${{ matrix.shell }}
+
+      # What the budget reads formatted parses under the heap: notes of every building block, just under the budget.
+      - name: Notes at the edge of the budget under a capped heap
+        if: always()
+        run: pnpm --filter @plainva/core perf:notes -- --edge 60 --minutes 20 --shell ${{ matrix.shell }}
+
+  notes-check:
+    name: Note budget check (${{ matrix.shell }}, ${{ matrix.group }}/${{ matrix.groups }}, Node ${{ inputs.check_node || matrix.node }})
+    needs: note-budget-inputs
+    if: needs.note-budget-inputs.outputs.changed == 'true' && !inputs.least_heap
+    runs-on: ubuntu-latest
+    # The desktop reads notes four times the phone's under 512 MB: one form there can take half an hour. Node 22 marks
+    # without increments (`measureFlags`): tablecols20 alone took 88 minutes of 120 (run 47936564972), and a runner 1.4
+    # times slower ran a group past them (run 47894053724).
+    timeout-minutes: 180
+    strategy:
+      # At most six jobs at once: a measuring run holds no more of the organisation's runners than that, beside
+      # the other strands' CI (coordination, 2026-12-07: the check's 37 jobs took 13 of some 20 runners).
+      max-parallel: 6
+      fail-fast: false
+      matrix:
+        include:
+          # The phone compares each form with main under five seeds (scripts/perf/heapSides.ts), and the probe plant
+          # beside it: twelve groups of some five forms, each about an hour, on Node 22 and on Node 24 — an excess over
+          # main counts where it shows on both (note-budget-verdict below; coordination, 2026-12-07).
+          - { shell: phone, groups: 12, group: 1, node: "22" }
+          - { shell: phone, groups: 12, group: 2, node: "22" }
+          - { shell: phone, groups: 12, group: 3, node: "22" }
+          - { shell: phone, groups: 12, group: 4, node: "22" }
+          - { shell: phone, groups: 12, group: 5, node: "22" }
+          - { shell: phone, groups: 12, group: 6, node: "22" }
+          - { shell: phone, groups: 12, group: 7, node: "22" }
+          - { shell: phone, groups: 12, group: 8, node: "22" }
+          - { shell: phone, groups: 12, group: 9, node: "22" }
+          - { shell: phone, groups: 12, group: 10, node: "22" }
+          - { shell: phone, groups: 12, group: 11, node: "22" }
+          - { shell: phone, groups: 12, group: 12, node: "22" }
+          - { shell: phone, groups: 12, group: 1, node: "24" }
+          - { shell: phone, groups: 12, group: 2, node: "24" }
+          - { shell: phone, groups: 12, group: 3, node: "24" }
+          - { shell: phone, groups: 12, group: 4, node: "24" }
+          - { shell: phone, groups: 12, group: 5, node: "24" }
+          - { shell: phone, groups: 12, group: 6, node: "24" }
+          - { shell: phone, groups: 12, group: 7, node: "24" }
+          - { shell: phone, groups: 12, group: 8, node: "24" }
+          - { shell: phone, groups: 12, group: 9, node: "24" }
+          - { shell: phone, groups: 12, group: 10, node: "24" }
+          - { shell: phone, groups: 12, group: 11, node: "24" }
+          - { shell: phone, groups: 12, group: 12, node: "24" }
+          - { shell: desktop, groups: 6, group: 1, node: "22" }
+          - { shell: desktop, groups: 6, group: 2, node: "22" }
+          - { shell: desktop, groups: 6, group: 3, node: "22" }
+          - { shell: desktop, groups: 6, group: 4, node: "22" }
+          - { shell: desktop, groups: 6, group: 5, node: "22" }
+          - { shell: desktop, groups: 6, group: 6, node: "22" }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.check_node || matrix.node }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # `main`'s core beside the branch: the check and the diagnosis compare the app's readers with `main`'s, each
+      # bundled without tsx (scripts/perf/heapSides.ts).
+      - name: Main's core
+        if: needs.note-budget-inputs.outputs.compare == 'true'
+        env:
+          REFERENCE: ${{ needs.note-budget-inputs.outputs.reference }}
+        run: |
+          echo "Compared with $REFERENCE (job \"Note budget inputs changed\" says why)"
+          git fetch --no-tags --depth=1 origin "$REFERENCE"
+          mkdir -p "$RUNNER_TEMP/main-core"
+          git archive FETCH_HEAD packages/core/src | tar -x -C "$RUNNER_TEMP/main-core"
+          echo "PLAINVA_MAIN_CORE=$RUNNER_TEMP/main-core/packages/core/src" >> "$GITHUB_ENV"
+
+      # Every calibrated form of the shell (scripts/perf/noteBudgetShells.json) read under the shell's heap with its
+      # readers: formatted at its threshold times 1.05 with the note's budget off, at its threshold under no more heap
+      # than `main`'s core needs there, at three and ten times over it, its ratio to `main`'s limit as calibrated,
+      # and the scan's time with the note's budget against without it (scripts/perf/note-budget.ts, `--check`).
+      - name: The shell's forms at and over the note's budget
+        env:
+          PROBE: ${{ inputs.check_probe }}
+          FORMS: ${{ inputs.check_forms }}
+          HEAP_TRACE: ${{ inputs.check_forms && '1' || '' }}
+          DOUBLE: ${{ inputs.check_double && '1' || '' }}
+          HEAP_V8_FLAGS: ${{ inputs.check_v8_flags }}
+          SHELL_NAME: ${{ matrix.shell }}
+          GROUP: ${{ matrix.group }}/${{ matrix.groups }}
+          RESULTS: ${{ runner.temp }}/note-budget-results/${{ matrix.shell }}-${{ matrix.group }}-node${{ matrix.node }}.json
+          COMPARE: ${{ needs.note-budget-inputs.outputs.compare }}
+        # With a probe (by hand), the comparison with main proven on main itself (scripts/perf/heapSides.ts, probeSides).
+        # On the phone it writes what each reader needs more than main, and the plant beside it, for the verdict.
+        # Where no budget input differs from the state compared with, only the absolute checks run (`--no-compare`).
+        # The results file is named by the matrix's version, so that a run with `check_node` keeps both entries apart.
+        run: |
+          if [ "$COMPARE" != "true" ]; then extra=(--no-compare)
+          elif [ "$SHELL_NAME" = "phone" ]; then extra=(--plant --results "$RESULTS")
+          else extra=(); fi
+          pnpm --filter @plainva/core perf:notes -- --check --shell "$SHELL_NAME" --group "$GROUP" ${PROBE:+--probe "$PROBE"} ${FORMS:+--forms "$FORMS"} ${DOUBLE:+--double} "${extra[@]}"
+
+      - name: Results for the verdict
+        if: always() && matrix.shell == 'phone' && needs.note-budget-inputs.outputs.compare == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: note-budget-${{ matrix.shell }}-${{ matrix.group }}-node${{ matrix.node }}
+          path: ${{ runner.temp }}/note-budget-results/
+          if-no-files-found: error
+
+  # The comparison with main judged over the Node versions (scripts/perf/noteBudgetVerdict.ts): red only where a
+  # reader needs more than main and the noise at the same form on both; on one only it is named (yellow); the forms
+  # at which the plant was not seen are counted and named per version, unchecked. With the probe plant in the app's
+  # place it must turn red.
+  notes-verdict:
+    name: Note budget verdict
+    needs: [note-budget-inputs, notes-check]
+    if: always() && needs.notes-check.result != 'skipped' && needs.note-budget-inputs.outputs.compare == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Results of the check
+        uses: actions/download-artifact@v7
+        with:
+          pattern: note-budget-phone-*
+          path: ${{ runner.temp }}/note-budget-results
+
+      # Every reader of the shell's calibration (or of the forms named) is expected: a group that left no result is
+      # missing, never green.
+      - name: The verdict
+        env:
+          PROBE: ${{ inputs.check_probe }}
+          FORMS: ${{ inputs.check_forms }}
+        run: |
+          set -o pipefail
+          pnpm --filter @plainva/core exec tsx scripts/perf/noteBudgetVerdict.ts "$RUNNER_TEMP/note-budget-results" --shell phone ${FORMS:+--forms "$FORMS"} ${PROBE:+--probe "$PROBE"} | tee "$RUNNER_TEMP/verdict.txt"
+          { echo '### Note budget verdict'; echo '```'; cat "$RUNNER_TEMP/verdict.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

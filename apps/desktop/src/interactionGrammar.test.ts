@@ -538,6 +538,7 @@ describe("modal, menu and bar grammar (E5)", () => {
     [`${DESKTOP}/services/inputModality.ts`]: "which device is in use, for the focus ring",
     [`${MOBILE}/lib/useEdgeSwipeBack.ts`]: "back from the left edge on iOS: a touch that starts in the edge strip, wherever it lands, belongs to back - a gesture, not a surface",
     [`${DESKTOP}/components/settings/QuickCaptureSettings.tsx`]: "the shortcut recorder: any press ends the recording, as Escape and the window losing the focus do — a mode, not a surface",
+    [`${MOBILE}/lib/usePointerHeld.ts`]: "whether a finger is down while a selection is dragged: the engine scrolls at the edge then, and the note waits for the finger to lift before it keeps the selection above the reader's bar - a gesture, not a surface",
   };
 
   it("a surface hears the press beside it through useOutsidePress; nothing else listens for a press at the document or the window without a reason", () => {
@@ -599,6 +600,10 @@ describe("modal, menu and bar grammar (E5)", () => {
       .filter(([, , body]) => /(^|[;\s])container(-type)?\s*:/.test(body))
       .map(([rel, selector]) => `${rel}: ${selector}`);
     expect(inStylesheets, "no stylesheet makes a size container of what opens menus or popovers (a new one is listed here with what it holds)").toEqual([
+      // The account in the phone's mailbox line: the address as text, measured
+      // so a stub of it is not drawn. The folder sheet that line opens is
+      // rendered outside it.
+      `${MOBILE}/mobile.css: .m-mboxline-acct`,
       // The band of the suggestion mode: a sentence, a note field and buttons
       // — nothing that opens over the page.
       `${UI}/styles/ui.css: .pv-suggest-band`,

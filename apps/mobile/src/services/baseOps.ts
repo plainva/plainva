@@ -4,6 +4,7 @@ import { buildMobilePlanDeps } from "./cascadeDelete";
 import { configuredNoteType } from "./newNote";
 import {
   applyRelationWrite,
+  type RelationWriteResult,
   assertFileStillThere,
   baseStemOf,
   buildContextScopeRelation,
@@ -33,6 +34,7 @@ import {
   viewPrefill,
   writeNoteProperty,
   writeBaseConfigChange,
+  assertBaseConfigPath,
   type ViewLineage,
   loadBaseConfigText,
   bulkSetProperty,
@@ -108,6 +110,8 @@ export async function saveBaseConfig(
   config: any,
   { recreate = false, shown, lineage }: { recreate?: boolean; shown?: any; lineage?: ViewLineage } = {},
 ): Promise<{ config: any; placeOf: number[] }> {
+  // Never a database config into a file that is not a database (review home-bookmark-chips-1): before any reading.
+  assertBaseConfigPath(path);
   let saved = { config, placeOf: (Array.isArray(config?.views) ? config.views : []).map((_: unknown, i: number) => i) };
   // Onto the file as it lies there (finding B20): what changed against the
   // config the screen showed is set on the file's current config, so a
@@ -302,7 +306,7 @@ export async function writeRelationSchema(
   column: string,
   schema: { relationBase?: string; relationLimit?: "one" },
   reverseIntent?: ReverseIntent,
-): Promise<boolean> {
+): Promise<RelationWriteResult> {
   const adapter = {
     readTextFile: (p: string) => vaultOps.read(v, p),
     writeTextFile: async (p: string, text: string) => {

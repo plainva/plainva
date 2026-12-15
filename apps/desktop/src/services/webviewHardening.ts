@@ -1,6 +1,6 @@
 import { openContextMenu } from "./contextMenuStore";
 import { lineLinkAt } from "./editorLineLinks";
-import { findEditable, installCompositionEnterGuard, selectedText, wantsSystemTextMenu } from "@plainva/ui";
+import { findEditable, installCompositionEnterGuard, installSystemMenuFocusGuard, selectedText, wantsSystemTextMenu } from "@plainva/ui";
 
 /**
  * Webview hardening (2026-07-07): make the shipped app feel like a native
@@ -93,6 +93,7 @@ function onContextMenu(e: MouseEvent): void {
 }
 
 let uninstallCompositionGuard: (() => void) | null = null;
+let uninstallSystemMenuGuard: (() => void) | null = null;
 
 export function initWebviewHardening(): void {
   if (installed) return;
@@ -105,6 +106,11 @@ export function initWebviewHardening(): void {
   // method's, not a "submit" (lib/compositionEnter.ts). The phone installs the
   // same guard at start.
   uninstallCompositionGuard = installCompositionEnterGuard();
+  // Where the system's own text menu opens over a field (above), WebKitGTK
+  // takes the focus for it, and the field ended its edit on that blur (GitHub
+  // issue 118, Linux): the field keeps it (lib/systemMenuFocus.ts). The phone
+  // installs the same guard at start.
+  uninstallSystemMenuGuard = installSystemMenuFocusGuard();
 }
 
 /** Test hook. */
@@ -112,6 +118,8 @@ export function resetWebviewHardeningForTests(): void {
   installed = false;
   uninstallCompositionGuard?.();
   uninstallCompositionGuard = null;
+  uninstallSystemMenuGuard?.();
+  uninstallSystemMenuGuard = null;
   window.removeEventListener("keydown", onKeyDown, true);
   document.removeEventListener("contextmenu", onContextMenu);
 }

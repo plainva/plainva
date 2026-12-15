@@ -79,4 +79,28 @@ describe("launcher shortcuts and quick actions", () => {
     const app = read(MOBILE, "src/App.tsx");
     for (const prop of ["onCapture=", "onNewTask=", "onJournal=", "onOpenToday="]) expect(app, prop).toContain(prop);
   });
+
+  // The shortcut "today" opens today's daily note (PendingIntentRunner: onOpenToday → openDaily). Since 2026-12-07
+  // ("Ja, umbenennen", "Ja, mit Tagesnotiz") it is named by the app's word for the daily note — the one Home's daily
+  // card says (`mobile.todayDailyCard`), never "Today": the dayIcons guard (scripts/guards/dayIcons.mjs) reads no
+  // native files, so this test holds the two native places. Its id and target stay "today".
+  it("names the shortcut that opens today's daily note by the app's word for it, in all ten languages", () => {
+    const LOCALE: Record<string, string> = { en: "en", de: "de", es: "es", fr: "fr", it: "it", ja: "ja", nl: "nl", pl: "pl", pt: "pt-BR", zh: "zh-CN" };
+    const index = androidIds.indexOf("today");
+    for (const [lang, folder] of Object.entries(FOLDERS)) {
+      const word = (JSON.parse(read(MOBILE, "../../packages/ui/src/locales", `${LOCALE[lang]}.json`)) as { mobile: { todayDailyCard: string } }).mobile.todayDailyCard;
+      expect(androidLabel(folder, labelNames[index]!), `${lang}: Android`).toBe(word);
+      expect(new RegExp(`"${lang}": \\[(.*)\\],`).exec(swift)![1], `${lang}: iOS`).toContain(`"today": "${word}"`);
+    }
+  });
+
+  it("draws it with the daily note's sign on iOS, a calendar, and with the app's own icon on Android like every shortcut", () => {
+    const symbols = /quickActionSymbols = \[([^\]]+)\]/.exec(swift)![1];
+    const today = /"today": "([^"]+)"/.exec(symbols)![1];
+    expect(today).toBe("calendar");
+    // Android: all four shortcuts wear the launcher icon (coordination, 2026-12-07: no single sign of its own).
+    for (const xml of [shortcutsXml, read(MOBILE, "android/app/src/labs/res/xml/shortcuts.xml")]) {
+      expect([...xml.matchAll(/android:icon="@([^"]+)"/g)].map((m) => m[1])).toEqual(["mipmap/ic_launcher", "mipmap/ic_launcher", "mipmap/ic_launcher", "mipmap/ic_launcher"]);
+    }
+  });
 });

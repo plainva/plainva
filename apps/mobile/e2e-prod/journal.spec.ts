@@ -124,12 +124,13 @@ test("the Today screen shows the day's journal, and its field writes into that d
       await page.getByTestId("tab-areas").click();
       await page.getByTestId("areas-today").click();
     }
-    const section = page.getByTestId("journal-day-section");
+    // The day's entries stand in the day stream (T1, 2026-12-07).
+    const section = page.getByTestId("today-stream");
     await expect(section).toContainText("Coffee first");
-    // The pen in the heading opens the app's ONE capture surface with this day
-    // as its target; the section carries no field of its own since 2026-09-22.
-    await expect(section.getByTestId("journal-section-input")).toHaveCount(0);
-    await section.getByTestId("journal-section-new").click();
+    // The line at the place of now opens the app's ONE capture surface with this day as its target; the stream
+    // carries no field of its own (as the section did not since 2026-09-22).
+    await expect(section.locator("textarea, input")).toHaveCount(0);
+    await section.getByTestId("today-capture-open").click();
     const sheet = page.getByTestId("journal-capture-sheet");
     await expect(sheet).toBeVisible();
     await sheet.getByTestId("journal-capture-input").fill("Watered the fern");
@@ -139,8 +140,8 @@ test("the Today screen shows the day's journal, and its field writes into that d
     await expect(section.getByTestId("journal-entry")).toHaveCount(2);
     await section.scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath("journal-today-section.png") });
-    // "All days" leads to the stream.
-    await section.getByTestId("journal-section-all").click();
+    // "Journal: all days" leads to the journal's stream.
+    await page.getByTestId("journal-section-all").click();
     await expect(page.getByTestId("journal-screen")).toContainText("Watered the fern");
   } finally { sql.close(); }
 });

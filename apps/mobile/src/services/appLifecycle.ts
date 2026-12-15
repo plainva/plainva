@@ -1,4 +1,4 @@
-import { flushGraphStates, flushTaskViewStates } from "@plainva/ui";
+import { flushGraphStates, flushTaskViewStates, releaseHeldFieldBlur } from "@plainva/ui";
 import { foregroundSync } from "./syncService";
 import { pimForegroundSync } from "./pim/pimService";
 import { loadPart } from "@plainva/ui/partLoad";
@@ -70,6 +70,9 @@ export function onAppForeground(): void {
  * would hang the next mail action instead of failing fast (P7.3).
  */
 export function onAppBackground(): void {
+  // A field whose edit waits behind the system's text menu writes now, as the
+  // desktop's does when it leaves (lib/systemMenuFocus.ts).
+  releaseHeldFieldBlur();
   flushTaskViewStates();
   // Graph pins a person just placed (written 800 ms later otherwise).
   void flushGraphStates();

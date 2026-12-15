@@ -1,6 +1,6 @@
 # Notes & Markdown
 
-Last updated: 2026-12-07
+Last updated: 2026-12-08
 
 Every note in Plainva is an ordinary Markdown file (`.md`). This page explains how to write comfortably and what actually ends up in the file — because that is exactly what makes your notes portable: any text editor, Obsidian, or a git diff can read them.
 
@@ -161,7 +161,7 @@ Creating templates works from anywhere: the command palette (`Ctrl+P`) offers **
 
 ## Daily notes
 
-**Open Daily Note** (sidebar) or a click in the **Calendar** creates today's note using your date format in the configured daily notes folder, optionally from a template.
+**Daily note** (sidebar) or a click in the **Calendar** creates today's note using your date format in the configured daily notes folder, optionally from a template.
 
 A daily note can also hold a **journal**: short entries with a time (`- 14:05 Text`) under the heading **Journal**, written with `Ctrl+Shift+J` or **Journal entry** and read across all days in the journal view. They are ordinary list lines — see [Journal](Journal.md).
 
@@ -246,7 +246,7 @@ A list item folds only after a completed tap or click on its bullet. Dragging, s
 
 ## Selection toolbars stay in view
 
-On the desktop the formatting toolbar follows your selection while scrolling and stays inset from the screen edges; when space is limited it moves to the other side of the selection or wraps its buttons. On the phone nothing floats over a selection, where the system's own menu appears: while you write, **Inline code**, **Highlight** and **Link** join the editing toolbar as long as text is selected; while you read, **Copy**, **Select all** and the available editing, comment and AI actions sit in a bar at the bottom of the screen, which wraps onto a second row when they do not fit in one, and shows its symbols on narrow screens when two rows are not enough.
+On the desktop the formatting toolbar follows your selection while scrolling and stays inset from the screen edges; when space is limited it moves to the other side of the selection or wraps its buttons. On the phone nothing floats over a selection, where the system's own menu appears: while you write, **Inline code**, **Highlight** and **Link** join the editing toolbar as long as text is selected; while you read, **Copy**, **Select all** and the available editing, comment and AI actions sit in a bar at the bottom of the screen, each as its symbol with a short word below.
 
 ## Complete property names and values
 
@@ -255,3 +255,13 @@ When adding a property, known names show their type and usage count. Existing an
 ### Open image
 
 **Open image** is available for local images in reading mode, live preview and the image context menu. In the mobile viewer, use two fingers, a double-tap or the zoom buttons; **Reset zoom** shows the whole image. Back returns to the note. Long-pressing an embedded image keeps the operating system’s image actions, and selecting a region for a comment still works.
+
+## Very large notes
+
+A note can grow so large that a device can no longer read it formatted: a table of thousands of rows, a list of tens of thousands of items, megabytes of text in one paragraph. So that it still opens on every device, Plainva then reads its heaviest parts as plain text. On a computer that limit lies about four times as high as on a phone, which has less memory. Above the note it says **This note is very large. Part of it is shown as text.**; the ⓘ next to it explains what that means, and **Go to that part** takes you to the first such place in the editor.
+
+All that is missing in these parts is the formatting: tables, lists, links and emphasis appear as their source. Otherwise the text counts like any other: search finds it, its links appear in backlinks and the graph, its tags and tasks are found, and when you rename a note, Plainva rewrites its links too. If the characters `]:` stand anywhere in such a note — in a footnote (`[^1]: …`), a reference (`[1]: https://…`), but in code as well —, Plainva at times does not read links and tags in paragraphs with square brackets: what a footnote or a reference elsewhere in the note makes of those brackets, Plainva cannot know there. When you rename a note, Plainva says if it leaves links there. Headings and properties are kept as long as possible; a heading with a reference such as `[text][1]` may appear in the outline, in search and as a link target as it is written, if the heading itself or the definition stands in a part shown as text. Split the note into several and everything is formatted again.
+
+Some parts Plainva does not read even piece by piece; then it says **Part of this note is shown as text, and its links are not read.** above the note. That happens with a single paragraph too large even for that (from about a quarter of a megabyte without a blank line, in a quote as well; in a quote whose depth changes from line to line, from about 100 kilobytes; on a computer these limits are at least one and a half times as high), and with a block that cannot be split at the items of a list, such as a long list under one single item, and with the rest of the note behind a single line of more than about 50 megabytes (on a computer, about 200). Rarely, Plainva cannot tell for certain how a note is built; then everything below its properties is such a part. The links of such a part are then missing from backlinks and the graph, and renaming a note leaves them as they are; if such a part names the renamed note, Plainva says that references to the old name may remain. Search still finds it, and its tasks are found; its tags Plainva does not find in every such part, so that no wrong one is added. **Go to that part** takes you there. Split the note into smaller ones, and it is read again — a long paragraph also once you split it with blank lines, a long quote once you split it into several quotes (with a wholly empty line, without `>`), a long list under one item also once you move its items up a level.
+
+While you write in such a note, a part shown as text stays text until the note has become clearly smaller: a single character does not make it jump back and forth between text and formatting.

@@ -152,6 +152,50 @@ describe("a conversation and the vault's memory", () => {
     expect(body(fake.sent[2])).toContain("I work from Hamburg.");
   });
 
+  it("offers read_notes to no run at a stated window — a conversation, a door — and to both without one (review ai-run-limit-3, 0.9.2)", async () => {
+    const windowed = { providerId: "anthropic", model: "m-1", contextTokens: 65_536 } as { providerId: string; model: string };
+    const files_ = () => memoryVault(files({ "Projects/Offer.md": "# Offer\n\nFor Northwind." }));
+    const talk = await memorySession([turn({ text: "Noted." })], files_(), windowed);
+    await talk.s.send("What is open?");
+    expect(toolNames(talk.fake.sent[0])).toContain("read_note");
+    expect(toolNames(talk.fake.sent[0])).not.toContain("read_notes");
+    // A thread reply is a door: the same.
+    const door = await memorySession([turn({ text: "A reply." })], files_(), windowed);
+    expect((await door.s.replyInThread({ path: "Projects/Offer.md", rootCommentId: "n1", quote: null, thread: [], question: "What is this?" })).kind).toBe("replied");
+    expect(toolNames(door.fake.sent[0])).toContain("read_note");
+    expect(toolNames(door.fake.sent[0])).not.toContain("read_notes");
+    // Without a stated window both read several notes at once.
+    const open = await memorySession([turn({ text: "A reply." }), turn({ text: "Noted." })], files_());
+    await open.s.replyInThread({ path: "Projects/Offer.md", rootCommentId: "n1", quote: null, thread: [], question: "What is this?" });
+    expect(toolNames(open.fake.sent[0])).toContain("read_notes");
+    await open.s.send("What is open?");
+    expect(toolNames(open.fake.sent[1])).toContain("read_notes");
+  });
+
+  it("keeps read_notes in a conversation begun without a window once its model has one, but runs no call of it there: one note at a time", async () => {
+    const vault = memoryVault(files({ "Projects/Offer.md": "# Offer\n\nFor Northwind." }));
+    const { s, fake } = await memorySession(
+      [
+        turn({ text: "Noted." }),
+        turn({ calls: [{ id: "r1", name: "read_notes", args: { paths: ["Projects/Offer.md"] } }] }),
+        turn({ calls: [{ id: "r2", name: "read_note", args: { path: "Projects/Offer.md" } }] }),
+        turn({ text: "For Northwind." }),
+      ],
+      vault,
+    );
+    await s.send("What is open?");
+    expect(toolNames(fake.sent[0])).toContain("read_notes");
+    // The same conversation, its model now with a stated window: the list is fixed, the call does not run.
+    await s.updateSettings((settings) => ({ ...settings, profiles: { ...settings.profiles, balanced: { ...settings.profiles.balanced!, contextTokens: 65_536 } } }));
+    expect(await s.send("And what else?")).toEqual({ kind: "answered" });
+    expect(toolNames(fake.sent[1])).toContain("read_notes");
+    const all = results(s.getState().active!);
+    const refused = all.find((part) => part.callId === "r1")!;
+    expect(refused.content).toBe("Not run: with this model's window, notes are read one at a time: call read_note.");
+    expect(refused.isError).toBeFalsy();
+    expect(all.find((part) => part.callId === "r2")!.content).toContain("For Northwind");
+  });
+
   it("a door answers where it was asked: a comment thread gets none of the memory", async () => {
     const vault = memoryVault(files({ "Projects/Offer.md": "# Offer\n\nFor Northwind." }));
     const { s, fake } = await memorySession([turn({ text: "It is an offer." })], vault);

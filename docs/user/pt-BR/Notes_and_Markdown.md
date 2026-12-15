@@ -1,6 +1,6 @@
 # Notas & Markdown
 
-Última revisão: 2026-12-07
+Última revisão: 2026-12-08
 
 Toda nota no Plainva é um arquivo Markdown (`.md`) comum. Esta página explica como escrever com conforto e o que realmente acaba indo para o arquivo — porque é exatamente isso que torna suas notas portáteis: qualquer editor de texto, o Obsidian ou um diff do git conseguem lê-las.
 
@@ -161,7 +161,7 @@ Criar modelos funciona de qualquer lugar: a paleta de comandos (`Ctrl+P`) oferec
 
 ## Notas diárias
 
-**Abrir nota diária** (barra lateral) ou um clique no **Calendário** cria a nota de hoje usando seu **formato de data** na **pasta base de notas diárias** configurada, opcionalmente a partir de um modelo.
+**Nota diária** (barra lateral) ou um clique no **Calendário** cria a nota de hoje usando o **Formato das notas diárias** na **Pasta das notas diárias** configurada, opcionalmente a partir de um modelo.
 
 Uma nota diária também pode conter um **diário**: entradas curtas com hora (`- 14:05 Text`) sob o título **Journal**, escritas com `Ctrl+Shift+J` ou **Entrada de diário** e lidas ao longo de todos os dias na visualização do diário. São linhas de lista comuns — veja [Diário](Journal.md).
 
@@ -246,7 +246,7 @@ Um item de lista só é recolhido após concluir um toque ou clique no marcador.
 
 ## Barras de seleção visíveis
 
-No desktop, a barra de formatação acompanha a seleção durante a rolagem e mantém uma margem das bordas; quando falta espaço, muda para o outro lado da seleção ou distribui os botões em mais linhas. No celular nada flutua sobre uma seleção, porque ali aparece o menu do próprio sistema: ao escrever, **Código inline**, **Destaque** e **Link** entram na barra de edição enquanto houver texto selecionado; ao ler, **Copiar**, **Selecionar tudo** e as ações disponíveis de edição, comentários e IA ficam em uma barra na borda inferior da tela, que passa para uma segunda linha quando nem tudo cabe em uma e, em telas estreitas, mostra seus símbolos quando duas linhas não bastam.
+No desktop, a barra de formatação acompanha a seleção durante a rolagem e mantém uma margem das bordas; quando falta espaço, muda para o outro lado da seleção ou distribui os botões em mais linhas. No celular nada flutua sobre uma seleção, porque ali aparece o menu do próprio sistema: ao escrever, **Código inline**, **Destaque** e **Link** entram na barra de edição enquanto houver texto selecionado; ao ler, **Copiar**, **Selecionar tudo** e as ações disponíveis de edição, comentários e IA ficam em uma barra na borda inferior da tela, cada uma como seu símbolo com uma palavra curta embaixo.
 
 ## Completar propriedades
 
@@ -255,3 +255,13 @@ Ao adicionar uma propriedade, nomes conhecidos aparecem com tipo e frequência. 
 ### Abrir imagem
 
 **Abrir imagem** está disponível para imagens locais na leitura, prévia e menu de contexto. No visualizador móvel, use dois dedos, toque duplo ou botões; **Redefinir zoom** mostra a imagem inteira. Voltar retorna à nota. Pressionar a imagem incorporada mantém as ações do sistema e a seleção de regiões para comentários.
+
+## Notas muito grandes
+
+Uma nota pode crescer tanto que um dispositivo não consegue mais lê-la formatada: uma tabela com milhares de linhas, uma lista com dezenas de milhares de itens, megabytes de texto em um parágrafo. Para que ela ainda assim abra em qualquer dispositivo, o Plainva lê as partes mais pesadas como texto simples. Num computador esse limite fica cerca de quatro vezes mais alto que num celular, que tem menos memória. Acima da nota aparece **Esta nota é muito grande. Uma parte é exibida como texto.**; o ⓘ ao lado explica o que isso significa, e **Ir até lá** leva você no editor ao primeiro lugar assim.
+
+Nessas partes falta apenas a formatação: tabelas, listas, links e ênfases aparecem como texto-fonte. No mais, o texto conta como qualquer outro: a busca o encontra, seus links aparecem nos backlinks e no grafo, suas tags e tarefas são encontradas, e ao renomear uma nota o Plainva também reescreve seus links. Se a sequência `]:` aparecer em qualquer lugar de uma nota assim — numa nota de rodapé (`[^1]: …`), numa referência (`[1]: https://…`), mas também em código —, o Plainva às vezes não lê links e tags nos parágrafos com colchetes: o que uma nota de rodapé ou uma referência em outro lugar da nota faz com esses colchetes, o Plainva não tem como saber ali. Ao renomear uma nota, o Plainva avisa se deixar links ali. Títulos e propriedades são mantidos pelo maior tempo possível; um título com uma referência como `[texto][1]` pode aparecer no sumário, na busca e como destino de link como está escrito, se o próprio título ou a definição estiver numa parte exibida como texto. Divida a nota em várias e tudo volta a ser formatado.
+
+Algumas partes o Plainva não lê nem mesmo em pedaços; então aparece **Uma parte desta nota é exibida como texto, e os links dela não são lidos.** acima da nota. Isso acontece com um único parágrafo grande demais até para isso (a partir de cerca de um quarto de megabyte sem linha em branco, também dentro de uma citação; numa citação cuja profundidade muda de uma linha para outra, já a partir de uns 100 kilobytes; num computador esses limites são pelo menos uma vez e meia mais altos) e com um bloco que não pode ser dividido nos itens de uma lista, como uma lista longa sob um único item, e com o restante da nota depois de uma única linha de mais de uns 50 megabytes (num computador, uns 200). Raramente, o Plainva não consegue determinar com certeza como uma nota está estruturada; então tudo abaixo das propriedades dela é uma dessas partes. Os links dessa parte ficam então de fora dos backlinks e do grafo, e renomear uma nota os deixa como estão; se essa parte nomear a nota renomeada, o Plainva avisa que referências ao nome antigo podem permanecer. A busca a encontra mesmo assim, e suas tarefas são encontradas; suas tags o Plainva não encontra em toda parte assim, para que nenhuma tag errada seja acrescentada. **Ir até lá** leva você até essa parte. Divida a nota em notas menores e ela volta a ser lida — um parágrafo longo também se você o dividir com linhas em branco, uma citação longa se você a dividir em várias citações (com uma linha totalmente vazia, sem `>`), e uma lista longa sob um item também se você subir os itens dela um nível.
+
+Enquanto você escreve numa nota assim, uma parte exibida como texto continua sendo texto até que a nota fique claramente menor: um único caractere não a faz alternar entre texto e formatação.

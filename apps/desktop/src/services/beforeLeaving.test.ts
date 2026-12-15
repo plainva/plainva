@@ -5,6 +5,7 @@ vi.mock("./windowBus", () => ({ getWindowBus: async () => { throw new Error("no 
 
 import { onBeforeLeaving, settleBeforeLeaving } from "./beforeLeaving";
 import { countWrites, personWritesInFlight, resetInflightWritesForTest, uncounted } from "./inflightWrites";
+import { installSystemMenuFocusGuard } from "@plainva/ui";
 
 /**
  * What a window does before it goes (A3, O3): a field in progress takes its
@@ -44,6 +45,29 @@ describe("before a window goes", () => {
 
     expect(document.activeElement).not.toBe(cell);
     expect(written).toEqual(["Anna"]);
+  });
+
+  it("leaves a field whose blur waits behind the system's text menu (issue 118, Linux)", async () => {
+    const uninstall = installSystemMenuFocusGuard(window);
+    try {
+      const written: string[] = [];
+      const cell = document.createElement("textarea");
+      cell.value = "typed under the menu";
+      cell.addEventListener("blur", () => written.push(cell.value));
+      document.body.appendChild(cell);
+      cell.focus();
+      // The right-click and the menu taking the keyboard: the blur is held.
+      cell.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      cell.dispatchEvent(new FocusEvent("blur"));
+      expect(written).toEqual([]);
+      // The page has no focus while the menu stands; where blur() then reaches
+      // the field as no event, the field is left all the same.
+      cell.blur = () => {};
+      await settleBeforeLeaving();
+      expect(written).toEqual(["typed under the menu"]);
+    } finally {
+      uninstall();
+    }
   });
 
   it("has a surface with a write still to come do it now, and waits for it", async () => {

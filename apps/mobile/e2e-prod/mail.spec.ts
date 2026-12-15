@@ -702,3 +702,103 @@ test("X3: in the dark design a mail without colours of its own reads on the dark
     sql.close();
   }
 });
+
+/**
+ * What the mailbox line does wrong in rank, as sentences (empty when right): the
+ * account gives way wholly before the folder's name shortens, and an account too
+ * narrow to read is not drawn at all — no stub like "a." beside a shortened name.
+ */
+async function mailboxLineRanks(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const wrong: string[] = [];
+    const name = document.querySelector<HTMLElement>(".m-mboxline-name");
+    const acct = document.querySelector<HTMLElement>(".m-mboxline-acct");
+    const text = document.querySelector<HTMLElement>(".m-mboxline-acct-text");
+    if (!name || !acct || !text) return ["no mailbox line"];
+    const shown = getComputedStyle(text).visibility !== "hidden" && acct.getBoundingClientRect().width > 0;
+    const nameShort = name.scrollWidth > name.clientWidth + 1;
+    if (nameShort && shown) wrong.push(`the name is shortened (${name.textContent}) while the account still shows (${acct.getBoundingClientRect().width}px)`);
+    if (shown && acct.scrollWidth > acct.clientWidth + 1 && acct.getBoundingClientRect().width < 3.5 * parseFloat(getComputedStyle(acct).fontSize)) wrong.push(`a stub of the account is drawn (${acct.getBoundingClientRect().width}px)`);
+    return wrong;
+  });
+}
+
+test("Conversations live in the View sheet: a switch, the bar keeps filters and search without a gap, and the choice survives a reload", async ({ page, context }, testInfo) => {
+  // The switch left the mailbox line for a sheet of its own (maintainer,
+  // 2026-12-08, form C): a button in the bar, a sheet from below with a switch.
+  await bootMail(context, page);
+  await expect(page.getByTestId("mail-threads-toggle")).toHaveCount(0);
+
+  // The mailbox line carries the mailbox, the filters and search — evenly, at every phone width.
+  for (const width of [320, 360, 390, 412]) {
+    await page.setViewportSize({ width, height: 800 });
+    const boxes = await page.locator(".m-mailbar > button").evaluateAll((buttons) =>
+      buttons.map((b) => { const r = b.getBoundingClientRect(); return { left: r.left, right: r.right, id: b.getAttribute("data-testid") ?? b.className }; }),
+    );
+    expect(boxes.map((b) => b.id), `at ${width}px`).toEqual(["m-mboxline", "mail-filter-unread", "mail-filter-attachments", "mail-filter-flagged", "mail-search-toggle"]);
+    const gaps = boxes.slice(2).map((b, i) => Math.round(b.left - boxes[i + 1].right));
+    expect(new Set(gaps).size, `even gaps between the icons at ${width}px: ${gaps.join(", ")}`).toBe(1);
+    const bar = (await page.locator(".m-mailbar").boundingBox())!;
+    expect(boxes[boxes.length - 1].right, `nothing leaves the bar at ${width}px`).toBeLessThanOrEqual(bar.x + bar.width + 1);
+    // Nothing of the mailbox line runs over the filters: its name gives way, its count stays whole and inside.
+    const line = boxes[0];
+    const inside = await page.locator(".m-mboxline > *").evaluateAll((parts) =>
+      parts.filter((p) => p.getBoundingClientRect().width > 0).map((p) => ({ cls: p.getAttribute("class") ?? p.tagName, right: p.getBoundingClientRect().right })),
+    );
+    for (const part of inside) expect(part.right, `${part.cls} at ${width}px`).toBeLessThanOrEqual(line.right + 0.5);
+    const badge = page.locator(".m-mboxline-badge");
+    if (await badge.count()) expect((await badge.boundingBox())!.width, `the count stays whole at ${width}px`).toBeGreaterThanOrEqual(16);
+    await expect.poll(() => mailboxLineRanks(page), { message: `the account gives way wholly before the name at ${width}px` }).toEqual([]);
+  }
+
+  // A folder without a count, and the line with a fifth button (Snoozed): 48 px less for the mailbox, measured as the same line narrower by one button.
+  await openFolder(page, "Archiv");
+  for (const width of [320, 360, 412, 272, 312, 364]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(() => mailboxLineRanks(page), { message: `Archiv at ${width}px` }).toEqual([]);
+  }
+  await page.locator(".m-mboxline").click();
+  await page.locator(".m-sheet button.m-row", { hasText: "Posteingang" }).click();
+  await page.setViewportSize({ width: 412, height: 800 });
+
+  // The folder sheet, opened from the keyboard, gives the focus back to the line that opened it.
+  await page.locator(".m-mboxline").focus();
+  await page.keyboard.press("Enter");
+  await page.locator(".m-sheet-backdrop").click({ position: { x: 8, y: 8 } });
+  await expect(page.locator(".m-mboxline")).toBeFocused();
+
+  const button = page.getByTestId("mail-view-menu");
+  await expect(button).toHaveAttribute("aria-label", "View");
+  await expect(button).not.toHaveAttribute("aria-pressed", /.*/);
+  await button.click();
+  const sheet = page.getByRole("dialog", { name: "View" });
+  await expect(sheet).toBeVisible();
+  await expect(sheet.locator(".m-sheet-title")).toHaveText("View");
+  const toggle = sheet.getByRole("switch", { name: "Conversations" });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  // A switch takes effect at once: the list behind the open sheet is grouped already.
+  await expect(page.getByTestId("mail-thread-row")).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath("mail-view-sheet.png") });
+  await page.locator(".m-sheet-backdrop").click({ position: { x: 8, y: 8 } });
+  await expect(sheet).toHaveCount(0);
+  // Opened by a tap, closing hands no focus back (a tap leaves none a person follows); opened from the keyboard, it does.
+  await expect(button).not.toBeFocused();
+  await button.focus(); await page.keyboard.press("Enter");
+  await expect(sheet).toBeVisible();
+  await page.locator(".m-sheet-backdrop").click({ position: { x: 8, y: 8 } });
+  await expect(sheet).toHaveCount(0);
+  await expect(button).toBeFocused();
+  // No standing colour on the button while Conversations are on.
+  await expect(button).not.toHaveAttribute("aria-pressed", /.*/);
+  await page.screenshot({ path: testInfo.outputPath("mail-view-closed.png") });
+
+  // Remembered where it always was (the vault's `mailThreads`): on after a reload.
+  await page.reload();
+  await waitForVaultDirectory(page);
+  await openMailArea(page);
+  await expect(page.getByTestId("mail-thread-row")).toHaveCount(1);
+  await page.getByTestId("mail-view-menu").click();
+  await expect(page.getByRole("switch", { name: "Conversations" })).toHaveAttribute("aria-checked", "true");
+});
