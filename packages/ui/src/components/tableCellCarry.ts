@@ -155,6 +155,11 @@ export interface CellLines {
  * comment says, or null when they are not proven (gone, or not certain).
  */
 export function findCellLines(before: readonly string[], after: readonly string[], at: CellLines): CellLines | null {
+  return provenAgainstAllTables(before, after, at, alignedCell(before, after, at));
+}
+
+/** Where both alignments put the cell's table and row, as the module comment says, or null. */
+function alignedCell(before: readonly string[], after: readonly string[], at: CellLines): CellLines | null {
   const ids = new Map<string, number>();
   const a = idsOf(before, ids), b = idsOf(after, ids);
   const lines = [at.table, at.table + 1, at.row];
@@ -183,7 +188,7 @@ export function findCellLines(before: readonly string[], after: readonly string[
     if (found && (found.table !== here.table || found.row !== here.row)) return null;
     found = here;
   }
-  return found && provenAgainstAllTables(before, after, at, found);
+  return found;
 }
 
 /** A row of only delimiter cells (`---`, `:--`, `--:`, `:-:`). */
@@ -231,7 +236,8 @@ function sharedLines(own: readonly string[], table: readonly string[]): number {
  *
  *  - Where the own table stands whole, line for line, in exactly one place of
  *    the text now, that table is the own one, and the cell is on the same row
- *    of it, whatever the alignment found. Where it stands whole in two places
+ *    of it, whatever the alignment found (also where it found nothing: a
+ *    table moved far, or moved with its delimiter row normalized). Where it stands whole in two places
  *    or more, the text cannot tell which one was open: gone.
  *  - Where the own table had a twin before, equal line for line, and it no
  *    longer stands whole, only the place told the two apart: gone.
@@ -242,12 +248,12 @@ function sharedLines(own: readonly string[], table: readonly string[]): number {
  *    own table than any other table of the text: its other rows speak for it.
  *    A tie, or another table sharing more, is doubt: gone.
  */
-function provenAgainstAllTables(before: readonly string[], after: readonly string[], at: CellLines, found: CellLines): CellLines | null {
+function provenAgainstAllTables(before: readonly string[], after: readonly string[], at: CellLines, found: CellLines | null): CellLines | null {
   const own = tableLines(before, at.table);
   const tables = tableHeads(after).map((head) => ({ head, lines: tableLines(after, head) }));
   const whole = tables.filter((t) => t.lines.length === own.length && t.lines.every((line, i) => line === own[i]));
   if (whole.length === 1) return { table: whole[0].head, row: whole[0].head + (at.row - at.table) };
-  if (whole.length > 1) return null;
+  if (whole.length > 1 || !found) return null;
   // A table of the text now that stands whole as another table of the text
   // before is that table, not a changed own one: it does not compete, and
   // when the alignment found it, the alignment was misled.
@@ -260,10 +266,8 @@ function provenAgainstAllTables(before: readonly string[], after: readonly strin
   const otherTables = new Set(beforeKeys);
   let mine = -1, others = -1;
   for (const t of tables) {
-    if (otherTables.has(t.lines.join("\n"))) {
-      if (t.head === found.table) return null;
-      continue;
-    }
+    // (Found by the alignment, it keeps `mine` at -1, and it never wins.)
+    if (otherTables.has(t.lines.join("\n"))) continue;
     const shared = sharedLines(own, t.lines);
     if (t.head === found.table) mine = shared;
     else others = Math.max(others, shared);

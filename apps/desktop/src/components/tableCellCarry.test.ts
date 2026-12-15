@@ -206,10 +206,12 @@ const rows: Row[] = [
     expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
   },
   {
-    name: "a table of the same head inserted right above (P8), Enter: gone",
+    // Round 1 found the alignment sliding here (gone); since round 3 (H1) the
+    // own table, standing whole in exactly one place, is proven the own one.
+    name: "a table of the same head inserted right above (P8), Enter: the own table, standing whole below it",
     main: "typed text lost, nothing written",
     doc: ONE, at: [0, 0, 1], typed: "2", outside: (d) => d.replace("| Name | Wert |", "| Name | Wert |\n| --- | --- |\n| b | 1 |\n\n| Name | Wert |"), finish: "enter",
-    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+    expect: { outcome: "reopened", field: [1, 0, 1], notice: null, final: (o) => o.replace("| a | 1 |", "| a | 2 |") },
   },
   {
     name: "another table put in the same place (P7), blur: gone",
@@ -714,6 +716,15 @@ describe("findCellLines: the same cell is proven, not counted", () => {
     expect(findCellLines(lines(`${own}\n\n${other}`), lines(`${other}\n\n${own.replace("| a | 1 |", "| a | 9 |")}`), { table: 0, row: 3 })).toBeNull();
     // Two twins before, both changed and moved (fuzz seed 3): only the place told them apart.
     expect(findCellLines(lines(`${own}\n\n${own}`), lines(`${own.replace("| a | 1 |\n| b | 2 |", "| b | 2 |\n| a | 1 |")}\n\n${own.replace("| - | - |", "| -: | - |")}`), { table: 0, row: 3 })).toBeNull();
+    // Fuzz seed 3, as found: two twins, the own one moved and its delimiter changed, the other's rows reordered.
+    const twin = "| B | B | T |\n| --- | --- | --- |\n| 1 | a | x |\n| b | 0 | 1 |\n| x | ja | 0 |\n| ja | 1 | b |";
+    const reordered = twin.replace("| 1 | a | x |\n| b | 0 | 1 |", "| b | 0 | 1 |\n| 1 | a | x |");
+    expect(findCellLines(lines(`Intro\n\n${twin}\n\n${twin}\n\nEnde`), lines(`Intro\n\n${reordered}\n\n${twin.replace("| --- | --- | --- |", "| --: | --- | --- |")}\n\nEnde`), { table: 2, row: 7 })).toBeNull();
+    // Both tables edited in place, one row each: the other rows tie, doubt even where nothing moved.
+    expect(findCellLines(lines(`${own}\n\n${other}`), lines(`${own.replace("| a | 1 |", "| a | 9 |")}\n\n${other.replace("| c | 3 |", "| c | 4 |")}`), { table: 0, row: 3 })).toBeNull();
+    // Swapped, and the own delimiter row normalized on another device: still the own table standing whole.
+    const padded = own.replace("| - | - |", "| ----- | - |");
+    expect(findCellLines(lines(`${padded}\n\n${other}`), lines(`${other}\n\n${own}`), { table: 0, row: 3 })).toEqual({ table: 5, row: 8 });
     // Edited in place, nothing moved: the own table shares the most lines.
     expect(findCellLines(lines(`${own}\n\n${other}`), lines(`${own.replace("| a | 1 |", "| a | 9 |")}\n\n${other}`), { table: 0, row: 3 })).toEqual({ table: 0, row: 3 });
   });
