@@ -215,6 +215,24 @@ describe("the way to skills and memory (review point 9)", () => {
   });
 });
 
+describe("a way the shell does not give (review ki-gespraech-p1-nachzug-1, N2)", () => {
+  it("is not offered: no chip to pin a note, no way to skills and memory", async () => {
+    const { s } = await mcpSession([]);
+    await show(s, conversation());
+    expect(q("ai-pin-note")).toBeNull();
+    await click(q("ai-skills-open"));
+    expect(q("ai-skills-manage")).toBeNull();
+  });
+
+  it("is offered where the shell gives it, and calls the shell", async () => {
+    const { s } = await mcpSession([]);
+    const onPickNote = vi.fn();
+    await show(s, conversation({ onPickNote }));
+    await click(q("ai-pin-note"));
+    expect(onPickNote).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("a provider without a model (mockup M3)", () => {
   it("says that the model is what is missing, in the words of the settings", async () => {
     const { s } = await mcpSession([], { profiles: {} });

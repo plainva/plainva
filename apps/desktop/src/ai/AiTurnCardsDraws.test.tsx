@@ -221,3 +221,94 @@ describe("a key in the field, a message sent", () => {
   });
 });
 
+describe("the card of the run under way follows what it shows (review ki-gespraech-p1-nachzug-1, N1)", () => {
+  const q = (selector: string) => document.body.querySelector(selector);
+
+  /** A run whose second model call waits until the test lets it go: one step done, the answer not yet there. */
+  async function heldRun() {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { s } = await mcpSession([turn({ calls: [{ id: "r1", name: "read_note", args: { path: "Projects/Offer.md" } }] }), turn({ text: "It stands." })], { hold: (call) => (call === 1 ? held : undefined) });
+    await show(s);
+    let sent: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      sent = s.send("What does the offer say?");
+    });
+    await settle();
+    expect(s.getState().live).not.toBeNull();
+    const finish = async () => {
+      await act(async () => {
+        release();
+        await sent;
+      });
+      await settle();
+    };
+    return { s, finish };
+  }
+
+  it("opens its steps line", async () => {
+    const { finish } = await heldRun();
+    const line = q('[data-testid="ai-steps-line"]') as HTMLElement;
+    expect(line.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => line.click());
+    expect((q('[data-testid="ai-steps-line"]') as HTMLElement).getAttribute("aria-expanded")).toBe("true");
+    expect(document.body.querySelectorAll(".pv-ai-step").length).toBeGreaterThan(0);
+    await finish();
+  });
+
+  it("speaks the language chosen now", async () => {
+    const { finish } = await heldRun();
+    const before = q('[data-testid="ai-steps-line"]')!.textContent;
+    await act(async () => void (await i18n.changeLanguage("de")));
+    try {
+      expect(q('[data-testid="ai-steps-line"]')!.textContent).not.toBe(before);
+    } finally {
+      await act(async () => void (await i18n.changeLanguage("en")));
+    }
+    await finish();
+  });
+
+  it("names the model chosen now", async () => {
+    const { s, finish } = await heldRun();
+    const head = () => q('[data-testid="ai-answer-card"] .pv-ai-cardhead')!.textContent ?? "";
+    expect(head()).toContain("Balanced");
+    await act(async () => void (await s.setChoice({ providerId: "anthropic", model: "m-other" })));
+    await settle();
+    expect(head()).toContain("m-other");
+    await finish();
+  });
+
+  it("shows the words that stream and a step that begins", async () => {
+    const { s, finish } = await heldRun();
+    const live = s.getState().live!;
+    await setState(s, { live: { ...live, text: "Partial words" } });
+    expect(q('[data-testid="ai-answer-card"]')!.textContent).toContain("Partial words");
+    await setState(s, { live: { ...s.getState().live!, text: "", tools: [...live.tools, { id: "r9", name: "search_notes", state: "running" }] } });
+    expect(q('[data-testid="ai-steps-line"] .pv-ai-spin')).not.toBeNull();
+    await finish();
+  });
+
+  it("shows a step that begins and ends while the words stay the same", async () => {
+    const { s, finish } = await heldRun();
+    const live = s.getState().live!;
+    const line = () => q('[data-testid="ai-steps-line"]')!.textContent ?? "";
+    const before = line();
+    await setState(s, { live: { ...live, tools: [...live.tools, { id: "r9", name: "search_notes", state: "running" }] } });
+    expect(q('[data-testid="ai-steps-line"] .pv-ai-spin')).not.toBeNull();
+    const running = line();
+    expect(running).not.toBe(before);
+    await setState(s, { live: { ...s.getState().live!, tools: s.getState().live!.tools.map((tool) => (tool.id === "r9" ? { ...tool, state: "done" } : tool)) } });
+    expect(q('[data-testid="ai-steps-line"] .pv-ai-spin')).toBeNull();
+    expect(line()).not.toBe(running);
+    await finish();
+  });
+
+  it("keeps the words it shows when the shell draws again, and ends with the answer", async () => {
+    const { s, finish } = await heldRun();
+    await setState(s, { live: { ...s.getState().live!, text: "Before the shell draws" } });
+    await draw(s);
+    expect(q('[data-testid="ai-answer-card"]')!.textContent).toContain("Before the shell draws");
+    await finish();
+    expect(q('[data-testid="ai-answer-card"]')!.textContent).toContain("It stands.");
+  });
+});
