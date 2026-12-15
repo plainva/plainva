@@ -289,3 +289,33 @@ test("Copy on the notice puts exactly what was typed on the clipboard and closes
   await expect(notice).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as { __copied: string[] }).__copied)).toEqual(["neu | zwei"]);
 });
+
+// Measured at five distances: either the field opens again where it can be
+// seen, or (the table drawn too far away to take the focus back) what was
+// typed is written into the unchanged cell. Never a focused field out of view.
+for (const lines of [5, 15, 30, 60, 120]) {
+  test(`a block of ${lines} lines put above the table from outside: the field opens again only where it can be seen, else the cell is written (round 3, F5)`, async ({ page }) => {
+    await typeIntoCell(page);
+    const block = Array.from({ length: lines }, (_, i) => `Zeile ${i + 1}`).join("\n\n");
+    const outside = NOTE.replace("\n| Ware |", `\n${block}\n\n| Ware |`);
+    const written = outside.replace(row("Brot"), row("Vollkornbrot"));
+    await writeFromOutside(page, outside);
+    await expect.poll(() => editorText(page).then((t) => t === outside || t === written)).toBe(true);
+    await page.waitForTimeout(100);
+    const state = await page.evaluate(() => {
+      const el = document.querySelector<HTMLTextAreaElement>("textarea.cm-md-table-input");
+      if (!el) return { open: false, focused: false, inView: false };
+      const f = el.getBoundingClientRect();
+      const s = (el.closest(".cm-scroller") as HTMLElement).getBoundingClientRect();
+      const top = Math.max(s.top, 0), bottom = Math.min(s.bottom, window.innerHeight);
+      return { open: true, focused: document.activeElement === el, inView: f.top >= top && f.bottom <= bottom };
+    });
+    console.log(`F5 ${lines}: ${state.open ? (state.inView ? "reopened in view" : "reopened OUT OF VIEW") : "written (no field)"}`);
+    if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: test.info().outputPath(`F5-${lines}.png`) });
+    if (state.open) {
+      expect(state).toMatchObject({ focused: true, inView: true });
+      await page.keyboard.press("Enter");
+    }
+    await expect.poll(() => editorText(page)).toBe(written);
+  });
+}

@@ -535,6 +535,15 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
     };
     const opened = wrap ? tableOpeners.get(wrap)?.open(kind, row, colIndex, again) : undefined;
     if (opened && opened.input.ownerDocument.activeElement === opened.input) {
+      // The field opens with the focus but without scrolling (`preventScroll`,
+      // the note must not jump where the cell stayed in view). Where the change
+      // carried the table out of view but not so far that it is no longer
+      // drawn, the field had the focus and could not be seen, and typing went
+      // on there unseen (review of 15.12., round 3, F5, measured in both shells
+      // and engines): it is brought into view, as little as it takes.
+      // Through the editor's own scrolling: a scroll of the field alone is
+      // undone by the editor's next measure (seen at 15 lines in all four).
+      view.dispatch({ effects: EditorView.scrollIntoView(state.doc.line(lines!.row + 1).from, { y: "nearest", yMargin: 24 }) });
       tellCarryOver(typed && changedElsewhere ? "reopened-changed-elsewhere" : "reopened", carried.text);
       return;
     }

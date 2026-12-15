@@ -27,6 +27,10 @@ import { splitCells } from "./tableModel";
  *    swapped in place) or another number of cells (a column added or taken
  *    away) are not proven to be the same. The delimiter row counts by its
  *    alignments only: padded by hand or written short, it is the same row.
+ *  - What is found is then held against every table of the text now
+ *    (`provenAgainstAllTables`, review of 15.12., round 3, H1): head,
+ *    delimiter row and the cell's row can stand in another table of the same
+ *    build as well, and two such tables can change places.
  *
  * What the text cannot tell apart, this does not either (review of 15.12.,
  * G4): of two tables or rows that are equal line for line, the text says
@@ -34,7 +38,9 @@ import { splitCells } from "./tableModel";
  * matched the same way in both alignments, so there the earlier and the later
  * one cannot disagree; a copy kept as it was beside an original edited
  * elsewhere reads as the smallest change — an edited copy put beside an
- * untouched table — and the untouched one is taken. Either way the cell taken
+ * untouched table — and the untouched one is taken, wherever in the note it
+ * stands (review of 15.12., round 3, F5); the field opening there is brought
+ * into view. Either way the cell taken
  * holds the same text as the one opened, and a field with nothing typed
  * writes nothing. Named limit, in the words of a person: when a change from
  * outside puts an unchanged copy of the table beside it and changes the
@@ -177,5 +183,90 @@ export function findCellLines(before: readonly string[], after: readonly string[
     if (found && (found.table !== here.table || found.row !== here.row)) return null;
     found = here;
   }
-  return found;
+  return found && provenAgainstAllTables(before, after, at, found);
+}
+
+/** A row of only delimiter cells (`---`, `:--`, `--:`, `:-:`). */
+function isDelimiterRow(line: string): boolean {
+  const cells = splitCells(line);
+  return cells.length > 0 && cells.every((c) => /^:?-+:?$/.test(c));
+}
+
+/** The lines of the table whose head is at `head`: the head and every following line that is not blank and holds a pipe. */
+function tableLines(lines: readonly string[], head: number): string[] {
+  const out: string[] = [];
+  for (let i = head; i < lines.length && lines[i].trim() !== "" && lines[i].includes("|"); i++) {
+    // The delimiter row counts by its alignments only (G6).
+    out.push(i === head + 1 ? `\u0000${delimiterForm(lines[i])}` : lines[i]);
+  }
+  return out;
+}
+
+/** Every line of `lines` that is the head of a table: it holds a pipe, and a delimiter row follows it. */
+function tableHeads(lines: readonly string[]): number[] {
+  const heads: number[] = [];
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (lines[i].includes("|") && !isDelimiterRow(lines[i]) && isDelimiterRow(lines[i + 1])) heads.push(i);
+  }
+  return heads;
+}
+
+/** How many lines of `own` stand in `table` as well, each line of `table` counted once. */
+function sharedLines(own: readonly string[], table: readonly string[]): number {
+  const left = new Map<string, number>();
+  for (const line of table) left.set(line, (left.get(line) ?? 0) + 1);
+  let shared = 0;
+  for (const line of own) {
+    const n = left.get(line) ?? 0;
+    if (n > 0) { shared++; left.set(line, n - 1); }
+  }
+  return shared;
+}
+
+/**
+ * The cell's table held against every table of the text now (review of
+ * 15.12., round 3, H1: two tables of the same build swapped places, and the
+ * three lines the alignment proves — head, delimiter row, the cell's row —
+ * stood in the other table as well).
+ *
+ *  - Where the own table stands whole, line for line, in exactly one place of
+ *    the text now, that table is the own one, and the cell is on the same row
+ *    of it, whatever the alignment found. Where it stands whole in two places
+ *    or more, the text cannot tell which one was open: gone.
+ *  - Where the own table had a twin before, equal line for line, and it no
+ *    longer stands whole, only the place told the two apart: gone.
+ *  - A table that stands whole as ANOTHER table of the text before is that
+ *    other table: it does not compete, and when the alignment found it, that
+ *    is doubt: gone.
+ *  - Otherwise the table the alignment found must share more lines with the
+ *    own table than any other table of the text: its other rows speak for it.
+ *    A tie, or another table sharing more, is doubt: gone.
+ */
+function provenAgainstAllTables(before: readonly string[], after: readonly string[], at: CellLines, found: CellLines): CellLines | null {
+  const own = tableLines(before, at.table);
+  const tables = tableHeads(after).map((head) => ({ head, lines: tableLines(after, head) }));
+  const whole = tables.filter((t) => t.lines.length === own.length && t.lines.every((line, i) => line === own[i]));
+  if (whole.length === 1) return { table: whole[0].head, row: whole[0].head + (at.row - at.table) };
+  if (whole.length > 1) return null;
+  // A table of the text now that stands whole as another table of the text
+  // before is that table, not a changed own one: it does not compete, and
+  // when the alignment found it, the alignment was misled.
+  const ownKey = own.join("\n");
+  const beforeKeys = tableHeads(before).filter((head) => head !== at.table).map((head) => tableLines(before, head).join("\n"));
+  // The own table had a twin, equal line for line: only its place told them
+  // apart, and neither stands whole any more. Which one was open is not in
+  // the text: gone.
+  if (beforeKeys.includes(ownKey)) return null;
+  const otherTables = new Set(beforeKeys);
+  let mine = -1, others = -1;
+  for (const t of tables) {
+    if (otherTables.has(t.lines.join("\n"))) {
+      if (t.head === found.table) return null;
+      continue;
+    }
+    const shared = sharedLines(own, t.lines);
+    if (t.head === found.table) mine = shared;
+    else others = Math.max(others, shared);
+  }
+  return mine > others ? found : null;
 }
