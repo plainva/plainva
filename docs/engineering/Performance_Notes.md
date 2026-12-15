@@ -1571,9 +1571,26 @@ items of each list, each heading parsed alone (a heading of plain text not at al
 whole note; within the budget it reads the tree as before. What it writes does not depend on the budget:
 held to the journal with the budget off (the whole tree), every read and every write over daily notes past
 the budget is the same byte for byte (`test/journal-large-note.test.ts`), and the outline is the tree's
-(`test/block-outline.test.ts`). Where the block stage cannot know — it stops before the note's end, or a
-heading's text turns on a reference definition it cannot place — the journal says so (`unread`) and writes
-nothing.
+(`test/block-outline.test.ts`). Where the block stage cannot know, the journal says so (`unread`) and writes
+nothing; these are named limits, each wanted: the stage stops before the note's end (no measured form did, up
+to 30 MB of entries, quotes or prose and 4.5 MB in one leaf); a heading's text turns on a reference definition
+of several lines in quotes inside a list's item; or a setext heading's first line, lazy in the note, opens a
+list read alone and its lines hold inline syntax. A heading of plain lines is read as written, a definition in
+quotes or in a list's item with the container's markers taken off its lines.
+
+Measured 2026-12-15 on this machine, phone budget, one entry into the daily note (`insertJournalEntry`), the
+least heap the reading passes in (`--max-old-space-size`, to 2 MB; a three-line note needs 9 MB on both sides),
+against the journal of `v0.9.2`, which read every note's whole tree:
+
+| Daily note | Size | This journal | `v0.9.2` |
+|---|---|---|---|
+| 6 000 short entries | 0.2 MB | 17 MB | 87 MB |
+| 12 000 entries with a wiki link | 0.4 MB | 23 MB | 163 MB |
+| 12 000 paragraphs above the journal | 0.6 MB | 21 MB | 107 MB |
+| 12 000 lines of code spans above it | 0.4 MB | 21 MB | 298 MB |
+| 50 000 short entries | 1.8 MB | 59 MB | 595 MB |
+
+Time for the 50 000 entries: 2.2 s to insert on both budgets, 21 s with `v0.9.2`'s journal.
 
 **Named limits of the note's budget (2026-11-25).** Each is wanted, not overlooked:
 

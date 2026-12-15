@@ -43,11 +43,11 @@ function sameReading(tree: string[], blocks: string[]): boolean {
   return tree.every((line, i) => {
     if (line === blocks[i]) return true;
     const t = /^(heading .* h\d) (".*")$/.exec(line);
-    // A heading whose text is not known: the journal takes it for no heading whose letters its lines do not hold.
+    // A heading whose text is not known: its lines hold the letters of the tree's reading, no more and no fewer.
     const unsure = /^(heading .* h\d) "\? (.*)"$/.exec(blocks[i]);
     if (t && unsure && t[1] === unsure[1]) {
       const letters = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-      return letters(JSON.parse(`"${unsure[2]}"`)).includes(letters(JSON.parse(t[2]) as string));
+      return letters(JSON.parse(`"${unsure[2]}"`)) === letters(JSON.parse(t[2]) as string);
     }
     const b = /^(heading .* h\d) "(.*) \| (.*)"$/.exec(blocks[i]);
     if (!t || !b || t[1] !== b[1]) return false;
@@ -92,4 +92,26 @@ describe("the outline from the block stage reads what the tree reads", () => {
     const raw = "# Tag\n\n## Journal\n\n- 09:00 a\n";
     expect(readNoteOutline(raw).nodes).toEqual(analyzeNoteOutline(raw));
   });
+
+  it("reads a heading behind properties nothing closes as the note reads it, not as it reads alone", () => {
+    expect.hasAssertions();
+    // A `---` that nothing closes keeps the parser from opening a list in a paragraph: the note reads one setext heading
+    // of three lines where, read alone, a paragraph and two lists stand.
+    const raw = "---\n## a\n\nJournal\n- 09:00 x\n* b\n- \n";
+    const heading = blockNoteOutline(raw).nodes.find((node) => node.line === 4);
+    expect(heading).toMatchObject({ type: "heading", level: 2, text: "Journal\n- 09:00 x\n* b" });
+    expect(heading?.uncertain).toBeUndefined();
+    expect(analyzeNoteOutline(raw).find((node) => node.line === 4)?.text).toBe(heading?.text);
+  });
+
+  it("reads a setext heading of plain lines that alone opens a list as the note reads it", () => {
+    expect.hasAssertions();
+    // Behind indented code the empty item `-` is text of a paragraph that a `---` makes a heading; read alone, it is a list.
+    for (const raw of ["      x\n  -\t\n  Journal\n---\n", "      x\n  -\t\n  Jour  \n  nal\n---\n", "      x\n  -\t\n  Jour\t\n  nal \n---\n"]) {
+      const heading = blockNoteOutline(raw).nodes.find((node) => node.type === "heading");
+      expect(heading?.uncertain).toBeUndefined();
+      expect(heading?.text).toBe(analyzeNoteOutline(raw).find((node) => node.type === "heading")?.text);
+    }
+  });
 });
+

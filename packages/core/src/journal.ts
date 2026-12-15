@@ -251,9 +251,13 @@ function dedent(text: string, column: number): string {
 /** The letters and digits of a text, folded: what a heading's text keeps of its lines whatever the parse makes of them. */
 const lettersOf = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
-/** Whether a heading of the lines `written`, read some way, may be the heading `wanted` (`NoteOutlineNode.uncertain`). */
+/**
+ * Whether a heading of the lines `written`, read some way, may be the heading `wanted` (`NoteOutlineNode.uncertain`):
+ * a reading keeps the letters and digits of its lines, as markers that open no block there are text, so it may be
+ * `wanted` only with the same ones — or where a character reference may stand for one.
+ */
 function mayNameHeading(written: string, wanted: string): boolean {
-  return lettersOf(written).includes(lettersOf(wanted));
+  return written.includes("&") || lettersOf(written) === lettersOf(wanted);
 }
 
 function parseSection(raw: string, options: JournalOptions): ParsedSection {

@@ -96,4 +96,35 @@ describe("the journal of a note over its budget", () => {
     const result = insertJournalEntry("# Tag\n\n## Journal\n\n- 09:00 first\n", { time: "10:00", text: "Absatz ".repeat(300_000) });
     expect(result.ok && result.content.endsWith(`- 10:00 ${"Absatz ".repeat(300_000).trimEnd()}\n`)).toBe(true);
   }, 120_000);
+
+  describe("where a heading's text turns on what only the whole note reads", () => {
+    const pad = "\n\n" + "Ein Satz mit einigen Worten, wie man ihn schreibt.\n\n".repeat(200);
+    const everyWay = (raw: string) => [parseJournal(raw), insertJournalEntry(raw, { time: "23:59", text: "kurz" })];
+
+    it("reads a reference definition of several lines in a quote or a list's item as the note does", () => {
+      expect.hasAssertions();
+      for (const raw of ["> [journal]:\n> /x\n\n## [Journal]\n\n- 09:00 a\n" + pad, "- [journal]:\n  /x\n\n## [Journal]\n\n- 09:00 a\n" + pad]) {
+        setNoteBudget(OFF);
+        const whole = everyWay(raw);
+        setNoteBudget(1);
+        expect(readAsTextParts(raw).ranges.some((range) => range.block)).toBe(true);
+        expect(everyWay(raw)).toEqual(whole);
+        expect(parseJournal(raw).heading?.text).toBe("Journal");
+      }
+    });
+
+    // Named limits: the block stage cannot tell whether the heading is the journal's. The journal says so and writes
+    // nothing, where the budget off would write: a definition in a quote in a list's item, and a setext heading whose
+    // first line, lazy in the note, opens a list read alone and whose text holds emphasis.
+    it("says it cannot read the journal, and writes nothing, where it cannot tell", () => {
+      expect.hasAssertions();
+      setNoteBudget(1);
+      for (const raw of ["- > [journal]:\n  > /x\n\n## [Journal]\n\n- 09:00 a\n" + pad, "      x\n  -\t\n  *Journal*\n---\n\n- 09:00 a\n" + pad]) {
+        expect(parseJournal(raw)).toEqual({ heading: null, entries: [], unread: true });
+        expect(insertJournalEntry(raw, { time: "23:59", text: "kurz" })).toEqual({ ok: false, reason: "unread" });
+        expect(removeJournalEntry(raw, { line: 6, source: ["- 09:00 a"] })).toEqual({ ok: false, reason: "unread" });
+      }
+    });
+  });
 });
+

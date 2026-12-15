@@ -75,8 +75,9 @@ export interface NoteOutlineNode extends NoteSourceRange {
    */
   alternative?: string;
   /**
-   * Of a heading read from the block stage: its text could not be read as the note reads it (a setext heading whose
-   * first line, read alone, opens another block). `text` is then its lines as written.
+   * Of a heading read from the block stage: its text could not be read as the note reads it — read alone, its leaf is
+   * not one heading over all its lines (a setext heading whose first line, lazy in the note, alone opens a list).
+   * `text` is then its lines as written, without the blanks at their ends.
    */
   uncertain?: true;
   /** The items of a list, each with its own range. */
@@ -203,8 +204,70 @@ function definitionLabels(text: string): Map<string, { label: string; at: number
   return labels;
 }
 
-/** A line that, read alone, opens a block other than a paragraph: a list item, a quote, a heading, a fence, HTML, a table's row. */
-const OPENS_A_BLOCK = /^(?:[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|>|#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|<|\||[-*_](?:[ \t]*[-*_]){2,}[ \t]*$|\[\^)/;
+/**
+ * The lines of a leaf in a container as the container holds them: behind its first line, each line without what the
+ * container takes in front of it — the markers of the quotes the leaf's first line stands in, or the blanks of the
+ * list item's content (`prefix`: what stands in front of the leaf on its first line). A line with less is lazy and
+ * keeps what it has. `null` where quotes and a list's item both stand in front of the leaf, or a tab: such a leaf is
+ * not read here.
+ */
+function withoutContainerPrefix(source: string, prefix: string): string | null {
+  const quotes = /^[ >]*$/.test(prefix);
+  const item = /^ *(?:[-+*]|\d{1,9}[.)]) +$/.test(prefix);
+  if (!quotes && !item) return null;
+  const depth = [...prefix].filter((char) => char === ">").length;
+  const lines = source.split(/\r\n|\r|\n/);
+  for (let i = 1; i < lines.length; i++) {
+    let line = lines[i];
+    if (line.includes("\t")) return null;
+    if (item) {
+      let blanks = 0;
+      while (blanks < prefix.length && line.charCodeAt(blanks) === 0x20) blanks++;
+      line = line.slice(blanks);
+    } else {
+      for (let quote = 0; quote < depth; quote++) {
+        const marker = /^ {0,3}> ?/.exec(line);
+        if (!marker) break;
+        line = line.slice(marker[0].length);
+      }
+    }
+    lines[i] = line;
+  }
+  return lines.join("\n");
+}
+
+/** A line of a heading's text that the inline parse leaves as written (`PLAIN_ATX_HEADING`), its blanks aside. */
+const PLAIN_LINE = /^(?:[\p{L}\p{N}.,;:'"()?+\-/]+(?:[ \t]+[\p{L}\p{N}.,;:'"()?+\-/]+)*)?$/u;
+
+/**
+ * The text of a setext heading of plain lines, as the note reads it: each line without its blanks, joined by a line
+ * break — none behind a line that ends in two blanks or more (a hard break, which the outline's text leaves out).
+ * `null` where a line is not plain.
+ */
+function plainSetextText(source: string): string | null {
+  const lines = source.split(/\r\n|\r|\n/).slice(0, -1);
+  let text = "";
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let from = 0;
+    while (from < line.length && isBlankChar(line.charCodeAt(from))) from++;
+    let to = line.length;
+    while (to > from && isBlankChar(line.charCodeAt(to - 1))) to--;
+    const own = line.slice(from, to);
+    const trailing = line.slice(to);
+    // Blanks at the end are spaces or tabs, not both: a mix is left to the parse.
+    if (!PLAIN_LINE.test(own) || (trailing.includes(" ") && trailing.includes("\t"))) return null;
+    text += own + (i === lines.length - 1 ? "" : trailing.length >= 2 && trailing[0] === " " ? "" : "\n");
+  }
+  return text;
+}
+
+/** Where a text ends without the white space at its end. */
+function endOfText(text: string): number {
+  let end = text.length;
+  while (end > 0 && /\s/.test(text[end - 1])) end--;
+  return end;
+}
 
 /**
  * The outline of the note from the parser's block stage (`noteBlocksWithLines`): a block begins at the top level on a
@@ -286,7 +349,14 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
         found = true;
         break;
       }
-      if (/[\r\n]/.test(source.trimEnd())) found = undefined;
+      if (!/[\r\n]/.test(source.trimEnd())) continue;
+      // A leaf of several lines in a container: its lines as the container holds them.
+      const held = withoutContainerPrefix(source, text.slice(lineStarts[lineOf(fromOf(leaf))], fromOf(leaf)));
+      if (held === null) found = undefined;
+      else if (defines(parseMarkdownTree(lead + held) as SourceNode)) {
+        found = true;
+        break;
+      }
     }
     definitionKnown.set(key, found);
     return found;
@@ -294,10 +364,13 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
   // A heading read alone, as the note reads it: behind a `---` of its own where the note begins with one that nothing
   // closes, so that it reads no containers either (as `forEachReadPiece` reads a piece).
   const lead = opensUnclosedProperties(text) ? "---\n\n" : "";
-  const headingAlone = (source: string): { heading: SourceNode; before?: { from: number; to: number } } | undefined => {
+  // Only where the leaf, read alone, is one heading over all its lines — definitions in front of it and behind it
+  // aside —: a first line that alone opens another block (a lazy `- a` of the note) reads otherwise alone (undefined).
+  const headingAlone = (source: string, end = endOfText(source)): { heading: SourceNode; before?: { from: number; to: number } } | undefined => {
     const own = (parseMarkdownTree(lead + source).children as SourceNode[] | undefined ?? []).filter((node) => (node.position?.start.offset ?? 0) >= lead.length);
     const at = own.findIndex((node) => node.type === "heading");
-    if (at < 0) return undefined;
+    if (at < 0 || own.some((node, i) => i !== at && node.type !== "definition")) return undefined;
+    if ((own[at].position?.end.offset ?? 0) - lead.length < end) return undefined;
     if (at === 0) return { heading: own[at] };
     return { heading: own[at], before: { from: own[0].position!.start.offset! - lead.length, to: own[at - 1].position!.end.offset! - lead.length } };
   };
@@ -322,11 +395,9 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
     const last = k;
     let to = textEnd(line);
     for (let t = first; t < last; t++) to = Math.max(to, toOf(t));
-    let lead = start;
-    while (lead < end && isBlankChar(text.charCodeAt(lead))) lead++;
     // What the block is, its first leaf or item marker says — where that begins the line: behind a quote's marker or
     // a footnote's label it is the quote's or the footnote's.
-    const opening = first < last && fromOf(first) <= lead && onlyBlanksBefore(fromOf(first), start) ? kindOf(first) : 0;
+    const opening = first < last && onlyBlanksBefore(fromOf(first), start) ? kindOf(first) : 0;
     if (opening === LEAF_ATX_HEADING || opening === LEAF_SETEXT_HEADING) {
       const source = text.slice(fromOf(first), toOf(first));
       // An ATX heading of letters, digits, blanks and plain punctuation reads as written: no parse for it.
@@ -337,18 +408,17 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
       }
       const level = opening === LEAF_ATX_HEADING ? /^#+/.exec(source)?.[0].length ?? 1 : /\n[ \t]*=+[ \t]*$/.test(source) ? 1 : 2;
       const contentLines = (opening === LEAF_SETEXT_HEADING ? source.split(/\r\n|\r|\n/).slice(0, -1) : [source]).map(trimBlanks);
-      // A setext heading whose first line, read alone, would open a block of its own (`- a`, `1.`, `> b`) reads
-      // otherwise alone than in the note: neither reading is known, and the journal takes no such heading for certain.
-      if (opening === LEAF_SETEXT_HEADING && OPENS_A_BLOCK.test(contentLines[0])) {
-        nodes.push({ ...placed(fromOf(first), to), type: "heading", level, text: contentLines.join("\n"), uncertain: true });
-        continue;
-      }
       const alone = headingAlone(source);
       // What the parser reads in front of the heading in the same leaf — a reference definition — is a block of its own.
       // The tree places such a heading, as the definition, at the start of their leaf.
       if (alone?.before) nodes.push({ ...placed(fromOf(first) + alone.before.from, fromOf(first) + alone.before.to), type: "block" });
       const entry: NoteOutlineNode = { ...placed(fromOf(first), to), type: "heading", level: alone?.heading.depth ?? level, text: alone ? textOf(alone.heading) : contentLines.join("\n") };
-      if (!alone) entry.uncertain = true;
+      if (!alone) {
+        // Lines of plain text read as written whatever the parse makes of their blocks alone; others are not known.
+        const plain = opening === LEAF_SETEXT_HEADING ? plainSetextText(source) : null;
+        if (plain === null) entry.uncertain = true;
+        else entry.text = plain;
+      }
       // `[Journal][j]` with `[j]: …` elsewhere reads `Journal` in the note; alone it reads as written. Read with every
       // definition its labels may name, the parser gives the other reading.
       const named = [...new Set([...source.matchAll(/\[((?:\\.|[^\\[\]])+)\]/g)].map((match) => labelKey(match[1])))].filter((key) => labels.has(key));
@@ -357,7 +427,7 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
         const maybe = named.filter((key) => definitionIs(key) === undefined);
         const readWith = (keys: string[]): string => {
           if (keys.length === 0) return textOf(alone.heading);
-          const defined = headingAlone(`${source}\n\n${keys.map((key) => `[${labels.get(key)!.label}]: x`).join("\n")}`);
+          const defined = headingAlone(`${source}\n\n${keys.map((key) => `[${labels.get(key)!.label}]: x`).join("\n")}`, endOfText(source));
           return defined ? textOf(defined.heading) : entry.text!;
         };
         entry.text = readWith(real);
