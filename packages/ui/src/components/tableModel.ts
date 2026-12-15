@@ -79,6 +79,9 @@ export function serializeTable(m: TableModel): string {
 /** What stands before a table line and is not read as part of a cell: its indentation. */
 const LINE_INDENT = /^[ \t]*/;
 
+/** A first table line that starts behind a list marker or a `>`. */
+const MARKED_FIRST_LINE = /^[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])/;
+
 const sameCells = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /**
@@ -94,10 +97,9 @@ const sameCells = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length
  *  - A new row takes the indentation of the line above it.
  *
  * Only the indentation is kept, because it is the only part of what stands
- * before a line that `parseMarkdownTable` does not read as a cell. A `>` or a
- * list marker before the first line is read as the first head cell and is
- * written back as that cell; adding it again in front would grow the table by
- * one column on every write.
+ * before a line that `parseMarkdownTable` does not read as a cell. A table
+ * whose first line starts behind a list marker or a `>` is written as before
+ * (named limit, see below).
  *
  * Every writer of a whole table uses this.
  */
@@ -107,10 +109,23 @@ export function serializeTableInPlace(old: string, m: TableModel): string {
   const fresh = serializeTable(m).split("\n");
   const indent = (line: string | undefined) => (line ?? "").match(LINE_INDENT)![0];
   if (!was || oldLines.length < 2) return fresh.map((line, i) => indent(oldLines[Math.min(i, oldLines.length - 1)]) + line).join("\n");
+  // Named limit: a first line behind a list marker or a `>` (the table starts
+  // in a list item or a quote on that line). Markdown does not count the
+  // marker as part of the table, `parseMarkdownTable` reads it as one more
+  // head cell. Every head or delimiter row written in that model's width has
+  // a cell more than the table Markdown sees and is no table any more; such a
+  // table is written as before, at the start of the line (it leaves its list
+  // item or quote, as it always did).
+  if (MARKED_FIRST_LINE.test(oldLines[0])) return fresh.join("\n");
   const out: string[] = [];
   const put = (oldLine: string, unchanged: boolean, freshLine: string) => out.push(unchanged ? oldLine : indent(oldLine) + freshLine);
-  put(oldLines[0], sameCells(was.headers, m.headers), fresh[0]);
-  put(oldLines[1], sameCells(was.aligns, m.aligns), fresh[1]);
+  // The head and the delimiter row stay only as they are written: the same
+  // cells, as many as the table has columns. Read with padding, a delimiter
+  // row with a cell too few looks unchanged, and kept beside a head written
+  // anew the two would no longer make a table.
+  const oldDelimiter = splitCells(oldLines[1]);
+  put(oldLines[0], sameCells(splitCells(oldLines[0]), m.headers), fresh[0]);
+  put(oldLines[1], oldDelimiter.every((c) => DELIM_CELL.test(c)) && sameCells(oldDelimiter.map(parseAlign), m.aligns), fresh[1]);
   // The rows: the same ones at the start and at the end stay; between them,
   // old and new rows are paired one to one, and what is left over is a row
   // added (indented like the line above) or a row taken away.

@@ -192,6 +192,8 @@ describe("table model mutations", () => {
   });
 });
 
+type Model = NonNullable<ReturnType<typeof parseMarkdownTable>>;
+
 describe("serializeTableInPlace: a table written back where it stands", () => {
   /** Writes `op` over `old` and checks the result parses to exactly the intended model. */
   const write = (old: string, op: (m: NonNullable<ReturnType<typeof parseMarkdownTable>>) => NonNullable<ReturnType<typeof parseMarkdownTable>>) => {
@@ -238,17 +240,21 @@ describe("serializeTableInPlace: a table written back where it stands", () => {
     expect(write("Ware | Preis\n--- | ---\nBrot | 3", (m) => setCell(m, "body", 0, 1, "4"))).toBe("Ware | Preis\n--- | ---\n| Brot | 4 |");
   });
 
-  it("never writes a > or a list marker read as a head cell in front of the line again: a second write of the same value changes nothing", () => {
-    // A quote whose only first line carries the >: the parser reads it as the first head cell.
-    const lazy = "> | Ware | Preis |\n| --- | --- |\n| Brot | 3 |";
-    const once = write(lazy, (m) => setCell(m, "body", 0, 2, "4"));
-    expect(once.split("\n")[0]).toBe("> | Ware | Preis |");
-    expect(write(once, (m) => setCell(m, "body", 0, 2, "4"))).toBe(once);
-    // A column added: the > stays one head cell, and the next write of the same table adds nothing.
-    const col = write(lazy, (m) => insertColumn(m, 1));
-    expect(col.split("\n")[0]).toBe("| > |  | Ware | Preis |");
-    expect(write(col, (m) => setCell(m, "body", 0, 1, ""))).toBe(col);
-    // A list marker before the first line: read as a head cell as well (named limit: it stays a cell).
-    expect(write("- | a | b |\n  | --- | --- |\n  | 1 | 2 |", (m) => setCell(m, "header", 0, 1, "c")).split("\n")[0]).toBe("| - | c | b |");
+  it("a table whose first line starts behind a > or a list marker is written as before (named limit), and a second write changes nothing", () => {
+    // Markdown counts the marker to the quote or list item, the table parser reads it as one more head cell.
+    for (const old of ["> | Ware | Preis |\n| --- | --- |\n| Brot | 3 |", "- | a | b |\n  | --- | --- |\n  | 1 | 2 |", "1. | a |\n   | :-- |\n   | 1 |"]) {
+      // [the write, whether writing it a second time is the same value again]
+      const ops: [(m: Model) => Model, boolean][] = [
+        [(m) => setCell(m, "body", 0, 1, "4"), true],
+        [(m) => setCell(m, "header", 0, 1, "Neu"), true],
+        [(m) => setColumnAlign(m, 0, "right"), true],
+        [(m) => insertRow(m, 0), false],
+      ];
+      for (const [op, sameAgain] of ops) {
+        const once = write(old, op);
+        expect(once).toBe(serializeTable(op(parseMarkdownTable(old)!)));
+        if (sameAgain) expect(write(once, op)).toBe(once);
+      }
+    }
   });
 });
