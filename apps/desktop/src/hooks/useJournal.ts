@@ -98,6 +98,8 @@ const FAILURE_KEY: Record<JournalWriteFailure, string> = {
   unplaceable: "journal.failedUnplaceable",
   "no-note": "journal.failedNoNote",
   changed: "journal.failedChanged",
+  // Never said: the line drops its copy, the window that took the entry over has it (`capturesOnTheWay.ts`).
+  "handed-over": "journal.failedChanged",
 };
 
 /** The sentence for a change that was refused. */
@@ -117,10 +119,15 @@ export interface JournalCaptureInput {
    * already, offered again in the capture dialog. Needs `at`, the moment it was first captured.
    */
   once?: boolean;
+  /** Whether the writer still owns the entry, asked in the gate right before the write (`JournalCapture.owns`). */
+  owns?: () => boolean;
 }
 
+/** A capture written, `null` when nothing was (the refusal said), or taken over by another window and not written here. */
+export type JournalCaptureResult = { path: string; entry: JournalEntry } | { handedOver: true } | null;
+
 /** What a capture came to. `message` is the sentence for a refusal; `null` = nothing worth a sentence (empty text). */
-type CaptureOutcome = { ok: true; path: string; entry: JournalEntry } | { ok: false; message: string | null };
+type CaptureOutcome = { ok: true; path: string; entry: JournalEntry } | { ok: false; message: string | null; handedOver?: true };
 
 /**
  * One capture for every way in. A success answers with the toast all of them
@@ -149,7 +156,7 @@ function useCaptureWithOutcome(): {
     }
   });
 
-  const run = useStableHandler(async ({ files, vaultPath }: CaptureVault, { text, task, date, at, once }: JournalCaptureInput): Promise<CaptureOutcome> => {
+  const run = useStableHandler(async ({ files, vaultPath }: CaptureVault, { text, task, date, at, once, owns }: JournalCaptureInput): Promise<CaptureOutcome> => {
     // The moment of capture, before anything is waited for: its minute and, without a day, its diary day (N2).
     const moment = at ?? new Date();
     if (!files || !vaultPath) return { ok: false, message: t("quickCapture.noVault") };
@@ -158,8 +165,9 @@ function useCaptureWithOutcome(): {
       // `journalToday()`, not `new Date()`: with a day boundary set, an entry at
       // 01:30 joins yesterday's note — and is still stamped 01:30, because the
       // moment of writing travels separately (plan Journal-Erweiterungen, X1).
-      const capture = { date: date ?? journalToday(moment), now: moment, text, heading, task };
+      const capture = { date: date ?? journalToday(moment), now: moment, text, heading, task, ...(owns ? { owns } : {}) };
       const result = once && at ? await appendJournalEntryOnce(files, capture) : await appendJournalEntry(files, capture);
+      if (!result.ok && result.reason === "handed-over") return { ok: false, message: null, handedOver: true };
       if (!result.ok) {
         // An empty text is not an error worth a sentence; the field simply stays.
         return { ok: false, message: result.reason === "empty" ? null : t(journalFailureKey(result.reason)) };
@@ -186,20 +194,20 @@ function useCaptureWithOutcome(): {
  * Capture from inside this window. Resolves with the entry, or `null` when
  * nothing was written — the caller keeps the typed text in that case.
  */
-export function useJournalCapture(): (input: JournalCaptureInput) => Promise<{ path: string; entry: JournalEntry } | null> {
+export function useJournalCapture(): (input: JournalCaptureInput) => Promise<JournalCaptureResult> {
   const { capture } = useCaptureWithOutcome();
-  return useStableHandler(async (input: JournalCaptureInput) => said(await capture(input)));
+  return useStableHandler(async (input: JournalCaptureInput) => saidOrHandedOver(await capture(input)));
 }
 
 /**
  * The same capture, bound when it is called to the vault open then: `here()` at Enter, the write whenever its turn
  * comes. Today's line writes this way, so an entry waiting in its chain is never written into a vault opened since.
  */
-export function useJournalCaptureHere(): () => { vaultPath: string | null; capture: (input: JournalCaptureInput) => Promise<{ path: string; entry: JournalEntry } | null> } {
+export function useJournalCaptureHere(): () => { vaultPath: string | null; capture: (input: JournalCaptureInput) => Promise<JournalCaptureResult> } {
   const { here } = useCaptureWithOutcome();
   return useStableHandler(() => {
     const bound = here();
-    return { vaultPath: bound.vaultPath, capture: async (input: JournalCaptureInput) => said(await bound.capture(input)) };
+    return { vaultPath: bound.vaultPath, capture: async (input: JournalCaptureInput) => saidOrHandedOver(await bound.capture(input)) };
   });
 }
 
@@ -219,6 +227,11 @@ export function useJournalEntryStands(): (entry: { dayKey: string; at: number; t
     const heading = await readJournalHeading(vaultPath);
     return standingJournalEntry(await vaultAdapter.readTextFile(fullPath), { heading, time: journalTimeOf(new Date(at)), text, task }) !== null;
   });
+}
+
+/** Only a writer that passed `owns` hears of a takeover; nothing is said about it. */
+function saidOrHandedOver(outcome: CaptureOutcome): JournalCaptureResult {
+  return !outcome.ok && outcome.handedOver ? { handedOver: true } : said(outcome);
 }
 
 /** A capture's outcome as this window says it: the entry, or `null` with the refusal as a toast. */

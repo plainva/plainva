@@ -64,7 +64,11 @@ export interface JournalUndo {
   entry: JournalEntry;
 }
 
-export type JournalWriteFailure = JournalEditFailure | "no-note" | "changed";
+/**
+ * `handed-over`: the writer no longer owns the entry (`JournalCapture.owns`), so nothing was written — another window
+ * took it over and writes or offers it itself. Never said to the person; the caller drops its copy.
+ */
+export type JournalWriteFailure = JournalEditFailure | "no-note" | "changed" | "handed-over";
 export type JournalWriteResult =
   | { ok: true; path: string; entry: JournalEntry; createdNote: boolean; undo: JournalUndo | null }
   | { ok: false; reason: JournalWriteFailure };
@@ -112,6 +116,19 @@ export interface JournalCapture {
    * what lets the retry find its own entry instead of writing a second one.
    */
   time?: string;
+  /**
+   * Write it only if the day's note does not hold it yet — the same minute, the same text as the writer spells it, a
+   * task only as a task (`standingJournalEntry`) — and answer the entry that stands there otherwise. For an entry that
+   * may have been written already: one offered again in the capture dialog, a planned share retried after a crash.
+   * Decided in the gate of the vault's chain, on the text the write replaces: nothing lands between the look and the
+   * write (follow-up review of the day stream, nachzug-5a, rule 3).
+   */
+  once?: boolean;
+  /**
+   * Whether this writer still owns the entry, asked in the same gate right before the write. When it does not —
+   * another window took the entry over — nothing is written and the answer is `handed-over` (rule 1 of nachzug-5a).
+   */
+  owns?: () => boolean;
 }
 
 /** One thought into the journal of its day. The daily note is created on the way when it is missing. */
@@ -120,41 +137,69 @@ export async function appendJournalEntry(files: JournalFiles, capture: JournalCa
   // ahead of this one) must not move it (review of the day stream follow-up, N2).
   const moment = capture.now ?? new Date();
   if (!capture.text.trim()) return { ok: false, reason: "empty" };
-  const note = await files.ensureDailyNote(capture.date);
-  if (!note) return { ok: false, reason: "no-note" };
   const time = capture.time ?? journalTimeOf(moment);
-  const task: TaskBoxState | null = capture.task ? "open" : null;
-  const changed = await changeNote(files, note.path, (raw) => insertJournalEntry(raw, { heading: capture.heading, time, text: capture.text, task }));
-  if (!changed.ok) return changed;
-  return {
-    ok: true, path: note.path, entry: changed.entry, createdNote: note.created,
-    undo: { path: note.path, before: changed.before, after: changed.after, kind: "insert", entry: changed.entry },
-  };
-}
-
-/**
- * Writes an entry once: when the day's note already holds an entry of the same minute and the same text (a task only
- * as a task), nothing is written and that entry is answered. For an entry that may have been written already — one
- * of Today's capture line that a run of the app left on its way, offered again in the capture dialog (follow-up
- * review of the day stream, nachzug-5) — so that saving it there never writes it a second time. `now` is the moment it
- * was first captured: its minute stays the one it was typed at.
- */
-export async function appendJournalEntryOnce(files: JournalFiles, capture: JournalCapture & { now: Date }): Promise<JournalWriteResult> {
-  if (!capture.text.trim()) return { ok: false, reason: "empty" };
-  const time = capture.time ?? journalTimeOf(capture.now);
-  const task: TaskBoxState | null = capture.task ? "open" : null;
-  const probe = insertJournalEntry("", { heading: capture.heading, time, text: capture.text, task });
+  const spec = { heading: capture.heading, time, text: capture.text, task: capture.task ? ("open" as const) : null };
+  // A text the journal cannot take is refused before a note is made for it.
+  const probe = insertJournalEntry("", spec);
   if (!probe.ok) return probe;
   const note = await files.ensureDailyNote(capture.date);
   if (!note) return { ok: false, reason: "no-note" };
-  const standing = standingJournalEntry(await files.readTextFile(note.path), { heading: capture.heading, time, text: capture.text, task: capture.task === true });
-  if (standing) return { ok: true, path: note.path, entry: standing, createdNote: note.created, undo: null };
-  return appendJournalEntry(files, { ...capture, time });
+  // Decided in the gate, on the text the write replaces — the last decision is the one that was applied (a chain over a
+  // bus asks again when another writer came first).
+  type Decision =
+    | { kind: "insert"; content: string; entry: JournalEntry }
+    | { kind: "standing"; entry: JournalEntry }
+    | { kind: "handed-over" }
+    | { kind: "refused"; reason: JournalEditFailure };
+  let decision: Decision = { kind: "handed-over" };
+  const decide = (raw: string): Decision => {
+    if (capture.owns && !capture.owns()) return { kind: "handed-over" };
+    if (capture.once) {
+      const standing = standingJournalEntry(raw, { heading: capture.heading, time, text: capture.text, task: capture.task === true });
+      if (standing) return { kind: "standing", entry: standing };
+    }
+    const edit = insertJournalEntry(raw, spec);
+    return edit.ok ? { kind: "insert", content: edit.content, entry: edit.entry } : { kind: "refused", reason: edit.reason };
+  };
+  // Unsaved typing in an open editor goes to disk first (see the head of this file).
+  await flushPendingSave(note.path);
+  let before: string, after: string;
+  try {
+    ({ before, text: after } = await updateVaultText(files, note.path, (raw) => {
+      decision = decide(raw);
+      return decision.kind === "insert" ? decision.content : null;
+    }));
+  } catch (error) {
+    if (error instanceof TextFileChangedError) return { ok: false, reason: "changed" };
+    throw error;
+  }
+  const done = decision as Decision;
+  switch (done.kind) {
+    case "handed-over": return { ok: false, reason: "handed-over" };
+    case "refused": return { ok: false, reason: done.reason };
+    case "standing": return { ok: true, path: note.path, entry: done.entry, createdNote: note.created, undo: null };
+    case "insert":
+      return {
+        ok: true, path: note.path, entry: done.entry, createdNote: note.created,
+        undo: { path: note.path, before, after, kind: "insert", entry: done.entry },
+      };
+  }
+}
+
+/**
+ * Writes an entry once (`JournalCapture.once`): when the day's note already holds it, nothing is written and that
+ * entry is answered. For an entry of Today's capture line offered again in the capture dialog (follow-up review of
+ * the day stream, nachzug-5), so that saving it there never writes it a second time. `now` is the moment it was first
+ * captured: its minute stays the one it was typed at.
+ */
+export function appendJournalEntryOnce(files: JournalFiles, capture: JournalCapture & { now: Date }): Promise<JournalWriteResult> {
+  return appendJournalEntry(files, { ...capture, once: true });
 }
 
 /**
  * The entry of `raw`'s journal that is this one — the same minute, the same text as the writer spells it, a task only
- * as a task —, or `null`. What `appendJournalEntryOnce` and `appendPlannedJournalEntry` ask before they write.
+ * as a task —, or `null`. What a write with `once` asks in the gate (`appendJournalEntryOnce`, `appendPlannedJournalEntry`),
+ * and what the capture dialog's window asks before it offers an entry again.
  */
 export function standingJournalEntry(raw: string, entry: { heading: string; time: string; text: string; task: boolean }): JournalEntry | null {
   const probe = insertJournalEntry("", { heading: entry.heading, time: entry.time, text: entry.text, task: entry.task ? "open" : null });
@@ -191,14 +236,9 @@ export interface PlannedJournalEntry {
 export async function appendPlannedJournalEntry(files: JournalFiles, planned: PlannedJournalEntry): Promise<string | null> {
   const [year, month, day] = planned.date.split("-").map(Number);
   const date = new Date(year, month - 1, day);
-  const probe = insertJournalEntry("", { heading: planned.heading, time: planned.time, text: planned.text, task: planned.task ? "open" : null });
-  if (!probe.ok) return null;
-  const note = await files.ensureDailyNote(date);
-  if (!note) return null;
-  const existing = parseJournal(await files.readTextFile(note.path), { heading: planned.heading }).entries;
-  const asTask = planned.task === true;
-  if (existing.some((entry) => entry.time === probe.entry.time && entry.text === probe.entry.text && (entry.task !== null) === asTask)) return note.path;
-  const result = await appendJournalEntry(files, { date, text: planned.text, heading: planned.heading, time: planned.time, ...(planned.task ? { task: true } : {}) });
+  // The look for a finished attempt and the write are one step in the gate (`once`), as for the capture dialog: a
+  // second writer landing between them can no longer make it two (review of nachzug-5a, B2; both shells).
+  const result = await appendJournalEntry(files, { date, text: planned.text, heading: planned.heading, time: planned.time, once: true, ...(planned.task ? { task: true } : {}) });
   return result.ok ? result.path : null;
 }
 

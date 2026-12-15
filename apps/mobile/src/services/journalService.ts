@@ -69,6 +69,9 @@ const FAILURE_KEY: Record<JournalWriteFailure, string> = {
   unplaceable: "journal.failedUnplaceable",
   "no-note": "journal.failedNoNote",
   changed: "journal.failedChanged",
+  // Only a writer that passes `owns` hears it — the desktop's capture line, whose entry another window took over;
+  // nothing on the phone does, and it is never said.
+  "handed-over": "journal.failedChanged",
 };
 
 /** The sentence for a change that was refused. */

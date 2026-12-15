@@ -8,7 +8,7 @@ import { zipNamePattern } from "./vaultZipBackup";
 import { credentialManager } from "./CredentialManager";
 import { allVaultSlots, vaultSlotIds } from "./keychainSlots";
 import { forgetVaultName } from "./vaultNames";
-import { CAPTURES_ON_THE_WAY_PREFIX } from "./capturesOnTheWay";
+import { capturesOnTheWayVaultPrefix } from "./capturesOnTheWay";
 import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
 
 /**
@@ -37,6 +37,14 @@ export function perVaultStoreSuffix(vaultPath: string): string {
 /**
  * localStorage keys belonging to the vault. Prefix-matched so per-file
  * variants (e.g. base view state) are covered too.
+ *
+ * Where the start is wanted (review of nachzug-5a, rule 4; existing, not
+ * rebuilt): `plainva-layout-` (a window's label follows), `plainva-base-active-view-`
+ * (`:<file>.base` follows), `plainva-left-sections-` (`-order`, `-open-<id>`)
+ * and `plainva-expanded-` (`-<window>`). The others are one key per vault, and
+ * their prefix also takes a vault whose path starts with this one's
+ * (`/v/Notes` takes `/v/Notes Archive`'s view state): view state only, named
+ * and left as it is. Today's entries on their way are matched exactly (below).
  */
 export function collectPerVaultLocalStorageKeys(vaultPath: string, allKeys: string[]): string[] {
   const prefixes = [
@@ -60,11 +68,13 @@ export function collectPerVaultLocalStorageKeys(vaultPath: string, allKeys: stri
     `plainva-scroll-${vaultPath}`,
     `plainva-last-open-${vaultPath}`,
     `plainva-profile-announced-${vaultPath}`,
-    // Today's journal entries kept until they are written (`capturesOnTheWay.ts`): a forgotten vault's text must not
-    // be offered to a new vault at the same place (review of the day stream follow-up 4, F4).
-    `${CAPTURES_ON_THE_WAY_PREFIX}${vaultPath}`,
   ];
-  return allKeys.filter((k) => k === taskViewStateKey(vaultPath) || prefixes.some((p) => k === p || k.startsWith(p)));
+  // Today's journal entries kept until they are written (`capturesOnTheWay.ts`): a forgotten vault's text must not be
+  // offered to a new vault at the same place (review of the day stream follow-up 4, F4) — and only this vault's: their
+  // prefix ends after the vault's encoded path, so forgetting `/v/Notes` leaves `/v/Notes Archive`'s unwritten text
+  // alone (review of nachzug-5a, F1).
+  const captures = capturesOnTheWayVaultPrefix(vaultPath);
+  return allKeys.filter((k) => k === taskViewStateKey(vaultPath) || k.startsWith(captures) || prefixes.some((p) => k === p || k.startsWith(p)));
 }
 
 /**

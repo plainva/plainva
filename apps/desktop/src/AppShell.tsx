@@ -2243,11 +2243,12 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
               initialText={returnedCapture.current.text}
               initialTask={returnedCapture.current.task}
               initialAt={new Date(returnedCapture.current.at)}
+              ownedEntry={{ id: returnedCapture.current.id, vaultPath: returnedCapture.current.vaultPath }}
               date={dateOfDayKey(returnedCapture.current.dayKey)}
               onClose={returnedCapture.done}
-              // Handed to the tasks view, it stays in the list until the view took it; if it comes back, the dialog
-              // shows it again with its day, kind and minute.
-              onHandoverTask={(text) => { returnedCapture.handOff(); handoverToTasks(text, { done: returnedCapture.done, kept: () => returnedCapture.kept(text) }); }}
+              // Handed to the tasks view, it stays kept until the view took it; if it comes back, the dialog shows it
+              // again with its day, kind and minute. Meanwhile the next entry may show (review of nachzug-5a, F7).
+              onHandoverTask={(text) => { const handed = returnedCapture.handOff(); handoverToTasks(text, { done: handed.done, kept: () => handed.kept(text) }); }}
             />
             </AreaBoundary>
           </Suspense>

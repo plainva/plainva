@@ -203,6 +203,65 @@ describe("appendJournalEntryOnce — an entry offered again is written once, wit
   });
 });
 
+describe("the look for a standing entry and the write are one step in the gate (review of nachzug-5a, rule 3)", () => {
+  /**
+   * Files over the vault's chain whose gate lets another writer land first, right before it decides — after anything
+   * a writer could have looked at outside the gate. A check made before the gate misses that writer and writes again.
+   */
+  async function withWriterAtTheGate(other: (files: JournalFiles) => Promise<unknown>) {
+    const { chain, close } = await chainOver(vault);
+    const plain = filesOf(chain);
+    let landed = false;
+    const files: JournalFiles = {
+      ...plain,
+      updateTextFile: async (path, change) => {
+        if (!landed) {
+          landed = true;
+          await other(plain);
+        }
+        return chain.updateTextFile(path, change);
+      },
+    };
+    return { files, close };
+  }
+  const lines = async () => (await vault.readTextFile(PATH)).split("\n").filter((l) => l.startsWith("- "));
+
+  it("an entry offered again stays one line when the line's own write lands between the look and the write", async () => {
+    await vault.createDir("Journal");
+    await vault.writeTextFile(PATH, "## Journal\n");
+    const at = new Date(2026, 8, 20, 10, 15);
+    const { files, close } = await withWriterAtTheGate((plain) => appendJournalEntry(plain, { date: DAY, now: at, text: "zweimal?", heading: "Journal" }));
+    try {
+      const saved = await appendJournalEntryOnce(files, { date: DAY, now: at, text: "zweimal?", heading: "Journal" });
+      expect(saved.ok && saved.undo).toBeNull();
+      expect(await lines()).toEqual(["- 10:15 zweimal?"]);
+    } finally { await close(); }
+  });
+
+  it("a planned share retried stays one line when its first attempt lands between the look and the write (both shells)", async () => {
+    await vault.createDir("Journal");
+    await vault.writeTextFile(PATH, "## Journal\n");
+    const plan = { date: "2026-09-20", time: "09:30", heading: "Journal", text: "geteilt" };
+    const { files, close } = await withWriterAtTheGate((plain) => appendPlannedJournalEntry(plain, plan));
+    try {
+      expect(await appendPlannedJournalEntry(files, plan)).toBe(PATH);
+      expect(await lines()).toEqual(["- 09:30 geteilt"]);
+    } finally { await close(); }
+  });
+
+  it("writes nothing for a writer that no longer owns its entry, asked in the gate (rule 1)", async () => {
+    await vault.createDir("Journal");
+    await vault.writeTextFile(PATH, "## Journal\n");
+    let mine = true;
+    // The takeover lands after the writer set out, right before the gate decides.
+    const { files, close } = await withWriterAtTheGate(async () => { mine = false; });
+    try {
+      expect(await appendJournalEntry(files, { date: DAY, now: NOW, text: "übernommen", heading: "Journal", owns: () => mine })).toEqual({ ok: false, reason: "handed-over" });
+      expect(await lines()).toEqual([]);
+    } finally { await close(); }
+  });
+});
+
 describe("appendPlannedJournalEntry — the share target plans before it writes", () => {
   const planned = { date: "2026-09-20", time: "14:05", heading: "Journal", text: "Agenda\nhttps://example.test/agenda\n![[Attachments/Shared/x/1-sketch.png]]" };
 

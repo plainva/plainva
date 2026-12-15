@@ -10,7 +10,7 @@ import { readDailyNoteConfig } from "../../services/dailyNotes";
 import { getSettingsStore } from "../../services/settingsStore";
 import { onBeforeLeaving } from "../../services/beforeLeaving";
 import { trackPendingWrite } from "../../services/pendingWrites";
-import { keepOnTheWay, returnOnTheWay, settleOnTheWay } from "../../services/capturesOnTheWay";
+import { capturesOnTheWay, type OwnedWrite } from "../../services/capturesOnTheWay";
 
 /**
  * What the desktop's capture does, whatever hosts it — the dialog below and the line embedded in "Today" (mockup
@@ -33,13 +33,15 @@ export interface WaitingEntry {
 }
 let waitingIds = 0;
 
-export function useJournalCaptureForm({ initialText = "", initialTask = false, initialAt, date, onSaved, onVoiceActive, onPlaceActive, onContent }: {
+export function useJournalCaptureForm({ initialText = "", initialTask = false, initialAt, ownedEntry, date, onSaved, onVoiceActive, onPlaceActive, onContent }: {
   initialText?: string;
   /**
    * The moment an entry offered again was first captured: it is saved with that minute and only if its note does not
    * hold it yet (a run of the app may have written it before it went; follow-up review of the day stream, nachzug-5).
    */
   initialAt?: Date;
+  /** The entry on its way this dialog shows: saved only while this window owns it, under its lock (`capturesOnTheWay.ts`). */
+  ownedEntry?: { id: string; vaultPath: string };
   /** Starts as a task entry: a returned task comes back as one. */
   initialTask?: boolean;
   date: Date | null;
@@ -78,7 +80,17 @@ export function useJournalCaptureForm({ initialText = "", initialTask = false, i
   const submit = () => {
     if (busy || !value.trim()) return;
     setBusy(true);
-    void capture({ text: value, task: asTask, date: day ?? undefined, ...(initialAt ? { at: initialAt, once: true } : {}) })
+    const input = { text: value, task: asTask, date: day ?? undefined, ...(initialAt ? { at: initialAt, once: true } : {}) };
+    const saving = ownedEntry
+      ? capturesOnTheWay()
+          .writeOwned(ownedEntry.id, ownedEntry.vaultPath, async (owns) => {
+            const saved = await capture({ ...input, owns });
+            return saved === null ? "failed" : "handedOver" in saved ? "handed-over" : "written";
+          })
+          // Taken over by another window (a later start of the central one): that window has it now.
+          .then((outcome) => outcome !== "failed")
+      : capture(input).then((saved) => saved !== null);
+    void saving
       .then((saved) => { if (saved) onSaved(); })
       .finally(() => setBusy(false));
   };
@@ -114,28 +126,38 @@ export function useJournalCaptureForm({ initialText = "", initialTask = false, i
     // The entry stands as a waiting row of the day until it is written or given back (review, round 2, F7): released
     // from the field, it is never out of sight.
     onWay?.track?.((list) => [...list, { id, text, task, dayKey: onWay.dayKey, at: moment.getTime(), written: false }]);
-    // And it is kept outside the line until it is written: the line may be gone when its write ends (tab, window,
+    // And it is kept outside the line until it is settled: the line may be gone when its write ends (tab, window,
     // vault or app closed), and nothing asked before it went (`capturesOnTheWay.ts`; follow-up review, FA).
-    const kept = here.vaultPath && onWay ? keepOnTheWay({ vaultPath: here.vaultPath, dayKey: onWay.dayKey, text, task, at: moment.getTime() }) : null;
+    const store = capturesOnTheWay();
+    const kept = here.vaultPath && onWay ? { id: store.keepOnTheWay({ vaultPath: here.vaultPath, dayKey: onWay.dayKey, text, task, at: moment.getTime() }), vaultPath: here.vaultPath } : null;
     // Set once the window or the app waits for it on the way out: the line is still drawn then, but not for long.
     let goingAway = false;
+    const lineThere = () => alive.current && !goingAway;
+    const dropRow = () => onWay?.track?.((list) => list.filter((w) => w.id !== id));
     const giveBack = () => {
-      if (!alive.current || goingAway) {
-        // The line is gone, or about to go: the window of its vault opens the capture dialog with the text — now, or
-        // at the next start if the app is quitting.
-        if (kept && here.vaultPath) returnOnTheWay(kept, here.vaultPath);
-        return;
-      }
-      if (kept && here.vaultPath) settleOnTheWay(kept, here.vaultPath);
+      if (!lineThere()) return;
       // In the same turn as the text comes back: never both, never neither.
-      onWay?.track?.((list) => list.filter((w) => w.id !== id));
+      dropRow();
       setValue((now) => (now.trim() ? `${text}\n${now}` : text));
       setAsTask(task);
       notWritten?.();
     };
+    const capture = (owns?: () => boolean) => here.capture({ text, task, date: at ?? undefined, at: moment, ...(owns ? { owns } : {}) });
     // One after the other, in the order they were typed: two writes side by side could both find the day's note
-    // missing and create it twice, the second over the first entry (finding on the day stream, round 2).
-    const run = chain.current.then(() => here.capture({ text, task, date: at ?? undefined, at: moment }));
+    // missing and create it twice, the second over the first entry (finding on the day stream, round 2). A kept entry
+    // is written only while this window owns it (rule 1 of nachzug-5a): the central window may have taken it over —
+    // this window's timers throttled, or its write slower than the takeover's patience — and then it is that window's
+    // to offer, and this one lets go of it. Where a failed one goes is decided under the same lock: back into the field
+    // while the line is there, otherwise to the dialog of its vault's window.
+    const run = chain.current.then((): Promise<OwnedWrite> => {
+      if (!kept) {
+        return capture().then((saved) => (saved !== null ? "written" : lineThere() ? "back" : "returned"), () => (lineThere() ? "back" : "returned"));
+      }
+      return store.writeOwned(kept.id, kept.vaultPath, async (owns) => {
+        const saved = await capture(owns);
+        return saved === null ? "failed" : "handedOver" in saved ? "handed-over" : "written";
+      }, lineThere);
+    });
     chain.current = run.catch(() => undefined);
     // A write still to come, as an editor's save is: the window and the app wait for it on their way out, up to their
     // deadline (`beforeLeaving.ts`; follow-up review, N8). Per entry, not per line, so it holds after Today was closed.
@@ -152,12 +174,17 @@ export function useJournalCaptureForm({ initialText = "", initialTask = false, i
       void trackPendingWrite(here.vaultPath, `${TODAY_TAB_PATH}/${target?.name ?? "journal"}.md`, run.then(() => undefined, () => undefined));
     }
     void run
-      .then((saved) => {
-        if (!saved) return giveBack();
-        if (kept && here.vaultPath) settleOnTheWay(kept, here.vaultPath);
-        // Written: the row stays until the surface has read the entry back, so it is never out of sight in between.
-        onWay?.track?.((list) => list.map((w) => (w.id === id ? { ...w, written: true } : w)));
-        written();
+      .then((outcome) => {
+        if (outcome === "written") {
+          // Written: the row stays until the surface has read the entry back, so it is never out of sight in between.
+          onWay?.track?.((list) => list.map((w) => (w.id === id ? { ...w, written: true } : w)));
+          written();
+        } else if (outcome === "back") {
+          giveBack();
+        } else {
+          // Returned to the dialog of its vault's window, or taken over by the central window: it is shown there.
+          dropRow();
+        }
       })
       .catch(giveBack)
       .finally(() => setWriting((n) => n - 1));
@@ -255,6 +282,7 @@ export function JournalCaptureDialog({
   initialText = "",
   initialTask = false,
   initialAt,
+  ownedEntry,
   date,
   onClose,
   onHandoverTask,
@@ -262,6 +290,8 @@ export function JournalCaptureDialog({
   initialText?: string;
   initialTask?: boolean;
   initialAt?: Date;
+  /** An entry on its way that this window owns: saved under its lock, only while this window owns it. */
+  ownedEntry?: { id: string; vaultPath: string };
   /** The day the entry goes to; today when omitted. */
   date?: Date;
   onClose: () => void;
@@ -269,7 +299,7 @@ export function JournalCaptureDialog({
   onHandoverTask?: (text: string) => void;
 }) {
   const { t } = useTranslation();
-  const form = useJournalCaptureForm({ initialText, initialTask, initialAt, date: date ?? null, onSaved: onClose });
+  const form = useJournalCaptureForm({ initialText, initialTask, initialAt, ownedEntry, date: date ?? null, onSaved: onClose });
   // What is typed — or was handed over and not yet saved — is asked about (finding 2026-10-22).
   const close = useDiscardGuard(form.value.trim() !== "", onClose);
 
