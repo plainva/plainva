@@ -194,11 +194,12 @@ const labelKey = (label: string): string => label.trim().replace(/\s+/g, " ").to
 function definitionLabels(text: string): Map<string, { label: string; at: number[] }> {
   const labels = new Map<string, { label: string; at: number[] }>();
   if (!text.includes("]:")) return labels;
-  const definition = /^(?:[ \t>]|(?:[-+*]|\d{1,9}[.)])[ \t])*(\[((?:\\.|[^\\[\]])+)\]:)/dgm;
+  const definition = /^(?:[ \t>]|(?:[-+*]|\d{1,9}[.)])[ \t])*(\[((?:\\.|[^\\[\]])+)\]:)/gm;
   for (let match = definition.exec(text); match; match = definition.exec(text)) {
     const key = labelKey(match[2]);
     const known = labels.get(key) ?? { label: match[2], at: [] };
-    known.at.push(match.indices![1]![0]);
+    // The group ends the match: where `[label]:` begins.
+    known.at.push(match.index + match[0].length - match[1].length);
     labels.set(key, known);
   }
   return labels;

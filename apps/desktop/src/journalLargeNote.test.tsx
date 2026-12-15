@@ -77,7 +77,7 @@ for (const [shell, budget, entries] of [["phone", NOTE_BUDGET, 6_000], ["desktop
 
       const day = journalDayOf({ path: PATH, date: DAY, key: "2026-12-15" }, after, "Journal");
       expect(day?.entries).toHaveLength(entries + 1);
-      expect(day?.entries.at(-1)).toMatchObject({ time: "23:59", text: "kurz" });
+      expect(day?.entries[entries]).toMatchObject({ time: "23:59", text: "kurz" });
 
       const host = createRoot(document.body.appendChild(document.createElement("div")));
       let read: Promise<string> | null = null;
