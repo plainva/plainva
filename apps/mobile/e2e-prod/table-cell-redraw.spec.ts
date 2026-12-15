@@ -332,11 +332,12 @@ for (const lines of [5, 15, 30, 60, 120]) {
 // test of the same name requires the field to open again; here it does not
 // open again at this distance, and the cell is written.)
 const LONG = "# Cells\n\nIntro line\n\n| Nr | Wert |\n| --- | --- |\n" + Array.from({ length: 60 }, (_, i) => `| R${i + 1} | ${i + 1} |`).join("\n") + "\n\nEnde\n";
-test("a long table, its row far below the head: the field opens again at its row, in view (round 4, F3)", async ({ page }) => {
-  await openCellIn(page, LONG, { row: "R58", col: 1 }, "Neu");
+for (const r of [30, 58]) {
+test(`a long table, row ${r} of 60, far below the head: the field opens again at its row, in view (round 4, F3)`, async ({ page }) => {
+  await openCellIn(page, LONG, { row: `R${r}`, col: 1 }, "Neu");
   const block = Array.from({ length: 15 }, (_, i) => `Zeile ${i + 1}`).join("\n\n");
   const outside = LONG.replace("\n| Nr |", `\n${block}\n\n| Nr |`);
-  const written = outside.replace("| R58 | 58 |", "| R58 | Neu |");
+  const written = outside.replace(`| R${r} | ${r} |`, `| R${r} | Neu |`);
   await writeFromOutside(page, outside);
   await expect.poll(() => editorText(page).then((t) => t === outside || t === written)).toBe(true);
   await page.waitForTimeout(100);
@@ -351,10 +352,12 @@ test("a long table, its row far below the head: the field opens again at its row
   // On the phone the field does not open again at this distance and the cell
   // is written (as F5 at 60 lines, seen in both engines); where it opens
   // again, it is in view.
-  console.log(`F3: ${state.open ? (state.inView ? "reopened in view" : "reopened OUT OF VIEW") : "written (no field)"}`);
+  console.log(`F3 R${r}: ${state.open ? (state.inView ? "reopened in view" : "reopened OUT OF VIEW") : "written (no field)"}`);
   if (state.open) {
     expect(state).toEqual({ open: true, focused: true, inView: true });
     await page.keyboard.press("Enter");
   }
   await expect.poll(() => editorText(page)).toBe(written);
 });
+}
+

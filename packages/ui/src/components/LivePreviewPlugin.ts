@@ -556,6 +556,30 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
       // Through the editor's own scrolling: a scroll of the field alone is
       // undone by the editor's next measure (seen at 15 lines in all four).
       view.dispatch({ effects: EditorView.scrollIntoView(state.doc.line(lines!.row + 1).from, { y: "nearest", yMargin: 24 }) });
+      // A table is one block to the editor: its scrolling brings the block
+      // near, not the row in it, and in a long table the row can stay out of
+      // view (round 4, F3: row 30 of 60, both shells and engines). The field
+      // itself is then brought into view in the editor's own measure cycle —
+      // and checked again a frame later, up to three times, because the
+      // editor keeps its scroll anchor after its own measure and can carry
+      // the field out again (measured: one pass in the same or the next cycle
+      // was undone in both).
+      const input = opened.input;
+      let passes = 0;
+      const intoView = {
+        key: "tableCellCarryIntoView",
+        read: () => ({ field: input.getBoundingClientRect(), scroller: view.scrollDOM.getBoundingClientRect() }),
+        write: ({ field, scroller }: { field: DOMRect; scroller: DOMRect }) => {
+          if (!input.isConnected || input.ownerDocument.activeElement !== input) return;
+          const top = Math.max(scroller.top, 0) + 24;
+          const bottom = Math.min(scroller.bottom, window.innerHeight) - 24;
+          if (field.top >= top && field.bottom <= bottom) return;
+          if (field.top < top) view.scrollDOM.scrollTop -= top - field.top;
+          else view.scrollDOM.scrollTop += Math.min(field.bottom - bottom, field.top - top);
+          if (++passes < 3) requestAnimationFrame(() => view.requestMeasure(intoView));
+        },
+      };
+      requestAnimationFrame(() => view.requestMeasure(intoView));
       tellCarryOver(typed && changedElsewhere ? "reopened-changed-elsewhere" : "reopened", carried.text);
       return;
     }

@@ -371,8 +371,9 @@ for (const lines of [5, 15, 30, 60, 120]) {
 // Round 4, F3: the field is brought into view at its row, not at its table's
 // head. In a long table the head stands far above the open row.
 const LONG = '# Cells\n\nIntro line\n\n| Nr | Wert |\n| --- | --- |\n' + Array.from({ length: 60 }, (_, i) => `| R${i + 1} | ${i + 1} |`).join('\n') + '\n\nEnde\n';
-test('a long table, its row far below the head: the field opens again at its row, in view (round 4, F3)', async ({ page }) => {
-  await openCellIn(page, LONG, { row: 'R58', col: 1 }, 'Neu');
+for (const r of [30, 58]) {
+test(`a long table, row ${r} of 60, far below the head: the field opens again at its row, in view (round 4, F3)`, async ({ page }) => {
+  await openCellIn(page, LONG, { row: `R${r}`, col: 1 }, 'Neu');
   const block = Array.from({ length: 15 }, (_, i) => `Zeile ${i + 1}`).join('\n\n');
   const outside = LONG.replace('\n| Nr |', `\n${block}\n\n| Nr |`);
   await writeFromOutside(page, outside);
@@ -386,7 +387,10 @@ test('a long table, its row far below the head: the field opens again at its row
     const top = Math.max(s.top, 0), bottom = Math.min(s.bottom, window.innerHeight);
     return { open: true, focused: document.activeElement === el, inView: f.top >= top && f.bottom <= bottom };
   });
+  console.log(`F3 R${r}: ${state.open ? (state.inView ? 'reopened in view' : 'reopened OUT OF VIEW') : 'written (no field)'}`);
   expect(state).toEqual({ open: true, focused: true, inView: true });
   await page.keyboard.press('Enter');
-  await expect.poll(() => editorText(page)).toBe(outside.replace('| R58 | 58 |', '| R58 | Neu |'));
+  await expect.poll(() => editorText(page)).toBe(outside.replace(`| R${r} | ${r} |`, `| R${r} | Neu |`));
 });
+}
+
