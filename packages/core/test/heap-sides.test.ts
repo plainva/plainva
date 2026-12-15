@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FINE_STEP_MB, growsWithNote, jitterKb, judgedSides, leastNear, leastOnLadder, NOISE_MB, PLANT_MB, SEEDS } from "../scripts/perf/heapSides.ts";
+import { FINE_STEP_MB, growsWithNote, jitterKb, judgedSides, leastNear, leastOnLadder, NOISE_MB, PLANT_MB, searchedFrom, SEEDS } from "../scripts/perf/heapSides.ts";
 import { CHECKED_ALONE, checkGroups, expectedReaders, type FormResult, numberOf, resultsJson, verdictLines, verdictOf, verdictPasses } from "../scripts/perf/noteBudgetVerdict.ts";
 import { readFileSync } from "node:fs";
 
@@ -35,6 +35,25 @@ describe("the least heap on a ladder", () => {
     }
     expect(leastNear(needs(73).passes, 128, 0)).toBe(74);
     expect(leastNear(needs(200).passes, 128, 120)).toBe(0);
+  });
+
+  it("finds the plant from main's least and the plant in two runs, where from main's least it walked four steps up", () => {
+    expect.hasAssertions();
+    // The plant beside the app (`compareSides`, `plant`): it needs main's least and `PLANT_MB` where the check sees it,
+    // less where it does not; each run under its edge reads at the end of its heap (`tablecols20`, Node 22: 2 h 35 min
+    // to 3 h for one form, 2026-12-11).
+    for (const main of [34, 80, 98]) {
+      for (const plant of [main + PLANT_MB(), main + PLANT_MB() - FINE_STEP_MB, main, main + PLANT_MB() + FINE_STEP_MB]) {
+        const fromMain = needs(plant - 1);
+        const fromPlant = needs(plant - 1);
+        const least = leastNear(fromMain.passes, 128, main);
+        expect(leastNear(fromPlant.passes, 128, main + PLANT_MB()), `${main} ${plant}`).toBe(least);
+        expect(least, `${main} ${plant}`).toBe(Math.min(128, plant));
+        if (plant === main + PLANT_MB()) expect([fromMain.asked.length, fromPlant.asked.length], String(main)).toEqual([5, 2]);
+      }
+    }
+    // What the comparison searches each side from (`compareSides`).
+    expect([searchedFrom("main", 80), searchedFrom("app", 80), searchedFrom("plant", 80)]).toEqual([80, 80, 80 + PLANT_MB()]);
   });
 
   it("halves where the edge lies far from where it starts, and finds the same", () => {
@@ -260,5 +279,46 @@ describe("the groups of the note budget check", () => {
       expect(new Set(groups.values()).size, `${parts} groups`).toBe(parts);
     }
     expect(new Set(checkGroups(forms, 1).values())).toEqual(new Set([1]));
+  });
+});
+
+describe("the safe side of the absolute check (`safeSide`, note-budget.ts --check)", () => {
+  const desktop = (JSON.parse(readFileSync(new URL("../scripts/perf/noteBudgetShells.json", import.meta.url), "utf8")) as { shells: Record<string, { forms: Record<string, { main: number; branch: number; ratio: number; lowerBound?: boolean }> }> }).shells.desktop.forms;
+
+  it("reads a form measured on its safe side alone at 1.05 where the calibration covers its threshold, not on the calibrated point", async () => {
+    expect.hasAssertions();
+    const { safeSide } = await import("../scripts/perf/note-budget.ts");
+    // `sentences` on the desktop, Node 22: read at 1.13 it failed one of three runs on a faster runner (run 48759906138).
+    expect(safeSide({ n: 1297004, ...desktop.sentences })).toEqual({ margin: 1.05, inRatio: true, anew: false });
+    // Every form of the desktop at its calibrated threshold.
+    for (const [form, calibrated] of Object.entries(desktop)) expect(safeSide({ n: calibrated.branch, ...calibrated }), form).toMatchObject({ margin: 1.05, inRatio: true, anew: false });
+  });
+
+  it("reads the bound anew at its ratio where the threshold moved over the calibration's, and says so", async () => {
+    expect.hasAssertions();
+    const { safeSide } = await import("../scripts/perf/note-budget.ts");
+    // One unit more than calibrated: `main` was read at 1.13 times the calibration's threshold, not at 1.13 times this.
+    expect(safeSide({ n: 1297005, ...desktop.sentences })).toEqual({ margin: 1.13, inRatio: true, anew: true });
+    // Over `main`'s calibrated limit it is out of its ratio.
+    expect(safeSide({ n: 1465616, ...desktop.sentences }).inRatio).toBe(false);
+  });
+
+  it("holds a searched form to its ratio as before: at 1.05, and at most 5 % over the calibrated ratio", async () => {
+    expect.hasAssertions();
+    const { safeSide } = await import("../scripts/perf/note-budget.ts");
+    const searched = { main: 19, ratio: 1.9 };
+    expect(safeSide({ n: 10, ...searched })).toEqual({ margin: 1.05, inRatio: true, anew: false });
+    expect(safeSide({ n: 9, ...searched }).inRatio).toBe(false);
+    expect(safeSide({ n: 20, ...searched }).inRatio).toBe(false);
+  });
+});
+
+describe("the note at half its threshold (`measuresHalf`, note-budget.ts --check)", () => {
+  it("is read where a reader shows an excess over main at the threshold, or by hand, not within the noise", async () => {
+    expect.hasAssertions();
+    const { measuresHalf } = await import("../scripts/perf/note-budget.ts");
+    expect([measuresHalf(-2, false), measuresHalf(0, false), measuresHalf(2, false), measuresHalf(NOISE_MB, false)]).toEqual([false, false, false, false]);
+    expect([measuresHalf(NOISE_MB + FINE_STEP_MB, false), measuresHalf(Number.POSITIVE_INFINITY, false)]).toEqual([true, true]);
+    expect(measuresHalf(-2, true)).toBe(true);
   });
 });

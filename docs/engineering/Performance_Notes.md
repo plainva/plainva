@@ -953,7 +953,13 @@ time: a row with a wiki link and 160 000 code spans took the scan 16 s, now 0.15
 rows of three kinds — a wiki link and thousands of code spans, one wiki link of 200 KB whose label
 is `[[x` over and over or brackets alone — and runs the scan alone over such a row eight times as
 long under 128 MB; and cells of units without blanks between them, among them `$$…$$`, `\$$…$`,
-`` `$` $…$ ``, `[l][r]`, `[r][]` and `[r]` with their definitions.
+`` `$` $…$ ``, `[l][r]`, `[r][]` and `[r]` with their definitions. Each time is the fastest of its runs; where the
+first two of each side do not pass, six more each are measured, in turns, and the fastest of all is
+judged (`judgedTimes`, `scanTiming.ts`; the same for the note's search and for the check's scan with
+the note's budget against without it). More runs only lower each side's fastest towards its true
+time, so a scan that grows with the square of its note stays found (`scan-timing.test.ts`). Until
+2026-12-15 each side had two runs and one judgement: the daily search found a table at 28 ms and
+731 ms at eight times the size (run 48860876875) that passed in the second attempt and the day before.
 
 **What the budget costs against `origin/main`** (the fourth review, `review-tables-5/cap.mts`;
 the maintainer decided on 2026-11-15 to keep the margin of about 30 %). The table gives the most
@@ -1104,7 +1110,8 @@ both, as before the verdict over versions; results carry an infinite or NaN valu
 (`resultsJson`), since `JSON.stringify` writes null and null read as 0 had made such a reader green
 (review of the memory gate, round one). A reader without a number, a version without a result and a
 group that left no result (the readers expected come from the calibration) are missing, and the run
-fails. The probe `blind` (an app side that reads at no heap) proves this; `plant` must turn red,
+fails. A group writes its results after each form, also where an absolute check of the form is red:
+a group stopped at its time keeps what it measured, and only the forms it did not reach are missing. The probe `blind` (an app side that reads at no heap) proves this; `plant` must turn red,
 `self` must not.
 
 Where the plant is not seen on a version (it shows no more than `main` and `NOISE_MB` there), that
@@ -1120,6 +1127,18 @@ release, unless no budget input differs since the last green daily run (a notice
 hand (`workflow_dispatch`). On a branch or a pull request it does not run by itself: a push there
 that changes a budget input runs the absolute checks, and the notice says the comparison runs with
 the landing or by hand. Landings do not wait for it; a red verdict on main belongs to that landing.
+
+How long it takes: the phone's forms run in twelve groups on Node 22 and on Node 24, `tablecols20`
+in a group of its own; each group has 180 minutes, its measuring step 170, so that what it wrote form
+by form is uploaded where it runs out of time. Nearly all of a group's time is the comparison: without
+it `tablecols20` takes 3 minutes. With it, it took 2 h 15 min to 3 h on Node 22 and twice ran into the
+group's time on main (run 48780700678), 49 to 78 minutes on Node 24. A trace of every child (run
+49494771950, Node 24) put 47 of its 59 minutes at the threshold, 24 of them on the plant, and 12 at
+half the note. The plant needs `main`'s least heap and 8 MB where the check sees it; searched from
+`main`'s least it walked up a step at a time, each run at the edge of its heap (up to eleven runs a
+seed), and is now searched from there and 8 MB (`searchedFrom`): replayed on the same trace, the
+same least heaps in 9 instead of 24 minutes. Half the note, printed and never judged, is read only
+where a reader shows an excess at the threshold (`measuresHalf`).
 
 What the comparison cannot see: both sides bundle the libraries of the state measured
 (`heapSides.ts`, `bundleCore`, the same `node_modules`, the micromark patch in it). A change of the
@@ -1245,9 +1264,15 @@ times the budget keeps every one at 1.14 or more:
 | a list under one item (an outline) | 37 742 | 15 324 | 2.46 |
 
 The other 45 forms are measured on their safe side alone: `main`'s readers read 1.13 times their
-threshold at four times the budget under 512 MB, and `perf:notes -- --check --shell desktop` reads
-them there in three runs whenever the performance workflow runs for a change to what the note's
-budget reads, and on its schedule. A search for their exact limits under 512 MB is out of reach: one
+threshold at four times the budget under 512 MB. `perf:notes -- --check --shell desktop` reads them
+at 1.05 times their threshold in three runs, as every other form, whenever the performance workflow
+runs for a change to what the note's budget reads, and on its schedule; at 1.13 times it, anew, only
+where the threshold has moved over the calibration's, and the line says so (`safeSide`). Until
+2026-12-15 it read them at 1.13 in every check, on the point the calibration measured, which can lie
+at the edge of the heap: `sentences` on the desktop under Node 22 failed one of three runs on a
+faster runner (run 48759906138) and passed all thirty reads of the ten checks read before. What the
+check no longer sees there: a reader that needs up to some 7 % more memory at such a form (1.13 over
+1.05), as at every form whose limit was searched; a calibration measures it. A search for their exact limits under 512 MB is out of reach: one
 paragraph of 100 000 lines takes micromark minutes a parse (below, *Named limits*).
 
 **Definitions and references (2026-11-26).** micromark keeps about forty events of a definition

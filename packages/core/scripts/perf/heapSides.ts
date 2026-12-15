@@ -304,6 +304,16 @@ export function growsWithNote(atNote: Pick<Comparison, "more">, atHalf: Pick<Com
 }
 
 /**
+ * Where `compareSides` searches a side's least heap from, once `main`'s under the first seed is found (`first`): the
+ * plant, which holds `PLANT_MB` beside `main`'s reading, from `first` and that — where it should lie —, every other
+ * side from `first`. From `first` the plant walked up a step at a time, each a run at the edge of its heap; the same
+ * answer in fewer runs (`leastNear`). Until 2026-12-15 it started at `first` too.
+ */
+export function searchedFrom(side: Side | "plant", first: number): number {
+  return side === "plant" ? first + PLANT_MB() : first;
+}
+
+/**
  * Each side's least heap under each of `SEEDS`, on a ladder of `step` MB, and
  * whether the app needs no more than `main` and `allowance` MB, by the median.
  * `main`'s least heap under the first seed is searched from the bottom, every
@@ -320,7 +330,7 @@ export function compareSides(sides: Sides, file: string, shell: string, reader: 
   for (const seed of seeds) {
     for (const side of (plantSides ? ["main", "app", "plant"] : ["main", "app"]) as Array<Side | "plant">) {
       const passes = (heap: number) => (side === "plant" ? runSide(plantSides!, "app", file, heap, shell, reader, 300_000, seed) : runSide(sides, side, file, heap, shell, reader, 300_000, seed)).ok;
-      const least = first > 0 ? leastNear(passes, most, first, step) : leastOnLadder(passes, most, step);
+      const least = first > 0 ? leastNear(passes, most, searchedFrom(side, first), step) : leastOnLadder(passes, most, step);
       if (first === 0 && side === "main") first = least;
       (side === "app" ? app : side === "plant" ? planted : main).push(least);
     }

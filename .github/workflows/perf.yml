@@ -335,6 +335,7 @@ jobs:
       changed: ${{ steps.inputs.outputs.changed }}
       compare: ${{ steps.reference.outputs.compare }}
       reference: ${{ steps.reference.outputs.reference }}
+      why: ${{ steps.reference.outputs.why }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -523,6 +524,9 @@ jobs:
       # than `main`'s core needs there, at three and ten times over it, its ratio to `main`'s limit as calibrated,
       # and the scan's time with the note's budget against without it (scripts/perf/note-budget.ts, `--check`).
       - name: The shell's forms at and over the note's budget
+        # Under the job's time, so that the results a group wrote form by form are uploaded where it runs out of time:
+        # only the forms it did not reach are missing in the verdict.
+        timeout-minutes: 170
         env:
           PROBE: ${{ inputs.check_probe }}
           FORMS: ${{ inputs.check_forms }}
@@ -533,6 +537,8 @@ jobs:
           GROUP: ${{ matrix.group }}/${{ matrix.groups }}
           RESULTS: ${{ runner.temp }}/note-budget-results/${{ matrix.shell }}-${{ matrix.group }}-node${{ matrix.node }}.json
           COMPARE: ${{ needs.note-budget-inputs.outputs.compare }}
+          # Why it does not compare, for the check's head line (no budget input differs, or the run rule on a branch).
+          NOT_COMPARED: ${{ needs.note-budget-inputs.outputs.compare != 'true' && needs.note-budget-inputs.outputs.why || '' }}
         # With a probe (by hand), the comparison with main proven on main itself (scripts/perf/heapSides.ts, probeSides).
         # On the phone it writes what each reader needs more than main, and the plant beside it, for the verdict.
         # Where no budget input differs from the state compared with, only the absolute checks run (`--no-compare`).
