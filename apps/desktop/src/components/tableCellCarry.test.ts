@@ -850,6 +850,13 @@ describe("findCellLines: the same cell is proven, not counted", () => {
     const after = `${own.replace("| a | 1 |\n| b | 2 |", "| x | 1 |\n| y | 2 |")}\n\nE\n\n| G | K |\n| --- | --- |\n| a | 1 |\n| b | 2 |`;
     expect(findCellLines(lines(`${own}\n\nE`), lines(after), { table: 0, row: 4 })).toBeNull();
   });
+  it("a tie of two shared lines is doubt as well, even where the alignment found the own table (review round 5, F4)", () => {
+    const own = "| H | K |\n| --- | --- |\n| a | 1 |";
+    // The own head renamed in one cell (proven alone); a new table below shares the delimiter row and the open row too.
+    const after = `${own.replace("| H | K |", "| H | L |")}\n\nE\n\n| G | M |\n| --- | --- |\n| a | 1 |`;
+    expect(findCellLines(lines(`${own}\n\nE`), lines(`${own.replace("| H | K |", "| H | L |")}\n\nE`), { table: 0, row: 2 })).toEqual({ table: 0, row: 2 });
+    expect(findCellLines(lines(`${own}\n\nE`), lines(after), { table: 0, row: 2 })).toBeNull();
+  });
   it("counts an equal row as often as it stands in both tables (round 4, F2: R4)", () => {
     expect(sharedLines(["h", "x", "x", "y"], ["x", "y", "z"])).toBe(2);
     expect(sharedLines(["h", "x", "y"], ["x", "x", "y"])).toBe(2);
