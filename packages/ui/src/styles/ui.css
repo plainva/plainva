@@ -5426,9 +5426,10 @@ pre.pv-comment-card__quote { white-space: pre-wrap; }
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
-/* The user's card on the accent container; its words a step nearer the text colour than the chrome's pair, so they read
-   at 4.5:1 or more in every theme (review ki-chat-1-turn-1, rule 3; the pair's 75 % fell to 3.2–4.4 in four themes). */
-.pv-ai-card--user { border-color: transparent; background: var(--accent-container); color: color-mix(in srgb, var(--accent-color) 40%, var(--text-main)); }
+/* The user's card on the accent container, its words in the container's pair as the mockup draws them. Where that pair
+   reads below 4.5:1 (Nord, Gruvbox and Catppuccin light, Solarized), the theme keeps as much accent as still reads
+   (review ki-chat-1-turn-1, rule 3; review ki-chat-1-turn-2). */
+.pv-ai-card--user { border-color: transparent; background: var(--accent-container); color: var(--on-accent-container); }
 .pv-ai-card--answer { background: var(--surface-container-low); }
 .pv-ai--dock .pv-ai-card--answer { background: var(--bg-primary); }
 .pv-ai-card--error { border-color: var(--warning-border); background: var(--warning-bg); color: var(--warning-text); }

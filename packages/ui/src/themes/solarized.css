@@ -71,10 +71,11 @@
   --callout-cyan-tint: #2AA1981F;
 }
 
-/* The AI conversation's cards (review ki-chat-1-turn-1, rule 3): Solarized's own text tones sit below 4.5:1 on its
-   accent container and its muted tone below it on the ground, so the cards take the palette's stronger neighbours —
-   base02 / base2 for the user's words, base01 for the heads and the steps line in light. */
-[data-theme-name="solarized"][data-theme="light"] .pv-ai-card--user { color: #073642; }
-[data-theme-name="solarized"][data-theme="dark"] .pv-ai-card--user { color: #EEE8D5; }
+/* The AI conversation's cards (review ki-chat-1-turn-1, rule 3): the mockup's ink for the user's words (the accent
+   container's pair, accent 75 % into the text) and Solarized's own text tones sit below 4.5:1 on its accent container,
+   and its muted tone below it on the ground. So the user's words keep as much accent as still reads, mixed into the
+   palette's stronger neighbour (base02 in light, base2 in dark), and the heads and the steps line take base01 in light. */
+[data-theme-name="solarized"][data-theme="light"] .pv-ai-card--user { color: color-mix(in srgb, var(--accent-color) 55%, #073642); }
+[data-theme-name="solarized"][data-theme="dark"] .pv-ai-card--user { color: color-mix(in srgb, var(--accent-color) 65%, #EEE8D5); }
 [data-theme-name="solarized"][data-theme="light"] .pv-ai-card--answer > .pv-ai-cardhead,
 [data-theme-name="solarized"][data-theme="light"] .pv-ai-stepsline { color: #586E75; }

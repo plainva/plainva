@@ -204,7 +204,14 @@ test('the heads of the cards read in every theme, and headings stand above the t
     }, theme);
     const measured = await contrasts(page, heads);
     const label = `${theme.name}${theme.variant ? `/${theme.variant}` : ''} ${theme.mode}`;
-    table.push(`${label}: ${Object.entries(measured).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    // The user card's ink as sRGB, so a list of what each theme draws can be read beside its ratio.
+    const userInk = await page.evaluate((selector) => {
+      const ink = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      ink.fillStyle = getComputedStyle(document.querySelector(selector)!).color;
+      ink.fillRect(0, 0, 1, 1);
+      return `#${[...ink.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+    }, heads.user);
+    table.push(`${label}: ${Object.entries(measured).map(([k, v]) => `${k} ${v}`).join(', ')}, user ink ${userInk}`);
     for (const [k, v] of Object.entries(measured)) if (v === null || v < 4.5) below.push(`${label} ${k} ${v}`);
   }
   await test.info().attach('card-head-contrast.txt', { body: table.join('\n'), contentType: 'text/plain' });
