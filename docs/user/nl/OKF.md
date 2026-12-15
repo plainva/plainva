@@ -1,6 +1,6 @@
 # OKF — Open Knowledge Format
 
-Laatst bijgewerkt: 2026-11-16
+Laatst bijgewerkt: 2026-12-08
 
 OKF (Open Knowledge Format) is een open conventie voor Markdown-kenniscollecties: pure Markdown-bestanden met een kleine, uniforme frontmatter-kop. Deze pagina legt uit wat OKF is, wat Plainva daarvoor automatisch doet — en waarom je er niets van *hoeft* te gebruiken.
 
@@ -34,7 +34,7 @@ Gewone Markdown is fantastisch draagbaar — maar heeft op zichzelf geen betrouw
 
 ## Wat Plainva automatisch doet
 
-**Nieuwe bestanden** krijgen de OKF-kop automatisch: elke in Plainva aangemaakte notitie krijgt `type` in de frontmatter — sinds OKF 0.2 staat de versiemarkering `okf_version` eenmalig in de root-`index.md`, niet meer in elke notitie. Welke waarden, stel je per vault in: **type voor nieuwe notities** (standaard `Note`) onder **Instellingen → Vault → Notities en ordening → Nieuwe notities** en **type voor dagelijkse notities** (standaard `Daily Note`) onder **Instellingen → Vault → Dagnotities en journaal → Dagnotities**. Brengt een sjabloon een eigen `type` mee, dan wint het sjabloon.
+**Nieuwe bestanden** krijgen de OKF-kop automatisch: elke in Plainva aangemaakte notitie krijgt `type` in de frontmatter — sinds OKF 0.2 staat de versiemarkering `okf_version` eenmalig in de root-`index.md`, niet meer in elke notitie. Welke waarden, stel je per vault in: **type voor nieuwe notities** (standaard `Note`) onder **Instellingen → Vault → Notities en ordening → Nieuwe notities** en **type voor dagnotities** (standaard `Daily Note`) onder **Instellingen → Vault → Dagnotities en journaal → Dagnotities**. Brengt een sjabloon een eigen `type` mee, dan wint het sjabloon.
 
 **Bestaande bestanden worden nooit ongevraagd gewijzigd.** Plainva voegt OKF-velden alleen toe bij het aanmaken van nieuwe bestanden of wanneer je de conversie expliciet start.
 

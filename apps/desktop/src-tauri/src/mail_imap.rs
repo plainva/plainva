@@ -296,6 +296,13 @@ impl rustls::client::danger::ServerCertVerifier for AcceptLoopbackCert {
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
         Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
     }
+    // rustls 0.23.48 deprecates the ring provider because ring has no
+    // post-quantum key exchange. That concerns key exchange, not the signature
+    // schemes asked for here, and ring stays the one provider this crate
+    // builds (Cargo.toml: `features = ["ring", ...]`, no C toolchain for
+    // aws-lc). Moving to a provider with post-quantum key exchange is a
+    // decision of its own; until then the call is kept, on purpose.
+    #[expect(deprecated, reason = "ring is the crate's chosen rustls provider; see the comment above")]
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         rustls::crypto::ring::default_provider()
             .signature_verification_algorithms

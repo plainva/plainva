@@ -4379,16 +4379,22 @@ describe("a day surface answers the day", () => {
   const today = () => M("screens/TodayScreen.tsx");
 
   it("makes the appointment row a control that opens the appointment", () => {
-    // The row that carries an agenda event must ACT. Since R5 it is the shared
-    // `Row`, which renders a button when it has an `onClick` and a plain div
-    // when it does not — so the thing to insist on is the handler, not the tag.
-    const rows = today().elementsOf("Row").filter((e) => e.has("key", /\.event\.uid$/));
-    expect(rows.length, `Today draws its appointments as rows keyed by the event — ${today().where}`).toBeGreaterThan(0);
-    for (const row of rows) {
-      expect(row.has("onClick"), `the appointment row is a control — ${row.where}`).toBe(true);
-      // …and that handler is the one that opens the appointment.
-      expect(row.inside().calls("openEvent"), `tapping an appointment opens it — ${row.where}`).toBe(true);
+    // Since the day stream (plan "Heute als Tagesstrom", T1, maintainer 2026-12-07) an appointment is a line of the
+    // stream: the screen hands `PhoneDayStream` how an appointment's line acts, and that line must ACT — it opens the
+    // appointment through the shared editor.
+    const streams = today().elementsOf("PhoneDayStream").filter((e) => e.has("eventRow"));
+    expect(streams.length, `Today draws its appointments in the day stream — ${today().where}`).toBeGreaterThan(0);
+    for (const stream of streams) {
+      // The appointment's line ACTS: its view carries `onActivate`, and that handler is the one that opens the
+      // appointment — as strict as main's rule on the row's `onClick` (review of the day stream, round 1, rule 10).
+      const acts = stream.inside().propertiesOf("onActivate");
+      expect(acts.length, `the appointment's line is a control — ${stream.where}`).toBeGreaterThan(0);
+      expect(acts.some((p) => p.inside().calls("openEvent")), `tapping an appointment opens it — ${stream.where}`).toBe(true);
     }
+    // …and the stream hands that view to the line it draws for an appointment.
+    const phoneStream = today().functionsWhere((f) => f.elementsOf("DayStreamList").length > 0);
+    expect(phoneStream.length, `the phone's stream draws DayStreamList — ${today().where}`).toBeGreaterThan(0);
+    expect(phoneStream.some((f) => f.calls("eventRow")), `the stream asks the screen how an appointment's line acts — ${today().where}`).toBe(true);
   });
 
   it("opens it through the shared editor rather than its own copy", () => {
@@ -4400,30 +4406,33 @@ describe("a day surface answers the day", () => {
     }
   });
 
-  it("shows two named sections with counters instead of one mixed list", () => {
-    // Each section's heading carries its own counter.
-    for (const key of ["mobile.todayEvents", "mobile.todayDue"]) {
-      const heads = today().elementsOf("SectionLabel").filter((e) => e.inside().translates(key));
-      expect(heads.length, `${key}: Today has a section with this heading — ${today().where}`).toBeGreaterThan(0);
-      expect(heads.filter((e) => !e.has("end")).map((e) => e.where), `${key}: the section's heading carries its counter`).toEqual([]);
-    }
+  it("shows the day as one named stream and what has no time under its own counted heading", () => {
+    // T1 (maintainer 2026-12-07): appointments, tasks at a time and journal entries are ONE stream under "The day" —
+    // in the order they happen, which is what the two old lists could not say. What has no time stands under its own
+    // heading, and that heading carries its counter, so "nothing late" and "three late" never read alike — as its `end`
+    // or, as mockup T1 and the desktop (D) draw it, as the pill right after the heading (`pv-today-count`).
+    expect(today().elementsOf("SectionLabel").filter((e) => e.inside().translates("today.dayStream")).length, `Today heads the stream — ${today().where}`).toBeGreaterThan(0);
+    const untimed = today().elementsOf("SectionLabel").filter((e) => e.inside().translates("today.noTime"));
+    expect(untimed.length, `Today heads what has no time — ${today().where}`).toBeGreaterThan(0);
+    expect(untimed.filter((e) => !e.has("end") && withClass(e.inside(), "pv-today-count").length === 0).map((e) => e.where), "the heading of what has no time carries its counter").toEqual([]);
     // The single mixed heading must be gone, here and from every locale.
     expect(today().stringsWhere("mobile.todayAgenda").map((s) => s.where), "the one mixed agenda heading is gone").toEqual([]);
   });
 
-  it("keeps the section standing when the day is empty", () => {
-    // Not gated on there being anything: an empty day is an answer. Whatever
-    // the list is called, the appointments' heading stands behind no
-    // condition about how long a list is.
-    const heads = today().elementsOf("SectionLabel").filter((e) => e.inside().translates("mobile.todayEvents"));
-    expect(heads.length, `Today heads its appointments — ${today().where}`).toBeGreaterThan(0);
-    const gatedOnLength = heads.filter((h) =>
-      today()
-        .conditionsOf(h)
-        .some((c) => c.test.usesOf("length").some((u) => ts.isPropertyAccessExpression(u.node.parent) && u.node.parent.name === u.node)),
-    );
-    expect(gatedOnLength.map((h) => h.where), "the appointments' heading stands even on an empty day").toEqual([]);
-    expect(today().translates("mobile.todayNoEvents"), `an empty day says it has no appointments — ${today().where}`).toBe(true);
+  it("keeps the sections standing when the day is empty", () => {
+    // Not gated on there being anything: an empty day is an answer. The stream's heading and the heading of what has
+    // no time stand behind no condition about how long a list is, and each says it is empty.
+    for (const key of ["today.dayStream", "today.noTime"]) {
+      const heads = today().elementsOf("SectionLabel").filter((e) => e.inside().translates(key));
+      expect(heads.length, `${key}: Today has this heading — ${today().where}`).toBeGreaterThan(0);
+      const gatedOnLength = heads.filter((h) =>
+        today()
+          .conditionsOf(h)
+          .some((c) => c.test.usesOf("length").some((u) => ts.isPropertyAccessExpression(u.node.parent) && u.node.parent.name === u.node)),
+      );
+      expect(gatedOnLength.map((h) => h.where), `${key}: the heading stands even on an empty day`).toEqual([]);
+    }
+    expect(today().translates("today.streamEmpty"), `an empty day says it has nothing with a time — ${today().where}`).toBe(true);
     expect(today().translates("mobile.todayNoDue"), `an empty day says nothing is due — ${today().where}`).toBe(true);
   });
 
@@ -5605,21 +5614,23 @@ describe("the top safe area is one token", () => {
 
   it("the find panel takes the note out of the floating-bar mode", () => {
     const screen = M("screens/NoteScreen.tsx");
-    // The state the editor's find panel reports into: the setter it is handed…
-    const reporters = screen.elementsWith({ onFindPanelChange: true });
-    const setters = reporters.map((e) => g3Bare(e.attr("onFindPanelChange")!.initializer!)).filter(ts.isIdentifier).map((x) => x.text);
-    expect(setters.length, `the editor reports its find panel to a state — ${reporters.map((e) => e.where).join(", ") || screen.where}`).toBeGreaterThan(0);
-    const states = screen.declarations().flatMap((d) => {
-      const decl = d.at.node;
-      if (!ts.isVariableDeclaration(decl) || !ts.isArrayBindingPattern(decl.name)) return [];
-      const [v, s] = decl.name.elements;
-      return v && s && ts.isBindingElement(v) && ts.isBindingElement(s) && ts.isIdentifier(v.name) && ts.isIdentifier(s.name) && setters.includes(s.name.text) ? [v.name.text] : [];
-    });
-    expect(states.length, `the find panel has a state of its own — ${screen.where}`).toBeGreaterThan(0);
-    // …is one of the conditions the floating-bar mode (the reader chrome's overlay) steps aside for.
     const overlay = screen.callsOf("useReaderChrome")[0];
     expect(overlay?.args[2], `the reader chrome hook gets the overlay's condition — ${overlay?.where ?? screen.where}`).toBeDefined();
     const stepsAside = g3Negated(overlay.args[2], overlay.file);
-    expect(states.some((s) => stepsAside.has(s)), `the floating bar steps aside while the find panel is open — ${overlay.where}`).toBe(true);
+    // The find panel and the notice that part of the note is read as text (L14: the floating controls covered it) each
+    // report into a state of their own, and the floating-bar mode (the reader chrome's overlay) steps aside for both.
+    for (const prop of ["onFindPanelChange", "onReadAsTextChange"]) {
+      const reporters = screen.elementsWith({ [prop]: true });
+      const setters = reporters.map((e) => g3Bare(e.attr(prop)!.initializer!)).filter(ts.isIdentifier).map((x) => x.text);
+      expect(setters.length, `the editor reports ${prop} to a state — ${reporters.map((e) => e.where).join(", ") || screen.where}`).toBeGreaterThan(0);
+      const states = screen.declarations().flatMap((d) => {
+        const decl = d.at.node;
+        if (!ts.isVariableDeclaration(decl) || !ts.isArrayBindingPattern(decl.name)) return [];
+        const [v, s] = decl.name.elements;
+        return v && s && ts.isBindingElement(v) && ts.isBindingElement(s) && ts.isIdentifier(v.name) && ts.isIdentifier(s.name) && setters.includes(s.name.text) ? [v.name.text] : [];
+      });
+      expect(states.length, `${prop} has a state of its own — ${screen.where}`).toBeGreaterThan(0);
+      expect(states.some((st) => stepsAside.has(st)), `the floating bar steps aside for ${prop} — ${overlay.where}`).toBe(true);
+    }
   });
 });

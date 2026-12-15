@@ -1,4 +1,5 @@
 import { parseCommonMarkTree } from '../../markdown-parser.js';
+import { budgetReadingFailed } from '../../inlineParseBudget.js';
 import { upsertFrontmatterKeys } from '../../frontmatter-surgical.js';
 import { ImportWriter } from '../ImportWriter.js';
 import { DEFAULT_IMPORT_LABELS, type ImportOptions, type ImportPlan, type ImportSource, type UnpackedFile } from '../ImportTypes.js';
@@ -160,6 +161,10 @@ export function rewriteJexLinks(body: string, fromPath: string, paths: Map<strin
     for (const child of node.children ?? []) walk(child);
   }
   walk(parseCommonMarkTree(body));
+  // A body whose budget reading met an inner error is one part read as text (`budgetReadingFailed`): no link in it is
+  // known, so none is rewritten, and every Joplin address in it is reported as a link that leads nowhere, never left
+  // unsaid. What a failed reading found is no ground for a write.
+  if (budgetReadingFailed(body)) return { content: body, missing: body.match(/:\/[a-f0-9]{32}/gi)?.length ?? 0 };
   let content = body;
   for (const edit of edits.sort((a, b) => b.start - a.start)) content = content.slice(0, edit.start) + edit.value + content.slice(edit.end);
   return { content, missing };

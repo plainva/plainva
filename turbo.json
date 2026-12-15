@@ -1,9 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "agentGuidance": false,
-  "globalDependencies": [
-    "scripts/guards/**"
-  ],
   "tasks": {
     "build": {
       "dependsOn": [
@@ -35,6 +32,9 @@
     "test": {
       "dependsOn": [
         "^build"
+      ],
+      "env": [
+        "PLAINVA_TEST_SCOPE"
       ],
       "passThroughEnv": [
         "PLAINVA_TEST_WORKERS"

@@ -1,6 +1,8 @@
 import { decodeMarkdownLinkTarget, encodeMarkdownLinkPath, markdownLinkTarget } from "./linkEncoding.js";
-import { parseMarkdownAst } from "./markdown-parser.js";
+import { inBoundedRanges, NOTE_READING, readAsTextParts, type BoundedRange } from "./inlineParseBudget.js";
+import { definitionReachOf, forEachReadPiece, parseMarkdownAst } from "./markdown-parser.js";
 import { wikiLinkInner, wikiLinkParts } from "./wikiLink.js";
+import { wikiLinkShapes } from "./wikiLinkSyntax.js";
 
 /**
  * A link in a note is rewritten where it stands (finding 2026-10-09).
@@ -80,6 +82,14 @@ export interface NoteLinks {
   /** In the order they stand in the note. */
   links: NoteLink[];
   unplaced: UnplacedNoteLink[];
+  /**
+   * What is not read for links: what the parse budget reads as text and
+   * leaves unread (`readAsTextParts`, L14), and where a definition the reading
+   * of a part did not see may change what its brackets are
+   * (`definitionReach.ts`). A link that stands there is none of `links` — a
+   * rename cannot rewrite it, and says so.
+   */
+  unread: BoundedRange[];
 }
 
 /** What becomes of one link: a new file to name, or other text in the link's place. */
@@ -244,12 +254,28 @@ function markdownLinkOf(text: string, node: TreeNode, inTable: boolean, inLabel:
  * link by reference (`[label][ref]`). A wiki link found below one of them
  * stands in a label, however deep (finding 2026-10-12).
  */
-function collect(text: string, node: TreeNode, inTable: boolean, inLabel: boolean, out: NoteLinks): void {
+function collect(text: string, node: TreeNode, inTable: boolean, inLabel: boolean, out: NoteLinks, open: readonly BoundedRange[]): void {
+  // Where a definition the parse did not see may change what the brackets are, nothing is taken for a link
+  // (`definitionReach.ts`): the place is one the note's readers do not read, and a rename counts it.
+  if ((node.type === "link" || node.type === "wikiLink") && open.length > 0 && inBoundedRanges(open, node.position?.start?.offset)) return;
   if (node.type === "link") markdownLinkOf(text, node, inTable, inLabel, out);
   else if (node.type === "wikiLink") wikiLinkOf(node, inTable, inLabel, out);
   const cell = inTable || node.type === "tableCell";
   const label = inLabel || node.type === "link" || node.type === "linkReference";
-  for (const child of node.children ?? []) collect(text, child, cell, label, out);
+  for (const child of node.children ?? []) collect(text, child, cell, label, out, open);
+}
+
+/** `ranges` and `more`, in text order and apart: where they meet or touch, one stretch. */
+function joined(ranges: readonly BoundedRange[], more: readonly BoundedRange[]): BoundedRange[] {
+  if (more.length === 0) return [...ranges];
+  const all = [...ranges, ...more].map(({ from, to }) => ({ from, to })).sort((a, b) => a.from - b.from);
+  const out: BoundedRange[] = [];
+  for (const range of all) {
+    const last = out[out.length - 1];
+    if (last && range.from <= last.to) last.to = Math.max(last.to, range.to);
+    else out.push(range);
+  }
+  return out;
 }
 
 /**
@@ -262,8 +288,24 @@ function collect(text: string, node: TreeNode, inTable: boolean, inLabel: boolea
  * lists the same ones from the same tree.
  */
 export function readNoteLinks(content: string): NoteLinks {
-  const out: NoteLinks = { links: [], unplaced: [] };
-  collect(content, parseMarkdownAst(content) as unknown as TreeNode, false, false, out);
+  const out: NoteLinks = { links: [], unplaced: [], unread: [] };
+  const tree = parseMarkdownAst(content);
+  const open: BoundedRange[] = [...(definitionReachOf(tree)?.open ?? [])];
+  // Tags the index does not take where a definition may change their paragraph (`DefinitionReach.unfixed`): not read.
+  const unfixed: BoundedRange[] = [...(definitionReachOf(tree)?.unfixed ?? [])];
+  collect(content, tree as unknown as TreeNode, false, false, out, open);
+  // A block the note's budget reads as text is one paragraph of its characters in the tree: its links are read from
+  // its pieces, by the parser itself (`forEachReadPiece`, L14), as the index reads them.
+  const parts = readAsTextParts(content);
+  forEachReadPiece(content, parts, {}, (piece) => {
+    const own = definitionReachOf(piece)?.open ?? [];
+    collect(content, piece as unknown as TreeNode, false, false, out, own);
+    open.push(...own);
+    unfixed.push(...(definitionReachOf(piece)?.unfixed ?? []));
+  });
+  // What is not read: what the budget leaves, where a definition the reading did not see may change the brackets, and
+  // the tags the index does not take there.
+  out.unread = joined(parts.unread, [...open, ...unfixed]);
   out.links.sort((a, b) => a.start - b.start);
   return out;
 }
@@ -466,8 +508,8 @@ function withEdits(content: string, edits: readonly Edit[]): { text: string; mad
 export function rewriteNoteLinks(
   content: string,
   decide: (link: NoteLink) => NoteLinkChange | null | undefined
-): { content: string; rewritten: number; unplaced: UnplacedNoteLink[] } {
-  const { links, unplaced } = readNoteLinks(content);
+): { content: string; rewritten: number; unplaced: UnplacedNoteLink[]; unread: BoundedRange[] } {
+  const { links, unplaced, unread } = readNoteLinks(content);
   const left = [...unplaced];
   const edits: Edit[] = [];
   /** The links whose target is rewritten, by their edit — read back in the note below. */
@@ -523,11 +565,12 @@ export function rewriteNoteLinks(
   // the links behind an open backtick read back depends on every one left
   // out before it, and no link is left out that this order keeps.
   let containers: InlineContainers | null = null;
+  const rounds = new Map<number, number>();
   for (;;) {
     const { text, made } = withEdits(content, edits);
-    if (retargeted.size === 0) return { content: text, rewritten: made, unplaced: left };
+    if (retargeted.size === 0) return { content: text, rewritten: made, unplaced: left, unread };
     const lost = editsNotReadBack(text, edits, retargeted);
-    if (lost.length === 0) return { content: text, rewritten: made, unplaced: left };
+    if (lost.length === 0) return { content: text, rewritten: made, unplaced: left, unread };
     containers ??= inlineContainers(content);
     const leaveOut = (edit: Edit) => {
       const { link } = retargeted.get(edit)!;
@@ -536,15 +579,43 @@ export function rewriteNoteLinks(
       edits.splice(edits.indexOf(edit), 1);
     };
     const lastLost = new Map<number, Edit>();
+    const together: Edit[] = [];
     for (const edit of lost) {
       const key = containers.of(retargeted.get(edit)!.link.start);
+      // A paragraph read this often leaves out all its lost links at once: they still name the file they named,
+      // counted as such, and a paragraph of thousands of them is not read once per link: 2 000 links to one note in one paragraph took 51 s.
+      if ((rounds.get(key) ?? 0) >= roundsPerContainer) {
+        together.push(edit);
+        continue;
+      }
       const last = lastLost.get(key);
       if (!last || edit.from > last.from) lastLost.set(key, edit);
     }
-    for (const edit of lastLost.values()) leaveOut(edit);
+    for (const [key, edit] of lastLost) {
+      rounds.set(key, (rounds.get(key) ?? 0) + 1);
+      leaveOut(edit);
+    }
+    for (const edit of together) leaveOut(edit);
   }
 }
 
+
+/**
+ * How many rounds a paragraph leaves out one link each before it leaves out
+ * all its lost ones at once (`rewriteNoteLinks`). It bounds the time, not what
+ * is rewritten: a link a backtick made code stays code when another of its
+ * paragraph is left out first — in 20 000 random paragraphs of wiki links,
+ * Markdown links and backticks, one link a round and all at once gave the same
+ * note (2026-11-26, `link-rewrite.test.ts`). Without it two thousand links of
+ * one paragraph took 51 s.
+ */
+export const ROUNDS_PER_CONTAINER = 16;
+let roundsPerContainer = ROUNDS_PER_CONTAINER;
+
+/** The rounds a paragraph leaves out one link each (`ROUNDS_PER_CONTAINER`); only the tests change it. */
+export function setRenameRounds(rounds: number = ROUNDS_PER_CONTAINER): void {
+  roundsPerContainer = rounds;
+}
 
 interface InlineContainers {
   /** The paragraph, heading or table cell a place of the note stands in, by number; a place in none is a container of its own. */
@@ -565,7 +636,25 @@ function inlineContainers(content: string): InlineContainers {
     }
     for (const child of node.children ?? []) walk(child);
   };
-  walk(parseMarkdownAst(content) as unknown as TreeNode);
+  const tree = parseMarkdownAst(content);
+  // A block the note's budget reads as text is one paragraph in the tree: its own paragraphs come from its pieces (L14).
+  const parts = readAsTextParts(content);
+  const blocks = parts.ranges.filter((range) => range.block);
+  for (const node of (tree as unknown as TreeNode).children ?? []) {
+    const at = node.position?.start?.offset;
+    if (inBoundedRanges(blocks, at)) continue;
+    walk(node);
+  }
+  forEachReadPiece(content, parts, {}, (piece) => walk(piece as unknown as TreeNode));
+  if (parts.pieces.length > 0) {
+    const order = starts.map((_, i) => i).sort((a, b) => starts[a] - starts[b]);
+    const sortedStarts = order.map((i) => starts[i]);
+    const sortedEnds = order.map((i) => ends[i]);
+    for (let i = 0; i < order.length; i++) {
+      starts[i] = sortedStarts[i];
+      ends[i] = sortedEnds[i];
+    }
+  }
   return {
     of(at) {
       // In document order and never nested: the last one that starts at or before `at`.
@@ -592,14 +681,19 @@ const CONTEXT_SENSITIVE = /[`<>]/;
  */
 function editsNotReadBack(text: string, edits: readonly Edit[], retargeted: ReadonlyMap<Edit, { link: NoteLink; target: string }>): Edit[] {
   const sorted = [...edits].sort((a, b) => a.from - b.from);
-  /** Where a place of the old note lies in the new one: shifted by every edit in front of it. */
+  // What the edits in front of each one shift a place by, summed: an edit ends before the next one begins.
+  const shifts = new Float64Array(sorted.length + 1);
+  for (let i = 0; i < sorted.length; i++) shifts[i + 1] = shifts[i] + sorted[i].text.length - (sorted[i].to - sorted[i].from);
+  /** Where a place of the old note lies in the new one: shifted by every edit in front of it (found by halving, not by a walk over all of them). */
   const moved = (at: number): number => {
-    let shift = 0;
-    for (const edit of sorted) {
-      if (edit.to > at) break;
-      shift += edit.text.length - (edit.to - edit.from);
+    let lo = 0;
+    let hi = sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (sorted[mid].to <= at) lo = mid + 1;
+      else hi = mid;
     }
-    return at + shift;
+    return at + shifts[lo];
   };
   const read = new Map<number, NoteLink>();
   for (const link of readNoteLinks(text).links) read.set(link.start, link);
@@ -623,5 +717,149 @@ function editsNotReadBack(text: string, edits: readonly Edit[], retargeted: Read
 export function renameNoteLinks(content: string, renames: ReadonlyMap<string, string>): { content: string; renamed: number; unplaced: number } {
   const wanted = (target: string) => target !== "" && renames.has(target);
   const result = rewriteNoteLinks(content, (link) => (wanted(link.target) ? { target: renames.get(link.target)! } : null));
-  return { content: result.content, renamed: result.rewritten, unplaced: result.unplaced.filter((link) => wanted(link.target)).length };
+  return { content: result.content, renamed: result.rewritten, unplaced: result.unplaced.filter((link) => wanted(link.target)).length + unreadLinksTo(content, result.unread, wanted) };
+}
+
+/**
+ * What of `content` is not read for links (`NoteLinks.unread`), without the parse where none is needed: a note no
+ * budget reads anything of as text has nothing unread, and one without a `]:` no place a definition may change
+ * (`definitionReach.ts`) — the scan alone says what its budget leaves. A rename reads every large note that may name
+ * the renamed one this way (review of L14, round three: 344 notes of the test vaults took 2.1 s parsed, 56 ms scanned).
+ */
+export function notReadForLinks(content: string): BoundedRange[] {
+  const parts = readAsTextParts(content);
+  if (parts.ranges.length === 0) return [];
+  return content.includes("]:") ? readNoteLinks(content).unread : parts.unread;
+}
+
+/** What a link the index reads names: its target as the index lists it, and its kind (`ExtractedLink.type`). */
+export interface LinkShapedTarget {
+  /** Where the link's shape begins in the text. */
+  at: number;
+  target: string;
+  /** An embed where `!` stands in front of the `[[` (not escaped), as the note read whole names it. */
+  type: "wikilink" | "embed" | "markdown-link";
+}
+
+/**
+ * Every place in `ranges` of `content` that has the shape of a link's target
+ * — a wiki link or an embed (`[[…]]`), a Markdown destination behind `](`, a
+ * definition's behind `[label]:` — read as the index reads a link it parses:
+ * the destination as the parser reads it (its backslash escapes, entities and
+ * angle brackets, by a parse of the destination alone), then
+ * `markdownLinkTarget` and `wikiLinkParts`. A shape, not a reading: in code,
+ * or where a definition makes another thing of the brackets, it is taken as
+ * well, so that what it may name is never missed. Across the quote and list
+ * markers of a line's start, as a link's text runs across lines.
+ */
+export function linkShapedTargets(content: string, ranges: readonly BoundedRange[]): LinkShapedTarget[] {
+  const found: LinkShapedTarget[] = [];
+  const destinations: Array<{ at: number; raw: string }> = [];
+  for (const range of ranges) {
+    const stretch = content.slice(range.from, range.to);
+    // A wiki link as its own construct reads one, from every `[[` (`wikiLinkShapes`): no search for the form decides.
+    for (const { at, target } of wikiLinkShapes(content, range.from, range.to)) if (target) found.push({ at, target, type: content[at - 1] === "!" && content[at - 2] !== "\\" ? "embed" : "wikilink" });
+    // A destination stands behind `](` or behind a definition's `]:`. Every `]:` is taken, wherever it stands and
+    // however its label runs (across lines, behind any markers), but a footnote's (`[^n]:`): its label holds no
+    // bracket but behind a backslash, so the nearest open bracket in front is where it begins, and what follows a
+    // footnote's is its text.
+    for (let at = stretch.indexOf("]"); at >= 0; at = stretch.indexOf("]", at + 1)) {
+      const next = stretch[at + 1];
+      if (next !== "(" && next !== ":") continue;
+      if (next === ":" && footnoteLabelEndsAt(stretch, at)) continue;
+      const raw = rawDestinationAt(stretch, at + 2);
+      if (raw) destinations.push({ at: range.from + at, raw });
+    }
+  }
+  const take = (at: number, url: string) => {
+    const { target } = markdownLinkTarget(url);
+    if (target) found.push({ at, target, type: "markdown-link" });
+  };
+  // A destination without an escape, an entity or angle brackets is the URL the parser reads, as it is written.
+  const escaped = destinations.filter(({ raw }) => /[\\&<]/.test(raw));
+  for (const { at, raw } of destinations) if (!/[\\&<]/.test(raw)) take(at, raw);
+  // The others are parsed, each as a link of its own on a line of its own: the parser's reading of a destination. In
+  // groups, so that what a parse holds stays small beside the note's tree the caller still holds (review of L14,
+  // round four: one parse of the destinations of a part not read ran a rename out of 128 MB).
+  for (let from = 0; from < escaped.length; from += DESTINATIONS_A_PARSE) {
+    const group = escaped.slice(from, from + DESTINATIONS_A_PARSE);
+    const visit = (node: { type?: string; url?: string; position?: { start?: { line?: number } }; children?: unknown[] }) => {
+      if (node.type === "link" && typeof node.url === "string" && node.position?.start?.line) {
+        const at = group[(node.position.start.line - 1) / 2]?.at;
+        if (at !== undefined) take(at, node.url);
+      }
+      for (const child of (node.children ?? []) as (typeof node)[]) visit(child);
+    };
+    visit(parseMarkdownAst(group.map(({ raw }) => `[x](${raw})`).join("\n\n"), { reading: { ...NOTE_READING, notes: false } }) as unknown as Parameters<typeof visit>[0]);
+  }
+  return found.sort((a, b) => a.at - b.at);
+}
+
+/** Whether the label that ends at the `]` at `at` opens with `[^`: the nearest `[` in front not behind a backslash. */
+function footnoteLabelEndsAt(text: string, at: number): boolean {
+  for (let i = at - 1; i >= 0; i--) {
+    if (text[i] !== "[" && text[i] !== "]") continue;
+    let slashes = 0;
+    while (text[i - 1 - slashes] === "\\") slashes++;
+    if (slashes % 2 === 1) continue;
+    return text[i] === "[" && text[i + 1] === "^";
+  }
+  return false;
+}
+
+/** How many destinations one parse reads (`linkShapedTargets`). */
+const DESTINATIONS_A_PARSE = 200;
+
+/**
+ * The destination as written behind `at` (behind `](` or `[label]:`): blanks,
+ * at most one line end with the markers of the next line's start, then either
+ * `<…>` or a run without blanks whose parentheses balance (a backslash escapes
+ * one); `null` where none stands.
+ */
+function rawDestinationAt(text: string, at: number): string | null {
+  let i = at;
+  while (text[i] === " " || text[i] === "\t") i++;
+  // One line end — `\n`, `\r\n` or a `\r` alone, as the parser reads them — and the markers of the next line's start.
+  if (text[i] === "\r" || text[i] === "\n") {
+    i += text[i] === "\r" && text[i + 1] === "\n" ? 2 : 1;
+    while (i < text.length && /[ \t>]/.test(text[i])) i++;
+  }
+  const start = i;
+  if (text[i] === "<") {
+    for (i++; i < text.length && text[i] !== "\n" && text[i] !== "\r" && text[i] !== "<"; i++) {
+      if (text[i] === "\\") i++;
+      else if (text[i] === ">") return text.slice(start, i + 1);
+    }
+    return null;
+  }
+  let depth = 0;
+  for (; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\\" && i + 1 < text.length && !/\s/.test(text[i + 1])) {
+      i++;
+      continue;
+    }
+    if (/\s/.test(ch) || ch.charCodeAt(0) < 0x20) break;
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      if (depth === 0) break;
+      depth--;
+    }
+  }
+  return i > start && depth === 0 ? text.slice(start, i) : null;
+}
+
+/**
+ * How many link-shaped targets (`linkShapedTargets`) in the stretches
+ * `unread`, not read for links (`NoteLinks.unread`), lead to the renamed note
+ * by `leads` — the rename's own resolver, the one that decided which links it
+ * rewrites. A count, never a rewrite: nothing in such a stretch is taken for a
+ * link. Counted by the resolver, not by a list of the name's spellings, which
+ * is never complete (review of L14, round four: `[t](Note%20\(1\).md)`, an
+ * entity in a destination and a name partly encoded in ASCII were left without
+ * a word), and the name in prose is no link (`(Größe x)` counts nothing).
+ */
+export function unreadLinksTo(content: string, unread: readonly BoundedRange[], leads: (target: string, type: LinkShapedTarget["type"]) => boolean): number {
+  if (unread.length === 0) return 0;
+  return linkShapedTargets(content, unread).filter((link) => leads(link.target, link.type)).length;
 }

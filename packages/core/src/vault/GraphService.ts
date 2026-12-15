@@ -222,7 +222,7 @@ export class GraphService {
       corpusFiles.push({ path, title: (row as any).title ?? (row as any).TITLE ?? null });
       // .base files are never nodes, but they must stay resolvable: a link to an
       // EXISTING database is silently dropped, not reported as broken.
-      if (path.endsWith(".base")) continue;
+      if (/\.base$/i.test(path)) continue;
       // Neither is a hidden file (E8) — but it stays in the corpus: a link to
       // it leads somewhere, so it is no broken link either.
       if (isHiddenPath(path)) continue;
@@ -301,7 +301,7 @@ export class GraphService {
         continue;
       }
       if (resolved === source) continue; // self links (anchors) are not edges
-      if (resolved.endsWith(".base")) continue;
+      if (/\.base$/i.test(resolved)) continue;
       if (isHiddenPath(resolved)) continue; // leads to a hidden file: neither edge nor broken (E8)
       const targetIsAttachment = !nodes.has(resolved);
       if (targetIsAttachment) {

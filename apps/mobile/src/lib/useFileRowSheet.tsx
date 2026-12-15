@@ -97,6 +97,12 @@ export function useFileRowSheet({
   }, [vault, bump, t]);
   const [sheet, setSheet] = useState<FileRowSheetTarget | null>(null);
   const downOnBackdrop = useRef(false);
+  // A press that began on the backdrop and ended elsewhere leaves no click, and the flag would stand (follow-up 7): a
+  // sheet closed by Back and the next one opened by a hold would take the hold's release for a tap on its backdrop.
+  // Each sheet starts with it down.
+  useEffect(() => {
+    downOnBackdrop.current = false;
+  }, [sheet]);
   /**
    * Which overview action the open folder sheet offers — read when it opens,
    * not held for the whole listing: the answer is a file read per folder, and
@@ -324,7 +330,7 @@ export function useFileRowSheet({
             if (began && e.target === e.currentTarget) setSheet(null);
           }}
         >
-          <div className="pv-sheet m-sheet" onClick={(e) => e.stopPropagation()}>
+          <div className="pv-sheet m-sheet" role="dialog" aria-modal="true" aria-label={sheet.title} data-testid="file-row-sheet" onClick={(e) => e.stopPropagation()}>
             <SheetGrip onClose={() => setSheet(null)} />
             <p className="m-sheet-title">{sheet.title}</p>
             {/* First, because it is the one action that changes what the LIST
