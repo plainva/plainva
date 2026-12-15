@@ -1143,13 +1143,16 @@ only where a reader shows an excess at the threshold (`measuresHalf`). Together 
 minutes on Node 22, some 105 on the slowest runner seen (1.5 times), under two thirds of the group's
 time.
 
-What the comparison cannot see: both sides bundle the libraries of the state measured
-(`heapSides.ts`, `bundleCore`, the same `node_modules`, the micromark patch in it). A change of the
-lockfile or the patches alone is therefore not compared: the check runs its absolute checks
-(`--no-compare`) and the notice says that the dependencies were not compared. Every Dependabot
-branch is such a change. Where a branch changes the core as well, the comparison runs and still sees
-only the core's part. The measuring child `heapChild.ts`, named by path rather than imported, counts
-among the budget inputs. A form named in `check_forms` that the calibration does not know stops the
+The dependencies are compared as the core is: the workflow checks out the state compared with in
+full and installs its core with its own lockfile and patches (`pnpm install --frozen-lockfile
+--ignore-scripts --filter "@plainva/core..."`, some seconds from the runner's cache), and `main`'s
+side and the probe `self` are bundled with that installation (`PLAINVA_MAIN_OWN_DEPS=1`;
+`heapSides.ts`, `modulesOf`), the app's with this state's. A change of the lockfile or the patches
+alone is compared like any other budget input; the check's log names the libraries of `main`'s side.
+Until 2026-12-15 both sides took this state's `node_modules`, and such a change was not compared.
+Without `PLAINVA_MAIN_OWN_DEPS` (a diagnosis by hand) the reference takes this state's libraries, and
+the log says that the lockfile and the patches are not compared. The measuring child `heapChild.ts`,
+named by path rather than imported, counts among the budget inputs. A form named in `check_forms` that the calibration does not know stops the
 check; a verdict with no reader judged is not green. Where neither the app nor `main` reads a
 reader at its threshold, it is red and says so.
 

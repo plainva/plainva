@@ -322,3 +322,25 @@ describe("the note at half its threshold (`measuresHalf`, note-budget.ts --check
     expect(measuresHalf(-2, true)).toBe(true);
   });
 });
+
+describe("the libraries of main's side (`modulesOf`)", () => {
+  it("takes the reference's own installation where asked, never quietly this state's", async () => {
+    expect.hasAssertions();
+    const { mkdirSync, mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const path = await import("node:path");
+    const { modulesOf } = await import("../scripts/perf/heapSides.ts");
+    const checkout = mkdtempSync(path.join(tmpdir(), "main-checkout-"));
+    const core = path.join(checkout, "packages", "core", "src");
+    mkdirSync(core, { recursive: true });
+    // Asked for its own, the reference without an installation stops the check, named.
+    expect(() => modulesOf(core, true)).toThrow(/PLAINVA_MAIN_OWN_DEPS: no .*node_modules: the reference has no installation of its own/);
+    mkdirSync(path.join(checkout, "packages", "core", "node_modules"));
+    expect(modulesOf(core, true)).toEqual([path.join(checkout, "packages", "core", "node_modules")]);
+    mkdirSync(path.join(checkout, "packages", "ui", "node_modules"), { recursive: true });
+    expect(modulesOf(core, true)).toEqual([path.join(checkout, "packages", "core", "node_modules"), path.join(checkout, "packages", "ui", "node_modules")]);
+    // Not asked: this state's, as before (a comparison of the core's part only, said in the check's log).
+    expect(modulesOf(core, false)[0]).toMatch(/packages[\\/]core[\\/]node_modules$/);
+    expect(modulesOf(core, false)[0].startsWith(checkout)).toBe(false);
+  });
+});

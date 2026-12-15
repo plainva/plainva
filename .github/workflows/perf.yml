@@ -506,18 +506,22 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # `main`'s core beside the branch: the check and the diagnosis compare the app's readers with `main`'s, each
-      # bundled without tsx (scripts/perf/heapSides.ts).
-      - name: Main's core
+      # The reference beside the branch, with its own installation: the check compares the app's readers with the
+      # reference's, each bundled without tsx, each with its own state's libraries, so that a change of the lockfile or
+      # the patches is compared like a change of the core (scripts/perf/heapSides.ts, `modulesOf`). Only the core and
+      # what it needs are installed; scripts do not run (the patches are applied by the installation itself).
+      - name: The reference, installed
         if: needs.note-budget-inputs.outputs.compare == 'true'
         env:
           REFERENCE: ${{ needs.note-budget-inputs.outputs.reference }}
         run: |
           echo "Compared with $REFERENCE (job \"Note budget inputs changed\" says why)"
           git fetch --no-tags --depth=1 origin "$REFERENCE"
-          mkdir -p "$RUNNER_TEMP/main-core"
-          git archive FETCH_HEAD packages/core/src | tar -x -C "$RUNNER_TEMP/main-core"
-          echo "PLAINVA_MAIN_CORE=$RUNNER_TEMP/main-core/packages/core/src" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/reference"
+          git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/reference"
+          (cd "$RUNNER_TEMP/reference" && pnpm install --frozen-lockfile --ignore-scripts --filter "@plainva/core...")
+          echo "PLAINVA_MAIN_CORE=$RUNNER_TEMP/reference/packages/core/src" >> "$GITHUB_ENV"
+          echo "PLAINVA_MAIN_OWN_DEPS=1" >> "$GITHUB_ENV"
 
       # Every calibrated form of the shell (scripts/perf/noteBudgetShells.json) read under the shell's heap with its
       # readers: formatted at its threshold times 1.05 with the note's budget off, at its threshold under no more heap

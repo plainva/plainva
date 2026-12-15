@@ -547,12 +547,18 @@ export function useShell(args: string[]): { name: string; calibration: ShellCali
   return { name, calibration };
 }
 
-/** `main`'s core beside the branch (`PLAINVA_MAIN_CORE`, a `packages/core/src` of `main`), and both bundled once. */
+/**
+ * `main`'s core beside the branch (`PLAINVA_MAIN_CORE`, a `packages/core/src` of `main`), and both bundled once; with
+ * `PLAINVA_MAIN_OWN_DEPS=1` with the reference's own installation (`modulesOf`, `heapSides.ts`).
+ */
 let sidesBuilt: Sides | null = null;
 function mainSides(): Sides {
   const core = process.env.PLAINVA_MAIN_CORE;
   if (!core) throw new Error("the check compares with main: set PLAINVA_MAIN_CORE to a packages/core/src of main");
-  sidesBuilt ??= bundleSides(core);
+  if (!sidesBuilt) {
+    sidesBuilt = bundleSides(core);
+    console.log(`check    main's side: ${core}, ${sidesBuilt.ownDependencies ? "with its own dependencies" : "with this state's dependencies (a change of the lockfile or the patches is not compared)"} (${sidesBuilt.mainModules?.join(", ")})`);
+  }
   return sidesBuilt;
 }
 

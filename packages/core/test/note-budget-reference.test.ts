@@ -44,10 +44,10 @@ describe("the note budget check's reference", () => {
     expect(newestReleaseOf(["mobile-v0.9.2"])).toBe("");
   });
 
-  it("does not compare where only the dependencies differ, and says why: both sides bundle this state's node_modules", () => {
+  it("compares where only the dependencies differ: the reference is bundled with its own installation", () => {
     expect.hasAssertions();
-    expect(comparisonOf({ differing: ["pnpm-lock.yaml"] })).toEqual({ compare: false, why: expect.stringContaining("only dependencies differ") });
-    expect(comparisonOf({ differing: ["pnpm-lock.yaml", "patches/micromark@4.0.3-r2.patch"] }).compare).toBe(false);
+    expect(comparisonOf({ differing: ["pnpm-lock.yaml"] })).toEqual({ compare: true, why: "budget inputs that differ: pnpm-lock.yaml" });
+    expect(comparisonOf({ differing: ["pnpm-lock.yaml", "patches/micromark@4.0.3-r2.patch"] }).compare).toBe(true);
     expect(comparisonOf({ differing: ["pnpm-lock.yaml", "packages/core/src/parse/x.ts"] }).compare).toBe(true);
     expect(comparisonOf({ differing: [] })).toEqual({ compare: false, why: "no budget input differs" });
     expect(comparisonOf({ differing: ["pnpm-lock.yaml"], probe: "self" }).compare).toBe(true);
@@ -78,14 +78,14 @@ describe("the note budget check's reference", () => {
     expect(result.said[0]).toMatch(/1234567 is not in this clone/);
   });
 
-  it("takes in the daily run the newest release, never a pre-release, and does not compare dependencies alone", () => {
+  it("takes in the daily run the newest release, never a pre-release, and compares dependencies alone", () => {
     expect.hasAssertions();
     const daily = { EVENT: "schedule", REF: "refs/heads/main" };
     expect(referenceFor(daily, repository(["origin/main", "v0.9.2", "v0.9.3-rc1"], ["v0.9.2", "v0.9.3-rc1", "mobile-v0.9.4"])).reference).toBe("v0.9.2");
     expect(newestReleaseOf(["v0.9.3-rc1"])).toBe("");
     const lock = referenceFor(daily, repository(["origin/main", "v0.9.2"], ["v0.9.2"], ["pnpm-lock.yaml"]));
-    expect(lock.compare).toBe(false);
-    expect(lock.said.at(-1)).toMatch(/does not compare with v0.9.2 .*only dependencies differ/);
+    expect(lock.compare).toBe(true);
+    expect(lock.said.at(-1)).toMatch(/compares with v0.9.2 .*budget inputs that differ: pnpm-lock.yaml/);
   });
 
   it("does not compare by itself on a branch or in a pull request; on main, by hand and in the daily run it does (run rule A)", () => {

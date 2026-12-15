@@ -13,7 +13,7 @@
  * read in turns, each as often as the other, and compared by their median.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -30,6 +30,10 @@ export interface Sides {
   env?: Partial<Record<Side, Record<string, string>>>;
   /** The `packages/core/src` of `main` the side `main` is bundled from. */
   mainCore?: string;
+  /** The libraries the side `main` (and the probe `self`) is bundled with (`modulesOf`). */
+  mainModules?: string[];
+  /** Whether those are the reference's own installation: then a change of the lockfile or the patches is compared. */
+  ownDependencies?: boolean;
 }
 
 /**
@@ -111,27 +115,56 @@ function esbuild(): { buildSync: (options: Record<string, unknown>) => unknown }
   return createRequire(fromCore.resolve("tsx/package.json"))("esbuild");
 }
 
-/** The two bundles of `heapChild.ts`: the branch's core and `main`'s (`mainCore`, a `packages/core/src` of `main`). */
-function bundleCore(core: string, outfile: string): void {
+/** This state's libraries: the core's installation, and the UI's beside it. */
+const THIS_STATE_MODULES = [path.join(CORE, "node_modules"), path.resolve(CORE, "../ui/node_modules")];
+
+/**
+ * The libraries `main`'s side is bundled with. With `own` (`PLAINVA_MAIN_OWN_DEPS=1`, the performance workflow) the
+ * reference's own installation beside its core — `packages/core/node_modules` of the checkout `mainCore` lies in, its
+ * lockfile and patches installed —, so that a change of the dependencies is compared like a change of the core; it
+ * must be there. Without, this state's, as until 2026-12-15: a comparison that sees the core's part only.
+ */
+export function modulesOf(mainCore: string, own: boolean): string[] {
+  if (!own) return THIS_STATE_MODULES;
+  const modules = path.resolve(mainCore, "../node_modules");
+  if (!existsSync(modules)) throw new Error(`PLAINVA_MAIN_OWN_DEPS: no ${modules}: the reference has no installation of its own (pnpm install --frozen-lockfile --filter @plainva/core... in its checkout)`);
+  const ui = path.resolve(mainCore, "../../ui/node_modules");
+  return existsSync(ui) ? [modules, ui] : [modules];
+}
+
+/**
+ * A bundle of `heapChild.ts` with `core` and `modules`. The app's from where the child lies, beside this state's
+ * installation; `main`'s from a copy of it in `dir`, where no installation lies above it, so that its own imports
+ * (`unified`, the remark plugins) come from `modules` too, as the core's imports come from the installation beside
+ * that core.
+ */
+function bundleCore(core: string, outfile: string, modules: string[], dir?: string): void {
+  let entry = path.join(HERE, "heapChild.ts");
+  if (dir) {
+    mkdirSync(path.join(dir, "entry"), { recursive: true });
+    cpSync(entry, path.join(dir, "entry", "heapChild.ts"));
+    entry = path.join(dir, "entry", "heapChild.ts");
+  }
   esbuild().buildSync({
-    entryPoints: [path.join(HERE, "heapChild.ts")],
+    entryPoints: [entry],
     bundle: true,
     platform: "node",
     format: "esm",
     outfile,
     alias: { CORE: core },
-    nodePaths: [path.join(CORE, "node_modules"), path.resolve(CORE, "../ui/node_modules")],
+    nodePaths: modules,
     logLevel: "warning",
     banner: { js: 'import { createRequire as __heapSidesRequire } from "module"; const require = __heapSidesRequire(import.meta.url);' },
   });
 }
 
-export function bundleSides(mainCore: string): Sides {
+export function bundleSides(mainCore: string, own = process.env.PLAINVA_MAIN_OWN_DEPS === "1"): Sides {
   const dir = mkdtempSync(path.join(tmpdir(), "heap-sides-"));
   const bundles = { app: path.join(dir, "app.mjs"), main: path.join(dir, "main.mjs") };
-  bundleCore(path.join(CORE, "src"), bundles.app);
-  bundleCore(mainCore, bundles.main);
-  return { bundles, dir, mainCore };
+  const mainModules = modulesOf(mainCore, own);
+  bundleCore(path.join(CORE, "src"), bundles.app, THIS_STATE_MODULES);
+  bundleCore(mainCore, bundles.main, mainModules, dir);
+  return { bundles, dir, mainCore, mainModules, ownDependencies: own };
 }
 
 /**
@@ -145,7 +178,7 @@ function bundleSelf(sides: Sides): string {
   const copy = path.join(sides.dir, "main-copy", "src");
   cpSync(sides.mainCore!, copy, { recursive: true });
   const outfile = path.join(sides.dir, "self.mjs");
-  bundleCore(copy, outfile);
+  bundleCore(copy, outfile, sides.mainModules ?? THIS_STATE_MODULES, path.join(sides.dir, "main-copy"));
   return outfile;
 }
 

@@ -67,16 +67,12 @@ export function comparesWithItself({ differing, probe }) {
   return !probe && differing.length === 0;
 }
 
-/** The budget inputs that are the dependencies: both sides bundle this state's `node_modules`, so a comparison cannot see them. */
-export const DEPENDENCY_INPUTS = ["pnpm-lock.yaml", "patches/"];
-const isDependency = (path) => DEPENDENCY_INPUTS.some((input) => (input.endsWith("/") ? path.startsWith(input) : path === input));
-
 /**
- * Whether the check compares with its reference, and why not: nothing differs, or only the dependencies (the
- * lockfile, the patches) — both bundles take the libraries from this state's installation (`heapSides.ts`,
- * `bundleCore`), so the comparison would be main against main for them, five hours that see nothing (review of the
- * memory gate, round two, F1). On a branch or a pull request it does not compare by itself (run rule A). A probe
- * always compares.
+ * Whether the check compares with its reference, and why not: nothing differs, or on a branch or in a pull request
+ * (run rule A). A probe always compares. A change of the dependencies alone (the lockfile, the patches) is compared:
+ * the reference is bundled with its own installation (`heapSides.ts`, `modulesOf`; the workflow installs it). Until
+ * 2026-12-15 both sides took this state's `node_modules`, and such a change was not compared (review of the memory
+ * gate, round two, F1).
  */
 export function comparisonOf({ differing, probe, onBranch = false }) {
   if (probe) return { compare: true, why: "a probe" };
@@ -84,7 +80,6 @@ export function comparisonOf({ differing, probe, onBranch = false }) {
   // Run rule A (maintainer, 2026-12-11): on a branch or a pull request the comparison does not run by itself, some
   // 25 runner hours a push; it runs with the landing on main (against the state before it) or by hand.
   if (onBranch) return { compare: false, why: "on a branch or a pull request the comparison runs with the landing on main (against the state before it) or by hand (workflow_dispatch)" };
-  if (differing.every(isDependency)) return { compare: false, why: "only dependencies differ (the lockfile, the patches); both sides bundle this state's node_modules, so a comparison cannot see them" };
   return { compare: true, why: `budget inputs that differ: ${differing.join(", ")}` };
 }
 
