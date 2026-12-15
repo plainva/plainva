@@ -156,6 +156,15 @@ describe("sessionState", () => {
     ]);
   });
 
+  it("keeps two entries of one path that are not the same kind: a note and the viewer of the same file (nachzug-2-1, F5)", async () => {
+    const stored: NavState = {
+      ...initialNavState("notes"),
+      stacks: { ...initialNavState("notes").stacks, notes: [{ kind: "note", path: "Zoom.svg" }, { kind: "imageviewer", path: "Zoom.svg" }] },
+    };
+    const next = (await restoreNavState(stored, { exists: async () => true, visible: ["notes"] }))!;
+    expect(next.stacks.notes).toEqual([{ kind: "note", path: "Zoom.svg" }, { kind: "imageviewer", path: "Zoom.svg" }]);
+  });
+
   it("writes debounced, never before the stored session was read, and flushes on demand", () => {
     const storage = fakeStorage();
     scheduleNavSave("local", session(), storage);
