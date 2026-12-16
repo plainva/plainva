@@ -46,8 +46,8 @@
     "i18next": "^26.7.1",
     "jsqr": "^1.4.0",
     "katex": "^0.19.1",
-    "lucide": "^1.88.0",
-    "lucide-react": "^1.88.0",
+    "lucide": "^1.91.0",
+    "lucide-react": "^1.91.0",
     "mermaid": "^11.17.2",
     "qrcode-generator": "^2.0.4",
     "quickjs-emscripten-core": "0.32.0",
@@ -60,11 +60,11 @@
     "@types/d3-force": "^3.0.10",
     "@types/d3-hierarchy": "^3.1.7",
     "@types/d3-quadtree": "^3.0.6",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/qrcode-generator": "^1.0.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "typescript": "~6.0.3",
-    "vite": "^8.4.1"
+    "vite": "^8.4.2"
   }
 }
