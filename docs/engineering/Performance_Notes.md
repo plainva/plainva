@@ -1579,7 +1579,10 @@ folding as micromark folds, a label over two lines of a quote, a label `^a b` th
 note holds a `]:` at all — every definition has one behind its label —, a heading with a `[` is not known, and the
 journal is not known where the letters of its journal's heading stand in that heading's lines as written in their
 order, or a character reference does (a reading with a definition may hold letters the heading alone does not:
-`[a][b](c)` reads `a(c)` with `[b]` defined). An item ends with the last line of a quote's markers or of a footnote's
+`[a][b](c)` reads `a(c)` with `[b]` defined). The letters are folded one character at a time (lower case, NFKD,
+marks dropped, `ς` as `σ`), so that what the comparison of headings takes is always among them: a whole text's lower
+case writes `Σ` in front of a `[` as `ς`, and its normalization joins a mark behind a link to the link's last letter
+only in the reading. An item ends with the last line of a quote's markers or of a footnote's
 empty definition whose label is plain (no white space of any kind, no `\`, `[` or `]`); a line of other container
 syntax there leaves the list not known (round two, G4: `[^1\]]:`). The named limits, each wanted: the stage stops
 before the note's end (no measured form did, up to 30 MB of entries, quotes or prose and 4.5 MB in one leaf); a

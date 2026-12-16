@@ -248,8 +248,16 @@ function dedent(text: string, column: number): string {
   return text.slice(cut);
 }
 
-/** The letters and digits of a text, folded. */
-const lettersOf = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/**
+ * The letters and digits of one character, folded: lower case, compatibility decomposition, marks dropped, a final
+ * sigma as any sigma. Each character alone, so that the letters of a text are the letters of its characters in order,
+ * whatever stands around them — `toLowerCase` of a whole text writes `Σ` as `ς` at a word's end only, and a
+ * normalization of a whole text joins a mark to the letter in front of it only where they meet.
+ */
+const foldChar = (char: string): string => char.toLowerCase().normalize("NFKD").toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "").replaceAll("ς", "σ");
+
+/** The letters and digits of a text, folded character by character (`foldChar`). */
+const lettersOf = (text: string): string => Array.from(text, foldChar).join("");
 
 /** A character reference as CommonMark reads one (`&auml;`, `&#110;`, `&#x6E;`): it stands for a character of its own. */
 const CHARACTER_REFERENCE = /&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/;

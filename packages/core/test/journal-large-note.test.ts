@@ -183,6 +183,58 @@ describe("the journal of a note over its budget", () => {
       expect(insertJournalEntry(log, { time: "23:59", text: "kurz", heading: "Log(1)" })).toEqual({ ok: false, reason: "unread" });
     });
 
+    it("may name the journal by every heading the comparison of headings takes, a heading of its own too", () => {
+      expect.hasAssertions();
+      // [heading of the journal, note]: with the budget off the journal is read under the first heading, which reads
+      // as the journal only with its definition; over the budget it is refused.
+      const cases: [string, string][] = [
+        // Case, blanks and the heading's edges, as `sameHeading` folds them.
+        ["Journal", "##   [JOUR][j]nal   \n\n- 09:00 a\n\n[j]: /u\n"],
+        ["  journal ", "## [Journal][j]\n\n- 09:00 a\n\n[j]: /u\n"],
+        // A final sigma: lower case of a whole text writes `Σ` in front of `[` as `ς`, of `ΑΣx` as `σ`.
+        ["ΑΣx", "## ΑΣ[x][y]\n\n- 09:00 a\n\n[y]: /u\n"],
+        // A mark behind a link joins the link's last letter only in the reading.
+        ["\u00e9", "## [e][y]\u0301\n\n- 09:00 a\n\n[y]: /u\n"],
+        // Headings of their own: short, with characters besides letters, with a `[` of their own.
+        ["Log", "## [Log][x]\n\n- 09:00 a\n\n[x]: /u\n"],
+        ["Tagebuch & Notizen", "## [Tagebuch][t] & Notizen\n\n- 09:00 a\n\n[t]: /u\n"],
+        ["[Log]", "## \\[[Log][x]\\]\n\n- 09:00 a\n\n[x]: /u\n"],
+        // A setext heading: the `[` stands in its first line; the `]:` far from it, in a block of code.
+        ["Journal", "[Jour][n]nal\n===\n\n- 09:00 a\n\n```\n[n]: /u\n```\n\n[n]: /u\n"],
+      ];
+      for (const [heading, form] of cases) {
+        const raw = form + pad;
+        setNoteBudget(OFF);
+        expect([form, parseJournal(raw, { heading }).entries.map((entry) => entry.text)]).toEqual([form, ["a"]]);
+        setNoteBudget(1);
+        expect(readAsTextParts(raw).ranges.some((range) => range.block)).toBe(true);
+        expect([form, parseJournal(raw, { heading })]).toEqual([form, { heading: null, entries: [], unread: true }]);
+        expect([form, insertJournalEntry(raw, { time: "23:59", text: "kurz", heading })]).toEqual([form, { ok: false, reason: "unread" }]);
+      }
+    });
+
+    it("weighs any `]:` of the note, in a block of code or a comment too, and a setext heading by all its lines", () => {
+      expect.hasAssertions();
+      const forms = [
+        "## [Journal][j]\n\n- 09:00 a\n\n```\n[j]: /u\n```\n",
+        "## [Journal][j]\n\n- 09:00 a\n\n<!-- [j]: /u -->\n",
+        "## [Journal][j]\n\n- 09:00 a\n\n    [j]: /u\n",
+        // Not a definition (`y z` is no title): the line and `Journal` are one setext heading, which is not the journal.
+        "[foo]: /x y z\nJournal\n===\n\n- 09:00 a\n\n[foo]: /x\n",
+        // A definition in front of a setext heading `Journal`.
+        "[foo]: /x \"y\"\nJournal\n===\n\n- 09:00 a\n",
+      ];
+      for (const form of forms) {
+        const raw = form + pad;
+        setNoteBudget(OFF);
+        const wanted = [parseJournal(raw), insertJournalEntry(raw, { time: "23:59", text: "kurz" })];
+        setNoteBudget(1);
+        const got = [parseJournal(raw), insertJournalEntry(raw, { time: "23:59", text: "kurz" })];
+        expect([form, got]).toEqual([form, [{ heading: null, entries: [], unread: true }, { ok: false, reason: "unread" }]]);
+        expect([form, wanted[1]]).toEqual([form, expect.objectContaining({ ok: true })]);
+      }
+    });
+
     it("reads a note as the note does where no heading holds a `[` or no `]:` stands in it", () => {
       expect.hasAssertions();
       const forms = [
