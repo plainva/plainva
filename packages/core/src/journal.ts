@@ -254,7 +254,7 @@ function dedent(text: string, column: number): string {
  * whatever stands around them — `toLowerCase` of a whole text writes `Σ` as `ς` at a word's end only, and a
  * normalization of a whole text joins a mark to the letter in front of it only where they meet.
  */
-const foldChar = (char: string): string => char.toLowerCase().normalize("NFKD").toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "").replaceAll("ς", "σ");
+const foldChar = (char: string): string => char.toLowerCase().normalize("NFKD").toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "").replace(/ς/g, "σ");
 
 /** The letters and digits of a text, folded character by character (`foldChar`). */
 const lettersOf = (text: string): string => Array.from(text, foldChar).join("");
