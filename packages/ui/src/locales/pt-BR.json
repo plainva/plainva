@@ -8290,6 +8290,8 @@
     "undone": "Entrada desfeita",
     "undoFailed": "Não foi possível desfazer a entrada — a nota mudou desde então.",
     "failedUnplaceable": "A entrada não encontrou lugar na nota diária — há um bloco de código aberto por lá? Nada foi escrito.",
+    "failedUnread": "Esta nota diária é tão grande que o Plainva não consegue encontrar com certeza a seção do diário. Nada foi escrito.",
+    "dayUnread": "O diário desta nota diária muito grande não pode ser lido aqui com certeza. Abra a nota no editor.",
     "failedChanged": "A nota diária não parava de mudar, por isso nada foi escrito. Tente novamente.",
     "failedNoNote": "Não foi possível criar a nota diária.",
     "failedMissing": "A entrada não está mais na nota — a lista foi atualizada.",

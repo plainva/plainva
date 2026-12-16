@@ -1,6 +1,6 @@
 # Journal
 
-Stand: 2026-12-15
+Stand: 2026-12-16
 
 Das Journal ist der schnelle Weg, etwas festzuhalten, ohne eine Notiz zu öffnen: ein Gedanke, ein Telefonat, eine Zeile zum Tag. Jeder Eintrag ist eine gewöhnliche Listenzeile mit Uhrzeit — `- 14:05 Router steht im Keller` — unter einer Überschrift der **heutigen Tagesnotiz**. Es gibt kein neues Dateiformat und keine Datenbank: Die Einträge leben in Deinen Tagesnotizen, lesbar in jedem Editor und verträglich mit den Journal-Plugins von Obsidian (Thino, Knomo).
 
@@ -59,6 +59,7 @@ Das Kästchen vor einer Aufgabe hakt sie ab; ein Klick auf die Aufgabe öffnet s
 - **Ort:** Standardmäßig aus. Schaltest Du **Ort an Journal-Einträge anhängen können** ein (**Einstellungen → Editor & Notizen → Journal**), erscheint im Erfassungsfeld ein zweiter Knopf; ein Druck hängt Deine Koordinaten als eigene Zeile an den Eintrag: `📍 52.5200, 13.4050`. Vier Nachkommastellen sind etwa elf Meter — genug für das Gebäude, nicht für den Raum. Den Namen des Orts kannst Du selbst dazuschreiben oder die Zeile löschen; Plainva fragt keinen Online-Dienst danach. Es wird **nichts still mitgeschrieben**: kein Verlauf, keine Karte, keine Hintergrund-Ortung — nur diese eine Position in dem Moment, in dem Du den Knopf drückst. Das System fragt beim ersten Druck nach der Freigabe. Am Telefon ist der Knopf immer verfügbar; am Rechner nur dort, wo das Betriebssystem der App eine Position gibt — sonst fehlt er, statt immer zu scheitern.
 - Plainva liest auch `- 14:05:30 Text` (mit Sekunden) und Einträge mit Kästchen, und es setzt die Liste so fort, wie Deine Notiz sie schreibt (`-`, `*` oder `+`, mit oder ohne Leerzeilen zwischen den Einträgen). Bestehende Zeilen werden nie umformatiert.
 - Eine Änderung, die sich nicht sicher unterbringen lässt — etwa weil im Abschnitt ein Code-Block nie geschlossen wurde —, wird mit einer Meldung abgelehnt, und das Feld behält Deinen Text.
+- In einer sehr großen Tagesnotiz findet Plainva den Abschnitt des Journals in seltenen Fällen nicht sicher. Dann schreibt es nichts und sagt es, und **Heute** und das Journal nennen den Grund, statt den Tag leer zu zeigen.
 
 Das genaue Format steht in der [Dateiformat-Referenz](File_Format_Reference.md).
 

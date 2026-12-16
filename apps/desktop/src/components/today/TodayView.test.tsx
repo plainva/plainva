@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { PimEventRow, TaskRecord } from "@plainva/core";
+import { NOTE_BUDGET, setNoteBudget } from "@plainva/core";
 import { pendingEventWrites, setDayBoundary, setPlaceProvider, setPlaceStampEnabled } from "@plainva/ui";
 
 /**
@@ -1231,5 +1232,39 @@ describe("another vault in the same window", () => {
     expect(all(host, "today-task-row")).toHaveLength(0);
     expect(all(host, "today-edited")).toHaveLength(0);
     expect(handlers.onOpenPath).not.toHaveBeenCalled();
+  });
+});
+
+describe("a daily note whose journal could not be read for certain (finding journal-eintrag-sehr-gross, 2026-12-15)", () => {
+  const PAD = "\n\n" + "A sentence with a few words, as one writes it.\n\n".repeat(200);
+  // Over the budget the block stage cannot tell whether `[Journal]` is a link: its definition stands in a later paragraph
+  // of a list's item, whose container its line does not tell (a named limit of the block stage).
+  const UNREAD = "- a\n\n  [journal]:\n  /x\n\n## [Journal]\n\n- 09:00 Called the workshop\n" + PAD;
+  afterEach(() => setNoteBudget(NOTE_BUDGET));
+
+  it("says why the day shows no entry, above the stream, and opens the daily note from there", async () => {
+    expect.hasAssertions();
+    state.events = [];
+    state.tasks = [];
+    state.edited = [];
+    state.files = new Map([["Journal/2026-11-11.md", UNREAD]]);
+    setNoteBudget(1);
+    const { host, handlers } = await mount();
+    const notice = all(host, "today-journal-unread");
+    expect(notice.map((el) => text(el.querySelector(".pv-banner-msg")))).toEqual(["The journal of this very large daily note cannot be read for certain here. Open the note in the editor."]);
+    expect(all(host, "journal-entry")).toHaveLength(0);
+    await click(all(host, "today-journal-unread-open")[0]!);
+    expect(handlers.onOpenDaily).toHaveBeenCalledWith(new Date(2026, 10, 11));
+  });
+
+  it("says nothing of the kind where the journal is read", async () => {
+    expect.hasAssertions();
+    state.events = [];
+    state.tasks = [];
+    state.edited = [];
+    state.files = new Map([["Journal/2026-11-11.md", UNREAD]]);
+    const { host } = await mount();
+    expect(all(host, "today-journal-unread")).toHaveLength(0);
+    expect(all(host, "journal-entry").map(text)).toEqual(["09:00Called the workshop"]);
   });
 });

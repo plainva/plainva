@@ -8126,6 +8126,8 @@
     "undone": "Eintrag zurückgenommen",
     "undoFailed": "Der Eintrag ließ sich nicht zurücknehmen — die Notiz hat sich seitdem geändert.",
     "failedUnplaceable": "Der Eintrag fand keinen Platz in der Tagesnotiz — steht dort ein Code-Block offen? Es wurde nichts geschrieben.",
+    "failedUnread": "Diese Tagesnotiz ist so groß, dass Plainva den Abschnitt des Journals nicht sicher findet. Es wurde nichts geschrieben.",
+    "dayUnread": "Das Journal dieser sehr großen Tagesnotiz lässt sich hier nicht sicher lesen. Öffne die Notiz im Editor.",
     "failedChanged": "Die Tagesnotiz hat sich laufend geändert, deshalb wurde nichts geschrieben. Bitte versuche es noch einmal.",
     "failedNoNote": "Die Tagesnotiz konnte nicht angelegt werden.",
     "failedMissing": "Der Eintrag steht nicht mehr in der Notiz — die Liste wurde aktualisiert.",

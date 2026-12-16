@@ -8290,6 +8290,8 @@
     "undone": "Entrée annulée",
     "undoFailed": "L'entrée n'a pas pu être annulée — la note a changé depuis.",
     "failedUnplaceable": "L'entrée n'a trouvé aucune place dans la note quotidienne — un bloc de code est-il resté ouvert à cet endroit ? Rien n'a été écrit.",
+    "failedUnread": "Cette note quotidienne est si volumineuse que Plainva ne trouve pas avec certitude la section du journal. Rien n'a été écrit.",
+    "dayUnread": "Le journal de cette très grande note quotidienne ne peut pas être lu ici avec certitude. Ouvrez la note dans l'éditeur.",
     "failedChanged": "La note quotidienne n'arrêtait pas de changer, alors rien n'a été écrit. Veuillez réessayer.",
     "failedNoNote": "La note quotidienne n'a pas pu être créée.",
     "failedMissing": "L'entrée n'est plus dans la note — la liste a été actualisée.",

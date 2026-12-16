@@ -1,6 +1,6 @@
 # Diario
 
-Última actualización: 2026-12-15
+Última actualización: 2026-12-16
 
 El diario es la forma rápida de anotar algo sin abrir una nota: un pensamiento, una llamada, una línea sobre el día. Cada entrada es una línea de lista normal con una hora — `- 14:05 El router está en el sótano` — bajo un encabezado de la **nota diaria de hoy**. No hay ningún formato de archivo nuevo ni una base de datos: las entradas viven en tus notas diarias, legibles en cualquier editor y compatibles con los plugins de diario de Obsidian (Thino, Knomo).
 
@@ -59,6 +59,7 @@ La casilla delante de una tarea la marca como hecha; un clic en la tarea la abre
 - **Lugar:** desactivado por defecto. Activa **Permitir añadir un lugar a las entradas del diario** (**Ajustes → Editor y notas → Diario**) y el campo de captura gana un segundo botón; una pulsación añade tus coordenadas a la entrada en su propia línea: `📍 52.5200, 13.4050`. Cuatro decimales son unos once metros: bastan para el edificio, no para la habitación. Puedes escribir el nombre del lugar tú mismo o borrar la línea; Plainva no se lo pregunta a ningún servicio en línea. **No se registra nada en silencio**: sin historial, sin mapa, sin seguimiento en segundo plano, solo esa posición en el momento en que pulsas. El sistema pide permiso en la primera pulsación. En el teléfono el botón siempre está; en un ordenador solo donde el sistema operativo le da una posición a la aplicación.
 - Plainva también lee `- 14:05:30 Texto` (con segundos) y entradas con casilla, y continúa la lista tal como la escribe tu nota (`-`, `*` o `+`, con o sin líneas en blanco entre las entradas). Las líneas existentes nunca se reformatean.
 - Un cambio que no se puede colocar de forma segura — por ejemplo porque un bloque de código de la sección nunca se cerró — se rechaza con un mensaje, y el campo conserva tu texto.
+- En una nota diaria muy grande hay casos raros en los que Plainva no encuentra con seguridad la sección del diario. Entonces no escribe nada y lo indica, y **Hoy** y el diario dan el motivo en lugar de mostrar el día vacío.
 
 El formato exacto está en la [Referencia del formato de archivo](File_Format_Reference.md).
 

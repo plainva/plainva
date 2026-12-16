@@ -1,6 +1,6 @@
 # Diário
 
-Última revisão: 2026-12-15
+Última revisão: 2026-12-16
 
 O diário é o jeito rápido de anotar algo sem abrir uma nota: um pensamento, um telefonema, uma linha sobre o dia. Cada entrada é uma linha de lista comum com uma hora — `- 14:05 O roteador fica no porão` — sob um título da **nota diária de hoje**. Não há um novo formato de arquivo nem um banco de dados: as entradas vivem nas suas notas diárias, legíveis em qualquer editor e compatíveis com os plugins de diário do Obsidian (Thino, Knomo).
 
@@ -59,6 +59,7 @@ A caixa na frente de uma tarefa a marca como concluída; um clique na tarefa a a
 - **Lugar:** desativado por padrão. Ative **Permitir adicionar um lugar às entradas do diário** (**Configurações → Editor e notas → Diário**) e o campo de captura ganha um segundo botão; um toque adiciona suas coordenadas à entrada em uma linha própria: `📍 52.5200, 13.4050`. Quatro casas decimais são cerca de onze metros — bastam para o prédio, não para a sala. O nome do lugar você mesmo pode escrever, ou apagar a linha; o Plainva não pergunta a nenhum serviço on-line. **Nada é registrado em silêncio**: sem histórico, sem mapa, sem rastreamento em segundo plano — apenas aquela posição no momento em que você toca. O sistema pede permissão no primeiro toque. No telefone o botão está sempre lá; num computador, só onde o sistema operacional dá uma posição ao aplicativo.
 - O Plainva também lê `- 14:05:30 Text` (com segundos) e entradas com caixa de seleção, e continua a lista da forma como sua nota já escreve (`-`, `*` ou `+`, com ou sem linhas em branco entre as entradas). Linhas existentes nunca são reformatadas.
 - Uma alteração que não pode ser posicionada com segurança — por exemplo, porque um bloco de código na seção nunca foi fechado — é recusada com uma mensagem, e o campo mantém o seu texto.
+- Em uma nota diária muito grande, há casos raros em que o Plainva não consegue encontrar com certeza a seção do diário. Ele então não escreve nada e avisa, e **Hoje** e o diário mostram o motivo em vez de exibir o dia vazio.
 
 O formato exato está na [Referência do Formato de Arquivo](File_Format_Reference.md).
 

@@ -20,6 +20,7 @@ import { IconButton } from "./ui/IconButton";
 import { DayLine } from "./ui/DayLine";
 import { TaskBoxGlyph } from "./TaskCheckButton";
 import { formatDate } from "../lib/dateTimeFormat";
+import { Banner } from "./ui/Banner";
 
 /**
  * The days of the journal stream (plan Journal, J5), drawn the same way in both
@@ -224,6 +225,25 @@ function clockOf(entry: Pick<JournalEntry, "seconds">): string {
   return `${two(Math.floor(entry.seconds / 3600))}:${two(Math.floor(entry.seconds / 60) % 60)}`;
 }
 
+/**
+ * In place of a day's entries where its daily note is over its budget and the journal could not read its section for
+ * certain (`JournalDay.unread`, finding journal-eintrag-sehr-gross, 2026-12-15): the day says why it shows nothing,
+ * rather than standing empty. `onOpen` opens the note, where the surface has no other way to it.
+ */
+export function JournalUnreadNotice({ onOpen, testId = "journal-day-unread" }: { onOpen?: () => void; testId?: string }) {
+  const { t } = useTranslation();
+  return (
+    <Banner
+      kind="info"
+      rounded
+      testId={testId}
+      actions={onOpen ? <Button variant="ghost" size="sm" icon={<FileText size={ICON.meta} />} onClick={onOpen} data-testid={`${testId}-open`}>{t("journal.openNote")}</Button> : undefined}
+    >
+      {t("journal.dayUnread")}
+    </Banner>
+  );
+}
+
 export function JournalDayList({ days, todayKey, links, loadImage, onToggleTask, onOpenNote, onOpenEntry, onMenu, onSetMood, editing, renderEditor, wrapRow, rowProps, headless, compact, slim, dense }: JournalDayListProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -257,6 +277,7 @@ export function JournalDayList({ days, todayKey, links, loadImage, onToggleTask,
       <div className="pv-journal-dense" data-testid="journal-days">
         {days.map((day) => (
           <section key={day.path} data-testid="journal-day" data-day={day.key}>
+            {day.unread && <JournalUnreadNotice />}
             {oldestFirst(day.entries).map((entry) => {
               const key = `${entry.line}:${entry.source[0]}`;
               if (editing && editing.path === day.path && editing.line === entry.line && renderEditor) {
@@ -304,6 +325,7 @@ export function JournalDayList({ days, todayKey, links, loadImage, onToggleTask,
                 {boundaryNote && day.key === todayKey && <> <span className="pv-journal-count">· {boundaryNote}</span></>}
               </SectionLabel>
             )}
+            {day.unread && <JournalUnreadNotice />}
             {newestFirst(day.entries).map((entry) => {
               const closed = entry.task === "done" || entry.task === "cancelled";
               return (
@@ -356,10 +378,10 @@ export function JournalDayList({ days, todayKey, links, loadImage, onToggleTask,
               </>
             }
           >
-            {heading(day)}{!compact && <> <span className="pv-journal-count">· {t("journal.entries", { count: day.entries.length })}</span></>}
+            {heading(day)}{!compact && !day.unread && <> <span className="pv-journal-count">· {t("journal.entries", { count: day.entries.length })}</span></>}
             {boundaryNote && day.key === todayKey && <> <span className="pv-journal-count">· {boundaryNote}</span></>}
           </SectionLabel>}
-          <GroupCard>
+          {day.unread ? <JournalUnreadNotice /> : <GroupCard>
             <RowList>
               {newestFirst(day.entries).map((entry) => {
                 const key = `${entry.line}:${entry.source[0]}`;
@@ -406,7 +428,7 @@ export function JournalDayList({ days, todayKey, links, loadImage, onToggleTask,
                 return <Fragment key={key}>{wrapRow ? wrapRow(day, entry, element) : element}</Fragment>;
               })}
             </RowList>
-          </GroupCard>
+          </GroupCard>}
         </section>
       ))}
     </div>

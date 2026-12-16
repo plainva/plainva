@@ -8126,6 +8126,8 @@
     "undone": "Entry taken back",
     "undoFailed": "The entry could not be taken back — the note has changed since.",
     "failedUnplaceable": "The entry found no place in the daily note — is a code block left open there? Nothing was written.",
+    "failedUnread": "This daily note is so large that Plainva cannot find its journal section for certain. Nothing was written.",
+    "dayUnread": "The journal of this very large daily note cannot be read for certain here. Open the note in the editor.",
     "failedChanged": "The daily note kept changing, so nothing was written. Please try again.",
     "failedNoNote": "The daily note could not be created.",
     "failedMissing": "The entry is no longer in the note — the list has been updated.",

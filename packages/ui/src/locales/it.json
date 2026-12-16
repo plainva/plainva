@@ -8290,6 +8290,8 @@
     "undone": "Voce annullata",
     "undoFailed": "Impossibile annullare la voce — la nota è cambiata da allora.",
     "failedUnplaceable": "La voce non ha trovato posto nella nota giornaliera — c'è un blocco di codice rimasto aperto lì? Non è stato scritto nulla.",
+    "failedUnread": "Questa nota giornaliera è così grande che Plainva non trova con certezza la sezione del diario. Non è stato scritto nulla.",
+    "dayUnread": "Il diario di questa nota giornaliera molto grande non si può leggere qui con certezza. Apri la nota nell'editor.",
     "failedChanged": "La nota giornaliera continuava a cambiare, quindi non è stato scritto nulla. Riprova.",
     "failedNoNote": "Impossibile creare la nota giornaliera.",
     "failedMissing": "La voce non è più nella nota — l'elenco è stato aggiornato.",
