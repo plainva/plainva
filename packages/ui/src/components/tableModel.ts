@@ -40,16 +40,137 @@ function parseAlign(cell: string): TableAlign {
 }
 
 /**
- * Parse a GFM table block (the source lines of one table) into a model, or null
- * if the text is not a valid table (needs a header + a delimiter row).
+ * One line of a table's source, split where Markdown splits it: `prefix` is
+ * what belongs to the containers the table stands in (a list item's marker or
+ * indentation, the `>` of a quote, a footnote definition's label) together
+ * with the line's own indentation; `text` is the table row itself.
  */
-export function parseMarkdownTable(src: string): TableModel | null {
+export interface TableSourceLine {
+  readonly prefix: string;
+  readonly text: string;
+}
+
+/**
+ * A container a table stands in, outermost first: a quote (its `>` on every
+ * line), or an indentation in columns that a list item or a footnote asks of
+ * every line after its first.
+ */
+export type TableContainer = { readonly kind: "quote" } | { readonly kind: "indent"; readonly columns: number };
+
+/** A quote marker, as many as are nested. */
+const QUOTE_MARK = /^ {0,3}>[ \t]?/;
+/** A list item marker on the first line, with the spaces up to its content (1 to 4, or a tab). */
+const LIST_MARK = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))( {1,4}(?! )|\t)/;
+/** A footnote definition's label on the first line. Its content goes on at an indentation of four. */
+const FOOTNOTE_MARK = /^ {0,3}\[\^[^\]\s]+\]:[ \t]*/;
+/** A row that starts another block ends the table (a list item, a quote, a heading, a fence). */
+const BLOCK_START = /^(?:[-*+][ \t]|\d{1,9}[.)][ \t]|>|#{1,6}(?:[ \t]|$)|```|~~~)/;
+
+/** Columns of leading whitespace (a tab runs to the next multiple of four). */
+function columns(ws: string, from = 0): number {
+  let col = from;
+  for (const c of ws) col = c === "\t" ? col + 4 - (col % 4) : col + 1;
+  return col - from;
+}
+
+/**
+ * The lines of a table as Markdown (micromark with GFM, the reading view)
+ * reads them, from the source of the table's lines as the editor finds them
+ * (lezer, from the start of its first line). Review of 15.12.,
+ * tabelle-an-ort-schreiben, F1, F2 and B3; strand tabelle-im-container.
+ *
+ *  - What stands before the first line and belongs to a container is never a
+ *    cell: the `>` of a quote (on every line, as deep as it is nested), a list
+ *    item's marker, a footnote definition's label.
+ *  - Every further line needs its containers: the `>` of each quote, and the
+ *    indentation of each list item or footnote. A line without them (a lazy
+ *    line), a line indented four or more beyond them (code), or a line that
+ *    starts another block ends the table there: Markdown does not count it,
+ *    the editor shows it as text below the table.
+ *  - A delimiter row that does not go on in the table's containers, or a head
+ *    and delimiter row with different numbers of cells, make no table (null).
+ *
+ * lezer reads more lines as the table than Markdown does (lazy lines, rows
+ * indented four or more); Markdown decides.
+ */
+export function tableSourceLines(src: string, outer?: readonly TableContainer[]): TableSourceLine[] | null {
   const lines = src.split("\n").map((l) => l.replace(/\r$/, "")).filter((l) => l.trim() !== "");
   if (lines.length < 2) return null;
-  const delimCells = splitCells(lines[1]);
+  // Known containers (`outer`, from the editor's tree): every line is read
+  // exactly against them. Unknown (a text alone): the first line's own
+  // indentation is the base, and nothing before it is asked of the others.
+  const exact = outer !== undefined;
+  const containers: TableContainer[] = [...(outer ?? [])];
+  const take = (line: string, upTo: number): { taken: string; rest: string } | null => {
+    let taken = "";
+    for (let n = 0; n < upTo; n++) {
+      const c = containers[n];
+      if (c.kind === "quote") {
+        const q = line.match(QUOTE_MARK);
+        if (!q) return null;
+        taken += q[0]; line = line.slice(q[0].length);
+      } else {
+        let k = 0, col = 0;
+        while (k < line.length && (line[k] === " " || line[k] === "\t") && col < c.columns) { col += line[k] === "\t" ? 4 - (col % 4) : 1; k++; }
+        if (col < c.columns) return null;
+        taken += line.slice(0, k); line = line.slice(k);
+      }
+    }
+    return { taken, rest: line };
+  };
+  const head = take(lines[0], containers.length);
+  if (!head) return null;
+  let rest = head.rest;
+  let prefix = head.taken;
+  // The containers that open on the first line, outermost first.
+  for (;;) {
+    const quote = rest.match(QUOTE_MARK);
+    if (quote) { containers.push({ kind: "quote" }); prefix += quote[0]; rest = rest.slice(quote[0].length); continue; }
+    const list = rest.match(LIST_MARK);
+    if (list) {
+      containers.push({ kind: "indent", columns: columns(list[1].replace(/[^ \t]/g, " ") + list[2]) });
+      prefix += list[0]; rest = rest.slice(list[0].length); continue;
+    }
+    const footnote = rest.match(FOOTNOTE_MARK);
+    if (footnote) {
+      containers.push({ kind: "indent", columns: 4 });
+      prefix += footnote[0]; rest = rest.slice(footnote[0].length); continue;
+    }
+    break;
+  }
+  const leadOf = (line: string) => line.match(/^[ \t]*/)![0];
+  const lead0 = leadOf(rest);
+  if (exact && columns(lead0) >= 4) return null;
+  const base = exact ? 0 : columns(lead0);
+  if (rest.length === lead0.length) return null;
+  const out: TableSourceLine[] = [{ prefix: prefix + lead0, text: rest.slice(lead0.length) }];
+  for (let i = 1; i < lines.length; i++) {
+    const got = take(lines[i], containers.length);
+    const lead = got ? leadOf(got.rest) : "";
+    const text = got ? got.rest.slice(lead.length) : "";
+    // A lazy line, a line indented four or more (code), or one that starts another block ends the table.
+    if (!got || text === "" || columns(lead) - base >= 4 || BLOCK_START.test(text)) {
+      if (i === 1) return null;
+      break;
+    }
+    out.push({ prefix: got.taken + lead, text });
+  }
+  const delimCells = splitCells(out[1].text);
   if (delimCells.length === 0 || !delimCells.every((c) => DELIM_CELL.test(c))) return null;
+  if (splitCells(out[0].text).length !== delimCells.length) return null;
+  return out;
+}
 
-  const headers = splitCells(lines[0]);
+/**
+ * Parse a GFM table block (the source lines of one table, from the start of
+ * its first line) into a model, or null if Markdown reads no table there.
+ * What belongs to the table's containers is not read (`tableSourceLines`).
+ */
+export function parseMarkdownTable(src: string, outer?: readonly TableContainer[]): TableModel | null {
+  const lines = tableSourceLines(src, outer);
+  if (!lines) return null;
+  const delimCells = splitCells(lines[1].text);
+  const headers = splitCells(lines[0].text);
   const width = headers.length;
   const aligns: TableAlign[] = [];
   for (let i = 0; i < width; i++) aligns.push(parseAlign(delimCells[i] ?? ""));
@@ -59,7 +180,7 @@ export function parseMarkdownTable(src: string): TableModel | null {
     while (a.length < width) a.push("");
     return a;
   };
-  const rows = lines.slice(2).map((l) => norm(splitCells(l)));
+  const rows = lines.slice(2).map((l) => norm(splitCells(l.text)));
   return { headers, aligns, rows };
 }
 
@@ -76,74 +197,67 @@ export function serializeTable(m: TableModel): string {
   return [header, delimiter, ...body].join("\n");
 }
 
-/** What stands before a table line and is not read as part of a cell: its indentation. */
-const LINE_INDENT = /^[ \t]*/;
-
-/** A first table line that starts behind a list marker or a `>`. */
-const MARKED_FIRST_LINE = /^[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])/;
-
 const sameCells = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /**
  * A table model written back over the table's old source `old` (from the
  * start of its first line to the end of its last row). `serializeTable` alone
  * wrote every line anew at the start of the line, and a table in a list item
- * fell out of it on every write from the cell field or the row and column
- * menu.
+ * or a quote fell out of it on every write from the cell field or the row and
+ * column menu.
  *
  *  - A line whose content did not change stays as it was, byte for byte.
- *  - A changed line keeps its own indentation; only its content is written
+ *  - A changed line keeps what stands before it, byte for byte: the marks of
+ *    its containers (a list item's marker, the `>` of a quote, a footnote's
+ *    label) and its indentation (`tableSourceLines`); only its row is written
  *    anew.
- *  - A new row takes the indentation of the line above it.
- *
- * Only the indentation is kept, because it is the only part of what stands
- * before a line that `parseMarkdownTable` does not read as a cell. A table
- * whose first line starts behind a list marker or a `>` is written as before
- * (named limit, see below).
+ *  - A new row takes what stands before the line above it.
+ *  - Lines of `old` that Markdown does not count to the table stay as they
+ *    are, after it.
  *
  * Every writer of a whole table uses this.
  */
-export function serializeTableInPlace(old: string, m: TableModel): string {
-  const oldLines = old.split("\n").map((l) => l.replace(/\r$/, "")).filter((l) => l.trim() !== "");
-  const was = parseMarkdownTable(old);
+export function serializeTableInPlace(old: string, m: TableModel, outer?: readonly TableContainer[]): string {
   const fresh = serializeTable(m).split("\n");
-  const indent = (line: string | undefined) => (line ?? "").match(LINE_INDENT)![0];
-  if (!was || oldLines.length < 2) return fresh.map((line, i) => indent(oldLines[Math.min(i, oldLines.length - 1)]) + line).join("\n");
-  // Named limit: a first line behind a list marker or a `>` (the table starts
-  // in a list item or a quote on that line). Markdown does not count the
-  // marker as part of the table, `parseMarkdownTable` reads it as one more
-  // head cell. Every head or delimiter row written in that model's width has
-  // a cell more than the table Markdown sees and is no table any more; such a
-  // table is written as before, at the start of the line (it leaves its list
-  // item or quote, as it always did).
-  if (MARKED_FIRST_LINE.test(oldLines[0])) return fresh.join("\n");
+  const was = tableSourceLines(old, outer);
+  const oldLines = old.split("\n").map((l) => l.replace(/\r$/, "")).filter((l) => l.trim() !== "");
+  if (!was) {
+    const lead = (line: string | undefined) => (line ?? "").match(/^[ \t]*/)![0];
+    return fresh.map((line, i) => lead(oldLines[Math.min(i, oldLines.length - 1)]) + line).join("\n");
+  }
+  const tail = oldLines.slice(was.length);
   const out: string[] = [];
-  const put = (oldLine: string, unchanged: boolean, freshLine: string) => out.push(unchanged ? oldLine : indent(oldLine) + freshLine);
+  const prefixes: string[] = [];
+  const put = (old: TableSourceLine & { line: string }, unchanged: boolean, freshLine: string) => {
+    out.push(unchanged ? old.line : old.prefix + freshLine);
+    prefixes.push(old.prefix);
+  };
+  const at = (i: number) => ({ ...was[i], line: oldLines[i] });
   // The head and the delimiter row stay only as they are written: the same
-  // cells, as many as the table has columns. Read with padding, a delimiter
-  // row with a cell too few looks unchanged, and kept beside a head written
-  // anew the two would no longer make a table.
-  const oldDelimiter = splitCells(oldLines[1]);
-  put(oldLines[0], sameCells(splitCells(oldLines[0]), m.headers), fresh[0]);
-  put(oldLines[1], oldDelimiter.every((c) => DELIM_CELL.test(c)) && sameCells(oldDelimiter.map(parseAlign), m.aligns), fresh[1]);
+  // cells, as many as the table has columns.
+  const oldDelimiter = splitCells(was[1].text);
+  put(at(0), sameCells(splitCells(was[0].text), m.headers), fresh[0]);
+  put(at(1), oldDelimiter.every((c) => DELIM_CELL.test(c)) && sameCells(oldDelimiter.map(parseAlign), m.aligns), fresh[1]);
   // The rows: the same ones at the start and at the end stay; between them,
   // old and new rows are paired one to one, and what is left over is a row
-  // added (indented like the line above) or a row taken away.
-  const oldRows = was.rows, newRows = m.rows, oldRowLines = oldLines.slice(2), freshRows = fresh.slice(2);
+  // added (with what stands before the line above) or a row taken away.
+  // Old rows are read in the old table's width: a column taken away changes every row.
+  const width = splitCells(was[0].text).length;
+  const read = (text: string) => { const a = splitCells(text).slice(0, width); while (a.length < width) a.push(""); return a; };
+  const oldRows = was.slice(2).map((l) => read(l.text)), newRows = m.rows, freshRows = fresh.slice(2);
   const shorter = Math.min(oldRows.length, newRows.length);
   let start = 0;
   while (start < shorter && sameCells(oldRows[start], newRows[start])) start++;
   let end = 0;
   while (end < shorter - start && sameCells(oldRows[oldRows.length - 1 - end], newRows[newRows.length - 1 - end])) end++;
   for (let i = 0; i < newRows.length; i++) {
-    if (i < start) { out.push(oldRowLines[i]); continue; }
+    if (i < start) { put(at(2 + i), true, ""); continue; }
     const fromEnd = newRows.length - 1 - i;
-    if (fromEnd < end) { out.push(oldRowLines[oldRows.length - 1 - fromEnd]); continue; }
-    const paired = i < oldRows.length - end ? oldRowLines[i] : undefined;
-    if (paired !== undefined) put(paired, sameCells(oldRows[i], newRows[i]), freshRows[i]);
-    else out.push(indent(out[out.length - 1]) + freshRows[i]);
+    if (fromEnd < end) { put(at(2 + oldRows.length - 1 - fromEnd), true, ""); continue; }
+    if (i < oldRows.length - end) put(at(2 + i), sameCells(oldRows[i], newRows[i]), freshRows[i]);
+    else { const before = prefixes[prefixes.length - 1]; out.push(before + freshRows[i]); prefixes.push(before); }
   }
-  return out.join("\n");
+  return [...out, ...tail].join("\n");
 }
 
 // --- Pure model mutations (used by the live table widget for inline editing

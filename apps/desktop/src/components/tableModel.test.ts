@@ -240,31 +240,56 @@ describe("serializeTableInPlace: a table written back where it stands", () => {
     expect(write("Ware | Preis\n--- | ---\nBrot | 3", (m) => setCell(m, "body", 0, 1, "4"))).toBe("Ware | Preis\n--- | ---\n| Brot | 4 |");
   });
 
-  it("writes a > that the parser reads as a cell as that cell, never in front of the line again", () => {
-    expect(write("| a | b |\n| --- | --- |\n> | 1 |", (m) => setCell(m, "body", 0, 1, "2"))).toBe("| a | b |\n| --- | --- |\n| > | 2 |");
+  it("a line below the table that starts a quote is no row (Markdown ends the table there); it stays as it is", () => {
+    expect(write("| a | b |\n| --- | --- |\n> | 1 |", (m) => setCell(m, "header", 0, 0, "c"))).toBe("| c | b |\n| --- | --- |\n> | 1 |");
   });
 
-  it("after any write, the head and the delimiter row have as many cells as the table has columns", () => {
-    // A delimiter row with a cell too few reads as unchanged once padded; it is written anew.
-    const out = write("| a | b |\n| --- |\n| 1 | 2 |", (m) => setCell(m, "header", 0, 0, "c")).split("\n");
-    expect(out.slice(0, 2)).toEqual(["| c | b |", "| --- | --- |"]);
+  it("a head and a delimiter row with different numbers of cells are no table (GFM)", () => {
+    expect(parseMarkdownTable("| a | b |\n| --- |\n| 1 | 2 |")).toBeNull();
+    expect(parseMarkdownTable("| a | b |\n| --- | --- |\n| 1 | 2 |")).not.toBeNull();
   });
 
-  it("a table whose first line starts behind a > or a list marker is written as before (named limit), and a second write changes nothing", () => {
-    // Markdown counts the marker to the quote or list item, the table parser reads it as one more head cell.
-    for (const old of ["> | Ware | Preis |\n| --- | --- |\n| Brot | 3 |", "- | a | b |\n  | --- | --- |\n  | 1 | 2 |", "1. | a |\n   | :-- |\n   | 1 |"]) {
-      // [the write, whether writing it a second time is the same value again]
-      const ops: [(m: Model) => Model, boolean][] = [
-        [(m) => setCell(m, "body", 0, 1, "4"), true],
-        [(m) => setCell(m, "header", 0, 1, "Neu"), true],
-        [(m) => setColumnAlign(m, 0, "right"), true],
-        [(m) => insertRow(m, 0), false],
-      ];
-      for (const [op, sameAgain] of ops) {
-        const once = write(old, op);
-        expect(once).toBe(serializeTable(op(parseMarkdownTable(old)!)));
-        if (sameAgain) expect(write(once, op)).toBe(once);
-      }
+  it("a table whose first line starts behind a > or a list marker keeps it: the mark is never a cell, every line keeps what stands before it, a second write changes nothing (tabelle-im-container)", () => {
+    const cases: [string, string, string][] = [
+      // [old, body(0, last) = "4", a row added at the end]
+      ["> | Ware | Preis |\n> | --- | --- |\n> | Brot | 3 |", "> | Ware | Preis |\n> | --- | --- |\n> | Brot | 4 |", "> | Ware | Preis |\n> | --- | --- |\n> | Brot | 3 |\n> |  |  |"],
+      ["- | a | b |\n  | --- | --- |\n  | 1 | 2 |", "- | a | b |\n  | --- | --- |\n  | 1 | 4 |", "- | a | b |\n  | --- | --- |\n  | 1 | 2 |\n  |  |  |"],
+      ["1. | a |\n   | :-- |\n   | 1 |", "1. | a |\n   | :-- |\n   | 4 |", "1. | a |\n   | :-- |\n   | 1 |\n   |  |"],
+      ["- > | a |\n  > | - |\n  > | 1 |", "- > | a |\n  > | - |\n  > | 4 |", "- > | a |\n  > | - |\n  > | 1 |\n  > |  |"],
+      ["[^1]: | a |\n    | - |\n    | 1 |", "[^1]: | a |\n    | - |\n    | 4 |", "[^1]: | a |\n    | - |\n    | 1 |\n    |  |"],
+    ];
+    for (const [old, cell, added] of cases) {
+      const m = parseMarkdownTable(old)!;
+      expect(m.headers.some((h) => /^(?:>|-|1\.|\[\^1\]:)$/.test(h))).toBe(false);
+      const setLast = (x: Model) => setCell(x, "body", 0, x.headers.length - 1, "4");
+      const once = write(old, setLast);
+      expect(once).toBe(cell);
+      expect(write(once, setLast)).toBe(once);
+      expect(write(old, (x) => insertRow(x, x.rows.length))).toBe(added);
+      // The head written anew keeps the mark in front of it.
+      expect(write(old, (x) => setCell(x, "header", 0, 0, "H")).split("\n")[0]).toBe(old.split("\n")[0].replace(/\| [^|]+ \|/, "| H |"));
     }
+  });
+
+  it("the lines Markdown does not count to the table end it, and a write leaves them as they are (tabelle-im-container, F2)", () => {
+    // A lazy row of a list item, a row indented four or more (code), a lazy row of a quote.
+    expect(parseMarkdownTable("- | a |\n  | - |\n| 1 |", [])!.rows).toEqual([]);
+    expect(parseMarkdownTable("| a |\n| - |\n    | 1 |", [])!.rows).toEqual([]);
+    expect(parseMarkdownTable("> | a |\n> | - |\n| 1 |", [])!.rows).toEqual([]);
+    // A delimiter row that does not go on in the table's containers: no table.
+    expect(parseMarkdownTable("> | a |\n| - |", [])).toBeNull();
+    expect(parseMarkdownTable("1. | a |\n  | - |", [])).toBeNull();
+    const old = "- | a |\n  | - |\n  | 1 |\n| 2 |";
+    expect(serializeTableInPlace(old, setCell(parseMarkdownTable(old, [])!, "body", 0, 0, "9"), [])).toBe("- | a |\n  | - |\n  | 9 |\n| 2 |");
+  });
+
+  it("a table on its own line in a list item is read against the item's indentation, given by the editor's tree", () => {
+    const old = "  | a |\n  | - |\n  | 1 |\n| 2 |";
+    // Without the tree: as before, the lazy row stays a row.
+    expect(parseMarkdownTable(old)!.rows).toEqual([["1"], ["2"]]);
+    // In a list item that indents two: the lazy row ends the table.
+    expect(parseMarkdownTable(old, [{ kind: "indent", columns: 2 }])!.rows).toEqual([["1"]]);
+    // A tab in a numbered item that indents three is one column more, not code.
+    expect(parseMarkdownTable("\t| a |\n\t| - |\n\t| 1 |", [{ kind: "indent", columns: 3 }])!.rows).toEqual([["1"]]);
   });
 });

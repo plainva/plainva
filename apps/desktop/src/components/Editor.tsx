@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { CustomDatePicker } from "./DatePicker";
 import { TableSizePicker } from "./TableSizePicker";
 import { TableContextMenu, type TableMenuAction, type TableAlignValue } from "./TableContextMenu";
-import { Button, buildMarkdownTable, deleteColumn, deleteRow, ICON, insertColumn, insertRow, parseMarkdownTable, planPaste, planTableInsertion, serializeTableInPlace, setColumnAlign,
+import { Button, buildMarkdownTable, deleteColumn, deleteRow, ICON, insertColumn, insertRow, planPaste, planTableInsertion, tableInRange, setColumnAlign,
   CommentOperationStatus, CommentDecisionReview, usePendingCommentOperations, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, type CommentEditorSnapshot,
   commentTaskReply, commentTaskTitle, commentTaskTrailer, createTaskInDatabase, errorText, importAttachment, useStableHandler,
   adoptExternalMove, healMissingNote, movedChoiceBodyKey, movedFolderLabel, planMissingNote, type KnownFileIdentity, type MissingFileSearch,
@@ -1983,7 +1983,8 @@ export const Editor: React.FC<{
         setTableMenu(null);
         return;
       }
-      const model = parseMarkdownTable(view.state.sliceDoc(from, safeTo));
+      const table = tableInRange(view.state, from, safeTo);
+      const model = table.model;
       if (model) {
         let next = model;
         switch (action) {
@@ -1997,7 +1998,7 @@ export const Editor: React.FC<{
           case "align-center": next = setColumnAlign(model, colIndex, "center"); break;
           case "align-right": next = setColumnAlign(model, colIndex, "right"); break;
         }
-        view.dispatch({ changes: { from, to: safeTo, insert: serializeTableInPlace(view.state.sliceDoc(from, safeTo), next) }, userEvent: "input" });
+        view.dispatch({ changes: { from, to: safeTo, insert: table.write(next) }, userEvent: "input" });
         view.focus();
       }
     }
