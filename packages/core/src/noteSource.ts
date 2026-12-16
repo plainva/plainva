@@ -188,7 +188,7 @@ function closesFence(source: string): boolean {
  * `]` in it, and far below the longest label (999). A line in another form that may be such a definition is not known
  * (`blockNoteOutline`).
  */
-const EMPTY_FOOTNOTE_LINE = /^[ \t>]*(?:\[\^[^\]\[\s\\]{1,500}\]:[ \t>]*)+$/;
+const EMPTY_FOOTNOTE_LINE = /^[ \t>]*(?:\[\^[^\][\s\\]{1,500}\]:[ \t>]*)+$/;
 
 /** A line of a heading's text that the inline parse leaves as written (`PLAIN_ATX_HEADING`), its blanks aside. */
 const PLAIN_LINE = /^(?:[\p{L}\p{N}.,;:'"()?+\-/]+(?:[ \t]+[\p{L}\p{N}.,;:'"()?+\-/]+)*)?$/u;
