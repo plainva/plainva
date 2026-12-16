@@ -299,13 +299,12 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
   // A heading read alone, as the note reads it: behind a `---` of its own where the note begins with one that nothing
   // closes, so that it reads no containers either (as `forEachReadPiece` reads a piece).
   const lead = opensUnclosedProperties(text) ? "---\n\n" : "";
-  // Only where the leaf, read alone, is one heading over all its lines — definitions in front of it and behind it
-  // aside —: a first line that alone opens another block (a lazy `- a` of the note) reads otherwise alone (undefined).
+  // Only where the leaf, read alone, is one heading over all its lines — definitions in front of it aside —: a first
+  // line that alone opens another block (a lazy `- a` of the note) reads otherwise alone (undefined).
   const headingAlone = (source: string, end = endOfText(source)): { heading: SourceNode; before?: { from: number; to: number } } | undefined => {
     const own = (parseMarkdownTree(lead + source).children as SourceNode[] | undefined ?? []).filter((node) => (node.position?.start.offset ?? 0) >= lead.length);
     const at = own.findIndex((node) => node.type === "heading");
-    // Behind it, footnotes' definitions.
-    if (at < 0 || own.some((node, i) => i !== at && node.type !== "definition" && !(i > at && node.type === "footnoteDefinition"))) return undefined;
+    if (at < 0 || own.some((node, i) => i !== at && node.type !== "definition")) return undefined;
     if ((own[at].position?.end.offset ?? 0) - lead.length < end) return undefined;
     if (at === 0) return { heading: own[at] };
     return { heading: own[at], before: { from: own[0].position!.start.offset! - lead.length, to: own[at - 1].position!.end.offset! - lead.length } };

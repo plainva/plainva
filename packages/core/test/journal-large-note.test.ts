@@ -173,6 +173,14 @@ describe("the journal of a note over its budget", () => {
         setNoteBudget(OFF);
         expect([form, insertJournalEntry(raw, { time: "23:59", text: "kurz" }).ok]).toEqual([form, true]);
       }
+      // By the heading's lines as written, not by its reading alone: with `[x]` defined, `[Log][x](1)` reads `Log(1)` —
+      // letters the heading alone (`[Log]x`) does not read.
+      const log = "## [Log][x](1)\n\n- 09:00 a\n\n[x]: /u\n" + pad;
+      setNoteBudget(OFF);
+      expect(parseJournal(log, { heading: "Log(1)" }).entries).toHaveLength(1);
+      setNoteBudget(1);
+      expect(parseJournal(log, { heading: "Log(1)" })).toEqual({ heading: null, entries: [], unread: true });
+      expect(insertJournalEntry(log, { time: "23:59", text: "kurz", heading: "Log(1)" })).toEqual({ ok: false, reason: "unread" });
     });
 
     it("reads a note as the note does where no heading holds a `[` or no `]:` stands in it", () => {
@@ -205,12 +213,12 @@ describe("the journal of a note over its budget", () => {
     });
 
     // Round two, G4: a line behind an entry's last leaf holds a container's syntax; one in another form than a quote's
-    // markers or a footnote's empty definition with a plain label (`[^1\]]:`, a label with a no-break space) is not
-    // known, and where the entry ends is not either.
+    // markers or a footnote's empty definition with a plain label (`[^1\]]:`, a label with a no-break space, a label
+    // longer than the plain form's 500 characters) is not known, and where the entry ends is not either.
     it("says it cannot read the journal where an entry ends in a line of containers it does not know", () => {
       expect.hasAssertions();
       setNoteBudget(1);
-      for (const form of ["## Journal\n\n- 08:15 c\n  [^1\\]]:\n- 09:00 d\n", "## Journal\n\n- 08:15 c\n  [^a\u00a0b]:\n- 09:00 d\n", "## Journal\n\n- 08:15 c\n  [^a\\b]:\n"]) {
+      for (const form of ["## Journal\n\n- 08:15 c\n  [^1\\]]:\n- 09:00 d\n", "## Journal\n\n- 08:15 c\n  [^a\u00a0b]:\n- 09:00 d\n", "## Journal\n\n- 08:15 c\n  [^a\\b]:\n", `## Journal\n\n- 08:15 c\n  [^${"a".repeat(600)}]:\n- 09:00 d\n`]) {
         const raw = form + pad;
         expect([form, parseJournal(raw)]).toEqual([form, { heading: null, entries: [], unread: true }]);
         expect([form, removeJournalEntry(raw, { line: 2, source: ["- 08:15 c"] })]).toEqual([form, { ok: false, reason: "unread" }]);
