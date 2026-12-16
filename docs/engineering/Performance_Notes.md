@@ -1571,23 +1571,21 @@ items of each list, each heading parsed alone (a heading of plain text not at al
 whole note; within the budget it reads the tree as before. What it writes does not depend on the budget:
 held to the journal with the budget off (the whole tree), every read and every write over daily notes past
 the budget is the same byte for byte (`test/journal-large-note.test.ts`), and the outline is the tree's
-(`test/block-outline.test.ts`). In doubt the journal never writes: where the block stage cannot know, it says
-so (`unread`) and writes nothing. A heading is read alone only at the top level of the note; a heading that names
-the label of a reference definition or a footnote found elsewhere is read with that definition where it certainly
-stands, and with and without it where that is not known — if only one of the two readings is the journal's, the
-journal is not known. A definition counts as certain only where its paragraph is read as the note reads it: at the
-top level or on one line; in containers from its first line where that alone is the definition, or from its lines
-with the containers' markers taken off as CommonMark takes them (quotes, list items, footnotes; a tab counts the
-columns it takes) — never from its
-lines with the markers, which alone open containers of their own (review round one, H1: `> [b]:` behind a quoted
-line). A footnote's definition is certain where its label stands in no leaf of the block stage. The named limits,
-each wanted: the stage stops before the note's end (no measured form did, up to 30 MB of entries, quotes or prose
-and 4.5 MB in one leaf); a heading may turn on a definition whose paragraph in a container holds a lazy line that
-alone would end a heading or make a table (`===`, `--`, `|-|`), or stands as a later paragraph of a list's item or
-a footnote (its line does not say which container it is in), or in a paragraph that read alone is
-no paragraph (a first line `- ` that the note, behind indented code, reads as text opens a list alone); or a setext heading's first line, lazy in the note, opens a list read alone and its lines hold
-inline syntax — then the journal is not known where the letters of its heading stand in that heading's lines in
-their order, or a character reference does. A heading of plain lines is read as written.
+(`test/block-outline.test.ts`), or the journal refuses. In doubt the journal never writes: where the block stage
+cannot know, it says so (`unread`) and writes nothing. A heading is read alone only at the top level of the note.
+Which definitions a note holds, the block stage does not work out by hand: each round of review found labels it
+matched otherwise than the parser (round one, H1: a definition in a container; round two, G1 to G3: escapes, case
+folding as micromark folds, a label over two lines of a quote, a label `^a b` that is no footnote's). So where the
+note holds a `]:` at all — every definition has one behind its label —, a heading with a `[` is not known, and the
+journal is not known where the letters of its journal's heading stand in that heading's lines as written in their
+order, or a character reference does (a reading with a definition may hold letters the heading alone does not:
+`[a][b](c)` reads `a(c)` with `[b]` defined). An item ends with the last line of a quote's markers or of a footnote's
+empty definition whose label is plain (no white space of any kind, no `\`, `[` or `]`); a line of other container
+syntax there leaves the list not known (round two, G4: `[^1\]]:`). The named limits, each wanted: the stage stops
+before the note's end (no measured form did, up to 30 MB of entries, quotes or prose and 4.5 MB in one leaf); a
+heading that may name the journal and may read otherwise with a definition, as above; or a setext heading's first
+line, lazy in the note, opens a list read alone and its lines hold inline syntax. A heading of plain lines is read as
+written. Notes without such headings and without such lines in the journal read and write as with the budget off.
 
 Measured 2026-12-15 on this machine, phone budget, one entry into the daily note (`insertJournalEntry`), the
 least heap the reading passes in (`--max-old-space-size`, to 2 MB; a three-line note needs 9 MB on both sides),

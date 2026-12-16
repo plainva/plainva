@@ -4,7 +4,7 @@ import { stripAnchorMarkers } from "./workspace/commentAnchor.js";
 import { readerWikiLink, readerWikiLinkLead, type ReaderEmbedKind } from "./readerWikiLink.js";
 import { SOURCE_LINE_END } from "./sourceLines.js";
 import { opensUnclosedProperties } from "./frontmatter-block.js";
-import { ITEM_START, LEAF_ATX_HEADING, LEAF_FENCED_CODE, LEAF_INDENTED_CODE, LEAF_PARAGRAPH, LEAF_PROPERTIES, LEAF_SETEXT_HEADING, LINE_TOP_BEGINS, standaloneBlockId } from "./blockStage.js";
+import { ITEM_START, LEAF_ATX_HEADING, LEAF_FENCED_CODE, LEAF_INDENTED_CODE, LEAF_PROPERTIES, LEAF_SETEXT_HEADING, LINE_TOP_BEGINS, standaloneBlockId } from "./blockStage.js";
 
 interface SourceNode {
   type: string;
@@ -70,16 +70,12 @@ export interface NoteOutlineNode extends NoteSourceRange {
   level?: number;
   text?: string;
   /**
-   * Of a heading read from the block stage (`readNoteOutline`) that names the label of a reference definition or of a
-   * footnote: the text it reads with that definition, where it is not known whether the note holds it. Which of the
-   * two the note's tree reads is not known there.
-   */
-  alternative?: string;
-  /**
-   * Of a heading read from the block stage: its text could not be read as the note reads it — read alone, its leaf is
-   * not one heading over all its lines (a setext heading whose first line, lazy in the note, alone opens a list), or
-   * it does not read alone with a definition it names. `text` is then its lines as written, without the blanks at
-   * their ends, or as it reads alone.
+   * Of a heading or a list read from the block stage (`readNoteOutline`): not known as the note reads it. A heading whose
+   * leaf, read alone, is not one heading over all its lines (a setext heading whose first line, lazy in the note, alone
+   * opens a list), or that holds a `[` in a note that may hold a definition (a reference or a footnote's call may read
+   * otherwise there); its `text` is then its lines as written, without the blanks at their ends, or as it reads alone.
+   * A list where a line of an item holds container syntax the stage's outline does not know for certain (a footnote's
+   * empty definition with an escape in its label): where its items end is not known.
    */
   uncertain?: true;
   /** The items of a list, each with its own range. */
@@ -186,206 +182,13 @@ function closesFence(source: string): boolean {
   return new RegExp(`^${open[1][0] === "`" ? "`" : "~"}{${open[1].length},}[ \\t]*$`).test(last);
 }
 
-/** A label as CommonMark matches it: case folded, its runs of blanks one space. */
-const labelKey = (label: string): string => label.trim().replace(/\s+/g, " ").toLowerCase();
-
-/** The longest label CommonMark matches (999 characters): a `[` further from its `]` opens no label. */
-const LABEL_LENGTH = 999;
-
-/** Where the label that opens at `at` (a `[`) is followed by `]:`: the end of its `:`, or -1. */
-function labelColonEnd(text: string, at: number): number {
-  const limit = Math.min(text.length, at + 2 + LABEL_LENGTH);
-  for (let i = at + 1; i < limit; i++) {
-    const code = text.charCodeAt(i);
-    if (code === 0x5c) i++;
-    else if (code === 0x5b) return -1;
-    else if (code === 0x5d) return i > at + 1 && text.charCodeAt(i + 1) === 0x3a ? i + 2 : -1;
-  }
-  return -1;
-}
-
 /**
- * The labels a reference definition or a footnote's definition of `text` may give, a superset: every `[label]:` at
- * the start of a line, behind blanks, quote markers, list markers and the labels of footnotes' definitions (a footnote
- * is a container, and what its definition holds may begin on its line: `[^a]: [b]: /x`). A heading that names one of
- * them may read differently in the note than alone. A footnote's label is kept with its `^` (`[^a]` names `^a`).
+ * A line of nothing but containers, the last of them a footnote's definition with nothing in it (`> [^1]:`), in the one
+ * form whose label micromark certainly takes as a footnote's: no blank, no white space of any kind, no `\`, `[` or
+ * `]` in it, and far below the longest label (999). A line in another form that may be such a definition is not known
+ * (`blockNoteOutline`).
  */
-function definitionLabels(text: string): Map<string, { label: string; at: number[] }> {
-  const labels = new Map<string, { label: string; at: number[] }>();
-  if (!text.includes("]:")) return labels;
-  const note = (from: number, colonEnd: number) => {
-    const label = text.slice(from + 1, colonEnd - 2);
-    const key = labelKey(label);
-    const known = labels.get(key) ?? { label, at: [] };
-    known.at.push(from);
-    labels.set(key, known);
-  };
-  for (let start = 0; start < text.length; ) {
-    let end = start;
-    while (end < text.length && text.charCodeAt(end) !== 0x0a && text.charCodeAt(end) !== 0x0d) end++;
-    let at = start;
-    for (;;) {
-      const code = text.charCodeAt(at);
-      if (code === 0x20 || code === 0x09 || code === 0x3e) at++;
-      else if ((code === 0x2d || code === 0x2b || code === 0x2a) && isBlankChar(text.charCodeAt(at + 1))) at += 2;
-      else if (code >= 0x30 && code <= 0x39) {
-        let digits = at;
-        while (digits < end && digits - at < 9 && text.charCodeAt(digits) >= 0x30 && text.charCodeAt(digits) <= 0x39) digits++;
-        const delimiter = text.charCodeAt(digits);
-        if ((delimiter === 0x2e || delimiter === 0x29) && isBlankChar(text.charCodeAt(digits + 1))) at = digits + 2;
-        else break;
-      } else if (code === 0x5b) {
-        const colonEnd = labelColonEnd(text, at);
-        if (colonEnd < 0) break;
-        note(at, colonEnd);
-        // A footnote's definition holds what follows its label: a definition may stand there too.
-        if (text.charCodeAt(at + 1) !== 0x5e) break;
-        at = colonEnd;
-      } else break;
-      if (at >= end) break;
-    }
-    start = end + (text.charCodeAt(end) === 0x0d && text.charCodeAt(end + 1) === 0x0a ? 2 : 1);
-  }
-  return labels;
-}
-
-/** A line of nothing but containers, the last of them a footnote's definition with nothing in it (`> [^1]:`). */
-const EMPTY_FOOTNOTE_LINE = /^[ \t>]*(?:\[\^[^\]\s\\]+\]:[ \t>]*)+$/;
-
-/** A container a leaf stands in (`containersOf`): a quote, or a list's item or a footnote whose content stands `item` columns in. */
-type Container = { quote: true } | { item: number };
-
-/**
- * A place in a line, in columns as CommonMark counts them — a tab advancing to the next multiple of four — with the
- * columns of a tab partly taken (`left`: those still to take).
- */
-class LineColumns {
-  at = 0;
-  column = 0;
-  left = 0;
-  constructor(readonly line: string) {}
-  /** The columns of blanks from here, a part of a tab left first. */
-  blanks(): number {
-    let column = this.column + this.left;
-    for (let at = this.at; at < this.line.length; at++) {
-      const code = this.line.charCodeAt(at);
-      if (code === 0x20) column++;
-      else if (code === 0x09) column += 4 - (column % 4);
-      else break;
-    }
-    return column - this.column;
-  }
-  /** Takes `columns` columns of blanks (there are as many: `blanks()`), a tab partly where it reaches further. */
-  take(columns: number): void {
-    let wanted = columns;
-    const fromLeft = Math.min(this.left, wanted);
-    this.left -= fromLeft;
-    this.column += fromLeft;
-    wanted -= fromLeft;
-    while (wanted > 0) {
-      const width = this.line.charCodeAt(this.at) === 0x09 ? 4 - (this.column % 4) : 1;
-      this.at++;
-      const taken = Math.min(width, wanted);
-      this.column += taken;
-      this.left = width - taken;
-      wanted -= taken;
-    }
-  }
-  /** Takes a quote's marker with the column behind it, where the line holds one here: `^ {0,3}> ?` in columns. */
-  quote(): boolean {
-    const indent = this.blanks();
-    if (indent > 3) return false;
-    const save = { at: this.at, column: this.column, left: this.left };
-    this.take(indent);
-    if (this.line[this.at] !== ">") {
-      Object.assign(this, save);
-      return false;
-    }
-    this.at++;
-    this.column++;
-    if (this.blanks() > 0) this.take(1);
-    return true;
-  }
-  /** The rest of the line from here, its blanks in front as the columns they take. */
-  rest(): string {
-    const blanks = this.blanks();
-    let at = this.at;
-    while (at < this.line.length && (this.line.charCodeAt(at) === 0x20 || this.line.charCodeAt(at) === 0x09)) at++;
-    return " ".repeat(blanks) + this.line.slice(at);
-  }
-}
-
-/**
- * The containers `prefix` opens, in order — what stands in front of a leaf on its first line —: a quote, or a list's
- * item with the columns its content stands behind the content of the container around it, or a footnote's definition
- * as the last of them (its lines go on four columns in, whatever the width of its label). `null` where that is not
- * known for certain: an item whose content is five columns or more behind its marker, or what follows a footnote's
- * label on its line, or anything else in front of the leaf.
- */
-function containersOf(prefix: string): Container[] | null {
-  const containers: Container[] = [];
-  const place = new LineColumns(prefix);
-  for (;;) {
-    const start = place.column;
-    const indent = place.blanks();
-    if (place.at + 0 >= prefix.length || /^[ \t]*$/.test(prefix.slice(place.at))) break;
-    if (place.quote()) {
-      containers.push({ quote: true });
-      continue;
-    }
-    if (indent > 3) return null;
-    place.take(indent);
-    const rest = prefix.slice(place.at);
-    const footnote = /^\[\^[^\]\s\\]+\]:[ \t]*$/.exec(rest);
-    if (footnote) {
-      containers.push({ item: 4 });
-      break;
-    }
-    const marker = /^(?:[-+*]|\d{1,9}[.)])/.exec(rest);
-    if (!marker || place.left > 0) return null;
-    place.at += marker[0].length;
-    place.column += marker[0].length;
-    const gap = place.blanks();
-    if (gap === 0 || gap > 4) return null;
-    place.take(gap);
-    containers.push({ item: place.column - start });
-  }
-  return containers.length > 0 ? containers : null;
-}
-
-/**
- * The lines of a leaf in containers as the containers hold them: behind its first line, each line without what its
- * containers take in front of it (`containersOf(prefix)`, `prefix` what stands in front of the leaf on its first line),
- * as CommonMark takes it — a quote's marker with up to three columns of blanks in front of it and one behind it, an
- * item's or a footnote's columns, a tab taken in part where it reaches further —, the rest of the line with its blanks
- * in front as the columns they take. A line with less is lazy and keeps what is left. `null` where that is not known
- * for certain: containers `containersOf` does not read, or a lazy line that read alone could end a heading or make a
- * table (`===`, `--`, `|-|`), which a lazy line never does in the note.
- */
-function withoutContainerPrefix(source: string, prefix: string): string | null {
-  const containers = containersOf(prefix);
-  if (!containers) return null;
-  const lines = source.split(/\r\n|\r|\n/);
-  for (let i = 1; i < lines.length; i++) {
-    const place = new LineColumns(lines[i]);
-    let lazy = false;
-    for (const container of containers) {
-      if ("quote" in container) {
-        if (!place.quote()) {
-          lazy = true;
-          break;
-        }
-      } else if (place.blanks() >= container.item) place.take(container.item);
-      else {
-        lazy = true;
-        break;
-      }
-    }
-    lines[i] = place.rest();
-    if (lazy && /^[ =|:-]*$/.test(lines[i])) return null;
-  }
-  return lines.join("\n");
-}
+const EMPTY_FOOTNOTE_LINE = /^[ \t>]*(?:\[\^[^\]\[\s\\]{1,500}\]:[ \t>]*)+$/;
 
 /** A line of a heading's text that the inline parse leaves as written (`PLAIN_ATX_HEADING`), its blanks aside. */
 const PLAIN_LINE = /^(?:[\p{L}\p{N}.,;:'"()?+\-/]+(?:[ \t]+[\p{L}\p{N}.,;:'"()?+\-/]+)*)?$/u;
@@ -425,9 +228,8 @@ function endOfText(text: string): number {
  * line the stage marks so (`LINE_TOP_BEGINS`); its first leaf or item marker says what it is; a list's items are its
  * markers that begin a line at a column smaller than the content of the item before (`itemContentColumn`); a block
  * reaches to the end of the last leaf or marker in front of the next. A heading's level and text come from a parse of
- * the heading alone. Where a reference definition may change a heading's text, it carries the text it would read with
- * that definition as `alternative` (`NoteOutlineNode`), and the reader decides; `block-outline.test.ts` holds the
- * whole to the tree's outline over generated notes.
+ * the heading alone. What it does not know for certain it marks `uncertain` (`NoteOutlineNode`), and the reader
+ * refuses where that may matter; `block-outline.test.ts` holds the whole to the tree's outline over generated notes.
  */
 export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnchorMarkers> = stripAnchorMarkers(raw)): NoteOutline {
   const text = clean.text;
@@ -460,16 +262,22 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
   };
   // A quote or a footnote's definition in an item goes on over lines of nothing but its markers (`  >`) or its label
   // (`  [^1]:`, a definition with nothing in it), which hold no leaf: the item ends with the last of them in front of
-  // `boundary` (the next item or block). Until round two a footnote's empty definition at an item's end was left out of
-  // it, and the entry ended a line early (oracle of round two, seed 25638 of the container generator).
+  // `boundary` (the next item or block). Every line there holds no leaf, so what is not blank on it is a container's
+  // syntax; a line in another form than these two is not known — a footnote's label with an escape or white space
+  // other than a blank (review of journal-eintrag-sehr-gross, round two, G4) — and the list is `uncertain`.
+  let listUncertain = false;
   const overQuoteMarkers = (to: number, boundary: number): number => {
     let end = to;
-    for (let line = lineOf(Math.max(0, to - 1)) + 1; line < lineStarts.length && lineStarts[line] < boundary; line++) {
+    // The lines in front of `boundary` — the line of the next item's marker, blanks in front of it, is that item's.
+    for (let line = lineOf(Math.max(0, to - 1)) + 1; line < lineStarts.length && lineStarts[line] < boundary && !(boundary <= textEnd(line) && onlyBlanksBefore(boundary, lineStarts[line])); line++) {
       const own = text.slice(lineStarts[line], textEnd(line));
       if (/^[ \t>]*$/.test(own)) {
         if (own.includes(">")) end = textEnd(line);
       } else if (EMPTY_FOOTNOTE_LINE.test(own)) end = textEnd(line);
-      else break;
+      else {
+        listUncertain = true;
+        break;
+      }
     }
     return end;
   };
@@ -482,96 +290,12 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
     const blankNext = line + 1 >= lineStarts.length || /^[ \t]*$/.test(text.slice(lineStarts[line + 1], textEnd(line + 1)));
     return empty && blankNext ? Number.MAX_SAFE_INTEGER : content;
   };
-  const labels = definitionLabels(text);
-  // The leaf that holds `at` — the last of them to begin, an item's marker aside —, or -1: found from the last leaf to
-  // begin at or in front of `at`, back over those that may still reach it (`reach`: the furthest end up to each leaf).
-  let reach: Int32Array | undefined;
-  const leafHolding = (at: number): number => {
-    if (!reach) {
-      reach = new Int32Array(count);
-      for (let k = 0, furthest = -1; k < count; k++) reach[k] = furthest = Math.max(furthest, kindOf(k) === ITEM_START ? -1 : toOf(k));
-    }
-    let lo = 0;
-    let hi = count - 1;
-    if (hi < 0 || fromOf(0) > at) return -1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (fromOf(mid) <= at) lo = mid;
-      else hi = mid - 1;
-    }
-    for (let k = lo; k >= 0 && reach[k] > at; k--) if (kindOf(k) !== ITEM_START && toOf(k) > at) return k;
-    return -1;
-  };
-  // Whether a definition of the label `key` stands in the note: true where one certainly does, false where none does,
-  // undefined where that is not known — in front of the heading the reader then weighs both readings (`alternative`).
-  //
-  // A reference definition is a paragraph's: one of the label's `[label]:` begins a paragraph's leaf, or a line of it
-  // behind other definitions. That leaf read alone is read as the note reads it where it stands at the top level (no
-  // container, so no line of it is lazy) or is one line; a leaf of several lines in a container only from its first
-  // line where that line alone is the definition (what follows it cannot take it back), or from its lines as the
-  // container holds them (`withoutContainerPrefix`) — never from its source with the containers' markers, which read
-  // alone open other blocks (`> [b]:` opens a quote alone, and is a paragraph's line in the note: review of
-  // journal-eintrag-sehr-gross, round one, H1).
-  //
-  // A footnote's definition (`^label`) is a container: its label is in no leaf. One of its `[^label]:` that stands in
-  // a leaf is text of that leaf; one that stands in none is the label of a definition.
-  const definitionKnown = new Map<string, boolean | undefined>();
-  const defines = (node: SourceNode, key: string): boolean => (node.type === "definition" && labelKey((node as { label?: string }).label ?? "") === key) || (node.children ?? []).some((child) => defines(child as SourceNode, key));
-  // Whether `source` — a leaf of a paragraph or a setext heading, or the first lines of one — read alone defines `key`:
-  // undefined where it does not read alone as such a leaf, definitions in front of a paragraph or heading, since it
-  // then reads otherwise than in the note (a first line `- ` that the note reads as a paragraph's text behind indented
-  // code opens a list alone, and a definition behind it would begin a paragraph of its own: oracle of round two).
-  const definedIn = (source: string, key: string): boolean | undefined => {
-    const own = (parseMarkdownTree(lead + source).children as SourceNode[] | undefined ?? []).filter((node) => (node.position?.start.offset ?? 0) >= lead.length);
-    if (own.some((node, i) => node.type !== "definition" && (i < own.length - 1 || (node.type !== "paragraph" && node.type !== "heading")))) return undefined;
-    return own.some((node) => defines(node, key));
-  };
-  const definitionIs = (key: string): boolean | undefined => {
-    if (definitionKnown.has(key)) return definitionKnown.get(key);
-    let found: boolean | undefined = false;
-    for (const at of labels.get(key)?.at ?? []) {
-      // Behind what the stage read, nothing is known.
-      if (at >= readTo) {
-        found = undefined;
-        continue;
-      }
-      const leaf = leafHolding(at);
-      if (key.startsWith("^")) {
-        if (leaf >= 0) continue;
-        found = true;
-        break;
-      }
-      if (leaf < 0 || (kindOf(leaf) !== LEAF_PARAGRAPH && kindOf(leaf) !== LEAF_SETEXT_HEADING)) continue;
-      const source = text.slice(fromOf(leaf), toOf(leaf));
-      const lineStart = lineStarts[lineOf(fromOf(leaf))];
-      const oneLine = !/[\r\n]/.test(source.trimEnd());
-      const topLevel = (lineFacts[lineOf(fromOf(leaf))] & LINE_TOP_BEGINS) !== 0 && onlyBlanksBefore(fromOf(leaf), lineStart);
-      if (oneLine || topLevel) {
-        const alone = definedIn(source, key);
-        if (alone) {
-          found = true;
-          break;
-        }
-        if (alone === undefined) found = undefined;
-        continue;
-      }
-      // A leaf of several lines in a container. Its first line, where it alone is the definition.
-      if (at === fromOf(leaf) && definedIn(text.slice(at, textEnd(lineOf(at))), key)) {
-        found = true;
-        break;
-      }
-      // Its lines as the container holds them.
-      const held = withoutContainerPrefix(source, text.slice(lineStart, fromOf(leaf)));
-      const alone = held === null ? undefined : definedIn(held, key);
-      if (alone) {
-        found = true;
-        break;
-      }
-      if (alone === undefined) found = undefined;
-    }
-    definitionKnown.set(key, found);
-    return found;
-  };
+  // Whether the note may hold a definition — a reference's or a footnote's —: each has `]:` behind its label. Where it
+  // may, a heading with a `[` may read otherwise in the note than alone (`[Journal][j]` with `[j]: …` reads `Journal`,
+  // `[^1]` with `[^1]: …` is a footnote's call), and its text is not known (`uncertain`). Which definition the note
+  // holds, the outline does not work out by hand: three rounds of review found labels it matched otherwise than the
+  // parser (escapes, case folding, labels over lines of a quote; journal-eintrag-sehr-gross, H1 and G1 to G3).
+  const mayDefine = text.includes("]:");
   // A heading read alone, as the note reads it: behind a `---` of its own where the note begins with one that nothing
   // closes, so that it reads no containers either (as `forEachReadPiece` reads a piece).
   const lead = opensUnclosedProperties(text) ? "---\n\n" : "";
@@ -580,7 +304,7 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
   const headingAlone = (source: string, end = endOfText(source)): { heading: SourceNode; before?: { from: number; to: number } } | undefined => {
     const own = (parseMarkdownTree(lead + source).children as SourceNode[] | undefined ?? []).filter((node) => (node.position?.start.offset ?? 0) >= lead.length);
     const at = own.findIndex((node) => node.type === "heading");
-    // Behind it, the footnotes' definitions `readWith` reads it with.
+    // Behind it, footnotes' definitions.
     if (at < 0 || own.some((node, i) => i !== at && node.type !== "definition" && !(i > at && node.type === "footnoteDefinition"))) return undefined;
     if ((own[at].position?.end.offset ?? 0) - lead.length < end) return undefined;
     if (at === 0) return { heading: own[at] };
@@ -631,28 +355,7 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
         if (plain === null) entry.uncertain = true;
         else entry.text = plain;
       }
-      // `[Journal][j]` with `[j]: …` elsewhere reads `Journal` in the note; alone it reads as written. Read with every
-      // definition its labels may name, the parser gives the other reading.
-      const named = [...new Set([...source.matchAll(/\[((?:\\.|[^\\[\]])+)\]/g)].map((match) => labelKey(match[1])))].filter((key) => labels.has(key));
-      if (named.length > 0 && alone) {
-        const real = named.filter((key) => definitionIs(key) === true);
-        const maybe = named.filter((key) => definitionIs(key) === undefined);
-        // Each definition behind a blank line of its own: behind a footnote's definition, a line would be its paragraph's.
-        // Where the heading does not read alone with them, its text is not known.
-        const readWith = (keys: string[]): string | undefined => {
-          if (keys.length === 0) return textOf(alone.heading);
-          const defined = headingAlone(`${source}\n\n${keys.map((key) => `[${labels.get(key)!.label}]: x`).join("\n\n")}`, endOfText(source));
-          return defined ? textOf(defined.heading) : undefined;
-        };
-        const reading = readWith(real);
-        if (reading === undefined) entry.uncertain = true;
-        else entry.text = reading;
-        if (maybe.length > 0 && reading !== undefined) {
-          const other = readWith([...real, ...maybe]);
-          if (other === undefined) entry.uncertain = true;
-          else if (other !== entry.text) entry.alternative = other;
-        }
-      }
+      if (mayDefine && source.includes("[")) entry.uncertain = true;
       nodes.push(entry);
       continue;
     }
@@ -685,7 +388,8 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
         itemTo = Math.max(itemTo, toOf(t));
       }
       items.push(placed(itemFrom, overQuoteMarkers(itemTo, end)));
-      nodes.push({ ...placed(fromOf(first), to), type: "list", items });
+      nodes.push({ ...placed(fromOf(first), to), type: "list", items, ...(listUncertain ? { uncertain: true as const } : {}) });
+      listUncertain = false;
       continue;
     }
     nodes.push({ ...placed(start, to), type: opening === LEAF_PROPERTIES ? "yaml" : "block" });

@@ -21,38 +21,50 @@ const lineOf = (raw: string, at: number): number => {
   return line;
 };
 
-/** What the journal reads of an outline: headings and lists in full, the blocks between them as one run each. */
+/**
+ * What the journal reads of an outline: headings and lists in full, the blocks between them as one run each. A heading
+ * or a list not known for certain (`uncertain`) shows as `?`, a heading with its lines as written (what the journal
+ * weighs), a list without its items.
+ */
 function journalView(raw: string, nodes: readonly NoteOutlineNode[]): string[] {
   const view: string[] = [];
   const last = (node: { from: number; to: number }) => lineOf(raw, Math.max(node.from, node.to - 1));
+  const lines = raw.split(/\r\n|\r|\n/);
   for (const node of nodes) {
-    if (node.type === "heading") view.push(`heading ${node.line} to ${last(node)} h${node.level} ${JSON.stringify(node.uncertain ? `? ${node.text}` : node.alternative === undefined ? node.text : `${node.text} | ${node.alternative}`)}`);
-    else if (node.type === "list") view.push(`list ${node.line}: ${(node.items ?? []).map((item) => `${item.line}-${last(item)}`).join(" ")}`);
+    if (node.type === "heading") view.push(`heading ${node.line} to ${last(node)} h${node.level} ${JSON.stringify(node.uncertain ? `? ${lines.slice(node.line - 1, last(node)).join("\n")}` : node.text)}`);
+    else if (node.type === "list") view.push(node.uncertain ? `list ${node.line}: ?` : `list ${node.line}: ${(node.items ?? []).map((item) => `${item.line}-${last(item)}`).join(" ")}`);
     else if (view[view.length - 1] !== "block") view.push("block");
   }
   return view;
 }
 
+/** A character reference stands for a character of its own (`journal.ts`). */
+const CHARACTER_REFERENCE = /&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/;
+
 /**
- * Whether the block stage's outline reads as the tree's: alike line for line, but where a heading of the block stage
- * carries two readings (`NoteOutlineNode.alternative`), the tree's text is one of them — the journal takes such a
- * heading as its own only where both readings agree (`journal.ts`).
+ * Whether the block stage's outline reads as the tree's: alike line for line, but where the block stage does not know
+ * a heading's text (`uncertain`), its lines as written hold the letters of the tree's reading in their order, or a
+ * character reference — what the journal takes such a heading to be at most (`mayNameHeading` in `journal.ts`) —; and
+ * where it does not know a list's items, the tree reads a list there.
  */
 function sameReading(tree: string[], blocks: string[]): boolean {
   if (tree.length !== blocks.length) return false;
   return tree.every((line, i) => {
     if (line === blocks[i]) return true;
+    const list = /^list (\d+): \?$/.exec(blocks[i]);
+    if (list) return line.startsWith(`list ${list[1]}: `);
     const t = /^(heading .* h\d) (".*")$/.exec(line);
-    // A heading whose text is not known: its lines hold the letters of the tree's reading, no more and no fewer.
     const unsure = /^(heading .* h\d) "\? (.*)"$/.exec(blocks[i]);
-    if (t && unsure && t[1] === unsure[1]) {
-      const letters = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-      return letters(JSON.parse(`"${unsure[2]}"`)) === letters(JSON.parse(t[2]) as string);
+    if (!t || !unsure || t[1] !== unsure[1]) return false;
+    const written = JSON.parse(`"${unsure[2]}"`) as string;
+    const letters = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    let at = 0;
+    for (const char of letters(JSON.parse(t[2]) as string)) {
+      at = letters(written).indexOf(char, at);
+      if (at < 0) return CHARACTER_REFERENCE.test(written);
+      at += char.length;
     }
-    const b = /^(heading .* h\d) "(.*) \| (.*)"$/.exec(blocks[i]);
-    if (!t || !b || t[1] !== b[1]) return false;
-    const text = JSON.parse(t[2]) as string;
-    return [JSON.parse(`"${b[2]}"`), JSON.parse(`"${b[3]}"`)].includes(text);
+    return true;
   });
 }
 
@@ -91,9 +103,9 @@ describe("the outline from the block stage reads what the tree reads", () => {
     setNoteBudget(NOTE_BUDGET);
     const raw = "# Tag\n\n## Journal\n\n- 09:00 a\n";
     expect(readNoteOutline(raw).nodes).toEqual(analyzeNoteOutline(raw));
-    // A heading the block stage cannot read (`uncertain`) and one a definition in a quote may change: the tree reads both.
+    // A heading the block stage cannot read (`uncertain`) and one a definition may change: the tree reads both.
     for (const form of ["      x\n  -\t\n  *Journal*\n---\n\n- 09:00 a\n", "## [Journal]\n\n- [journal]:\n===\n"]) {
-      expect(blockNoteOutline(form).nodes.some((node) => node.uncertain || node.alternative !== undefined)).toBe(true);
+      expect(blockNoteOutline(form).nodes.some((node) => node.uncertain)).toBe(true);
       expect(readNoteOutline(form)).toEqual({ nodes: analyzeNoteOutline(form) });
     }
   });

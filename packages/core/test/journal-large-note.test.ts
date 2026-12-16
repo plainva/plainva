@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
+import { analyzeNoteOutline } from "../src/noteSource.ts";
 import { insertJournalEntry, parseJournal, removeJournalEntry, replaceJournalEntry, restoreJournalEntry, setJournalEntryTask, toggleJournalTask } from "../src/journal.ts";
 import { DESKTOP_NOTE_BUDGET, INLINE_PARSE_BUDGET, NOTE_BUDGET, readAsTextParts, setNoteBudget } from "../src/inlineParseBudget.ts";
 import { rng } from "../scripts/perf/blockStageNotes.ts";
@@ -45,20 +47,52 @@ function everything(raw: string, r: () => number): unknown[] {
 }
 
 describe("the journal of a note over its budget", () => {
-  it("reads and writes every note as with the budget off", () => {
+  /**
+   * Where the budget off and the budget give another result: `said` where the budget refuses because the journal is
+   * not known (`unread`), the rest in `otherwise` — a write or a reading the budget off does not give, never allowed.
+   */
+  function compare(raw: string, r: number): { said: number; otherwise: string[] } {
+    setNoteBudget(OFF);
+    const whole = everything(raw, rng(r));
+    setNoteBudget(1);
+    const bounded = everything(raw, rng(r));
+    let said = 0;
+    const otherwise: string[] = [];
+    bounded.forEach((result, i) => {
+      const text = JSON.stringify(result);
+      if (text === JSON.stringify(whole[i])) return;
+      if (text === JSON.stringify(i === 0 ? { heading: null, entries: [], unread: true } : { ok: false, reason: "unread" })) said++;
+      else otherwise.push(`#${i}: ${text.slice(0, 300)}\n off ${JSON.stringify(whole[i]).slice(0, 300)}`);
+    });
+    return { said, otherwise };
+  }
+
+  /**
+   * Whether a note may read a heading otherwise with a definition than alone: a heading of its tree holds a `[` and a
+   * `]:` stands in the note. Elsewhere the journal reads every note as with the budget off.
+   */
+  const definitionMayChangeAHeading = (raw: string): boolean => {
+    if (!raw.includes("]:")) return false;
+    setNoteBudget(OFF);
+    return analyzeNoteOutline(raw).some((node) => node.type === "heading" && raw.slice(node.from, node.to).includes("["));
+  };
+
+  it("reads and writes every note as with the budget off, or says it cannot where a definition may change a heading", () => {
     expect.hasAssertions();
     const found: string[] = [];
+    const saidElsewhere: string[] = [];
     let overBudget = 0;
     for (let k = 0; k < 200 && found.length < 3; k++) {
       const raw = overTheGate(rng(9000 + k));
-      setNoteBudget(OFF);
-      const whole = JSON.stringify(everything(raw, rng(k)));
+      const { said, otherwise } = compare(raw, k);
       setNoteBudget(1);
       if (readAsTextParts(raw).ranges.some((range) => range.block)) overBudget++;
-      const bounded = JSON.stringify(everything(raw, rng(k)));
-      if (whole !== bounded) found.push(`note ${k}: ${JSON.stringify(raw)}\n off ${whole.slice(0, 600)}\n on  ${bounded.slice(0, 600)}`);
+      if (otherwise.length > 0) found.push(`note ${k}: ${JSON.stringify(raw)}\n${otherwise.join("\n")}`);
+      if (said > 0 && !definitionMayChangeAHeading(raw)) saidElsewhere.push(`note ${k}: ${JSON.stringify(raw)}`);
     }
     expect(found).toEqual([]);
+    // Where no definition may change a heading, the journal refuses nothing the budget off writes.
+    expect(saidElsewhere).toEqual([]);
     // The oracle holds the block stage's reading, not the tree's again.
     expect(overBudget).toBeGreaterThan(180);
   }, 300_000);
@@ -101,55 +135,54 @@ describe("the journal of a note over its budget", () => {
     const pad = "\n\n" + "Ein Satz mit einigen Worten, wie man ihn schreibt.\n\n".repeat(200);
     const everyWay = (raw: string) => [parseJournal(raw), insertJournalEntry(raw, { time: "23:59", text: "kurz" })];
 
-    it("reads a reference definition of several lines in a quote or a list's item as the note does", () => {
+    // Where the note may hold a definition (a `]:` anywhere), a heading with a `[` may read otherwise in the note than
+    // alone, and which definitions the note holds the block stage does not work out: each round of review found labels
+    // it matched otherwise than the parser (round one H1, a definition in a container; round two G1 to G3, escapes,
+    // case folding as micromark folds, a label over lines of a quote, a label `^a b` that is no footnote's). Where such a
+    // heading may name the journal, the journal says it cannot read it and writes nothing — never a second heading.
+    it("says it cannot read the journal where a definition may change a heading that may name it", () => {
       expect.hasAssertions();
-      for (const raw of ["> [journal]:\n> /x\n\n## [Journal]\n\n- 09:00 a\n" + pad, "- [journal]:\n  /x\n\n## [Journal]\n\n- 09:00 a\n" + pad]) {
-        setNoteBudget(OFF);
-        const whole = everyWay(raw);
+      const forms = [
+        "> [journal]:\n> /x\n\n## [Journal]\n\n- 09:00 a\n",
+        "- [journal]:\n  /x\n\n## [Journal]\n\n- 09:00 a\n",
+        "## [Journal]\n\n> x\n> [journal]: /x\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n- 09:00 a\n\n> Zitat\n> [journal]: /x\n",
+        "## [Journal]\n\n[^a]: [journal]: /x\n\n## Journal\n\n- 09:00 a\n",
+        "## Journal [^1]\n\n- 09:00 a\n\n[^1]: Fußnote\n",
+        "## [^1] Journal\n\n- 09:00 a\n\n- [^1]: Fußnote\n",
+        "## Journal [^1]\n\n- 09:00 a\n\n```\n[^1]: Code\n```\n",
+        "> [journal]:\n>\t/x\n\n## [Journal]\n\n- 09:00 a\n",
+        // Round two: G1 (a label as micromark folds and decodes it), G2 (a label over two lines of a quote), G3 (`^a b`
+        // is a reference's label, no footnote's).
+        "## [Journal][ss]\n\n- 09:00 a\n\n[ß]: /x\n",
+        "## [Journal][a\\*b]\n\n- 09:00 a\n\n[a\\*b]: /x\n",
+        "## [Journal][a&amp;b]\n\n- 09:00 a\n\n[a&amp;b]: /x\n",
+        "## [Journal][jour\\]nal]\n\n- 09:00 a\n\n[jour\\]nal]: /x\n",
+        "## [Journal][jour nal]\n\n- 09:00 a\n\n> [jour\n> nal]: /x\n",
+        "## [Journal][^a b]\n\n- 09:00 a\n\n[^a b]: /x\n",
+        // Letters beyond the journal's: the heading is not the journal alone, and may be with a definition.
+        "## [Journal][j]\n\n- 09:00 a\n\n[j]: /x\n",
+      ];
+      for (const form of forms) {
+        const raw = form + pad;
         setNoteBudget(1);
         expect(readAsTextParts(raw).ranges.some((range) => range.block)).toBe(true);
-        expect(everyWay(raw)).toEqual(whole);
-        expect(parseJournal(raw).heading?.text).toBe("Journal");
+        expect([form, parseJournal(raw)]).toEqual([form, { heading: null, entries: [], unread: true }]);
+        expect([form, insertJournalEntry(raw, { time: "23:59", text: "kurz" })]).toEqual([form, { ok: false, reason: "unread" }]);
+        // The budget off writes there: what is refused is a write, never a reading of no journal.
+        setNoteBudget(OFF);
+        expect([form, insertJournalEntry(raw, { time: "23:59", text: "kurz" }).ok]).toEqual([form, true]);
       }
     });
 
-    // Review of journal-eintrag-sehr-gross, round one, H1: a line `[label]:` of a paragraph in a container, read alone
-    // with the container's markers, opens a container of its own and reads as a definition, which in the note it is
-    // not; `## [Journal]` read as the journal, and the entry went under it. And a footnote's call in a heading, which
-    // the note reads as nothing where the footnote's definition stands elsewhere.
-    it("reads a heading as the note does where a definition elsewhere may change it", () => {
+    it("reads a note as the note does where no heading holds a `[` or no `]:` stands in it", () => {
       expect.hasAssertions();
       const forms = [
-        "## [Journal]\n\n> x\n> [journal]: /x\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n- 09:00 a\n\n> Zitat\n> [journal]: /x\n",
-        "## [Journal]\n\n- > x\n  > [journal]: /x\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n> - x\n>   [journal]: /x\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n- 09:00 b\n\n> - 09:00 im zitat\n> [journal]:\n> /x\n",
-        "## [Journal]\n\n- > [journal]:\n  > /x\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n> - [journal]:\n>   /x\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n[^a]: [journal]: /x\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n[^a]: x\n    [journal]: /x\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n[^a]: [journal]:\n    /x\n\n## Journal\n\n- 09:00 a\n",
-        "## Journal [^1]\n\n- 09:00 a\n\n[^1]: Fußnote\n",
-        "## [^1] Journal\n\n- 09:00 a\n\n- [^1]: Fußnote\n",
-        "## Journal [^1]\n\n- 09:00 a\n\nText\n[^1]: Fußnote\n",
-        "## Journal [^1]\n\n- 09:00 a\n\n```\n[^1]: Code\n```\n",
-        "## [^1] [Journal]\n\n- 09:00 a\n\n[^1]: Fußnote\n\n[journal]: /x\n",
-        // A definition in a quote on its first line, whatever its next line holds.
-        "## [Journal]\n\n> [journal]: /x\n===\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n> [journal]: /x\n>\tmehr\n\n## Journal\n\n- 09:00 a\n",
-        // A footnote's lines go on four columns in; a quote's marker takes one blank behind it.
-        "## [Journal]\n\n[^abc]: [journal]:\n    ===\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n> [journal]:\n>    ===\n\n## Journal\n\n- 09:00 a\n",
-        // Tabs in containers, counted in columns as CommonMark counts them (round one, F1a).
-        "> [journal]:\n>\t/x\n\n## [Journal]\n\n- 09:00 a\n",
-        "## [Journal]\n\n\t- 09:00 tab\n[journal]: /x\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n-\t[journal]:\n\t/x\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n>\t[journal]:\n>\t===\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n> [journal]:\n>\t   ===\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n-\t[journal]:\n  \t===\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n\t-\t> [journal]:\n\t \t> /x\n\n## Journal\n\n- 09:00 a\n",
-        "## [Journal]\n\n1.\t[journal]:\n   \t/x\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n- 09:00 a\n\n## Journal\n\n- 10:00 b\n",
+        "## Journal\n\n- 09:00 a\n\n[journal]: /x\n\n> [^1]: Fußnote\n",
+        "## Termine [^1]\n\nText\n\n## Journal\n\n- 09:00 a\n\n[^1]: Fußnote\n",
+        // A heading of inline syntax without a `[` reads alone as in the note, whatever the note defines.
+        "## *Journal*\n\n- 09:00 a\n\n[^1]: Fußnote\n\n[journal]: /x\n",
         // An entry that ends in a footnote's definition with nothing in it ends with its label, as in the note (oracle of
         // round two, seed 25638 of the container generator).
         "## Journal\n\n* 08:15 c\n\n  - x\n    [^1]: \n/x\n\n- 08:15 b\n",
@@ -158,16 +191,55 @@ describe("the journal of a note over its budget", () => {
         "## Journal\n\n> - 08:15 c\n>   [^1]: [^2]:\n- 09:00 b\n",
         // An item's content four blanks behind its marker: the next marker three blanks in begins the next item.
         "## Journal\n\n-    09:00 a\n   - 10:00 b\n",
+        "## Journal\n\n\t- 09:00 tab\n- 10:00 b\n",
       ];
       for (const form of forms) {
         const raw = form + pad;
         setNoteBudget(OFF);
-        const whole = everyWay(raw);
+        const whole = everything(raw, rng(1));
         setNoteBudget(1);
         expect(readAsTextParts(raw).ranges.some((range) => range.block)).toBe(true);
-        expect([form, everyWay(raw)]).toEqual([form, whole]);
+        expect([form, everything(raw, rng(1))]).toEqual([form, whole]);
+        expect([form, parseJournal(raw).unread]).toEqual([form, undefined]);
       }
     });
+
+    // Round two, G4: a line behind an entry's last leaf holds a container's syntax; one in another form than a quote's
+    // markers or a footnote's empty definition with a plain label (`[^1\]]:`, a label with a no-break space) is not
+    // known, and where the entry ends is not either.
+    it("says it cannot read the journal where an entry ends in a line of containers it does not know", () => {
+      expect.hasAssertions();
+      setNoteBudget(1);
+      for (const form of ["## Journal\n\n- 08:15 c\n  [^1\\]]:\n- 09:00 d\n", "## Journal\n\n- 08:15 c\n  [^a\u00a0b]:\n- 09:00 d\n", "## Journal\n\n- 08:15 c\n  [^a\\b]:\n"]) {
+        const raw = form + pad;
+        expect([form, parseJournal(raw)]).toEqual([form, { heading: null, entries: [], unread: true }]);
+        expect([form, removeJournalEntry(raw, { line: 2, source: ["- 08:15 c"] })]).toEqual([form, { ok: false, reason: "unread" }]);
+      }
+    });
+
+    // The forms of round two's review (`fixtures/journal-review-forms.json`: the classes of H1, G1 to G4, F1 and the
+    // notes of its oracle), behind and in front of prose: every read and write as with the budget off, or refused
+    // because the journal is not known — never written otherwise, never read otherwise without saying so.
+    it("never writes otherwise than the budget off over the review's forms", () => {
+      expect.hasAssertions();
+      const forms = JSON.parse(readFileSync(new URL("./fixtures/journal-review-forms.json", import.meta.url), "utf8")) as Record<string, string>;
+      const prose = "Ein Satz mit einigen Worten, wie man ihn schreibt.\n\n".repeat(200);
+      const otherwise: string[] = [];
+      for (const [name, form] of Object.entries(forms)) {
+        for (const raw of [form + "\n\n" + prose, prose + form]) {
+          setNoteBudget(OFF);
+          const whole = everything(raw, rng(5));
+          setNoteBudget(1);
+          const bounded = everything(raw, rng(5));
+          bounded.forEach((result, i) => {
+            if (JSON.stringify(result) === JSON.stringify(whole[i])) return;
+            const said = i === 0 ? JSON.stringify(result) === JSON.stringify({ heading: null, entries: [], unread: true }) : JSON.stringify(result) === JSON.stringify({ ok: false, reason: "unread" });
+            if (!said) otherwise.push(`${name} #${i}: ${JSON.stringify(result).slice(0, 200)} / off ${JSON.stringify(whole[i]).slice(0, 200)}`);
+          });
+        }
+      }
+      expect(otherwise).toEqual([]);
+    }, 300_000);
 
     // Named limits: the block stage cannot tell whether the heading is the journal's. The journal says so and writes
     // nothing, where the budget off would write: a definition whose next line, lazy in the note, would end a heading

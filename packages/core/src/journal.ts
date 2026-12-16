@@ -300,10 +300,11 @@ function parseSection(raw: string, options: JournalOptions): ParsedSection {
   const lastLineOf = (node: { from: number; to: number }) => lineOf(Math.max(node.from, node.to - 1));
 
   const unread = (): ParsedSection => ({ mark, lines, heading: null, endLine: lines.length, entries: [], lastNode: null, unread: true });
-  // A heading whose text a reference definition may change, where only one of its two readings is the journal's.
-  if (outline.some((node) => node.type === "heading" && node.alternative !== undefined && sameHeading(node.alternative, wanted) !== sameHeading(node.text ?? "", wanted))) return unread();
-  // A heading whose text is not known (`NoteOutlineNode.uncertain`) that may be the journal's.
-  if (outline.some((node) => node.type === "heading" && node.uncertain && mayNameHeading(node.text ?? "", wanted))) return unread();
+  // A heading whose text is not known (`NoteOutlineNode.uncertain`) that may be the journal's, by its lines as written:
+  // a reading with a definition may hold letters the heading alone does not read (`[a][b](c)` reads `a(c)` with a
+  // definition of `b`, `[a]b` alone).
+  const written = (node: { from: number; to: number }) => lines.slice(lineOf(node.from), lastLineOf(node) + 1).map((line) => line.text).join("\n");
+  if (outline.some((node) => node.type === "heading" && node.uncertain && mayNameHeading(written(node), wanted))) return unread();
   const at = outline.findIndex((node) => node.type === "heading" && sameHeading(node.text ?? "", wanted));
   // Behind `unreadFrom` the blocks are not known: the heading may stand there, or the section may go on there.
   if (at < 0) return read.unreadFrom !== undefined ? unread() : { mark, lines, heading: null, endLine: lines.length, entries: [], lastNode: null };
@@ -312,6 +313,8 @@ function parseSection(raw: string, options: JournalOptions): ParsedSection {
   if (!closing && read.unreadFrom !== undefined) return unread();
   const endLine = closing ? closing.line - 1 : lines.length;
   const inside = outline.filter((node, i) => i > at && node.line - 1 < endLine);
+  // A list of the section where its items end is not known.
+  if (inside.some((node) => node.type === "list" && node.uncertain)) return unread();
   const entries: ParsedEntry[] = [];
   for (const list of inside) {
     if (list.type !== "list" || !list.items) continue;
