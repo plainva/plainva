@@ -113,17 +113,136 @@ describe("the journal of a note over its budget", () => {
       }
     });
 
+    // Review of journal-eintrag-sehr-gross, round one, H1: a line `[label]:` of a paragraph in a container, read alone
+    // with the container's markers, opens a container of its own and reads as a definition, which in the note it is
+    // not; `## [Journal]` read as the journal, and the entry went under it. And a footnote's call in a heading, which
+    // the note reads as nothing where the footnote's definition stands elsewhere.
+    it("reads a heading as the note does where a definition elsewhere may change it", () => {
+      expect.hasAssertions();
+      const forms = [
+        "## [Journal]\n\n> x\n> [journal]: /x\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n- 09:00 a\n\n> Zitat\n> [journal]: /x\n",
+        "## [Journal]\n\n- > x\n  > [journal]: /x\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n> - x\n>   [journal]: /x\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n- 09:00 b\n\n> - 09:00 im zitat\n> [journal]:\n> /x\n",
+        "## [Journal]\n\n- > [journal]:\n  > /x\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n> - [journal]:\n>   /x\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n[^a]: [journal]: /x\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n[^a]: x\n    [journal]: /x\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n[^a]: [journal]:\n    /x\n\n## Journal\n\n- 09:00 a\n",
+        "## Journal [^1]\n\n- 09:00 a\n\n[^1]: Fußnote\n",
+        "## [^1] Journal\n\n- 09:00 a\n\n- [^1]: Fußnote\n",
+        "## Journal [^1]\n\n- 09:00 a\n\nText\n[^1]: Fußnote\n",
+        "## Journal [^1]\n\n- 09:00 a\n\n```\n[^1]: Code\n```\n",
+        "## [^1] [Journal]\n\n- 09:00 a\n\n[^1]: Fußnote\n\n[journal]: /x\n",
+        // A definition in a quote on its first line, whatever its next line holds.
+        "## [Journal]\n\n> [journal]: /x\n===\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n> [journal]: /x\n>\tmehr\n\n## Journal\n\n- 09:00 a\n",
+        // A footnote's lines go on four columns in; a quote's marker takes one blank behind it.
+        "## [Journal]\n\n[^abc]: [journal]:\n    ===\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n> [journal]:\n>    ===\n\n## Journal\n\n- 09:00 a\n",
+        // Tabs in containers, counted in columns as CommonMark counts them (round one, F1a).
+        "> [journal]:\n>\t/x\n\n## [Journal]\n\n- 09:00 a\n",
+        "## [Journal]\n\n\t- 09:00 tab\n[journal]: /x\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n-\t[journal]:\n\t/x\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n>\t[journal]:\n>\t===\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n> [journal]:\n>\t   ===\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n-\t[journal]:\n  \t===\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n\t-\t> [journal]:\n\t \t> /x\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n1.\t[journal]:\n   \t/x\n\n## Journal\n\n- 09:00 a\n",
+        // An entry that ends in a footnote's definition with nothing in it ends with its label, as in the note (oracle of
+        // round two, seed 25638 of the container generator).
+        "## Journal\n\n* 08:15 c\n\n  - x\n    [^1]: \n/x\n\n- 08:15 b\n",
+        "## Journal\n\n- 08:15 c\n  [^1]:\n\nx\n",
+        "## Journal\n\n- 08:15 c\n  > [^1]:\n- 09:00 b\n",
+        "## Journal\n\n> - 08:15 c\n>   [^1]: [^2]:\n- 09:00 b\n",
+        // An item's content four blanks behind its marker: the next marker three blanks in begins the next item.
+        "## Journal\n\n-    09:00 a\n   - 10:00 b\n",
+      ];
+      for (const form of forms) {
+        const raw = form + pad;
+        setNoteBudget(OFF);
+        const whole = everyWay(raw);
+        setNoteBudget(1);
+        expect(readAsTextParts(raw).ranges.some((range) => range.block)).toBe(true);
+        expect([form, everyWay(raw)]).toEqual([form, whole]);
+      }
+    });
+
     // Named limits: the block stage cannot tell whether the heading is the journal's. The journal says so and writes
-    // nothing, where the budget off would write: a definition in a quote in a list's item, and a setext heading whose
-    // first line, lazy in the note, opens a list read alone and whose text holds emphasis.
+    // nothing, where the budget off would write: a definition whose next line, lazy in the note, would end a heading
+    // read alone; a definition in a later paragraph of a list's item (its container is not known from its line); a
+    // label that reads as no definition alone, in a paragraph that is not known; a definition in a paragraph that read
+    // alone is no paragraph (its first line opens another block); and a setext heading whose
+    // first line, lazy in the note, opens a list read alone and whose text holds emphasis or a character reference.
     it("says it cannot read the journal, and writes nothing, where it cannot tell", () => {
       expect.hasAssertions();
       setNoteBudget(1);
-      for (const raw of ["- > [journal]:\n  > /x\n\n## [Journal]\n\n- 09:00 a\n" + pad, "      x\n  -\t\n  *Journal*\n---\n\n- 09:00 a\n" + pad]) {
-        expect(parseJournal(raw)).toEqual({ heading: null, entries: [], unread: true });
-        expect(insertJournalEntry(raw, { time: "23:59", text: "kurz" })).toEqual({ ok: false, reason: "unread" });
-        expect(removeJournalEntry(raw, { line: 6, source: ["- 09:00 a"] })).toEqual({ ok: false, reason: "unread" });
+      const forms = [
+        "## [Journal]\n\n- [journal]:\n===\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal]\n\n- a\n\n  [journal]:\n  /x\n\n## Journal\n\n- 09:00 a\n",
+        "      x\n  -\t\n  *Journal*\n---\n\n- 09:00 a\n",
+        "      x\n  -\t\n  Jour&#110;al\n---\n\n## Journal\n\n- 09:00 a\n",
+        "      x\n  -\t\n  [Jour](u)nal\n---\n\n## Journal\n\n- 09:00 a\n",
+        "## Journal [ ]\n\n- 09:00 a\n\n- b\n\n  [ ]:\n  x\n",
+        // A paragraph whose first line `- ` (behind indented code, its text in the note) opens a list read alone
+        // (oracle of round two, seed 24579 of the container generator).
+        "## [Journal][j]\n\n    code\n- \n[j]: /x\n\n## Journal\n\n- 09:00 a\n",
+        "## [Journal][j]\n   > ===\n   >  \n   >     - 09:00 e\n> - \n  > [j]: /x\n\t[journal]:  /x\n\n## Journal\n\n- 09:00 a\n",
+      ];
+      for (const form of forms) {
+        const raw = form + pad;
+        expect([form, parseJournal(raw)]).toEqual([form, { heading: null, entries: [], unread: true }]);
+        expect([form, insertJournalEntry(raw, { time: "23:59", text: "kurz" })]).toEqual([form, { ok: false, reason: "unread" }]);
+        expect([form, removeJournalEntry(raw, { line: 6, source: ["- 09:00 a"] })]).toEqual([form, { ok: false, reason: "unread" }]);
       }
+    });
+
+    // Round one, F1b: an `&` that is no character reference adds no letter to any reading of the heading, and a heading
+    // whose letters are not the journal's in their order is none of its readings.
+    it("reads the journal where a heading it cannot read has neither the journal's letters nor a character reference", () => {
+      expect.hasAssertions();
+      for (const form of ["      x\n  -\t\n  a & b\n---\n\n## Journal\n\n- 09:00 a\n", "      x\n  -\t\n  *Notizen*\n---\n\n## Journal\n\n- 09:00 a\n"]) {
+        const raw = form + pad;
+        setNoteBudget(OFF);
+        const whole = everyWay(raw);
+        setNoteBudget(1);
+        expect(parseJournal(raw).entries).toHaveLength(1);
+        expect([form, everyWay(raw)]).toEqual([form, whole]);
+      }
+    });
+
+    // Round one, F5: a write is read again before it is given back. Where the note crosses its budget with the write
+    // and its journal is then not known, the write says so — and a written entry is the one at its own line, not one
+    // like it elsewhere.
+    it("gives a write back only where the note, read again, holds the entry at its line", () => {
+      expect.hasAssertions();
+      const raw = "      x\n  -\t\n  *Journal*\n---\n\n## Journal\n\n- 09:00 a\n" + pad;
+      const entry = { time: "23:59", text: "Ein langer Eintrag. ".repeat(100).trim() };
+      setNoteBudget(OFF);
+      const written = insertJournalEntry(raw, entry);
+      if (!written.ok) throw new Error("the budget off writes");
+      const over = (text: string) => readAsTextParts(text).ranges.some((range) => range.block);
+      // The smallest budget the note stays within; with the entry the note is over it.
+      let lo = 1;
+      let hi = 1 << 30;
+      setNoteBudget(hi);
+      expect(over(raw)).toBe(false);
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        setNoteBudget(mid);
+        if (over(raw)) lo = mid + 1;
+        else hi = mid;
+      }
+      setNoteBudget(lo);
+      expect([over(raw), over(written.content)]).toEqual([false, true]);
+      expect(parseJournal(raw).entries).toHaveLength(1);
+      expect(insertJournalEntry(raw, entry)).toEqual({ ok: false, reason: "unread" });
+
+      setNoteBudget(1);
+      const twice = "## Journal\n\n- 09:00 a\n- 10:00 b\n" + pad;
+      const restored = restoreJournalEntry(twice, { source: ["- 09:00 a"], seconds: 9 * 3600 + 30 });
+      expect(restored.ok && [restored.entry.line, restored.content.split("\n").slice(2, 6)]).toEqual([3, ["- 09:00 a", "- 09:00 a", "- 10:00 b", ""]]);
     });
   });
 });

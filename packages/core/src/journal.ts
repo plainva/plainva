@@ -248,16 +248,31 @@ function dedent(text: string, column: number): string {
   return text.slice(cut);
 }
 
-/** The letters and digits of a text, folded: what a heading's text keeps of its lines whatever the parse makes of them. */
+/** The letters and digits of a text, folded. */
 const lettersOf = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
+/** A character reference as CommonMark reads one (`&auml;`, `&#110;`, `&#x6E;`): it stands for a character of its own. */
+const CHARACTER_REFERENCE = /&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/;
+
+/** Whether `part`, its letters in order, may be read out of `whole` by leaving letters out. */
+function keepsInOrder(whole: string, part: string): boolean {
+  let at = 0;
+  for (const char of part) {
+    at = whole.indexOf(char, at);
+    if (at < 0) return false;
+    at += char.length;
+  }
+  return true;
+}
+
 /**
- * Whether a heading of the lines `written`, read some way, may be the heading `wanted` (`NoteOutlineNode.uncertain`):
- * a reading keeps the letters and digits of its lines, as markers that open no block there are text, so it may be
- * `wanted` only with the same ones — or where a character reference may stand for one.
+ * Whether a heading of the lines `written`, read some way, may be the heading `wanted` (`NoteOutlineNode.uncertain`).
+ * A reading leaves letters out — a link's destination, a tag of HTML, a comment, a footnote's call, a wiki link's
+ * target behind its alias — and adds none but where a character reference stands for one; so without a character
+ * reference it may be `wanted` only where the letters of `wanted` stand in `written` in their order.
  */
 function mayNameHeading(written: string, wanted: string): boolean {
-  return written.includes("&") || lettersOf(written) === lettersOf(wanted);
+  return CHARACTER_REFERENCE.test(written) || keepsInOrder(lettersOf(written), lettersOf(wanted));
 }
 
 function parseSection(raw: string, options: JournalOptions): ParsedSection {

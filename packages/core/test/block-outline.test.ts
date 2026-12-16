@@ -91,6 +91,11 @@ describe("the outline from the block stage reads what the tree reads", () => {
     setNoteBudget(NOTE_BUDGET);
     const raw = "# Tag\n\n## Journal\n\n- 09:00 a\n";
     expect(readNoteOutline(raw).nodes).toEqual(analyzeNoteOutline(raw));
+    // A heading the block stage cannot read (`uncertain`) and one a definition in a quote may change: the tree reads both.
+    for (const form of ["      x\n  -\t\n  *Journal*\n---\n\n- 09:00 a\n", "## [Journal]\n\n- [journal]:\n===\n"]) {
+      expect(blockNoteOutline(form).nodes.some((node) => node.uncertain || node.alternative !== undefined)).toBe(true);
+      expect(readNoteOutline(form)).toEqual({ nodes: analyzeNoteOutline(form) });
+    }
   });
 
   it("reads a heading behind properties nothing closes as the note reads it, not as it reads alone", () => {
