@@ -321,20 +321,26 @@ a write or an outside effect.
    one. What it may return is capped to the calls the run has left, so a run
    reads at most what its calls could read one by one; routines, skill tests and
    thread replies keep their own, smaller limits with the same counting.
-   Where the model's window is stated (a model on this device), no run is
-   offered `read_notes`: a read that fills the window up to a reserve leaves a
-   later result — a cut note's cursor, a draft — no room, and a run that cannot
-   answer at the window would then end without an answer where reading one note
-   at a time answered. A conversation begun without a window keeps `read_notes`
-   in its fixed tool list (ADR 0018), but no call of it runs once a window is
-   stated, by its name or through `call_tool`: the model is told, in words to it
-   alone, to read one note at a time. Every run meets a stated window as it always did: the
-   request that does not fit is not sent. The core holds a way to answer there
-   instead (`RunInput.answerAtWindow`: the last request, as at a limit, fitted
-   to the window by leaving tool results out for the model in that request
-   only), and `read_notes` keeps to a stated window and its reserve; no run of
-   the app sets it, since a conversation answered that way stays over its window
-   and its next question would fail. It stays off until that is solved.
+   Where the model's window is stated (a model on this device), the
+   conversation with the user answers from what fits instead of failing
+   (`RunInput.answerAtWindow`, strand ai-window-answer): a request that does not
+   fit leaves the results of earlier turns out first, the largest first — the
+   model saw them when they came —, so a next question after such an answer and
+   a model with a smaller window later in a conversation are answered too; a run
+   that has read something and still does not fit answers as at a limit, its
+   last request fitted by leaving this run's results out too, those the model
+   never saw first. Results are left out in the request that goes out only,
+   never in the conversation as stored; one that no request of the run carried
+   is marked and is no source of a note made of the answer. Under an answer that
+   had to leave something out, the app says that it rests on part of what was
+   read; where nothing was left out, it says nothing. Only the conversation reads
+   several notes at once there, `read_notes` held to what the window still
+   holds, results of earlier turns not counted against it. A door, a thread
+   reply, a routine and a skill test meet a stated window as they always did —
+   the request that does not fit is not sent —, are not offered `read_notes`
+   there, and where a list fixed before carries it (ADR 0018), its call reads
+   the first note only, as `read_note` would, by its name or through
+   `call_tool`, and the model is told to read the rest one at a time.
    Each note of it passes the same gate as in `read_note`, one by one; the
    notes it gave are named on its result by the tool, never read from its text.
    It is not offered on the MCP surface, whose wall checks path arguments one

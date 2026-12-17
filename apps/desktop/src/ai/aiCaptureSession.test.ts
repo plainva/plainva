@@ -19,7 +19,7 @@ import {
   type WebFetchResult,
   type WebSettings,
 } from "@plainva/core/ai";
-import { AiSession, CHAT_TOOL_NAMES, createVaultToolExecutor, furtherToolNames, writeCapturedNote, type AiVaultHost, type EffectRequest, type VaultToolDeps } from "@plainva/ui/ai";
+import { AiSession, CHAT_TOOL_NAMES, createVaultToolExecutor, furtherToolNames, neverGiven, writeCapturedNote, type AiVaultHost, type EffectRequest, type VaultToolDeps } from "@plainva/ui/ai";
 
 /**
  * "Keep as a note" and the two skills of plan KI-Harness P4-6 in the session:
@@ -285,7 +285,7 @@ describe("keep as a note", () => {
     expect(note).not.toContain("Nowhere");
   });
 
-  it("keeps nothing where a stated window ended the run: as main, no answer from what fits (review ai-run-limit-3, 0.9.2)", async () => {
+  it("names no note whose result the model never saw: an answer at the window rests on what fits (strand ai-window-answer)", async () => {
     const big = (n: number) => `# Big ${n}\n\n${"word ".repeat(6000)}`;
     const vault = vaultOf({ notes: { "Projects/Big1.md": big(1), "Projects/Big2.md": big(2), "Projects/Big3.md": big(3) } });
     const calls = [
@@ -293,9 +293,18 @@ describe("keep as a note", () => {
       ...[1, 2, 3].map((n) => ({ id: `c${n + 1}`, name: "read_note", args: { path: `Projects/Big${n}.md`, maxChars: 20000 } })),
     ];
     const { s, fake } = await session([chat({ calls }), chat({ text: "The rate is 1,800 euros [[Rates]]." })], vault, { ...LOCAL, contextTokens: 16_384 } as typeof LOCAL);
-    expect(await s.send("What is the rate?")).toMatchObject({ kind: "failed", failure: { kind: "window_too_small", window: 16_384 } });
-    expect(fake.sent).toHaveLength(1);
-    expect(await s.captureAnswer(0)).toMatchObject({ kind: "refused", reason: "nothing" });
+    expect(await s.send("What is the rate?")).toMatchObject({ kind: "limit", which: "window", window: { window: 16_384 } });
+    expect(fake.sent).toHaveLength(2);
+    expect(await s.captureAnswer(0)).toMatchObject({ kind: "captured" });
+    const note = [...vault.written.values()][0]!;
+    const sources = (readFrontmatterPath(note, ["sources"]) as { resource: string }[]).map((source) => source.resource);
+    // What the request at the window carried rests under the answer; what it left out the model never saw.
+    const stored = s.getState().active!.conversation.turns.flatMap((t) => t.parts.filter((p): p is ToolResultPart => p.type === "tool_result"));
+    const left = stored.filter((part) => part.leftOut === "window").map((part) => part.callId);
+    expect(left.length).toBeGreaterThan(0);
+    const leftPaths = calls.filter((call) => left.includes(call.id)).map((call) => call.args.path);
+    expect(sources).toContain("Projects/Rates.md");
+    for (const path of leftPaths) expect(sources).not.toContain(path);
   });
 
   it("gives the note the vault's type for new notes, as the shell names it — and the setting's default where it names none", async () => {
@@ -621,5 +630,38 @@ describe("skills and the internet", () => {
     expect(results[0]!.content).toBe(EFFECT_DECLINED);
     expect(mailRun.runs[0]!.reading).toBeUndefined();
     expect(vault.tests().records.map((record) => record.id).sort()).toEqual(["plainva:mail-and-calendar", "plainva:research"]);
+  });
+});
+
+describe("the notes a run's results never gave the model (review ai-run-limit-3, round 2, F8)", () => {
+  const at = "2026-12-07T10:00:00Z";
+  it("are those every result of which was left out to fit the window — read_note by its path, read_notes by what it named", () => {
+    const turns = [
+      {
+        role: "assistant" as const,
+        parts: [
+          { type: "tool_call" as const, id: "a", name: "read_note", args: { path: "A.md" } },
+          { type: "tool_call" as const, id: "b", name: "read_notes", args: { paths: ["B.md", "C.md"] } },
+          { type: "tool_call" as const, id: "c", name: "read_note", args: { path: "C.md" } },
+          { type: "tool_call" as const, id: "d", name: "call_tool", args: { name: "read_note", args: { path: "D.md" } } },
+          { type: "tool_call" as const, id: "e", name: "read_note", args: { path: "E.md" } },
+        ],
+        at,
+      },
+      {
+        role: "user" as const,
+        parts: [
+          { type: "tool_result" as const, callId: "a", name: "read_note", content: "A", leftOut: "window" as const },
+          { type: "tool_result" as const, callId: "b", name: "read_notes", content: "B C", sources: ["B.md", "C.md"], leftOut: "window" as const },
+          // C reached the model in another result: it was given.
+          { type: "tool_result" as const, callId: "c", name: "read_note", content: "C" },
+          { type: "tool_result" as const, callId: "d", name: "call_tool", content: "D", leftOut: "window" as const },
+          // A failure gave nothing, left out or not.
+          { type: "tool_result" as const, callId: "e", name: "read_note", content: "No note.", isError: true, leftOut: "window" as const },
+        ],
+        at,
+      },
+    ];
+    expect(neverGiven(turns).sort()).toEqual(["A.md", "B.md", "D.md"]);
   });
 });

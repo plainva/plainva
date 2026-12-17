@@ -172,8 +172,13 @@ export type PimWriteOp =
   | { kind: "updateEvent"; ref: PimEventRef; draft: PimEventDraft }
   | { kind: "deleteEvent"; ref: PimEventRef }
   | { kind: "respondToEvent"; ref: PimEventRef; response: "accepted" | "declined" | "tentative" }
-  /** Whether the provider holds an event this window created (issue 119); `exists` stays out where it cannot be asked. */
-  | { kind: "eventExists"; ref: PimEventRef };
+  /**
+   * Whether the provider holds an event this window created or deleted (issue
+   * 119); `exists` stays out where it cannot be asked. `opts` is passed on as
+   * the window gave it: after a delete the provider is asked at the event's
+   * address alone, never through the listing that may lag.
+   */
+  | { kind: "eventExists"; ref: PimEventRef; opts?: { afterDelete?: boolean } };
 
 /**
  * Requests an auxiliary window sends to the owner.
