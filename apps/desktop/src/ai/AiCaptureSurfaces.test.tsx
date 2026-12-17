@@ -51,7 +51,11 @@ const click = async (el: Element | null | undefined) => {
 /** A note in a folder the vault's rules keep from the internet: it still goes along in a conversation without it. */
 const KEPT_FROM_WEB = { path: "Private/Client.md", title: "Client", text: "# Client\n\nNorthwind pays 2,400 euros a day." };
 
-async function mounted(script: EgressChunk[][], options: { shared?: boolean; capture?: boolean; tabs?: boolean; openPrivate?: boolean } = {}) {
+async function mounted(
+  script: EgressChunk[][],
+  options: { shared?: boolean; capture?: boolean; tabs?: boolean; openPrivate?: boolean; hold?: (call: number) => Promise<void> | undefined } = {},
+) {
+  let calls = 0;
   const saved = new Map<string, ConversationRecord>();
   let ledger: LedgerEntry[] = [];
   const written = new Map<string, string>();
@@ -90,6 +94,8 @@ async function mounted(script: EgressChunk[][], options: { shared?: boolean; cap
   };
   const egress: AiEgress = {
     async send(_id, _spec, onChunk) {
+      // A test may hold an answer back (counted from 0): the run is under way until it lets it go.
+      await options.hold?.(calls++);
       for (const chunk of script.shift() ?? [{ type: "failed", code: "network", message: "offline" }]) onChunk(chunk);
     },
     async cancel() {},
@@ -153,7 +159,8 @@ describe("keep as a note, under an answer", () => {
     expect(captureButtons(container)).toHaveLength(0);
     await ask("What is the day rate for 2026?");
     const [button] = captureButtons(container);
-    expect(button!.textContent).toBe("Keep as a note");
+    // An icon of the answer's actions, named for a screen reader (plan KI-Gespräch, package 1).
+    expect(button!.getAttribute("aria-label")).toBe("Keep as a note");
     expect(button!.disabled).toBe(false);
 
     await click(button);
@@ -201,6 +208,28 @@ describe("keep as a note, under an answer", () => {
     expect(opened).toEqual(["Inbox/Third question.md"]);
     expect(written.get("Inbox/Third question.md")).toContain("Third answer.");
     expect(written.get("Inbox/Third question.md")).not.toContain("First answer.");
+  });
+
+  it("is closed under every answer while a run goes, and open again when it ends (review ki-chat-1-turn-2, F4)", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { session, container, ask } = await mounted([answer("First answer."), answer("Second answer.")], { hold: (call) => (call === 1 ? held : undefined) });
+    await ask("First question?");
+    expect(captureButtons(container)[0]!.disabled).toBe(false);
+    let sent: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      sent = session.send("Second question?");
+    });
+    await settle();
+    expect(session.getState().live).not.toBeNull();
+    expect(captureButtons(container)[0]!.disabled).toBe(true);
+    await act(async () => {
+      release();
+      await sent;
+    });
+    await settle();
+    expect(captureButtons(container)).toHaveLength(2);
+    expect(captureButtons(container).every((button) => !button.disabled)).toBe(true);
   });
 
   it("is not there where the shell writes no notes", async () => {

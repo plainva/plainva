@@ -109,7 +109,8 @@ test("AI setup on the phone: three steps from 'Set up' to the first answer, in o
     // The setup ends in the conversation: the send overview first, then the answer.
     await conversation.getByTestId("ai-consent-send").click();
     await expect(conversation.getByText("Hello! How can I help with your notes?")).toBeVisible({ timeout: 20_000 });
-    await expect(conversation.getByTestId("ai-grounds")).toContainText("To Anthropic");
+    // Under the answer its actions, copy first (plan KI-Gespräch, package 1); the provider stands in the details.
+    await expect(conversation.getByTestId("ai-copy")).toBeVisible();
   } finally {
     sql.close();
   }

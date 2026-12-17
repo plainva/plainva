@@ -941,11 +941,18 @@ html[data-theme-name="lcars"][data-tag-colors="on"] [data-tag-color] { backgroun
   color: var(--lcars-1);
 }
 
-/* AI conversation: the console draws blocks — square bubbles, a panel-colour
-   edge on the side each voice speaks from, the model line in caps. */
-[data-theme-name="lcars"] .pv-ai-msg { border-radius: 0; }
-[data-theme-name="lcars"] .pv-ai-msg--user { border-right: 4px solid var(--lcars-2); }
-[data-theme-name="lcars"] .pv-ai-msg--ai { border-left: 4px solid var(--lcars-1); }
+/* AI conversation as cards (plan KI-Gespräch, package 1): the console draws square blocks with a panel-colour edge on
+   the side each voice speaks from; a failure burns in the second panel colour; heads and model line in caps. */
+[data-theme-name="lcars"] .pv-ai-card { border: 0; border-radius: 0; }
+[data-theme-name="lcars"] .pv-ai-card--user { border-right: 4px solid var(--lcars-2); }
+[data-theme-name="lcars"] .pv-ai-card--answer { border-left: 4px solid var(--lcars-1); }
+[data-theme-name="lcars"] .pv-ai-card--error { border-left: 4px solid var(--lcars-2); }
+[data-theme-name="lcars"] .pv-ai-cardhead { text-transform: uppercase; letter-spacing: 0.06em; }
+[data-theme-name="lcars"] .pv-ai-ctxchip,
+[data-theme-name="lcars"] .pv-ai-codeblock,
+[data-theme-name="lcars"] .pv-ai-tableblock,
+[data-theme-name="lcars"] .pv-ai-stepsline { border-radius: 0; }
+[data-theme-name="lcars"] .pv-ai-tableblock th { background: var(--lcars-1); color: #000000; }
 [data-theme-name="lcars"] .pv-ai-marking {
   text-transform: uppercase;
   letter-spacing: 0.06em;
