@@ -1024,10 +1024,21 @@ export interface LiveRun {
   tools: { id: string; name: string; state: "running" | "done" | "failed" | "declined"; effect?: "applied" | "fallback" }[];
   steps: number;
   /**
-   * How many runs the conversation's record held when this run began: once it holds more, this run's own record is
-   * in it, and its card is the closed one (review ki-gespraech-p1-nachzug-2, N4).
+   * The user turn this run answers: a turn sent again (B7) has a run of it in the record already, and the card of
+   * that run is not this one's (review ki-gespraech-p1-nachzug-3, F1).
    */
-  runsBefore?: number;
+  userTurn?: number;
+  /**
+   * This run's own record is in the conversation on screen: set in the same step that puts it there, so its card is
+   * the closed one from that moment (review ki-gespraech-p1-nachzug-2, N4; nachzug-3, F3: a mark of this run, not a count).
+   */
+  stored?: true;
+  /**
+   * The run reads one note at a time (a stated window, and no answer there: a door, a thread reply, a routine): a read
+   * of several notes reads the first one only, and is shown as the read of one note before its answer says so (review
+   * ki-gespraech-p1-nachzug-3, F5).
+   */
+  oneAtATime?: true;
 }
 
 export type AiDress = "window" | "tab" | "dock" | "sheet" | "screen";
@@ -1433,6 +1444,17 @@ interface DetachedStart {
  * goes once more — no new turn, a second run of the same `userTurn`. `withoutImages`: "Leave out the image"; the turn
  * keeps its pictures, the request carries none of them.
  */
+/**
+ * A turn may go again only while it is the conversation's last, the user's own and no tool's answer: the run before it
+ * then wrote nothing, and the cards rest on that (`transcriptOf` ends such a run at its turn; review
+ * ki-gespraech-p1-nachzug-3, F2). Asked where a run of a turn that is not new is made, not only where it is offered.
+ */
+export function turnMayGoAgain(record: ConversationRecord, userTurn: number): boolean {
+  const turns = record.conversation.turns;
+  const turn = turns[turns.length - 1];
+  return Boolean(turn) && userTurn === turns.length - 1 && turn!.role === "user" && !turn!.parts.some((part) => part.type === "tool_result");
+}
+
 interface RetryStart {
   userTurn: number;
   withoutImages: boolean;
@@ -7259,8 +7281,7 @@ export class AiSession {
     if (!record) return null;
     const last = record.runs[record.runs.length - 1];
     const turn = record.conversation.turns[record.conversation.turns.length - 1];
-    if (!last || !turn || turn.role !== "user" || last.userTurn !== record.conversation.turns.length - 1 || last.stop !== "failed") return null;
-    if (turn.parts.some((part) => part.type === "tool_result")) return null;
+    if (!last || !turn || !turnMayGoAgain(record, last.userTurn) || last.stop !== "failed") return null;
     return { userTurn: last.userTurn, run: last, images: imagesOf(turn.parts).length };
   }
 
@@ -7789,6 +7810,8 @@ export class AiSession {
         if (this.vault !== vault || answer !== "send") return null;
       }
       if (this.vault !== vault || left() || this.state.active?.id !== record.id) return null;
+      // The one place a run of a turn that is not new is made: only while that turn is still the conversation's last.
+      if (!turnMayGoAgain(record, retry.userTurn)) return null;
       if (!manifest.local) this.scope = widenScope(this.scope, manifest);
       sending.sources = manifest.sources.map((source) => ({ path: source.path, ...(source.image ? { image: true } : {}) }));
       const pack: ContextPackage = {
@@ -8317,7 +8340,7 @@ export class AiSession {
     if (!input.background) {
       // An opening that comes back after this does not take the screen from the run (step 8).
       this.started++;
-      this.set({ active: record, ...drafts, notice: null, live: { conversationId: record.id, text: "", tools: [], steps: 0, runsBefore: record.runs.length } });
+      this.set({ active: record, ...drafts, notice: null, live: { conversationId: record.id, text: "", tools: [], steps: 0, userTurn, ...(this.modelLimits(provider, choice.model).window !== undefined && !input.answerAtWindow ? { oneAtATime: true as const } : {}) } });
     }
 
     const carriesVault = input.carriesVault;
@@ -8570,7 +8593,11 @@ export class AiSession {
     try {
       // On screen at once — unless its deletion was asked for —: a choice made while it is written goes onto the
       // conversation with this run in it.
-      if (!this.gone(record.id) && this.state.active?.id === record.id) this.set({ active: record });
+      // The run's mark goes with it, also where another conversation is on screen: opened again before the run lets
+      // go, the conversation shows this record, and the run's card is the closed one there too.
+      const live = this.state.live?.conversationId === record.id ? { live: { ...this.state.live, stored: true as const } } : {};
+      if (!this.gone(record.id) && this.state.active?.id === record.id) this.set({ active: record, ...live });
+      else if ("live" in live) this.set(live);
       try {
         // After any deletion asked for before: where that is done by then, nothing is written, and the ledger keeps the run.
         await this.write(vault, record);
