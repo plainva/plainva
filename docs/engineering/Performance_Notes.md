@@ -1145,7 +1145,9 @@ step at a time, each run at the edge of its heap (up to eleven runs a seed), and
 there and 8 MB (`searchedFrom`): replayed on the same traces, the same least heaps in 16 instead of
 41 minutes (Node 22) and 9 instead of 24 (Node 24). It is the search the app's side has: each side but
 `main` under its first seed is searched from where its edge is expected — the app's at `main`'s least
-(no excess expected), the plant's at that and its 8 MB — with the same steps (`leastNear`). Half the note, printed and never judged, is read
+(no excess expected), the plant's at that and its 8 MB — with the same steps (`leastNear`). Whether this
+moves what the plant shows, and how many readers are unchecked, is unproven until the proof runs on
+the head of the memory gate's fourth part give their numbers. Half the note, printed and never judged, is read
 only where a reader shows an excess at the threshold (`measuresHalf`). Together some 69 of 118
 minutes on Node 22, some 105 on the slowest runner seen (1.5 times), under two thirds of the group's
 time.
@@ -1284,7 +1286,7 @@ times the budget keeps every one at 1.14 or more:
 | journal lines `- 10:00 …` with a link and a tag | 30 972 | 12 688 | 2.44 |
 | a list under one item (an outline) | 37 742 | 15 324 | 2.46 |
 
-The other 45 forms are measured on their safe side alone: `main`'s readers read 1.13 times their
+The other 47 forms are measured on their safe side alone: `main`'s readers read 1.13 times their
 threshold at four times the budget under 512 MB. `perf:notes -- --check --shell desktop` reads them
 at 1.13 times their threshold in every check, on the point the calibration measured, whenever the
 performance workflow runs for a change to what the note's budget reads, and on its schedule

@@ -569,8 +569,21 @@ function mainSides(): Sides {
 }
 
 /** What the results say of the libraries (`FormResult.dependencies`): each side's micromark, and a fault (`dependencyFault`). */
-function dependenciesOf(sides: Sides): { app: string | null; main: string | null; fault: string | null } {
+export function dependenciesOf(sides: Sides): { app: string | null; main: string | null; fault: string | null } {
   return { app: sides.libraries?.app.micromark ?? null, main: sides.libraries?.main.micromark ?? null, fault: dependencyFault(sides) };
+}
+
+/**
+ * One reader of the comparison with `main` (`--check`): where the reference's own installation was demanded and the
+ * libraries say the dependencies would be compared with themselves (`dependencyFault`), nothing is measured and the
+ * fault goes into the reader's result, which the verdict holds as missing, never green; else `measure` runs once.
+ * Each of the two is a safeguard of its own (review of the memory gate's fourth part, round two, G1: either alone
+ * switched off passed every test before).
+ */
+export function readerOfComparison<T>(sides: Sides, measure: () => T): { measured: T | null; dependencies: ReturnType<typeof dependenciesOf> } {
+  const dependencies = dependenciesOf(sides);
+  if (dependencies.fault) return { measured: null, dependencies };
+  return { measured: measure(), dependencies };
 }
 
 /** The safe side's first runs, and the runs more where one of them fails (`safeRuns`). */
@@ -697,14 +710,14 @@ function check(args: string[]): boolean {
       for (const parse of shellParses) {
         // Where the reference's own installation was demanded and a side's libraries say the dependencies would be
         // compared with themselves, nothing is measured: the reader is missing in the verdict, never green.
-        const fault = dependencyFault(mainSides());
-        if (fault) {
-          results.push({ node, shell: name, form, parse, more: null, plantMore: null, probe, dependencies: dependenciesOf(mainSides()) });
-          more.push(`${parse} not compared (${fault})`);
+        // Each side under every seed, by the median (`SEEDS`, `measureFlags` and `jitterKb` in `heapSides.ts`).
+        const { measured, dependencies } = readerOfComparison(mainSides(), () => compareSides(compared(), file, name, parse, heapMb, FINE_STEP_MB, NOISE_MB, undefined, plant));
+        if (!measured) {
+          results.push({ node, shell: name, form, parse, more: null, plantMore: null, probe, dependencies });
+          more.push(`${parse} not compared (${dependencies.fault})`);
           continue;
         }
-        // Each side under every seed, by the median (`SEEDS`, `measureFlags` and `jitterKb` in `heapSides.ts`).
-        const sides = compareSides(compared(), file, name, parse, heapMb, FINE_STEP_MB, NOISE_MB, undefined, plant);
+        const sides = measured;
         lap(`${parse} it`);
         // At half the note only where it tells something (`measuresHalf`).
         const atHalf = measuresHalf(sides.more, doubleFile !== null) ? compareSides(compared(), halfFile, name, parse, heapMb, FINE_STEP_MB, NOISE_MB) : null;
@@ -714,7 +727,7 @@ function check(args: string[]): boolean {
         const seeds = (c: typeof sides) => `app ${c.app.join(",")}, main ${c.main.join(",")}`;
         needs.push(`${parse} ${sides.appMedian}/${sides.mainMedian} (more ${sides.more}), at half ${atHalf ? `${atHalf.appMedian}/${atHalf.mainMedian} (more ${atHalf.more})` : `not measured (no excess at it)`}` + (atDouble && atHalf ? `, at double ${atDouble.appMedian}/${atDouble.mainMedian} (more ${atDouble.more}) [half ${seeds(atHalf)}; it ${seeds(sides)}; double ${seeds(atDouble)}]` : ""));
         if (sides.plant) needs.push(`${parse} plant ${sides.plant.appMedian}/${sides.plant.mainMedian} (more ${sides.plant.more}${sides.plant.noMore ? ", NOT SEEN: unchecked" : ""}) [plant ${sides.plant.app.join(",")}]`);
-        results.push({ node, shell: name, form, parse, more: sides.more, plantMore: sides.plant ? sides.plant.more : null, plantApp: sides.plant?.appMedian, plantMain: sides.plant?.mainMedian, probe, app: sides.appMedian, main: sides.mainMedian, dependencies: dependenciesOf(mainSides()) });
+        results.push({ node, shell: name, form, parse, more: sides.more, plantMore: sides.plant ? sides.plant.more : null, plantApp: sides.plant?.appMedian, plantMain: sides.plant?.mainMedian, probe, app: sides.appMedian, main: sides.mainMedian, dependencies });
         if (!sides.noMore) more.push(`${parse} needs ${sides.appMedian} MB, main ${sides.mainMedian} and ${NOISE_MB} (app ${sides.app.join(",")}, main ${sides.main.join(",")}; at half more ${atHalf?.more})`);
       }
     }

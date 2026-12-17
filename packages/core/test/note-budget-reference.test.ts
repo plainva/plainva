@@ -80,6 +80,8 @@ describe("the note budget check's reference", () => {
     const workflow = readFileSync(new URL("../../../.github/workflows/perf.yml", import.meta.url), "utf8");
     expect(workflow).toContain(`notice="$(sed -n 's/^notice=//p' "$GITHUB_OUTPUT" | tail -1)"`);
     expect(workflow).not.toMatch(/::notice title=Note budget check::not compared/);
+    // Where no budget input changed, the check does not run at all: no notice that its absolute checks run.
+    expect(workflow).toContain(`if [ -n "$notice" ] && [ "\${{ steps.inputs.outputs.changed }}" != "false" ]; then`);
   });
 
   const repository = (commits: string[], tags: string[] = [], differing: string[] = ["packages/core/src/parse/x.ts"]) => ({

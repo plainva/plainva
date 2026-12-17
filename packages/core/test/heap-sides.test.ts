@@ -369,7 +369,8 @@ describe("where each side takes its libraries from (`librariesOf`, `dependencyFa
     expect(dependencyFault(sides(false, ["/a/unified"], ["/a/unified"]), false)).toBeNull();
     expect(dependencyFault(sides(true, ["/a/unified"], ["/b/unified"]), true)).toBeNull();
     expect(dependencyFault(sides(false, ["/a/unified"], ["/b/unified"]), true)).toMatch(/bundled without it/);
-    expect(dependencyFault(sides(true, ["/a/unified"], []), true)).toMatch(/took no library/);
+    expect(dependencyFault(sides(true, ["/a/unified"], []), true)).toMatch(/main's side took no library/);
+    expect(dependencyFault(sides(true, [], ["/b/unified"]), true)).toMatch(/the app's side took no library/);
     expect(dependencyFault(sides(true, ["/a/unified", "/a/micromark"], ["/b/micromark", "/a/unified"]), true)).toMatch(/took 1 libraries from where the app's side took them \(unified\)/);
   });
 
@@ -421,6 +422,30 @@ describe("where each side takes its libraries from (`librariesOf`, `dependencyFa
       if (dir) rmSync(dir, { recursive: true, force: true });
     }
   }, 120_000);
+
+  it("measures nothing at a reader whose dependencies would be compared with themselves, and carries the fault into its result", async () => {
+    expect.hasAssertions();
+    const { readerOfComparison } = await import("../scripts/perf/note-budget.ts");
+    const sides = (main: string[]) => ({ bundles: { app: "", main: "" }, dir: "", ownDependencies: true, libraries: { app: { roots: ["/a/unified", "/a/micromark"], micromark: "micromark@4.0.3 patch cde8a954bf50" }, main: { roots: main, micromark: "micromark@4.0.3 patch a097f09e4148" } } });
+    const before = process.env.PLAINVA_MAIN_OWN_DEPS;
+    process.env.PLAINVA_MAIN_OWN_DEPS = "1";
+    try {
+      // Each safeguard alone (review of the memory gate's fourth part, round two, G1): the reader is not measured, and
+      // its result carries the fault — either switched off passed every test before.
+      let measures = 0;
+      const faulty = readerOfComparison(sides(["/b/micromark", "/a/unified"]), () => ++measures);
+      expect(measures).toBe(0);
+      expect(faulty.measured).toBeNull();
+      expect(faulty.dependencies).toEqual({ app: "micromark@4.0.3 patch cde8a954bf50", main: "micromark@4.0.3 patch a097f09e4148", fault: expect.stringMatching(/took 1 libraries from where the app's side took them \(unified\)/) });
+      // A comparison: measured once, the fault null, each side's micromark carried.
+      const compared = readerOfComparison(sides(["/b/micromark", "/b/unified"]), () => ++measures);
+      expect([measures, compared.measured]).toEqual([1, 1]);
+      expect(compared.dependencies).toEqual({ app: "micromark@4.0.3 patch cde8a954bf50", main: "micromark@4.0.3 patch a097f09e4148", fault: null });
+    } finally {
+      if (before === undefined) delete process.env.PLAINVA_MAIN_OWN_DEPS;
+      else process.env.PLAINVA_MAIN_OWN_DEPS = before;
+    }
+  });
 
   it("holds a reader whose dependencies were not compared as missing in the verdict, never green, and fails a probe", () => {
     expect.hasAssertions();

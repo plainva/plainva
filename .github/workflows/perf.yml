@@ -400,7 +400,7 @@ jobs:
           node packages/core/scripts/perf/note-budget-inputs.mjs --reference | tee -a "$GITHUB_OUTPUT"
           # The notice (`noticeOf`): why it does not compare, and on a branch that the phone runs on Node 22 only.
           notice="$(sed -n 's/^notice=//p' "$GITHUB_OUTPUT" | tail -1)"
-          if [ -n "$notice" ]; then echo "::notice title=Note budget check::${notice}"; fi
+          if [ -n "$notice" ] && [ "${{ steps.inputs.outputs.changed }}" != "false" ]; then echo "::notice title=Note budget check::${notice}"; fi
 
   notes:
     name: Note budget search (${{ matrix.shell }})

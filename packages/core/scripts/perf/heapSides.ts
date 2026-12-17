@@ -219,6 +219,7 @@ export function dependencyFault(sides: Sides, demanded = process.env.PLAINVA_MAI
   if (!sides.ownDependencies) return "the reference's own installation was demanded, main's side was bundled without it";
   const libraries = sides.libraries;
   if (!libraries || libraries.main.roots.length === 0) return "main's side took no library: where its libraries came from is not known";
+  if (libraries.app.roots.length === 0) return "the app's side took no library: where its libraries came from is not known";
   const app = new Set(libraries.app.roots);
   const shared = libraries.main.roots.filter((root) => app.has(root));
   if (shared.length) return `main's side took ${shared.length} libraries from where the app's side took them (${shared.slice(0, 3).map((root) => path.basename(root)).join(", ")}${shared.length > 3 ? ", …" : ""}): the dependencies compared with themselves`;
