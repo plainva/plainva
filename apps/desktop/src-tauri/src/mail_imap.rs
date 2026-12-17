@@ -296,17 +296,9 @@ impl rustls::client::danger::ServerCertVerifier for AcceptLoopbackCert {
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
         Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
     }
-    // rustls 0.23.48 deprecates the ring provider because ring has no
-    // post-quantum key exchange. That concerns key exchange, not the signature
-    // schemes asked for here, and ring stays the one provider this crate
-    // builds (Cargo.toml: `features = ["ring", ...]`, no C toolchain for
-    // aws-lc). Moving to a provider with post-quantum key exchange is a
-    // decision of its own; until then the call is kept, on purpose.
-    #[expect(deprecated, reason = "ring is the crate's chosen rustls provider; see the comment above")]
+    // The schemes of the transports' own provider (`tls_provider`).
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
-            .signature_verification_algorithms
-            .supported_schemes()
+        tls_provider().signature_verification_algorithms.supported_schemes()
     }
 }
 
@@ -314,8 +306,11 @@ impl rustls::client::danger::ServerCertVerifier for AcceptLoopbackCert {
 /// verifier for loopback (Proton Bridge and other local relays present a
 /// self-signed cert that a network attacker could never substitute).
 pub(crate) fn tls_config_for(host: &str) -> rustls::ClientConfig {
+    let builder = rustls::ClientConfig::builder_with_provider(tls_provider())
+        .with_safe_default_protocol_versions()
+        .expect("ring supports rustls' default protocol versions");
     if is_loopback_host(host) {
-        rustls::ClientConfig::builder()
+        builder
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(AcceptLoopbackCert))
             .with_no_client_auth()
@@ -323,10 +318,25 @@ pub(crate) fn tls_config_for(host: &str) -> rustls::ClientConfig {
         let roots = rustls::RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
-        rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth()
+        builder.with_root_certificates(roots).with_no_client_auth()
     }
+}
+
+/// The crypto provider of the mail transports, named instead of taken from the
+/// process default: rustls 0.23.49 deprecates `ClientConfig::builder()`, which
+/// resolved the process default and, with no default installed, installed the
+/// one provider built from the crate features: ring. This is that provider, so
+/// the configs are the ones `builder()` made (same suites, key exchange groups
+/// and protocol versions).
+///
+/// rustls 0.23.48 deprecates the ring provider because ring has no
+/// post-quantum key exchange. ring stays the one provider this crate builds
+/// (Cargo.toml: `features = ["ring", ...]`, no C toolchain for aws-lc).
+/// Moving to a provider with post-quantum key exchange is a decision of its
+/// own; until then the call is kept, on purpose.
+#[expect(deprecated, reason = "ring is the crate's chosen rustls provider; see the comment above")]
+fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 /// Wraps a connected TCP socket in a rustls stream. For a loopback IP (Proton
@@ -1658,6 +1668,108 @@ mod tests {
         // both construct without panicking.
         let _loopback = tls_config_for("127.0.0.1");
         let _real = tls_config_for("imap.fastmail.com");
+    }
+
+    /// A self-signed certificate for `imap.example.test` and `127.0.0.1`
+    /// (tests/fixtures/tls/README.md): no root in webpki-roots vouches for it.
+    fn self_signed_server(versions: &[&'static rustls::SupportedProtocolVersion]) -> Arc<rustls::ServerConfig> {
+        let cert = rustls::pki_types::CertificateDer::from(
+            include_bytes!("../tests/fixtures/tls/self-signed-cert.der").to_vec(),
+        );
+        let key = rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(
+            include_bytes!("../tests/fixtures/tls/self-signed-key.pk8.der").to_vec(),
+        ));
+        Arc::new(
+            rustls::ServerConfig::builder_with_provider(tls_provider())
+                .with_protocol_versions(versions)
+                .expect("versions")
+                .with_no_client_auth()
+                .with_single_cert(vec![cert], key)
+                .expect("server cert"),
+        )
+    }
+
+    /// Runs a whole handshake in memory between `tls_config_for(host)` and the
+    /// self-signed server offering `versions`; returns the negotiated version or
+    /// the first error of either side.
+    fn handshake_with(
+        host: &str,
+        versions: &[&'static rustls::SupportedProtocolVersion],
+    ) -> Result<rustls::ProtocolVersion, rustls::Error> {
+        let name = rustls::pki_types::ServerName::try_from(host.to_string()).expect("server name");
+        let mut client = rustls::ClientConnection::new(Arc::new(tls_config_for(host)), name)?;
+        let mut server = rustls::ServerConnection::new(self_signed_server(versions)).expect("server");
+        for _ in 0..10 {
+            let mut wire = Vec::new();
+            while client.wants_write() {
+                client.write_tls(&mut wire).expect("client writes");
+            }
+            let mut rd = &wire[..];
+            while !rd.is_empty() {
+                server.read_tls(&mut rd).expect("server reads");
+            }
+            if let Err(e) = server.process_new_packets() {
+                // The server's alert, if any, still goes back to the client.
+                let mut alert = Vec::new();
+                while server.wants_write() {
+                    server.write_tls(&mut alert).expect("server writes");
+                }
+                return Err(e);
+            }
+            let mut wire = Vec::new();
+            while server.wants_write() {
+                server.write_tls(&mut wire).expect("server writes");
+            }
+            let mut rd = &wire[..];
+            while !rd.is_empty() {
+                client.read_tls(&mut rd).expect("client reads");
+            }
+            client.process_new_packets()?;
+            if !client.is_handshaking() && !server.is_handshaking() {
+                return Ok(client.protocol_version().expect("negotiated"));
+            }
+        }
+        panic!("handshake did not finish");
+    }
+
+    #[test]
+    fn loopback_config_accepts_a_self_signed_certificate() {
+        // Proton Bridge and other local relays present such a certificate.
+        assert_eq!(handshake_with("127.0.0.1", rustls::DEFAULT_VERSIONS), Ok(rustls::ProtocolVersion::TLSv1_3));
+        // TLS 1.2 stays offered (the crate's `tls12` feature), as before.
+        assert_eq!(handshake_with("127.0.0.1", &[&rustls::version::TLS12]), Ok(rustls::ProtocolVersion::TLSv1_2));
+    }
+
+    #[test]
+    fn real_host_config_verifies_the_chain_and_refuses_a_self_signed_certificate() {
+        let refused = handshake_with("imap.example.test", rustls::DEFAULT_VERSIONS);
+        assert!(
+            matches!(
+                refused,
+                Err(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer))
+            ),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn transports_use_ring_with_its_default_suites_and_groups() {
+        // What `ClientConfig::builder()` resolved to before rustls 0.23.49
+        // deprecated it: ring (the only provider built) with its default
+        // suites and key exchange groups. The versions are asserted by the
+        // loopback handshakes above.
+        #[expect(deprecated, reason = "the provider tls_provider() names")]
+        let ring = rustls::crypto::ring::default_provider();
+        let names = |p: &rustls::crypto::CryptoProvider| {
+            (
+                p.cipher_suites.iter().map(|s| s.suite()).collect::<Vec<_>>(),
+                p.kx_groups.iter().map(|g| g.name()).collect::<Vec<_>>(),
+            )
+        };
+        for host in ["127.0.0.1", "imap.example.test"] {
+            let config = tls_config_for(host);
+            assert_eq!(names(config.crypto_provider()), names(&ring), "{host}");
+        }
     }
 
     const SAMPLE: &[u8] = b"From: Anna Beispiel <anna@example.org>\r\nTo: marco@example.org\r\nSubject: =?utf-8?q?Gr=C3=BC=C3=9Fe?=\r\nDate: Mon, 20 Jul 2026 10:00:00 +0200\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHallo Welt\r\n--B\r\nContent-Type: application/pdf; name=doc.pdf\r\nContent-Disposition: attachment; filename=doc.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0=\r\n--B--\r\n";
