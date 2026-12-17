@@ -40,6 +40,12 @@ export interface JournalDay {
    * then shows nothing rather than an empty row of marks.
    */
   mood?: number | null;
+  /**
+   * The note is over its budget and the journal could not read its section for certain (`parseJournal` → `unread`,
+   * finding journal-eintrag-sehr-gross, 2026-12-15): `entries` is empty, and the views say why instead of leaving
+   * the day out — what is written there stays out of sight otherwise.
+   */
+  unread?: true;
 }
 
 export interface JournalFilter {
@@ -85,9 +91,12 @@ export function entryMatches(entry: JournalEntry, filter: JournalFilter): boolea
 
 /** One day from the text of its note; `null` when it has no entry (that passes the filter). */
 export function journalDayOf(candidate: JournalCandidate, raw: string, heading: string, filter: JournalFilter = NO_JOURNAL_FILTER, moodKey = ""): JournalDay | null {
-  const entries = parseJournal(raw, { heading }).entries.filter((entry) => entryMatches(entry, filter));
-  if (!entries.length) return null;
+  const journal = parseJournal(raw, { heading });
+  const entries = journal.entries.filter((entry) => entryMatches(entry, filter));
+  // An unread day may hold what the filter looks for: it stays, and says why it shows nothing.
+  if (!entries.length && !journal.unread) return null;
   const day: JournalDay = { key: candidate.key, date: candidate.date, path: candidate.path, entries };
+  if (journal.unread) day.unread = true;
   // The note has been read already; the mood is one lookup in what is here.
   if (moodKey.trim()) {
     const value = readFrontmatterPath(raw, [moodKey.trim()]);

@@ -1,6 +1,6 @@
 # Notes & Markdown
 
-Last updated: 2026-12-08
+Last updated: 2026-12-15
 
 Every note in Plainva is an ordinary Markdown file (`.md`). This page explains how to write comfortably and what actually ends up in the file — because that is exactly what makes your notes portable: any text editor, Obsidian, or a git diff can read them.
 
@@ -265,3 +265,7 @@ All that is missing in these parts is the formatting: tables, lists, links and e
 Some parts Plainva does not read even piece by piece; then it says **Part of this note is shown as text, and its links are not read.** above the note. That happens with a single paragraph too large even for that (from about a quarter of a megabyte without a blank line, in a quote as well; in a quote whose depth changes from line to line, from about 100 kilobytes; on a computer these limits are at least one and a half times as high), and with a block that cannot be split at the items of a list, such as a long list under one single item, and with the rest of the note behind a single line of more than about 50 megabytes (on a computer, about 200). Rarely, Plainva cannot tell for certain how a note is built; then everything below its properties is such a part. The links of such a part are then missing from backlinks and the graph, and renaming a note leaves them as they are; if such a part names the renamed note, Plainva says that references to the old name may remain. Search still finds it, and its tasks are found; its tags Plainva does not find in every such part, so that no wrong one is added. **Go to that part** takes you there. Split the note into smaller ones, and it is read again — a long paragraph also once you split it with blank lines, a long quote once you split it into several quotes (with a wholly empty line, without `>`), a long list under one item also once you move its items up a level.
 
 While you write in such a note, a part shown as text stays text until the note has become clearly smaller: a single character does not make it jump back and forth between text and formatting.
+
+Reading a very large note for the first time can take longer than before, for example when many headings and tasks follow each other without blank lines, or with a long quote without blank lines, which Plainva reads as text.
+
+**Measure memory** under **About & diagnostics** finds out how large a note your device can read: Plainva reads generated notes of growing size and remembers the largest the device could read. The result goes into the diagnostics export, without the content of any note; measuring takes up to a minute. If the device ends the app while measuring, Plainva shows afterwards at which size it ended.

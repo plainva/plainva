@@ -1,6 +1,6 @@
 # Notatki i Markdown
 
-Stan na: 2026-12-08
+Stan na: 2026-12-15
 
 Każda notatka w Plainva to zwykły plik Markdown (`.md`). Ta strona wyjaśnia, jak wygodnie pisać i co dokładnie trafia do pliku — bo właśnie to sprawia, że notatki są przenośne: może je odczytać dowolny edytor tekstu, Obsidian czy diff w Git.
 
@@ -265,3 +265,7 @@ W tych częściach brakuje tylko formatowania: tabele, listy, linki i wyróżnie
 Niektórych części Plainva nie odczytuje nawet po kawałku; wtedy nad notatką pojawia się **Część tej notatki jest pokazywana jako tekst, a jej linki nie są odczytywane.** Dzieje się tak przy pojedynczym akapicie zbyt dużym nawet na to (od około ćwierć megabajta bez pustego wiersza, także w cytacie; w cytacie, którego głębokość zmienia się z wiersza na wiersz, już od około 100 kilobajtów; na komputerze te progi są co najmniej półtora raza wyższe) oraz przy bloku, którego nie da się podzielić na punkty listy, np. długiej liście pod jednym punktem, a także przy reszcie notatki za pojedynczym wierszem większym niż około 50 megabajtów (na komputerze około 200). Rzadko Plainva nie potrafi z pewnością ustalić budowy notatki; wtedy wszystko poniżej jej właściwości jest taką częścią. Linków takiej części brakuje wtedy w linkach zwrotnych i w grafie, a zmiana nazwy notatki pozostawia je bez zmian; jeśli taka część wymienia przemianowaną notatkę, Plainva informuje, że odwołania do starej nazwy mogą pozostać. Wyszukiwanie i tak ją znajduje, a jej zadania są odnajdywane; jej tagów Plainva nie znajduje w każdej takiej części, aby nie doszedł żaden błędny. **Przejdź tam** przenosi do tej części. Podziel notatkę na mniejsze, a zostanie znów odczytana – długi akapit także wtedy, gdy podzielisz go pustymi wierszami, długi cytat, gdy podzielisz go na kilka cytatów (całkiem pustym wierszem, bez `>`), a długą listę pod jednym punktem także wtedy, gdy przesuniesz jej punkty o poziom wyżej.
 
 Gdy piszesz w takiej notatce, część pokazywana jako tekst pozostaje tekstem, dopóki notatka nie stanie się wyraźnie mniejsza: pojedynczy znak nie przełącza jej tam i z powrotem między tekstem a formatowaniem.
+
+Pierwsze wczytanie bardzo dużej notatki może trwać dłużej niż dotąd, na przykład gdy wiele nagłówków i zadań następuje po sobie bez pustej linii albo przy długim cytacie bez pustej linii, który Plainva czyta jako tekst.
+
+**Zmierz pamięć** w **Informacje i diagnostyka** sprawdza, jak duże notatki może odczytać Twoje urządzenie: Plainva czyta wygenerowane notatki o rosnącym rozmiarze i zapamiętuje największą, jaką urządzenie zdołało odczytać. Wynik trafia do eksportu diagnostyki, bez treści żadnej notatki; pomiar trwa do minuty. Jeśli urządzenie zakończy aplikację podczas pomiaru, Plainva pokaże potem, przy jakim rozmiarze się zakończyła.

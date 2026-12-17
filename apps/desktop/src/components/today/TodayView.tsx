@@ -64,6 +64,7 @@ import {
   journalEditDirty,
   useJournalActions,
   useJournalDay,
+  JournalUnreadNotice,
   useJournalDayKey,
   useTodayKey,
   useWeekStartDay,
@@ -162,7 +163,7 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
   );
   const readTextFile = useCallback((path: string) => (vaultAdapter ? vaultAdapter.readTextFile(path) : Promise.reject(new Error("no vault"))), [vaultAdapter]);
   const journal = useJournalDay({ vaultKey: data.daily && vaultPath ? vaultPath : "", dayKey, settings: journalSettings, readTextFile, version: fileTreeVersion });
-  const day: JournalDay = useMemo(() => ({ key: dayKey, date: journal.date, path: journal.path, entries: journal.entries }), [dayKey, journal.date, journal.path, journal.entries]);
+  const day: JournalDay = useMemo(() => ({ key: dayKey, date: journal.date, path: journal.path, entries: journal.entries, ...(journal.unread ? { unread: true as const } : {}) }), [dayKey, journal.date, journal.path, journal.entries, journal.unread]);
 
   // The day as one stream (plan "Heute als Tagesstrom", mockup D): appointments, tasks at a time and journal entries in
   // the order they happen; what has no time stands beside it. The moment it is split at moves only when a line changes
@@ -613,6 +614,7 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
       <div className="pv-today-scroll">
         <div className="pv-today-body" ref={bodyRef}>
           <section className="pv-today-stream" data-testid="today-stream" aria-label={t("today.dayStream")} data-tasks={streamTasks}>
+            {journal.unread && <JournalUnreadNotice onOpen={() => onOpenDaily(dateOfDayKey(dayKey))} testId="today-journal-unread" />}
             <DayStreamList
               stream={stream}
               timeOf={timeOf}
