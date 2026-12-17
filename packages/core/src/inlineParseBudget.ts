@@ -1009,6 +1009,16 @@ function noteBlocksOf(text: string, lines: readonly ScanLine[], reading: Markdow
 }
 const blocksRead: Array<{ text: string; key: string; blocks: NoteBlocks }> = [];
 
+/**
+ * The parser's blocks of `text` (`readNoteBlocks`), read as the note's budget reads them, and where its lines begin:
+ * for a reader that must know the blocks of a note however large it is — the journal (`readNoteOutline`). The block
+ * stage reads in windows, so what it holds stays within its bound; it makes no tree and reads nothing inline.
+ */
+export function noteBlocksWithLines(text: string, reading: MarkdownReading = NOTE_READING): { blocks: NoteBlocks; lineStarts: number[] } {
+  const lines = splitLines(text);
+  return { blocks: noteBlocksOf(text, lines, reading), lineStarts: lines.map((line) => line.from) };
+}
+
 /** Forgets the blocks read (`noteBlocksOf`): for a measure of the scan that reads them anew (`scripts/perf/note-budget.ts`). */
 export function forgetNoteBlocks(): void {
   blocksRead.length = 0;

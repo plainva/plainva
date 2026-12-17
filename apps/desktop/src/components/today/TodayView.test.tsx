@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { PimEventRow, TaskRecord } from "@plainva/core";
+import { NOTE_BUDGET, setNoteBudget } from "@plainva/core";
 import { pendingEventWrites, setDayBoundary, setPlaceProvider, setPlaceStampEnabled } from "@plainva/ui";
 
 /**
@@ -540,8 +541,12 @@ describe("the capture line while a write is on its way (review of the day stream
   });
 
   describe("a write that fails after the line is gone is never lost (follow-up review 3, FA)", () => {
-    const claim = async () => (await import("../../services/capturesOnTheWay")).claimOnTheWay("/vaults/one", false).map((e) => `${e.text}${e.task ? " (task)" : ""}`);
-    afterEach(() => localStorage.removeItem("plainva:captures-on-the-way"));
+    const claim = async () => (await (await import("../../services/capturesOnTheWay")).capturesOnTheWay().claimOnTheWay("/vaults/one", false)).map((e) => `${e.text}${e.task ? " (task)" : ""}`);
+    /** The texts kept outside the line for a vault, one key per entry. */
+    const kept = (vault: string) => Object.keys(localStorage)
+      .filter((k) => k.startsWith(`plainva-captures-on-the-way-${encodeURIComponent(vault)}:`))
+      .map((k) => (JSON.parse(localStorage.getItem(k)!) as { text: string }).text);
+    afterEach(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("plainva-captures-on-the-way-")) localStorage.removeItem(k); });
 
     it("Today's tab closed: the text comes back to the window of its vault", async () => {
       fullDay();
@@ -583,6 +588,30 @@ describe("the capture line while a write is on its way (review of the day stream
       expect(await claim()).toEqual(["Beim Beenden (task)"]);
     });
 
+    it("the window's storage refuses the copy at Enter (quota): the entry is still written (second review of nachzug-5a, S2)", async () => {
+      fullDay();
+      const { host } = await mount();
+      const input = all(host, "today-capture-input")[0] as HTMLTextAreaElement;
+      await act(async () => { input.focus(); });
+      const real = Storage.prototype.setItem;
+      const refuse = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+        if (k.startsWith("plainva-captures-on-the-way-")) throw new DOMException("full", "QuotaExceededError");
+        return real.call(this, k, v);
+      });
+      try {
+        const release = gate();
+        await type(input, "Bei voller Ablage");
+        await enter(input);
+        expect(kept("/vaults/one")).toEqual([]);
+        await release();
+        await settle();
+      } finally {
+        refuse.mockRestore();
+      }
+      expect(state.captured.map((c) => c.text)).toEqual(["Bei voller Ablage"]);
+      expect(input.value).toBe("");
+    });
+
     it("with the line still there the text goes back into its field, and nothing is kept outside it; a written one neither", async () => {
       fullDay();
       const { host } = await mount();
@@ -591,10 +620,10 @@ describe("the capture line while a write is on its way (review of the day stream
       let release = gate();
       await type(input, "Geschrieben");
       await enter(input);
-      expect(localStorage.getItem("plainva:captures-on-the-way")).toContain("Geschrieben");
+      expect(kept("/vaults/one")).toEqual(["Geschrieben"]);
       await release();
       await settle();
-      expect(localStorage.getItem("plainva:captures-on-the-way")).toBeNull();
+      expect(kept("/vaults/one")).toEqual([]);
       release = gate();
       state.captureFails = true;
       await type(input, "Zurück ins Feld");
@@ -602,7 +631,7 @@ describe("the capture line while a write is on its way (review of the day stream
       await release();
       await settle();
       expect(input.value).toBe("Zurück ins Feld");
-      expect(localStorage.getItem("plainva:captures-on-the-way")).toBeNull();
+      expect(kept("/vaults/one")).toEqual([]);
     });
   });
 
@@ -1203,5 +1232,39 @@ describe("another vault in the same window", () => {
     expect(all(host, "today-task-row")).toHaveLength(0);
     expect(all(host, "today-edited")).toHaveLength(0);
     expect(handlers.onOpenPath).not.toHaveBeenCalled();
+  });
+});
+
+describe("a daily note whose journal could not be read for certain (finding journal-eintrag-sehr-gross, 2026-12-15)", () => {
+  const PAD = "\n\n" + "A sentence with a few words, as one writes it.\n\n".repeat(200);
+  // Over the budget the block stage cannot tell whether `[Journal]` is a link: its definition stands in a later paragraph
+  // of a list's item, whose container its line does not tell (a named limit of the block stage).
+  const UNREAD = "- a\n\n  [journal]:\n  /x\n\n## [Journal]\n\n- 09:00 Called the workshop\n" + PAD;
+  afterEach(() => setNoteBudget(NOTE_BUDGET));
+
+  it("says why the day shows no entry, above the stream, and opens the daily note from there", async () => {
+    expect.hasAssertions();
+    state.events = [];
+    state.tasks = [];
+    state.edited = [];
+    state.files = new Map([["Journal/2026-11-11.md", UNREAD]]);
+    setNoteBudget(1);
+    const { host, handlers } = await mount();
+    const notice = all(host, "today-journal-unread");
+    expect(notice.map((el) => text(el.querySelector(".pv-banner-msg")))).toEqual(["The journal of this very large daily note cannot be read for certain here. Open the note in the editor."]);
+    expect(all(host, "journal-entry")).toHaveLength(0);
+    await click(all(host, "today-journal-unread-open")[0]!);
+    expect(handlers.onOpenDaily).toHaveBeenCalledWith(new Date(2026, 10, 11));
+  });
+
+  it("says nothing of the kind where the journal is read", async () => {
+    expect.hasAssertions();
+    state.events = [];
+    state.tasks = [];
+    state.edited = [];
+    state.files = new Map([["Journal/2026-11-11.md", UNREAD]]);
+    const { host } = await mount();
+    expect(all(host, "today-journal-unread")).toHaveLength(0);
+    expect(all(host, "journal-entry").map(text)).toEqual(["09:00Called the workshop"]);
   });
 });
