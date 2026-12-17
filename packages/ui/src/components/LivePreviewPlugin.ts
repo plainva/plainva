@@ -3,8 +3,9 @@ import { Decoration, ViewPlugin, EditorView, ViewUpdate, DecorationSet, WidgetTy
 import { Range, StateField, EditorState, Extension, EditorSelection, Facet, type Text } from "@codemirror/state";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { parseCalloutMarker, calloutColorKey, calloutColor, calloutIconPath, calloutLineClass } from "./callouts";
-import { parseMarkdownTable, serializeTableInPlace, setCell, type TableModel, type TableAlign } from "./tableModel";
+import { setCell, tableSourceLines, type TableModel, type TableAlign } from "./tableModel";
 import { findCellLines } from "./tableCellCarry";
+import { tableContainersAt, tableInRange } from "./tableContainers";
 import { editTextToTableCell, fitFieldHeight, tableCellToEditText } from "../lib/growingField";
 import { renderInlineMarkdown, type InlineLinkHandlers } from "../lib/inlineMarkdown";
 import { formatRelativeDate, DATE_TOKEN_RE } from "../services/dynamicDate";
@@ -398,7 +399,7 @@ function alignToCss(a: TableAlign): "left" | "center" | "right" | "start" {
 // keeps rendering (a caret inside the range would flip it back to raw markdown).
 function replaceTableRange(view: EditorView, from: number, to: number, model: TableModel) {
   const safeTo = Math.min(to, view.state.doc.length);
-  view.dispatch({ changes: { from, to: safeTo, insert: serializeTableInPlace(view.state.sliceDoc(from, safeTo), model) }, userEvent: "input" });
+  view.dispatch({ changes: { from, to: safeTo, insert: tableInRange(view.state, from, safeTo).write(model) }, userEvent: "input" });
 }
 
 // Renders a GFM table as a real <table>. Clicking a cell opens a native field
@@ -523,7 +524,9 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
     }
     const lines = findCellLines(before.toJSON(), state.doc.toJSON(), at);
     const table = lines ? tableStartingAt(state, state.doc.line(lines.table + 1).from) : null;
-    const model = table ? parseMarkdownTable(state.sliceDoc(table.from, table.to)) : null;
+    // Read as the widget and the writer read it, its container included
+    // (strand tabelle-im-container): a quote's `>` is never a cell.
+    const model = table ? tableInRange(state, table.from, table.to).model : null;
     const row = lines ? lines.row - lines.table - 2 : -1;
     const current = model && lines ? (kind === "header" ? model.headers[colIndex] : model.rows[row]?.[colIndex]) : undefined;
     if (!table || !model || current === undefined) {
@@ -953,6 +956,12 @@ function tableAt(state: EditorState, node: { from: number; to: number }): BlockE
   // row (one containing a pipe) so the caret being on that following line
   // doesn't mark the table active (which would flip it to raw markdown).
   while (endLine > startLine + 1 && !state.doc.line(endLine).text.includes("|")) endLine--;
+  // The table ends where Markdown ends it (`tableSourceLines`): lezer also
+  // counts a lazy line or a row indented four or more, which the reading view
+  // shows as text below the table (strand tabelle-im-container).
+  const first = state.doc.line(startLine).from;
+  const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first));
+  if (lines) endLine = Math.min(endLine, startLine + lines.length - 1);
   return { from: state.doc.line(startLine).from, to: state.doc.line(endLine).to, info: {} };
 }
 
@@ -979,7 +988,7 @@ const tableKind: BlockKind<TableInfo, { reveal: boolean }> = {
     // The caret on one of its lines shows the table's source.
     if (ctx.reveal && selectionTouches(state.selection, block.from, block.to)) return null;
     // The text of a found table does not change while it is kept, so neither does its model.
-    if (block.info.model === undefined) block.info.model = parseMarkdownTable(state.sliceDoc(block.from, block.to));
+    if (block.info.model === undefined) block.info.model = tableInRange(state, block.from, block.to).model;
     const model = block.info.model;
     if (!model) return null;
     const startLine = state.doc.lineAt(block.from).number;
