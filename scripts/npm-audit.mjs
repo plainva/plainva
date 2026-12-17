@@ -1,0 +1,598 @@
+#!/usr/bin/env node
+/**
+ * npm security audit against the registry's bulk advisory endpoint
+ * (`-/npm/v1/security/advisories/bulk`), without pnpm's own `pnpm audit`.
+ *
+ * Why: pnpm 10 asks the legacy endpoint `-/npm/v1/security/audits`, which npm
+ * is retiring (every answer carries "This endpoint is being retired"; it
+ * answered HTTP 410 from April to July 2026). A CI step that holds on it turns
+ * red on every branch the day it goes, with no finding behind it. The bulk
+ * endpoint is the one npm documents.
+ *
+ * What it reads: `pnpm-lock.yaml` (format 9.0 only; anything else means the
+ * audit did not run). The shipped set is every importer's `dependencies` and
+ * `optionalDependencies` and everything they pull in; `--all` adds
+ * `devDependencies`. Each workspace package is an importer of its own, so its
+ * dependencies count even when another package links it only as a dev
+ * dependency (as `pnpm audit --prod` counts them).
+ *
+ * Verdicts (exit codes):
+ *   0  nothing at or above the level (default: high)
+ *   1  findings at or above the level
+ *   2  the audit did not run (registry unreachable or answering 4xx/5xx/non-JSON
+ *      after retries, lockfile not understood, exceptions malformed, or a
+ *      second, silent exception route configured). Never green.
+ * With `--report` the exit code is always 0; the verdict goes to the log, to
+ * `::warning::` annotations and to the job summary.
+ *
+ * Exceptions live in exactly one place: the table under "## Security audits"
+ * in docs/engineering/Dependency_Updates.md, one row per GHSA id and package,
+ * with the date, the reason and what lifts it. `pnpm.auditConfig`
+ * (`ignoreGhsas`, `ignoreCves`, ...) in package.json or pnpm-workspace.yaml is
+ * refused, so no second route can quietly silence a finding.
+ *
+ * Dependencies: only `yaml`, which the workspace packages already use. The
+ * range check is written out (no `semver` is reachable from the root); it
+ * covers the npm range grammar advisories use and treats a range it cannot
+ * read as matching.
+ */
+
+/* global process, console, fetch, AbortSignal, URL, setTimeout */
+import { appendFileSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// The root has no dependencies of its own; `yaml` is the one the workspace
+// packages already use (resolved through packages/core).
+const YAML = createRequire(new URL("../packages/core/package.json", import.meta.url))("yaml");
+
+export const DEFAULT_REGISTRY = "https://registry.npmjs.org/";
+export const BULK_PATH = "-/npm/v1/security/advisories/bulk";
+export const SEVERITIES = ["info", "low", "moderate", "high", "critical"];
+
+/** The audit could not run; never a pass. */
+export class AuditDidNotRun extends Error {}
+
+// ---------------------------------------------------------------------------
+// Lockfile
+
+const IMPORTER_GROUPS = ["dependencies", "devDependencies", "optionalDependencies"];
+const IMPORTER_KNOWN = new Set([...IMPORTER_GROUPS, "dependenciesMeta", "publishDirectory"]);
+const SNAPSHOT_GROUPS = ["dependencies", "optionalDependencies"];
+const SNAPSHOT_KNOWN = new Set([...SNAPSHOT_GROUPS, "transitivePeerDependencies", "optional", "bundledDependencies", "id"]);
+
+const isMap = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * Reads the parts of a format-9.0 pnpm lockfile the audit needs, with the
+ * `yaml` library the workspace already uses: importers (path -> group ->
+ * name -> version) and snapshots (key -> group -> name -> version). Throws
+ * AuditDidNotRun on another format or on a shape it does not know.
+ */
+export function parseLockfile(text) {
+  let doc;
+  try {
+    doc = YAML.parse(text);
+  } catch (e) {
+    throw new AuditDidNotRun(`lockfile is not valid YAML: ${e.message}`);
+  }
+  if (!isMap(doc) || doc.lockfileVersion !== "9.0") {
+    throw new AuditDidNotRun(`lockfile format not supported (lockfileVersion ${JSON.stringify(doc?.lockfileVersion)}); this audit reads format 9.0`);
+  }
+  if (!isMap(doc.importers) || Object.keys(doc.importers).length === 0) throw new AuditDidNotRun("lockfile has no importers");
+  const snapshotsIn = doc.snapshots ?? {};
+  if (!isMap(snapshotsIn)) throw new AuditDidNotRun("lockfile snapshots are not a map");
+  const importers = new Map();
+  for (const [p, imp] of Object.entries(doc.importers)) {
+    const groups = new Map();
+    for (const [k, v] of Object.entries(imp ?? {})) {
+      if (!IMPORTER_KNOWN.has(k)) throw new AuditDidNotRun(`lockfile importer ${p}: unknown key ${k}`);
+      if (!IMPORTER_GROUPS.includes(k)) continue;
+      if (!isMap(v)) throw new AuditDidNotRun(`lockfile importer ${p}: ${k} is not a map`);
+      const m = new Map();
+      for (const [name, d] of Object.entries(v)) {
+        if (!isMap(d) || typeof d.version !== "string") throw new AuditDidNotRun(`lockfile importer ${p}: ${k}.${name} has no version`);
+        m.set(name, d.version);
+      }
+      groups.set(k, m);
+    }
+    importers.set(p, groups);
+  }
+  const snapshots = new Map();
+  for (const [key, snap] of Object.entries(snapshotsIn)) {
+    const groups = new Map();
+    for (const [k, v] of Object.entries(snap ?? {})) {
+      if (!SNAPSHOT_KNOWN.has(k)) throw new AuditDidNotRun(`lockfile snapshot ${key}: unknown key ${k}`);
+      if (!SNAPSHOT_GROUPS.includes(k)) continue;
+      if (!isMap(v)) throw new AuditDidNotRun(`lockfile snapshot ${key}: ${k} is not a map`);
+      const m = new Map();
+      for (const [name, version] of Object.entries(v)) {
+        if (typeof version !== "string") throw new AuditDidNotRun(`lockfile snapshot ${key}: ${k}.${name} is not a version`);
+        m.set(name, version);
+      }
+      groups.set(k, m);
+    }
+    snapshots.set(key, groups);
+  }
+  return { importers, snapshots };
+}
+
+/** Strips the peer suffix `(...)` pnpm appends to a resolved version. */
+function withoutPeers(v) {
+  const i = v.indexOf("(");
+  return i < 0 ? v : v.slice(0, i);
+}
+
+/**
+ * Resolves a dependency entry to the snapshot key and the real package
+ * name and version. Returns null for workspace links; `{ registry: false }`
+ * for versions that do not come from the registry (git, tarball, file).
+ */
+export function resolveDep(name, value) {
+  if (value.startsWith("link:")) return null;
+  const base = withoutPeers(value);
+  let realName = name;
+  let version = base;
+  let key = `${name}@${value}`;
+  const alias = /^(@?[^@]+)@(.+)$/.exec(base);
+  if (alias && !/^[0-9]/.test(base)) {
+    realName = alias[1];
+    version = alias[2];
+    key = value;
+  }
+  if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?$/.test(version)) {
+    return { key, name: realName, version, registry: false };
+  }
+  return { key, name: realName, version, registry: true };
+}
+
+/**
+ * The packages to audit: name -> Set(version). `includeDev` adds the
+ * importers' devDependencies (and what they pull in).
+ */
+export function collectPackages(lock, { includeDev = false } = {}) {
+  const groups = includeDev ? ["dependencies", "optionalDependencies", "devDependencies"] : ["dependencies", "optionalDependencies"];
+  const found = new Map();
+  const notRegistry = new Set();
+  const seen = new Set();
+  const queue = [];
+  for (const imp of lock.importers.values()) {
+    for (const g of groups) {
+      const m = imp.get(g);
+      if (m) for (const [name, value] of m) queue.push([name, value]);
+    }
+  }
+  while (queue.length > 0) {
+    const [name, value] = queue.pop();
+    const r = resolveDep(name, value);
+    if (!r || seen.has(r.key)) continue;
+    seen.add(r.key);
+    if (!r.registry) {
+      notRegistry.add(`${r.name}@${r.version}`);
+      continue;
+    }
+    const snap = lock.snapshots.get(r.key);
+    if (!snap) throw new AuditDidNotRun(`lockfile inconsistent: no snapshot for ${r.key}`);
+    if (!found.has(r.name)) found.set(r.name, new Set());
+    found.get(r.name).add(r.version);
+    for (const g of SNAPSHOT_GROUPS) {
+      const m = snap.get(g);
+      if (m) for (const [n, v] of m) queue.push([n, v]);
+    }
+  }
+  return { packages: found, notRegistry };
+}
+
+// ---------------------------------------------------------------------------
+// Versions and ranges (the npm range grammar advisories use)
+
+function parseVersion(v) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v.trim());
+  if (!m) return null;
+  return { major: +m[1], minor: +m[2], patch: +m[3], pre: m[4] ? m[4].split(".") : [] };
+}
+
+export function compareVersions(a, b) {
+  for (const k of ["major", "minor", "patch"]) if (a[k] !== b[k]) return a[k] < b[k] ? -1 : 1;
+  if (a.pre.length === 0 || b.pre.length === 0) return a.pre.length === b.pre.length ? 0 : a.pre.length === 0 ? 1 : -1;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+    const x = a.pre[i];
+    const y = b.pre[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    if (x === y) continue;
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) return +x < +y ? -1 : 1;
+    if (nx) return -1;
+    if (ny) return 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+/** A partial version (`1`, `1.2`, `1.x`, `*`) as lower bound and exclusive upper bound. */
+function partial(v) {
+  const m = /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);
+  if (!m) return null;
+  const wild = (s) => s === undefined || /^[xX*]$/.test(s);
+  const pre = m[4] ? m[4].split(".") : [];
+  if (wild(m[1])) return { any: true };
+  const major = +m[1];
+  if (wild(m[2])) return { lo: { major, minor: 0, patch: 0, pre: [] }, hi: { major: major + 1, minor: 0, patch: 0, pre: ["0"] }, exact: false };
+  const minor = +m[2];
+  if (wild(m[3])) return { lo: { major, minor, patch: 0, pre: [] }, hi: { major, minor: minor + 1, patch: 0, pre: ["0"] }, exact: false };
+  const ver = { major, minor, patch: +m[3], pre };
+  return { lo: ver, hi: null, exact: true, ver };
+}
+
+/** Turns one comparator set into a list of [op, version] tests; null if unreadable. */
+function comparators(set) {
+  const out = [];
+  let s = set.trim().replace(/\s*,\s*/g, " ");
+  if (s === "" || s === "*") return out;
+  const hyphen = /^(\S+)\s+-\s+(\S+)$/.exec(s);
+  if (hyphen) {
+    const a = partial(hyphen[1]);
+    const b = partial(hyphen[2]);
+    if (!a || !b) return null;
+    if (!a.any) out.push([">=", a.lo]);
+    if (!b.any) out.push(b.exact ? ["<=", b.ver] : ["<", b.hi]);
+    return out;
+  }
+  s = s.replace(/(<=|>=|<|>|=|~|\^)\s+/g, "$1");
+  for (const tok of s.split(/\s+/)) {
+    const m = /^(<=|>=|<|>|=|~|\^)?(.+)$/.exec(tok);
+    if (!m) return null;
+    const op = m[1] ?? "";
+    const p = partial(m[2]);
+    if (!p) return null;
+    if (p.any) {
+      if (op === "<" || op === ">") out.push(["never"]);
+      continue;
+    }
+    switch (op) {
+      case "":
+      case "=":
+        if (p.exact) out.push(["=", p.ver]);
+        else out.push([">=", p.lo], ["<", p.hi]);
+        break;
+      case "<":
+        out.push(["<", p.lo]);
+        break;
+      case "<=":
+        out.push(p.exact ? ["<=", p.ver] : ["<", p.hi]);
+        break;
+      case ">":
+        out.push(p.exact ? [">", p.ver] : [">=", p.hi]);
+        break;
+      case ">=":
+        out.push([">=", p.lo]);
+        break;
+      case "~": {
+        const lo = p.lo;
+        out.push([">=", lo], ["<", { major: lo.major, minor: lo.minor + 1, patch: 0, pre: ["0"] }]);
+        break;
+      }
+      case "^": {
+        const lo = p.lo;
+        const hi =
+          lo.major > 0
+            ? { major: lo.major + 1, minor: 0, patch: 0, pre: ["0"] }
+            : lo.minor > 0 || !p.exact
+              ? { major: 0, minor: lo.minor + 1, patch: 0, pre: ["0"] }
+              : { major: 0, minor: 0, patch: lo.patch + 1, pre: ["0"] };
+        out.push([">=", lo], ["<", hi]);
+        break;
+      }
+      default:
+        return null;
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether `version` lies in `range`. Prerelease versions are compared by plain
+ * semver order (no exclusion rule), so a range never misses one. A range this
+ * reader cannot parse returns `{ matches: true, unread: true }`: a finding is
+ * never dropped because its range was not understood.
+ */
+export function inRange(version, range) {
+  const v = parseVersion(version);
+  if (!v) return { matches: true, unread: true };
+  let anyUnread = false;
+  for (const set of String(range).split("||")) {
+    const tests = comparators(set);
+    if (tests === null) {
+      anyUnread = true;
+      continue;
+    }
+    const ok = tests.every(([op, w]) => {
+      if (op === "never") return false;
+      const c = compareVersions(v, w);
+      return op === "=" ? c === 0 : op === "<" ? c < 0 : op === "<=" ? c <= 0 : op === ">" ? c > 0 : c >= 0;
+    });
+    if (ok) return { matches: true, unread: false };
+  }
+  return anyUnread ? { matches: true, unread: true } : { matches: false, unread: false };
+}
+
+// ---------------------------------------------------------------------------
+// Exceptions
+
+const GHSA = /^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$/;
+
+/**
+ * Reads the exception table under "## Security audits" in the given
+ * Markdown. Columns: GHSA | Package | Since | Why it does not apply | Lifted
+ * when. Every cell must be filled; Since is an ISO date not in the future.
+ */
+export function parseExceptions(markdown, { today = new Date().toISOString().slice(0, 10) } = {}) {
+  const lines = markdown.replaceAll("\r\n", "\n").split("\n");
+  const start = lines.findIndex((l) => l.trim() === "## Security audits");
+  if (start < 0) throw new AuditDidNotRun('exceptions: no "## Security audits" section');
+  let i = start + 1;
+  while (i < lines.length && !lines[i].startsWith("## ") && !lines[i].startsWith("| GHSA |")) i++;
+  if (i >= lines.length || !lines[i].startsWith("| GHSA |")) throw new AuditDidNotRun('exceptions: no table with a "| GHSA |" header under "## Security audits"');
+  const header = lines[i].split("|").slice(1, -1).map((c) => c.trim());
+  const want = ["GHSA", "Package", "Since", "Why it does not apply", "Lifted when"];
+  if (header.join("|") !== want.join("|")) throw new AuditDidNotRun(`exceptions: table header must be | ${want.join(" | ")} |`);
+  if (!/^\|(\s*-+\s*\|)+$/.test(lines[i + 1] ?? "")) throw new AuditDidNotRun("exceptions: table separator row missing");
+  const out = [];
+  for (let j = i + 2; j < lines.length && lines[j].startsWith("|"); j++) {
+    const cells = lines[j].split("|").slice(1, -1).map((c) => c.trim().replace(/^`|`$/g, ""));
+    const where = `exceptions row ${j + 1}`;
+    if (cells.length !== 5 || cells.some((c) => c === "")) throw new AuditDidNotRun(`${where}: every one of the five cells must be filled`);
+    const [ghsa, pkg, since] = cells;
+    if (!GHSA.test(ghsa)) throw new AuditDidNotRun(`${where}: ${JSON.stringify(ghsa)} is not a GHSA id`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || Number.isNaN(Date.parse(since)) || since > today) {
+      throw new AuditDidNotRun(`${where}: Since must be a date (YYYY-MM-DD) not after today`);
+    }
+    if (out.some((e) => e.ghsa === ghsa && e.package === pkg)) throw new AuditDidNotRun(`${where}: duplicate entry`);
+    out.push({ ghsa, package: pkg, since, reason: cells[3], lift: cells[4] });
+  }
+  return out;
+}
+
+/**
+ * Refuses a second, silent exception route: `auditConfig` (ignoreGhsas,
+ * ignoreCves, ...) in the "pnpm" field of a workspace package.json or in
+ * pnpm-workspace.yaml.
+ */
+export function refuseOtherExceptionRoutes({ packageJson, workspaceYaml, label = "package.json" }) {
+  if (packageJson) {
+    let pkg;
+    try {
+      pkg = JSON.parse(packageJson);
+    } catch {
+      throw new AuditDidNotRun(`${label} is not valid JSON`);
+    }
+    if (pkg?.pnpm?.auditConfig !== undefined) {
+      throw new AuditDidNotRun(`${label}: "pnpm.auditConfig" is not an exception route here; record exceptions in docs/engineering/Dependency_Updates.md, "Security audits"`);
+    }
+  }
+  if (workspaceYaml && /^auditConfig\s*:/m.test(workspaceYaml)) {
+    throw new AuditDidNotRun('pnpm-workspace.yaml: "auditConfig" is not an exception route here; record exceptions in docs/engineering/Dependency_Updates.md, "Security audits"');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Registry
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * POSTs one bulk query. Retries network errors, timeouts, 429 and 5xx
+ * (`attempts` in all, pauses from `pauses`); any other non-200 answer, or a
+ * body that is not the expected JSON, ends at once. Throws AuditDidNotRun.
+ */
+export async function queryBulk(registry, body, { attempts = 3, timeoutMs = 20_000, pauses = [2_000, 5_000], log = () => {} } = {}) {
+  const url = new URL(BULK_PATH, registry.endsWith("/") ? registry : `${registry}/`).href;
+  let last = "";
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const text = await res.text();
+      if (res.status === 200) {
+        let data;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          throw new AuditDidNotRun(`${url} answered 200 with a body that is not JSON`);
+        }
+        return validateBulk(data, url, body);
+      }
+      last = `${url} answered HTTP ${res.status}`;
+      if (!(res.status === 429 || res.status >= 500)) throw new AuditDidNotRun(last);
+    } catch (e) {
+      if (e instanceof AuditDidNotRun) throw e;
+      last = `${url}: ${e?.name === "TimeoutError" ? `no answer within ${timeoutMs / 1000} s` : (e?.cause?.code ?? e?.message ?? String(e))}`;
+    }
+    if (attempt < attempts) {
+      log(`npm audit: attempt ${attempt} of ${attempts} failed (${last}); retrying`);
+      await sleep(pauses[Math.min(attempt - 1, pauses.length - 1)] ?? 0);
+    }
+  }
+  throw new AuditDidNotRun(`${last} (after ${attempts} attempts)`);
+}
+
+/**
+ * The bulk endpoint answers only for names that have advisories, so an
+ * absent name means "none known"; everything that is there must be one of
+ * the names asked and a well-formed advisory list.
+ */
+function validateBulk(data, url, asked) {
+  if (data === null || typeof data !== "object" || Array.isArray(data)) throw new AuditDidNotRun(`${url} answered with JSON that is not an advisory map`);
+  for (const [name, list] of Object.entries(data)) {
+    if (!Object.hasOwn(asked, name)) throw new AuditDidNotRun(`${url} answered for ${name}, which was not asked`);
+    if (!Array.isArray(list)) throw new AuditDidNotRun(`${url}: advisories for ${name} are not a list`);
+    for (const a of list) {
+      if (typeof a?.url !== "string" || typeof a?.severity !== "string" || typeof a?.vulnerable_versions !== "string") {
+        throw new AuditDidNotRun(`${url}: an advisory for ${name} lacks url, severity or vulnerable_versions`);
+      }
+    }
+  }
+  return data;
+}
+
+// ---------------------------------------------------------------------------
+// The audit
+
+/**
+ * Runs the audit. Returns { findings, excepted, unread, notRegistry,
+ * packageCount }; findings are every (advisory, package, version) at any
+ * severity that is not excepted. Throws AuditDidNotRun.
+ */
+export async function audit({ lockfileText, exceptions, includeDev = false, registry = DEFAULT_REGISTRY, chunk = 500, queryOptions = {}, deadlineMs = 100_000 }) {
+  const lock = parseLockfile(lockfileText);
+  const { packages, notRegistry } = collectPackages(lock, { includeDev });
+  const names = [...packages.keys()].sort();
+  const started = Date.now();
+  const advisories = {};
+  for (let i = 0; i < names.length; i += chunk) {
+    if (Date.now() - started > deadlineMs) throw new AuditDidNotRun(`audit exceeded ${deadlineMs / 1000} s`);
+    const body = {};
+    for (const n of names.slice(i, i + chunk)) body[n] = [...packages.get(n)].sort();
+    Object.assign(advisories, await queryBulk(registry, body, queryOptions));
+  }
+  const findings = [];
+  const excepted = [];
+  const unread = [];
+  for (const [name, list] of Object.entries(advisories)) {
+    const versions = packages.get(name);
+    if (!versions) continue;
+    for (const adv of list) {
+      const ghsa = /GHSA(?:-[0-9a-z]{4}){3}/i.exec(adv.url)?.[0] ?? null;
+      for (const version of versions) {
+        const r = inRange(version, adv.vulnerable_versions);
+        if (!r.matches) continue;
+        const f = { name, version, severity: SEVERITIES.includes(adv.severity) ? adv.severity : "critical", ghsa, title: adv.title ?? "", url: adv.url, range: adv.vulnerable_versions };
+        if (r.unread) unread.push(f);
+        if (ghsa && exceptions.some((e) => e.ghsa === ghsa && e.package === name)) excepted.push(f);
+        else findings.push(f);
+      }
+    }
+  }
+  return { findings, excepted, unread, notRegistry: [...notRegistry].sort(), packageCount: [...packages.values()].reduce((a, s) => a + s.size, 0) };
+}
+
+export function countBySeverity(findings) {
+  const c = Object.fromEntries(SEVERITIES.map((s) => [s, 0]));
+  for (const f of findings) c[f.severity]++;
+  return c;
+}
+
+export function atOrAbove(findings, level) {
+  const min = SEVERITIES.indexOf(level);
+  return findings.filter((f) => SEVERITIES.indexOf(f.severity) >= min);
+}
+
+// ---------------------------------------------------------------------------
+// CLI
+
+function parseArgs(argv) {
+  const o = { all: false, report: false, level: "high", registry: DEFAULT_REGISTRY, root: process.cwd() };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--all") o.all = true;
+    else if (a === "--report") o.report = true;
+    else if (a === "--level") o.level = argv[++i];
+    else if (a === "--registry") o.registry = argv[++i];
+    else if (a === "--root") o.root = argv[++i];
+    else if (a === "--exceptions") o.exceptions = argv[++i];
+    else throw new Error(`unknown argument ${a}`);
+  }
+  if (!SEVERITIES.includes(o.level)) throw new Error(`--level must be one of ${SEVERITIES.join(", ")}`);
+  return o;
+}
+
+function readIfExists(p) {
+  try {
+    return readFileSync(p, "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  }
+}
+
+export async function main(argv, { env = process.env, out = console.log, queryOptions } = {}) {
+  const o = parseArgs(argv);
+  const scope = o.all ? "all dependencies (build and test tools included)" : "shipped dependencies (dependencies and optionalDependencies)";
+  const summary = (line) => {
+    if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${line}\n`);
+  };
+  const annotate = (kind, text) => {
+    if (env.GITHUB_ACTIONS) out(`::${kind} title=npm audit::${text}`);
+  };
+  try {
+    refuseOtherExceptionRoutes({
+      packageJson: readIfExists(path.join(o.root, "package.json")),
+      workspaceYaml: readIfExists(path.join(o.root, "pnpm-workspace.yaml")),
+    });
+    const lockfileText = readIfExists(path.join(o.root, "pnpm-lock.yaml"));
+    if (lockfileText === null) throw new AuditDidNotRun("no pnpm-lock.yaml");
+    for (const importer of parseLockfile(lockfileText).importers.keys()) {
+      if (importer === ".") continue;
+      const label = `${importer}/package.json`;
+      refuseOtherExceptionRoutes({ packageJson: readIfExists(path.join(o.root, label)), label });
+    }
+    const docs = readIfExists(o.exceptions ?? path.join(o.root, "docs/engineering/Dependency_Updates.md"));
+    if (docs === null) throw new AuditDidNotRun("no docs/engineering/Dependency_Updates.md (the exception table)");
+    const exceptions = parseExceptions(docs);
+    const r = await audit({ lockfileText, exceptions, includeDev: o.all, registry: o.registry, queryOptions: { ...queryOptions, log: out } });
+    const counts = countBySeverity(r.findings);
+    const holding = atOrAbove(r.findings, o.level);
+    for (const f of [...r.findings].sort((a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity) || a.name.localeCompare(b.name))) {
+      out(`  ${f.severity.padEnd(8)} ${f.name}@${f.version}  ${f.ghsa ?? f.url}  ${f.title}  (vulnerable: ${f.range})`);
+    }
+    for (const f of r.excepted) out(`  excepted ${f.name}@${f.version}  ${f.ghsa}  (Dependency_Updates.md, "Security audits")`);
+    for (const f of r.unread) out(`  range not understood, counted as matching: ${f.name}@${f.version}  ${f.ghsa ?? f.url}  ${JSON.stringify(f.range)}`);
+    if (r.notRegistry.length) out(`  not audited (not a registry version): ${r.notRegistry.join(", ")}`);
+    const total = r.findings.length;
+    const line =
+      `npm audit, ${scope}: ${r.packageCount} package versions, ${total} findings ` +
+      `(critical ${counts.critical}, high ${counts.high}, moderate ${counts.moderate}, low ${counts.low})` +
+      (r.excepted.length ? `, ${r.excepted.length} excepted` : "") +
+      (r.unread.length ? `, ${r.unread.length} with a range not understood (counted as matching)` : "") +
+      (r.notRegistry.length ? `, ${r.notRegistry.length} not audited (not from the registry)` : "");
+    out(line);
+    summary(line);
+    if (o.report) {
+      if (total > 0) annotate("warning", line);
+      return 0;
+    }
+    if (holding.length > 0) {
+      const msg = `${holding.length} findings at or above "${o.level}" in ${scope}`;
+      out(`npm audit: FAILED: ${msg}`);
+      summary(`**npm audit failed:** ${msg}`);
+      annotate("error", msg);
+      return 1;
+    }
+    out(`npm audit: passed (nothing at or above "${o.level}")`);
+    return 0;
+  } catch (e) {
+    if (!(e instanceof AuditDidNotRun)) throw e;
+    const msg = `the audit did not run: ${e.message}`;
+    out(`npm audit, ${scope}: ${msg}`);
+    summary(`**npm audit, ${scope}: ${msg}**`);
+    annotate(o.report ? "warning" : "error", msg);
+    return o.report ? 0 : 2;
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (e) => {
+      console.error(e);
+      process.exit(2);
+    },
+  );
+}

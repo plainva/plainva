@@ -251,27 +251,70 @@ with. Dependabot covers npm, cargo and the workflow actions only, so the
 lockfile moves with `nix flake update`. Run it before a release, or when an
 advisory names a package the flake pulls in.
 
-## Security audits: what holds CI and what only reports
+## Security audits
 
-CI (`.github/workflows/ci.yml`, job "Checks") runs two npm audits and one Rust
-audit:
+The npm audit is `scripts/npm-audit.mjs`, not `pnpm audit`. pnpm 10 asks the
+registry's legacy endpoint `-/npm/v1/security/audits`, which npm is retiring:
+every answer carries "This endpoint is being retired", and from April to July
+2026 it answered HTTP 410. A holding step on it would turn every branch red the
+day it goes, with no finding behind it. The script reads `pnpm-lock.yaml`
+(format 9.0) and asks the documented bulk endpoint
+`-/npm/v1/security/advisories/bulk`. It reads the lockfile with the `yaml`
+library the workspace packages already use and checks each version against
+the advisory's `vulnerable_versions` itself (no `semver` is reachable from the
+root); a range it cannot read counts as matching, and a dependency that does
+not come from the registry (git, tarball) is counted and named as not audited.
+Large queries go in parts of 500 names; any part that fails, answers for a
+name it was not asked or is not advisory JSON means the audit did not run (the
+endpoint lists only names that have advisories, so an absent name means none
+are known). It is tested against a fake registry (`scripts/npm-audit.test.mjs`,
+run in CI before the audit).
 
-- `pnpm audit --prod --audit-level high` holds the job. A high or critical
-  advisory in a dependency that ships with the app turns CI red, and so does a
-  failed registry query: an audit that could not run is never green.
-- `pnpm audit` without `--prod` covers build and test tools. It does not hold;
-  it writes its count by severity into the job summary. The known findings
-  there (`tar` through `@capacitor/cli` 8 and `sqlite3`, the WebdriverIO 9 and
-  mocha 10 chain of the native smoke test) are a follow-up, not an exception.
-  Once that count reaches zero, this step holds too.
+CI runs it twice in the job "Lint, typecheck and scans" (`static`), which the
+required check "Checks" waits for:
+
+- **Shipped dependencies, holding:** `node scripts/npm-audit.mjs`. The shipped
+  set is every workspace package's `dependencies` and `optionalDependencies`
+  and everything they pull in. A high or critical advisory there fails the
+  step. An audit that did not run fails it too, and says so apart from a
+  finding ("the audit did not run: ..."): a 4xx answer at once, a 5xx answer,
+  a network error or no answer within 20 s after three attempts (about a minute
+  per part; the shipped set is one part, and no part starts after 100 s), a body that is not the advisory JSON, a lockfile it does not
+  understand, or a malformed exception table.
+- **All dependencies, report only:** `node scripts/npm-audit.mjs --all
+  --report` adds the dev dependencies (build and test tools). It never fails;
+  it writes its count by severity into the job summary and a warning
+  annotation while the count is above zero. The known findings there (`tar`
+  through `@capacitor/cli` 8 and `sqlite3`, the WebdriverIO 9 and mocha 10
+  chain of the native smoke test) are a follow-up, not exceptions. Once the
+  count is zero, drop `--report` so the step holds as well.
 - `cargo audit` (job "Rust checks") holds, with each `--ignore` explained next
   to the step.
 
-An exception to the npm audit is one GHSA id in `pnpm.auditConfig.ignoreGhsas`
-in the root `package.json`, added in the same commit as an entry in the list
-below with the date, the package and version, why the vulnerable code does not
-run in the app, and what lifts the exception. An id without an entry here is
-not an exception. Today the list is empty.
+Evidence from 2026-12-17, while the legacy endpoint still answered (it will
+not be repeatable once it is gone): on this repository's lockfile at 0.9.3 the
+shipped set the script reads is the same 405 package versions that `pnpm ls
+--prod -r --depth Infinity` lists, and the high and critical findings
+(GHSA id, package, version) were identical to `pnpm audit --json`: none for
+the shipped set, the same 25 for all dependencies. All dependencies at every
+severity: the same 40 findings, plus one `pnpm audit` did not know (`katex`
+0.16.47 through the test alias `katex-0.16`, low). The same held on seven
+probe projects (high in `dependencies`, in `optionalDependencies`, in a
+workspace package, only through a dev dependency, in a workspace package
+linked only as a dev dependency), each with and without dev dependencies.
+
+The audit runs on pushes to `feature/**` and on pull requests, not on a
+schedule: an advisory published against an unchanged lockfile shows up at the
+next push of any branch, and holds that branch until a fix or an exception is
+on `main`.
+
+**Exceptions live in exactly one place: the table below.** One row per GHSA id
+and package, every cell filled: the date it was added (not in the future), why
+the vulnerable code does not run in the app, and what lifts the exception. The
+script reads this table; a malformed row means the audit did not run.
+`pnpm.auditConfig` (`ignoreGhsas`, `ignoreCves`, ...) in `package.json` or
+`pnpm-workspace.yaml` is refused for the same reason, so no second route can
+quietly silence a finding. Today the table is empty.
 
 | GHSA | Package | Since | Why it does not apply | Lifted when |
 |---|---|---|---|---|
