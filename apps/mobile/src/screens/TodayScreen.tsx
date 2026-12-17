@@ -9,7 +9,7 @@ import { useCheckboxReminders } from "../hooks/useCheckboxReminders";
 import { announceTaskDue, moveTaskDueOnPhone } from "../services/taskDueAction";
 import { loadPhoneDueTasks, taskJumpTerm, tickPhoneDueTask, type PhoneDueTasks } from "../services/dueTasks";
 import { buildDayStream, streamMoment, untimedTasks, DAILY_NOTE_ICON, dailyNoteExcerpt, DayStreamList, nextStreamChange, StreamClock, streamFold, useDayBoundaryMinutes, useStreamNow, type AgendaItem, type DayStreamItem, type DayStreamRowView } from "@plainva/ui";
-import { buildDayAgenda, dateOfDayKey, DayLine, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, atLocalMinutes, GroupCard, ICON, isOpenState, journalToday, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
+import { buildDayAgenda, dateOfDayKey, DayLine, dayAgendaEvents, NO_DAY_DUE_TASKS, notesEditedOnDay, buildDayStrip, Button, Chip, dailyNotePathFor, DateJumpPicker, dayWindow, DocIcon, existingDailyNoteDays, atLocalMinutes, GroupCard, ICON, isOpenState, journalToday, JournalUnreadNotice, SectionLabel, useJournalDayKey, useWeekStartDay } from "@plainva/ui";
 import { SheetGrip } from "../components/SheetGrip";
 import { isoOf } from "../lib/dates";
 import { listShownPimEvents } from "../services/pim/pimService";
@@ -532,6 +532,7 @@ export function TodayScreen({
             </section>
 
             <SectionLabel>{t("today.dayStream")}</SectionLabel>
+            {journal.day.unread && <JournalUnreadNotice onOpen={() => onOpenDate(selectedIso)} testId="today-journal-unread" />}
             <GroupCard className="m-today-stream">
               <PhoneDayStream
                 agenda={agenda}

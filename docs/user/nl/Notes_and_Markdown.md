@@ -1,6 +1,6 @@
 # Notities & Markdown
 
-Laatst bijgewerkt: 2026-12-08
+Laatst bijgewerkt: 2026-12-15
 
 Elke notitie in Plainva is een gewoon Markdown-bestand (`.md`). Deze pagina legt uit hoe je comfortabel schrijft en wat er daadwerkelijk in het bestand terechtkomt — want juist dat maakt je notities draagbaar: elke teksteditor, Obsidian of een git-diff kan ze lezen.
 
@@ -265,3 +265,7 @@ In deze delen ontbreekt alleen de opmaak: tabellen, lijsten, links en nadruk ver
 Sommige delen leest Plainva zelfs niet in stukken; dan staat boven de notitie **Een deel van deze notitie wordt als tekst getoond, en de links daarin worden niet gelezen.** Dat gebeurt bij één alinea die daarvoor zelfs te groot is (vanaf ongeveer een kwart megabyte zonder lege regel, ook in een citaat; in een citaat waarvan de diepte per regel wisselt al vanaf ongeveer 100 kilobyte; op een computer liggen deze grenzen minstens anderhalf keer zo hoog), en bij een blok dat niet bij de punten van een lijst te splitsen is, zoals een lange lijst onder één enkel punt, en bij de rest van de notitie achter één regel van meer dan ongeveer 50 megabyte (op een computer ongeveer 200). Soms kan Plainva niet met zekerheid bepalen hoe een notitie is opgebouwd; dan is alles onder haar eigenschappen zo'n deel. De links van zo'n deel ontbreken dan in backlinks en de graaf, en bij het hernoemen van een notitie blijven ze zoals ze zijn; noemt zo'n deel de hernoemde notitie, dan meldt Plainva dat verwijzingen naar de oude naam kunnen blijven staan. Zoeken vindt het deel toch, en de taken erin worden gevonden; de tags vindt Plainva niet in elk zulk deel, zodat er geen verkeerde bijkomt. **Ga erheen** brengt je naar dat deel. Splits je de notitie in kleinere, dan wordt het weer gelezen – een lange alinea ook als je die met lege regels splitst, een lang citaat als je het in meerdere citaten splitst (met een helemaal lege regel, zonder `>`), een lange lijst onder één punt ook als je de punten een niveau hoger zet.
 
 Terwijl je in zo'n notitie schrijft, blijft een deel dat als tekst wordt getoond tekst, totdat de notitie duidelijk kleiner is geworden: één teken laat het niet heen en weer springen tussen tekst en opmaak.
+
+Het eerste inlezen van een zeer grote notitie kan langer duren dan voorheen, bijvoorbeeld als er veel koppen en taken zonder lege regel op elkaar volgen, of bij een lang citaat zonder lege regel, dat Plainva als tekst leest.
+
+**Geheugen meten** onder **Over & diagnose** zoekt uit hoe grote notities je apparaat kan lezen: Plainva leest gegenereerde notities van toenemende grootte en onthoudt de grootste die het apparaat kon lezen. Het resultaat gaat naar de diagnose-export, zonder de inhoud van een notitie; het meten duurt tot een minuut. Beëindigt het apparaat de app tijdens het meten, dan toont Plainva daarna bij welke grootte ze stopte.

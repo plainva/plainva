@@ -59,9 +59,9 @@
     "@hpke/core": "^1.10.1",
     "@hpke/dhkem-x25519": "^1.8.1",
     "@huggingface/tokenizers": "0.2.0",
-    "@noble/ciphers": "^2.4.0",
-    "@noble/curves": "^2.4.0",
-    "@noble/hashes": "^2.4.0",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
     "fast-xml-parser": "^5.12.1",
     "ical.js": "^2.2.1",
     "node-diff3": "^3.2.1",
@@ -76,12 +76,12 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "mdast-util-to-hast": "13.2.2",
     "micromark": "4.0.3",
     "sqlite": "^5.1.1",
     "sqlite3": "^6.0.1",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   },
