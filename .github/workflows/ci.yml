@@ -84,13 +84,40 @@ jobs:
           ignore-unfixed: true
 
       - name: npm audit (production dependencies)
-        # npm retired the v1 audit endpoint (HTTP 410, July 2026) that `pnpm audit`
-        # calls, so this step can no longer reach the registry. Keep it
-        # non-blocking — Dependabot security alerts already cover npm advisories,
-        # and cargo-audit + CodeQL still gate the rest. Re-tighten once pnpm uses
-        # the bulk advisory endpoint.
-        continue-on-error: true
+        # Holds: a high or critical advisory in a shipped dependency turns CI
+        # red, and so does a failed registry query (an audit that could not run
+        # is never green). Exceptions only as GHSA ids in
+        # `pnpm.auditConfig.ignoreGhsas` (root package.json), each with its
+        # reason and date in docs/engineering/Dependency_Updates.md,
+        # "Security audits". Dependabot alerts stay the second source.
         run: pnpm audit --prod --audit-level high
+
+      - name: npm audit (all dependencies, report only)
+        # Build and test tools. Does not hold while the known findings there
+        # are open (follow-up `tar` 8 / WebdriverIO 10, see Dependency_Updates.md);
+        # it writes the count by severity into the job summary. Make it hold
+        # once the count is zero.
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          pnpm audit --json > "$RUNNER_TEMP/audit-all.json"
+          status=$?
+          node -e '
+            const fs = require("fs");
+            let line;
+            try {
+              const v = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).metadata.vulnerabilities;
+              const total = Object.values(v).reduce((a, b) => a + b, 0);
+              line = `npm audit, all dependencies (build and test tools included): ${total} ` +
+                `(critical ${v.critical}, high ${v.high}, moderate ${v.moderate}, low ${v.low})`;
+            } catch {
+              line = "npm audit, all dependencies: the audit did not return a result";
+            }
+            console.log(line);
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
+          ' "$RUNNER_TEMP/audit-all.json"
+          exit $status
 
       - name: Lint
         run: pnpm lint
@@ -541,9 +568,10 @@ jobs:
       # dependency path with this application's SQLite feature selection.
       # Re-check enabled features and these inverse trees on every dependency
       # update; enabling a backend is not covered by these exceptions.
-      #   RUSTSEC-2023-0071: `rsa` Marvin attack. No fixed upstream release exists.
-      #     Pulled via sqlx-mysql (tauri-plugin-sql); this app is SQLite-only, so the
-      #     MySQL auth path that would exercise RSA never runs.
+      #   RUSTSEC-2023-0071 (reviewed 2026-12-17): `rsa` Marvin attack. Not built:
+      #     `rsa` is only a lockfile entry through sqlx-mysql (tauri-plugin-sql),
+      #     and this app is SQLite-only. The fix is `rsa` 0.10.0, but sqlx-mysql
+      #     0.8 requires 0.9, so it cannot move before sqlx 0.9.
       #   RUSTSEC-2026-0235: rkyv 0.7 archive-validation out-of-bounds read.
       #     The fix is on 0.8; 0.7 is unsupported. The lockfile chain is optional
       #     SQLx -> rust_decimal -> rkyv, absent from the active graph. Re-evaluate

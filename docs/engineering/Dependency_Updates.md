@@ -1,6 +1,6 @@
 # Dependency updates
 
-Status: 2026-12-03. Dependabot (`.github/dependabot.yml`) opens one weekly
+Status: 2026-12-17. Dependabot (`.github/dependabot.yml`) opens one weekly
 pull request per ecosystem for minor and patch updates. Six kinds of
 dependency are held back from that routine; this page says why and how they
 move instead.
@@ -250,3 +250,28 @@ together by hand and the ignore rule goes.
 with. Dependabot covers npm, cargo and the workflow actions only, so the
 lockfile moves with `nix flake update`. Run it before a release, or when an
 advisory names a package the flake pulls in.
+
+## Security audits: what holds CI and what only reports
+
+CI (`.github/workflows/ci.yml`, job "Checks") runs two npm audits and one Rust
+audit:
+
+- `pnpm audit --prod --audit-level high` holds the job. A high or critical
+  advisory in a dependency that ships with the app turns CI red, and so does a
+  failed registry query: an audit that could not run is never green.
+- `pnpm audit` without `--prod` covers build and test tools. It does not hold;
+  it writes its count by severity into the job summary. The known findings
+  there (`tar` through `@capacitor/cli` 8 and `sqlite3`, the WebdriverIO 9 and
+  mocha 10 chain of the native smoke test) are a follow-up, not an exception.
+  Once that count reaches zero, this step holds too.
+- `cargo audit` (job "Rust checks") holds, with each `--ignore` explained next
+  to the step.
+
+An exception to the npm audit is one GHSA id in `pnpm.auditConfig.ignoreGhsas`
+in the root `package.json`, added in the same commit as an entry in the list
+below with the date, the package and version, why the vulnerable code does not
+run in the app, and what lifts the exception. An id without an entry here is
+not an exception. Today the list is empty.
+
+| GHSA | Package | Since | Why it does not apply | Lifted when |
+|---|---|---|---|---|
