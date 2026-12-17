@@ -11,6 +11,7 @@ import { Rating } from "./ui/Rating";
 import { cx } from "./ui/cx";
 import { IconButton } from "./ui/IconButton";
 import { TaskBoxGlyph } from "./TaskCheckButton";
+import { JournalUnreadNotice } from "./JournalDayList";
 import { formatDate } from "../lib/dateTimeFormat";
 
 /**
@@ -193,6 +194,7 @@ export function JournalCardWall({ days, todayKey, loadMedia, onToggleTask, onOpe
                 />
               )}
             </h3>
+            {day.unread && <JournalUnreadNotice />}
             <div className="pv-journal-wall-cols" style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, ${cardWidth}px))` }}>
               {columns.map((column, index) => (
                 <div className="pv-journal-wall-col" key={index}>

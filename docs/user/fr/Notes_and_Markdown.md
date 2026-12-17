@@ -1,6 +1,6 @@
 # Notes & Markdown
 
-Dernière mise à jour : 2026-12-08
+Dernière mise à jour : 2026-12-15
 
 Chaque note dans Plainva est un fichier Markdown ordinaire (`.md`). Cette page explique comment écrire confortablement et ce qui se retrouve réellement dans le fichier — car c'est exactement ce qui rend vos notes portables : n'importe quel éditeur de texte, Obsidian ou un diff git peut les lire.
 
@@ -265,3 +265,7 @@ Dans ces parties, seule la mise en forme manque : les tableaux, les listes, les 
 Certaines parties, Plainva ne les lit pas, même par morceaux ; la note affiche alors **Une partie de cette note est affichée en texte, et ses liens ne sont pas lus.** Cela arrive avec un seul paragraphe trop volumineux même pour cela (à partir d'environ un quart de mégaoctet sans ligne vide, y compris dans une citation ; dans une citation dont la profondeur change d'une ligne à l'autre, dès environ 100 kilo-octets ; sur un ordinateur, ces limites sont au moins une fois et demie plus élevées) et avec un bloc qui ne peut pas être divisé aux éléments d'une liste, comme une longue liste sous un seul élément, ainsi qu'avec le reste de la note après une seule ligne de plus d'environ 50 mégaoctets (sur un ordinateur, environ 200). Rarement, Plainva ne peut pas déterminer avec certitude la structure d'une note ; tout ce qui suit ses propriétés forme alors une telle partie. Les liens d'une telle partie manquent alors dans les rétroliens et le graphe, et renommer une note les laisse tels quels ; si une telle partie nomme la note renommée, Plainva signale que des références à l'ancien nom peuvent subsister. La recherche la trouve quand même, et ses tâches sont trouvées ; ses tags, Plainva ne les trouve pas dans toute partie de ce genre, pour qu'aucun tag erroné ne s'ajoute. **Y aller** vous mène à cette partie. Divisez la note en notes plus petites, et elle est de nouveau lue ; un long paragraphe l'est aussi si vous le divisez par des lignes vides, une longue citation si vous la divisez en plusieurs citations (par une ligne entièrement vide, sans `>`), une longue liste sous un élément aussi si vous remontez ses éléments d'un niveau.
 
 Pendant que vous écrivez dans une telle note, une partie affichée en texte reste du texte jusqu'à ce que la note soit nettement plus petite : un seul caractère ne la fait pas basculer entre texte et mise en forme.
+
+La première lecture d'une note très volumineuse peut prendre plus de temps qu'avant, par exemple lorsque de nombreux titres et tâches s'y suivent sans ligne vide, ou avec une longue citation sans ligne vide, que Plainva lit comme du texte.
+
+**Mesurer la mémoire** dans **À propos et diagnostic** détermine quelle taille de note votre appareil peut lire : Plainva lit des notes générées de taille croissante et retient la plus grande que l'appareil a pu lire. Le résultat va dans l'export de diagnostic, sans le contenu d'aucune note ; la mesure prend jusqu'à une minute. Si l'appareil arrête l'app pendant la mesure, Plainva indique ensuite à quelle taille elle s'est arrêtée.
