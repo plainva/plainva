@@ -1,6 +1,6 @@
 # Note e Markdown
 
-Ultimo aggiornamento: 2026-12-08
+Ultimo aggiornamento: 2026-12-15
 
 Ogni nota in Plainva è un normale file Markdown (`.md`). Questa pagina spiega come scrivere comodamente e cosa finisce effettivamente nel file — perché è proprio questo che rende le tue note portabili: qualsiasi editor di testo, Obsidian o un diff di git può leggerle.
 
@@ -265,3 +265,7 @@ In queste parti manca solo la formattazione: tabelle, elenchi, link ed enfasi ap
 Alcune parti Plainva non le legge nemmeno a pezzi; allora sopra la nota compare **Una parte di questa nota viene mostrata come testo e i suoi link non vengono letti.** Succede con un unico paragrafo troppo grande anche per questo (da circa un quarto di megabyte senza righe vuote, anche in una citazione; in una citazione la cui profondità cambia da una riga all'altra, già da circa 100 kilobyte; su un computer questi limiti sono almeno una volta e mezza più alti) e con un blocco che non si può dividere agli elementi di un elenco, come un lungo elenco sotto un solo elemento, e con il resto della nota dopo una sola riga di oltre 50 megabyte circa (su un computer, circa 200). Raramente Plainva non riesce a stabilire con certezza come è costruita una nota; allora tutto ciò che sta sotto le sue proprietà è una parte così. I link di una parte così mancano allora nei backlink e nel grafo e, rinominando una nota, restano come sono; se una parte così nomina la nota rinominata, Plainva segnala che i riferimenti al vecchio nome possono restare. La ricerca la trova comunque e le sue attività vengono trovate; i suoi tag Plainva non li trova in ogni parte del genere, così che non se ne aggiunga uno sbagliato. **Vai lì** ti porta a quella parte. Dividi la nota in note più piccole e verrà letta di nuovo; un paragrafo lungo anche se lo dividi con righe vuote, una citazione lunga se la dividi in più citazioni (con una riga del tutto vuota, senza `>`), un lungo elenco sotto un elemento anche se sposti i suoi elementi di un livello più in alto.
 
 Mentre scrivi in una nota del genere, una parte mostrata come testo resta testo finché la nota non è diventata chiaramente più piccola: un solo carattere non la fa passare avanti e indietro tra testo e formattazione.
+
+La prima lettura di una nota molto grande può richiedere più tempo di prima, per esempio quando vi si susseguono molti titoli e attività senza riga vuota, o con una lunga citazione senza riga vuota, che Plainva legge come testo.
+
+**Misura memoria** in **Informazioni e diagnostica** scopre quanto grande può essere una nota che il tuo dispositivo riesce a leggere: Plainva legge note generate di dimensione crescente e ricorda la più grande che il dispositivo è riuscito a leggere. Il risultato va nell'esportazione diagnostica, senza il contenuto di alcuna nota; la misurazione richiede fino a un minuto. Se il dispositivo chiude l'app durante la misurazione, Plainva mostra poi a quale dimensione si è chiusa.
