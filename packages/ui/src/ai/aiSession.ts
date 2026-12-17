@@ -1562,6 +1562,40 @@ const sameChoice = (a: ModelChoice, b: ModelChoice) => a.providerId === b.provid
  */
 export const THREAD_REPLY_LIMITS: RunLimits = { maxSteps: 6, maxToolCalls: 8, maxOutputTokens: 4_000 };
 
+/**
+ * The notes the read tools of these turns gave only in results that were left out to fit the model's window
+ * (`leftOut`): their text never reached the model. read_note gives the note of its path, read_notes those it names.
+ */
+export function neverGiven(turns: Conversation["turns"]): string[] {
+  const paths = new Map<string, string[]>();
+  for (const turn of turns) {
+    for (const part of turn.parts) {
+      if (part.type !== "tool_call" || calledToolName(part) !== "read_note") continue;
+      const args = (calledToolName(part) === part.name ? part.args : dispatchedArgs(part.args)) as { path?: unknown } | null;
+      if (typeof args?.path === "string") paths.set(part.id, [args.path]);
+    }
+  }
+  const left = new Set<string>();
+  const given = new Set<string>();
+  for (const turn of turns) {
+    for (const part of turn.parts) {
+      if (part.type !== "tool_result" || part.isError) continue;
+      for (const path of part.sources ?? paths.get(part.callId) ?? []) (part.leftOut ? left : given).add(path);
+    }
+  }
+  return [...left].filter((path) => !given.has(path));
+}
+
+/**
+ * Which run answers at a stated window from what fits (`RunInput.answerAtWindow`, strand ai-window-answer) and reads
+ * several notes at once there: the conversation with the user, which answers at its limit too. A door, a thread
+ * reply, a routine and a regression run end at a limit as they always did — their callers read it as the end it is —
+ * and read one note at a time at a stated window.
+ */
+export function answersAtWindow(run: { door: boolean; detached: boolean; routine: boolean }): boolean {
+  return !run.door && !run.detached && !run.routine;
+}
+
 const THREAD_REPLY_RULES =
   "Your answer is posted as a reply in this comment thread, under your name, for everyone who reads the note's comments. " +
   "Answer what is asked in a few sentences of running text, in the language of the question. " +
@@ -7414,11 +7448,9 @@ export class AiSession {
     const toolless = this.toolless(provider, choice.model);
     // What a request to this model is told about it: a stated window holds for the page it reads as well.
     const told = this.modelLimits(provider, choice.model);
-    // No run answers at a stated window for 0.9.2, and none reads several notes at once there: an answer that has to
-    // leave results out leaves a conversation over its window, whose next question then fails (review ai-run-limit-3,
-    // round 2, H2-1). The way is built in the core (`answerAtWindow`) and stays off until strand ai-window-answer
-    // answers that next question too; then it is the conversation's alone: `!door && !detached && !routine`.
-    const answersAtWindow = false as boolean;
+    // The conversation with the user answers at a stated window from what fits, its next questions too (strand
+    // ai-window-answer); every other run reads one note at a time there.
+    const atWindow = answersAtWindow({ door: Boolean(door), detached: Boolean(detached), routine: Boolean(routine) });
     const now = this.host.now().toISOString();
 
     // "Send again" goes where the turn stands, or nowhere (B7).
@@ -7457,8 +7489,8 @@ export class AiSession {
       // A run that does not answer at a stated window — a door, a thread reply, a routine, a regression run — reads one
       // note at a time there: read_notes fills the window up to a reserve that a later call of such a run (a draft of a
       // few thousand characters) may not fit in, and it has no answer at the window to fall back on (review
-      // ai-run-limit-3). With `answersAtWindow` off, no run reads several notes at once at a stated window.
-      const all = this.offeredTools(vault, provider, recipient, withWeb).filter((name) => name !== "read_notes" || !told.window || answersAtWindow);
+      // ai-run-limit-3).
+      const all = this.offeredTools(vault, provider, recipient, withWeb).filter((name) => name !== "read_notes" || !told.window || atWindow);
       // A folder's log carries no tool at all (plan P8-2): what it is shown, the app found for it.
       const reachable = door || routine?.log ? [] : await this.furtherTools(vault, provider, recipient, !detached && !routine && !skills?.bind, entries);
       // A routine in a vault with a folder that lets changes go without asking (plan "KI direkt schreiben", W4, E3) also
@@ -7900,9 +7932,9 @@ export class AiSession {
       ...(related.length ? { related } : {}),
       // The conversation with the user answers at its limit from what it read; a door, a routine and a regression run
       // end there as they always did — their callers read the limit as the end it is.
-      // At a stated window it answers from what fits too (review ai-run-limit-3; `answersAtWindow` above).
+      // At a stated window it answers from what fits too (`answersAtWindow`).
       ...(!door && !detached && !routine ? { answerAtLimit: true } : {}),
-      ...(answersAtWindow ? { answerAtWindow: true } : {}),
+      ...(atWindow ? { answerAtWindow: true } : {}),
     });
   }
 
@@ -8344,6 +8376,9 @@ export class AiSession {
     });
     // The turn as the conversation keeps it: with its pictures, also where this request went without them.
     const result = { ...ran, conversation: restoreTurn(ran.conversation) };
+    // A note whose every text the run's results gave was left out to fit the model's window never reached it (review
+    // ai-run-limit-3, round 2, F8): no tool gave it the model, and what choosing the notes saved counts it.
+    const neverReached = new Set(neverGiven(result.conversation.turns.slice(requested.turns.length)));
     if (this.abort === controller) this.abort = null;
     // How the requests at a limit ended, without anything they carried: a report from the device carries it.
     const atLimit = limitDiagnosticLine(provider.id, result.atLimit);
@@ -8389,7 +8424,7 @@ export class AiSession {
             // sentence went with none.
             .flatMap((source) => (source.hash && source.chars > 0 ? [`${source.path}#${source.hash}`] : [])),
         );
-    const saved = received ? contextSavingsOf(pack.refs, (ref) => Boolean(input.reads?.texts?.has(ref.path)) || (ref.hash !== undefined && counted.has(`${ref.path}#${ref.hash}`))) : null;
+    const saved = received ? contextSavingsOf(pack.refs, (ref) => Boolean(input.reads?.texts?.has(ref.path) && !neverReached.has(ref.path)) || (ref.hash !== undefined && counted.has(`${ref.path}#${ref.hash}`))) : null;
     const savedUsd = !saved ? undefined : choiceOnDevice(this.state.settings, choice) ? 0 : price ? (saved.savedTokens * price.input) / 1_000_000 : undefined;
     // What the skills cost (gate "token cost of skill selection measurable"): the bound one, the loaded ones, the catalog.
     const instructions = record.instructions;
@@ -8621,8 +8656,9 @@ export class AiSession {
         active: shown ? latest : this.state.active,
         live: null,
         // No answer from the model is never a dead end (plan §19.4): the notes that match the question best go with the notice.
+        // An answer that rests on part of what was read says so (strand ai-window-answer).
         notice:
-          result.stop.kind === "answered"
+          result.stop.kind === "answered" && !result.stop.window
             ? null
             : {
                 conversationId: record.id,

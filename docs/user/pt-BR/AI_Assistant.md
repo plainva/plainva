@@ -1,6 +1,6 @@
 # Assistente de IA (Beta)
 
-Última revisão: 2026-12-06
+Última revisão: 2026-12-15
 
 O Plainva pode responder perguntas sobre suas notas com um modelo de IA da sua escolha. Ele lê seu vault, cita as notas que usou, abre notas e visualizações para você e propõe alterações — como sugestões em uma nota, como rascunhos de algo novo ou como um plano que você confirma. Ele só muda uma nota sozinho onde você permite (**Aplicar diretamente**). O assistente é **experimental** e fica desligado até você ativá-lo, separadamente em cada dispositivo.
 
@@ -36,7 +36,7 @@ No cartão **Modelos**, quatro perfis — **Rápido**, **Equilibrado**, **Forte*
 
 Abaixo da observação “Mais modelos: áudio para notas de voz e o modelo da pesquisa por significado.” há mais dois espaços. **Áudio** guarda o modelo que transcreve as notas de voz; nunca é o padrão de uma conversa. **Modelo de pesquisa** guarda o modelo com que a pesquisa por significado calcula quando você escolhe **Provedor próprio** em **Pesquisa por significado** — veja [Pesquisa](Search.md). Os perfis e esses dois espaços só aparecem quando há um provedor.
 
-**Um modelo neste computador.** Um servidor no seu próprio computador informa os nomes dos modelos que oferece, mas não quanto um deles consegue ler de uma vez nem se pode chamar ferramentas. Ao escolher um modelo assim para um perfil, você pode informar os dois: **Janela de contexto**, em tokens — deixe-a vazia se não souber — e **Pode chamar ferramentas**. Com uma janela pequena, o Plainva envia junto menos notas, e mais curtas, e para antes de uma solicitação que não caberia, em vez de deixar o servidor cortá-la sem avisar; nesse caso, o aviso diz de quantos tokens a solicitação precisa e o que você informou. Com as ferramentas desativadas, o modelo responde a partir do que vai junto: sem ferramentas, sem internet e sem consultar nada. Um modelo neste dispositivo recebe tempo: ele pode ficar em silêncio por até quinze minutos antes da primeira palavra, e a conversa mostra o tempo decorrido enquanto ele calcula.
+**Um modelo neste computador.** Um servidor no seu próprio computador informa os nomes dos modelos que oferece, mas não quanto um deles consegue ler de uma vez nem se pode chamar ferramentas. Ao escolher um modelo assim para um perfil, você pode informar os dois: **Janela de contexto**, em tokens — deixe-a vazia se não souber — e **Pode chamar ferramentas**. Com uma janela pequena, o Plainva envia junto menos notas, e mais curtas, e nunca envia mais do que cabe, em vez de deixar o servidor cortar sem avisar. Se a conversa já leu algo, ela responde a partir do que cabe e diz, abaixo da resposta, que ela se baseia só em parte do que foi lido. Se nem a pergunta sozinha couber, o aviso diz de quantos tokens a solicitação precisa e o que você informou. Com as ferramentas desativadas, o modelo responde a partir do que vai junto: sem ferramentas, sem internet e sem consultar nada. Um modelo neste dispositivo recebe tempo: ele pode ficar em silêncio por até quinze minutos antes da primeira palavra, e a conversa mostra o tempo decorrido enquanto ele calcula.
 
 ## Totalmente local
 
