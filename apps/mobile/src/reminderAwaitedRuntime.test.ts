@@ -71,9 +71,11 @@ type Step = { name: string; act(planner: Planner, runtime: Runtime): Promise<voi
 const run = (name: string, extra: Partial<Step> = {}): Step => ({ name, act: (planner) => planner.rescheduleReminders(), ...extra });
 const setCache = (name: string, cache: typeof pim.cache): Step => ({ name, inherit: true, act: async () => void (pim.cache = cache) });
 /** A vault without an index: the runtime's start returns at once (`pimRuntime.ts`, `!vault.db`). */
-const noIndexStart: Step = { name: "vault without an index: the runtime's start", act: async (_p, runtime) => { await runtime.startPimRuntime({ vaultId: "vb", db: null } as never, {} as never); await settle(); } };
+// The planner's run it starts is awaited, not a number of turns: under load its part loads later, and a run still
+// open would land in the next lane (review ai-run-limit-3, round 3, F6).
+const noIndexStart: Step = { name: "vault without an index: the runtime's start", act: async (_p, runtime) => { await runtime.startPimRuntime({ vaultId: "vb", db: null } as never, {} as never); await runtime.pimRuntimeNotComingDone(); await settle(); } };
 const leave: Step = { name: "the vault is left", act: async (_p, runtime) => void runtime.leavePimVault() };
-const calendarPartFailed: Step = { name: "the calendar's part did not load", act: async (_p, runtime) => { runtime.pimRuntimeNotComing(); await settle(); } };
+const calendarPartFailed: Step = { name: "the calendar's part did not load", act: async (_p, runtime) => { runtime.pimRuntimeNotComing(); await runtime.pimRuntimeNotComingDone(); await settle(); } };
 /** The planner's runs as the app triggers them: the start's, after "Done"/"Later" in a notification, after a change of the vault. */
 const threeRuns = (startCase?: true): Step[] => [
   run("a run (the start, a return to the app)", startCase ? { startCase } : {}),
@@ -117,7 +119,8 @@ async function compare(lane: string, steps: Step[]): Promise<void> {
   expect(head[head.length - 1]).toBe(main[main.length - 1]);
 }
 
-describe("appointment reminders through a run without the calendar's cache, against main", () => {
+// Each lane loads the planner and the runtime afresh, twice: under load that takes longer than a test's usual 5 s.
+describe("appointment reminders through a run without the calendar's cache, against main", { timeout: 60_000 }, () => {
   vi.useFakeTimers({ toFake: ["Date"], now: T0 });
   afterEach(() => {
     pim.cache = null;

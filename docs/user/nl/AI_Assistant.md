@@ -1,6 +1,6 @@
 # AI-assistent (Beta)
 
-Laatst bijgewerkt: 2026-12-06
+Laatst bijgewerkt: 2026-12-15
 
 Plainva kan vragen over je notities beantwoorden met een AI-model van jouw keuze. Het leest je vault, noemt de notities waarop het zich baseert, opent notities en weergaven voor je en stelt wijzigingen voor — als voorstellen bij een notitie, als concepten voor iets nieuws of als een plan dat jij bevestigt. Een notitie verandert het alleen zelf waar jij dat toestaat (**Direct toepassen**). De assistent is **experimenteel** en staat uit totdat je hem inschakelt, apart op elk apparaat.
 
@@ -36,7 +36,7 @@ Vier profielen — **Snel**, **Gebalanceerd**, **Sterk** en **Lokaal** — zijn 
 
 Onder de opmerking **Meer modellen: audio voor spraaknotities en het model van zoeken op betekenis.** staan twee extra plekken. **Audio** bevat het model dat spraaknotities uitschrijft; het is nooit de standaard voor een gesprek. **Zoekmodel** bevat het model waarmee Plainva zoeken op betekenis berekent als je onder **Zoeken op betekenis** **Eigen provider** kiest — zie [Zoeken](Search.md). De profielen en deze twee plekken verschijnen pas als er een provider is.
 
-**Een model op deze computer.** Een server op je eigen computer noemt zijn modellen, maar niet hoeveel een model in één keer kan lezen, en ook niet of het hulpmiddelen kan aanroepen. Kies je zo'n model voor een profiel, dan kun je beide opgeven: **Contextvenster**, in tokens — laat het leeg als je het niet weet — en **Kan hulpmiddelen aanroepen**. Bij een klein venster stuurt Plainva minder en kortere notities mee, en het stopt vóór een verzoek dat niet zou passen, in plaats van dat de server het stilzwijgend afkapt; de melding zegt dan hoeveel tokens het verzoek nodig heeft en wat je hebt opgegeven. Staan de hulpmiddelen uit, dan antwoordt het model aan de hand van wat er meegaat: zonder hulpmiddelen, zonder internet en zonder iets op te zoeken. Een model op dit apparaat krijgt de tijd: het mag tot vijftien minuten zwijgen voor het eerste woord, en het gesprek telt mee zolang het rekent.
+**Een model op deze computer.** Een server op je eigen computer noemt zijn modellen, maar niet hoeveel een model in één keer kan lezen, en ook niet of het hulpmiddelen kan aanroepen. Kies je zo'n model voor een profiel, dan kun je beide opgeven: **Contextvenster**, in tokens — laat het leeg als je het niet weet — en **Kan hulpmiddelen aanroepen**. Bij een klein venster stuurt Plainva minder en kortere notities mee, en het stuurt nooit meer dan er past, in plaats van dat de server stilzwijgend afkapt. Heeft het gesprek al iets gelezen, dan antwoordt het met wat er past en zegt het onder het antwoord dat het maar op een deel van het gelezene berust. Past de vraag alleen al niet, dan zegt de melding hoeveel tokens het verzoek nodig heeft en wat je hebt opgegeven. Staan de hulpmiddelen uit, dan antwoordt het model aan de hand van wat er meegaat: zonder hulpmiddelen, zonder internet en zonder iets op te zoeken. Een model op dit apparaat krijgt de tijd: het mag tot vijftien minuten zwijgen voor het eerste woord, en het gesprek telt mee zolang het rekent.
 
 ## Volledig lokaal
 
