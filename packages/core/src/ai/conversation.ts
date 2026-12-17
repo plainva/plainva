@@ -62,6 +62,8 @@ export interface ToolResultPart {
    * window (review ai-run-limit-3). What an answer rests on does not name it. Never sent.
    */
   leftOut?: "window";
+  /** read_notes read its first note only, one at a time at a stated window (`ToolOutcome.firstOnly`). Never sent. */
+  firstOnly?: true;
 }
 
 /** Opaque reasoning (thinking blocks, encrypted reasoning items). */

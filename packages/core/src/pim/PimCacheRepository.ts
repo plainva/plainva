@@ -50,6 +50,31 @@ export interface PimTaskFields {
    * note that carries a date always speaks for it.
    */
   dueHeldIn?: string;
+  /**
+   * Only in a stored base (issue 119, re-add): the etags this device wrote the
+   * task away from with its own pushes. A provider that lists its own writes
+   * late (iCloud) lists the task at one of them for a while after the push; that
+   * listing is the state before the push, not a change made elsewhere, and is
+   * not merged into the note - for `NOT_SHOWN_YET_MS` after the last push
+   * (`pushedOn`), never longer: an etag that comes again (a field hash, a
+   * version that does not move) cannot stop the task's sync.
+   */
+  pushedOver?: string[];
+  /** Only with `pushedOver`: when this device last pushed the task (ms). */
+  pushedOn?: number;
+  /**
+   * Only in a tombstone (issue 119, re-add): the etag at which this device
+   * deleted the task at the provider. A listing at that etag is the deleted
+   * task listed late; one at any other etag is a task the provider holds again.
+   */
+  deletedAt?: string;
+  /**
+   * Only in a tombstone: when this device deleted the task at the provider
+   * (ms). A task still listed `NOT_SHOWN_YET_MS` later is one the provider holds
+   * (restored unchanged, from a trash bin that keeps its etag; a provider
+   * without etags) and is taken in again.
+   */
+  deletedOn?: number;
 }
 
 /** Reconcile bookkeeping of one remote task <-> vault note pair. A row with

@@ -1194,7 +1194,9 @@ button.pv-searchfield--button {
 .pv-toast--success .pv-toast-ic { color: var(--success-text); }
 .pv-toast--warning .pv-toast-ic { color: var(--warning-text); }
 .pv-toast--error .pv-toast-ic { color: var(--error-text); }
-.pv-toast-msg { flex: 1; min-width: 0; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
+/* A notice may hold text to take along (what was typed into a table cell that
+   could not take it): it can always be selected. */
+.pv-toast-msg { flex: 1; min-width: 0; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .pv-toast-x {
   display: inline-flex;
   flex-shrink: 0;
