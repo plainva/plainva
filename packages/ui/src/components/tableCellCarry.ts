@@ -38,13 +38,17 @@ import { splitCells } from "./tableModel";
  * places without a byte changing. A table beside another of its head is
  * therefore never proven (see `provenAgainstAllTables`); what was typed is
  * held, never written. One case stays that the text cannot show: an unchanged
- * copy of the table put beside it while the original is rebuilt so far that
- * not one of its lines stays (another head, a column added). To the text that
- * is a new table put beside an untouched one, and the untouched one is taken,
- * wherever in the note it stands (round 3, F5; the field opening there is
- * brought into view); it holds the text the cell was opened on. Named limit,
- * in the words of a person: when a change from outside puts an unchanged copy
- * of a table beside it and rebuilds the original in every line, Plainva
+ * copy of the table put beside it (or another table rebuilt into the old own
+ * one) while the original is changed so far that the alignment no longer
+ * proves it. Little is enough for that: the head renamed and the table moved,
+ * two cells changed among head, delimiter row and the open row, or every line
+ * rebuilt (review of 15.12., round 5, F2: three cases by hand, the same at
+ * `6b3e59759`). To the text that is a new table put beside an untouched one,
+ * and the untouched one is taken, wherever in the note it stands (round 3,
+ * F5; the field opening there is brought into view); it holds the text the
+ * cell was opened on. Named limit, in the words of a person: when a change
+ * from outside puts an unchanged copy of a table beside it and changes the
+ * original so that it can no longer be told to be the same table, Plainva
  * writes into the unchanged copy.
  *
  * The alignment is made from the two texts alone, so it does not matter how
