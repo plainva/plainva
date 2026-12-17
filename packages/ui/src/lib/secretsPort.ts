@@ -789,8 +789,20 @@ async function carryRepairedKnowledge(
     // new value at the first export gets the revision `main` gave it; one that
     // keeps its version (`moved`, below) leaves that revision to the next
     // password typed here.
+    //
+    // Back on a name it left with a repair, the revision of the tombstone this
+    // device only counts there (`repairRevs`) gives no floor to what it types
+    // in that save (twelfth round, rank class, search seed 302278): no device
+    // has seen that tombstone, so a device that typed under the name in the
+    // meantime went out above only what it knew there, and a password typed
+    // later on a device that received that one gave way to the one typed
+    // here, where on `main` — whose devices all saw the tombstone — it stays.
+    // What this device knew under the name is the floor (a password unchanged
+    // from the record there goes one above it, `keepsOldRecord` below); the
+    // tombstone's revision still counts for a slot listed again under the name
+    // without a carry (`relistRepairedNames`).
     const thereBefore = before.entries[id];
-    const leftRev = Math.max(thereBefore?.entryRev ?? 0, thereBefore?.heldRev ?? 0, before.repairRevs[id] ?? 0);
+    const leftRev = Math.max(thereBefore?.entryRev ?? 0, thereBefore?.heldRev ?? 0);
     // Back on a name it left with a repair, `main` finds its own tombstone there
     // and writes the password anew: the next one typed goes above that.
     const keepsOldRecord =
@@ -840,7 +852,14 @@ async function carryRepairedKnowledge(
       continue;
     }
     if (!known) continue;
-    const floor = Math.max(known.entryRev, known.heldRev ?? 0, before.floors[former] ?? 0);
+    // A tombstone of another device under the old name, of an account still
+    // listed here (rule of 25.11.: it took nothing from the slot), gives no
+    // floor to a password the slot brings and was not typed in this save
+    // (twelfth round, rank class, search seed 401783): on `main` that password
+    // keeps its version under the new name; going out above the tombstone's
+    // revision, it climbed over a password typed there meanwhile.
+    const foreignTomb = !!known.tombstone && !known.removal && known.deviceId !== deviceId && !typedHere;
+    const floor = Math.max(foreignTomb ? 0 : known.entryRev, foreignTomb ? 0 : known.heldRev ?? 0, before.floors[former] ?? 0);
     if (floor > (meta.floors?.[id] ?? 0)) meta.floors = { ...(meta.floors ?? {}), [id]: floor };
     const here = before.entries[id];
     const slotMarkHere = candidate.secret ? await pairMark(mark, candidate.binding, candidate.secret) : null;

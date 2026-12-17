@@ -382,14 +382,29 @@ that repaired types afterwards", search seeds 603901 and 600816):
   repair brought the slot to that name (`repairValues`): `main` wrote it
   anew there, this version kept its version. Away and back more than once,
   each trip adds the two revisions `main` adds.
-- Under the new name the floor is what `main` had there before its write: the
-  record there, its revisions seen, and the revision of a tombstone this
-  device's own earlier repair away from that name would have written. A
-  password typed in the save that repairs, or written as a new value at the
-  first export, goes out one above it — the revision `main` gives it. Where
+- Under the new name the floor is what this device knew there: the record
+  there and its revisions seen. A password typed in the save that repairs, or
+  written as a new value at the first export, goes out one above it. Where
   the password goes along unchanged (`moved`), or the record still there holds
   it (back on a name it left), `main` wrote it anew at that next revision, so
   the floor is that revision and the next password typed here goes above it.
+- Back on a name it left with a repair, the revision of the tombstone this
+  device only counts there (`repairRevs`) is no floor for a carry back onto
+  it (twelfth round, rank class, search seed 302278): `main` wrote that
+  tombstone and every device saw it, so a password typed under the name
+  meanwhile went out above it; here no device saw it, and a password typed
+  there meanwhile went out above only what its device knew. Counted, the
+  password typed in the save that repairs back climbed over a password typed
+  later on a device that received the one typed meanwhile, where on `main` it
+  stays. The counted revision still holds for a slot listed again there
+  without a carry (`relistRepairedNames`, below).
+- A tombstone of another device under the old name, of an account still
+  listed here (it took nothing from the slot, the rule of 25.11.), is no
+  floor under the new name for a password the slot brings and was not typed
+  in that save (twelfth round, rank class, search seed 401783): on `main`
+  that password keeps its version there. Counted, it went out again above the
+  tombstone's revision and climbed over a password typed under the new name
+  meanwhile. A tombstone this device wrote ("Remove account") still counts.
 - A slot listed again under a name it left with a repair without a carry
   (another account of that user holds the name it came from, or the account
   was added there anew) gets the same floor (`relistRepairedNames`). An
@@ -429,7 +444,8 @@ Without this, a device on 0.9.0 that wrote both revisions climbed above a
 password typed on an updated device after the repair, before that device saw
 the round of the device on 0.9.0, and the password gave way to an older one,
 where on `main` it stays. Fixed cases: "the device that repaired types
-afterwards" in `apps/desktop/src/services/secretsRemovalCases.test.ts`.
+afterwards" and "the revision a repair counts and the devices that never saw
+it" in `apps/desktop/src/services/secretsRemovalCases.test.ts`.
 
 The floor holds over a chain of repairs (c to a to b: what the slot knew
 under c is a floor under b), and it stays while a removal of its name is

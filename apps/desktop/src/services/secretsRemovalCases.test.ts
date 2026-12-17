@@ -2643,6 +2643,74 @@ describe("the device that repaired types afterwards (eleventh round, way (a)): a
   }
 });
 
+describe("the revision a repair counts and the devices that never saw it (twelfth round, rank class)", () => {
+  for (const kind of [undefined, "mail" as const]) {
+    it(`${kind ?? "calendar"}, search seed 302278: back on the name it left with a repair, the device that repaired types above what it knew there, not above the tombstone it only counts; NEW typed later on a device that never saw that tombstone stays, as on main`, async () => {
+      const run = async (onMain: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const X: Row = { id: "x", user: "anna@example.test", kind, at: "a" };
+        const d0 = device("D0", k("new"), [X, K(kind)], 0, "on");
+        const d1 = device("D1", k("new"), [X, K(kind)], 0, "on");
+        const d2 = device("D2", k("new"), [X, K(kind)], 0, "on");
+        const fleet = [d0, d1, d2];
+        typeInto(d0, "x", "P1"); typeInto(d0, "k", "K");
+        await rr(fleet, 3);
+        // D0 repairs X away to b; D2 follows the document, loses its key and types at a; D1 receives that.
+        repairAll([d0], "x", "b");
+        await rr([d0, d2], 1);
+        d2.keyring.delete(SECRETS_MARK_KEY_SLOT);
+        typeInto(d2, "x", "D2PW");
+        await rr([d2, d1], 1);
+        // D0 repairs X back to a, typing in that save, before it has read the document again; D1 types after it.
+        repairAll([d0], "x", "a");
+        typeInto(d0, "x", "N0");
+        await rr([d0], 1);
+        typeInto(d1, "x", "NEW");
+        await rr([d1], 1);
+        await rr(fleet, 6);
+        return [...fleet.map((d) => slotOf(d, "x")), docAt(X, "a")];
+      };
+      const onMain = await run(true);
+      const here = await run(false);
+      expect(onMain[1], "on main D1 keeps NEW").toBe("NEW");
+      expect(noWorseThanMain(here, onMain, "NEW"), `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
+    });
+    it(`${kind ?? "calendar"}, search seed 401783: repaired away from a name where the tombstone of another device's repair lies, a password only received there carries no revision of that tombstone; NEW typed at the new name stays, as on main`, async () => {
+      const run = async (onMain: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const X: Row = { id: "x", user: "bert@example.test", kind, at: "a" };
+        const d0 = device("D0", k("new"), [X, K(kind)], 0, "on");
+        const d1 = device("D1", "v090", [X, K(kind)], 0, "on");
+        const d2 = device("D2", k("new"), [X, K(kind)], 0, "on");
+        const fleet = [d0, d1, d2];
+        typeInto(d2, "x", "P1"); typeInto(d2, "k", "K");
+        await rr(fleet, 3);
+        // D1, on 0.9.0, repairs X to b: the tombstone of an absence at a, the password at b.
+        // D2 reads the tombstone before the repair reaches it.
+        repairAll([d1], "x", "b");
+        await rr([d1, d2], 1);
+        // D0 follows the repair and types at b; D2 follows it only then, before D0's next round.
+        repairAll([d0], "x", "b");
+        await rr([d0], 1);
+        typeInto(d0, "x", "NEW");
+        repairAll([d2], "x", "b");
+        await rr([d2, d0], 1);
+        await rr(fleet, 6);
+        return [...fleet.map((d) => slotOf(d, "x")), docAt(X, "b")];
+      };
+      const onMain = await run(true);
+      const here = await run(false);
+      expect(onMain[0], `on main D0 keeps NEW (main ${onMain.join("/")})`).toBe("NEW");
+      expect(onMain[3], "on main the document has NEW").toContain("val(NEW)");
+      // Without the rule D2 sent P1 again at b above the tombstone's revision (r3), over NEW (r2).
+      expect(noWorseThanMain(here, onMain, "NEW"), `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
+      expect(here[3], `the document: here ${here.join("/")}, main ${onMain.join("/")}`).toContain("val(NEW)");
+    });
+  }
+});
+
 describe("\"M3\" of the review rounds (search seed 106922): a device away while an account is repaired away and back, with a device on 0.9.0 in the fleet", () => {
   for (const kind of [undefined, "mail" as const]) {
     const outcome = async (onMain: boolean, d2Loses = true, d3Loses = true, d1Old = true) => {
