@@ -566,7 +566,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Results of the check
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           pattern: note-budget-phone-*
           path: ${{ runner.temp }}/note-budget-results

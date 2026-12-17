@@ -78,6 +78,8 @@ const state = vi.hoisted(() => ({
   taskDatabase: "",
   files: new Map<string, string>(),
   dbRows: [] as Array<Record<string, unknown>>,
+  journalUnread: false,
+  openedDates: [] as string[],
 }));
 
 vi.mock("../hooks/usePimTick", () => ({ usePimTick: () => 0 }));
@@ -148,7 +150,7 @@ vi.mock("../components/TodayJournalSection", () => ({
   TodayJournalSection: ({ dayKey, children }: { dayKey: string; children: (journal: unknown) => React.ReactNode }) => (
     <>
       <section data-testid="journal-stub">{dayKey}</section>
-      {children({ day: { key: dayKey, date: new Date(), path: `Journal/${dayKey}.md`, entries: [] }, row: () => ({ node: null, title: "", spoken: "", testId: "journal-entry" }), openCapture: () => undefined })}
+      {children({ day: { key: dayKey, date: new Date(), path: `Journal/${dayKey}.md`, entries: [], ...(state.journalUnread ? { unread: true } : {}) }, row: () => ({ node: null, title: "", spoken: "", testId: "journal-entry" }), openCapture: () => undefined })}
     </>
   ),
 }));
@@ -184,7 +186,7 @@ async function render(): Promise<HTMLElement> {
   document.body.appendChild(host);
   const root = createRoot(host);
   await act(async () => {
-    root.render(<TodayScreen vault={vault()} onOpenDate={() => undefined} onOpenNote={(path: string) => { touched.opened.push(path); }} onOpenTasks={() => undefined} onOpenJournal={() => undefined} />);
+    root.render(<TodayScreen vault={vault()} onOpenDate={(iso: string) => { state.openedDates.push(iso); }} onOpenNote={(path: string) => { touched.opened.push(path); }} onOpenTasks={() => undefined} onOpenJournal={() => undefined} />);
   });
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0));
@@ -458,5 +460,28 @@ describe("the phone's Today screen", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("a daily note whose journal could not be read for certain (finding journal-eintrag-sehr-gross, 2026-12-15)", () => {
+  afterEach(() => {
+    state.journalUnread = false;
+    state.openedDates = [];
+  });
+
+  it("says why the day shows no entry, above the stream, and opens the daily note from there — as the desktop's Today", async () => {
+    expect.hasAssertions();
+    state.journalUnread = true;
+    const host = await render();
+    const notice = [...host.querySelectorAll<HTMLElement>("[data-testid='today-journal-unread']")];
+    expect(notice.map((el) => el.querySelector(".pv-banner-msg")?.textContent)).toEqual(["The journal of this very large daily note cannot be read for certain here. Open the note in the editor."]);
+    await act(async () => { host.querySelector<HTMLElement>("[data-testid='today-journal-unread-open']")!.click(); });
+    expect(state.openedDates).toHaveLength(1);
+  });
+
+  it("says nothing of the kind where the journal is read", async () => {
+    expect.hasAssertions();
+    const host = await render();
+    expect(host.querySelectorAll("[data-testid='today-journal-unread']")).toHaveLength(0);
   });
 });

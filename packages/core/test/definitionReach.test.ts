@@ -46,6 +46,16 @@ function random(seed: number): () => number {
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 }
 
+/**
+ * A paragraph's text as one table cell: every `|` escaped by an odd run of
+ * backslashes, the rest as it was. Escaping the pipe alone (code scanning 281)
+ * left a token pair `\` + `|` as `\\|` — a backslash, then a pipe that ends the
+ * cell; escaping every backslash would change what `\[` and its kind mean.
+ */
+function inOneCell(text: string): string {
+  return text.replace(/(\\*)\|/g, (_pipe, backslashes: string) => (backslashes.length % 2 === 1 ? `${backslashes}|` : `${backslashes}\\|`));
+}
+
 function paragraphOf(r: () => number): string {
   const count = 3 + Math.floor(r() * 26);
   let text = "";
@@ -54,7 +64,7 @@ function paragraphOf(r: () => number): string {
   const paragraph = `p ${text.replace(/\n(?=\s|[#>*+=-]|\d)/g, "\nq ")} end`;
   const wrap = r();
   if (wrap < 0.15) return paragraph.split("\n").map((line) => `> ${line}`).join("\n");
-  if (wrap < 0.3) return `| h | g |\n|---|---|\n| ${paragraph.replace(/\n/g, " ").replace(/\|/g, "\\|")} | z |`;
+  if (wrap < 0.3) return `| h | g |\n|---|---|\n| ${inOneCell(paragraph.replace(/\n/g, " "))} | z |`;
   return paragraph;
 }
 
@@ -133,6 +143,22 @@ function disagreements(a: Read, b: Read): string[] {
   for (const tag of new Set(a.fixedTags)) if (count(a.fixedTags, tag) > count(b.tags, tag)) found.push(`the fixed tag ${tag} is none of the other reading`);
   return found;
 }
+
+describe("the generator's table cell", () => {
+  it("keeps every pipe inside the cell, and an escaped one as it was", () => {
+    expect(inOneCell("a|b")).toBe("a\\|b");
+    // The token pair `\` + `|` is an escaped pipe already: escaping it again made `\\|`, a backslash and a cell's end.
+    expect(inOneCell("a\\|b")).toBe("a\\|b");
+    expect(inOneCell("a\\\\|b")).toBe("a\\\\\\|b");
+    expect(inOneCell("\\[x] | y")).toBe("\\[x] \\| y");
+    for (const cell of ["a|b", "a\\|b", "a\\\\|b", "|", "\\", "x\\"]) {
+      const row = `| h | g |\n|---|---|\n| ${inOneCell(cell)} | z |\n`;
+      const table = parseMarkdownAst(row).children[0] as { type: string; children: Array<{ children: unknown[] }> };
+      expect(table.type, cell).toBe("table");
+      expect(table.children[1].children, cell).toHaveLength(2);
+    }
+  });
+});
 
 describe("the places a definition elsewhere may change", () => {
   for (const obsidian of [false, true]) {

@@ -1610,6 +1610,49 @@ desktop `DESKTOP_NOTE_BUDGET`, four times it, calibrated on 512 MB with the read
 readers; the weights are the same. The asymmetry is a decision of the parity catalog
 (`note-read-formatted-up-to`): what a part shown as text keeps is the same in both shells.
 
+**The journal reads a note over its budget whole (finding 2026-12-15).** The journal
+(`packages/core/src/journal.ts`) finds, places and changes entries by the note's outline: its headings,
+its lists and their items. Over the budget the note's tree holds a block read as text as one paragraph,
+so the journal lost its list and at times its heading: every entry into a daily note past the budget was
+refused, and the day read as empty. Over the budget the journal now takes the outline from the block stage
+(`readNoteOutline`, `blockNoteOutline` in `packages/core/src/noteSource.ts`): the top-level blocks, the
+items of each list, each heading parsed alone (a heading of plain text not at all), and never a tree of the
+whole note; within the budget it reads the tree as before. What it writes does not depend on the budget:
+held to the journal with the budget off (the whole tree), every read and every write over daily notes past
+the budget is the same byte for byte (`test/journal-large-note.test.ts`), and the outline is the tree's
+(`test/block-outline.test.ts`), or the journal refuses. In doubt the journal never writes: where the block stage
+cannot know, it says so (`unread`) and writes nothing. A heading is read alone only at the top level of the note.
+Which definitions a note holds, the block stage does not work out by hand: each round of review found labels it
+matched otherwise than the parser (round one, H1: a definition in a container; round two, G1 to G3: escapes, case
+folding as micromark folds, a label over two lines of a quote, a label `^a b` that is no footnote's). So where the
+note holds a `]:` at all — every definition has one behind its label —, a heading with a `[` is not known, and the
+journal is not known where the letters of its journal's heading stand in that heading's lines as written in their
+order, or a character reference does (a reading with a definition may hold letters the heading alone does not:
+`[a][b](c)` reads `a(c)` with `[b]` defined). The letters are folded one character at a time (lower case, NFKD,
+marks dropped, `ς` as `σ`), so that what the comparison of headings takes is always among them: a whole text's lower
+case writes `Σ` in front of a `[` as `ς`, and its normalization joins a mark behind a link to the link's last letter
+only in the reading. An item ends with the last line of a quote's markers or of a footnote's
+empty definition whose label is plain (no white space of any kind, no `\`, `[` or `]`); a line of other container
+syntax there leaves the list not known (round two, G4: `[^1\]]:`). The named limits, each wanted: the stage stops
+before the note's end (no measured form did, up to 30 MB of entries, quotes or prose and 4.5 MB in one leaf); a
+heading that may name the journal and may read otherwise with a definition, as above; or a setext heading's first
+line, lazy in the note, opens a list read alone and its lines hold inline syntax. A heading of plain lines is read as
+written. Notes without such headings and without such lines in the journal read and write as with the budget off.
+
+Measured 2026-12-15 on this machine, phone budget, one entry into the daily note (`insertJournalEntry`), the
+least heap the reading passes in (`--max-old-space-size`, to 2 MB; a three-line note needs 9 MB on both sides),
+against the journal of `v0.9.2`, which read every note's whole tree:
+
+| Daily note | Size | This journal | `v0.9.2` |
+|---|---|---|---|
+| 6 000 short entries | 0.2 MB | 17 MB | 87 MB |
+| 12 000 entries with a wiki link | 0.4 MB | 23 MB | 163 MB |
+| 12 000 paragraphs above the journal | 0.6 MB | 21 MB | 107 MB |
+| 12 000 lines of code spans above it | 0.4 MB | 21 MB | 298 MB |
+| 50 000 short entries | 1.8 MB | 59 MB | 595 MB |
+
+Time for the 50 000 entries: 2.2 s to insert on both budgets, 21 s with `v0.9.2`'s journal.
+
 **Named limits of the note's budget (2026-11-25).** Each is wanted, not overlooked:
 
 - *A tag in a code span of an unread stretch counts:* `` `#draft` `` there is the tag `draft`, which the

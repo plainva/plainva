@@ -24,6 +24,11 @@ export interface JournalDayState {
   path: string;
   date: Date;
   entries: JournalEntry[];
+  /**
+   * The daily note is over its budget and its journal could not be read for certain (`parseJournal` → `unread`):
+   * `entries` is then empty although the note may hold some, and a write is refused for the same reason.
+   */
+  unread: boolean;
   /** Read the day again right now (after an own write). */
   refresh: () => void;
 }
@@ -34,7 +39,7 @@ export function useJournalDay(deps: JournalDayDeps): JournalDayState {
   const [tick, setTick] = useState(0);
   // The result remembers what it was read FOR: another day or vault never shows
   // the previous one's entries, and no effect has to reset anything.
-  const [loaded, setLoaded] = useState<{ key: string; entries: JournalEntry[] } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; entries: JournalEntry[]; unread?: true } | null>(null);
   const date = useMemo(() => {
     const [year, month, day] = dayKey.split("-").map(Number);
     return new Date(year, month - 1, day);
@@ -45,7 +50,11 @@ export function useJournalDay(deps: JournalDayDeps): JournalDayState {
   useEffect(() => {
     let alive = true;
     readTextFile(path)
-      .then((raw) => { if (alive) setLoaded({ key, entries: parseJournal(raw, { heading }).entries }); })
+      .then((raw) => {
+        if (!alive) return;
+        const journal = parseJournal(raw, { heading });
+        setLoaded(journal.unread ? { key, entries: [], unread: true } : { key, entries: journal.entries });
+      })
       // No daily note for that day (yet): no entries.
       .catch(() => { if (alive) setLoaded({ key, entries: [] }); });
     return () => { alive = false; };
@@ -53,5 +62,6 @@ export function useJournalDay(deps: JournalDayDeps): JournalDayState {
 
   const refresh = useCallback(() => setTick((x) => x + 1), []);
   const entries = useMemo(() => (loaded && loaded.key === key ? loaded.entries : []), [loaded, key]);
-  return { path, date, entries, refresh };
+  const unread = !!(loaded && loaded.key === key && loaded.unread);
+  return { path, date, entries, unread, refresh };
 }

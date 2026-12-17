@@ -75,7 +75,7 @@ afterEach(() => {
   state.hold = null;
   state.fails = false;
   state.writes = [];
-  localStorage.removeItem("plainva:captures-on-the-way");
+  for (const k of Object.keys(localStorage)) if (k.startsWith("plainva-captures-on-the-way-")) localStorage.removeItem(k);
   resetPendingWritesForTests();
 });
 const settle = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); });
@@ -125,7 +125,8 @@ describe("the capture line when the vault is switched with entries on their way"
 describe("the capture line in the tree as it is: the provider is keyed by the vault (follow-up review 3, FD)", () => {
   it("is taken down with its vault; its entries still go into that vault, the close waits, and a failed one comes back to that vault", async () => {
     expect.hasAssertions();
-    const { claimOnTheWay } = await import("../../services/capturesOnTheWay");
+    const { capturesOnTheWay } = await import("../../services/capturesOnTheWay");
+    const claimOnTheWay = (vault: string, leftovers: boolean) => capturesOnTheWay().claimOnTheWay(vault, leftovers);
     vaultRef.current = makeVault("one");
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
@@ -155,7 +156,7 @@ describe("the capture line in the tree as it is: the provider is keyed by the va
     expect(closed).toBe(true);
     // Nothing went into the vault opened since; what failed waits for vault one's window, not vault two's.
     expect(state.writes).toEqual([]);
-    expect(claimOnTheWay("/vaults/one", false).map((e) => e.text)).toEqual(["Eins", "Zwei"]);
-    expect(claimOnTheWay("/vaults/two", false)).toEqual([]);
+    expect((await claimOnTheWay("/vaults/one", false)).map((e) => e.text)).toEqual(["Eins", "Zwei"]);
+    expect(await claimOnTheWay("/vaults/two", false)).toEqual([]);
   });
 });

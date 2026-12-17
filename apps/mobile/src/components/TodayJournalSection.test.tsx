@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { NOTE_BUDGET, setNoteBudget } from "@plainva/core";
 import type { MobileVault } from "../services/vaultService";
 
 /**
@@ -55,6 +56,7 @@ const render = (dayKey: string) =>
           <>
             {/* The screen's way to write (the line at the place of now) and the stream's journal lines, drawn plainly. */}
             <button data-testid="journal-section-new" onClick={journal.openCapture} type="button" />
+            <span data-testid="journal-unread">{String(journal.day.unread === true)}</span>
             {journal.day.entries.map((entry) => {
               const view = journal.row(entry, "");
               return (
@@ -111,5 +113,41 @@ describe("the phone's Today journal section", () => {
     });
     expect(isLeaveGuardArmed("today-journal-edit")).toBe(true);
     NOTES.clear();
+  });
+});
+
+describe("a daily note whose journal could not be read for certain (finding journal-eintrag-sehr-gross, 2026-12-15)", () => {
+  const PAD = "\n\n" + "A sentence with a few words, as one writes it.\n\n".repeat(200);
+  // Over the budget the block stage cannot tell whether `[Journal]` is a link: its definition stands in a later paragraph
+  // of a list's item, whose container its line does not tell (a named limit of the block stage).
+  const UNREAD = "- a\n\n  [journal]:\n  /x\n\n## [Journal]\n\n- 09:00 Called the workshop\n" + PAD;
+  afterEach(() => {
+    setNoteBudget(NOTE_BUDGET);
+    NOTES.clear();
+  });
+
+  it("hands the screen the day as unread, with no entries, where the journal could not be read for certain", async () => {
+    expect.hasAssertions();
+    NOTES.set("Journal/2026-12-15.md", UNREAD);
+    setNoteBudget(1);
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await render("2026-12-15");
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(host.querySelector("[data-testid='journal-unread']")?.textContent).toBe("true");
+    expect(host.querySelectorAll("[data-testid='journal-entry']")).toHaveLength(0);
+  });
+
+  it("hands it read, with its entries, within the budget", async () => {
+    expect.hasAssertions();
+    NOTES.set("Journal/2026-12-15.md", UNREAD);
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await render("2026-12-15");
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(host.querySelector("[data-testid='journal-unread']")?.textContent).toBe("false");
+    expect(host.querySelectorAll("[data-testid='journal-entry']")).toHaveLength(1);
   });
 });
