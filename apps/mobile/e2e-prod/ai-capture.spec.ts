@@ -129,7 +129,8 @@ test("keep as a note: an answer becomes a marked note in the inbox folder, with 
     const conversation = page.getByTestId("ai-conversation");
     await expect(conversation.getByText("The day rate for 2026 is 1,900 euros", { exact: false })).toBeVisible();
     const keep = conversation.getByTestId("ai-capture");
-    await expect(keep).toHaveText("Keep as a note");
+    // An icon of the answer's actions, named for a screen reader (plan KI-Gespräch, package 1).
+    await expect(keep).toHaveAttribute("aria-label", "Keep as a note");
     expect(await readVaultFile(page, `Inbox/${QUESTION.replace("?", "")}.md`)).toBeNull();
     if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: test.info().outputPath("ai-capture-mobile.png") });
 

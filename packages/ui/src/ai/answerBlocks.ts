@@ -17,7 +17,14 @@ export type AnswerBlock =
   | { kind: "quote"; blocks: AnswerBlock[] }
   | { kind: "code"; lang: string; text: string }
   | { kind: "rule" }
-  | { kind: "table"; header: string[]; rows: string[][] };
+  /**
+   * `align`: per column, what the delimiter row says (`---:` right, `:---:` centre, `:---` left) — null where it says
+   * nothing. `source`: the table's own lines as the answer wrote them, for "Copy table as Markdown".
+   */
+  | { kind: "table"; header: string[]; rows: string[][]; align: TableAlign[]; source: string };
+
+/** How a column of a table is aligned, as its delimiter row says it. */
+export type TableAlign = "left" | "right" | "center" | null;
 
 export interface AnswerListItem {
   text: string;
@@ -52,6 +59,17 @@ function isTableSeparator(line: string): boolean {
 }
 
 
+
+/** The alignment of each column, read from the delimiter row; a column the row has no cell for says nothing. */
+function alignments(line: string, columns: number): TableAlign[] {
+  const row = cells(line);
+  return Array.from({ length: columns }, (_, c) => {
+    const cell = (row[c] ?? "").trim();
+    const left = cell.startsWith(":");
+    const right = cell.endsWith(":");
+    return left && right ? "center" : right ? "right" : left ? "left" : null;
+  });
+}
 
 function cells(line: string): string[] {
   const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
@@ -158,10 +176,12 @@ export function parseAnswer(markdown: string, depth = 0): AnswerBlock[] {
     if (line.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
       flush();
       const header = cells(line);
+      const align = alignments(lines[i + 1], header.length);
+      const first = i;
       const rows: string[][] = [];
       i += 2;
       while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(cells(lines[i++]));
-      blocks.push({ kind: "table", header, rows: rows.map((r) => header.map((_, c) => r[c] ?? "")) });
+      blocks.push({ kind: "table", header, rows: rows.map((r) => header.map((_, c) => r[c] ?? "")), align, source: lines.slice(first, i).join("\n") });
       continue;
     }
     paragraph.push(line);
