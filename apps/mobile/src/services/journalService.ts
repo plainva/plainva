@@ -67,8 +67,14 @@ const FAILURE_KEY: Record<JournalWriteFailure, string> = {
   time: "journal.failedUnplaceable",
   missing: "journal.failedMissing",
   unplaceable: "journal.failedUnplaceable",
+  // The daily note is over its budget and the journal's section could not be read for certain (finding
+  // journal-eintrag-sehr-gross, 2026-12-15; `parseJournal` → `unread`).
+  unread: "journal.failedUnread",
   "no-note": "journal.failedNoNote",
   changed: "journal.failedChanged",
+  // Only a writer that passes `owns` hears it — the desktop's capture line, whose entry another window took over;
+  // nothing on the phone does, and it is never said.
+  "handed-over": "journal.failedChanged",
 };
 
 /** The sentence for a change that was refused. */

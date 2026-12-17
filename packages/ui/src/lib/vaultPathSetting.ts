@@ -1,6 +1,7 @@
 import i18n from "i18next";
 import { toast } from "../services/toastStore";
 import { PROFILE_FIELDS } from "./profileFields";
+import { isBaseConfigPath } from "../base/basePath";
 
 /**
  * Whether a setting that names a folder or a file in the vault may hold this
@@ -65,7 +66,7 @@ export function refusedVaultPaths(patch: Record<string, unknown>, keyIsPath: (ke
  */
 export function refuseTaskDatabaseSetting(value: string): boolean {
   if (refuseVaultPathSetting(value)) return true;
-  if (value === "" || /\.base$/i.test(value)) return false;
+  if (value === "" || isBaseConfigPath(value)) return false;
   toast.error(i18n.t("writeFailed.databaseNotADatabase"));
   return true;
 }

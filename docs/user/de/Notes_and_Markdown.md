@@ -1,6 +1,6 @@
 # Notizen & Markdown
 
-Stand: 2026-12-08
+Stand: 2026-12-15
 
 Jede Notiz in Plainva ist eine gewöhnliche Markdown-Datei (`.md`). Diese Seite erklärt, wie Du komfortabel schreibst und was dabei tatsächlich in der Datei landet — denn genau das macht Deine Notizen portabel: Jeder Text-Editor, Obsidian oder ein Git-Diff kann sie lesen.
 
@@ -265,3 +265,7 @@ In diesen Teilen fehlt nur die Formatierung: Tabellen, Listen, Links und Hervorh
 Manche Teile liest Plainva auch stückweise nicht; dann steht über der Notiz **Ein Teil dieser Notiz wird als Text gezeigt, seine Links werden nicht gelesen.** Das geschieht bei einem einzelnen Absatz, der auch dafür zu groß ist (ab etwa einem Viertel Megabyte ohne Leerzeile, auch in einem Zitat; in einem Zitat, dessen Tiefe von Zeile zu Zeile wechselt, schon ab etwa 100 Kilobyte; am Computer liegen diese Grenzen mindestens anderthalbmal so hoch), und bei einem Block, der sich nicht an den Punkten einer Liste teilen lässt, etwa einer langen Liste unter einem einzigen Punkt, und mit dem Rest der Notiz hinter einer einzelnen Zeile von mehr als etwa 50 Megabyte (am Computer etwa 200). Selten kann Plainva den Aufbau einer Notiz nicht sicher bestimmen; dann gilt alles unter ihren Eigenschaften als ein solcher Teil. Die Links eines solchen Teils fehlen dann in Backlinks und Graph, und beim Umbenennen einer Notiz bleiben sie, wie sie sind; nennt ein solcher Teil die umbenannte Notiz, meldet Plainva, dass Verweise auf den alten Namen bestehen bleiben können. Die Suche findet ihn trotzdem, und seine Aufgaben werden gefunden; seine Tags findet Plainva nicht in jedem solchen Teil, damit kein falsches dazukommt. **Zur Stelle** springt zu diesem Teil. Teilst Du die Notiz in kleinere auf, wird er wieder gelesen – einen langen Absatz liest Plainva auch, wenn Du ihn mit Leerzeilen aufteilst, ein langes Zitat, wenn Du es in mehrere Zitate teilst (mit einer ganz leeren Zeile ohne `>`), eine lange Liste unter einem Punkt auch, wenn Du ihre Punkte eine Ebene höher stellst.
 
 Während Du in einer solchen Notiz schreibst, bleibt ein Teil, der als Text gezeigt wird, Text, bis die Notiz deutlich kleiner geworden ist: ein einzelnes Zeichen lässt ihn nicht zwischen Text und Formatierung hin- und herspringen.
+
+Das erste Einlesen einer sehr großen Notiz kann länger dauern als bisher, etwa wenn darin viele Überschriften und Aufgaben ohne Leerzeile aufeinander folgen, oder bei einem langen Zitat ohne Leerzeile, das Plainva als Text liest.
+
+**Speicher messen** unter **Über & Diagnose** prüft, wie große Notizen Dein Gerät lesen kann: Plainva liest erzeugte Notizen steigender Größe und merkt sich die größte, die das Gerät lesen konnte. Das Ergebnis kommt in den Diagnose-Export, ohne den Inhalt einer Notiz; das Messen dauert bis zu einer Minute. Beendet das Gerät die App beim Messen, zeigt Plainva danach, bei welcher Größe sie endete.
