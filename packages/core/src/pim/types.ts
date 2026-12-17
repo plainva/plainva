@@ -516,8 +516,13 @@ export interface IPimTarget {
    * screen. `false` only for "not there"; anything else the provider says is
    * thrown. Providers that cannot be asked leave it undefined - their event
    * stays on screen.
+   *
+   * `afterDelete`: the event is one this app deleted and the cache still lists
+   * (issue 119, re-add). Only what stands at its address counts then: a
+   * listing - a query by its UID included - may be the deleted event listed
+   * late.
    */
-  eventExists?(ref: PimEventRef): Promise<boolean>;
+  eventExists?(ref: PimEventRef, opts?: { afterDelete?: boolean }): Promise<boolean>;
   createTask(listId: string, draft: PimTaskCreate): Promise<PimWriteResult>;
   /** Updates a task (title/due/completed/notes). Etag-guarded where the
    * provider supports it (CalDAV, Graph); Google Tasks is last-write-wins. */
