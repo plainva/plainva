@@ -13,7 +13,14 @@ export type ToastKind = "info" | "success" | "warning" | "error";
  *  update). Clicking runs `run` and dismisses the toast. */
 export interface ToastAction {
   label: string;
-  run: () => void;
+  run: () => void | boolean | Promise<void | boolean>;
+  /**
+   * The toast waits for `run` and stays unless it succeeded (`false`, a
+   * rejection, or a promise of either keep it up), so what it holds is not
+   * lost with it — a text that could not be copied. Only actions that ask for
+   * it; every other action dismisses at once, as always (review of 15.12., G7).
+   */
+  closesOnSuccess?: boolean;
 }
 
 export interface ToastItem {
@@ -56,7 +63,7 @@ function remove(id: number) {
   if (items.length !== before) emit();
 }
 
-function push(kind: ToastKind, message: string, action?: ToastAction, persistent?: boolean, owed?: boolean): number {
+function push(kind: ToastKind, message: string, action?: ToastAction, persistent?: boolean, owed?: boolean, unlogged?: boolean): number {
   const id = nextId++;
   items = [...items, { id, kind, message, action, persistent, ...(owed ? { owed } : {}) }];
   // Persistent toasts (e.g. a running install) stay until dismissed explicitly;
@@ -66,7 +73,7 @@ function push(kind: ToastKind, message: string, action?: ToastAction, persistent
   }
   // Error/warning toasts double as the diagnostics trail (P4.2) — the export
   // shows what the user actually saw, without any note content.
-  if (kind === "error" || kind === "warning") logDiagnostic(`toast.${kind}`, message);
+  if ((kind === "error" || kind === "warning") && !unlogged) logDiagnostic(`toast.${kind}`, message);
   emit();
   return id;
 }
@@ -93,6 +100,15 @@ export const toast = {
    * thing is dealt with, so waving a notice off can never be what loses it.
    */
   owed: (message: string, action: ToastAction) => push("error", message, action, true, true),
+  /**
+   * A notice that holds what the person typed (a table cell whose text could
+   * not be put in, LivePreviewPlugin.ts `carryOver`): it stays until it is
+   * closed, so the text stays within reach, and it is kept out of the
+   * diagnostics trail, which never carries note content — the caller logs
+   * what happened without the text. It wears the info symbol, as the mockup
+   * draws it (Tabellenzelle_Fremdaenderung_2026-12-07, review of 07.12., F4).
+   */
+  heldText: (message: string, action: ToastAction) => push("info", message, action, true, false, true),
   dismiss: remove,
   /** Hover pause: stop the auto-dismiss timer … */
   pause(id: number) {

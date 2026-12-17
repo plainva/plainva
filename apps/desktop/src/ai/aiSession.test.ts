@@ -348,6 +348,23 @@ describe("the AI session", () => {
     expect(vault.ledger()[0]!.context).toBeUndefined();
   });
 
+  it("still counts a note whose read never reached the model: left out to fit its window (review ai-run-limit-3, round 2, F8)", async () => {
+    const { s } = session([callsTool("read_note", { path: "Handbook.md", maxChars: 20000 }), answer("95 EUR per hour.")]);
+    await s.load();
+    const vault = vaultHost("Handbook.md");
+    withTools(vault.host);
+    await s.attachVault(vault.host);
+    // A model on this device with a window of 8 192 tokens: the note read whole does not fit the request after it.
+    await s.updateSettings((settings) => ({ ...settings, profiles: { ...settings.profiles, balanced: { ...settings.profiles.balanced!, contextTokens: 8_192 } } }));
+    expect(await s.send("What is the rate?")).toMatchObject({ kind: "limit", which: "window", window: { window: 8_192 } });
+    const run = s.getState().active!.runs[0]!;
+    expect(run.manifest!.sources[0]).toMatchObject({ path: "Handbook.md" });
+    // The read was left out: the model never had the note's text, so what the context left of it is still saved.
+    const stored = s.getState().active!.conversation.turns.flatMap((t) => t.parts).filter((p) => p.type === "tool_result");
+    expect(stored.map((p) => (p as { leftOut?: string }).leftOut)).toEqual(["window"]);
+    expect(vault.ledger()[0]!.context!.savedTokens).toBeGreaterThan(0);
+  });
+
   it("still counts a note a search only listed, and leaves out one read after the run's record of paths is full (plan P9-6)", async () => {
     // The search lists the note the context sent a section of: its text did not go, so the rest still counts.
     const listed = session([callsTool("search_vault", { query: "rate" }), answer("95 EUR per hour.")]);

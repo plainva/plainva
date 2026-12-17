@@ -131,6 +131,8 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
           continue;
         }
         if (step) step.state = !result.isError ? "done" : result.content === EFFECT_DECLINED ? "declined" : "failed";
+        // A read of several notes that read the first one only says so: one note read (review ai-run-limit-3, round 3, F3).
+        if (step && result.firstOnly) step.name = "read_note";
         // The notes whose text the answer gave the model: only an answer the model saw.
         const call = callOf.get(result.callId);
         if (step && call && !result.isError && !result.leftOut) {

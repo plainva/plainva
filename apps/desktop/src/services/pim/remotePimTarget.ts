@@ -119,8 +119,8 @@ export function createRemotePimTarget(account: PimAccountRow): IPimTarget {
       return { uid: res.uid ?? "", etag: res.etag, href: res.href };
     },
     /** Asked in the central window (issue 119); a provider that cannot be asked there cannot be asked here either. */
-    async eventExists(ref: PimEventRef) {
-      const res = await send(id, { kind: "eventExists", ref });
+    async eventExists(ref: PimEventRef, opts?: { afterDelete?: boolean }) {
+      const res = await send(id, { kind: "eventExists", ref, ...(opts?.afterDelete ? { opts: { afterDelete: true } } : {}) });
       if (typeof res.exists !== "boolean") throw new Error("this provider cannot be asked about an event");
       return res.exists;
     },
