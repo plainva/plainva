@@ -1,5 +1,6 @@
 // Tests for scripts/npm-audit.mjs against a fake registry on 127.0.0.1.
 // Run: node --test scripts/npm-audit.test.mjs (CI runs it before the audit).
+/* global setTimeout */
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -9,6 +10,7 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { AuditDidNotRun, audit, collectPackages, inRange, main, parseExceptions, parseLockfile, queryBulk } from "./npm-audit.mjs";
+import { fromHex, isFiveForm, probeVersions } from "./npm-audit-oracle.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -22,6 +24,7 @@ const ADVISORIES = {
   minimist: [{ id: 3, url: "https://github.com/advisories/GHSA-xvch-5gv4-984h", title: "minimist critical", severity: "critical", vulnerable_versions: "<0.2.4 || >=1.0.0 <1.2.6" }],
   nanoid: [{ id: 4, url: "https://github.com/advisories/GHSA-mwcw-c2x4-8c55", title: "nanoid moderate", severity: "moderate", vulnerable_versions: "<3.3.8" }],
   esbuild: [{ id: 5, url: "https://github.com/advisories/GHSA-67mh-4wv8-2f99", title: "esbuild moderate", severity: "moderate", vulnerable_versions: "<=0.24.2" }],
+  "3d-lib": [{ id: 7, url: "https://github.com/advisories/GHSA-2222-3333-4444", title: "3d-lib critical", severity: "critical", vulnerable_versions: "<2.0.0" }],
   tar: [{ id: 6, url: "https://github.com/advisories/GHSA-8qq5-rm4j-mr97", title: "tar high", severity: "high", vulnerable_versions: "<7.5.3" }],
 };
 
@@ -74,11 +77,15 @@ const PROBES = {
     snapshots: { "wrapper@1.0.0": { dependencies: { lodash: "4.17.20" } }, "lodash@4.17.20": {} },
   }),
   // high only as a devDependency of a workspace package
-  "ws-subdev": lockfile({ importers: { ".": {}, "packages/a": { devDependencies: { lodash: "4.17.20" } } }, snapshots: { "lodash@4.17.20": {} } }),
+  // (the harmless left-pad gives each probe a shipped package: an audit of nothing does not run)
+  "ws-subdev": lockfile({
+    importers: { ".": { dependencies: { "left-pad": "1.3.0" } }, "packages/a": { devDependencies: { lodash: "4.17.20" } } },
+    snapshots: { "lodash@4.17.20": {}, "left-pad@1.3.0": {} },
+  }),
   // a links b as a dependency; b has lodash only as a devDependency
   "ws-dep-of-ws-dev": lockfile({
-    importers: { ".": {}, "packages/a": { dependencies: { b: "link:../b" } }, "packages/b": { devDependencies: { lodash: "4.17.20" } } },
-    snapshots: { "lodash@4.17.20": {} },
+    importers: { ".": { dependencies: { "left-pad": "1.3.0" } }, "packages/a": { dependencies: { b: "link:../b" } }, "packages/b": { devDependencies: { lodash: "4.17.20" } } },
+    snapshots: { "lodash@4.17.20": {}, "left-pad@1.3.0": {} },
   }),
   // b has lodash as a dependency; a links b only as a devDependency (b is an importer of its own)
   "ws-dep-of-ws-prod": lockfile({
@@ -109,6 +116,11 @@ before(async () => {
       if (mode === "notmap") return res.writeHead(200).end("[1,2]");
       if (mode === "hang") return; // never answers
       if (mode === "flaky" && hits[mode] < 3) return res.writeHead(503).end();
+      if (mode === "slow") return setTimeout(() => res.writeHead(200).end("{}"), 150);
+      const adv = (o) => ({ esbuild: [{ ...ADVISORIES.esbuild[0], ...o }] });
+      if (mode === "weirdsev") return res.writeHead(200).end(JSON.stringify(adv({ severity: "severe" })));
+      if (mode === "nosev") return res.writeHead(200).end(JSON.stringify(adv({ severity: undefined })));
+      if (mode === "norange") return res.writeHead(200).end(JSON.stringify(adv({ vulnerable_versions: undefined })));
       if (mode === "extra") return res.writeHead(200).end(JSON.stringify({ lodash: ADVISORIES.lodash }));
       if (mode === "halfway" && hits[mode] >= 2) return res.writeHead(410).end();
       const asked = JSON.parse(body);
@@ -259,20 +271,82 @@ describe("an audit that did not run is never green", () => {
     await assert.rejects(audit({ lockfileText: lock, exceptions: [], registry: `${base}/halfway/`, chunk: 1, queryOptions: fast }), AuditDidNotRun);
     assert.equal(hits.halfway, 2);
   });
-  it("a git or tarball source is counted and named, not silently dropped", async () => {
-    const lock = lockfile({
-      importers: { ".": { dependencies: { gitdep: "https://codeload.github.com/o/r/tar.gz/abc" } } },
-      snapshots: { "gitdep@https://codeload.github.com/o/r/tar.gz/abc": {} },
+  for (const [kind, value] of [
+    ["git (codeload tarball)", "https://codeload.github.com/o/r/tar.gz/abc"],
+    ["git+ssh", "git+ssh://git@github.com/o/s.git#def"],
+    ["tarball", "https://example.com/dep-1.0.0.tgz"],
+    ["file:", "file:vendor/dep"],
+  ]) {
+    it(`a ${kind} dependency is named as not audited, and its subtree is audited`, async () => {
+      const lock = lockfile({
+        importers: { ".": { dependencies: { dep: value } } },
+        snapshots: { [`dep@${value}`]: { dependencies: { lodash: "4.17.20" } }, "lodash@4.17.20": {} },
+      });
+      const r = await run(project(lock), "ok");
+      assert.equal(r.code, 1, r.log);
+      assert.match(r.log, /high +lodash@4\.17\.20/);
+      assert.ok(r.log.includes(`not audited (not a registry version): dep@${value}`), r.log);
+      assert.match(r.summary, /1 not audited/);
     });
-    const r = await run(project(lock), "ok");
-    assert.match(r.log, /not audited \(not a registry version\): gitdep@https:\/\/codeload/);
-    assert.match(r.summary, /1 not audited/);
+  }
+  it("the form pnpm writes for file: and registry-tarball dependencies is read (from pnpm install --lockfile-only)", async () => {
+    // pnpm 10.0.0 wrote these entries for "file:vendor/localdir", a registry tarball URL and two npm: aliases
+    const lock = lockfile({
+      importers: {
+        ".": { dependencies: { digit: "3d-lib@1.0.0", localdir: "file:vendor/localdir", nanoalias: "nanoid@3.3.7", tgz: "minimist@1.2.5" } },
+      },
+      snapshots: { "3d-lib@1.0.0": {}, "localdir@file:vendor/localdir": { dependencies: { lodash: "4.17.20" } }, "lodash@4.17.20": {}, "nanoid@3.3.7": {}, "minimist@1.2.5": {} },
+    });
+    const { packages, notRegistry } = collectPackages(parseLockfile(lock));
+    assert.deepEqual([...packages.keys()].sort(), ["3d-lib", "lodash", "minimist", "nanoid"]);
+    assert.deepEqual([...notRegistry], ["localdir@file:vendor/localdir"]);
   });
+  it("an alias to a package whose name starts with a digit is audited", async () => {
+    const lock = lockfile({ importers: { ".": { dependencies: { digit: "3d-lib@1.0.0" } } }, snapshots: { "3d-lib@1.0.0": { dependencies: { lodash: "4.17.20" } }, "lodash@4.17.20": {} } });
+    const r = await run(project(lock), "ok");
+    assert.equal(r.code, 1, r.log);
+    assert.match(r.log, /critical 3d-lib@1\.0\.0/);
+    assert.match(r.log, /high +lodash@4\.17\.20/);
+  });
+  it("an entry that is neither a registry package nor a snapshot did not run", async () => {
+    const lock = lockfile({ importers: { ".": { dependencies: { dep: "git+ssh://git@github.com/o/s.git#def", "left-pad": "1.3.0" } } }, snapshots: { "left-pad@1.3.0": {} } });
+    const r = await run(project(lock), "ok");
+    assert.equal(r.code, 2, r.log);
+    assert.match(r.log, /no snapshot for dep/);
+  });
+  it("nothing to audit is not a pass", async () => {
+    const lock = lockfile({ importers: { ".": { devDependencies: { lodash: "4.17.20" } } }, snapshots: { "lodash@4.17.20": {} } });
+    const r = await run(project(lock), "ok");
+    assert.equal(r.code, 2, r.log);
+    assert.match(r.log, /did not run: no registry package to audit/);
+  });
+  it("every part of a split query counts, not only the last", async () => {
+    const lock = lockfile({ importers: { ".": { dependencies: { lodash: "4.17.20", nanoid: "3.3.7", zzz: "1.0.0" } } }, snapshots: { "lodash@4.17.20": {}, "nanoid@3.3.7": {}, "zzz@1.0.0": {} } });
+    const r = await audit({ lockfileText: lock, exceptions: [], registry: `${base}/ok/`, chunk: 1, queryOptions: fast });
+    assert.deepEqual([...new Set(r.findings.map((f) => f.name))].sort(), ["lodash", "nanoid"]);
+  });
+  it("no new part starts after the deadline", async () => {
+    hits.slow = 0;
+    const lock = lockfile({ importers: { ".": { dependencies: { a: "1.0.0", b: "1.0.0", c: "1.0.0" } } }, snapshots: { "a@1.0.0": {}, "b@1.0.0": {}, "c@1.0.0": {} } });
+    await assert.rejects(audit({ lockfileText: lock, exceptions: [], registry: `${base}/slow/`, chunk: 1, deadlineMs: 100, queryOptions: fast }), /audit exceeded/);
+    assert.ok(hits.slow < 3, `asked ${hits.slow} parts`);
+  });
+  it("a severity it does not know holds", async () => {
+    const r = await run(project(PROBES["prod-moderate"]), "weirdsev");
+    assert.equal(r.code, 1, r.log);
+  });
+  for (const mode of ["nosev", "norange"]) {
+    it(`an advisory without ${mode === "nosev" ? "severity" : "vulnerable_versions"} means the audit did not run`, async () => {
+      const r = await run(project(PROBES["prod-moderate"]), mode);
+      assert.equal(r.code, 2, r.log);
+      assert.match(r.log, /lacks url, severity or vulnerable_versions/);
+    });
+  }
   it("a dependency without a snapshot did not run", async () => {
     const lock = lockfile({ importers: { ".": { dependencies: { lodash: "4.17.20" } } } });
     const r = await run(project(lock), "ok");
     assert.equal(r.code, 2);
-    assert.match(r.log, /no snapshot for lodash@4\.17\.20/);
+    assert.match(r.log, /no snapshot for lodash \(4\.17\.20\)/);
   });
 });
 
@@ -359,50 +433,66 @@ describe("lockfile reading", () => {
   });
 });
 
-describe("ranges", () => {
-  const cases = [
+describe("ranges: prove or refuse", () => {
+  const read = [
     ["4.17.20", ">=4.0.0 <=4.17.23", true],
     ["4.17.24", ">=4.0.0 <=4.17.23", false],
     ["1.2.5", "<0.2.4 || >=1.0.0 <1.2.6", true],
     ["0.2.4", "<0.2.4 || >=1.0.0 <1.2.6", false],
     ["0.2.3", "<0.2.4 || >=1.0.0 <1.2.6", true],
-    ["2.0.0", ">= 1.0.0, < 2.0.0", false],
-    ["1.5.0", ">= 1.0.0, < 2.0.0", true],
-    ["1.5.0", "1.x", true],
-    ["2.0.0", "1.x", false],
-    ["1.2.9", "~1.2.3", true],
-    ["1.3.0", "~1.2.3", false],
-    ["1.9.0", "^1.2.3", true],
-    ["0.3.0", "^0.2.3", false],
-    ["1.5.0", "1.0.0 - 1.5.0", true],
-    ["1.5.1", "1.0.0 - 1.5.0", false],
-    ["7.0.0-beta.1", "<7.0.0", true],
-    ["7.0.0", "<7.0.0", false],
-    ["3.0.0", "*", true],
-    ["3.0.0", "=3.0.0", true],
-    ["3.0.1", "3.0.0", false],
-    // forms as the bulk endpoint returns them
     ["1.2.2", "<1.2.3", true],
     ["1.2.3", "<1.2.3", false],
     ["1.0.0", ">=1.0.0 <1.2.3", true],
     ["0.9.9", ">=1.0.0 <1.2.3", false],
-    ["2.5.0", "<1.0.0 || >=2.0.0 <2.5.1", true],
-    ["1.5.0", "<1.0.0 || >=2.0.0 <2.5.1", false],
+    ["4.17.20", "<=4.17.20", true],
+    ["4.17.21", "<=4.17.20", false],
+    ["3.0.0", "=3.0.0", true],
+    ["3.0.1", "=3.0.0", false],
+    // prereleases count like semver's includePrerelease: a prerelease at a bound is never missed
+    ["7.0.0-beta.1", "<7.0.0", true],
     ["2.0.0-beta.3", ">=2.0.0-beta.1 <2.0.0", true],
     ["2.0.0-alpha.9", ">=2.0.0-beta.1 <2.0.0", false],
     ["1.0.0-rc.5", "<=1.0.0-rc.5", true],
     ["1.0.0-rc.6", "<=1.0.0-rc.5", false],
-    ["1.0.0-rc.10", ">1.0.0-rc.9", true],
-    ["0.0.1", "*", true],
-    ["1.0.0", ">=0", true],
-    ["4.17.20", "<=4.17.20", true],
-    ["5.0.0", ">=4.0.0 <=4.17.23", false],
   ];
-  for (const [v, r, want] of cases) {
-    it(`${v} in ${JSON.stringify(r)} is ${want}`, () => assert.equal(inRange(v, r).matches, want));
+  for (const [v, r, want] of read) {
+    it(`${v} in ${JSON.stringify(r)} is ${want}`, () => assert.deepEqual(inRange(v, r), { matches: want, unread: false }));
   }
-  it("a range it cannot read counts as matching", () => {
-    assert.deepEqual(inRange("1.0.0", ">=1.0.0 <2.0.0 && something"), { matches: true, unread: true });
+  // every other form is not read by hand: it counts as matching, visibly
+  const refused = ["~1", "~1.x", "~0", "^0", "^0.x", "^1.2.3", "1.x", "*", "1.0.0 - 1.5.0", ">1.0.0", ">=1.0.0", ">= 1.0.0, < 2.0.0", "3.0.0", ">=0", "", "garbage", ">=1.0.0  <2.0.0", "<1.0.0 || ~2"];
+  for (const r of refused) {
+    it(`${JSON.stringify(r)} is unread and matches`, () => assert.deepEqual(inRange("9.9.9", r), { matches: true, unread: true }));
+  }
+  it("a version that is not a full version is unread and matches", () => {
+    assert.deepEqual(inRange("1.2", "<1.2.3"), { matches: true, unread: true });
+  });
+
+  const oracle = JSON.parse(readFileSync(path.join(here, "npm-audit-oracle.json"), "utf8"));
+  it(`agrees with semver on all ${oracle.readable.length} readable ranges of the oracle (${oracle.$comment})`, () => {
+    let checks = 0;
+    for (const [range, hex] of oracle.readable) {
+      const versions = probeVersions(range);
+      const bits = fromHex(hex, versions.length);
+      versions.forEach((v, i) => {
+        const r = inRange(v, range);
+        assert.equal(r.unread, false, `${range} should be read`);
+        assert.equal(r.matches, bits[i] === "1", `${v} in ${range}: semver says ${bits[i] === "1"}`);
+        checks++;
+      });
+    }
+    assert.ok(checks > 10_000);
+  });
+  it(`refuses all ${oracle.unreadable.length} other forms of the oracle`, () => {
+    for (const range of oracle.unreadable) {
+      for (const v of probeVersions(range)) assert.deepEqual(inRange(v, range), { matches: true, unread: true }, `${v} in ${JSON.stringify(range)}`);
+    }
+  });
+  it("the oracle covers what the registry returns and the forms the review named", () => {
+    const readable = new Set(oracle.readable.map(([r]) => r));
+    const unreadable = new Set(oracle.unreadable);
+    for (const r of ["<0.2.3", ">=6.0.0 <6.2.2", "<=7.29.0", ">=8.0.0 <=8.3.4", "=2.2.1"]) assert.ok(readable.has(r), r);
+    for (const r of ["~1", "~1.x", "~0", "^0", "^0.x", "1.2.x - 2", ">=1.2"]) assert.ok(unreadable.has(r) || !isFiveForm(r), r);
+    assert.ok(oracle.readable.length > 500 && oracle.unreadable.length > 1000);
   });
 });
 

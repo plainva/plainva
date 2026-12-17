@@ -124,32 +124,35 @@ function withoutPeers(v) {
   return i < 0 ? v : v.slice(0, i);
 }
 
+const REGISTRY_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+// An npm alias resolves to "<real name>@<version>": a package name (scoped or
+// not, no ":" and no further "/") followed by one "@" and the version.
+const ALIAS = /^((?:@[^@/:\s]+\/)?[^@/:\s]+)@([^@\s]+)$/;
+
 /**
- * Resolves a dependency entry to the snapshot key and the real package
- * name and version. Returns null for workspace links; `{ registry: false }`
- * for versions that do not come from the registry (git, tarball, file).
+ * Resolves a dependency entry to the snapshot keys it may be stored under
+ * and the real package name and version. Returns null for workspace links
+ * (`link:`; the linked package is an importer of its own). `registry` is
+ * false for a version that does not come from the registry (git, tarball,
+ * `file:`): that package itself cannot be audited, but its snapshot is still
+ * read for what it pulls in.
  */
 export function resolveDep(name, value) {
   if (value.startsWith("link:")) return null;
   const base = withoutPeers(value);
-  let realName = name;
-  let version = base;
-  let key = `${name}@${value}`;
-  const alias = /^(@?[^@]+)@(.+)$/.exec(base);
-  if (alias && !/^[0-9]/.test(base)) {
-    realName = alias[1];
-    version = alias[2];
-    key = value;
-  }
-  if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?$/.test(version)) {
-    return { key, name: realName, version, registry: false };
-  }
-  return { key, name: realName, version, registry: true };
+  const alias = ALIAS.exec(base);
+  const realName = alias ? alias[1] : name;
+  const version = alias ? alias[2] : base;
+  const keys = alias ? [value, `${name}@${value}`] : [`${name}@${value}`, value];
+  return { keys, name: realName, version, registry: REGISTRY_VERSION.test(version) };
 }
 
 /**
  * The packages to audit: name -> Set(version). `includeDev` adds the
- * importers' devDependencies (and what they pull in).
+ * importers' devDependencies (and what they pull in). Every entry must have
+ * a snapshot, also one that does not come from the registry (its subtree is
+ * audited; it is named in `notRegistry`); an entry without one means the
+ * audit did not run.
  */
 export function collectPackages(lock, { includeDev = false } = {}) {
   const groups = includeDev ? ["dependencies", "optionalDependencies", "devDependencies"] : ["dependencies", "optionalDependencies"];
@@ -166,16 +169,18 @@ export function collectPackages(lock, { includeDev = false } = {}) {
   while (queue.length > 0) {
     const [name, value] = queue.pop();
     const r = resolveDep(name, value);
-    if (!r || seen.has(r.key)) continue;
-    seen.add(r.key);
-    if (!r.registry) {
+    if (!r) continue;
+    const key = r.keys.find((k) => lock.snapshots.has(k));
+    if (key === undefined) throw new AuditDidNotRun(`lockfile inconsistent: no snapshot for ${name} (${value})`);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (r.registry) {
+      if (!found.has(r.name)) found.set(r.name, new Set());
+      found.get(r.name).add(r.version);
+    } else {
       notRegistry.add(`${r.name}@${r.version}`);
-      continue;
     }
-    const snap = lock.snapshots.get(r.key);
-    if (!snap) throw new AuditDidNotRun(`lockfile inconsistent: no snapshot for ${r.key}`);
-    if (!found.has(r.name)) found.set(r.name, new Set());
-    found.get(r.name).add(r.version);
+    const snap = lock.snapshots.get(key);
     for (const g of SNAPSHOT_GROUPS) {
       const m = snap.get(g);
       if (m) for (const [n, v] of m) queue.push([n, v]);
@@ -185,10 +190,10 @@ export function collectPackages(lock, { includeDev = false } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Versions and ranges (the npm range grammar advisories use)
+// Versions and ranges
 
 function parseVersion(v) {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v.trim());
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v.trim());
   if (!m) return null;
   return { major: +m[1], minor: +m[2], patch: +m[3], pre: m[4] ? m[4].split(".") : [] };
 }
@@ -212,111 +217,49 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-/** A partial version (`1`, `1.2`, `1.x`, `*`) as lower bound and exclusive upper bound. */
-function partial(v) {
-  const m = /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);
-  if (!m) return null;
-  const wild = (s) => s === undefined || /^[xX*]$/.test(s);
-  const pre = m[4] ? m[4].split(".") : [];
-  if (wild(m[1])) return { any: true };
-  const major = +m[1];
-  if (wild(m[2])) return { lo: { major, minor: 0, patch: 0, pre: [] }, hi: { major: major + 1, minor: 0, patch: 0, pre: ["0"] }, exact: false };
-  const minor = +m[2];
-  if (wild(m[3])) return { lo: { major, minor, patch: 0, pre: [] }, hi: { major, minor: minor + 1, patch: 0, pre: ["0"] }, exact: false };
-  const ver = { major, minor, patch: +m[3], pre };
-  return { lo: ver, hi: null, exact: true, ver };
-}
+const V = "\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?";
+/**
+ * The only range forms read by hand: the five the bulk endpoint returns
+ * (`<V`, `<=V`, `=V`, `>=V <V`, `>=V <=V`, V a full version), joined with
+ * `||`. Any other form is "unread" and counts as matching: tilde, caret, x-
+ * and hyphen ranges, `>`, partial versions, `*`, commas, extra spaces.
+ */
+const READABLE = [
+  [new RegExp(`^<(${V})$`), (m) => [["<", m[1]]]],
+  [new RegExp(`^<=(${V})$`), (m) => [["<=", m[1]]]],
+  [new RegExp(`^=(${V})$`), (m) => [["=", m[1]]]],
+  [new RegExp(`^>=(${V}) <(${V})$`), (m) => [[">=", m[1]], ["<", m[2]]]],
+  [new RegExp(`^>=(${V}) <=(${V})$`), (m) => [[">=", m[1]], ["<=", m[2]]]],
+];
 
-/** Turns one comparator set into a list of [op, version] tests; null if unreadable. */
-function comparators(set) {
-  const out = [];
-  let s = set.trim().replace(/\s*,\s*/g, " ");
-  if (s === "" || s === "*") return out;
-  const hyphen = /^(\S+)\s+-\s+(\S+)$/.exec(s);
-  if (hyphen) {
-    const a = partial(hyphen[1]);
-    const b = partial(hyphen[2]);
-    if (!a || !b) return null;
-    if (!a.any) out.push([">=", a.lo]);
-    if (!b.any) out.push(b.exact ? ["<=", b.ver] : ["<", b.hi]);
-    return out;
+function readSet(set) {
+  for (const [re, make] of READABLE) {
+    const m = re.exec(set);
+    if (m) return make(m).map(([op, w]) => [op, parseVersion(w)]);
   }
-  s = s.replace(/(<=|>=|<|>|=|~|\^)\s+/g, "$1");
-  for (const tok of s.split(/\s+/)) {
-    const m = /^(<=|>=|<|>|=|~|\^)?(.+)$/.exec(tok);
-    if (!m) return null;
-    const op = m[1] ?? "";
-    const p = partial(m[2]);
-    if (!p) return null;
-    if (p.any) {
-      if (op === "<" || op === ">") out.push(["never"]);
-      continue;
-    }
-    switch (op) {
-      case "":
-      case "=":
-        if (p.exact) out.push(["=", p.ver]);
-        else out.push([">=", p.lo], ["<", p.hi]);
-        break;
-      case "<":
-        out.push(["<", p.lo]);
-        break;
-      case "<=":
-        out.push(p.exact ? ["<=", p.ver] : ["<", p.hi]);
-        break;
-      case ">":
-        out.push(p.exact ? [">", p.ver] : [">=", p.hi]);
-        break;
-      case ">=":
-        out.push([">=", p.lo]);
-        break;
-      case "~": {
-        const lo = p.lo;
-        out.push([">=", lo], ["<", { major: lo.major, minor: lo.minor + 1, patch: 0, pre: ["0"] }]);
-        break;
-      }
-      case "^": {
-        const lo = p.lo;
-        const hi =
-          lo.major > 0
-            ? { major: lo.major + 1, minor: 0, patch: 0, pre: ["0"] }
-            : lo.minor > 0 || !p.exact
-              ? { major: 0, minor: lo.minor + 1, patch: 0, pre: ["0"] }
-              : { major: 0, minor: 0, patch: lo.patch + 1, pre: ["0"] };
-        out.push([">=", lo], ["<", hi]);
-        break;
-      }
-      default:
-        return null;
-    }
-  }
-  return out;
+  return null;
 }
 
 /**
- * Whether `version` lies in `range`. Prerelease versions are compared by plain
- * semver order (no exclusion rule), so a range never misses one. A range this
- * reader cannot parse returns `{ matches: true, unread: true }`: a finding is
- * never dropped because its range was not understood.
+ * Whether `version` lies in `range`. Proves or refuses: a range set in one of
+ * the five readable forms is compared by plain semver order, prereleases
+ * included (as semver's `includePrerelease`, so a prerelease at a bound is
+ * never missed); any other form returns `{ matches: true, unread: true }`.
+ * The version itself must be a full version, or it is unread as well.
  */
 export function inRange(version, range) {
   const v = parseVersion(version);
   if (!v) return { matches: true, unread: true };
-  let anyUnread = false;
-  for (const set of String(range).split("||")) {
-    const tests = comparators(set);
-    if (tests === null) {
-      anyUnread = true;
-      continue;
-    }
-    const ok = tests.every(([op, w]) => {
-      if (op === "never") return false;
+  const sets = String(range).split("||").map((s) => s.trim());
+  const read = sets.map(readSet);
+  if (read.some((t) => t === null)) return { matches: true, unread: true };
+  const matches = read.some((tests) =>
+    tests.every(([op, w]) => {
       const c = compareVersions(v, w);
-      return op === "=" ? c === 0 : op === "<" ? c < 0 : op === "<=" ? c <= 0 : op === ">" ? c > 0 : c >= 0;
-    });
-    if (ok) return { matches: true, unread: false };
-  }
-  return anyUnread ? { matches: true, unread: true } : { matches: false, unread: false };
+      return op === "=" ? c === 0 : op === "<" ? c < 0 : op === "<=" ? c <= 0 : c >= 0;
+    }),
+  );
+  return { matches, unread: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -454,6 +397,7 @@ export async function audit({ lockfileText, exceptions, includeDev = false, regi
   const lock = parseLockfile(lockfileText);
   const { packages, notRegistry } = collectPackages(lock, { includeDev });
   const names = [...packages.keys()].sort();
+  if (names.length === 0) throw new AuditDidNotRun("no registry package to audit (an audit of nothing is not a pass)");
   const started = Date.now();
   const advisories = {};
   for (let i = 0; i < names.length; i += chunk) {
@@ -473,6 +417,7 @@ export async function audit({ lockfileText, exceptions, includeDev = false, regi
       for (const version of versions) {
         const r = inRange(version, adv.vulnerable_versions);
         if (!r.matches) continue;
+        // A severity this script does not know holds like "critical".
         const f = { name, version, severity: SEVERITIES.includes(adv.severity) ? adv.severity : "critical", ghsa, title: adv.title ?? "", url: adv.url, range: adv.vulnerable_versions };
         if (r.unread) unread.push(f);
         if (ghsa && exceptions.some((e) => e.ghsa === ghsa && e.package === name)) excepted.push(f);

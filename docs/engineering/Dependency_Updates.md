@@ -262,13 +262,25 @@ day it goes, with no finding behind it. The script reads `pnpm-lock.yaml`
 `-/npm/v1/security/advisories/bulk`. It reads the lockfile with the `yaml`
 library the workspace packages already use and checks each version against
 the advisory's `vulnerable_versions` itself (no `semver` is reachable from the
-root); a range it cannot read counts as matching, and a dependency that does
-not come from the registry (git, tarball) is counted and named as not audited.
-Large queries go in parts of 500 names; any part that fails, answers for a
-name it was not asked or is not advisory JSON means the audit did not run (the
-endpoint lists only names that have advisories, so an absent name means none
-are known). It is tested against a fake registry (`scripts/npm-audit.test.mjs`,
-run in CI before the audit).
+root). It proves or refuses: it reads only the five range forms the endpoint
+returns (`<V`, `<=V`, `=V`, `>=V <V`, `>=V <=V`, with V a full version, joined
+with `||`) and compares prereleases like semver's `includePrerelease`; any
+other form (tilde, caret, x- and hyphen ranges, `>`, partial versions, `*`,
+commas, extra spaces) counts as matching and is named in the log. A table of
+semver's own verdicts, made once and checked in
+(`scripts/npm-audit-oracle.json`, from `scripts/npm-audit-oracle.mjs`), holds
+that in the test. An advisory severity it does not know holds like
+"critical". A dependency that does not come from the registry (git, tarball,
+`file:`) cannot be audited itself and is named as not audited, but what it
+pulls in is read and audited like everything else; an entry the script finds
+neither as a registry package nor in the lockfile's snapshots means the audit
+did not run, and so does a lockfile with nothing to audit. Large queries go in
+parts of 500 names; any part that fails, answers for a name it was not asked,
+or is not advisory JSON (an advisory without severity or range included)
+means the whole audit did not run. The endpoint lists only names with an
+advisory for the versions asked, so a name missing from the answer means no
+advisory is known for those versions. It is tested against a fake registry
+(`scripts/npm-audit.test.mjs`, run in CI before the audit).
 
 CI runs it twice in the job "Lint, typecheck and scans" (`static`), which the
 required check "Checks" waits for:
@@ -277,10 +289,11 @@ required check "Checks" waits for:
   set is every workspace package's `dependencies` and `optionalDependencies`
   and everything they pull in. A high or critical advisory there fails the
   step. An audit that did not run fails it too, and says so apart from a
-  finding ("the audit did not run: ..."): a 4xx answer at once, a 5xx answer,
-  a network error or no answer within 20 s after three attempts (about a minute
-  per part; the shipped set is one part, and no part starts after 100 s), a body that is not the advisory JSON, a lockfile it does not
-  understand, or a malformed exception table.
+  finding ("the audit did not run: ..."): a 4xx answer other than 429 at
+  once; a 429 or 5xx answer, a network error or no answer within 20 s after
+  three attempts (about a minute per part; the shipped set is one part, and
+  no part starts after 100 s); a body that is not the advisory JSON, a
+  lockfile it does not understand, or a malformed exception table.
 - **All dependencies, report only:** `node scripts/npm-audit.mjs --all
   --report` adds the dev dependencies (build and test tools). It never fails;
   it writes its count by severity into the job summary and a warning
@@ -302,6 +315,8 @@ severity: the same 40 findings, plus one `pnpm audit` did not know (`katex`
 probe projects (high in `dependencies`, in `optionalDependencies`, in a
 workspace package, only through a dev dependency, in a workspace package
 linked only as a dev dependency), each with and without dev dependencies.
+(The two probes that ship nothing at all now end in "did not run": an audit
+of nothing is not a pass.)
 
 The audit runs on pushes to `feature/**` and on pull requests, not on a
 schedule: an advisory published against an unchanged lockfile shows up at the
