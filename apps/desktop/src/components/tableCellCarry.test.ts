@@ -878,3 +878,32 @@ describe("findCellLines: the same cell is proven, not counted", () => {
     expect(findCellLines(lines("| T |\n| - |\n| x |\n| x |"), lines("| T |\n| - |\n| x |"), { table: 0, row: 2 })).toBeNull();
   });
 });
+
+describe("findCellLines: a table in a quote, a callout, a list item (strand tabelle-im-container)", () => {
+  const split = (text: string) => text.split("\n");
+  it("finds the cell of a table in a quote or a callout again, the > never a cell", () => {
+    for (const mark of ["> ", ">", "> > "]) {
+      const own = [`${mark}| Ware | Preis |`, `${mark}| --- | --- |`, `${mark}| Brot | 3 |`, `${mark}| Milch | 2 |`].join("\n");
+      const before = `# Note\n\n${own}\n\nEnde`;
+      // A line above: the whole table one line down.
+      expect(findCellLines(split(before), split(`Sync\n${before}`), { table: 2, row: 4 })).toEqual({ table: 3, row: 5 });
+      // Another cell of the table changed from outside.
+      expect(findCellLines(split(before), split(before.replace("| Milch | 2 |", "| Milch | 5 |")), { table: 2, row: 4 })).toEqual({ table: 2, row: 4 });
+    }
+    const callout = "> [!note] Liste\n> | Tag | Std |\n> | --- | --- |\n> | Mo | 8 |";
+    expect(findCellLines(split(callout), split(`Sync\n\n${callout}`), { table: 1, row: 3 })).toEqual({ table: 3, row: 5 });
+  });
+
+  it("finds the cell of a table in a list item again, the marker on its first line never a cell", () => {
+    for (const own of ["- | a | b |\n  | --- | --- |\n  | 1 | 2 |", "1. | a | b |\n   | --- | --- |\n   | 1 | 2 |", "- Item\n\n  | a | b |\n  | --- | --- |\n  | 1 | 2 |", "[^1]: | a | b |\n    | --- | --- |\n    | 1 | 2 |"]) {
+      const lines = split(own);
+      const head = lines.findIndex((l) => l.includes("| a |"));
+      expect(findCellLines(lines, split(`Sync\n${own}`), { table: head, row: head + 2 })).toEqual({ table: head + 1, row: head + 3 });
+    }
+  });
+
+  it("two cells changed in a quote's table are still no proof, as outside a quote", () => {
+    const before = "> | Ware | Preis |\n> | --- | --- |\n> | Brot | 3 |";
+    expect(findCellLines(split(before), split("> | Ware | Kosten |\n> | --- | --- |\n> | Brot | 4 |"), { table: 0, row: 2 })).toBeNull();
+  });
+});

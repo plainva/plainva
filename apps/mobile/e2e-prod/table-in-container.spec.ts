@@ -88,3 +88,48 @@ for (const [name, index, cellText, expected] of [
     await expect.poll(() => readVaultFile(page, "Container.md"), { timeout: 10_000 }).toContain(expected);
   });
 }
+
+// A field carried with its table when the note changes from outside
+// (`carryOver`, zelle-neuzeichnen), as on the desktop: the cell is found again
+// in the table read with its container, so the `>` stays before every line.
+const editorText = (page: Page) => page.evaluate(() => (document.querySelector(".cm-content") as unknown as { cmTile: { root: { view: { state: { doc: { toString(): string } } } } } }).cmTile.root.view.state.doc.toString());
+
+async function typeIntoQuoteCell(page: Page) {
+  await openNote(page);
+  await page.getByTestId("note-edit").click();
+  const cell = page.locator(".cm-md-table").first().locator("tbody td").first();
+  await expect(cell).toHaveText("Brot");
+  await cell.click();
+  const field = page.locator("textarea.cm-md-table-input");
+  await expect(field).toBeFocused();
+  await page.keyboard.type("Vollkornbrot");
+  return field;
+}
+
+async function writeFromOutside(page: Page, text: string) {
+  await page.evaluate(async (next) => {
+    const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+    await fs.writeFile({ path: "vault/Container.md", data: next, directory: "DATA" as never, encoding: "utf8" as never });
+    window.dispatchEvent(new CustomEvent("m-external-update", { detail: { path: "Container.md" } }));
+  }, text);
+}
+
+test("a cell in a quote, its note changed from outside: the field opens again, and Enter writes it with the > kept", async ({ page }) => {
+  const field = await typeIntoQuoteCell(page);
+  const outside = "Sync line from another device\n" + NOTE;
+  await writeFromOutside(page, outside);
+  await expect.poll(() => editorText(page)).toBe(outside);
+  await expect(field).toBeFocused();
+  expect(await field.inputValue()).toBe("Vollkornbrot");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => editorText(page)).toBe(outside.replace("> | Brot | 3 |", "> | Vollkornbrot | 3 |"));
+});
+
+test("a cell in a quote that cannot have the focus back: what was typed is written into it, the > kept", async ({ page }) => {
+  const field = await typeIntoQuoteCell(page);
+  await page.evaluate(() => { HTMLTextAreaElement.prototype.focus = function () {}; });
+  const outside = "Sync line from another device\n" + NOTE;
+  await writeFromOutside(page, outside);
+  await expect.poll(() => editorText(page)).toBe(outside.replace("> | Brot | 3 |", "> | Vollkornbrot | 3 |"));
+  await expect(field).toHaveCount(0);
+});

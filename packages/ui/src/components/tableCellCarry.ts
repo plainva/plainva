@@ -1,4 +1,22 @@
-import { splitCells } from "./tableModel";
+import { splitCells as splitRowCells } from "./tableModel";
+
+/**
+ * The cells of a line, without what stands before a row of a table in a
+ * quote, a callout, a list item or a footnote (strand tabelle-im-container):
+ * the `>` marks, a list marker or a footnote label on the table's first line,
+ * and the indentation. A quote's `>` is never a cell here either, so a table
+ * in a quote is found again as any other. The lines are compared whole; only
+ * what makes a row a row, and how many of its cells changed, is read this way.
+ */
+function splitCells(line: string): string[] {
+  let text = line;
+  for (;;) {
+    const next = text.replace(/^[ \t]*(?:>|[-+*](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^[^\]\s]+\]:)[ \t]?/, "");
+    if (next === text) break;
+    text = next;
+  }
+  return splitRowCells(text);
+}
 
 /**
  * Finding an open table cell again after its note changed (issue 118
