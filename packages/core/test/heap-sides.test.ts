@@ -3,6 +3,8 @@ import { FINE_STEP_MB, growsWithNote, jitterKb, judgedSides, leastNear, leastOnL
 import { CHECKED_ALONE, checkGroups, expectedReaders, type FormResult, numberOf, resultsJson, verdictLines, verdictOf, verdictPasses } from "../scripts/perf/noteBudgetVerdict.ts";
 import { readFileSync } from "node:fs";
 
+const NODE_VERSIONS_OF = ["22", "24"];
+
 /**
  * The note budget's check against `main` (`scripts/perf/note-budget.ts`,
  * `--check`): the least heap of each side on a ladder, compared by the
@@ -285,21 +287,18 @@ describe("the groups of the note budget check", () => {
 describe("the safe side of the absolute check (`safeSide`, note-budget.ts --check)", () => {
   const desktop = (JSON.parse(readFileSync(new URL("../scripts/perf/noteBudgetShells.json", import.meta.url), "utf8")) as { shells: Record<string, { forms: Record<string, { main: number; branch: number; ratio: number; lowerBound?: boolean }> }> }).shells.desktop.forms;
 
-  it("reads a form measured on its safe side alone at 1.05 where the calibration covers its threshold, not on the calibrated point", async () => {
+  it("reads a form measured on its safe side alone at its calibrated ratio in every check, on the desktop's every such form", async () => {
     expect.hasAssertions();
     const { safeSide } = await import("../scripts/perf/note-budget.ts");
-    // `sentences` on the desktop, Node 22: read at 1.13 it failed one of three runs on a faster runner (run 48759906138).
-    expect(safeSide({ n: 1297004, ...desktop.sentences })).toEqual({ margin: 1.05, inRatio: true, anew: false });
-    // Every form of the desktop at its calibrated threshold.
-    for (const [form, calibrated] of Object.entries(desktop)) expect(safeSide({ n: calibrated.branch, ...calibrated }), form).toMatchObject({ margin: 1.05, inRatio: true, anew: false });
-  });
-
-  it("reads the bound anew at its ratio where the threshold moved over the calibration's, and says so", async () => {
-    expect.hasAssertions();
-    const { safeSide } = await import("../scripts/perf/note-budget.ts");
-    // One unit more than calibrated: `main` was read at 1.13 times the calibration's threshold, not at 1.13 times this.
-    expect(safeSide({ n: 1297005, ...desktop.sentences })).toEqual({ margin: 1.13, inRatio: true, anew: true });
-    // Over `main`'s calibrated limit it is out of its ratio.
+    // `sentences` on the desktop, Node 22: at 1.13, as calibrated; its edge is met by more runs (`safeRuns`), not a
+    // smaller margin, which let a reader some 7 % worse pass there (review of the memory gate's fourth part, round
+    // one, H1).
+    expect(safeSide({ n: 1297004, ...desktop.sentences })).toEqual({ margin: 1.13, inRatio: true });
+    const bounded = Object.entries(desktop).filter(([, calibrated]) => calibrated.lowerBound);
+    expect(bounded.length).toBeGreaterThan(40);
+    for (const [form, calibrated] of bounded) expect(safeSide({ n: calibrated.branch, ...calibrated }), form).toEqual({ margin: calibrated.ratio, inRatio: true });
+    // Over its threshold as well, and over `main`'s calibrated limit it is out of its ratio.
+    expect(safeSide({ n: 1297005, ...desktop.sentences })).toEqual({ margin: 1.13, inRatio: true });
     expect(safeSide({ n: 1465616, ...desktop.sentences }).inRatio).toBe(false);
   });
 
@@ -307,7 +306,7 @@ describe("the safe side of the absolute check (`safeSide`, note-budget.ts --chec
     expect.hasAssertions();
     const { safeSide } = await import("../scripts/perf/note-budget.ts");
     const searched = { main: 19, ratio: 1.9 };
-    expect(safeSide({ n: 10, ...searched })).toEqual({ margin: 1.05, inRatio: true, anew: false });
+    expect(safeSide({ n: 10, ...searched })).toEqual({ margin: 1.05, inRatio: true });
     expect(safeSide({ n: 9, ...searched }).inRatio).toBe(false);
     expect(safeSide({ n: 20, ...searched }).inRatio).toBe(false);
   });
@@ -342,6 +341,99 @@ describe("the libraries of main's side (`modulesOf`)", () => {
     // Not asked: this state's, as before (a comparison of the core's part only, said in the check's log).
     expect(modulesOf(core, false)[0]).toMatch(/packages[\\/]core[\\/]node_modules$/);
     expect(modulesOf(core, false)[0].startsWith(checkout)).toBe(false);
+  });
+});
+
+describe("where each side takes its libraries from (`librariesOf`, `dependencyFault`)", () => {
+  it("names each package's folder and micromark's version and patch, as a bundle resolved them", async () => {
+    expect.hasAssertions();
+    const path = await import("node:path");
+    const { librariesOf } = await import("../scripts/perf/heapSides.ts");
+    const store = path.join(path.sep, "r", "node_modules", ".pnpm");
+    const files = [
+      path.join(store, "micromark@4.0.3_patch_hash=cde8a954bf50046e", "node_modules", "micromark", "dev", "index.js"),
+      path.join(store, "@types+x@1.0.0", "node_modules", "@types", "x", "index.js"),
+      path.join(path.sep, "r", "packages", "core", "src", "blockStage.ts"),
+    ];
+    const libraries = librariesOf(files);
+    expect(libraries.roots).toEqual([path.join(store, "@types+x@1.0.0", "node_modules", "@types", "x"), path.join(store, "micromark@4.0.3_patch_hash=cde8a954bf50046e", "node_modules", "micromark")].sort());
+    // The version is read from micromark's package.json (not there in this stand-in), the patch from the store's folder.
+    expect(libraries.micromark).toBe("micromark@? patch cde8a954bf50");
+  });
+
+  it("finds the dependencies compared with themselves where the reference's own installation is demanded", async () => {
+    expect.hasAssertions();
+    const { dependencyFault } = await import("../scripts/perf/heapSides.ts");
+    const sides = (own: boolean, app: string[], main: string[]) => ({ bundles: { app: "", main: "" }, dir: "", ownDependencies: own, libraries: { app: { roots: app, micromark: null }, main: { roots: main, micromark: null } } });
+    // Not demanded (a run by hand without it): the log says the core's part only is compared, no fault.
+    expect(dependencyFault(sides(false, ["/a/unified"], ["/a/unified"]), false)).toBeNull();
+    expect(dependencyFault(sides(true, ["/a/unified"], ["/b/unified"]), true)).toBeNull();
+    expect(dependencyFault(sides(false, ["/a/unified"], ["/b/unified"]), true)).toMatch(/bundled without it/);
+    expect(dependencyFault(sides(true, ["/a/unified"], []), true)).toMatch(/took no library/);
+    expect(dependencyFault(sides(true, ["/a/unified", "/a/micromark"], ["/b/micromark", "/a/unified"]), true)).toMatch(/took 1 libraries from where the app's side took them \(unified\)/);
+  });
+
+  it("bundles main's side with the reference's own installation, and says so from what the bundles took", async () => {
+    expect.hasAssertions();
+    const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const path = await import("node:path");
+    const { bundleSides, dependencyFault } = await import("../scripts/perf/heapSides.ts");
+    // A reference with an installation of its own: a core of stand-ins and the packages the measuring child imports,
+    // each a stand-in of its own, micromark among them with a version no real installation has.
+    const checkout = mkdtempSync(path.join(tmpdir(), "reference-"));
+    const core = path.join(checkout, "packages", "core", "src");
+    const modules = path.join(checkout, "packages", "core", "node_modules");
+    mkdirSync(core, { recursive: true });
+    const stand = (names: string[]) => `import { parse } from "micromark";\nexport const parser = parse;\n${names.map((name) => `export const ${name} = () => null;\n`).join("")}`;
+    const files = { "inlineParseBudget.ts": ["boundMarkdownInRanges", "overBudgetInlineRanges", "readerRanges", "restoreBoundedTree", "setNoteBudget", "unitedRanges"], "markdown-parser.ts": ["parseMarkdownAst"], "ast-scanner.ts": ["extractLinksAndTags"], "linkRewrite.ts": ["renameNoteLinks"], "noteSource.ts": ["analyzeNoteSource", "prepareReaderSource"] };
+    for (const [file, names] of Object.entries(files)) writeFileSync(path.join(core, file), stand(names));
+    const pkg = (name: string, body: string) => {
+      mkdirSync(path.join(modules, name), { recursive: true });
+      writeFileSync(path.join(modules, name, "package.json"), JSON.stringify({ name, version: "0.0.0-reference", type: "module", main: "index.js" }));
+      writeFileSync(path.join(modules, name, "index.js"), body);
+    };
+    pkg("micromark", "export const parse = () => null;\n");
+    pkg("unified", "export const unified = () => null;\n");
+    pkg("remark-parse", "export default function remarkParse() {}\n");
+    pkg("remark-gfm", "export default function remarkGfm() {}\n");
+    pkg("mdast-util-to-hast", "export const toHast = () => null;\n");
+    const before = process.env.PLAINVA_MAIN_OWN_DEPS;
+    process.env.PLAINVA_MAIN_OWN_DEPS = "1";
+    let dir = "";
+    try {
+      const sides = bundleSides(core);
+      dir = sides.dir;
+      // Main's side took every library from the reference's installation, none from this state's: a comparison. With
+      // this state's libraries in main's bundle (the reference never installed, or bundled with the app's modules:
+      // review of the memory gate's fourth part, round one, mutants H2 and H3) the fault is named.
+      expect(dependencyFault(sides)).toBeNull();
+      expect(sides.libraries!.main.roots.every((root) => root.startsWith(modules))).toBe(true);
+      expect(sides.libraries!.main.roots.map((root) => path.basename(root)).sort()).toEqual(["mdast-util-to-hast", "micromark", "remark-gfm", "remark-parse", "unified"]);
+      expect(sides.libraries!.main.micromark).toBe("micromark@0.0.0-reference");
+      // The app's side took this state's micromark, patched.
+      expect(sides.libraries!.app.micromark).toMatch(/^micromark@\d+\.\d+\.\d+ patch [0-9a-z]{12}$/);
+      expect(sides.libraries!.app.roots.some((root) => root.startsWith(modules))).toBe(false);
+    } finally {
+      if (before === undefined) delete process.env.PLAINVA_MAIN_OWN_DEPS;
+      else process.env.PLAINVA_MAIN_OWN_DEPS = before;
+      rmSync(checkout, { recursive: true, force: true });
+      if (dir) rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("holds a reader whose dependencies were not compared as missing in the verdict, never green, and fails a probe", () => {
+    expect.hasAssertions();
+    const fault = "main's side took 3 libraries from where the app's side took them (unified, …): the dependencies compared with themselves";
+    const results: FormResult[] = NODE_VERSIONS_OF.map((node) => ({ node, shell: "phone", form: "lists", parse: "index", more: null, plantMore: null, probe: "plant", dependencies: { app: "micromark@4.0.3 patch x", main: "micromark@4.0.3 patch x", fault } }));
+    const verdict = verdictOf(results);
+    expect(verdict.green).toBe(false);
+    expect(verdict.missing).toEqual(NODE_VERSIONS_OF.map((node) => `phone lists index on Node ${node} (no number: not compared: ${fault})`));
+    expect(verdictPasses(verdict, "plant")).toBe(false);
+    expect(verdictPasses(verdict, null)).toBe(false);
+    // A number beside the fault does not make it one.
+    const withNumbers = results.map((result) => ({ ...result, more: 0, app: 70, main: 70 }));
+    expect(verdictOf(withNumbers).missing.length).toBe(2);
   });
 });
 

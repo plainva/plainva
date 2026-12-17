@@ -46,9 +46,13 @@ describe("the scan's times judged against each other", () => {
     expect(judged).toMatchObject({ ok: false, a: 20, b: 1250 });
   });
 
-  it("judges the note's budget against the scan without it the same way (a factor of three and 30 ms)", () => {
+  it("judges the note's budget against the scan without it the same way (a factor of three and 30 ms)", async () => {
     expect.hasAssertions();
-    const within = (withBudget: number, without: number) => withBudget <= 3 * without + 30;
+    // The check's own rule, not a copy of it: a copy let a factor of 30 pass unseen (review of the memory gate's
+    // fourth part, round one, mutant R4).
+    const { scanWithinBudget: within, SCAN_FACTOR, SCAN_SLACK_MS } = await import("../scripts/perf/note-budget.ts");
+    expect([SCAN_FACTOR, SCAN_SLACK_MS]).toEqual([3, 30]);
+    expect([within(330, 100), within(331, 100), within(30, 0), within(31, 0)]).toEqual([true, false, true, false]);
     expect(judgedTimes(runs(900, 120, 110), runs(100, 100), within, 3).ok).toBe(true);
     expect(judgedTimes(runs(900), runs(100), within, 3).ok).toBe(false);
   });

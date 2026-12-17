@@ -398,10 +398,9 @@ jobs:
         run: |
           set -o pipefail
           node packages/core/scripts/perf/note-budget-inputs.mjs --reference | tee -a "$GITHUB_OUTPUT"
-          if grep -q '^compare=false' "$GITHUB_OUTPUT"; then
-            why="$(sed -n 's/^why=//p' "$GITHUB_OUTPUT" | tail -1)"
-            echo "::notice title=Note budget check::not compared: ${why}. There is no verdict over Node versions; the absolute checks (at it x 1.05 with the budget off, 3 x and 10 x, the ratio, the scan's time) run"
-          fi
+          # The notice (`noticeOf`): why it does not compare, and on a branch that the phone runs on Node 22 only.
+          notice="$(sed -n 's/^notice=//p' "$GITHUB_OUTPUT" | tail -1)"
+          if [ -n "$notice" ]; then echo "::notice title=Note budget check::${notice}"; fi
 
   notes:
     name: Note budget search (${{ matrix.shell }})
@@ -500,8 +499,9 @@ jobs:
           echo "PLAINVA_MAIN_OWN_DEPS=1" >> "$GITHUB_ENV"
 
       # Every calibrated form of the shell (scripts/perf/noteBudgetShells.json) read under the shell's heap with its
-      # readers: formatted at its threshold times 1.05 with the note's budget off, at its threshold under no more heap
-      # than `main`'s core needs there, at three and ten times over it, its ratio to `main`'s limit as calibrated,
+      # readers: formatted at its threshold times 1.05 (a form measured on its safe side alone: its calibrated ratio) with
+      # the note's budget off, at its threshold under no more heap than `main`'s core needs there, at three and ten
+      # times over it, its ratio to `main`'s limit as calibrated,
       # and the scan's time with the note's budget against without it (scripts/perf/note-budget.ts, `--check`).
       - name: The shell's forms at and over the note's budget
         # Under the job's time, so that the results a group wrote form by form are uploaded where it runs out of time:

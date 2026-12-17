@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 // @ts-expect-error -- a plain script of the performance workflow, without types
-import { checkMatrix, CHECK_NODES, comparesWithItself, comparisonOf, inputsAmong, newestReleaseOf, noteBudgetInputs, referenceFor, referenceOf } from "../scripts/perf/note-budget-inputs.mjs";
+import { checkMatrix, CHECK_NODES, comparesWithItself, comparisonOf, inputsAmong, newestReleaseOf, noteBudgetInputs, noticeOf, referenceFor, referenceOf } from "../scripts/perf/note-budget-inputs.mjs";
 import { NODE_VERSIONS } from "../scripts/perf/noteBudgetVerdict.ts";
 
 /**
@@ -57,6 +58,28 @@ describe("the note budget check's reference", () => {
   it("counts the measuring child among the budget inputs", () => {
     expect.hasAssertions();
     expect(noteBudgetInputs()).toContain("packages/core/scripts/perf/heapChild.ts");
+  });
+
+  it("counts the dependencies among the budget inputs: the lockfile, the patches and the manifests", () => {
+    expect.hasAssertions();
+    // The check's own list, not one of the test's: without `patches/` a changed patch of micromark compared nothing
+    // (review of the memory gate's fourth part, round one, mutant I3).
+    expect(noteBudgetInputs()).toEqual(expect.arrayContaining(["pnpm-lock.yaml", "patches/", "package.json", "packages/core/package.json"]));
+    expect(inputsAmong(["patches/micromark@4.0.3-r2.patch"])).toEqual(["patches/micromark@4.0.3-r2.patch"]);
+    expect(inputsAmong(["pnpm-lock.yaml", "packages/core/package.json"])).toEqual(["pnpm-lock.yaml", "packages/core/package.json"]);
+    expect(comparisonOf({ differing: inputsAmong(["patches/micromark@4.0.3-r3.patch"]) }).compare).toBe(true);
+  });
+
+  it("says in the run's notice why it does not compare, and on a branch that the phone runs on Node 22 only", () => {
+    expect.hasAssertions();
+    expect(noticeOf({ compare: true, why: "budget inputs that differ: x", lean: false })).toBeNull();
+    expect(noticeOf({ compare: false, why: "no budget input differs", lean: false })).toMatch(/^not compared: no budget input differs\. .*the absolute checks .* run$/);
+    expect(noticeOf({ compare: false, why: "the run rule", lean: false })).not.toMatch(/Node 22/);
+    expect(noticeOf({ compare: false, why: "the run rule", lean: true })).toMatch(/the absolute checks .* run, on the phone on Node 22 only/);
+    // The workflow takes the notice as the script writes it.
+    const workflow = readFileSync(new URL("../../../.github/workflows/perf.yml", import.meta.url), "utf8");
+    expect(workflow).toContain(`notice="$(sed -n 's/^notice=//p' "$GITHUB_OUTPUT" | tail -1)"`);
+    expect(workflow).not.toMatch(/::notice title=Note budget check::not compared/);
   });
 
   const repository = (commits: string[], tags: string[] = [], differing: string[] = ["packages/core/src/parse/x.ts"]) => ({

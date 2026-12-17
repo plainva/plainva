@@ -104,7 +104,18 @@ export function referenceFor(env, git) {
   // Lean only where it does not compare because of the run rule: on a branch or in a pull request.
   const lean = !compare && onBranch;
   if (lean) said.push("on a branch or in a pull request the phone's absolute checks run on Node 22 only; on Node 24 they run on main with the landing and daily");
-  return { reference, sha, compare, why, said, lean, matrix: checkMatrix({ lean }) };
+  return { reference, sha, compare, why, said, lean, matrix: checkMatrix({ lean }), notice: noticeOf({ compare, why, lean }) };
+}
+
+/**
+ * The run's notice where the check does not compare (the workflow's annotation, one line): why, what runs instead,
+ * and on a branch that the phone's absolute checks run on Node 22 only — said in the annotation itself, not only in
+ * the inputs job's log (review of the memory gate's fourth part, round one, F5). Null where it compares.
+ */
+export function noticeOf({ compare, why, lean }) {
+  if (compare) return null;
+  const nodes = lean ? ", on the phone on Node 22 only (Node 24 on main with the landing and daily)" : "";
+  return `not compared: ${why}. There is no verdict over Node versions; the absolute checks (at it x 1.05 or its calibrated ratio with the budget off, 3 x and 10 x, the ratio, the scan's time) run${nodes}`;
 }
 
 /** The check's groups per shell, and the Node versions it runs on (`checkMatrix`). */
@@ -166,7 +177,7 @@ if (!asScript) {
     }
   };
   try {
-    const { sha, compare, why, said, lean, matrix } = referenceFor(process.env, {
+    const { sha, compare, why, said, lean, matrix, notice } = referenceFor(process.env, {
       tags: () => git("tag", "--list").split("\n"),
       exists,
       sha: (ref) => git("rev-parse", `${ref}^{commit}`),
@@ -178,6 +189,7 @@ if (!asScript) {
     console.log(`why=${why}`);
     console.log(`lean=${lean}`);
     console.log(`matrix=${JSON.stringify({ include: matrix })}`);
+    if (notice) console.log(`notice=${notice}`);
   } catch (error) {
     console.error(error.message);
     process.exit(1);

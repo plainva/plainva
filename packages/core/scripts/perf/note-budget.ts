@@ -60,7 +60,7 @@
  * times the note, at most sixteen times the time). A note that does not pass
  * prints its seed and number.
  */
-import { bundleSides, compareSides, FINE_STEP_MB, NOISE_MB, noteFile, probeSides, type Probe, SEEDS, type Sides } from "./heapSides.ts";
+import { bundleSides, compareSides, dependencyFault, FINE_STEP_MB, NOISE_MB, noteFile, probeSides, type Probe, SEEDS, type Sides } from "./heapSides.ts";
 import { checkGroups, type FormResult, resultsJson } from "./noteBudgetVerdict.ts";
 import { growsLinearly, judgedTimes, type JudgedTimes, timed } from "./scanTiming.ts";
 import { spawn, spawnSync } from "node:child_process";
@@ -531,9 +531,10 @@ function scanTime(text: string): JudgedTimes {
   );
 }
 /** How much longer the scan with the note's budget may take than without it: the weighing reads every character once more. */
-const SCAN_FACTOR = 3;
-const SCAN_SLACK_MS = 30;
-const scanWithinBudget = (withBudget: number, without: number) => withBudget <= SCAN_FACTOR * without + SCAN_SLACK_MS;
+export const SCAN_FACTOR = 3;
+export const SCAN_SLACK_MS = 30;
+/** The scan's time with the note's budget against without it, as the check judges it (`scanTime`); its test imports it. */
+export const scanWithinBudget = (withBudget: number, without: number) => withBudget <= SCAN_FACTOR * without + SCAN_SLACK_MS;
 
 /** The shell named by `--shell` (the phone unless named): its heap, its readers and its note budget, for this run. */
 export function useShell(args: string[]): { name: string; calibration: ShellCalibration } {
@@ -557,23 +558,21 @@ function mainSides(): Sides {
   if (!core) throw new Error("the check compares with main: set PLAINVA_MAIN_CORE to a packages/core/src of main");
   if (!sidesBuilt) {
     sidesBuilt = bundleSides(core);
+    const { libraries } = sidesBuilt;
+    const fault = dependencyFault(sidesBuilt);
     console.log(`check    main's side: ${core}, ${sidesBuilt.ownDependencies ? "with its own dependencies" : "with this state's dependencies (a change of the lockfile or the patches is not compared)"} (${sidesBuilt.mainModules?.join(", ")})`);
+    // What each bundle took, as esbuild resolved it: the libraries' folders do not lie in the same installation, and
+    // micromark's version and patch say which state each side reads with.
+    console.log(`check    libraries: app ${libraries?.app.roots.length} (${libraries?.app.micromark ?? "no micromark"}), main ${libraries?.main.roots.length} (${libraries?.main.micromark ?? "no micromark"})${fault ? `; NOT COMPARED: ${fault}` : ""}`);
   }
   return sidesBuilt;
 }
 
-/**
- * Where the check reads a form on its safe side (`--check`, "at it x …, budget off"), and whether its threshold still
- * holds the ratio to `main`'s limit it was calibrated with. A form whose limit was searched (`ratio` is where `main`
- * ran out) is read at its threshold times 1.05, and its ratio may move up to 5 % over the calibrated one. A form
- * measured on its safe side alone (`lowerBound`: `main` read the note at `ratio` times the threshold, its limit lies
- * somewhere over it) is read at 1.05 too where its threshold is the calibration's or lower — `main` read at least
- * `ratio` times it then —, and at `ratio` times it, anew, only where the threshold has moved over the calibration's.
- *
- * Until 2026-12-15 every such form was read at `ratio` times its threshold in every check: on the point the
- * calibration had measured, which can lie at the edge of the heap, where V8 varies from run to run — `sentences` on
- * the desktop under Node 22 failed one of three runs on a faster runner (run 48759906138) and passed in thirty others.
- */
+/** What the results say of the libraries (`FormResult.dependencies`): each side's micromark, and a fault (`dependencyFault`). */
+function dependenciesOf(sides: Sides): { app: string | null; main: string | null; fault: string | null } {
+  return { app: sides.libraries?.app.micromark ?? null, main: sides.libraries?.main.micromark ?? null, fault: dependencyFault(sides) };
+}
+
 /** The safe side's first runs, and the runs more where one of them fails (`safeRuns`). */
 export const SAFE_RUNS = 3;
 export const SAFE_MORE = 6;
@@ -598,11 +597,22 @@ export function safeRuns(run: () => { ok: boolean; why: string }, first = SAFE_R
   return { ok: failed.length <= 1, why: failed.length === 1 ? `${why}, not again: named` : `${why}, the form varies`, runs: runs.length, failed: failed.length };
 }
 
-export function safeSide({ n, main, ratio, lowerBound }: { n: number; main: number; ratio: number; lowerBound?: boolean }): { margin: number; inRatio: boolean; anew: boolean } {
+/**
+ * Where the check reads a form on its safe side (`--check`, "at it x …, budget off"), and whether its threshold still
+ * holds the ratio to `main`'s limit it was calibrated with. A form whose limit was searched (`ratio` is where `main`
+ * ran out) is read at its threshold times 1.05, and its ratio may move up to 5 % over the calibrated one. A form
+ * measured on its safe side alone (`lowerBound`: `main` read the note at `ratio` times the threshold, its limit lies
+ * somewhere over it) is read at `ratio` times its threshold in every check, on the point the calibration measured:
+ * on the desktop (47 of 58 forms) this is the only check of memory at the threshold — the desktop does not compare
+ * with `main` —, and a reader that needs a few per cent more there is red at it. `sentences` on the desktop, Node 22,
+ * lies close to its edge there (1 of 3 runs failed on a faster runner, run 48759906138): `safeRuns` reads it again
+ * rather than a smaller margin, which let a reader up to some 7 % worse pass on every desktop form (review of the
+ * memory gate's fourth part, round one, H1: the coordination chose the stricter way, 2026-12-17).
+ */
+export function safeSide({ n, main, ratio, lowerBound }: { n: number; main: number; ratio: number; lowerBound?: boolean }): { margin: number; inRatio: boolean } {
   const now = main / Math.max(1, n);
-  if (!lowerBound) return { margin: 1.05, inRatio: now >= 1 && now <= ratio * 1.05, anew: false };
-  const covered = now >= ratio;
-  return { margin: covered ? 1.05 : ratio, inRatio: now >= 1, anew: !covered };
+  if (lowerBound) return { margin: ratio, inRatio: now >= 1 };
+  return { margin: 1.05, inRatio: now >= 1 && now <= ratio * 1.05 };
 }
 
 /**
@@ -657,9 +667,9 @@ function check(args: string[]): boolean {
     const n = readAsItIs(form);
     // The safe side, stable rather than close: the note at its threshold times 1.05, read formatted with the note's
     // budget off (the branch's readers, not `main`'s), passes in three runs, each a process of its own, and a failure
-    // does not come again in six more (`safeRuns`); at
-    // its calibrated ratio only where the calibration does not cover the threshold (`safeSide`).
-    const { margin, inRatio, anew } = safeSide({ n, main, ratio, lowerBound });
+    // does not come again in six more (`safeRuns`); a form measured on its safe side alone at its calibrated ratio
+    // (`safeSide`).
+    const { margin, inRatio } = safeSide({ n, main, ratio, lowerBound });
     // How long each part took, in seconds, at the end of the form's line: what a group's time is spent on.
     const took: string[] = [];
     let since = performance.now();
@@ -685,6 +695,14 @@ function check(args: string[]): boolean {
       // (coordination, 2026-12-07: two points do not show that it does not grow). Printed, each seed with it, no verdict.
       const doubleFile = args.includes("--double") ? noteFile(mainSides(), `${form}-${2 * n}`, noteOf(form, 2 * n)) : null;
       for (const parse of shellParses) {
+        // Where the reference's own installation was demanded and a side's libraries say the dependencies would be
+        // compared with themselves, nothing is measured: the reader is missing in the verdict, never green.
+        const fault = dependencyFault(mainSides());
+        if (fault) {
+          results.push({ node, shell: name, form, parse, more: null, plantMore: null, probe, dependencies: dependenciesOf(mainSides()) });
+          more.push(`${parse} not compared (${fault})`);
+          continue;
+        }
         // Each side under every seed, by the median (`SEEDS`, `measureFlags` and `jitterKb` in `heapSides.ts`).
         const sides = compareSides(compared(), file, name, parse, heapMb, FINE_STEP_MB, NOISE_MB, undefined, plant);
         lap(`${parse} it`);
@@ -696,7 +714,7 @@ function check(args: string[]): boolean {
         const seeds = (c: typeof sides) => `app ${c.app.join(",")}, main ${c.main.join(",")}`;
         needs.push(`${parse} ${sides.appMedian}/${sides.mainMedian} (more ${sides.more}), at half ${atHalf ? `${atHalf.appMedian}/${atHalf.mainMedian} (more ${atHalf.more})` : `not measured (no excess at it)`}` + (atDouble && atHalf ? `, at double ${atDouble.appMedian}/${atDouble.mainMedian} (more ${atDouble.more}) [half ${seeds(atHalf)}; it ${seeds(sides)}; double ${seeds(atDouble)}]` : ""));
         if (sides.plant) needs.push(`${parse} plant ${sides.plant.appMedian}/${sides.plant.mainMedian} (more ${sides.plant.more}${sides.plant.noMore ? ", NOT SEEN: unchecked" : ""}) [plant ${sides.plant.app.join(",")}]`);
-        results.push({ node, shell: name, form, parse, more: sides.more, plantMore: sides.plant ? sides.plant.more : null, plantApp: sides.plant?.appMedian, plantMain: sides.plant?.mainMedian, probe, app: sides.appMedian, main: sides.mainMedian });
+        results.push({ node, shell: name, form, parse, more: sides.more, plantMore: sides.plant ? sides.plant.more : null, plantApp: sides.plant?.appMedian, plantMain: sides.plant?.mainMedian, probe, app: sides.appMedian, main: sides.mainMedian, dependencies: dependenciesOf(mainSides()) });
         if (!sides.noMore) more.push(`${parse} needs ${sides.appMedian} MB, main ${sides.mainMedian} and ${NOISE_MB} (app ${sides.app.join(",")}, main ${sides.main.join(",")}; at half more ${atHalf?.more})`);
       }
     }
@@ -719,7 +737,7 @@ function check(args: string[]): boolean {
     all &&= ok;
     console.log(
       `         ${form.padEnd(11)} formatted up to ${String(n).padStart(7)}   main ${String(main).padStart(7)}   ratio ${now.toFixed(2)} (calibrated ${ratio.toFixed(2)})${inRatio ? "" : " FAIL"}` +
-        `   at it x ${margin}${anew ? " (over the calibration's threshold: its bound read anew)" : ""}, budget off ${at1.ok ? (at1.failed ? `pass (${at1.why})` : "pass 3/3") : `FAIL (${at1.why})`}   at it ${more.length ? `FAIL (${more.join(", ")})` : !compare ? "(not compared)" : heapMb <= HEAP_MB ? `no more than main and ${NOISE_MB} MB (MB app/main: ${needs.join("; ")})` : "(need not measured)"}` +
+        `   at it x ${margin}, budget off ${at1.ok ? (at1.failed ? `pass (${at1.why})` : "pass 3/3") : `FAIL (${at1.why})`}   at it ${more.length ? `FAIL (${more.join(", ")})` : !compare ? "(not compared)" : heapMb <= HEAP_MB ? `no more than main and ${NOISE_MB} MB (MB app/main: ${needs.join("; ")})` : "(need not measured)"}` +
         `   at 3 x ${over.ok ? "pass" : `${over.late ? "TIME" : "FAIL"} (${over.why})`}   at 10 x ${far.ok ? "pass" : `${far.late ? "TIME" : "FAIL"} (${far.why})`}` +
         `   scan ${Math.round(scan.a)} / ${Math.round(scan.b)} ms${scan.runs > 3 ? ` (fastest of ${scan.runs})` : ""}${scanOk ? "" : " FAIL"}   took s: ${took.join(", ")}`,
     );

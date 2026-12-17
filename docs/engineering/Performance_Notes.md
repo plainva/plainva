@@ -1101,8 +1101,9 @@ failing comparison over the four phone groups, at both readers).
 Where no budget input differs from the state compared with (the list of `note-budget-inputs.mjs`:
 the core's modules the check reads, the calibration, the lockfile, the patches, the workflow), the
 comparison is not run and there is no verdict over versions; the absolute checks (at the threshold
-times 1.05 with the budget off, three and ten times over it, the ratio, the scan's time) still run,
-and a notice says what was not compared. A probe always compares.
+times 1.05, or a form's calibrated ratio, with the budget off, three and ten times over it, the
+ratio, the scan's time) still run, and a notice says what was not compared and, on a branch, that the
+phone's run on Node 22 only (`noticeOf` in `note-budget-inputs.mjs`). A probe always compares.
 
 No number is ever green. A reader of the app that does not read the note at its threshold under the
 shell's heap (out of memory, a dead child, over its time at every step) is red, on one version as on
@@ -1128,7 +1129,7 @@ hand (`workflow_dispatch`). On a branch or a pull request it does not run by its
 that changes a budget input runs the absolute checks, and the notice says the comparison runs with
 the landing or by hand. Landings do not wait for it; a red verdict on main belongs to that landing.
 There the phone's absolute checks run on Node 22 only, the version its calibration was measured on
-(`checkMatrix` in `note-budget-inputs.mjs`; the job "Note budget inputs changed" says so): on Node 24
+(`checkMatrix` in `note-budget-inputs.mjs`; the run's notice says so): on Node 24
 they run on main with the landing, on both versions, and daily. A form that would fail its absolute
 check on Node 24 alone is therefore found on main, not on its branch.
 
@@ -1142,7 +1143,9 @@ plant, and 24 at half the note; on Node 24 47 of 59, 24 on the plant, and 12. Th
 `main`'s least heap and 8 MB where the check sees it; searched from `main`'s least it walked up a
 step at a time, each run at the edge of its heap (up to eleven runs a seed), and is now searched from
 there and 8 MB (`searchedFrom`): replayed on the same traces, the same least heaps in 16 instead of
-41 minutes (Node 22) and 9 instead of 24 (Node 24). Half the note, printed and never judged, is read
+41 minutes (Node 22) and 9 instead of 24 (Node 24). It is the search the app's side has: each side but
+`main` under its first seed is searched from where its edge is expected — the app's at `main`'s least
+(no excess expected), the plant's at that and its 8 MB — with the same steps (`leastNear`). Half the note, printed and never judged, is read
 only where a reader shows an excess at the threshold (`measuresHalf`). Together some 69 of 118
 minutes on Node 22, some 105 on the slowest runner seen (1.5 times), under two thirds of the group's
 time.
@@ -1154,6 +1157,14 @@ side and the probe `self` are bundled with that installation (`PLAINVA_MAIN_OWN_
 `heapSides.ts`, `modulesOf`), the app's with this state's. A change of the lockfile or the patches
 alone is compared like any other budget input; the check's log names the libraries of `main`'s side.
 Until 2026-12-15 both sides took this state's `node_modules`, and such a change was not compared.
+Where the reference's own installation is demanded, the check proves it from what the bundles took
+(`librariesOf` and `dependencyFault` in `heapSides.ts`, from esbuild's metafile): each side's
+packages by the folder they were resolved to, and micromark's version and pnpm's patch hash, written
+in every result and in the log. Where `main`'s side was not bundled with the reference's installation,
+took no library, or took a library from where the app's side took it, the dependencies would be
+compared with themselves while the log says otherwise (review of the memory gate's fourth part, round
+one: two mutants did that unseen); nothing is measured then, and each reader is missing in the
+verdict, never green.
 Without `PLAINVA_MAIN_OWN_DEPS` (a diagnosis by hand) the reference takes this state's libraries, and
 the log says that the lockfile and the patches are not compared. The measuring child `heapChild.ts`,
 named by path rather than imported, counts among the budget inputs. A form named in `check_forms` that the calibration does not know stops the
@@ -1275,14 +1286,15 @@ times the budget keeps every one at 1.14 or more:
 
 The other 45 forms are measured on their safe side alone: `main`'s readers read 1.13 times their
 threshold at four times the budget under 512 MB. `perf:notes -- --check --shell desktop` reads them
-at 1.05 times their threshold in three runs, as every other form, whenever the performance workflow
-runs for a change to what the note's budget reads, and on its schedule; at 1.13 times it, anew, only
-where the threshold has moved over the calibration's, and the line says so (`safeSide`). Until
-2026-12-15 it read them at 1.13 in every check, on the point the calibration measured, which can lie
-at the edge of the heap: `sentences` on the desktop under Node 22 failed one of three runs on a
-faster runner (run 48759906138) and passed all thirty reads of the ten checks read before. What the
-check no longer sees there: a reader that needs up to some 7 % more memory at such a form (1.13 over
-1.05), as at every form whose limit was searched; a calibration measures it. A search for their exact limits under 512 MB is out of reach: one
+at 1.13 times their threshold in every check, on the point the calibration measured, whenever the
+performance workflow runs for a change to what the note's budget reads, and on its schedule
+(`safeSide`). The desktop does not compare with `main` (its heap is over the comparison's 128 MB):
+this is its only check of memory at the threshold, and a reader that needs a few per cent more there
+is red. The point can lie at the edge of the heap: `sentences` on the desktop under Node 22 failed
+one of three runs on a faster runner (run 48759906138) and passed all thirty reads of the ten checks
+read before. It is met by reading again (`safeRuns`, below), not by a smaller margin, which would let
+a reader up to some 7 % worse (1.13 over 1.05) pass on every desktop form (review of the memory
+gate's fourth part, round one, H1). A search for their exact limits under 512 MB is out of reach: one
 paragraph of 100 000 lines takes micromark minutes a parse (below, *Named limits*).
 
 The safe side of every form, in both shells, is read in three runs, each a process of its own; where
