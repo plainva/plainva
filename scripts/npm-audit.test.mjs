@@ -1,16 +1,18 @@
 // Tests for scripts/npm-audit.mjs against a fake registry on 127.0.0.1.
 // Run: node --test scripts/npm-audit.test.mjs (CI runs it before the audit).
-/* global setTimeout */
+/* global setTimeout, process, URL */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { AuditDidNotRun, audit, collectPackages, inRange, main, parseExceptions, parseLockfile, queryBulk } from "./npm-audit.mjs";
+import { AuditDidNotRun, audit, collectPackages, inRange, main, parseExceptions, parseLockfile, queryBulk, utcDate } from "./npm-audit.mjs";
 import { fromHex, probeVersions } from "./npm-audit-oracle.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -335,6 +337,30 @@ describe("an audit that did not run is never green", () => {
     await assert.rejects(audit({ lockfileText: lock, exceptions: [], registry: `${base}/slow/`, chunk: 1, deadlineMs: 100, queryOptions: fast }), /audit exceeded/);
     assert.ok(hits.slow < 3, `asked ${hits.slow} parts`);
   });
+  it("the deadline also ends a request that hangs, with its own line", async () => {
+    const lock = lockfile({ importers: { ".": { dependencies: { a: "1.0.0" } } }, snapshots: { "a@1.0.0": {} } });
+    const started = Date.now();
+    await assert.rejects(
+      audit({ lockfileText: lock, exceptions: [], registry: `${base}/hang/`, deadlineMs: 200, queryOptions: { attempts: 3, timeoutMs: 10_000, pauses: [10_000, 10_000] } }),
+      (e) => e instanceof AuditDidNotRun && e.message === "audit exceeded 0.2 s",
+    );
+    assert.ok(Date.now() - started < 2_000, `took ${Date.now() - started} ms`);
+  });
+  it("the deadline also ends a pause between attempts", async () => {
+    const lock = lockfile({ importers: { ".": { dependencies: { a: "1.0.0" } } }, snapshots: { "a@1.0.0": {} } });
+    const started = Date.now();
+    await assert.rejects(
+      audit({ lockfileText: lock, exceptions: [], registry: `${base}/s500/`, deadlineMs: 200, queryOptions: { attempts: 3, timeoutMs: 10_000, pauses: [10_000, 10_000] } }),
+      /audit exceeded 0\.2 s/,
+    );
+    assert.ok(Date.now() - started < 2_000, `took ${Date.now() - started} ms`);
+  });
+  it("an answer shortly before the deadline still counts (no early end)", async () => {
+    const lock = lockfile({ importers: { ".": { dependencies: { a: "1.0.0" } } }, snapshots: { "a@1.0.0": {} } });
+    const r = await audit({ lockfileText: lock, exceptions: [], registry: `${base}/slow/`, deadlineMs: 400, queryOptions: fast });
+    assert.equal(r.packageCount, 1);
+    assert.deepEqual(r.findings, []);
+  });
   it("a severity it does not know holds", async () => {
     const r = await run(project(PROBES["prod-moderate"]), "weirdsev");
     assert.equal(r.code, 1, r.log);
@@ -418,6 +444,10 @@ describe("exceptions: one place, with reason and date", () => {
     ["no date", NO_EXCEPTIONS + row("GHSA-r5fr-rjxr-66jc", "lodash", "soon")],
     ["a CVE instead of a GHSA", NO_EXCEPTIONS + row("CVE-2021-23337", "lodash")],
     ["a duplicate", NO_EXCEPTIONS + row("GHSA-r5fr-rjxr-66jc", "lodash") + row("GHSA-r5fr-rjxr-66jc", "lodash")],
+    ["a day that does not exist", NO_EXCEPTIONS + row("GHSA-r5fr-rjxr-66jc", "lodash", "2026-02-30")],
+    ["a month that does not exist", NO_EXCEPTIONS + row("GHSA-r5fr-rjxr-66jc", "lodash", "2026-13-01")],
+    ["a row after a blank line", NO_EXCEPTIONS + row("GHSA-r5fr-rjxr-66jc", "underscore") + "\n" + row("GHSA-r5fr-rjxr-66jc", "lodash")],
+    ["an indented row", NO_EXCEPTIONS + "  " + row("GHSA-r5fr-rjxr-66jc", "lodash")],
     ["no section", "# Dependency updates\n"],
     ["another header", "## Security audits\n\n| GHSA | Package | Reason |\n|---|---|---|\n"],
   ]) {
@@ -440,6 +470,17 @@ describe("exceptions: one place, with reason and date", () => {
       assert.match(r.log, /is not an exception route here/);
     });
   }
+  it("a real day, a row before the next heading and text after the table still parse (counter-probe)", () => {
+    const docs = NO_EXCEPTIONS + row("GHSA-r5fr-rjxr-66jc", "lodash", "2024-02-29") + "\nText after the table.\n\n## Next section\n\n| a | b |\n|---|---|\n";
+    assert.deepEqual(parseExceptions(docs, { today: "2026-12-18" }).map((e) => e.since), ["2024-02-29"]);
+  });
+  it("today is the date in UTC: 0:30 CET is still the day before", () => {
+    assert.equal(utcDate(new Date("2026-12-18T00:30:00+01:00")), "2026-12-17");
+    assert.equal(utcDate(new Date("2026-12-18T01:00:00+01:00")), "2026-12-18");
+    const docs = NO_EXCEPTIONS + row("GHSA-r5fr-rjxr-66jc", "lodash", "2026-12-18");
+    assert.throws(() => parseExceptions(docs, { today: "2026-12-17" }), /not after today \(UTC\)/);
+    assert.equal(parseExceptions(docs, { today: "2026-12-18" }).length, 1);
+  });
   it("the repository's table parses", () => {
     const docs = readFileSync(path.join(here, "../docs/engineering/Dependency_Updates.md"), "utf8");
     for (const e of parseExceptions(docs)) {
@@ -539,6 +580,14 @@ describe("ranges: prove or refuse", () => {
     ["1.0.0-01", "<2.0.0"],
     ["1.0.0", "<2.0.0-01"],
     ["1.0.0", "<02.0.0 || <3.0.0"],
+    ["1.0.0-rc.", "<2.0.0"],
+    ["1.0.0-a..b", "<2.0.0"],
+    ["1.0.0-.rc", "<2.0.0"],
+    ["1.0.0+build.", "<2.0.0"],
+    ["1.0.0", "<1.0.1-rc."],
+    ["1.0.0", ">=1.0.0-a..b <2.0.0"],
+    ["1.0.0", "<=1.0.0+."],
+    ["1.0.0", "<0.1.0 || <2.0.0-rc."],
   ];
   for (const [v, r] of unsafe) {
     it(`${v} in ${JSON.stringify(r)} is unread and matches`, () => assert.deepEqual(inRange(v, r), { matches: true, unread: true }));
@@ -549,6 +598,12 @@ describe("ranges: prove or refuse", () => {
     assert.deepEqual(inRange("1.0.0-9007199254740990", "<=1.0.0-9007199254740991"), { matches: true, unread: false });
     assert.deepEqual(inRange("1.0.0-9007199254740991", "<1.0.0-9007199254740990"), { matches: false, unread: false });
     assert.deepEqual(inRange("0.0.0-0", "<0.0.0"), { matches: true, unread: false });
+  });
+  it("identifiers that are not empty are still read (counter-probe)", () => {
+    assert.deepEqual(inRange("1.0.0-rc.1", "<1.0.0-rc.2"), { matches: true, unread: false });
+    assert.deepEqual(inRange("1.0.0-a.b", ">=1.0.0-a.b <2.0.0"), { matches: true, unread: false });
+    assert.deepEqual(inRange("1.0.0+build.7", "<1.0.0"), { matches: false, unread: false });
+    assert.deepEqual(inRange("3.0.0", "<1.0.0-rc.1 || <2.0.0"), { matches: false, unread: false });
   });
 
   const oracle = JSON.parse(readFileSync(path.join(here, "npm-audit-oracle.json"), "utf8"));
@@ -595,5 +650,82 @@ describe("audit()", () => {
     const r = await audit({ lockfileText: PROBES["prod-high"], exceptions: [], registry: `${base}/ok/`, queryOptions: fast });
     assert.equal(r.packageCount, 1);
     assert.deepEqual(r.findings.map((f) => `${f.ghsa} ${f.severity}`).sort(), ["GHSA-r5fr-rjxr-66jc high", "GHSA-xxjr-mmjv-4gpg moderate"]);
+  });
+});
+
+// --- the script as a process ------------------------------------------------------
+
+function runProcess(script, args, cwd) {
+  return new Promise((resolve) => {
+    execFile(process.execPath, [script, ...args], { cwd, env: { ...process.env, GITHUB_ACTIONS: "", GITHUB_STEP_SUMMARY: "" }, timeout: 30_000 }, (error, stdout, stderr) => {
+      resolve({ code: error ? error.code : 0, log: `${stdout}${stderr}` });
+    });
+  });
+}
+
+describe("every way it could not check ends in exit 2 and the did-not-run line", () => {
+  const script = path.join(here, "npm-audit.mjs");
+  it("a yaml library that cannot be loaded", async () => {
+    const dir = project(PROBES["prod-high"]);
+    const copy = mkdtempSync(path.join(tmpdir(), "npm-audit-noyaml-"));
+    mkdirSync(path.join(copy, "scripts"));
+    copyFileSync(script, path.join(copy, "scripts/npm-audit.mjs"));
+    const r = await runProcess(path.join(copy, "scripts/npm-audit.mjs"), ["--root", dir, "--registry", `${base}/ok/`], copy);
+    rmSync(copy, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+    assert.equal(r.code, 2, r.log);
+    assert.match(r.log, /the audit did not run: cannot load the yaml library/);
+  });
+  it("an unknown argument", async () => {
+    const r = await runProcess(script, ["--levle", "high"], here);
+    assert.equal(r.code, 2, r.log);
+    assert.match(r.log, /the audit did not run: unexpected error: Error: unknown argument --levle/);
+  });
+  it("an unexpected error while reading (a lockfile that is a directory)", async () => {
+    const dir = project(PROBES["prod-high"]);
+    rmSync(path.join(dir, "pnpm-lock.yaml"));
+    mkdirSync(path.join(dir, "pnpm-lock.yaml"));
+    const r = await runProcess(script, ["--root", dir, "--registry", `${base}/ok/`], here);
+    rmSync(dir, { recursive: true, force: true });
+    assert.equal(r.code, 2, r.log);
+    assert.match(r.log, /the audit did not run: unexpected error: .*EISDIR/);
+  });
+  it("a finding through the same process path still ends in 1 (counter-probe)", async () => {
+    const dir = project(PROBES["prod-high"]);
+    const r = await runProcess(script, ["--root", dir, "--registry", `${base}/ok/`], here);
+    rmSync(dir, { recursive: true, force: true });
+    assert.equal(r.code, 1, r.log);
+    assert.match(r.log, /npm audit: FAILED: 1 findings/);
+  });
+});
+
+// --- the CI steps ---------------------------------------------------------------
+
+describe("the CI steps that run the audit", () => {
+  const YAML = createRequire(new URL("../packages/core/package.json", import.meta.url))("yaml");
+  const ci = YAML.parse(readFileSync(path.join(here, "../.github/workflows/ci.yml"), "utf8"));
+  const steps = Object.values(ci.jobs).flatMap((job) => job.steps ?? []);
+  const step = (name) => {
+    const found = steps.filter((s) => s.name === name);
+    assert.equal(found.length, 1, `exactly one step named ${JSON.stringify(name)}`);
+    return found[0];
+  };
+  it("the holding step runs the script as it is, and nothing can make it pass", () => {
+    const s = step("npm audit (shipped dependencies)");
+    assert.equal(s.run, "node scripts/npm-audit.mjs");
+    assert.equal(s["continue-on-error"], undefined);
+    assert.equal(s.if, undefined);
+    assert.equal(s.env, undefined);
+    assert.ok(!/\|\|/.test(s.run) && !/;\s*true|\bexit 0\b/.test(s.run));
+  });
+  it("the report step runs over all dependencies and only reports", () => {
+    const s = step("npm audit (all dependencies, report only)");
+    assert.equal(s.run, "node scripts/npm-audit.mjs --all --report");
+    assert.equal(s["continue-on-error"], true);
+  });
+  it("the script tests run before the audit", () => {
+    const names = steps.map((s) => s.name);
+    assert.equal(step("npm audit script tests").run, "node --test scripts/npm-audit.test.mjs");
+    assert.ok(names.indexOf("npm audit script tests") < names.indexOf("npm audit (shipped dependencies)"));
   });
 });
