@@ -211,6 +211,51 @@ export class PimCacheRepository {
   constructor(private db: IDatabaseAdapter) {}
 
   /**
+   * Whether stored failures are held back until their account has been asked
+   * (finding 2026-12-18). In memory on purpose — it
+   * says what THIS run has asked, and the worker that asks is the one that
+   * shares this instance with the views.
+   *
+   * After the app started or came back to the front, the views read the
+   * failure the last run stored and drew it ("sign in again") before the
+   * cycle they had just asked for came back with the answer that all was well.
+   * The worker holds them back at `start()` and `recheck()`, and lets each go
+   * once that account has been asked.
+   */
+  private holding = false;
+  /** Accounts asked since the last `holdBackFailures()`. */
+  private askedSinceHold = new Set<string>();
+
+  /** Holds back the stored failures of every account until it has been asked. */
+  holdBackFailures(): void {
+    this.holding = true;
+    this.askedSinceHold.clear();
+  }
+
+  /** The account was asked: its stored state is current. True when it had been held back. */
+  confirmFailures(accountId: string): boolean {
+    if (!this.holding || this.askedSinceHold.has(accountId)) return false;
+    this.askedSinceHold.add(accountId);
+    return true;
+  }
+
+  /** Whether this account's stored failures are from before its first attempt in this run. */
+  isFailureHeldBack(accountId: string): boolean {
+    return this.holding && !this.askedSinceHold.has(accountId);
+  }
+
+  /**
+   * `getScopeState` as a view may show it: the failure of an account that has
+   * not been asked yet in this run reads as none. The worker itself reads
+   * `getScopeState`, which is never held back.
+   */
+  async shownScopeState(accountId: string, scope: string): ReturnType<PimCacheRepository["getScopeState"]> {
+    const state = await this.getScopeState(accountId, scope);
+    if (!state || !this.isFailureHeldBack(accountId)) return state;
+    return { ...state, lastError: null, lastErrorKind: null };
+  }
+
+  /**
    * Runs the statements of one replace as a unit: the adapter's native batch
    * where it has one (a real transaction on its own connection on the desktop,
    * one native call on the phone), a transaction otherwise. Pure writes only —
@@ -909,7 +954,7 @@ export class PimCacheRepository {
    * calendars failed, and those are reported per calendar instead.
    */
   async listSyncProblems(): Promise<PimSyncProblem[]> {
-    const rows = await this.db.query<{
+    let rows = await this.db.query<{
       account_id: string;
       scope: string;
       last_sync_ts: number | null;
@@ -924,6 +969,8 @@ export class PimCacheRepository {
          AND (s.scope = 'account' OR s.scope = 'tasklists' OR s.scope LIKE 'events:%' OR s.scope LIKE 'tasks:%' OR s.scope LIKE 'tasknotes:%')
        ORDER BY a.label, s.scope`
     );
+    // An account not asked yet in this run has nothing current to report.
+    rows = rows.filter((r) => !this.isFailureHeldBack(r.account_id));
     if (rows.length === 0) return [];
     const failedAccounts = new Set(rows.filter((r) => r.scope === "account" && r.last_error_kind !== null).map((r) => r.account_id));
     const calendars = rows.some((r) => r.scope.startsWith("events:")) ? await this.listCalendars() : [];

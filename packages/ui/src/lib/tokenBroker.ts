@@ -88,8 +88,17 @@ export interface TokenBrokerDeps {
 }
 
 export interface TokenBroker {
-  /** Cached access token for one audience, refreshing (once) when needed. */
-  getAccessToken(audience: string, client?: OAuthClientRegistration): Promise<string>;
+  /**
+   * Cached access token for one audience, refreshing (once) when needed.
+   *
+   * `force`: the provider refused the token it was given, so a fresh one is
+   * minted even before the cached one expires. Several callers that each got
+   * that refusal share one renewal, and nobody else's renewal is cancelled:
+   * `forget()` used to do this job, and it detached every parallel pull of the
+   * same account, which then failed with "account sign-in changed during token
+   * renewal" over the calendar (finding 2026-12-18).
+   */
+  getAccessToken(audience: string, client?: OAuthClientRegistration, opts?: { force?: boolean }): Promise<string>;
   /** Invalidates cached and in-flight answers; stored credentials are untouched. */
   forget(): void;
 }
@@ -174,8 +183,16 @@ export function createTokenBroker(deps: TokenBrokerDeps): TokenBroker {
   }
 
   return {
-    async getAccessToken(audience: string, client?: OAuthClientRegistration): Promise<string> {
+    async getAccessToken(audience: string, client?: OAuthClientRegistration, opts?: { force?: boolean }): Promise<string> {
       const cacheKey = JSON.stringify([audience, client?.clientId, client?.clientSecret ?? ""]);
+      // A renewal already running answers a forced request too: it was
+      // started after the refused token was handed out.
+      if (opts?.force) {
+        cache.delete(cacheKey);
+        // The native Google sign-in keeps an access token of its own; a forced
+        // request must not be answered from it either.
+        if (!inFlight.has(cacheKey)) deps.onForget?.();
+      }
       const hit = cache.get(cacheKey);
       if (hit && hit.expiresAt > now()) return hit.token;
       const existing = inFlight.get(cacheKey);

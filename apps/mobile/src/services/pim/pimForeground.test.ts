@@ -24,7 +24,7 @@ import * as pim from "./pimRuntime";
  * and nothing else.
  */
 
-const { triggered, started, scopeState, workerOptions } = vi.hoisted(() => ({ triggered: { count: 0 }, started: vi.fn(), scopeState: vi.fn(async () => {}), workerOptions: [] as Array<{ buildTarget?: (account: unknown) => Promise<unknown> }> }));
+const { triggered, rechecked, started, scopeState, workerOptions } = vi.hoisted(() => ({ triggered: { count: 0 }, rechecked: { count: 0 }, started: vi.fn(), scopeState: vi.fn(async () => {}), workerOptions: [] as Array<{ buildTarget?: (account: unknown) => Promise<unknown> }> }));
 
 const { rescheduleReminders } = vi.hoisted(() => ({ rescheduleReminders: vi.fn() }));
 vi.mock("../reminderScheduler", () => ({ rescheduleReminders }));
@@ -53,6 +53,10 @@ vi.mock("@plainva/core", () => {
       triggered.count += 1;
       return Promise.resolve();
     }
+    recheck() {
+      rechecked.count += 1;
+      return Promise.resolve();
+    }
   }
   return { PimCacheRepository: FakeCache, PimWorker: FakeWorker };
 });
@@ -76,6 +80,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   triggered.count = 0;
+  rechecked.count = 0;
   started.mockClear();
   scopeState.mockClear();
   rescheduleReminders.mockClear();
@@ -118,6 +123,18 @@ describe("pimForegroundSync", () => {
     // LAZY import, and a mocked module only invokes on its first dynamic
     // import — so a runtime assertion here stays green with the call deleted.
     // Found by the red counter-check, which is what it is for.
+  });
+
+  // Finding 2026-12-18 (anmelde-urteil): a return from the background holds
+  // the stored failures back until each account was asked again, so "sign in
+  // again" from before the pause is not shown as the current state.
+  it("a return from the background asks again with the stored failures held back", async () => {
+    pim.pimForegroundSync(1_000_000, { resumed: true });
+    expect(rechecked.count).toBe(1);
+    expect(triggered.count).toBe(0);
+    const { readFileSync } = await import("node:fs");
+    const lifecycle = readFileSync(new URL("../appLifecycle.ts", import.meta.url), "utf8");
+    expect(lifecycle).toMatch(/pimForegroundSync\(Date\.now\(\), \{ resumed: true \}\)/);
   });
 
   it("throttles a burst of returns to one cycle", () => {

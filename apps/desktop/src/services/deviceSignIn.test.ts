@@ -63,8 +63,15 @@ describe("desktop device sign-in", () => {
     expect(deviceCredentialKey("pim", VAULT, "acc-1")).not.toBe(`pim_${VAULT}_acc-1`);
   });
 
-  it("treats an unreadable slot as 'sign in', never as an error", async () => {
+  it("never reads an unreadable slot as a missing sign-in, and never as an error (finding 2026-12-18)", async () => {
+    // A keychain that does not answer for a moment is no missing sign-in:
+    // the row then says what the last real attempt said (`accountRowState`).
     readSecret.mockRejectedValue(new Error("keychain locked"));
+    await expect(deviceSignInState("mail", VAULT, "acc-1")).resolves.toBe("active");
+  });
+
+  it("still reads an empty slot as 'sign in'", async () => {
+    readSecret.mockResolvedValue(null);
     await expect(deviceSignInState("mail", VAULT, "acc-1")).resolves.toBe("signin");
   });
 

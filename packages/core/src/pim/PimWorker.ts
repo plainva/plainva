@@ -1,5 +1,6 @@
 import type { PimCacheRepository, PimAccountRow } from "./PimCacheRepository.js";
 import { classifySyncError, isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
+import { judgeSignIn, type SignInJudgement } from "../sync/signInVerdict.js";
 import type { IPimTarget, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList } from "./types.js";
 import { eventCalendarsOf } from "./types.js";
 import { CONFIRMED_ACCESS_KEY, confirmedAccessOf, sameConfirmedAccess, withOwnConfirmedAccess } from "./confirmedAccess.js";
@@ -105,6 +106,12 @@ export interface PimCycleAccount {
   taskListError?: string;
   /** Not asked this cycle: parked on its sign-in, or waiting for its retry. */
   skipped?: "parked" | "waiting";
+  /**
+   * The sign-in verdict of its failure and the rule that gave it, for "Info &
+   * Diagnose" (finding 2026-12-18): whether "sign in again" came from the
+   * provider or from a lookup that failed must be readable from an export.
+   */
+  signIn?: SignInJudgement;
 }
 
 /** A write to the local cache failed. Never the provider's fault and never
@@ -262,6 +269,11 @@ export class PimWorker {
     return retry && retry.notBefore > now ? retry.message : null;
   }
 
+  /** The account was asked in this run: its stored state is current. True when that is news for the views. */
+  private confirm(accountId: string): boolean {
+    return this.opts.cache.confirmFailures(accountId);
+  }
+
   /** A cache write, marked as one: see `PimCacheWriteError`. */
   private async store<T>(write: () => Promise<T>): Promise<T> {
     try {
@@ -274,6 +286,10 @@ export class PimWorker {
   start(): void {
     if (this.timer) return;
     this.stopped = false;
+    // What the last run stored is not what this run found (finding
+    // 2026-12-18): until an account has been asked once, its stored failure is
+    // not shown as current. The first cycle asks every account, parked or not.
+    this.opts.cache.holdBackFailures();
     this.timer = setInterval(() => void this.runCycle("timer"), this.opts.intervalMs ?? DEFAULT_INTERVAL_MS);
     void this.runCycle("start");
   }
@@ -318,6 +334,16 @@ export class PimWorker {
     }
     this.retryParked = true;
     await this.runCycle("manual");
+  }
+
+  /**
+   * The app came back to the front (the phone): what was stored before it
+   * went away is held back until each account has been asked again, and the
+   * cycle that asks them runs now — the same promise a manual refresh makes.
+   */
+  async recheck(): Promise<void> {
+    this.opts.cache.holdBackFailures();
+    await this.triggerImmediate();
   }
 
   private clock(): number {
@@ -371,10 +397,14 @@ export class PimWorker {
        * Its state stays exactly as it is, so the account keeps saying what is
        * wrong; only the pointless network trip is gone.
        *
-       * Two things bring it back: a manual refresh (the user asking is reason
-       * enough to try) and a fresh sign-in revision, even in a closed vault. A row
-       * from before this column existed reads as unknown and is retried — an
-       * upgrade must never park a working account.
+       * Four things bring it back: a manual refresh (the user asking is reason
+       * enough to try), a fresh sign-in revision, even in a closed vault, the
+       * first cycle of a run, and the end of its pause — doubling from one
+       * interval up to `PIM_RETRY_CAP_MS`, as for every other failure (finding
+       * 2026-12-18: a parked account was asked neither at start nor ever on
+       * the timer, so one wrongly read failure stood until someone opened a
+       * view). A row from before this column existed reads as unknown and is
+       * retried — an upgrade must never park a working account.
        *
        * "An answer" means the SIGN-IN said no (E7). The stored verdict alone
        * is not enough: `fatal` is also what a 403 on one calendar, a 404 or an
@@ -388,6 +418,7 @@ export class PimWorker {
       // (see triggerImmediate), and its half of the promise is this flag.
       const retryParked = this.retryParked;
       this.retryParked = false;
+      const parkedAt = this.clock();
       const parked = retryParked
         ? new Set<string>()
         : new Set(
@@ -397,7 +428,13 @@ export class PimWorker {
                   const st = await cache.getScopeState(a.id, "account").catch(() => null);
                   const revision = revisions.get(a.id);
                   if (st?.lastErrorKind !== "fatal" || !isSignInFailure(st.lastError ?? "")) return null;
-                  return !revision || revision === st.authRevision ? a.id : null;
+                  // A fresh sign-in is asked at once, pause or not.
+                  if (revision && revision !== st.authRevision) {
+                    this.retries.delete(a.id);
+                    return null;
+                  }
+                  // Not asked in this run yet, or its pause is over: asked again.
+                  return this.waitingOn(a.id, parkedAt) === null ? null : a.id;
                 })
               )
             ).filter((id): id is string => id !== null)
@@ -459,7 +496,7 @@ export class PimWorker {
             const stat = stats.get(account.id)!;
             try {
               const target = await buildTarget(account);
-              if (!target) return false;
+              if (!target) return this.confirm(account.id);
               const done = await this.refreshAccount(account, target, gen, retryParked);
               stat.events = done.events;
               if (done.calendarErrors.length > 0) stat.calendarErrors = done.calendarErrors.length;
@@ -471,14 +508,17 @@ export class PimWorker {
               const firstFailure = done.calendarErrors[0] ?? taskListErrors[0];
               if (firstFailure !== undefined) errors.set(account.id, `${account.label}: ${firstFailure}`);
               if (!done.superseded) this.retries.delete(account.id);
-              return done.wrote;
+              const shown = done.superseded ? false : this.confirm(account.id);
+              return done.wrote || shown;
             } catch (e) {
               if (gen !== this.generation) return false;
               const msg = messageOf(e);
               // The sign-in is the one thing that parks (E7). A failed write
               // to the local cache is never it, whatever its text contains.
               const cacheWrite = e instanceof PimCacheWriteError;
-              const signIn = !cacheWrite && isSignInFailure(e);
+              const judged = cacheWrite ? undefined : judgeSignIn(e);
+              const signIn = judged?.verdict === "rejected";
+              if (judged && judged.verdict !== "unknown") stat.signIn = judged;
               // A failed sign-in is an answer however its sentence classifies
               // otherwise — a verdict of "transient" would leave it neither
               // parked nor paused, asked every cycle for good.
@@ -486,13 +526,15 @@ export class PimWorker {
               await cache
                 .recordScopeFailure(account.id, "account", { lastError: msg, lastErrorKind: kind, authRevision: revisions.get(account.id) ?? null })
                 .catch(() => {});
-              if (signIn) this.retries.delete(account.id);
-              else this.noteFailure(account.id, msg);
+              // A refused sign-in pauses like every failure; only the pause
+              // decides when it is asked again (`parked` above).
+              this.noteFailure(account.id, msg);
               stat.error = msg;
               errors.set(account.id, `${account.label}: ${msg}`);
               // The failure is now on the account's row: news once, not
               // every time the same failure comes back.
-              return this.settle(account.id, new Map([["failed", msg], ...(await this.accountParts(account))]));
+              const shown = this.confirm(account.id);
+              return this.settle(account.id, new Map([["failed", msg], ...(await this.accountParts(account))])) || shown;
             }
           })
         );

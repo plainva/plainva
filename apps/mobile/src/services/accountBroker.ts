@@ -35,6 +35,7 @@ import {
 import {
   refreshDriveAccessToken,
   refreshOneDriveAccessToken,
+  SignInLookupError,
 } from "@plainva/core";
 import { secureCredentialStore } from "../platform/secureStore";
 import { webdavFetch } from "../adapters/webdavHttp";
@@ -253,8 +254,7 @@ function serviceGrantProbe(vaultId: string, accountId: string, family: "google" 
     token: () => getAccountToken(vaultId, accountId, service, family, client),
     accessToken: async (force) => {
       const broker = getAccountBroker(vaultId, accountId, family);
-      if (force) broker.forget();
-      return broker.getAccessToken(service, client);
+      return broker.getAccessToken(service, client, { force });
     },
   });
 }
@@ -280,19 +280,23 @@ export async function brokerTokenProvider(
   // (`brokerCardsFor`): no match means no broker, and the service falls back
   // to its own sign-in — never to a stranger's.
   const records = await loadCloudAccounts(vaultId);
+  // A card whose sign-in could not be taken over is no proof that it has
+  // none (finding 2026-12-18): when no other card answers, that is said as a
+  // failed lookup, never as "not connected".
+  let lookupFailed = false;
   for (const record of brokerCardsFor(records, service, subsystemId)) {
     const family = brokerFamily(record.family);
     if (!family) continue;
-    if (!await adoptLegacyGrant(vaultId, record, service)) continue;
+    if (!await adoptLegacyGrant(vaultId, record, service)) { lookupFailed = true; continue; }
     const stored = await getAccountToken(vaultId, record.id, service, family);
     if (!hasStoredAccountGrant(stored)) continue;
     if (!tokenCoversService(stored, service, family)) continue;
     return async (force: boolean) => {
       const broker = getAccountBroker(vaultId, record.id, family);
-      if (force) broker.forget();
-      return broker.getAccessToken(service);
+      return broker.getAccessToken(service, undefined, { force });
     };
   }
+  if (lookupFailed) throw new SignInLookupError(new Error(`the ${service} sign-in of a card could not be taken over`));
   return undefined;
 }
 
@@ -323,8 +327,7 @@ export async function fileBrokerTokenProvider(vaultId: string, binding: FileBrok
   return async (force) => {
     if ((await resolve())?.id !== record.id) throw new Error("The file account changed. Reconnect file sync.");
     const broker = getAccountBroker(vaultId, record.id, binding.provider === "drive" ? "google" : "microsoft");
-    if (force) broker.forget();
-    return broker.getAccessToken("files", binding);
+    return broker.getAccessToken("files", binding, { force });
   };
 }
 

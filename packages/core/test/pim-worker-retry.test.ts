@@ -5,6 +5,7 @@ import type { IDatabaseAdapter, SqlStatements } from "../src/db/IDatabaseAdapter
 import { initializeSchema } from "../src/db/Schema.ts";
 import type { IPimTarget, PimEvent } from "../src/pim/types.ts";
 import { classifySyncError, isLocalStoreBusy, isSignInFailure } from "../src/sync/errorKind.ts";
+import { SignInLookupError } from "../src/sync/signInVerdict.ts";
 
 /**
  * Who is asked again, and when (decision E7, plan Befunde 2026-10-06, K1).
@@ -260,17 +261,121 @@ describe("PimWorker: who is asked again (E7)", () => {
     expect(listCalendars).toHaveBeenCalledTimes(2);
   });
 
-  it("a failed sign-in still parks, and stays parked until someone asks", async () => {
+  it("a refused sign-in parks between attempts, and the pause is capped (finding 2026-12-18)", async () => {
     const { t, listCalendars } = target(knobs);
     const worker = workerFor(t);
     knobs.listError = new Error("invalid_grant");
     await worker.triggerImmediate();
-    for (let n = 0; n < 20; n++) await tick(worker);
-    expect(listCalendars).toHaveBeenCalledTimes(1);
+    const askedAt: number[] = [0];
+    for (let n = 1; n <= 45; n++) {
+      const before = listCalendars.mock.calls.length;
+      await tick(worker);
+      if (listCalendars.mock.calls.length > before) askedAt.push(n * 2);
+    }
+    // Asked again at 2, 6, 14 and 30 minutes, then every half hour - never
+    // left alone for good, and never every cycle.
+    expect(askedAt).toEqual([0, 2, 6, 14, 30, 60, 90]);
+    // In between it is not asked, and says so.
+    await tick(worker);
     expect(cycles.at(-1)).toMatchObject({ hadError: true, accounts: [{ skipped: "parked" }] });
     expect(await cache.listSyncProblems()).toEqual([expect.objectContaining({ accountId: "a1", signIn: true })]);
+    // Someone asking is asked at once, pause or not.
+    const before = listCalendars.mock.calls.length;
     await worker.triggerImmediate();
+    expect(listCalendars).toHaveBeenCalledTimes(before + 1);
+  });
+
+  it("a revoked sign-in is said at once, on the first attempt", async () => {
+    const { t } = target(knobs);
+    const worker = workerFor(t);
+    knobs.listError = new Error("Drive token refresh failed: 400 Bad Request — invalid_grant: Token has been expired or revoked.");
+    await worker.triggerImmediate();
+    expect(await cache.listSyncProblems()).toEqual([expect.objectContaining({ accountId: "a1", signIn: true })]);
+    expect(statuses.at(-1)?.[0]).toBe("error");
+    expect(cycles.at(-1)?.accounts?.[0]?.signIn).toEqual({ verdict: "rejected", reason: "invalid_grant" });
+  });
+
+  it("a sign-in that could not be looked up neither parks nor reads as a sign-in problem", async () => {
+    const { t, listCalendars } = target(knobs);
+    const worker = workerFor(t);
+    knobs.listError = new SignInLookupError(new Error("secure store read failed"));
+    await worker.triggerImmediate();
+    const st = await cache.getScopeState("a1", "account");
+    expect(st?.lastErrorKind).toBe("transient");
+    expect(await cache.listSyncProblems()).toEqual([expect.objectContaining({ accountId: "a1", signIn: false })]);
+    // Said in the diagnostics as what it was.
+    expect(cycles.at(-1)?.accounts?.[0]?.signIn).toEqual({ verdict: "transient", reason: "lookup" });
+    // The keychain answers again: the very next tick heals the account.
+    knobs.listError = null;
+    await tick(worker);
     expect(listCalendars).toHaveBeenCalledTimes(2);
+    expect((await cache.getScopeState("a1", "account"))?.lastError).toBeNull();
+  });
+
+  it("the first cycle of a run asks an account the last run parked", async () => {
+    await cache.setScopeState("a1", "account", { lastError: "no_stored_sign_in: this account has no stored sign-in", lastErrorKind: "fatal", authRevision: null });
+    const { t, listCalendars } = target(knobs);
+    const worker = workerFor(t);
+    await tick(worker);
+    expect(listCalendars).toHaveBeenCalledTimes(1);
+    expect((await cache.getScopeState("a1", "account"))?.lastError).toBeNull();
+  });
+
+  it("after start, a stored failure is not shown as current until the account was asked", async () => {
+    await cache.setScopeState("a1", "account", { lastError: "invalid_grant", lastErrorKind: "fatal", authRevision: null });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const { t } = target(knobs);
+    const slow: IPimTarget = { ...t, listCalendars: async () => { await gate; return t.listCalendars(); } };
+    const worker = workerFor(slow);
+    worker.start();
+    try {
+      // The cycle is under way and has not answered yet: nothing old is shown.
+      expect(await cache.listSyncProblems()).toEqual([]);
+      expect((await cache.shownScopeState("a1", "account"))?.lastError).toBeNull();
+      // The worker itself still reads what is stored.
+      expect((await cache.getScopeState("a1", "account"))?.lastError).toBe("invalid_grant");
+      release();
+      await vi.waitFor(() => expect(cycles).toHaveLength(1));
+      // Asked, and all was well: no failure, and the views heard of it.
+      expect(cycles[0]).toMatchObject({ wroteData: true, hadError: false });
+      expect(await cache.listSyncProblems()).toEqual([]);
+    } finally {
+      worker.stop();
+    }
+  });
+
+  it("a failure found after start is shown at once", async () => {
+    const { t } = target(knobs);
+    const worker = workerFor(t);
+    knobs.listError = new Error("invalid_grant");
+    worker.start();
+    try {
+      await vi.waitFor(() => expect(cycles).toHaveLength(1));
+      expect(await cache.listSyncProblems()).toEqual([expect.objectContaining({ accountId: "a1", signIn: true })]);
+      expect((await cache.shownScopeState("a1", "account"))?.lastError).toBe("invalid_grant");
+    } finally {
+      worker.stop();
+    }
+  });
+
+  it("back in the front, a stored failure waits for the cycle that asks again", async () => {
+    const { t } = target(knobs);
+    const worker = workerFor(t);
+    knobs.listError = new Error("invalid_grant");
+    await worker.triggerImmediate();
+    expect(await cache.listSyncProblems()).toHaveLength(1);
+    knobs.listError = null;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const slow: IPimTarget = { ...t, listCalendars: async () => { await gate; return t.listCalendars(); } };
+    (worker as unknown as { opts: { buildTarget: () => Promise<IPimTarget> } }).opts.buildTarget = async () => slow;
+    const rechecked = worker.recheck();
+    expect(await cache.listSyncProblems()).toEqual([]);
+    release();
+    await rechecked;
+    expect(await cache.listSyncProblems()).toEqual([]);
+    expect((await cache.getScopeState("a1", "account"))?.lastError).toBeNull();
   });
 
   it("an account an older build parked on something else is asked again at once", async () => {
@@ -295,6 +400,12 @@ describe("PimWorker: who is asked again (E7)", () => {
       onCycle: (info) => cycles.push(info),
       onStatusChange: (s, m) => statuses.push([s, m]),
     });
+    // The first cycle of a run asks it; parked it is from its second refusal on.
+    const refused = new Error("invalid_grant");
+    (worker as unknown as { opts: { buildTarget: (a: { id: string }) => Promise<IPimTarget> } }).opts.buildTarget = async (a) =>
+      a.id === "a2" ? { ...t, listCalendars: async () => { throw refused; } } : t;
+    await tick(worker);
+    await tick(worker);
     await tick(worker);
     expect(statuses.at(-1)).toEqual(["error", "Home: sign-in required"]);
     // Accounts in label order: Home (parked), Work (asked, two events read).
@@ -333,7 +444,6 @@ describe("what kind of failure it was", () => {
       "no_stored_sign_in: this account has no stored sign-in",
       "AADSTS700082: The refresh token has expired due to inactivity.",
       "The access token has expired",
-      "unauthorized_client",
     ];
     for (const text of yes) expect(isSignInFailure(new Error(text)), text).toBe(true);
     expect(isSignInFailure(Object.assign(new Error("request failed"), { status: 401 }))).toBe(true);
@@ -347,6 +457,11 @@ describe("what kind of failure it was", () => {
       "error sending request for url (https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=401)",
       "google api 500 for https://www.googleapis.com/calendar/v3/calendars/401/events",
       "something nobody has seen before",
+      // The app registration, not the sign-in: a trip to the console, which
+      // parking would not make any shorter (finding 2026-12-18).
+      "unauthorized_client",
+      // A sign-in that could not be looked up is no answer about it.
+      "sign_in_lookup_failed: secure store read failed",
     ];
     for (const text of no) expect(isSignInFailure(new Error(text)), text).toBe(false);
   });

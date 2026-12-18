@@ -34,7 +34,7 @@ export function onAppForeground(): void {
   // the app was away is noticed on return - the parity catalogue says so
   // plainly rather than promising the desktop's near-immediacy.
   void loadPart(() => import("./commentNotifier")).then((m) => m.runMobileCommentNotifications()).catch(() => {});
-  pimForegroundSync();
+  pimForegroundSync(Date.now(), { resumed: true });
   // Somebody else may have written into the vault while the app was away —
   // another program in an external folder (P5), the iOS Files app in the
   // app's own one (issue 110, E9). EVERY vault is re-read on return,

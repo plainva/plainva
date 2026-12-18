@@ -233,7 +233,7 @@ export function PimAccountsScreen({
         const next = new Map<string, string>();
         if (cache) {
           for (const r of rows) {
-            const scope = await cache.getScopeState(r.id, "account").catch(() => null);
+            const scope = await cache.shownScopeState(r.id, "account").catch(() => null);
             if (scope?.lastError) next.set(r.id, scope.lastError);
           }
         }

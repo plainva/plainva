@@ -305,4 +305,30 @@ describe("createTokenBroker", () => {
     // Nothing was cached, so the next attempt is a real one.
     await expect(broker.getAccessToken("calendar")).resolves.toBe("AT");
   });
+
+  it("a forced renewal mints a new token without cancelling the pulls beside it (finding 2026-12-18)", async () => {
+    const s = setup({ expiresIn: 3600 });
+    const first = await s.broker.getAccessToken("calendar");
+    // One calendar got a 401 and forces; another one is mid-renewal of its own.
+    s.closeGate();
+    const forced = s.broker.getAccessToken("calendar", undefined, { force: true });
+    const beside = s.broker.getAccessToken("calendar", undefined, { force: true });
+    const plain = s.broker.getAccessToken("calendar");
+    s.openGate();
+    const tokens = await Promise.all([forced, beside, plain]);
+    // Everyone got the same fresh token; none failed with "sign-in changed".
+    expect(new Set(tokens).size).toBe(1);
+    expect(tokens[0]).not.toBe(first);
+    expect(s.refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("a forced renewal skips the cached token", async () => {
+    const s = setup({ expiresIn: 3600 });
+    const first = await s.broker.getAccessToken("files");
+    const again = await s.broker.getAccessToken("files", undefined, { force: true });
+    expect(again).not.toBe(first);
+    // And caches what it got.
+    expect(await s.broker.getAccessToken("files")).toBe(again);
+    expect(s.refresh).toHaveBeenCalledTimes(2);
+  });
 });

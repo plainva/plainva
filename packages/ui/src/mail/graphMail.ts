@@ -1,5 +1,5 @@
 import { firstAngleValue } from "@plainva/core";
-import { refreshOneDriveAccessToken } from "@plainva/core";
+import { refreshOneDriveAccessToken, SignInLookupError } from "@plainva/core";
 import { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
 export { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
 import type { MailAccountConfig } from "./mailAccounts";
@@ -7,7 +7,7 @@ import { getMailRefreshToken, listMailAccounts, saveMailRefreshToken } from "./m
 import { mailHttp } from "./transport";
 import type { AttachmentFetchResult, MailboxInfo, MailEnvelope, MailEnvelopePage, MailMessage, MailAttachmentInfo, MailFolderRole } from "./types";
 import type { MailAttachment } from "./mailOut";
-import { NO_STORED_SIGN_IN } from "../lib/authErrors";
+import { logSignInVerdict, NO_STORED_SIGN_IN } from "../lib/authErrors";
 import { buildGraphRules, isPlainvaRule, type GraphMessageRule } from "./graphRules";
 import type { MailRule } from "./rules";
 import type { SkipReason } from "./sieveRules";
@@ -121,9 +121,17 @@ async function runtimeFor(vaultPath: string, account: MailAccountConfig): Promis
   const existing = runtimes.get(key);
   if (existing) return existing;
   const pending = (async () => {
-    const refreshToken = await getMailRefreshToken(vaultPath, account.id);
+    const refreshToken = await getMailRefreshToken(vaultPath, account.id).catch((error: unknown) => { throw new SignInLookupError(error); });
     // A broker-backed account carries no mail-side refresh token by design.
-    const viaBroker = mailTokenResolver ? await mailTokenResolver(vaultPath, account.id).catch(() => undefined) : undefined;
+    // A lookup that failed is no answer (finding 2026-12-18): with a sign-in
+    // of its own the mailbox goes on with it, as before; without one the
+    // failure is said as what it is, never as "no stored sign-in".
+    const viaBroker = mailTokenResolver
+      ? await mailTokenResolver(vaultPath, account.id).catch((error: unknown) => {
+          if (refreshToken) return undefined;
+          throw new SignInLookupError(error);
+        })
+      : undefined;
     if (!refreshToken && !viaBroker) {
       // Distinguish a never-connected mailbox from one whose per-service
       // credential was cleared but whose account sign-in cannot be read.
@@ -137,6 +145,7 @@ async function runtimeFor(vaultPath: string, account: MailAccountConfig): Promis
     return await pending;
   } catch (error) {
     if (runtimes.get(key) === pending) runtimes.delete(key);
+    logSignInVerdict("mail graph", error);
     throw error;
   }
 }

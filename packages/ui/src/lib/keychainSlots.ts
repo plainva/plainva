@@ -181,11 +181,16 @@ export async function readSlot<T>(
     if (firstError) throw firstError;
     return null;
   }
+  let older: T | null;
   try {
-    return await credentials.readSecret<T>(legacy);
+    older = await credentials.readSecret<T>(legacy);
   } catch (e) {
     throw firstError ?? e;
   }
+  // An empty legacy slot proves nothing about a slot that could not be read
+  // (finding 2026-12-18): "no sign-in" here became "sign in again" there.
+  if ((older === null || older === undefined) && firstError) throw firstError;
+  return older;
 }
 
 /**

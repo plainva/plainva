@@ -1,7 +1,7 @@
 import { firstAngleValue } from "@plainva/core";
 import type { SmtpSendArgs } from "../transport";
 import { LineSocket } from "./socket";
-import { MAIL_OAUTH_REJECTED, xoauth2Payload } from "./xoauth2";
+import { smtpXoauth2Refusal, xoauth2Payload } from "./xoauth2";
 
 /**
  * SMTP submission over a raw socket (mail feinplan G2). Same reasoning as the
@@ -76,7 +76,8 @@ export async function smtpSend(args: SmtpSendArgs, mime: string, timeoutMs = 30_
       await sock.writeText(`AUTH XOAUTH2 ${xoauth2Payload(args.user, args.pass)}${CRLF}`);
       let result = await reply(sock);
       if (result.code === 334) { await sock.writeText(CRLF); result = await reply(sock); }
-      if (result.code !== 235) throw new Error(MAIL_OAUTH_REJECTED);
+      const refused = smtpXoauth2Refusal(result.code);
+      if (refused) throw new Error(refused);
     } else {
     // AUTH PLAIN is the common case; LOGIN is the fallback for servers without it.
     try {

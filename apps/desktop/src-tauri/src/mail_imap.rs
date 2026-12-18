@@ -244,8 +244,56 @@ impl imap::Authenticator for Xoauth2 {
 fn login_client(client: imap::Client<TlsStream>, user: &str, pass: &str, auth: Option<MailAuth>) -> Result<ImapSession, String> {
     if auth == Some(MailAuth::Xoauth2) {
         let response = Xoauth2 { payload: oauth_payload(user, pass)?, sent: std::cell::Cell::new(false) };
-        client.authenticate("XOAUTH2", &response).map_err(|_| "MAIL_OAUTH_REJECTED".to_string())
+        client.authenticate("XOAUTH2", &response).map_err(|(e, _)| xoauth2_refusal(e))
     } else { client.login(user, pass).map_err(|(e, _)| format!("login failed: {e}")) }
+}
+
+/// The verdict on a failed AUTHENTICATE XOAUTH2 (finding 2026-12-18). Only a
+/// tagged NO that does not say "later" is the server refusing the sign-in;
+/// before, every failure was — a dropped connection, a timeout, Gmail's "too
+/// many simultaneous connections" — and each read as "sign in again".
+/// `MAIL_AUTH_UNAVAILABLE` is the shared code of the core's sign-in verdict
+/// (`signInVerdict.ts`); the phone's TypeScript transport writes the same.
+pub(crate) fn xoauth2_refusal(error: imap::error::Error) -> String {
+    match error {
+        imap::error::Error::No(text) if !says_later(&text) => "MAIL_OAUTH_REJECTED".to_string(),
+        imap::error::Error::No(_) | imap::error::Error::Bad(_) => "MAIL_AUTH_UNAVAILABLE".to_string(),
+        other => format!("mail connection lost during authentication: {other}"),
+    }
+}
+
+/// A server's words for "not now": the response code (`[UNAVAILABLE]`,
+/// `[LIMIT]`) is parsed away by the imap crate, the text is what remains.
+pub(crate) fn says_later(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    ["too many", "try again", "temporar", "unavailable", "later", "busy", "limit"].iter().any(|word| text.contains(word))
+}
+
+#[cfg(test)]
+mod xoauth2_refusal_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plain_no_is_a_refused_sign_in() {
+        assert_eq!(xoauth2_refusal(imap::error::Error::No("Invalid credentials (Failure)".into())), "MAIL_OAUTH_REJECTED");
+        for later in ["Too many simultaneous connections. (Failure)", "Temporary authentication failure", "Service unavailable, try again later"] {
+            assert_eq!(xoauth2_refusal(imap::error::Error::No(later.into())), "MAIL_AUTH_UNAVAILABLE", "{later}");
+        }
+        assert_eq!(xoauth2_refusal(imap::error::Error::Bad("Invalid SASL argument".into())), "MAIL_AUTH_UNAVAILABLE");
+    }
+
+    #[test]
+    fn a_lost_connection_is_no_refusal() {
+        for error in [
+            imap::error::Error::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out")),
+            imap::error::Error::Io(std::io::Error::new(std::io::ErrorKind::ConnectionReset, "connection reset by peer")),
+            imap::error::Error::ConnectionLost,
+        ] {
+            let said = xoauth2_refusal(error);
+            assert!(said.starts_with("mail connection lost during authentication"), "{said}");
+            assert_ne!(said, "MAIL_OAUTH_REJECTED");
+        }
+    }
 }
 
 /// True for a loopback host (localhost / 127.0.0.0/8 / ::1). A TLS connection

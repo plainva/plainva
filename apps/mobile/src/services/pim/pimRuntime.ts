@@ -294,11 +294,13 @@ export function pimSyncNow(opts: { afterWrite?: boolean } = {}): void {
 const PIM_FOREGROUND_THROTTLE_MS = 60_000;
 let lastForegroundPimAt = 0;
 
-export function pimForegroundSync(now: number = Date.now()): void {
+export function pimForegroundSync(now: number = Date.now(), opts: { resumed?: boolean } = {}): void {
   if (!runtime) return;
   if (now - lastForegroundPimAt < PIM_FOREGROUND_THROTTLE_MS) return;
   lastForegroundPimAt = now;
-  void runtime.worker.triggerImmediate();
+  // Back from the background: what was stored before is not shown as current
+  // until each account has been asked again (finding 2026-12-18).
+  void (opts.resumed ? runtime.worker.recheck() : runtime.worker.triggerImmediate());
   // The clock moved on even when the cycle finds nothing new: the rolling
   // reminder window slid, and the OS may have dropped what was scheduled. A
   // quiet cycle fires no `onDataChanged`, so this cannot wait for one.

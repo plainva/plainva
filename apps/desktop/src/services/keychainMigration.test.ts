@@ -250,6 +250,12 @@ describe("a rename that could not finish does not hide the credential", () => {
     await expect(readSlot(credentials, "new", "old")).resolves.toEqual({ pass: "hunter2" });
   });
 
+  it("does not read an unreadable slot as absent because the legacy name is empty (finding 2026-12-18)", async () => {
+    const { credentials, impl } = store();
+    impl.readSecret.mockRejectedValueOnce(new Error("keyring locked"));
+    await expect(readSlot(credentials, "new", "old")).rejects.toThrow("keyring locked");
+  });
+
   it("passes on the first error when neither name can be read", async () => {
     const { credentials, impl } = store();
     impl.readSecret.mockRejectedValue(new Error("keyring locked"));

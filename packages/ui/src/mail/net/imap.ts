@@ -1,10 +1,10 @@
-import { trimEndChars } from "@plainva/core";
+import { MAIL_AUTH_UNAVAILABLE, trimEndChars } from "@plainva/core";
 import type { MailboxInfo, RawImapEnvelope, RawImapEnvelopePage, RawImapMessage } from "../types";
 import type { AppendDraftArgs, FetchedAttachment, ImapCreds } from "../transport";
 import { LineSocket } from "./socket";
 import { decodeHeaderBlock, decodeWords, headerAddresses, headerDate, parseHeaders, parseMessage, previewFromBodyPrefix } from "./mime";
 import { bytesToBase64, decodeImapUtf7, mailboxRoles } from "../mailOut";
-import { MAIL_OAUTH_REJECTED, xoauth2Payload } from "./xoauth2";
+import { imapXoauth2Refusal, xoauth2Payload } from "./xoauth2";
 import { validatedUids, type ImapBulkArgs, type ImapBulkResult } from "../bulkActions";
 import { bodyStructureAttachments } from "./bodyStructure";
 
@@ -133,6 +133,8 @@ interface Response {
    */
   literals: Uint8Array[];
   ok: boolean;
+  /** The tagged answer was BAD: a protocol answer, never a refused sign-in. */
+  bad?: boolean;
   text: string;
 }
 
@@ -166,7 +168,7 @@ export class ImapConnection {
       : await conn.command(`LOGIN ${quoteImapString(creds.user)} ${quoteImapString(creds.pass)}`);
     if (!login.ok) {
       await sock.close();
-      throw new Error(creds.auth === "xoauth2" ? MAIL_OAUTH_REJECTED : login.text || "login rejected by the mail server");
+      throw new Error(creds.auth === "xoauth2" ? imapXoauth2Refusal(login) : login.text || "login rejected by the mail server");
     }
     return conn;
   }
@@ -183,7 +185,8 @@ export class ImapConnection {
     await this.sock.writeText(`${tag} AUTHENTICATE XOAUTH2${CRLF}`);
     let challenges = 0;
     const result = await this.readResponse(tag, async () => {
-      if (++challenges > 2) throw new Error(MAIL_OAUTH_REJECTED);
+      // A third challenge is no refusal of the sign-in, only a server off script.
+      if (++challenges > 2) throw new Error(`${MAIL_AUTH_UNAVAILABLE}: unexpected challenge`);
       await this.sock.writeText((challenges === 1 ? payload : "") + CRLF);
     });
     return challenges === 1 ? result : { ...result, ok: false };
@@ -241,7 +244,7 @@ export class ImapConnection {
       if (line.startsWith(tag + " ")) {
         const rest = line.slice(tag.length + 1);
         const ok = /^OK\b/i.test(rest);
-        return { lines, literals, ok, text: rest.replace(/^(OK|NO|BAD)\s*/i, "") };
+        return { lines, literals, ok, bad: /^BAD\b/i.test(rest), text: rest.replace(/^(OK|NO|BAD)\s*/i, "") };
       }
       lines.push(line);
     }

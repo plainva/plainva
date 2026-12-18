@@ -157,6 +157,9 @@ const NOT_PROVABLY_OURS = Symbol("not provably ours");
 
 const xmlText = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** The pause before a read that got a 401 is sent once more (`davRequest`). */
+export const CALDAV_UNAUTHORIZED_RETRY_MS = 1000;
+
 export class CalDavPimTarget implements IPimTarget {
   readonly provider = "caldav" as const;
   private base: URL;
@@ -179,7 +182,7 @@ export class CalDavPimTarget implements IPimTarget {
   }
 
   private async davRequest(url: string, method: string, depth: string, body: string): Promise<string> {
-    const res = await this.fetchFn(url, {
+    const send = () => this.fetchFn(url, {
       method,
       headers: {
         Authorization: this.authHeader(),
@@ -188,6 +191,17 @@ export class CalDavPimTarget implements IPimTarget {
       },
       body,
     });
+    let res = await send();
+    // A 401 is read as a refused sign-in, and a refused sign-in parks the
+    // account. Google and Graph only conclude that after asking a second time
+    // with a renewed token; a basic-auth server has nothing to renew, so it is
+    // asked a second time with the same credentials after a moment (finding
+    // 2026-12-18: one 401 parked a CalDAV account). Reads only: a write is
+    // never sent twice by this.
+    if (res.status === 401) {
+      await this.wait(CALDAV_UNAUTHORIZED_RETRY_MS);
+      res = await send();
+    }
     if (res.status === 207) return await res.text();
     throw new Error(`caldav ${method} ${res.status} for ${new URL(url).pathname}`);
   }
