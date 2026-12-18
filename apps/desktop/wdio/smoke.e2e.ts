@@ -473,7 +473,7 @@ describe("Plainva native smoke", () => {
   // a real click instead. This case does the driver's way five times, last in
   // the spec so nothing after it dies with it; the step log, the app's
   // standard error and the crash reports say how the process ended, if it did.
-  (isMac && process.env.PLAINVA_SMOKE_DRIVER_CLOSE_PROBE === "1" ? it : it.skip)("S9 probe: the driver closes the capture window it stands on, five times (macOS, diagnosis of #210)", async () => {
+  (isMac && process.env.PLAINVA_SMOKE_DRIVER_CLOSE_PROBE === "paused" ? it : it.skip)("S9 probe: the driver closes the capture window it stands on, five times (macOS, diagnosis of #210)", async () => {
     const step = (text: string) => console.log(`[S9] ${new Date().toISOString()} ${text} (process: ${alive()})`);
     await browser.switchToWindow(mainHandle);
     await invoke("tray_enable", { openLabel: "Open", newTaskLabel: "New task", journalLabel: "Journal", nextLabel: "-", quitLabel: "Quit" });
@@ -499,6 +499,41 @@ describe("Plainva native smoke", () => {
         async () => !JSON.stringify(await invoke("plugin:window|get_all_windows")).includes(CAPTURE_WINDOW),
         10_000,
         async () => `S9 press ${round}: the capture window is still there (process: ${alive()})`,
+      );
+      step(`press ${round}: capture window gone`);
+    }
+    await invoke("tray_disable");
+    mac.activatePlainva();
+  });
+  // The first S4c run as it was, ten times: the driver on the capture window,
+  // a WebDriver click on its x and AT ONCE back to the main window — no pause,
+  // the step S9 does differently. Off unless a dispatch asks for "immediate".
+  (isMac && process.env.PLAINVA_SMOKE_DRIVER_CLOSE_PROBE === "immediate" ? it : it.skip)("S9b probe: the driver closes the capture window it stands on and switches away at once, ten times (macOS, diagnosis of #210)", async () => {
+    const step = (text: string) => console.log(`[S9b] ${new Date().toISOString()} ${text} (process: ${alive()})`);
+    await browser.switchToWindow(mainHandle);
+    await invoke("tray_enable", { openLabel: "Open", newTaskLabel: "New task", journalLabel: "Journal", nextLabel: "-", quitLabel: "Quit" });
+    const captureVisible = async () => {
+      if (!(await browser.getWindowHandles()).includes(CAPTURE_WINDOW)) return false;
+      await browser.switchToWindow(mainHandle);
+      return (await invoke("plugin:window|is_visible", { label: CAPTURE_WINDOW })) === true;
+    };
+    for (let round = 1; round <= 10; round += 1) {
+      mac.activateFinder();
+      await waitFor(() => mac.frontmostProcess() === "Finder", 10_000, () => `the Finder did not come to the front (in front: ${mac.frontmostProcess()})`);
+      step(`press ${round}`);
+      mac.keystroke("k", ["control", "option"]);
+      await waitFor(captureVisible, 15_000, async () => `S9b press ${round}: no visible capture window (process: ${alive()})`);
+      await browser.switchToWindow(CAPTURE_WINDOW);
+      const field = $('[data-testid="quick-capture-field-input"]');
+      await field.waitForExist({ timeout: 10_000 });
+      await field.getValue();
+      step(`press ${round}: the driver clicks the x of the window it stands on`);
+      await $('[data-testid="quick-capture-close"]').click();
+      await browser.switchToWindow(mainHandle);
+      await waitFor(
+        async () => !JSON.stringify(await invoke("plugin:window|get_all_windows")).includes(CAPTURE_WINDOW),
+        10_000,
+        async () => `S9b press ${round}: the capture window is still there (process: ${alive()})`,
       );
       step(`press ${round}: capture window gone`);
     }
