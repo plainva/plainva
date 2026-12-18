@@ -32,6 +32,7 @@ import { startAiSkill } from "./aiStart";
 import { conversationFailureText, departureNames, failureRecipient, failureSender } from "./aiSettingsModel";
 import { aiSetupStep, requestAiSettingsIntent } from "./aiSetup";
 import type { AiDress, AiSession } from "./aiSession";
+import { SEND_AGAIN_FAILURES } from "./sendAgain";
 import { externalFailureText, externalOverviewLines, externalPrompts, externalToolLabel, type ExternalPrompt } from "./externalTools";
 import type { McpPromptReview } from "./mcpSession";
 import { scriptToolLabel } from "./scriptsWorkshop";
@@ -111,7 +112,6 @@ const isRuleHeld = (stop: RunStop): boolean => isKeptOnDevice(stop) || isLocalOn
 const PICTURE_REFUSALS = new Set<ModelFailure["kind"]>(["refused_by_provider", "provider_error"]);
 
 /** Failures after which the same turn may simply go again (B7): nothing else is to be fixed first. */
-const SEND_AGAIN_FAILURES = new Set<ModelFailure["kind"]>(["offline", "unreachable", "stream_broken", "rate_limited", "overloaded", "provider_error"]);
 
 /** How long the field waits after a key before its draft is kept (B7). */
 const COMPOSER_DRAFT_MS = 400;

@@ -1,6 +1,7 @@
 import { withoutReadCursor, type ToolScope } from "./vaultTools";
 import type { WorkspaceCommentRecord } from "@plainva/core/workspace";
 import { threadStateOf } from "../aiPorts/threadRemarks";
+import { SEND_AGAIN_FAILURES } from "./sendAgain";
 import i18n from "../i18n";
 import { errorText } from "../lib/errorText";
 import { reportBackground, reportingTo, reportVisible } from "../services/backgroundErrors";
@@ -188,6 +189,7 @@ import {
   assistantSystemPrompt,
   buildContextPackage,
   contextBudgetFor,
+  contextMayGoAgain,
   contextSavingsOf,
   PLATFORM_CONTEXT_DEFAULT,
   conversationMatches,
@@ -287,6 +289,7 @@ import {
   type ModelFailure,
   type ModelInfo,
   type PackageGists,
+  type ContextBuildHost,
   type Part,
   type TextPart,
   type ImagePart,
@@ -828,6 +831,8 @@ export type SelectionOutcome =
   | {
       kind: "refused";
       reason: "off" | "no-model" | "busy" | "empty" | "too-long" | "denied" | "withheld" | "encrypted" | "cancelled" | "changed" | "failed";
+      /** Set where the action's run failed: the conversation it is in, which may offer "Send again". */
+      conversationId?: string;
       message?: string;
     };
 
@@ -5915,7 +5920,7 @@ export class AiSession {
       if (stop.kind !== "answered") {
         // "Send again" of this turn lays its round where this send would have (plan ki-erneut-senden-in-den-faden).
         this.deliveries.set(saved.id, { kind: "selection", vault, since, request });
-        return { kind: "refused", reason: stop.kind === "cancelled" ? "cancelled" : "failed" };
+        return stop.kind === "cancelled" ? { kind: "refused", reason: "cancelled" } : { kind: "refused", reason: "failed", conversationId: saved.id };
       }
       const laid = await this.laySelectionRound(vault, request, answer, choice, "first");
       if (laid.kind === "proposed") return { kind: "proposed", conversationId: saved.id, changes: laid.changes };
@@ -7090,19 +7095,7 @@ export class AiSession {
           ...(budget ? { budget } : {}),
           ...(web ? { webTools: true } : {}),
         },
-        {
-          policyOf: vault.policy.policyOf,
-          resolveLink: vault.policy.resolveLink,
-          // Which notes a link could mean: asked by the gate before a note's text goes into the package.
-          ...(vault.policy.linkCandidates ? { linkCandidates: vault.policy.linkCandidates } : {}),
-          // What the rules say now, so a verdict on an area's gist is kept over messages while they and the index stay.
-          ...(vault.policy.rulesStamp ? { rulesStamp: () => vault.policy.rulesStamp!() } : {}),
-          // The names read once for a verdict kept over messages, as fresh as the index its stamp is read from.
-          ...(vault.policy.linkSnapshot ? { linkSnapshot: () => vault.policy.linkSnapshot!() } : {}),
-          readNote: (path) => vault.readNote(path),
-          ...(vault.noteSizes ? { noteSizes: (paths: readonly string[]) => vault.noteSizes!(paths) } : {}),
-          ...(gists ? { gists } : {}),
-        },
+        this.packageHost(vault, gists),
       );
       const manifest = manifestOf(pack, { id: provider.id, label: provider.label, local: !isCloudRecipient(recipient) }, choice.model, {
         tools,
@@ -7120,6 +7113,23 @@ export class AiSession {
       return { pack, manifest };
     };
     return { seen, candidates, build };
+  }
+
+  /** What a context package reads the vault through — and what "Send again" asks its context again through (`contextMayGoAgain`). */
+  private packageHost(vault: AiVaultHost, gists: PackageGists | null): ContextBuildHost {
+    return {
+      policyOf: vault.policy.policyOf,
+      resolveLink: vault.policy.resolveLink,
+      // Which notes a link could mean: asked by the gate before a note's text goes into the package.
+      ...(vault.policy.linkCandidates ? { linkCandidates: vault.policy.linkCandidates } : {}),
+      // What the rules say now, so a verdict on an area's gist is kept over messages while they and the index stay.
+      ...(vault.policy.rulesStamp ? { rulesStamp: () => vault.policy.rulesStamp!() } : {}),
+      // The names read once for a verdict kept over messages, as fresh as the index its stamp is read from.
+      ...(vault.policy.linkSnapshot ? { linkSnapshot: () => vault.policy.linkSnapshot!() } : {}),
+      readNote: (path) => vault.readNote(path),
+      ...(vault.noteSizes ? { noteSizes: (paths: readonly string[]) => vault.noteSizes!(paths) } : {}),
+      ...(gists ? { gists } : {}),
+    };
   }
 
   async pin(path: string): Promise<void> {
@@ -7362,6 +7372,24 @@ export class AiSession {
     const turn = record.conversation.turns[record.conversation.turns.length - 1];
     if (!last || !turn || !turnMayGoAgain(record, last.userTurn) || last.stop !== "failed") return null;
     return { userTurn: last.userTurn, run: last, images: imagesOf(turn.parts).length };
+  }
+
+  /**
+   * Whether the conversation a door just left offers "Send again" for its last turn (plan ki-erneut-senden-in-den-faden):
+   * the AI is on, the conversation is the open one, its notice is the failure of that turn, and the failure is one the
+   * conversation offers "Send again" after (`SEND_AGAIN_FAILURES`). What the toast of a failed door says it by.
+   */
+  sendAgainOffered(conversationId: string): boolean {
+    const { settings, active, notice } = this.state;
+    if (!settings.enabled || !active || active.id !== conversationId) return false;
+    if (!notice || notice.conversationId !== conversationId || notice.stop.kind !== "failed") return false;
+    return this.retryable(active) !== null && SEND_AGAIN_FAILURES.has(notice.stop.failure.kind);
+  }
+
+  /** Opens a conversation and shows it where the shell shows the assistant (the toast's "Open"). */
+  async showConversation(conversationId: string): Promise<void> {
+    if (this.state.active?.id !== conversationId) await this.open(conversationId);
+    if (this.state.active?.id === conversationId) this.reveal?.();
   }
 
   /**
@@ -7979,6 +8007,7 @@ export class AiSession {
       // the turn is not changed, nothing is cut out of it —, before anyone is asked about it.
       const gate = { recipient, webTools: manifest.web };
       const refusedFirst = await this.retryRefusal(vault, record, turn, tried, retry, gate);
+      if (this.vault !== vault || left()) return null;
       if (refusedFirst) return this.refuseRetry(record, refusedFirst, choice);
       const growth = scopeGrowth(manifest, this.scope);
       if (growth.length > 0 || (this.state.settings.confirmEveryRequest && !manifest.local)) {
@@ -7990,8 +8019,9 @@ export class AiSession {
       // Asked again after the overview, which waits on the user: a rule set while it stood holds too. Nothing awaits
       // between this answer and the request below.
       const refused = await this.retryRefusal(vault, record, turn, tried, retry, gate);
+      if (this.vault !== vault || left()) return null;
       if (refused) return this.refuseRetry(record, refused, choice);
-      if (this.vault !== vault || left() || this.state.active?.id !== record.id) return null;
+      if (this.state.active?.id !== record.id) return null;
       // The one place a run of a turn that is not new is made: only while that turn is still the conversation's last.
       if (!turnMayGoAgain(record, retry.userTurn)) return null;
       if (!manifest.local) this.scope = widenScope(this.scope, manifest);
@@ -8176,19 +8206,22 @@ export class AiSession {
     run: GateRun,
   ): Promise<Extract<ModelFailure, { kind: "retry_refused" }> | null> {
     // Two doors start a conversation of their own: a thread's reply, and a picture's ("Explain image", whose turn carries
-    // the picture). Which one, the words of its first send say.
+    // the picture). Which one, the words of its first send say. A selection's action is told by its source, which only
+    // that action marks (`selection`): text selected in the editor while a conversation is asked is no selection's action.
     const door = retry.of.origin === "door" ? (imagesOf(turn.parts).length > 0 ? ("image" as const) : ("thread" as const)) : undefined;
-    const surface = door ?? (tried.dataClasses.includes("selection") ? ("selection" as const) : undefined);
-    const refusal = (reason: "denied" | "encrypted" | "unchecked") => ({ kind: "retry_refused" as const, reason, ...(surface ? { surface } : {}) });
+    const surface = door ?? (tried.sources.some((source) => source.selection) ? ("selection" as const) : undefined);
+    const refusal = (reason: "denied" | "encrypted" | "unchecked" | "withheld") => ({ kind: "retry_refused" as const, reason, ...(surface ? { surface } : {}) });
     if ((surface === "thread" || surface === "selection") && vault.encrypted?.()) return refusal("encrypted");
     const verdicts = new Map<string, Promise<boolean>>();
+    // As a first send asks it: a note with the text it holds now — the open one as the editor holds it, so an unsaved
+    // `cloud: deny` counts (`allowedText` of the package).
     const allowed = (path: string): Promise<boolean> => {
       let verdict = verdicts.get(path);
       if (!verdict) {
-        verdict = (/\.md$/i.test(path) ? vault.policy.policyOf(path) : vault.policy.policyOf(path, "")).then(
-          (effective) => gateDecision(effective, run).allowed,
-          () => false,
-        );
+        verdict = (async () => {
+          const text = /\.md$/i.test(path) ? ((await vault.readNote(path).catch(() => null))?.text ?? undefined) : "";
+          return gateDecision(await vault.policy.policyOf(path, text), run).allowed;
+        })().catch(() => false);
         verdicts.set(path, verdict);
       }
       return verdict;
@@ -8208,20 +8241,34 @@ export class AiSession {
       for (const path of embedders) notes.add(path);
     }
     for (const path of notes) if (!(await allowed(path))) return refusal("denied");
-    if (!isCloudRecipient(run.recipient)) return null;
-    // Links are withheld for a cloud only, by the note they stand in; the turn's context names its notes' links from
-    // each of them, so each source reads them, and one that would withhold a link now refuses (the strict side).
-    const from = [...notes].filter((path) => /\.md$/i.test(path));
-    for (const part of turn.parts) {
-      if (part.type !== "text" || !part.context) continue;
-      for (const path of from) if ((await withholdDeniedLinks(part.text, path, vault.policy, allowed)).redacted > 0) return refusal("denied");
-    }
-    return null;
+    // What the turn's texts carry besides, asked as the package asks it (review ki-erneut-senden-regel-tor, M1/M2): a
+    // link a first send would withhold now — for a cloud and for a run with the internet's tools alike —, a gist, a
+    // note found through a link withheld now, an area's or the vault's gist.
+    if (!isCloudRecipient(run.recipient) && !run.webTools) return null;
+    const situation = await vault.situation({ recipient: run.recipient, webTools: run.webTools }).catch(() => null);
+    const texts = turn.parts.filter((part): part is TextPart => part.type === "text" && Boolean(part.context)).map((part) => part.text);
+    const question = turn.parts.filter((part): part is TextPart => part.type === "text" && !part.context).map((part) => part.text).join("\n");
+    const goes = await contextMayGoAgain(
+      {
+        recipient: run.recipient,
+        webTools: run.webTools,
+        moodKey: situation?.moodKey ?? null,
+        ...(record.redact?.length ? { redact: new Set(record.redact) } : {}),
+        question,
+        sources: tried.sources.filter((source) => !source.image),
+        from: [...notes],
+        texts,
+      },
+      this.packageHost(vault, vault.gists?.() ?? null),
+    ).catch(() => false);
+    // The words of the first send: a selection whose passage holds what it would withhold says so.
+    return goes ? null : refusal(surface === "selection" ? "withheld" : "denied");
   }
 
-  /** "Send again" refused before anything went (review ki-erneut-senden-regel-tor): said where the turn stands, the turn unchanged. */
+  /** "Send again" refused before anything went (review ki-erneut-senden-regel-tor): said at its own turn, the turn unchanged. */
   private refuseRetry(record: ConversationRecord, failure: ModelFailure, choice: ModelChoice): RunOutcome {
     const stop: RunStop = { kind: "failed", failure };
+    // Only while its conversation is the open one (`left()` is asked before): another opened meanwhile keeps its notice.
     this.set({ notice: { conversationId: record.id, stop, choice } });
     return { stop };
   }

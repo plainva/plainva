@@ -267,13 +267,32 @@ thinking blocks are involved).
     is none of them and stays out) must pass
     decision 2 for the recipient and the tools of this request; a rule that
     cannot be read, and a picture whose notes cannot be looked up, say no.
-    For a cloud recipient a link in the turn's context to a note kept back
-    now refuses too, where a first send would withhold it. A thread's and a
+    A note is asked with the text it holds now, the open one as the editor
+    holds it, as the package asks it: an unsaved `cloud: deny` counts.
+    What the turn's texts carry besides is asked as the package asks it, with
+    the same reading (`contextMayGoAgain` beside `buildContextPackage`), for a
+    cloud recipient and for a run with the internet's tools alike: a link to
+    a note kept back now, read from every note the texts belong to; a note's
+    gist, where its note now holds something back; a note found by a word or
+    a meaning, where a link it withholds now may have found it; an area's or
+    the vault's gist, where a note it stands for may not stand behind it now,
+    and any of them for a run with the internet's tools. Each list the package
+    fills names what "Send again" asks of it (`CONTEXT_PART_CHECKS`); a new one
+    fails its guard until it does. The strict side is wanted: where the rule
+    of any note the turn carries changed so that a first send would leave it
+    out, even one that went only as a name, the whole turn is refused, where
+    a first send would leave out that one note. A folder's log is written
+    only by its first send: "Send again" writes no entry, so the log's own
+    narrowing to notes no stricter than its place has nothing to guard there;
+    the answer stays in the conversation, and each note it carries is asked
+    for its reader as above. A thread's and a
     selection's turn are refused in an encrypted workspace, as their first
     send is. A refusal is whole: nothing goes out, nothing is written, the
     turn stays as it is, and the notice says why in the words of the first
     send of the same surface (failure `retry_refused`; `retryRefusal` in the
-    session). The past turns of the conversation are not checked again: a
+    session). "Send again" stays offered: once the rule is taken back, the
+    same turn goes. A refusal is said at its own conversation; one opened
+    meanwhile keeps its notice. The past turns of the conversation are not checked again: a
     first send of a new message carries them as they went too (decision 7;
     decision 13 covers the one case where they must not go). Both shells
     run "Send again" through the same session, so the rule holds in both.
