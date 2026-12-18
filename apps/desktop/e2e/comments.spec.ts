@@ -727,3 +727,72 @@ test('a comment being written asks before another note takes its pane, and befor
   await dialog.getByRole('button', { name: /^(Discard|Verwerfen)$/ }).click();
   await expect(page.getByText('A second note.')).toBeVisible();
 });
+
+/**
+ * "Send again" of a thread's turn answers in the thread (plan ki-erneut-senden-in-den-faden, decision "A, in den
+ * Faden"): the first answer to "@AI" fails, "Send again" in the AI column answers, and the reply is posted into the
+ * same thread under the assistant's name — once — while the card says so. The phone's twin:
+ * apps/mobile/e2e-prod/ai-thread-send-again.spec.ts.
+ */
+const aiSays = (text: string) => [
+  ['message_start', { type: 'message_start', message: { usage: { input_tokens: 40 } } }],
+  ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
+  ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }],
+  ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+  ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } }],
+  ['message_stop', { type: 'message_stop' }],
+].map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('');
+
+test('"Send again" of a thread\'s answer posts it into the thread, and the card says so', async ({ page }) => {
+  await page.addInitScript(({ answer }) => {
+    const seed = ((window as any).__E2E_STORE_SEED ??= {});
+    seed.ai = { enabled: true, providers: ['anthropic'], profiles: { balanced: { providerId: 'anthropic', model: 'm-1' } } };
+    // The first request fails at the network, the second answers.
+    const script: (string | null)[] = [null, answer];
+    (window as any).__aiRequests = 0;
+    const orig = (window as any).__TAURI_INTERNALS__.invoke;
+    (window as any).__TAURI_INTERNALS__.invoke = async (cmd: string, args: any, options: any) => {
+      if (cmd === 'ai_key_present') return true;
+      if (cmd === 'ai_http') {
+        (window as any).__aiRequests += 1;
+        const text = script.shift();
+        const send = (chunk: unknown) => args.onEvent.onmessage(chunk);
+        if (!text) send({ type: 'failed', code: 'network', message: 'offline' });
+        else { send({ type: 'open', status: 200 }); send({ type: 'data', text }); send({ type: 'done' }); }
+        return null;
+      }
+      return orig(cmd, args, options);
+    };
+  }, { answer: aiSays('It renews every year.') });
+  await openWelcome(page);
+  const column = await openColumn(page);
+  await postComment(page, column, '@AI does this renew?');
+  // The send overview of the first send to a cloud: the user lets it go.
+  const overview = page.getByRole('region', { name: /^(Send to Anthropic\?|An Anthropic senden\?)$/ });
+  await overview.getByRole('button', { name: /^(Send|Senden)$/ }).click();
+  // The first answer failed: nothing in the thread, and the column says why.
+  await expect(page.getByText(/^(The AI could not answer\.|Die KI konnte nicht antworten\.)$/)).toBeVisible({ timeout: 15000 });
+  await expect(column.locator('.pv-comment-card__body', { hasText: 'It renews every year.' })).toHaveCount(0);
+
+  // "Send again" in the AI column, at the failed turn.
+  // The column opened with the send overview; where it did not, Ctrl+J opens it.
+  const dock = page.getByTestId('ai-dock');
+  if (!(await dock.isVisible())) await page.keyboard.press('Control+j');
+  await dock.getByTestId('ai-notice-send-again').click();
+  // Should "Send again" ask once more what goes, the user lets it go again.
+  const again = overview.getByRole('button', { name: /^(Send|Senden)$/ });
+  if (await again.isVisible({ timeout: 2000 }).catch(() => false)) await again.click();
+  await expect(dock.getByTestId('ai-answer-card').filter({ hasText: 'It renews every year.' })).toBeVisible();
+  await expect(dock.getByTestId('ai-delivery')).toHaveText(/^(Also posted to the comment thread\.|Auch in den Kommentar-Faden geschrieben\.)$/);
+
+  // The reply stands in the thread, once, under the assistant's name — in this device's own file too.
+  await expect(column.locator('.pv-comment-card__body', { hasText: 'It renews every year.' })).toHaveCount(1);
+  const own = await ownFile(page);
+  const bundle = await page.evaluate((path) => JSON.parse((window as any).mockFs[path]), own);
+  const remarks = Object.values(bundle.comments) as any[];
+  const question = remarks.find((c) => c.body === '@AI does this renew?');
+  const reply = remarks.find((c) => c.body === 'It renews every year.');
+  expect(reply?.parentCommentId).toBe(question?.commentId);
+  expect(remarks.filter((c) => c.body === 'It renews every year.')).toHaveLength(1);
+  expect(await page.evaluate(() => (window as any).__aiRequests)).toBe(2);
+});

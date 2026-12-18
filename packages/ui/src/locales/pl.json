@@ -2946,6 +2946,17 @@
       "rows_many": "{{count}} wierszy",
       "rows_other": "{{count}} wiersza",
       "sources": "Źródła tej odpowiedzi"
+    },
+    "delivery": {
+      "thread": "Zapisano też w wątku komentarzy.",
+      "selection": "Dodano do notatki jako propozycję.",
+      "gone": "Nie zapisano w notatce: notatki lub wątku już nie ma. Odpowiedź jest tylko tutaj.",
+      "resolved": "Nie zapisano w wątku: w międzyczasie został rozwiązany. Odpowiedź jest tylko tutaj.",
+      "movedOn": "Nie zapisano w wątku: w międzyczasie pojawiły się w nim nowe komentarze. Odpowiedź jest tylko tutaj.",
+      "changed": "Nie zaproponowano: w międzyczasie fragment się zmienił. Tekst jest tylko tutaj.",
+      "vault": "Nie zapisano: teraz otwarty jest inny vault. Odpowiedź jest tylko tutaj.",
+      "unsure": "Nie zapisano w notatce: Plainva nie może mieć pewności, gdzie należy odpowiedź. Jest tylko tutaj.",
+      "postFailed": "Nie udało się zapisać odpowiedzi w wątku. Jest tylko tutaj."
     }
   },
   "settingsSync": {

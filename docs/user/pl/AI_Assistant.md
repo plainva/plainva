@@ -1,6 +1,6 @@
 # Asystent AI (Beta)
 
-Stan na: 2026-12-15
+Stan na: 2026-12-18
 
 Plainva potrafi odpowiadać na pytania o notatki za pomocą wybranego modelu AI. Czyta vault, przywołuje notatki, z których korzystała, otwiera notatki oraz widoki i proponuje zmiany — jako propozycje w notatce, jako szkice czegoś nowego albo jako plan, który potwierdzasz. Sama zmienia notatkę tylko tam, gdzie na to pozwolisz (**Zastosuj od razu**). Asystent jest **eksperymentalny** i wyłączony, dopóki nie zostanie włączony, osobno na każdym urządzeniu.
 
@@ -127,7 +127,7 @@ Fragment notatki, którą Twoje reguły trzymają z dala od chmury — albo frag
 
 ## W wątku komentarzy
 
-Zwróć się do asystenta w komentarzu, a odpowie w wątku. Wpisz **@** w polu komentarza i wybierz **AI** — pozycję ze znakiem AI — albo wpisz nazwę samodzielnie: **@AI**, **@KI** i **@IA** docierają do niego niezależnie od języka aplikacji. Gdy Twój komentarz zostanie wysłany, wątek pokazuje pod **AI** wiersz **pisze odpowiedź…**; **Zatrzymaj** to przerywa. Odpowiedź pojawia się jako odpowiedź w tym samym wątku, z wierszem autora **Plainva AI · ⟨model⟩**. Inaczej niż propozycja nie czeka na zaakceptowanie — jest uwagą obok notatki, nigdy tekstem w niej — a na urządzeniu, które zadało pytanie, usuwasz ją jak własną.
+Zwróć się do asystenta w komentarzu, a odpowie w wątku. Wpisz **@** w polu komentarza i wybierz **AI** — pozycję ze znakiem AI — albo wpisz nazwę samodzielnie: **@AI**, **@KI** i **@IA** docierają do niego niezależnie od języka aplikacji. Gdy Twój komentarz zostanie wysłany, wątek pokazuje pod **AI** wiersz **pisze odpowiedź…**; **Zatrzymaj** to przerywa. Odpowiedź pojawia się jako odpowiedź w tym samym wątku, z wierszem autora **Plainva AI · ⟨model⟩**. Inaczej niż propozycja nie czeka na zaakceptowanie — jest uwagą obok notatki, nigdy tekstem w niej — a na urządzeniu, które zadało pytanie, usuwasz ją jak własną. Jeśli pierwsza odpowiedź na komentarz lub na akcję na zaznaczeniu się nie powiodła, **Wyślij ponownie** w rozmowie umieszcza nową odpowiedź tam, gdzie trafiłaby pierwsza — w tym samym wątku albo jako propozycję w notatce — i mówi o tym pod odpowiedzią. Jeśli wątek został w międzyczasie rozwiązany lub pojawiły się w nim nowe komentarze, fragment się zmienił albo notatki już nie ma, nic tam nie zostaje zapisane; odpowiedź zostaje wtedy tylko w rozmowie, a wiersz pod nią mówi dlaczego.
 
 Wątek trafia do modelu tak jak pytanie: jego komentarze, fragment, do którego jest przypięty, i sama notatka, przez ten sam przegląd. Wątek komentarzy to osobny rodzaj danych, więc przegląd pyta za pierwszym razem. Tam, gdzie Twoje reguły trzymają notatkę z dala od chmury, nie trafiają tam również jej komentarze, a zawarte w nich linki do takich notatek są wstrzymywane. Asystenta wywołuje tylko komentarz wysłany na tym urządzeniu; komentarz, który przychodzi przez synchronizację, nigdy tego nie robi, cokolwiek zawiera. Adresy internetowe, które AI wnosi od siebie — w odpowiedzi, propozycji lub transkrypcji — są zapisywane tak, aby nic ich nie otwierało ani nie wczytywało (`https[://]…`); adresy, które zawierał już Twój własny tekst, zostają bez zmian. W zaszyfrowanej przestrzeni nie można jeszcze zwrócić się do asystenta: jej komentarze nie mogą jeszcze wskazać AI jako autora.
 

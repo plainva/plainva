@@ -250,6 +250,8 @@ export interface AiVaultHostInput {
   encrypted?: AiVaultHost["encrypted"];
   /** Posts the assistant's reply into a comment thread (plan P3-6); absent where the shell cannot. */
   reply?: AiVaultHost["reply"];
+  /** A note's remarks as its comment surface holds them: "Send again" of a thread's turn reads the thread before it posts. */
+  threadComments?: AiVaultHost["threadComments"];
   /** Where an answer kept as a note is written (plan P4-6); absent where the shell writes no notes. */
   capture?: AiVaultHost["capture"];
   /** The vault's type for new notes, as the shell names it (finding 2026-10-09); absent, the setting's default. */
@@ -560,6 +562,7 @@ export function createAiVaultHost(input: AiVaultHostInput): AiVaultHost {
     ...(input.propose ? { propose: input.propose } : {}),
     ...(input.encrypted ? { encrypted: input.encrypted } : {}),
     ...(input.reply ? { reply: input.reply } : {}),
+    ...(input.threadComments ? { threadComments: input.threadComments } : {}),
     ...(input.capture ? { capture: input.capture } : {}),
     ...(input.noteType ? { noteType: input.noteType } : {}),
     // The drafts of this vault on this device (plan P5): beside its other AI data, never in the vault.

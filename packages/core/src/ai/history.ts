@@ -65,6 +65,21 @@ export type RunOrigin = "door" | "detached" | "routine";
 const RUN_ORIGINS: readonly RunOrigin[] = ["door", "detached", "routine"];
 
 /**
+ * Where "Send again" of a thread's or a selection's turn laid its answer (`RunMeta.delivered`): into the thread, or as
+ * a suggestion into the note — as the turn's first send would have (plan ki-erneut-senden-in-den-faden).
+ */
+export type RunDelivered = "thread" | "selection";
+const RUN_DELIVERED: readonly RunDelivered[] = ["thread", "selection"];
+
+/**
+ * Why such an answer stayed in the conversation only (`RunMeta.undelivered`): the note or the thread is gone, the thread was
+ * resolved or written on since, the passage changed, another vault is open, Plainva cannot tell for sure where it
+ * belongs, the thread would not take it, or the suggestion would change nothing.
+ */
+export type RunUndelivered = "gone" | "resolved" | "movedOn" | "changed" | "vault" | "unsure" | "postFailed" | "unchanged";
+const RUN_UNDELIVERED: readonly RunUndelivered[] = ["gone", "resolved", "movedOn", "changed", "vault", "unsure", "postFailed", "unchanged"];
+
+/**
  * Limits read back whole, or not at all: a run sent again within half of them would run within none it had. Each is
  * kept to the default one at most (review ki-gespraech-p1-nachzug-5, F2): no turn sent again runs with more than the
  * conversation with the user, whatever a record on the device says.
@@ -128,6 +143,10 @@ export interface RunMeta {
    * "Send again" of the turn runs within them. Absent where the run had the default limits, and in older records.
    */
   limits?: RunLimits;
+  /** Where "Send again" of a thread's or a selection's turn laid its answer (plan ki-erneut-senden-in-den-faden). */
+  delivered?: RunDelivered;
+  /** Why "Send again" of such a turn kept its answer here only; absent where it laid it down, and on every other run. */
+  undelivered?: RunUndelivered;
   costUsd?: number;
   /** The send overview of this run: what went where, by path and section — never content. */
   manifest?: EgressManifest;
@@ -588,6 +607,8 @@ function readRun(raw: unknown): RunMeta[] {
       ...(Array.isArray(r.departedTo) && r.departedTo.length > 0 ? { departedTo: [...new Set(r.departedTo.filter((x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 200))].slice(0, 20) } : {}),
       ...(typeof r.origin === "string" && RUN_ORIGINS.includes(r.origin) ? { origin: r.origin } : {}),
       ...(readRunLimits(r.limits) ? { limits: readRunLimits(r.limits)! } : {}),
+      ...(typeof r.delivered === "string" && RUN_DELIVERED.includes(r.delivered) ? { delivered: r.delivered } : {}),
+      ...(typeof r.undelivered === "string" && RUN_UNDELIVERED.includes(r.undelivered) ? { undelivered: r.undelivered } : {}),
       ...(typeof r.costUsd === "number" && Number.isFinite(r.costUsd) && r.costUsd >= 0 ? { costUsd: r.costUsd } : {}),
       ...(readManifest(r.manifest) ? { manifest: readManifest(r.manifest)! } : {}),
       ...(Array.isArray(r.skills)

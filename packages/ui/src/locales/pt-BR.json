@@ -2851,6 +2851,17 @@
       "rows_many": "{{count}} linhas",
       "rows_other": "{{count}} linhas",
       "sources": "Fontes desta resposta"
+    },
+    "delivery": {
+      "thread": "Também escrita na conversa nos comentários.",
+      "selection": "Adicionado à nota como sugestão.",
+      "gone": "Não escrito na nota: a nota ou a conversa não existe mais. A resposta está só aqui.",
+      "resolved": "Não escrito na conversa: ela foi resolvida nesse meio-tempo. A resposta está só aqui.",
+      "movedOn": "Não escrito na conversa: nesse meio-tempo, a conversa continuou. A resposta está só aqui.",
+      "changed": "Não sugerido: o trecho mudou nesse meio-tempo. O texto está só aqui.",
+      "vault": "Não escrito: agora outro vault está aberto. A resposta está só aqui.",
+      "unsure": "Não escrito na nota: o Plainva não consegue saber com certeza onde a resposta deve ficar. Ela está só aqui.",
+      "postFailed": "Não foi possível escrever a resposta na conversa. Ela está só aqui."
     }
   },
   "settingsSync": {

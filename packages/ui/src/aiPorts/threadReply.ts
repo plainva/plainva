@@ -6,6 +6,7 @@ import { aiMentionNames, isAiAuthorId, isAiMentionId } from "../lib/aiMention";
 import { runVisibleCommentOperation } from "../lib/commentActionView";
 import { mentionedMemberIds, parseCommentMentions } from "../lib/commentMentions";
 import { useStableHandler } from "../lib/useStableHandler";
+import { threadRemarkIds } from "./threadRemarks";
 import { toast } from "../services/toastStore";
 import type { SuggestionAuthor } from "../ai/aiSelectionActions";
 import type { AiSession, AiState, ThreadReplyOutcome, ThreadReplyRequest } from "../ai/aiSession";
@@ -104,7 +105,9 @@ export function threadReplyRequest(input: {
   }));
   const anchored = root?.anchor && !isLegacyTableQuote(root.anchor) ? root.anchor.quote : null;
   const quote = (posted.parentCommentId ? anchored : posted.quote)?.trim() || null;
-  return { path: input.path, rootCommentId: rootId, quote, thread, question: withoutAiMention(posted.body, input.label) };
+  // The thread as it stood when the question went, the question among it whether or not the surface held it yet.
+  const remarks = [...new Set([...threadRemarkIds(input.comments, rootId), posted.commentId, rootId])].sort();
+  return { path: input.path, rootCommentId: rootId, quote, thread, question: withoutAiMention(posted.body, input.label), remarks };
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

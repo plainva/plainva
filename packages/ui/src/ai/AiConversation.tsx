@@ -926,6 +926,13 @@ export function AiConversation(props: AiConversationProps) {
             {t("ai.unfounded", { count: unfounded.length, notes: unfounded.join(", ") })}
           </p>
         )}
+        {/* Where "Send again" of a thread's or a selection's turn laid its answer, or why it stays here only (plan
+            ki-erneut-senden-in-den-faden): kept with the run, so it reads the same after a reopening. */}
+        {run && (run.delivered || run.undelivered) && (
+          <p className="pv-ai-delivery" role="note" data-testid="ai-delivery" data-delivery={run.delivered ?? run.undelivered}>
+            {run.delivered ? t(`ai.delivery.${run.delivered}`) : run.undelivered === "unchanged" ? t("ai.selection.unchanged") : t(`ai.delivery.${run.undelivered}`)}
+          </p>
+        )}
         {/* What the run laid down for the user to decide (plan P5): the notes that carry its proposals, and its drafts. */}
         {run?.writes && (
           <AiRunWrites

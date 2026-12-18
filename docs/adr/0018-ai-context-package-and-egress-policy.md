@@ -277,6 +277,31 @@ thinking blocks are involved).
     first send of a new message carries them as they went too (decision 7;
     decision 13 covers the one case where they must not go). Both shells
     run "Send again" through the same session, so the rule holds in both.
+16. **"Send again" of a thread's or a selection's turn lays its answer where
+    the first send would have** (plan ki-erneut-senden-in-den-faden,
+    2026-12-18). The answer of a thread's question goes into the same
+    thread under the assistant's name, a selection's as a suggestion round
+    on the note as it is now — but only where that place is provably the
+    one the question was asked at; else the answer stays in the
+    conversation, and a line under it says why. The place is what the
+    first send was asked for, kept in the session (`deliveries`) from the
+    moment that send ended without an answer and taken out before anything
+    is written, so one place gets at most one answer. A thread is the same
+    when its first remark is there and open and its remarks are exactly
+    those of the moment the question went, the question among them
+    (`ThreadReplyRequest.remarks`, read again through the shell's
+    `threadComments` right before the reply is posted, with nothing awaited
+    between the reading and the posting but the checks of the vault).
+    Resolved, written on or shortened since, gone, its note gone, the
+    passage changed, another vault open, the vault's conversations deleted
+    since, the workspace sealed since, the thread unreadable, or the turn
+    asked before a restart (the session that asked is the only one that
+    knows the place): nothing is written there. A remark of the thread
+    deleted since counts as written on: the thread is no longer the one the
+    answer was asked for. A rename or a move is not followed. Having passed decision 15, writing needs no second check of
+    the rules. What happened is kept with the run (`RunMeta.delivered`, or
+    `RunMeta.undelivered` with the reason), read field by field like
+    `origin`, so the line reads the same after a reopening.
 
 ## Consequences
 

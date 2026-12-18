@@ -2851,6 +2851,17 @@
       "rows_many": "{{count}} righe",
       "rows_other": "{{count}} righe",
       "sources": "Fonti di questa risposta"
+    },
+    "delivery": {
+      "thread": "Scritta anche nella discussione nei commenti.",
+      "selection": "Aggiunto alla nota come proposta.",
+      "gone": "Non scritto nella nota: la nota o la discussione non c'è più. La risposta è solo qui.",
+      "resolved": "Non scritto nella discussione: nel frattempo è stata risolta. La risposta è solo qui.",
+      "movedOn": "Non scritto nella discussione: nel frattempo la discussione è andata avanti. La risposta è solo qui.",
+      "changed": "Non proposto: nel frattempo il passaggio è cambiato. Il testo è solo qui.",
+      "vault": "Non scritto: ora è aperto un altro vault. La risposta è solo qui.",
+      "unsure": "Non scritto nella nota: Plainva non può dire con certezza dove va la risposta. È solo qui.",
+      "postFailed": "Non è stato possibile scrivere la risposta nella discussione. È solo qui."
     }
   },
   "settingsSync": {

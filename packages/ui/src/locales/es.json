@@ -2851,6 +2851,17 @@
       "rows_many": "{{count}} filas",
       "rows_other": "{{count}} filas",
       "sources": "Fuentes de esta respuesta"
+    },
+    "delivery": {
+      "thread": "También se escribió en el hilo de comentarios.",
+      "selection": "Añadido a la nota como sugerencia.",
+      "gone": "No se escribió en la nota: la nota o el hilo ya no existen. La respuesta solo está aquí.",
+      "resolved": "No se escribió en el hilo: se ha resuelto entretanto. La respuesta solo está aquí.",
+      "movedOn": "No se escribió en el hilo: entretanto se siguió escribiendo en él. La respuesta solo está aquí.",
+      "changed": "No se sugirió: el fragmento ha cambiado entretanto. El texto solo está aquí.",
+      "vault": "No se escribió: ahora hay otro vault abierto. La respuesta solo está aquí.",
+      "unsure": "No se escribió en la nota: Plainva no puede saber con seguridad dónde va la respuesta. Solo está aquí.",
+      "postFailed": "No se ha podido escribir la respuesta en el hilo. Solo está aquí."
     }
   },
   "settingsSync": {
