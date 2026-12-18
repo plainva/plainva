@@ -430,13 +430,18 @@ mod tests {
         for command in commands {
             let signature = command.trim_start().lines().next().unwrap();
             let name = signature.split("fn ").nth(1).unwrap().split('(').next().unwrap();
-            let body = &command[..command.find("\n}\n").unwrap_or(command.len())];
+            let whole = &command[..command.find("\n}\n").unwrap_or(command.len())];
+            // The code alone: a comment naming the helper proves nothing.
+            let body: String = whole.lines().map(|line| line.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
             if NO_DISK.contains(&name) {
                 assert!(signature.starts_with("pub fn "), "{name}");
                 assert!(!body.contains("fs::") && !body.contains("trash::"), "{name} touches the disk");
             } else {
                 assert!(signature.starts_with("pub async fn "), "{name} is synchronous and touches the disk");
-                assert!(body.contains("off_the_main_thread("), "{name} does its work on the calling thread");
+                assert!(body.contains("off_the_main_thread(\"") && body.contains("\", move ||"), "{name} does its work on the calling thread");
+                // Outside the closure it handed on, a command only resolves the path: no file system call of its own.
+                let before = &body[..body.find("off_the_main_thread(").unwrap()];
+                assert!(!before.contains("fs::") && !before.contains("trash::"), "{name} touches the disk before the pool");
             }
         }
     }

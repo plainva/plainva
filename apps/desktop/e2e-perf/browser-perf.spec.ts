@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fixtureFiles, summarizeFixture } from '../../../packages/core/scripts/perf/fixtureVault';
+import { installTauriCheckedFsCommands } from '../e2e/fixtures/tauriCheckedFs';
 
 /**
  * The browser measurement of the performance plan (Gesamtplan Leistung L0,
@@ -123,15 +124,6 @@ async function install(page: Page, files: Record<string, string>, sql: ReturnTyp
       if (cmd === 'plugin:sql|execute' || cmd === 'plugin:sql|select' || cmd === 'db_batch' || cmd.startsWith('db_tx_')) return (window as any).__perfSql(cmd, args);
       if (cmd === 'plugin:sql|select_one') return null;
       if (cmd === 'register_write_root') return 'mock-root:' + String(args.path).replace(/\/$/, '');
-      if (cmd === 'checked_path_exists' || cmd === 'checked_read_text_file' || cmd === 'checked_read_dir') {
-        const base = String(args.rootId).replace(/^mock-root:/, '').replace(/\/$/, '');
-        const rel = String(args.relPath).replace(/^\/+/, '');
-        const p = rel ? `${base}/${rel}` : base;
-        if (cmd === 'checked_path_exists') return !!fs[p];
-        if (!fs[p]) return null;
-        if (cmd === 'checked_read_dir') return (await invoke('plugin:fs|read_dir', { path: p }, {})).map((e: any) => ({ ...e, isFile: !e.isDirectory }));
-        return fs[p];
-      }
       if (cmd === 'plugin:fs|exists') return !!fs[clean(args.path)];
       if (cmd === 'plugin:fs|stat' || cmd === 'plugin:fs|lstat') {
         const file = fs[clean(args.path)];
@@ -198,6 +190,10 @@ async function openFromTree(page: Page, title: string, heading: string): Promise
   await expect(editor.getByText(heading).first()).toBeVisible({ timeout: 120_000 });
   return { treeMs, editableMs: Date.now() - started };
 }
+
+
+// The canonical file commands (`checked_*`), answered from this spec's stand-in of the fs plugin as in every E2E spec.
+test.beforeEach(async ({ context }) => { await context.addInitScript(installTauriCheckedFsCommands); });
 
 test('browser measurement at the built bundle (report)', async ({ page }, testInfo) => {
   const files = vaultFiles();
