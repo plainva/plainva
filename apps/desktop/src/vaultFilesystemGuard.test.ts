@@ -60,42 +60,110 @@ function* sources(dir: string): Generator<string> {
   }
 }
 
-function using(plugin: string): string[] {
-  const out: string[] = [];
-  for (const file of sources(SRC)) {
-    if (readFileSync(file, "utf8").includes(`"${plugin}"`) || readFileSync(file, "utf8").includes(`'${plugin}'`)) {
-      out.push(relative(SRC, file).replace(/\\/g, "/"));
-    }
-  }
-  return out.sort();
+/** Every source file of the desktop's web view, by its path under `src/`. */
+function tree(): Map<string, string> {
+  const files = new Map<string, string>();
+  for (const file of sources(SRC)) files.set(relative(SRC, file).replace(/\\/g, "/"), readFileSync(file, "utf8"));
+  return files;
 }
 
+const ADAPTER = "adapters/TauriVaultAdapter.ts";
+const ROOT_ONLY = ["exists", "mkdir", "stat"];
+
+function withoutComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/ \/\/ .*$/gm, "");
+}
+
+/**
+ * What breaks the rule, file by file: a use of a plugin by a file not named above; a call of a plugin command by
+ * its name (`invoke("plugin:fs|…")`), which no import shows; a re-export of a plugin, which would hand it on to
+ * any file; in the vault adapter, anything of the fs plugin but `exists`, `mkdir` and `stat` of its root folder —
+ * every import line, a namespace import and a dynamic import included; and a path built in the web view handed
+ * to the trash. Pure over the sources, so the forms a review found are held below as fixed cases.
+ */
+function findings(files: ReadonlyMap<string, string>): string[] {
+  const out: string[] = [];
+  for (const [file, text] of files) {
+    for (const [plugin, allowed] of [["@tauri-apps/plugin-fs", FS_ALLOWED], ["@tauri-apps/plugin-opener", OPENER_ALLOWED]] as const) {
+      if ((text.includes(`"${plugin}"`) || text.includes(`'${plugin}'`)) && !(file in allowed)) out.push(`${file}: uses ${plugin} and is not named`);
+      if (new RegExp(`export\\s*(?:\\*|\\{[^}]*\\}|\\*\\s*as\\s+\\w+)\\s*from\\s*["']${plugin}["']`).test(text)) out.push(`${file}: re-exports ${plugin}`);
+    }
+    for (const plugin of ["fs", "opener"]) if (new RegExp(`["'\`]plugin:${plugin}\\|`).test(text)) out.push(`${file}: calls plugin:${plugin} by name`);
+    if (/["']move_to_trash["']/.test(text)) out.push(`${file}: hands a web-view path to the trash`);
+  }
+  const adapter = withoutComments(files.get(ADAPTER) ?? "");
+  const imports = [...adapter.matchAll(/import\s+([^;]*?)\s+from\s*["']@tauri-apps\/plugin-fs["']/g)].map((m) => m[1]!.trim());
+  const named: string[] = [];
+  for (const clause of imports) {
+    const braces = /^\{([^}]*)\}$/.exec(clause);
+    if (!braces) out.push(`${ADAPTER}: imports the fs plugin as ${clause}`);
+    else named.push(...braces[1]!.split(",").map((name) => name.trim()).filter(Boolean));
+  }
+  for (const name of named) if (!ROOT_ONLY.includes(name)) out.push(`${ADAPTER}: imports ${name} of the fs plugin`);
+  if (/import\s*\(\s*["']@tauri-apps\/plugin-fs["']\s*\)/.test(adapter)) out.push(`${ADAPTER}: imports the fs plugin at run time`);
+  const calls = [...adapter.matchAll(/(?<!async )(?<![.\w])(exists|mkdir|stat)\(([^)]*)\)/g)].map((m) => `${m[1]}(${m[2]})`);
+  for (const call of calls) if (!/^(exists|mkdir|stat)\(this\.rootPath(, \{ recursive: true \})?\)$/.test(call)) out.push(`${ADAPTER}: ${call}`);
+  return out;
+}
+
+function using(files: ReadonlyMap<string, string>, plugin: string): string[] {
+  return [...files].filter(([, text]) => text.includes(`"${plugin}"`) || text.includes(`'${plugin}'`)).map(([file]) => file).sort();
+}
+
+/** The sources with one change: `old` replaced by `next` in `file` (appended where `old` is null). */
+function changed(files: ReadonlyMap<string, string>, edits: ReadonlyArray<readonly [string, string | null, string]>): Map<string, string> {
+  const next = new Map(files);
+  for (const [file, old, text] of edits) {
+    const before = next.get(file);
+    if (before === undefined) throw new Error(`no source ${file}`);
+    if (old === null) next.set(file, before + text);
+    else {
+      if (before.split(old).length !== 2) throw new Error(`the anchor in ${file} is gone: ${old}`);
+      next.set(file, before.replace(old, text));
+    }
+  }
+  return next;
+}
+
+const HARD = "      await checkedRemove(rootId, raw, recursive);\n    } catch (hardErr) {";
+const IMPORT_LINE = 'import { stat, mkdir, exists } from "@tauri-apps/plugin-fs";\n';
+const SYNC_IMPORT = 'import { invoke } from "@tauri-apps/api/core";\n';
+
 describe("the vault's files are reached through its canonical root only", () => {
+  const files = tree();
+
   it("names every file that uses the fs plugin, and no file it does not use", () => {
     expect.hasAssertions();
-    expect(using("@tauri-apps/plugin-fs")).toEqual(Object.keys(FS_ALLOWED).sort());
+    expect(using(files, "@tauri-apps/plugin-fs")).toEqual(Object.keys(FS_ALLOWED).sort());
   });
 
   it("names every file that uses the opener plugin, and no file it does not use", () => {
     expect.hasAssertions();
-    expect(using("@tauri-apps/plugin-opener")).toEqual(Object.keys(OPENER_ALLOWED).sort());
+    expect(using(files, "@tauri-apps/plugin-opener")).toEqual(Object.keys(OPENER_ALLOWED).sort());
   });
 
-  it("the vault adapter uses the fs plugin for its root folder only", () => {
+  it("the sources as they are break no rule, and the vault adapter uses the fs plugin for its root folder only", () => {
     expect.hasAssertions();
-    const text = readFileSync(join(SRC, "adapters/TauriVaultAdapter.ts"), "utf8");
-    const imported = /import \{([^}]*)\} from "@tauri-apps\/plugin-fs"/.exec(text);
-    expect(imported?.[1].split(",").map((name) => name.trim()).filter(Boolean).sort()).toEqual(["exists", "mkdir", "stat"]);
-    const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/ \/\/ .*$/gm, "");
-    const calls = [...code.matchAll(/(?<!async )(?<![.\w])(exists|mkdir|stat)\(([^)]*)\)/g)].map((m) => `${m[1]}(${m[2]})`);
-    expect(calls.length).toBeGreaterThan(0);
-    for (const call of calls) expect(call, call).toMatch(/^(exists|mkdir|stat)\(this\.rootPath(, \{ recursive: true \})?\)$/);
+    expect(findings(files)).toEqual([]);
+    const adapter = withoutComments(files.get(ADAPTER)!);
+    expect([...adapter.matchAll(/(?<!async )(?<![.\w])(exists|mkdir|stat)\(this\.rootPath/g)].length).toBeGreaterThan(0);
   });
 
-  it("nothing hands a path the web view built to the trash", () => {
-    expect.hasAssertions();
-    for (const file of sources(SRC)) {
-      expect(readFileSync(file, "utf8"), relative(SRC, file)).not.toMatch(/["']move_to_trash["']/);
-    }
-  });
+  // The forms an independent review of this guard tried (nine mutants; these six went unseen before), as fixed cases.
+  for (const [what, edits] of [
+    ["a second import line in the adapter, and remove(absPath)", [[ADAPTER, IMPORT_LINE, IMPORT_LINE + 'import { remove } from "@tauri-apps/plugin-fs";\n'], [ADAPTER, HARD, "      await remove(await this.getAbsolutePath(raw), { recursive });\n    } catch (hardErr) {"]]],
+    ["a dynamic import in the adapter", [[ADAPTER, HARD, '      const { remove } = await import("@tauri-apps/plugin-fs");\n      await remove(await this.getAbsolutePath(raw), { recursive });\n    } catch (hardErr) {']]],
+    ["a re-export through a named file, used elsewhere", [["services/clientVault.ts", null, 'export { remove as zzFsRemove } from "@tauri-apps/plugin-fs";\n'], ["services/syncUpload.ts", SYNC_IMPORT, SYNC_IMPORT + 'import { zzFsRemove } from "./clientVault";\nexport const zzRm = (p: string) => zzFsRemove(p);\n']]],
+    ["invoke(\"plugin:fs|remove\") by name", [["services/syncUpload.ts", SYNC_IMPORT, SYNC_IMPORT + 'export const zzRm = (path: string) => invoke("plugin:fs|remove", { path });\n']]],
+    ["invoke(\"plugin:opener|open_path\") by name", [["services/syncUpload.ts", SYNC_IMPORT, SYNC_IMPORT + 'export const zzOpen = (path: string) => invoke("plugin:opener|open_path", { path });\n']]],
+    ["a namespace import in the adapter, and fsx.remove", [[ADAPTER, IMPORT_LINE, IMPORT_LINE + 'import * as fsx from "@tauri-apps/plugin-fs";\n'], [ADAPTER, HARD, "      await fsx.remove(await this.getAbsolutePath(raw), { recursive });\n    } catch (hardErr) {"]]],
+    ["a new file that imports the fs plugin", [["services/syncUpload.ts", SYNC_IMPORT, SYNC_IMPORT + 'import { remove } from "@tauri-apps/plugin-fs";\nexport const zzRm = remove;\n']]],
+    ["the adapter's stat of an item by its absolute path", [[ADAPTER, "const entryStat = await this.missingAfter(path, raw, () => checkedStat(rootId, raw));", "const entryStat = await this.missingAfter(path, raw, async () => stat(await this.getAbsolutePath(raw)));"]]],
+    ["the trash by a web-view path", [["services/syncUpload.ts", SYNC_IMPORT, SYNC_IMPORT + 'export const zzRm = (path: string) => invoke("move_to_trash", { path });\n']]],
+  ] as const) {
+    it(`sees ${what}`, () => {
+      expect.hasAssertions();
+      expect(findings(changed(files, edits))).not.toEqual([]);
+    });
+  }
 });

@@ -51,12 +51,17 @@ fn unreadable_entry(name: String, reason: String) -> CheckedDirEntry {
 #[serde(rename_all = "camelCase")]
 pub struct EntryMetadata {
     size: u64,
-    mtime: Option<u64>,
-    ctime: Option<u64>,
+    mtime: Option<i64>,
+    ctime: Option<i64>,
 }
 
-fn timestamp_ms(value: io::Result<std::time::SystemTime>) -> Option<u64> {
-    value.ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis().try_into().ok()
+/// Milliseconds since 1970, negative before it (the fs plugin gave a time before 1970 as its distance from 1970,
+/// a date after it; a `None` here would have read as "now").
+fn timestamp_ms(value: io::Result<std::time::SystemTime>) -> Option<i64> {
+    match value.ok()?.duration_since(std::time::UNIX_EPOCH) {
+        Ok(after) => after.as_millis().try_into().ok(),
+        Err(before) => i64::try_from(before.duration().as_millis()).ok().map(|ms| -ms),
+    }
 }
 
 pub(crate) fn registered_path(roots: &WriteRoots, root_id: &str, relative: &str) -> Result<PathBuf, String> {
@@ -151,22 +156,34 @@ fn read_directory(path: &Path) -> Result<Option<Vec<CheckedDirEntry>>, String> {
     collect_entries(entries).map(Some)
 }
 
+/// Tauri runs a synchronous command on the main thread, where a slow disk (a network share, a cloud placeholder)
+/// would hold every window; every command here that touches the disk is `async` and does its work in the blocking
+/// pool (held by `every_command_that_touches_the_disk_runs_off_the_main_thread`).
+async fn off_the_main_thread<T: Send + 'static>(
+    what: &str,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|error| format!("{what} failed: {error}"))?
+}
+
 #[tauri::command]
-pub fn checked_path_exists(
+pub async fn checked_path_exists(
     root_id: String,
     rel_path: String,
     state: tauri::State<'_, WriteRoots>,
 ) -> Result<bool, String> {
-    exists_result(fs::metadata(registered_path(&state, &root_id, &rel_path)?))
+    let path = registered_path(&state, &root_id, &rel_path)?;
+    off_the_main_thread("exists", move || exists_result(fs::metadata(&path))).await
 }
 
 #[tauri::command]
-pub fn checked_read_text_file(
+pub async fn checked_read_text_file(
     root_id: String,
     rel_path: String,
     state: tauri::State<'_, WriteRoots>,
 ) -> Result<Option<String>, String> {
-    read_text(&registered_path(&state, &root_id, &rel_path)?)
+    let path = registered_path(&state, &root_id, &rel_path)?;
+    off_the_main_thread("text read", move || read_text(&path)).await
 }
 
 #[tauri::command]
@@ -176,8 +193,7 @@ pub async fn checked_read_dir(
     state: tauri::State<'_, WriteRoots>,
 ) -> Result<Option<Vec<CheckedDirEntry>>, String> {
     let path = registered_path(&state, &root_id, &rel_path)?;
-    tauri::async_runtime::spawn_blocking(move || read_directory(&path))
-        .await.map_err(|error| format!("directory read failed: {error}"))?
+    off_the_main_thread("directory read", move || read_directory(&path)).await
 }
 
 /// The root itself is never an item: an empty relative path is refused by every command that changes something.
@@ -200,8 +216,8 @@ pub struct CheckedStat {
     is_directory: bool,
     is_symlink: bool,
     size: u64,
-    mtime: Option<u64>,
-    birthtime: Option<u64>,
+    mtime: Option<i64>,
+    birthtime: Option<i64>,
     /// Unix only: the walk's identity guard (dev + ino). None on Windows, as in the fs plugin.
     dev: Option<u64>,
     ino: Option<u64>,
@@ -319,34 +335,40 @@ fn trash_item(path: &Path, relative: &str) -> Result<(), String> {
     trash::delete(path).map_err(|error| error.to_string())
 }
 
+/// The bytes go back raw (`tauri::ipc::Response`), never as a JSON array of numbers.
 #[tauri::command]
-pub fn checked_read_binary_file(
+pub async fn checked_read_binary_file(
     root_id: String,
     rel_path: String,
     state: tauri::State<'_, WriteRoots>,
 ) -> Result<tauri::ipc::Response, String> {
-    read_binary(&vault_item(&state, &root_id, &rel_path)?).map(tauri::ipc::Response::new)
+    let path = vault_item(&state, &root_id, &rel_path)?;
+    off_the_main_thread("binary read", move || read_binary(&path)).await.map(tauri::ipc::Response::new)
 }
 
 /// An empty `rel_path` is the root itself (the fs plugin's `stat` of the vault folder).
 #[tauri::command]
-pub fn checked_stat(root_id: String, rel_path: String, state: tauri::State<'_, WriteRoots>) -> Result<CheckedStat, String> {
-    stat_of(&registered_path(&state, &root_id, &rel_path)?)
+pub async fn checked_stat(root_id: String, rel_path: String, state: tauri::State<'_, WriteRoots>) -> Result<CheckedStat, String> {
+    let path = registered_path(&state, &root_id, &rel_path)?;
+    off_the_main_thread("stat", move || stat_of(&path)).await
 }
 
 #[tauri::command]
-pub fn checked_rename(
+pub async fn checked_rename(
     root_id: String,
     from_rel_path: String,
     to_rel_path: String,
     state: tauri::State<'_, WriteRoots>,
 ) -> Result<(), String> {
-    rename_item(&vault_item(&state, &root_id, &from_rel_path)?, &vault_item(&state, &root_id, &to_rel_path)?)
+    let from = vault_item(&state, &root_id, &from_rel_path)?;
+    let to = vault_item(&state, &root_id, &to_rel_path)?;
+    off_the_main_thread("rename", move || rename_item(&from, &to)).await
 }
 
 #[tauri::command]
-pub fn checked_mkdir(root_id: String, rel_path: String, state: tauri::State<'_, WriteRoots>) -> Result<(), String> {
-    make_dir(&vault_item(&state, &root_id, &rel_path)?)
+pub async fn checked_mkdir(root_id: String, rel_path: String, state: tauri::State<'_, WriteRoots>) -> Result<(), String> {
+    let path = vault_item(&state, &root_id, &rel_path)?;
+    off_the_main_thread("mkdir", move || make_dir(&path)).await
 }
 
 #[tauri::command]
@@ -357,18 +379,14 @@ pub async fn checked_remove(
     state: tauri::State<'_, WriteRoots>,
 ) -> Result<(), String> {
     let path = vault_item(&state, &root_id, &rel_path)?;
-    tauri::async_runtime::spawn_blocking(move || remove_item(&path, recursive))
-        .await
-        .map_err(|error| format!("remove failed: {error}"))?
+    off_the_main_thread("remove", move || remove_item(&path, recursive)).await
 }
 
 /// The system's trash for an item of the vault. Refused, with nothing moved, where it would take another item.
 #[tauri::command]
 pub async fn checked_move_to_trash(root_id: String, rel_path: String, state: tauri::State<'_, WriteRoots>) -> Result<(), String> {
     let path = vault_item(&state, &root_id, &rel_path)?;
-    tauri::async_runtime::spawn_blocking(move || trash_item(&path, &rel_path))
-        .await
-        .map_err(|error| format!("trash failed: {error}"))?
+    off_the_main_thread("trash", move || trash_item(&path, &rel_path)).await
 }
 
 /// Whether the Shell would reach another item than `path` names: the opener asks with the very path it is about to
@@ -381,6 +399,47 @@ pub fn checked_shell_reads_another_path(path: String) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_before_1970_is_negative() {
+        let before = std::time::UNIX_EPOCH - std::time::Duration::from_millis(86_400_000);
+        let after = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_500);
+        assert_eq!(timestamp_ms(Ok(before)), Some(-86_400_000));
+        assert_eq!(timestamp_ms(Ok(after)), Some(1_500));
+        assert_eq!(timestamp_ms(Err(io::Error::from(io::ErrorKind::Unsupported))), None);
+    }
+
+    #[test]
+    fn a_segment_with_a_colon_is_named_as_a_data_stream() {
+        use crate::atomic_write::stream_segment;
+        assert_eq!(stream_segment("ab:c.md"), Some("ab:c.md"));
+        assert_eq!(stream_segment("x/a.md::$DATA"), Some("a.md::$DATA"));
+        assert_eq!(stream_segment("x\\b:y/c.md"), Some("b:y"));
+        assert_eq!(stream_segment("notes/a.md"), None);
+        assert_eq!(stream_segment("a.md."), None);
+    }
+
+    #[test]
+    fn every_command_that_touches_the_disk_runs_off_the_main_thread() {
+        // The one synchronous command reads a path's text and nothing on disk.
+        const NO_DISK: &[&str] = &["checked_shell_reads_another_path"];
+        let source = include_str!("checked_fs.rs");
+        let tests_start = source.find("#[cfg(test)]").unwrap();
+        let commands: Vec<&str> = source[..tests_start].split("#[tauri::command]").skip(1).collect();
+        assert!(commands.len() >= 10, "{} commands", commands.len());
+        for command in commands {
+            let signature = command.trim_start().lines().next().unwrap();
+            let name = signature.split("fn ").nth(1).unwrap().split('(').next().unwrap();
+            let body = &command[..command.find("\n}\n").unwrap_or(command.len())];
+            if NO_DISK.contains(&name) {
+                assert!(signature.starts_with("pub fn "), "{name}");
+                assert!(!body.contains("fs::") && !body.contains("trash::"), "{name} touches the disk");
+            } else {
+                assert!(signature.starts_with("pub async fn "), "{name} is synchronous and touches the disk");
+                assert!(body.contains("off_the_main_thread("), "{name} does its work on the calling thread");
+            }
+        }
+    }
 
     #[test]
     fn only_not_found_is_absence() {
@@ -623,6 +682,24 @@ mod tests {
     #[cfg(windows)]
     mod trailing_names_on_windows {
         use super::*;
+
+        /// Without the refusal, `ab:c.md` under the verbatim root is the stream `c.md` of the file `ab`, and
+        /// `ab::$DATA` is `ab` itself; no command reaches `ab` by such a name.
+        #[test]
+        fn a_name_with_a_colon_never_reaches_another_file() {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = fs::canonicalize(tmp.path()).unwrap();
+            fs::write(dir.join("ab"), REAL).unwrap();
+            let roots = WriteRoots::default();
+            roots.0.lock().unwrap().insert("vault".into(), dir.clone());
+            for name in ["ab:c.md", "ab::$DATA", "x/ab:c.md"] {
+                let refused = registered_path(&roots, "vault", name).unwrap_err();
+                assert!(refused.contains("invalid name"), "{name}: {refused}");
+                assert!(crate::atomic_write::write_atomic_impl(&dir, name, b"x").is_err(), "{name}");
+            }
+            assert_eq!(fs::read(dir.join("ab")).unwrap(), REAL);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        }
 
         const REAL: &[u8] = b"the real item, longer than its neighbour";
         const NEIGHBOUR: &[u8] = b"neighbour";

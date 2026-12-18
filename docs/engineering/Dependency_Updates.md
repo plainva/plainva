@@ -244,18 +244,24 @@ BodyStructure<'_>`). `dependabot.yml` ignores `imap-proto` until `imap` has a
 stable release built on 0.16 (today only the 3.0 alpha); then both move
 together by hand and the ignore rule goes.
 
-## rmcp: `null` arguments refused since 3.13
+## rmcp: `null` call fields refused since 3.13
 
-Since `rmcp` 3.13.0 the MCP server refuses a `tools/call` whose `arguments`
-is `null` with `-32602` (invalid parameters) before Plainva sees the call;
-3.12.1 took it as no arguments. An omitted `arguments` field and `{}` still
-go on. Only the tools that need no argument (`get_recent`, `get_tasks`) can
-be called that way, and `plainva-mcp` passes the client's bytes on
+Since `rmcp` 3.13.0 the MCP server refuses a `tools/call` with `-32602`
+(invalid parameters) before Plainva sees the call when its `arguments`,
+`inputResponses` or `requestState` is `null`, or when the call has no
+`params` at all; 3.12.1 took a `null` as the field left out. An omitted
+field and `{}` still go on. For `arguments`, only the tools that need no
+argument (`get_recent`, `get_tasks`) could be called with `null` at all;
+a tool with a required argument used to answer such a call with a tool
+error (`isError: true`) from the main window, and now answers with the same
+protocol error `-32602`. `plainva-mcp` passes the client's bytes on
 unchanged, so such a client now gets the error. Accepted on purpose
 (maintainer, 2026-12-18): Plainva does not turn `null` into `{}`. The test
 `a_call_with_null_arguments_is_refused_and_an_omitted_or_empty_one_goes_on`
-in `apps/desktop/src-tauri/src/mcp/mod.rs` holds this; if a later `rmcp`
-accepts `null` again, it fails, and the choice is made anew.
+in `apps/desktop/src-tauri/src/mcp/mod.rs` holds all of this; if a later
+`rmcp` accepts `null` again, it fails, and the choice is made anew. Which
+tools need no argument is held on the manifests
+(`apps/desktop/src/ai/mcpBridge.test.ts`).
 
 ## trash: 5.4.2, and the Shell never gets a name it reads as another
 
@@ -280,11 +286,18 @@ that goes, then the permanent removal through the same canonical root,
 and the hint `dialogs.trashUnavailableMsg`. The opener (open, reveal)
 goes through the Shell too and asks the same rule first, with the very
 path it would hand the Shell (`apps/desktop/src/services/vaultOpener.ts`).
+A name with a colon is refused on Windows for every command, the write
+included (`stream_segment` in `apps/desktop/src-tauri/src/atomic_write.rs`):
+Windows itself refuses a colon in a name, but under the verbatim root
+`ab:c.md` is the data stream `c.md` of the file `ab`, and `a.md::$DATA` is
+`a.md` itself. The refusal says "invalid name", so the sync counts it as a
+name this device does not store and skips that one file.
 
 Every other access to an item of the vault goes through the canonical root
 as well, never through a path the web view built (guard
 `apps/desktop/src/vaultFilesystemGuard.test.ts`). 5.4.2 is the last release
-of the crate, which is unmaintained since; a replacement is a follow-up.
+of the crate (2026-12-13; the upstream repository `Byron/trash-rs` was
+archived after it, read on 2026-12-18); a replacement is a follow-up.
 
 ## Nix inputs: moved by hand before a release
 
