@@ -25,6 +25,7 @@ const ADVISORIES = {
   minimist: [{ id: 3, url: "https://github.com/advisories/GHSA-xvch-5gv4-984h", title: "minimist critical", severity: "critical", vulnerable_versions: "<0.2.4 || >=1.0.0 <1.2.6" }],
   nanoid: [{ id: 4, url: "https://github.com/advisories/GHSA-mwcw-c2x4-8c55", title: "nanoid moderate", severity: "moderate", vulnerable_versions: "<3.3.8" }],
   esbuild: [{ id: 5, url: "https://github.com/advisories/GHSA-67mh-4wv8-2f99", title: "esbuild moderate", severity: "moderate", vulnerable_versions: "<=0.24.2" }],
+  "@scope/vuln": [{ id: 8, url: "https://github.com/advisories/GHSA-3333-4444-5555", title: "scoped high", severity: "high", vulnerable_versions: "<2.0.0" }],
   "3d-lib": [{ id: 7, url: "https://github.com/advisories/GHSA-2222-3333-4444", title: "3d-lib critical", severity: "critical", vulnerable_versions: "<2.0.0" }],
   tar: [{ id: 6, url: "https://github.com/advisories/GHSA-8qq5-rm4j-mr97", title: "tar high", severity: "high", vulnerable_versions: "<7.5.3" }],
 };
@@ -122,6 +123,8 @@ before(async () => {
       if (mode === "weirdsev") return res.writeHead(200).end(JSON.stringify(adv({ severity: "severe" })));
       if (mode === "nosev") return res.writeHead(200).end(JSON.stringify(adv({ severity: undefined })));
       if (mode === "norange") return res.writeHead(200).end(JSON.stringify(adv({ vulnerable_versions: undefined })));
+      if (mode === "unreadhigh") return res.writeHead(200).end(JSON.stringify(adv({ severity: "high", vulnerable_versions: "~0.24" })));
+      if (mode === "bigpre") return res.writeHead(200).end(JSON.stringify(adv({ severity: "high", vulnerable_versions: "<=1.0.0-9007199254740993" })));
       if (mode === "extra") return res.writeHead(200).end(JSON.stringify({ lodash: ADVISORIES.lodash }));
       if (mode === "halfway" && hits[mode] >= 2) return res.writeHead(410).end();
       const asked = JSON.parse(body);
@@ -336,6 +339,48 @@ describe("an audit that did not run is never green", () => {
     const r = await run(project(PROBES["prod-moderate"]), "weirdsev");
     assert.equal(r.code, 1, r.log);
   });
+  it("a high advisory in a range form it does not read holds, named as unread", async () => {
+    const r = await audit({ lockfileText: PROBES["prod-moderate"], exceptions: [], registry: `${base}/unreadhigh/`, queryOptions: fast });
+    assert.deepEqual(r.findings.map((f) => `${f.name}@${f.version} ${f.severity}`), ["esbuild@0.24.2 high"]);
+    assert.equal(r.unread.length, 1);
+    const run1 = await run(project(PROBES["prod-moderate"]), "unreadhigh");
+    assert.equal(run1.code, 1, run1.log);
+    assert.match(run1.log, /1 with a range not understood \(counted as matching\)/);
+  });
+  it("a lockfile version and a bound past 2^53 are not compared: the finding holds", async () => {
+    // As numbers both identifiers are 9007199254740992; semver says 1.0.0-9007199254740992 <= 1.0.0-9007199254740993.
+    const lock = lockfile({ importers: { ".": { dependencies: { esbuild: "1.0.0-9007199254740992" } } }, snapshots: { "esbuild@1.0.0-9007199254740992": {} } });
+    const r = await run(project(lock), "bigpre");
+    assert.equal(r.code, 1, r.log);
+    assert.match(r.log, /1 with a range not understood \(counted as matching\)/);
+  });
+  it("an alias to a scoped package is audited under the scoped name", async () => {
+    const lock = [
+      "lockfileVersion: '9.0'",
+      "",
+      "importers:",
+      "",
+      "  .:",
+      "    dependencies:",
+      "      vuln-alias:",
+      "        specifier: npm:@scope/vuln@1.0.0",
+      "        version: '@scope/vuln@1.0.0'",
+      "",
+      "packages:",
+      "",
+      "  '@scope/vuln@1.0.0':",
+      "    resolution: {integrity: sha512-x}",
+      "",
+      "snapshots:",
+      "",
+      "  '@scope/vuln@1.0.0': {}",
+      "",
+    ].join("\n");
+    assert.deepEqual([...collectPackages(parseLockfile(lock)).packages.keys()], ["@scope/vuln"]);
+    const r = await run(project(lock), "ok");
+    assert.equal(r.code, 1, r.log);
+    assert.match(r.log, /high +@scope\/vuln@1\.0\.0/);
+  });
   for (const mode of ["nosev", "norange"]) {
     it(`an advisory without ${mode === "nosev" ? "severity" : "vulnerable_versions"} means the audit did not run`, async () => {
       const r = await run(project(PROBES["prod-moderate"]), mode);
@@ -466,6 +511,44 @@ describe("ranges: prove or refuse", () => {
   }
   it("a version that is not a full version is unread and matches", () => {
     assert.deepEqual(inRange("1.2", "<1.2.3"), { matches: true, unread: true });
+  });
+  // prerelease order, directly: numeric identifiers by value, fewer identifiers first, numeric before alphanumeric
+  const order = ["1.0.0-1", "1.0.0-alpha", "1.0.0-beta", "1.0.0-beta.7", "1.0.0-rc.1", "1.0.0-rc.3", "1.0.0-rc.10", "1.0.0"];
+  for (let i = 0; i < order.length - 1; i++) {
+    const [lo, hi] = [order[i], order[i + 1]];
+    it(`${lo} < ${hi}`, () => {
+      assert.deepEqual(inRange(lo, `<${hi}`), { matches: true, unread: false });
+      assert.deepEqual(inRange(hi, `<${lo}`), { matches: false, unread: false });
+      assert.deepEqual(inRange(hi, `<=${hi}`), { matches: true, unread: false });
+      assert.deepEqual(inRange(hi, `=${lo}`), { matches: false, unread: false });
+    });
+  }
+  // numbers past 2^53 or with a leading zero are refused, in the version and in a bound
+  const unsafe = [
+    ["1.0.0-9007199254740992", "<=1.0.0-9007199254740993"],
+    ["1.0.0-9007199254740992", "=1.0.0-9007199254740993"],
+    ["1.0.0-18446744073709551615", "<=1.0.0-18446744073709551616"],
+    ["9007199254740992.0.0", "<9007199254740993.0.0"],
+    ["9007199254740993.0.0", "<2.0.0"],
+    ["1.9007199254740993.0", "<2.0.0"],
+    ["1.0.9007199254740993", "<2.0.0"],
+    ["1.0.0-rc.9007199254740993", "<2.0.0"],
+    ["1.0.0", "<9007199254740993.0.0"],
+    ["1.0.0", ">=0.0.0 <1.0.1-9007199254740993"],
+    ["01.0.0", "<2.0.0"],
+    ["1.0.0-01", "<2.0.0"],
+    ["1.0.0", "<2.0.0-01"],
+    ["1.0.0", "<02.0.0 || <3.0.0"],
+  ];
+  for (const [v, r] of unsafe) {
+    it(`${v} in ${JSON.stringify(r)} is unread and matches`, () => assert.deepEqual(inRange(v, r), { matches: true, unread: true }));
+  }
+  it("the largest safe numbers and a lone zero are still read (counter-probe)", () => {
+    assert.deepEqual(inRange("9007199254740990.0.0", "<9007199254740991.0.0"), { matches: true, unread: false });
+    assert.deepEqual(inRange("9007199254740991.0.0", "<9007199254740991.0.0"), { matches: false, unread: false });
+    assert.deepEqual(inRange("1.0.0-9007199254740990", "<=1.0.0-9007199254740991"), { matches: true, unread: false });
+    assert.deepEqual(inRange("1.0.0-9007199254740991", "<1.0.0-9007199254740990"), { matches: false, unread: false });
+    assert.deepEqual(inRange("0.0.0-0", "<0.0.0"), { matches: true, unread: false });
   });
 
   const oracle = JSON.parse(readFileSync(path.join(here, "npm-audit-oracle.json"), "utf8"));

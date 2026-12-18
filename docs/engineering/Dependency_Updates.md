@@ -264,7 +264,10 @@ library the workspace packages already use and checks each version against
 the advisory's `vulnerable_versions` itself (no `semver` is reachable from the
 root). It proves or refuses: it reads only the five range forms the endpoint
 returns (`<V`, `<=V`, `=V`, `>=V <V`, `>=V <=V`, with V a full version, joined
-with `||`) and compares prereleases like semver's `includePrerelease`; any
+with `||`) and compares prereleases like semver's `includePrerelease`. A
+version, in the lockfile or at a bound, is read only if every numeric part
+is a safe integer without a leading zero (past 2^53 two different numbers
+would compare equal); any other version and any
 other form (tilde, caret, x- and hyphen ranges, `>`, partial versions, `*`,
 commas, extra spaces) counts as matching and is named in the log. A table of
 semver's own verdicts, made once and checked in

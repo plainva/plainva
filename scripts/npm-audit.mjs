@@ -32,9 +32,11 @@
  * refused, so no second route can quietly silence a finding.
  *
  * Dependencies: only `yaml`, which the workspace packages already use. The
- * range check is written out (no `semver` is reachable from the root); it
- * covers the npm range grammar advisories use and treats a range it cannot
- * read as matching.
+ * range check is written out (no `semver` is reachable from the root) and
+ * proves or refuses: it reads only the five forms the bulk endpoint returns
+ * (`<V`, `<=V`, `=V`, `>=V <V`, `>=V <=V`, joined with `||`), with V a full
+ * version whose numeric parts are safe integers without leading zeros. Any
+ * other range or version is "unread", counts as matching and is named.
  */
 
 /* global process, console, fetch, AbortSignal, URL, setTimeout */
@@ -192,10 +194,24 @@ export function collectPackages(lock, { includeDev = false } = {}) {
 // ---------------------------------------------------------------------------
 // Versions and ranges
 
+/**
+ * A full version, or null (unread). Every numeric part, major, minor, patch
+ * and each all-digit prerelease identifier, must be a safe integer without a
+ * leading zero: two different digit strings past 2^53 fall on the same
+ * number and would compare equal, so such a version is refused rather than
+ * compared.
+ */
 function parseVersion(v) {
   const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v.trim());
   if (!m) return null;
-  return { major: +m[1], minor: +m[2], patch: +m[3], pre: m[4] ? m[4].split(".") : [] };
+  const pre = m[4] ? m[4].split(".") : [];
+  const numeric = [m[1], m[2], m[3], ...pre.filter((id) => /^\d+$/.test(id))];
+  if (!numeric.every(isSafeNumber)) return null;
+  return { major: +m[1], minor: +m[2], patch: +m[3], pre };
+}
+
+function isSafeNumber(digits) {
+  return (digits === "0" || !digits.startsWith("0")) && Number.isSafeInteger(Number(digits));
 }
 
 export function compareVersions(a, b) {
@@ -235,7 +251,9 @@ const READABLE = [
 function readSet(set) {
   for (const [re, make] of READABLE) {
     const m = re.exec(set);
-    if (m) return make(m).map(([op, w]) => [op, parseVersion(w)]);
+    if (!m) continue;
+    const tests = make(m).map(([op, w]) => [op, parseVersion(w)]);
+    return tests.every(([, w]) => w !== null) ? tests : null;
   }
   return null;
 }
@@ -245,7 +263,8 @@ function readSet(set) {
  * the five readable forms is compared by plain semver order, prereleases
  * included (as semver's `includePrerelease`, so a prerelease at a bound is
  * never missed); any other form returns `{ matches: true, unread: true }`.
- * The version itself must be a full version, or it is unread as well.
+ * The version itself, and each bound, must be a full version that
+ * parseVersion reads, or the answer is unread as well.
  */
 export function inRange(version, range) {
   const v = parseVersion(version);
