@@ -32,6 +32,12 @@ vi.mock("@tauri-apps/api/path", () => ({
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: async (command: string, args: { relPath: string }) => {
   if (command === "register_write_root") return "root-1";
+  // The disk this test models answers `stat` by absolute path; the adapter asks through the canonical root.
+  if (command === "checked_stat") {
+    const { stat } = await import("@tauri-apps/plugin-fs");
+    const s = await stat(args.relPath ? `/vault/${String(args.relPath)}` : "/vault");
+    return { isFile: s.isFile, isDirectory: s.isDirectory, isSymlink: false, size: s.size, mtime: s.mtime?.getTime() ?? null, birthtime: s.birthtime?.getTime() ?? null, dev: s.dev ?? null, ino: s.ino ?? null };
+  }
   if (command === "checked_read_dir") return args.relPath === "docs" ? listing : [{ name: "docs", isDirectory: true, isFile: false, isSymlink: false }];
   throw new Error("Unexpected filesystem command");
 } }));

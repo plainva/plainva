@@ -545,6 +545,11 @@ fn address_text(addr: Option<mail_parser::AddressList>) -> String {
     for a in addr.mailboxes() {
         let name = a.name().unwrap_or_default();
         let email = a.address().unwrap_or_default();
+        // A mailbox with neither (mail-parser 1.0.5 reads one whose address holds a control character so) is no
+        // part of the joined text: no empty member and no hanging ", ".
+        if name.is_empty() && email.is_empty() {
+            continue;
+        }
         if name.is_empty() {
             out.push(email.to_string());
         } else if email.is_empty() {
@@ -2637,5 +2642,40 @@ Der Text der weitergeleiteten.\r\n\
         let blank = message_from_raw(b"Subject: Neu\r\nList-Unsubscribe:  \r\n\r\nText\r\n", 7, None).expect("parses");
         assert_eq!(blank.list_unsubscribe, None);
         assert_eq!(message_from_raw(b"Subject: Neu\r\n\r\nText\r\n", 7, None).expect("parses").list_unsubscribe, None);
+    }
+
+    /// mail-parser 1.0.5: a mailbox whose address holds a control character (a bare CR, a NUL) has neither an
+    /// address nor a display name, and stays in the list. Plainva reads such a sender without a panic and shows
+    /// it as an empty sender: the envelope of the list and the message of the reader carry `""` for it, and a
+    /// list with another mailbox keeps that one.
+    #[test]
+    fn a_sender_with_a_control_character_comes_as_an_empty_entry_and_nothing_throws() {
+        let forms: [(&str, &[u8]); 3] = [
+            ("bare CR", b"From: a@b.example\r@c.example\r\nSubject: s\r\n\r\nText\r\n"),
+            ("NUL", b"From: \"Eve\" <a\0@b.example>\r\nSubject: s\r\n\r\nText\r\n"),
+            ("NUL, bare", b"From: a\0@b.example\r\nSubject: s\r\n\r\nText\r\n"),
+        ];
+        for (label, raw) in forms {
+            let parsed = parse_message(raw).expect(label);
+            let list = parsed.headers().value(mail_parser::HeaderName::From).and_then(|h| h.as_address()).expect(label);
+            let mailboxes: Vec<_> = list.mailboxes().collect();
+            assert_eq!(mailboxes.len(), 1, "{label}: the invalid mailbox stays in the list");
+            assert_eq!(mailboxes[0].address(), None, "{label}");
+            assert_eq!(mailboxes[0].name(), None, "{label}");
+            assert_eq!(envelope_headers(raw).from, "", "{label}: the list row");
+            let message = message_from_raw(raw, 7, None).expect(label);
+            assert_eq!(message.from, "", "{label}: the reader");
+            assert_eq!(message.subject, "s", "{label}: the rest of the header still reads");
+        }
+        // Next to a valid mailbox, the valid one is kept and the invalid one leaves no empty member, wherever it stands.
+        for (to, expected) in [
+            ("ok@x.example, a\0@y.example", "ok@x.example"),
+            ("a\0@y.example, ok@x.example", "ok@x.example"),
+            ("\"Ann\" <ann@x.example>, a\0@y.example, bob@x.example", "Ann <ann@x.example>, bob@x.example"),
+            ("a\0@y.example, b\0@y.example", ""),
+        ] {
+            let raw = format!("From: ok@x.example\r\nTo: {to}\r\nSubject: s\r\n\r\nText\r\n");
+            assert_eq!(message_from_raw(raw.as_bytes(), 7, None).expect("parses").to, expected, "{to:?}");
+        }
     }
 }

@@ -97,24 +97,6 @@ test.beforeEach(async ({ page }) => {
         // Checked native reads use the same files as the plugin fixture. The
         // text read decodes strictly, as Rust's `read_to_string` does: bytes
         // that are not UTF-8 are refused, not replaced.
-        if (cmd === 'checked_path_exists' || cmd === 'checked_read_text_file' || cmd === 'checked_read_dir') {
-          const root = String(args.rootId).replace(/^mock-root:/, '').replace(/\/$/, '');
-          const rel = String(args.relPath).replace(/^\/+/, '');
-          const path = rel ? `${root}/${rel}` : root;
-          const present = await (window as any).__TAURI_INTERNALS__.invoke('plugin:fs|exists', { path });
-          if (cmd === 'checked_path_exists') return present;
-          if (!present) return null;
-          if (cmd === 'checked_read_dir') {
-            const entries = await (window as any).__TAURI_INTERNALS__.invoke('plugin:fs|read_dir', { path });
-            return entries.map((entry: any) => ({ name: entry.name, isDirectory: !!entry.isDirectory, isFile: entry.isFile ?? (!entry.isDirectory && !entry.isSymlink), isSymlink: !!entry.isSymlink }));
-          }
-          const bytes = await (window as any).__TAURI_INTERNALS__.invoke('plugin:fs|read_text_file', { path });
-          try {
-            return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(bytes));
-          } catch {
-            throw 'cannot read text file: stream did not contain valid UTF-8';
-          }
-        }
         if (cmd === 'plugin:fs|exists') {
           const p = args.path.endsWith('/') ? args.path.slice(0, -1) : args.path;
           return !!fs[p];
