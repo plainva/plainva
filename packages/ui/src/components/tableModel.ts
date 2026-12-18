@@ -101,8 +101,29 @@ function columns(ws: string, from = 0): number {
  *
  * lezer reads more lines as the table than Markdown does (lazy lines, rows
  * indented four or more); Markdown decides.
+ *
+ * In a container (a quote, a callout, a list item, a footnote) a table is
+ * read only where the reading is proven to be Markdown's; otherwise there is
+ * no table (null): no widget, nothing written, as before tables in containers
+ * were drawn. Review of 18.12., tabelle-im-container, round 2 (G1 to G4).
+ * `after` is the line below `src` in the note (null: there is none); without
+ * it (undefined) the line below is not asked about.
+ *  - The line that ends the table (in `src`, or `after`) is none, a blank
+ *    line, a lazy line, a line indented four or more, or one that starts a
+ *    block that `BLOCK_START` names. Any other line below is one more row to
+ *    Markdown (GFM counts a line without `|`), which lezer does not count: no
+ *    table (G1).
+ *  - No row and no line ending it starts with `<`: which HTML blocks end a
+ *    table follows a list of tags the editor's parsers and micromark do not
+ *    share (`<search>`, `<source>`; G2). No table.
+ *  - A first row indented beyond its container by a tab after a `>` may
+ *    belong to a list item in the quote that lezer does not see there (G3).
+ *    No table.
+ *  - In a footnote opened on another's label line, a line indented four or
+ *    more beyond it goes on in Markdown's table: no table where one follows
+ *    (G4; all rows indented eight are a named limit, no table either).
  */
-export function tableSourceLines(src: string, outer?: readonly TableContainer[]): TableSourceLine[] | null {
+export function tableSourceLines(src: string, outer?: readonly TableContainer[], after?: string | null): TableSourceLine[] | null {
   const lines = src.split("\n").map((l) => l.replace(/\r$/, "")).filter((l) => l.trim() !== "");
   if (lines.length < 2) return null;
   // Known containers (`outer`, from the editor's tree): every line is read
@@ -147,7 +168,7 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[])
   let { rest, col, inside } = head;
   let prefix = head.taken;
   // The containers that open on the first line, outermost first.
-  let afterFootnote = false;
+  let afterFootnote = false, nestedFootnote = false;
   for (;;) {
     const quote = rest.match(QUOTE_MARK);
     if (quote) {
@@ -166,10 +187,11 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[])
     // A footnote opened on another's label line (`[^1]: [^2]: a | b`) is a
     // container to Markdown, but asks no indentation of its own: rows at four
     // go on (review of 18.12., fuzz form M-footnote-tab). Rows indented eight
-    // go on as well in Markdown and end the table here (named limit).
+    // go on as well in Markdown: no table where one follows (G4).
     const footnote = rest.match(FOOTNOTE_MARK);
     if (footnote) {
       if (!afterFootnote) containers.push({ kind: "indent", columns: 4 });
+      else nestedFootnote = true;
       afterFootnote = true;
       col = inside = col + columns(footnote[0].replace(/[^ \t]/g, " "), col);
       prefix += footnote[0]; rest = rest.slice(footnote[0].length); continue;
@@ -184,18 +206,40 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[])
   if (exact && indent0 >= 4) return null;
   const base = exact ? 0 : indent0;
   if (rest.length === lead0.length) return null;
+  // In a container the reading has to be proven (see above).
+  const proving = containers.length > 0;
+  if (proving && exact && indent0 > 0 && />[ \t]*\t/.test(prefix + lead0)) return null;
   const out: TableSourceLine[] = [{ prefix: prefix + lead0, text: rest.slice(lead0.length) }];
+  // How the line below the last row ends the table: "end" (as Markdown
+  // ends it), "row" (it goes on in the table) or "unproven".
+  const below = (line: string): "end" | "row" | "unproven" => {
+    if (line.trim() === "") return "end";
+    const got = take(line, containers.length);
+    if (!got) return "end";
+    const lead = leadOf(got.rest);
+    const text = got.rest.slice(lead.length);
+    if (text === "") return "end";
+    if (proving && text.startsWith("<")) return "unproven";
+    if (indentOf(got, lead) - base >= 4) return proving && nestedFootnote ? "unproven" : "end";
+    if (endsTable(text)) return "end";
+    return "row";
+  };
+  let ended = false;
   for (let i = 1; i < lines.length; i++) {
-    const got = take(lines[i], containers.length);
-    const lead = got ? leadOf(got.rest) : "";
-    const text = got ? got.rest.slice(lead.length) : "";
     // A lazy line, a line indented four or more (code), or one that starts another block ends the table.
-    if (!got || text === "" || indentOf(got, lead) - base >= 4 || endsTable(text)) {
+    const how = below(lines[i]);
+    if (how === "unproven") return null;
+    if (how === "end") {
       if (i === 1) return null;
+      ended = true;
       break;
     }
-    out.push({ prefix: got.taken + lead, text });
+    const got = take(lines[i], containers.length)!;
+    const lead = leadOf(got.rest);
+    out.push({ prefix: got.taken + lead, text: got.rest.slice(lead.length) });
   }
+  if (proving && !ended && after != null && below(after) !== "end") return null;
+  if (proving && out.some((l) => l.text.startsWith("<"))) return null;
   const delimCells = splitCells(out[1].text);
   if (delimCells.length === 0 || !delimCells.every((c) => DELIM_CELL.test(c))) return null;
   if (splitCells(out[0].text).length !== delimCells.length) return null;
@@ -207,8 +251,8 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[])
  * its first line) into a model, or null if Markdown reads no table there.
  * What belongs to the table's containers is not read (`tableSourceLines`).
  */
-export function parseMarkdownTable(src: string, outer?: readonly TableContainer[]): TableModel | null {
-  const lines = tableSourceLines(src, outer);
+export function parseMarkdownTable(src: string, outer?: readonly TableContainer[], after?: string | null): TableModel | null {
+  const lines = tableSourceLines(src, outer, after);
   if (!lines) return null;
   const delimCells = splitCells(lines[1].text);
   const headers = splitCells(lines[0].text);
@@ -258,9 +302,9 @@ const sameCells = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length
  *
  * Every writer of a whole table uses this.
  */
-export function serializeTableInPlace(old: string, m: TableModel, outer?: readonly TableContainer[]): string {
+export function serializeTableInPlace(old: string, m: TableModel, outer?: readonly TableContainer[], after?: string | null): string {
   const fresh = serializeTable(m).split("\n");
-  const was = tableSourceLines(old, outer);
+  const was = tableSourceLines(old, outer, after);
   const oldLines = old.split("\n").map((l) => l.replace(/\r$/, "")).filter((l) => l.trim() !== "");
   if (!was) {
     const lead = (line: string | undefined) => (line ?? "").match(/^[ \t]*/)![0];

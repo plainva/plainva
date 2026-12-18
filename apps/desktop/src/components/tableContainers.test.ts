@@ -87,13 +87,11 @@ const FORMS: [string, string][] = [
   ["callout, a footnote below ends it", "Text[^1]\n\n> [!note]\n> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> [^1]: see a | b\n"],
   ["list item, a footnote below ends it", "Text[^1]\n\n- x\n\n  | a | b |\n  | --- | --- |\n  | 1 | 2 |\n  [^1]: see a | b\n"],
   ["quote, a thematic break below ends it", "> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> ***\n"],
-  ["quote, an HTML block below ends it", "> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> <div> | a\n"],
   ["list in quote, lazy row ends it", "> - x\n>\n>   | a | b |\n>   | --- | --- |\n>   | 1 | 2 |\n> | 3 | 4 |\n"],
   ["list in quote, a row indented four ends it", "> - x\n>\n>   | a | b |\n>   | --- | --- |\n>   | 1 | 2 |\n>       | 3 | 4 |\n"],
   ["list in quote, a row indented two goes on", "> - x\n>\n>   | a | b |\n>   | --- | --- |\n>   | 1 | 2 |\n>     | 3 | 4 |\n"],
   ["list item, a tab after the marker", "-\tx\n\n\t| a | b |\n\t| --- | --- |\n\t| 1 | 2 |\n"],
   ["numbered item, a tab after the marker", "1.\tx\n\n\t| a | b |\n\t| --- | --- |\n\t| 1 | 2 |\n"],
-  ["quote, a tab after the >", ">\t| a | b |\n>\t| --- | --- |\n>\t| 1 | 2 |\n"],
   ["footnote, a second footnote on its label line", "Text[^1] [^2]\n\n[^1]: [^2]: a | b\n    --- | ---\n    1 | 2\n"],
   ["quote, a tab after the > and its space goes on", "> | a | b |\n> | --- | --- |\n> \t| 1 | 2 |\n"],
 ];
@@ -140,6 +138,31 @@ describe("a write keeps what belongs to the container before every line, byte fo
       });
     }
   }
+});
+
+describe("a table in a container whose end the editor cannot prove is not drawn (review of 18.12., round 2)", () => {
+  const NOT_DRAWN: [string, string][] = [
+    // G2: which HTML blocks end a table the editor and micromark do not read from one list.
+    ["quote, an HTML block below", "> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> <div> | a\n"],
+    // G3: a tab after the `>` may put the table into a list item of the quote.
+    ["quote, a tab after the >", ">\t| a | b |\n>\t| --- | --- |\n>\t| 1 | 2 |\n"],
+  ];
+  for (const [name, doc] of NOT_DRAWN) {
+    it(name, () => {
+      expect(markdownTables(doc)).toHaveLength(1);
+      expect(editorTables(doc)).toEqual([]);
+    });
+  }
+  it("quote, a line without a pipe below (G1): no table, or Markdown's with that line as its row", () => {
+    for (const below of ["> foo\n", "> foo\n\nEnde\n", "> foo\n> | 3 | 4 |\n"]) {
+      const doc = `> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n${below}`;
+      const ed = editorTables(doc).map((t) => rowsOf(t.model));
+      // Markdown leaves a short row short; the model fills it to the table's width.
+      const pad = (t: string[][]) => t.map((r) => [...r, ...Array(Math.max(0, t[0].length - r.length)).fill("")]);
+      if (ed.length) expect(ed).toEqual(markdownTables(doc).map(pad));
+      else expect(markdownTables(doc)).toHaveLength(1);
+    }
+  });
 });
 
 describe("named limit: a footnote the editor does not know", () => {

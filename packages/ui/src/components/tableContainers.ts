@@ -69,6 +69,12 @@ export function tableContainersAt(state: EditorState, from: number): TableContai
   return out;
 }
 
+/** The text of the line below the one `at` stands on, or null at the end of the note. */
+export function lineBelow(state: EditorState, at: number): string | null {
+  const line = state.doc.lineAt(at);
+  return line.number < state.doc.lines ? state.doc.line(line.number + 1).text : null;
+}
+
 /**
  * The one reading of a table's source range [from, to] that the widget, both
  * table menus and every writer share: its model, read without what belongs
@@ -77,5 +83,6 @@ export function tableContainersAt(state: EditorState, from: number): TableContai
 export function tableInRange(state: EditorState, from: number, to: number): { model: TableModel | null; write: (next: TableModel) => string } {
   const outer = tableContainersAt(state, from);
   const src = state.sliceDoc(from, to);
-  return { model: parseMarkdownTable(src, outer), write: (next) => serializeTableInPlace(src, next, outer) };
+  const after = lineBelow(state, to);
+  return { model: parseMarkdownTable(src, outer, after), write: (next) => serializeTableInPlace(src, next, outer, after) };
 }

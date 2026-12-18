@@ -28,11 +28,9 @@ import CASES from "./fixtures/table-in-container-review-1.json";
  * read). The editor draws the table as Markdown reads it, and the write leaves
  * the same table in the same containers with exactly the change: outside the
  * table's Markdown lines not a byte differs, and every row keeps what stands
- * before it. Where Markdown and the editor still read a table differently, it
- * is one named class only (`zeile-ohne-pipe`: a line without a pipe directly
- * below the table is a row to Markdown and text to the editor, the same on
- * `main`), and then the write must still leave the note's other lines as they
- * were.
+ * before it. Where the editor cannot prove that a table in a container ends
+ * where Markdown ends it (round 2, G1: a line without a pipe directly below
+ * it is one more row to Markdown), it draws no table and writes nothing.
  */
 type Case = { from: string; op: string; line: number; doc: string };
 type Pos = { start: { offset: number }; end: { offset: number } };
@@ -95,55 +93,140 @@ function opOf(name: string): (m: TableModel) => TableModel {
   }
 }
 
+type Read = { state: EditorState; doc: string; starts: number[]; tree: MdNode; target: MdNode | undefined; range: { from: number; to: number } | null; model: TableModel | null; write?: (m: TableModel) => string };
+function readAt(docText: string, line: number): Read {
+  const state = EditorState.create({ doc: docText, extensions: [lang] });
+  ensureSyntaxTree(state, state.doc.length, 10_000);
+  const doc = state.doc.toString();
+  const starts = lineStarts(doc);
+  const tree = md(doc);
+  const target = tablesOf(tree).find((t) => lineOf(starts, t.position!.start.offset) === line);
+  const range = tableStartingAt(state, starts[line]);
+  const read = range ? tableInRange(state, range.from, range.to) : null;
+  return { state, doc, starts, tree, target, range, model: read?.model ?? null, write: read?.write };
+}
+const raw = (m: TableModel) => JSON.stringify({ h: m.headers.map((x) => x.trim()), a: m.aligns, r: m.rows.map((r) => r.map((x) => x.trim())) });
+
+/**
+ * The editor's table at `line`, if it draws one, is Markdown's, and `op`
+ * written through it changes exactly that table: the same table in the same
+ * containers with exactly the change, the note around it as it was.
+ */
+function writesRight(r: Read, line: number, opName: string) {
+  const { doc, starts, tree, target, range } = r;
+  const model = r.model!;
+  // A callout's title: micromark (no callouts) reads `> [!note]` as the
+  // table's head; Obsidian reads the table below it. Not a finding of the
+  // review (6 cases); the editor's reading is Obsidian's.
+  const underTitle = line > 0 && /^[ \t>-]*>[ \t]*\[!/.test(doc.slice(starts[line - 1], starts[line]));
+  const readFromTitle = (t: MdNode[], st: number[]) => t.some((x) => lineOf(st, x.position!.start.offset) === line - 1);
+  if (underTitle && !target) {
+    expect(readFromTitle(tablesOf(tree), starts), "micromark reads the callout's title as the head").toBe(true);
+    return;
+  }
+  expect(target, "Markdown reads a table here").toBeDefined();
+  const ref = mdModel(doc, target!);
+  const endLine = lineOf(starts, target!.position!.end.offset);
+  expect(raw(model), "the editor reads the table as Markdown does").toBe(raw(ref));
+  const op = opOf(opName);
+  const written = doc.slice(0, range!.from) + r.write!(op(model)) + doc.slice(range!.to);
+  expect(written.startsWith(doc.slice(0, starts[line])), "the lines above").toBe(true);
+  expect(written.endsWith(doc.slice(range!.to)), "the lines below").toBe(true);
+  const wtree = md(written);
+  const wstarts = lineStarts(written);
+  const now = tablesOf(wtree).find((t) => lineOf(wstarts, t.position!.start.offset) === line);
+  if (underTitle && !now) {
+    expect(readFromTitle(tablesOf(wtree), wstarts), "micromark reads the callout's title as the head").toBe(true);
+    return;
+  }
+  expect(now, "Markdown reads the table after the write").toBeDefined();
+  expect(raw(mdModel(written, now!)), "with exactly the change").toBe(raw(op(ref)));
+  expect(sig(wtree, { table: now!, repl: "TABLE" }), "the note around it").toBe(sig(tree, { table: target!, repl: "TABLE" }));
+  const after = endLine + 1 < starts.length ? doc.slice(starts[endLine + 1] - 1) : "";
+  expect(written.endsWith(after), "after the table's Markdown lines").toBe(true);
+}
+
 describe("the notes the review of 18.12. kept (tabelle-im-container, round 1)", () => {
   for (const c of CASES as Case[]) {
     it(`${c.from}: ${c.op}`, () => {
-      const state = EditorState.create({ doc: c.doc, extensions: [lang] });
-      ensureSyntaxTree(state, state.doc.length, 10_000);
-      const doc = state.doc.toString();
-      const starts = lineStarts(doc);
-      const tree = md(doc);
-      const target = tablesOf(tree).find((t) => lineOf(starts, t.position!.start.offset) === c.line);
-      const range = tableStartingAt(state, starts[c.line]);
-      const read = range ? tableInRange(state, range.from, range.to) : null;
-      // A callout's title: micromark (no callouts) reads `> [!note]` as the
-      // table's head; Obsidian reads the table below it. Not a finding of the
-      // review (6 cases); the editor's reading is Obsidian's.
-      const underTitle = c.line > 0 && /^[ \t>-]*>[ \t]*\[!/.test(doc.slice(starts[c.line - 1], starts[c.line]));
-      const readFromTitle = (t: MdNode[], st: number[]) => t.some((x) => lineOf(st, x.position!.start.offset) === c.line - 1);
-      if (underTitle && !target) {
-        expect(readFromTitle(tablesOf(tree), starts), "micromark reads the callout's title as the head").toBe(true);
+      const r = readAt(c.doc, c.line);
+      if (!r.model && r.target) {
+        // The editor draws no table only where it cannot prove that the table
+        // ends where Markdown ends it (round 2): a row without a pipe (G1), a
+        // line starting with `<` in it or directly below it (G2), a tab after
+        // a `>` before its first row (G3).
+        const lines = r.doc.slice(r.starts[c.line], r.target.position!.end.offset).split("\n");
+        const endLine = lineOf(r.starts, r.target.position!.end.offset);
+        const below = endLine + 1 < r.starts.length ? r.doc.slice(r.starts[endLine + 1]).split("\n")[0] : "";
+        const bare = (l: string) => l.replace(/^[ \t>]*/, "");
+        const why = lines.some((l) => !l.includes("|")) ? "G1"
+          : [...lines, below].some((l) => bare(l).startsWith("<")) ? "G2"
+          : /^[ \t]*(?:>[ \t]*)*>[ \t]*\t/.test(lines[0]) ? "G3" : "";
+        expect(why, "no table drawn only for a named reason").not.toBe("");
         return;
       }
-      // Markdown has the table: the editor draws it (F1).
-      expect(target, "Markdown reads a table here").toBeDefined();
-      expect(read?.model, "the editor draws it").toBeTruthy();
-      const ref = mdModel(doc, target!);
-      const model = read!.model!;
-      const endLine = lineOf(starts, target!.position!.end.offset);
-      const rowsWithoutPipe = doc.slice(starts[c.line], target!.position!.end.offset).split("\n").filter((l) => !l.includes("|")).length;
-      const named = rowsWithoutPipe > 0; // zeile-ohne-pipe, the same on main
-      const raw = (m: TableModel) => JSON.stringify({ h: m.headers.map((x) => x.trim()), a: m.aligns, r: m.rows.map((r) => r.map((x) => x.trim())) });
-      if (!named) expect(raw(model), "the editor reads the table as Markdown does").toBe(raw(ref));
-      const op = opOf(c.op);
-      const written = doc.slice(0, range!.from) + read!.write(op(model)) + doc.slice(range!.to);
-      // Before the table not a byte differs, and after the lines the editor counts to it neither.
-      expect(written.startsWith(doc.slice(0, starts[c.line])), "the lines above").toBe(true);
-      expect(written.endsWith(doc.slice(range!.to)), "the lines below").toBe(true);
-      if (named) return;
-      // The same table in the same containers with exactly this change, and the note around it as it was.
-      const wtree = md(written);
-      const wstarts = lineStarts(written);
-      const now = tablesOf(wtree).find((t) => lineOf(wstarts, t.position!.start.offset) === c.line);
-      if (underTitle && !now) {
-        expect(readFromTitle(tablesOf(wtree), wstarts), "micromark reads the callout's title as the head").toBe(true);
-        return;
-      }
-      expect(now, "Markdown reads the table after the write").toBeDefined();
-      expect(raw(mdModel(written, now!)), "with exactly the change").toBe(raw(op(ref)));
-      expect(sig(wtree, { table: now!, repl: "TABLE" }), "the note around it").toBe(sig(tree, { table: target!, repl: "TABLE" }));
-      const after = endLine + 1 < starts.length ? doc.slice(starts[endLine + 1] - 1) : "";
-      expect(written.endsWith(after), "after the table's Markdown lines").toBe(true);
+      // Markdown has the table: the editor draws it (F1), unless it is a callout's title.
+      if (r.target) expect(r.model, "the editor draws it").toBeTruthy();
+      if (!r.model) expect(r.target, "no table to Markdown either").toBeUndefined();
+      writesRight(r, c.line, c.op);
+    });
+  }
+});
+
+const OPS = ["insertColumn(1)", "deleteColumn(0)", "insertRow(2)", "setCell(body,0,0,\"Z\")", "setCell(head,1,\"Q\")", "align(0,right)"];
+
+/**
+ * The review of 18.12., round 2: where a table in a container ends for
+ * Markdown and where the editor would end it differ, so the editor draws no
+ * table there (G1 to G4); beside each, the same table where they agree is
+ * drawn and written right.
+ */
+describe("a table in a container is drawn only where it ends as Markdown ends it (round 2)", () => {
+  const T = (c: string) => [`${c}| a | b |`, `${c}| - | - |`, `${c}| 1 | 2 |`];
+  const NOT_DRAWN: [string, string, number][] = [
+    // G1: a line without a pipe below the table is one more row to Markdown.
+    ...["foo", "foo bar", "#x", "-x", "+++", "``", "**", "___x", "####### x", "1234567890. x", "[a]: /u", "[^]: x", "[^a b]: x", "<span>x</span>", "[!note] T"].flatMap((f): [string, string, number][] => [
+      [`G1 quote ${f}`, ["Intro", "", ...T("> "), `> ${f}`, "", "Ende"].join("\n"), 2],
+      [`G1 callout ${f}`, ["Intro", "", "> [!note] T", ...T("> "), `> ${f}`, "", "Ende"].join("\n"), 3],
+      [`G1 list in quote ${f}`, ["Intro", "", "> - x", ">", ...T(">   "), `>   ${f}`, "", "Ende"].join("\n"), 4],
+      [`G1 quote in list ${f}`, ["Intro", "", "- x", "", ...T("  > "), `  > ${f}`, "", "Ende"].join("\n"), 4],
+    ]),
+    ["G1 footnote in quote", ["Text[^1]", "", "> [^1]: a | b", ">     --- | ---", ">     1 | 2", ">     foo", "", "Ende"].join("\n"), 2],
+    // G2: which HTML blocks end a table is not one list for the editor and micromark.
+    ["G2 search", ["Intro", "", ...T("> "), "> <search> | x", "", "Ende"].join("\n"), 2],
+    ["G2 source", ["Intro", "", ...T("> "), "> <source> | x", "", "Ende"].join("\n"), 2],
+    ["G2 declaration", ["Intro", "", ...T("> "), "> <!x", "", "Ende"].join("\n"), 2],
+    ["G2 div", ["Intro", "", ...T("> "), "> <div>", "", "Ende"].join("\n"), 2],
+    // G3: a tab after `>` in a quote that holds a list item.
+    ["G3 T1", ["Intro", "", "> -\tx", ">", ">\t| a | b |", "> | - | - |", "> | 0 | 1 |", "", "Ende"].join("\n"), 4],
+    ["G3 T2", ["Intro", "", "> - x", ">", ">\t| a | b |", ">   | - | - |", ">     | 0 | 1 |", ">   - y", "", "Ende"].join("\n"), 4],
+    // G4 (b): a footnote opened on another's label line, rows indented eight below.
+    ["G4 b", ["Text[^1]", "", "[^1]: [^2]: a | b", "    --- | ---", "    1 | 2", "        3 | 4", "", "Ende"].join("\n"), 2],
+    ["G4 b all eight", ["Text[^1]", "", "[^1]: [^2]: a | b", "    --- | ---", "        1 | 2", "        3 | 4", "", "Ende"].join("\n"), 2],
+    // G4 (a), a named limit: every row indented eight.
+    ["G4 a", ["Text[^1]", "", "[^1]: [^2]: a | b", "        --- | ---", "        1 | 2", "", "Ende"].join("\n"), 2],
+  ];
+  for (const [name, doc, line] of NOT_DRAWN) {
+    it(`${name}: no table drawn`, () => {
+      const r = readAt(doc, line);
+      expect(r.model, "no table drawn, nothing written").toBeNull();
+    });
+  }
+  const DRAWN: [string, string, number][] = [
+    ["quote, blank line below", ["Intro", "", ...T("> "), ">", "> foo", "", "Ende"].join("\n"), 2],
+    ["quote, end of note", ["Intro", "", ...T("> ")].join("\n"), 2],
+    ["quote, a heading below", ["Intro", "", ...T("> "), "> # h", "", "Ende"].join("\n"), 2],
+    ["quote, a lazy line below", ["Intro", "", ...T("> "), "foo", "", "Ende"].join("\n"), 2],
+    ["callout, a list item below", ["Intro", "", "> [!note] T", ...T("> "), "> - x", "", "Ende"].join("\n"), 3],
+    ["list in quote, a footnote below", ["Intro", "", "> - x", ">", ...T(">   "), ">   [^1]: y", "", "Ende"].join("\n"), 4],
+    ["G3 with spaces", ["Intro", "", "> - x", ">", "> | a | b |", "> | - | - |", "> | 0 | 1 |", "", "Ende"].join("\n"), 4],
+    ["G4 rows at four", ["Text[^1]", "", "[^1]: [^2]: a | b", "    --- | ---", "    1 | 2", "", "Ende"].join("\n"), 2],
+  ];
+  for (const [name, doc, line] of DRAWN) for (const op of OPS) {
+    it(`${name}: drawn, ${op} written right`, () => {
+      const r = readAt(doc, line);
+      expect(r.model, "the editor draws it").toBeTruthy();
+      writesRight(r, line, op);
     });
   }
 });

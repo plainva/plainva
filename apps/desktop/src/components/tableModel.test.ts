@@ -322,6 +322,11 @@ describe("a table ends where Markdown ends it (review of 18.12., tabelle-im-cont
     "-x | a", "-\tx", "1234567890. x | a", "| 3 |", "a | b", "=== | a", "===", "$$", "[!note] | a",
     "    | 3 |", "\t| 3 |", "  \t| 3 |",
   ];
+  // In a container a table is read only where its end is proven (round 2,
+  // G1 to G3): a line below starting with `<`, and a first row indented by a
+  // tab after its `>` (`>\t`), make no table. Every other line is read as
+  // Markdown reads it.
+  const refused = (pre: string, line: string) => pre !== "" && (pre === ">\t" || line.trimStart().startsWith("<"));
   for (const pre of ["", "> ", ">", "> > ", ">\t"]) {
     it(`below a table ${pre ? `in a quote marked ${JSON.stringify(pre)}` : "outside a container"}`, () => {
       const differ: string[] = [];
@@ -329,11 +334,34 @@ describe("a table ends where Markdown ends it (review of 18.12., tabelle-im-cont
         const src = [`${pre}| a | b |`, `${pre}| - | - |`, `${pre}| 1 | 2 |`, `${pre}${line}`].join("\n");
         const ours = tableSourceLines(src, [])?.length ?? 0;
         const md = markdownRows(`${src}\n`) + 1;
-        if (ours !== md) differ.push(`${JSON.stringify(line)}: Markdown ${md} lines, the table ${ours}`);
+        const want = refused(pre, line) ? 0 : md;
+        if (ours !== want) differ.push(`${JSON.stringify(line)}: Markdown ${md} lines, the table ${ours}`);
+      }
+      expect(differ).toEqual([]);
+    });
+    it(`the line below a table ${pre ? `in a quote marked ${JSON.stringify(pre)}` : "outside a container"}, outside the editor's range: a row to Markdown makes no table in a container (G1)`, () => {
+      const differ: string[] = [];
+      for (const line of [...BELOW, "foo", "foo bar", "#x", "+++", "``", "**", "___x", "####### x", "[^]: x", "[!note] T", "<search> | x", "<source> | x", "<!x"]) {
+        const rows = [`${pre}| a | b |`, `${pre}| - | - |`, `${pre}| 1 | 2 |`];
+        const below = `${pre}${line}`;
+        const ours = tableSourceLines(rows.join("\n"), [], below)?.length ?? 0;
+        const md = markdownRows(`${rows.join("\n")}\n${below}\n`) + 1;
+        // Outside a container the line below is not asked about (as on main).
+        const want = pre === "" ? 3 : refused(pre, line) || md !== 3 ? 0 : 3;
+        if (ours !== want) differ.push(`${JSON.stringify(line)}: Markdown ${md} lines, the table ${ours}`);
       }
       expect(differ).toEqual([]);
     });
   }
+
+  it("a row on two columns below a footnote's table is no row: Markdown asks four (mutant M14)", () => {
+    for (const ind of ["  ", "   "]) {
+      const src = ["[^1]: a | b", "    --- | ---", `${ind}1 | 2`].join("\n");
+      expect(markdownRows(`Text[^1]\n\n${src}\n`)).toBe(1);
+      expect(tableSourceLines(src)?.length).toBe(2);
+      expect(tableSourceLines(["[^1]: a | b", "    --- | ---", "    1 | 2", `${ind}3 | 4`].join("\n"))?.length).toBe(3);
+    }
+  });
 
   it("a footnote below a table is never written into it, by any write of the cell field or the menus", () => {
     for (const pre of ["", "> ", "  "]) {
