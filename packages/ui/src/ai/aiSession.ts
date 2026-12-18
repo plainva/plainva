@@ -8418,11 +8418,9 @@ export class AiSession {
           const effect = !event.outcome.isError ? directOutcomeOf(event.outcome.content) : null;
           this.set({ live: { ...live, tools: live.tools.map((t) => (t.id === event.call.id ? { ...t, state, ...(effect ? { effect } : {}) } : t)) } });
         } else if (event.type === "turn") {
-          // Today each such name is the one the call is stored under: the only call shown under another name is a
-          // read of several notes that reads the first one only, and no run of the session offers read_notes at a
-          // stated window without answering there (`offered` in `runMessage` leaves it out). A run that does offer it
-          // there brings a test of a waiting step's name through the session, as `firstOnlyLiveStored` holds it at
-          // the orchestrator (review ki-gespraech-p1-nachzug-5).
+          // The one call shown under another name than it is stored under is a read of several notes that reads the
+          // first one only: "Send again" of a door's or a routine's turn whose conversation carries read_notes, at a
+          // window stated since (review ki-gespraech-p1-nachzug-5, F3; held through the session in aiRetryPlaces).
           const named = event.shown?.map((call) => ({ id: call.id, name: calledToolName(call) }));
           this.set({ active: this.state.active?.id === record.id ? this.withUserChoices(record, this.running.get(record.id)) : this.state.active, live: { ...live, text: "", steps: live.steps + 1, ...(named ? { named } : {}) } });
         }

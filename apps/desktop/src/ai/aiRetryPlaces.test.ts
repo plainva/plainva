@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { DEFAULT_RUN_LIMITS, readConversationRecord } from "@plainva/core/ai";
 import { answeringOf, THREAD_REPLY_LIMITS, transcriptOf, turnCards, turnMayGoAgain } from "@plainva/ui/ai";
 import { CLOUD, mcpSession, turn } from "./mcpSessionHarness";
 import { memorySession, memoryVault } from "./memorySessionHarness";
@@ -135,6 +136,25 @@ describe("the name of a step, while its run goes and once it is stored (review k
     watch.stop();
     expect(watch.names.get("rn")).toEqual(new Set(["read_notes"]));
     expect((await storedNames(s)).get("rn")).toBe("read_notes:done");
+  });
+
+  it("is the read of one note from the turn that calls it, live and stored, in a door's turn sent again at a window stated since (nachzug-5, F3)", async () => {
+    expect.hasAssertions();
+    // A thread reply made where no window was stated carries read_notes; the model's window is stated before "Send
+    // again", which runs as the door went: it does not answer at the window, so read_notes reads the first note only.
+    const failed = [{ type: "failed" as const, code: "network", message: "offline" }];
+    const { s, fake } = await memorySession([failed, readBoth, turn({ text: "A says alpha." })], memoryVault(NOTES), CLOUD);
+    expect((await s.replyInThread({ path: "A.md", rootCommentId: "n1", quote: null, thread: [], question: "What do A and B say?" })).kind).toBe("refused");
+    const inner = s as unknown as { set: (patch: unknown) => void };
+    const settings = s.getState().settings;
+    inner.set({ settings: { ...settings, profiles: { ...settings.profiles, balanced: windowed } } });
+    const watch = drawn(s);
+    expect(await s.retryLast()).toEqual(expect.objectContaining({ kind: "answered" }));
+    watch.stop();
+    expect(JSON.stringify(fake.sent[1]!.body)).toContain('"read_notes"');
+    // Named as it runs from the moment its turn stands, while it waits for its start too: never "several notes".
+    expect(watch.names.get("rn")).toEqual(new Set(["read_note"]));
+    expect((await storedNames(s)).get("rn")).toBe("read_note:done");
   });
 });
 
@@ -272,5 +292,33 @@ describe("\"Send again\" of a turn a door started (review ki-gespraech-p1-nachzu
       expect(run).not.toHaveProperty("origin");
       expect(run).not.toHaveProperty("limits");
     }
+  });
+});
+
+describe("the limits a record keeps for \"Send again\" (review ki-gespraech-p1-nachzug-5, F2 and F5)", () => {
+  /** A run's limits as a record on the device holds them, read back as the session reads every record. */
+  const readBack = async (limits: unknown) => {
+    const { s } = await memorySession([[{ type: "failed", code: "network", message: "offline" }]], memoryVault({}), CLOUD);
+    await s.send("Q");
+    const raw = JSON.parse(JSON.stringify(s.getState().active)) as { runs: Record<string, unknown>[] };
+    raw.runs[0]!.limits = limits;
+    return readConversationRecord(raw)?.runs[0]?.limits ?? null;
+  };
+
+  it("are kept to the default ones at most: no turn sent again runs with more than the conversation with the user", async () => {
+    expect.hasAssertions();
+    expect(await readBack({ maxSteps: 1_000_000, maxToolCalls: 1_000_000, maxOutputTokens: 1_000_000_000 })).toEqual(DEFAULT_RUN_LIMITS);
+    expect(await readBack({ maxSteps: 6, maxToolCalls: 1_000, maxOutputTokens: 4_000 })).toEqual({ maxSteps: 6, maxToolCalls: DEFAULT_RUN_LIMITS.maxToolCalls, maxOutputTokens: 4_000 });
+    expect(await readBack(THREAD_REPLY_LIMITS)).toEqual(THREAD_REPLY_LIMITS);
+  });
+
+  it("are read whole or not at all, from one step, no tool call and one token of output up", async () => {
+    expect.hasAssertions();
+    expect(await readBack({ maxSteps: 1, maxToolCalls: 0, maxOutputTokens: 1 })).toEqual({ maxSteps: 1, maxToolCalls: 0, maxOutputTokens: 1 });
+    expect(await readBack({ maxSteps: 0, maxToolCalls: 0, maxOutputTokens: 1 })).toBeNull();
+    expect(await readBack({ maxSteps: 1, maxToolCalls: -1, maxOutputTokens: 1 })).toBeNull();
+    expect(await readBack({ maxSteps: 1, maxToolCalls: 0, maxOutputTokens: 0 })).toBeNull();
+    expect(await readBack({ maxSteps: 6 })).toBeNull();
+    expect(await readBack({ maxSteps: 6.5, maxToolCalls: 8, maxOutputTokens: 4_000 })).toBeNull();
   });
 });

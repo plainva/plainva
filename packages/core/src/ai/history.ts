@@ -1,6 +1,6 @@
 import type { Conversation } from "./conversation.js";
 import type { EgressManifest } from "./context/manifest.js";
-import type { RunLimits } from "./orchestrator.js";
+import { DEFAULT_RUN_LIMITS, type RunLimits } from "./orchestrator.js";
 import { estimateTokensOfChars, type PackageRef } from "./context/package.js";
 import { isSensitiveKind, type SensitiveKind } from "./context/sensitiveHints.js";
 import { AI_POLICY_DIMENSIONS, type AiPolicyDimension } from "./policy.js";
@@ -59,20 +59,29 @@ export interface RunReading {
   outputTokens: number;
 }
 
-/** What one run sent and cost — the line under its answer, and the audit's source. */
 /** Who started a run apart from the conversation with the user (`RunMeta.origin`). */
 export type RunOrigin = "door" | "detached" | "routine";
 
 const RUN_ORIGINS: readonly RunOrigin[] = ["door", "detached", "routine"];
 
-/** Limits read back whole, or not at all: a run sent again within half of them would run within none it had. */
+/**
+ * Limits read back whole, or not at all: a run sent again within half of them would run within none it had. Each is
+ * kept to the default one at most (review ki-gespraech-p1-nachzug-5, F2): no turn sent again runs with more than the
+ * conversation with the user, whatever a record on the device says.
+ */
 function readRunLimits(raw: unknown): RunLimits | null {
   if (!raw || typeof raw !== "object") return null;
   const l = raw as Partial<RunLimits>;
   const whole = (v: unknown, least: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= least;
-  return whole(l.maxSteps, 1) && whole(l.maxToolCalls, 0) && whole(l.maxOutputTokens, 1) ? { maxSteps: l.maxSteps, maxToolCalls: l.maxToolCalls, maxOutputTokens: l.maxOutputTokens } : null;
+  if (!whole(l.maxSteps, 1) || !whole(l.maxToolCalls, 0) || !whole(l.maxOutputTokens, 1)) return null;
+  return {
+    maxSteps: Math.min(l.maxSteps, DEFAULT_RUN_LIMITS.maxSteps),
+    maxToolCalls: Math.min(l.maxToolCalls, DEFAULT_RUN_LIMITS.maxToolCalls),
+    maxOutputTokens: Math.min(l.maxOutputTokens, DEFAULT_RUN_LIMITS.maxOutputTokens),
+  };
 }
 
+/** What one run sent and cost — the line under its answer, and the audit's source. */
 export interface RunMeta {
   /** Index of the user turn that started the run. */
   userTurn: number;
