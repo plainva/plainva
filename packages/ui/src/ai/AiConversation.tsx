@@ -403,9 +403,13 @@ export function AiConversation(props: AiConversationProps) {
   // empty, and what the new run writes stands under the new run's card from its first step (review
   // ki-gespraech-p1-nachzug-3, F1).
   const underWay = state?.live && !state.live.stored && state.live.conversationId === active?.id ? (state.live.userTurn ?? null) : null;
-  // The turn of a run under way that reads one note at a time: only its steps are named so (review nachzug-3, P3).
-  const oneAtATime = state?.live?.oneAtATime && state.live.conversationId === active?.id ? (state.live.userTurn ?? null) : null;
-  const items = useMemo(() => (active ? transcriptOf(active, { ...(underWay === null ? {} : { underWay }), ...(oneAtATime === null ? {} : { oneAtATime }) }) : []), [active, underWay, oneAtATime]);
+  // The calls of the run under way as it will start them and as it started them: a step that has not answered is named
+  // as its run names it (review ki-gespraech-p1-nachzug-4, b).
+  const ownLive = state?.live && state.live.conversationId === active?.id ? state.live : null;
+  const named = ownLive?.named;
+  const tools = ownLive?.tools;
+  const started = useMemo(() => (tools ? [...(named ?? []), ...tools] : null), [named, tools]);
+  const items = useMemo(() => (active ? transcriptOf(active, { ...(underWay === null ? {} : { underWay }), ...(started ? { started } : {}) }) : []), [active, underWay, started]);
   // The transcript as cards: each message of the user's, each run's answer (plan KI-Gespräch, package 1).
   // Each card that says the same as at the last drawing stays the object it was, and is not drawn again (H1).
   const freshCards = useMemo(() => turnCards(items), [items]);

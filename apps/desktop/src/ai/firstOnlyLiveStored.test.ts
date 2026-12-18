@@ -37,11 +37,13 @@ describe("a read of several notes that read the first one only", () => {
 
     let shown: Conversation = conversation;
     let live: Live[] = [];
+    let named: { id: string; name: string }[] = [];
     const names = new Map<string, Set<string>>();
     const look = () => {
       const record = { id: "c", conversation: shown, runs: [] } as unknown as ConversationRecord;
-      // As the view reads it while the run is under way: the run of turn 0 reads one note at a time (`LiveRun.oneAtATime`).
-      const stored = transcriptOf(record, { oneAtATime: 0 }).flatMap((item) => (item.kind === "steps" ? item.steps : []));
+      // As the view reads it while the run is under way: with the calls as the run will start them and started them
+      // (`LiveRun.named`, `LiveRun.tools`).
+      const stored = transcriptOf(record, { started: [...named, ...live] }).flatMap((item) => (item.kind === "steps" ? item.steps : []));
       const settled = new Set(stored.filter((step) => step.state !== "open").map((step) => step.id));
       const drawn = [
         ...stored.filter((step) => step.state !== "open" || !live.some((tool) => tool.id === step.id)).map((step) => [step.id, step.name] as const),
@@ -64,8 +66,10 @@ describe("a read of several notes that read the first one only", () => {
       now: () => at,
       newRequestId: () => "r",
       onEvent(event) {
-        if (event.type === "turn") shown = event.conversation;
-        else if (event.type === "tool_start") live = [...live, { id: event.call.id, name: calledToolName(event.call), state: "running" }];
+        if (event.type === "turn") {
+          shown = event.conversation;
+          if (event.shown) named = event.shown.map((call) => ({ id: call.id, name: calledToolName(call) }));
+        } else if (event.type === "tool_start") live = [...live, { id: event.call.id, name: calledToolName(event.call), state: "running" }];
         else if (event.type === "tool_done") live = live.map((tool) => (tool.id === event.call.id ? { ...tool, state: event.outcome.isError ? "failed" : "done" } : tool));
         else return;
         look();

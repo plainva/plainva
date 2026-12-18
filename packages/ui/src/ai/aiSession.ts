@@ -290,6 +290,7 @@ import {
   type ImagePart,
   type ProviderInfo,
   type RunMeta,
+  type RunOrigin,
   type RunStop,
   type ScopeGrowth,
   type SituationInput,
@@ -1034,11 +1035,10 @@ export interface LiveRun {
    */
   stored?: true;
   /**
-   * The run reads one note at a time (a stated window, and no answer there: a door, a thread reply, a routine): a read
-   * of several notes reads the first one only, and is shown as the read of one note before its answer says so (review
-   * ki-gespraech-p1-nachzug-3, F5).
+   * The calls of the run's last turn as the run will start them (the turn's `shown`), before it starts them: a step
+   * that waits for its turn is named as it will run, as one that runs is by `tools` (review ki-gespraech-p1-nachzug-4, b).
    */
-  oneAtATime?: true;
+  named?: { id: string; name: string }[];
 }
 
 export type AiDress = "window" | "tab" | "dock" | "sheet" | "screen";
@@ -1615,23 +1615,22 @@ export function neverGiven(turns: Conversation["turns"]): string[] {
 
 /**
  * Which run answers at a stated window from what fits (`RunInput.answerAtWindow`, strand ai-window-answer) and reads
- * several notes at once there: the conversation with the user, which answers at its limit too. A door, a thread
- * reply, a routine and a regression run end at a limit as they always did — their callers read it as the end it is —
- * and read one note at a time at a stated window.
+ * several notes at once there: the conversation with the user (no `origin`), which answers at its limit too. A door, a
+ * thread reply, a routine and a regression run end at a limit as they always did — their callers read it as the end it
+ * is — and read one note at a time at a stated window.
  */
-export function answersAtWindow(run: { door: boolean; detached: boolean; routine: boolean }): boolean {
-  return !run.door && !run.detached && !run.routine;
+export function answersAtWindow(origin: RunOrigin | null): boolean {
+  return origin === null;
 }
 
 /**
  * What a run answers at, in one place for every run a conversation makes (review ki-gespraech-p1-nachzug-3, M1): at its
  * limit (`RunInput.answerAtLimit`) and at a stated window (`answersAtWindow`). The conversation with the user does both,
  * its first send of a turn and "Send again" of it alike; a door, a thread reply, a routine and a regression run do
- * neither — their callers read the limit as the end it is.
+ * neither — their callers read the limit as the end it is —, and "Send again" of their turn neither (`RunMeta.origin`).
  */
-export function answeringOf(run: { door: boolean; detached: boolean; routine: boolean }): { answerAtLimit?: true; answerAtWindow?: true } {
-  const user = !run.door && !run.detached && !run.routine;
-  return { ...(user ? { answerAtLimit: true as const } : {}), ...(answersAtWindow(run) ? { answerAtWindow: true as const } : {}) };
+export function answeringOf(origin: RunOrigin | null): { answerAtLimit?: true; answerAtWindow?: true } {
+  return origin === null ? { answerAtLimit: true, answerAtWindow: true } : {};
 }
 
 const THREAD_REPLY_RULES =
@@ -7488,7 +7487,9 @@ export class AiSession {
     // The conversation with the user answers at a stated window from what fits, its next questions too (strand
     // ai-window-answer); every other run reads one note at a time there.
     // What the run answers at: the same for a new turn and for "Send again" of one, from one place (M1).
-    const answering = answeringOf({ door: Boolean(door), detached: Boolean(detached), routine: Boolean(routine) });
+    // Who started the run: its start says so, and "Send again" of a turn runs as the turn went (`RunMeta.origin`).
+    const origin: RunOrigin | null = door ? "door" : detached ? "detached" : routine ? "routine" : (retry?.of.origin ?? null);
+    const answering = answeringOf(origin);
     const atWindow = answering.answerAtWindow === true;
     const now = this.host.now().toISOString();
 
@@ -7794,7 +7795,10 @@ export class AiSession {
     const own = bound?.maxOutputTokens;
     // A regression run and a routine bring their own, smaller bounds.
     const fixed = detached?.limits ?? routine?.limits;
+    // "Send again" of a turn runs within the limits the turn went with (`RunMeta.limits`); a record that does not say
+    // which ran within the default ones or comes from before they were kept, and goes as it always did.
     const limits: RunLimits | undefined =
+      (retry?.of.limits ? { ...retry.of.limits } : undefined) ??
       door?.limits ??
       (fixed
         ? { ...fixed, maxOutputTokens: Math.min(fixed.maxOutputTokens, own ?? fixed.maxOutputTokens) }
@@ -7851,6 +7855,7 @@ export class AiSession {
         usedDrafts: false,
         retry: { userTurn: retry.userTurn, withoutImages: retry.withoutImages, sent: retry.of.sent, kept: retry.of.kept },
         ...answering,
+        ...(origin ? { origin } : {}),
         skillState,
         ...(limits ? { limits } : {}),
         ...(webLog ? { web: webLog } : {}),
@@ -7975,6 +7980,7 @@ export class AiSession {
       // The conversation with the user answers at its limit from what it read, and at a stated window from what fits;
       // a door, a routine and a regression run end there as they always did (`answeringOf`).
       ...answering,
+      ...(origin ? { origin } : {}),
     });
   }
 
@@ -8265,6 +8271,8 @@ export class AiSession {
     answerAtLimit?: boolean;
     /** And at a stated window, from what fits (`RunInput.answerAtWindow`). */
     answerAtWindow?: boolean;
+    /** Who started the run where it was not the conversation with the user: kept with the run (`RunMeta.origin`). */
+    origin?: RunOrigin;
     /** What went redacted as the send overview began (step 8): what it changed of that counts for the conversation too. */
     redactFrom?: readonly string[];
     /** A message of the composer that begins its conversation (step 8): the drafts are its choices. */
@@ -8352,7 +8360,7 @@ export class AiSession {
     if (!input.background) {
       // An opening that comes back after this does not take the screen from the run (step 8).
       this.started++;
-      this.set({ active: record, ...drafts, notice: null, live: { conversationId: record.id, text: "", tools: [], steps: 0, userTurn, ...(this.modelLimits(provider, choice.model).window !== undefined && !input.answerAtWindow ? { oneAtATime: true as const } : {}) } });
+      this.set({ active: record, ...drafts, notice: null, live: { conversationId: record.id, text: "", tools: [], steps: 0, userTurn } });
     }
 
     const carriesVault = input.carriesVault;
@@ -8410,7 +8418,11 @@ export class AiSession {
           const effect = !event.outcome.isError ? directOutcomeOf(event.outcome.content) : null;
           this.set({ live: { ...live, tools: live.tools.map((t) => (t.id === event.call.id ? { ...t, state, ...(effect ? { effect } : {}) } : t)) } });
         } else if (event.type === "turn") {
-          this.set({ active: this.state.active?.id === record.id ? this.withUserChoices(record, this.running.get(record.id)) : this.state.active, live: { ...live, text: "", steps: live.steps + 1 } });
+          // The one call shown under another name than it is stored under is a read of several notes that reads the
+          // first one only: "Send again" of a door's or a routine's turn whose conversation carries read_notes, at a
+          // window stated since (review ki-gespraech-p1-nachzug-5, F3; held through the session in aiRetryPlaces).
+          const named = event.shown?.map((call) => ({ id: call.id, name: calledToolName(call) }));
+          this.set({ active: this.state.active?.id === record.id ? this.withUserChoices(record, this.running.get(record.id)) : this.state.active, live: { ...live, text: "", steps: live.steps + 1, ...(named ? { named } : {}) } });
         }
       },
     });
@@ -8491,6 +8503,9 @@ export class AiSession {
       ...(withoutImages ? { left: ["image" as const] } : {}),
       // Who this try reached (review B7-3, S6): a later "Send again" of the turn starts from it.
       ...(input.departures.to.length ? { departedTo: [...new Set(input.departures.to)] } : {}),
+      // How the run went, so "Send again" of the turn goes the same way (review ki-gespraech-p1-nachzug-4, a).
+      ...(input.origin ? { origin: input.origin } : {}),
+      ...(input.limits ? { limits: { ...input.limits } } : {}),
       ...(costUsd !== undefined ? { costUsd } : {}),
       manifest,
       ...(skillsUsed.length ? { skills: skillsUsed } : {}),
