@@ -25,6 +25,7 @@ import type {
 import { PimConflictError } from "./types.js";
 import { htmlToMarkdown } from "./htmlToMarkdown.js";
 import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
+import { paced, RequestGate, type PimPacingOptions } from "./requestPacing.js";
 
 /**
  * Microsoft read adapter (stage 2): Graph calendars + To Do. `calendarView`
@@ -73,6 +74,23 @@ const GRAPH_BLOCK_EXPAND =
 /** How many single-event reads one delta step may spend on the link properties. */
 const GRAPH_DELTA_LINK_READS = 4;
 
+/**
+ * Requests of one target in flight at once. Graph's Outlook limit is four
+ * concurrent requests per app and mailbox ("Microsoft Graph service-specific
+ * throttling limits", Outlook service limits); above it Graph answers 429.
+ * The worker pulls four calendars of an account at once and a delta step reads
+ * four link properties at once, so without a gate one cycle could hold
+ * sixteen. The worker builds one target per account and cycle, which makes
+ * this the account's cap for the cycle. Mail keeps its own gate per mailbox;
+ * one gate for mail and calendar together is a follow-up.
+ */
+export const GRAPH_CONCURRENT_REQUESTS = 4;
+
+/** Graph throttles with 429 and a Retry-After ("Microsoft Graph throttling guidance"). */
+async function graphThrottled(res: Response): Promise<boolean> {
+  return res.status === 429;
+}
+
 /** Graph attendee response -> normalised PARTSTAT. */
 function graphResponseToStatus(r: string | undefined): PimAttendeeStatus {
   switch (r) {
@@ -91,17 +109,26 @@ function graphResponseToStatus(r: string | undefined): PimAttendeeStatus {
 export class GraphPimTarget implements IPimTarget {
   readonly provider = "microsoft" as const;
 
+  private gate = new RequestGate(GRAPH_CONCURRENT_REQUESTS);
+
   constructor(
     private auth: PimAuthProvider,
-    private fetchFn: FetchFn = (...args) => globalThis.fetch(...args)
+    private fetchFn: FetchFn = (...args) => globalThis.fetch(...args),
+    private pacing: PimPacingOptions = {}
   ) {}
 
   private async request(url: string, init?: RequestInit): Promise<Response> {
+    // Every request passes the gate (writes too: waiting changes nothing that
+    // is sent). Only reads wait out a throttled answer; a write is sent once,
+    // exactly as before (requestPacing.ts). The wait itself holds no slot.
+    // Only a plain GET is asked again; anything else is a write and goes once.
+    const read = (init?.method ?? "GET") === "GET";
+    const send = (token: string) => paced(() => this.gate.run(() => this.fetchFn(url, withAuth(init, token))), read, graphThrottled, this.pacing);
     let token = await this.auth.getAccessToken();
-    let res = await this.fetchFn(url, withAuth(init, token));
+    let res = await send(token);
     if (res.status === 401) {
       token = await this.auth.getAccessToken(true);
-      res = await this.fetchFn(url, withAuth(init, token));
+      res = await send(token);
     }
     return res;
   }
@@ -161,27 +188,30 @@ export class GraphPimTarget implements IPimTarget {
 
     // Master rows carry the recurrence badge (pattern type — Graph does not
     // expose raw RRULE text; the structured recurrence object is the stage-4
-    // write target).
-    for (const id of seriesIds) {
-      try {
-        // Scoped to the CALENDAR, the way the Google adapter has always fetched
-        // its masters. `/me/events/{id}` reads the signed-in user's own event
-        // collection, so a series that lives in a shared or secondary calendar
-        // can miss — and a missing master costs the recurrence badge and, since
-        // S8, the fallback title of every occurrence.
-        const master: GraphEventItem = await this.getJson(
-          `${GRAPH_BASE}/me/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}?${GRAPH_BLOCK_EXPAND}`,
-          { Prefer: 'outlook.timezone="UTC"' }
-        );
-        const mapped = mapGraphEvent(master, calendarId);
-        if (mapped) {
-          mapped.recurrence = master.recurrence?.pattern?.type ?? "recurring";
-          events.push(mapped);
+    // write target). Read side by side rather than one after the other: the
+    // gate keeps the account under Graph's limit, and the rows keep the
+    // order of the series.
+    const masters = await Promise.all(
+      [...seriesIds].map(async (id): Promise<PimEvent | null> => {
+        try {
+          // Scoped to the CALENDAR, the way the Google adapter has always fetched
+          // its masters. `/me/events/{id}` reads the signed-in user's own event
+          // collection, so a series that lives in a shared or secondary calendar
+          // can miss — and a missing master costs the recurrence badge and, since
+          // S8, the fallback title of every occurrence.
+          const master = await this.getJson<GraphEventItem>(
+            `${GRAPH_BASE}/me/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}?${GRAPH_BLOCK_EXPAND}`,
+            { Prefer: 'outlook.timezone="UTC"' }
+          );
+          const mapped = mapGraphEvent(master, calendarId);
+          if (mapped) mapped.recurrence = master.recurrence?.pattern?.type ?? "recurring";
+          return mapped;
+        } catch {
+          return null; /* master unreadable — instances alone still render */
         }
-      } catch {
-        /* master unreadable — instances alone still render */
-      }
-    }
+      })
+    );
+    for (const mapped of masters) if (mapped) events.push(mapped);
     return { events };
   }
 
