@@ -448,6 +448,14 @@ that repaired types afterwards", search seeds 603901 and 600816):
   address no account here lists any more says the slot came from there. A
   slot read empty once and back with the password it had received keeps the
   mark (U4b).
+- A repair carries the mark of having received under the old name only
+  where the record there is not this device's own: a device on 0.9.0 keeps
+  that mark under a name after typing there, and on `main` the repair wrote
+  the slot's password under the new name as this device's own (twelfth
+  round, search seed 501322: updated, it repaired onto the address of a
+  second account it removed in the same gap, and followed an older password
+  another device carried there at the same revision). A record of this
+  device whose mark an earlier repair carried keeps going as received.
 - Onto the name of an account with a removal open (removed here, or taken
   away by the profile, in the same gap), the floor is what this device knew
   under that name only — the record there and its revisions seen — as `main`

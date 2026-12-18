@@ -2779,6 +2779,42 @@ describe("the revision a repair counts and the devices that never saw it (twelft
       expect([here[1], here[2]], `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([onMain[1], onMain[2]]);
       expect(["N0", "NEW"]).toContain(here[0]);
     });
+    it(`${kind ?? "calendar"}, search seed 501322: a password a device typed on 0.9.0 carries that version's mark of having received under its name; updated, a repair onto the address of a second account it removes in the same gap carries it as its own, as on main`, async () => {
+      const run = async (onMain: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const X: Row = { id: "x", user: "bert", kind, at: "a" };
+        const XT: Row = { id: "xt", user: "bert", kind, at: "b" };
+        const d0 = device("D0", k("new"), [X, XT, K(kind)], 0, "on");
+        const d3 = device("D3", "v090", [X, XT, K(kind)], 0, "on");
+        const fleet = [d0, d3];
+        typeInto(d3, "xt", "T1"); typeInto(d3, "k", "K");
+        typeInto(d0, "x", "B2");
+        await rr([d0, d3], 2);
+        // D3, still on 0.9.0, types over the password it received; D0 holds its own against it.
+        typeInto(d3, "x", "B10");
+        await rr([d3, d0], 2);
+        d3.kind = k("new");
+        await rr([d3, d0], 2);
+        // D3 removes its second account and repairs X onto its address in one gap; D0 repairs
+        // X there as well (its profile brings both), and its own older password goes out there one
+        // above what it knew of the second account: at the same revision, later.
+        await removeOnPurpose(d3, "xt");
+        repairAll([d3], "x", "b");
+        await rr([d3], 1);
+        await leftByProfile(d0, "xt");
+        repairAll([d0], "x", "b");
+        await rr([d0], 1);
+        await rr(fleet, 6);
+        return [slotOf(d3, "x"), slotOf(d0, "x"), docAt(X, "b")];
+      };
+      const onMain = await run(true);
+      const here = await run(false);
+      if (process.env.SHOWCASE) expect(`here ${here.join("/")} || main ${onMain.join("/")}`).toBe("show");
+      expect(onMain[0], `on main D3 keeps B10 (main ${onMain.join("/")})`).toBe("B10");
+      // Without the rule D3 followed B2, D0's older password, as if it had received B10 there.
+      expect(noWorseThanMain(here, onMain, "B10"), `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
+    });
     it(`${kind ?? "calendar"}, search seed 601933: a device on 0.9.0 left a name with a repair and wrote its own tombstone there; updated, it repairs back typing a password in the same save: typed here, not received, as on main`, async () => {
       const run = async (onMain: boolean) => {
         remote = null; clock = 0;

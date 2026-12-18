@@ -824,7 +824,13 @@ async function carryRepairedKnowledge(
     // goes on following a change made elsewhere under that name, as on `main`,
     // where "received" is the name's (eleventh round, rule 2: a password typed
     // later on another device reaches it wherever it reaches it on `main`).
-    if (before.imported[former] && !typedHere) {
+    // Not a password this device wrote under the old name itself, unless a repair carried the mark
+    // there before: a device on 0.9.0 keeps its mark of having received under a name after typing
+    // there, and on `main` the repair wrote the slot's password under the new name as this device's
+    // own (twelfth round, search seed 501322: it followed an older password another device carried
+    // there at the same revision).
+    const ownThere = !!known && !known.tombstone && known.deviceId === deviceId && meta.carriedReceived?.[former] === undefined;
+    if (before.imported[former] && !typedHere && !ownThere) {
       meta.imported[id] = true;
       // Not from a tombstone of another device under the old name: on `main` that
       // tombstone emptied the slot, and the slot received its password anew under
