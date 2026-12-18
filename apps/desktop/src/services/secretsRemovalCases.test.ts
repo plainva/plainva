@@ -2815,6 +2815,47 @@ describe("the revision a repair counts and the devices that never saw it (twelft
       // Without the rule D3 followed B2, D0's older password, as if it had received B10 there.
       expect(noWorseThanMain(here, onMain, "B10"), `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
     });
+    it(`${kind ?? "calendar"}, review of the eleventh round, A: a device that sent a received password again above another device's tombstone, then repairs onto the name of an account removed in the same gap, still follows a later change, as on main`, async () => {
+      const run = async (onMain: boolean, lag: number, later: "N1" | "V") => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const X: Row = { id: "x", user: "finn", kind, at: "a" };
+        const Y: Row = { id: "y", user: "finn", kind, at: "b" };
+        const n1 = device("N1", k("new"), [X, Y, K(kind)], 0, "on");
+        const d2 = device("D2", k("new"), [X, Y, K(kind)], 0, "on");
+        const v = device("V", "v090", [X, Y, K(kind)], 0, "on");
+        const fleet = [n1, d2, v];
+        typeInto(n1, "x", "P1"); typeInto(n1, "y", "Q1"); typeInto(n1, "k", "K");
+        await rr(fleet, 6);
+        // N1 removes Y and repairs X onto its address in one gap; V's profile brings both at once,
+        // D2's only after it has sent P1 again above V's tombstone of the absence under the old name.
+        await removeOnPurpose(n1, "y");
+        repairAll([n1], "x", "b");
+        await leftByProfile(v, "y");
+        repairAll([v], "x", "b");
+        await rr([n1, v], 2);
+        await rr([d2], lag);
+        await rr([n1, v], 1);
+        await rr([d2], lag);
+        await leftByProfile(d2, "y");
+        repairAll([d2], "x", "b");
+        await rr(fleet, 6);
+        typeInto(later === "N1" ? n1 : v, "x", "LATER");
+        await rr(fleet, 6);
+        return [slotOf(d2, "x"), slotOf(n1, "x"), slotOf(v, "x"), docAt(X, "b")];
+      };
+      for (const lag of [1, 2]) {
+        for (const later of ["N1", "V"] as const) {
+          const onMain = await run(true, lag, later);
+          const here = await run(false, lag, later);
+          if (process.env.SHOWCASE) expect(`lag ${lag} ${later}: here ${here.join("/")} || main ${onMain.join("/")}`).toBe("show");
+          expect(onMain[0], `on main D2 takes LATER (lag ${lag}, ${later}; main ${onMain.join("/")})`).toBe("LATER");
+          // With "own" read from the device id, D2 kept P1 for good: its record under the old name
+          // was the received password it had sent again, and the repair dropped its mark of having received.
+          expect(noWorseThanMain(here, onMain, "LATER"), `lag ${lag}, ${later}: here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
+        }
+      }
+    });
     it(`${kind ?? "calendar"}, search seed 601933: a device on 0.9.0 left a name with a repair and wrote its own tombstone there; updated, it repairs back typing a password in the same save: typed here, not received, as on main`, async () => {
       const run = async (onMain: boolean) => {
         remote = null; clock = 0;
@@ -2854,6 +2895,66 @@ describe("the revision a repair counts and the devices that never saw it (twelft
       // same. On main in this shortened run D3 wrote its own tombstone too and followed P5.
       expect(here[2], `here ${here.join("/")}, main ${onMain.join("/")}`).toBe("NEW");
       expect(noWorseThanMain(here, onMain, "NEW")).toEqual([]);
+    });
+    if (!kind) it("calendar, named limit (search seed 105554, rule 4 decided as variant A): typed while the calendar list is not whole, a password goes out above the newer one this device saw meanwhile, though it may have been typed before it", async () => {
+      const run = async (onMain: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const X: Row = { id: "x", user: "anna", at: "a" };
+        const d0 = device("D0", k("new"), [X, K()], 0, "on");
+        const d1 = device("D1", k("new"), [X, K()], 0, "on");
+        const fleet = [d0, d1];
+        typeInto(d1, "x", "P1"); typeInto(d1, "k", "K");
+        await rr(fleet, 2);
+        // D1's calendar list is not whole (an index rebuilt) while D0 types A7 over the password it
+        // received; D1 types A8 there, then D0 types A9, and D1 sees both meanwhile.
+        d1.calendarHidden = true;
+        typeInto(d0, "x", "A7");
+        await rr([d0, d1], 2);
+        typeInto(d1, "x", "A8");
+        await rr([d1], 1);
+        typeInto(d0, "x", "A9");
+        await rr([d0, d1], 2);
+        d1.calendarHidden = false;
+        await rr(fleet, 6);
+        return [slotOf(d0, "x"), slotOf(d1, "x"), docAt(X, "a")];
+      };
+      const onMain = await run(true);
+      const here = await run(false);
+      if (process.env.SHOWCASE) expect(`here ${here.join("/")} || main ${onMain.join("/")}`).toBe("show");
+      // On main the password typed later on D0 stays in the document and on D0; here the one D1
+      // typed while its list was not whole goes out above it, and D0 takes it. Typing A9 again ends it.
+      expect([onMain[0], onMain[2]], `main ${onMain.join("/")}`).toEqual(["A9", "val(A9) r3 D0"]);
+      expect([here[0], here[1]], `here ${here.join("/")}`).toEqual(["A8", "A8"]);
+    });
+    it(`${kind ?? "calendar"}, named limit (search seed 601499): two passwords typed one after the other, the first on a device away, meet at the same revision; the later export wins, on main as here`, async () => {
+      const run = async (onMain: boolean, awayKind: Kind) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const A: Row = { id: "a", user: "erik", kind, at: "a" };
+        const d0 = device("D0", k("new"), [A, K(kind)], 0, "on");
+        const d1 = device("D1", k("new"), [A, K(kind)], 0, "on");
+        const d2 = device("D2", awayKind === "new" ? k("new") : awayKind, [A, K(kind)], 0, "on");
+        const fleet = [d0, d1, d2];
+        typeInto(d1, "a", "A1"); typeInto(d1, "k", "K");
+        await rr(fleet, 4);
+        // D2 types A15 while away (no rounds); D0 types A16 later and sends it.
+        typeInto(d2, "a", "A15");
+        await rr([d0, d1], 2);
+        typeInto(d0, "a", "A16");
+        await rr([d0, d1], 3);
+        await rr(fleet, 6);
+        return [slotOf(d0, "a"), slotOf(d1, "a"), slotOf(d2, "a"), docAt(A, "a")];
+      };
+      for (const awayKind of ["new", "v090"] as const) {
+        const onMain = await run(true, awayKind);
+        const here = await run(false, awayKind);
+        if (process.env.SHOWCASE) expect(`${awayKind}: here ${here.join("/")} || main ${onMain.join("/")}`).toBe("show");
+        // Both went out one above A1; D2 sent A15 last, and at the same revision the later export
+        // wins: D0, which typed A16 over the password it received, takes A15. Typing A16 again ends it.
+        expect(here, `${awayKind}: here ${here.join("/")}, main ${onMain.join("/")}`).toEqual(onMain);
+        expect([here[0], here[2]], `${awayKind}: here ${here.join("/")}`).toEqual(["A15", "A15"]);
+      }
     });
     if (!kind) it("calendar, search seed 401387: a device whose calendar list is not whole sees a newer password than it knows; what it types meanwhile goes out above it once the list is whole, as on main", async () => {
       const run = async (onMain: boolean) => {

@@ -436,6 +436,7 @@ that repaired types afterwards", search seeds 603901 and 600816):
   repair's absence among it, and the password typed went out above that.
   Unnoted, it went out above only what this device knew before and gave way
   to an older password a device on 0.9.0 published again on the way back.
+  The price is a named limit ("Typed while a list is not whole", below).
 - A password typed in the save that brings a slot onto a name with a
   repair, over a tombstone this device wrote there itself (the absence a
   repair left, not a removal), is typed here, not received: the mark of
@@ -448,14 +449,25 @@ that repaired types afterwards", search seeds 603901 and 600816):
   address no account here lists any more says the slot came from there. A
   slot read empty once and back with the password it had received keeps the
   mark (U4b).
-- A repair carries the mark of having received under the old name only
-  where the record there is not this device's own: a device on 0.9.0 keeps
-  that mark under a name after typing there, and on `main` the repair wrote
-  the slot's password under the new name as this device's own (twelfth
-  round, search seed 501322: updated, it repaired onto the address of a
-  second account it removed in the same gap, and followed an older password
-  another device carried there at the same revision). A record of this
-  device whose mark an earlier repair carried keeps going as received.
+- A repair carries the mark of having received under the old name, except
+  where the record there is a password typed on this device (`typed`): a
+  device on 0.9.0 keeps that mark under a name after typing there, and on
+  `main` the repair wrote the slot's password under the new name as this
+  device's own (twelfth round, search seed 501322: updated, it repaired onto
+  the address of a second account it removed in the same gap, and followed
+  an older password another device carried there at the same revision).
+  "Typed" is stored, never read from the device of the record: a record goes
+  out as typed when the slot holds what this device had not sent or
+  received; an import, a received password sent again (above another
+  device's tombstone, after a key loss) and a repair never mark one, and the
+  records of this device from before its update count as typed once, as on
+  `main`, where they stayed the device's own (`typedNoted`). Read from the
+  device of the record, a device that had sent a received password again
+  above a tombstone, or had it put into a slot that took the name of the
+  account that typed it, dropped the mark at the repair and never followed a
+  later change again (review of the eleventh round, A; search seeds 107699,
+  609965 and 404257). A record of this device whose mark an earlier repair
+  carried keeps going as received.
 - Onto the name of an account with a removal open (removed here, or taken
   away by the profile, in the same gap), the floor is what this device knew
   under that name only — the record there and its revisions seen — as `main`
@@ -891,6 +903,42 @@ same revision in the same state.
   than it comes back with ("the part main shares" of "M3", see "Above a
   tombstone of another device"): it ends as on `main`. Fixed cases in
   `apps/desktop/src/services/secretsRemovalCases.test.ts`.
+- **Typed while a list is not whole (twelfth round, rule 4; a named limit,
+  decided by the maintainer on 2026-12-18: variant A, "as built").** Steps: a
+  device's calendar list is not whole for a while (an index rebuilt); the
+  person types a password there, and shortly after a newer one is typed for
+  the same account on another device. The device notes the revision of the
+  newer one it sees meanwhile (the rule above, search seed 401387), and once
+  the list is whole its password goes out above it: every device ends with
+  the password typed first, where on `main` the newer one stays. Typing the
+  newer one again ends it. The device cannot tell the two orders apart: while
+  the list is not whole it cannot read the slot, so it does not know whether
+  the password was typed before or after the one it saw. Not built: variant
+  B (note nothing while the list is not whole) loses search seeds 302501 and
+  401387 instead — a password typed there gives way to an older one a device
+  on an older version sends again on the way back from a repair; the
+  reviewer's variant C (note only a tombstone seen) behaves as B, and
+  "HeldRevOnly" (note only a revision held) as this version, losing search
+  seed 105554.
+  Fixed case "named limit (search seed 105554 …)" in
+  `apps/desktop/src/services/secretsRemovalCases.test.ts`, with today's
+  outcome against `main`.
+- **Two passwords typed one after the other, the first on a device away
+  (search seed 601499; a named limit, decided by the maintainer on
+  2026-12-18).** Steps: two devices type a new password for one account
+  shortly one after the other; the first is away from the network and sends
+  its password only later. Both went out one revision above what each knew,
+  so they meet at the same revision, and the later export wins: every device
+  ends with the password of the device that sent last, though it was typed
+  first. Typing the wanted one again ends it. Every version decides so; on
+  `main` the later typed one stays in the search case only because a device
+  signed out of the account writes its slot at a repair there ("signed in
+  again", a fault of `main`), which lifts it one revision. Not built: a time
+  of typing in each entry (0.9.0 stamps an entry at its export), or a slot
+  signed out writing (against "Sign out on this device stays signed out").
+  Fixed case "named limit (search seed 601499) …" in
+  `apps/desktop/src/services/secretsRemovalCases.test.ts`, the same on
+  `main` and here (probe OFFTIE of the eleventh review round).
 - **Two accounts with one name on a device (on `main` as well).** Two rows of
   one mailbox under different ids — connected twice, or a user changed on
   another device onto an address this device already has — are two

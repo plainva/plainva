@@ -143,7 +143,8 @@ export interface SecretsPortMeta {
        */
       slotMark?: string;
       /**
-       * A tombstone of another device under the name a slot was repaired
+       * A tombstone that is no removal (another device's, or one of an
+       * absence this device wrote itself) under the name a slot was repaired
        * onto, the slot bringing a password it had not typed in that save: the
        * mark of that password (`carryRepairedKnowledge`). Unlike `slotMark`
        * it says nothing about having received it; it only lets the export
@@ -166,6 +167,16 @@ export interface SecretsPortMeta {
        * a newer password under that name or one is typed here.
        */
       moved?: true;
+      /**
+       * A password typed on this device: the record went out because the slot
+       * held something this device had not sent or received. An import, a
+       * received password sent again (above a tombstone, after a key loss) and
+       * a repair never set it; a record of this device from before its update
+       * has it (`typedNoted`), as on `main`, where that record stayed the
+       * device's own. Only such a record is "this device's own" to a repair
+       * (twelfth round, search seed 501322; review of the eleventh round, A).
+       */
+      typed?: true;
     }
   >;
   /** Entries written BY an import — only these may be removed by a tombstone. */
@@ -296,6 +307,8 @@ export interface SecretsPortMeta {
    * a clock.
    */
   notesRemovals?: true;
+  /** The records of this device from before its update were noted as typed (`typed`). */
+  typedNoted?: true;
   /** The kinds compared already while another one waits for a whole list (`inferPendingRemovals`); gone with `notesRemovals`. */
   comparedKinds?: SecretBinding["service"][];
   /**
@@ -452,6 +465,7 @@ const cloneMeta = (source: SecretsPortMeta | null): SecretsPortMeta => ({
   ...(source?.leftBelow ? { leftBelow: { ...source.leftBelow } } : {}),
   ...(source?.twinLeft ? { twinLeft: { ...source.twinLeft } } : {}),
   ...(source?.notesRemovals ? { notesRemovals: true as const } : {}),
+  ...(source?.typedNoted ? { typedNoted: true as const } : {}),
   ...(source?.comparedKinds ? { comparedKinds: [...source.comparedKinds] } : {}),
   ...(source?.settled ? { settled: source.settled } : {}),
 });
@@ -828,8 +842,11 @@ async function carryRepairedKnowledge(
     // there before: a device on 0.9.0 keeps its mark of having received under a name after typing
     // there, and on `main` the repair wrote the slot's password under the new name as this device's
     // own (twelfth round, search seed 501322: it followed an older password another device carried
-    // there at the same revision).
-    const ownThere = !!known && !known.tombstone && known.deviceId === deviceId && meta.carriedReceived?.[former] === undefined;
+    // there at the same revision). "Own" is a password typed here (`typed`), never a received one
+    // this device sent again — above another device's tombstone, after a repair or a key loss, or
+    // put into this slot by an import (review of the eleventh round, A: the slot then never
+    // followed a later change again; search seeds 107699, 609965 and 404257).
+    const ownThere = !!known && !known.tombstone && known.deviceId === deviceId && !!known.typed && meta.carriedReceived?.[former] === undefined;
     if (before.imported[former] && !typedHere && !ownThere) {
       meta.imported[id] = true;
       // Not from a tombstone of another device under the old name: on `main` that
@@ -870,7 +887,8 @@ async function carryRepairedKnowledge(
     const here = before.entries[id];
     const slotMarkHere = candidate.secret ? await pairMark(mark, candidate.binding, candidate.secret) : null;
     const seen = Math.max(known.heldRev ?? 0, here?.entryRev ?? 0, here?.heldRev ?? 0);
-    // Onto a tombstone of another device, a password the slot brings and was
+    // Onto a tombstone that is no removal (another device's, or one of an
+    // absence this device wrote itself), a password the slot brings and was
     // not typed in this save goes out above that tombstone only, as one a
     // tombstone found in a listed slot (`keptMark`, eleventh round, "M3").
     if (here?.tombstone && !here.removal && slotMarkHere && !typedHere) meta.entries[id] = { ...here, keptMark: slotMarkHere };
@@ -1002,6 +1020,20 @@ async function readCandidates(host: Pick<SecretsPortHost, "accountsReady" | "can
   const before = await listsReady(host);
   const candidates = await host.candidates();
   return { candidates, ready: await listsReady(host, before) };
+}
+
+/**
+ * Once, on the first round of this version: a record of this device written
+ * before its update is a password this device typed (`typed`). On `main` such
+ * a record stays the device's own; a version without this note wrote no
+ * other kind of record of its own a repair here could tell apart.
+ */
+function noteTypedBefore(meta: SecretsPortMeta, deviceId: string): void {
+  if (meta.typedNoted) return;
+  for (const [id, entry] of Object.entries(meta.entries)) {
+    if (!entry.tombstone && entry.deviceId === deviceId && !entry.typed) meta.entries[id] = { ...entry, typed: true };
+  }
+  meta.typedNoted = true;
 }
 
 /**
@@ -1465,6 +1497,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
       // Written back only when this round changed it (round eight, F68).
       const asRead = read ? stableStringify(read) : null;
       const meta = cloneMeta(read);
+      noteTypedBefore(meta, deviceId);
       await sealSecretsMeta(meta, mark);
       dropLostOldNames(meta, mark);
       // OAuth registrations may still be exposed by an older shell adapter,
@@ -1607,6 +1640,8 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
           // Unchanged, the record keeps what it knew besides (the revision seen).
           ...(changed || !previous ? {} : previous),
           ...(typedOver || (!changed && previous?.typedOver) ? { typedOver: true as const } : {}),
+          // Typed here (`typed`): not a kept password, not a baseline sent below what it knew.
+          ...((changed || !previous) && !kept && !below ? { typed: true as const } : {}),
           hash,
           entryRev,
           updatedAt,
@@ -1789,6 +1824,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
       const originalMeta = await host.readMeta();
       const mark = await markerFor(originalMeta);
       const meta = cloneMeta(originalMeta);
+      noteTypedBefore(meta, await host.deviceId());
       const sealed = await sealSecretsMeta(meta, mark);
       dropLostOldNames(meta, mark);
       const { candidates, ready } = await readCandidates(host);
