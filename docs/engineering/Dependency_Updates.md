@@ -306,6 +306,18 @@ an advisory that is not in the lockfile (name, a version inside the
 advisory's range, its GHSA id), in `CANARY` and in this paragraph, in one
 commit.
 
+**Every morning on main.** CI skips a commit that is already verified, so on
+`main` the audit ran only when some branch pushed, and an advisory published
+overnight first showed up as a red step on whichever branch pushed next. The
+workflow `npm audit (daily)` (`.github/workflows/npm-audit-daily.yml`) runs
+the holding step alone on `main` every morning at 4:41 UTC, and by hand
+(`workflow_dispatch`): the same command, Node version and step timeout, no
+tests, no build. It is not a required check and holds no landing; it creates
+nothing. A red run there is read like the step in CI (exit 2 "the audit did
+not run", exit 1 "npm audit: FAILED"), by the coordination at each landing.
+GitHub turns a scheduled workflow off after 60 days without activity in the
+repository; then it has to be turned on again under Actions.
+
 CI runs it twice in the job "Lint, typecheck and scans" (`static`), which the
 required check "Checks" waits for:
 

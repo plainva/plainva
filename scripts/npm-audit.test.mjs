@@ -808,6 +808,31 @@ describe("the CI steps that run the audit", () => {
     assert.equal(s.run, "node scripts/npm-audit.mjs --all --report");
     assert.equal(s["continue-on-error"], true);
   });
+  it("the daily run on main runs the holding step as it is, and nothing can make it pass", () => {
+    const daily = YAML.parse(readFileSync(path.join(here, "../.github/workflows/npm-audit-daily.yml"), "utf8"));
+    assert.deepEqual(Object.keys(daily.on).sort(), ["schedule", "workflow_dispatch"]);
+    assert.ok(daily.on.schedule.every((s) => !/^0 /.test(s.cron)), "not on the full hour");
+    assert.deepEqual(daily.permissions, { contents: "read" });
+    const jobs = Object.values(daily.jobs);
+    assert.equal(jobs.length, 1);
+    const [job] = jobs;
+    assert.equal(job.if, "github.ref == 'refs/heads/main'");
+    assert.equal(job["continue-on-error"], undefined);
+    const audits = job.steps.filter((s) => /npm-audit/.test(s.run ?? ""));
+    assert.equal(audits.length, 1, "exactly one step runs the audit");
+    const [s] = audits;
+    assert.equal(s.run, "node scripts/npm-audit.mjs");
+    assert.equal(s["continue-on-error"], undefined);
+    assert.equal(s.if, undefined);
+    assert.equal(s.env, undefined);
+    // Same Node version and step timeout as the holding step in ci.yml.
+    const node = (steps) => steps.find((x) => String(x.uses).startsWith("actions/setup-node@")).with["node-version"];
+    const ciJob = Object.values(ci.jobs).find((j) => (j.steps ?? []).some((x) => x.name === "npm audit (shipped dependencies)"));
+    assert.equal(node(job.steps), node(ciJob.steps));
+    assert.equal(s["timeout-minutes"], step("npm audit (shipped dependencies)")["timeout-minutes"]);
+    // It runs nothing else: no tests, no build.
+    assert.deepEqual(job.steps.filter((x) => x.run).map((x) => x.run), ["pnpm install --frozen-lockfile", "node scripts/npm-audit.mjs"]);
+  });
   it("the script tests run before the audit", () => {
     const names = steps.map((s) => s.name);
     assert.equal(step("npm audit script tests").run, "node --test scripts/npm-audit.test.mjs");
