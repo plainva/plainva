@@ -14,7 +14,11 @@ import { trimChars } from "@plainva/core";
  * testable in plain Node and identical on both platforms.
  */
 
-/** Strips slashes and trailing dots so a name can never escape its folder. */
+/**
+ * Replaces slashes and strips leading dots, so a name can never escape its folder or hide itself. A trailing dot or
+ * space stays: Windows reads such a name as its neighbour only through a path that is not verbatim, and the desktop
+ * reaches every item of the vault through its canonical root (`checked_fs.rs`).
+ */
 export function sanitizeAttachmentName(raw: string): string {
   return raw.trim().replace(/[\\/]/g, "-").replace(/^\.+/, "").trim();
 }

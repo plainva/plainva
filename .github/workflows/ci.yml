@@ -384,7 +384,7 @@ jobs:
   # as well and the green "Checks" from the branch run stands.
   checks:
     name: Checks
-    needs: [verified, static, unit, build, e2e, e2e-probes, mobile-smoke]
+    needs: [verified, static, unit, build, e2e, e2e-probes, mobile-smoke, rust-windows]
     if: always() && needs.verified.outputs.verified != 'true'
     runs-on: ubuntu-latest
     steps:
@@ -430,8 +430,10 @@ jobs:
   # The #[cfg(windows)] tests of the desktop crate (mcp/paths.rs owner-only DACL,
   # mcp/listener.rs named pipe, model_store.rs, vault_walk.rs, atomic_write.rs, ...)
   # never ran on a Windows machine in CI: `rust` runs on Linux only (§ 3.186 Nr. 4).
-  # Not part of `checks` yet — a required check is the maintainer's call once it
-  # has run green a few times.
+  # Part of `checks` since 2026-12-18 (maintainer's decision): its #[cfg(windows)]
+  # tests are the only proof of the path rules on Windows (a name with a dot or a
+  # space at its end, a device name, a colon: checked_fs.rs), and a red run of
+  # them must hold `main`.
   rust-windows:
     name: Rust test (Windows)
     needs: verified

@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { join, normalize } from "@tauri-apps/api/path";
-import { stat } from "@tauri-apps/plugin-fs";
+import { checkedStat } from "../adapters/checkedFilesystem";
 import type { SyncContentRef, SyncUploader } from "@plainva/core";
 import type { ContentRefResolver } from "@plainva/core";
 
@@ -48,11 +47,11 @@ export function createContentRefResolver(
   return async (identity: string, minBytes: number): Promise<SyncContentRef | null> => {
     const filePath = spelling?.realPath ? await spelling.realPath(identity).catch(() => identity) : identity;
     try {
-      const absolute = await normalize(await join(rootPath, filePath));
-      const info = await stat(absolute);
+      const rootId = await rootIdFor(rootPath);
+      // Through the canonical root, like the hash and the upload after it.
+      const info = await checkedStat(rootId, filePath);
       if (!info.isFile || info.size < minBytes) return null;
 
-      const rootId = await rootIdFor(rootPath);
       const digest = await invoke<{ sha256: string; size: number }>("sync_file_sha256", {
         rootId,
         relPath: filePath,
