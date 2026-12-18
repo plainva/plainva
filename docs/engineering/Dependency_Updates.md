@@ -244,6 +244,19 @@ BodyStructure<'_>`). `dependabot.yml` ignores `imap-proto` until `imap` has a
 stable release built on 0.16 (today only the 3.0 alpha); then both move
 together by hand and the ignore rule goes.
 
+## rmcp: `null` arguments refused since 3.13
+
+Since `rmcp` 3.13.0 the MCP server refuses a `tools/call` whose `arguments`
+is `null` with `-32602` (invalid parameters) before Plainva sees the call;
+3.12.1 took it as no arguments. An omitted `arguments` field and `{}` still
+go on. Only the tools that need no argument (`get_recent`, `get_tasks`) can
+be called that way, and `plainva-mcp` passes the client's bytes on
+unchanged, so such a client now gets the error. Accepted on purpose
+(maintainer, 2026-12-18): Plainva does not turn `null` into `{}`. The test
+`a_call_with_null_arguments_is_refused_and_an_omitted_or_empty_one_goes_on`
+in `apps/desktop/src-tauri/src/mcp/mod.rs` holds this; if a later `rmcp`
+accepts `null` again, it fails, and the choice is made anew.
+
 ## trash: 5.4.2, and the Shell never gets a name it reads as another
 
 On Windows the system's trash goes through the Shell, which reads a name
