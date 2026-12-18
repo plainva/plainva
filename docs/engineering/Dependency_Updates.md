@@ -244,6 +244,28 @@ BodyStructure<'_>`). `dependabot.yml` ignores `imap-proto` until `imap` has a
 stable release built on 0.16 (today only the 3.0 alpha); then both move
 together by hand and the ignore rule goes.
 
+## trash: 5.4.2, and the Shell never gets a name it reads as another
+
+On Windows the system's trash goes through the Shell, which reads a name
+that ends in a dot or a space without them, and a bare device name (`nul`,
+`con`, `aux`, `com1` …) as the device, even from a verbatim `\\?\` path:
+`trash` 5.4.0 moved the neighbour `a.md` into the trash for `a.md.`, and
+5.4.2 refuses such a path. Plainva does not leave that to the crate:
+`checked_move_to_trash` in `apps/desktop/src-tauri/src/checked_fs.rs`
+takes the registered root and the vault path, and refuses such a name
+before `trash::delete` runs (`shell_reads_another_item`; on Linux and
+macOS it is an ordinary name and goes to the trash). The deletion net then
+takes over as for a share without a recycle bin: a snapshot of every file
+that goes, then the permanent removal through the same canonical root,
+and the hint `dialogs.trashUnavailableMsg`. The opener (open, reveal)
+goes through the Shell too and asks the same rule first
+(`apps/desktop/src/services/vaultOpener.ts`).
+
+Every other access to an item of the vault goes through the canonical root
+as well, never through a path the web view built (guard
+`apps/desktop/src/vaultFilesystemGuard.test.ts`). 5.4.2 is the last release
+of the crate, which is unmaintained since; a replacement is a follow-up.
+
 ## Nix inputs: moved by hand before a release
 
 `flake.lock` pins the nixpkgs revision that the flake in `flake.nix` builds
