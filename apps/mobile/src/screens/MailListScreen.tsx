@@ -46,6 +46,8 @@ import {
   moveMessage,
   pickSentFolder,
   searchEnvelopes,
+  participantsOrUnknown,
+  senderOrUnknown,
   setMessageFlagged,
   setMessageSeen,
   listFlaggedEnvelopes,
@@ -1658,7 +1660,7 @@ export function MailListScreen({
                           <span aria-hidden className="m-mailrow-dot" />
                           <span className="m-mailrow-lines">
                             <span className="m-mailrow-top">
-                              <span className="m-mailrow-from">{latest.from || t("mail.unknownSender")}</span>
+                              <span className="m-mailrow-from">{senderOrUnknown(latest.from, t("mail.unknownSender"))}</span>
                               {unified && (
                                 <span className="m-mailrow-box" data-testid="mail-row-account">
                                   {mailAccountLabel(accounts.find((a) => a.id === parseUnifiedId(latest.id)?.accountId)?.label)}
@@ -1720,7 +1722,7 @@ export function MailListScreen({
                         <span aria-hidden className="m-mailrow-dot" />
                         <span className="m-mailrow-lines">
                           <span className="m-mailrow-top">
-                            <span className="m-mailrow-from">{row.participants.join(", ")}</span>
+                            <span className="m-mailrow-from">{participantsOrUnknown(row.participants, t("mail.unknownSender"))}</span>
                             {unified && (
                               <span className="m-mailrow-box" data-testid="mail-row-account">
                                 {mailAccountLabel(accounts.find((a) => a.id === parseUnifiedId(latest.id)?.accountId)?.label)}
@@ -1759,7 +1761,7 @@ export function MailListScreen({
                             <span aria-hidden className="m-mailrow-dot" />
                             <span className="m-mailrow-lines">
                               <span className="m-mailrow-top">
-                                <span className="m-mailrow-from">{m.from || t("mail.unknownSender")}</span>
+                                <span className="m-mailrow-from">{senderOrUnknown(m.from, t("mail.unknownSender"))}</span>
                                 {unified && (
                                   <span className="m-mailrow-box" data-testid="mail-row-account">
                                     {mailAccountLabel(accounts.find((a) => a.id === parseUnifiedId(m.id)?.accountId)?.label)}
@@ -1816,7 +1818,7 @@ export function MailListScreen({
                   <span aria-hidden className="m-mailrow-dot" />
                   <span className="m-mailrow-lines">
                     <span className="m-mailrow-top">
-                      <span className="m-mailrow-from">{m.from || t("mail.unknownSender")}</span>
+                      <span className="m-mailrow-from">{senderOrUnknown(m.from, t("mail.unknownSender"))}</span>
                       {/* In the merged list a row says whose mailbox it is in —
                           as on the desktop and as the user guide says; the same
                           mail in two mailboxes read as two equal rows
