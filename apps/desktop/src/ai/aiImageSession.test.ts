@@ -512,3 +512,66 @@ describe("a model that reads no pictures", () => {
     expect(vault.saved.get("id1")!.conversation.turns[0]!.parts.some((part) => part.type === "image")).toBe(true);
   });
 });
+
+describe("\"Send again\" of a picture's turn (review ki-erneut-senden-regel-tor)", () => {
+  const FAILED: EgressChunk[] = [{ type: "failed", code: "network", message: "offline" }];
+  const KICKOFF = NOTES["Projects/Kickoff.md"]!;
+  const KEPT = `---\nplainva:\n  ai:\n    cloud: deny\n---\n${KICKOFF}`;
+
+  async function failedPicture(vault: ReturnType<typeof imageVault>) {
+    const session_ = await session([FAILED, answer("A whiteboard.")], vault);
+    expect(await session_.s.explainImage(request("Attachments/Whiteboard.jpg").made)).toMatchObject({ kind: "refused", reason: "failed" });
+    if (!session_.s.getState().active) await session_.s.open(session_.s.getState().summaries[0]!.id);
+    expect(messages(session_.fake.sent[0]).some((message) => message.content.some((part) => part.type === "image"))).toBe(true);
+    return session_;
+  }
+
+  it("is refused once a note that shows the picture keeps it from the model since", async () => {
+    expect.hasAssertions();
+    const vault = imageVault();
+    const { s, fake } = await failedPicture(vault);
+    NOTES["Projects/Kickoff.md"] = KEPT;
+    try {
+      expect(await s.retryLast()).toEqual({ kind: "failed", failure: { kind: "retry_refused", reason: "denied", surface: "image" } });
+      expect(fake.sent).toHaveLength(1);
+    } finally {
+      NOTES["Projects/Kickoff.md"] = KICKOFF;
+    }
+  });
+
+  it("is refused when the notes that show the picture cannot be looked up: not knowing is not 'none'", async () => {
+    expect.hasAssertions();
+    const vault = imageVault();
+    const { s, fake } = await failedPicture(vault);
+    vault.host.embedders = async () => null;
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: { kind: "retry_refused", reason: "unchecked", surface: "image" } });
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("goes without the picture where the picture alone is kept back: \"Leave out the image\" carries nothing of it", async () => {
+    expect.hasAssertions();
+    const vault = imageVault();
+    const { s, fake } = await failedPicture(vault);
+    vault.host.embedders = async () => null;
+    expect(await s.retryLast({ withoutImages: true })).toEqual({ kind: "answered" });
+    expect(fake.sent).toHaveLength(2);
+    expect(messages(fake.sent[1]).some((message) => message.content.some((part) => part.type === "image"))).toBe(false);
+  });
+
+  it("is not refused in an encrypted workspace: a picture's first send is not either", async () => {
+    expect.hasAssertions();
+    const vault = imageVault();
+    const { s, fake } = await failedPicture(vault);
+    vault.host.encrypted = () => true;
+    expect(await s.retryLast()).toEqual({ kind: "answered" });
+    expect(fake.sent).toHaveLength(2);
+  });
+
+  it("goes as before where nothing changed (the measure of the refusals above)", async () => {
+    expect.hasAssertions();
+    const vault = imageVault();
+    const { s, fake } = await failedPicture(vault);
+    expect(await s.retryLast()).toEqual({ kind: "answered" });
+    expect(fake.sent).toHaveLength(2);
+  });
+});
