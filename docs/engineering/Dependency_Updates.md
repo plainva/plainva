@@ -257,6 +257,21 @@ unchanged, so such a client now gets the error. Accepted on purpose
 in `apps/desktop/src-tauri/src/mcp/mod.rs` holds this; if a later `rmcp`
 accepts `null` again, it fails, and the choice is made anew.
 
+## trash: held at 5.4.0 until trailing names are safe on Windows
+
+`trash` 5.4.2 refuses, on Windows, a path the Shell could read as another
+item, such as a name that ends in a dot or a space. Plainva then deletes
+for good (`deleteItem` in `apps/desktop/src/adapters/TauriVaultAdapter.ts`),
+and that removal takes the path as the web view builds it, not through the
+canonical `\\?\` root: Win32 drops the trailing dot or space, so `a.md.`
+would remove its neighbour `a.md` for good, a folder `P ` the folder `P`
+with all it holds, while the snapshot holds the file that was meant
+(finding 2026-12-18, follow-up `windows-namen-am-ende`). With 5.4.0 the
+same name reaches the trash instead, where it can be restored. `trash`
+stays at 5.4.0 until every path into the file system on Windows is safe
+for such names; 5.4.2 is the last release of the crate, which is
+unmaintained since (follow-up `trash-crate-ersatz`).
+
 ## Nix inputs: moved by hand before a release
 
 `flake.lock` pins the nixpkgs revision that the flake in `flake.nix` builds

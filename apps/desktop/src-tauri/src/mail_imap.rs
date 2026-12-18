@@ -545,6 +545,11 @@ fn address_text(addr: Option<mail_parser::AddressList>) -> String {
     for a in addr.mailboxes() {
         let name = a.name().unwrap_or_default();
         let email = a.address().unwrap_or_default();
+        // A mailbox with neither (mail-parser 1.0.5 reads one whose address holds a control character so) is no
+        // part of the joined text: no empty member and no hanging ", ".
+        if name.is_empty() && email.is_empty() {
+            continue;
+        }
         if name.is_empty() {
             out.push(email.to_string());
         } else if email.is_empty() {
@@ -2662,8 +2667,15 @@ Der Text der weitergeleiteten.\r\n\
             assert_eq!(message.from, "", "{label}: the reader");
             assert_eq!(message.subject, "s", "{label}: the rest of the header still reads");
         }
-        // Next to a valid mailbox, the valid one is kept; the invalid one is an empty entry of the joined text.
-        let raw: &[u8] = b"From: ok@x.example\r\nTo: ok@x.example, a\0@y.example\r\nSubject: s\r\n\r\nText\r\n";
-        assert_eq!(message_from_raw(raw, 7, None).expect("parses").to, "ok@x.example, ");
+        // Next to a valid mailbox, the valid one is kept and the invalid one leaves no empty member, wherever it stands.
+        for (to, expected) in [
+            ("ok@x.example, a\0@y.example", "ok@x.example"),
+            ("a\0@y.example, ok@x.example", "ok@x.example"),
+            ("\"Ann\" <ann@x.example>, a\0@y.example, bob@x.example", "Ann <ann@x.example>, bob@x.example"),
+            ("a\0@y.example, b\0@y.example", ""),
+        ] {
+            let raw = format!("From: ok@x.example\r\nTo: {to}\r\nSubject: s\r\n\r\nText\r\n");
+            assert_eq!(message_from_raw(raw.as_bytes(), 7, None).expect("parses").to, expected, "{to:?}");
+        }
     }
 }
