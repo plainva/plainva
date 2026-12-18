@@ -428,6 +428,14 @@ that repaired types afterwards", search seeds 603901 and 600816):
   device knew under the current name only and gave way to an older one typed
   on another device. A tombstone of another device under the old name is no
   such floor (the rule above): on `main` that device's record stays its own.
+- While a list is not whole, an entry for an account not listed decides
+  nothing, but its revision is noted beside a password this device knows
+  under that name (seen, not taken; twelfth round, own tombstone on `main`,
+  search seed 401387). A password typed here meanwhile goes out above it once
+  the list is whole. `main` remembers what it reads there, the tombstone of a
+  repair's absence among it, and the password typed went out above that.
+  Unnoted, it went out above only what this device knew before and gave way
+  to an older password a device on 0.9.0 published again on the way back.
 - Onto the name of an account with a removal open (removed here, or taken
   away by the profile, in the same gap), the floor is what this device knew
   under that name only — the record there and its revisions seen — as `main`

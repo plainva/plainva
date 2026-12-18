@@ -2779,6 +2779,40 @@ describe("the revision a repair counts and the devices that never saw it (twelft
       expect([here[1], here[2]], `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([onMain[1], onMain[2]]);
       expect(["N0", "NEW"]).toContain(here[0]);
     });
+    if (!kind) it("calendar, search seed 401387: a device whose calendar list is not whole sees a newer password than it knows; what it types meanwhile goes out above it once the list is whole, as on main", async () => {
+      const run = async (onMain: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const X: Row = { id: "x", user: "anna", at: "a" };
+        const d0 = device("D0", k("new"), [X, K()], 0, "on");
+        const d1 = device("D1", k("new"), [X, K()], 0, "on");
+        const d2 = device("D2", "v090", [X, K()], 0, "on");
+        const d4 = device("D4", k("new"), [X, K()], 0, "on");
+        const fleet = [d0, d1, d2, d4];
+        typeInto(d0, "x", "P1"); typeInto(d0, "k", "K");
+        await rr(fleet, 2);
+        // D4's calendar list is not whole while X is repaired to b and back, D1 typing P2 on the way back.
+        d4.calendarHidden = true;
+        repairAll([d0, d1, d2], "x", "b");
+        await rr([d0, d1, d2, d4], 2);
+        repairAll([d1], "x", "a");
+        typeInto(d1, "x", "P2");
+        await rr([d1, d4], 1);
+        repairAll([d0, d2], "x", "a");
+        await rr([d2, d0, d4], 1);
+        typeInto(d4, "x", "NEW");
+        await rr([d4], 1);
+        d4.calendarHidden = false;
+        await rr([d4], 1);
+        await rr(fleet, 6);
+        return [slotOf(d0, "x"), slotOf(d1, "x"), slotOf(d2, "x"), slotOf(d4, "x"), docAt(X, "a")];
+      };
+      const onMain = await run(true);
+      const here = await run(false);
+      if (process.env.SHOWCASE) expect(`here ${here.join("/")} || main ${onMain.join("/")}`).toBe("show");
+      expect(onMain[3], `on main D4 keeps NEW (main ${onMain.join("/")})`).toBe("NEW");
+      expect(noWorseThanMain(here, onMain, "NEW"), `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
+    });
   }
 });
 

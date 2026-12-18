@@ -2077,8 +2077,15 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
 
         // An entry for no account listed here, of a kind whose list may not
         // be whole: nothing is decided from it — not remembered, not reported
-        // as waiting — until a round whose list is (`ListsReady`).
+        // as waiting — until a round whose list is (`ListsReady`). Only its
+        // revision is noted beside a password this device knows under that
+        // name (seen, not taken): a password typed here meanwhile goes out
+        // above it once the list is whole, as on `main`, which remembers what
+        // it reads there (twelfth round, own tombstone on `main`, search seed
+        // 401387).
         if (!candidate && !ready(entry.binding.service)) {
+          const known = meta.entries[logicalId];
+          if (known && !known.tombstone) meta.entries[logicalId] = seenNotTaken(known, entry);
           notWhole = true;
           recordImportResult(result, logicalId, "unchanged", "list-not-whole");
           continue;
