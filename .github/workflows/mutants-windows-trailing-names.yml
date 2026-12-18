@@ -1,0 +1,28 @@
+# Mutants only, never landed: each new canonical-root command fed the path a web view would build must turn the
+# Windows tests red (follow-up windows-namen-am-ende).
+name: Mutants windows trailing names
+
+on:
+  push:
+    branches: ["proof/windows-names-mutants"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutants:
+    name: Mutants (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'apps/desktop/src-tauri -> target'
+      - run: mkdir -p apps/desktop/dist
+        shell: bash
+      - name: unmutated, the Windows tests pass
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --lib checked_fs -- --test-threads=1
+      - name: every mutant turns them red
+        run: python scripts/run-windows-name-mutants.py
