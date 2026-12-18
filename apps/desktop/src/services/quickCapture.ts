@@ -207,7 +207,6 @@ export async function initQuickCapture(deps: QuickCaptureDeps = tauriQuickCaptur
 /** One capture window as the opener sees it. */
 export interface CaptureWindowHandle extends ForwardableWindow {
   isVisible(): Promise<boolean>;
-  destroy(): Promise<void>;
 }
 
 /** The platform's window list, as far as the opener needs it (a test seam). */
@@ -216,6 +215,12 @@ export interface CaptureWindowApi {
   /** Resolves once the window exists; rejects when the platform refused it (a label still taken by a window on its way out). */
   create(label: string): Promise<void>;
   wait(ms: number): Promise<void>;
+  /**
+   * Brings the application itself back after it was hidden as a whole (macOS:
+   * Cmd+H, "Hide Others"). Until then no window of it is on screen, and
+   * focusing one does nothing. A no-op on the other platforms.
+   */
+  showApp(): Promise<void>;
 }
 
 export const tauriCaptureWindowApi: CaptureWindowApi = {
@@ -247,6 +252,10 @@ export const tauriCaptureWindowApi: CaptureWindowApi = {
     });
   },
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  showApp: async () => {
+    const { show } = await loadPart(() => import("@tauri-apps/api/app"));
+    await show();
+  },
 };
 
 /** How often a refused creation is tried again, and how long apart: a closing window gives its label back within a few frames. */
@@ -262,10 +271,15 @@ let opening: Promise<void> = Promise.resolve();
  *   - An open window is shown and focused, never replaced: it holds a text
  *     that is not written yet (typed and left, refused, or still on its way),
  *     and that text is what the person comes back for.
- *   - A window that exists but is not on screen holds a text nobody sees, and
- *     Enter would send it a second time. It goes, and a new, empty one comes.
- *     The capture window closes for real today (`tray::may_hide_on_close`), so
- *     this is the guard for a platform that hides it anyway.
+ *   - A window that exists but is not on screen is just as much the window
+ *     with the text: the capture window never hides on close
+ *     (`tray::may_hide_on_close`), so it is out of sight only because the
+ *     application is (macOS: Cmd+H, "Hide Others"). The application comes
+ *     back first — until then focusing a window of it does nothing, and a new
+ *     one would not show either — and the window with it. It is never
+ *     destroyed: that would take the text.
+ *   - A window that cannot say whether it is visible is on its way out; the
+ *     list is asked again. Only on the last round is it brought forward anyway.
  *   - A creation the platform refuses because the label is still taken — the
  *     last window is closing right now — is tried again after a moment.
  *
@@ -279,17 +293,23 @@ export function openCaptureWindow(api: CaptureWindowApi = tauriCaptureWindowApi)
 }
 
 async function openOnce(api: CaptureWindowApi): Promise<void> {
+  // A hidden application shows none of its windows, an old one or a new one,
+  // and focuses none; showing an application that is not hidden does nothing.
+  await api.showApp().catch(() => undefined);
   let refused: unknown = null;
   for (let round = 0; round < CREATE_ROUNDS; round += 1) {
     if (round > 0) await api.wait(CREATE_RETRY_MS);
     const existing = await api.find(CAPTURE_WINDOW_LABEL).catch(() => null);
     if (existing) {
-      if (await existing.isVisible().catch(() => true)) {
-        await bringWindowForward(existing).catch(() => undefined);
-        return;
+      // Asked as a sign of life only: whether it is on screen or not, this is
+      // the window with the text, and the application was shown above.
+      try {
+        await existing.isVisible();
+      } catch {
+        if (round < CREATE_ROUNDS - 1) continue;
       }
-      await existing.destroy().catch(() => undefined);
-      continue;
+      await bringWindowForward(existing).catch(() => undefined);
+      return;
     }
     try {
       await api.create(CAPTURE_WINDOW_LABEL);

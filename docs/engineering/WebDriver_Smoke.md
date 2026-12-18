@@ -37,7 +37,19 @@ One session, the cases in order, `apps/desktop/wdio/smoke.e2e.ts`:
    registered (#210); S4b is its control. Both write a step log with the app's
    process id to the job log; on a failure the macOS job also keeps the app's
    standard error (`app-stderr.log`), crash reports and what launchd and
-   RunningBoard said about the process's end.
+   RunningBoard said about the process's end. **S4d** (macOS) — text typed in
+   the capture window, Plainva hidden as a whole (Cmd+H): the next press brings
+   the application and the same window back with the text, never an empty one.
+
+   Once, in the first macOS run of S4c (run `50375145523`, 18.12.2026), the
+   app's process ended without a trace when the capture window closed the
+   second time; the driver stood on that window and clicked its x. It did not
+   come back: not in 24 rounds with a real click (S4b, S4c), 5 rounds of the
+   driver closing its own window with a pause (S9) and 30 without one (S9b),
+   one process id per run throughout. S9 and S9b stay in the spec behind the
+   `driver_close_probe` input of a manual dispatch (`paused`, `immediate`; off
+   in every other run). Should it happen again, the artefacts above say how
+   the process ended.
 5. **S5** (Linux, macOS) — the note moves into a second window, which shows it
    and writes to the file (#86).
 
@@ -186,6 +198,7 @@ new dependency, decided separately.
 | S4a quick capture on, shortcut recorded | driver input | driver input | real click, real keys | #123 with real focus behaviour; the system accepts the key |
 | S4b shortcut from the Finder opens the capture window, three times | — | — | yes | the system-wide key reaches the app; a really closed window comes back |
 | S4c the shortcut again and again with a tray icon | — | — | yes | #210: only the central window hides on close; a reopened capture window is shown and empty |
+| S4d shortcut after Cmd+H, text in the capture window | — | — | yes | #210 review: a hidden app comes back with the same window and its text |
 | S5 note in a second window writes to the file | yes | — (see below) | yes (real typing) | #86, the second window's write path |
 
 S5 does not run on Windows, and not because of the app: the Windows smoke

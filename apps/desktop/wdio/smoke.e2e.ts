@@ -364,26 +364,35 @@ describe("Plainva native smoke", () => {
       await field.waitForExist({ timeout: 10_000 });
       const typed = await field.getValue();
       if (typed !== "") throw new Error(`${tag} press ${round}: the capture window came back holding "${typed}", not empty`);
-      const box = await browser.execute(() => {
-        const r = document.querySelector('[data-testid="quick-capture-close"]')!.getBoundingClientRect();
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-      });
-      await browser.switchToWindow(mainHandle);
-      // The window has no frame (decorations off): its page starts at its outer position.
-      const at = (await invoke("plugin:window|outer_position", { label: CAPTURE_WINDOW })) as { x: number; y: number };
-      const scale = (await invoke("plugin:window|scale_factor", { label: CAPTURE_WINDOW })) as number;
-      // The app in front first: a click on a window of an inactive app may only
-      // activate it. The capture window stays above the main one (always on top).
-      mac.activatePlainva();
-      step(`press ${round}: clicking its x`);
-      mac.clickAt(Math.round(at.x / scale + box.x), Math.round(at.y / scale + box.y));
-      await waitFor(
-        async () => !JSON.stringify(await invoke("plugin:window|get_all_windows")).includes(CAPTURE_WINDOW),
-        10_000,
-        async () => `${tag} press ${round}: the closed capture window is still there (windows: ${await appWindows()}; process: ${alive()})`,
-      );
-      step(`press ${round}: capture window gone`);
+      await closeCaptureByRealClick(`${tag} press ${round}`, step);
     }
+  }
+
+  /**
+   * Closes the capture window by a real click on its x, the driver standing on
+   * the main window, and waits until it is gone from the app's window list.
+   * Expects the driver on the capture window; leaves it on the main one.
+   */
+  async function closeCaptureByRealClick(where: string, step: (text: string) => void): Promise<void> {
+    const box = await browser.execute(() => {
+      const r = document.querySelector('[data-testid="quick-capture-close"]')!.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await browser.switchToWindow(mainHandle);
+    // The window has no frame (decorations off): its page starts at its outer position.
+    const at = (await invoke("plugin:window|outer_position", { label: CAPTURE_WINDOW })) as { x: number; y: number };
+    const scale = (await invoke("plugin:window|scale_factor", { label: CAPTURE_WINDOW })) as number;
+    // The app in front first: a click on a window of an inactive app may only
+    // activate it. The capture window stays above the main one (always on top).
+    mac.activatePlainva();
+    step(`${where}: clicking its x`);
+    mac.clickAt(Math.round(at.x / scale + box.x), Math.round(at.y / scale + box.y));
+    await waitFor(
+      async () => !JSON.stringify(await invoke("plugin:window|get_all_windows")).includes(CAPTURE_WINDOW),
+      10_000,
+      async () => `${where}: the closed capture window is still there (windows: ${await appWindows()}; process: ${alive()})`,
+    );
+    step(`${where}: capture window gone`);
   }
 
   // Without a tray icon: the control for S4c. Closing really closed the
@@ -416,6 +425,67 @@ describe("Plainva native smoke", () => {
       mac.activatePlainva();
     } catch (error) {
       console.log(`[S4c] ${new Date().toISOString()} cleanup failed: ${error instanceof Error ? error.message : String(error)} (process: ${alive()})`);
+      failed ??= error;
+    }
+    if (failed) throw failed;
+  });
+
+  // Review of #210 (H1): with text in the capture window, Plainva hidden as a
+  // whole (Cmd+H). No window of a hidden app reports itself visible; the next
+  // press has to bring the application and the SAME window back, text and all
+  // — not replace it with an empty one. With a tray icon, as in the issue.
+  (isMac ? it : it.skip)("S4d brings a hidden Plainva back with the text still in the capture window (macOS, Cmd+H)", async () => {
+    const step = (text: string) => console.log(`[S4d] ${new Date().toISOString()} ${text} (process: ${alive()})`);
+    const typed = "kept behind Cmd+H";
+    await browser.switchToWindow(mainHandle);
+    await invoke("tray_enable", { openLabel: "Open", newTaskLabel: "New task", journalLabel: "Journal", nextLabel: "-", quitLabel: "Quit" });
+    const captureVisible = async () => {
+      if (!(await browser.getWindowHandles()).includes(CAPTURE_WINDOW)) return false;
+      await browser.switchToWindow(mainHandle);
+      return (await invoke("plugin:window|is_visible", { label: CAPTURE_WINDOW })) === true;
+    };
+    let failed: unknown = null;
+    try {
+      mac.activateFinder();
+      await waitFor(() => mac.frontmostProcess() === "Finder", 10_000, () => `the Finder did not come to the front (in front: ${mac.frontmostProcess()})`);
+      mac.keystroke("k", ["control", "option"]);
+      await waitFor(captureVisible, 15_000, async () => `S4d: Control+Option+K showed no capture window (windows: ${await appWindows()}; process: ${alive()})`);
+      await browser.switchToWindow(CAPTURE_WINDOW);
+      const field = $('[data-testid="quick-capture-field-input"]');
+      await field.waitForExist({ timeout: 10_000 });
+      await field.setValue(typed);
+      if ((await field.getValue()) !== typed) throw new Error(`S4d: the field took "${await field.getValue()}", not the text`);
+      step("text typed, hiding Plainva");
+
+      await browser.switchToWindow(mainHandle);
+      mac.hidePlainva();
+      await waitFor(() => mac.plainvaHidden(), 10_000, () => "S4d: System Events did not hide Plainva");
+      const visibleWhileHidden = await invoke("plugin:window|is_visible", { label: CAPTURE_WINDOW });
+      step(`Plainva hidden; the capture window reports visible: ${String(visibleWhileHidden)}`);
+
+      mac.activateFinder();
+      mac.keystroke("k", ["control", "option"]);
+      step("pressed the shortcut");
+      await waitFor(
+        async () => !mac.plainvaHidden() && (await captureVisible()),
+        15_000,
+        async () => `S4d: the shortcut left Plainva hidden (${mac.plainvaHidden()}) or its capture window out of sight (windows: ${await appWindows()}; process: ${alive()})`,
+      );
+      await browser.switchToWindow(CAPTURE_WINDOW);
+      const back = await $('[data-testid="quick-capture-field-input"]').getValue();
+      if (back !== typed) throw new Error(`S4d: the capture window came back holding "${back}", not the text typed before Cmd+H`);
+      step(`back with the text; in front: ${mac.frontmostProcess()}`);
+      await closeCaptureByRealClick("S4d", step);
+    } catch (error) {
+      failed = error;
+      step(`failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      await browser.switchToWindow(mainHandle);
+      await invoke("tray_disable");
+      mac.activatePlainva();
+    } catch (error) {
+      step(`cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
       failed ??= error;
     }
     if (failed) throw failed;
