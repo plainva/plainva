@@ -18,9 +18,7 @@ describe("names a file system refuses (Sammelplan § 3.158 Nr. 7)", () => {
     const never = async () => { throw new Error("must not ask"); };
     expect(await localNameRefusal("plain.md", new Error("rename failed: File name too long (os error 36)"), never)).toMatch(/refused the name/);
     expect(await localNameRefusal("plain.md", new Error("ENAMETOOLONG: name too long"), never)).toMatch(/refused the name/);
-    // The desktop's refusal of a colon on Windows (`stream_segment` in atomic_write.rs), word for word.
-    const colon = 'invalid name: "ab:c.md" holds a colon, which Windows reads as a data stream of another file';
-    expect(await localNameRefusal("ab:c.md", new Error(colon), never)).toMatch(/refused the name/);
+    // The desktop's refusal of a colon on Windows is read from its Rust source: apps/desktop/src/colonRefusalWord.test.ts.
   });
 
   it("blames the name only for a broken rule, a failure waiting does not cure, and no such file here", async () => {

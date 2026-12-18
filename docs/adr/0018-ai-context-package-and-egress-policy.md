@@ -254,6 +254,29 @@ thinking blocks are involved).
     come to at least half a cent, so that a model without one is never left
     out of a sum that still looks complete, and a month on this device's
     models alone shows tokens, not "$0.00".
+15. **"Send again" passes the gate a first send would pass now** (review
+    ki-erneut-senden-regel-tor, 2026-12-18). "Send again" (B7) sends a
+    failed turn once more as it went: its parts are not put together anew.
+    Until this decision nothing looked at them again, so a rule set between
+    the failure and the click — `cloud: deny` on the note a thread's turn
+    quoted, on a pinned note — did not keep the note in. Now every request
+    of "Send again" is checked before anything is asked or sent, and again
+    after the send overview, with nothing awaited between that check and the
+    request: each note the turn carries (the failed try's sources, a thread's
+    note, the notes that show a picture it carries; a note the try left out
+    is none of them and stays out) must pass
+    decision 2 for the recipient and the tools of this request; a rule that
+    cannot be read, and a picture whose notes cannot be looked up, say no.
+    For a cloud recipient a link in the turn's context to a note kept back
+    now refuses too, where a first send would withhold it. A thread's and a
+    selection's turn are refused in an encrypted workspace, as their first
+    send is. A refusal is whole: nothing goes out, nothing is written, the
+    turn stays as it is, and the notice says why in the words of the first
+    send of the same surface (failure `retry_refused`; `retryRefusal` in the
+    session). The past turns of the conversation are not checked again: a
+    first send of a new message carries them as they went too (decision 7;
+    decision 13 covers the one case where they must not go). Both shells
+    run "Send again" through the same session, so the rule holds in both.
 
 ## Consequences
 

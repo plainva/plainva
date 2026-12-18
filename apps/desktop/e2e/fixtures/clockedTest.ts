@@ -14,6 +14,7 @@
  */
 import { test as base, type BrowserContext } from "@playwright/test";
 import { TEST_HOUR_CYCLE, TEST_NOW_MS, installPageDate, pinDefaultHourCycle, realDateNow, releasePageDate } from "../../../../scripts/test-clock.mjs";
+import { installTauriCheckedFsCommands } from "./tauriCheckedFs";
 import { installTauriTransactionCommands } from "./tauriTransactions";
 
 export * from "@playwright/test";
@@ -53,6 +54,8 @@ export const test = base.extend<{ testClock: "fixed" | "real"; deviceHourCycle: 
     async ({ context, testClock, deviceHourCycle }, use) => {
       // The desktop's transaction commands, handed on to the spec's stand-in of the SQL plugin (R1).
       await context.addInitScript(installTauriTransactionCommands);
+      // The canonical file commands (`checked_*`), handed on to the spec's stand-in of the fs plugin.
+      await context.addInitScript(installTauriCheckedFsCommands);
       // The device's 12/24-hour setting where no native side answers: pinned like the zone (test-clock.mjs).
       await context.addInitScript(pinDefaultHourCycle, deviceHourCycle);
       if (testClock === "real") {
