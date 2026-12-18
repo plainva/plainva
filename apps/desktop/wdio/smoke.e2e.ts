@@ -467,4 +467,42 @@ describe("Plainva native smoke", () => {
     if (!fileHolds(note(), marker)) throw new Error("the second window's save lost the first marker");
     await browser.switchToWindow(mainHandle);
   });
+  // Diagnosis of #210, off unless a dispatch asks for it: the first macOS run
+  // of S4c lost the app's process when the capture window closed while the
+  // DRIVER stood on it (a WebDriver click on its x). S4b and S4c close it with
+  // a real click instead. This case does the driver's way five times, last in
+  // the spec so nothing after it dies with it; the step log, the app's
+  // standard error and the crash reports say how the process ended, if it did.
+  (isMac && process.env.PLAINVA_SMOKE_DRIVER_CLOSE_PROBE === "1" ? it : it.skip)("S9 probe: the driver closes the capture window it stands on, five times (macOS, diagnosis of #210)", async () => {
+    const step = (text: string) => console.log(`[S9] ${new Date().toISOString()} ${text} (process: ${alive()})`);
+    await browser.switchToWindow(mainHandle);
+    await invoke("tray_enable", { openLabel: "Open", newTaskLabel: "New task", journalLabel: "Journal", nextLabel: "-", quitLabel: "Quit" });
+    for (const round of [1, 2, 3, 4, 5]) {
+      mac.activateFinder();
+      await waitFor(() => mac.frontmostProcess() === "Finder", 10_000, () => `the Finder did not come to the front (in front: ${mac.frontmostProcess()})`);
+      step(`press ${round}`);
+      mac.keystroke("k", ["control", "option"]);
+      await waitFor(
+        async () => (await browser.getWindowHandles()).includes(CAPTURE_WINDOW),
+        15_000,
+        async () => `S9 press ${round}: no capture window (process: ${alive()})`,
+      );
+      await browser.switchToWindow(CAPTURE_WINDOW);
+      await $('[data-testid="quick-capture-close"]').waitForExist({ timeout: 10_000 });
+      step(`press ${round}: the driver clicks the x of the window it stands on`);
+      await $('[data-testid="quick-capture-close"]').click();
+      // Give a dying process the moment it needs, then ask whether it is there.
+      await browser.pause(1_500);
+      step(`press ${round}: after the close`);
+      await browser.switchToWindow(mainHandle);
+      await waitFor(
+        async () => !JSON.stringify(await invoke("plugin:window|get_all_windows")).includes(CAPTURE_WINDOW),
+        10_000,
+        async () => `S9 press ${round}: the capture window is still there (process: ${alive()})`,
+      );
+      step(`press ${round}: capture window gone`);
+    }
+    await invoke("tray_disable");
+    mac.activatePlainva();
+  });
 });

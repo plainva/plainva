@@ -16,6 +16,11 @@ name: Native Smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      driver_close_probe:
+        description: 'macOS only, diagnosis of #210: a last case closes the capture window five times while the driver stands on it (off in every normal run)'
+        type: boolean
+        default: false
   schedule:
     - cron: '23 5 * * 1'
   push:
@@ -311,6 +316,9 @@ jobs:
           done
       - name: Native smoke
         run: pnpm --filter desktop test:native
+        env:
+          # Set only by a dispatch that asks for it (see the input above).
+          PLAINVA_SMOKE_DRIVER_CLOSE_PROBE: ${{ inputs.driver_close_probe == true && '1' || '' }}
       - name: What the spell checking left in the app's defaults
         if: always()
         run: defaults read com.plainva.desktop 2>&1 | head -n 40 || true
