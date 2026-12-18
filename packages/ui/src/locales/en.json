@@ -288,6 +288,8 @@
       "noAnswer": "{{provider}} did not answer. The request may have arrived.",
       "imageTooBig": "Usually an image is too big.",
       "sendAgain": "Send again",
+      "sendAgainInConversation": "You can send it again in the AI conversation.",
+      "openConversation": "Open",
       "leaveOutImage": "Leave out the image",
       "invalidRequest": "Plainva could not put this request together. {{sent}} Please report this as a bug.",
       "openSetup": "Open settings",

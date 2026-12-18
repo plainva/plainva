@@ -288,6 +288,8 @@
       "noAnswer": "{{provider}} heeft niet geantwoord. Het verzoek kan zijn aangekomen.",
       "imageTooBig": "Meestal is een afbeelding te groot.",
       "sendAgain": "Opnieuw verzenden",
+      "sendAgainInConversation": "In het AI-gesprek kun je het opnieuw verzenden.",
+      "openConversation": "Openen",
       "leaveOutImage": "Afbeelding weglaten",
       "invalidRequest": "Plainva kon dit verzoek niet samenstellen. {{sent}} Meld dit als fout.",
       "openSetup": "Instellingen openen",

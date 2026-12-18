@@ -288,6 +288,8 @@
       "noAnswer": "{{provider}} hat nicht geantwortet. Die Anfrage kann angekommen sein.",
       "imageTooBig": "Meist ist ein Bild zu groß.",
       "sendAgain": "Erneut senden",
+      "sendAgainInConversation": "Im KI-Gespräch kannst Du es erneut senden.",
+      "openConversation": "Öffnen",
       "leaveOutImage": "Bild weglassen",
       "invalidRequest": "Plainva konnte diese Anfrage nicht zusammenstellen. {{sent}} Bitte melde das als Fehler.",
       "openSetup": "Einstellungen öffnen",

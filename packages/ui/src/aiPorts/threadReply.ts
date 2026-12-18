@@ -179,7 +179,7 @@ type Translate = (key: string, vars?: Record<string, unknown>) => string;
  * whose send overview they declined is their own decision and needs no toast.
  */
 export async function runThreadReply(
-  session: Pick<AiSession, "replyInThread">,
+  session: Pick<AiSession, "replyInThread" | "sendAgainOffered" | "showConversation">,
   t: Translate,
   request: ThreadReplyRequest,
 ): Promise<ThreadReplyOutcome> {
@@ -190,7 +190,14 @@ export async function runThreadReply(
   } finally {
     if (current?.path === request.path && current.rootCommentId === request.rootCommentId) setTarget(null);
   }
-  if (outcome.kind === "refused" && outcome.reason !== "cancelled") toast.error(t(`ai.thread.refused.${outcome.reason}`));
+  if (outcome.kind === "refused" && outcome.reason !== "cancelled") {
+    const text = t(`ai.thread.refused.${outcome.reason}`);
+    // Where the conversation offers "Send again" for this turn, the toast says so and opens it (plan
+    // ki-erneut-senden-in-den-faden): "Send again" there answers in this thread.
+    const id = outcome.reason === "failed" ? outcome.conversationId : undefined;
+    if (id && session.sendAgainOffered(id)) toast.error(`${text} ${t("ai.error.sendAgainInConversation")}`, { label: t("ai.error.openConversation"), run: () => session.showConversation(id) });
+    else toast.error(text);
+  }
   return outcome;
 }
 

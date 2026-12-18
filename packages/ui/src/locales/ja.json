@@ -266,6 +266,8 @@
       "noAnswer": "{{provider}}から応答がありませんでした。リクエストは届いている可能性があります。",
       "imageTooBig": "たいていは画像が大きすぎます。",
       "sendAgain": "もう一度送信",
+      "sendAgainInConversation": "AIの会話からもう一度送信できます。",
+      "openConversation": "開く",
       "leaveOutImage": "画像を外す",
       "invalidRequest": "Plainvaはこのリクエストを組み立てられませんでした。{{sent}}不具合として報告してください。",
       "openSetup": "設定を開く",
