@@ -76,8 +76,8 @@ const RUN_DELIVERED: readonly RunDelivered[] = ["thread", "selection"];
  * resolved or written on since, the passage changed, another vault is open, Plainva cannot tell for sure where it
  * belongs, the thread would not take it, or the suggestion would change nothing.
  */
-export type RunUndelivered = "gone" | "resolved" | "movedOn" | "changed" | "vault" | "unsure" | "postFailed" | "unchanged";
-const RUN_UNDELIVERED: readonly RunUndelivered[] = ["gone", "resolved", "movedOn", "changed", "vault", "unsure", "postFailed", "unchanged"];
+export type RunUndelivered = "gone" | "resolved" | "movedOn" | "changed" | "vault" | "unsure" | "postFailed" | "proposeFailed" | "unchanged";
+const RUN_UNDELIVERED: readonly RunUndelivered[] = ["gone", "resolved", "movedOn", "changed", "vault", "unsure", "postFailed", "proposeFailed", "unchanged"];
 
 /**
  * Limits read back whole, or not at all: a run sent again within half of them would run within none it had. Each is

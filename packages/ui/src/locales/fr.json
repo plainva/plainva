@@ -2859,11 +2859,12 @@
       "selection": "Ajouté à la note comme proposition.",
       "gone": "Pas écrit dans la note : la note ou le fil n'existe plus. La réponse est seulement ici.",
       "resolved": "Pas écrit dans le fil : il a été résolu entre-temps. La réponse est seulement ici.",
-      "movedOn": "Pas écrit dans le fil : la discussion s'y est poursuivie entre-temps. La réponse est seulement ici.",
+      "movedOn": "Pas écrit dans le fil : il a changé depuis la question. La réponse est seulement ici.",
       "changed": "Pas proposé : le passage a changé entre-temps. Le texte est seulement ici.",
       "vault": "Pas écrit : un autre vault est ouvert maintenant. La réponse est seulement ici.",
       "unsure": "Pas écrit dans la note : Plainva ne peut pas dire avec certitude où va la réponse. Elle est seulement ici.",
-      "postFailed": "La réponse n'a pas pu être écrite dans le fil. Elle est seulement ici."
+      "postFailed": "La réponse n'a pas pu être écrite dans le fil. Elle est seulement ici.",
+      "proposeFailed": "La proposition n'a pas pu être ajoutée à la note. Le texte est seulement ici."
     }
   },
   "settingsSync": {

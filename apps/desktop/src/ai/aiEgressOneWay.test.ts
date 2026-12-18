@@ -255,11 +255,11 @@ describe("every way out of the device the AI side has is in table 1 (review B7-2
   });
 });
 
-/** The vault host's members; `tools` (mail) and `agents` (external agents) leave the device, `candidates` through the run's egress. `threadComments` reads the note's remarks on this device (plan ki-erneut-senden-in-den-faden). */
+/** The vault host's members; `tools` (mail) and `agents` (external agents) leave the device, `candidates` through the run's egress. `threadComments` reads the note's remarks on this device (plan ki-erneut-senden-in-den-faden), `noteExists` asks this device's file system whether a note is there. */
 const KNOWN_VAULT_MEMBERS = [
   "composerDrafts", "key", "conversations", "ledger", "activeNote", "readNote", "situation", "candidates", "noteSizes", "linkFilesFor",
   "policy", "tools", "web", "mcp", "agents", "keepOnDevice", "gists", "capture", "noteType", "embedders", "propose", "encrypted", "reply",
-  "threadComments", "skillTests", "upkeep", "routines", "changedSince", "log", "hints", "hintPrefs", "instructions", "memory", "style", "drafts", "creates",
+  "threadComments", "noteExists", "skillTests", "upkeep", "routines", "changedSince", "log", "hints", "hintPrefs", "instructions", "memory", "style", "drafts", "creates",
   "proposals", "direct", "folderRules", "showVersions",
 ];
 

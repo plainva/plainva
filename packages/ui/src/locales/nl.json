@@ -2764,11 +2764,12 @@
       "selection": "Als voorstel aan de notitie toegevoegd.",
       "gone": "Niet in de notitie geschreven: de notitie of de discussie is er niet meer. Het antwoord staat alleen hier.",
       "resolved": "Niet in de discussie geschreven: die is intussen opgelost. Het antwoord staat alleen hier.",
-      "movedOn": "Niet in de discussie geschreven: daar is intussen verder geschreven. Het antwoord staat alleen hier.",
+      "movedOn": "Niet in de discussie geschreven: die is sinds de vraag veranderd. Het antwoord staat alleen hier.",
       "changed": "Niet voorgesteld: de passage is intussen veranderd. De tekst staat alleen hier.",
       "vault": "Niet geschreven: er is nu een andere vault open. Het antwoord staat alleen hier.",
       "unsure": "Niet in de notitie geschreven: Plainva kan niet zeker zeggen waar het antwoord hoort. Het staat alleen hier.",
-      "postFailed": "Het antwoord kon niet in de discussie worden geschreven. Het staat alleen hier."
+      "postFailed": "Het antwoord kon niet in de discussie worden geschreven. Het staat alleen hier.",
+      "proposeFailed": "Het voorstel kon niet aan de notitie worden toegevoegd. De tekst staat alleen hier."
     }
   },
   "settingsSync": {

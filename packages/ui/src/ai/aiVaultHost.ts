@@ -252,6 +252,8 @@ export interface AiVaultHostInput {
   reply?: AiVaultHost["reply"];
   /** A note's remarks as its comment surface holds them: "Send again" of a thread's turn reads the thread before it posts. */
   threadComments?: AiVaultHost["threadComments"];
+  /** Whether a note is there; throws where it cannot tell ("Send again" says "gone" only where it is not). */
+  noteExists?: AiVaultHost["noteExists"];
   /** Where an answer kept as a note is written (plan P4-6); absent where the shell writes no notes. */
   capture?: AiVaultHost["capture"];
   /** The vault's type for new notes, as the shell names it (finding 2026-10-09); absent, the setting's default. */
@@ -563,6 +565,7 @@ export function createAiVaultHost(input: AiVaultHostInput): AiVaultHost {
     ...(input.encrypted ? { encrypted: input.encrypted } : {}),
     ...(input.reply ? { reply: input.reply } : {}),
     ...(input.threadComments ? { threadComments: input.threadComments } : {}),
+    ...(input.noteExists ? { noteExists: input.noteExists } : {}),
     ...(input.capture ? { capture: input.capture } : {}),
     ...(input.noteType ? { noteType: input.noteType } : {}),
     // The drafts of this vault on this device (plan P5): beside its other AI data, never in the vault.

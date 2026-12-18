@@ -1,6 +1,6 @@
 import { test, expect, type BrowserContext, type Page } from "./clockedTest";
 import { installSqlBridge } from "../scripts/screenshot-fixture.mjs";
-import { seedExampleNote, waitForVaultDirectory } from "./exampleVault";
+import { readVaultFile, seedExampleNote, vaultFolderNames, waitForVaultDirectory } from "./exampleVault";
 
 /**
  * "Send again" of a thread's turn answers in the thread, on the phone (plan ki-erneut-senden-in-den-faden, decision
@@ -129,6 +129,14 @@ test("\"Send again\" of a thread's answer posts it into the thread on the phone,
     await openFirstNote(page);
     sheet = await openComments(page);
     await expect(sheet.locator(".pv-comment-card__body", { hasText: ANSWER })).toHaveCount(1, { timeout: 10000 });
+
+    // Once in this device's own file too, under the question (review ki-erneut-senden-in-den-faden-1), as on the desktop.
+    const own = (await vaultFolderNames(page, ".plainva/sync")).filter((name) => /^comments\.[^.]+\.json$/.test(name));
+    expect(own).toHaveLength(1);
+    const bundle = JSON.parse(await readVaultFile(page, `.plainva/sync/${own[0]}`)) as { comments: Record<string, { commentId: string; parentCommentId: string | null; body: string }> };
+    const remarks = Object.values(bundle.comments);
+    const question = remarks.find((remark) => remark.body === "@AI does it renew?");
+    expect(remarks.filter((remark) => remark.body === ANSWER).map((remark) => remark.parentCommentId)).toEqual([question?.commentId]);
   } finally {
     sql.close();
   }

@@ -586,6 +586,7 @@ export function createDesktopVaultHost(input: DesktopVaultInput): { host: AiVaul
       await postThreadReply(service, reply);
     },
     ...(input.commentsOf ? { threadComments: input.commentsOf } : {}),
+    noteExists: (path) => input.adapter.exists(path),
     encrypted: input.encrypted,
     // An external agent's session (plan P4.6): the vault's folder, its files under its rules, and its margin for what the agent proposes.
     agents: {

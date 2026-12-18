@@ -450,6 +450,7 @@ export function useMobileAi(vault: MobileVault | null, paletteNote: () => string
         await postThreadReply(mobileCommentOperations(vault), reply);
       },
       threadComments: (path) => listMobileComments(vault, path),
+      noteExists: (path) => vault.files.exists(path),
       encrypted: () => vault.workspaceRuntime !== null,
       // The type a note the assistant makes carries: the vault's, like every new note (finding 2026-10-09).
       noteType: async () => configuredNoteType(),

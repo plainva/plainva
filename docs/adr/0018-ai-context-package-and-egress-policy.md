@@ -305,9 +305,13 @@ thinking blocks are involved).
     conversation, and a line under it says why. The place is what the
     first send was asked for, kept in the session (`deliveries`) from the
     moment that send ended without an answer and taken out before anything
-    is written, so one place gets at most one answer. A thread is the same
+    is written, so one place gets at most one answer. It is that turn's, not
+    its conversation's: a new turn of the conversation drops it, and only
+    "Send again" of that very turn lays an answer there (review
+    ki-erneut-senden-in-den-faden-1, S1). A thread is the same
     when its first remark is there and open and its remarks are exactly
-    those of the moment the question went, the question among them
+    those of the moment the question went (every remark under the first, a
+    reply to a reply too), the question among them
     (`ThreadReplyRequest.remarks`, read again through the shell's
     `threadComments` right before the reply is posted, with nothing awaited
     between the reading and the posting but the checks of the vault).
@@ -317,10 +321,16 @@ thinking blocks are involved).
     asked before a restart (the session that asked is the only one that
     knows the place): nothing is written there. A remark of the thread
     deleted since counts as written on: the thread is no longer the one the
-    answer was asked for. A rename or a move is not followed. Having passed decision 15, writing needs no second check of
-    the rules. What happened is kept with the run (`RunMeta.delivered`, or
+    answer was asked for. A rename or a move is not followed. A note is
+    "gone" only where the file system says it is not there; one that would
+    not read is "unsure", a thread that would not take the reply
+    "postFailed", a note that would not take the suggestion
+    "proposeFailed", each written to the diagnostics. Having passed decision
+    15, writing needs no second check of the rules. What happened is kept with the run (`RunMeta.delivered`, or
     `RunMeta.undelivered` with the reason), read field by field like
-    `origin`, so the line reads the same after a reopening.
+    `origin`, so the line reads the same after a reopening. Where the line
+    cannot be stored, it still stands on screen, and the run is answered:
+    nothing offers to write the answer once more.
 
 ## Consequences
 

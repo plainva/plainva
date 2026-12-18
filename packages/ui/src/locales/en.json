@@ -2764,11 +2764,12 @@
       "selection": "Added to the note as a suggestion.",
       "gone": "Not added to the note: the note or the thread is gone. The answer is only here.",
       "resolved": "Not posted: the thread has been resolved since. The answer is only here.",
-      "movedOn": "Not posted: the thread has moved on since. The answer is only here.",
+      "movedOn": "Not posted: the thread has changed since the question. The answer is only here.",
       "changed": "Not suggested: the passage has changed since. The text is only here.",
       "vault": "Not added: another vault is open now. The answer is only here.",
       "unsure": "Not added to the note: Plainva can't tell for sure where the answer belongs. It is only here.",
-      "postFailed": "The answer couldn't be posted to the thread. It is only here."
+      "postFailed": "The answer couldn't be posted to the thread. It is only here.",
+      "proposeFailed": "The suggestion couldn't be added to the note. The text is only here."
     }
   },
   "settingsSync": {
