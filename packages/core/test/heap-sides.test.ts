@@ -374,50 +374,108 @@ describe("where each side takes its libraries from (`librariesOf`, `dependencyFa
     expect(dependencyFault(sides(true, ["/a/unified", "/a/micromark"], ["/b/micromark", "/a/unified"]), true)).toMatch(/took 1 libraries from where the app's side took them \(unified\)/);
   });
 
+  // Directory symlinks need a privilege on Windows (the core's tests run there only on a developer's machine, not in
+  // CI): there the reference is reached directly, and the link to this state's installation below is not built.
+  const linksWithoutPrivilege = process.platform !== "win32";
+
   it("bundles main's side with the reference's own installation, and says so from what the bundles took", async () => {
     expect.hasAssertions();
-    const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const path = await import("node:path");
     const { bundleSides, dependencyFault } = await import("../scripts/perf/heapSides.ts");
     // A reference with an installation of its own: a core of stand-ins and the packages the measuring child imports,
-    // each a stand-in of its own, micromark among them with a version no real installation has.
-    const checkout = mkdtempSync(path.join(tmpdir(), "reference-"));
-    const core = path.join(checkout, "packages", "core", "src");
-    const modules = path.join(checkout, "packages", "core", "node_modules");
-    mkdirSync(core, { recursive: true });
-    const stand = (names: string[]) => `import { parse } from "micromark";\nexport const parser = parse;\n${names.map((name) => `export const ${name} = () => null;\n`).join("")}`;
-    const files = { "inlineParseBudget.ts": ["boundMarkdownInRanges", "overBudgetInlineRanges", "readerRanges", "restoreBoundedTree", "setNoteBudget", "unitedRanges"], "markdown-parser.ts": ["parseMarkdownAst"], "ast-scanner.ts": ["extractLinksAndTags"], "linkRewrite.ts": ["renameNoteLinks"], "noteSource.ts": ["analyzeNoteSource", "prepareReaderSource"] };
-    for (const [file, names] of Object.entries(files)) writeFileSync(path.join(core, file), stand(names));
-    const pkg = (name: string, body: string) => {
-      mkdirSync(path.join(modules, name), { recursive: true });
-      writeFileSync(path.join(modules, name, "package.json"), JSON.stringify({ name, version: "0.0.0-reference", type: "module", main: "index.js" }));
-      writeFileSync(path.join(modules, name, "index.js"), body);
-    };
-    pkg("micromark", "export const parse = () => null;\n");
-    pkg("unified", "export const unified = () => null;\n");
-    pkg("remark-parse", "export default function remarkParse() {}\n");
-    pkg("remark-gfm", "export default function remarkGfm() {}\n");
-    pkg("mdast-util-to-hast", "export const toHast = () => null;\n");
+    // each a stand-in of its own, micromark among them with a version no real installation has. Reached through a
+    // symlink, as on macOS, where the temporary folder `/var/folders/…` is one to `/private/var/folders/…`: esbuild
+    // reports the files it bundled at their real paths (the review's macOS run at bc26dd0df compared the roots with
+    // the unresolved folder and failed), so where they lie is compared at the real path here; the tool itself only
+    // compares the two sides' roots with each other, each as esbuild resolved it. Everything lies in the temporary
+    // folder and is removed there, also where a step fails.
+    const real = mkdtempSync(path.join(tmpdir(), "reference-"));
+    const checkout = linksWithoutPrivilege ? `${real}-link` : real;
     const before = process.env.PLAINVA_MAIN_OWN_DEPS;
-    process.env.PLAINVA_MAIN_OWN_DEPS = "1";
     let dir = "";
     try {
+      if (checkout !== real) symlinkSync(real, checkout, "dir");
+      const core = path.join(checkout, "packages", "core", "src");
+      const modules = path.join(checkout, "packages", "core", "node_modules");
+      mkdirSync(core, { recursive: true });
+      const stand = (names: string[]) => `import { parse } from "micromark";\nexport const parser = parse;\n${names.map((name) => `export const ${name} = () => null;\n`).join("")}`;
+      const files = { "inlineParseBudget.ts": ["boundMarkdownInRanges", "overBudgetInlineRanges", "readerRanges", "restoreBoundedTree", "setNoteBudget", "unitedRanges"], "markdown-parser.ts": ["parseMarkdownAst"], "ast-scanner.ts": ["extractLinksAndTags"], "linkRewrite.ts": ["renameNoteLinks"], "noteSource.ts": ["analyzeNoteSource", "prepareReaderSource"] };
+      for (const [file, names] of Object.entries(files)) writeFileSync(path.join(core, file), stand(names));
+      const pkg = (name: string, body: string) => {
+        mkdirSync(path.join(modules, name), { recursive: true });
+        writeFileSync(path.join(modules, name, "package.json"), JSON.stringify({ name, version: "0.0.0-reference", type: "module", main: "index.js" }));
+        writeFileSync(path.join(modules, name, "index.js"), body);
+      };
+      pkg("micromark", "export const parse = () => null;\n");
+      pkg("unified", "export const unified = () => null;\n");
+      pkg("remark-parse", "export default function remarkParse() {}\n");
+      pkg("remark-gfm", "export default function remarkGfm() {}\n");
+      pkg("mdast-util-to-hast", "export const toHast = () => null;\n");
+      process.env.PLAINVA_MAIN_OWN_DEPS = "1";
       const sides = bundleSides(core);
       dir = sides.dir;
       // Main's side took every library from the reference's installation, none from this state's: a comparison. With
       // this state's libraries in main's bundle (the reference never installed, or bundled with the app's modules:
       // review of the memory gate's fourth part, round one, mutants H2 and H3) the fault is named.
       expect(dependencyFault(sides)).toBeNull();
-      expect(sides.libraries!.main.roots.every((root) => root.startsWith(modules))).toBe(true);
+      const realModules = realpathSync.native(modules) + path.sep;
+      expect(sides.libraries!.main.roots.every((root) => root.startsWith(realModules))).toBe(true);
       expect(sides.libraries!.main.roots.map((root) => path.basename(root)).sort()).toEqual(["mdast-util-to-hast", "micromark", "remark-gfm", "remark-parse", "unified"]);
       expect(sides.libraries!.main.micromark).toBe("micromark@0.0.0-reference");
       // The app's side took this state's micromark, patched.
       expect(sides.libraries!.app.micromark).toMatch(/^micromark@\d+\.\d+\.\d+ patch [0-9a-z]{12}$/);
-      expect(sides.libraries!.app.roots.some((root) => root.startsWith(modules))).toBe(false);
+      expect(sides.libraries!.app.roots.some((root) => root.startsWith(realModules))).toBe(false);
     } finally {
       if (before === undefined) delete process.env.PLAINVA_MAIN_OWN_DEPS;
       else process.env.PLAINVA_MAIN_OWN_DEPS = before;
+      // The link on its own (never recursively through it), then the folder it pointed to.
+      if (checkout !== real) rmSync(checkout, { force: true });
+      rmSync(real, { recursive: true, force: true });
+      if (dir) rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it.skipIf(!linksWithoutPrivilege)("names the dependencies compared with themselves where the reference's installation is a symlink to this state's", async () => {
+    expect.hasAssertions();
+    const { lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const path = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const { bundleSides, dependencyFault } = await import("../scripts/perf/heapSides.ts");
+    // A reference whose `packages/core/node_modules` is a link to this state's installation: by its folder's name its
+    // own, in truth this state's libraries. The tool compares the roots as esbuild resolved them, through the link, so
+    // it sees both sides take the same packages and names the fault, never "with its own dependencies" alone. The
+    // link lies in the temporary folder, never in the working tree, and is removed on its own before the folder.
+    const thisModules = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../node_modules");
+    const checkout = mkdtempSync(path.join(tmpdir(), "reference-linked-"));
+    const link = path.join(checkout, "packages", "core", "node_modules");
+    const before = process.env.PLAINVA_MAIN_OWN_DEPS;
+    let dir = "";
+    try {
+      const core = path.join(checkout, "packages", "core", "src");
+      mkdirSync(core, { recursive: true });
+      symlinkSync(thisModules, link, "dir");
+      const stand = (names: string[]) => `import { parse } from "micromark";\nexport const parser = parse;\n${names.map((name) => `export const ${name} = () => null;\n`).join("")}`;
+      const files = { "inlineParseBudget.ts": ["boundMarkdownInRanges", "overBudgetInlineRanges", "readerRanges", "restoreBoundedTree", "setNoteBudget", "unitedRanges"], "markdown-parser.ts": ["parseMarkdownAst"], "ast-scanner.ts": ["extractLinksAndTags"], "linkRewrite.ts": ["renameNoteLinks"], "noteSource.ts": ["analyzeNoteSource", "prepareReaderSource"] };
+      for (const [file, names] of Object.entries(files)) writeFileSync(path.join(core, file), stand(names));
+      process.env.PLAINVA_MAIN_OWN_DEPS = "1";
+      const sides = bundleSides(core);
+      dir = sides.dir;
+      expect(sides.ownDependencies).toBe(true);
+      expect(dependencyFault(sides)).toMatch(/^main's side took \d+ libraries from where the app's side took them \(.*\): the dependencies compared with themselves$/);
+    } finally {
+      if (before === undefined) delete process.env.PLAINVA_MAIN_OWN_DEPS;
+      else process.env.PLAINVA_MAIN_OWN_DEPS = before;
+      const linked = (() => {
+        try {
+          return lstatSync(link).isSymbolicLink();
+        } catch {
+          return false;
+        }
+      })();
+      if (linked) unlinkSync(link);
       rmSync(checkout, { recursive: true, force: true });
       if (dir) rmSync(dir, { recursive: true, force: true });
     }
