@@ -1696,6 +1696,61 @@ mod tests {
         }
     }
 
+    /// Since rmcp 3.13 a call whose `arguments` is `null` is refused as invalid parameters before it reaches
+    /// Plainva; an omitted field or `{}` still goes on. Accepted on purpose (maintainer, 2026-12-18): `null` is
+    /// not turned into `{}` here. The tools that take no argument are the ones a client may call that way.
+    #[tokio::test]
+    async fn a_call_with_null_arguments_is_refused_and_an_omitted_or_empty_one_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        vault(dir.path());
+        pair(dir.path(), "s3cret");
+        let app = mock_app(dir.path());
+        {
+            let state = app.state::<McpState>();
+            let mut inner = state.lock();
+            for name in ["get_recent", "get_tasks"] {
+                inner.tools.push(ToolSpec {
+                    name: name.into(),
+                    description: format!("{name} of the vault"),
+                    input_schema: serde_json::json!({ "type": "object", "properties": { "limit": { "type": "integer" } } }),
+                    path_args: vec![],
+                    kind: ToolKind::Read,
+                    destructive: false,
+                });
+            }
+        }
+        let seen = stand_in(&app);
+        let (reply, mut client) = connect(&app, Some("s3cret")).await;
+        assert!(reply.ok);
+        initialize(&mut client).await;
+        let mut id = 50;
+        for tool in ["get_recent", "get_tasks"] {
+            id += 1;
+            let null = serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": tool, "arguments": null } });
+            send(&mut client, null).await;
+            let (refused, _) = until_answer(&mut client, id).await;
+            assert_eq!(refused["error"]["code"], -32602, "{tool} with null arguments: {refused}");
+            assert!(refused["result"].is_null(), "{tool} with null arguments: {refused}");
+            assert_eq!(seen.lock().unwrap().len(), 0, "a refused call never reaches the main window");
+        }
+        let mut reached = 0;
+        for tool in ["get_recent", "get_tasks"] {
+            for params in [serde_json::json!({ "name": tool }), serde_json::json!({ "name": tool, "arguments": {} })] {
+                id += 1;
+                send(&mut client, serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params.clone() })).await;
+                let (answer, _) = until_answer(&mut client, id).await;
+                // Not refused by the protocol: the call was served (what the stand-in answers is not the point here).
+                assert!(answer["error"].is_null() && answer["result"].is_object(), "{params}: {answer}");
+                reached += 1;
+                assert_eq!(seen.lock().unwrap().len(), reached, "{params} reaches the main window");
+                let forwarded = seen.lock().unwrap().last().cloned().unwrap();
+                assert_eq!(forwarded["tool"], tool, "{params}");
+                assert_eq!(forwarded["args"], serde_json::json!({}), "{params}: no argument reaches the main window as none");
+            }
+        }
+        assert_eq!(seen.lock().unwrap().len(), reached);
+    }
+
     fn old_call(id: u64, tool: &str, path: &str) -> serde_json::Value {
         serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": tool, "arguments": { "path": path } } })
     }
