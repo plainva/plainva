@@ -1432,19 +1432,6 @@ interface DetachedStart {
 }
 
 /**
- * A run asked again of another model (plan KI-Harness P9-2, ADR 0034): a
- * conversation of its own, begun as the user would begin it — the vault's
- * memory, its tools, the skill the original was bound to —, with the
- * original run's sources pinned and nothing a search would find besides
- * them, and without the note that happens to be open. The gate holds as it
- * holds now; the send overview asks as for every request.
- */
-/**
- * "Send again" in place (plan Umsetzung 0.9.x, B7): the conversation's last turn, the user's, whose last run failed,
- * goes once more — no new turn, a second run of the same `userTurn`. `withoutImages`: "Leave out the image"; the turn
- * keeps its pictures, the request carries none of them.
- */
-/**
  * A turn may go again only while it is the conversation's last, the user's own and no tool's answer: the run before it
  * then wrote nothing, and the cards rest on that (`transcriptOf` ends such a run at its turn; review
  * ki-gespraech-p1-nachzug-3, F2). Asked where a run of a turn that is not new is made, not only where it is offered.
@@ -1455,6 +1442,11 @@ export function turnMayGoAgain(record: ConversationRecord, userTurn: number): bo
   return Boolean(turn) && userTurn === turns.length - 1 && turn!.role === "user" && !turn!.parts.some((part) => part.type === "tool_result");
 }
 
+/**
+ * "Send again" in place (plan Umsetzung 0.9.x, B7): the conversation's last turn, the user's, whose last run failed,
+ * goes once more — no new turn, a second run of the same `userTurn`. `withoutImages`: "Leave out the image"; the turn
+ * keeps its pictures, the request carries none of them.
+ */
 interface RetryStart {
   userTurn: number;
   withoutImages: boolean;
@@ -1462,6 +1454,14 @@ interface RetryStart {
   of: RunMeta;
 }
 
+/**
+ * A run asked again of another model (plan KI-Harness P9-2, ADR 0034): a
+ * conversation of its own, begun as the user would begin it — the vault's
+ * memory, its tools, the skill the original was bound to —, with the
+ * original run's sources pinned and nothing a search would find besides
+ * them, and without the note that happens to be open. The gate holds as it
+ * holds now; the send overview asks as for every request.
+ */
 interface ReplayStart {
   title: string;
   /** The original run's notes: they go along, and nothing else of the vault does by itself. */
@@ -1621,6 +1621,17 @@ export function neverGiven(turns: Conversation["turns"]): string[] {
  */
 export function answersAtWindow(run: { door: boolean; detached: boolean; routine: boolean }): boolean {
   return !run.door && !run.detached && !run.routine;
+}
+
+/**
+ * What a run answers at, in one place for every run a conversation makes (review ki-gespraech-p1-nachzug-3, M1): at its
+ * limit (`RunInput.answerAtLimit`) and at a stated window (`answersAtWindow`). The conversation with the user does both,
+ * its first send of a turn and "Send again" of it alike; a door, a thread reply, a routine and a regression run do
+ * neither — their callers read the limit as the end it is.
+ */
+export function answeringOf(run: { door: boolean; detached: boolean; routine: boolean }): { answerAtLimit?: true; answerAtWindow?: true } {
+  const user = !run.door && !run.detached && !run.routine;
+  return { ...(user ? { answerAtLimit: true as const } : {}), ...(answersAtWindow(run) ? { answerAtWindow: true as const } : {}) };
 }
 
 const THREAD_REPLY_RULES =
@@ -7476,7 +7487,9 @@ export class AiSession {
     const told = this.modelLimits(provider, choice.model);
     // The conversation with the user answers at a stated window from what fits, its next questions too (strand
     // ai-window-answer); every other run reads one note at a time there.
-    const atWindow = answersAtWindow({ door: Boolean(door), detached: Boolean(detached), routine: Boolean(routine) });
+    // What the run answers at: the same for a new turn and for "Send again" of one, from one place (M1).
+    const answering = answeringOf({ door: Boolean(door), detached: Boolean(detached), routine: Boolean(routine) });
+    const atWindow = answering.answerAtWindow === true;
     const now = this.host.now().toISOString();
 
     // "Send again" goes where the turn stands, or nowhere (B7).
@@ -7837,6 +7850,7 @@ export class AiSession {
         carriesVault: true,
         usedDrafts: false,
         retry: { userTurn: retry.userTurn, withoutImages: retry.withoutImages, sent: retry.of.sent, kept: retry.of.kept },
+        ...answering,
         skillState,
         ...(limits ? { limits } : {}),
         ...(webLog ? { web: webLog } : {}),
@@ -7958,11 +7972,9 @@ export class AiSession {
       ...(scriptLog ? { scripts: scriptTools, scriptLog } : {}),
       ...(writing ? { writes: writesLog } : {}),
       ...(related.length ? { related } : {}),
-      // The conversation with the user answers at its limit from what it read; a door, a routine and a regression run
-      // end there as they always did — their callers read the limit as the end it is.
-      // At a stated window it answers from what fits too (`answersAtWindow`).
-      ...(!door && !detached && !routine ? { answerAtLimit: true } : {}),
-      ...(atWindow ? { answerAtWindow: true } : {}),
+      // The conversation with the user answers at its limit from what it read, and at a stated window from what fits;
+      // a door, a routine and a regression run end there as they always did (`answeringOf`).
+      ...answering,
     });
   }
 

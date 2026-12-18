@@ -195,6 +195,8 @@ describe("the journal of a note over its budget", () => {
         ["ΑΣx", "## ΑΣ[x][y]\n\n- 09:00 a\n\n[y]: /u\n"],
         // A mark behind a link joins the link's last letter only in the reading.
         ["\u00e9", "## [e][y]\u0301\n\n- 09:00 a\n\n[y]: /u\n"],
+        // A name of the setting that ends in a final sigma: `ς` folds as `σ`, as the heading's `Σ` alone does (F4).
+        ["\u03b1\u03c2", "## [\u0391\u03a3][y]\n\n- 09:00 a\n\n[y]: /u\n"],
         // Headings of their own: short, with characters besides letters, with a `[` of their own.
         ["Log", "## [Log][x]\n\n- 09:00 a\n\n[x]: /u\n"],
         ["Tagebuch & Notizen", "## [Tagebuch][t] & Notizen\n\n- 09:00 a\n\n[t]: /u\n"],
@@ -210,6 +212,49 @@ describe("the journal of a note over its budget", () => {
         expect(readAsTextParts(raw).ranges.some((range) => range.block)).toBe(true);
         expect([form, parseJournal(raw, { heading })]).toEqual([form, { heading: null, entries: [], unread: true }]);
         expect([form, insertJournalEntry(raw, { time: "23:59", text: "kurz", heading })]).toEqual([form, { ok: false, reason: "unread" }]);
+      }
+    });
+
+    it("reads a heading with a `[` where no `]:` of the note may end a label, or its every `[` stands in a wiki link", () => {
+      expect.hasAssertions();
+      // F1 of the third review of journal-eintrag-sehr-gross: the rule refused every heading with a `[` in a note with
+      // any `]:`, a wiki link followed by a colon too, where the heading reads the same whatever the note defines.
+      const read: string[] = [
+        // `]]:` defines nothing: a label ends at its first `]` and holds no other (`mayEndADefinitionLabel`).
+        "## [Journal] notes\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n- [[Plan]]: done\n",
+        "## [Journal] notes\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\nsee [[Plan]]:\n",
+        "## [Journal] notes\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n\\\\]]: x\n",
+        // A heading whose every `[` stands in a wiki link reads alone as in the note, whatever the note defines.
+        "## [[Journal]]\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[journal]: /u\n",
+        "## [[Jour]]nal [[x]]\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[jour]: /u\n[x]: /u\n",
+        "## ![[Journal]]\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[journal]: /u\n",
+        "Journal [[a]]\n===\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[a]: /u\n",
+        // Behind a `---` that nothing closes, read alone behind one of its own: the wiki link's places are the heading's
+        // once that lead is taken off (review of journal-verweigerung-enger, T3).
+        "---\n## [[Journal]]\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[journal]: /u\n",
+      ];
+      const refused: string[] = [
+        // Behind an odd number of backslashes the first `]` is the label's, and `]:` may end it.
+        "## [Journal] notes\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[a\\]]: /u\n",
+        // A `[` outside a wiki link may open a label a definition makes a link.
+        "## [[Jour]][x]nal\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[x]: /u\n",
+        "## \\[[Journal]]\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[journal]: /u\n",
+        "## [[Journal\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[jour]: /u\n",
+        // Every `]:` of the note is weighed, not its first only: a `]]:` in front of a definition defines nothing, the
+        // definition behind it does (review of journal-verweigerung-enger, T1).
+        "[[x]]: y\n\n## [Journal]\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[journal]: /u\n",
+        // Only a wiki link holds a `[` safe: one in an emphasis still opens a label (T2).
+        "## *[Journal]*\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[journal]: /u\n",
+      ];
+      for (const form of [...read, ...refused]) {
+        const raw = form + pad;
+        setNoteBudget(OFF);
+        const wanted = [parseJournal(raw), insertJournalEntry(raw, { time: "23:59", text: "kurz" })];
+        setNoteBudget(1);
+        expect(readAsTextParts(raw).ranges.some((range) => range.block)).toBe(true);
+        const got = [parseJournal(raw), insertJournalEntry(raw, { time: "23:59", text: "kurz" })];
+        if (read.includes(form)) expect([form, got]).toEqual([form, wanted]);
+        else expect([form, got]).toEqual([form, [{ heading: null, entries: [], unread: true }, { ok: false, reason: "unread" }]]);
       }
     });
 

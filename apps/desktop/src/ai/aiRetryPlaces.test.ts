@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { turnMayGoAgain } from "@plainva/ui/ai";
-import { mcpSession, turn } from "./mcpSessionHarness";
+import { answeringOf, transcriptOf, turnCards, turnMayGoAgain } from "@plainva/ui/ai";
+import { CLOUD, mcpSession, turn } from "./mcpSessionHarness";
 import { memorySession, memoryVault } from "./memorySessionHarness";
 
 /**
@@ -113,5 +113,92 @@ describe("a run that reads one note at a time (review ki-gespraech-p1-nachzug-3,
     chat.stop();
     expect(chat.marks().length).toBeGreaterThan(0);
     expect(new Set(chat.marks())).toEqual(new Set([false]));
+  });
+});
+
+describe("what a run answers at (review ki-gespraech-p1-nachzug-3, M1)", () => {
+  const NOTES = { "Projects/Offer.md": "# Offer\n\nFor Northwind, 1,800 euros a day.\n" };
+  const windowed = { providerId: "anthropic", model: "m-1", contextTokens: 65_536 } as { providerId: string; model: string };
+
+  it("is the same for \"Send again\" of a turn as for its first send: at its limit and at a stated window", async () => {
+    expect.hasAssertions();
+    const { s } = await memorySession([[{ type: "failed", code: "network", message: "offline" }], turn({ text: "1,800 euros a day." })], memoryVault(NOTES), windowed);
+    // What each run of the conversation is made with, as the session hands it on.
+    const inner = s as unknown as { execute: (input: { answerAtLimit?: boolean; answerAtWindow?: boolean; retry?: unknown }) => Promise<unknown> };
+    const execute = inner.execute.bind(s);
+    const made: { again: boolean; limit: boolean; window: boolean }[] = [];
+    inner.execute = (input) => {
+      made.push({ again: Boolean(input.retry), limit: input.answerAtLimit === true, window: input.answerAtWindow === true });
+      return execute(input);
+    };
+    expect((await s.send("What does the offer cost?"))?.kind).toBe("failed");
+    expect(s.retryable()).not.toBeNull();
+    expect(await s.retryLast()).toEqual(expect.objectContaining({ kind: "answered" }));
+    expect(made).toEqual([
+      { again: false, limit: true, window: true },
+      { again: true, limit: true, window: true },
+    ]);
+  });
+
+  // What "Send again" answers at, read where it shows: in the requests the provider gets and on the cards
+  // (review ki-gespraech-p1-nachzug-4, F1). A run that is not handed on what it answers at sends one request less
+  // at its limit and reads only the first note at a window, whatever the session says it asked for.
+  const failed = [{ type: "failed" as const, code: "network", message: "offline" }];
+  const NOTE_SET = { "A.md": "# A\n\nAlpha note.\n", "B.md": "# B\n\nBeta note.\n", "C.md": "# C\n\nGamma note.\n" };
+  const bodyOf = (spec: { body?: unknown }) => (typeof spec.body === "string" ? JSON.parse(spec.body) : spec.body) as Record<string, unknown>;
+  type Session = Awaited<ReturnType<typeof memorySession>>["s"];
+  const cardsOf = (record: NonNullable<ReturnType<Session["getState"]>["active"]>) =>
+    turnCards(transcriptOf(record)).map((card) =>
+      card.kind === "user" ? "user" : `${card.run ? card.run.stop : "no run"}:${card.steps.map((step) => step.name).join(",")}:${card.answers.map((answer) => answer.text).join("|")}`,
+    );
+  const reopened = async (s: Session) => {
+    const id = s.getState().active!.id;
+    s.newConversation();
+    await s.open(id);
+    return s.getState().active!;
+  };
+
+  it("shows in what \"Send again\" asks and answers at its limit: the answer request, and the answer under its own card", async () => {
+    expect.hasAssertions();
+    const search = (i: number) => turn({ calls: [{ id: `r${i}`, name: "search_vault", args: { query: `q${i}` } }] });
+    const { s, fake } = await memorySession([failed, ...Array.from({ length: 12 }, (_, i) => search(i)), turn({ text: "From what I read: alpha." }), turn({ text: "NEVER ASKED" })], memoryVault(NOTE_SET), CLOUD);
+    expect((await s.send("What does A say?"))?.kind).toBe("failed");
+    expect(await s.retryLast()).toEqual({ kind: "limit", which: "maxSteps" });
+    // The failed request, twelve tool steps, and the request for an answer from what was read, which offers no tool.
+    expect(fake.sent.length).toBe(14);
+    expect(bodyOf(fake.sent[13]!).tool_choice).toEqual({ type: "none" });
+    expect(fake.sent.slice(1, 13).every((spec) => bodyOf(spec).tool_choice === undefined)).toBe(true);
+    const searches = Array.from({ length: 12 }, () => "search_vault").join(",");
+    const cards = ["user", "failed::", `limit:${searches}:From what I read: alpha.`];
+    expect(cardsOf(s.getState().active!)).toEqual(cards);
+    expect(cardsOf(await reopened(s))).toEqual(cards);
+  });
+
+  it("shows in what \"Send again\" reads at a stated window: every note asked for, in one step", async () => {
+    expect.hasAssertions();
+    const windowedModel = { providerId: "anthropic", model: "m-1", contextTokens: 65_536 } as { providerId: string; model: string };
+    const { s } = await memorySession([failed, turn({ calls: [{ id: "rn1", name: "read_notes", args: { paths: ["A.md", "B.md", "C.md"] } }] }), turn({ text: "Alpha, beta, gamma." })], memoryVault(NOTE_SET), windowedModel);
+    expect((await s.send("What do A, B and C say?"))?.kind).toBe("failed");
+    expect(await s.retryLast()).toEqual(expect.objectContaining({ kind: "answered" }));
+    const results = s.getState().active!.conversation.turns.flatMap((t) => t.parts.filter((part) => part.type === "tool_result")) as { firstOnly?: boolean; sources?: string[] }[];
+    expect(results.map((result) => ({ firstOnly: result.firstOnly === true, sources: result.sources }))).toEqual([{ firstOnly: false, sources: ["A.md", "B.md", "C.md"] }]);
+    const cards = ["user", "failed::", "answered:read_notes:Alpha, beta, gamma."];
+    expect(cardsOf(s.getState().active!)).toEqual(cards);
+    expect(cardsOf(await reopened(s))).toEqual(cards);
+  });
+
+  it("is nothing for a door, a thread reply, a routine or a regression run", () => {
+    expect(answeringOf({ door: false, detached: false, routine: false })).toEqual({ answerAtLimit: true, answerAtWindow: true });
+    expect(answeringOf({ door: true, detached: false, routine: false })).toEqual({});
+    expect(answeringOf({ door: false, detached: true, routine: false })).toEqual({});
+    expect(answeringOf({ door: false, detached: false, routine: true })).toEqual({});
+  });
+
+  it("is given to every run of a conversation from one place", () => {
+    // Both runs a conversation makes — a new turn and a turn sent again — take what they answer at from `answeringOf`.
+    const run = body("private async runMessage(");
+    expect(run.match(/this\.execute\(/g)).toHaveLength(2);
+    expect(run.match(/\.\.\.answering,/g)).toHaveLength(2);
+    expect(run).not.toMatch(/answerAtLimit|answerAtWindow: true/);
   });
 });
