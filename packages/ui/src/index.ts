@@ -488,6 +488,7 @@ export * from "./lib/readerDirection";
 export * from "./lib/noteEmbed";
 export * from "./lib/useSearchPages";
 export * from "./components/tableModel";
+export { tableContainersAt, tableInRange } from "./components/tableContainers";
 export * from "./services/diagnosticsLog";
 export * from "./services/backgroundErrors";
 export * from "./lib/buildInfo";

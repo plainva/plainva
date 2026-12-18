@@ -32,7 +32,7 @@ const EmptyLine = /^[ \t]*$/;
 const CommentEnd = /-->/;
 const ProcessingEnd = /\?>/;
 const HTMLBlockStyle: ReadonlyArray<readonly [RegExp, RegExp]> = [
-  [/^<(?:script|pre|style)(?:\s|>|$)/i, /<\/(?:script|pre|style)>/i],
+  [/^<(?:script|pre|style|textarea)(?:\s|>|$)/i, /<\/(?:script|pre|style|textarea)>/i],
   [/^\s*<!--/, CommentEnd],
   [/^\s*<\?/, ProcessingEnd],
   [/^\s*<![A-Z]/, />/],
@@ -40,6 +40,15 @@ const HTMLBlockStyle: ReadonlyArray<readonly [RegExp, RegExp]> = [
   [/^\s*<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$)/i, EmptyLine],
   [/^\s*(?:<\/[a-z][\w-]*\s*>|<[a-z][\w-]*(\s+[a-z:_][\w-.]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*>)\s*$/i, EmptyLine],
 ];
+
+/**
+ * True when `text` (a line's content after its indentation and containers)
+ * starts an HTML block as Markdown reads it (CommonMark kinds 1 to 7).
+ * A table ends at such a line (`tableSourceLines`).
+ */
+export function startsHtmlBlock(text: string): boolean {
+  return HTMLBlockStyle.some(([start]) => start.test(text));
+}
 
 /** True when the line's first token is an anchor marker. */
 export function startsWithAnchorMarker(rest: string): boolean {
