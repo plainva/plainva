@@ -249,14 +249,24 @@ fn proof_reserved_and_invalid_names() {
             }
         }
     }
-    // The colon: does a write leave a stream on "a" that a read of "a:b.md" finds again, and is "a" unchanged?
+    // The colon without a drive prefix ("a:" alone is the drive A:, which join takes as a new root): a name
+    // "ab:c.md" is an ordinary component, and NTFS may read it as the stream "c.md" of "ab"; "ab::$DATA" as "ab".
     for kind in [Kind::Js, Kind::Canonical] {
-        let c = case("unused", "a", false, false, true);
-        let root = spelled(&c.dir, kind);
-        let w = fs::write(root.join("a:b.md"), "stream content").map_err(e);
-        let r = fs::read_to_string(root.join("a:b.md")).map_err(e);
-        let plain = fs::read_to_string(c.dir.join("a")).map_err(e);
-        let size = fs::metadata(c.dir.join("a")).map(|m| m.len()).map_err(e);
-        row("colon stream", "a:b.md", kind, "a=neighbour", format!("write {w:?} read back {r:?} | a now {plain:?} size {size:?} | listing {:?}", listing(&c.dir)));
+        for name in ["ab:c.md", "ab::$DATA", "sub/ab:c.md"] {
+            let c = case("unused", "ab", false, false, true);
+            fs::create_dir(c.dir.join("sub")).unwrap();
+            fs::write(c.dir.join("sub").join("ab"), "neighbour").unwrap();
+            // Component by component: a verbatim path takes no "/" as a separator.
+            let at = name.split('/').fold(spelled(&c.dir, kind), |path, part| path.join(part));
+            let before = fs::read_to_string(&at).map_err(e);
+            let w = fs::write(&at, "stream content").map_err(e);
+            let r = fs::read_to_string(&at).map_err(e);
+            let plain = if name.starts_with("sub/") { c.dir.join("sub").join("ab") } else { c.dir.join("ab") };
+            let now = fs::read_to_string(&plain).map_err(e);
+            let size = fs::metadata(&plain).map(|m| m.len()).map_err(e);
+            let rm = fs::remove_file(&at).map_err(e);
+            let after = fs::read_to_string(&plain).map_err(e);
+            row("colon stream", name, kind, "ab=neighbour", format!("read before {before:?} | write {w:?} read back {r:?} | ab now {now:?} size {size:?} | remove {rm:?}, ab after {after:?} | listing {:?}", listing(&c.dir)));
+        }
     }
 }
