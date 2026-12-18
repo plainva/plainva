@@ -6,6 +6,7 @@ import {
   createSocketMailTransport,
   encodeImapUtf7,
   pageEnvelopes,
+  parseAddressList,
   parseMessage,
   previewFromBodyPrefix,
   saveEmlFile,
@@ -1283,6 +1284,17 @@ describe("the opened message's unsubscribe way and files", () => {
       const plain = await createSocketMailTransport().fetchMessage(creds, inbox);
       expect([field, plain.listUnsubscribe, plain.listUnsubscribePost]).toEqual([field, undefined, undefined]);
     }
+  });
+
+  it("hands on Reply-To read as From is, and nothing where the mail has none", async () => {
+    mailboxServer({
+      7: latin1(`${HEAD}Subject: Neu${CRLF}Reply-To: "Liste, Plainva" <list@example.org>, b@example.org${CRLF}Content-Type: text/plain; charset=utf-8${CRLF}${CRLF}Text${CRLF}`),
+    });
+    const message = await createSocketMailTransport().fetchMessage(creds, inbox);
+    expect(parseAddressList(message.replyTo ?? "")).toEqual([{ name: "Liste, Plainva", address: "list@example.org" }, { address: "b@example.org" }]);
+    await releaseSocketSessions();
+    mailboxServer({ 7: latin1(`${HEAD}Subject: Neu${CRLF}Content-Type: text/plain; charset=utf-8${CRLF}${CRLF}Text${CRLF}`) });
+    expect((await createSocketMailTransport().fetchMessage(creds, inbox)).replyTo).toBeUndefined();
   });
 
   it("lists a named picture of a multipart/mixed as a file, with or without a disposition", () => {

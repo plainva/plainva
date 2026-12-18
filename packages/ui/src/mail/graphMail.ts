@@ -1,5 +1,5 @@
 import { firstAngleValue } from "@plainva/core";
-import { parseAddressList } from "./addressList";
+import { formatMailbox, parseAddressList } from "./addressList";
 import { refreshOneDriveAccessToken } from "@plainva/core";
 import { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
 export { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
@@ -520,11 +520,23 @@ interface GraphMessageFull {
   subject?: string;
   from?: GraphMessageEnvelope["from"];
   toRecipients?: Array<{ emailAddress?: { name?: string; address?: string } }>;
+  replyTo?: Array<{ emailAddress?: { name?: string; address?: string } }>;
   receivedDateTime?: string;
   body?: { contentType?: string; content?: string };
   hasAttachments?: boolean;
   internetMessageId?: string;
   internetMessageHeaders?: Array<{ name?: string; value?: string }>;
+}
+
+/**
+ * Graph's `replyTo` mailboxes as the field the other readers give (`replyTarget` reads it): each written so that it
+ * reads back as one mailbox, a name with a comma quoted. Pure.
+ */
+export function graphReplyTo(list: Array<{ emailAddress?: { name?: string; address?: string } }>): string {
+  return list
+    .map(({ emailAddress: ea }) => formatMailbox({ ...(ea?.name && ea.name !== ea.address ? { name: ea.name } : {}), address: ea?.address ?? "" }))
+    .filter(Boolean)
+    .join(", ");
 }
 
 /** One header of a Graph message by name, case-insensitively. */
@@ -539,7 +551,7 @@ export async function graphFetchMessage(vaultPath: string, account: MailAccountC
   const m = await graphJson<GraphMessageFull>(
     rt,
     "GET",
-    `/me/messages/${encodeURIComponent(id)}?$select=id,subject,from,toRecipients,receivedDateTime,body,hasAttachments,internetMessageId,internetMessageHeaders`
+    `/me/messages/${encodeURIComponent(id)}?$select=id,subject,from,toRecipients,replyTo,receivedDateTime,body,hasAttachments,internetMessageId,internetMessageHeaders`
   );
   const isHtml = (m.body?.contentType ?? "").toLowerCase() === "html";
   const content = m.body?.content ?? "";
@@ -567,6 +579,8 @@ export async function graphFetchMessage(vaultPath: string, account: MailAccountC
     // `internetMessageHeaders`, which has to be asked for by name (S23).
     listUnsubscribe: headerValue(m, "List-Unsubscribe"),
     listUnsubscribePost: headerValue(m, "List-Unsubscribe-Post"),
+    // Graph gives Reply-To as mailboxes; written as a field reads them back (a name with a comma stays one).
+    ...(m.replyTo?.length ? { replyTo: graphReplyTo(m.replyTo) } : {}),
   };
 }
 

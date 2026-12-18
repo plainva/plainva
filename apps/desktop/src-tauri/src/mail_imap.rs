@@ -207,6 +207,10 @@ pub struct MailMessage {
     /// open, not a POST to perform.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list_unsubscribe_post: Option<String>,
+    /// RFC 5322 `Reply-To`, read as `from` is, where the mail carries one: where a
+    /// reply goes instead of `from` (`replyTarget` in the web view).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
     /// The SUBJECT, FROM and TO header lines as sent, base64, as on an
     /// envelope (`shown_head_lines`).
     pub head_lines: String,
@@ -549,6 +553,24 @@ fn shown_addresses(msg: &mail_parser::Message, name: mail_parser::HeaderName<'_>
         return read;
     }
     written_text(msg, name.as_str()).unwrap_or(read)
+}
+
+/// `Reply-To` as a field that reads back mailbox by mailbox (`formatMailbox` in the web view): a name with a comma
+/// quoted, so `replyTarget` sends to each address it names. Where mail-parser read a mailbox without an address,
+/// the header as written (`shown_addresses`); `None` where the mail has no Reply-To.
+fn reply_to_field(msg: &mail_parser::Message) -> Option<String> {
+    msg.headers().all("Reply-To").next()?;
+    let list = msg.headers().value(mail_parser::HeaderName::ReplyTo).and_then(|h| h.as_address());
+    let whole = list.is_some_and(|l| l.mailboxes().all(|a| a.address().is_some_and(|e| !e.is_empty())));
+    match list {
+        Some(l) if whole => Some(
+            l.mailboxes()
+                .map(|a| crate::mail_smtp::format_mailbox(a.name().filter(|n| !n.is_empty() && Some(*n) != a.address()), a.address().unwrap_or_default()))
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+        _ => Some(shown_addresses(msg, mail_parser::HeaderName::ReplyTo)),
+    }
 }
 
 /// A header's value as written, unfolded and with its encoded words decoded as the subject's are: the same bytes
@@ -963,6 +985,7 @@ fn message_from_raw(raw: &[u8], uid: u32, uid_validity: Option<u32>) -> Result<M
         provider_message_id: parsed.message_id().map(str::to_string),
         list_unsubscribe: raw_header(&parsed, "List-Unsubscribe"),
         list_unsubscribe_post: raw_header(&parsed, "List-Unsubscribe-Post"),
+        reply_to: reply_to_field(&parsed),
         head_lines: base64::engine::general_purpose::STANDARD.encode(shown_head_lines(raw)),
     })
 }
@@ -2724,6 +2747,23 @@ Der Text der weitergeleiteten.\r\n\
         let blank = message_from_raw(b"Subject: Neu\r\nList-Unsubscribe:  \r\n\r\nText\r\n", 7, None).expect("parses");
         assert_eq!(blank.list_unsubscribe, None);
         assert_eq!(message_from_raw(b"Subject: Neu\r\n\r\nText\r\n", 7, None).expect("parses").list_unsubscribe, None);
+    }
+
+    /// Reply-To, read as From is, where the mail carries one: where a reply goes (`replyTarget`).
+    #[test]
+    fn reads_reply_to_as_from_is_and_nothing_without_it() {
+        let raw = b"From: Ada <ada@example.org>\r\nReply-To: \"Liste, Plainva\" <list@example.org>, b@example.org\r\nSubject: s\r\n\r\nText\r\n";
+        let message = message_from_raw(raw, 7, None).expect("parses");
+        let reply_to = message.reply_to.expect("Reply-To");
+        let mailboxes = crate::mail_smtp::parse_address_list(&reply_to);
+        assert_eq!(
+            mailboxes.iter().map(|m| (m.name.as_deref(), m.address.as_str())).collect::<Vec<_>>(),
+            vec![(Some("Liste, Plainva"), "list@example.org"), (None, "b@example.org")],
+            "{reply_to:?}"
+        );
+        assert_eq!(message_from_raw(b"From: ada@example.org\r\nSubject: s\r\n\r\nText\r\n", 7, None).expect("parses").reply_to, None);
+        let lower = message_from_raw(b"From: ada@example.org\r\nreply-to: list@example.org\r\nSubject: s\r\n\r\nText\r\n", 7, None).expect("parses");
+        assert_eq!(lower.reply_to.as_deref(), Some("list@example.org"), "a header name is read in any case");
     }
 
     /// mail-parser 1.0.5: a mailbox whose address holds a control character (a bare CR, a NUL) has neither an

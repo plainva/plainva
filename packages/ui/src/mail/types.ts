@@ -103,6 +103,12 @@ export interface MailMessage {
   listUnsubscribe?: string;
   /** RFC 8058 `List-Unsubscribe-Post` — the sender's one-click promise. */
   listUnsubscribePost?: string;
+  /**
+   * RFC 5322 `Reply-To` as the reader would show it, where the mail carries one: where a reply goes instead of
+   * `from` (`replyTarget`). Absent on a mail without it and on a record cached before it was read (both reply to
+   * `from`, as before).
+   */
+  replyTo?: string;
 }
 
 // ---- IMAP wire shapes (numeric uid), mapped to the string-id surface in
@@ -169,6 +175,12 @@ export interface RawImapMessage {
   listUnsubscribe?: string;
   /** RFC 8058 `List-Unsubscribe-Post` — the sender's one-click promise. */
   listUnsubscribePost?: string;
+  /**
+   * RFC 5322 `Reply-To` as the reader would show it, where the mail carries one: where a reply goes instead of
+   * `from` (`replyTarget`). Absent on a mail without it and on a record cached before it was read (both reply to
+   * `from`, as before).
+   */
+  replyTo?: string;
   /** The SUBJECT, FROM and TO header lines as sent, base64 — see `RawImapEnvelope.headLines`. */
   headLines?: string;
 }
