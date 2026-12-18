@@ -3,11 +3,14 @@
  * semver says, made once and checked in (scripts/npm-audit-oracle.json), so
  * the test needs no semver (none is reachable from the root).
  *
- * Regenerate (only when the range forms or the version grid change):
- *   node scripts/npm-audit-oracle.mjs <path to a semver 7 package> [ranges.json]
- * e.g. node_modules/.pnpm/semver@7.8.6/node_modules/semver. `ranges.json`
- * is an optional list of extra ranges (such as every vulnerable_versions the
- * registry returned for this lockfile).
+ * Made with semver 7.8.6 (includePrerelease). Regenerate (only when the range
+ * forms, the version grid or the registry ranges change):
+ *   node scripts/npm-audit-oracle.mjs node_modules/.pnpm/semver@7.8.6/node_modules/semver
+ * It always reads scripts/npm-audit-registry-ranges.json: every distinct
+ * vulnerable_versions the npm registry's bulk advisory endpoint returned for
+ * the names in this lockfile (2026-12-17). Without that file it stops rather
+ * than write a smaller table. After regenerating, update the pinned counts
+ * and SHA-256 in scripts/npm-audit.test.mjs in the same commit.
  *
  * "readable" holds ranges in the five forms the script reads by hand, each
  * with semver's verdict (includePrerelease) for every version of
@@ -81,7 +84,10 @@ export const fromHex = (hex, n) =>
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const semverPath = path.resolve(process.argv[2]);
   const semver = createRequire(import.meta.url)(semverPath);
-  const extra = process.argv[3] ? JSON.parse(readFileSync(process.argv[3], "utf8")) : [];
+  if (!process.argv[2] || process.argv[3]) throw new Error("usage: node scripts/npm-audit-oracle.mjs <path to a semver 7 package>");
+  const registryFile = new URL("./npm-audit-registry-ranges.json", import.meta.url);
+  const extra = JSON.parse(readFileSync(registryFile, "utf8")); // throws if the file is missing
+  if (!Array.isArray(extra) || extra.length === 0 || extra.some((r) => typeof r !== "string")) throw new Error(`${fileURLToPath(registryFile)} must be a non-empty list of ranges`);
   const all = [...new Set([...extra, ...generatedRanges()])];
   const readable = [];
   const unreadable = [];

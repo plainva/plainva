@@ -2,6 +2,7 @@
 // Run: node --test scripts/npm-audit.test.mjs (CI runs it before the audit).
 /* global setTimeout */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -10,7 +11,7 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { AuditDidNotRun, audit, collectPackages, inRange, main, parseExceptions, parseLockfile, queryBulk } from "./npm-audit.mjs";
-import { fromHex, isFiveForm, probeVersions } from "./npm-audit-oracle.mjs";
+import { fromHex, probeVersions } from "./npm-audit-oracle.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -487,12 +488,22 @@ describe("ranges: prove or refuse", () => {
       for (const v of probeVersions(range)) assert.deepEqual(inRange(v, range), { matches: true, unread: true }, `${v} in ${JSON.stringify(range)}`);
     }
   });
-  it("the oracle covers what the registry returns and the forms the review named", () => {
+  it("the oracle is the generated table: pinned counts and SHA-256", () => {
+    // Raise these only together with a regeneration (scripts/npm-audit-oracle.mjs), in the same commit.
+    const bytes = readFileSync(path.join(here, "npm-audit-oracle.json"));
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), "222d0d678feabb037c32e0374f9b2b80d460095bac81e9af1496833b603f7914");
+    assert.equal(oracle.readable.length, 782);
+    assert.equal(oracle.unreadable.length, 1511);
+  });
+  it("every range the registry returned for this lockfile is in the oracle, read", () => {
+    const registry = JSON.parse(readFileSync(path.join(here, "npm-audit-registry-ranges.json"), "utf8"));
+    assert.equal(registry.length, 528);
     const readable = new Set(oracle.readable.map(([r]) => r));
+    for (const r of registry) assert.ok(readable.has(r), `registry range ${JSON.stringify(r)} missing from the oracle`);
+  });
+  it("the oracle holds the forms the review named as unreadable", () => {
     const unreadable = new Set(oracle.unreadable);
-    for (const r of ["<0.2.3", ">=6.0.0 <6.2.2", "<=7.29.0", ">=8.0.0 <=8.3.4", "=2.2.1"]) assert.ok(readable.has(r), r);
-    for (const r of ["~1", "~1.x", "~0", "^0", "^0.x", "1.2.x - 2", ">=1.2"]) assert.ok(unreadable.has(r) || !isFiveForm(r), r);
-    assert.ok(oracle.readable.length > 500 && oracle.unreadable.length > 1000);
+    for (const r of ["~1", "~1.x", "~0", "^0", "^0.x", "1.2.x - 2", ">=1.2"]) assert.ok(unreadable.has(r), r);
   });
 });
 

@@ -268,8 +268,10 @@ with `||`) and compares prereleases like semver's `includePrerelease`; any
 other form (tilde, caret, x- and hyphen ranges, `>`, partial versions, `*`,
 commas, extra spaces) counts as matching and is named in the log. A table of
 semver's own verdicts, made once and checked in
-(`scripts/npm-audit-oracle.json`, from `scripts/npm-audit-oracle.mjs`), holds
-that in the test. An advisory severity it does not know holds like
+(`scripts/npm-audit-oracle.json`, from `scripts/npm-audit-oracle.mjs`, which
+always includes every range the registry returned for this lockfile,
+`scripts/npm-audit-registry-ranges.json`), holds that in the test; the test
+pins the table's counts and SHA-256, raised only with a regeneration. An advisory severity it does not know holds like
 "critical". A dependency that does not come from the registry (git, tarball,
 `file:`) cannot be audited itself and is named as not audited, but what it
 pulls in is read and audited like everything else; an entry the script finds
