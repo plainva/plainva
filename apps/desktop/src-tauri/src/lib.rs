@@ -40,6 +40,8 @@ mod window_state;
 
 mod secure_store;
 mod session;
+#[cfg(all(test, windows))]
+mod trailing_names_proof;
 
 // --- Google OAuth loopback redirect listener (ADR 0006, phase 5.1 G2) ---
 //

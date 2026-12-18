@@ -1,0 +1,34 @@
+# Proof only, never landed: which item each file system operation reaches on Windows
+# when a name ends in a dot or a space (follow-up windows-namen-am-ende).
+name: Proof windows trailing names
+
+on:
+  push:
+    branches: ["proof/windows-trailing-names"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    name: Proof (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'apps/desktop/src-tauri -> target'
+      - run: mkdir -p apps/desktop/dist
+        shell: bash
+      - name: proof with trash 5.4.0
+        env:
+          PROOF_TRASH: "5.4.0"
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --lib trailing_names_proof -- --nocapture --test-threads=1
+      - name: move trash to 5.4.2
+        run: cargo update --manifest-path apps/desktop/src-tauri/Cargo.toml -p trash --precise 5.4.2
+      - name: proof with trash 5.4.2
+        env:
+          PROOF_TRASH: "5.4.2"
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib trailing_names_proof -- --nocapture --test-threads=1
