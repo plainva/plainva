@@ -332,6 +332,26 @@ const rows: Row[] = [
     outside: (d) => d.replace("| x | 1 |\n\nMitte", "| x | 5 |\n\nMitte"), finish: "enter",
     expect: { outcome: null, field: [1, 0, 1], notice: null, final: (o) => o.replace("| x | 1 |\n\nEnde", "| x | 2 |\n\nEnde") },
   },
+  // Strand tabelle-im-container, review of 18.12., F4: the cell is read as the
+  // widget reads its table, the quote's `>` never a cell (`carriedCellNow`).
+  {
+    name: "a quote's table, a line inserted above, Enter: reopened, written with the > kept",
+    main: "gone (the > read as a cell)",
+    doc: "Intro\n\n> | Ware | Preis |\n> | --- | --- |\n> | Brot | 3 |\n\nEnde\n", at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => `Sync\n${d}`, finish: "enter",
+    expect: { outcome: "reopened", field: [0, 0, 0], notice: null, final: (o) => o.replace("> | Brot | 3 |", "> | Vollkornbrot | 3 |") },
+  },
+  {
+    name: "a callout's table, another cell changed, fallback: written into its own cell with the > kept",
+    main: "gone (the > read as a cell)",
+    doc: "Intro\n\n> [!note] Liste\n> | Ware | Preis |\n> | --- | --- |\n> | Brot | 3 |\n> | Milch | 2 |\n\nEnde\n", at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => d.replace("> | Milch | 2 |", "> | Milch | 5 |"), noFocus: true, finish: "none",
+    expect: { outcome: "written", notice: null, final: (o) => o.replace("> | Brot | 3 |", "> | Vollkornbrot | 3 |") },
+  },
+  {
+    name: "a table in a list item in a quote, a line inserted above, Enter: reopened, the item's indentation kept",
+    main: "gone",
+    doc: "> - Liste\n>\n>   | Ware | Preis |\n>   | --- | --- |\n>   | Brot | 3 |\n\nEnde\n", at: [0, 0, 1], typed: "4", outside: (d) => `Sync\n\n${d}`, finish: "enter",
+    expect: { outcome: "reopened", field: [0, 0, 1], notice: null, final: (o) => o.replace(">   | Brot | 3 |", ">   | Brot | 4 |") },
+  },
 ];
 
 const record: Record<string, unknown> = {};
@@ -850,6 +870,13 @@ describe("findCellLines: the same cell is proven, not counted", () => {
     const after = `${own.replace("| a | 1 |\n| b | 2 |", "| x | 1 |\n| y | 2 |")}\n\nE\n\n| G | K |\n| --- | --- |\n| a | 1 |\n| b | 2 |`;
     expect(findCellLines(lines(`${own}\n\nE`), lines(after), { table: 0, row: 4 })).toBeNull();
   });
+  it("a tie of two shared lines is doubt as well, even where the alignment found the own table (review round 5, F4)", () => {
+    const own = "| H | K |\n| --- | --- |\n| a | 1 |";
+    // The own head renamed in one cell (proven alone); a new table below shares the delimiter row and the open row too.
+    const after = `${own.replace("| H | K |", "| H | L |")}\n\nE\n\n| G | M |\n| --- | --- |\n| a | 1 |`;
+    expect(findCellLines(lines(`${own}\n\nE`), lines(`${own.replace("| H | K |", "| H | L |")}\n\nE`), { table: 0, row: 2 })).toEqual({ table: 0, row: 2 });
+    expect(findCellLines(lines(`${own}\n\nE`), lines(after), { table: 0, row: 2 })).toBeNull();
+  });
   it("counts an equal row as often as it stands in both tables (round 4, F2: R4)", () => {
     expect(sharedLines(["h", "x", "x", "y"], ["x", "y", "z"])).toBe(2);
     expect(sharedLines(["h", "x", "y"], ["x", "x", "y"])).toBe(2);
@@ -869,5 +896,119 @@ describe("findCellLines: the same cell is proven, not counted", () => {
   });
   it("refuses where the text slides: two equal rows, one of them deleted", () => {
     expect(findCellLines(lines("| T |\n| - |\n| x |\n| x |"), lines("| T |\n| - |\n| x |"), { table: 0, row: 2 })).toBeNull();
+  });
+});
+
+describe("findCellLines: a table in a quote, a callout, a list item (strand tabelle-im-container)", () => {
+  const split = (text: string) => text.split("\n");
+  it("finds the cell of a table in a quote or a callout again, the > never a cell", () => {
+    for (const mark of ["> ", ">", "> > "]) {
+      const own = [`${mark}| Ware | Preis |`, `${mark}| --- | --- |`, `${mark}| Brot | 3 |`, `${mark}| Milch | 2 |`].join("\n");
+      const before = `# Note\n\n${own}\n\nEnde`;
+      // A line above: the whole table one line down.
+      expect(findCellLines(split(before), split(`Sync\n${before}`), { table: 2, row: 4 })).toEqual({ table: 3, row: 5 });
+      // Another cell of the table changed from outside.
+      expect(findCellLines(split(before), split(before.replace("| Milch | 2 |", "| Milch | 5 |")), { table: 2, row: 4 })).toEqual({ table: 2, row: 4 });
+    }
+    const callout = "> [!note] Liste\n> | Tag | Std |\n> | --- | --- |\n> | Mo | 8 |";
+    expect(findCellLines(split(callout), split(`Sync\n\n${callout}`), { table: 1, row: 3 })).toEqual({ table: 3, row: 5 });
+  });
+
+  it("finds the cell of a table in a list item again, the marker on its first line never a cell", () => {
+    for (const own of ["- | a | b |\n  | --- | --- |\n  | 1 | 2 |", "1. | a | b |\n   | --- | --- |\n   | 1 | 2 |", "- Item\n\n  | a | b |\n  | --- | --- |\n  | 1 | 2 |", "[^1]: | a | b |\n    | --- | --- |\n    | 1 | 2 |"]) {
+      const lines = split(own);
+      const head = lines.findIndex((l) => l.includes("| a |"));
+      expect(findCellLines(lines, split(`Sync\n${own}`), { table: head, row: head + 2 })).toEqual({ table: head + 1, row: head + 3 });
+    }
+  });
+
+  it("two cells changed in a quote's table are still no proof, as outside a quote", () => {
+    const before = "> | Ware | Preis |\n> | --- | --- |\n> | Brot | 3 |";
+    expect(findCellLines(split(before), split("> | Ware | Kosten |\n> | --- | --- |\n> | Brot | 4 |"), { table: 0, row: 2 })).toBeNull();
+  });
+});
+
+describe("a container comes or goes from outside, with and without a twin (review of 18.12., H1)", () => {
+  // The own table's lines in a container: [lines, how many lines stand above its head].
+  type Wrap = (rows: string[]) => [string[], number];
+  const WRAPS: Record<string, Wrap> = {
+    none: (r) => [r, 0],
+    quote: (r) => [r.map((l) => `> ${l}`), 0],
+    "quote, no space": (r) => [r.map((l) => `>${l}`), 0],
+    callout: (r) => [["> [!note] Kasten", ...r.map((l) => `> ${l}`)], 1],
+    "list item": (r) => [["- Punkt", "", ...r.map((l) => `  ${l}`)], 2],
+    "marker line": (r) => [r.map((l, i) => (i === 0 ? `- ${l}` : `  ${l}`)), 0],
+  };
+  const names = Object.keys(WRAPS);
+  function rng(seed: number) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(a ^ (a >>> 15), a | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const split = (text: string) => text.split("\n");
+
+  it("the cell is found where it is, or it is gone: never in another table (3 000 cases)", () => {
+    const r = rng(18_12);
+    const pick = <T,>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)];
+    let found = 0, wrong = 0;
+    const wrongs: string[] = [];
+    for (let n = 0; n < 3000; n++) {
+      const width = 2 + Math.floor(r() * 2);
+      const cell = () => pick(["1", "a", "b", "0", "U", "Tag"]);
+      const head = `| ${Array.from({ length: width }, () => pick(["U", "Tag", "Ware"])).join(" | ")} |`;
+      const rows = Array.from({ length: 1 + Math.floor(r() * 3) }, () => `| ${Array.from({ length: width }, cell).join(" | ")} |`);
+      const table = [head, `| ${Array(width).fill("---").join(" | ")} |`, ...rows];
+      const wrapBefore = pick(names), wrapAfter = pick(names.filter((x) => x !== wrapBefore));
+      const twin = r() < 0.6 ? pick(names) : null; // an unchanged copy of the table, in some container
+      const twinAbove = r() < 0.5;
+      const keepsTwin = r() < 0.8; // the copy stays, or it is the old table put beside it (a copy made from outside)
+      const openRow = Math.floor(r() * rows.length);
+      const block = (lines: string[]) => [...lines, ""];
+      const [own0, ownAbove0] = WRAPS[wrapBefore](table);
+      const [own1, ownAbove1] = WRAPS[wrapAfter](table);
+      const twinLines = twin ? block(WRAPS[twin](table)[0]) : [];
+      const intro = ["# Note", ""];
+      const beforeLines = [...intro, ...(twin && twinAbove ? twinLines : []), ...block(own0), ...(twin && !twinAbove ? twinLines : []), "Ende"];
+      const extraCopy = !twin || !keepsTwin ? block(own0) : [];
+      const afterLines = [...intro, ...(twin && twinAbove && keepsTwin ? twinLines : []), ...block(own1), ...(twin && !twinAbove && keepsTwin ? twinLines : []), ...(r() < 0.5 ? extraCopy : []), "Ende"];
+      const ownHeadBefore = intro.length + (twin && twinAbove ? twinLines.length : 0) + ownAbove0;
+      const ownHeadAfter = intro.length + (twin && twinAbove && keepsTwin ? twinLines.length : 0) + ownAbove1;
+      const at = { table: ownHeadBefore, row: ownHeadBefore + 2 + openRow };
+      const got = findCellLines(beforeLines, afterLines, at);
+      if (!got) continue;
+      if (got.table === ownHeadAfter && got.row === ownHeadAfter + 2 + openRow) { found++; continue; }
+      wrong++;
+      if (wrongs.length < 5) wrongs.push(JSON.stringify({ before: beforeLines.join("\n"), after: afterLines.join("\n"), at, got }));
+    }
+    // Every doubt is "gone"; the text stays within reach. A wrong table is never proven.
+    expect(wrongs).toEqual([]);
+    expect(wrong).toBe(0);
+    void found;
+  });
+
+  it("the smallest form of the review: the callout's table lost its > beside an unchanged copy of the callout", () => {
+    const callout = ["> [!note] Kasten", "> | U | U | Tag |", "> | --- | --- | --- |", "> | 1 | 1 | b |", "> | 1 | a | 0 |"];
+    const before = ["# Note", "", ...callout, "", "Ende"];
+    const after = ["# Note", "", ...callout.slice(1).map((l) => l.slice(2)), "", "Ende", "", ...callout];
+    expect(findCellLines(before, after, { table: 3, row: 6 })).toBeNull();
+  });
+
+  it("a table on a list marker line and the same table free are twins: the marker is no cell of the head", () => {
+    const own = "- | a | b |\n  | --- | --- |\n  | 1 | 2 |";
+    const free = "| a | b |\n| --- | --- |\n| 1 | 2 |";
+    const before = split(`${own}\n\n${free}`);
+    expect(findCellLines(before, split(`Sync\n${own}\n\n${free}`), { table: 0, row: 2 })).toBeNull();
+  });
+
+  it("without a twin, a line above still proves the cell in every container (the control)", () => {
+    for (const name of names) {
+      const [lines, above] = WRAPS[name](["| a | b |", "| --- | --- |", "| 1 | 2 |"]);
+      const before = ["# Note", "", ...lines, "", "Ende"];
+      expect(findCellLines(before, ["Sync", ...before], { table: 2 + above, row: 4 + above }), name).toEqual({ table: 3 + above, row: 5 + above });
+    }
   });
 });
