@@ -1,4 +1,5 @@
 import { firstAngleValue } from "@plainva/core";
+import { parseAddressList } from "./addressList";
 import { refreshOneDriveAccessToken } from "@plainva/core";
 import { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
 export { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
@@ -665,15 +666,9 @@ export async function graphListFlaggedEnvelopes(
 
 // ---- Outgoing (compose send / draft) -------------------------------------
 
+/** Graph's recipients: the address of every mailbox of the field, read as the SMTP path reads it (`parseAddressList`). */
 export function toRecipients(to: string): Array<{ emailAddress: { address: string } }> {
-  return to
-    .split(/[,;]/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((raw) => {
-      const m = firstAngleValue(raw);
-      return { emailAddress: { address: (m ?? raw).trim() } };
-    });
+  return parseAddressList(to).filter((mailbox) => mailbox.address).map((mailbox) => ({ emailAddress: { address: mailbox.address } }));
 }
 
 export function graphAttachments(attachments: MailAttachment[]): Array<Record<string, unknown>> {

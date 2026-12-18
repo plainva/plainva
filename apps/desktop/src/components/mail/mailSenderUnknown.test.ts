@@ -20,7 +20,7 @@ describe("the desktop shows an empty sender as unknown", () => {
   });
 
   it("a sender only of invisible characters (U+200B, a control character) is unknown too", () => {
-    for (const empty of ["\u200b", "\u0001", " \u200b\u00a0", "\u2060"]) expect(senderOrUnknown(empty, UNKNOWN)).toBe(UNKNOWN);
+    for (const empty of ["\u200b", "\u0001", " \u200b\u00a0", "\u2060", "\u3164", "\u115f\u1160", "\uffa0"]) expect(senderOrUnknown(empty, UNKNOWN)).toBe(UNKNOWN);
     expect(senderOrUnknown("\u200bDana", UNKNOWN)).toBe("\u200bDana");
   });
 

@@ -1,0 +1,27 @@
+{
+  "$comment": "How an address field reads into mailboxes, in both languages: parseAddressList (packages/ui/src/mail/addressList.ts, test apps/desktop/src/services/mail/addressList.test.ts) and parse_address_list (apps/desktop/src-tauri/src/mail_smtp.rs, its test reads this file). A name is null where the entry has none.",
+  "cases": [
+    { "field": "", "mailboxes": [] },
+    { "field": "   ", "mailboxes": [] },
+    { "field": "anna@example.org", "mailboxes": [{ "name": null, "address": "anna@example.org" }] },
+    { "field": "  spaced@example.org ", "mailboxes": [{ "name": null, "address": "spaced@example.org" }] },
+    { "field": "Anna <anna@example.org>", "mailboxes": [{ "name": "Anna", "address": "anna@example.org" }] },
+    { "field": "a@x.org, b@y.org", "mailboxes": [{ "name": null, "address": "a@x.org" }, { "name": null, "address": "b@y.org" }] },
+    { "field": " one@x.org ,, ", "mailboxes": [{ "name": null, "address": "one@x.org" }] },
+    { "field": "a@b.de, Max <max@c.de>; x@y.de", "mailboxes": [{ "name": null, "address": "a@b.de" }, { "name": "Max", "address": "max@c.de" }, { "name": null, "address": "x@y.de" }] },
+    { "field": "\"Doe, John\" <john@example.org>", "mailboxes": [{ "name": "Doe, John", "address": "john@example.org" }] },
+    { "field": "\"Doe, John\" <john@example.org>, \"Roe; Jane\" <jane@example.org>", "mailboxes": [{ "name": "Doe, John", "address": "john@example.org" }, { "name": "Roe; Jane", "address": "jane@example.org" }] },
+    { "field": "\"Say \\\"hi\\\", Bob\" <bob@example.org>", "mailboxes": [{ "name": "Say \"hi\", Bob", "address": "bob@example.org" }] },
+    { "field": "\"Mallory <m@evil.example>\" <real@example.org>", "mailboxes": [{ "name": "Mallory <m@evil.example>", "address": "real@example.org" }] },
+    { "field": "Mallory <m@evil.example> <real@example.org>", "mailboxes": [{ "name": "Mallory <m@evil.example>", "address": "real@example.org" }] },
+    { "field": "Anna (work) <anna@example.org>", "mailboxes": [{ "name": "Anna", "address": "anna@example.org" }] },
+    { "field": "anna@example.org (Anna, at work)", "mailboxes": [{ "name": null, "address": "anna@example.org" }] },
+    { "field": "Team: a@x.org, b@y.org;", "mailboxes": [{ "name": null, "address": "a@x.org" }, { "name": null, "address": "b@y.org" }] },
+    { "field": "\"Re: Team\": a@x.org;", "mailboxes": [{ "name": null, "address": "a@x.org" }] },
+    { "field": "A: B: a@x.org;", "mailboxes": [{ "name": null, "address": "a@x.org" }] },
+    { "field": "undisclosed-recipients:;", "mailboxes": [] },
+    { "field": "Kein Empfänger", "mailboxes": [{ "name": null, "address": "Kein Empfänger" }] },
+    { "field": "Jörg Müller <joerg@example.org>", "mailboxes": [{ "name": "Jörg Müller", "address": "joerg@example.org" }] },
+    { "field": "Ben  Beispiel   <ben@example.org>", "mailboxes": [{ "name": "Ben Beispiel", "address": "ben@example.org" }] }
+  ]
+}

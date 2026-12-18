@@ -1,4 +1,5 @@
 import type { ImapAttachment } from "../transport";
+import { parseAddressList } from "../addressList";
 
 /**
  * Building the RFC 822 document for sending / storing a draft (mail feinplan
@@ -46,6 +47,24 @@ export function encodeHeaderValue(value: string): string {
   return /^[\x20-\x7e]*$/.test(value) ? value : `=?utf-8?B?${b64Text(value)}?=`;
 }
 
+/**
+ * An address header as a server and every client read it (RFC 5322 and 2047): each mailbox of the field
+ * (`parseAddressList`) as `Name <addr>` or the address alone; a name outside ASCII as an encoded word, one with a
+ * character a phrase may not hold as a quoted string. The desktop writes the same through mail-builder
+ * (`address_header` in mail_smtp.rs). A field without a mailbox is written as it is.
+ */
+export function addressHeaderValue(field: string): string {
+  const mailboxes = parseAddressList(field);
+  if (mailboxes.length === 0) return field.trim();
+  return mailboxes.map(({ name, address }) => {
+    if (!name) return address;
+    const phrase = !/^[\x20-\x7e]*$/.test(name)
+      ? encodeHeaderValue(name)
+      : /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~ ]+$/.test(name) ? name : `"${name.replace(/[\\"]/g, (c) => "\\" + c)}"`;
+    return `${phrase} <${address}>`;
+  }).join(", ");
+}
+
 function boundary(): string {
   const bytes = new Uint8Array(12);
   crypto.getRandomValues(bytes);
@@ -87,10 +106,10 @@ export function buildMimeMessage(args: BuildMimeArgs): string {
   const date = (args.date ?? new Date()).toUTCString().replace("GMT", "+0000");
   const headers: string[] = [
     `Date: ${date}`,
-    `From: ${args.from}`,
-    `To: ${args.to}`,
+    `From: ${addressHeaderValue(args.from)}`,
+    `To: ${addressHeaderValue(args.to)}`,
   ];
-  if (args.cc?.trim()) headers.push(`Cc: ${args.cc.trim()}`);
+  if (args.cc?.trim()) headers.push(`Cc: ${addressHeaderValue(args.cc)}`);
   // Bcc deliberately absent from the headers — it lives in the SMTP envelope
   // only, otherwise every recipient would see the blind copies.
   headers.push(`Subject: ${encodeHeaderValue(args.subject)}`);

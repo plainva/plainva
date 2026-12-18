@@ -1,4 +1,5 @@
-import { replaceDelimited, firstAngleValue } from "@plainva/core";
+import { replaceDelimited } from "@plainva/core";
+import { formatMailbox, parseAddressList, plainName, readableAddress } from "./addressList";
 import { utf8ToBase64 } from "./base64";
 import { markdownToHtml } from "../lib/markdownToHtml";
 import { markdownToPlainText } from "../lib/markdownToPlainText";
@@ -200,14 +201,14 @@ export function resolveDraftsMailbox(
 /** Reply note: a NORMAL vault note addressed at the sender, with the
  * original quoted below — written in Plainva, sent later via draft/mailto.
  * `mailbox` is the address of the mailbox the message is in: sent later, the
- * note leaves from there (decision E6, `noteMailPrefill`). A sender without a
- * readable address (`replyAddress`) gives the note no `to`. */
+ * note leaves from there (decision E6, `noteMailPrefill`). Its `to` is what the
+ * phone's reply field shows (`replyRecipient`); a sender without a readable address gives it none. */
 export function buildReplyNoteContent(message: Pick<MailMessage, "subject" | "from" | "text" | "html">, dayKey: string, mailbox?: string): string {
   const subject = message.subject.trim().replace(/^(re|aw|antw):\s*/i, "");
   const title = `Re: ${subject || "E-Mail"}`;
   let content = buildNewNoteContent("Email", title);
   try {
-    content = upsertFrontmatterKeys(content, { to: replyAddress(message.from) ? message.from : undefined, [REPLY_NOTE_MAILBOX]: mailbox || undefined, date: dayKey });
+    content = upsertFrontmatterKeys(content, { to: replyRecipient(message.from) || undefined, [REPLY_NOTE_MAILBOX]: mailbox || undefined, date: dayKey });
   } catch {
     /* best effort */
   }
@@ -244,48 +245,40 @@ function defaultAttribution(message: Pick<MailMessage, "from" | "dateTs">): stri
 }
 
 /**
- * The address a reply goes to, out of one entry of an address header ("Name <addr>", a bare address, a group's
- * member "Team: addr"), or "" where the entry holds no address a server takes: an empty group
- * (`undisclosed-recipients:;`), a name without an address, an address with a control character or a blank. Both
- * shells show such a header as written; a reply never carries that text into a recipient field. Pure.
+ * The addresses a reply goes to, out of an address field (`parseAddressList`): every mailbox whose address a server
+ * takes (`readableAddress`), comma-separated; "" where there is none: an empty group (`undisclosed-recipients:;`), a
+ * name without an address, an address with a control or format character or a blank. Both shells show such a header
+ * as written; a reply never carries that text into a recipient field. Pure.
  */
-export function replyAddress(entry: string): string {
-  const angle = firstAngleValue(entry);
-  let a = (angle ?? entry).trim();
-  if (angle === undefined && a.includes(":")) a = a.slice(a.lastIndexOf(":") + 1).trim();
-  const at = a.lastIndexOf("@");
-  // eslint-disable-next-line no-control-regex -- an address with a control character is no address
-  if (at <= 0 || at === a.length - 1 || /[\s\u0000-\u001f\u007f<>(),;:"[\]\\]/.test(a)) return "";
-  return a;
+export function replyAddress(field: string): string {
+  return parseAddressList(field).filter((mailbox) => readableAddress(mailbox.address)).map((mailbox) => mailbox.address).join(", ");
+}
+
+/**
+ * The recipients a reply field shows where it keeps the sender's name (the phone's reply, the reply note): each
+ * mailbox with a readable address as `Name <addr>`, the name quoted where a comma, a semicolon or a bracket would
+ * split it again (`"Doe, John" <john@…>`), or the address alone where the name holds a control or format character
+ * (`plainName`); "" where there is no readable address. Pure.
+ */
+export function replyRecipient(field: string): string {
+  return parseAddressList(field)
+    .filter((mailbox) => readableAddress(mailbox.address))
+    .map((mailbox) => formatMailbox(plainName(mailbox.name) ? mailbox : { address: mailbox.address }))
+    .join(", ");
 }
 
 /** Reply-all recipients: the sender plus the original To recipients, minus the
  * account's own address, deduped (case-insensitive). Addresses are unwrapped
- * from "Name <addr>"; an entry without a readable address is left out (`replyAddress`). Pure. */
-/**
- * The recipient a reply field shows for one entry, where the field keeps the sender's name: "Name <addr>" as written
- * when its address is readable and nothing in it is a control character, else just the address (`replyAddress`), and
- * "" where there is none. A group's member ("Team: addr") gives its address alone. Pure.
- */
-export function replyRecipient(entry: string): string {
-  const address = replyAddress(entry);
-  if (!address) return "";
-  // eslint-disable-next-line no-control-regex -- a name with a control character is shown, never carried into a field
-  if (firstAngleValue(entry) === undefined || /[\u0000-\u001f\u007f]/.test(entry)) return address;
-  return entry.trim();
-}
-
+ * from "Name <addr>"; a mailbox without a readable address is left out (`replyAddress`). Pure. */
 export function replyAllRecipients(message: Pick<MailMessage, "from" | "to">, selfEmail: string): string {
-  const addr = replyAddress;
   const self = selfEmail.trim().toLowerCase();
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const raw of [message.from, ...(message.to ?? "").split(/[,;]/)]) {
-    const a = addr((raw ?? "").trim());
-    const key = a.toLowerCase();
-    if (a && key !== self && !seen.has(key)) {
+  for (const { address } of [...parseAddressList(message.from), ...parseAddressList(message.to)]) {
+    const key = address.toLowerCase();
+    if (readableAddress(address) && key !== self && !seen.has(key)) {
       seen.add(key);
-      out.push(a);
+      out.push(address);
     }
   }
   return out.join(", ");

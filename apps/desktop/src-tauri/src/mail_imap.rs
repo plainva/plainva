@@ -1290,15 +1290,15 @@ pub async fn mail_fetch_attachments(
 fn build_draft_mime(to: &str, cc: &str, bcc: &str, subject: &str, text: &str, html: Option<&str>, attachments: &[crate::mail_smtp::MailAttachment]) -> Result<Vec<u8>, String> {
     crate::mail_smtp::validate_headers(&[to, cc, bcc, subject])?;
     let mut builder = mail_builder::MessageBuilder::new()
-        .to(to.to_string())
+        .to(crate::mail_smtp::address_header(to))
         .subject(subject.to_string())
         .text_body(text.to_string());
     // A stored draft keeps Cc and Bcc so the user's mail client shows them.
     if !cc.trim().is_empty() {
-        builder = builder.cc(cc.to_string());
+        builder = builder.cc(crate::mail_smtp::address_header(cc));
     }
     if !bcc.trim().is_empty() {
-        builder = builder.bcc(bcc.to_string());
+        builder = builder.bcc(crate::mail_smtp::address_header(bcc));
     }
     if let Some(html) = html {
         builder = builder.html_body(html.to_string());
@@ -1659,6 +1659,18 @@ mod tests {
         assert_eq!(part.attachment_name(), Some(name.as_str()));
         assert_eq!(part_contents(&part), [0, 1, 2, 3, 255, 254]);
         assert!(build_draft_mime("to@example.invalid", "", "", "x\r\nBcc: injected@example.invalid", "", None, &[]).is_err());
+    }
+
+    /// A stored draft carries every recipient with its name, as the sent mail does
+    /// (`address_header` in mail_smtp.rs), so another client opens it with the same fields.
+    #[test]
+    fn a_draft_keeps_each_recipient_and_its_name() {
+        let mime = build_draft_mime("\"Doe, John\" <john@example.org>, b@y.org", "Jörg <joerg@example.org>", "", "x", "", None, &[]).unwrap();
+        let parsed = parse_message(&mime).unwrap();
+        let to: Vec<(Option<&str>, Option<&str>)> = parsed.to().unwrap().mailboxes().map(|a| (a.name(), a.address())).collect();
+        assert_eq!(to, vec![(Some("Doe, John"), Some("john@example.org")), (None, Some("b@y.org"))]);
+        let cc = parsed.cc().unwrap().first().unwrap();
+        assert_eq!((cc.name(), cc.address()), (Some("Jörg"), Some("joerg@example.org")));
     }
 
     #[test]
@@ -2719,7 +2731,7 @@ Der Text der weitergeleiteten.\r\n\
     /// the header as written, as the phone does (`shown_addresses`): the envelope of the list and the message of
     /// the reader carry the same text, and a list with another mailbox is shown whole, never half.
     #[test]
-    fn a_sender_with_a_control_character_comes_as_an_empty_entry_and_nothing_throws() {
+    fn a_sender_with_a_control_character_is_shown_as_written_and_nothing_throws() {
         let forms: [(&str, &[u8]); 3] = [
             ("bare CR", b"From: a@b.example\r@c.example\r\nSubject: s\r\n\r\nText\r\n"),
             ("NUL", b"From: \"Eve\" <a\0@b.example>\r\nSubject: s\r\n\r\nText\r\n"),
