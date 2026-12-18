@@ -31,9 +31,13 @@ One session, the cases in order, `apps/desktop/wdio/smoke.e2e.ts`:
    WebView's own setting (issue #135).
 4. **S4a** — the global quick capture is switched on and a shortcut recorded
    (issue #123). **S4b** (macOS) — the recorded shortcut, pressed with the
-   Finder in front, opens the capture window. **S4c** (macOS) — with a tray
-   icon registered, the shortcut opens the capture window three times in a
-   row, each time visible and empty, and its x closes it for real (#210).
+   Finder in front, opens the capture window three times in a row, each time
+   visible and empty; a real click on its x (the driver standing on the main
+   window) closes it for real. **S4c** (macOS) — the same with a tray icon
+   registered (#210); S4b is its control. Both write a step log with the app's
+   process id to the job log; on a failure the macOS job also keeps the app's
+   standard error (`app-stderr.log`), crash reports and what launchd and
+   RunningBoard said about the process's end.
 5. **S5** (Linux, macOS) — the note moves into a second window, which shows it
    and writes to the file (#86).
 
@@ -180,7 +184,7 @@ new dependency, decided separately.
 | S2 note typed, marker in the file | yes | yes | yes (real Return and typing) | the write path down to the disk |
 | S3 spell checking | attribute | attribute | attribute + `defaults read … WebContinuousSpellCheckingEnabled` = 1 | #135 at its cause, not at the attribute |
 | S4a quick capture on, shortcut recorded | driver input | driver input | real click, real keys | #123 with real focus behaviour; the system accepts the key |
-| S4b shortcut from the Finder opens the capture window | — | — | yes | the system-wide key reaches the app |
+| S4b shortcut from the Finder opens the capture window, three times | — | — | yes | the system-wide key reaches the app; a really closed window comes back |
 | S4c the shortcut again and again with a tray icon | — | — | yes | #210: only the central window hides on close; a reopened capture window is shown and empty |
 | S5 note in a second window writes to the file | yes | — (see below) | yes (real typing) | #86, the second window's write path |
 

@@ -1,4 +1,5 @@
 import { browser, $ } from "@wdio/globals";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import * as mac from "./macos";
@@ -316,23 +317,81 @@ describe("Plainva native smoke", () => {
     }
   });
 
-  (isMac ? it : it.skip)("S4b opens the capture window from the system-wide shortcut (macOS)", async () => {
-    mac.activateFinder();
-    await waitFor(
-      () => mac.frontmostProcess() === "Finder",
-      10_000,
-      () => `the Finder did not come to the front (in front: ${mac.frontmostProcess()})`,
-    );
-    mac.keystroke("k", ["control", "option"]);
-    await waitFor(
-      async () => (await browser.getWindowHandles()).includes(CAPTURE_WINDOW),
-      15_000,
-      async () => `Control+Option+K with the Finder in front opened no capture window (windows: ${(await browser.getWindowHandles()).join(", ")})`,
-    );
-    await browser.switchToWindow(CAPTURE_WINDOW);
-    await $('[data-testid="quick-capture"]').waitForExist({ timeout: 10_000 });
-    await $('[data-testid="quick-capture-close"]').click();
+  /** A Tauri command from the main window, as the page would call it. */
+  const invoke = (cmd: string, args: Record<string, unknown> = {}) =>
+    browser.execute(async (c: string, a: Record<string, unknown>) => {
+      const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+      return internals.invoke(c, a);
+    }, cmd, args);
+
+  /** The app's process ids, or "none": a process that ended answers every later request with ECONNREFUSED. */
+  const alive = () => {
+    try {
+      return execFileSync("/usr/bin/pgrep", ["-x", "plainva-desktop"], { encoding: "utf8" }).trim().replace(/\s+/g, ",") || "none";
+    } catch {
+      return "none";
+    }
+  };
+
+  /**
+   * The shortcut pressed three times with the Finder in front (issue #210).
+   * Each time the capture window has to be on screen and empty; it is then
+   * closed by a real click on its x — the driver standing on the MAIN window,
+   * so the window that goes is not the driver's current one — and has to be
+   * gone from the app's window list, not hidden in it. Every step goes to the
+   * job log with the app's process id, so a process that ends is placed.
+   */
+  async function captureRounds(tag: string): Promise<void> {
+    const step = (text: string) => console.log(`[${tag}] ${new Date().toISOString()} ${text} (process: ${alive()})`);
+    const captureVisible = async () => {
+      if (!(await browser.getWindowHandles()).includes(CAPTURE_WINDOW)) return false;
+      await browser.switchToWindow(mainHandle);
+      return (await invoke("plugin:window|is_visible", { label: CAPTURE_WINDOW })) === true;
+    };
+    for (const round of [1, 2, 3]) {
+      mac.activateFinder();
+      await waitFor(() => mac.frontmostProcess() === "Finder", 10_000, () => `the Finder did not come to the front (in front: ${mac.frontmostProcess()})`);
+      step(`press ${round}`);
+      mac.keystroke("k", ["control", "option"]);
+      await waitFor(
+        captureVisible,
+        15_000,
+        async () => `${tag} press ${round}: Control+Option+K showed no capture window (windows: ${await appWindows()}; process: ${alive()})`,
+      );
+      step(`press ${round}: capture window visible`);
+      await browser.switchToWindow(CAPTURE_WINDOW);
+      const field = $('[data-testid="quick-capture-field-input"]');
+      await field.waitForExist({ timeout: 10_000 });
+      const typed = await field.getValue();
+      if (typed !== "") throw new Error(`${tag} press ${round}: the capture window came back holding "${typed}", not empty`);
+      const box = await browser.execute(() => {
+        const r = document.querySelector('[data-testid="quick-capture-close"]')!.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
+      await browser.switchToWindow(mainHandle);
+      // The window has no frame (decorations off): its page starts at its outer position.
+      const at = (await invoke("plugin:window|outer_position", { label: CAPTURE_WINDOW })) as { x: number; y: number };
+      const scale = (await invoke("plugin:window|scale_factor", { label: CAPTURE_WINDOW })) as number;
+      // The app in front first: a click on a window of an inactive app may only
+      // activate it. The capture window stays above the main one (always on top).
+      mac.activatePlainva();
+      step(`press ${round}: clicking its x`);
+      mac.clickAt(Math.round(at.x / scale + box.x), Math.round(at.y / scale + box.y));
+      await waitFor(
+        async () => !JSON.stringify(await invoke("plugin:window|get_all_windows")).includes(CAPTURE_WINDOW),
+        10_000,
+        async () => `${tag} press ${round}: the closed capture window is still there (windows: ${await appWindows()}; process: ${alive()})`,
+      );
+      step(`press ${round}: capture window gone`);
+    }
+  }
+
+  // Without a tray icon: the control for S4c. Closing really closed the
+  // capture window before #210 too, so a process that ends here ends for the
+  // repeated closing, not for the rule about the tray.
+  (isMac ? it : it.skip)("S4b opens the capture window from the system-wide shortcut, three times (macOS)", async () => {
     await browser.switchToWindow(mainHandle);
+    await captureRounds("S4b");
     mac.activatePlainva();
   });
 
@@ -342,46 +401,24 @@ describe("Plainva native smoke", () => {
   // menu bar of a macOS runner shows it.
   (isMac ? it : it.skip)("S4c opens the capture window again and again while a tray icon is registered (macOS, issue #210)", async () => {
     await browser.switchToWindow(mainHandle);
-    const invoke = (cmd: string, args: Record<string, unknown> = {}) =>
-      browser.execute(async (c: string, a: Record<string, unknown>) => {
-        const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
-        return internals.invoke(c, a);
-      }, cmd, args);
     await invoke("tray_enable", { openLabel: "Open", newTaskLabel: "New task", journalLabel: "Journal", nextLabel: "-", quitLabel: "Quit" });
-    const captureVisible = async () => {
-      if (!(await browser.getWindowHandles()).includes(CAPTURE_WINDOW)) return false;
-      await browser.switchToWindow(mainHandle);
-      return (await invoke("plugin:window|is_visible", { label: CAPTURE_WINDOW })) === true;
-    };
+    let failed: unknown = null;
     try {
-      for (const round of [1, 2, 3]) {
-        mac.activateFinder();
-        await waitFor(() => mac.frontmostProcess() === "Finder", 10_000, () => `the Finder did not come to the front (in front: ${mac.frontmostProcess()})`);
-        mac.keystroke("k", ["control", "option"]);
-        await waitFor(
-          captureVisible,
-          15_000,
-          async () => `press ${round}: Control+Option+K showed no capture window (windows: ${await appWindows()})`,
-        );
-        await browser.switchToWindow(CAPTURE_WINDOW);
-        const field = $('[data-testid="quick-capture-field-input"]');
-        await field.waitForExist({ timeout: 10_000 });
-        const typed = await field.getValue();
-        if (typed !== "") throw new Error(`press ${round}: the capture window came back holding "${typed}", not empty`);
-        await $('[data-testid="quick-capture-close"]').click();
-        await browser.switchToWindow(mainHandle);
-        // Closed for real: gone from the app's window list, not hidden in it.
-        await waitFor(
-          async () => !JSON.stringify(await invoke("plugin:window|get_all_windows")).includes(CAPTURE_WINDOW),
-          10_000,
-          async () => `press ${round}: the closed capture window is still there (windows: ${await appWindows()})`,
-        );
-      }
-    } finally {
-      await browser.switchToWindow(mainHandle);
-      await invoke("tray_disable").catch(() => undefined);
-      mac.activatePlainva();
+      await captureRounds("S4c");
+    } catch (error) {
+      failed = error;
+      console.log(`[S4c] ${new Date().toISOString()} failed: ${error instanceof Error ? error.message : String(error)} (process: ${alive()})`);
     }
+    // Cleaning up must not hide the first failure behind its own.
+    try {
+      await browser.switchToWindow(mainHandle);
+      await invoke("tray_disable");
+      mac.activatePlainva();
+    } catch (error) {
+      console.log(`[S4c] ${new Date().toISOString()} cleanup failed: ${error instanceof Error ? error.message : String(error)} (process: ${alive()})`);
+      failed ??= error;
+    }
+    if (failed) throw failed;
   });
 
   // Not on Windows, and not because of the app: the Windows smoke build gives
