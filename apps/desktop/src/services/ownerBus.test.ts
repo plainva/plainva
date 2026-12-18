@@ -19,13 +19,20 @@ import { RemoteVaultAdapter } from "../adapters/RemoteVaultAdapter";
 import { withPendingWrite } from "./pendingWrites";
 
 const focusedWindows: string[] = [];
+let shownMain = false;
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
-    // Both calls the owner makes: a minimised central window has to come back
-    // before focusing it means anything.
+    // The three calls the owner makes (`bringWindowForward`): a minimised or
+    // hidden central window has to come back before focusing it means
+    // anything (issue #210). A focus that was not preceded by a show is not
+    // counted as bringing it forward.
     async unminimize() {},
+    async show() {
+      shownMain = true;
+    },
     async setFocus() {
-      focusedWindows.push("main");
+      if (shownMain) focusedWindows.push("main");
+      shownMain = false;
     },
   }),
 }));

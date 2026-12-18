@@ -336,6 +336,54 @@ describe("Plainva native smoke", () => {
     mac.activatePlainva();
   });
 
+  // Issue #210: with a tray icon registered, closing the capture window used
+  // to HIDE it, and the next press only focused the hidden window — once per
+  // start. Registered here straight through the command the settings use; the
+  // menu bar of a macOS runner shows it.
+  (isMac ? it : it.skip)("S4c opens the capture window again and again while a tray icon is registered (macOS, issue #210)", async () => {
+    await browser.switchToWindow(mainHandle);
+    const invoke = (cmd: string, args: Record<string, unknown> = {}) =>
+      browser.execute(async (c: string, a: Record<string, unknown>) => {
+        const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+        return internals.invoke(c, a);
+      }, cmd, args);
+    await invoke("tray_enable", { openLabel: "Open", newTaskLabel: "New task", journalLabel: "Journal", nextLabel: "-", quitLabel: "Quit" });
+    const captureVisible = async () => {
+      if (!(await browser.getWindowHandles()).includes(CAPTURE_WINDOW)) return false;
+      await browser.switchToWindow(mainHandle);
+      return (await invoke("plugin:window|is_visible", { label: CAPTURE_WINDOW })) === true;
+    };
+    try {
+      for (const round of [1, 2, 3]) {
+        mac.activateFinder();
+        await waitFor(() => mac.frontmostProcess() === "Finder", 10_000, () => `the Finder did not come to the front (in front: ${mac.frontmostProcess()})`);
+        mac.keystroke("k", ["control", "option"]);
+        await waitFor(
+          captureVisible,
+          15_000,
+          async () => `press ${round}: Control+Option+K showed no capture window (windows: ${await appWindows()})`,
+        );
+        await browser.switchToWindow(CAPTURE_WINDOW);
+        const field = $('[data-testid="quick-capture-field-input"]');
+        await field.waitForExist({ timeout: 10_000 });
+        const typed = await field.getValue();
+        if (typed !== "") throw new Error(`press ${round}: the capture window came back holding "${typed}", not empty`);
+        await $('[data-testid="quick-capture-close"]').click();
+        await browser.switchToWindow(mainHandle);
+        // Closed for real: gone from the app's window list, not hidden in it.
+        await waitFor(
+          async () => !JSON.stringify(await invoke("plugin:window|get_all_windows")).includes(CAPTURE_WINDOW),
+          10_000,
+          async () => `press ${round}: the closed capture window is still there (windows: ${await appWindows()})`,
+        );
+      }
+    } finally {
+      await browser.switchToWindow(mainHandle);
+      await invoke("tray_disable").catch(() => undefined);
+      mac.activatePlainva();
+    }
+  });
+
   // Not on Windows, and not because of the app: the Windows smoke build gives
   // the main window a WebView2 debugging port in its browser arguments (the
   // Edge driver reaches the WebView no other way, tauri.smoke.conf.json), and

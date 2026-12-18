@@ -31,7 +31,9 @@ One session, the cases in order, `apps/desktop/wdio/smoke.e2e.ts`:
    WebView's own setting (issue #135).
 4. **S4a** — the global quick capture is switched on and a shortcut recorded
    (issue #123). **S4b** (macOS) — the recorded shortcut, pressed with the
-   Finder in front, opens the capture window.
+   Finder in front, opens the capture window. **S4c** (macOS) — with a tray
+   icon registered, the shortcut opens the capture window three times in a
+   row, each time visible and empty, and its x closes it for real (#210).
 5. **S5** (Linux, macOS) — the note moves into a second window, which shows it
    and writes to the file (#86).
 
@@ -179,6 +181,7 @@ new dependency, decided separately.
 | S3 spell checking | attribute | attribute | attribute + `defaults read … WebContinuousSpellCheckingEnabled` = 1 | #135 at its cause, not at the attribute |
 | S4a quick capture on, shortcut recorded | driver input | driver input | real click, real keys | #123 with real focus behaviour; the system accepts the key |
 | S4b shortcut from the Finder opens the capture window | — | — | yes | the system-wide key reaches the app |
+| S4c the shortcut again and again with a tray icon | — | — | yes | #210: only the central window hides on close; a reopened capture window is shown and empty |
 | S5 note in a second window writes to the file | yes | — (see below) | yes (real typing) | #86, the second window's write path |
 
 S5 does not run on Windows, and not because of the app: the Windows smoke
