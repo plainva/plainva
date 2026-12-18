@@ -31,7 +31,9 @@ fn listing(dir: &Path) -> BTreeMap<String, String> {
         let entry = entry.unwrap();
         let name = entry.file_name().to_string_lossy().to_string();
         let path = entry.path();
-        let content = if path.is_dir() {
+        let content = if name.contains(':') {
+            "stream?".into()
+        } else if path.is_dir() {
             fs::read_to_string(path.join("x.md")).map(|c| format!("dir[{c}]")).unwrap_or_else(|_| "dir[]".into())
         } else {
             fs::read_to_string(&path).unwrap_or_else(|_| "?".into())
@@ -103,7 +105,13 @@ fn run(op_name: &str, op: Op, trailing: &str, plain: &str, folders: bool, with_r
         let root = spelled(&c.dir, kind);
         let target = root.join(trailing);
         let before = listing(&c.dir);
-        let result = op(&root, &target, trailing);
+        // A device name can block (a console or a port read): every operation runs on its own thread, bounded.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (r, t, n) = (root.clone(), target.clone(), trailing.to_string());
+        std::thread::spawn(move || {
+            let _ = tx.send(op(&r, &t, &n));
+        });
+        let result = rx.recv_timeout(std::time::Duration::from_secs(15)).unwrap_or_else(|_| Err("HANG (15 s)".into()));
         let after = listing(&c.dir);
         let setup = format!("real={with_real} neighbour={with_neighbour}");
         row(op_name, trailing, kind, &setup, verdict(&before, &after, &result));
@@ -185,5 +193,70 @@ fn proof_trailing_names() {
         }
         run("create_dir", op_create_dir, trailing, plain, true, false, false);
         run("create_dir", op_create_dir, trailing, plain, true, false, true);
+    }
+}
+
+/// Extension (coordination, 2026-12-18): reserved device names and characters Windows does not allow, as a vault
+/// synced from macOS or Linux can bring them; and the system trash with a canonical path for an ordinary name.
+#[test]
+fn proof_reserved_and_invalid_names() {
+    let trash_version = std::env::var("PROOF_TRASH").unwrap_or_else(|_| "lock".into());
+    println!("PROOF|trash version under test: {trash_version}");
+    // An ordinary name: the baseline for every operation, the trash included.
+    for (name, op) in [
+        ("read", op_read as Op),
+        ("write direct", op_write),
+        ("write atomic", op_write_atomic),
+        ("remove_file", op_remove_file),
+        ("trash::delete", op_trash),
+    ] {
+        run(name, op, "n.md", "n-other.md", false, true, true);
+    }
+    // Reserved device names, as files with an extension and bare.
+    for reserved in ["aux.md", "nul.md", "con.md", "com1.md", "lpt1.md", "aux", "nul", "con", "com1", "lpt1"] {
+        for (name, op) in [
+            ("exists", op_exists as Op),
+            ("read", op_read),
+            ("write direct", op_write),
+            ("write atomic", op_write_atomic),
+            ("remove_file", op_remove_file),
+            ("trash::delete", op_trash),
+        ] {
+            run(name, op, reserved, "unrelated.md", false, true, true);
+        }
+        run("create_new", op_create_new, reserved, "unrelated.md", false, false, true);
+        run("write atomic (new)", op_write_atomic, reserved, "unrelated.md", false, false, true);
+    }
+    // Reserved names as folders.
+    for reserved in ["aux", "nul", "con", "com1", "lpt1"] {
+        for (name, op) in [("exists", op_exists as Op), ("remove_dir_all", op_remove_dir_all), ("trash::delete", op_trash)] {
+            run(name, op, reserved, "unrelated", true, true, true);
+        }
+        run("create_dir", op_create_dir, reserved, "unrelated", true, false, true);
+    }
+    // Characters Windows does not allow in a name. Nothing can be set up under them; what does a write make,
+    // with a file named like the part before the colon there and without it?
+    for invalid in ["a:b.md", "a*b.md", "a?b.md", "a\"b.md", "a<b.md", "a>b.md", "a|b.md"] {
+        for (with_plain, label) in [(true, "with a"), (false, "alone")] {
+            for (name, op) in [
+                ("write direct (new)", op_write as Op),
+                ("write atomic (new)", op_write_atomic),
+                ("create_new", op_create_new),
+                ("read", op_read),
+                ("exists", op_exists),
+            ] {
+                run(&format!("{name} {label}"), op, invalid, "a", false, false, with_plain);
+            }
+        }
+    }
+    // The colon: does a write leave a stream on "a" that a read of "a:b.md" finds again, and is "a" unchanged?
+    for kind in [Kind::Js, Kind::Canonical] {
+        let c = case("unused", "a", false, false, true);
+        let root = spelled(&c.dir, kind);
+        let w = fs::write(root.join("a:b.md"), "stream content").map_err(e);
+        let r = fs::read_to_string(root.join("a:b.md")).map_err(e);
+        let plain = fs::read_to_string(c.dir.join("a")).map_err(e);
+        let size = fs::metadata(c.dir.join("a")).map(|m| m.len()).map_err(e);
+        row("colon stream", "a:b.md", kind, "a=neighbour", format!("write {w:?} read back {r:?} | a now {plain:?} size {size:?} | listing {:?}", listing(&c.dir)));
     }
 }
