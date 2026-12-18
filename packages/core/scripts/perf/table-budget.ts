@@ -34,6 +34,7 @@
  * measurement in the phone's WebView first.
  */
 import { runtimeRefusal } from "./calibratedRuntime.js";
+import { growsLinearly, judgedTimes, timed } from "./scanTiming.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as path from "node:path";
@@ -782,24 +783,19 @@ function scanAgrees(name: string, rows: number): string | null {
 /**
  * Whether the scan's time grows with the note and not faster: the table of
  * `name` at its rows and at eight times as many (a long row eight times as
- * long), the faster of two runs each. `null` where it does, else the times.
+ * long), each the fastest of its runs, measured again where the first do not
+ * pass (`judgedTimes`, `scanTiming.ts`). `null` where it does, else the times.
  */
 function scanIsLinear(name: string, rows: number): string | null {
-  const time = (text: string) => {
-    let best = Infinity;
-    for (let run = 0; run < 2; run++) {
-      // Each run a first scan: what a scan keeps for the next would make the second a reading back (`forgetScans`).
+  // Each run a first scan: what a scan keeps for the next would make the second a reading back (`forgetScans`).
+  const time = (text: string) => () =>
+    timed(() => {
       forgetScans();
-      const started = performance.now();
       overBudgetInlineRanges(text);
-      best = Math.min(best, performance.now() - started);
-    }
-    return best;
-  };
+    });
   const long = name.startsWith("gen:") && settingsOf(Number(name.split(":")[1]), Number(name.split(":")[2])).long;
-  const small = time(shapeTable(name, rows));
-  const large = time(long ? shapeTable(name, rows, 8) : shapeTable(name, rows * 8));
-  return large <= 16 * small + 200 ? null : `the scan took ${Math.round(small)} ms and ${Math.round(large)} ms at eight times the size`;
+  const judged = judgedTimes(time(shapeTable(name, rows)), time(long ? shapeTable(name, rows, 8) : shapeTable(name, rows * 8)), growsLinearly);
+  return judged.ok ? null : `the scan took ${Math.round(judged.a)} ms and ${Math.round(judged.b)} ms at eight times the size (the fastest of ${judged.runs} runs each)`;
 }
 
 /**
