@@ -31,6 +31,7 @@ mod mail_smtp;
 mod mail_sieve;
 mod model_store;
 mod note_links;
+mod print_native;
 mod sync_upload;
 mod tray;
 mod unzip;
@@ -346,18 +347,6 @@ async fn oauth_token_request(url: String, body: String) -> Result<TokenHttpRespo
     Ok(TokenHttpResponse { status, body })
 }
 
-/// Opens the native print dialog for the main webview.
-///
-/// WKWebView on macOS silently ignores the in-page `window.print()` (user
-/// report, GitHub issue #6), so the frontend routes macOS through this
-/// native path; Windows/Linux keep `window.print()`, which WebView2 and
-/// WebKitGTK honor (wry's native print is macOS-only anyway). Deliberately
-/// synchronous: AppKit print UI must run on the main thread.
-#[tauri::command]
-fn print_webview(webview_window: tauri::WebviewWindow) -> Result<(), String> {
-    webview_window.print().map_err(|e| e.to_string())
-}
-
 /// What `set_webview_spellcheck` tells the page after switching the checker
 /// on (Linux only): the dictionaries WebKit actually loaded - empty means
 /// nothing is checked. The AppImage carries its own relocatable Enchant with
@@ -490,6 +479,11 @@ pub fn run() {
             // and only then on the screen: it is created hidden.
             window_state::restore(app.handle());
             window_state::show_main(app.handle());
+            // The native smoke prints to a file on Linux (src/print_native.rs).
+            #[cfg(all(target_os = "linux", feature = "print-smoke"))]
+            if let Some(win) = app.get_webview_window("main") {
+                print_native::linux_smoke::install(&win);
+            }
             // Started by a note link (Windows, Linux): it waits until the
             // window takes it (src/note_links.rs).
             note_links::arrive(app.handle(), note_links::note_link_args(std::env::args().skip(1)));
@@ -611,7 +605,8 @@ pub fn run() {
             oauth_loopback_wait,
             oauth_loopback_cancel,
             oauth_token_request,
-            print_webview,
+            print_native::print_webview,
+            print_native::smoke_print_to_file,
             set_webview_spellcheck,
             tray::tray_enable,
             tray::tray_disable,
