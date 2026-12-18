@@ -8,7 +8,7 @@
 //
 //   node packages/core/scripts/perf/note-budget-inputs.mjs            # the list, one path a line
 //   node packages/core/scripts/perf/note-budget-inputs.mjs --changed <base>   # "true" if a file of it differs from <base>
-//   node packages/core/scripts/perf/note-budget-inputs.mjs --reference        # what the check compares with (env: EVENT, REF, BEFORE, PR_BASE, GIVEN, PROBE)
+//   node packages/core/scripts/perf/note-budget-inputs.mjs --reference        # what the check compares with, and its jobs (env: EVENT, REF, BEFORE, PR_BASE, GIVEN, PROBE)
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
@@ -67,16 +67,12 @@ export function comparesWithItself({ differing, probe }) {
   return !probe && differing.length === 0;
 }
 
-/** The budget inputs that are the dependencies: both sides bundle this state's `node_modules`, so a comparison cannot see them. */
-export const DEPENDENCY_INPUTS = ["pnpm-lock.yaml", "patches/"];
-const isDependency = (path) => DEPENDENCY_INPUTS.some((input) => (input.endsWith("/") ? path.startsWith(input) : path === input));
-
 /**
- * Whether the check compares with its reference, and why not: nothing differs, or only the dependencies (the
- * lockfile, the patches) — both bundles take the libraries from this state's installation (`heapSides.ts`,
- * `bundleCore`), so the comparison would be main against main for them, five hours that see nothing (review of the
- * memory gate, round two, F1). On a branch or a pull request it does not compare by itself (run rule A). A probe
- * always compares.
+ * Whether the check compares with its reference, and why not: nothing differs, or on a branch or in a pull request
+ * (run rule A). A probe always compares. A change of the dependencies alone (the lockfile, the patches) is compared:
+ * the reference is bundled with its own installation (`heapSides.ts`, `modulesOf`; the workflow installs it). Until
+ * 2026-12-15 both sides took this state's `node_modules`, and such a change was not compared (review of the memory
+ * gate, round two, F1).
  */
 export function comparisonOf({ differing, probe, onBranch = false }) {
   if (probe) return { compare: true, why: "a probe" };
@@ -84,7 +80,6 @@ export function comparisonOf({ differing, probe, onBranch = false }) {
   // Run rule A (maintainer, 2026-12-11): on a branch or a pull request the comparison does not run by itself, some
   // 25 runner hours a push; it runs with the landing on main (against the state before it) or by hand.
   if (onBranch) return { compare: false, why: "on a branch or a pull request the comparison runs with the landing on main (against the state before it) or by hand (workflow_dispatch)" };
-  if (differing.every(isDependency)) return { compare: false, why: "only dependencies differ (the lockfile, the patches); both sides bundle this state's node_modules, so a comparison cannot see them" };
   return { compare: true, why: `budget inputs that differ: ${differing.join(", ")}` };
 }
 
@@ -106,7 +101,40 @@ export function referenceFor(env, git) {
   const onBranch = env.EVENT === "pull_request" || (env.EVENT === "push" && env.REF !== "refs/heads/main");
   const { compare, why } = comparisonOf({ differing: inputsAmong(git.differing(sha)), probe: env.PROBE, onBranch });
   said.push(compare ? `the note budget check compares with ${reference} (${sha}); ${why}` : `the note budget check does not compare with ${reference} (${sha}): ${why}; the absolute checks run`);
-  return { reference, sha, compare, why, said };
+  // Lean only where it does not compare because of the run rule: on a branch or in a pull request.
+  const lean = !compare && onBranch;
+  if (lean) said.push("on a branch or in a pull request the phone's absolute checks run on Node 22 only; on Node 24 they run on main with the landing and daily");
+  return { reference, sha, compare, why, said, lean, matrix: checkMatrix({ lean }), notice: noticeOf({ compare, why, lean }) };
+}
+
+/**
+ * The run's notice where the check does not compare (the workflow's annotation, one line): why, what runs instead,
+ * and on a branch that the phone's absolute checks run on Node 22 only — said in the annotation itself, not only in
+ * the inputs job's log (review of the memory gate's fourth part, round one, F5). Null where it compares.
+ */
+export function noticeOf({ compare, why, lean }) {
+  if (compare) return null;
+  const nodes = lean ? ", on the phone on Node 22 only (Node 24 on main with the landing and daily)" : "";
+  return `not compared: ${why}. There is no verdict over Node versions; the absolute checks (at it x 1.05 or its calibrated ratio with the budget off, 3 x and 10 x, the ratio, the scan's time) run${nodes}`;
+}
+
+/** The check's groups per shell, and the Node versions it runs on (`checkMatrix`). */
+export const CHECK_GROUPS = { phone: 12, desktop: 6 };
+export const CHECK_NODES = ["22", "24"];
+
+/**
+ * The jobs of the note budget check (`notes-check` in the performance workflow), one per shell, group and Node
+ * version. In full where it compares (on main per landing, daily, by hand): the phone's twelve groups on Node 22 and
+ * on Node 24 (the verdict judges the comparison over both), the desktop's six on Node 22. `lean` — on a branch or in a
+ * pull request, where it does not compare (run rule A) — runs the phone's absolute checks on Node 22 only, the
+ * version the calibration was measured on: what Node 24 adds there is checked on main with the landing, both versions,
+ * and daily.
+ */
+export function checkMatrix({ lean = false } = {}) {
+  const jobs = [];
+  for (const node of lean ? ["22"] : CHECK_NODES) for (let group = 1; group <= CHECK_GROUPS.phone; group++) jobs.push({ shell: "phone", groups: CHECK_GROUPS.phone, group, node });
+  for (let group = 1; group <= CHECK_GROUPS.desktop; group++) jobs.push({ shell: "desktop", groups: CHECK_GROUPS.desktop, group, node: "22" });
+  return jobs;
 }
 
 /** The budget inputs among changed paths. */
@@ -149,7 +177,7 @@ if (!asScript) {
     }
   };
   try {
-    const { sha, compare, why, said } = referenceFor(process.env, {
+    const { sha, compare, why, said, lean, matrix, notice } = referenceFor(process.env, {
       tags: () => git("tag", "--list").split("\n"),
       exists,
       sha: (ref) => git("rev-parse", `${ref}^{commit}`),
@@ -159,6 +187,9 @@ if (!asScript) {
     console.log(`reference=${sha}`);
     console.log(`compare=${compare}`);
     console.log(`why=${why}`);
+    console.log(`lean=${lean}`);
+    console.log(`matrix=${JSON.stringify({ include: matrix })}`);
+    if (notice) console.log(`notice=${notice}`);
   } catch (error) {
     console.error(error.message);
     process.exit(1);
