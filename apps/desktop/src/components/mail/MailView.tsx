@@ -36,13 +36,13 @@ import { keepUnchangedAccounts, listMailAccounts, mailAccountKind, onMailAccount
 import { loadDefaultMailAccount } from "../../services/mail/defaultMailAccount";
 import { accountRowState, deviceSignInState, type DeviceSignInState } from "../../services/deviceSignIn";
 import { cacheEnvelopes, cachedEnvelopes, cacheMessage, cachedMessage, forgetCachedMessages, listEnvelopes, listMailboxesFor, fetchMessage, fetchRawMessage, setMessageSeen, setMessageFlagged, listFlaggedEnvelopes, moveMessage, setMessageJunk, createMailbox, searchEnvelopes, type MailEnvelope, type MailMessage, type MailboxInfo } from "@plainva/ui/mail";
-import { buildMailFrameDoc, applyFrameFit, mailBodyView, useMailCanvas } from "@plainva/ui/mail";
+import { buildMailFrameDoc, applyFrameFit, mailBodyView, participantsOrUnknown, senderOrUnknown, useMailCanvas } from "@plainva/ui/mail";
 import { formatClockTime, formatDateAndTime } from "@plainva/ui";
 import { attachMailLinks, LinkTargetText, MailPlainText, mailtoDraft, messageJunkState, remoteImagesDecision } from "@plainva/ui/mail";
 import { addEmlToMailNote, captureMailAsNote, loadMailAccountAliases, mailCaptureNotice, mailDayKey, writeReplyNote } from "@plainva/ui/mail";
 import { fetchAttachment, formatAttachmentSize, forwardSource, saveMailAttachment, type ForwardSource, type MailAttachmentInfo } from "@plainva/ui/mail";
 import { AUTO_READ_DELAY_MS, applyManualSeen, retainOnlyOpen, shouldScheduleAutoRead } from "@plainva/ui/mail";
-import { buildReplyBody, replyAllRecipients, buildForwardBody, classifyFolderRole, applyJunk, planJunkAction, pickJunkFolder, listMailRules, runRules, mailFolderLabel, sortMailFolders, pickInboxFolder, pickSentFolder, pickTrashFolder, isTrashMailbox, isJunkFolder, threadRows, groupByOrigin, mergeInboxes, parseUnifiedId, rowAddress, unifiedId, addressRows, uidOf, inPlace } from "@plainva/ui/mail";
+import { buildReplyBody, replyAddress, replyAllRecipients, buildForwardBody, classifyFolderRole, applyJunk, planJunkAction, pickJunkFolder, listMailRules, runRules, mailFolderLabel, sortMailFolders, pickInboxFolder, pickSentFolder, pickTrashFolder, isTrashMailbox, isJunkFolder, threadRows, groupByOrigin, mergeInboxes, parseUnifiedId, rowAddress, unifiedId, addressRows, uidOf, inPlace } from "@plainva/ui/mail";
 import { appConfirm } from "../../services/appDialogs";
 import {
   clampMailColumns,
@@ -2094,7 +2094,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
   );
   const handleReply = useCallback(() => {
     if (!message) return;
-    composeMail({ accountId: messageAccountId, subject: replySubject(message), markdown: buildReplyBody(message, replyAttribution(message)), to: fromAddr(message.from) });
+    composeMail({ accountId: messageAccountId, subject: replySubject(message), markdown: buildReplyBody(message, replyAttribution(message)), to: replyAddress(message.from) });
   }, [message, messageAccountId, replySubject, replyAttribution]);
   const handleReplyAll = useCallback(() => {
     if (!message) return;
@@ -2484,7 +2484,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                     <span className="pv-mail-unread" />
                     <span className="pv-mail-ebody">
                       <span className="pv-mail-erow">
-                        <span className="pv-mail-from">{fromName(latest.from)}</span>
+                        <span className="pv-mail-from">{senderOrUnknown(fromName(latest.from), t("mail.unknownSender"))}</span>
                         {row.flagged && <Star size={ICON.meta} fill="currentColor" aria-label={t("mail.flagged", { defaultValue: "Markiert" })} />}
                         <span className="pv-mail-when">{envTime(latest.dateTs)}</span>
                       </span>
@@ -2529,7 +2529,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                     <span className="pv-mail-unread" />
                     <span className="pv-mail-ebody">
                       <span className="pv-mail-erow">
-                        <span className="pv-mail-from">{row.participants.join(", ")}</span>
+                        <span className="pv-mail-from">{participantsOrUnknown(row.participants, t("mail.unknownSender"))}</span>
                         <span className="pv-mail-tcount" data-testid="mail-thread-count">{row.count}</span>
                         {row.flagged && <Star size={ICON.meta} fill="currentColor" aria-label={t("mail.flagged", { defaultValue: "Markiert" })} />}
                         <span className="pv-mail-when">{envTime(row.thread.latestTs)}</span>
@@ -2566,7 +2566,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                         <span className="pv-mail-unread" />
                         <span className="pv-mail-ebody">
                           <span className="pv-mail-erow">
-                            <span className="pv-mail-from">{fromName(m.from)}</span>
+                            <span className="pv-mail-from">{senderOrUnknown(fromName(m.from), t("mail.unknownSender"))}</span>
                             {/* Where this message lives — only worth saying when
                                 it is not the folder on screen. */}
                             {m.mailbox && m.mailbox !== mailbox && (
@@ -2609,7 +2609,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                   <span className="pv-mail-unread" />
                   <span className="pv-mail-ebody">
                     <span className="pv-mail-erow">
-                      <span className="pv-mail-from">{fromName(e.from)}</span>
+                      <span className="pv-mail-from">{senderOrUnknown(fromName(e.from), t("mail.unknownSender"))}</span>
                       {e.flagged && <Star size={ICON.meta} fill="currentColor" aria-label={t("mail.flagged", { defaultValue: "Markiert" })} />}
                       <span className="pv-mail-when">{envTime(e.dateTs)}</span>
                     </span>
@@ -2661,7 +2661,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                   {avatarInitial(fromName(message.from))}
                 </span>
                 <div className="pv-mail-who">
-                  <div className="pv-mail-who-name">{fromName(message.from)}</div>
+                  <div className="pv-mail-who-name">{senderOrUnknown(fromName(message.from), t("mail.unknownSender"))}</div>
                   <div className="pv-mail-who-addr">
                     {fromAddr(message.from)}
                     {/* Every recipient, as the phone shows them and the assistant reads them (B7, review B7-14, rule 5): not the first address alone. The reader scrolls where they are many (mail.css). */}

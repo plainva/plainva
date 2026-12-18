@@ -5,7 +5,7 @@ import { confirmDeletion, countAffectedFiles } from "../services/deleteConfirm";
 import { requestCascadeDelete } from "../services/cascadeDelete";
 import { AreaBoundary, EmptyState, ICON, toast, errorText, useSearchPages, Button, MoveBlockedError, moveItemName } from "@plainva/ui";
 import { meaningActive, useLocalEmbeddings } from "@plainva/ui";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { openVaultItem, VaultItemNotOpenable } from "../services/vaultOpener";
 import { isHiddenPath, isInternalPath, toPathIdentity, VaultQueryService, type SearchOccurrence, type SearchResult } from "@plainva/core";
 import { useVault } from "../contexts/VaultContext";
 import {
@@ -594,7 +594,11 @@ export const FileTree: React.FC<{
   const handleOpen = (path: string, newTab: boolean) => {
     if (opensExternally(path)) {
       if (vaultPath) {
-        openPath(`${vaultPath}/${path}`).catch((e) => console.warn("Failed to open attachment externally", e));
+        openVaultItem(vaultPath, path).catch((e) => {
+          console.warn("Failed to open attachment externally", e);
+          // A name the system would read as another file (Windows): said, not opened.
+          if (e instanceof VaultItemNotOpenable) toast.error(t("mobile.openAttachmentFailed"));
+        });
       }
       return;
     }

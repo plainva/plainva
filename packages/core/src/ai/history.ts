@@ -1,5 +1,6 @@
 import type { Conversation } from "./conversation.js";
 import type { EgressManifest } from "./context/manifest.js";
+import { DEFAULT_RUN_LIMITS, type RunLimits } from "./orchestrator.js";
 import { estimateTokensOfChars, type PackageRef } from "./context/package.js";
 import { isSensitiveKind, type SensitiveKind } from "./context/sensitiveHints.js";
 import { AI_POLICY_DIMENSIONS, type AiPolicyDimension } from "./policy.js";
@@ -58,6 +59,28 @@ export interface RunReading {
   outputTokens: number;
 }
 
+/** Who started a run apart from the conversation with the user (`RunMeta.origin`). */
+export type RunOrigin = "door" | "detached" | "routine";
+
+const RUN_ORIGINS: readonly RunOrigin[] = ["door", "detached", "routine"];
+
+/**
+ * Limits read back whole, or not at all: a run sent again within half of them would run within none it had. Each is
+ * kept to the default one at most (review ki-gespraech-p1-nachzug-5, F2): no turn sent again runs with more than the
+ * conversation with the user, whatever a record on the device says.
+ */
+function readRunLimits(raw: unknown): RunLimits | null {
+  if (!raw || typeof raw !== "object") return null;
+  const l = raw as Partial<RunLimits>;
+  const whole = (v: unknown, least: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= least;
+  if (!whole(l.maxSteps, 1) || !whole(l.maxToolCalls, 0) || !whole(l.maxOutputTokens, 1)) return null;
+  return {
+    maxSteps: Math.min(l.maxSteps, DEFAULT_RUN_LIMITS.maxSteps),
+    maxToolCalls: Math.min(l.maxToolCalls, DEFAULT_RUN_LIMITS.maxToolCalls),
+    maxOutputTokens: Math.min(l.maxOutputTokens, DEFAULT_RUN_LIMITS.maxOutputTokens),
+  };
+}
+
 /** What one run sent and cost — the line under its answer, and the audit's source. */
 export interface RunMeta {
   /** Index of the user turn that started the run. */
@@ -94,6 +117,17 @@ export interface RunMeta {
    * starts from what the earlier tries handed on.
    */
   departedTo?: string[];
+  /**
+   * Who started the run where it was not the conversation with the user (review ki-gespraech-p1-nachzug-4, a): a door
+   * (a thread reply), a regression run of a skill (`detached`) or a routine. Kept with the conversation, so "Send again"
+   * of the turn runs as the turn went. Absent for the conversation with the user, and in records made before it.
+   */
+  origin?: RunOrigin;
+  /**
+   * The limits the run ran with, where they were not the default ones (a door's, a routine's, a skill's own budget):
+   * "Send again" of the turn runs within them. Absent where the run had the default limits, and in older records.
+   */
+  limits?: RunLimits;
   costUsd?: number;
   /** The send overview of this run: what went where, by path and section — never content. */
   manifest?: EgressManifest;
@@ -552,6 +586,8 @@ function readRun(raw: unknown): RunMeta[] {
       ...(r.unreached === true ? { unreached: true as const } : {}),
       ...(Array.isArray(r.left) && r.left.includes("image") ? { left: ["image" as const] } : {}),
       ...(Array.isArray(r.departedTo) && r.departedTo.length > 0 ? { departedTo: [...new Set(r.departedTo.filter((x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 200))].slice(0, 20) } : {}),
+      ...(typeof r.origin === "string" && RUN_ORIGINS.includes(r.origin) ? { origin: r.origin } : {}),
+      ...(readRunLimits(r.limits) ? { limits: readRunLimits(r.limits)! } : {}),
       ...(typeof r.costUsd === "number" && Number.isFinite(r.costUsd) && r.costUsd >= 0 ? { costUsd: r.costUsd } : {}),
       ...(readManifest(r.manifest) ? { manifest: readManifest(r.manifest)! } : {}),
       ...(Array.isArray(r.skills)

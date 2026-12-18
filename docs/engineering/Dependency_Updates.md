@@ -244,6 +244,61 @@ BodyStructure<'_>`). `dependabot.yml` ignores `imap-proto` until `imap` has a
 stable release built on 0.16 (today only the 3.0 alpha); then both move
 together by hand and the ignore rule goes.
 
+## rmcp: `null` call fields refused since 3.13
+
+Since `rmcp` 3.13.0 the MCP server refuses a `tools/call` with `-32602`
+(invalid parameters) before Plainva sees the call when its `arguments`,
+`inputResponses` or `requestState` is `null`, or when the call has no
+`params` at all; 3.12.1 took a `null` as the field left out. An omitted
+field and `{}` still go on. For `arguments`, only the tools that need no
+argument (`get_recent`, `get_tasks`) could be called with `null` at all;
+a tool with a required argument used to answer such a call with a tool
+error (`isError: true`) from the main window, and now answers with the same
+protocol error `-32602`. `plainva-mcp` passes the client's bytes on
+unchanged, so such a client now gets the error. Accepted on purpose
+(maintainer, 2026-12-18): Plainva does not turn `null` into `{}`. The test
+`a_call_with_null_arguments_is_refused_and_an_omitted_or_empty_one_goes_on`
+in `apps/desktop/src-tauri/src/mcp/mod.rs` holds all of this; if a later
+`rmcp` accepts `null` again, it fails, and the choice is made anew. Which
+tools need no argument is held on the manifests
+(`apps/desktop/src/ai/mcpBridge.test.ts`).
+
+## trash: 5.4.2, and the Shell never gets a name it reads as another
+
+On Windows the system's trash goes through the Shell, which reads a name
+that ends in a dot or a space without them, and a bare device name (`nul`,
+`con`, `aux`, `com1` …) as the device, even from a verbatim `\\?\` path:
+`trash` 5.4.0 moved the neighbour `a.md` into the trash for `a.md.`, and
+5.4.2 refuses such a path. Plainva does not leave that to the crate:
+`checked_move_to_trash` in `apps/desktop/src-tauri/src/checked_fs.rs`
+takes the registered root and the vault path, and refuses before
+`trash::delete` runs where any name on the whole path, the vault's own
+folder and those above it included, ends in a dot or a space or names a
+device (`shell_reads_another_path`; on Linux and macOS such a name is an
+ordinary one and goes to the trash). A device name with an extension
+(`aux.md`, `com1.txt`) counts as the device: on windows-latest (Server
+2025) it reached the file itself, but older Windows, Windows 10 among
+them, reads it as the device in an ordinary path, and that was not run;
+such a file goes through the net below instead of the trash, and the
+system does not open it. The deletion net then
+takes over as for a share without a recycle bin: a snapshot of every file
+that goes, then the permanent removal through the same canonical root,
+and the hint `dialogs.trashUnavailableMsg`. The opener (open, reveal)
+goes through the Shell too and asks the same rule first, with the very
+path it would hand the Shell (`apps/desktop/src/services/vaultOpener.ts`).
+A name with a colon is refused on Windows for every command, the write
+included (`stream_segment` in `apps/desktop/src-tauri/src/atomic_write.rs`):
+Windows itself refuses a colon in a name, but under the verbatim root
+`ab:c.md` is the data stream `c.md` of the file `ab`, and `a.md::$DATA` is
+`a.md` itself. The refusal says "invalid name", so the sync counts it as a
+name this device does not store and skips that one file.
+
+Every other access to an item of the vault goes through the canonical root
+as well, never through a path the web view built (guard
+`apps/desktop/src/vaultFilesystemGuard.test.ts`). 5.4.2 is the last release
+of the crate (2026-12-13; the upstream repository `Byron/trash-rs` was
+archived after it, read on 2026-12-18); a replacement is a follow-up.
+
 ## Nix inputs: moved by hand before a release
 
 `flake.lock` pins the nixpkgs revision that the flake in `flake.nix` builds
@@ -267,7 +322,8 @@ returns (`<V`, `<=V`, `=V`, `>=V <V`, `>=V <=V`, with V a full version, joined
 with `||`) and compares prereleases like semver's `includePrerelease`. A
 version, in the lockfile or at a bound, is read only if every numeric part
 is a safe integer without a leading zero (past 2^53 two different numbers
-would compare equal); any other version and any
+would compare equal) and no identifier is empty (`1.0.0-rc.`, `1.0.0-a..b`,
+which semver does not read either); any other version and any
 other form (tilde, caret, x- and hyphen ranges, `>`, partial versions, `*`,
 commas, extra spaces) counts as matching and is named in the log. A table of
 semver's own verdicts, made once and checked in
@@ -287,6 +343,43 @@ advisory for the versions asked, so a name missing from the answer means no
 advisory is known for those versions. It is tested against a fake registry
 (`scripts/npm-audit.test.mjs`, run in CI before the audit).
 
+**The canary.** Because the endpoint answers only for names with an advisory,
+an empty or cut answer looks exactly like "nothing known". So every part of
+the query also asks for one package version with a known advisory, the canary
+(`CANARY` in `scripts/npm-audit.mjs`, the one place it is named: package,
+version and GHSA id; today `event-stream@3.3.6`, GHSA-mh6f-8j2x-4483, the
+malware of 2018, which npm will not withdraw). Its advisory must come back in
+every part, in range for its version, or the audit did not run (exit 2,
+"the audit did not run: the canary event-stream@3.3.6 (GHSA-mh6f-8j2x-4483)
+came back without its advisory in part N"); it is taken out of the answer
+before anything is counted, so it is never a finding. What it proves, for
+each part: the part was asked, and the registry answered it readably with
+the advisories it holds for at least that one name. What it does not prove:
+an answer that carries the canary and leaves out everything else would
+still pass, so the canary catches an empty, cut or swapped answer, not one
+that drops chosen names. The canary is no
+package of the project and in no lockfile; should the project ever pull it
+in, the audit refuses to run until it is swapped. If that line turns up on
+every branch at once while the registry answers otherwise, npm has changed
+or withdrawn that advisory: swap the canary for another package version with
+an advisory that is not in the lockfile (name, a version inside the
+advisory's range, its GHSA id), in `CANARY` and in this paragraph, in one
+commit.
+
+**Every morning on main.** CI skips a commit that is already verified, so on
+`main` the audit ran only when some branch pushed, and an advisory published
+overnight first showed up as a red step on whichever branch pushed next. The
+workflow `npm audit (daily)` (`.github/workflows/npm-audit-daily.yml`) runs
+the holding step alone on `main` every morning at 4:41 UTC, and by hand
+(`workflow_dispatch`): the same command, Node version and step timeout, no
+tests, no build. It is not a required check and holds no landing; it creates
+nothing. A red run there is read like the step in CI (exit 2 "the audit did
+not run", exit 1 "npm audit: FAILED"), by whoever lands on `main`, before
+each landing: GitHub tells of a failed scheduled run only the person who
+last changed its cron line, so nobody else hears of it. GitHub turns a
+scheduled workflow off after 60 days without activity in the repository;
+then it has to be turned on again under Actions.
+
 CI runs it twice in the job "Lint, typecheck and scans" (`static`), which the
 required check "Checks" waits for:
 
@@ -296,9 +389,12 @@ required check "Checks" waits for:
   step. An audit that did not run fails it too, and says so apart from a
   finding ("the audit did not run: ..."): a 4xx answer other than 429 at
   once; a 429 or 5xx answer, a network error or no answer within 20 s after
-  three attempts (about a minute per part; the shipped set is one part, and
-  no part starts after 100 s); a body that is not the advisory JSON, a
-  lockfile it does not understand, or a malformed exception table.
+  three attempts (about a minute per part; the shipped set is one part); the
+  whole query after 100 s, which ends a running request or pause too
+  ("audit exceeded 100 s", well inside the step's three minutes); a body that
+  is not the advisory JSON, a lockfile it does not understand, a malformed
+  exception table, or any error of the script itself, a `yaml` library it
+  cannot load included (exit 2, never the 1 of a finding).
 - **All dependencies, report only:** `node scripts/npm-audit.mjs --all
   --report` adds the dev dependencies (build and test tools). It never fails;
   it writes its count by severity into the job summary and a warning
@@ -331,7 +427,11 @@ on `main`.
 **Exceptions live in exactly one place: the table below.** One row per GHSA id
 and package, every cell filled: the date it was added (not in the future), why
 the vulnerable code does not run in the app, and what lifts the exception. The
-script reads this table; a malformed row means the audit did not run.
+script reads this table; a malformed row means the audit did not run. So
+does a date that does not exist (`2026-02-30`), a Since after today (both
+read in UTC: a row written between midnight and 1 a.m. CET with that day's
+local date is still in the future there), and a row after a blank or indented line, which would
+otherwise end the table and drop the rows below it.
 `pnpm.auditConfig` (`ignoreGhsas`, `ignoreCves`, ...) in `package.json` or
 `pnpm-workspace.yaml` is refused for the same reason, so no second route can
 quietly silence a finding. Today the table is empty.

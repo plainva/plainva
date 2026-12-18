@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Ban, BellOff, Copy, ExternalLink, FileText, Link2, ListChecks, Mail, MailOpen, MoreVertical, Paperclip, PenLine, Reply, ReplyAll, Forward, Star, Trash2, TriangleAlert } from "lucide-react";
 import { AreaBoundary, Banner, Button, createTaskInDatabase, DockedToolbar, EmptyState, formatDateAndTime, getPlatformServices, ICON, IconButton, plainvaProducer, toast, useStableHandler, type LinkTarget } from "@plainva/ui";
 import type { ForwardSource, MailAccountConfig, MailMessage, MailboxInfo } from "@plainva/ui/mail";
-import { parseUnsubscribe, preferredRoute, mailErrorText } from "@plainva/ui/mail";
+import { parseUnsubscribe, preferredRoute, mailErrorText, senderOrUnknown } from "@plainva/ui/mail";
 import {
   applyFrameFit,
   attachMailLinks,
@@ -15,6 +15,7 @@ import {
   useMailCanvas,
   buildReplyBody,
   buildForwardBody,
+  replyRecipient,
   replyAllRecipients,
   cacheMessage,
   cachedMessage,
@@ -684,7 +685,7 @@ export function MailMessageScreen({
         )}
 
           <div className="m-mailmeta">
-            <p className="m-mailmeta-from">{message.from}</p>
+            <p className="m-mailmeta-from">{senderOrUnknown(message.from, t("mail.unknownSender"))}</p>
             <p className="m-mailmeta-to">{message.to}</p>
             {/* The day as before, the clock through the one formatter (finding X4): no seconds, one spelling. */}
             <p className="m-mailmeta-date" data-testid="mail-reader-date">
@@ -769,7 +770,7 @@ export function MailMessageScreen({
           )}
 
           <DockedToolbar aria-label={t("mail.messageActions")} className="m-mail-actions">
-            <Button variant="tonal" onClick={() => onReply(replyDraft(message.from))}>
+            <Button variant="tonal" onClick={() => onReply(replyDraft(replyRecipient(message.from)))}>
               <Reply size={ICON.ui} />
               {t("mail.reply")}
             </Button>

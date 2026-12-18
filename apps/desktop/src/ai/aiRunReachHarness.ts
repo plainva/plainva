@@ -394,7 +394,7 @@ export async function measure(size: number, habit: Habit | DoorHabit, tools: rea
     limits: DEFAULT_RUN_LIMITS,
     answerAtLimit: true,
     // As the app runs the conversation with the user (review ai-run-limit-3, round 3, F5), unless told otherwise.
-    ...((options.answerAtWindow ?? answersAtWindow({ door: false, detached: false, routine: false })) ? { answerAtWindow: true } : {}),
+    ...((options.answerAtWindow ?? answersAtWindow(null)) ? { answerAtWindow: true } : {}),
     ...(options.window ? { window: options.window } : {}),
     now: () => "2026-12-06T10:00:00Z",
     newRequestId: () => "r",

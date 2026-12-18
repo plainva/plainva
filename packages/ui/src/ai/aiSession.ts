@@ -290,6 +290,7 @@ import {
   type ImagePart,
   type ProviderInfo,
   type RunMeta,
+  type RunOrigin,
   type RunStop,
   type ScopeGrowth,
   type SituationInput,
@@ -1034,11 +1035,10 @@ export interface LiveRun {
    */
   stored?: true;
   /**
-   * The run reads one note at a time (a stated window, and no answer there: a door, a thread reply, a routine): a read
-   * of several notes reads the first one only, and is shown as the read of one note before its answer says so (review
-   * ki-gespraech-p1-nachzug-3, F5).
+   * The calls of the run's last turn as the run will start them (the turn's `shown`), before it starts them: a step
+   * that waits for its turn is named as it will run, as one that runs is by `tools` (review ki-gespraech-p1-nachzug-4, b).
    */
-  oneAtATime?: true;
+  named?: { id: string; name: string }[];
 }
 
 export type AiDress = "window" | "tab" | "dock" | "sheet" | "screen";
@@ -1432,19 +1432,6 @@ interface DetachedStart {
 }
 
 /**
- * A run asked again of another model (plan KI-Harness P9-2, ADR 0034): a
- * conversation of its own, begun as the user would begin it — the vault's
- * memory, its tools, the skill the original was bound to —, with the
- * original run's sources pinned and nothing a search would find besides
- * them, and without the note that happens to be open. The gate holds as it
- * holds now; the send overview asks as for every request.
- */
-/**
- * "Send again" in place (plan Umsetzung 0.9.x, B7): the conversation's last turn, the user's, whose last run failed,
- * goes once more — no new turn, a second run of the same `userTurn`. `withoutImages`: "Leave out the image"; the turn
- * keeps its pictures, the request carries none of them.
- */
-/**
  * A turn may go again only while it is the conversation's last, the user's own and no tool's answer: the run before it
  * then wrote nothing, and the cards rest on that (`transcriptOf` ends such a run at its turn; review
  * ki-gespraech-p1-nachzug-3, F2). Asked where a run of a turn that is not new is made, not only where it is offered.
@@ -1455,6 +1442,11 @@ export function turnMayGoAgain(record: ConversationRecord, userTurn: number): bo
   return Boolean(turn) && userTurn === turns.length - 1 && turn!.role === "user" && !turn!.parts.some((part) => part.type === "tool_result");
 }
 
+/**
+ * "Send again" in place (plan Umsetzung 0.9.x, B7): the conversation's last turn, the user's, whose last run failed,
+ * goes once more — no new turn, a second run of the same `userTurn`. `withoutImages`: "Leave out the image"; the turn
+ * keeps its pictures, the request carries none of them.
+ */
 interface RetryStart {
   userTurn: number;
   withoutImages: boolean;
@@ -1462,6 +1454,14 @@ interface RetryStart {
   of: RunMeta;
 }
 
+/**
+ * A run asked again of another model (plan KI-Harness P9-2, ADR 0034): a
+ * conversation of its own, begun as the user would begin it — the vault's
+ * memory, its tools, the skill the original was bound to —, with the
+ * original run's sources pinned and nothing a search would find besides
+ * them, and without the note that happens to be open. The gate holds as it
+ * holds now; the send overview asks as for every request.
+ */
 interface ReplayStart {
   title: string;
   /** The original run's notes: they go along, and nothing else of the vault does by itself. */
@@ -1615,12 +1615,22 @@ export function neverGiven(turns: Conversation["turns"]): string[] {
 
 /**
  * Which run answers at a stated window from what fits (`RunInput.answerAtWindow`, strand ai-window-answer) and reads
- * several notes at once there: the conversation with the user, which answers at its limit too. A door, a thread
- * reply, a routine and a regression run end at a limit as they always did — their callers read it as the end it is —
- * and read one note at a time at a stated window.
+ * several notes at once there: the conversation with the user (no `origin`), which answers at its limit too. A door, a
+ * thread reply, a routine and a regression run end at a limit as they always did — their callers read it as the end it
+ * is — and read one note at a time at a stated window.
  */
-export function answersAtWindow(run: { door: boolean; detached: boolean; routine: boolean }): boolean {
-  return !run.door && !run.detached && !run.routine;
+export function answersAtWindow(origin: RunOrigin | null): boolean {
+  return origin === null;
+}
+
+/**
+ * What a run answers at, in one place for every run a conversation makes (review ki-gespraech-p1-nachzug-3, M1): at its
+ * limit (`RunInput.answerAtLimit`) and at a stated window (`answersAtWindow`). The conversation with the user does both,
+ * its first send of a turn and "Send again" of it alike; a door, a thread reply, a routine and a regression run do
+ * neither — their callers read the limit as the end it is —, and "Send again" of their turn neither (`RunMeta.origin`).
+ */
+export function answeringOf(origin: RunOrigin | null): { answerAtLimit?: true; answerAtWindow?: true } {
+  return origin === null ? { answerAtLimit: true, answerAtWindow: true } : {};
 }
 
 const THREAD_REPLY_RULES =
@@ -7476,7 +7486,11 @@ export class AiSession {
     const told = this.modelLimits(provider, choice.model);
     // The conversation with the user answers at a stated window from what fits, its next questions too (strand
     // ai-window-answer); every other run reads one note at a time there.
-    const atWindow = answersAtWindow({ door: Boolean(door), detached: Boolean(detached), routine: Boolean(routine) });
+    // What the run answers at: the same for a new turn and for "Send again" of one, from one place (M1).
+    // Who started the run: its start says so, and "Send again" of a turn runs as the turn went (`RunMeta.origin`).
+    const origin: RunOrigin | null = door ? "door" : detached ? "detached" : routine ? "routine" : (retry?.of.origin ?? null);
+    const answering = answeringOf(origin);
+    const atWindow = answering.answerAtWindow === true;
     const now = this.host.now().toISOString();
 
     // "Send again" goes where the turn stands, or nowhere (B7).
@@ -7781,7 +7795,10 @@ export class AiSession {
     const own = bound?.maxOutputTokens;
     // A regression run and a routine bring their own, smaller bounds.
     const fixed = detached?.limits ?? routine?.limits;
+    // "Send again" of a turn runs within the limits the turn went with (`RunMeta.limits`); a record that does not say
+    // which ran within the default ones or comes from before they were kept, and goes as it always did.
     const limits: RunLimits | undefined =
+      (retry?.of.limits ? { ...retry.of.limits } : undefined) ??
       door?.limits ??
       (fixed
         ? { ...fixed, maxOutputTokens: Math.min(fixed.maxOutputTokens, own ?? fixed.maxOutputTokens) }
@@ -7802,6 +7819,12 @@ export class AiSession {
       // everything it measures, asks, shows and keeps is this recipient's.
       const manifest = this.restampedFor(tried, provider, choice, recipient, { toolless, web: web && this.state.web.enabled, tools: toolNames, more: moreNames, memory: tried.memory ? manifestMemoryOf(record.instructions) ?? tried.memory : undefined });
       const listed = this.state.tests[choice.providerId]?.models?.find((model) => model.id === choice.model)?.vision;
+      // Through the gate a first send of the same turn would pass now (review ki-erneut-senden-regel-tor): a rule set
+      // since the try failed, a note that went to another recipient, a link to a note kept back since. Refused whole —
+      // the turn is not changed, nothing is cut out of it —, before anyone is asked about it.
+      const gate = { recipient, webTools: manifest.web };
+      const refusedFirst = await this.retryRefusal(vault, record, turn, tried, retry, gate);
+      if (refusedFirst) return this.refuseRetry(record, refusedFirst, choice);
       const growth = scopeGrowth(manifest, this.scope);
       if (growth.length > 0 || (this.state.settings.confirmEveryRequest && !manifest.local)) {
         if (this.vault !== vault || left()) return null;
@@ -7809,6 +7832,10 @@ export class AiSession {
         const answer = await this.askConsent(manifest, growth, images.length ? { images, ...(listed === false ? { blind: true } : {}) } : null, true);
         if (this.vault !== vault || answer !== "send") return null;
       }
+      // Asked again after the overview, which waits on the user: a rule set while it stood holds too. Nothing awaits
+      // between this answer and the request below.
+      const refused = await this.retryRefusal(vault, record, turn, tried, retry, gate);
+      if (refused) return this.refuseRetry(record, refused, choice);
       if (this.vault !== vault || left() || this.state.active?.id !== record.id) return null;
       // The one place a run of a turn that is not new is made: only while that turn is still the conversation's last.
       if (!turnMayGoAgain(record, retry.userTurn)) return null;
@@ -7837,6 +7864,8 @@ export class AiSession {
         carriesVault: true,
         usedDrafts: false,
         retry: { userTurn: retry.userTurn, withoutImages: retry.withoutImages, sent: retry.of.sent, kept: retry.of.kept },
+        ...answering,
+        ...(origin ? { origin } : {}),
         skillState,
         ...(limits ? { limits } : {}),
         ...(webLog ? { web: webLog } : {}),
@@ -7958,11 +7987,10 @@ export class AiSession {
       ...(scriptLog ? { scripts: scriptTools, scriptLog } : {}),
       ...(writing ? { writes: writesLog } : {}),
       ...(related.length ? { related } : {}),
-      // The conversation with the user answers at its limit from what it read; a door, a routine and a regression run
-      // end there as they always did — their callers read the limit as the end it is.
-      // At a stated window it answers from what fits too (`answersAtWindow`).
-      ...(!door && !detached && !routine ? { answerAtLimit: true } : {}),
-      ...(atWindow ? { answerAtWindow: true } : {}),
+      // The conversation with the user answers at its limit from what it read, and at a stated window from what fits;
+      // a door, a routine and a regression run end there as they always did (`answeringOf`).
+      ...answering,
+      ...(origin ? { origin } : {}),
     });
   }
 
@@ -7975,6 +8003,74 @@ export class AiSession {
    * conversation that was begun here, or had one run here, goes on here. One that only ever went to clouds carries
    * nothing that was not passed for one, and changes its model freely.
    */
+  /**
+   * Whether "Send again" of a turn may go to this run as it goes now (review ki-erneut-senden-regel-tor): never with
+   * more than a first send of the same turn would carry now. What the request carries of the turn is its parts as they
+   * went (`retry` in `runMessage`); the notes in them are the failed try's sources (`tried.sources`) and, of a picture,
+   * the notes that show it; a thread's turn asks about its note as its first send does. Each must pass the gate for this recipient and these
+   * tools; a rule that cannot be read, and a picture whose notes cannot be looked up, say no. A link in the turn's
+   * context to a note a rule keeps back now refuses as well: a first send would withhold it, and the turn is not
+   * changed. A door's and a selection's turn are refused in an encrypted workspace, as their first send is. Null: it may.
+   */
+  private async retryRefusal(
+    vault: AiVaultHost,
+    record: ConversationRecord,
+    turn: Turn,
+    tried: EgressManifest,
+    retry: RetryStart,
+    run: GateRun,
+  ): Promise<Extract<ModelFailure, { kind: "retry_refused" }> | null> {
+    // Two doors start a conversation of their own: a thread's reply, and a picture's ("Explain image", whose turn carries
+    // the picture). Which one, the words of its first send say.
+    const door = retry.of.origin === "door" ? (imagesOf(turn.parts).length > 0 ? ("image" as const) : ("thread" as const)) : undefined;
+    const surface = door ?? (tried.dataClasses.includes("selection") ? ("selection" as const) : undefined);
+    const refusal = (reason: "denied" | "encrypted" | "unchecked") => ({ kind: "retry_refused" as const, reason, ...(surface ? { surface } : {}) });
+    if ((surface === "thread" || surface === "selection") && vault.encrypted?.()) return refusal("encrypted");
+    const verdicts = new Map<string, Promise<boolean>>();
+    const allowed = (path: string): Promise<boolean> => {
+      let verdict = verdicts.get(path);
+      if (!verdict) {
+        verdict = (/\.md$/i.test(path) ? vault.policy.policyOf(path) : vault.policy.policyOf(path, "")).then(
+          (effective) => gateDecision(effective, run).allowed,
+          () => false,
+        );
+        verdicts.set(path, verdict);
+      }
+      return verdict;
+    };
+    // What the turn carries is its try's sources (a note the try left out is no source of it, and stays out). A thread's
+    // first send asks the gate about its note even where no passage of it goes (a remark on the note as a whole): its
+    // pin, the door's note, is asked here as well.
+    const notes = new Set<string>(surface === "thread" ? record.pins : []);
+    for (const source of tried.sources) {
+      // A picture the request leaves out ("Leave out the image") carries nothing of its notes.
+      if (source.image && retry.withoutImages) continue;
+      notes.add(source.path);
+      if (!source.image) continue;
+      // A picture belongs to the notes that show it (ADR 0018 §10): none known, none passes.
+      const embedders = vault.embedders ? await vault.embedders(source.path).catch(() => null) : null;
+      if (embedders === null) return refusal("unchecked");
+      for (const path of embedders) notes.add(path);
+    }
+    for (const path of notes) if (!(await allowed(path))) return refusal("denied");
+    if (!isCloudRecipient(run.recipient)) return null;
+    // Links are withheld for a cloud only, by the note they stand in; the turn's context names its notes' links from
+    // each of them, so each source reads them, and one that would withhold a link now refuses (the strict side).
+    const from = [...notes].filter((path) => /\.md$/i.test(path));
+    for (const part of turn.parts) {
+      if (part.type !== "text" || !part.context) continue;
+      for (const path of from) if ((await withholdDeniedLinks(part.text, path, vault.policy, allowed)).redacted > 0) return refusal("denied");
+    }
+    return null;
+  }
+
+  /** "Send again" refused before anything went (review ki-erneut-senden-regel-tor): said where the turn stands, the turn unchanged. */
+  private refuseRetry(record: ConversationRecord, failure: ModelFailure, choice: ModelChoice): RunOutcome {
+    const stop: RunStop = { kind: "failed", failure };
+    this.set({ notice: { conversationId: record.id, stop, choice } });
+    return { stop };
+  }
+
   private keptOnDevice(record: ConversationRecord, recipient: EgressRecipient): boolean {
     if (!isCloudRecipient(recipient)) return false;
     return record.onDevice === true || record.runs.some((run) => !this.wentToCloud(run));
@@ -8253,6 +8349,8 @@ export class AiSession {
     answerAtLimit?: boolean;
     /** And at a stated window, from what fits (`RunInput.answerAtWindow`). */
     answerAtWindow?: boolean;
+    /** Who started the run where it was not the conversation with the user: kept with the run (`RunMeta.origin`). */
+    origin?: RunOrigin;
     /** What went redacted as the send overview began (step 8): what it changed of that counts for the conversation too. */
     redactFrom?: readonly string[];
     /** A message of the composer that begins its conversation (step 8): the drafts are its choices. */
@@ -8340,7 +8438,7 @@ export class AiSession {
     if (!input.background) {
       // An opening that comes back after this does not take the screen from the run (step 8).
       this.started++;
-      this.set({ active: record, ...drafts, notice: null, live: { conversationId: record.id, text: "", tools: [], steps: 0, userTurn, ...(this.modelLimits(provider, choice.model).window !== undefined && !input.answerAtWindow ? { oneAtATime: true as const } : {}) } });
+      this.set({ active: record, ...drafts, notice: null, live: { conversationId: record.id, text: "", tools: [], steps: 0, userTurn } });
     }
 
     const carriesVault = input.carriesVault;
@@ -8398,7 +8496,11 @@ export class AiSession {
           const effect = !event.outcome.isError ? directOutcomeOf(event.outcome.content) : null;
           this.set({ live: { ...live, tools: live.tools.map((t) => (t.id === event.call.id ? { ...t, state, ...(effect ? { effect } : {}) } : t)) } });
         } else if (event.type === "turn") {
-          this.set({ active: this.state.active?.id === record.id ? this.withUserChoices(record, this.running.get(record.id)) : this.state.active, live: { ...live, text: "", steps: live.steps + 1 } });
+          // The one call shown under another name than it is stored under is a read of several notes that reads the
+          // first one only: "Send again" of a door's or a routine's turn whose conversation carries read_notes, at a
+          // window stated since (review ki-gespraech-p1-nachzug-5, F3; held through the session in aiRetryPlaces).
+          const named = event.shown?.map((call) => ({ id: call.id, name: calledToolName(call) }));
+          this.set({ active: this.state.active?.id === record.id ? this.withUserChoices(record, this.running.get(record.id)) : this.state.active, live: { ...live, text: "", steps: live.steps + 1, ...(named ? { named } : {}) } });
         }
       },
     });
@@ -8479,6 +8581,9 @@ export class AiSession {
       ...(withoutImages ? { left: ["image" as const] } : {}),
       // Who this try reached (review B7-3, S6): a later "Send again" of the turn starts from it.
       ...(input.departures.to.length ? { departedTo: [...new Set(input.departures.to)] } : {}),
+      // How the run went, so "Send again" of the turn goes the same way (review ki-gespraech-p1-nachzug-4, a).
+      ...(input.origin ? { origin: input.origin } : {}),
+      ...(input.limits ? { limits: { ...input.limits } } : {}),
       ...(costUsd !== undefined ? { costUsd } : {}),
       manifest,
       ...(skillsUsed.length ? { skills: skillsUsed } : {}),
