@@ -87,6 +87,8 @@ export function mobileSyncStart(input: {
   stored: MobileSyncProvider | null;
   /** The stored WebDAV or S3 address has no TLS or is in a private network, and this phone never confirmed it (F57). */
   unconfirmed?: boolean;
+  /** The provider slot could not be read, twice (`readStoredSignIn`): said as that, never as absent (finding 2026-12-18). */
+  unreadable?: boolean;
 }): MobileSyncStart {
   // A vault with a provider keeps queueing what changes on this phone while
   // its sync stands still, so turning it on again sends what changed in the
@@ -104,6 +106,7 @@ export function mobileSyncStart(input: {
       ? { start: false, status: still.status, messageKey: still.messageKey, queueLocalChanges, signInNeeded: true }
       : { start: false, status: still.status, messageKey: still.messageKey, queueLocalChanges };
   }
+  if (!input.stored && input.unreadable) return { start: false, status: "error", messageKey: "settings.storedAccessFailed", queueLocalChanges };
   if (!input.stored) return input.entryProvider ? { start: false, status: "error", messageKey: "cloudAccounts.filesNoAccess", queueLocalChanges } : { start: false, status: "off", messageKey: null, queueLocalChanges };
   // Files off for the vault: no file moves, the settings profile keeps travelling (second review, B3).
   return { start: true, settingsOnly: run === "settingsOnly" };

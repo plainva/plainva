@@ -2,7 +2,7 @@ import type { CloudAccountRecord, CloudProviderFamily, CloudServiceId } from "@p
 import {
   cardSignInState,
   familyOfCalDavUrl,
-  hasStoredAccountGrant,
+  cardGrantHere,
   familyOfMailAccount,
   familyOfPimProvider,
   familyOfSyncProvider,
@@ -290,7 +290,7 @@ export async function loadAccountCards(): Promise<{ cards: AccountCard[]; record
   for (const card of cards) {
     const record = card.record;
     const cardGrant = record && (record.family === "google" || record.family === "microsoft")
-      ? hasStoredAccountGrant(await getAccountToken(entry.id, record.id).catch(() => null))
+      ? await cardGrantHere(() => getAccountToken(entry.id, record.id))
       : null;
     card.signIn = cardSignInState({ family: card.family, cardGrant, serviceStates: Object.values(card.serviceStates ?? {}) });
   }

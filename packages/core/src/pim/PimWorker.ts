@@ -1,6 +1,6 @@
 import type { PimCacheRepository, PimAccountRow } from "./PimCacheRepository.js";
 import { classifySyncError, isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
-import { judgeSignIn, type SignInJudgement } from "../sync/signInVerdict.js";
+import { SIGN_IN_UNREADABLE, SignInLookupStreak, judgeSignIn, type SignInJudgement } from "../sync/signInVerdict.js";
 import type { IPimTarget, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList } from "./types.js";
 import { eventCalendarsOf } from "./types.js";
 import { CONFIRMED_ACCESS_KEY, confirmedAccessOf, sameConfirmedAccess, withOwnConfirmedAccess } from "./confirmedAccess.js";
@@ -73,7 +73,7 @@ export interface PimWorkerOptions {
 
 /** Why a cycle ran: the worker starting, its timer, a manual refresh, or a
  *  manual refresh that arrived mid-cycle and was run afterwards. */
-export type PimCycleCause = "start" | "timer" | "manual" | "queued";
+export type PimCycleCause = "start" | "timer" | "manual" | "queued" | "resumed";
 
 export interface PimCycleInfo {
   cause: PimCycleCause;
@@ -124,6 +124,13 @@ export class PimCacheWriteError extends Error {
 }
 
 const DEFAULT_INTERVAL_MS = 2 * 60 * 1000;
+/**
+ * A timer tick this many intervals after the previous one means the process
+ * was not running in between: a desktop woke from sleep, a phone's WebView came
+ * back from the background. What was stored before is then not current
+ * (finding 2026-12-18): it is held back until each account has been asked.
+ */
+export const PIM_RESUME_GAP_INTERVALS = 3;
 /** The longest pause between two automatic attempts on something that keeps failing. */
 export const PIM_RETRY_CAP_MS = 30 * 60 * 1000;
 
@@ -290,8 +297,38 @@ export class PimWorker {
     // 2026-12-18): until an account has been asked once, its stored failure is
     // not shown as current. The first cycle asks every account, parked or not.
     this.opts.cache.holdBackFailures();
-    this.timer = setInterval(() => void this.runCycle("timer"), this.opts.intervalMs ?? DEFAULT_INTERVAL_MS);
+    this.lastTickAt = this.clock();
+    this.timer = setInterval(() => void this.tick(), this.opts.intervalMs ?? DEFAULT_INTERVAL_MS);
     void this.runCycle("start");
+  }
+
+  /** Failed lookups of each account's sign-in, in a row (`SignInLookupStreak`). */
+  private lookupStreak = new SignInLookupStreak();
+
+  /** When the timer last fired (or the worker started): the clock a gap is measured against. */
+  private lastTickAt = 0;
+
+  /**
+   * One timer tick. A tick long after the previous one is a return — the same
+   * rule as the phone's return to the front (`recheck`), read here from the
+   * clock so both shells see it alike, also where no event says so (a desktop
+   * waking from sleep).
+   */
+  private async tick(): Promise<void> {
+    const now = this.clock();
+    const gap = now - this.lastTickAt;
+    this.lastTickAt = now;
+    if (gap > PIM_RESUME_GAP_INTERVALS * (this.opts.intervalMs ?? DEFAULT_INTERVAL_MS)) {
+      this.opts.cache.holdBackFailures();
+      this.retryParked = true;
+      if (this.running) {
+        this.pendingTrigger = true;
+        return;
+      }
+      await this.runCycle("resumed");
+      return;
+    }
+    await this.runCycle("timer");
   }
 
   stop(): void {
@@ -508,15 +545,30 @@ export class PimWorker {
               const firstFailure = done.calendarErrors[0] ?? taskListErrors[0];
               if (firstFailure !== undefined) errors.set(account.id, `${account.label}: ${firstFailure}`);
               if (!done.superseded) this.retries.delete(account.id);
+              this.lookupStreak.ended(account.id);
               const shown = done.superseded ? false : this.confirm(account.id);
               return done.wrote || shown;
             } catch (e) {
               if (gen !== this.generation) return false;
-              const msg = messageOf(e);
+              let msg = messageOf(e);
               // The sign-in is the one thing that parks (E7). A failed write
               // to the local cache is never it, whatever its text contains.
               const cacheWrite = e instanceof PimCacheWriteError;
-              const judged = cacheWrite ? undefined : judgeSignIn(e);
+              let judged = cacheWrite ? undefined : judgeSignIn(e);
+              if (judged?.reason === "lookup") {
+                // The stored sign-in could not be read. Once is a moment (a
+                // keychain not awake yet): the account is asked again after its
+                // pause, and the views keep what they showed. For a long row of
+                // them it is said, as what it is (`SIGN_IN_UNREADABLE`).
+                this.noteFailure(account.id, msg);
+                stat.signIn = judged;
+                stat.error = msg;
+                if (!this.lookupStreak.failed(account.id, this.clock())) return false;
+                msg = `${SIGN_IN_UNREADABLE}: ${msg}`;
+                judged = judgeSignIn(msg);
+              } else {
+                this.lookupStreak.ended(account.id);
+              }
               const signIn = judged?.verdict === "rejected";
               if (judged && judged.verdict !== "unknown") stat.signIn = judged;
               // A failed sign-in is an answer however its sentence classifies
@@ -527,8 +579,9 @@ export class PimWorker {
                 .recordScopeFailure(account.id, "account", { lastError: msg, lastErrorKind: kind, authRevision: revisions.get(account.id) ?? null })
                 .catch(() => {});
               // A refused sign-in pauses like every failure; only the pause
-              // decides when it is asked again (`parked` above).
-              this.noteFailure(account.id, msg);
+              // decides when it is asked again (`parked` above). An unreadable
+              // sign-in has had its pause noted with the lookup above.
+              if (judged?.reason !== "unreadable") this.noteFailure(account.id, msg);
               stat.error = msg;
               errors.set(account.id, `${account.label}: ${msg}`);
               // The failure is now on the account's row: news once, not

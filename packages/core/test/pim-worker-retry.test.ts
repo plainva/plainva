@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PIM_RETRY_CAP_MS, PimWorker, pimRetryDelayMs, type PimCycleInfo } from "../src/pim/PimWorker.ts";
+import { PIM_RESUME_GAP_INTERVALS, PIM_RETRY_CAP_MS, PimWorker, pimRetryDelayMs, type PimCycleInfo } from "../src/pim/PimWorker.ts";
 import { PimCacheRepository } from "../src/pim/PimCacheRepository.ts";
 import type { IDatabaseAdapter, SqlStatements } from "../src/db/IDatabaseAdapter.ts";
 import { initializeSchema } from "../src/db/Schema.ts";
 import type { IPimTarget, PimEvent } from "../src/pim/types.ts";
 import { classifySyncError, isLocalStoreBusy, isSignInFailure } from "../src/sync/errorKind.ts";
-import { SignInLookupError } from "../src/sync/signInVerdict.ts";
+import { SIGN_IN_UNREADABLE, SIGN_IN_UNREADABLE_AFTER, SignInLookupError, signInVerdict } from "../src/sync/signInVerdict.ts";
 
 /**
  * Who is asked again, and when (decision E7, plan Befunde 2026-10-06, K1).
@@ -300,16 +300,81 @@ describe("PimWorker: who is asked again (E7)", () => {
     const worker = workerFor(t);
     knobs.listError = new SignInLookupError(new Error("secure store read failed"));
     await worker.triggerImmediate();
-    const st = await cache.getScopeState("a1", "account");
-    expect(st?.lastErrorKind).toBe("transient");
-    expect(await cache.listSyncProblems()).toEqual([expect.objectContaining({ accountId: "a1", signIn: false })]);
+    // One failed lookup is a moment: nothing is written, nothing is shown.
+    expect(await cache.getScopeState("a1", "account")).toBeNull();
+    expect(await cache.listSyncProblems()).toEqual([]);
     // Said in the diagnostics as what it was.
     expect(cycles.at(-1)?.accounts?.[0]?.signIn).toEqual({ verdict: "transient", reason: "lookup" });
     // The keychain answers again: the very next tick heals the account.
     knobs.listError = null;
     await tick(worker);
     expect(listCalendars).toHaveBeenCalledTimes(2);
-    expect((await cache.getScopeState("a1", "account"))?.lastError).toBeNull();
+    expect((await cache.getScopeState("a1", "account"))?.lastError ?? null).toBeNull();
+  });
+
+  // Coordination 2026-12-18: a lookup that fails for good must not leave the
+  // account silent forever, and a few dropouts must not alarm anybody.
+  describe("a sign-in that cannot be read for a long time", () => {
+    /** One attempt after the longest pause, so the account is surely asked. */
+    async function later(worker: PimWorker): Promise<void> {
+      clock += PIM_RETRY_CAP_MS;
+      await (worker as unknown as { runCycle(cause: string): Promise<void> }).runCycle("timer");
+    }
+
+    it("three failed lookups in a row say nothing", async () => {
+      const { t, listCalendars } = target(knobs);
+      const worker = workerFor(t);
+      knobs.listError = new SignInLookupError(new Error("secure store read failed"));
+      await worker.triggerImmediate();
+      await later(worker);
+      await later(worker);
+      expect(listCalendars).toHaveBeenCalledTimes(3);
+      expect(await cache.listSyncProblems()).toEqual([]);
+    });
+
+    it("many failed lookups within minutes say nothing", async () => {
+      const { t, listCalendars } = target(knobs);
+      const worker = workerFor(t);
+      knobs.listError = new SignInLookupError(new Error("secure store read failed"));
+      for (let i = 0; i < SIGN_IN_UNREADABLE_AFTER.failures + 2; i++) {
+        clock += 60_000;
+        await worker.triggerImmediate();
+      }
+      expect(listCalendars).toHaveBeenCalledTimes(SIGN_IN_UNREADABLE_AFTER.failures + 2);
+      expect(await cache.listSyncProblems()).toEqual([]);
+    });
+
+    it("a lookup that keeps failing is said as unreadable, never as expired, and heals by itself", async () => {
+      const { t } = target(knobs);
+      const worker = workerFor(t);
+      knobs.listError = new SignInLookupError(new Error("secure store read failed"));
+      await worker.triggerImmediate();
+      for (let i = 1; i < SIGN_IN_UNREADABLE_AFTER.failures; i++) await later(worker);
+      const problems = await cache.listSyncProblems();
+      expect(problems).toEqual([expect.objectContaining({ accountId: "a1", signIn: false })]);
+      expect(problems[0]!.error).toContain(SIGN_IN_UNREADABLE);
+      expect(cycles.at(-1)?.accounts?.[0]?.signIn).toEqual({ verdict: "transient", reason: "unreadable" });
+      expect(signInVerdict(problems[0]!.error)).toBe("transient");
+      // Still asked, so the day the keychain answers it is gone.
+      knobs.listError = null;
+      await later(worker);
+      expect(await cache.listSyncProblems()).toEqual([]);
+    });
+
+    it("a failure past the lookup ends the row", async () => {
+      const { t } = target(knobs);
+      const worker = workerFor(t);
+      const lookup = new SignInLookupError(new Error("secure store read failed"));
+      knobs.listError = lookup;
+      await worker.triggerImmediate();
+      await later(worker);
+      knobs.listError = new Error("caldav report 503");
+      await later(worker);
+      knobs.listError = lookup;
+      await later(worker);
+      await later(worker);
+      expect((await cache.listSyncProblems()).map((p) => p.error).join()).not.toContain(SIGN_IN_UNREADABLE);
+    });
   });
 
   it("the first cycle of a run asks an account the last run parked", async () => {
@@ -376,6 +441,57 @@ describe("PimWorker: who is asked again (E7)", () => {
     await rechecked;
     expect(await cache.listSyncProblems()).toEqual([]);
     expect((await cache.getScopeState("a1", "account"))?.lastError).toBeNull();
+  });
+
+  // Coordination 2026-12-18: the desktop has no "back to the front" event, but
+  // a laptop waking from sleep is the same moment. The worker reads it from the
+  // clock, in both shells: a tick long after the previous one is a return.
+  describe("a timer tick long after the previous one (sleep, background)", () => {
+    type Ticking = { tick(): Promise<void>; opts: { buildTarget: () => Promise<IPimTarget> } };
+    async function startedWithStoredRefusal() {
+      const { t } = target(knobs);
+      const worker = workerFor(t);
+      knobs.listError = new Error("invalid_grant");
+      worker.start();
+      await vi.waitFor(() => expect(cycles).toHaveLength(1));
+      expect(await cache.listSyncProblems()).toHaveLength(1);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      (worker as unknown as Ticking).opts.buildTarget = async () => ({ ...t, listCalendars: async () => { await gate; return t.listCalendars(); } });
+      return { worker, release: () => release() };
+    }
+
+    it("holds stored failures back until the account was asked again, and asks it", async () => {
+      const { worker, release } = await startedWithStoredRefusal();
+      try {
+        clock += (PIM_RESUME_GAP_INTERVALS + 1) * INTERVAL;
+        const ticking = (worker as unknown as Ticking).tick();
+        await vi.waitFor(() => expect(cycles).toHaveLength(1));
+        expect(await cache.listSyncProblems()).toEqual([]);
+        expect((await cache.shownScopeState("a1", "account"))?.lastError ?? null).toBeNull();
+        release();
+        await ticking;
+        // Asked again and still refused: now it is current, and shown.
+        expect(cycles.map((c) => c.cause)).toEqual(["start", "resumed"]);
+        expect(await cache.listSyncProblems()).toHaveLength(1);
+      } finally {
+        worker.stop();
+      }
+    });
+
+    it("an ordinary tick shows what is stored while it runs", async () => {
+      const { worker, release } = await startedWithStoredRefusal();
+      try {
+        clock += PIM_RESUME_GAP_INTERVALS * INTERVAL;
+        const ticking = (worker as unknown as Ticking).tick();
+        expect(await cache.listSyncProblems()).toHaveLength(1);
+        release();
+        await ticking;
+        expect(cycles.map((c) => c.cause)).not.toContain("resumed");
+      } finally {
+        worker.stop();
+      }
+    });
   });
 
   it("an account an older build parked on something else is asked again at once", async () => {

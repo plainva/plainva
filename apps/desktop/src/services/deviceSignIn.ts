@@ -1,4 +1,4 @@
-import { cardSignInState, createDeviceSignIn, hasStoredAccountGrant, isSignInDeletionOwed, isSignedOutSlot, type CloudAccountRecord, type DeviceSignInState } from "@plainva/ui";
+import { cardGrantHere, cardSignInState, createDeviceSignIn, isSignInDeletionOwed, isSignedOutSlot, type CloudAccountRecord, type DeviceSignInState } from "@plainva/ui";
 import { mailSecretKey } from "@plainva/ui/mail";
 import { pimSecretKey } from "./pim/pimCredentials";
 import { accountSecretKey, getAccountToken, owedSignInResources } from "./accountBroker";
@@ -119,7 +119,7 @@ export async function accountSignInStateHere(
   files: "blocked" | "signedOut" | null = null,
 ): Promise<DeviceSignInState | undefined> {
   const broker = record.family === "google" || record.family === "microsoft";
-  const cardGrant = broker ? hasStoredAccountGrant(await getAccountToken(vaultPath, record.id).catch(() => null)) : null;
+  const cardGrant = broker ? await cardGrantHere(() => getAccountToken(vaultPath, record.id)) : null;
   const serviceStates: DeviceSignInState[] = [];
   if (!broker) {
     const here = await accountSignedInHere(vaultPath, record);

@@ -19,7 +19,7 @@ import {
   DRIVE_DEFAULT_SCOPE,
 } from "@plainva/core";
 import type { WorkspaceObjectStore } from "@plainva/core/workspace";
-import { assertEndpointConfirmedIn, isStepNoticeError, StepNoticeError, stepInterrupted, stepNotRun, waitForClosingSyncPlace, waitWithDeadline, confirmEndpointsIn, isEndpointConfirmedIn, connectionErrorText, formatListingReport, sayFirstSyncConflictCopies, logDiagnostic, getPlatformServices, type CloudAccountRecord, scaffoldVaultTemplate, toast, type VaultTemplateDefinition, type ServiceConnectionContext, ServiceCheckError, isServiceOff, bindSyncState, rootCreationAllowed, syncStateBindingFor, vaultSyncedBefore, type SyncStateBinding, type SyncStateBindingDecision, decideHeldFolder, encryptedRemoteFactFor, encryptedRemoteRetryDelay, encryptedRemoteSettingsPorts, heldFolderMessageKey, markEncryptedRemoteJoined, plainWorkspaceListed, settingsOnlyFolderCheck, workspaceDeparture, type EncryptedRemotePorts, reportingTo } from "@plainva/ui";
+import { assertEndpointConfirmedIn, isStepNoticeError, StepNoticeError, stepInterrupted, stepNotRun, waitForClosingSyncPlace, waitWithDeadline, confirmEndpointsIn, isEndpointConfirmedIn, connectionErrorText, formatListingReport, sayFirstSyncConflictCopies, logDiagnostic, getPlatformServices, type CloudAccountRecord, scaffoldVaultTemplate, toast, type VaultTemplateDefinition, type ServiceConnectionContext, ServiceCheckError, isServiceOff, bindSyncState, rootCreationAllowed, syncStateBindingFor, vaultSyncedBefore, type SyncStateBinding, type SyncStateBindingDecision, decideHeldFolder, encryptedRemoteFactFor, encryptedRemoteRetryDelay, encryptedRemoteSettingsPorts, heldFolderMessageKey, markEncryptedRemoteJoined, plainWorkspaceListed, settingsOnlyFolderCheck, workspaceDeparture, type EncryptedRemotePorts, reportingTo, readStoredSignIn } from "@plainva/ui";
 import { assertEmptyRemoteVault, firstPullFailedAfter, isFirstPullPending as isCoreFirstPullPending } from "@plainva/core";
 import { syncProviderSlot, type MobileSyncProvider } from "./syncSlot";
 import type { StoredAccountToken } from "@plainva/ui";
@@ -509,9 +509,12 @@ async function startSyncDecided(v: MobileVault): Promise<void> {
 async function decideStart(v: MobileVault): Promise<{ decision: MobileSyncStart; stored: MobileSyncProvider | null }> {
   const entry = await getVaultEntry(v.vaultId);
   const filesOff = await filesOffForVault(v.vaultId);
-  const stored = entry?.pausedHere ? null : await getStoredProvider(v.vaultId);
+  // A slot that could not be read is asked once more and then said as that,
+  // never taken for no slot (finding 2026-12-18).
+  const read = entry?.pausedHere ? { value: null } : await readStoredSignIn("files", () => getStoredProvider(v.vaultId));
+  const stored = read.value;
   const unconfirmed = !(await isEndpointConfirmedIn(v.vaultId, storedProviderEndpoint(stored)));
-  return { decision: mobileSyncStart({ pausedHere: entry?.pausedHere, filesOff, entryProvider: entry?.provider, stored, unconfirmed }), stored };
+  return { decision: mobileSyncStart({ pausedHere: entry?.pausedHere, filesOff, entryProvider: entry?.provider, stored, unconfirmed, unreadable: !!read.unreadable }), stored };
 }
 
 /** What the status says while nothing runs, as the decision has it. */

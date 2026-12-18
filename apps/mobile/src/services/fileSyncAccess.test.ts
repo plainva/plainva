@@ -65,6 +65,15 @@ describe("whether this device reaches the vault's file provider", () => {
 });
 
 describe("whether the vault's sync worker starts", () => {
+  // Finding 2026-12-18: a slot that could not be read is said as that, the
+  // same as on the desktop, never as a vault without access or signed out.
+  it("a provider slot that cannot be read says so, and asks for no sign-in", () => {
+    expect(mobileSyncStart({ filesOff: false, entryProvider: "webdav", stored: null, unreadable: true }))
+      .toEqual({ start: false, status: "error", messageKey: "settings.storedAccessFailed", queueLocalChanges: true });
+    expect(mobileSyncStart({ filesOff: false, entryProvider: "webdav", stored: null }))
+      .toEqual({ start: false, status: "error", messageKey: "cloudAccounts.filesNoAccess", queueLocalChanges: true });
+  });
+
   const webdav = (creds: Record<string, unknown>) => ({ provider: "webdav", creds: { url: "https://dav", user: "u", ...creds } }) as MobileSyncProvider;
 
   it("does not start for a vault signed out on this phone, and says why (review finding 3)", () => {

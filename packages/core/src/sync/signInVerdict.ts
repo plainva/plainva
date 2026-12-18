@@ -54,6 +54,46 @@ export class SignInLookupError extends Error {
   }
 }
 
+/**
+ * The marker of a sign-in that could not be read for a long time in a row
+ * (coordination 2026-12-18): one failed lookup is a moment — a keychain that
+ * has not woken up yet — and says nothing; the same failure again and again
+ * over a quarter of an hour is an entry that is gone, damaged or locked away,
+ * and staying silent would leave the account never syncing without a word.
+ * It is said as what it is — the sign-in could not be read — never as
+ * "expired": the verdict stays `transient`, no "sign in again" is offered by
+ * it, and the account keeps being asked, so it heals by itself.
+ */
+export const SIGN_IN_UNREADABLE = "sign_in_unreadable";
+
+/** How many failed lookups in a row, over how long, before a sign-in counts as unreadable. */
+export const SIGN_IN_UNREADABLE_AFTER = { failures: 4, ms: 15 * 60_000 } as const;
+
+/**
+ * Counts failed lookups per account, in a row. `failed` answers whether the
+ * failure is now to be said (both thresholds reached); any other outcome of an
+ * attempt — success, or a failure that got past the lookup — ends the row.
+ */
+export class SignInLookupStreak {
+  private rows = new Map<string, { first: number; failures: number }>();
+
+  failed(key: string, now: number): boolean {
+    const row = this.rows.get(key) ?? { first: now, failures: 0 };
+    row.failures += 1;
+    this.rows.set(key, row);
+    return row.failures >= SIGN_IN_UNREADABLE_AFTER.failures && now - row.first >= SIGN_IN_UNREADABLE_AFTER.ms;
+  }
+
+  ended(key: string): void {
+    this.rows.delete(key);
+  }
+}
+
+/** Whether a failure says the sign-in has been unreadable for a long time (`SignInLookupStreak`). */
+export function isSignInUnreadable(error: unknown): boolean {
+  return syncErrorMessage(error).includes(SIGN_IN_UNREADABLE);
+}
+
 /** The cause's own words, kept short: a keychain error may quote nothing secret, but never needs more. */
 function lookupCauseText(cause: unknown): string {
   const text = syncErrorMessage(cause).replace(/\s+/g, " ");
@@ -116,6 +156,7 @@ const TRANSIENT_WORDS =
  */
 export function judgeSignIn(error: unknown): SignInJudgement {
   const text = syncErrorMessage(error).toLowerCase();
+  if (text.includes(SIGN_IN_UNREADABLE)) return { verdict: "transient", reason: "unreadable" };
   if (error instanceof SignInLookupError || text.includes(SIGN_IN_LOOKUP_FAILED)) return { verdict: "transient", reason: "lookup" };
   if (isRequestSendFailure(error)) return { verdict: "transient", reason: "unanswered" };
   if (isLocalStoreBusy(error)) return { verdict: "transient", reason: "local_store_busy" };
