@@ -3,7 +3,7 @@ import { EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { parseMarkdownTree } from "@plainva/core";
-import { insertRow, setCell, tableInRange, type TableModel } from "@plainva/ui";
+import { insertRow, setCell, tableContainersAt, tableInRange, type TableModel } from "@plainva/ui";
 
 /**
  * A table in a container (strand tabelle-im-container): what Markdown counts
@@ -79,6 +79,23 @@ const FORMS: [string, string][] = [
   ["footnote, the table on its label line", "Text[^1]\n\n[^1]: a | b\n    --- | ---\n    1 | 2\n"],
   ["footnote, label line, lazy row ends it", "Text[^1]\n\n[^1]: a | b\n    --- | ---\n    1 | 2\n3 | 4\n"],
   ["top, a row indented four ends it", "| a | b |\n| --- | --- |\n    | 1 | 2 |\n"],
+  // Review of 18.12.: H2 (a line that starts another block ends the table, in
+  // a container or not), H3 (a list item in a quote), F1 (a tab after a list
+  // marker), F5 (a tab after the >).
+  ["top, a footnote below ends it", "Text[^1]\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n[^1]: see a | b\n"],
+  ["quote, a footnote below ends it", "Text[^1]\n\n> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> [^1]: see a | b\n"],
+  ["callout, a footnote below ends it", "Text[^1]\n\n> [!note]\n> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> [^1]: see a | b\n"],
+  ["list item, a footnote below ends it", "Text[^1]\n\n- x\n\n  | a | b |\n  | --- | --- |\n  | 1 | 2 |\n  [^1]: see a | b\n"],
+  ["quote, a thematic break below ends it", "> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> ***\n"],
+  ["quote, an HTML block below ends it", "> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> <div> | a\n"],
+  ["list in quote, lazy row ends it", "> - x\n>\n>   | a | b |\n>   | --- | --- |\n>   | 1 | 2 |\n> | 3 | 4 |\n"],
+  ["list in quote, a row indented four ends it", "> - x\n>\n>   | a | b |\n>   | --- | --- |\n>   | 1 | 2 |\n>       | 3 | 4 |\n"],
+  ["list in quote, a row indented two goes on", "> - x\n>\n>   | a | b |\n>   | --- | --- |\n>   | 1 | 2 |\n>     | 3 | 4 |\n"],
+  ["list item, a tab after the marker", "-\tx\n\n\t| a | b |\n\t| --- | --- |\n\t| 1 | 2 |\n"],
+  ["numbered item, a tab after the marker", "1.\tx\n\n\t| a | b |\n\t| --- | --- |\n\t| 1 | 2 |\n"],
+  ["quote, a tab after the >", ">\t| a | b |\n>\t| --- | --- |\n>\t| 1 | 2 |\n"],
+  ["footnote, a second footnote on its label line", "Text[^1] [^2]\n\n[^1]: [^2]: a | b\n    --- | ---\n    1 | 2\n"],
+  ["quote, a tab after the > and its space goes on", "> | a | b |\n> | --- | --- |\n> \t| 1 | 2 |\n"],
 ];
 
 describe("a table in a container is read as Markdown reads it (tabelle-im-container)", () => {
@@ -133,3 +150,24 @@ describe("named limit: a footnote the editor does not know", () => {
   });
 });
 
+
+describe("the containers come from the editor's tree, a quote's as well (review of 18.12., H3)", () => {
+  const at = (doc: string) => {
+    const state = stateOf(doc);
+    return tableContainersAt(state, state.doc.line(doc.split("\n").findIndex((l) => l.includes("| a |")) + 1).from);
+  };
+  it("a table in a quote, and in a list item in a quote", () => {
+    expect(at("> Zitat\n>\n> | a | b |\n> | --- | --- |\n")).toEqual([{ kind: "quote" }]);
+    expect(at("> > x\n> >\n> > | a | b |\n> > | --- | --- |\n")).toEqual([{ kind: "quote" }, { kind: "quote" }]);
+    expect(at("> - x\n>\n>   | a | b |\n>   | --- | --- |\n")).toEqual([{ kind: "quote" }, { kind: "indent", columns: 2 }]);
+    expect(at("- x\n\n  > y\n  >\n  > | a | b |\n  > | --- | --- |\n")).toEqual([{ kind: "indent", columns: 2 }, { kind: "quote" }]);
+  });
+  it("a tab after a list marker runs to the next multiple of four from the start of the line (F1)", () => {
+    expect(at("-\tx\n\n\t| a | b |\n\t| --- | --- |\n")).toEqual([{ kind: "indent", columns: 4 }]);
+    expect(at("1.\tx\n\n\t| a | b |\n\t| --- | --- |\n")).toEqual([{ kind: "indent", columns: 4 }]);
+    expect(at("> -\tx\n>\n>   | a | b |\n>   | --- | --- |\n")).toEqual([{ kind: "quote" }, { kind: "indent", columns: 2 }]);
+  });
+  it("a quote's table opened on its first line has no container from the tree (the source shows it)", () => {
+    expect(at("> | a | b |\n> | --- | --- |\n")).toEqual([]);
+  });
+});

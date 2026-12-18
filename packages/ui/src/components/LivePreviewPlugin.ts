@@ -4,7 +4,7 @@ import { Range, StateField, EditorState, Extension, EditorSelection, Facet, type
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { parseCalloutMarker, calloutColorKey, calloutColor, calloutIconPath, calloutLineClass } from "./callouts";
 import { setCell, tableSourceLines, type TableModel, type TableAlign } from "./tableModel";
-import { findCellLines } from "./tableCellCarry";
+import { findCellLines, type CellLines } from "./tableCellCarry";
 import { tableContainersAt, tableInRange } from "./tableContainers";
 import { editTextToTableCell, fitFieldHeight, tableCellToEditText } from "../lib/growingField";
 import { renderInlineMarkdown, type InlineLinkHandlers } from "../lib/inlineMarkdown";
@@ -504,6 +504,29 @@ export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "writ
  * (read mode), nothing is opened or written; what was typed is held as where
  * the cell is gone.
  */
+/**
+ * Where an open cell stands in the text now (`findCellLines`), with its
+ * table's model and the cell's current value; null where it is not proven.
+ * The table is read as the widget and the writer read it, its containers
+ * included (strand tabelle-im-container): a quote's `>` is never a cell.
+ */
+export function carriedCellNow(
+  before: Text,
+  state: EditorState,
+  at: CellLines,
+  kind: "header" | "body",
+  colIndex: number,
+): { table: { from: number; to: number }; model: TableModel; row: number; current: string } | null {
+  const lines = findCellLines(before.toJSON(), state.doc.toJSON(), at);
+  if (!lines) return null;
+  const table = tableStartingAt(state, state.doc.line(lines.table + 1).from);
+  const model = table ? tableInRange(state, table.from, table.to).model : null;
+  const row = lines.row - lines.table - 2;
+  const current = model ? (kind === "header" ? model.headers[colIndex] : model.rows[row]?.[colIndex]) : undefined;
+  if (!table || !model || current === undefined) return null;
+  return { table, model, row, current };
+}
+
 function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", rowIndex: number, colIndex: number, carried: CarriedCell) {
   const update = currentUpdate.get(view);
   if (!update || update.state !== view.state) return;
@@ -522,17 +545,12 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
       if (typed) tellCarryOver("gone", carried.text);
       return;
     }
-    const lines = findCellLines(before.toJSON(), state.doc.toJSON(), at);
-    const table = lines ? tableStartingAt(state, state.doc.line(lines.table + 1).from) : null;
-    // Read as the widget and the writer read it, its container included
-    // (strand tabelle-im-container): a quote's `>` is never a cell.
-    const model = table ? tableInRange(state, table.from, table.to).model : null;
-    const row = lines ? lines.row - lines.table - 2 : -1;
-    const current = model && lines ? (kind === "header" ? model.headers[colIndex] : model.rows[row]?.[colIndex]) : undefined;
-    if (!table || !model || current === undefined) {
+    const now = carriedCellNow(before, state, at, kind, colIndex);
+    if (!now) {
       if (typed) tellCarryOver("gone", carried.text);
       return;
     }
+    const { table, model, row, current } = now;
     const changedElsewhere = current !== carried.opening;
     let wrap: HTMLElement | null = null;
     for (const candidate of view.contentDOM.querySelectorAll<HTMLElement>(".cm-md-table-wrap")) {
@@ -620,7 +638,7 @@ export function tellCarryOver(outcome: CarryOverOutcome, text: string) {
 }
 
 /** The table whose first line holds `at`, as the table field finds it, or null. */
-function tableStartingAt(state: EditorState, at: number): { from: number; to: number } | null {
+export function tableStartingAt(state: EditorState, at: number): { from: number; to: number } | null {
   if (at > state.doc.length) return null;
   const line = state.doc.lineAt(at);
   const tree = ensureSyntaxTree(state, Math.min(state.doc.length, line.to + 1), 200) ?? syntaxTree(state);
@@ -1102,6 +1120,10 @@ export function markdownDecorationPlugin(isLive: boolean) {
               to,
               enter: (node) => {
                 if (node.name !== "Document" && node.from < frontmatterEnd) return false; // Skip nodes inside frontmatter
+                // Inside a table drawn as a widget nothing is decorated (it
+                // would overlap the block widget); only a table whose node
+                // reaches past the widget is descended into.
+                if (inactiveTableRanges.length > 0 && inactiveTableRanges.some(([f, t]) => node.from >= f && node.to <= t)) return false;
 
                 const name = node.name;
 
@@ -1222,16 +1244,20 @@ export function markdownDecorationPlugin(isLive: boolean) {
                 // (tableField), so skip their children here to avoid overlap.
                 // When active, descend so the raw markdown stays editable.
                 if (name === "Table") {
-                  const startLine = state.doc.lineAt(node.from).number;
-                  let endLine = state.doc.lineAt(Math.min(node.to, state.doc.length)).number;
-                  // Match buildTableDecorations: trim the line lezer folds in
-                  // below the table so the widget and this skip agree on its range.
-                  while (endLine > startLine + 1 && !state.doc.line(endLine).text.includes("|")) endLine--;
+                  // The table's range as the widget has it (`tableAt`, ending
+                  // where Markdown ends the table), so this skip and the widget
+                  // agree (review of 18.12., tabelle-im-container, F2).
+                  const block = tableAt(state, node);
+                  const startLine = state.doc.lineAt(block.from).number;
+                  const endLine = state.doc.lineAt(block.to).number;
                   let active = false;
                   for (let i = startLine; i <= endLine; i++) if (activeLines.has(i)) { active = true; break; }
                   if (!active) {
-                    inactiveTableRanges.push([state.doc.line(startLine).from, state.doc.line(endLine).to]);
-                    return false;
+                    inactiveTableRanges.push([block.from, block.to]);
+                    // Lines lezer counts to the node and Markdown does not (a
+                    // lazy line, a row indented four or more) are text below
+                    // the widget: their children are decorated as text is.
+                    if (block.to >= node.to) return false;
                   }
                   return;
                 }

@@ -1055,7 +1055,7 @@ export function EditorHost({
         view.dispatch({ changes: { from, to: end, insert: "" }, userEvent: "input" });
       } else {
         const table = tableInRange(view.state, from, safeTo);
-      const model = table.model;
+        const model = table.model;
         if (model) {
           let next = model;
           switch (action) {

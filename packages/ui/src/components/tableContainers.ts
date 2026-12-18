@@ -5,10 +5,11 @@ import { parseMarkdownTable, serializeTableInPlace, type TableContainer, type Ta
 const QUOTE_MARK = /^ {0,3}>[ \t]?/;
 const LIST_ITEM_START = /^((?:[-*+]|\d{1,9}[.)]))([ \t]*)/;
 
-function columns(ws: string): number {
-  let col = 0;
+/** Columns of whitespace starting at column `from` (a tab runs to the next multiple of four). */
+function columns(ws: string, from = 0): number {
+  let col = from;
   for (const c of ws) col = c === "\t" ? col + 4 - (col % 4) : col + 1;
-  return col;
+  return col - from;
 }
 
 /**
@@ -22,11 +23,24 @@ function columns(ws: string): number {
  */
 export function tableContainersAt(state: EditorState, from: number): TableContainer[] {
   const line = state.doc.lineAt(from);
-  let node = syntaxTree(state).resolveInner(Math.min(line.to, line.from + line.text.search(/\S|$/)), 1);
-  while (node.name !== "Table" && node.parent) node = node.parent;
-  if (node.name !== "Table") return [];
+  // The table that starts on this line, found in the tree itself: asked at a
+  // character of the line, the tree answers with the `>` of a quote, and from
+  // there no way leads up to the table (review of 18.12., H3).
+  type Node = ReturnType<ReturnType<typeof syntaxTree>["resolveInner"]>;
+  let node: Node | null = null;
+  syntaxTree(state).iterate({
+    from: line.from,
+    to: line.to,
+    enter: (n) => {
+      if (node) return false;
+      if (n.name === "Table" && n.from >= line.from && n.from <= line.to) { node = n.node; return false; }
+      return undefined;
+    },
+  });
+  if (!node) return [];
+  const table: Node = node;
   const ancestors: { name: string; from: number }[] = [];
-  for (let p = node.parent; p; p = p.parent) {
+  for (let p = table.parent; p; p = p.parent) {
     if (p.name !== "Blockquote" && p.name !== "ListItem") continue;
     if (state.doc.lineAt(p.from).number === line.number) continue;
     ancestors.unshift({ name: p.name, from: p.from });
@@ -39,11 +53,16 @@ export function tableContainersAt(state: EditorState, from: number): TableContai
     const at = state.doc.lineAt(a.from);
     // What stands before the item's marker on its line, with the quote marks taken off.
     let before = at.text.slice(0, a.from - at.from);
-    for (let q = before.match(QUOTE_MARK); q; q = before.match(QUOTE_MARK)) before = before.slice(q[0].length);
+    let quotes = "";
+    for (let q = before.match(QUOTE_MARK); q; q = before.match(QUOTE_MARK)) { quotes += q[0]; before = before.slice(q[0].length); }
     const mark = at.text.slice(a.from - at.from).match(LIST_ITEM_START);
     if (!mark) continue;
-    const spaces = columns(mark[2]);
-    const content = columns(before) + mark[1].length + (spaces >= 1 && spaces <= 4 ? spaces : 1);
+    // A tab runs to the next multiple of four counted from the start of the
+    // line, not from the marker (review of 18.12., F1: `-\tx`).
+    const afterQuotes = columns(quotes.replace(/[^ \t]/g, " "));
+    const markerEnd = afterQuotes + columns(before, afterQuotes) + mark[1].length;
+    const spaces = columns(mark[2], markerEnd);
+    const content = markerEnd - afterQuotes + (spaces >= 1 && spaces <= 4 ? spaces : 1);
     out.push({ kind: "indent", columns: Math.max(0, content - held) });
     held = content;
   }

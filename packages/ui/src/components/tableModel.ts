@@ -1,3 +1,5 @@
+import { startsHtmlBlock } from "./anchorBlockParser";
+
 // Pure helpers for GFM markdown tables. Kept free of DOM/React so the table
 // logic stays unit-testable. (Parser/serializer for the live table widget will
 // be added here in a later step.)
@@ -63,8 +65,15 @@ const QUOTE_MARK = /^ {0,3}>[ \t]?/;
 const LIST_MARK = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))( {1,4}(?! )|\t)/;
 /** A footnote definition's label on the first line. Its content goes on at an indentation of four. */
 const FOOTNOTE_MARK = /^ {0,3}\[\^[^\]\s]+\]:[ \t]*/;
-/** A row that starts another block ends the table (a list item, a quote, a heading, a fence). */
-const BLOCK_START = /^(?:[-*+][ \t]|\d{1,9}[.)][ \t]|>|#{1,6}(?:[ \t]|$)|```|~~~)/;
+/**
+ * A row that starts another block ends the table, as Markdown (micromark with
+ * GFM) ends it: a list item, a quote, a heading, a fence, a footnote
+ * definition, a thematic break, an HTML block (`startsHtmlBlock`). Review of
+ * 18.12., tabelle-im-container, H2: a footnote definition below a table
+ * became one of its rows and was gone after the next write.
+ */
+const BLOCK_START = /^(?:[-*+](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|>|#{1,6}(?:[ \t]|$)|```|~~~|\[\^[^\]\s]+\]:|(?:\*[ \t]*){3,}$|(?:-[ \t]*){3,}$|(?:_[ \t]*){3,}$)/;
+const endsTable = (text: string) => BLOCK_START.test(text) || startsHtmlBlock(text);
 
 /** Columns of leading whitespace (a tab runs to the next multiple of four). */
 function columns(ws: string, from = 0): number {
@@ -101,47 +110,79 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[])
   // indentation is the base, and nothing before it is asked of the others.
   const exact = outer !== undefined;
   const containers: TableContainer[] = [...(outer ?? [])];
-  const take = (line: string, upTo: number): { taken: string; rest: string } | null => {
-    let taken = "";
+  // Columns count from the start of the line, a tab running to the next
+  // multiple of four, as Markdown counts them: `col` is the column the text
+  // left over starts at, `inside` the column the innermost container's
+  // content starts at. Review of 18.12., F1: a tab after a list marker.
+  type Taken = { taken: string; rest: string; col: number; inside: number };
+  // A quote's `>` at `col`: what it takes, and where its content starts (its
+  // optional space is one column of a tab after it; the rest is indentation).
+  const quoteAt = (mark: string, col: number) => {
+    const gt = mark.indexOf(">");
+    const atMark = col + columns(mark.slice(0, gt), col);
+    const after = mark.slice(gt + 1);
+    return { col: atMark + 1 + columns(after, atMark + 1), inside: atMark + 1 + (after ? 1 : 0) };
+  };
+  const take = (line: string, upTo: number): Taken | null => {
+    let taken = "", col = 0, inside = 0;
     for (let n = 0; n < upTo; n++) {
       const c = containers[n];
       if (c.kind === "quote") {
         const q = line.match(QUOTE_MARK);
         if (!q) return null;
+        ({ col, inside } = quoteAt(q[0], col));
         taken += q[0]; line = line.slice(q[0].length);
       } else {
-        let k = 0, col = 0;
-        while (k < line.length && (line[k] === " " || line[k] === "\t") && col < c.columns) { col += line[k] === "\t" ? 4 - (col % 4) : 1; k++; }
-        if (col < c.columns) return null;
+        let k = 0;
+        while (k < line.length && (line[k] === " " || line[k] === "\t") && col - inside < c.columns) { col += columns(line[k], col); k++; }
+        if (col - inside < c.columns) return null;
+        inside += c.columns;
         taken += line.slice(0, k); line = line.slice(k);
       }
     }
-    return { taken, rest: line };
+    return { taken, rest: line, col, inside };
   };
   const head = take(lines[0], containers.length);
   if (!head) return null;
-  let rest = head.rest;
+  let { rest, col, inside } = head;
   let prefix = head.taken;
   // The containers that open on the first line, outermost first.
+  let afterFootnote = false;
   for (;;) {
     const quote = rest.match(QUOTE_MARK);
-    if (quote) { containers.push({ kind: "quote" }); prefix += quote[0]; rest = rest.slice(quote[0].length); continue; }
+    if (quote) {
+      containers.push({ kind: "quote" });
+      ({ col, inside } = quoteAt(quote[0], col));
+      prefix += quote[0]; rest = rest.slice(quote[0].length); continue;
+    }
     const list = rest.match(LIST_MARK);
     if (list) {
-      containers.push({ kind: "indent", columns: columns(list[1].replace(/[^ \t]/g, " ") + list[2]) });
+      const markerEnd = col + columns(list[1].replace(/[^ \t]/g, " "), col);
+      const content = markerEnd + columns(list[2], markerEnd);
+      containers.push({ kind: "indent", columns: content - inside });
+      col = inside = content;
       prefix += list[0]; rest = rest.slice(list[0].length); continue;
     }
+    // A footnote opened on another's label line (`[^1]: [^2]: a | b`) is a
+    // container to Markdown, but asks no indentation of its own: rows at four
+    // go on (review of 18.12., fuzz form M-footnote-tab). Rows indented eight
+    // go on as well in Markdown and end the table here (named limit).
     const footnote = rest.match(FOOTNOTE_MARK);
     if (footnote) {
-      containers.push({ kind: "indent", columns: 4 });
+      if (!afterFootnote) containers.push({ kind: "indent", columns: 4 });
+      afterFootnote = true;
+      col = inside = col + columns(footnote[0].replace(/[^ \t]/g, " "), col);
       prefix += footnote[0]; rest = rest.slice(footnote[0].length); continue;
     }
     break;
   }
   const leadOf = (line: string) => line.match(/^[ \t]*/)![0];
+  // How far a line's text stands in beyond its innermost container.
+  const indentOf = (at: { col: number; inside: number }, lead: string) => Math.max(0, at.col + columns(lead, at.col) - at.inside);
   const lead0 = leadOf(rest);
-  if (exact && columns(lead0) >= 4) return null;
-  const base = exact ? 0 : columns(lead0);
+  const indent0 = indentOf({ col, inside }, lead0);
+  if (exact && indent0 >= 4) return null;
+  const base = exact ? 0 : indent0;
   if (rest.length === lead0.length) return null;
   const out: TableSourceLine[] = [{ prefix: prefix + lead0, text: rest.slice(lead0.length) }];
   for (let i = 1; i < lines.length; i++) {
@@ -149,7 +190,7 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[])
     const lead = got ? leadOf(got.rest) : "";
     const text = got ? got.rest.slice(lead.length) : "";
     // A lazy line, a line indented four or more (code), or one that starts another block ends the table.
-    if (!got || text === "" || columns(lead) - base >= 4 || BLOCK_START.test(text)) {
+    if (!got || text === "" || indentOf(got, lead) - base >= 4 || endsTable(text)) {
       if (i === 1) return null;
       break;
     }

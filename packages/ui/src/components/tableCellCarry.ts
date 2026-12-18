@@ -9,13 +9,18 @@ import { splitCells as splitRowCells } from "./tableModel";
  * what makes a row a row, and how many of its cells changed, is read this way.
  */
 function splitCells(line: string): string[] {
+  return splitRowCells(withoutContainer(line));
+}
+
+/** A line without what stands before a row of a table in a container (`splitCells`), and without its indentation. */
+function withoutContainer(line: string): string {
   let text = line;
   for (;;) {
     const next = text.replace(/^[ \t]*(?:>|[-+*](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^[^\]\s]+\]:)[ \t]?/, "");
     if (next === text) break;
     text = next;
   }
-  return splitRowCells(text);
+  return text.replace(/^[ \t]+/, "");
 }
 
 /**
@@ -253,13 +258,27 @@ export function sharedLines(own: readonly string[], table: readonly string[]): n
 }
 
 /**
+ * A line of a table as the twin rule and `accounted` compare it: the line
+ * without what belongs to the table's containers and without its
+ * indentation (`withoutContainer`), its row byte for byte as written. A table
+ * and the same table in a quote, a callout or a list item are one head, and
+ * twins (review of 18.12., tabelle-im-container, H1: a table that lost or got
+ * its container beside an unchanged copy in a container sent what was typed
+ * into the copy).
+ */
+function rowKey(line: string): string {
+  return line.startsWith("\u0000") ? line : withoutContainer(line);
+}
+const tableKey = (lines: readonly string[]) => lines.map(rowKey).join("\n");
+
+/**
  * The cell's table held against every table of the text now and of the text
  * before (review of 15.12., rounds 3 and 4: H1, H1-new, H2). A cell is
  * carried over only on proof; every doubt is "gone", and what was typed stays
  * within reach.
  *
- *  - Beside a table of the same head the text does not prove which one was
- *    open: the own table had another of its head before (a twin, a weekly
+ *  - Beside a table of the same head (`rowKey`: with or without a container)
+ *    the text does not prove which one was open: the own table had another of its head before (a twin, a weekly
  *    template), or the text now has two tables of its head (a copy put beside
  *    it). Gone, whatever changed: two twins that changed places, or one of
  *    them moved, leave the text as it was, and no rule over the text can see
@@ -267,7 +286,7 @@ export function sharedLines(own: readonly string[], table: readonly string[]): n
  *    as proof sent about 200 of 5 000 cells into the other twin). Tables of
  *    different heads are the common case.
  *  - A table of the text now that stands whole as another table of the text
- *    before is that other table: it does not compete.
+ *    before (`rowKey`) is that other table: it does not compete.
  *  - Of the rest, the one sharing the most lines with the own table is its
  *    candidate; a tie is doubt. (Round 5 also held the candidate against the
  *    other tables of the text before, as round 4 proposed for H2; H2 is a
@@ -282,17 +301,17 @@ export function sharedLines(own: readonly string[], table: readonly string[]): n
  */
 function provenAgainstAllTables(before: readonly string[], after: readonly string[], at: CellLines, found: CellLines | null): CellLines | null {
   const own = tableLines(before, at.table);
-  const ownHead = before[at.table];
+  const ownHead = rowKey(before[at.table]);
   const othersBefore = tableHeads(before)
     .filter((head) => head !== at.table)
     .map((head) => tableLines(before, head));
   const tables = tableHeads(after).map((head) => ({ head, lines: tableLines(after, head) }));
-  if (othersBefore.some((t) => t[0] === ownHead) || tables.filter((t) => t.lines[0] === ownHead).length > 1) return null;
-  const accounted = new Set(othersBefore.map((t) => t.join("\n")));
+  if (othersBefore.some((t) => rowKey(t[0]) === ownHead) || tables.filter((t) => rowKey(t.lines[0]) === ownHead).length > 1) return null;
+  const accounted = new Set(othersBefore.map(tableKey));
   let best: { head: number; lines: string[] } | null = null;
   let bestShared = 0, tie = false;
   for (const t of tables) {
-    if (accounted.has(t.lines.join("\n"))) continue;
+    if (accounted.has(tableKey(t.lines))) continue;
     const shared = sharedLines(own, t.lines);
     if (shared > bestShared) { best = t; bestShared = shared; tie = false; }
     else if (shared === bestShared && shared > 0) tie = true;
@@ -302,7 +321,7 @@ function provenAgainstAllTables(before: readonly string[], after: readonly strin
   if (whole) {
     // The alignment found another table that is not accounted for: it may be
     // the own one changed, beside an untouched copy. Doubt.
-    if (found && found.table !== best.head && !tables.some((t) => t.head === found.table && accounted.has(t.lines.join("\n")))) return null;
+    if (found && found.table !== best.head && !tables.some((t) => t.head === found.table && accounted.has(tableKey(t.lines)))) return null;
     return { table: best.head, row: best.head + (at.row - at.table) };
   }
   return found && found.table === best.head ? found : null;

@@ -11,7 +11,9 @@ import {
   insertColumn,
   deleteColumn,
   setColumnAlign,
+  tableSourceLines,
 } from "@plainva/ui";
+import { parseMarkdownTree } from "@plainva/core";
 
 const sample = () =>
   parseMarkdownTable("| H1 | H2 |\n| :-- | --: |\n| a | b |\n| c | d |")!;
@@ -300,5 +302,49 @@ describe("serializeTableInPlace: a table written back where it stands", () => {
     expect(parseMarkdownTable(old, [{ kind: "indent", columns: 2 }])!.rows).toEqual([["1"]]);
     // A tab in a numbered item that indents three is one column more, not code.
     expect(parseMarkdownTable("\t| a |\n\t| - |\n\t| 1 |", [{ kind: "indent", columns: 3 }])!.rows).toEqual([["1"]]);
+  });
+});
+
+describe("a table ends where Markdown ends it (review of 18.12., tabelle-im-container, H2)", () => {
+  type Node = { type: string; children?: Node[] };
+  // The rows Markdown (micromark with GFM, as notes are read) counts to the first table, head included.
+  const markdownRows = (doc: string) => {
+    const find = (n: Node): number => (n.type === "table" ? n.children!.length : Math.max(0, ...(n.children ?? []).map(find)));
+    return find(parseMarkdownTree(doc) as unknown as Node);
+  };
+  // Lines below a table of two rows: each either a row of it or the start of another block.
+  const BELOW = [
+    "[^1]: see a | b", "[^1]:", " [^1]: x", "   [^1]: x|", "[^a b]: x | y", "\\[^1]: x | y", "[x]: /u | b",
+    "***", "* * *", "---", "___", "_ _ _", "- - -", "*** | a", "-- | a", "** | a",
+    "<div>", "<div> | a", "<!-- c | -->", "<!--pv#ab12--> | a", "<x-y> | z", "</p> | a", "<a href> | b", "<?php | a",
+    "<![CDATA[ | a", "<!DOCTYPE | a", "<script> | a", "<textarea> | a", "<pre> | a", "<del> | a", "<del>", "</del>",
+    "```", "~~~", "``` | a", "# h", "#h | a", "#", "> q", ">", "- x", "-", "*", "+", "1.", "1. x", "1) x", "2. x | a",
+    "-x | a", "-\tx", "1234567890. x | a", "| 3 |", "a | b", "=== | a", "===", "$$", "[!note] | a",
+    "    | 3 |", "\t| 3 |", "  \t| 3 |",
+  ];
+  for (const pre of ["", "> ", ">", "> > ", ">\t"]) {
+    it(`below a table ${pre ? `in a quote marked ${JSON.stringify(pre)}` : "outside a container"}`, () => {
+      const differ: string[] = [];
+      for (const line of BELOW) {
+        const src = [`${pre}| a | b |`, `${pre}| - | - |`, `${pre}| 1 | 2 |`, `${pre}${line}`].join("\n");
+        const ours = tableSourceLines(src, [])?.length ?? 0;
+        const md = markdownRows(`${src}\n`) + 1;
+        if (ours !== md) differ.push(`${JSON.stringify(line)}: Markdown ${md} lines, the table ${ours}`);
+      }
+      expect(differ).toEqual([]);
+    });
+  }
+
+  it("a footnote below a table is never written into it, by any write of the cell field or the menus", () => {
+    for (const pre of ["", "> ", "  "]) {
+      const old = [`${pre}| a | b |`, `${pre}| - | - |`, `${pre}| 1 | 2 |`, `${pre}[^1]: see a | b`].join("\n");
+      const outer = pre === "  " ? [{ kind: "indent" as const, columns: 2 }] : [];
+      const m = parseMarkdownTable(old, outer)!;
+      expect(m.rows).toEqual([["1", "2"]]);
+      for (const next of [insertColumn(m, 0), deleteColumn(m, 0), insertRow(m, m.rows.length), setCell(m, "body", 0, 0, "Z")]) {
+        const written = serializeTableInPlace(old, next, outer);
+        expect(written.split("\n").slice(-1)[0]).toBe(`${pre}[^1]: see a | b`);
+      }
+    }
   });
 });
