@@ -15,6 +15,7 @@ import {
   useMailCanvas,
   buildReplyBody,
   buildForwardBody,
+  replyAddress,
   replyAllRecipients,
   cacheMessage,
   cachedMessage,
@@ -769,7 +770,7 @@ export function MailMessageScreen({
           )}
 
           <DockedToolbar aria-label={t("mail.messageActions")} className="m-mail-actions">
-            <Button variant="tonal" onClick={() => onReply(replyDraft(message.from))}>
+            <Button variant="tonal" onClick={() => onReply(replyDraft(replyAddress(message.from)))}>
               <Reply size={ICON.ui} />
               {t("mail.reply")}
             </Button>

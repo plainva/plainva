@@ -200,13 +200,14 @@ export function resolveDraftsMailbox(
 /** Reply note: a NORMAL vault note addressed at the sender, with the
  * original quoted below — written in Plainva, sent later via draft/mailto.
  * `mailbox` is the address of the mailbox the message is in: sent later, the
- * note leaves from there (decision E6, `noteMailPrefill`). */
+ * note leaves from there (decision E6, `noteMailPrefill`). A sender without a
+ * readable address (`replyAddress`) gives the note no `to`. */
 export function buildReplyNoteContent(message: Pick<MailMessage, "subject" | "from" | "text" | "html">, dayKey: string, mailbox?: string): string {
   const subject = message.subject.trim().replace(/^(re|aw|antw):\s*/i, "");
   const title = `Re: ${subject || "E-Mail"}`;
   let content = buildNewNoteContent("Email", title);
   try {
-    content = upsertFrontmatterKeys(content, { to: message.from || undefined, [REPLY_NOTE_MAILBOX]: mailbox || undefined, date: dayKey });
+    content = upsertFrontmatterKeys(content, { to: replyAddress(message.from) ? message.from : undefined, [REPLY_NOTE_MAILBOX]: mailbox || undefined, date: dayKey });
   } catch {
     /* best effort */
   }
@@ -242,14 +243,27 @@ function defaultAttribution(message: Pick<MailMessage, "from" | "dateTs">): stri
   return when ? `${when} — ${message.from}:` : `${message.from}:`;
 }
 
+/**
+ * The address a reply goes to, out of one entry of an address header ("Name <addr>", a bare address, a group's
+ * member "Team: addr"), or "" where the entry holds no address a server takes: an empty group
+ * (`undisclosed-recipients:;`), a name without an address, an address with a control character or a blank. Both
+ * shells show such a header as written; a reply never carries that text into a recipient field. Pure.
+ */
+export function replyAddress(entry: string): string {
+  const angle = firstAngleValue(entry);
+  let a = (angle ?? entry).trim();
+  if (angle === undefined && a.includes(":")) a = a.slice(a.lastIndexOf(":") + 1).trim();
+  const at = a.lastIndexOf("@");
+  // eslint-disable-next-line no-control-regex -- an address with a control character is no address
+  if (at <= 0 || at === a.length - 1 || /[\s\u0000-\u001f\u007f<>(),;:"[\]\\]/.test(a)) return "";
+  return a;
+}
+
 /** Reply-all recipients: the sender plus the original To recipients, minus the
  * account's own address, deduped (case-insensitive). Addresses are unwrapped
- * from "Name <addr>". Pure. */
+ * from "Name <addr>"; an entry without a readable address is left out (`replyAddress`). Pure. */
 export function replyAllRecipients(message: Pick<MailMessage, "from" | "to">, selfEmail: string): string {
-  const addr = (s: string): string => {
-    const m = firstAngleValue(s);
-    return (m ?? s).trim();
-  };
+  const addr = replyAddress;
   const self = selfEmail.trim().toLowerCase();
   const seen = new Set<string>();
   const out: string[] = [];

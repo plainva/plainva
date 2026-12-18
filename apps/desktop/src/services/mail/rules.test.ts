@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { actionsFor, matchesCondition, matchesRule, needsBody, runRules, sanitizeRules, type MailRule } from "@plainva/ui/mail";
 
@@ -36,22 +38,26 @@ describe("matching one condition", () => {
     expect(matchesCondition({ field: "subject", op: "notContains", value: "x" }, {})).toBe(false);
   });
 
-  it("does not match on a sender the message has none of: the desktop gives \"\" for a mail without a valid From", () => {
+  it("a mail without a sender: \"does not contain\" holds, every other operator does not, as at the provider", () => {
+    // The desktop gives "" for a missing or blank From; Sieve's `not address … "from"` and Outlook's exception
+    // act on such a mail too, so the local rule does the same.
     for (const from of ["", "  "]) {
-      for (const op of ["notContains", "contains", "is", "startsWith", "endsWith"] as const) {
+      expect(matchesCondition({ field: "from", op: "notContains", value: "boss@" }, { from }), JSON.stringify(from)).toBe(true);
+      for (const op of ["contains", "is", "startsWith", "endsWith"] as const) {
         expect(matchesCondition({ field: "from", op, value: "boss@" }, { from }), `${op} ${JSON.stringify(from)}`).toBe(false);
       }
     }
-    // A blank Cc is a real "none": "Cc does not contain X" still holds.
-    expect(matchesCondition({ field: "cc", op: "notContains", value: "boss@" }, { cc: "" })).toBe(true);
   });
 
-  it("a rule on the sender does not act on a mail without one", async () => {
-    const moveTo = vi.fn(async () => undefined);
-    const ops = { markRead: vi.fn(), flag: vi.fn(), moveTo, junk: vi.fn(), trash: vi.fn() };
-    const notBoss = rule({ conditions: [{ field: "from", op: "notContains", value: "boss@" }] });
-    expect(await runRules([notBoss], [{ id: "1", from: "", subject: "Hi" }], ops)).toEqual({ acted: [], removed: [] });
-    expect(moveTo).not.toHaveBeenCalled();
+  it("never compares the \"Unknown sender\" placeholder: a rule on its words misses a mail without a sender", () => {
+    const dir = join(__dirname, "../../../../../packages/ui/src/locales");
+    const words = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => (JSON.parse(readFileSync(join(dir, f), "utf8")) as { mail: { unknownSender: string } }).mail.unknownSender);
+    expect(words).toContain("Unknown sender");
+    for (const value of [...words, "unknown", "Unbekannt"]) {
+      for (const op of ["contains", "is", "startsWith", "endsWith"] as const) {
+        expect(matchesCondition({ field: "from", op, value }, { from: "" }), `${op} ${value}`).toBe(false);
+      }
+    }
   });
 
   it("reads a named header", () => {

@@ -36,13 +36,13 @@ import { keepUnchangedAccounts, listMailAccounts, mailAccountKind, onMailAccount
 import { loadDefaultMailAccount } from "../../services/mail/defaultMailAccount";
 import { accountRowState, deviceSignInState, type DeviceSignInState } from "../../services/deviceSignIn";
 import { cacheEnvelopes, cachedEnvelopes, cacheMessage, cachedMessage, forgetCachedMessages, listEnvelopes, listMailboxesFor, fetchMessage, fetchRawMessage, setMessageSeen, setMessageFlagged, listFlaggedEnvelopes, moveMessage, setMessageJunk, createMailbox, searchEnvelopes, type MailEnvelope, type MailMessage, type MailboxInfo } from "@plainva/ui/mail";
-import { buildMailFrameDoc, applyFrameFit, mailBodyView, senderOrUnknown, useMailCanvas } from "@plainva/ui/mail";
+import { buildMailFrameDoc, applyFrameFit, mailBodyView, participantsOrUnknown, senderOrUnknown, useMailCanvas } from "@plainva/ui/mail";
 import { formatClockTime, formatDateAndTime } from "@plainva/ui";
 import { attachMailLinks, LinkTargetText, MailPlainText, mailtoDraft, messageJunkState, remoteImagesDecision } from "@plainva/ui/mail";
 import { addEmlToMailNote, captureMailAsNote, loadMailAccountAliases, mailCaptureNotice, mailDayKey, writeReplyNote } from "@plainva/ui/mail";
 import { fetchAttachment, formatAttachmentSize, forwardSource, saveMailAttachment, type ForwardSource, type MailAttachmentInfo } from "@plainva/ui/mail";
 import { AUTO_READ_DELAY_MS, applyManualSeen, retainOnlyOpen, shouldScheduleAutoRead } from "@plainva/ui/mail";
-import { buildReplyBody, replyAllRecipients, buildForwardBody, classifyFolderRole, applyJunk, planJunkAction, pickJunkFolder, listMailRules, runRules, mailFolderLabel, sortMailFolders, pickInboxFolder, pickSentFolder, pickTrashFolder, isTrashMailbox, isJunkFolder, threadRows, groupByOrigin, mergeInboxes, parseUnifiedId, rowAddress, unifiedId, addressRows, uidOf, inPlace } from "@plainva/ui/mail";
+import { buildReplyBody, replyAddress, replyAllRecipients, buildForwardBody, classifyFolderRole, applyJunk, planJunkAction, pickJunkFolder, listMailRules, runRules, mailFolderLabel, sortMailFolders, pickInboxFolder, pickSentFolder, pickTrashFolder, isTrashMailbox, isJunkFolder, threadRows, groupByOrigin, mergeInboxes, parseUnifiedId, rowAddress, unifiedId, addressRows, uidOf, inPlace } from "@plainva/ui/mail";
 import { appConfirm } from "../../services/appDialogs";
 import {
   clampMailColumns,
@@ -2094,7 +2094,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
   );
   const handleReply = useCallback(() => {
     if (!message) return;
-    composeMail({ accountId: messageAccountId, subject: replySubject(message), markdown: buildReplyBody(message, replyAttribution(message)), to: fromAddr(message.from) });
+    composeMail({ accountId: messageAccountId, subject: replySubject(message), markdown: buildReplyBody(message, replyAttribution(message)), to: replyAddress(message.from) });
   }, [message, messageAccountId, replySubject, replyAttribution]);
   const handleReplyAll = useCallback(() => {
     if (!message) return;
@@ -2529,7 +2529,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                     <span className="pv-mail-unread" />
                     <span className="pv-mail-ebody">
                       <span className="pv-mail-erow">
-                        <span className="pv-mail-from">{row.participants.join(", ")}</span>
+                        <span className="pv-mail-from">{participantsOrUnknown(row.participants, t("mail.unknownSender"))}</span>
                         <span className="pv-mail-tcount" data-testid="mail-thread-count">{row.count}</span>
                         {row.flagged && <Star size={ICON.meta} fill="currentColor" aria-label={t("mail.flagged", { defaultValue: "Markiert" })} />}
                         <span className="pv-mail-when">{envTime(row.thread.latestTs)}</span>

@@ -1,35 +1,46 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { headerAddresses, runRules, type MailRule } from "@plainva/ui/mail";
 
 /**
  * The phone reads a mail's sender with `headerAddresses` (the socket transport, `net/imap.ts`): for a mail without a
- * From header, or with one of blanks, it gives "" — as the desktop does. A rule on the sender must not act on that
- * "": "the sender does not contain X" is unknown there, not true. Same rule engine as the desktop (`runRules`).
+ * From header, or with one of blanks, it gives "" — as the desktop does. A rule on the sender reads that "" as the
+ * desktop and the provider do ("does not contain X" holds; Sieve's `not address` and Outlook's exception act too),
+ * and never reads the translated "Unknown sender" the screen shows instead. Same rule engine as the desktop.
  */
-const notBoss: MailRule = {
+const rule = (op: "notContains" | "contains", value: string): MailRule => ({
   id: "r1",
-  name: "Not from the boss",
+  name: "A rule on the sender",
   enabled: true,
   match: "all",
-  conditions: [{ field: "from", op: "notContains", value: "boss@" }],
+  conditions: [{ field: "from", op, value }],
   actions: [{ kind: "moveTo", mailbox: "Later" }],
-};
+});
+const ops = () => ({ markRead: vi.fn(), flag: vi.fn(), moveTo: vi.fn(async () => undefined), junk: vi.fn(), trash: vi.fn() });
+const mails = [
+  { id: "none", from: headerAddresses(undefined), subject: "Hi" },
+  { id: "blank", from: headerAddresses("  "), subject: "Hi" },
+  { id: "boss", from: headerAddresses("Boss <boss@example.org>"), subject: "Hi" },
+  { id: "dana", from: headerAddresses("Dana <d@example.org>"), subject: "Hi" },
+];
 
 describe("a rule on the sender, on the phone", () => {
   it("a mail without a sender reads as \"\" on the phone", () => {
     expect([headerAddresses(undefined), headerAddresses(""), headerAddresses("   ")]).toEqual(["", "", ""]);
   });
 
-  it("does not act on a mail without one, and still acts on one with a sender", async () => {
-    const moveTo = vi.fn(async () => undefined);
-    const ops = { markRead: vi.fn(), flag: vi.fn(), moveTo, junk: vi.fn(), trash: vi.fn() };
-    const mails = [
-      { id: "none", from: headerAddresses(undefined), subject: "Hi" },
-      { id: "blank", from: headerAddresses("  "), subject: "Hi" },
-      { id: "dana", from: headerAddresses("Dana <d@example.org>"), subject: "Hi" },
-    ];
-    const result = await runRules([notBoss], mails, ops);
-    expect(result.acted).toEqual(["dana"]);
-    expect(moveTo.mock.calls).toEqual([["dana", "Later"]]);
+  it("\"does not contain\" acts on a mail without a sender, as on the desktop and at the provider", async () => {
+    const result = await runRules([rule("notContains", "boss@")], mails, ops());
+    expect(result.acted).toEqual(["none", "blank", "dana"]);
+  });
+
+  it("never compares the \"Unknown sender\" placeholder", async () => {
+    const dir = join(__dirname, "../../../../../packages/ui/src/locales");
+    const words = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => (JSON.parse(readFileSync(join(dir, f), "utf8")) as { mail: { unknownSender: string } }).mail.unknownSender);
+    expect(words).toContain("Unbekannter Absender");
+    for (const value of [...words, "unknown", "Unbekannt"]) {
+      expect((await runRules([rule("contains", value)], mails, ops())).acted, value).toEqual([]);
+    }
   });
 });

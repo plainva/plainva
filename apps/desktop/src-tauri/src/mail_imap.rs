@@ -537,17 +537,18 @@ fn message_id_list(msg: &mail_parser::Message, name: mail_parser::HeaderName<'_>
     (!joined.is_empty()).then_some(joined)
 }
 
-/// An address header as the reader shows it: the mailboxes the parser reads, or, where it reads none though the
-/// header has words (`undisclosed-recipients:;`, a mailbox it cannot read), the header as written with its encoded
-/// words decoded — what the phone shows for the same header (`headerAddresses` in `net/mime.ts`). A mailbox never
-/// disappears from the screen without a word, and the assistant reads the same text. Empty only where the header
-/// is missing or blank (then the surfaces show `mail.unknownSender` for a sender).
+/// An address header as the reader shows it: the mailboxes the parser reads, where it reads every one of them;
+/// where it reads none though the header has words (`undisclosed-recipients:;`, a mailbox it cannot read) or only
+/// some (`a@x.example, <b\x01@y.example>`), the whole header as written with its encoded words decoded — what the
+/// phone shows for the same header (`headerAddresses` in `net/mime.ts`). Never half: a mailbox never disappears
+/// from the screen without a word, and the assistant reads the same text. Empty only where the header is missing
+/// or blank (then the surfaces show `mail.unknownSender` for a sender).
 fn shown_addresses(msg: &mail_parser::Message, name: mail_parser::HeaderName<'_>) -> String {
-    let read = address_text(msg.headers().value(name.clone()).and_then(|h| h.as_address()));
-    if !read.trim().is_empty() {
+    let (read, whole) = address_reading(msg.headers().value(name.clone()).and_then(|h| h.as_address()));
+    if whole && !read.trim().is_empty() {
         return read;
     }
-    written_text(msg, name.as_str()).unwrap_or_default()
+    written_text(msg, name.as_str()).unwrap_or(read)
 }
 
 /// A header's value as written, unfolded and with its encoded words decoded as the subject's are: the same bytes
@@ -562,10 +563,17 @@ fn written_text(msg: &mail_parser::Message, name: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
+#[cfg(test)]
 fn address_text(addr: Option<mail_parser::AddressList>) -> String {
+    address_reading(addr).0
+}
+
+/// The joined mailboxes, and whether the parser read every mailbox it found (none left without name and address).
+fn address_reading(addr: Option<mail_parser::AddressList>) -> (String, bool) {
     let Some(addr) = addr else {
-        return String::new();
+        return (String::new(), true);
     };
+    let mut whole = true;
     let mut out: Vec<String> = Vec::new();
     for a in addr.mailboxes() {
         let name = a.name().unwrap_or_default();
@@ -573,6 +581,7 @@ fn address_text(addr: Option<mail_parser::AddressList>) -> String {
         // A mailbox with neither (mail-parser 1.0.5 reads one whose address holds a control character so) is no
         // part of the joined text: no empty member and no hanging ", ".
         if name.is_empty() && email.is_empty() {
+            whole = false;
             continue;
         }
         if name.is_empty() {
@@ -583,7 +592,7 @@ fn address_text(addr: Option<mail_parser::AddressList>) -> String {
             out.push(format!("{name} <{email}>"));
         }
     }
-    out.join(", ")
+    (out.join(", "), whole)
 }
 
 #[tauri::command]
@@ -1819,10 +1828,11 @@ mod tests {
     }
 
     /// One class for every address field the reader shows (sender, To; the desktop shows no Cc): where the parser
-    /// reads no mailbox though the header has words, the header as written, decoded, as the phone shows it. The
+    /// reads no mailbox, or not every one, though the header has words, the header as written, decoded, as the
+    /// phone shows it. The
     /// same headers and texts stand in `apps/mobile/src/services/mail/addressHeadersShown.test.ts`.
     #[test]
-    fn an_address_header_the_parser_reads_no_mailbox_of_is_shown_as_written() {
+    fn an_address_header_the_parser_does_not_read_whole_is_shown_as_written() {
         let cases: &[(&str, &str)] = &[
             ("undisclosed-recipients:;", "undisclosed-recipients:;"),
             ("Kein Empf\u{e4}nger", "Kein Empf\u{e4}nger"),
@@ -1831,6 +1841,10 @@ mod tests {
             ("   ", ""),
             ("Dana <d\u{1}@example.org>", "Dana <d\u{1}@example.org>"),
             ("Anna Beispiel <anna@example.org>", "Anna Beispiel <anna@example.org>"),
+            // Read only in part: the whole header, never half of it.
+            ("a@x.example, <b\u{1}@y.example>", "a@x.example, <b\u{1}@y.example>"),
+            ("<b\u{1}@y.example>, a@x.example", "<b\u{1}@y.example>, a@x.example"),
+            ("a@x.example, b@y.example", "a@x.example, b@y.example"),
         ];
         for (written, shown) in cases {
             for field in ["From", "To"] {
@@ -2548,7 +2562,8 @@ Der Text der weitergeleiteten.\r\n\
             read_out(BARE),
             serde_json::json!({
                 "uid": 7, "uidValidity": 3,
-                "subject": "", "from": "anna@example.org", "to": "",
+                // An empty group is shown as written, as the phone shows it.
+                "subject": "", "from": "anna@example.org", "to": "undisclosed-recipients:;",
                 "dateTs": 1_784_721_600_000_i64,
                 "text": "Nur Text.\r\n", "html": null,
                 "attachments": [], "files": [],
@@ -2701,8 +2716,8 @@ Der Text der weitergeleiteten.\r\n\
 
     /// mail-parser 1.0.5: a mailbox whose address holds a control character (a bare CR, a NUL) has neither an
     /// address nor a display name, and stays in the list. Plainva reads such a sender without a panic and shows
-    /// it as an empty sender: the envelope of the list and the message of the reader carry `""` for it, and a
-    /// list with another mailbox keeps that one.
+    /// the header as written, as the phone does (`shown_addresses`): the envelope of the list and the message of
+    /// the reader carry the same text, and a list with another mailbox is shown whole, never half.
     #[test]
     fn a_sender_with_a_control_character_comes_as_an_empty_entry_and_nothing_throws() {
         let forms: [(&str, &[u8]); 3] = [
@@ -2717,20 +2732,23 @@ Der Text der weitergeleiteten.\r\n\
             assert_eq!(mailboxes.len(), 1, "{label}: the invalid mailbox stays in the list");
             assert_eq!(mailboxes[0].address(), None, "{label}");
             assert_eq!(mailboxes[0].name(), None, "{label}");
-            assert_eq!(envelope_headers(raw).from, "", "{label}: the list row");
+            let written = written_text(&parsed, "From").expect(label);
+            assert!(written.contains("@b.example"), "{label}: {written:?}");
+            assert_eq!(envelope_headers(raw).from, written, "{label}: the list row");
             let message = message_from_raw(raw, 7, None).expect(label);
-            assert_eq!(message.from, "", "{label}: the reader");
+            assert_eq!(message.from, written, "{label}: the reader");
             assert_eq!(message.subject, "s", "{label}: the rest of the header still reads");
         }
-        // Next to a valid mailbox, the valid one is kept and the invalid one leaves no empty member, wherever it stands.
-        for (to, expected) in [
-            ("ok@x.example, a\0@y.example", "ok@x.example"),
-            ("a\0@y.example, ok@x.example", "ok@x.example"),
-            ("\"Ann\" <ann@x.example>, a\0@y.example, bob@x.example", "Ann <ann@x.example>, bob@x.example"),
-            ("a\0@y.example, b\0@y.example", ""),
+        // Next to a valid mailbox, the whole header as written, wherever the invalid one stands: no mailbox of it
+        // goes unseen.
+        for to in [
+            "ok@x.example, a\0@y.example",
+            "a\0@y.example, ok@x.example",
+            "\"Ann\" <ann@x.example>, a\0@y.example, bob@x.example",
+            "a\0@y.example, b\0@y.example",
         ] {
             let raw = format!("From: ok@x.example\r\nTo: {to}\r\nSubject: s\r\n\r\nText\r\n");
-            assert_eq!(message_from_raw(raw.as_bytes(), 7, None).expect("parses").to, expected, "{to:?}");
+            assert_eq!(message_from_raw(raw.as_bytes(), 7, None).expect("parses").to, to, "{to:?}");
         }
     }
 }

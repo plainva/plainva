@@ -4,6 +4,7 @@ import { listMailAccounts, mailAccountKind } from "../mail/mailAccounts";
 import { cachedEnvelopes, cachedMessage } from "../mail/mailCache";
 import { fetchMessage, listEnvelopes, listMailboxesFor, searchEnvelopes } from "../mail/mailClient";
 import type { MailEnvelope, MailMessage } from "../mail/types";
+import { hasVisibleText } from "../mail/visibleText";
 import { textsAsShown } from "./fieldsInEngine";
 import { checkFailure, readableBody, readableBodyInEngine, type ReadableBody } from "./quarantineText";
 
@@ -185,7 +186,7 @@ function capped(text: string | undefined, max: number): string {
 
 /** What stands for a sender with no visible character, where the reader shows `mail.unknownSender`. */
 export const UNKNOWN_SENDER = "(unknown sender)";
-const senderLine = (sender: string) => (sender.trim() ? sender : UNKNOWN_SENDER);
+const senderLine = (sender: string) => (hasVisibleText(sender) ? sender : UNKNOWN_SENDER);
 
 /** What stands for a field the mail has but whose every word the reader shows out of reading order. */
 const LEFT_OUT = "(left out: not in reading order on screen)";

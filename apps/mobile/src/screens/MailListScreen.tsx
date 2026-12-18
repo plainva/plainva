@@ -46,6 +46,7 @@ import {
   moveMessage,
   pickSentFolder,
   searchEnvelopes,
+  participantsOrUnknown,
   senderOrUnknown,
   setMessageFlagged,
   setMessageSeen,
@@ -1721,7 +1722,7 @@ export function MailListScreen({
                         <span aria-hidden className="m-mailrow-dot" />
                         <span className="m-mailrow-lines">
                           <span className="m-mailrow-top">
-                            <span className="m-mailrow-from">{row.participants.join(", ")}</span>
+                            <span className="m-mailrow-from">{participantsOrUnknown(row.participants, t("mail.unknownSender"))}</span>
                             {unified && (
                               <span className="m-mailrow-box" data-testid="mail-row-account">
                                 {mailAccountLabel(accounts.find((a) => a.id === parseUnifiedId(latest.id)?.accountId)?.label)}

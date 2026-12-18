@@ -3,8 +3,8 @@ import { headerAddresses } from "@plainva/ui/mail";
 
 /**
  * The phone shows an address header (sender, To) as written, its encoded words decoded (`headerAddresses`). The
- * desktop shows the same text where its parser reads no mailbox though the header has words
- * (`an_address_header_the_parser_reads_no_mailbox_of_is_shown_as_written` in `mail_imap.rs`): the same headers and
+ * desktop shows the same text where its parser reads no mailbox, or not every one, though the header has words
+ * (`an_address_header_the_parser_does_not_read_whole_is_shown_as_written` in `mail_imap.rs`): the same headers and
  * texts stand there, so a header reads alike in both shells, and the assistant reads what each screen shows.
  */
 const CASES: ReadonlyArray<readonly [string, string]> = [
@@ -15,6 +15,9 @@ const CASES: ReadonlyArray<readonly [string, string]> = [
   ["   ", ""],
   ["Dana <d\u0001@example.org>", "Dana <d\u0001@example.org>"],
   ["Anna Beispiel <anna@example.org>", "Anna Beispiel <anna@example.org>"],
+  ["a@x.example, <b\u0001@y.example>", "a@x.example, <b\u0001@y.example>"],
+  ["<b\u0001@y.example>, a@x.example", "<b\u0001@y.example>, a@x.example"],
+  ["a@x.example, b@y.example", "a@x.example, b@y.example"],
 ];
 
 describe("an address header on the phone, as the desktop shows it", () => {
