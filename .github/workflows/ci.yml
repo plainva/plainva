@@ -83,14 +83,27 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
 
-      - name: npm audit (production dependencies)
-        # npm retired the v1 audit endpoint (HTTP 410, July 2026) that `pnpm audit`
-        # calls, so this step can no longer reach the registry. Keep it
-        # non-blocking — Dependabot security alerts already cover npm advisories,
-        # and cargo-audit + CodeQL still gate the rest. Re-tighten once pnpm uses
-        # the bulk advisory endpoint.
+      # npm audit: scripts/npm-audit.mjs against the registry's bulk advisory
+      # endpoint, not `pnpm audit` (pnpm 10 asks the legacy endpoint npm is
+      # retiring; it answered 410 from April to July 2026). Rules, exceptions
+      # and what "did not run" means: docs/engineering/Dependency_Updates.md,
+      # "Security audits".
+      - name: npm audit script tests
+        run: node --test scripts/npm-audit.test.mjs
+
+      - name: npm audit (shipped dependencies)
+        # Holds: a high or critical advisory in a shipped dependency fails the
+        # step, and so does an audit that did not run (exit 2, said apart from
+        # a finding). Three attempts of 20 s at most, then red.
+        timeout-minutes: 3
+        run: node scripts/npm-audit.mjs
+
+      - name: npm audit (all dependencies, report only)
+        # Build and test tools. Never fails: the count goes to the job summary
+        # and a warning annotation. Drop --report once the count is zero.
         continue-on-error: true
-        run: pnpm audit --prod --audit-level high
+        timeout-minutes: 3
+        run: node scripts/npm-audit.mjs --all --report
 
       - name: Lint
         run: pnpm lint
@@ -541,9 +554,10 @@ jobs:
       # dependency path with this application's SQLite feature selection.
       # Re-check enabled features and these inverse trees on every dependency
       # update; enabling a backend is not covered by these exceptions.
-      #   RUSTSEC-2023-0071: `rsa` Marvin attack. No fixed upstream release exists.
-      #     Pulled via sqlx-mysql (tauri-plugin-sql); this app is SQLite-only, so the
-      #     MySQL auth path that would exercise RSA never runs.
+      #   RUSTSEC-2023-0071 (reviewed 2026-12-17): `rsa` Marvin attack. Not built:
+      #     `rsa` is only a lockfile entry through sqlx-mysql (tauri-plugin-sql),
+      #     and this app is SQLite-only. The fix is `rsa` 0.10.0, but sqlx-mysql
+      #     0.8 requires 0.9, so it cannot move before sqlx 0.9.
       #   RUSTSEC-2026-0235: rkyv 0.7 archive-validation out-of-bounds read.
       #     The fix is on 0.8; 0.7 is unsupported. The lockfile chain is optional
       #     SQLx -> rust_decimal -> rkyv, absent from the active graph. Re-evaluate

@@ -81,7 +81,23 @@ export function runAnswered(record: ConversationRecord, run: RunMeta): boolean {
   return last?.role === "assistant" && !last.parts.some((p) => p.type === "tool_call") && last.parts.some((p) => p.type === "text" && p.text.trim().length > 0);
 }
 
-export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
+export interface TranscriptOptions {
+  /**
+   * The user turn a run under way answers, before its record is stored (review ki-gespraech-p1-nachzug-3, F1): where
+   * that turn has a run already, it was sent again, and the earlier run ends at the turn as it will once the new one is
+   * stored — what the new run writes is never under the failed run's card, not even for the moment it runs.
+   */
+  underWay?: number;
+  /**
+   * The run under way reads one note at a time (`LiveRun.oneAtATime`): a read of several notes that has not answered
+   * yet is named the read of one note it will be (review ki-gespraech-p1-nachzug-3, F5). Only a step still open: one
+   * that answered says it itself (`firstOnly`), and one the run never let run read nothing and keeps the name the model
+   * called it by — that is what it was.
+   */
+  oneAtATime?: boolean;
+}
+
+export function transcriptOf(record: ConversationRecord, options: TranscriptOptions = {}): TranscriptItem[] {
   const items: TranscriptItem[] = [];
   const turns = record.conversation.turns;
   const runs = [...record.runs].sort((a, b) => a.userTurn - b.userTurn);
@@ -104,7 +120,7 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
     // is the conversation's last (`AiSession.retryable`; guarded by aiRetryPlaces.test.ts). It ends at its turn, so the
     // words and steps that follow are the later run's, under its card (review ki-gespraech-p1-nachzug-2, "Erneut
     // senden"). Only the turn's last run ends where the next message begins.
-    const sentAgain = runs.slice(i + 1).some((later) => later.userTurn === run.userTurn);
+    const sentAgain = runs.slice(i + 1).some((later) => later.userTurn === run.userTurn) || options.underWay === run.userTurn;
     const end = sentAgain ? run.userTurn : Math.min(next?.userTurn ?? turns.length, nextMessage(run.userTurn)) - 1;
     runAfter.set(end, [...(runAfter.get(end) ?? []), run]);
   });
@@ -176,6 +192,7 @@ export function transcriptOf(record: ConversationRecord): TranscriptItem[] {
       items.push({ kind: "run", key: n === 0 ? `r${index}` : `r${index}-${n}`, run });
     });
   });
+  if (options.oneAtATime) for (const step of stepIndex.values()) if (step.state === "open" && step.name === "read_notes") step.name = "read_note";
   // A group of steps none of which ran says nothing.
   return items.filter((item) => item.kind !== "steps" || item.steps.length > 0);
 }
