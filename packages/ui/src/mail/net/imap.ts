@@ -399,6 +399,8 @@ export class ImapConnection {
       // and for Graph. This client never handed it on (finding 2026-10-29).
       listUnsubscribe: h.get("list-unsubscribe") || undefined,
       listUnsubscribePost: h.get("list-unsubscribe-post") || undefined,
+      // Where a reply goes, where the mail names it: read as From is.
+      ...(h.get("reply-to") !== undefined ? { replyTo: headerAddresses(h.get("reply-to")) } : {}),
     };
   }
 

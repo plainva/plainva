@@ -203,12 +203,12 @@ export function resolveDraftsMailbox(
  * `mailbox` is the address of the mailbox the message is in: sent later, the
  * note leaves from there (decision E6, `noteMailPrefill`). Its `to` is what the
  * phone's reply field shows (`replyRecipient`); a sender without a readable address gives it none. */
-export function buildReplyNoteContent(message: Pick<MailMessage, "subject" | "from" | "text" | "html">, dayKey: string, mailbox?: string): string {
+export function buildReplyNoteContent(message: Pick<MailMessage, "subject" | "from" | "replyTo" | "text" | "html">, dayKey: string, mailbox?: string): string {
   const subject = message.subject.trim().replace(/^(re|aw|antw):\s*/i, "");
   const title = `Re: ${subject || "E-Mail"}`;
   let content = buildNewNoteContent("Email", title);
   try {
-    content = upsertFrontmatterKeys(content, { to: replyRecipient(message.from) || undefined, [REPLY_NOTE_MAILBOX]: mailbox || undefined, date: dayKey });
+    content = upsertFrontmatterKeys(content, { to: replyRecipient(replyTarget(message)) || undefined, [REPLY_NOTE_MAILBOX]: mailbox || undefined, date: dayKey });
   } catch {
     /* best effort */
   }
@@ -250,6 +250,17 @@ function defaultAttribution(message: Pick<MailMessage, "from" | "dateTs">): stri
  * name without an address, an address with a control or format character or a blank. Both shells show such a header
  * as written; a reply never carries that text into a recipient field. Pure.
  */
+/**
+ * Where a reply goes, as every common mail program does it: the mail's `Reply-To` where it names at least one
+ * readable address (a mailing list, a ticket system, several addresses), else its `From`. An unreadable `Reply-To`
+ * (blank, only names, only a control or format character) never takes a reply away from the sender. A record cached
+ * before `replyTo` was read has none and replies to `from`, as before. The field it gives is read by `replyAddress`
+ * or `replyRecipient`, which leave out what cannot be sent to. Pure.
+ */
+export function replyTarget(message: Pick<MailMessage, "from" | "replyTo">): string {
+  return message.replyTo !== undefined && replyAddress(message.replyTo) !== "" ? message.replyTo : message.from;
+}
+
 export function replyAddress(field: string): string {
   return parseAddressList(field).filter((mailbox) => readableAddress(mailbox.address)).map((mailbox) => mailbox.address).join(", ");
 }
@@ -267,14 +278,14 @@ export function replyRecipient(field: string): string {
     .join(", ");
 }
 
-/** Reply-all recipients: the sender plus the original To recipients, minus the
- * account's own address, deduped (case-insensitive). Addresses are unwrapped
+/** Reply-all recipients: where a reply goes (`replyTarget`: Reply-To in place of the sender, where readable) plus
+ * the original To recipients, minus the account's own address, deduped (case-insensitive). Addresses are unwrapped
  * from "Name <addr>"; a mailbox without a readable address is left out (`replyAddress`). Pure. */
-export function replyAllRecipients(message: Pick<MailMessage, "from" | "to">, selfEmail: string): string {
+export function replyAllRecipients(message: Pick<MailMessage, "from" | "to" | "replyTo">, selfEmail: string): string {
   const self = selfEmail.trim().toLowerCase();
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const { address } of [...parseAddressList(message.from), ...parseAddressList(message.to)]) {
+  for (const { address } of [...parseAddressList(replyTarget(message)), ...parseAddressList(message.to)]) {
     const key = address.toLowerCase();
     if (readableAddress(address) && key !== self && !seen.has(key)) {
       seen.add(key);

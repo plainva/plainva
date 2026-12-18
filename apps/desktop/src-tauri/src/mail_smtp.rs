@@ -89,6 +89,18 @@ pub(crate) struct Mailbox {
     pub address: String,
 }
 
+/// One mailbox as a field writes it so it reads back as one (`formatMailbox` in addressList.ts): the name quoted,
+/// with `\\` and `"` escaped, where it holds a character that would split or end it; the address alone without a name.
+pub(crate) fn format_mailbox(name: Option<&str>, address: &str) -> String {
+    match name {
+        None => address.to_string(),
+        Some(name) if name.chars().any(|c| "\",;:<>()@[]\\".contains(c)) => {
+            format!("\"{}\" <{address}>", name.replace('\\', "\\\\").replace('"', "\\\""))
+        }
+        Some(name) => format!("{name} <{address}>"),
+    }
+}
+
 /// An address field read into its mailboxes, by the rules of `parseAddressList`
 /// (`packages/ui/src/mail/addressList.ts`); both are held to the cases in
 /// `packages/ui/src/mail/addressListCases.json`. A comma or a semicolon separates
