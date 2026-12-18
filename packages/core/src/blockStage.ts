@@ -382,11 +382,16 @@ interface WindowRead {
 
 /**
  * A parser for `reading`, made once: micromark combines its constructs anew for every parser, and the stage reads
- * many windows. What a parse keeps of its document — the definitions it saw, the lazy lines —
- * is set back before each document; nothing else of it holds state.
+ * many windows. What a parse keeps of its document — the definitions it saw, the footnote labels GFM enters
+ * (`gfmFootnotes`), the lazy lines — is set back before each document; nothing else of it holds state.
+ *
+ * The footnote labels were not set back until the hunt of seed 822017 (2026-12-17): the list grew over every window,
+ * scan and note of the session, and each footnote definition searched it whole (`defined.includes` in GFM's
+ * `labelAfter`) — 17 % of a scan of 80 MB of note, and the scan grew faster than the note. The stage reads no inline
+ * content, so the labels decide nothing it reads: a call `[^a]` is read in the inline stage only.
  */
-const parsers = new Map<string, ReturnType<typeof parse>>();
-function parserFor(reading: BlockReading, first: boolean): ReturnType<typeof parse> {
+const parsers = new Map<string, ReturnType<typeof parse> & { gfmFootnotes?: string[] }>();
+function parserFor(reading: BlockReading, first: boolean): ReturnType<typeof parse> & { gfmFootnotes?: string[] } {
   const key = `${reading.tables} ${reading.properties && first}`;
   let parser = parsers.get(key);
   if (!parser) {
@@ -394,8 +399,20 @@ function parserFor(reading: BlockReading, first: boolean): ReturnType<typeof par
     parsers.set(key, parser);
   }
   parser.defined = [];
+  parser.gfmFootnotes = [];
   parser.lazy = {};
   return parser;
+}
+
+/** The labels the stage's parsers hold between documents (`parserFor`, `readWindow`): none once a window is read. */
+export function labelsHeldByStageParsers(): { definitions: number; footnotes: number } {
+  let definitions = 0;
+  let footnotes = 0;
+  for (const parser of parsers.values()) {
+    definitions += parser.defined.length;
+    footnotes += parser.gfmFootnotes?.length ?? 0;
+  }
+  return { definitions, footnotes };
 }
 
 /** The block stage over `slice`, its places moved by `base`: every container, leaf and quote marker, and the lazy lines. */
@@ -408,6 +425,10 @@ function readWindow(slice: string, base: number, reading: BlockReading, first: b
   const pre = preprocess();
   pre("", undefined, false);
   const events = parser.document().write(pre(slice, undefined, true));
+  // The labels the window defined are let go at once: the parser lives as long as the module, and nothing read after
+  // the window asks for them (`parserFor`).
+  parser.defined = [];
+  parser.gfmFootnotes = [];
   // The flow tokenizers the document drove: each run of flow holds its leaves.
   const flows = new Set<{ events: typeof events }>();
   for (const [, token] of events) if (token.type === "chunkFlow" && token._tokenizer) flows.add(token._tokenizer as never);

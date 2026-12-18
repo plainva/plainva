@@ -276,17 +276,38 @@ test("the menu's blur a moment after the right-click is held as well (the menu o
   expect(await probe(page).doc()).toContain(ROW("Edited cell with words to copy"));
 });
 
-test("a table drawn anew under the menu gets nothing written from the field it took down", async ({ page }) => {
-  // The open cell loses what was typed when its table is drawn anew, held or
-  // not (follow-up strand zelle-neuzeichnen). What must never happen is a
-  // write with the positions of the table that is gone.
+test("a table drawn anew under the menu carries the field over, and nothing is written from the positions it had", async ({ page }) => {
+  // The open cell went with its table when the table was drawn anew; since
+  // `carryOver` (LivePreviewPlugin.ts, follow-up zelle-neuzeichnen) the same
+  // cell of the table drawn now opens again with what was typed. What must
+  // never happen is a write with the positions of the table that is gone.
   await loadProbe(page);
   const before = await probe(page).doc();
   const field = await openLongCell(page);
   await typeAndSelect(page, field);
   await systemMenuOpens(field);
   await page.evaluate(() => (window as unknown as TableCellProbeWindow).tableCellProbe.writeAbove("Sync line from another device\n"));
-  await expect(field).toHaveCount(0);
-  await probe(page).leave();
+  await expect(field).toHaveCount(1);
+  expect(await field.inputValue()).toBe("Edited cell with words to copy");
   expect(await probe(page).doc()).toBe("Sync line from another device\n" + before);
+  // The app leaves: the held blur belongs to the field that went, the field in
+  // progress is left as always (beforeLeaving.ts).
+  await probe(page).leave();
+  await field.evaluate((el) => (el as HTMLElement).blur());
+  expect(await probe(page).doc()).toBe("Sync line from another device\n" + before.replace(ROW("A cell with enough words to place the caret somewhere in its middle"), ROW("Edited cell with words to copy")));
+});
+
+test("an open cell is never carried into another note the editor switches to", async ({ page }) => {
+  // A tab switch gives the editor another document with `setState`: no
+  // update, so the changes of the last one say nothing about it. The other
+  // note here has the very same table at the very same place — the case where
+  // a carried field would land in the wrong note.
+  await loadProbe(page);
+  const before = await probe(page).doc();
+  const field = await openLongCell(page);
+  await typeAndSelect(page, field);
+  await page.evaluate((text) => (window as unknown as TableCellProbeWindow).tableCellProbe.switchTo(text), before);
+  await page.waitForTimeout(300);
+  await expect(page.locator("textarea.cm-md-table-input")).toHaveCount(0);
+  expect(await probe(page).doc()).toBe(before);
 });

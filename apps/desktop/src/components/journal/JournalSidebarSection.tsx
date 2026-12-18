@@ -4,7 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { openExternalUrl as openUrl } from "../../services/openExternal";
 import type { JournalEntry } from "@plainva/core";
 import {
-  Button, ICON, JournalDayList, MenuItem, MenuSurface, RowActionList, errorText, journalRowActions, loadImageBlob, localIsoKey, setPendingSearchJump, toast,
+  Button, ICON, JournalDayList, JournalUnreadNotice, MenuItem, MenuSurface, RowActionList, errorText, journalRowActions, loadImageBlob, localIsoKey, setPendingSearchJump, toast,
   useJournalActions, useJournalDay, useJournalDayKey,
   type JournalDay, type JournalFeedSettings, type JournalRowCaps, type JournalWriteFailure,
 } from "@plainva/ui";
@@ -53,14 +53,14 @@ export function JournalSidebarSection({ activeDate, onOpenPath, onOpenJournal, o
 
   const readTextFile = useCallback((path: string) => (vaultAdapter ? vaultAdapter.readTextFile(path) : Promise.reject(new Error("no vault"))), [vaultAdapter]);
   const heading = settings?.heading ?? "Journal";
-  const { path, date, entries, refresh } = useJournalDay({
+  const { path, date, entries, unread, refresh } = useJournalDay({
     vaultKey: vaultPath ?? "",
     dayKey,
     settings: settings ?? { folder: "", format: "YYYY-MM-DD", heading: "Journal" },
     readTextFile,
     version: fileTreeVersion,
   });
-  const day: JournalDay = useMemo(() => ({ key: dayKey, date, path, entries }), [dayKey, date, path, entries]);
+  const day: JournalDay = useMemo(() => ({ key: dayKey, date, path, entries, ...(unread ? { unread: true as const } : {}) }), [dayKey, date, path, entries, unread]);
   useEffect(() => { onCount?.(entries.length); }, [entries.length, onCount]);
 
   const showInNote = useCallback((target: Pick<JournalDay, "path">, entry: JournalEntry) => {
@@ -89,7 +89,9 @@ export function JournalSidebarSection({ activeDate, onOpenPath, onOpenJournal, o
   if (!settings || !vaultPath) return null;
   return (
     <>
-      {entries.length === 0
+      {unread
+        ? <JournalUnreadNotice onOpen={() => onOpenPath(day.path)} testId="journal-side-unread" />
+        : entries.length === 0
         ? <p className="pv-capture-hint" data-testid="journal-side-empty">{t("journal.sideEmpty")}</p>
         : (
           <JournalDayList

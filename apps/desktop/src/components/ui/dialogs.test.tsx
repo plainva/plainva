@@ -169,6 +169,29 @@ describe("toastStore + ToastHost", () => {
     act(() => toast.dismiss(id));
     expect(container.querySelectorAll(".pv-toast")).toHaveLength(0);
   });
+
+  it("an action dismisses at once, whatever it returns; one that closes on success only waits for it (G7)", async () => {
+    render(<ToastHost />);
+    const click = () => act(() => container.querySelector<HTMLButtonElement>(".pv-toast-action")!.click());
+    // An ordinary action: the notice goes on the click, a pending promise or not.
+    act(() => { toast.heldText("Öffnen?", { label: "Öffnen", run: () => new Promise<void>(() => {}) }); });
+    click();
+    expect(container.querySelectorAll(".pv-toast")).toHaveLength(0);
+    act(() => { toast.heldText("Öffnen?", { label: "Öffnen", run: async () => false }); });
+    click();
+    await flush();
+    expect(container.querySelectorAll(".pv-toast")).toHaveLength(0);
+    // Closing on success: a failure keeps the notice up, a success takes it down.
+    let ok = false;
+    act(() => { toast.heldText("Text", { label: "Kopieren", closesOnSuccess: true, run: async () => ok }); });
+    click();
+    await flush();
+    expect(container.querySelectorAll(".pv-toast")).toHaveLength(1);
+    ok = true;
+    click();
+    await flush();
+    expect(container.querySelectorAll(".pv-toast")).toHaveLength(0);
+  });
 });
 
 describe("prompt with a checkbox (C18)", () => {

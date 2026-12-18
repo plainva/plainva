@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   appendJournalEntry,
+  appendJournalEntryOnce,
   appendPlannedJournalEntry,
   deleteJournalEntry,
   editJournalEntry,
@@ -160,6 +161,40 @@ describe("appendJournalEntry", () => {
     } finally { await close(); }
   });
 
+  // The change is asked for the file and then for the user's own version; what is answered is what happened to the
+  // FILE, never the decision on the working copy that was asked last (second review of nachzug-5a, rule 4, F2).
+  it("at an open conflict the answer says what was written to the note: standing there, while only the version typed here lacked it", async () => {
+    const { chain, close } = await chainOver(vault);
+    try {
+      await vault.createDir("Journal");
+      await chain.writeTextFile(PATH, "## Journal\n- 09:00 early\n");
+      await vault.writeTextFile(PATH, "## Journal\n- 09:00 early, as another device left it\n- 14:05 mine\n");
+      const saved = await chain.writeEditorText(PATH, "## Journal\n- 09:00 early, as it was typed here\n", "## Journal\n- 09:00 early\n");
+      const copy = saved.session!.workingCopyPath;
+      const result = await appendJournalEntry(filesOf(chain), { date: DAY, text: "mine", heading: "Journal", now: NOW, once: true });
+      // It stood in the note: nothing written there, and no undo that would take the line out of it.
+      expect(result.ok && result.undo).toBe(null);
+      expect(await vault.readTextFile(PATH)).toBe("## Journal\n- 09:00 early, as another device left it\n- 14:05 mine\n");
+      expect(await vault.readTextFile(copy)).toBe("## Journal\n- 09:00 early, as it was typed here\n- 14:05 mine\n");
+    } finally { await close(); }
+  });
+
+  it("at an open conflict the answer says what was written to the note: written there, while the version typed here held it already", async () => {
+    const { chain, close } = await chainOver(vault);
+    try {
+      await vault.createDir("Journal");
+      await chain.writeTextFile(PATH, "## Journal\n- 09:00 early\n");
+      await vault.writeTextFile(PATH, "## Journal\n- 09:00 early, as another device left it\n");
+      const saved = await chain.writeEditorText(PATH, "## Journal\n- 09:00 early, as it was typed here\n- 14:05 mine\n", "## Journal\n- 09:00 early\n");
+      const copy = saved.session!.workingCopyPath;
+      const result = await appendJournalEntry(filesOf(chain), { date: DAY, text: "mine", heading: "Journal", now: NOW, once: true });
+      expect(await vault.readTextFile(PATH)).toBe("## Journal\n- 09:00 early, as another device left it\n- 14:05 mine\n");
+      expect(await vault.readTextFile(copy)).toBe("## Journal\n- 09:00 early, as it was typed here\n- 14:05 mine\n");
+      // Written to the note: answered with the undo of exactly that write.
+      expect(result.ok && result.undo?.before).toBe("## Journal\n- 09:00 early, as another device left it\n");
+    } finally { await close(); }
+  });
+
   it("gives up rather than overwrite a note that never holds still — in a window beside the main one, whose change kept losing", async () => {
     await vault.createDir("Journal");
     await vault.writeTextFile(PATH, "## Journal\n- 14:05 mine\n");
@@ -183,6 +218,81 @@ describe("appendJournalEntry", () => {
     const readOnly: JournalFiles = { ...filesOf(vault), writeTextFile: async () => { throw new Error("workspace_write_denied"); } };
     await expect(appendJournalEntry(readOnly, { date: DAY, text: "x", heading: "Journal", now: NOW })).rejects.toThrow("workspace_write_denied");
     expect(await vault.readTextFile(PATH)).toBe("## Journal\n");
+  });
+});
+
+describe("appendJournalEntryOnce — an entry offered again is written once, with its own minute (follow-up review 5)", () => {
+  it("writes nothing when its note already holds it, and writes a missing one with the minute it was captured at", async () => {
+    await vault.createDir("Journal");
+    await vault.writeTextFile(PATH, "# Sunday\n\n## Journal\n\n- 10:15 schon geschrieben\n");
+    const files = filesOf(vault);
+    // Captured at 10:15 and written before the run went; offered again the next morning and saved.
+    const again = await appendJournalEntryOnce(files, { date: DAY, now: new Date(2026, 8, 20, 10, 15), text: "schon geschrieben", heading: "Journal" });
+    expect(again.ok && again.entry.time).toBe("10:15");
+    expect(await vault.readTextFile(PATH)).toBe("# Sunday\n\n## Journal\n\n- 10:15 schon geschrieben\n");
+    // The same words at another minute are another entry; a task is not the same as a plain entry.
+    const missing = await appendJournalEntryOnce(files, { date: DAY, now: new Date(2026, 8, 20, 11, 40), text: "schon geschrieben", heading: "Journal", task: true });
+    expect(missing.ok).toBe(true);
+    expect(await vault.readTextFile(PATH)).toBe("# Sunday\n\n## Journal\n\n- 10:15 schon geschrieben\n- [ ] 11:40 schon geschrieben\n");
+  });
+});
+
+describe("the look for a standing entry and the write are one step in the gate (review of nachzug-5a, rule 3)", () => {
+  /**
+   * Files over the vault's chain whose gate lets another writer land first, right before it decides — after anything
+   * a writer could have looked at outside the gate. A check made before the gate misses that writer and writes again.
+   */
+  async function withWriterAtTheGate(other: (files: JournalFiles) => Promise<unknown>) {
+    const { chain, close } = await chainOver(vault);
+    const plain = filesOf(chain);
+    let landed = false;
+    const files: JournalFiles = {
+      ...plain,
+      updateTextFile: async (path, change) => {
+        if (!landed) {
+          landed = true;
+          await other(plain);
+        }
+        return chain.updateTextFile(path, change);
+      },
+    };
+    return { files, close };
+  }
+  const lines = async () => (await vault.readTextFile(PATH)).split("\n").filter((l) => l.startsWith("- "));
+
+  it("an entry offered again stays one line when the line's own write lands between the look and the write", async () => {
+    await vault.createDir("Journal");
+    await vault.writeTextFile(PATH, "## Journal\n");
+    const at = new Date(2026, 8, 20, 10, 15);
+    const { files, close } = await withWriterAtTheGate((plain) => appendJournalEntry(plain, { date: DAY, now: at, text: "zweimal?", heading: "Journal" }));
+    try {
+      const saved = await appendJournalEntryOnce(files, { date: DAY, now: at, text: "zweimal?", heading: "Journal" });
+      expect(saved.ok && saved.undo).toBeNull();
+      expect(await lines()).toEqual(["- 10:15 zweimal?"]);
+    } finally { await close(); }
+  });
+
+  it("a planned share retried stays one line when its first attempt lands between the look and the write (both shells)", async () => {
+    await vault.createDir("Journal");
+    await vault.writeTextFile(PATH, "## Journal\n");
+    const plan = { date: "2026-09-20", time: "09:30", heading: "Journal", text: "geteilt" };
+    const { files, close } = await withWriterAtTheGate((plain) => appendPlannedJournalEntry(plain, plan));
+    try {
+      expect(await appendPlannedJournalEntry(files, plan)).toBe(PATH);
+      expect(await lines()).toEqual(["- 09:30 geteilt"]);
+    } finally { await close(); }
+  });
+
+  it("writes nothing for a writer that no longer owns its entry, asked in the gate (rule 1)", async () => {
+    await vault.createDir("Journal");
+    await vault.writeTextFile(PATH, "## Journal\n");
+    let mine = true;
+    // The takeover lands after the writer set out, right before the gate decides.
+    const { files, close } = await withWriterAtTheGate(async () => { mine = false; });
+    try {
+      expect(await appendJournalEntry(files, { date: DAY, now: NOW, text: "übernommen", heading: "Journal", owns: () => mine })).toEqual({ ok: false, reason: "handed-over" });
+      expect(await lines()).toEqual([]);
+    } finally { await close(); }
   });
 });
 
