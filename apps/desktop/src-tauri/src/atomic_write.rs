@@ -91,7 +91,19 @@ pub(crate) fn validate_rel_path(rel: &str) -> Result<PathBuf, String> {
     if clean.as_os_str().is_empty() {
         return Err("empty path".into());
     }
+    if cfg!(windows) {
+        if let Some(segment) = stream_segment(rel) {
+            return Err(format!("invalid name: {segment:?} holds a colon, which Windows reads as a data stream of another file"));
+        }
+    }
     Ok(clean)
+}
+
+/// The first segment of `rel` with a colon. Windows refuses a colon in a name, but under the verbatim root `ab:c.md`
+/// is the data stream `c.md` of the file `ab`, and `a.md::$DATA` is `a.md` itself: a read, a write or a removal
+/// would reach another file than the name says. (A leading `a:` is a drive prefix, refused above as traversal.)
+pub(crate) fn stream_segment(rel: &str) -> Option<&str> {
+    rel.split(['/', '\\']).find(|segment| segment.contains(':'))
 }
 
 pub fn write_atomic_impl(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
