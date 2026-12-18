@@ -62,3 +62,8 @@
   --callout-gray: #9399B2;
   --callout-cyan: #94E2D5;
 }
+
+/* The AI conversation's user card (review ki-chat-1-turn-1, rule 3; review ki-chat-1-turn-2): the mockup's ink, the
+   accent container's pair (accent 75 % into the text), reads below 4.5:1 on this theme's light accent container, so
+   the user's words keep as much accent as still reads at 4.5:1 or more. Dark keeps the mockup's ink. */
+[data-theme-name="catppuccin"][data-theme="light"] .pv-ai-card--user { color: color-mix(in srgb, var(--accent-color) 60%, var(--text-main)); }

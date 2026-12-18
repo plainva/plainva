@@ -125,8 +125,8 @@ describe("a picture in the conversation", () => {
       pins: [],
     };
     const [first, , third] = transcriptOf(record);
-    expect(first).toEqual({ kind: "user", key: "u0", text: "Explain this image.", context: [], images: [picture] });
+    expect(first).toEqual({ kind: "user", key: "u0", text: "Explain this image.", context: [], images: [picture], at });
     // A message without a picture carries no empty list.
-    expect(third).toEqual({ kind: "user", key: "u2", text: "And the second column?", context: [] });
+    expect(third).toEqual({ kind: "user", key: "u2", text: "And the second column?", context: [], at });
   });
 });

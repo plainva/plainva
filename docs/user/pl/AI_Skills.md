@@ -1,6 +1,6 @@
 # Umiejętności (Beta)
 
-Stan na: 2026-11-17
+Stan na: 2026-12-15
 
 Umiejętność to zestaw instrukcji do pracy, która się powtarza: przygotowanie spotkania, porządkowanie zadań, przegląd tygodnia. Plainva ma czternaście wbudowanych, a własne można pisać samodzielnie. Umiejętności korzystają z otwartego formatu Agent Skills — folderu z plikiem `SKILL.md` — dlatego działają też w innych aplikacjach AI, które czytają ten format.
 
@@ -94,7 +94,7 @@ Każdy scenariusz to zwykłe uruchomienie swojej umiejętności: czyta vault jak
 
 ## Uczenie się z rozmowy
 
-Rozmowa może coś po sobie zostawić: fakt, który warto znać, regułę albo umiejętność, która nie poszła wystarczająco daleko. Poleceniem **Naucz się z tej rozmowy** — w menu rozmowy na liście i pod jej ostatnią odpowiedzią — możesz o to poprosić. Nic nie czyta Twoich rozmów w tle.
+Rozmowa może coś po sobie zostawić: fakt, który warto znać, regułę albo umiejętność, która nie poszła wystarczająco daleko. Poleceniem **Naucz się z tej rozmowy** — w menu rozmowy na liście i w **Więcej akcji** przy jej ostatniej odpowiedzi — możesz o to poprosić. Nic nie czyta Twoich rozmów w tle.
 
 Okno dialogowe najpierw mówi, co by się stało: rozmowa trafia jeszcze raz do modelu, który ją prowadził, i do żadnego innego — czyli Twój tekst i odpowiedzi, z nazwami użytych narzędzi. Nic z tego, co zwróciło narzędzie, nie jest dołączane, a notatki również nie. Jeśli w rozmowie uruchomiono własną umiejętność, jej instrukcje są dołączane, aby można było zaproponować lepszą wersję. Przycisk **Naucz się** uruchamia przegląd, a ten kosztuje jedno zapytanie.
 
