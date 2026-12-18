@@ -13,6 +13,9 @@ on:
   schedule:
     - cron: "41 4 * * *"
   workflow_dispatch:
+  # PROOF ONLY, never landed: run the file once from this branch before it is on main.
+  push:
+    branches: ["proof/npm-audit-daily"]
 
 permissions:
   contents: read
@@ -24,7 +27,7 @@ concurrency:
 jobs:
   audit:
     name: npm audit on main
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/proof/npm-audit-daily'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
