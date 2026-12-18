@@ -61,3 +61,69 @@ export async function checkedReadDirectory(rootId: string, relPath: string): Pro
   if (!Array.isArray(value)) throw new Error("The directory listing could not be confirmed");
   return value.map(checkEntry);
 }
+
+/**
+ * Every other access to vault content goes through the registered, canonical
+ * root too (`checked_fs.rs`), never through an absolute path built here:
+ * Windows reads a path that is not verbatim by its own rules, and a name that
+ * ends in a dot or a space then names its neighbour (`a.md.` → `a.md`). The
+ * guard `vaultFilesystemGuard.test.ts` holds that no other file of the app
+ * reaches the vault through the fs plugin.
+ */
+export async function checkedReadBinaryFile(rootId: string, relPath: string): Promise<Uint8Array> {
+  const value = await invoke<unknown>("checked_read_binary_file", { rootId, relPath });
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (value instanceof Uint8Array) return value;
+  if (Array.isArray(value)) return Uint8Array.from(value as number[]);
+  throw new Error("The binary file read could not be confirmed");
+}
+
+export interface CheckedStat {
+  isFile: boolean;
+  isDirectory: boolean;
+  isSymlink: boolean;
+  size: number;
+  /** Milliseconds, or null where the file system names none. */
+  mtime: number | null;
+  birthtime: number | null;
+  /** Unix only (the walk's identity guard); null on Windows. */
+  dev: number | null;
+  ino: number | null;
+}
+
+const isSafeOrNull = (value: unknown) => value === null || value === undefined || Number.isSafeInteger(value);
+
+/** `relPath` "" is the vault folder itself. */
+export async function checkedStat(rootId: string, relPath: string): Promise<CheckedStat> {
+  const value = await invoke<unknown>("checked_stat", { rootId, relPath });
+  const s = value as Partial<CheckedStat> | null;
+  if (!s || typeof s.isFile !== "boolean" || typeof s.isDirectory !== "boolean" || typeof s.isSymlink !== "boolean"
+    || !Number.isSafeInteger(s.size) || !isSafeOrNull(s.mtime) || !isSafeOrNull(s.birthtime)
+    || (s.dev != null && typeof s.dev !== "number") || (s.ino != null && typeof s.ino !== "number")) {
+    throw new Error("The file information could not be confirmed");
+  }
+  return { isFile: s.isFile, isDirectory: s.isDirectory, isSymlink: s.isSymlink, size: s.size!, mtime: s.mtime ?? null, birthtime: s.birthtime ?? null, dev: s.dev ?? null, ino: s.ino ?? null };
+}
+
+export async function checkedRename(rootId: string, fromRelPath: string, toRelPath: string): Promise<void> {
+  await invoke("checked_rename", { rootId, fromRelPath, toRelPath });
+}
+
+/** Makes the folder and every missing parent, like `mkdir(…, { recursive: true })`. */
+export async function checkedMkdir(rootId: string, relPath: string): Promise<void> {
+  await invoke("checked_mkdir", { rootId, relPath });
+}
+
+/** As the fs plugin's `remove`: a folder that holds something goes only with `recursive`. */
+export async function checkedRemove(rootId: string, relPath: string, recursive: boolean): Promise<void> {
+  await invoke("checked_remove", { rootId, relPath, recursive });
+}
+
+/**
+ * The system's trash for an item of the vault. Rejects, with nothing moved,
+ * where the trash cannot take the item safely (Windows: a name that ends in a
+ * dot or a space) or is not there (a network share).
+ */
+export async function checkedMoveToTrash(rootId: string, relPath: string): Promise<void> {
+  await invoke("checked_move_to_trash", { rootId, relPath });
+}

@@ -14,14 +14,16 @@ import { installDeletionNetQuestion } from "../services/deletionNetInstall";
  * "Cancel" the safe answer, and only "Delete anyway" deletes.
  */
 
-const native = vi.hoisted(() => ({ trash: vi.fn(), exists: vi.fn() }));
-const fs = vi.hoisted(() => ({ remove: vi.fn(), exists: vi.fn(), readFile: vi.fn(), stat: vi.fn(), rename: vi.fn(), mkdir: vi.fn() }));
+const native = vi.hoisted(() => ({ trash: vi.fn(), remove: vi.fn(), exists: vi.fn() }));
+// The vault folder itself only; every item inside it goes through the canonical root (checked_fs.rs).
+const fs = vi.hoisted(() => ({ exists: vi.fn(), stat: vi.fn(), mkdir: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {},
   invoke: async (command: string, args: unknown) => {
     if (command === "register_write_root") return "root";
     if (command === "checked_path_exists") return native.exists(args);
-    if (command === "move_to_trash") return native.trash(args);
+    if (command === "checked_move_to_trash") return native.trash(args);
+    if (command === "checked_remove") return native.remove(args);
     throw new Error(`Unexpected filesystem command ${command}`);
   },
 }));
@@ -35,7 +37,7 @@ describe("the desktop's trash, asked first", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     native.exists.mockResolvedValue(true);
-    fs.remove.mockResolvedValue(undefined);
+    native.remove.mockResolvedValue(undefined);
     warned = vi.spyOn(toast, "warning").mockImplementation(() => 0);
   });
   afterEach(() => warned.mockRestore());
@@ -45,7 +47,10 @@ describe("the desktop's trash, asked first", () => {
     native.trash.mockResolvedValue(undefined);
     await expect(vault.moveToTrash("Notes/a.md")).resolves.toBe(true);
     expect(native.trash).toHaveBeenCalledTimes(1);
-    expect(fs.remove).not.toHaveBeenCalled();
+    // The registered root and the vault path, never an absolute path the web view built (a name ending in a dot
+    // or a space named its neighbour on Windows).
+    expect(native.trash).toHaveBeenCalledWith({ rootId: "root", relPath: "Notes/a.md" });
+    expect(native.remove).not.toHaveBeenCalled();
     expect(warned).not.toHaveBeenCalled();
   });
 
@@ -53,12 +58,12 @@ describe("the desktop's trash, asked first", () => {
     const vault = new TauriVaultAdapter("/vault");
     native.trash.mockRejectedValue(new Error("the network share has no recycle bin"));
     await expect(vault.moveToTrash("Share/a.md")).resolves.toBe(false);
-    expect(fs.remove).not.toHaveBeenCalled();
+    expect(native.remove).not.toHaveBeenCalled();
 
     await vault.deleteItem("Share/a.md");
 
     expect(native.trash).toHaveBeenCalledTimes(1);
-    expect(fs.remove).toHaveBeenCalledTimes(1);
+    expect(native.remove).toHaveBeenCalledTimes(1);
     expect(warned).toHaveBeenCalledWith(i18n.t("dialogs.trashUnavailableMsg", { name: "a.md" }));
   });
 
