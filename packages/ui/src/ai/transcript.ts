@@ -89,12 +89,14 @@ export interface TranscriptOptions {
    */
   underWay?: number;
   /**
-   * The run under way reads one note at a time (`LiveRun.oneAtATime`): a read of several notes that has not answered
-   * yet is named the read of one note it will be (review ki-gespraech-p1-nachzug-3, F5). Only a step still open: one
-   * that answered says it itself (`firstOnly`), and one the run never let run read nothing and keeps the name the model
-   * called it by — that is what it was.
+   * The user turn of a run under way that reads one note at a time (`LiveRun.oneAtATime`): a read of several notes of
+   * that run that has not answered yet is named the read of one note it will be (review ki-gespraech-p1-nachzug-3, F5).
+   * Only a step of that run — one after its turn —, and only while it is open (review nachzug-3, P3). Once it answered,
+   * its answer names it, as the stored conversation does: `read_note` where it read the first note (`firstOnly`), and
+   * where it failed before reading anything (its arguments did not hold) the name the model called it by, so such a
+   * step goes back to `read_notes` as it answers (P2). One the run never let run read nothing and keeps that name too.
    */
-  oneAtATime?: boolean;
+  oneAtATime?: number;
 }
 
 export function transcriptOf(record: ConversationRecord, options: TranscriptOptions = {}): TranscriptItem[] {
@@ -133,6 +135,8 @@ export function transcriptOf(record: ConversationRecord, options: TranscriptOpti
   const callOf = new Map<string, { name: string; args: unknown }>();
   // The group each step stands in: a call that never ran leaves it.
   const groupOf = new Map<string, Extract<TranscriptItem, { kind: "steps" }>>();
+  // The turn each step was called in: a step of the run under way stands after its user turn.
+  const turnOf = new Map<string, number>();
   turns.forEach((turn, index) => {
     if (turn.role === "user") {
       const texts = turn.parts.filter((p) => p.type === "text");
@@ -184,6 +188,7 @@ export function transcriptOf(record: ConversationRecord, options: TranscriptOpti
         steps.steps.push(step);
         stepIndex.set(part.id, step);
         groupOf.set(part.id, steps);
+        turnOf.set(part.id, index);
       }
     }
     const ended = runAfter.get(index) ?? [];
@@ -192,7 +197,8 @@ export function transcriptOf(record: ConversationRecord, options: TranscriptOpti
       items.push({ kind: "run", key: n === 0 ? `r${index}` : `r${index}-${n}`, run });
     });
   });
-  if (options.oneAtATime) for (const step of stepIndex.values()) if (step.state === "open" && step.name === "read_notes") step.name = "read_note";
+  const reading = options.oneAtATime;
+  if (reading !== undefined) for (const [id, step] of stepIndex) if (step.state === "open" && step.name === "read_notes" && (turnOf.get(id) ?? -1) > reading) step.name = "read_note";
   // A group of steps none of which ran says nothing.
   return items.filter((item) => item.kind !== "steps" || item.steps.length > 0);
 }

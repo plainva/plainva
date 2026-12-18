@@ -391,10 +391,10 @@ describe("a read of several notes in a run that reads one note at a time (review
         ],
       },
     }) as never;
-  const names = (rec: never, oneAtATime?: boolean) => transcriptOf(rec, oneAtATime ? { oneAtATime } : {}).flatMap((item) => (item.kind === "steps" ? item.steps.map((step) => `${step.id}:${step.name}:${step.state}`) : []));
+  const names = (rec: never, oneAtATime?: number) => transcriptOf(rec, oneAtATime === undefined ? {} : { oneAtATime }).flatMap((item) => (item.kind === "steps" ? item.steps.map((step) => `${step.id}:${step.name}:${step.state}`) : []));
 
   it("is named the read of one note while it has not answered", () => {
-    expect(names(conversation([]), true)).toEqual(["a:read_note:open", "b:read_note:open"]);
+    expect(names(conversation([]), 0)).toEqual(["a:read_note:open", "b:read_note:open"]);
     expect(names(conversation([]))).toEqual(["a:read_notes:open", "b:read_notes:open"]);
   });
 
@@ -403,7 +403,32 @@ describe("a read of several notes in a run that reads one note at a time (review
       { type: "tool_result", callId: "a", name: "read_notes", content: "A", sources: ["A.md"], firstOnly: true },
       { type: "tool_result", callId: "b", name: "read_notes", content: "Not run: the user stopped the run.", isError: true },
     ];
-    expect(names(conversation(results), true)).toEqual(["a:read_note:done", "b:read_notes:failed"]);
+    expect(names(conversation(results), 0)).toEqual(["a:read_note:done", "b:read_notes:failed"]);
+  });
+
+  it("goes back to the name it was called by when it answers without reading: as the stored conversation names it (P2)", () => {
+    // Arguments that do not hold: the call fails before it reads a note, and its answer carries no `firstOnly`.
+    const failed = [{ type: "tool_result", callId: "a", name: "read_notes", content: "Invalid arguments: paths", isError: true }];
+    expect(names(conversation([]), 0)[0]).toBe("a:read_note:open");
+    expect(names(conversation(failed), 0)[0]).toBe("a:read_notes:failed");
+    expect(names(conversation(failed))[0]).toBe("a:read_notes:failed");
+  });
+
+  it("is only a step of the run under way: an open read of an earlier run keeps its name (P3)", () => {
+    const earlier = {
+      id: "c1",
+      runs: [],
+      conversation: {
+        turns: [
+          { role: "user", parts: [{ type: "text", text: "Q" }] },
+          { role: "assistant", parts: [{ type: "tool_call", id: "old", name: "read_notes", args: { paths: ["A.md"] } }] },
+          { role: "user", parts: [{ type: "text", text: "Q2" }] },
+          { role: "assistant", parts: [{ type: "tool_call", id: "new", name: "read_notes", args: { paths: ["B.md"] } }] },
+        ],
+      },
+    } as never;
+    expect(names(earlier, 2)).toEqual(["old:read_notes:open", "new:read_note:open"]);
+    expect(names(earlier, 0)).toEqual(["old:read_note:open", "new:read_note:open"]);
   });
 });
 

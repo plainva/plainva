@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { turnMayGoAgain } from "@plainva/ui/ai";
+import { answeringOf, turnMayGoAgain } from "@plainva/ui/ai";
 import { mcpSession, turn } from "./mcpSessionHarness";
 import { memorySession, memoryVault } from "./memorySessionHarness";
 
@@ -113,5 +113,45 @@ describe("a run that reads one note at a time (review ki-gespraech-p1-nachzug-3,
     chat.stop();
     expect(chat.marks().length).toBeGreaterThan(0);
     expect(new Set(chat.marks())).toEqual(new Set([false]));
+  });
+});
+
+describe("what a run answers at (review ki-gespraech-p1-nachzug-3, M1)", () => {
+  const NOTES = { "Projects/Offer.md": "# Offer\n\nFor Northwind, 1,800 euros a day.\n" };
+  const windowed = { providerId: "anthropic", model: "m-1", contextTokens: 65_536 } as { providerId: string; model: string };
+
+  it("is the same for \"Send again\" of a turn as for its first send: at its limit and at a stated window", async () => {
+    expect.hasAssertions();
+    const { s } = await memorySession([[{ type: "failed", code: "network", message: "offline" }], turn({ text: "1,800 euros a day." })], memoryVault(NOTES), windowed);
+    // What each run of the conversation is made with, as the session hands it on.
+    const inner = s as unknown as { execute: (input: { answerAtLimit?: boolean; answerAtWindow?: boolean; retry?: unknown }) => Promise<unknown> };
+    const execute = inner.execute.bind(s);
+    const made: { again: boolean; limit: boolean; window: boolean }[] = [];
+    inner.execute = (input) => {
+      made.push({ again: Boolean(input.retry), limit: input.answerAtLimit === true, window: input.answerAtWindow === true });
+      return execute(input);
+    };
+    expect((await s.send("What does the offer cost?"))?.kind).toBe("failed");
+    expect(s.retryable()).not.toBeNull();
+    expect(await s.retryLast()).toEqual(expect.objectContaining({ kind: "answered" }));
+    expect(made).toEqual([
+      { again: false, limit: true, window: true },
+      { again: true, limit: true, window: true },
+    ]);
+  });
+
+  it("is nothing for a door, a thread reply, a routine or a regression run", () => {
+    expect(answeringOf({ door: false, detached: false, routine: false })).toEqual({ answerAtLimit: true, answerAtWindow: true });
+    expect(answeringOf({ door: true, detached: false, routine: false })).toEqual({});
+    expect(answeringOf({ door: false, detached: true, routine: false })).toEqual({});
+    expect(answeringOf({ door: false, detached: false, routine: true })).toEqual({});
+  });
+
+  it("is given to every run of a conversation from one place", () => {
+    // Both runs a conversation makes — a new turn and a turn sent again — take what they answer at from `answeringOf`.
+    const run = body("private async runMessage(");
+    expect(run.match(/this\.execute\(/g)).toHaveLength(2);
+    expect(run.match(/\.\.\.answering,/g)).toHaveLength(2);
+    expect(run).not.toMatch(/answerAtLimit|answerAtWindow: true/);
   });
 });
