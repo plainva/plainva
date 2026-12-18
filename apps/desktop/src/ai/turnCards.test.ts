@@ -346,3 +346,64 @@ describe("answers before any message of the user's (review ki-gespraech-p1-nachz
     expect(second.map((card) => card.key)).toEqual(["c", "c-1"]);
   });
 });
+
+describe("a turn sent again while its run is under way (review ki-gespraech-p1-nachzug-3, F1)", () => {
+  type T = { role: "user" | "assistant"; text?: string; call?: string };
+  const record = (turns: T[], runs: RunMeta[]) =>
+    ({
+      id: "c1",
+      runs,
+      conversation: {
+        turns: turns.map((t) => (t.call ? { role: t.role, parts: [{ type: "tool_call", id: t.call, name: "read_note", args: { path: "A.md" } }] } : { role: t.role, parts: [{ type: "text", text: t.text ?? "" }] })),
+      },
+    }) as never;
+  const view = (rec: never, underWay?: number) =>
+    turnCards(transcriptOf(rec, underWay === undefined ? {} : { underWay })).map((card) =>
+      card.kind === "user" ? card.key : `${card.key}:${card.steps.map((s) => s.id).join(",")}:${card.answers.map((a) => a.text).join("")}:${card.run?.stop ?? "-"}`,
+    );
+  const asked: T = { role: "user", text: "Where?" };
+
+  it("puts what the run under way wrote under its own card, never under the failed run's", () => {
+    const writing = record([asked, { role: "assistant", call: "c1" }], [run(0, { stop: "failed" })]);
+    expect(view(writing, 0)).toEqual(["u0", "cu0:::failed", "cu0-1:c1::-"]);
+    // Without the run under way it reads as before: a record never stored this way.
+    expect(view(writing)).toEqual(["u0", "cu0:c1::failed"]);
+  });
+
+  it("changes nothing for a run under way that answers a new message, or a turn of another", () => {
+    const answered = [asked, { role: "assistant" as const, text: "Here." }];
+    const next = record([...answered, { role: "user", text: "And?" }, { role: "assistant", text: "So." }], [run(0)]);
+    expect(view(next, 2)).toEqual(view(next));
+    expect(view(next, 2)).toEqual(["u0", "cu0::Here.:answered", "u2", "cu2::So.:-"]);
+  });
+});
+
+describe("a read of several notes in a run that reads one note at a time (review ki-gespraech-p1-nachzug-3, F5)", () => {
+  const conversation = (results: unknown[]) =>
+    ({
+      id: "c1",
+      runs: [],
+      conversation: {
+        turns: [
+          { role: "user", parts: [{ type: "text", text: "Q" }] },
+          { role: "assistant", parts: [{ type: "tool_call", id: "a", name: "read_notes", args: { paths: ["A.md", "B.md"] } }, { type: "tool_call", id: "b", name: "read_notes", args: { paths: ["C.md"] } }] },
+          ...(results.length ? [{ role: "user", parts: results }] : []),
+        ],
+      },
+    }) as never;
+  const names = (rec: never, oneAtATime?: boolean) => transcriptOf(rec, oneAtATime ? { oneAtATime } : {}).flatMap((item) => (item.kind === "steps" ? item.steps.map((step) => `${step.id}:${step.name}:${step.state}`) : []));
+
+  it("is named the read of one note while it has not answered", () => {
+    expect(names(conversation([]), true)).toEqual(["a:read_note:open", "b:read_note:open"]);
+    expect(names(conversation([]))).toEqual(["a:read_notes:open", "b:read_notes:open"]);
+  });
+
+  it("keeps the name its answer gives it, and a call the run never let run keeps the name it was called by", () => {
+    const results = [
+      { type: "tool_result", callId: "a", name: "read_notes", content: "A", sources: ["A.md"], firstOnly: true },
+      { type: "tool_result", callId: "b", name: "read_notes", content: "Not run: the user stopped the run.", isError: true },
+    ];
+    expect(names(conversation(results), true)).toEqual(["a:read_note:done", "b:read_notes:failed"]);
+  });
+});
+

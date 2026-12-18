@@ -473,12 +473,16 @@ describe("the card of a turn sent again (review ki-gespraech-p1-nachzug-2, N1 an
     line.focus();
     expect(document.activeElement).toBe(line);
 
-    // Its first step lands: the steps stand in the card ahead, never in the failed run's.
+    // Its first step lands: the steps stand in the card ahead, never in the failed run's — while the run is under way
+    // too (review ki-gespraech-p1-nachzug-3, F1): one answer card, the failed run's empty one not drawn.
     await act(async () => releaseFirst());
     await settle();
     expect(s.getState().live).not.toBeNull();
+    expect(s.getState().active!.conversation.turns.length).toBeGreaterThan(1);
     expect(line.isConnected).toBe(true);
     expect(document.activeElement).toBe(line);
+    expect(document.body.querySelectorAll('[data-testid="ai-answer-card"]')).toHaveLength(1);
+    expect(line.closest('[data-testid="ai-answer-card"]')).toBe(document.body.querySelector('[data-testid="ai-answer-card"]'));
 
     await act(async () => {
       releaseSecond();

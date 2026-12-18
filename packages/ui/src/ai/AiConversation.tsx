@@ -399,7 +399,12 @@ export function AiConversation(props: AiConversationProps) {
   const [noticeDetailsFor, setNoticeDetailsFor] = useState<unknown>(null);
 
   const active = state?.active ?? null;
-  const items = useMemo(() => (active ? transcriptOf(active) : []), [active]);
+  // The turn a run under way answers, until its record is stored: a turn sent again (B7) keeps its failed run's card
+  // empty, and what the new run writes stands under the new run's card from its first step (review
+  // ki-gespraech-p1-nachzug-3, F1).
+  const underWay = state?.live && !state.live.stored && state.live.conversationId === active?.id ? (state.live.userTurn ?? null) : null;
+  const oneAtATime = Boolean(state?.live?.oneAtATime && state.live.conversationId === active?.id);
+  const items = useMemo(() => (active ? transcriptOf(active, { ...(underWay === null ? {} : { underWay }), ...(oneAtATime ? { oneAtATime } : {}) }) : []), [active, underWay, oneAtATime]);
   // The transcript as cards: each message of the user's, each run's answer (plan KI-Gespräch, package 1).
   // Each card that says the same as at the last drawing stays the object it was, and is not drawn again (H1).
   const freshCards = useMemo(() => turnCards(items), [items]);
@@ -413,7 +418,7 @@ export function AiConversation(props: AiConversationProps) {
   // Not once the run's own record is stored: its card is closed then, and a second, empty card would stand for a moment
   // until the run lets go of the screen (review ki-gespraech-p1-nachzug-2, N4).
   const liveRun = state?.live ?? null;
-  const stored = liveRun?.runsBefore !== undefined && active?.id === liveRun.conversationId && active.runs.length > liveRun.runsBefore;
+  const stored = liveRun?.stored === true;
   const ahead = liveRun !== null && !stored && (lastCard === null || lastCard.kind === "user" || lastCard.run !== null);
   const aheadKey = ahead ? nextAnswerKey(cards) : null;
   // Today on the calendar, from the one store every view shares (one timer, re-checked when the window comes back): a
@@ -431,6 +436,19 @@ export function AiConversation(props: AiConversationProps) {
   // What is open belongs to its conversation: every conversation's first answer is "cu0", so a card's key alone would
   // carry an open steps line into the next conversation opened (review ki-gespraech-p1-nachzug-2, N3).
   const openKey = (key: string) => `${active?.id ?? ""}\u0000${key}`;
+  // What was open in a conversation that is gone — deleted, or of another vault — goes with it (review
+  // ki-gespraech-p1-nachzug-3, F4): the open conversation and those in the list keep theirs.
+  const summaries = state?.summaries;
+  const activeId = active?.id;
+  useEffect(() => {
+    const kept = new Set([...(summaries ?? []).map((summary) => summary.id), activeId ?? ""]);
+    const prune = (open: ReadonlySet<string>) => {
+      const left = [...open].filter((key) => kept.has(key.slice(0, key.indexOf("\u0000"))));
+      return left.length === open.size ? open : new Set(left);
+    };
+    setOpenSteps(prune);
+    setOpenSources(prune);
+  }, [summaries, activeId]);
   // The addresses that stood in front of the model: a link to any other one, the model composed itself (plan P4).
   const knownNow = useMemo(() => (active ? knownAddresses(active.conversation) : null), [active]);
   // Kept while it says the same: a card that shows a link is drawn again only when what counts as known changed (H1).

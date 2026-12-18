@@ -36,13 +36,9 @@
  * start on the note is one part the budget cannot cut (`NoteBlocks.readTo`).
  * Every loop of the stage is bounded by its note (`STAGE_WORK`).
  */
-import { parse, preprocess } from "micromark";
-import remarkFrontmatter from "remark-frontmatter";
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified, type PluggableList } from "unified";
+import { preprocess } from "micromark";
+import { parserFor } from "./blockStageParsers.js";
 import { frontmatterSpan, opensUnclosedProperties } from "./frontmatter-block.js";
-import { remarkWikiLinks } from "./wikiLinkSyntax.js";
 
 /** What a parse reads, as far as its blocks go: tables (GFM) and a properties block. */
 export interface BlockReading {
@@ -353,49 +349,10 @@ const CUT_MARGIN = 5;
  */
 const STAGE_WORK = 64;
 
-
-const extensionsOf = new Map<string, unknown[]>();
-
-/** The micromark extensions of the parse `reading` stands for, and of a window behind the note's start (no properties block). */
-function extensions(reading: BlockReading, first: boolean): unknown[] {
-  const properties = reading.properties && first;
-  const key = `${reading.tables} ${properties}`;
-  let found = extensionsOf.get(key);
-  if (!found) {
-    const plugins: PluggableList = [];
-    if (reading.tables) plugins.push(remarkGfm);
-    if (properties) plugins.push([remarkFrontmatter, ["yaml"]]);
-    if (reading.tables || reading.properties) plugins.push(remarkWikiLinks);
-    const processor = unified().use(remarkParse).use(plugins);
-    processor.freeze();
-    found = ((processor.data() as { micromarkExtensions?: unknown[] }).micromarkExtensions ?? []).slice();
-    extensionsOf.set(key, found);
-  }
-  return found;
-}
-
 interface WindowRead {
   tokens: Token[];
   /** The lines of the window the parser read as lazy, by their number in the window (1-based). */
   lazy: Record<number, boolean>;
-}
-
-/**
- * A parser for `reading`, made once: micromark combines its constructs anew for every parser, and the stage reads
- * many windows. What a parse keeps of its document — the definitions it saw, the lazy lines —
- * is set back before each document; nothing else of it holds state.
- */
-const parsers = new Map<string, ReturnType<typeof parse>>();
-function parserFor(reading: BlockReading, first: boolean): ReturnType<typeof parse> {
-  const key = `${reading.tables} ${reading.properties && first}`;
-  let parser = parsers.get(key);
-  if (!parser) {
-    parser = parse({ extensions: extensions(reading, first) as never });
-    parsers.set(key, parser);
-  }
-  parser.defined = [];
-  parser.lazy = {};
-  return parser;
 }
 
 /** The block stage over `slice`, its places moved by `base`: every container, leaf and quote marker, and the lazy lines. */
@@ -408,6 +365,10 @@ function readWindow(slice: string, base: number, reading: BlockReading, first: b
   const pre = preprocess();
   pre("", undefined, false);
   const events = parser.document().write(pre(slice, undefined, true));
+  // The labels the window defined are let go at once: the parser lives as long as the module, nothing read after
+  // the window asks for them, and GFM searches its footnote labels at every definition (`blockStageParsers.ts`).
+  parser.defined = [];
+  parser.gfmFootnotes = [];
   // The flow tokenizers the document drove: each run of flow holds its leaves.
   const flows = new Set<{ events: typeof events }>();
   for (const [, token] of events) if (token.type === "chunkFlow" && token._tokenizer) flows.add(token._tokenizer as never);
