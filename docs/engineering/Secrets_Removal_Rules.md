@@ -406,14 +406,19 @@ that repaired types afterwards", search seeds 603901 and 600816):
   tombstone's revision and climbed over a password typed under the new name
   meanwhile. A tombstone this device wrote ("Remove account") still counts.
 - A slot listed again under a name it left with a repair without a carry
-  (another account of that user holds the name it came from, or the account
-  was added there anew) gets the same floor (`relistRepairedNames`). An
-  account connected anew there (its slot noted under no name yet) also loses
-  the mark of having received under that name: on `main` the record there is
-  this device's own tombstone of the absence, so a password typed into it is
-  typed here, not over one received (twelfth round, search seeds 109582 and
-  503018; fixed block "an account connected anew under a name another account
-  left with a repair" in `secretsRemovalCases.test.ts`).
+  (another account of that user holds the name it came from) gets the
+  revision of that tombstone as its floor (`relistRepairedNames`). An account
+  connected anew there (its slot noted under no name yet) gets no floor from
+  it (twelfth round, own tombstone on `main`, search seeds 109485 and
+  606795): no other device saw that tombstone, so a password typed there
+  later on a device that received the old one went out above only what that
+  device knew, and gave way to the one typed into the new account, where on
+  `main` it stays. Such an account also loses the mark of having received
+  under that name: on `main` the record there is this device's own tombstone
+  of the absence, so a password typed into it is typed here, not over one
+  received (twelfth round, search seeds 109582 and 503018; fixed block "an
+  account connected anew under a name another account left with a repair" in
+  `secretsRemovalCases.test.ts`).
 - Onto the name of an account with a removal open (removed here, or taken
   away by the profile, in the same gap), the floor is what this device knew
   under that name only — the record there and its revisions seen — as `main`

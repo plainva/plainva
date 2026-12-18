@@ -2708,6 +2708,39 @@ describe("the revision a repair counts and the devices that never saw it (twelft
       expect(noWorseThanMain(here, onMain, "NEW"), `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
       expect(here[3], `the document: here ${here.join("/")}, main ${onMain.join("/")}`).toContain("val(NEW)");
     });
+    it(`${kind ?? "calendar"}, search seed 109485: an account connected anew at a name the device left with a repair takes no floor from the tombstone only counted there; NEW typed later on a device that received the old password stays, as on main`, async () => {
+      const run = async (onMain: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const X: Row = { id: "x", user: "dora@example.test", kind, at: "a" };
+        const XN: Row = { id: "xn", user: "dora@example.test", kind, at: "a" };
+        const d0 = device("D0", k("new"), [K(kind)], 0, "on");
+        const d1 = device("D1", k("new"), [X, K(kind)], 0, "on");
+        const d3 = device("D3", k("new"), [X, K(kind)], 0, "on");
+        const fleet = [d0, d1, d3];
+        typeInto(d3, "x", "P1"); typeInto(d3, "k", "K");
+        await rr(fleet, 3);
+        // D1 and D3 repair X to b; D0 connects the user at a, where the password that left still lies here.
+        repairAll([d1, d3], "x", "b");
+        await rr([d1, d3], 2);
+        d0.rows.push({ ...XN });
+        await rr([d0], 1);
+        // D3 removes X and connects the user anew at a, typing; D0 types there after it, before its next round.
+        await removeOnPurpose(d3, "x");
+        d3.rows.push({ ...XN });
+        typeInto(d3, "xn", "NEW3");
+        await rr([d3], 1);
+        typeInto(d0, "xn", "NEW");
+        await rr([d0], 1);
+        await rr(fleet, 6);
+        return [slotOf(d0, "xn"), slotOf(d3, "xn"), docAt(XN, "a")];
+      };
+      const onMain = await run(true);
+      const here = await run(false);
+      expect(onMain[0], `on main D0 keeps NEW (main ${onMain.join("/")})`).toBe("NEW");
+      // Without the rule D3's password went out above the counted tombstone (r3), over NEW (r2).
+      expect(noWorseThanMain(here, onMain, "NEW"), `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
+    });
   }
 });
 

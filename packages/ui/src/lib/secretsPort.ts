@@ -1144,13 +1144,21 @@ async function relistRepairedNames(meta: SecretsPortMeta, candidates: readonly L
     const record = meta.entries[id];
     const unchanged = !!record && !record.tombstone && !!candidate.secret && record.hash === (await pairMark(mark, candidate.binding, candidate.secret));
     const floor = unchanged ? rev + 1 : rev;
-    if (floor > (meta.floors?.[id] ?? 0)) meta.floors = { ...(meta.floors ?? {}), [id]: floor };
+    // An account connected anew under the name (no name noted for its slot
+    // yet) gets no floor from that tombstone (twelfth round, own tombstone on
+    // `main`, search seeds 109485 and 606795): it was only counted here, no
+    // other device saw it, and a password typed there later on a device that
+    // received the old one went out above only what that device knew. It
+    // gave way to the one typed into the new account, where on `main`, whose
+    // devices all saw the tombstone, it stays.
+    const connectedAnew = meta.slotNames?.[candidate.slot] === undefined;
+    if (!connectedAnew && floor > (meta.floors?.[id] ?? 0)) meta.floors = { ...(meta.floors ?? {}), [id]: floor };
     // An account connected anew under the name (no name noted for its slot yet): on `main` the
     // record there is this device's own tombstone of the absence, so a password typed into it
     // is typed here, not over one received; the mark of the password that left goes (twelfth
     // round, search seeds 109582 and 503018: typed into an account connected anew, it followed
     // an older password sent again).
-    if (meta.slotNames?.[candidate.slot] === undefined && meta.imported[id]) {
+    if (connectedAnew && meta.imported[id]) {
       delete meta.imported[id];
       if (meta.carriedReceived?.[id] !== undefined) delete meta.carriedReceived[id];
     }
