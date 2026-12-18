@@ -36,7 +36,7 @@ import { keepUnchangedAccounts, listMailAccounts, mailAccountKind, onMailAccount
 import { loadDefaultMailAccount } from "../../services/mail/defaultMailAccount";
 import { accountRowState, deviceSignInState, type DeviceSignInState } from "../../services/deviceSignIn";
 import { cacheEnvelopes, cachedEnvelopes, cacheMessage, cachedMessage, forgetCachedMessages, listEnvelopes, listMailboxesFor, fetchMessage, fetchRawMessage, setMessageSeen, setMessageFlagged, listFlaggedEnvelopes, moveMessage, setMessageJunk, createMailbox, searchEnvelopes, type MailEnvelope, type MailMessage, type MailboxInfo } from "@plainva/ui/mail";
-import { buildMailFrameDoc, applyFrameFit, mailBodyView, useMailCanvas } from "@plainva/ui/mail";
+import { buildMailFrameDoc, applyFrameFit, mailBodyView, senderOrUnknown, useMailCanvas } from "@plainva/ui/mail";
 import { formatClockTime, formatDateAndTime } from "@plainva/ui";
 import { attachMailLinks, LinkTargetText, MailPlainText, mailtoDraft, messageJunkState, remoteImagesDecision } from "@plainva/ui/mail";
 import { addEmlToMailNote, captureMailAsNote, loadMailAccountAliases, mailCaptureNotice, mailDayKey, writeReplyNote } from "@plainva/ui/mail";
@@ -2484,7 +2484,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                     <span className="pv-mail-unread" />
                     <span className="pv-mail-ebody">
                       <span className="pv-mail-erow">
-                        <span className="pv-mail-from">{fromName(latest.from)}</span>
+                        <span className="pv-mail-from">{senderOrUnknown(fromName(latest.from), t("mail.unknownSender"))}</span>
                         {row.flagged && <Star size={ICON.meta} fill="currentColor" aria-label={t("mail.flagged", { defaultValue: "Markiert" })} />}
                         <span className="pv-mail-when">{envTime(latest.dateTs)}</span>
                       </span>
@@ -2566,7 +2566,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                         <span className="pv-mail-unread" />
                         <span className="pv-mail-ebody">
                           <span className="pv-mail-erow">
-                            <span className="pv-mail-from">{fromName(m.from)}</span>
+                            <span className="pv-mail-from">{senderOrUnknown(fromName(m.from), t("mail.unknownSender"))}</span>
                             {/* Where this message lives — only worth saying when
                                 it is not the folder on screen. */}
                             {m.mailbox && m.mailbox !== mailbox && (
@@ -2609,7 +2609,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                   <span className="pv-mail-unread" />
                   <span className="pv-mail-ebody">
                     <span className="pv-mail-erow">
-                      <span className="pv-mail-from">{fromName(e.from)}</span>
+                      <span className="pv-mail-from">{senderOrUnknown(fromName(e.from), t("mail.unknownSender"))}</span>
                       {e.flagged && <Star size={ICON.meta} fill="currentColor" aria-label={t("mail.flagged", { defaultValue: "Markiert" })} />}
                       <span className="pv-mail-when">{envTime(e.dateTs)}</span>
                     </span>
@@ -2661,7 +2661,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                   {avatarInitial(fromName(message.from))}
                 </span>
                 <div className="pv-mail-who">
-                  <div className="pv-mail-who-name">{fromName(message.from)}</div>
+                  <div className="pv-mail-who-name">{senderOrUnknown(fromName(message.from), t("mail.unknownSender"))}</div>
                   <div className="pv-mail-who-addr">
                     {fromAddr(message.from)}
                     {/* Every recipient, as the phone shows them and the assistant reads them (B7, review B7-14, rule 5): not the first address alone. The reader scrolls where they are many (mail.css). */}

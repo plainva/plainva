@@ -45,7 +45,7 @@ vi.mock("../../../../packages/ui/src/mail/mailAccounts", async (original) => ({
 const { fetchMessage, listEnvelopes, listFlaggedEnvelopes, searchEnvelopes, setMailPlatform, cachedEnvelopes, cachedMessage, EngineBudgetError } = await import("@plainva/ui/mail");
 const { mailHandle, mailToolOutcome } = await import("@plainva/ui/ai");
 const { CHECK_FAILED_BODY, TOO_LONG_TO_CHECK_BODY } = await import("../../../../packages/ui/src/ai/quarantineText");
-const { LIST_CHECK_FAILED, LIST_TOO_LONG_TO_CHECK } = await import("../../../../packages/ui/src/ai/mailTools");
+const { LIST_CHECK_FAILED, LIST_TOO_LONG_TO_CHECK, UNKNOWN_SENDER } = await import("../../../../packages/ui/src/ai/mailTools");
 const { clearDiagnosticsForTests, getDiagnostics } = await import("../../../../packages/ui/src/services/diagnosticsLog");
 
 // Built at run time: a steering character is never written into a source file as itself.
@@ -185,6 +185,20 @@ describe("the assistant reads a mail's text only as the reader shows it (review 
     // eslint-disable-next-line no-control-regex -- the control characters themselves, but the line feed
     expect(outcome!.content).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
     expect(outcome!.content).toContain("report now.pdf");
+  });
+
+  it("an empty sender is read as the reader shows it: unknown, in the message, its quarantined text and the list", async () => {
+    measure.echo = true;
+    const blank = { ...SOURCE, async message() {
+      return { ...rawMessage, id: "7", from: " " };
+    }, async newest() {
+      return { messages: [{ id: "7", subject: "Hi", from: "", dateTs: 1, seen: true, flagged: false }], offline: false };
+    } };
+    const message = await mailToolOutcome(blank, { name: "read_mail" } as never, { message: mailHandle({ id: "m1aaaaaa-0000" }, "INBOX", "7") });
+    expect(message!.content).toContain(`From: ${UNKNOWN_SENDER}\n`);
+    expect(message!.quarantine?.text).toContain(`From: ${UNKNOWN_SENDER}\n`);
+    const list = await mailToolOutcome(blank, { name: "search_mail" } as never, { limit: 50 });
+    expect(list!.content).toContain(`${UNKNOWN_SENDER} · Hi`);
   });
 
   it("a field of which the reader shows no word in reading order is said to be left out, not taken for none", async () => {

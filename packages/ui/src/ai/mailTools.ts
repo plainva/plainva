@@ -183,6 +183,10 @@ function capped(text: string | undefined, max: number): string {
   return `${at > max / 2 ? line.slice(0, at) : line.slice(0, max)} …`;
 }
 
+/** What stands for a sender with no visible character, where the reader shows `mail.unknownSender`. */
+export const UNKNOWN_SENDER = "(unknown sender)";
+const senderLine = (sender: string) => (sender.trim() ? sender : UNKNOWN_SENDER);
+
 /** What stands for a field the mail has but whose every word the reader shows out of reading order. */
 const LEFT_OUT = "(left out: not in reading order on screen)";
 
@@ -234,7 +238,7 @@ function documentOf(head: Pick<ShownHead, "subject" | "from" | "to"> & { files?:
   // Plainva's own finding is no content of the mail (review B7-8, S-3): for the assistant it goes beside the text, not into it.
   if (findingApart && body.finding) return { title: head.subject, text: "", links: [], truncated: false, finding: body.finding, note: body.text };
   const files = (head.files ?? []).filter(Boolean);
-  const lines = [`From: ${head.from}`, head.to ? `To: ${head.to}` : "", `Date: ${stamp(message.dateTs)}`, `Subject: ${head.subject}`, files.length ? `Files: ${files.join("; ")}` : ""].filter(Boolean).join("\n");
+  const lines = [`From: ${senderLine(head.from)}`, head.to ? `To: ${head.to}` : "", `Date: ${stamp(message.dateTs)}`, `Subject: ${head.subject}`, files.length ? `Files: ${files.join("; ")}` : ""].filter(Boolean).join("\n");
   return { title: head.subject, text: `${lines}\n\n${body.text || "(The message has no text.)"}`, links: body.links, truncated: body.truncated };
 }
 
@@ -250,7 +254,7 @@ function size(bytes: number): string {
 function headLines(head: ShownHead | null, message: MailMessage, account: MailSourceAccount, folder: string): string[] {
   const where = `Account: ${inertLine(account.label, 80)}, folder ${inertLine(folder, 80)}`;
   if (!head) return [`Date: ${stamp(message.dateTs)}`, where];
-  const lines = [`Message: ${capped(head.subject, SUBJECT_MAX) || "(no subject)"}`, `From: ${capped(head.from, SENDER_MAX) || "(unknown)"}`];
+  const lines = [`Message: ${capped(head.subject, SUBJECT_MAX) || "(no subject)"}`, `From: ${senderLine(capped(head.from, SENDER_MAX))}`];
   const to = capped(head.to, 200);
   if (to) lines.push(`To: ${to}`);
   lines.push(`Date: ${stamp(message.dateTs)}`, where);
@@ -329,7 +333,7 @@ async function searchMail(source: MailSource, a: Record<string, unknown>, signal
   const lines = shown.map(({ account, folder, envelope }, n) => {
     const marks = [envelope.seen ? "" : "unread", envelope.flagged ? "flagged" : "", envelope.hasAttachments ? "attachment" : ""].filter(Boolean).join(", ");
     const where = several ? ` · ${inertLine(account.label, 40)}` : "";
-    const head = fields ? `${capped(fields[2 * n], SENDER_MAX) || "(unknown)"} · ${capped(fields[2 * n + 1], SUBJECT_MAX) || "(no subject)"}` : "(sender and subject not checked)";
+    const head = fields ? `${senderLine(capped(fields[2 * n], SENDER_MAX))} · ${capped(fields[2 * n + 1], SUBJECT_MAX) || "(no subject)"}` : "(sender and subject not checked)";
     return `- ${stamp(envelope.dateTs)} · ${head}${marks ? ` · ${marks}` : ""}${where} (message "${mailHandle(account, folder, envelope.id)}")`;
   });
   const what = query ? `matching "${inertLine(query, 120)}"` : "newest first";
