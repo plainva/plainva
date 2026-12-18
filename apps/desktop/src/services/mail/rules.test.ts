@@ -36,6 +36,24 @@ describe("matching one condition", () => {
     expect(matchesCondition({ field: "subject", op: "notContains", value: "x" }, {})).toBe(false);
   });
 
+  it("does not match on a sender the message has none of: the desktop gives \"\" for a mail without a valid From", () => {
+    for (const from of ["", "  "]) {
+      for (const op of ["notContains", "contains", "is", "startsWith", "endsWith"] as const) {
+        expect(matchesCondition({ field: "from", op, value: "boss@" }, { from }), `${op} ${JSON.stringify(from)}`).toBe(false);
+      }
+    }
+    // A blank Cc is a real "none": "Cc does not contain X" still holds.
+    expect(matchesCondition({ field: "cc", op: "notContains", value: "boss@" }, { cc: "" })).toBe(true);
+  });
+
+  it("a rule on the sender does not act on a mail without one", async () => {
+    const moveTo = vi.fn(async () => undefined);
+    const ops = { markRead: vi.fn(), flag: vi.fn(), moveTo, junk: vi.fn(), trash: vi.fn() };
+    const notBoss = rule({ conditions: [{ field: "from", op: "notContains", value: "boss@" }] });
+    expect(await runRules([notBoss], [{ id: "1", from: "", subject: "Hi" }], ops)).toEqual({ acted: [], removed: [] });
+    expect(moveTo).not.toHaveBeenCalled();
+  });
+
   it("reads a named header", () => {
     expect(
       matchesCondition({ field: "header", op: "contains", value: "plainva", header: "List-Id" }, { headers: { "list-id": "<dev.plainva.org>" } })

@@ -75,7 +75,10 @@ export interface RuleMessage {
 function fieldValue(message: RuleMessage, condition: RuleCondition): string | undefined {
   switch (condition.field) {
     case "from":
-      return message.from;
+      // Every mail has a sender: a blank one is a header the mail lacks or the parser could not read (both shells
+      // give "" then, and show "Unknown sender"), so it is not carried. A blank To or Cc is a real "none" (a mail
+      // to Bcc only, a mail without Cc) and stays a value.
+      return message.from?.trim() ? message.from : undefined;
     case "to":
       return message.to;
     case "cc":
@@ -97,7 +100,7 @@ function fieldValue(message: RuleMessage, condition: RuleCondition): string | un
  * A field the message does not carry does NOT match — not even `notContains`.
  * "The subject does not contain X" on a message whose subject was never loaded
  * is not true, it is unknown, and acting on unknown is how a rule files mail
- * nobody asked it to.
+ * nobody asked it to. A blank sender counts as not carried (`fieldValue`).
  */
 export function matchesCondition(condition: RuleCondition, message: RuleMessage): boolean {
   const raw = fieldValue(message, condition);
