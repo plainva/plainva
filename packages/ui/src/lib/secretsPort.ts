@@ -1525,7 +1525,15 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
           !!previous?.tombstone &&
           ((!!previous.keptMark && previous.keptMark === hash) ||
             (!!previous.slotMark && previous.slotMark === (await pairMark(mark, previous.binding, candidate.secret))));
-        const entryRev = changed || !previous ? Math.max(previous?.entryRev ?? 0, previous?.heldRev ?? 0, kept ? 0 : floorOf(meta, candidate.logicalId)) + 1 : previous.entryRev;
+        // A tombstone this device itself wrote under the old name of the
+        // address before its update (0.8.7 marks the absence a repair left
+        // there, not a removal): on `main` that record became this device's
+        // record under the current name, so a password typed here since went
+        // out above it. It does here too (twelfth round, search seed 300001).
+        const oldName = bridgeIdOf(candidate.binding);
+        const oldRecord = oldName ? meta.entries[oldName] : undefined;
+        const ownOldTombstone = oldRecord?.tombstone && !oldRecord.removal && oldRecord.deviceId === deviceId ? oldRecord.entryRev : 0;
+        const entryRev = changed || !previous ? Math.max(previous?.entryRev ?? 0, previous?.heldRev ?? 0, kept ? 0 : floorOf(meta, candidate.logicalId), kept ? 0 : ownOldTombstone) + 1 : previous.entryRev;
         // A kept password answers the tombstone with that tombstone's time, not its own: at the
         // same revision a password typed elsewhere meanwhile is newer and wins, as on `main`, where
         // every device wrote its value at each repair and the typed one went out a revision above

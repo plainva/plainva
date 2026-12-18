@@ -419,6 +419,15 @@ that repaired types afterwards", search seeds 603901 and 600816):
   received (twelfth round, search seeds 109582 and 503018; fixed block "an
   account connected anew under a name another account left with a repair" in
   `secretsRemovalCases.test.ts`).
+- A tombstone this device wrote on 0.8.7 under the old name of an address
+  (the absence a repair left there, not a removal) is a floor for a password
+  typed here since under that address's current name (twelfth round, own
+  tombstone on `main`, search seed 300001): on `main` the update made that
+  record this device's record under the current name, so the password went
+  out above it and stayed. Without it the password went out at what this
+  device knew under the current name only and gave way to an older one typed
+  on another device. A tombstone of another device under the old name is no
+  such floor (the rule above): on `main` that device's record stays its own.
 - Onto the name of an account with a removal open (removed here, or taken
   away by the profile, in the same gap), the floor is what this device knew
   under that name only — the record there and its revisions seen — as `main`

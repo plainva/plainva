@@ -2741,6 +2741,44 @@ describe("the revision a repair counts and the devices that never saw it (twelft
       // Without the rule D3's password went out above the counted tombstone (r3), over NEW (r2).
       expect(noWorseThanMain(here, onMain, "NEW"), `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
     });
+    it(`${kind ?? "calendar"}, search seed 300001: a device that repaired on 0.8.7 left the tombstone of an absence under the old name of the address; updated, what it types into a second account there goes out above that tombstone, as on main`, async () => {
+      const run = async (onMain: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const X: Row = { id: "x", user: "anna", kind, at: "a" };
+        const XT: Row = { id: "xt", user: "anna", kind, at: "a" };
+        const d0 = device("D0", k("new"), [X, K(kind)], 0, "on");
+        const d1 = device("D1", "v087", [X, K(kind)], 0, "on");
+        const d3 = device("D3", "v087", [X, K(kind)], 0, "on");
+        const fleet = [d0, d1, d3];
+        typeInto(d1, "x", "P1"); typeInto(d1, "k", "K");
+        await rr(fleet, 3);
+        typeInto(d3, "x", "A5");
+        await rr([d3, d0], 1);
+        // X is repaired to b everywhere; D3, still on 0.8.7, writes the tombstone of an absence under the old name at a.
+        repairAll(fleet, "x", "b");
+        await rr(fleet, 2);
+        // D3 connects a second account of that user at a and is updated; D0 gets it and types first.
+        d3.rows.push({ ...XT });
+        d0.rows.push({ ...XT });
+        d3.kind = k("new");
+        await rr([d3, d0], 1);
+        typeInto(d0, "xt", "N0");
+        await rr([d0], 1);
+        typeInto(d3, "xt", "NEW");
+        await rr([d3], 1);
+        await rr(fleet, 6);
+        return [slotOf(d0, "xt"), slotOf(d3, "xt"), docAt(XT, "a")];
+      };
+      const onMain = await run(true);
+      const here = await run(false);
+      if (process.env.SHOWCASE) expect(`here ${here.join("/")} || main ${onMain.join("/")}`).toBe("show");
+      expect(onMain[1], `on main D3 keeps NEW (main ${onMain.join("/")})`).toBe("NEW");
+      // D3 typed last: what it typed stays with it and in the document, as on main. D0 keeps
+      // the password typed on it, never received through the sync (`local-secret-conflict`).
+      expect([here[1], here[2]], `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([onMain[1], onMain[2]]);
+      expect(["N0", "NEW"]).toContain(here[0]);
+    });
   }
 });
 
