@@ -771,7 +771,8 @@ test('"Send again" of a thread\'s answer posts it into the thread, and the card 
   const overview = page.getByRole('region', { name: /^(Send to Anthropic\?|An Anthropic senden\?)$/ });
   await overview.getByRole('button', { name: /^(Send|Senden)$/ }).click();
   // The first answer failed: nothing in the thread, and the column says why.
-  await expect(page.getByText(/^(The AI could not answer\.|Die KI konnte nicht antworten\.)$/)).toBeVisible({ timeout: 15000 });
+  // The toast says that the conversation can send it again (plan ki-erneut-senden-in-den-faden).
+  await expect(page.getByText(/^(The AI could not answer\. You can send it again in the AI conversation\.|Die KI konnte nicht antworten\. Im KI-Gespräch kannst Du es erneut senden\.)$/)).toBeVisible({ timeout: 15000 });
   await expect(column.locator('.pv-comment-card__body', { hasText: 'It renews every year.' })).toHaveCount(0);
 
   // "Send again" in the AI column, at the failed turn.

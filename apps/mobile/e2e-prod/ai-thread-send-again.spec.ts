@@ -100,7 +100,8 @@ test("\"Send again\" of a thread's answer posts it into the thread on the phone,
     await page.getByRole("button", { name: /^OK$/ }).click();
     await expect(sheet.locator(".pv-comment-card__body", { hasText: "@AI does it renew?" })).toBeVisible({ timeout: 10000 });
     // The first answer failed: the sheet says why, and nothing stands in the thread.
-    await expect(page.getByText(/^The AI could not answer\.$/)).toBeVisible({ timeout: 20000 });
+    // The toast says that the conversation can send it again (plan ki-erneut-senden-in-den-faden).
+    await expect(page.getByText(/^The AI could not answer\. You can send it again in the AI conversation\.$/)).toBeVisible({ timeout: 20000 });
     await expect(sheet.locator(".pv-comment-card__body", { hasText: ANSWER })).toHaveCount(0);
     await page.locator(".m-sheet-backdrop").click({ position: { x: 10, y: 10 } });
     await expect(page.locator(".m-sheet-backdrop")).toHaveCount(0);
