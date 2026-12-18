@@ -288,6 +288,24 @@ advisory for the versions asked, so a name missing from the answer means no
 advisory is known for those versions. It is tested against a fake registry
 (`scripts/npm-audit.test.mjs`, run in CI before the audit).
 
+**The canary.** Because the endpoint answers only for names with an advisory,
+an empty or cut answer looks exactly like "nothing known". So every part of
+the query also asks for one package version with a known advisory, the canary
+(`CANARY` in `scripts/npm-audit.mjs`, the one place it is named: package,
+version and GHSA id; today `event-stream@3.3.6`, GHSA-mh6f-8j2x-4483, the
+malware of 2018, which npm will not withdraw). Its advisory must come back in
+every part, in range for its version, or the audit did not run (exit 2,
+"the audit did not run: the canary event-stream@3.3.6 (GHSA-mh6f-8j2x-4483)
+came back without its advisory in part N"); it is taken out of the answer
+before anything is counted, so it is never a finding. The canary is no
+package of the project and in no lockfile; should the project ever pull it
+in, the audit refuses to run until it is swapped. If that line turns up on
+every branch at once while the registry answers otherwise, npm has changed
+or withdrawn that advisory: swap the canary for another package version with
+an advisory that is not in the lockfile (name, a version inside the
+advisory's range, its GHSA id), in `CANARY` and in this paragraph, in one
+commit.
+
 CI runs it twice in the job "Lint, typecheck and scans" (`static`), which the
 required check "Checks" waits for:
 

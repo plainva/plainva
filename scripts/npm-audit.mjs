@@ -16,6 +16,12 @@
  * dependencies count even when another package links it only as a dev
  * dependency (as `pnpm audit --prod` counts them).
  *
+ * The canary: every part of the query also asks for one package version with a
+ * known advisory (`CANARY`, not a package of the project). The endpoint answers
+ * only for names that have advisories, so an empty or cut answer looks just
+ * like "nothing known"; a part whose answer lacks the canary's advisory means
+ * the audit did not run. The canary never appears as a finding.
+ *
  * Verdicts (exit codes):
  *   0  nothing at or above the level (default: high)
  *   1  findings at or above the level
@@ -66,6 +72,35 @@ export const SEVERITIES = ["info", "low", "moderate", "high", "critical"];
 
 /** The audit could not run; never a pass. */
 export class AuditDidNotRun extends Error {}
+
+/**
+ * The canary, in exactly this one place: a package version with an advisory
+ * that will not be withdrawn (the event-stream malware of 2018), asked in
+ * every part of the query. Its advisory must come back, or the registry's
+ * answer is not trusted. To swap it: another name that is not in any
+ * lockfile of the project, a version inside the advisory's range, and the
+ * advisory's GHSA id; see docs/engineering/Dependency_Updates.md, "Security
+ * audits".
+ */
+export const CANARY = Object.freeze({ name: "event-stream", version: "3.3.6", ghsa: "GHSA-mh6f-8j2x-4483" });
+
+/**
+ * Takes the canary out of one part's answer, or throws AuditDidNotRun when
+ * its advisory is not there (in range for its version).
+ */
+export function takeCanary(answer, part, canary = CANARY) {
+  const list = answer[canary.name] ?? [];
+  const found = list.some((a) => a.url.toUpperCase().includes(canary.ghsa.toUpperCase()) && inRange(canary.version, a.vulnerable_versions).matches);
+  if (!found) {
+    throw new AuditDidNotRun(
+      `the canary ${canary.name}@${canary.version} (${canary.ghsa}) came back without its advisory in part ${part}: ` +
+        "the registry's answer is not trusted (if npm withdrew that advisory, swap the canary: Dependency_Updates.md, \"Security audits\")",
+    );
+  }
+  const rest = { ...answer };
+  delete rest[canary.name];
+  return rest;
+}
 
 // ---------------------------------------------------------------------------
 // Lockfile
@@ -465,11 +500,12 @@ function validateBulk(data, url, asked) {
  * packageCount }; findings are every (advisory, package, version) at any
  * severity that is not excepted. Throws AuditDidNotRun.
  */
-export async function audit({ lockfileText, exceptions, includeDev = false, registry = DEFAULT_REGISTRY, chunk = 500, queryOptions = {}, deadlineMs = 100_000 }) {
+export async function audit({ lockfileText, exceptions, includeDev = false, registry = DEFAULT_REGISTRY, chunk = 500, queryOptions = {}, deadlineMs = 100_000, canary = CANARY }) {
   const lock = parseLockfile(lockfileText);
   const { packages, notRegistry } = collectPackages(lock, { includeDev });
   const names = [...packages.keys()].sort();
   if (names.length === 0) throw new AuditDidNotRun("no registry package to audit (an audit of nothing is not a pass)");
+  if (packages.has(canary.name)) throw new AuditDidNotRun(`the canary ${canary.name} is a package of the project now; swap the canary (Dependency_Updates.md, "Security audits")`);
   // One deadline for the whole query: it stops a new part from starting and
   // also ends a running request or pause, so the step ends with its own line
   // well inside the job's timeout-minutes (3 attempts of 20 s and the pauses
@@ -483,7 +519,9 @@ export async function audit({ lockfileText, exceptions, includeDev = false, regi
       if (deadline.signal.aborted) throw exceeded;
       const body = {};
       for (const n of names.slice(i, i + chunk)) body[n] = [...packages.get(n)].sort();
-      Object.assign(advisories, await queryBulk(registry, body, { ...queryOptions, signal: deadline.signal }));
+      body[canary.name] = [canary.version];
+      const answer = await queryBulk(registry, body, { ...queryOptions, signal: deadline.signal });
+      Object.assign(advisories, takeCanary(answer, i / chunk + 1, canary));
     }
   } finally {
     clearTimeout(timer);

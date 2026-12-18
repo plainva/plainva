@@ -12,7 +12,7 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { AuditDidNotRun, audit, collectPackages, inRange, main, parseExceptions, parseLockfile, queryBulk, utcDate } from "./npm-audit.mjs";
+import { AuditDidNotRun, CANARY, audit, collectPackages, inRange, main, parseExceptions, parseLockfile, queryBulk, utcDate } from "./npm-audit.mjs";
 import { fromHex, probeVersions } from "./npm-audit-oracle.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -30,7 +30,11 @@ const ADVISORIES = {
   "@scope/vuln": [{ id: 8, url: "https://github.com/advisories/GHSA-3333-4444-5555", title: "scoped high", severity: "high", vulnerable_versions: "<2.0.0" }],
   "3d-lib": [{ id: 7, url: "https://github.com/advisories/GHSA-2222-3333-4444", title: "3d-lib critical", severity: "critical", vulnerable_versions: "<2.0.0" }],
   tar: [{ id: 6, url: "https://github.com/advisories/GHSA-8qq5-rm4j-mr97", title: "tar high", severity: "high", vulnerable_versions: "<7.5.3" }],
+  // The canary's advisory, as the registry answered it on 2026-12-18.
+  [CANARY.name]: [{ id: 9, url: `https://github.com/advisories/${CANARY.ghsa}`, title: "Critical severity vulnerability that affects event-stream and flatmap-stream", severity: "critical", vulnerable_versions: `=${CANARY.version}` }],
 };
+/** An answer with the canary's advisory added, as the registry gives it in every part. */
+const withCanary = (answer) => JSON.stringify({ ...answer, [CANARY.name]: ADVISORIES[CANARY.name] });
 
 /** Builds a format-9.0 lockfile from { importers: {path: {group: {name: version}}}, snapshots: {key: {group: {name: version}}} }. */
 function lockfile({ importers, snapshots = {} }) {
@@ -120,18 +124,24 @@ before(async () => {
       if (mode === "notmap") return res.writeHead(200).end("[1,2]");
       if (mode === "hang") return; // never answers
       if (mode === "flaky" && hits[mode] < 3) return res.writeHead(503).end();
-      if (mode === "slow") return setTimeout(() => res.writeHead(200).end("{}"), 150);
+      if (mode === "slow") return setTimeout(() => res.writeHead(200).end(withCanary({})), 150);
       const adv = (o) => ({ esbuild: [{ ...ADVISORIES.esbuild[0], ...o }] });
-      if (mode === "weirdsev") return res.writeHead(200).end(JSON.stringify(adv({ severity: "severe" })));
+      if (mode === "weirdsev") return res.writeHead(200).end(withCanary(adv({ severity: "severe" })));
       if (mode === "nosev") return res.writeHead(200).end(JSON.stringify(adv({ severity: undefined })));
       if (mode === "norange") return res.writeHead(200).end(JSON.stringify(adv({ vulnerable_versions: undefined })));
-      if (mode === "unreadhigh") return res.writeHead(200).end(JSON.stringify(adv({ severity: "high", vulnerable_versions: "~0.24" })));
-      if (mode === "bigpre") return res.writeHead(200).end(JSON.stringify(adv({ severity: "high", vulnerable_versions: "<=1.0.0-9007199254740993" })));
+      if (mode === "unreadhigh") return res.writeHead(200).end(withCanary(adv({ severity: "high", vulnerable_versions: "~0.24" })));
+      if (mode === "bigpre") return res.writeHead(200).end(withCanary(adv({ severity: "high", vulnerable_versions: "<=1.0.0-9007199254740993" })));
+      // The canary's ways to fail: an empty answer, one without it, one with another advisory, one out of its range,
+      // and a split query whose second part comes back without it.
+      if (mode === "empty") return res.writeHead(200).end("{}");
+      if (mode === "canaryother") return res.writeHead(200).end(JSON.stringify({ [CANARY.name]: ADVISORIES.tar }));
+      if (mode === "canaryrange") return res.writeHead(200).end(JSON.stringify({ [CANARY.name]: [{ ...ADVISORIES[CANARY.name][0], vulnerable_versions: "<1.0.0" }] }));
       if (mode === "extra") return res.writeHead(200).end(JSON.stringify({ lodash: ADVISORIES.lodash }));
       if (mode === "halfway" && hits[mode] >= 2) return res.writeHead(410).end();
       const asked = JSON.parse(body);
       const out = {};
       for (const name of Object.keys(asked)) if (ADVISORIES[name]) out[name] = ADVISORIES[name];
+      if (mode === "nocanary" || (mode === "nocanary2" && hits[mode] >= 2)) delete out[CANARY.name];
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
     });
   });
@@ -425,6 +435,81 @@ describe("an audit that did not run is never green", () => {
 // --- exceptions ----------------------------------------------------------------
 
 const row = (ghsa, pkg, since = "2026-12-01") => `| ${ghsa} | ${pkg} | ${since} | not reached | lodash 4.17.24 |\n`;
+
+describe("the canary: an answer without its advisory is not trusted", () => {
+  it("with the canary's advisory the verdict is as before, and the canary is never a finding", async () => {
+    const r = await run(project(PROBES["prod-high"]), "ok");
+    assert.equal(r.code, 1, r.log);
+    assert.ok(!r.log.includes(CANARY.name), r.log);
+    assert.ok(!r.log.includes(CANARY.ghsa), r.log);
+    const clean = await audit({ lockfileText: PROBES["prod-moderate"], exceptions: [], registry: `${base}/ok/`, queryOptions: fast });
+    assert.ok([...clean.findings, ...clean.excepted, ...clean.unread].every((f) => f.name !== CANARY.name));
+    assert.equal(clean.packageCount, 1);
+  });
+  it("every part of the query asks for the canary", async () => {
+    const asked = [];
+    const lock = lockfile({ importers: { ".": { dependencies: { a: "1.0.0", b: "1.0.0" } } }, snapshots: { "a@1.0.0": {}, "b@1.0.0": {} } });
+    const fetchBefore = globalThis.fetch;
+    globalThis.fetch = (url, init) => {
+      asked.push(JSON.parse(init.body));
+      return fetchBefore(url, init);
+    };
+    try {
+      await audit({ lockfileText: lock, exceptions: [], registry: `${base}/ok/`, chunk: 1, queryOptions: fast });
+    } finally {
+      globalThis.fetch = fetchBefore;
+    }
+    assert.deepEqual(asked.map((b) => b[CANARY.name]), [[CANARY.version], [CANARY.version]]);
+  });
+  for (const [mode, what] of [
+    ["nocanary", "an answer without the canary"],
+    ["empty", "an empty answer"],
+    ["canaryother", "the canary with another advisory"],
+    ["canaryrange", "the canary's advisory with a range that leaves its version out"],
+    ["nocanary2", "a split query whose second part lacks the canary"],
+  ]) {
+    it(`${what}: the audit did not run (exit 2), never a pass and never a finding`, async () => {
+      hits[mode] = 0;
+      const lock = lockfile({ importers: { ".": { dependencies: { lodash: "4.17.20", nanoid: "3.3.7" } } }, snapshots: { "lodash@4.17.20": {}, "nanoid@3.3.7": {} } });
+      if (mode === "nocanary2") {
+        await assert.rejects(
+          audit({ lockfileText: lock, exceptions: [], registry: `${base}/${mode}/`, chunk: 1, queryOptions: fast }),
+          (e) => e instanceof AuditDidNotRun && e.message.includes(`the canary ${CANARY.name}@${CANARY.version}`) && e.message.includes("part 2"),
+        );
+        return;
+      }
+      const dir = project(lock);
+      const lines = [];
+      const code = await main(["--root", dir, "--registry", `${base}/${mode}/`], { env: {}, out: (l) => lines.push(l), queryOptions: fast });
+      rmSync(dir, { recursive: true, force: true });
+      const log = lines.join("\n");
+      assert.equal(code, 2, log);
+      assert.match(log, new RegExp(`the audit did not run: the canary ${CANARY.name}@${CANARY.version.replaceAll(".", "\\.")} \\(${CANARY.ghsa}\\) came back without its advisory`));
+      assert.ok(!/FAILED|passed/.test(log), log);
+    });
+  }
+  it("report mode only warns when the canary is missing", async () => {
+    const r = await run(project(PROBES["prod-high"]), "nocanary", ["--report"]);
+    assert.equal(r.code, 0, r.log);
+    assert.match(r.log, /::warning title=npm audit::the audit did not run: the canary/);
+  });
+  it("a project that has the canary's package refuses to run until the canary is swapped", async () => {
+    const lock = lockfile({ importers: { ".": { dependencies: { [CANARY.name]: "4.0.1" } } }, snapshots: { [`${CANARY.name}@4.0.1`]: {} } });
+    const r = await run(project(lock), "ok");
+    assert.equal(r.code, 2, r.log);
+    assert.match(r.log, /the canary event-stream is a package of the project now/);
+  });
+  it("the canary is in no lockfile of the repository", () => {
+    for (const file of ["../pnpm-lock.yaml"]) {
+      const lock = parseLockfile(readFileSync(path.join(here, file), "utf8"));
+      assert.ok(![...lock.snapshots.keys()].some((k) => k.startsWith(`${CANARY.name}@`)), file);
+    }
+  });
+  it("the canary is named in exactly one place of the script", () => {
+    const text = readFileSync(path.join(here, "npm-audit.mjs"), "utf8");
+    for (const part of [CANARY.name, CANARY.version, CANARY.ghsa]) assert.equal(text.split(`"${part}"`).length - 1, 1, part);
+  });
+});
 
 describe("exceptions: one place, with reason and date", () => {
   it("an exception row silences exactly its GHSA and package", async () => {
