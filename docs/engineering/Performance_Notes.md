@@ -1117,7 +1117,11 @@ a group stopped at its time keeps what it measured, and only the forms it did no
 
 Where the plant is not seen on a version (it shows no more than `main` and `NOISE_MB` there), that
 reader is unchecked on that version, and an excess there can at most be yellow: yellow and unchecked
-are named and never fail a run. The verdict names the readers at which the 8 MB plant showed on
+are named and never fail a run. Where `main` itself does not read a form at its threshold under the
+shell's heap and the app does, there is nothing to compare: the verdict names the form under "main
+does not read at the threshold on Node N" with the app's MB. Such a reader is not unchecked (the plant
+beside `main` is not read there either), no excess can stand there, and it never fails a run (review
+of L14, round nine: links, embeds and three table forms). The verdict names the readers at which the 8 MB plant showed on
 every version in that run; it claims no smaller excess, and a later run may show an excess of that
 size at such a reader on one version only (probe plant, run 48637701589: tables50 tree +8 on Node 22,
 +0 on Node 24, yellow).
