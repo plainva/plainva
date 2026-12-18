@@ -252,14 +252,21 @@ that ends in a dot or a space without them, and a bare device name (`nul`,
 `trash` 5.4.0 moved the neighbour `a.md` into the trash for `a.md.`, and
 5.4.2 refuses such a path. Plainva does not leave that to the crate:
 `checked_move_to_trash` in `apps/desktop/src-tauri/src/checked_fs.rs`
-takes the registered root and the vault path, and refuses such a name
-before `trash::delete` runs (`shell_reads_another_item`; on Linux and
-macOS it is an ordinary name and goes to the trash). The deletion net then
+takes the registered root and the vault path, and refuses before
+`trash::delete` runs where any name on the whole path, the vault's own
+folder and those above it included, ends in a dot or a space or names a
+device (`shell_reads_another_path`; on Linux and macOS such a name is an
+ordinary one and goes to the trash). A device name with an extension
+(`aux.md`, `com1.txt`) counts as the device: on windows-latest (Server
+2025) it reached the file itself, but older Windows, Windows 10 among
+them, reads it as the device in an ordinary path, and that was not run;
+such a file goes through the net below instead of the trash, and the
+system does not open it. The deletion net then
 takes over as for a share without a recycle bin: a snapshot of every file
 that goes, then the permanent removal through the same canonical root,
 and the hint `dialogs.trashUnavailableMsg`. The opener (open, reveal)
-goes through the Shell too and asks the same rule first
-(`apps/desktop/src/services/vaultOpener.ts`).
+goes through the Shell too and asks the same rule first, with the very
+path it would hand the Shell (`apps/desktop/src/services/vaultOpener.ts`).
 
 Every other access to an item of the vault goes through the canonical root
 as well, never through a path the web view built (guard

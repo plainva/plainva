@@ -637,7 +637,7 @@ pub fn run() {
             checked_fs::checked_mkdir,
             checked_fs::checked_remove,
             checked_fs::checked_move_to_trash,
-            checked_fs::checked_shell_reads_another_item,
+            checked_fs::checked_shell_reads_another_path,
             index_read::read_files_for_index,
             vault_walk::vault_walk,
             vault_walk::vault_walk_cancel,
