@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { turnMayGoAgain } from "@plainva/ui/ai";
 import { mcpSession, turn } from "./mcpSessionHarness";
+import { memorySession, memoryVault } from "./memorySessionHarness";
 
 /**
  * A second run of the same user turn is "Send again" in place, and nothing else (review ki-gespraech-p1-nachzug-2).
@@ -44,7 +46,7 @@ describe("a second run of a user turn", () => {
     expect(session.lastIndexOf("private async runMessage(", passOn)).toBeGreaterThan(session.lastIndexOf("async retryLast(", passOn));
     // The turn may go again only while it is the last one, and the user's own.
     const rule = body("retryable(record: ConversationRecord | null = this.state.active)");
-    expect(rule).toContain('turn.role !== "user" || last.userTurn !== record.conversation.turns.length - 1');
+    expect(rule).toContain("turnMayGoAgain(record, last.userTurn)");
   });
 
   it("is not made after a failed run that wrote a turn: that run keeps its turn, and nothing goes again", async () => {
@@ -58,5 +60,58 @@ describe("a second run of a user turn", () => {
     expect(await s.retryLast()).toBeNull();
     expect(s.getState().active!.runs).toHaveLength(1);
     expect(fake.sent).toHaveLength(2);
+  });
+
+  it("is refused where it is made, whoever asks for it, once the turn is no longer the conversation's last (nachzug-3, F2)", async () => {
+    expect.hasAssertions();
+    const { s, fake } = await mcpSession([turn({ text: "In the folder." })]);
+    expect((await s.send("Where is the offer?"))?.kind).toBe("answered");
+    const record = s.getState().active!;
+    expect(turnMayGoAgain(record, 0)).toBe(false);
+    // The private way in, as a later caller would take it: past `retryable`, straight to where a run is made.
+    const inner = s as unknown as { vault: unknown; runMessage: (...args: unknown[]) => Promise<unknown> };
+    const again = await inner.runMessage("Where is the offer?", inner.vault, { providerId: record.providerId, model: record.model }, { retry: { userTurn: 0, withoutImages: false, of: record.runs[0] } });
+    expect(again).toBeNull();
+    expect(s.getState().active!.runs).toHaveLength(1);
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("is allowed for the conversation's last turn while it is the user's own and no tool's answer", () => {
+    const record = (turns: { role: "user" | "assistant"; parts: unknown[] }[]) => ({ conversation: { turns } }) as never;
+    const asked = { role: "user" as const, parts: [{ type: "text", text: "Q" }] };
+    expect(turnMayGoAgain(record([asked]), 0)).toBe(true);
+    expect(turnMayGoAgain(record([asked, { role: "assistant", parts: [{ type: "text", text: "A" }] }]), 0)).toBe(false);
+    expect(turnMayGoAgain(record([asked, { role: "assistant", parts: [] }, asked]), 0)).toBe(false);
+    expect(turnMayGoAgain(record([asked, { role: "assistant", parts: [{ type: "tool_call", id: "c", name: "x", args: {} }] }, { role: "user", parts: [{ type: "tool_result", callId: "c", content: "r" }] }]), 2)).toBe(false);
+    expect(turnMayGoAgain(record([]), 0)).toBe(false);
+  });
+});
+
+describe("a run that reads one note at a time (review ki-gespraech-p1-nachzug-3, F5)", () => {
+  const NOTES = { "Projects/Offer.md": "# Offer\n\nFor Northwind, 1,800 euros a day.\n" };
+  const windowed = { providerId: "anthropic", model: "m-1", contextTokens: 65_536 } as { providerId: string; model: string };
+  const seen = (s: { subscribe: (listener: () => void) => () => void; getState: () => { live: { oneAtATime?: true } | null } }) => {
+    const marks: (boolean | null)[] = [];
+    const stop = s.subscribe(() => {
+      const live = s.getState().live;
+      marks.push(live ? live.oneAtATime === true : null);
+    });
+    return { marks: () => marks.filter((mark): mark is boolean => mark !== null), stop };
+  };
+
+  it("is said so by the run under way: a door at a stated window is, the conversation with the user is not", async () => {
+    expect.hasAssertions();
+    const { s } = await memorySession([turn({ text: "It renews." }), turn({ text: "It renews." })], memoryVault(NOTES), windowed);
+    const door = seen(s as never);
+    await s.replyInThread({ path: "Projects/Offer.md", rootCommentId: "n1", quote: null, thread: [], question: "Does it renew?" });
+    door.stop();
+    expect(door.marks().length).toBeGreaterThan(0);
+    expect(new Set(door.marks())).toEqual(new Set([true]));
+
+    const chat = seen(s as never);
+    await s.send("Does it renew?");
+    chat.stop();
+    expect(chat.marks().length).toBeGreaterThan(0);
+    expect(new Set(chat.marks())).toEqual(new Set([false]));
   });
 });
