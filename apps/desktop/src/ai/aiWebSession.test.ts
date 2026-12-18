@@ -607,3 +607,57 @@ describe("no answer from the model", () => {
     expect(fine.s.getState().notice).toBeNull();
   });
 });
+
+describe("\"Send again\" and the rule against the internet (review ki-erneut-senden-regel-tor)", () => {
+  const FAILED: EgressChunk[] = [{ type: "failed", code: "network", message: "offline" }];
+  const candidates: Candidate[][] = [[{ path: "Offer.md", title: "Offer", signals: { lexical: 1 } }]];
+  const kept = "---\nplainva:\n  ai:\n    web: deny\n---\n# Offer\n\nthe day rate is 1,800";
+
+  it("(a) a note kept from the internet since the try failed is not sent again in a conversation that has it", async () => {
+    expect.hasAssertions();
+    const notes: Record<string, string> = { "Offer.md": "# Offer\n\nthe day rate is 1,800" };
+    const vault = webVault({ web: ON, notes, candidates });
+    const { s, fake } = await session([FAILED, turn({ text: "1,800." })], vault);
+    s.setDraftWeb(true);
+    expect(await s.send("What is the day rate?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    expect(body(fake.sent[0])).toContain("the day rate is 1,800");
+    notes["Offer.md"] = kept;
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: { kind: "retry_refused", reason: "denied" } });
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("(a) a link to a note kept from the internet since refuses at a cloud only: a model on this device is given links as they are", async () => {
+    expect.hasAssertions();
+    const linking = { "Offer.md": "# Offer\n\nRates as in [[Private]].", "Private.md": "# Private\n\nthe salary is 4,200" };
+    const keptBack = "---\nplainva:\n  ai:\n    web: deny\n---\n# Private\n\nthe salary is 4,200";
+    const offer: Candidate[][] = [[{ path: "Offer.md", title: "Offer", signals: { lexical: 1 } }]];
+    for (const [profile, refused] of [[{ providerId: "anthropic", model: "m-1" }, true], [{ providerId: "ollama", model: "granite3.3:8b" }, false]] as const) {
+      const notes: Record<string, string> = { ...linking };
+      const vault = webVault({ web: ON, notes, candidates: offer });
+      const { s, fake } = await session([FAILED, turn({ text: "1,800." })], vault, undefined, profile);
+      s.setDraftWeb(true);
+      expect(await s.send("What are the rates?")).toEqual(expect.objectContaining({ kind: "failed" }));
+      expect(body(fake.sent[0])).toMatch(/fetch_url|web_search/);
+      expect(body(fake.sent[0])).toContain("[[Private]]");
+      notes["Private.md"] = keptBack;
+      expect(await s.retryLast()).toEqual(refused ? { kind: "failed", failure: { kind: "retry_refused", reason: "denied" } } : { kind: "answered" });
+      expect(fake.sent).toHaveLength(refused ? 1 : 2);
+    }
+  });
+
+  it("(c) a try without the internet goes again without it, the internet switched on since: its note passes as it passed", async () => {
+    expect.hasAssertions();
+    const notes: Record<string, string> = { "Offer.md": kept };
+    const vault = webVault({ web: ON, notes, candidates });
+    const { s, fake } = await session([FAILED, turn({ text: "1,800." })], vault);
+    s.setDraftWeb(true);
+    await s.setWebEnabled(false);
+    expect(await s.send("What is the day rate?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    expect(s.getState().active!.runs[0]!.manifest).toMatchObject({ web: false });
+    await s.setWebEnabled(true);
+    expect(await s.retryLast()).toEqual({ kind: "answered" });
+    // The request has none of the internet's tools: the note's rule keeps it from a conversation with them only.
+    expect(body(fake.sent[1])).not.toMatch(/fetch_url|web_search/);
+    expect(body(fake.sent[1]).includes("the day rate is 1,800")).toBe(body(fake.sent[0]).includes("the day rate is 1,800"));
+  });
+});
