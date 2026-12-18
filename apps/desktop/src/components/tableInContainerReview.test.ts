@@ -197,6 +197,15 @@ describe("a table in a container is drawn only where it ends as Markdown ends it
     ["G2 source", ["Intro", "", ...T("> "), "> <source> | x", "", "Ende"].join("\n"), 2],
     ["G2 declaration", ["Intro", "", ...T("> "), "> <!x", "", "Ende"].join("\n"), 2],
     ["G2 div", ["Intro", "", ...T("> "), "> <div>", "", "Ende"].join("\n"), 2],
+    // A row of the table itself starting with `<` (round 3, F1): Markdown
+    // reads an HTML block there, no table. The head hangs on the check of the
+    // table's own lines alone; a body row is caught by the line-below check.
+    ...["<search>", "<!x"].flatMap((h): [string, string, number][] => [
+      [`F1 head ${h} quote`, ["Intro", "", `> ${h} | b`, "> --- | ---", "> 1 | 2", "", "Ende"].join("\n"), 2],
+      [`F1 head ${h} list item`, ["Intro", "", "- x", "", `  ${h} | b`, "  --- | ---", "  1 | 2", "", "Ende"].join("\n"), 4],
+      [`F1 row ${h} quote`, ["Intro", "", "> a | b", "> --- | ---", `> ${h} | 2`, "", "Ende"].join("\n"), 2],
+      [`F1 row ${h} list item`, ["Intro", "", "- x", "", "  a | b", "  --- | ---", `  ${h} | 2`, "", "Ende"].join("\n"), 4],
+    ]),
     // G3: a tab after `>` in a quote that holds a list item.
     ["G3 T1", ["Intro", "", "> -\tx", ">", ">\t| a | b |", "> | - | - |", "> | 0 | 1 |", "", "Ende"].join("\n"), 4],
     ["G3 T2", ["Intro", "", "> - x", ">", ">\t| a | b |", ">   | - | - |", ">     | 0 | 1 |", ">   - y", "", "Ende"].join("\n"), 4],
@@ -220,6 +229,8 @@ describe("a table in a container is drawn only where it ends as Markdown ends it
     ["callout, a list item below", ["Intro", "", "> [!note] T", ...T("> "), "> - x", "", "Ende"].join("\n"), 3],
     ["list in quote, a footnote below", ["Intro", "", "> - x", ">", ...T(">   "), ">   [^1]: y", "", "Ende"].join("\n"), 4],
     ["G3 with spaces", ["Intro", "", "> - x", ">", "> | a | b |", "> | - | - |", "> | 0 | 1 |", "", "Ende"].join("\n"), 4],
+    ["F1 control quote", ["Intro", "", "> s | b", "> --- | ---", "> 1 | 2", "", "Ende"].join("\n"), 2],
+    ["F1 control list item", ["Intro", "", "- x", "", "  s | b", "  --- | ---", "  1 | 2", "", "Ende"].join("\n"), 4],
     ["G4 rows at four", ["Text[^1]", "", "[^1]: [^2]: a | b", "    --- | ---", "    1 | 2", "", "Ende"].join("\n"), 2],
   ];
   for (const [name, doc, line] of DRAWN) for (const op of OPS) {
