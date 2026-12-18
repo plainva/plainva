@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { LINE_BLOCK_START, LINE_PIECE_START, LINE_TOP_BEGINS, lineStartsOf, readNoteBlocks, sameLine, type LineState } from "../src/blockStage.ts";
+import { labelsHeldByStageParsers, LINE_BLOCK_START, LINE_PIECE_START, LINE_TOP_BEGINS, lineStartsOf, readNoteBlocks, sameLine, type LineState } from "../src/blockStage.ts";
 import { mixedNote, NOTE, READER, rng, windowsAgainstWhole } from "../scripts/perf/blockStageNotes.ts";
 import { parseMarkdownTree } from "../src/markdown-parser.ts";
+import { forgetScans, NOTE_BUDGET, overBudgetInlineRanges, setNoteBudget } from "../src/inlineParseBudget.ts";
 import { NOTE_FORMS } from "../scripts/perf/note-budget.ts";
 import { noteOf } from "../scripts/perf/noteJudge.ts";
 import { shapeTable } from "../scripts/perf/table-budget.ts";
@@ -278,6 +279,70 @@ describe("the block stage's bound of work", () => {
       }
     }, 300_000);
   }
+
+  it("holds no footnote label or definition of a window read, so a note's footnotes cost no later window", () => {
+    expect.hasAssertions();
+    // The stage's parsers live as long as the module. GFM enters each footnote label in `parser.gfmFootnotes` and
+    // searches the list at every definition; it was never set back, and the list grew over every window, scan and note
+    // of the session — 17 % of a scan of the hunt's note of 80 MB (seed 822017, 2026-12-17).
+    const footnotes = Array.from({ length: 2_000 }, (_, i) => `[^n${i}]: note ${i}\n\n[l${i}]: /u${i}\n`).join("\n");
+    const plain = Array.from({ length: 200 }, (_, i) => `para ${i}\n`).join("\n");
+    for (const reading of [NOTE, READER]) {
+      readNoteBlocks(footnotes, lineStartsOf(footnotes), reading, { lines: 50 });
+      // Let go as each window is read: a note's labels outlive none of its windows.
+      expect(labelsHeldByStageParsers()).toEqual({ definitions: 0, footnotes: 0 });
+      readNoteBlocks(plain, lineStartsOf(plain), reading, { lines: 50 });
+      expect(labelsHeldByStageParsers()).toEqual({ definitions: 0, footnotes: 0 });
+    }
+    // And the windows read the footnotes' note as it reads whole.
+    expect(windowsAgainstWhole(footnotes, NOTE, { lines: 7, cost: 32_000_000 })).toBeNull();
+  });
+
+  it("holds no footnote label of a scan of an earlier note either", () => {
+    expect.hasAssertions();
+    const footnotes = Array.from({ length: 500 }, (_, i) => `[^s${i}]: note ${i}\n`).join("\n");
+    try {
+      setNoteBudget(1);
+      forgetScans();
+      overBudgetInlineRanges(footnotes);
+      forgetScans();
+      overBudgetInlineRanges("# T\n\nplain\n\nmore plain\n");
+      expect(labelsHeldByStageParsers()).toEqual({ definitions: 0, footnotes: 0 });
+    } finally {
+      setNoteBudget(NOTE_BUDGET);
+      forgetScans();
+    }
+  });
+
+  it("reads footnote definitions at window edges, over lines, indented, twice and around their calls as the note read whole", () => {
+    expect.hasAssertions();
+    // The footnote labels are set back before each window (`parserFor`): the blocks must not change. A label decides a
+    // call `[^a]` in the inline stage only, which the stage does not run.
+    const pieces = [
+      (i: number) => `[^a${i}]: one line ${i}`,
+      (i: number) => `[^b${i}]: first line\n    goes on\n\n    a paragraph of the footnote ${i}`,
+      (i: number) => `  [^c${i}]: indented ${i}`,
+      (i: number) => `- item\n\n  [^d${i}]: in an item ${i}`,
+      (i: number) => `> [^e${i}]: in a quote ${i}\n> goes on`,
+      (i: number) => `[^dup]: first ${i}\n[^dup]: second\n[^DUP]: third`,
+      (i: number) => `a call [^f${i}] before its definition\n\n[^f${i}]: defined\n\nand after [^f${i}]`,
+      (i: number) => `[^g${i}]:\n    code-like after an empty label line ${i}`,
+      (i: number) => `para ${i}\n[^h${i}]: not at a paragraph's start`,
+      (i: number) => `[^i${i}]: a definition\n===\n`,
+    ];
+    const found: string[] = [];
+    const r = rng(822017);
+    for (let note = 0; note < 40; note++) {
+      const parts: string[] = [];
+      for (let k = 0; k < 30; k++) parts.push(pieces[Math.floor(r() * pieces.length)](k), ["\n", "\n\n", "\n\n\n"][Math.floor(r() * 3)]);
+      const text = `# T\n\n${parts.join("")}\nend\n`;
+      for (const reading of [NOTE, READER]) for (const lines of [2, 3, 4, 5, 7, 11]) {
+        const diff = windowsAgainstWhole(text, reading, { lines, cost: 32_000_000 });
+        if (diff) found.push(`${note} ${lines}: ${diff.slice(0, 200)}`);
+      }
+    }
+    expect(found).toEqual([]);
+  });
 
   it("reads the blanks of a line a definition may stand on as written, under a bound as in the note read whole", () => {
     expect.hasAssertions();
