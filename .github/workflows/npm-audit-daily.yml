@@ -44,9 +44,10 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      # The script reads the lockfile with the yaml library of packages/core.
+      # The script needs node_modules: it reads pnpm-lock.yaml with the yaml library of packages/core
+      # (createRequire). No lifecycle script runs in a run that only checks: --ignore-scripts.
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: npm audit (shipped dependencies)
         timeout-minutes: 3
