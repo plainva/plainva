@@ -35,19 +35,30 @@
  * range check is written out (no `semver` is reachable from the root) and
  * proves or refuses: it reads only the five forms the bulk endpoint returns
  * (`<V`, `<=V`, `=V`, `>=V <V`, `>=V <=V`, joined with `||`), with V a full
- * version whose numeric parts are safe integers without leading zeros. Any
+ * version whose numeric parts are safe integers without leading zeros and
+ * whose identifiers are not empty. Any
  * other range or version is "unread", counts as matching and is named.
  */
 
-/* global process, console, fetch, AbortSignal, URL, setTimeout */
+/* global process, console, fetch, AbortController, AbortSignal, URL, setTimeout, clearTimeout */
 import { appendFileSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // The root has no dependencies of its own; `yaml` is the one the workspace
-// packages already use (resolved through packages/core).
-const YAML = createRequire(new URL("../packages/core/package.json", import.meta.url))("yaml");
+// packages already use (resolved through packages/core). Loaded on first use,
+// so a missing install ends as "did not run" (exit 2), not as a crash.
+let yamlModule;
+function loadYaml() {
+  if (yamlModule) return yamlModule;
+  try {
+    yamlModule = createRequire(new URL("../packages/core/package.json", import.meta.url))("yaml");
+  } catch (e) {
+    throw new AuditDidNotRun(`cannot load the yaml library through packages/core (${e?.code ?? e?.message ?? e})`);
+  }
+  return yamlModule;
+}
 
 export const DEFAULT_REGISTRY = "https://registry.npmjs.org/";
 export const BULK_PATH = "-/npm/v1/security/advisories/bulk";
@@ -73,6 +84,7 @@ const isMap = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
  * AuditDidNotRun on another format or on a shape it does not know.
  */
 export function parseLockfile(text) {
+  const YAML = loadYaml();
   let doc;
   try {
     doc = YAML.parse(text);
@@ -197,14 +209,17 @@ export function collectPackages(lock, { includeDev = false } = {}) {
 /**
  * A full version, or null (unread). Every numeric part, major, minor, patch
  * and each all-digit prerelease identifier, must be a safe integer without a
- * leading zero: two different digit strings past 2^53 fall on the same
- * number and would compare equal, so such a version is refused rather than
- * compared.
+ * leading zero, and no identifier may be empty: two different digit
+ * strings past 2^53 fall on the same number and would compare equal, so
+ * such a version is refused rather than compared.
  */
 function parseVersion(v) {
-  const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v.trim());
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/.exec(v.trim());
   if (!m) return null;
   const pre = m[4] ? m[4].split(".") : [];
+  // An empty identifier ("1.0.0-rc.", "1.0.0-a..b", "1.0.0+.x") is not a
+  // version semver reads, so it is not compared either.
+  if ([...pre, ...(m[5] ? m[5].split(".") : [])].some((id) => id === "")) return null;
   const numeric = [m[1], m[2], m[3], ...pre.filter((id) => /^\d+$/.test(id))];
   if (!numeric.every(isSafeNumber)) return null;
   return { major: +m[1], minor: +m[2], patch: +m[3], pre };
@@ -289,9 +304,12 @@ const GHSA = /^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$/;
 /**
  * Reads the exception table under "## Security audits" in the given
  * Markdown. Columns: GHSA | Package | Since | Why it does not apply | Lifted
- * when. Every cell must be filled; Since is an ISO date not in the future.
+ * when. Every cell must be filled; Since is a calendar date (YYYY-MM-DD) not
+ * after today, both in UTC. The table ends at the first line that is not a
+ * row; a row-like line after that end, before the next "## " heading, is
+ * refused rather than silently dropped.
  */
-export function parseExceptions(markdown, { today = new Date().toISOString().slice(0, 10) } = {}) {
+export function parseExceptions(markdown, { today = utcDate(new Date()) } = {}) {
   const lines = markdown.replaceAll("\r\n", "\n").split("\n");
   const start = lines.findIndex((l) => l.trim() === "## Security audits");
   if (start < 0) throw new AuditDidNotRun('exceptions: no "## Security audits" section');
@@ -303,19 +321,37 @@ export function parseExceptions(markdown, { today = new Date().toISOString().sli
   if (header.join("|") !== want.join("|")) throw new AuditDidNotRun(`exceptions: table header must be | ${want.join(" | ")} |`);
   if (!/^\|(\s*-+\s*\|)+$/.test(lines[i + 1] ?? "")) throw new AuditDidNotRun("exceptions: table separator row missing");
   const out = [];
-  for (let j = i + 2; j < lines.length && lines[j].startsWith("|"); j++) {
+  let j = i + 2;
+  for (; j < lines.length && lines[j].startsWith("|"); j++) {
     const cells = lines[j].split("|").slice(1, -1).map((c) => c.trim().replace(/^`|`$/g, ""));
     const where = `exceptions row ${j + 1}`;
     if (cells.length !== 5 || cells.some((c) => c === "")) throw new AuditDidNotRun(`${where}: every one of the five cells must be filled`);
     const [ghsa, pkg, since] = cells;
     if (!GHSA.test(ghsa)) throw new AuditDidNotRun(`${where}: ${JSON.stringify(ghsa)} is not a GHSA id`);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || Number.isNaN(Date.parse(since)) || since > today) {
-      throw new AuditDidNotRun(`${where}: Since must be a date (YYYY-MM-DD) not after today`);
+    if (!isCalendarDate(since) || since > today) {
+      throw new AuditDidNotRun(`${where}: Since must be a calendar date (YYYY-MM-DD) not after today (UTC)`);
     }
     if (out.some((e) => e.ghsa === ghsa && e.package === pkg)) throw new AuditDidNotRun(`${where}: duplicate entry`);
     out.push({ ghsa, package: pkg, since, reason: cells[3], lift: cells[4] });
   }
+  for (; j < lines.length && !lines[j].startsWith("## "); j++) {
+    if (lines[j].trimStart().startsWith("|")) {
+      throw new AuditDidNotRun(`exceptions row ${j + 1}: a table row after the end of the table (a blank or indented line ended it)`);
+    }
+  }
   return out;
+}
+
+/** Today's date in UTC, YYYY-MM-DD. */
+export function utcDate(now) {
+  return now.toISOString().slice(0, 10);
+}
+
+/** YYYY-MM-DD naming a day that exists ("2026-02-30" does not). */
+function isCalendarDate(s) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && utcDate(d) === s;
 }
 
 /**
@@ -343,14 +379,30 @@ export function refuseOtherExceptionRoutes({ packageJson, workspaceYaml, label =
 // ---------------------------------------------------------------------------
 // Registry
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Waits `ms`; ends early, rejecting with the signal's reason, when `signal` aborts. */
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 /**
  * POSTs one bulk query. Retries network errors, timeouts, 429 and 5xx
  * (`attempts` in all, pauses from `pauses`); any other non-200 answer, or a
- * body that is not the expected JSON, ends at once. Throws AuditDidNotRun.
+ * body that is not the expected JSON, ends at once. `signal` is the audit's
+ * whole deadline: when it aborts, a running request and a pause end at once
+ * with its reason. Throws AuditDidNotRun.
  */
-export async function queryBulk(registry, body, { attempts = 3, timeoutMs = 20_000, pauses = [2_000, 5_000], log = () => {} } = {}) {
+export async function queryBulk(registry, body, { attempts = 3, timeoutMs = 20_000, pauses = [2_000, 5_000], log = () => {}, signal } = {}) {
   const url = new URL(BULK_PATH, registry.endsWith("/") ? registry : `${registry}/`).href;
   let last = "";
   for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -359,7 +411,7 @@ export async function queryBulk(registry, body, { attempts = 3, timeoutMs = 20_0
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs),
       });
       const text = await res.text();
       if (res.status === 200) {
@@ -375,11 +427,12 @@ export async function queryBulk(registry, body, { attempts = 3, timeoutMs = 20_0
       if (!(res.status === 429 || res.status >= 500)) throw new AuditDidNotRun(last);
     } catch (e) {
       if (e instanceof AuditDidNotRun) throw e;
+      if (signal?.aborted) throw signal.reason;
       last = `${url}: ${e?.name === "TimeoutError" ? `no answer within ${timeoutMs / 1000} s` : (e?.cause?.code ?? e?.message ?? String(e))}`;
     }
     if (attempt < attempts) {
       log(`npm audit: attempt ${attempt} of ${attempts} failed (${last}); retrying`);
-      await sleep(pauses[Math.min(attempt - 1, pauses.length - 1)] ?? 0);
+      await sleep(pauses[Math.min(attempt - 1, pauses.length - 1)] ?? 0, signal);
     }
   }
   throw new AuditDidNotRun(`${last} (after ${attempts} attempts)`);
@@ -417,13 +470,23 @@ export async function audit({ lockfileText, exceptions, includeDev = false, regi
   const { packages, notRegistry } = collectPackages(lock, { includeDev });
   const names = [...packages.keys()].sort();
   if (names.length === 0) throw new AuditDidNotRun("no registry package to audit (an audit of nothing is not a pass)");
-  const started = Date.now();
+  // One deadline for the whole query: it stops a new part from starting and
+  // also ends a running request or pause, so the step ends with its own line
+  // well inside the job's timeout-minutes (3 attempts of 20 s and the pauses
+  // after a late start would otherwise reach about 167 s of the 180).
+  const exceeded = new AuditDidNotRun(`audit exceeded ${deadlineMs / 1000} s`);
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(exceeded), deadlineMs);
   const advisories = {};
-  for (let i = 0; i < names.length; i += chunk) {
-    if (Date.now() - started > deadlineMs) throw new AuditDidNotRun(`audit exceeded ${deadlineMs / 1000} s`);
-    const body = {};
-    for (const n of names.slice(i, i + chunk)) body[n] = [...packages.get(n)].sort();
-    Object.assign(advisories, await queryBulk(registry, body, queryOptions));
+  try {
+    for (let i = 0; i < names.length; i += chunk) {
+      if (deadline.signal.aborted) throw exceeded;
+      const body = {};
+      for (const n of names.slice(i, i + chunk)) body[n] = [...packages.get(n)].sort();
+      Object.assign(advisories, await queryBulk(registry, body, { ...queryOptions, signal: deadline.signal }));
+    }
+  } finally {
+    clearTimeout(timer);
   }
   const findings = [];
   const excepted = [];
@@ -542,8 +605,9 @@ export async function main(argv, { env = process.env, out = console.log, queryOp
     out(`npm audit: passed (nothing at or above "${o.level}")`);
     return 0;
   } catch (e) {
-    if (!(e instanceof AuditDidNotRun)) throw e;
-    const msg = `the audit did not run: ${e.message}`;
+    // Every way the audit could not check ends here, an unexpected error
+    // included: the same line, and exit 2, never the code for a finding.
+    const msg = `the audit did not run: ${e instanceof AuditDidNotRun ? e.message : `unexpected error: ${e?.stack ?? e}`}`;
     out(`npm audit, ${scope}: ${msg}`);
     summary(`**npm audit, ${scope}: ${msg}**`);
     annotate(o.report ? "warning" : "error", msg);
@@ -555,7 +619,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   main(process.argv.slice(2)).then(
     (code) => process.exit(code),
     (e) => {
-      console.error(e);
+      console.log(`npm audit: the audit did not run: unexpected error: ${e?.stack ?? e}`);
       process.exit(2);
     },
   );

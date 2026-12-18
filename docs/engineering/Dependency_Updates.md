@@ -267,7 +267,8 @@ returns (`<V`, `<=V`, `=V`, `>=V <V`, `>=V <=V`, with V a full version, joined
 with `||`) and compares prereleases like semver's `includePrerelease`. A
 version, in the lockfile or at a bound, is read only if every numeric part
 is a safe integer without a leading zero (past 2^53 two different numbers
-would compare equal); any other version and any
+would compare equal) and no identifier is empty (`1.0.0-rc.`, `1.0.0-a..b`,
+which semver does not read either); any other version and any
 other form (tilde, caret, x- and hyphen ranges, `>`, partial versions, `*`,
 commas, extra spaces) counts as matching and is named in the log. A table of
 semver's own verdicts, made once and checked in
@@ -296,9 +297,12 @@ required check "Checks" waits for:
   step. An audit that did not run fails it too, and says so apart from a
   finding ("the audit did not run: ..."): a 4xx answer other than 429 at
   once; a 429 or 5xx answer, a network error or no answer within 20 s after
-  three attempts (about a minute per part; the shipped set is one part, and
-  no part starts after 100 s); a body that is not the advisory JSON, a
-  lockfile it does not understand, or a malformed exception table.
+  three attempts (about a minute per part; the shipped set is one part); the
+  whole query after 100 s, which ends a running request or pause too
+  ("audit exceeded 100 s", well inside the step's three minutes); a body that
+  is not the advisory JSON, a lockfile it does not understand, a malformed
+  exception table, or any error of the script itself, a `yaml` library it
+  cannot load included (exit 2, never the 1 of a finding).
 - **All dependencies, report only:** `node scripts/npm-audit.mjs --all
   --report` adds the dev dependencies (build and test tools). It never fails;
   it writes its count by severity into the job summary and a warning
@@ -331,7 +335,11 @@ on `main`.
 **Exceptions live in exactly one place: the table below.** One row per GHSA id
 and package, every cell filled: the date it was added (not in the future), why
 the vulnerable code does not run in the app, and what lifts the exception. The
-script reads this table; a malformed row means the audit did not run.
+script reads this table; a malformed row means the audit did not run. So
+does a date that does not exist (`2026-02-30`), a Since after today (both
+read in UTC: a row written between midnight and 1 a.m. CET with that day's
+local date is still in the future there), and a row after a blank or indented line, which would
+otherwise end the table and drop the rows below it.
 `pnpm.auditConfig` (`ignoreGhsas`, `ignoreCves`, ...) in `package.json` or
 `pnpm-workspace.yaml` is refused for the same reason, so no second route can
 quietly silence a finding. Today the table is empty.
