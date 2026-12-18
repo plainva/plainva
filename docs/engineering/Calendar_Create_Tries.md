@@ -50,3 +50,36 @@ Where a key holds the whole draft, a changed draft is a new create with a new ui
 The memory of a create (`createTryFor`) lives for a day and only in the running app; a note-bound create belongs to its vault (the vault's adapter is part of the key), so the same note path and title in another vault is another create.
 
 Google and Microsoft name their own ids and ignore `createAs`/`createSent`: a later try after a lost answer may leave a second event there, as before this change.
+
+## After a write: what ends what the screen lays over the cache
+
+Report of 7 Dec (created, deleted, created again: the deleted event stood beside the new one for a moment). A delete, a change and an etag stamp are laid over the cached rows until the cache agrees (`unsettledEventWrites` in `packages/ui/src/pim/pendingEventWrites.ts`). They used to end after three minutes whatever the cache said; a provider that lists its own writes late (iCloud) still listed the deleted event then, and the next look at the cache - creating the same event is one - drew it again. Now they end on evidence:
+
+An etag only speaks about the object it belongs to. On CalDAV a series and all its occurrences are one object (one `href`, one etag); Google and Microsoft give every occurrence its own id and etag; the device's own calendars give occurrences no address, and may give no etag. The desktop's day grid holds only occurrences, never a series' own row; the phone reconciles with every row the cache holds under the event's id, the series' row included. So a row judges a write by its etag only where it is the event's own row or shares its object (`sameObject`).
+
+| The cache lists the event | Delete | Change | Stamp |
+|---|---|---|---|
+| at an etag a settled write of it was sent against (the state before the write) | hidden | laid over | laid over |
+| at another etag, in the same object | hidden until the provider is asked; shown again where it holds it | ends: the cache has the newer word | ends |
+| only as occurrences with etags of their own (a whole series at Google or Microsoft, or on the device) | the same | laid over until an occurrence carries what the change said about all of them, at most `UNLISTED_WRITE_HOLD_MS` | - |
+| not at all | waits `UNLISTED_WRITE_HOLD_MS` (the clock of `NOT_SHOWN_YET_MS`) for a late listing, then ends | the same | the same |
+
+The provider is asked about a deleted event by `settleDeletedEvents` in `packages/ui/src/pim/createdEventWatch.ts`: at once, then at most every three minutes after an answer; at every address the cache lists the event under (a server may lay it back under an address of its own); each at that address alone (`eventExists(ref, { afterDelete: true })` - on CalDAV a GET, never the UID query, which lags like the listing; an auxiliary desktop window passes the option on to the central one). Held at any address: shown again. Held at none: hidden until the cache drops it. No answer (offline, refused, timed out, no access, a provider that cannot be asked such as the device's own calendars): asked again every round, and once it has gone unanswered for three minutes - before the first answer counted from the delete, as the old rule hid it - what the cache lists is shown again; every miss is written to the diagnostics log.
+
+A delete of one occurrence of a series is not asked about (the series stays); at another etag it ends, and sent without an etag it keeps the three-minute clock. A change sent without an etag keeps the three-minute clock. A created event is still settled by `watchCreatedEvents` alone; hidden calendars and switched-off accounts draw nothing from the overlay, as before.
+
+Tasks (`packages/ui/src/pim/taskSync.ts`), same class. What identifies a version: CalDAV the object's etag (a new one per write where the server counts SEQUENCE or LAST-MODIFIED, a hash of the content on some servers), Google Tasks `etag`, Microsoft To Do `@odata.etag`, the device's reminders `m<lastModified ms>` (`m0` where none is given). None of them is trusted to never come again:
+
+- A task this device deleted at the provider leaves a tombstone with the etag it was deleted at (`deletedAt`) and the time (`deletedOn`), so a late listing does not bring it back as a new note. Listed at another etag, or still listed `NOT_SHOWN_YET_MS` after the delete (restored unchanged from a trash bin, a provider without etags), the tombstone goes and the task is taken in again.
+- A push remembers the etags it wrote the task away from (`pushedOver`) and when (`pushedOn`); a listing at one of them within `NOT_SHOWN_YET_MS` of the push is the state before the push and is not merged into the note. Earlier pushes' etags are kept only while the listing is at what this device last wrote; an etag the push answered with is never kept (a version that does not move, a hash back at an earlier value).
+
+Named limits (review of the branch, rounds 1 and 2):
+
+- A provider that lists a deleted task more than `NOT_SHOWN_YET_MS` late: the tombstone has ended by then, and the task comes back as a new note (as it did at once before). With the deletion journal the unchanged note follows the delete again once the listing catches up.
+- An event restored at the provider with the very etag it was deleted at (a trash bin that puts the object back unchanged) cannot be told from a late listing: it stays hidden until the app restarts or the vault is left. Tasks have a clock for this (`deletedOn`); events do not.
+- A second writer changes the same series at Google or Microsoft within `UNLISTED_WRITE_HOLD_MS` of a "change all" here: the occurrences' etags are their own, so the other writer's value is not taken as the newer word, and this device's overtaken value stands until the hold ends.
+- A provider that gives a series-wide field back other than it was sent (normalised text, attendees filled in): no occurrence ever carries the change, and it is laid over for the whole hold.
+- The holds of tasks (`deletedOn`, `pushedOn`) count by the device's wall clock. A clock set back lengthens them by the jump (a tombstone still ends at another etag and once unlisted); a clock set forward ends them early, which is how it was before.
+- No etag at all (some device calendars): there is no evidence, and the three-minute clock applies as before.
+
+Tests: `apps/desktop/src/readdOverlay.test.ts`, `readdReview.test.ts`, `readdWatchWiring.test.ts`, `services/pim/lateTaskListing.test.ts`, `services/pim/lateTaskListingKinds.test.ts`.

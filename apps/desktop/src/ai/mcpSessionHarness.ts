@@ -67,11 +67,13 @@ export function chat(opts: { text?: string; calls?: Array<{ id: string; name: st
 /** A call of a further tool, as the model makes it: through the dispatcher. */
 export const viaDispatch = (id: string, name: string, args: unknown = {}) => ({ id, name: "call_tool", args: { name, args } });
 
-export function fakeEgress(script: EgressChunk[][]) {
+export function fakeEgress(script: EgressChunk[][], hold?: (call: number) => Promise<void> | undefined) {
   const sent: HttpRequestSpec[] = [];
   const egress: AiEgress = {
     async send(_id, spec, onChunk) {
       sent.push(spec);
+      // A test may hold an answer back: the run is under way until it lets it go.
+      await hold?.(sent.length - 1);
       for (const chunk of script.shift() ?? [{ type: "failed", code: "network", message: "offline" }]) onChunk(chunk);
     },
     async cancel() {},
@@ -231,6 +233,8 @@ export interface McpSessionOptions {
   oauth?: ScriptedOAuth;
   /** The shell opens a page a server asks the user to open (plan P9-4a); left out, it cannot. */
   openPage?: (url: string) => Promise<void>;
+  /** Holds the model's answer to a request back (counted from 0) until the promise settles: the run stays under way. */
+  hold?: (call: number) => Promise<void> | undefined;
 }
 
 /** A session in an open vault, with the scripted model's answers and a scripted server behind the native side. */
@@ -242,7 +246,7 @@ export async function mcpSession(script: EgressChunk[][], options: McpSessionOpt
   });
   const files = memoryFiles();
   const vault = vaultHost(files, "vault-one", options.skills);
-  const fake = fakeEgress(script);
+  const fake = fakeEgress(script, options.hold);
   /** The session's clock: a test moves it by hand. */
   const clock = { at: Date.parse("2026-10-07T10:00:00Z") };
   let ids = 0;

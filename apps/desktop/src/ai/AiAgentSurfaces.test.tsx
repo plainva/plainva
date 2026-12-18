@@ -274,6 +274,20 @@ describe("an agent's session", () => {
     expect(m.opened.urls).toEqual([["https://example.com/docs", true]]);
   });
 
+  it("draws the turns as the assistant's cards: the user's with \u201cYou\u201d, the agent's under its name, with no sources and no actions (plan KI-Gespräch, package 1)", async () => {
+    const m = await mount(turns([{ say: "Done." }]));
+    await click(m.h, find(m.container, "ai-agent-start-action"));
+    await send(m, "Hi");
+    const mine = find(m.container, "ai-agent-user")!;
+    expect(mine.classList.contains("pv-ai-card--user")).toBe(true);
+    expect(mine.querySelector(".pv-ai-cardhead")!.textContent).toBe("You");
+    const card = find(m.container, "ai-agent-card")!;
+    expect(card.classList.contains("pv-ai-card--answer")).toBe(true);
+    expect(card.querySelector(".pv-ai-cardhead")!.textContent).toContain("Gemini CLI");
+    expect(card.contains(find(m.container, "ai-agent-text"))).toBe(true);
+    expect(card.querySelector('[data-testid="ai-run-actions"], [data-testid="ai-sources"]')).toBeNull();
+  });
+
   it("shows the agent's steps and Plainva's own lines, and what the agent named of the vault", async () => {
     const base = AGENT_NOTES["Projects/Plan.md"]!;
     const m = await mount(

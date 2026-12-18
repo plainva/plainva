@@ -1,6 +1,6 @@
 # Habilidades (Beta)
 
-Última actualización: 2026-11-20
+Última actualización: 2026-12-15
 
 Una habilidad es un conjunto de instrucciones para un trabajo que se repite: preparar una reunión, ordenar tus tareas, un repaso semanal. Plainva incluye catorce y puedes escribir las tuyas. Las habilidades usan el formato abierto Agent Skills —una carpeta con un `SKILL.md`—, así que también funcionan en otras apps de IA que leen ese formato.
 
@@ -94,7 +94,7 @@ Cada escenario es una ejecución normal de su habilidad: lee tu vault como una e
 
 ## Aprender de una conversación
 
-Una conversación puede dejar algo tras de sí: un hecho que vale la pena saber, una regla o una habilidad que se quedó corta. Eso es lo que pide **Aprender de esta conversación**, que está en el menú de una conversación en la lista y bajo su última respuesta. Nada lee tus conversaciones en segundo plano.
+Una conversación puede dejar algo tras de sí: un hecho que vale la pena saber, una regla o una habilidad que se quedó corta. Eso es lo que pide **Aprender de esta conversación**, que está en el menú de una conversación en la lista y en **Más acciones** de su última respuesta. Nada lee tus conversaciones en segundo plano.
 
 Un diálogo dice primero qué ocurriría: la conversación se envía una vez más al modelo que la mantuvo, y a ningún otro — lo que escribiste y lo que se respondió, con los nombres de las herramientas que se usaron. No va incluido nada de lo que devolvió una herramienta, ni ninguna nota. Si en la conversación se ejecutó una habilidad propia, sus instrucciones van incluidas, para que se pueda sugerir una versión mejor. **Aprender** inicia la revisión; cuesta una solicitud.
 

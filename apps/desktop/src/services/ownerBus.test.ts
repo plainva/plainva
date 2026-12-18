@@ -182,6 +182,10 @@ function createPimTarget(calls: string[], opts: { conflict?: boolean } = {}) {
     async respondToEvent(_ref: unknown, response: string) {
       calls.push("respond:" + response);
     },
+    async eventExists(ref: { uid: string }, asked?: { afterDelete?: boolean }) {
+      calls.push(`eventExists:${ref.uid}:${asked?.afterDelete ? "after delete" : "plain"}`);
+      return true;
+    },
   } as never;
 }
 
@@ -642,6 +646,16 @@ describe("calendar writes from another window", () => {
       op: { kind: "respondToEvent", ref: { calendarId: "cal-1", uid: "u1" }, response: "accepted" },
     });
     expect(calls).toContain("respond:accepted");
+    dispose();
+  });
+
+  it("asks whether the provider holds an event the way the window asked: after a delete, at its address alone (issue 119, re-add)", async () => {
+    const { aux, calls, dispose } = await setup();
+    const plain = await aux.request("pim-write", { accountId: "acc-1", op: { kind: "eventExists", ref: { calendarId: "cal-1", uid: "u1" } } });
+    const afterDelete = await aux.request("pim-write", { accountId: "acc-1", op: { kind: "eventExists", ref: { calendarId: "cal-1", uid: "u2" }, opts: { afterDelete: true } } });
+    expect(plain).toEqual({ ok: true, exists: true });
+    expect(afterDelete).toEqual({ ok: true, exists: true });
+    expect(calls.filter((c) => c.startsWith("eventExists"))).toEqual(["eventExists:u1:plain", "eventExists:u2:after delete"]);
     dispose();
   });
 

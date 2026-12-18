@@ -126,7 +126,7 @@ describe("explain image, in the conversation", () => {
     expect(outcome).toEqual({ kind: "answered", conversationId: "id1" });
 
     // The message: the picture as it went, its name, the question — not the words Plainva put before it.
-    const message = container.querySelector(".pv-ai-msg--user")!;
+    const message = container.querySelector(".pv-ai-card--user")!;
     expect(message.querySelector("figure img")!.getAttribute("src")).toBe("data:image/jpeg;base64,QUJDRA==");
     expect(message.querySelector("figcaption")!.textContent).toBe("Whiteboard.jpg");
     expect(message.querySelector(".pv-ai-usertext")!.textContent).toBe("Explain this image.");
@@ -134,7 +134,8 @@ describe("explain image, in the conversation", () => {
     expect(container.textContent).toContain("A whiteboard with three columns.");
 
     // The line under the answer counts the picture. No note went, so nothing could have been cited: no such notice, no coverage.
-    act(() => (container.querySelector('[data-testid="ai-run-details"]') as HTMLElement).click());
+    act(() => (container.querySelector('[data-testid="ai-run-more"]') as HTMLElement).click());
+    act(() => (document.body.querySelector('[data-testid="ai-run-details"]') as HTMLElement).click());
     const line = container.querySelector('[data-testid="ai-run-full"]')!.textContent ?? "";
     expect(line).toContain("1 image");
     expect(line).not.toMatch(/coverage/);
@@ -156,7 +157,7 @@ describe("explain image, in the conversation", () => {
     expect(container.textContent).toContain("This model does not support image input.");
     expect(container.querySelector('[data-testid="ai-picture-refused"]')!.textContent).toBe("This model may not be able to read images. Choose another one below and ask again.");
     // The question and the picture stay in the conversation.
-    expect(container.querySelector(".pv-ai-msg--user figure img")).not.toBeNull();
+    expect(container.querySelector(".pv-ai-card--user figure img")).not.toBeNull();
   });
 
   it("has no such hint under a refusal in a conversation without a picture", async () => {

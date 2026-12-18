@@ -1,6 +1,6 @@
 # Competenze (Beta)
 
-Ultimo aggiornamento: 2026-11-17
+Ultimo aggiornamento: 2026-12-15
 
 Una competenza è un insieme di istruzioni per un lavoro che ritorna: preparare una riunione, ordinare le tue attività, un riepilogo settimanale. Plainva ne include quattordici e puoi scriverne di tue. Le competenze usano il formato aperto Agent Skills — una cartella con uno `SKILL.md` — e quindi funzionano anche in altre app di IA che leggono questo formato.
 
@@ -94,7 +94,7 @@ Ogni scenario è un'esecuzione normale della sua competenza: legge il tuo vault 
 
 ## Imparare da una conversazione
 
-Una conversazione può lasciare qualcosa: un fatto che vale la pena conoscere, una regola o una competenza che non si è spinta abbastanza in là. Per chiederlo c'è **Impara da questa conversazione** — nel menu di una conversazione nell'elenco e sotto la sua ultima risposta. Nulla legge le tue conversazioni in background.
+Una conversazione può lasciare qualcosa: un fatto che vale la pena conoscere, una regola o una competenza che non si è spinta abbastanza in là. Per chiederlo c'è **Impara da questa conversazione** — nel menu di una conversazione nell'elenco e in **Altre azioni** della sua ultima risposta. Nulla legge le tue conversazioni in background.
 
 Una finestra dice prima cosa accadrebbe: la conversazione viene inviata ancora una volta al modello con cui è stata condotta, e a nessun altro — ciò che hai scritto e le risposte ricevute, con i nomi degli strumenti usati. Non va insieme nulla di ciò che uno strumento ha restituito, né alcuna nota. Se nella conversazione è stata eseguita una tua competenza, le sue istruzioni vanno insieme, così da poter proporre una versione migliore. **Impara** avvia la rilettura; costa una richiesta.
 

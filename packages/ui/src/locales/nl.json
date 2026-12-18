@@ -13,14 +13,11 @@
     "pending": {
       "answerFirst": "Beantwoord eerst de vraag hierboven"
     },
-    "sentTo": "Naar {{provider}}",
-    "grounds": "Gebaseerd op {{notes}}",
     "groundsMore": "+{{count}}",
     "unfounded_other": "Dit antwoord noemt {{notes}} als bronnen, maar die notities zijn niet verzonden en niet gelezen. Controleer de beweringen.",
     "unfounded_one": "Dit antwoord noemt {{notes}} als bron, maar die notitie is niet verzonden en niet gelezen. Controleer de bewering.",
     "unfoundedUnchecked": "Of de notities die dit antwoord als bron noemt zijn verzonden of gelezen, kon niet worden gecontroleerd.",
     "details": "Details",
-    "copied": "Antwoord gekopieerd",
     "copy": "Kopiëren",
     "placeholderNote": "Vraag iets over ‘{{title}}’ of je vault…",
     "setup": {
@@ -252,6 +249,7 @@
       "cancelled": "Gestopt.",
       "limit": "Deze run heeft zijn limiet bereikt en het model heeft daarna geen antwoord geschreven. Stel een gerichtere vraag, of stel haar in een nieuw gesprek.",
       "limitAnswered": "Deze run heeft zijn limiet bereikt. Het antwoord berust op wat tot dan toe gelezen was.",
+      "windowPartial": "Het contextvenster van {{model}} ({{window}} tokens) was vol: het antwoord berust maar op een deel van wat gelezen is (alles samen zou ongeveer {{needed}} tokens nodig hebben). Vergroot het venster bij de server en in het profiel, of stel een gerichtere vraag.",
       "loop": "Gestopt: dezelfde opzoekactie herhaalde zich steeds.",
       "circuit": "Gestopt: drie hulpmiddelen mislukten achter elkaar.",
       "maxTokens": "Het antwoord is afgebroken bij de lengtelimiet.",
@@ -393,7 +391,7 @@
       "modelPlaceholder": "Model-id, zoals de provider het noemt",
       "modelFromList": "Uit de lijst van de provider",
       "modelWindow": "Contextvenster",
-      "modelWindowDesc": "Hoeveel tokens het model in één keer kan lezen. Een server op dit apparaat meldt dat niet aan Plainva — leeg betekent onbekend. Bij een klein venster stuurt Plainva minder en kortere notities mee, en het stopt vóór een verzoek dat niet zou passen, in plaats van dat de server het stilzwijgend afkapt.",
+      "modelWindowDesc": "Hoeveel tokens het model in één keer kan lezen. Een server op dit apparaat meldt dat niet aan Plainva — leeg betekent onbekend. Bij een klein venster stuurt Plainva minder en kortere notities mee en stuurt het nooit meer dan er past; wat niet meer past, laat het gesprek weg en dat zegt het onder het antwoord.",
       "modelWindowPlaceholder": "Tokens, bijvoorbeeld 8192",
       "modelWindowInvalid": "Een geheel getal tussen {{min}} en {{max}}, of leeg.",
       "modelTools": "Kan hulpmiddelen aanroepen",
@@ -2732,6 +2730,32 @@
     "toolFallback": {
       "suggestion": "Als voorstel in plaats van direct",
       "draft": "Als concept in plaats van direct"
+    },
+    "turn": {
+      "you": "Jij",
+      "assistant": "Plainva AI",
+      "steps": {
+        "notes_one": "{{count}} notitie gelezen",
+        "notes_other": "{{count}} notities gelezen",
+        "searches_one": "{{count}} zoekopdracht",
+        "searches_other": "{{count}} zoekopdrachten",
+        "pages_one": "{{count}} webpagina gelezen",
+        "pages_other": "{{count}} webpagina's gelezen",
+        "more_one": "{{count}} andere stap",
+        "more_other": "{{count}} andere stappen",
+        "only_one": "{{count}} stap",
+        "only_other": "{{count}} stappen",
+        "failed_one": "{{count}} mislukt",
+        "failed_other": "{{count}} mislukt",
+        "declined_one": "{{count}} niet toegestaan",
+        "declined_other": "{{count}} niet toegestaan"
+      },
+      "copied": "Gekopieerd",
+      "copyCode": "Code kopiëren",
+      "copyTable": "Tabel als Markdown kopiëren",
+      "rows_one": "{{count}} rij",
+      "rows_other": "{{count}} rijen",
+      "sources": "Bronnen van dit antwoord"
     }
   },
   "settingsSync": {
@@ -3563,6 +3587,9 @@
     "selectionWordComment": "Reageren",
     "selectionWordEdit": "Wijzig",
     "selectionWordSuggest": "Voorstel",
+    "tableCellChangedKept": "Deze cel is elders gewijzigd. Je tekst staat nog in het veld.",
+    "tableCellChangedNotAdded": "Een tabelcel waarin je aan het typen was, is elders gewijzigd. Je tekst is niet toegevoegd: ‘{{text}}’",
+    "tableCellGoneNotAdded": "De tabelcel waarin je aan het typen was, bestaat niet meer. Je tekst is niet toegevoegd: ‘{{text}}’",
     "unresolvedLinkTip": "Notitie bestaat nog niet – klikken om aan te maken",
     "loading": "Laden...",
     "menu": "Menu",
