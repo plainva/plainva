@@ -229,6 +229,9 @@ describe("the journal of a note over its budget", () => {
         "## [[Jour]]nal [[x]]\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[jour]: /u\n[x]: /u\n",
         "## ![[Journal]]\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[journal]: /u\n",
         "Journal [[a]]\n===\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[a]: /u\n",
+        // Behind a `---` that nothing closes, read alone behind one of its own: the wiki link's places are the heading's
+        // once that lead is taken off (review of journal-verweigerung-enger, T3).
+        "---\n## [[Journal]]\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[journal]: /u\n",
       ];
       const refused: string[] = [
         // Behind an odd number of backslashes the first `]` is the label's, and `]:` may end it.
@@ -237,6 +240,11 @@ describe("the journal of a note over its budget", () => {
         "## [[Jour]][x]nal\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[x]: /u\n",
         "## \\[[Journal]]\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[journal]: /u\n",
         "## [[Journal\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[jour]: /u\n",
+        // Every `]:` of the note is weighed, not its first only: a `]]:` in front of a definition defines nothing, the
+        // definition behind it does (review of journal-verweigerung-enger, T1).
+        "[[x]]: y\n\n## [Journal]\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[journal]: /u\n",
+        // Only a wiki link holds a `[` safe: one in an emphasis still opens a label (T2).
+        "## *[Journal]*\n\n- 08:00 x\n\n## Journal\n\n- 09:00 a\n\n[journal]: /u\n",
       ];
       for (const form of [...read, ...refused]) {
         const raw = form + pad;
