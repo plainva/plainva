@@ -8020,9 +8020,12 @@ export class AiSession {
     retry: RetryStart,
     run: GateRun,
   ): Promise<Extract<ModelFailure, { kind: "retry_refused" }> | null> {
-    const surface = retry.of.origin === "door" ? ("thread" as const) : tried.dataClasses.includes("selection") ? ("selection" as const) : undefined;
-    const refusal = (reason: "denied" | "encrypted") => ({ kind: "retry_refused" as const, reason, ...(surface ? { surface } : {}) });
-    if (surface && vault.encrypted?.()) return refusal("encrypted");
+    // Two doors start a conversation of their own: a thread's reply, and a picture's ("Explain image", whose turn carries
+    // the picture). Which one, the words of its first send say.
+    const door = retry.of.origin === "door" ? (imagesOf(turn.parts).length > 0 ? ("image" as const) : ("thread" as const)) : undefined;
+    const surface = door ?? (tried.dataClasses.includes("selection") ? ("selection" as const) : undefined);
+    const refusal = (reason: "denied" | "encrypted" | "unchecked") => ({ kind: "retry_refused" as const, reason, ...(surface ? { surface } : {}) });
+    if ((surface === "thread" || surface === "selection") && vault.encrypted?.()) return refusal("encrypted");
     const verdicts = new Map<string, Promise<boolean>>();
     const allowed = (path: string): Promise<boolean> => {
       let verdict = verdicts.get(path);
@@ -8046,7 +8049,7 @@ export class AiSession {
       if (!source.image) continue;
       // A picture belongs to the notes that show it (ADR 0018 §10): none known, none passes.
       const embedders = vault.embedders ? await vault.embedders(source.path).catch(() => null) : null;
-      if (embedders === null) return refusal("denied");
+      if (embedders === null) return refusal("unchecked");
       for (const path of embedders) notes.add(path);
     }
     for (const path of notes) if (!(await allowed(path))) return refusal("denied");

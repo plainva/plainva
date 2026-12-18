@@ -97,6 +97,8 @@ export function aiFailureText(t: T, failure: ModelFailure, recipient: string | F
       return t("ai.error.keptOnDevice", { provider });
     case "retry_refused":
       // The words of the first send of the same door: "Send again" refuses what that send would refuse now.
+      if (failure.reason === "unchecked") return t("ai.image.refused.unchecked");
+      if (failure.surface === "image") return t("ai.image.refused.denied");
       if (failure.surface === "thread") return failure.reason === "encrypted" ? t("ai.thread.refused.encrypted") : t("ai.thread.refused.denied");
       if (failure.surface === "selection") return failure.reason === "encrypted" ? t("ai.selection.refused.encrypted") : t("ai.selection.refused.denied");
       return t("ai.learn.refused.denied");

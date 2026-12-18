@@ -90,11 +90,12 @@ export type ModelFailure =
   | { kind: "kept_on_device" }
   /**
    * Nothing was sent: "Send again" of a turn that a first send would not let go now (review ki-erneut-senden-regel-tor)
-   * — a rule keeps one of its notes, or a link in them, from this recipient, or a thread's or a selection's turn is in
-   * an encrypted workspace now. The turn stays as it is; no provider ever answers with this. `surface`: the door the
-   * turn came through, whose own words for the same refusal the notice uses.
+   * — a rule keeps one of its notes, or a link in them, from this recipient (`denied`), the notes that show a picture
+   * it carries cannot be looked up (`unchecked`), or a thread's or a selection's turn is in an encrypted workspace now.
+   * The turn stays as it is; no provider ever answers with this. `surface`: the door the turn came through, whose own
+   * words for the same refusal the notice uses.
    */
-  | { kind: "retry_refused"; reason: "denied" | "encrypted"; surface?: "thread" | "selection" }
+  | { kind: "retry_refused"; reason: "denied" | "encrypted" | "unchecked"; surface?: "thread" | "selection" | "image" }
   /**
    * Nothing was sent: the device is fully local (ADR 0030), and this request
    * was for a recipient that is not the device. No provider answers with
