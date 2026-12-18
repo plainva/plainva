@@ -75,6 +75,8 @@ function shareStorage(snapshotsWork: boolean) {
   const files = new Map<string, Uint8Array>([["Archiv/R-1.pdf", new Uint8Array([1])], ["Archiv/Sub/R-2.pdf", new Uint8Array([2])]]);
   const info = (path: string, isDirectory: boolean): VaultFileInfo => ({ path, name: path.split("/").pop()!, isDirectory, size: 1, mtime: 1 });
   const deleted: string[] = [];
+  /** Every write and deletion in the order it happened. */
+  const events: string[] = [];
   const storage: IVaultAdapter = {
     initialize: async () => {}, dispose: async () => {},
     moveToTrash: async () => false,
@@ -90,15 +92,16 @@ function shareStorage(snapshotsWork: boolean) {
     },
     readBinaryFile: async (path) => { const bytes = files.get(path); if (!bytes) throw new VaultFileNotFoundError(path); return bytes; },
     readTextFile: async () => "",
-    writeTextFile: async (path) => { if (!snapshotsWork) throw new Error("disk full"); files.set(path, new Uint8Array()); },
-    writeBinaryFile: async (path, bytes) => { if (!snapshotsWork && path.startsWith(".plainva/backups")) throw new Error("disk full"); files.set(path, bytes); },
+    writeTextFile: async (path) => { if (!snapshotsWork) throw new Error("disk full"); events.push(`write ${path}`); files.set(path, new Uint8Array()); },
+    writeBinaryFile: async (path, bytes) => { if (!snapshotsWork && path.startsWith(".plainva/backups")) throw new Error("disk full"); events.push(`write ${path}`); files.set(path, bytes); },
     deleteItem: async (path) => {
+      events.push(`delete ${path}`);
       deleted.push(path);
       for (const p of [...files.keys()]) if (p === path || p.startsWith(path + "/")) files.delete(p);
     },
     renameItem: async () => {}, exists: async (path) => files.has(path), createDir: async () => {},
   };
-  return { storage, files, deleted };
+  return { storage, files, deleted, events };
 }
 
 describe("a folder on a share without a trash (D1)", () => {
@@ -137,6 +140,32 @@ describe("a folder on a share without a trash (D1)", () => {
     await expect(anyway).resolves.toBe(true);
     expect(deleted).toEqual(["Archiv"]);
     expect(files.has("Archiv/R-1.pdf")).toBe(false);
+  });
+
+  it("a single file the trash refuses: its snapshot, with its bytes, is written before it is deleted for good", async () => {
+    const { storage, files, deleted, events } = shareStorage(true);
+    const chain = new BackupVaultAdapter(storage, { policy: { minSnapshotIntervalSeconds: 0 } });
+
+    await expect(deleteWithNet(chain, "Archiv/R-1.pdf", false)).resolves.toBe(true);
+
+    expect(deleted).toEqual(["Archiv/R-1.pdf"]);
+    const snapshot = events.findIndex((e) => e.startsWith("write .plainva/backups/Archiv/R-1.pdf"));
+    expect(snapshot).toBeGreaterThanOrEqual(0);
+    expect(snapshot).toBeLessThan(events.indexOf("delete Archiv/R-1.pdf"));
+    const kept = [...files.entries()].find(([p]) => p.startsWith(".plainva/backups/Archiv/R-1.pdf"));
+    expect(kept?.[1]).toEqual(new Uint8Array([1]));
+  });
+
+  it("a single file whose snapshot fails is not deleted where \"Cancel\" is the answer", async () => {
+    const { storage, files, deleted } = shareStorage(false);
+    const chain = new BackupVaultAdapter(storage, { policy: { minSnapshotIntervalSeconds: 0 } });
+
+    const kept = deleteWithNet(chain, "Archiv/R-1.pdf", false);
+    await vi.waitFor(() => expect(dialogStore.get()).not.toBeNull());
+    settleDialog(dialogStore.get()!.id, false);
+    await expect(kept).resolves.toBe(false);
+    expect(deleted).toEqual([]);
+    expect(files.has("Archiv/R-1.pdf")).toBe(true);
   });
 
   it("without a registered dialog the answer is no: shared code never deletes without a net unasked", async () => {
