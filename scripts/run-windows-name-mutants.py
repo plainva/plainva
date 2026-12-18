@@ -12,8 +12,10 @@ MUTANTS = [
     ("rename: JS paths", "fs::rename(from, to)", "fs::rename(js(from), js(to))", None),
     ("mkdir: JS path", "fs::create_dir_all(path)", "fs::create_dir_all(js(path))", None),
     ("remove: JS path", "    let metadata = fs::symlink_metadata(path)", "    let path = &js(path);\n    let metadata = fs::symlink_metadata(path)", None),
-    ("trash: no refusal (trash 5.4.0)", "if shell_reads_another_item(relative) {", "if false && shell_reads_another_item(relative) {", "5.4.0"),
-    ("trash: no refusal, JS path (trash 5.4.2)", "if shell_reads_another_item(relative) {", "if false && shell_reads_another_item(relative) {", None, ("    trash::delete(path).map_err", "    trash::delete(js(path)).map_err")),
+    ("trash: no refusal (trash 5.4.0)", "if shell_reads_another_path(path) {", "if false && shell_reads_another_path(path) {", "5.4.0"),
+    ("trash: no refusal, JS path (trash 5.4.2)", "if shell_reads_another_path(path) {", "if false && shell_reads_another_path(path) {", None, ("    trash::delete(path).map_err", "    trash::delete(js(path)).map_err")),
+    ("rule: the path inside the vault only", "if shell_reads_another_path(path) {", "if shell_reads_another_path(Path::new(relative)) {", None),
+    ("rule: a bare device name only", "let stem = segment.split('.').next().unwrap_or(\"\").trim_end_matches(' ');", "let stem = segment;", None),
 ]
 
 original = SRC.read_text(encoding="utf-8")
