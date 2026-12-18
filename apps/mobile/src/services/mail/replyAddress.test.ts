@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildReplyNoteContent, replyAddress, replyAllRecipients } from "@plainva/ui/mail";
+import { buildReplyNoteContent, replyAddress, replyAllRecipients, replyRecipient } from "@plainva/ui/mail";
 
 /**
  * A reply goes only to an address a server takes. Both shells show an address header the parser cannot read as
@@ -27,6 +27,14 @@ describe("the address a reply goes to", () => {
       expect(replyAddress(entry)).toBe(address);
     });
   }
+
+  it("the phone's reply field keeps the sender's name as main did, only where its address is readable", () => {
+    expect(replyRecipient("Ben Beispiel <ben@example.org>")).toBe("Ben Beispiel <ben@example.org>");
+    expect(replyRecipient("  ben@example.org ")).toBe("ben@example.org");
+    expect(replyRecipient("Team: ben@example.org")).toBe("ben@example.org");
+    expect(replyRecipient("B\u0001en <ben@example.org>")).toBe("ben@example.org");
+    for (const entry of ["undisclosed-recipients:;", "Kein Empfänger", "Dana <d\u0001@example.org>", ""]) expect(replyRecipient(entry)).toBe("");
+  });
 
   it("reply all leaves out every entry without a readable address", () => {
     expect(replyAllRecipients({ from: "undisclosed-recipients:;", to: "undisclosed-recipients:;" }, "me@example.org")).toBe("");

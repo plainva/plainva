@@ -262,6 +262,19 @@ export function replyAddress(entry: string): string {
 /** Reply-all recipients: the sender plus the original To recipients, minus the
  * account's own address, deduped (case-insensitive). Addresses are unwrapped
  * from "Name <addr>"; an entry without a readable address is left out (`replyAddress`). Pure. */
+/**
+ * The recipient a reply field shows for one entry, where the field keeps the sender's name: "Name <addr>" as written
+ * when its address is readable and nothing in it is a control character, else just the address (`replyAddress`), and
+ * "" where there is none. A group's member ("Team: addr") gives its address alone. Pure.
+ */
+export function replyRecipient(entry: string): string {
+  const address = replyAddress(entry);
+  if (!address) return "";
+  // eslint-disable-next-line no-control-regex -- a name with a control character is shown, never carried into a field
+  if (firstAngleValue(entry) === undefined || /[\u0000-\u001f\u007f]/.test(entry)) return address;
+  return entry.trim();
+}
+
 export function replyAllRecipients(message: Pick<MailMessage, "from" | "to">, selfEmail: string): string {
   const addr = replyAddress;
   const self = selfEmail.trim().toLowerCase();
