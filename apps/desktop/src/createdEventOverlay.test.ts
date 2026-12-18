@@ -317,6 +317,19 @@ describe("a new event no sync lists yet (issue 119)", () => {
     expect(shownNow(store)).toHaveLength(1);
   });
 
+  it("an auxiliary window asks about a deleted event the way the central one does: at its address alone (issue 119, re-add)", async () => {
+    expect.hasAssertions();
+    const sent: unknown[] = [];
+    bus.request = vi.fn(async (_kind: string, args: { op: { kind: string } }) => (sent.push(args.op), { ok: true, exists: false })) as never;
+    const remote = createRemotePimTarget({ id: "a1", provider: "caldav" } as unknown as PimAccountRow);
+    await remote.eventExists!({ calendarId: CAL, uid: "u1", href: `${CAL}u1.ics` }, { afterDelete: true });
+    await remote.eventExists!({ calendarId: CAL, uid: "u2" });
+    expect(sent).toEqual([
+      { kind: "eventExists", ref: { calendarId: CAL, uid: "u1", href: `${CAL}u1.ics` }, opts: { afterDelete: true } },
+      { kind: "eventExists", ref: { calendarId: CAL, uid: "u2" } },
+    ]);
+  });
+
   it("stopping the watch keeps the overlay (a restart in the same vault); leaving the vault is what empties it", () => {
     expect.hasAssertions();
     const store = new PendingEventWrites();

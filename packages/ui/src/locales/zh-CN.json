@@ -12,13 +12,10 @@
     "pending": {
       "answerFirst": "请先回答上面的问题"
     },
-    "sentTo": "发送给 {{provider}}",
-    "grounds": "依据：{{notes}}",
     "groundsMore": "+{{count}}",
     "unfounded_other": "此回答把 {{notes}} 当作来源，但这些笔记既未发送也未读取。请核对相关说法。",
     "unfoundedUnchecked": "无法核实此回答当作来源的笔记是否已发送或读取。",
     "details": "详情",
-    "copied": "回答已复制",
     "copy": "复制",
     "placeholderNote": "询问“{{title}}”或你的仓库…",
     "setup": {
@@ -230,6 +227,7 @@
       "cancelled": "已停止。",
       "limit": "这次运行已达到上限，之后模型没有写出回答。请把问题问得更具体，或在新对话中提问。",
       "limitAnswered": "这次运行已达到上限。回答基于此前已读取的内容。",
+      "windowPartial": "{{model}} 的上下文窗口（{{window}} 个 Token）已满：回答只基于已读取内容的一部分（全部纳入大约需要 {{needed}} 个 Token）。请在服务器端和配置中调大窗口，或者把问题问得更具体些。",
       "loop": "已停止：同一项查询不断重复。",
       "circuit": "已停止：连续三个工具调用失败。",
       "maxTokens": "回答因达到长度上限被截断。",
@@ -370,7 +368,7 @@
       "modelPlaceholder": "模型ID，与服务商的叫法一致",
       "modelFromList": "来自服务商列表",
       "modelWindow": "上下文窗口",
-      "modelWindowDesc": "模型一次最多能读取多少个 Token。此设备上的服务器不会把这个数字告诉 Plainva——留空表示未知。窗口较小时，Plainva 会随请求附带更少、更短的笔记，并在发出放不下的请求之前先停下，而不是让服务器静默截断。",
+      "modelWindowDesc": "模型一次最多能读取多少个 Token。此设备上的服务器不会把这个数字告诉 Plainva——留空表示未知。窗口较小时，Plainva 会随请求附带更少、更短的笔记，发出的内容绝不会超过窗口能放下的量；放不下的部分，对话会略去，并在回答下方说明。",
       "modelWindowPlaceholder": "Token 数，例如 8192",
       "modelWindowInvalid": "{{min}} 到 {{max}} 之间的整数，或留空。",
       "modelTools": "可调用工具",
@@ -2645,6 +2643,24 @@
     "toolFallback": {
       "suggestion": "以建议代替直接修改",
       "draft": "以草稿代替直接创建"
+    },
+    "turn": {
+      "you": "你",
+      "assistant": "Plainva AI",
+      "steps": {
+        "notes_other": "已读 {{count}} 条笔记",
+        "searches_other": "{{count}} 次搜索",
+        "pages_other": "已读 {{count}} 个网页",
+        "more_other": "另外 {{count}} 步",
+        "only_other": "{{count}} 步",
+        "failed_other": "{{count}} 步失败",
+        "declined_other": "{{count}} 步未允许"
+      },
+      "copied": "已复制",
+      "copyCode": "复制代码",
+      "copyTable": "以 Markdown 复制表格",
+      "rows_other": "{{count}} 行",
+      "sources": "此回答的来源"
     }
   },
   "settingsSync": {
@@ -3474,6 +3490,9 @@
     "selectionWordComment": "评论",
     "selectionWordEdit": "编辑",
     "selectionWordSuggest": "建议",
+    "tableCellChangedKept": "此单元格已在其他地方被修改。你的文字仍在输入框中。",
+    "tableCellChangedNotAdded": "你正在输入的表格单元格已在其他地方被修改。你的文字未被添加：“{{text}}”",
+    "tableCellGoneNotAdded": "你正在输入的表格单元格已不存在。你的文字未被添加：“{{text}}”",
     "unresolvedLinkTip": "笔记尚不存在——点击以新建",
     "loading": "加载中…",
     "menu": "菜单",

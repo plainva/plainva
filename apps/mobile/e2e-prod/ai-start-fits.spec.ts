@@ -164,7 +164,8 @@ test("a failure before the first answer stands in view above the start, without 
     // The model's script is spent: the next request fails, before the new conversation has an answer.
     await page.getByTestId("ai-input").fill("And the next sentence?");
     await page.getByTestId("ai-send").click();
-    const notice = page.getByTestId("ai-conversation").locator(".pv-banner").first();
+    // A failure is a card with its sender (plan KI-Gespräch, package 1); a stop or a rule that held is still a banner.
+    const notice = page.getByTestId("ai-conversation").locator('[data-testid="ai-error-card"], .pv-banner').first();
     await expect(notice).toBeVisible({ timeout: 20_000 });
     await page.waitForTimeout(300);
     const placed = await notice.evaluate((el) => {

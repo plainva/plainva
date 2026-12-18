@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getPlatformServices, pendingEventWrites, setPlatformServices } from "@plainva/ui";
+import { getPlatformServices, pendingEventWrites, setPlatformServices, UNLISTED_WRITE_HOLD_MS } from "@plainva/ui";
 import type { PimAccountRow, PimEventRow } from "@plainva/core";
 import type { MobileVault } from "../vaultService";
 
@@ -98,11 +98,22 @@ describe("deleting a whole series on the phone (issue 119, R7)", () => {
     await settle();
     expect(await pim.listShownPimEvents(0, 10_000)).toEqual([]);
     expect(pendingEventWrites.snapshot()).toHaveLength(1);
-    // The pull that no longer lists it: the overlay leaves.
+    // The pull that no longer lists it: nothing is hidden any more, and the
+    // overlay leaves once a listing that comes late can no longer bring the
+    // series back (issue 119, re-add).
     events.rows = [];
     window.dispatchEvent(new CustomEvent("m-pim-changed"));
     await settle();
-    expect(pendingEventWrites.snapshot()).toEqual([]);
+    expect(await pim.listShownPimEvents(0, 10_000)).toEqual([]);
+    const later = Date.now() + UNLISTED_WRITE_HOLD_MS + 1;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+    try {
+      window.dispatchEvent(new CustomEvent("m-pim-changed"));
+      await settle();
+      expect(pendingEventWrites.snapshot()).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 

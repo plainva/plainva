@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CalDavPimTarget, type PimEventRow } from "@plainva/core";
-import { applyPendingEventWrites, deleteEventWithBlockers, PendingEventWrites, seriesDeleteSubject, type BlockFollowDeps } from "@plainva/ui";
+import { applyPendingEventWrites, deleteEventWithBlockers, PendingEventWrites, seriesDeleteSubject, UNLISTED_WRITE_HOLD_MS, type BlockFollowDeps } from "@plainva/ui";
 
 /**
  * Deleting a whole series (issue 119, R7).
@@ -131,10 +131,13 @@ describe("deleting a whole series (issue 119, R7)", () => {
     store.reconcile(stale);
     expect(applyPendingEventWrites(stale, store.snapshot())).toEqual([]);
 
-    // The next pull no longer lists it: the overlay has nothing left to say.
+    // The next pull no longer lists it: the overlay has nothing left to say
+    // once a listing that comes late can no longer bring it back.
     const fresh = await viewRows(target);
     expect(fresh).toEqual([]);
     store.reconcile(fresh);
+    expect(applyPendingEventWrites(fresh, store.snapshot())).toEqual([]);
+    store.reconcile(fresh, Date.now() + UNLISTED_WRITE_HOLD_MS + 1);
     expect(store.snapshot()).toEqual([]);
   });
 

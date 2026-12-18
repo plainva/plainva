@@ -14,15 +14,12 @@
     "pending": {
       "answerFirst": "Répondez d'abord à la question ci-dessus"
     },
-    "sentTo": "Vers {{provider}}",
-    "grounds": "D'après {{notes}}",
     "groundsMore": "+{{count}}",
     "unfounded_other": "Cette réponse cite {{notes}} comme sources, mais ces notes n'ont été ni envoyées ni lues. Vérifiez les affirmations.",
     "unfounded_many": "Cette réponse cite {{notes}} comme sources, mais ces notes n'ont été ni envoyées ni lues. Vérifiez les affirmations.",
     "unfounded_one": "Cette réponse cite {{notes}} comme source, mais cette note n'a été ni envoyée ni lue. Vérifiez l'affirmation.",
     "unfoundedUnchecked": "Impossible de vérifier si les notes que cette réponse cite comme sources ont été envoyées ou lues.",
     "details": "Détails",
-    "copied": "Réponse copiée",
     "copy": "Copier",
     "placeholderNote": "Posez une question sur « {{title}} » ou sur votre vault…",
     "setup": {
@@ -274,6 +271,7 @@
       "cancelled": "Arrêté.",
       "limit": "Cette exécution a atteint sa limite et le modèle n'a écrit aucune réponse ensuite. Posez une question plus précise ou posez-la dans une nouvelle conversation.",
       "limitAnswered": "Cette exécution a atteint sa limite. La réponse s'appuie sur ce qui avait été lu jusque-là.",
+      "windowPartial": "La fenêtre de contexte de {{model}} ({{window}} jetons) était pleine : la réponse ne s'appuie que sur une partie de ce qui a été lu (le tout nécessiterait environ {{needed}} jetons). Augmentez la fenêtre sur le serveur et dans le profil, ou posez une question plus ciblée.",
       "loop": "Arrêté : la même recherche se répétait.",
       "circuit": "Arrêté : trois outils ont échoué d'affilée.",
       "maxTokens": "La réponse a été coupée à sa limite de longueur.",
@@ -416,7 +414,7 @@
       "modelPlaceholder": "Identifiant du modèle, tel que le fournisseur le nomme",
       "modelFromList": "Depuis la liste du fournisseur",
       "modelWindow": "Fenêtre de contexte",
-      "modelWindowDesc": "Le nombre de jetons que le modèle peut lire à la fois. Un serveur sur cet appareil ne l'indique pas à Plainva — vide signifie inconnu. Avec une petite fenêtre, Plainva joint moins de notes, et plus courtes. Il s'arrête avant d'envoyer une requête qui ne tiendrait pas, au lieu de laisser le serveur la couper sans prévenir.",
+      "modelWindowDesc": "Le nombre de jetons que le modèle peut lire à la fois. Un serveur sur cet appareil ne l'indique pas à Plainva — vide signifie inconnu. Avec une petite fenêtre, Plainva joint moins de notes, et plus courtes, et n'envoie jamais plus que ce qui tient ; ce qui ne tient plus, la conversation le laisse de côté et le signale sous la réponse.",
       "modelWindowPlaceholder": "Jetons, par exemple 8192",
       "modelWindowInvalid": "Un nombre entier entre {{min}} et {{max}}, ou vide.",
       "modelTools": "Peut appeler des outils",
@@ -2819,6 +2817,40 @@
     "toolFallback": {
       "suggestion": "En suggestion au lieu de directement",
       "draft": "En brouillon au lieu de directement"
+    },
+    "turn": {
+      "you": "Vous",
+      "assistant": "Plainva IA",
+      "steps": {
+        "notes_one": "{{count}} note lue",
+        "notes_many": "{{count}} notes lues",
+        "notes_other": "{{count}} notes lues",
+        "searches_one": "{{count}} recherche",
+        "searches_many": "{{count}} recherches",
+        "searches_other": "{{count}} recherches",
+        "pages_one": "{{count}} page web lue",
+        "pages_many": "{{count}} pages web lues",
+        "pages_other": "{{count}} pages web lues",
+        "more_one": "{{count}} autre étape",
+        "more_many": "{{count}} autres étapes",
+        "more_other": "{{count}} autres étapes",
+        "only_one": "{{count}} étape",
+        "only_many": "{{count}} étapes",
+        "only_other": "{{count}} étapes",
+        "failed_one": "{{count}} en échec",
+        "failed_many": "{{count}} en échec",
+        "failed_other": "{{count}} en échec",
+        "declined_one": "{{count}} non autorisée",
+        "declined_many": "{{count}} non autorisées",
+        "declined_other": "{{count}} non autorisées"
+      },
+      "copied": "Copié",
+      "copyCode": "Copier le code",
+      "copyTable": "Copier le tableau en Markdown",
+      "rows_one": "{{count}} ligne",
+      "rows_many": "{{count}} lignes",
+      "rows_other": "{{count}} lignes",
+      "sources": "Sources de cette réponse"
     }
   },
   "settingsSync": {
@@ -3652,6 +3684,9 @@
     "selectionWordComment": "Commenter",
     "selectionWordEdit": "Modifier",
     "selectionWordSuggest": "Proposer",
+    "tableCellChangedKept": "Cette cellule a été modifiée ailleurs. Votre texte est toujours dans le champ.",
+    "tableCellChangedNotAdded": "Une cellule de tableau dans laquelle vous tapiez a été modifiée ailleurs. Votre texte n’a pas été ajouté : « {{text}} »",
+    "tableCellGoneNotAdded": "La cellule de tableau dans laquelle vous tapiez n’existe plus. Votre texte n’a pas été ajouté : « {{text}} »",
     "unresolvedLinkTip": "La note n'existe pas encore – cliquez pour la créer",
     "loading": "Chargement...",
     "menu": "Menu",

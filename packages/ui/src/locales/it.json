@@ -14,15 +14,12 @@
     "pending": {
       "answerFirst": "Rispondi prima alla domanda qui sopra"
     },
-    "sentTo": "A {{provider}}",
-    "grounds": "Basata su {{notes}}",
     "groundsMore": "+{{count}}",
     "unfounded_other": "Questa risposta indica {{notes}} come fonti, ma quelle note non sono state né inviate né lette. Verifica le affermazioni.",
     "unfounded_many": "Questa risposta indica {{notes}} come fonti, ma quelle note non sono state né inviate né lette. Verifica le affermazioni.",
     "unfounded_one": "Questa risposta indica {{notes}} come fonte, ma quella nota non è stata né inviata né letta. Verifica l'affermazione.",
     "unfoundedUnchecked": "Non è stato possibile verificare se le note che questa risposta indica come fonti siano state inviate o lette.",
     "details": "Dettagli",
-    "copied": "Risposta copiata",
     "copy": "Copia",
     "placeholderNote": "Fai una domanda su «{{title}}» o sul tuo vault…",
     "setup": {
@@ -274,6 +271,7 @@
       "cancelled": "Interrotto.",
       "limit": "Questa esecuzione ha raggiunto il limite e il modello non ha scritto alcuna risposta dopo. Fai una domanda più mirata o falla in una nuova conversazione.",
       "limitAnswered": "Questa esecuzione ha raggiunto il limite. La risposta si basa su ciò che era stato letto fino ad allora.",
+      "windowPartial": "La finestra di contesto di {{model}} ({{window}} token) era piena: la risposta si basa solo su una parte di ciò che è stato letto (tutto insieme richiederebbe circa {{needed}} token). Aumenta la finestra sul server e nel profilo, oppure fai una domanda più mirata.",
       "loop": "Interrotto: la stessa ricerca continuava a ripetersi.",
       "circuit": "Interrotto: tre strumenti hanno fallito uno dopo l'altro.",
       "maxTokens": "La risposta è stata troncata al limite di lunghezza.",
@@ -416,7 +414,7 @@
       "modelPlaceholder": "ID del modello, come lo chiama il provider",
       "modelFromList": "Dalla lista del provider",
       "modelWindow": "Finestra di contesto",
-      "modelWindowDesc": "Quanti token il modello può leggere in una volta sola. Un server su questo dispositivo non lo dice a Plainva — vuoto significa sconosciuto. Con una finestra piccola Plainva invia meno note e più brevi, e si ferma prima di inviare una richiesta che non rientrerebbe nella finestra, invece di lasciare che il server la tronchi senza avvisare.",
+      "modelWindowDesc": "Quanti token il modello può leggere in una volta sola. Un server su questo dispositivo non lo dice a Plainva — vuoto significa sconosciuto. Con una finestra piccola Plainva invia meno note e più brevi, e non invia mai più di quanto rientra nella finestra; ciò che non rientra più, la conversazione lo tralascia e lo indica sotto la risposta.",
       "modelWindowPlaceholder": "Token, per esempio 8192",
       "modelWindowInvalid": "Un numero intero tra {{min}} e {{max}}, oppure vuoto.",
       "modelTools": "Può chiamare strumenti",
@@ -2819,6 +2817,40 @@
     "toolFallback": {
       "suggestion": "Come proposta invece che direttamente",
       "draft": "Come bozza invece che direttamente"
+    },
+    "turn": {
+      "you": "Tu",
+      "assistant": "Plainva IA",
+      "steps": {
+        "notes_one": "{{count}} nota letta",
+        "notes_many": "{{count}} note lette",
+        "notes_other": "{{count}} note lette",
+        "searches_one": "{{count}} ricerca",
+        "searches_many": "{{count}} ricerche",
+        "searches_other": "{{count}} ricerche",
+        "pages_one": "{{count}} pagina web letta",
+        "pages_many": "{{count}} pagine web lette",
+        "pages_other": "{{count}} pagine web lette",
+        "more_one": "{{count}} altro passaggio",
+        "more_many": "{{count}} altri passaggi",
+        "more_other": "{{count}} altri passaggi",
+        "only_one": "{{count}} passaggio",
+        "only_many": "{{count}} passaggi",
+        "only_other": "{{count}} passaggi",
+        "failed_one": "{{count}} non riuscito",
+        "failed_many": "{{count}} non riusciti",
+        "failed_other": "{{count}} non riusciti",
+        "declined_one": "{{count}} non consentito",
+        "declined_many": "{{count}} non consentiti",
+        "declined_other": "{{count}} non consentiti"
+      },
+      "copied": "Copiato",
+      "copyCode": "Copia codice",
+      "copyTable": "Copia tabella come Markdown",
+      "rows_one": "{{count}} riga",
+      "rows_many": "{{count}} righe",
+      "rows_other": "{{count}} righe",
+      "sources": "Fonti di questa risposta"
     }
   },
   "settingsSync": {
@@ -3652,6 +3684,9 @@
     "selectionWordComment": "Commenta",
     "selectionWordEdit": "Modifica",
     "selectionWordSuggest": "Proponi",
+    "tableCellChangedKept": "Questa cella è stata modificata altrove. Il tuo testo è ancora nel campo.",
+    "tableCellChangedNotAdded": "Una cella di tabella in cui stavi scrivendo è stata modificata altrove. Il tuo testo non è stato aggiunto: «{{text}}»",
+    "tableCellGoneNotAdded": "La cella di tabella in cui stavi scrivendo non esiste più. Il tuo testo non è stato aggiunto: «{{text}}»",
     "unresolvedLinkTip": "La nota non esiste ancora – clic per crearla",
     "loading": "Caricamento...",
     "menu": "Menu",

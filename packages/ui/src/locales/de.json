@@ -13,14 +13,11 @@
     "pending": {
       "answerFirst": "Erst die Frage oben beantworten"
     },
-    "sentTo": "An {{provider}}",
-    "grounds": "Grundlage: {{notes}}",
     "groundsMore": "+{{count}}",
     "unfounded_other": "Diese Antwort nennt {{notes}} als Quellen, aber diese Notizen wurden weder gesendet noch gelesen. Prüfe die Aussagen.",
     "unfounded_one": "Diese Antwort nennt {{notes}} als Quelle, aber diese Notiz wurde weder gesendet noch gelesen. Prüfe die Aussage.",
     "unfoundedUnchecked": "Ob die als Quelle genannten Notizen gesendet oder gelesen wurden, ließ sich nicht prüfen.",
     "details": "Einzelheiten",
-    "copied": "Antwort kopiert",
     "copy": "Kopieren",
     "placeholderNote": "Frag zu „{{title}}“ oder zu Deinem Vault …",
     "setup": {
@@ -252,6 +249,7 @@
       "cancelled": "Angehalten.",
       "limit": "Dieser Lauf hat seine Grenze erreicht, und das Modell hat danach keine Antwort geschrieben. Stell die Frage enger oder in einem neuen Gespräch.",
       "limitAnswered": "Dieser Lauf hat seine Grenze erreicht. Die Antwort stützt sich auf das, was bis dahin gelesen war.",
+      "windowPartial": "Das Kontextfenster von {{model}} ({{window}} Token) war voll: Die Antwort stützt sich nur auf einen Teil dessen, was gelesen wurde (alles zusammen bräuchte etwa {{needed}} Token). Vergrößere das Fenster am Server und im Profil, oder stell die Frage enger.",
       "loop": "Angehalten: dieselbe Abfrage wiederholte sich.",
       "circuit": "Angehalten: drei Werkzeuge schlugen nacheinander fehl.",
       "maxTokens": "Die Antwort wurde an ihrer Längengrenze abgeschnitten.",
@@ -393,7 +391,7 @@
       "modelPlaceholder": "Modell-ID, wie der Anbieter sie nennt",
       "modelFromList": "Aus der Liste des Anbieters",
       "modelWindow": "Kontextfenster",
-      "modelWindowDesc": "Wie viele Token das Modell auf einmal lesen kann. Ein Server auf diesem Gerät sagt es Plainva nicht — leer heißt: unbekannt. Mit einem kleinen Fenster gibt Plainva weniger und kürzere Notizen mit, und es hält vor einer Anfrage an, die nicht hineinpasst, statt dass der Server still abschneidet.",
+      "modelWindowDesc": "Wie viele Token das Modell auf einmal lesen kann. Ein Server auf diesem Gerät sagt es Plainva nicht — leer heißt: unbekannt. Mit einem kleinen Fenster gibt Plainva weniger und kürzere Notizen mit und schickt nie mehr, als hineinpasst; was nicht mehr passt, lässt das Gespräch weg und sagt es unter der Antwort.",
       "modelWindowPlaceholder": "Token, zum Beispiel 8192",
       "modelWindowInvalid": "Eine ganze Zahl zwischen {{min}} und {{max}}, oder leer.",
       "modelTools": "Kann Werkzeuge aufrufen",
@@ -2732,6 +2730,32 @@
     "toolFallback": {
       "suggestion": "Als Vorschlag statt direkt",
       "draft": "Als Entwurf statt direkt"
+    },
+    "turn": {
+      "you": "Du",
+      "assistant": "Plainva KI",
+      "steps": {
+        "notes_one": "{{count}} Notiz gelesen",
+        "notes_other": "{{count}} Notizen gelesen",
+        "searches_one": "{{count}} Suche",
+        "searches_other": "{{count}} Suchen",
+        "pages_one": "{{count}} Webseite gelesen",
+        "pages_other": "{{count}} Webseiten gelesen",
+        "more_one": "{{count}} weiterer Schritt",
+        "more_other": "{{count}} weitere Schritte",
+        "only_one": "{{count}} Schritt",
+        "only_other": "{{count}} Schritte",
+        "failed_one": "{{count}} fehlgeschlagen",
+        "failed_other": "{{count}} fehlgeschlagen",
+        "declined_one": "{{count}} nicht erlaubt",
+        "declined_other": "{{count}} nicht erlaubt"
+      },
+      "copied": "Kopiert",
+      "copyCode": "Code kopieren",
+      "copyTable": "Tabelle als Markdown kopieren",
+      "rows_one": "{{count}} Zeile",
+      "rows_other": "{{count}} Zeilen",
+      "sources": "Quellen dieser Antwort"
     }
   },
   "settingsSync": {
@@ -3563,6 +3587,9 @@
     "selectionWordComment": "Kommentar",
     "selectionWordEdit": "Bearbeiten",
     "selectionWordSuggest": "Vorschlag",
+    "tableCellChangedKept": "Diese Zelle wurde anderswo geändert. Dein Text steht noch im Feld.",
+    "tableCellChangedNotAdded": "Eine Tabellenzelle, in die Du getippt hast, wurde anderswo geändert. Dein Text wurde nicht eingetragen: „{{text}}“",
+    "tableCellGoneNotAdded": "Die Tabellenzelle, in die Du getippt hast, gibt es nicht mehr. Dein Text wurde nicht eingetragen: „{{text}}“",
     "unresolvedLinkTip": "Notiz existiert noch nicht – klicken zum Anlegen",
     "loading": "Laden...",
     "menu": "Menü",

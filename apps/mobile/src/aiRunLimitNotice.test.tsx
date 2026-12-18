@@ -156,17 +156,58 @@ describe("the phone's notice at a run's limit", () => {
   });
 });
 
-describe("the phone's notice at a stated window (review ai-run-limit-3, 0.9.2)", () => {
+describe("the phone's notice at a stated window (strand ai-window-answer)", () => {
   // The model's window as stated in its profile: 8 192 tokens. One search returns 60 000 characters.
-  it("ends as main does where a result carries the next request over the window: no answer from what fits, the window said", async () => {
+  const partial = (needed: number) => i18n.t("ai.stopped.windowPartial", { model: "m-1", window: 8192, needed });
+  const neededOf = (stop: unknown) => (stop as { window: { needed: number } }).window.needed;
+
+  it("answers from what fits where a result carries the next request over the window, and says it rests on part of what was read", async () => {
     const { session, container, sent } = await mounted([answer({ calls: [{ id: "c1", name: "search_vault", args: { query: "big" } }] }), answer({ text: "From what fits." })], 8192);
     await act(async () => void (await session.send("What is open for me?")));
     await settle();
-    // One request went out: no request at the window, nothing fitted to it.
-    expect(sent).toHaveLength(1);
-    expect(session.getState().notice?.stop).toMatchObject({ kind: "failed", failure: { kind: "window_too_small", window: 8192 } });
+    expect(sent).toHaveLength(2);
+    const stop = session.getState().notice?.stop;
+    expect(stop).toMatchObject({ kind: "limit", which: "window", window: { window: 8192 } });
     const text = container.textContent ?? "";
-    expect(text).not.toContain("From what fits.");
+    expect(text).toContain("From what fits.");
+    expect(text).toContain(partial(neededOf(stop)));
     expect(text).not.toContain(i18n.t("ai.stopped.limitAnswered"));
+  });
+
+  it("answers the next question too, and says the same under it (review round 2, H2-1)", async () => {
+    const { session, container, sent } = await mounted([answer({ calls: [{ id: "c1", name: "search_vault", args: { query: "big" } }] }), answer({ text: "From what fits." }), answer({ text: "In short." })], 8192);
+    await act(async () => void (await session.send("What is open for me?")));
+    await settle();
+    await act(async () => void (await session.send("Sum that up in three sentences.")));
+    await settle();
+    expect(sent).toHaveLength(3);
+    const stop = session.getState().notice?.stop;
+    expect(stop).toMatchObject({ kind: "answered", window: { window: 8192 } });
+    const text = container.textContent ?? "";
+    expect(text).toContain("In short.");
+    expect(text).toContain(partial(neededOf(stop)));
+  });
+
+  it("says the window under an answer at the call limit that had to leave a result out, not that it rests on all it read (review round 2, X09)", async () => {
+    const calls = Array.from({ length: 25 }, (_, i) => ({ id: `c${i}`, name: "search_vault", args: { query: i === 0 ? "big" : `q${i}` } }));
+    const { session, container } = await mounted([answer({ calls }), answer({ text: "From what fits." })], 8192);
+    await act(async () => void (await session.send("What is open for me?")));
+    await settle();
+    const stop = session.getState().notice?.stop;
+    expect(stop).toMatchObject({ kind: "limit", which: "maxToolCalls", window: { window: 8192 } });
+    const text = container.textContent ?? "";
+    expect(text).toContain("From what fits.");
+    expect(text).toContain(partial(neededOf(stop)));
+    expect(text).not.toContain(i18n.t("ai.stopped.limitAnswered"));
+  });
+
+  it("says nothing under an answer that left nothing out", async () => {
+    const { session, container } = await mounted([answer({ calls: [{ id: "c1", name: "search_vault", args: { query: "small" } }] }), answer({ text: "All of it." })], 8192);
+    await act(async () => void (await session.send("What is open for me?")));
+    await settle();
+    expect(session.getState().notice).toBeNull();
+    const text = container.textContent ?? "";
+    expect(text).toContain("All of it.");
+    expect(text).not.toContain(partial(0).slice(0, 30));
   });
 });
