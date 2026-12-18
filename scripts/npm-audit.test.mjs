@@ -65,7 +65,7 @@ function lockfile({ importers, snapshots = {} }) {
 
 const NO_EXCEPTIONS = "## Security audits\n\n| GHSA | Package | Since | Why it does not apply | Lifted when |\n|---|---|---|---|---|\n";
 
-// The reviewer's probes (review ci-npm-audit-holds-1, probes/projects), as lockfiles.
+// The probes of an independent review of this script, as lockfiles.
 const PROBES = {
   // lodash (2 advisories: high, moderate) in dependencies, minimist (critical) in devDependencies
   "prod-high": lockfile({
@@ -141,7 +141,10 @@ before(async () => {
       const asked = JSON.parse(body);
       const out = {};
       for (const name of Object.keys(asked)) if (ADVISORIES[name]) out[name] = ADVISORIES[name];
-      if (mode === "nocanary" || (mode === "nocanary2" && hits[mode] >= 2)) delete out[CANARY.name];
+      // nocanaryP: the canary is left out of part P only (the parts are asked one after another).
+      const dropAt = /^nocanary(\d)$/.exec(mode);
+      if (mode === "nocanary" || (dropAt && hits[mode] === Number(dropAt[1]))) delete out[CANARY.name];
+      if (mode === "canarylower" && out[CANARY.name]) out[CANARY.name] = out[CANARY.name].map((a) => ({ ...a, url: a.url.toLowerCase() }));
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
     });
   });
@@ -467,14 +470,15 @@ describe("the canary: an answer without its advisory is not trusted", () => {
     ["canaryother", "the canary with another advisory"],
     ["canaryrange", "the canary's advisory with a range that leaves its version out"],
     ["nocanary2", "a split query whose second part lacks the canary"],
+    ["nocanary1", "a split query whose first part lacks the canary"],
   ]) {
     it(`${what}: the audit did not run (exit 2), never a pass and never a finding`, async () => {
       hits[mode] = 0;
       const lock = lockfile({ importers: { ".": { dependencies: { lodash: "4.17.20", nanoid: "3.3.7" } } }, snapshots: { "lodash@4.17.20": {}, "nanoid@3.3.7": {} } });
-      if (mode === "nocanary2") {
+      if (mode === "nocanary2" || mode === "nocanary1") {
         await assert.rejects(
           audit({ lockfileText: lock, exceptions: [], registry: `${base}/${mode}/`, chunk: 1, queryOptions: fast }),
-          (e) => e instanceof AuditDidNotRun && e.message.includes(`the canary ${CANARY.name}@${CANARY.version}`) && e.message.includes("part 2"),
+          (e) => e instanceof AuditDidNotRun && e.message.includes(`the canary ${CANARY.name}@${CANARY.version}`) && e.message.includes(`part ${mode.at(-1)}`),
         );
         return;
       }
@@ -488,6 +492,25 @@ describe("the canary: an answer without its advisory is not trusted", () => {
       assert.ok(!/FAILED|passed/.test(log), log);
     });
   }
+  it("three parts, the middle one swallows the canary: the audit did not run, though the parts around it carry it", async () => {
+    hits.nocanary2 = 0;
+    const lock = lockfile({
+      importers: { ".": { dependencies: { lodash: "4.17.20", nanoid: "3.3.7", tar: "7.0.0" } } },
+      snapshots: { "lodash@4.17.20": {}, "nanoid@3.3.7": {}, "tar@7.0.0": {} },
+    });
+    await assert.rejects(
+      audit({ lockfileText: lock, exceptions: [], registry: `${base}/nocanary2/`, chunk: 1, queryOptions: fast }),
+      (e) => e instanceof AuditDidNotRun && e.message.includes("part 2"),
+    );
+    assert.equal(hits.nocanary2, 2, "it stops at the part that swallowed it");
+  });
+  it("a GHSA id in lower case in the advisory's url is the canary still", async () => {
+    hits.canarylower = 0;
+    const lock = lockfile({ importers: { ".": { dependencies: { nanoid: "3.3.8" } } }, snapshots: { "nanoid@3.3.8": {} } });
+    const result = await audit({ lockfileText: lock, exceptions: [], registry: `${base}/canarylower/`, chunk: 1, queryOptions: fast });
+    assert.ok(result, "the audit ran");
+    assert.equal(hits.canarylower, 1);
+  });
   it("report mode only warns when the canary is missing", async () => {
     const r = await run(project(PROBES["prod-high"]), "nocanary", ["--report"]);
     assert.equal(r.code, 0, r.log);
@@ -817,6 +840,10 @@ describe("the CI steps that run the audit", () => {
     assert.equal(jobs.length, 1);
     const [job] = jobs;
     assert.equal(job.if, "github.ref == 'refs/heads/main'");
+    // A job without a limit may run 360 minutes; and the checkout keeps no token in the working copy.
+    assert.ok(Number.isInteger(job["timeout-minutes"]) && job["timeout-minutes"] <= 15, `timeout-minutes ${job["timeout-minutes"]}`);
+    const checkout = job.steps.find((x) => String(x.uses).startsWith("actions/checkout@"));
+    assert.equal(checkout.with?.["persist-credentials"], false);
     assert.equal(job["continue-on-error"], undefined);
     const audits = job.steps.filter((s) => /npm-audit/.test(s.run ?? ""));
     assert.equal(audits.length, 1, "exactly one step runs the audit");

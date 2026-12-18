@@ -1,4 +1,4 @@
-# The holding npm audit of ci.yml, every morning on main (follow-up N8 of ci-npm-audit-wieder-scharf).
+# The holding npm audit of ci.yml, every morning on main.
 #
 # CI skips a commit that is already verified, so on main the audit ran only when some branch pushed: an advisory
 # published overnight showed up first as a red step on whichever branch pushed next. This run shows it on main the
@@ -26,9 +26,12 @@ jobs:
     name: npm audit on main
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6

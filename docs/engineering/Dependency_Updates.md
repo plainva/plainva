@@ -297,7 +297,12 @@ malware of 2018, which npm will not withdraw). Its advisory must come back in
 every part, in range for its version, or the audit did not run (exit 2,
 "the audit did not run: the canary event-stream@3.3.6 (GHSA-mh6f-8j2x-4483)
 came back without its advisory in part N"); it is taken out of the answer
-before anything is counted, so it is never a finding. The canary is no
+before anything is counted, so it is never a finding. What it proves, for
+each part: the part was asked, and the registry answered it readably with
+the advisories it holds for at least that one name. What it does not prove:
+an answer that carries the canary and leaves out everything else would
+still pass, so the canary catches an empty, cut or swapped answer, not one
+that drops chosen names. The canary is no
 package of the project and in no lockfile; should the project ever pull it
 in, the audit refuses to run until it is swapped. If that line turns up on
 every branch at once while the registry answers otherwise, npm has changed
@@ -314,9 +319,11 @@ the holding step alone on `main` every morning at 4:41 UTC, and by hand
 (`workflow_dispatch`): the same command, Node version and step timeout, no
 tests, no build. It is not a required check and holds no landing; it creates
 nothing. A red run there is read like the step in CI (exit 2 "the audit did
-not run", exit 1 "npm audit: FAILED"), by the coordination at each landing.
-GitHub turns a scheduled workflow off after 60 days without activity in the
-repository; then it has to be turned on again under Actions.
+not run", exit 1 "npm audit: FAILED"), by whoever lands on `main`, before
+each landing: GitHub tells of a failed scheduled run only the person who
+last changed its cron line, so nobody else hears of it. GitHub turns a
+scheduled workflow off after 60 days without activity in the repository;
+then it has to be turned on again under Actions.
 
 CI runs it twice in the job "Lint, typecheck and scans" (`static`), which the
 required check "Checks" waits for:
