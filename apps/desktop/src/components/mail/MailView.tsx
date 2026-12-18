@@ -34,6 +34,7 @@ import { applyIndexChanges } from "../../services/fileActions";
 import { Select } from "../Select";
 import { keepUnchangedAccounts, listMailAccounts, mailAccountKind, onMailAccountsChanged, pickDefaultMailAccount, releaseMailSessions, type MailAccountConfig } from "@plainva/ui/mail";
 import { loadDefaultMailAccount } from "../../services/mail/defaultMailAccount";
+import { rememberedMailbox, rememberMailbox } from "../../services/mail/lastMailbox";
 import { accountRowState, deviceSignInState, type DeviceSignInState } from "../../services/deviceSignIn";
 import { cacheEnvelopes, cachedEnvelopes, cacheMessage, cachedMessage, forgetCachedMessages, listEnvelopes, listMailboxesFor, fetchMessage, fetchRawMessage, setMessageSeen, setMessageFlagged, listFlaggedEnvelopes, moveMessage, setMessageJunk, createMailbox, searchEnvelopes, type MailEnvelope, type MailMessage, type MailboxInfo } from "@plainva/ui/mail";
 import { buildMailFrameDoc, applyFrameFit, mailBodyView, participantsOrUnknown, senderOrUnknown, useMailCanvas } from "@plainva/ui/mail";
@@ -42,7 +43,7 @@ import { attachMailLinks, LinkTargetText, MailPlainText, mailtoDraft, messageJun
 import { addEmlToMailNote, captureMailAsNote, loadMailAccountAliases, mailCaptureNotice, mailDayKey, writeReplyNote } from "@plainva/ui/mail";
 import { fetchAttachment, formatAttachmentSize, forwardSource, saveMailAttachment, type ForwardSource, type MailAttachmentInfo } from "@plainva/ui/mail";
 import { AUTO_READ_DELAY_MS, applyManualSeen, retainOnlyOpen, shouldScheduleAutoRead } from "@plainva/ui/mail";
-import { buildReplyBody, replyAddress, replyAllRecipients, buildForwardBody, classifyFolderRole, applyJunk, planJunkAction, pickJunkFolder, listMailRules, runRules, mailFolderLabel, sortMailFolders, pickInboxFolder, pickSentFolder, pickTrashFolder, isTrashMailbox, isJunkFolder, threadRows, groupByOrigin, mergeInboxes, parseUnifiedId, rowAddress, unifiedId, addressRows, uidOf, inPlace } from "@plainva/ui/mail";
+import { buildReplyBody, replyAddress, replyAllRecipients, buildForwardBody, classifyFolderRole, applyJunk, planJunkAction, pickJunkFolder, listMailRules, runRules, mailFolderLabel, sortMailFolders, pickInboxFolder, pickSentFolder, pickTrashFolder, isTrashMailbox, isJunkFolder, threadRows, groupByOrigin, mergeInboxes, readInboxesTogether, parseUnifiedId, rowAddress, unifiedId, addressRows, uidOf, inPlace } from "@plainva/ui/mail";
 import { appConfirm } from "../../services/appDialogs";
 import {
   clampMailColumns,
@@ -790,10 +791,13 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
    */
   const loadList = useStableHandler(
     async (offset: number) => {
-      // No mailbox yet = the folder list is still loading; opening a guessed
-      // name would fail on backends that localize their folders (Graph). And
-      // a mailbox that IS named waits for that list too (`foldersAnswered`).
-      if (!vaultPath || !account || !mailbox || !foldersAnswered) return;
+      // No mailbox yet = the folder list is still loading and nothing was
+      // remembered; opening a guessed name would fail on backends that
+      // localize their folders (Graph). A mailbox that IS named — remembered
+      // from the last visit (`lastMailbox.ts`) — shows its copy on this device
+      // at once, and its network read waits for the folder list
+      // (`foldersAnswered`), as it always did.
+      if (!vaultPath || !account || !mailbox) return;
       const seq = ++listSeq.current;
       const current = (): boolean => seq === listSeq.current;
       const forShown = shown;
@@ -823,6 +827,10 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
           setRefreshing(true);
         }
       }
+      // The folders of the account are not in yet: the copy is on screen, and
+      // the read from the server comes with the next call, the one the folder
+      // list starts (plan `mail-abruf`, 2026-12-18; the phone never waited).
+      if (!foldersAnswered) return;
       try {
         const last = offset > 0 ? envelopesRef.current[envelopesRef.current.length - 1]?.id : undefined;
         const beforeId = last === undefined ? undefined : uidOf(last);
@@ -941,8 +949,26 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
    * is later than the folder itself. Not when the loader is a new function.
    */
   useEffect(() => {
-    if (foldersAnswered) void loadList(0);
+    void loadList(0);
   }, [shown, foldersAnswered, dbAdapter, loadList]);
+
+  /**
+   * The folder of the last visit, named before the folder list is in (plan
+   * `mail-abruf`): its copy on this device is shown while the list is on its
+   * way. Only where nothing is named for the account yet — a row of the
+   * merged list brings its own folder, and that one wins.
+   */
+  useEffect(() => {
+    if (!vaultPath || !accountId) return;
+    const remembered = rememberedMailbox(vaultPath, accountId);
+    if (!remembered) return;
+    setMailboxSel((prev) => (prev.accountId === accountId && prev.name ? prev : { accountId, name: remembered }));
+  }, [vaultPath, accountId]);
+  // Remembered only as a name the server listed: the copy shown under it next
+  // time is then the copy of that folder.
+  useEffect(() => {
+    if (vaultPath && account && foldersAnswered && mailbox && folders.includes(mailbox)) rememberMailbox(vaultPath, account.id, mailbox);
+  }, [vaultPath, account, foldersAnswered, mailbox, folders]);
 
   /**
    * Reads the Sent folder alongside the open one while conversations are on
@@ -1093,23 +1119,22 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
     if (!vaultPath || accounts.length === 0) return;
     const seq = ++unifiedSeq.current;
     setUnifiedBusy(true);
-    const pages: MailEnvelope[][] = [];
-    const failures: Array<{ label: string; message: string }> = [];
-    for (const acct of accounts) {
+    // The mailboxes are asked together, their answers taken in the order of
+    // the accounts (`readInboxesTogether`, plan `mail-abruf`).
+    const answers = await readInboxesTogether(accounts, async (acct): Promise<{ page: MailEnvelope[] } | { failure: { label: string; message: string } }> => {
       try {
         const box = pickInboxFolder(await listMailboxesFor(vaultPath, acct));
-        if (!box) {
-          failures.push({ label: acct.label, message: t("mail.noInbox", { defaultValue: "Kein Posteingang gefunden." }) });
-          continue;
-        }
+        if (!box) return { failure: { label: acct.label, message: t("mail.noInbox", { defaultValue: "Kein Posteingang gefunden." }) } };
         const page = await listEnvelopes(vaultPath, acct, box, 0, PAGE_SIZE);
         // The row id becomes the message's ADDRESS, so an action can never send
         // a uid to the wrong mailbox.
-        pages.push(addressRows(page.messages, { accountId: acct.id, mailbox: box }));
+        return { page: addressRows(page.messages, { accountId: acct.id, mailbox: box }) };
       } catch (e) {
-        failures.push({ label: acct.label, message: mailErrorText(e, t) });
+        return { failure: { label: acct.label, message: mailErrorText(e, t) } };
       }
-    }
+    });
+    const pages = answers.flatMap((a) => ("page" in a ? [a.page] : []));
+    const failures = answers.flatMap((a) => ("failure" in a ? [a.failure] : []));
     if (seq !== unifiedSeq.current) return;
     setUnifiedEnvelopes(mergeInboxes(pages, PAGE_SIZE));
     setUnifiedErrors(failures);

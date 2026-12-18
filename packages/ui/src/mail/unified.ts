@@ -172,3 +172,39 @@ export function mergeInboxes<T extends { dateTs: number }>(
   for (const page of pages) out.push(...page.slice(0, Math.max(1, perAccount)));
   return out.sort((a, b) => b.dateTs - a.dateTs);
 }
+
+/**
+ * How many mailboxes "All inboxes" reads at once. Each is its own server and
+ * its own sign-in (an IMAP connection, or a Microsoft mailbox with its own
+ * gate in `graphMail.ts`), so they do not wait for each other; the bound only
+ * keeps a phone with many accounts from opening all its sockets in one go.
+ */
+export const INBOX_READS_AT_ONCE = 4;
+
+/**
+ * Reads every account's inbox for the merged list, several at once, and hands
+ * the answers back in the ORDER OF THE ACCOUNTS (plan `mail-abruf`,
+ * 2026-12-18). Account after account, the merged list waited for the sum of
+ * all mailboxes; now it waits for the slowest. The order is kept because the
+ * merge and the error lines read it: the same accounts give the same list
+ * and the same lines, whichever mailbox answered first.
+ *
+ * `read` answers for one account and does not throw: its failure is part of
+ * its answer (one mailbox that fails must not empty the others' list).
+ */
+export async function readInboxesTogether<A, R>(
+  accounts: readonly A[],
+  read: (account: A) => Promise<R>,
+  atOnce = INBOX_READS_AT_ONCE,
+): Promise<R[]> {
+  const out: R[] = new Array(accounts.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < accounts.length) {
+      const i = next++;
+      out[i] = await read(accounts[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(atOnce, accounts.length)) }, worker));
+  return out;
+}

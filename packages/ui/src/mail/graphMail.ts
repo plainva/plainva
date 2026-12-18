@@ -2,6 +2,7 @@ import { firstAngleValue } from "@plainva/core";
 import { parseAddressList } from "./addressList";
 import { refreshOneDriveAccessToken } from "@plainva/core";
 import { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
+import { mailIdentity } from "../lib/accountProfile";
 export { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
 import type { MailAccountConfig } from "./mailAccounts";
 import { getMailRefreshToken, listMailAccounts, saveMailRefreshToken } from "./mailAccounts";
@@ -39,6 +40,8 @@ interface GraphMailRuntime {
   folderIds: Map<string, string>;
   /** Cached Graph folder id -> special-use role (well-known lookup). */
   roleByFolderId?: Map<string, MailFolderRole>;
+  /** The gate of the mailbox this runtime reads (`gateFor`). */
+  gate: MailboxGate;
 }
 
 const runtimes = new Map<string, Promise<GraphMailRuntime>>();
@@ -106,6 +109,7 @@ function buildRuntime(
 
   return {
     folderIds: new Map(),
+    gate: gateFor(account),
     async getAccessToken(force?: boolean): Promise<string> {
       // The broker caches and single-flights across every service of the
       // account, so nothing is cached a second time here.
@@ -182,26 +186,49 @@ export function forgetAllGraphMailRuntimes(): void {
 // ---- Request helper (JSON, 401 retry, throttling) ------------------------
 
 /**
- * Graph enforces a MailboxConcurrency limit (a handful of simultaneous
- * requests per mailbox) and answers 429 "ApplicationThrottled" when a client
- * exceeds it. A screen that opens folders and messages at once trips that
- * easily, so requests pass through a small gate AND back off when Graph asks
- * them to. Reported from a device on 2026-07-26; the desktop had the same
- * exposure and inherits the fix.
+ * Graph enforces a MailboxConcurrency limit and answers 429
+ * "ApplicationThrottled" when a client exceeds it. A screen that opens folders
+ * and messages at once trips that easily, so requests pass through a small
+ * gate AND back off when Graph asks them to. Reported from a device on
+ * 2026-07-26; the desktop had the same exposure and inherits the fix.
+ *
+ * The limit is Microsoft's per app AND MAILBOX: "4 concurrent requests" for
+ * the Outlook resources (Microsoft Graph throttling limits, "Outlook service
+ * limits": <https://learn.microsoft.com/graph/throttling-limits#outlook-service-limits>).
+ * So the gate is one per mailbox, not one for the whole app: a second mailbox
+ * never waited for the first's folder list before (plan `mail-abruf`,
+ * 2026-12-18). Three, not four, on purpose: the calendar of the same account
+ * reads the same mailbox through its own requests, and the fourth slot is
+ * left to it; an overflow still meets the 429 retry below.
  */
 const MAX_IN_FLIGHT = 3;
-let inFlight = 0;
-const waiting: (() => void)[] = [];
 
-async function gate<T>(fn: () => Promise<T>): Promise<T> {
-  if (inFlight >= MAX_IN_FLIGHT) await new Promise<void>((resolve) => waiting.push(resolve));
-  inFlight++;
-  try {
-    return await fn();
-  } finally {
-    inFlight--;
-    waiting.shift()?.();
+class MailboxGate {
+  private inFlight = 0;
+  private readonly waiting: (() => void)[] = [];
+
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.inFlight >= MAX_IN_FLIGHT) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    this.inFlight++;
+    try {
+      return await fn();
+    } finally {
+      this.inFlight--;
+      this.waiting.shift()?.();
+    }
   }
+}
+
+/** One gate per mailbox: keyed by the one rule for a mailbox's identity
+ *  (`mailIdentity`), so two vaults (or two runtimes) reading the same mailbox
+ *  share the limit the mailbox has; an account without an address has its own. */
+const gates = new Map<string, MailboxGate>();
+
+function gateFor(account: MailAccountConfig): MailboxGate {
+  const key = account.user.trim() ? mailIdentity(account) : `id:${account.id}`;
+  let g = gates.get(key);
+  if (!g) gates.set(key, (g = new MailboxGate()));
+  return g;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -224,7 +251,7 @@ async function graphJson<T>(rt: GraphMailRuntime, method: string, path: string, 
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-  return gate(async () => {
+  return rt.gate.run(async () => {
     let res = await call(await rt.getAccessToken());
     if (res.status === 401) res = await call(await rt.getAccessToken(true));
     for (let attempt = 0; res.status === 429 && attempt < 3; attempt++) {
@@ -315,14 +342,22 @@ async function listFoldersInternal(rt: GraphMailRuntime): Promise<GraphFolder[]>
   let frontier: { folder: GraphFolderRaw; path: string }[] = roots.map((f) => ({ folder: f, path: f.displayName }));
   let depth = 0;
   while (frontier.length && depth < 6) {
+    // The children of one level are asked for together (the gate keeps them
+    // within the mailbox's limit) and taken in the order of their parents, so
+    // the list is the one the folder-by-folder walk built (plan `mail-abruf`):
+    // one wait per LEVEL instead of one per folder with children.
+    const children = await Promise.all(
+      frontier.map(({ folder }) =>
+        folder.childFolderCount && folder.childFolderCount > 0
+          ? graphCollect(rt, `/me/mailFolders/${folder.id}/childFolders?${select}`)
+          : Promise.resolve<GraphFolderRaw[]>([])
+      )
+    );
     const next: typeof frontier = [];
-    for (const { folder, path } of frontier) {
+    frontier.forEach(({ folder, path }, i) => {
       all.push({ id: folder.id, displayName: path });
-      if (folder.childFolderCount && folder.childFolderCount > 0) {
-        const kids = await graphCollect(rt, `/me/mailFolders/${folder.id}/childFolders?${select}`);
-        for (const kid of kids) next.push({ folder: kid, path: `${path}/${kid.displayName}` });
-      }
-    }
+      for (const kid of children[i]) next.push({ folder: kid, path: `${path}/${kid.displayName}` });
+    });
     frontier = next;
     depth++;
   }
@@ -498,7 +533,12 @@ export async function graphListEnvelopes(
     `/me/mailFolders/${encodeURIComponent(folderId)}/messages` +
     `?$select=id,subject,from,receivedDateTime,isRead,flag,bodyPreview,conversationId,hasAttachments&$orderby=receivedDateTime desc` +
     `&$top=${limit}&$skip=${offset}&$count=true`;
-  const data = await graphJson<{ value: GraphMessageEnvelope[]; "@odata.count"?: number }>(rt, "GET", q);
+  // The folder carries its own unread count (no need to page every message);
+  // asked for alongside the page, not after it (plan `mail-abruf`).
+  const [data, folder] = await Promise.all([
+    graphJson<{ value: GraphMessageEnvelope[]; "@odata.count"?: number }>(rt, "GET", q),
+    graphJson<{ unreadItemCount?: number }>(rt, "GET", `/me/mailFolders/${encodeURIComponent(folderId)}?$select=unreadItemCount`),
+  ]);
   const messages = (data.value ?? []).map((m) => ({
     id: m.id,
     subject: m.subject ?? "",
@@ -510,8 +550,6 @@ export async function graphListEnvelopes(
     threadId: m.conversationId ?? undefined,
     hasAttachments: m.hasAttachments,
   }));
-  // The folder carries its own unread count (no need to page every message).
-  const folder = await graphJson<{ unreadItemCount?: number }>(rt, "GET", `/me/mailFolders/${encodeURIComponent(folderId)}?$select=unreadItemCount`);
   return { total: data["@odata.count"] ?? messages.length + offset, unseen: folder.unreadItemCount ?? 0, messages };
 }
 
@@ -886,7 +924,7 @@ async function uploadInSession(rt: GraphMailRuntime, draftId: string, attachment
   if (!uploadUrl) throw failed("the upload session came back without an address");
 
   const put = (start: number, end: number) =>
-    gate(() =>
+    rt.gate.run(() =>
       mailHttp().api(uploadUrl, {
         method: "PUT",
         headers: { "Content-Type": "application/octet-stream", "Content-Range": `bytes ${start}-${end - 1}/${size}` },
