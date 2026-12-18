@@ -48,3 +48,14 @@ export async function cardGrantHere(read: () => Promise<StoredAccountToken | nul
   const got = await readStoredSignIn("card", read, opts);
   return got.unreadable ? true : hasStoredAccountGrant(got.value);
 }
+
+/**
+ * Whether a grant of the card covers a service, for "Check account"
+ * (`AccountCheckPorts.covered`). Unreadable is no answer (`null`): the check
+ * then asks the service itself, and its row says what really happened,
+ * instead of "not granted" for a sign-in nobody could read.
+ */
+export async function grantPresentHere(read: () => Promise<unknown>, opts: { wait?: (ms: number) => Promise<void> } = {}): Promise<boolean | null> {
+  const got = await readStoredSignIn("grant", read, opts);
+  return got.unreadable ? null : !!got.value;
+}

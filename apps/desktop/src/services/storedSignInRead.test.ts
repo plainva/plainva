@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { cardGrantHere, readStoredSignIn, STORED_SIGN_IN_RETRY_MS } from "@plainva/ui";
+import { cardGrantHere, grantPresentHere, readStoredSignIn, STORED_SIGN_IN_RETRY_MS } from "@plainva/ui";
 import { SIGN_IN_LOOKUP_FAILED, signInVerdict } from "@plainva/core";
 
 /**
@@ -38,6 +38,12 @@ describe("readStoredSignIn", () => {
     expect(await cardGrantHere(async () => { throw new Error("keychain locked"); }, { wait: noWait })).toBe(true);
     expect(await cardGrantHere(async () => null, { wait: noWait })).toBe(false);
   });
+
+  it("a grant nobody could read is no answer for \"Check account\", so the service itself is asked", async () => {
+    expect(await grantPresentHere(async () => { throw new Error("keychain locked"); }, { wait: noWait })).toBeNull();
+    expect(await grantPresentHere(async () => null, { wait: noWait })).toBe(false);
+    expect(await grantPresentHere(async () => ({ token: "t" }), { wait: noWait })).toBe(true);
+  });
 });
 
 describe("the places that decide on a stored sign-in read it through the rule", () => {
@@ -54,6 +60,22 @@ describe("the places that decide on a stored sign-in read it through the rule", 
     const text = source("apps/mobile/src/services/syncService.ts");
     expect(text).toMatch(/readStoredSignIn\("files", \(\) => getStoredProvider\(v\.vaultId\)\)/);
     expect(text).toMatch(/unreadable: !!read\.unreadable/);
+  });
+
+  it("\"Check account\" reads the card and its grants through the rule, in both shells", () => {
+    for (const rel of ["apps/desktop/src/components/settings/AccountCheckModal.tsx", "apps/mobile/src/services/accountCheck.ts"]) {
+      const text = source(rel);
+      expect(text, rel).toMatch(/cardSignedIn: async \(\) => \(family \? await cardGrantHere\(/);
+      expect(text, rel).toMatch(/return grantPresentHere\(\(\) => getAccountToken\(/);
+      expect(text, rel).not.toMatch(/getAccountToken\([^)]*\)\.catch\(\(\) => null\)/);
+    }
+  });
+
+  it("the account page's file card reads the slots through readStoredSignIn and names an unreadable one", () => {
+    const text = source("apps/desktop/src/services/fileSyncAccess.ts");
+    expect(text.match(/readStoredSignIn\("(drive|webdav|onedrive|dropbox|s3)"/g)).toHaveLength(5);
+    expect(text).not.toMatch(/Credentials\(vaultPath\)\.catch\(\(\) => null\)/);
+    expect(text).toMatch(/return unreadable \? \{ \.\.\.access, unreadable \} : access;/);
   });
 
   it("a card's own sign-in is read with cardGrantHere in both shells", () => {
