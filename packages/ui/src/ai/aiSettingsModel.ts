@@ -95,6 +95,11 @@ export function aiFailureText(t: T, failure: ModelFailure, recipient: string | F
       return isPlatformReason(failure.reason) ? t(`ai.error.platform.${failure.reason}`, { provider }) : t("ai.error.platform.unavailable", { provider });
     case "kept_on_device":
       return t("ai.error.keptOnDevice", { provider });
+    case "retry_refused":
+      // The words of the first send of the same door: "Send again" refuses what that send would refuse now.
+      if (failure.surface === "thread") return failure.reason === "encrypted" ? t("ai.thread.refused.encrypted") : t("ai.thread.refused.denied");
+      if (failure.surface === "selection") return failure.reason === "encrypted" ? t("ai.selection.refused.encrypted") : t("ai.selection.refused.denied");
+      return t("ai.learn.refused.denied");
     case "local_only":
       return said(t("ai.error.localOnly", { provider, sent }));
     case "window_too_small":

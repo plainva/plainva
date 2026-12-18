@@ -7819,6 +7819,12 @@ export class AiSession {
       // everything it measures, asks, shows and keeps is this recipient's.
       const manifest = this.restampedFor(tried, provider, choice, recipient, { toolless, web: web && this.state.web.enabled, tools: toolNames, more: moreNames, memory: tried.memory ? manifestMemoryOf(record.instructions) ?? tried.memory : undefined });
       const listed = this.state.tests[choice.providerId]?.models?.find((model) => model.id === choice.model)?.vision;
+      // Through the gate a first send of the same turn would pass now (review ki-erneut-senden-regel-tor): a rule set
+      // since the try failed, a note that went to another recipient, a link to a note kept back since. Refused whole —
+      // the turn is not changed, nothing is cut out of it —, before anyone is asked about it.
+      const gate = { recipient, webTools: manifest.web };
+      const refusedFirst = await this.retryRefusal(vault, record, turn, tried, retry, gate);
+      if (refusedFirst) return this.refuseRetry(record, refusedFirst, choice);
       const growth = scopeGrowth(manifest, this.scope);
       if (growth.length > 0 || (this.state.settings.confirmEveryRequest && !manifest.local)) {
         if (this.vault !== vault || left()) return null;
@@ -7826,6 +7832,10 @@ export class AiSession {
         const answer = await this.askConsent(manifest, growth, images.length ? { images, ...(listed === false ? { blind: true } : {}) } : null, true);
         if (this.vault !== vault || answer !== "send") return null;
       }
+      // Asked again after the overview, which waits on the user: a rule set while it stood holds too. Nothing awaits
+      // between this answer and the request below.
+      const refused = await this.retryRefusal(vault, record, turn, tried, retry, gate);
+      if (refused) return this.refuseRetry(record, refused, choice);
       if (this.vault !== vault || left() || this.state.active?.id !== record.id) return null;
       // The one place a run of a turn that is not new is made: only while that turn is still the conversation's last.
       if (!turnMayGoAgain(record, retry.userTurn)) return null;
@@ -7993,6 +8003,71 @@ export class AiSession {
    * conversation that was begun here, or had one run here, goes on here. One that only ever went to clouds carries
    * nothing that was not passed for one, and changes its model freely.
    */
+  /**
+   * Whether "Send again" of a turn may go to this run as it goes now (review ki-erneut-senden-regel-tor): never with
+   * more than a first send of the same turn would carry now. What the request carries of the turn is its parts as they
+   * went (`retry` in `runMessage`); the notes in them are the failed try's sources (`tried.sources`) and, of a picture,
+   * the notes that show it; a thread's turn asks about its note as its first send does. Each must pass the gate for this recipient and these
+   * tools; a rule that cannot be read, and a picture whose notes cannot be looked up, say no. A link in the turn's
+   * context to a note a rule keeps back now refuses as well: a first send would withhold it, and the turn is not
+   * changed. A door's and a selection's turn are refused in an encrypted workspace, as their first send is. Null: it may.
+   */
+  private async retryRefusal(
+    vault: AiVaultHost,
+    record: ConversationRecord,
+    turn: Turn,
+    tried: EgressManifest,
+    retry: RetryStart,
+    run: GateRun,
+  ): Promise<Extract<ModelFailure, { kind: "retry_refused" }> | null> {
+    const surface = retry.of.origin === "door" ? ("thread" as const) : tried.dataClasses.includes("selection") ? ("selection" as const) : undefined;
+    const refusal = (reason: "denied" | "encrypted") => ({ kind: "retry_refused" as const, reason, ...(surface ? { surface } : {}) });
+    if (surface && vault.encrypted?.()) return refusal("encrypted");
+    const verdicts = new Map<string, Promise<boolean>>();
+    const allowed = (path: string): Promise<boolean> => {
+      let verdict = verdicts.get(path);
+      if (!verdict) {
+        verdict = (/\.md$/i.test(path) ? vault.policy.policyOf(path) : vault.policy.policyOf(path, "")).then(
+          (effective) => gateDecision(effective, run).allowed,
+          () => false,
+        );
+        verdicts.set(path, verdict);
+      }
+      return verdict;
+    };
+    // What the turn carries is its try's sources (a note the try left out is no source of it, and stays out). A thread's
+    // first send asks the gate about its note even where no passage of it goes (a remark on the note as a whole): its
+    // pin, the door's note, is asked here as well.
+    const notes = new Set<string>(surface === "thread" ? record.pins : []);
+    for (const source of tried.sources) {
+      // A picture the request leaves out ("Leave out the image") carries nothing of its notes.
+      if (source.image && retry.withoutImages) continue;
+      notes.add(source.path);
+      if (!source.image) continue;
+      // A picture belongs to the notes that show it (ADR 0018 §10): none known, none passes.
+      const embedders = vault.embedders ? await vault.embedders(source.path).catch(() => null) : null;
+      if (embedders === null) return refusal("denied");
+      for (const path of embedders) notes.add(path);
+    }
+    for (const path of notes) if (!(await allowed(path))) return refusal("denied");
+    if (!isCloudRecipient(run.recipient)) return null;
+    // Links are withheld for a cloud only, by the note they stand in; the turn's context names its notes' links from
+    // each of them, so each source reads them, and one that would withhold a link now refuses (the strict side).
+    const from = [...notes].filter((path) => /\.md$/i.test(path));
+    for (const part of turn.parts) {
+      if (part.type !== "text" || !part.context) continue;
+      for (const path of from) if ((await withholdDeniedLinks(part.text, path, vault.policy, allowed)).redacted > 0) return refusal("denied");
+    }
+    return null;
+  }
+
+  /** "Send again" refused before anything went (review ki-erneut-senden-regel-tor): said where the turn stands, the turn unchanged. */
+  private refuseRetry(record: ConversationRecord, failure: ModelFailure, choice: ModelChoice): RunOutcome {
+    const stop: RunStop = { kind: "failed", failure };
+    this.set({ notice: { conversationId: record.id, stop, choice } });
+    return { stop };
+  }
+
   private keptOnDevice(record: ConversationRecord, recipient: EgressRecipient): boolean {
     if (!isCloudRecipient(recipient)) return false;
     return record.onDevice === true || record.runs.some((run) => !this.wentToCloud(run));
