@@ -1476,6 +1476,8 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
       waiting = Object.values(meta.entries).some((entry) => entry.sinceLoss) || openRemoval(meta);
       const lostRecords = Object.values(meta.entries).filter((entry) => entry.sinceLoss && !entry.held).length;
       if (lostRecords > 0) logDiagnosticCounted("settings-sync", `secrets: ${lostRecords} record(s) made with a lost mark key, restored from the shared document`);
+      // The names the slots went by before this round's repairs (a save typed in that repairs, below).
+      const namesBefore = { ...(meta.slotNames ?? {}) };
       const forDocument = await carryRepairedKnowledge(meta, candidates, mark, ready, null, deviceId);
       await relistRepairedNames(meta, candidates, ready, mark);
       if (forDocument.size > 0) waiting = true;
@@ -1567,6 +1569,26 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
         // the new name, so a device on 0.8.7 that wrote its password there was read under the old
         // name; on `main` the repaired value stood above it and the slot was typed here (eleventh
         // round, H1: a device away typed over a carried password and then followed the older one).
+        // Typed in the save that brings the slot onto this name with a repair, over a tombstone this
+        // device wrote here itself (the absence a repair left, not a removal): typed here, not
+        // received. On `main` the record there was the tombstone another device wrote, without the
+        // mark, and the password stayed as this device's own (twelfth round, own tombstone on `main`,
+        // search seed 601933). Without a note of the slot's name yet (the first round after the
+        // update), a record of this device for the same user at another address no account here
+        // lists any more says the slot came from there.
+        const repairedHere =
+          namesBefore[candidate.slot] !== undefined
+            ? namesBefore[candidate.slot] !== candidate.logicalId
+            : Object.entries(meta.entries).some(
+                ([other, record]) =>
+                  other !== candidate.logicalId &&
+                  !record.tombstone &&
+                  record.binding.secretType === candidate.binding.secretType &&
+                  record.binding.endpoint !== candidate.binding.endpoint &&
+                  bindingMatchesExceptFamily({ ...record.binding, endpoint: candidate.binding.endpoint }, candidate.binding, "fold") &&
+                  !candidates.some((c) => c.logicalId === other),
+              );
+        if (changed && !kept && !!previous?.tombstone && !previous.removal && previous.deviceId === deviceId && repairedHere) delete meta.imported[candidate.logicalId];
         if (overCarried) {
           delete meta.imported[candidate.logicalId];
           const old = bridgeIdOf(candidate.binding);

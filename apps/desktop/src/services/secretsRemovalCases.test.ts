@@ -2779,6 +2779,46 @@ describe("the revision a repair counts and the devices that never saw it (twelft
       expect([here[1], here[2]], `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([onMain[1], onMain[2]]);
       expect(["N0", "NEW"]).toContain(here[0]);
     });
+    it(`${kind ?? "calendar"}, search seed 601933: a device on 0.9.0 left a name with a repair and wrote its own tombstone there; updated, it repairs back typing a password in the same save: typed here, not received, as on main`, async () => {
+      const run = async (onMain: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const X: Row = { id: "x", user: "carl", kind, at: "a" };
+        const d0 = device("D0", k("new"), [X, K(kind)], 0, "on");
+        const d1 = device("D1", "v090", [X, K(kind)], 0, "on");
+        const d3 = device("D3", "v090", [X, K(kind)], 0, "on");
+        const fleet = [d0, d1, d3];
+        typeInto(d1, "x", "P1"); typeInto(d1, "k", "K");
+        await rr(fleet, 2);
+        // D0, then D3 (still on 0.9.0) repair X to b; D1 keeps it at a and types there three times.
+        repairAll([d0], "x", "b");
+        await rr([d0], 1);
+        repairAll([d3], "x", "b");
+        await rr([d3], 1);
+        typeInto(d3, "x", "P8");
+        await rr([d3, d0], 1);
+        for (const pass of ["P3", "P4", "P5"]) {
+          typeInto(d1, "x", pass);
+          await rr([d1], 1);
+        }
+        // D3 is updated and repairs back to a, typing NEW in that save.
+        d3.kind = k("new");
+        repairAll([d3], "x", "a");
+        typeInto(d3, "x", "NEW");
+        await rr([d3], 1);
+        await rr(fleet, 6);
+        return [slotOf(d0, "x"), slotOf(d1, "x"), slotOf(d3, "x"), docAt(X, "a")];
+      };
+      const onMain = await run(true);
+      const here = await run(false);
+      if (process.env.SHOWCASE) expect(`here ${here.join("/")} || main ${onMain.join("/")}`).toBe("show");
+      // In the drawn seed D3's record under a on main is the tombstone another device wrote (this
+      // device was away), so on main it keeps NEW as typed here (`local-secret-conflict`). Here
+      // the record is its own; what it typed in the save that repairs back is typed here all the
+      // same. On main in this shortened run D3 wrote its own tombstone too and followed P5.
+      expect(here[2], `here ${here.join("/")}, main ${onMain.join("/")}`).toBe("NEW");
+      expect(noWorseThanMain(here, onMain, "NEW")).toEqual([]);
+    });
     if (!kind) it("calendar, search seed 401387: a device whose calendar list is not whole sees a newer password than it knows; what it types meanwhile goes out above it once the list is whole, as on main", async () => {
       const run = async (onMain: boolean) => {
         remote = null; clock = 0;

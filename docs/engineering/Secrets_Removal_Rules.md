@@ -436,6 +436,18 @@ that repaired types afterwards", search seeds 603901 and 600816):
   repair's absence among it, and the password typed went out above that.
   Unnoted, it went out above only what this device knew before and gave way
   to an older password a device on 0.9.0 published again on the way back.
+- A password typed in the save that brings a slot onto a name with a
+  repair, over a tombstone this device wrote there itself (the absence a
+  repair left, not a removal), is typed here, not received: the mark of
+  having received under that name goes (twelfth round, own tombstone on
+  `main`, search seed 601933). On `main` the record there was the tombstone
+  another device wrote, without the mark, and the password stayed as this
+  device's own (`local-secret-conflict`); with the mark it followed an older
+  password from elsewhere. Without a note of the slot's name yet (the first
+  round after the update), a record of this device for the same user at an
+  address no account here lists any more says the slot came from there. A
+  slot read empty once and back with the password it had received keeps the
+  mark (U4b).
 - Onto the name of an account with a removal open (removed here, or taken
   away by the profile, in the same gap), the floor is what this device knew
   under that name only — the record there and its revisions seen — as `main`
