@@ -830,8 +830,8 @@ describe("the CI steps that run the audit", () => {
     const ciJob = Object.values(ci.jobs).find((j) => (j.steps ?? []).some((x) => x.name === "npm audit (shipped dependencies)"));
     assert.equal(node(job.steps), node(ciJob.steps));
     assert.equal(s["timeout-minutes"], step("npm audit (shipped dependencies)")["timeout-minutes"]);
-    // It runs nothing else: no tests, no build.
-    assert.deepEqual(job.steps.filter((x) => x.run).map((x) => x.run), ["pnpm install --frozen-lockfile", "node scripts/npm-audit.mjs"]);
+    // It runs nothing else: no tests, no build, and no lifecycle script in the install.
+    assert.deepEqual(job.steps.filter((x) => x.run).map((x) => x.run), ["pnpm install --frozen-lockfile --ignore-scripts", "node scripts/npm-audit.mjs"]);
   });
   it("the script tests run before the audit", () => {
     const names = steps.map((s) => s.name);
