@@ -269,24 +269,37 @@ fn remove_item(path: &Path, recursive: bool) -> Result<(), String> {
     result.map_err(|error| format!("cannot remove: {error}"))
 }
 
-/// True where the Windows Shell would take another item than `relative` names: on Windows, a segment that ends
-/// in a dot or a space, or a bare device name. The system's trash and the opener (open, reveal) go through the Shell. The Shell reads the name without them even from a verbatim path — `trash` 5.4.0 put the
-/// neighbour into the trash, 5.4.2 refuses (proof on windows-latest). Elsewhere such a name is an
-/// ordinary one and goes to the trash like every other.
-pub(crate) fn shell_reads_another_item(relative: &str) -> bool {
-    cfg!(windows) && shell_names_another(relative)
+/// True where the Windows Shell would take another item than `path` names. The system's trash and the opener
+/// (open, reveal) go through the Shell, and the Shell reads a segment that ends in a dot or a space without them
+/// even from a verbatim path: for `a.md.`, `trash` 5.4.0 moved the neighbour `a.md` into the trash and 5.4.2
+/// refuses (proof on windows-latest). Every segment of the path counts, the vault's own folder and those above it
+/// included. Elsewhere such a name is an ordinary one and goes to the trash like every other.
+pub(crate) fn shell_reads_another_path(path: &Path) -> bool {
+    cfg!(windows) && path_names_another(path)
+}
+
+/// `shell_names_another` over the named segments of a path; the drive or share prefix and the root are no names.
+fn path_names_another(path: &Path) -> bool {
+    path.components().any(|component| match component {
+        std::path::Component::Normal(name) => shell_names_another(&name.to_string_lossy()),
+        _ => false,
+    })
 }
 
 /// A segment the Shell reads as another item (a separate function so every platform tests it): one that ends in a
-/// dot or a space (read without them), or a bare device name (`nul`, `con`, `aux`, `com1` … — the Shell names the
-/// device, never the file; through the canonical root the file itself is read, written and removed). A device name
-/// with an extension (`aux.md`) reached the file itself on windows-latest and stays an ordinary name.
+/// dot or a space (read without them), or one whose part before the first dot is a device name (`nul`, `con`,
+/// `aux.md`, `com1.txt` …: the Shell may name the device, never the file; through the canonical root the file
+/// itself is read, written and removed). `aux.md` reached the file itself on windows-latest (Server 2025), but
+/// older Windows, Windows 10 among them, reads it as the device in an ordinary path, and that was not run: the
+/// rule takes the safe side, and such a file goes past the trash through the deletion net and is not opened.
 fn shell_names_another(relative: &str) -> bool {
     relative.split(['/', '\\']).any(|segment| segment.ends_with('.') || segment.ends_with(' ') || is_device_name(segment))
 }
 
+/// Whether a segment names a device for Win32: its part before the first dot, blanks at its end cut, is one.
 fn is_device_name(segment: &str) -> bool {
-    let lower = segment.to_lowercase();
+    let stem = segment.split('.').next().unwrap_or("").trim_end_matches(' ');
+    let lower = stem.to_lowercase();
     if matches!(lower.as_str(), "con" | "prn" | "aux" | "nul" | "conin$" | "conout$") {
         return true;
     }
@@ -297,9 +310,11 @@ fn is_device_name(segment: &str) -> bool {
 }
 
 fn trash_item(path: &Path, relative: &str) -> Result<(), String> {
-    if shell_reads_another_item(relative) {
+    if shell_reads_another_path(path) {
         // Nothing has moved; the caller's net takes over (a snapshot, then a removal through the canonical root).
-        return Err(format!("the system trash cannot take {relative:?} safely: its name ends in a dot or a space"));
+        return Err(format!(
+            "the system trash cannot take {relative:?} safely: a name on its path ends in a dot or a space, or names a device"
+        ));
     }
     trash::delete(path).map_err(|error| error.to_string())
 }
@@ -356,10 +371,11 @@ pub async fn checked_move_to_trash(root_id: String, rel_path: String, state: tau
         .map_err(|error| format!("trash failed: {error}"))?
 }
 
-/// Whether the Shell would reach another item than `rel_path` names (the opener asks before it opens or reveals).
+/// Whether the Shell would reach another item than `path` names: the opener asks with the very path it is about to
+/// hand the Shell (the vault's folder and the item's path in it) before it opens or reveals.
 #[tauri::command]
-pub fn checked_shell_reads_another_item(rel_path: String) -> bool {
-    shell_reads_another_item(&rel_path)
+pub fn checked_shell_reads_another_path(path: String) -> bool {
+    shell_reads_another_path(Path::new(&path))
 }
 
 #[cfg(test)]
@@ -494,18 +510,47 @@ mod tests {
 
     #[test]
     fn the_shell_rule_holds_trailing_dots_spaces_and_device_names_only_on_windows() {
+        let named = |rel: &str| shell_reads_another_path(&Path::new("/vault").join(rel));
         for rel in ["a.md.", "a.md ", "P /a.md", "P./a.md", "Folder/Sub./x.md", "x\\y ."] {
             assert!(shell_names_another(rel), "{rel:?}");
             // On Linux and macOS such a name is an ordinary one: it still goes to the trash.
-            assert_eq!(shell_reads_another_item(rel), cfg!(windows), "{rel:?}");
+            assert_eq!(named(rel), cfg!(windows), "{rel:?}");
         }
         for rel in ["nul", "AUX", "Con", "com1", "LPT9", "com\u{b9}", "conin$", "Folder/nul/x.md"] {
             assert!(shell_names_another(rel), "{rel:?}");
-            assert_eq!(shell_reads_another_item(rel), cfg!(windows), "{rel:?}");
+            assert_eq!(named(rel), cfg!(windows), "{rel:?}");
         }
-        for rel in ["a.md", ".hidden", "P/a.md", ".plainva/backups/a.md", "a. b.md", "x.y/z", "aux.md", "nul.md", "com10", "com", "lpt", "console", "auxiliary"] {
+        for rel in ["a.md", ".hidden", "P/a.md", ".plainva/backups/a.md", "a. b.md", "x.y/z", "com10", "com", "lpt", "console", "auxiliary", "aux_notes.md", "nullable.md"] {
             assert!(!shell_names_another(rel), "{rel:?}");
-            assert!(!shell_reads_another_item(rel), "{rel:?}");
+            assert!(!named(rel), "{rel:?}");
+        }
+    }
+
+    /// A device name with an extension, or with blanks before the dot: the safe side, since older Windows reads it
+    /// as the device in an ordinary path (Windows 10 was not run).
+    #[test]
+    fn a_device_name_with_an_extension_counts_as_the_device() {
+        for rel in ["aux.md", "nul.md", "NUL.txt", "con.tar.gz", "com1.md", "lpt9.png", "conout$.log", "aux .md", "Notes/prn.md/x.md"] {
+            assert!(shell_names_another(rel), "{rel:?}");
+            assert_eq!(shell_reads_another_path(&Path::new("/vault").join(rel)), cfg!(windows), "{rel:?}");
+        }
+    }
+
+    /// The vault's own folder, and every one above it, counts as well as the path in the vault.
+    #[test]
+    fn a_name_above_the_vault_counts_too() {
+        for root in ["/home/u/Notes.", "/home/u/Notes ", "/srv/aux/vault", "/data/Archive./vault"] {
+            assert!(path_names_another(&Path::new(root).join("a.md")), "{root:?}");
+            assert_eq!(shell_reads_another_path(&Path::new(root).join("a.md")), cfg!(windows), "{root:?}");
+        }
+        assert!(!path_names_another(Path::new("/home/u/Notes/a.md")));
+        #[cfg(windows)]
+        {
+            // The drive and a verbatim or share prefix are no names.
+            for path in [r"\\?\C:\Users\u\Notes\a.md", r"C:\Notes\a.md", r"\\server\share\Notes\a.md"] {
+                assert!(!path_names_another(Path::new(path)), "{path:?}");
+            }
+            assert!(path_names_another(Path::new(r"\\?\C:\Users\u\Notes.\a.md")));
         }
     }
 
@@ -716,6 +761,39 @@ mod tests {
                 remove_item(&at, true).unwrap();
                 neighbour_kept(&p, "n.md", false);
             }
+        }
+
+        /// A device name with an extension is the file itself through the canonical root; the trash is not asked for it.
+        #[test]
+        fn a_device_name_with_an_extension_stays_out_of_the_trash() {
+            for name in ["aux.md", "nul.md", "com1.md", "con .md"] {
+                let p = pair("unused.", "n.md", false, false);
+                fs::write(p.dir.join(name), REAL).unwrap();
+                let at = vault_item(&p.roots, "vault", name).unwrap();
+                assert_eq!(read_binary(&at).unwrap(), REAL, "{name:?}");
+                assert!(trash_item(&at, name).is_err(), "{name:?}");
+                assert_eq!(fs::read(p.dir.join(name)).unwrap(), REAL, "{name:?} stays after the refused trash");
+                remove_item(&at, false).unwrap();
+                assert!(fs::symlink_metadata(p.dir.join(name)).is_err(), "{name:?} removed through the root");
+                neighbour_kept(&p, "n.md", false);
+            }
+        }
+
+        /// The vault's own folder ends in a dot: the trash refuses an ordinary note in it, and nothing moves.
+        #[test]
+        fn a_vault_folder_with_a_trailing_dot_keeps_its_notes_out_of_the_trash() {
+            let tmp = tempfile::tempdir().unwrap();
+            let base = fs::canonicalize(tmp.path()).unwrap();
+            fs::create_dir(base.join("Notes.")).unwrap();
+            fs::create_dir(base.join("Notes")).unwrap();
+            fs::write(base.join("Notes.").join("a.md"), REAL).unwrap();
+            fs::write(base.join("Notes").join("a.md"), NEIGHBOUR).unwrap();
+            let roots = roots_at(&base.join("Notes."));
+            let at = vault_item(&roots, "vault", "a.md").unwrap();
+            assert!(trash_item(&at, "a.md").is_err());
+            assert_eq!(fs::read(base.join("Notes.").join("a.md")).unwrap(), REAL);
+            assert_eq!(fs::read(base.join("Notes").join("a.md")).unwrap(), NEIGHBOUR);
+            assert!(checked_shell_reads_another_path(base.join("Notes.").join("a.md").to_string_lossy().into_owned()));
         }
 
         #[test]
