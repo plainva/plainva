@@ -1,4 +1,4 @@
-import type { PimCacheRepository, PimAccountRow } from "./PimCacheRepository.js";
+import type { PimCacheRepository, PimAccountRow, PimSignInPlan } from "./PimCacheRepository.js";
 import { classifySyncError, isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
 import { SIGN_IN_UNREADABLE, SignInLookupStreak, judgeSignIn, type SignInJudgement } from "../sync/signInVerdict.js";
 import type { IPimTarget, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList } from "./types.js";
@@ -240,6 +240,12 @@ export class PimWorker {
   private cyclesSinceHold = 0;
   /** Accounts whose stored refusal plan was dropped in this run, after a success. */
   private planCleared = new Set<string>();
+  /**
+   * The plans of this run, kept beside the stored ones: a plan that could not
+   * be written (disk full, a database open read-only) still holds for as long
+   * as the worker runs (second review, follow-up 1).
+   */
+  private plans = new Map<string, PimSignInPlan>();
   /** When the running cycle began, and how many triggers it absorbed. */
   private cycleStartedAt = 0;
   private coalesced = 0;
@@ -324,10 +330,30 @@ export class PimWorker {
     const now = this.clock();
     this.planCleared.delete(accountId);
     this.retries.delete(accountId);
-    const plan = await this.opts.cache.signInPlan(accountId).catch(() => null);
+    const plan = await this.planOf(accountId, now);
     const refusals = !plan || plan.revision !== revision ? 1 : plan.next <= now ? plan.refusals + 1 : null;
     if (refusals === null) return;
-    await this.opts.cache.setSignInPlan(accountId, { refusals, next: now + pimRefusedRetryDelayMs(refusals), revision }).catch(() => {});
+    const next: PimSignInPlan = { refusals, next: now + pimRefusedRetryDelayMs(refusals), revision };
+    this.plans.set(accountId, next);
+    await this.opts.cache.setSignInPlan(accountId, next).catch(() => {});
+  }
+
+  /**
+   * An account's plan: this run's where it made one (it is the newest; the
+   * stored one may be older, when writing it failed), else the stored one. A
+   * plan never waits longer than its own step from now: a clock set back would
+   * otherwise stretch the wait without end (second review, follow-up 3). The
+   * shortened plan is kept, so its time stands and comes due.
+   */
+  private async planOf(accountId: string, now: number): Promise<PimSignInPlan | null> {
+    const plan = this.plans.get(accountId) ?? (await this.opts.cache.signInPlan(accountId).catch(() => null));
+    if (!plan) return null;
+    const longest = now + pimRefusedRetryDelayMs(plan.refusals);
+    if (plan.next <= longest) return plan;
+    const shortened = { ...plan, next: longest };
+    this.plans.set(accountId, shortened);
+    await this.opts.cache.setSignInPlan(accountId, shortened).catch(() => {});
+    return shortened;
   }
 
   /** The account was asked in this run: its stored state is current. True when that is news for the views. */
@@ -584,7 +610,7 @@ export class PimWorker {
           if (retryParked) return null;
           // A refusal stored by a build without a plan is asked once now,
           // which makes its plan; otherwise the plan decides (review H1).
-          const plan = await cache.signInPlan(a.id).catch(() => null);
+          const plan = await this.planOf(a.id, parkedAt);
           return !plan || plan.next <= parkedAt ? null : a.id;
         })
       );
@@ -666,6 +692,7 @@ export class PimWorker {
               this.lookupStreak.ended(account.id);
               if (!done.superseded && !this.planCleared.has(account.id)) {
                 this.planCleared.add(account.id);
+                this.plans.delete(account.id);
                 await cache.setSignInPlan(account.id, null).catch(() => this.planCleared.delete(account.id));
               }
               const shown = done.superseded ? false : this.confirm(account.id);

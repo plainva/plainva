@@ -11,6 +11,7 @@ import {
   setPlatformServices,
   type ICredentialStore,
 } from "@plainva/ui";
+import { SignInLookupError } from "@plainva/core";
 import { legacyMailSecretKey, mailSecretKey } from "@plainva/ui/mail";
 import { SYNC_PROVIDERS, allVaultSlots, legacySlot, slot, slotMigrations } from "./keychainSlots";
 
@@ -253,13 +254,27 @@ describe("a rename that could not finish does not hide the credential", () => {
   it("does not read an unreadable slot as absent because the legacy name is empty (finding 2026-12-18)", async () => {
     const { credentials, impl } = store();
     impl.readSecret.mockRejectedValueOnce(new Error("keyring locked"));
-    await expect(readSlot(credentials, "new", "old")).rejects.toThrow("keyring locked");
+    await expect(readSlot(credentials, "new", "old")).rejects.toBeInstanceOf(SignInLookupError);
   });
 
-  it("passes on the first error when neither name can be read", async () => {
+  it("passes on a failure that cannot be read when neither name can be read", async () => {
     const { credentials, impl } = store();
     impl.readSecret.mockRejectedValue(new Error("keyring locked"));
-    await expect(readSlot(credentials, "new", "old")).rejects.toThrow("keyring locked");
+    await expect(readSlot(credentials, "new", "old")).rejects.toBeInstanceOf(SignInLookupError);
+  });
+
+  // Second review of `anmelde-urteil`, H-F3: what a store throws may quote what
+  // it read (V8's JSON.parse quotes its input). A slot passes on its kind only.
+  it("passes on no word of what the store said, only its kind", async () => {
+    for (const legacy of ["old", "new"]) {
+      const { credentials, impl } = store();
+      impl.readSecret.mockRejectedValue(Object.assign(new SyntaxError(`Unexpected token 'G', ..."pass":Geheim-Pas"... is not valid JSON`), { code: "errSecDecode" }));
+      const error = await readSlot(credentials, "new", legacy).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(SignInLookupError);
+      expect((error as Error).message).toBe("sign_in_lookup_failed: SyntaxError (errSecDecode)");
+      expect(JSON.stringify(error)).not.toMatch(/Geheim/);
+      expect((error as { cause?: unknown }).cause).toBeUndefined();
+    }
   });
 });
 

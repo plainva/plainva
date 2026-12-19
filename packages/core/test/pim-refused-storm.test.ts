@@ -46,10 +46,12 @@ const MIN = 60_000;
 const INTERVAL = 2 * MIN;
 const DAY = 24 * 60 * MIN;
 
-async function storm(kind: "caldav401" | "oauthInvalidGrant", restarts = 0, automatic = false) {
+async function storm(kind: "caldav401" | "oauthInvalidGrant", restarts = 0, automatic = false, planUnwritable = false) {
   const db = new NodeSqliteAdapter(new DatabaseSync(":memory:"));
   await initializeSchema(db);
   const cache = new PimCacheRepository(db);
+  // Disk full, or a database open read-only: the plan cannot be stored (second review, follow-up 1).
+  if (planUnwritable) cache.setSignInPlan = async () => { throw new Error("database or disk is full"); };
   await cache.upsertAccount({ id: "a1", provider: kind === "caldav401" ? "caldav" : "google", label: "W", config: {}, enabled: true });
   const t0 = Date.parse("2026-12-18T08:00:00Z");
   let clock = t0;
@@ -117,5 +119,11 @@ describe("a refused sign-in is not knocked on (review H1)", () => {
     expect(result.attemptsAfterFirst).toBeLessThanOrEqual(3);
     expect(result.requestsAfterFirst).toBeLessThanOrEqual(3);
     expect(result.attemptsAt).toEqual([0, 60, 420]);
+  });
+
+  it.each(["caldav401", "oauthInvalidGrant"] as const)("%s with a plan that cannot be stored: the same plan, held in memory", async (kind) => {
+    const result = await storm(kind, 0, true, true);
+    expect(result.attemptsAt).toEqual([0, 60, 420]);
+    expect(result.requestsAfterFirst).toBeLessThanOrEqual(3);
   });
 });

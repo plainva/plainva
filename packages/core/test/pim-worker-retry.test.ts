@@ -330,6 +330,72 @@ describe("PimWorker: who is asked again (E7)", () => {
     expect(await cache.listSyncProblems()).toEqual([]);
   });
 
+  // Second review, H-K20: a plan the app did not write (a damaged row) is no plan.
+  it("a damaged plan is no plan: asked once, then a plan of its own decides", async () => {
+    const { t, listCalendars } = target(knobs);
+    const worker = workerFor(t);
+    knobs.listError = new Error("invalid_grant");
+    await worker.triggerImmediate();
+    const db = (cache as unknown as { db: { execute(sql: string, params: unknown[]): Promise<void> } }).db;
+    for (const cursor of ['{"refusals":"1","next":null}', '{"refusals":1}', '{"next":1}', '{"refusals":1,"next":"later"}', "not json"]) {
+      await db.execute(`UPDATE pim_state SET cursor = ? WHERE account_id = ? AND scope = ?`, [cursor, "a1", "signin-plan"]);
+      expect(await cache.signInPlan("a1"), cursor).toBeNull();
+    }
+    // A worker of a new run knows only what is stored.
+    const restarted = workerFor(t);
+    const before = listCalendars.mock.calls.length;
+    for (let n = 0; n < 25; n++) await tick(restarted);
+    expect(listCalendars.mock.calls.length - before).toBe(1);
+    expect(await cache.signInPlan("a1")).toMatchObject({ refusals: 1, next: expect.any(Number) });
+  });
+
+  // Second review, follow-up 1: a plan that cannot be written (disk full, a
+  // database open read-only) still holds for as long as the worker runs.
+  it("a plan that cannot be stored is kept in memory", async () => {
+    const { t, listCalendars } = target(knobs);
+    vi.spyOn(cache, "setSignInPlan").mockRejectedValue(new Error("database or disk is full"));
+    const worker = workerFor(t);
+    knobs.listError = new Error("invalid_grant");
+    await worker.triggerImmediate();
+    for (let n = 0; n < 24 * 30; n++) await tick(worker);
+    expect(listCalendars).toHaveBeenCalledTimes(3);
+  });
+
+  it("a success forgets the plan in memory too: the next refusal starts a plan of its own", async () => {
+    const { t } = target(knobs);
+    const worker = workerFor(t);
+    knobs.listError = new Error("invalid_grant");
+    await worker.triggerImmediate();
+    knobs.listError = null;
+    clock += MIN;
+    await worker.triggerImmediate();
+    expect(await cache.signInPlan("a1")).toBeNull();
+    knobs.listError = new Error("invalid_grant");
+    clock += MIN;
+    await worker.triggerImmediate();
+    expect(await cache.signInPlan("a1")).toMatchObject({ refusals: 1, next: clock + PIM_REFUSED_RETRY_MS[0] });
+  });
+
+  // Second review, follow-up 3: a clock set back does not stretch the wait
+  // past the plan's own step.
+  it("a clock set back waits no longer than the plan's step", async () => {
+    const { t, listCalendars } = target(knobs);
+    const worker = workerFor(t);
+    knobs.listError = new Error("invalid_grant");
+    await worker.triggerImmediate();
+    clock -= 2 * 24 * 60 * MIN;
+    let asked = -1;
+    for (let n = 1; n <= 40; n++) {
+      await tick(worker);
+      if (listCalendars.mock.calls.length > 1) {
+        asked = n * 2;
+        break;
+      }
+    }
+    expect(asked).toBeGreaterThan(0);
+    expect(asked).toBeLessThanOrEqual(PIM_REFUSED_RETRY_MS[0] / MIN + 2);
+  });
+
   it("a start does not reset the plan of a refused sign-in, and a success drops it", async () => {
     const { t, listCalendars } = target(knobs);
     knobs.listError = new Error("invalid_grant");

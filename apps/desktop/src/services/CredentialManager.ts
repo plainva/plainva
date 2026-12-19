@@ -1,7 +1,7 @@
 import { load, Store } from "@tauri-apps/plugin-store";
 import { invoke } from "@tauri-apps/api/core";
 import { WebDavCredentials, S3Credentials } from "@plainva/core";
-import { readSlot, removeSlot, type ICredentialStore } from "@plainva/ui";
+import { parseStoredSecret, readSlot, removeSlot, type ICredentialStore } from "@plainva/ui";
 import { legacySlot, slot, type SyncProvider } from "./keychainSlots";
 import { STORE_KEY as SETTINGS_STORE_FILE } from "./settingsStore";
 
@@ -111,7 +111,8 @@ export class CredentialManager implements ICredentialStore {
   public async readSecret<T>(key: string): Promise<T | null> {
     const fromKeychain = await this.keychainGet(key);
     if (fromKeychain !== undefined) {
-      if (fromKeychain) return JSON.parse(fromKeychain) as T;
+      // A damaged entry throws a fixed error, never the parser's message: that quotes the secret (H-F3).
+      if (fromKeychain) return parseStoredSecret<T>(fromKeychain);
       // Keychain reachable but empty: migrate a pre-keychain store entry, if any.
       const legacy = await (await this.store()).get<T>(key);
       if (legacy) {
@@ -156,7 +157,7 @@ export class CredentialManager implements ICredentialStore {
       if (await this.secretsLiveInFile()) return null;
       throw error;
     }
-    if (fromKeychain) return JSON.parse(fromKeychain) as T;
+    if (fromKeychain) return parseStoredSecret<T>(fromKeychain);
     return ((await (await this.store()).get<T>(key)) ?? null) as T | null;
   }
 

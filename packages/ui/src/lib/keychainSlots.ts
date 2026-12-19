@@ -1,5 +1,5 @@
 import { reportingTo } from "../services/backgroundErrors";
-import { trimEndChars } from "@plainva/core";
+import { SignInLookupError, trimEndChars } from "@plainva/core";
 /**
  * Readable names for the entries Plainva puts in the OS keychain (plan P6, E1).
  *
@@ -163,7 +163,8 @@ export function shellSlotName(input: KeychainSlotInput, legacy: string): string 
  * having succeeded.
  *
  * A throw is "cannot say", not "absent", so both names get a try before the
- * first error is passed on.
+ * first error is passed on — as a `SignInLookupError`, which keeps only the
+ * kind of the failure: what a store throws may quote what it read (H-F3).
  */
 export async function readSlot<T>(
   credentials: ICredentialStore,
@@ -171,6 +172,7 @@ export async function readSlot<T>(
   legacy: string,
 ): Promise<T | null> {
   let firstError: unknown;
+  const unreadable = (e: unknown) => (e instanceof SignInLookupError ? e : new SignInLookupError(e));
   try {
     const hit = await credentials.readSecret<T>(readable);
     if (hit !== null && hit !== undefined) return hit;
@@ -178,18 +180,18 @@ export async function readSlot<T>(
     firstError = e;
   }
   if (legacy === readable) {
-    if (firstError) throw firstError;
+    if (firstError) throw unreadable(firstError);
     return null;
   }
   let older: T | null;
   try {
     older = await credentials.readSecret<T>(legacy);
   } catch (e) {
-    throw firstError ?? e;
+    throw unreadable(firstError ?? e);
   }
   // An empty legacy slot proves nothing about a slot that could not be read
   // (finding 2026-12-18): "no sign-in" here became "sign in again" there.
-  if ((older === null || older === undefined) && firstError) throw firstError;
+  if ((older === null || older === undefined) && firstError) throw unreadable(firstError);
   return older;
 }
 
