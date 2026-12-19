@@ -69,6 +69,7 @@ import { readEditorSelection } from "../editorSelection";
 import { getMobileSettings } from "../mobileSettings";
 import { configuredNoteType } from "../newNote";
 import { mobileCommentOperations } from "../commentOperations";
+import { listMobileComments } from "../mobileComments";
 import { useMobileEmbeddings } from "./mobileEmbeddings";
 import { useMobileGists } from "./mobileGists";
 import { mobileDraftCreator, mobileProposals, mobileWriteDeps, type MobileDraftNavigation } from "./mobileAiWrites";
@@ -448,6 +449,8 @@ export function useMobileAi(vault: MobileVault | null, paletteNote: () => string
       async reply(reply) {
         await postThreadReply(mobileCommentOperations(vault), reply);
       },
+      threadComments: (path) => listMobileComments(vault, path),
+      noteExists: (path) => vault.files.exists(path),
       encrypted: () => vault.workspaceRuntime !== null,
       // The type a note the assistant makes carries: the vault's, like every new note (finding 2026-10-09).
       noteType: async () => configuredNoteType(),

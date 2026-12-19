@@ -1561,6 +1561,7 @@ export const FileTree: React.FC<{
           title={t("fileTree.moveTitle")}
           rootLabel={vaultPath ? vaultNameOf(vaultPath) : "Vault"}
           listFolders={(path) => listVaultFolders(vaultAdapter, path)}
+          sourceKey={vaultPath ?? ""}
           onSelect={(picked) => {
             const sources = moveSources;
             setMoveSources(null);
