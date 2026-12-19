@@ -1,6 +1,6 @@
 import { appendFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { ImapConnection, createSocketMailTransport, releaseSocketSessions, setMailSocket } from "@plainva/ui/mail";
+import { ImapConnection, createSocketMailTransport, pageEnvelopes, releaseSocketSessions, setMailSocket, type RawImapEnvelopePage } from "@plainva/ui/mail";
 import { FakeImapServer, modelMs, type FakeImapCounters } from "../../test-fakeImap";
 
 /**
@@ -64,13 +64,11 @@ describe("the cost of reading a mail list", () => {
     const conn = await ImapConnection.connect(creds);
     // `mail_check_login`: LIST "*".
     await conn.command('LIST "" "*"');
-    // `mail_list_envelopes` (mail_imap.rs): EXAMINE, SEARCH UNSEEN, UID SEARCH ALL, UID FETCH of the newest 50.
+    // `list_page` (mail_imap.rs, plan mail-abruf part 2): EXAMINE, SEARCH UNSEEN, FETCH of the newest 50 by sequence number.
     const page = async () => {
-      await conn.command('EXAMINE "INBOX"');
+      const { exists } = await conn.examine("INBOX");
       await conn.command("SEARCH UNSEEN");
-      const all = await conn.searchUids("ALL");
-      const uids = all.sort((a, b) => b - a).slice(0, 50);
-      await conn.command(`UID FETCH ${uids.join(",")} (UID FLAGS BODYSTRUCTURE INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.1024>)`);
+      await conn.command(`FETCH ${Math.max(1, exists - 49)}:${exists} (UID FLAGS BODYSTRUCTURE INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.1024>)`);
     };
     await page();
     const open = snapshot(s.counters);
@@ -80,5 +78,60 @@ describe("the cost of reading a mail list", () => {
     const refresh = snapshot(s.counters);
     report.push({ path: "desktop", size, open, refresh, ms: { open: modelMs(open as FakeImapCounters, LINK.desktop), refresh: modelMs(refresh as FakeImapCounters, LINK.desktop) } });
     expect(refresh.commands).toBeGreaterThan(0);
+  });
+
+  /**
+   * The reading until 2026-12 (plan `mail-abruf`, part 2): EXAMINE, every UID,
+   * every unread UID, then the page by UID. The phone's client read it this
+   * way, and `mail_list_envelopes` in `mail_imap.rs` the same, with the unread
+   * count by sequence number.
+   */
+  async function legacyPage(conn: ImapConnection, offset: number, limit: number, beforeUid?: number): Promise<RawImapEnvelopePage> {
+    await conn.examine("INBOX");
+    const all = await conn.searchUids("ALL");
+    const unseen = (await conn.searchUids("UNSEEN")).length;
+    const desc = all.slice().sort((a, b) => b - a);
+    const from = beforeUid ? desc.filter((u) => u < beforeUid) : desc.slice(offset);
+    const messages = await conn.fetchEnvelopes(from.slice(0, limit));
+    return { total: all.length, unseen, messages: messages.sort((a, b) => b.uid - a.uid) };
+  }
+
+  it.each(SIZES)("old way against new, %i messages: first page, the same again, the next page", async (size) => {
+    expect.hasAssertions();
+    const ways = { old: legacyPage, new: (conn: ImapConnection, offset: number, limit: number, beforeUid?: number) => pageEnvelopes(conn, "INBOX", offset, limit, beforeUid) };
+    const cost: Record<string, Record<string, ReturnType<typeof snapshot>>> = {};
+    for (const [name, read] of Object.entries(ways)) {
+      const s = new FakeImapServer();
+      s.addBox("INBOX", size, { unseenEvery: 7, gapEvery: 3 });
+      setMailSocket(s.bridge());
+      const conn = await ImapConnection.connect(creds);
+      s.resetCounters();
+      const first = await read(conn, 0, 30);
+      const open = snapshot(s.counters);
+      s.resetCounters();
+      await read(conn, 0, 30);
+      const again = snapshot(s.counters);
+      s.resetCounters();
+      await read(conn, 30, 30, first.messages[29].uid);
+      cost[name] = { open, again, more: snapshot(s.counters) };
+    }
+    const ms = (c: ReturnType<typeof snapshot>) => ({ phone: modelMs(c as FakeImapCounters, LINK.mobile), desktop: modelMs(c as FakeImapCounters, LINK.desktop) });
+    report.push({
+      path: "old-vs-new",
+      size,
+      ...Object.fromEntries(
+        Object.entries(cost).map(([name, c]) => [name, Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { commands: v.commands, bytesToClient: v.bytesToClient, bridgeReads: v.bridgeReads, ms: ms(v), log: v.log.map((l) => l.slice(0, 40)) }]))]),
+      ),
+    });
+    // One command fewer for a page from the top, no more for a later one, and
+    // no list of every UID: what still grows with the mailbox is the unread
+    // count (SEARCH UNSEEN names every unread message; here one in seven).
+    expect(cost.new.again.commands).toBe(cost.old.again.commands - 1);
+    expect(cost.new.more.commands).toBeLessThanOrEqual(cost.old.more.commands);
+    expect(cost.new.again.bytesToClient).toBeLessThan(cost.old.again.bytesToClient);
+    const unreadList = Math.ceil(size / 7) * (String(size).length + 1);
+    expect(cost.new.again.bytesToClient).toBeLessThan(45_000 + unreadList);
+    expect(cost.new.more.bytesToClient).toBeLessThan(46_000 + unreadList);
+    if (size >= 5_000) expect(cost.new.more.bytesToClient).toBeLessThan(cost.old.more.bytesToClient);
   });
 });

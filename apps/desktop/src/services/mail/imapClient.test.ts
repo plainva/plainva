@@ -222,11 +222,13 @@ describe("IMAP over a raw socket", () => {
       imapServer((tag, cmd, args) => {
         if (cmd === "LOGIN") return `${tag} OK ok${CRLF}`;
         if (cmd === "EXAMINE") return `* 2 EXISTS${CRLF}* OK [UIDVALIDITY 42] .${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH UNSEEN")) return `* SEARCH 7${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH")) return `* SEARCH 5 7${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("FETCH"))
+        // By sequence number (plan mail-abruf): the unread count and the newest page.
+        if (cmd === "SEARCH" && args.toUpperCase().startsWith("UNSEEN")) return `* SEARCH 2${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "FETCH" && args.startsWith("1:2 "))
           return (
-            `* 2 FETCH (UID 7 FLAGS (\\Seen) BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {${header.length}}${CRLF}` +
+            `* 1 FETCH (UID 5 FLAGS () BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {${header.length}}${CRLF}` +
+            header +
+            `)${CRLF}* 2 FETCH (UID 7 FLAGS (\\Seen) BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {${header.length}}${CRLF}` +
             header +
             `)${CRLF}${tag} OK done${CRLF}`
           );
@@ -240,10 +242,38 @@ describe("IMAP over a raw socket", () => {
 
     expect(page.total).toBe(2);
     expect(page.unseen).toBe(1);
-    expect(page.messages).toHaveLength(1);
+    expect(page.messages.map((m) => m.uid)).toEqual([7, 5]);
     expect(page.messages[0]).toMatchObject({ uid: 7, subject: "Angebot", seen: true, flagged: false });
     expect(page.messages[0].from).toContain("ada@example.com");
     expect(page.messages[0].dateTs).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["leaves a message out", (h: (seq: number, uid: number) => string) => h(2, 7)],
+    ["answers UIDs that do not rise with the numbers", (h: (seq: number, uid: number) => string) => h(1, 7) + h(2, 5)],
+  ])("reads the page by every UID when a FETCH by sequence number %s (plan mail-abruf)", async (_case, answer) => {
+    const header = `Subject: Angebot${CRLF}From: Ada <ada@example.com>${CRLF}${CRLF}`;
+    const line = (seq: number, uid: number) => `* ${seq} FETCH (UID ${uid} FLAGS () BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {${header.length}}${CRLF}${header})${CRLF}`;
+    const commands: string[] = [];
+    const sock = new ScriptedSocket(
+      "* OK ready" + CRLF,
+      imapServer((tag, cmd, args) => {
+        commands.push(`${cmd} ${args}`.trim());
+        if (cmd === "LOGIN") return `${tag} OK ok${CRLF}`;
+        if (cmd === "EXAMINE") return `* 2 EXISTS${CRLF}* OK [UIDVALIDITY 42] .${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "SEARCH") return `* SEARCH 1${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "FETCH") return answer(line) + `${tag} OK done${CRLF}`;
+        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH ALL")) return `* SEARCH 5 7${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "UID" && args.toUpperCase().startsWith("FETCH")) return line(1, 5) + line(2, 7) + `${tag} OK done${CRLF}`;
+        return `${tag} OK${CRLF}`;
+      }),
+    );
+    setMailSocket(sock);
+
+    const page = await pageEnvelopes(await ImapConnection.connect(creds), "INBOX", 0, 30);
+
+    expect(commands.some((c) => /^UID SEARCH ALL/i.test(c))).toBe(true);
+    expect({ total: page.total, unseen: page.unseen, uids: page.messages.map((m) => m.uid) }).toEqual({ total: 2, unseen: 1, uids: [7, 5] });
   });
 
   it("takes the list preview from the SECOND literal of the same FETCH (B3)", async () => {
@@ -259,9 +289,8 @@ describe("IMAP over a raw socket", () => {
       imapServer((tag, cmd, args) => {
         if (cmd === "LOGIN") return `${tag} OK ok${CRLF}`;
         if (cmd === "EXAMINE") return `* 1 EXISTS${CRLF}* OK [UIDVALIDITY 42] .${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH UNSEEN")) return `* SEARCH${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH")) return `* SEARCH 9${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("FETCH")) {
+        if (cmd === "SEARCH" && args.toUpperCase().startsWith("UNSEEN")) return `* SEARCH${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "FETCH" && args.startsWith("1:1 ")) {
           fetched = args;
           return (
             `* 1 FETCH (UID 9 FLAGS () BODY[TEXT]<0> {${text.length}}${CRLF}` +
@@ -304,9 +333,8 @@ describe("IMAP over a raw socket", () => {
       imapServer((tag, cmd, args) => {
         if (cmd === "LOGIN") return `${tag} OK ok${CRLF}`;
         if (cmd === "EXAMINE") return `* 1 EXISTS${CRLF}* OK [UIDVALIDITY 42] .${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH UNSEEN")) return `* SEARCH${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH")) return `* SEARCH 9${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("FETCH")) {
+        if (cmd === "SEARCH" && args.toUpperCase().startsWith("UNSEEN")) return `* SEARCH${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "FETCH" && args.startsWith("1:1 ")) {
           fetched = args;
           return (
             `* 1 FETCH (UID 9 FLAGS () BODY[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID IN-REPLY-TO REFERENCES)] {${header.length}}${CRLF}` +
