@@ -1,6 +1,6 @@
 # Comments & Suggestions
 
-Last reviewed: 2026-11-06
+Last reviewed: 2026-12-19
 
 Comments and suggestions exist in **every** vault — with or without sync, with or without encryption. In an encrypted workspace they are signed objects (see [Security & Sharing](Security_and_Sharing.md)); everywhere else they carry the name from **Your name (remarks and reviews)** in the settings. A suggestion is a comment with a replacement text: both run through the same store, the same column, the same sheet. If the name is missing, Plainva asks for it once at the first comment; without an answer the device signs with its own label (such as “Windows device 4f3a”). Your own remarks read **You**.
 
@@ -44,7 +44,7 @@ When a gathered notification reports several new remarks, its click opens the ov
 
 ## Where the remarks live
 
-Without a workspace the remarks live in the vault under `.plainva/sync/`, one file per device, `comments.<device>.json` — sealed as `.enc` once a sync passphrase exists. They are never written into the note, and no reply lands in its version history. Every device writes only its own file and reads all of them, which is why nothing collides when the folder is shared through Dropbox, iCloud, Syncthing, a network share or Git: the files travel like any other, and in a Git vault they belong in the history. A Plainva sync connection carries them as well. All devices should run the same Plainva version: an older one reads only the earlier shared file `comments.json`, which is still read but no longer written.
+Without a workspace the remarks live in the vault under `.plainva/sync/`, one file per device, `comments.<device>.json` — sealed as `.enc` once a sync passphrase exists. They are never written into the note, and no reply lands in its version history. Every device writes only its own file and reads all of them, which is why nothing collides when the folder is shared through Dropbox, iCloud, Syncthing, a network share or Git: the files travel like any other. In a Git vault they are backed up only if you include them on purpose; how to do that without taking the rest of `.plainva/sync/` along is described in [Backing up a vault with Git](Git_Backup.md). A Plainva sync connection carries them as well. All devices should run the same Plainva version: an older one reads only the earlier shared file `comments.json`, which is still read but no longer written.
 
 When another device's file arrives through a foreign sync, the desktop shows it as soon as the folder reports it; the phone on the next open or on the return to the foreground.
 

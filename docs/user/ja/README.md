@@ -1,6 +1,6 @@
 # Plainva ユーザーガイド
 
-最終更新: 2026-11-16
+最終更新: 2026-12-18
 
 この翻訳は機械的に生成されたものです。修正を歓迎します。
 
@@ -19,6 +19,7 @@ Plainvaは、Markdownベースの保管庫エディターです。あなたの�
 | [ファイル形式リファレンス](File_Format_Reference.md) | すべての保管庫ファイルの正確なディスク上の形式——ノートや`.base`ファイルを直接編集するツール、スクリプト、AIのために |
 | [自動化とスクリプト](Automation_and_Scripts.md) | プラグインなしでPlainvaを拡張する: スクリプト、CLIツール、AIエージェントが保管庫を安全に読み書きする方法 |
 | [バックアップとバージョン履歴](Backups_and_Versioning.md) | 自動的なファイルバージョン、復元（削除されたファイルを含む）、保管庫の毎日のZIPバックアップ |
+| [Gitで保管庫をバックアップする](Git_Backup.md) | コンピューター上で保管庫をGitでもバックアップする：手順、`.gitignore`、注意点 |
 | [モバイルアプリ](Mobile_App.md) | Android と iOS の Plainva：レイアウト、編集、データベース、同期、セーフティネット |
 | [同期の設定](Sync_Setup.md) | プロバイダーごとの手順: WebDAV/Nextcloud、Google Drive、OneDrive、Dropbox、S3 |
 | [セキュリティと共有](Security_and_Sharing.md) | 個人暗号化ワークスペース、復旧、移行、ロック |

@@ -1,6 +1,6 @@
 # Sauvegardes & historique des versions
 
-Dernière mise à jour : 2026-11-17
+Dernière mise à jour : 2026-12-18
 
 Plainva protège votre travail à deux niveaux : les **versions de fichiers** (instantanés automatiques de chaque fichier lors de l'édition et de la suppression) et les **sauvegardes du vault** (archives ZIP régulières de tout le vault, stockées en dehors du dossier du vault). Les deux fonctionnent en arrière-plan sans aucune configuration et peuvent être ajustés dans les paramètres sous **Sauvegarde & historique des versions**.
 
@@ -66,6 +66,7 @@ Paramètres → **Vault** → **Sauvegarde & historique des versions** :
 - Les versions de fichiers sont de simples copies dans `.plainva/backups/` — en cas de besoin, vous pouvez les ouvrir sans Plainva dans n'importe quel gestionnaire de fichiers.
 - La synchronisation propre de Plainva ne transfère jamais `.plainva`. Si vous synchronisez le dossier du vault avec un client tiers (p. ex. l'application Nextcloud), les instantanés voyagent avec lui — cela coûte un peu d'espace de stockage, mais ne cause aucun dommage.
 - Les conflits de synchronisation sont en plus protégés via des fichiers `.CONFLICT` (voir la [FAQ](FAQ.md)) ; l'historique des versions complète cela avec la chronologie de chaque fichier.
+- Vous pouvez aussi sauvegarder vous-même un vault avec Git ; ce qu'il faut savoir se trouve sous [Sauvegarder un vault avec Git](Git_Backup.md).
 
 Sur le téléphone, **Sauvegardes ZIP** est le premier groupe de la page **Sauvegarde & historique des versions** ; l’**Historique des versions** vient ensuite, avec **Restaurer les fichiers supprimés** à sa fin.
 
