@@ -138,11 +138,16 @@ const ENCODED_WORD_LEFT = /=\?[^?\s]+\?[bq]\?[^?\s]*\?=/i;
  * lines. An address list only where the transport's reading still holds an
  * encoded word: elsewhere the desktop's form of a list stands as it does —
  * how it writes a name with a comma differs from the phone's, and that is not
- * what this mends.
+ * what this mends. And where the transport read none at all (a line of blanks
+ * only ends the head for mail-parser, not for the phone): the lines' reading,
+ * so the sender shown is the one a reply goes to (review mail-antwort-nachzug-2, F3).
  */
 function headAsThePhoneReadsIt(lines: string | undefined, own: { from?: string; to?: string }): Partial<Record<"subject" | "from" | "to", string>> {
   const fields: Array<"subject" | "from" | "to"> = ["subject"];
-  for (const field of ["from", "to"] as const) if (own[field] !== undefined && ENCODED_WORD_LEFT.test(own[field]!)) fields.push(field);
+  for (const field of ["from", "to"] as const) {
+    const mine = own[field];
+    if (mine !== undefined && (ENCODED_WORD_LEFT.test(mine) || mine.trim() === "")) fields.push(field);
+  }
   return readHead(lines, fields);
 }
 

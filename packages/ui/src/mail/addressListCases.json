@@ -28,6 +28,8 @@
     { "field": "\u3000Anna\u00a0\u2028Berg\u000b<anna@example.org>\u3000, \ufeffb@y.org", "mailboxes": [{ "name": "Anna Berg", "address": "anna@example.org" }, { "name": null, "address": "b@y.org" }] },
     { "field": "user@[IPv6:2001:db8::1]", "mailboxes": [{ "name": null, "address": "user@[IPv6:2001:db8::1]" }] },
     { "field": "user@[1.2.\"3(], b@y.org", "mailboxes": [{ "name": null, "address": "user@[1.2.\"3(]" }, { "name": null, "address": "b@y.org" }] },
+    { "field": "Anna [Acme <a@x.org>, b@y.org", "mailboxes": [{ "name": "Anna [Acme", "address": "a@x.org" }, { "name": null, "address": "b@y.org" }] },
+    { "field": "[EXT] Ben <ben@x.org>, c@y.org", "mailboxes": [{ "name": "[EXT] Ben", "address": "ben@x.org" }, { "name": null, "address": "c@y.org" }] },
     { "field": "a@x.org, user@[IPv6:2001:db8::1], b@y.org", "mailboxes": [{ "name": null, "address": "a@x.org" }, { "name": null, "address": "user@[IPv6:2001:db8::1]" }, { "name": null, "address": "b@y.org" }] },
     { "field": "Team: user@[1.2.3.4], <c@z.org>;", "mailboxes": [{ "name": null, "address": "user@[1.2.3.4]" }, { "name": null, "address": "c@z.org" }] }
   ]

@@ -57,6 +57,9 @@ describe("reading an address field", () => {
       expect(readableAddress(`an${c}na@example.org`), JSON.stringify(c)).toBe(false);
     }
     for (const address of ["@example.org", "anna@", "anna", ""]) expect(readableAddress(address), address).toBe(false);
+    // An encoded word is no address (review mail-antwort-nachzug-2, F4); a bare `=` or `?` in one stays readable.
+    for (const address of ["bob@=?utf-8?B?eC5vcmc=?=", "=?utf-8?q?bob?=@x.org"]) expect(readableAddress(address), address).toBe(false);
+    expect(readableAddress("a=b?c@x.org")).toBe(true);
   });
 });
 

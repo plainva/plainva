@@ -134,9 +134,20 @@ fn shown_head_lines(header_bytes: &[u8]) -> Vec<u8> {
     named_header_lines(header_bytes, &[b"subject:", b"from:", b"to:", b"reply-to:"])
 }
 
+/// Whether a header line starts the field `name` (lower case, with its
+/// colon): the name, then blanks or none, then the colon. A blank before the
+/// colon (`From : x`, RFC 5322 obs-optional) is read as mail-parser and the
+/// phone's `parseHeaders` read it, so a field written twice that way still
+/// counts twice on both shells (`fieldMailboxes`).
+fn named(lower_line: &[u8], name: &[u8]) -> bool {
+    let bare = &name[..name.len() - 1];
+    lower_line.starts_with(bare) && lower_line[bare.len()..].iter().find(|b| **b != b' ' && **b != b'\t') == Some(&b':')
+}
+
 /// The lines of the named fields (lower case, with their colon) out of a
 /// header block — or out of a whole message, whose header ends at the first
-/// empty line.
+/// empty line, as the phone's reader ends it (`splitHeaders`): a line of
+/// blanks only is a fold there, not the end.
 fn named_header_lines(header_bytes: &[u8], names: &[&[u8]]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut keep = false;
@@ -147,7 +158,7 @@ fn named_header_lines(header_bytes: &[u8], names: &[&[u8]]) -> Vec<u8> {
         let folded = matches!(line.first(), Some(b' ') | Some(b'\t'));
         if !folded {
             let lower = line.to_ascii_lowercase();
-            keep = names.iter().any(|name| lower.starts_with(name));
+            keep = names.iter().any(|name| named(&lower, name));
         }
         if keep {
             out.extend_from_slice(line);
@@ -2250,6 +2261,17 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&decoded), lines);
         // A header block as a FETCH returns it ends without a body.
         assert_eq!(String::from_utf8_lossy(&shown_head_lines(b"Subject: Hallo\r\nContent-Type: text/plain\r\n")), "Subject: Hallo\r\n");
+    }
+
+    /// A blank before the colon is read as mail-parser and the phone's `parseHeaders` read it (`From : x`), so a
+    /// From written twice that way reaches the web view twice and gives no mailbox there, as on the phone; a field
+    /// whose name only starts the same (`From-X:`, `Tox:`) is not one of them. A line of blanks only does not end
+    /// the head, as it does not on the phone (`splitHeaders`).
+    #[test]
+    fn hands_on_a_field_with_a_blank_before_its_colon_and_reads_past_a_line_of_blanks() {
+        let raw = b"From : first@x.example\r\nFrom-X: no\r\nTox: no\r\nFrom\t: second@y.example\r\n \r\nTo: me@example.org\r\n\r\nTo: in the body\r\n";
+        let lines = "From : first@x.example\r\nFrom\t: second@y.example\r\n \r\nTo: me@example.org\r\n";
+        assert_eq!(String::from_utf8_lossy(&shown_head_lines(raw)), lines);
     }
 
     /// REPLY-TO goes along as FROM does, whatever its form: in any case, folded, with an encoded comma, as a group,

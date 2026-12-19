@@ -8,7 +8,7 @@
  * The rules, from RFC 5322 as far as a field a person typed or a header a server sent needs them:
  * - a comma or a semicolon separates two mailboxes, but not inside a quoted string, a comment or `<…>`;
  *   so `"Doe, John" <john@example.org>` is ONE mailbox;
- * - a colon outside those and outside a domain literal (`user@[IPv6:2001:db8::1]`) opens a group: the group's name
+ * - a colon outside those and outside a domain literal (`user@[IPv6:2001:db8::1]`, opened only right after `@`) opens a group: the group's name
  *   is dropped, its members stay (`Team: a@x, b@y;`), and an empty group (`undisclosed-recipients:;`) gives no
  *   mailbox;
  * - a blank is what Unicode calls white space, and U+FEFF besides (`BLANKS`), in both languages alike;
@@ -60,7 +60,9 @@ function entries(field: string): string[] {
     if (literal) { current += c; if (c === "]") literal = false; continue; }
     if (c === '"') { quoted = true; current += c; continue; }
     if (c === "(") { comment = 1; current += c; continue; }
-    if (c === "[" && !angle) literal = true;
+    // A domain literal stands only right after an `@` (RFC 5322 `domain-literal`): a `[` in a name (`Anna [Acme <…>`)
+    // is plain text, and an unclosed one never swallows the rest of the field.
+    if (c === "[" && !angle && current.endsWith("@")) literal = true;
     else if (c === "<") angle = true;
     else if (c === ">") angle = false;
     else if (!angle && (c === "," || c === ";")) { out.push(current); current = ""; continue; }
@@ -155,13 +157,18 @@ export function shownSenderMailbox(text: string | null | undefined): Mailbox[] {
   return read.length === 1 && read[0]!.mailbox.address !== "" ? [read[0]!.mailbox] : [];
 }
 
+/** An encoded word (RFC 2047), as it was written. */
+const ENCODED_WORD = /=\?[^?]+\?[bq]\?[^?]*\?=/i;
+
 /**
  * Whether a server takes `address` as one: an `@` with text on both sides, and no blank, no control or format
- * character (U+202E, U+200B, …) and none of `<>(),;:"[]\`.
+ * character (U+202E, U+200B, …), none of `<>(),;:"[]\`, and no encoded word (RFC 2047 allows none in an address:
+ * `bob@=?utf-8?B?eC5vcmc=?=` read literally is no address, and the phone shows it decoded; review
+ * mail-antwort-nachzug-2, F4).
  */
 export function readableAddress(address: string): boolean {
   const at = address.lastIndexOf("@");
-  return at > 0 && at < address.length - 1 && !/[\s\p{Cc}\p{Cf}<>(),;:"[\]\\]/u.test(address);
+  return at > 0 && at < address.length - 1 && !/[\s\p{Cc}\p{Cf}<>(),;:"[\]\\]/u.test(address) && !ENCODED_WORD.test(address);
 }
 
 /** A name a person reads: no control or format character in it (a reply field gives the address alone then). */

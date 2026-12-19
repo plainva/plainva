@@ -101,6 +101,23 @@ describe("the head of an IMAP message on the desktop", () => {
     expect(message.toList).toEqual([{ address: "me@example.test" }]);
   });
 
+  it("counts a From written with a blank before its colon as a From, as the phone does: twice gives no sender", async () => {
+    // What the Rust client hands on (`named` in mail_imap.rs takes `From :` as mail-parser does).
+    const lines = b64(`From : first@x.example\r\nFrom: "Second" <second@y.example>\r\nSubject: Hallo\r\n`);
+    const raw: RawImapMessage = { uid: 4, subject: "Hallo", from: "Second <second@y.example>", to: "", dateTs: 2, text: "Hallo", html: null, attachments: [], headLines: lines };
+    setMailPlatform({ transport: { fetchMessage: async () => raw } as unknown as MailTransport, http: { api: fetch, token: fetch } });
+    expect((await fetchMessage("vault", account, "INBOX", "4")).fromList).toEqual([]);
+  });
+
+  it("shows the sender a reply goes to where the transport read none (a line of blanks ends mail-parser's head, not the phone's)", async () => {
+    const lines = b64(`Subject: Hallo\r\nFrom: Ada <ada@x.example>\r\n`);
+    const raw: RawImapMessage = { uid: 4, subject: "Hallo", from: "", to: "", dateTs: 2, text: "Hallo", html: null, attachments: [], headLines: lines };
+    setMailPlatform({ transport: { fetchMessage: async () => raw } as unknown as MailTransport, http: { api: fetch, token: fetch } });
+    const message = await fetchMessage("vault", account, "INBOX", "4");
+    expect(message.from).toBe("Ada <ada@x.example>");
+    expect(message.fromList).toEqual([{ name: "Ada", address: "ada@x.example" }]);
+  });
+
   it("keeps the transport's own reading where the lines do not read or name no such field", async () => {
     const page: RawImapEnvelopePage = {
       total: 2,

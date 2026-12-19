@@ -137,7 +137,8 @@ pub(crate) fn parse_address_list(field: &str) -> Vec<Mailbox> {
         match c {
             '"' => quoted = true,
             '(' => comment = 1,
-            '[' if !angle => literal = true,
+            // A domain literal stands only right after an `@`, as in `addressList.ts`: a `[` in a name is plain text.
+            '[' if !angle && current.ends_with('@') => literal = true,
             '<' => angle = true,
             '>' => angle = false,
             ',' | ';' if !angle => {
