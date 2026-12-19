@@ -40,4 +40,11 @@ describe("sync throughput tool", () => {
     expect(drive.net.byKind["upload-new"]).toBe(drive.files);
     expect(drive.net.byKind.lookup).toBeGreaterThanOrEqual(drive.files);
   }, 60_000);
+
+  it("pulls on the phone with four downloads in flight, as on the desktop (lever A1)", async () => {
+    for (const shell of ["phone", "desktop"] as const) {
+      const res = await run({ provider: "drive", scenario: "down", shell, notes: 40, net: { name: "lan", latencyMs: 20 }, bridgeMs: 0, seed: 7 });
+      expect({ shell, same: res.same, peak: res.net.peakInFlight }).toEqual({ shell, same: true, peak: 4 });
+    }
+  }, 60_000);
 });

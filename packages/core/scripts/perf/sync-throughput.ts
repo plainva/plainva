@@ -40,7 +40,7 @@ import { SyncStateRepository } from "../../src/vault/SyncStateRepository.js";
 import { VaultIndexer } from "../../src/vault/VaultIndexer.js";
 import { SyncQueue } from "../../src/sync/SyncQueue.js";
 import { SyncEngine } from "../../src/sync/SyncEngine.js";
-import { SyncWorker } from "../../src/sync/SyncWorker.js";
+import { PHONE_DOWNLOAD_WINDOW, SyncWorker } from "../../src/sync/SyncWorker.js";
 import { WebDavSyncTarget } from "../../src/sync/WebDavSyncTarget.js";
 import { DriveSyncTarget } from "../../src/sync/DriveSyncTarget.js";
 import type { IDatabaseAdapter } from "../../src/db/IDatabaseAdapter.js";
@@ -84,10 +84,10 @@ export interface RunSpec {
   flat?: boolean;
 }
 
-/** What the shells hand the worker today (desktop: the core's defaults; phone: `apps/mobile/src/services/syncService.ts`). */
+/** What the shells hand the worker (desktop: the core's defaults; phone: `PHONE_DOWNLOAD_WINDOW`, which `apps/mobile/src/services/syncService.ts` passes). */
 const SHELLS: Record<Shell, { downloadConcurrency: number; downloadBufferBytes: number }> = {
   desktop: { downloadConcurrency: 4, downloadBufferBytes: 32 * 1024 * 1024 },
-  phone: { downloadConcurrency: 2, downloadBufferBytes: 8 * 1024 * 1024 },
+  phone: { ...PHONE_DOWNLOAD_WINDOW },
 };
 
 // ---------------------------------------------------------------- vault content
