@@ -336,7 +336,7 @@ export function standaloneBlockId(text: string, from: number, to: number): boole
 }
 
 /** The lines a window reads behind a heavy line, so that it may cut behind it: the cut is looked for from `last - 4` back. */
-const CUT_MARGIN = 5;
+export const CUT_MARGIN = 5;
 
 /**
  * The most lines the stage reads for a note, as a multiple of its lines and

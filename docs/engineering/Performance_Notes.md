@@ -959,7 +959,27 @@ judged (`judgedTimes`, `scanTiming.ts`; the same for the note's search and for t
 the note's budget against without it). More runs only lower each side's fastest towards its true
 time, so a scan that grows with the square of its note stays found (`scan-timing.test.ts`). Until
 2026-12-15 each side had two runs and one judgement: the daily search found a table at 28 ms and
-731 ms at eight times the size (run 48860876875) that passed in the second attempt and the day before.
+731 ms at eight times the size (run 48860876875, 2026-12-11) that passed in the second attempt and the
+day before; it found `gen:553999:92` at 23 and 741 ms (run 49671865653, 2026-12-16), and with eight
+runs a side `gen:956860:90` again at 26 and 630 ms (run 50268754458, 2026-12-18). Each was taken for
+the runner's noise, and none was: each is a note that is one container block with no line to cut at
+(a table in a quote in a list item), which the block stage reads in one window at the table's budget
+and, above some 270 KB, in a window that grows: read again with twice its lines until it holds the
+note (`readNoteBlocks`), some 2.7 times the note's lines, and linear on either side of that step
+(`gen:956860:90`: 13 ms at 169 KB, 24 ms at 267 KB, 107 ms at 286 KB, 374 ms at 1.35 MB, 736 ms at
+2.73 MB). Judged across the step, eight times the rows took some 26 times the time and passed only by
+the 200 ms the rule allows. Nobody notices it: the editor's scan runs in its worker, whose deadline is
+30 s, and what is written does not depend on it. Since 2026-12-18 the hunt judges two sizes the stage
+reads alike (`matchedFactor`, `scanTiming.ts`): where the table at its rows is read in windows that
+held what they read and the table at eight times in windows that grew, both sides are doubled until
+they match. And it counts what no time can be trusted with: at both sides judged, and just under and
+at the rows at which a window first grows (`stageStep`), the lines the stage read are at most three
+times the note's lines and twice `CUT_MARGIN` and one for each window (`stageReadBound`, which says
+why), so that a window that grows by lines instead of a factor, or a stage that reads every window
+twice, is found on any runner without a clock (`stage-count.test.ts`). The most the hunt's seeds read
+(2026-12-18): one block of 2 089 lines read 2.86 times; a note behind lines of some 8 KB each, read in
+windows of about a line each, 7.8 times its lines, linear as well (`gen:956860:40`: 535 KB in 0.70 s,
+4.3 MB in 5.7 s), where the bound allows 14.6.
 
 **What the budget costs against `origin/main`** (the fourth review, `review-tables-5/cap.mts`;
 the maintainer decided on 2026-11-15 to keep the margin of about 30 %). The table gives the most
