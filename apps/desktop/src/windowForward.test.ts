@@ -111,3 +111,19 @@ describe("which window hides on close", () => {
     expect(lib).toMatch(/CloseRequested \{ api, \.\. \} = event \{\s*if tray::hide_instead_of_quit\(window\) \{/);
   });
 });
+
+describe("bringing a hidden Plainva back (#210, macOS Cmd+H)", () => {
+  // Without the permission the call is refused, the opener swallows the
+  // refusal, and after Cmd+H the shortcut silently shows nothing again.
+  it("lets the central window, which opens the capture window, show the application", () => {
+    const capability = JSON.parse(readFileSync(join(ROOT, "apps/desktop/src-tauri/capabilities/default.json"), "utf8")) as { windows: string[]; permissions: unknown[] };
+    expect(capability.windows).toEqual(["main"]);
+    expect(capability.permissions).toContain("core:app:allow-app-show");
+  });
+
+  it("asks for it before every opening of the capture window", () => {
+    const opener = code(readFileSync(join(ROOT, "apps/desktop/src/services/quickCapture.ts"), "utf8"));
+    expect(opener).toMatch(/import\("@tauri-apps\/api\/app"\)/);
+    expect(opener).toMatch(/async function openOnce\(api: CaptureWindowApi\): Promise<void> \{\s*await api\.showApp\(\)/);
+  });
+});

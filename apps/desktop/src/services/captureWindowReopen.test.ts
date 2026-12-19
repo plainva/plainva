@@ -40,7 +40,8 @@ function platform(opts: { tray: boolean }) {
     unminimize: async () => { w.minimized = false; },
     // makeKeyAndOrderFront: orders the window in, does not unhide the application.
     show: async () => { w.visible = true; },
-    // tao's set_focus: only a window on screen and not minimised is made key.
+    // tao's set_focus (0.37.1, platform_impl/macos/window.rs:675-683): only a
+    // window on screen and not minimised is made key.
     setFocus: async () => { log.push("focus"); if (onScreen(w) && !w.minimized) focus(w); },
   });
   const api: CaptureWindowApi = {
