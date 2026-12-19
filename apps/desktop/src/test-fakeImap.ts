@@ -57,6 +57,14 @@ export interface FakeImapOptions {
   capabilities?: string[];
 }
 
+/**
+ * What a FETCH by sequence number answers for a message another client
+ * expunged that this connection has not been told of yet (RFC 2180 §4.1):
+ * the command fails, the data comes from the server's cache, or the message
+ * is left out.
+ */
+export type ExpungedFetch = "no" | "data" | "omit";
+
 export class FakeImapServer {
   readonly boxes = new Map<string, FakeMailbox>();
   readonly counters: FakeImapCounters = { connections: 0, logins: 0, commands: 0, log: [], bytesToClient: 0, bytesFromClient: 0, bridgeReads: 0 };
@@ -65,6 +73,9 @@ export class FakeImapServer {
   beforeCommand: ((command: string) => void) | null = null;
   /** A command matching this fails the connection (the network drops). */
   dropOn: RegExp | null = null;
+  expungedFetch: ExpungedFetch = "no";
+  /** A server that breaks RFC 3501 §7.4.1 and tells of an expunge in any answer. */
+  expungeAnytime = false;
   private modseq = 1;
 
   constructor(opts: FakeImapOptions = {}) {
@@ -198,6 +209,7 @@ export class FakeImapServer {
       const box = this.boxes.get(sel[2]);
       if (!box) return `${tag} NO [NONEXISTENT] Unknown Mailbox${CRLF}`;
       session.selected = box;
+      session.view = box.messages.slice();
       const condstore = this.capabilities.includes("CONDSTORE");
       return (
         `* ${box.messages.length} EXISTS${CRLF}` +
@@ -226,12 +238,44 @@ export class FakeImapServer {
       return `* STATUS "${box.name}" (${parts.join(" ")})${CRLF}` + ok();
     }
     const box = session.selected;
+    // RFC 3501 §7.4.1: no EXPUNGE while answering FETCH, STORE or SEARCH by
+    // sequence number; this connection's numbers hold until it is told.
+    const bySequence = /^(FETCH|STORE|SEARCH)\s/i.test(rest);
+    const told = box ? this.tell(session, box, !bySequence || this.expungeAnytime) : "";
+    const reply = this.answerSelected(session, tag, rest, ok);
+    return reply === null ? null : told + reply;
+  }
+
+  /** New mail and expunges since this connection last heard, as the untagged lines it may be sent now. */
+  private tell(session: FakeSession, box: FakeMailbox, mayExpunge: boolean): string {
+    let out = "";
+    const live = new Set(box.messages);
+    const known = new Set(session.view);
+    if (mayExpunge) {
+      for (let seq = session.view.length; seq >= 1; seq--) {
+        if (live.has(session.view[seq - 1])) continue;
+        session.view.splice(seq - 1, 1);
+        out += `* ${seq} EXPUNGE${CRLF}`;
+      }
+    }
+    const arrived = box.messages.filter((m) => !known.has(m));
+    if (arrived.length) {
+      session.view.push(...arrived);
+      out += `* ${session.view.length} EXISTS${CRLF}`;
+    }
+    return out;
+  }
+
+  private answerSelected(session: FakeSession, tag: string, rest: string, ok: (text?: string) => string): string | null {
+    const box = session.selected;
+    const view = session.view;
+    const live = new Set(box?.messages ?? []);
     const search = /^(UID )?SEARCH (.*)$/i.exec(rest);
     if (search) {
       if (!box) return `${tag} BAD no mailbox selected${CRLF}`;
       const byUid = !!search[1];
       const crit = search[2].trim().toUpperCase();
-      let hits = box.messages.map((x, i) => ({ x, seq: i + 1 }));
+      let hits = view.map((x, i) => ({ x, seq: i + 1 })).filter(({ x }) => live.has(x));
       if (crit === "UNSEEN") hits = hits.filter(({ x }) => !x.flags.has("\\Seen"));
       else if (crit === "FLAGGED") hits = hits.filter(({ x }) => x.flags.has("\\Flagged"));
       else if (crit !== "ALL") return `${tag} BAD unsupported search${CRLF}`;
@@ -250,16 +294,22 @@ export class FakeImapServer {
         changedSince = Number(cs[1]);
         items = items.slice(0, cs.index);
       }
-      const seqMax = box.messages.length;
-      const uidMax = box.messages.length ? box.messages[box.messages.length - 1].uid : 0;
+      const seqMax = view.length;
+      const present = view.filter((m) => live.has(m));
+      const uidMax = present.length ? present[present.length - 1].uid : 0;
       const set = parseSet(fetch[2], byUid ? uidMax : seqMax);
       let out = "";
-      box.messages.forEach((msg, i) => {
+      for (let i = 0; i < view.length; i++) {
+        const msg = view[i];
         const key = byUid ? msg.uid : i + 1;
-        if (!set(key)) return;
-        if (changedSince !== null && msg.modseq <= changedSince) return;
+        if (!set(key)) continue;
+        if (!live.has(msg)) {
+          if (byUid || this.expungedFetch === "omit") continue;
+          if (this.expungedFetch === "no") return `${tag} NO Some of the requested messages no longer exist${CRLF}`;
+        }
+        if (changedSince !== null && msg.modseq <= changedSince) continue;
         out += fetchLine(i + 1, msg, items, byUid, changedSince !== null || /MODSEQ/i.test(items));
-      });
+      }
       return out + ok();
     }
     if (/^UID\s+STORE\s/i.test(rest)) return ok();
@@ -321,12 +371,14 @@ function imapDate(ts: number): string {
 
 interface FakeSession {
   selected: FakeMailbox | null;
+  /** The mailbox as this connection numbers it: what it has been told of (RFC 3501 §7.4.1). */
+  view: FakeMessage[];
 }
 
 class FakeImapSocket {
   private queue: Buffer[] = [];
   private pending = "";
-  private session: FakeSession = { selected: null };
+  private session: FakeSession = { selected: null, view: [] };
   private dead = false;
 
   constructor(private readonly server: FakeImapServer) {}
