@@ -1,6 +1,6 @@
 # Commenti e suggerimenti
 
-Ultimo aggiornamento: 2026-11-06
+Ultimo aggiornamento: 2026-12-19
 
 Commenti e suggerimenti esistono in **ogni** vault — con o senza sincronizzazione, con o senza cifratura. In un workspace cifrato sono oggetti firmati (vedi [Sicurezza e condivisione](Security_and_Sharing.md)); ovunque altrove portano il nome impostato in **Il tuo nome (annotazioni e revisioni)** nelle impostazioni. Un suggerimento è un commento con un testo sostitutivo: entrambi passano dallo stesso archivio, dalla stessa colonna, dallo stesso foglio. Se il nome manca, Plainva lo chiede una volta al primo commento; senza risposta il dispositivo firma con la propria etichetta (ad esempio «Dispositivo Windows 4f3a»). Le tue annotazioni compaiono come **Tu**.
 
@@ -44,7 +44,7 @@ Se una notifica raggruppata segnala più annotazioni nuove, il suo clic apre la 
 
 ## Dove stanno le annotazioni
 
-Senza workspace le annotazioni stanno nel vault sotto `.plainva/sync/`, un file per dispositivo, `comments.<dispositivo>.json` — sigillato come `.enc` quando esiste una passphrase di sincronizzazione. Non vengono mai scritte nella nota e nessuna risposta finisce nella sua cronologia delle versioni. Ogni dispositivo scrive solo il proprio file e legge tutti gli altri: per questo nulla collide quando la cartella è condivisa via Dropbox, iCloud, Syncthing, una condivisione di rete o Git — i file viaggiano come tutti gli altri e in un vault Git fanno parte della cronologia. Una connessione di sincronizzazione Plainva li trasporta anche da sé. Tutti i dispositivi dovrebbero avere la stessa versione di Plainva: una più vecchia legge solo il precedente file comune `comments.json`, che viene ancora letto ma non più scritto.
+Senza workspace le annotazioni stanno nel vault sotto `.plainva/sync/`, un file per dispositivo, `comments.<dispositivo>.json` — sigillato come `.enc` quando esiste una passphrase di sincronizzazione. Non vengono mai scritte nella nota e nessuna risposta finisce nella sua cronologia delle versioni. Ogni dispositivo scrive solo il proprio file e legge tutti gli altri: per questo nulla collide quando la cartella è condivisa via Dropbox, iCloud, Syncthing, una condivisione di rete o Git — i file viaggiano come tutti gli altri. In un vault Git sono inclusi nel backup solo se li aggiungi apposta; come farlo senza portarti dietro il resto di `.plainva/sync/` è spiegato in [Fare il backup del vault con Git](Git_Backup.md). Una connessione di sincronizzazione Plainva li trasporta anche da sé. Tutti i dispositivi dovrebbero avere la stessa versione di Plainva: una più vecchia legge solo il precedente file comune `comments.json`, che viene ancora letto ma non più scritto.
 
 Quando il file di un altro dispositivo arriva tramite una sincronizzazione esterna, il desktop lo mostra appena la cartella lo segnala; il telefono alla prossima apertura o al ritorno in primo piano.
 
