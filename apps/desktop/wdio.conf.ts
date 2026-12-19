@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, writeFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 /**
  * Native WebDriver smoke — see docs/engineering/WebDriver_Smoke.md.
@@ -58,7 +58,32 @@ function defaultApplication(): string {
   return join(target, isWin ? "plainva-desktop.exe" : "plainva-desktop");
 }
 
-const application = process.env.PLAINVA_TAURI_BINARY || defaultApplication();
+const appBinary = process.env.PLAINVA_TAURI_BINARY || defaultApplication();
+
+/**
+ * macOS: the app is started through a script of the same name that hands its
+ * standard error to a file as well (`wdio-logs/app-stderr.log`, uploaded with
+ * the other logs), with Rust backtraces on. The service reads the stream only
+ * for its own markers, and an app that died silently left nothing anywhere
+ * (native smoke on the branch of #210). `exec` keeps the process the app's:
+ * its name, its PID, its unified log.
+ */
+function withStderrFile(binary: string): string {
+  const dir = join(tmpdir(), "plainva-smoke-launch");
+  mkdirSync(dir, { recursive: true });
+  const logFile = join(process.cwd(), "wdio-logs", "app-stderr.log");
+  mkdirSync(dirname(logFile), { recursive: true });
+  const script = join(dir, basename(binary));
+  const quote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
+  writeFileSync(
+    script,
+    `#!/bin/bash\nexport RUST_BACKTRACE=1\necho "--- start $(date -u +%Y-%m-%dT%H:%M:%SZ) pid $$" >> ${quote(logFile)}\nexec ${quote(binary)} "$@" 2> >(tee -a ${quote(logFile)} >&2)\n`,
+    { encoding: "utf8", mode: 0o755 },
+  );
+  return script;
+}
+
+const application = isMac ? withStderrFile(appBinary) : appBinary;
 
 // A throwaway vault, pre-registered in the Tauri store so the app auto-opens it
 // on launch — WebDriver cannot drive the native "open folder" dialog.
@@ -148,6 +173,30 @@ export const config: WebdriverIO.Config = {
         writeFileSync(join("wdio-logs", `unified-${name}.log`), log, "utf8");
       } catch {
         /* best effort */
+      }
+      // How the app's process ended, if it did: launchd and RunningBoard
+      // report the exit status or the signal under their own names, and a
+      // crash leaves a report. The app's own log above stops without a word
+      // when the process is killed (native smoke on the branch of #210).
+      try {
+        const around = execFileSync(
+          "/usr/bin/log",
+          ["show", "--last", "10m", "--style", "compact", "--predicate",
+            `(process == "launchd" OR process == "runningboardd" OR process == "ReportCrash" OR process == "osanalyticshelper") AND eventMessage CONTAINS[c] "${basename(application)}"`],
+          { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 },
+        );
+        writeFileSync(join("wdio-logs", `process-end-${name}.log`), around, "utf8");
+      } catch {
+        /* best effort */
+      }
+      for (const dir of [join(homedir(), "Library", "Logs", "DiagnosticReports"), "/Library/Logs/DiagnosticReports"]) {
+        try {
+          for (const file of readdirSync(dir)) {
+            if (file.toLowerCase().includes("plainva")) copyFileSync(join(dir, file), join("wdio-logs", `crash-${file}`));
+          }
+        } catch {
+          /* no reports, or no right to read them */
+        }
       }
     }
   },

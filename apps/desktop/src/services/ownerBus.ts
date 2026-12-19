@@ -30,6 +30,7 @@ import type { PimRuntime } from "./pim/pimRuntime";
 import { withPendingWrite } from "./pendingWrites";
 import { runQuickCapture } from "./quickCapture";
 import { loadPart } from "@plainva/ui/partLoad";
+import { bringWindowForward } from "./windowForward";
 
 /**
  * The owner half of the window bus (multi-window P0).
@@ -672,7 +673,8 @@ export async function installOwnerAppBus(): Promise<() => void> {
       if (result.where === "owner") {
         // Bring the central window forward and let App open the tab.
         const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
-        await getCurrentWindow().setFocus().catch(() => {});
+        // It may sit hidden in the tray: shown, not only focused (issue #210).
+        await bringWindowForward(getCurrentWindow()).catch(() => {});
         window.dispatchEvent(new CustomEvent("plainva-window-show-content", { detail: { path } }));
       }
       if (result.where === "caller" && from) noteWindowContent(from, path);
@@ -760,9 +762,7 @@ export async function installOwnerAppBus(): Promise<() => void> {
       // cannot see is the same as doing nothing, only more confusing.
       try {
         const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
-        const win = getCurrentWindow();
-        await win.unminimize().catch(() => {});
-        await win.setFocus();
+        await bringWindowForward(getCurrentWindow());
       } catch {
         /* no backend (browser/test): the dispatch below still works */
       }
@@ -807,9 +807,7 @@ export async function installOwnerAppBus(): Promise<() => void> {
         if (path) parkTreeReveal(path);
         try {
           const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
-          const win = getCurrentWindow();
-          await win.unminimize().catch(() => {});
-          await win.setFocus();
+          await bringWindowForward(getCurrentWindow());
         } catch {
           /* no backend (browser/test): the dispatch below still works */
         }

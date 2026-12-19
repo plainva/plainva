@@ -245,6 +245,93 @@ describe("\"Send again\" passes the gate a first send would pass now (review ki-
   });
 });
 
+describe("\"Send again\" after the first review of its gate (review ki-erneut-senden-regel-tor-1)", () => {
+  const SITUATION = { now: "2026-10-09 10:00", weekday: "Friday", calendarDay: "2026-10-09", journalDay: "2026-10-09", active: null, tabs: [], tasks: [], events: [], dailyNote: null };
+  const AREA = "Work area: hiring plan for the Lisbon office";
+  const DENY = (body: string) => `---\nplainva:\n  ai:\n    cloud: deny\n---\n${body}`;
+  const bodyOf = (fake: { sent: { body?: unknown }[] }, i: number) => JSON.stringify(fake.sent[i]?.body ?? {});
+
+  it("(M2) an area's gist whose note was kept back since: refused, as a first send leaves the gist out", async () => {
+    expect.hasAssertions();
+    const v = memoryVault({ "Work/A.md": "# A\n\nalpha text\n", "Work/B.md": "# B\n\nLisbon hiring plan\n" });
+    const { s, fake } = await memorySession([FAILED, turn({ text: "ok" })], v, CLOUD);
+    inner(s).vault.gists = () => ({
+      section: async () => null,
+      note: async () => null,
+      area: async (area: string) => (area === "Work" ? AREA : null),
+      vault: async () => null,
+      notes: async () => [...v.disk.keys()].filter((path) => path.startsWith("Work/")).map((path) => ({ path, text: v.disk.get(path) ?? null })),
+    });
+    await s.pin("Work/A.md");
+    await s.send("What does A say?");
+    expect(bodyOf(fake, 0)).toContain(AREA);
+    const before = held(s);
+    v.disk.set("Work/B.md", DENY("# B\n\nLisbon hiring plan\n"));
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: { kind: "retry_refused", reason: "denied" } });
+    expect(fake.sent).toHaveLength(1);
+    expect(held(s)).toBe(before);
+    // Taken back, the rule lets the same turn go (M3: the turn stays one that may go again).
+    v.disk.set("Work/B.md", "# B\n\nLisbon hiring plan\n");
+    expect(await s.retryLast()).toEqual({ kind: "answered" });
+    expect(bodyOf(fake, 1)).toContain(AREA);
+  });
+
+  it("(F1) text selected in the editor makes no selection's action of a conversation: in an encrypted workspace it goes again on this device", async () => {
+    expect.hasAssertions();
+    const v = memoryVault({ "A.md": "# A\n\nalpha beta gamma\n" });
+    const { s, fake } = await memorySession([FAILED, turn({ text: "ok" })], v, LOCAL);
+    inner(s).vault.situation = async () => ({ ...SITUATION, active: { path: "A.md", title: "A", kind: "note" as const, selection: "beta" } });
+    await s.send("What is selected?");
+    expect(s.getState().active?.runs[0]?.manifest?.dataClasses).toContain("selection");
+    inner(s).vault.encrypted = () => true;
+    expect(await s.retryLast()).toEqual({ kind: "answered" });
+    expect(fake.sent).toHaveLength(2);
+  });
+
+  it("(F2) a selection whose passage links a note kept back since: refused in the selection's words for it", async () => {
+    expect.hasAssertions();
+    const text = "# A\n\nRates as in [[B]].\n";
+    const v = memoryVault({ "A.md": text, "B.md": "# B\n\nsecret\n" });
+    const session = await memorySession([FAILED, turn({ text: "A rewritten passage." })], v, CLOUD);
+    inner(session.s).vault.propose = async () => {};
+    const passage = "Rates as in [[B]].";
+    const from = text.indexOf(passage);
+    expect((await session.s.proposeForSelection({ action: "rewrite", range: { path: "A.md", from, to: from + passage.length, text: passage, doc: text } })).kind).toBe("refused");
+    await opened(session.s);
+    v.disk.set("B.md", DENY("# B\n\nsecret\n"));
+    expect(await session.s.retryLast()).toEqual({ kind: "failed", failure: { kind: "retry_refused", reason: "withheld", surface: "selection" } });
+    expect(session.fake.sent).toHaveLength(1);
+  });
+
+  it("(F3) a rule the open note holds in the editor, not saved yet, counts as a first send counts it", async () => {
+    expect.hasAssertions();
+    const v = memoryVault({ "A.md": PLAIN });
+    const { s, fake } = await pinned(v);
+    // The shell reads the open note as the editor holds it: the rule is typed, the file not saved.
+    const reading = inner(s).vault.readNote as (path: string) => Promise<{ path: string; title: string; text: string } | null>;
+    inner(s).vault.readNote = async (path: string) => (path === "A.md" ? { path, title: "A", text: DENIED } : reading(path));
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: { kind: "retry_refused", reason: "denied" } });
+    expect(fake.sent).toHaveLength(1);
+    expect(v.disk.get("A.md")).toBe(PLAIN);
+  });
+
+  it("(F6) a refusal leaves the notice of another conversation opened meanwhile as it is", async () => {
+    expect.hasAssertions();
+    const v = memoryVault({ "A.md": PLAIN });
+    const { s, fake } = await pinned(v);
+    v.disk.set("A.md", DENIED);
+    // While the gate reads the note, the user opens another conversation.
+    const reading = inner(s).vault.readNote as (path: string) => Promise<unknown>;
+    inner(s).vault.readNote = async (path: string) => {
+      s.newConversation();
+      return reading(path);
+    };
+    expect(await s.retryLast()).toBeNull();
+    expect(s.getState().notice).toBeNull();
+    expect(fake.sent).toHaveLength(1);
+  });
+});
+
 describe("the guard over the request of \"Send again\" (review ki-erneut-senden-regel-tor)", () => {
   it("sends only after the gate, and awaits nothing between the gate and the request", () => {
     expect.hasAssertions();
@@ -261,5 +348,11 @@ describe("the guard over the request of \"Send again\" (review ki-erneut-senden-
     expect(after).toContain("return this.refuseRetry(");
     // The branch makes no other request: the only `execute` in it is the one after the gate.
     expect(branch).not.toMatch(/this\.execute\(|runAgent\(|egress\.send\(/);
+    // Nor does `execute` await anything before it hands the request to the model (review ki-erneut-senden-regel-tor, F7).
+    const execute = source.indexOf("  private async execute(input: {");
+    const request = source.indexOf("await runAgent(", execute);
+    expect(execute).toBeGreaterThan(0);
+    expect(request).toBeGreaterThan(execute);
+    expect(source.slice(execute, request)).not.toMatch(/\bawait\b/);
   });
 });

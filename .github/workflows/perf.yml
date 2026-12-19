@@ -34,6 +34,10 @@ on:
         description: "With check_forms: measure each form at twice its threshold as well (printed, each seed, no verdict)"
         type: boolean
         default: false
+      check_seeds:
+        description: "How many seeds each side of the note budget check's comparison is measured under, for a diagnosis of the spread (empty: five; its first five are those of every check)"
+        type: string
+        default: ""
       check_v8_flags:
         description: "V8 flags for every measured child of the note budget check, beside its own (e.g. --no-incremental-marking), for a diagnosis"
         type: string
@@ -335,6 +339,8 @@ jobs:
       changed: ${{ steps.inputs.outputs.changed }}
       compare: ${{ steps.reference.outputs.compare }}
       reference: ${{ steps.reference.outputs.reference }}
+      why: ${{ steps.reference.outputs.why }}
+      matrix: ${{ steps.reference.outputs.matrix }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -392,10 +398,9 @@ jobs:
         run: |
           set -o pipefail
           node packages/core/scripts/perf/note-budget-inputs.mjs --reference | tee -a "$GITHUB_OUTPUT"
-          if grep -q '^compare=false' "$GITHUB_OUTPUT"; then
-            why="$(sed -n 's/^why=//p' "$GITHUB_OUTPUT" | tail -1)"
-            echo "::notice title=Note budget check::not compared: ${why}. There is no verdict over Node versions; the absolute checks (at it x 1.05 with the budget off, 3 x and 10 x, the ratio, the scan's time) run"
-          fi
+          # The notice (`noticeOf`): why it does not compare, and on a branch that the phone runs on Node 22 only.
+          notice="$(sed -n 's/^notice=//p' "$GITHUB_OUTPUT" | tail -1)"
+          if [ -n "$notice" ] && [ "${{ steps.inputs.outputs.changed }}" != "false" ]; then echo "::notice title=Note budget check::${notice}"; fi
 
   notes:
     name: Note budget search (${{ matrix.shell }})
@@ -452,41 +457,12 @@ jobs:
       # the other strands' CI (coordination, 2026-12-07: the check's 37 jobs took 13 of some 20 runners).
       max-parallel: 6
       fail-fast: false
-      matrix:
-        include:
-          # The phone compares each form with main under five seeds (scripts/perf/heapSides.ts), and the probe plant
-          # beside it: twelve groups of some five forms, each about an hour, on Node 22 and on Node 24 — an excess over
-          # main counts where it shows on both (note-budget-verdict below; coordination, 2026-12-07).
-          - { shell: phone, groups: 12, group: 1, node: "22" }
-          - { shell: phone, groups: 12, group: 2, node: "22" }
-          - { shell: phone, groups: 12, group: 3, node: "22" }
-          - { shell: phone, groups: 12, group: 4, node: "22" }
-          - { shell: phone, groups: 12, group: 5, node: "22" }
-          - { shell: phone, groups: 12, group: 6, node: "22" }
-          - { shell: phone, groups: 12, group: 7, node: "22" }
-          - { shell: phone, groups: 12, group: 8, node: "22" }
-          - { shell: phone, groups: 12, group: 9, node: "22" }
-          - { shell: phone, groups: 12, group: 10, node: "22" }
-          - { shell: phone, groups: 12, group: 11, node: "22" }
-          - { shell: phone, groups: 12, group: 12, node: "22" }
-          - { shell: phone, groups: 12, group: 1, node: "24" }
-          - { shell: phone, groups: 12, group: 2, node: "24" }
-          - { shell: phone, groups: 12, group: 3, node: "24" }
-          - { shell: phone, groups: 12, group: 4, node: "24" }
-          - { shell: phone, groups: 12, group: 5, node: "24" }
-          - { shell: phone, groups: 12, group: 6, node: "24" }
-          - { shell: phone, groups: 12, group: 7, node: "24" }
-          - { shell: phone, groups: 12, group: 8, node: "24" }
-          - { shell: phone, groups: 12, group: 9, node: "24" }
-          - { shell: phone, groups: 12, group: 10, node: "24" }
-          - { shell: phone, groups: 12, group: 11, node: "24" }
-          - { shell: phone, groups: 12, group: 12, node: "24" }
-          - { shell: desktop, groups: 6, group: 1, node: "22" }
-          - { shell: desktop, groups: 6, group: 2, node: "22" }
-          - { shell: desktop, groups: 6, group: 3, node: "22" }
-          - { shell: desktop, groups: 6, group: 4, node: "22" }
-          - { shell: desktop, groups: 6, group: 5, node: "22" }
-          - { shell: desktop, groups: 6, group: 6, node: "22" }
+      # The jobs come from the inputs (scripts/perf/note-budget-inputs.mjs, `checkMatrix`). The phone compares each form
+      # with main under five seeds (scripts/perf/heapSides.ts), and the probe plant beside it: twelve groups of some
+      # five forms on Node 22 and on Node 24 — an excess over main counts where it shows on both (note-budget-verdict
+      # below; coordination, 2026-12-07); the desktop's six groups on Node 22. On a branch or in a pull request, where
+      # it does not compare (run rule A), the phone's absolute checks run on Node 22 only.
+      matrix: ${{ fromJSON(needs.note-budget-inputs.outputs.matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -505,34 +481,45 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # `main`'s core beside the branch: the check and the diagnosis compare the app's readers with `main`'s, each
-      # bundled without tsx (scripts/perf/heapSides.ts).
-      - name: Main's core
+      # The reference beside the branch, with its own installation: the check compares the app's readers with the
+      # reference's, each bundled without tsx, each with its own state's libraries, so that a change of the lockfile or
+      # the patches is compared like a change of the core (scripts/perf/heapSides.ts, `modulesOf`). Only the core and
+      # what it needs are installed; scripts do not run (the patches are applied by the installation itself).
+      - name: The reference, installed
         if: needs.note-budget-inputs.outputs.compare == 'true'
         env:
           REFERENCE: ${{ needs.note-budget-inputs.outputs.reference }}
         run: |
           echo "Compared with $REFERENCE (job \"Note budget inputs changed\" says why)"
           git fetch --no-tags --depth=1 origin "$REFERENCE"
-          mkdir -p "$RUNNER_TEMP/main-core"
-          git archive FETCH_HEAD packages/core/src | tar -x -C "$RUNNER_TEMP/main-core"
-          echo "PLAINVA_MAIN_CORE=$RUNNER_TEMP/main-core/packages/core/src" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/reference"
+          git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/reference"
+          (cd "$RUNNER_TEMP/reference" && pnpm install --frozen-lockfile --ignore-scripts --filter "@plainva/core...")
+          echo "PLAINVA_MAIN_CORE=$RUNNER_TEMP/reference/packages/core/src" >> "$GITHUB_ENV"
+          echo "PLAINVA_MAIN_OWN_DEPS=1" >> "$GITHUB_ENV"
 
       # Every calibrated form of the shell (scripts/perf/noteBudgetShells.json) read under the shell's heap with its
-      # readers: formatted at its threshold times 1.05 with the note's budget off, at its threshold under no more heap
-      # than `main`'s core needs there, at three and ten times over it, its ratio to `main`'s limit as calibrated,
+      # readers: formatted at its threshold times 1.05 (a form measured on its safe side alone: its calibrated ratio) with
+      # the note's budget off, at its threshold under no more heap than `main`'s core needs there, at three and ten
+      # times over it, its ratio to `main`'s limit as calibrated,
       # and the scan's time with the note's budget against without it (scripts/perf/note-budget.ts, `--check`).
       - name: The shell's forms at and over the note's budget
+        # Under the job's time, so that the results a group wrote form by form are uploaded where it runs out of time:
+        # only the forms it did not reach are missing in the verdict.
+        timeout-minutes: 170
         env:
           PROBE: ${{ inputs.check_probe }}
           FORMS: ${{ inputs.check_forms }}
           HEAP_TRACE: ${{ inputs.check_forms && '1' || '' }}
           DOUBLE: ${{ inputs.check_double && '1' || '' }}
           HEAP_V8_FLAGS: ${{ inputs.check_v8_flags }}
+          HEAP_SEEDS: ${{ inputs.check_seeds }}
           SHELL_NAME: ${{ matrix.shell }}
           GROUP: ${{ matrix.group }}/${{ matrix.groups }}
           RESULTS: ${{ runner.temp }}/note-budget-results/${{ matrix.shell }}-${{ matrix.group }}-node${{ matrix.node }}.json
           COMPARE: ${{ needs.note-budget-inputs.outputs.compare }}
+          # Why it does not compare, for the check's head line (no budget input differs, or the run rule on a branch).
+          NOT_COMPARED: ${{ needs.note-budget-inputs.outputs.compare != 'true' && needs.note-budget-inputs.outputs.why || '' }}
         # With a probe (by hand), the comparison with main proven on main itself (scripts/perf/heapSides.ts, probeSides).
         # On the phone it writes what each reader needs more than main, and the plant beside it, for the verdict.
         # Where no budget input differs from the state compared with, only the absolute checks run (`--no-compare`).
