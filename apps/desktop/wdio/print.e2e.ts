@@ -144,26 +144,28 @@ describe("print / save as PDF", () => {
       interval: 500,
       timeoutMsg: "the long note did not open",
     });
-    // Every before/after print event the page fires, with the time.
-    await browser.execute(() => {
-      const w = window as unknown as { __printTrace?: string[] };
+    // Every before/after print event the page fires, with the time, and
+    // when the page called window.print() and when that came back. Sent as
+    // a string: the spec's transpiler wraps named functions in a helper
+    // (`__name`) that does not exist in the page.
+    await browser.execute(`
+      const w = window;
       w.__printTrace = [];
       const t0 = performance.now();
-      const at = () => `${Math.round(performance.now() - t0)}ms`;
+      const at = () => Math.round(performance.now() - t0) + "ms";
       for (const type of ["beforeprint", "afterprint"]) {
-        window.addEventListener(type, () => w.__printTrace!.push(`${type}@${at()}`));
+        window.addEventListener(type, () => w.__printTrace.push(type + "@" + at()));
       }
-      // Whether the page called window.print(), and when it came back.
       const print = window.print.bind(window);
       window.print = () => {
-        w.__printTrace!.push(`print()@${at()}`);
+        w.__printTrace.push("print()@" + at());
         try {
           print();
         } finally {
-          w.__printTrace!.push(`print() returned@${at()}`);
+          w.__printTrace.push("print() returned@" + at());
         }
       };
-    });
+    `);
   });
 
   async function printTo(name: string, dwellMs: number): Promise<Pdf> {
