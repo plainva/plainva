@@ -34,6 +34,9 @@ One session, the cases in order, `apps/desktop/wdio/smoke.e2e.ts`:
    Finder in front, opens the capture window.
 5. **S5** (Linux, macOS) — the note moves into a second window, which shows it
    and writes to the file (#86).
+6. **P1, P2** (Linux, macOS; `apps/desktop/wdio/print.e2e.ts`) — print /
+   save as PDF of a long note into a PDF file; see "Print / save as PDF"
+   below.
 
 The spec switches to the main window explicitly once at the start: without
 that the service looks for the active window before every find and click,
@@ -45,7 +48,8 @@ command, the SQLite index, the global-shortcut plugin and the multi-window
 write path. The proof of a write is the FILE, read by the test process — not
 the window after a restart (see "State on 2026-10-06"). OS dialogs (print,
 keychain prompts, folder pickers) can NOT be driven by WebDriver — those stay
-in the manual §6 of the Release Gate Checklist.
+in the manual §6 of the Release Gate Checklist. Printing is covered up to the
+panel itself: the smoke build prints to a file in its place (P1, P2).
 
 ## How to run it
 
@@ -53,9 +57,9 @@ From the repository root, build the app once, then run the smoke:
 
 ```bash
 # Linux / Windows (Windows adds --config src-tauri/tauri.smoke.conf.json)
-pnpm --filter desktop exec tauri build --debug --no-bundle
+pnpm --filter desktop exec tauri build --debug --no-bundle --features print-smoke
 # macOS: the app bundle, with the embedded WebDriver server
-pnpm --filter desktop exec tauri build --debug --bundles app --features webdriver-smoke --config src-tauri/tauri.smoke.macos.conf.json
+pnpm --filter desktop exec tauri build --debug --bundles app --features webdriver-smoke,print-smoke --config src-tauri/tauri.smoke.macos.conf.json
 
 pnpm --filter desktop test:native           # wdio run ./wdio.conf.ts
 ```
@@ -201,7 +205,7 @@ Events. What still goes through the driver on macOS — opening the settings,
 the switch, the menu, reading the page — is page logic, not input behaviour.
 
 Not proven: that WebKit actually draws the red line (only on a screenshot),
-printing, keychain and folder picker (OS dialogs, §6 of the Release Gate
+the print panel itself, keychain and folder picker (OS dialogs, §6 of the Release Gate
 Checklist), macOS versions older than the runner's, and session restore after
 a restart.
 
@@ -215,6 +219,46 @@ legs. A red Linux or Windows smoke turns the release run red. macOS is on
 it with `macos_may_fail`, the job runs and its result goes into the release
 record, but it does not stop the release. It is not a required check for
 `main`.
+
+## Print / save as PDF (since 2026-12-19, issue #209)
+
+On macOS "Print / Save as PDF…" could give one page of the app window instead
+of the note. The page prints a CLONE of the read view in a body-level host
+(`src/services/printView.ts`, print styles in `src/App.css`), and AppKit
+renders the job a second time when the person clicks Save — from the page as
+it is THEN (WebKit's `WKPrintingView`). The native command used to answer
+when the panel opened, and the page removed the host 60 s later: whoever
+stayed longer in the panel printed the app.
+
+Since then the command answers when the operation has ended
+(`src-tauri/src/print_native.rs`, AppKit's `didRunSelector`), the page keeps
+the host exactly that long (no timer), a second print while one runs is the
+same print, and the print styles depend only on the host being there, not on
+a flag or on what the window shows.
+
+The smoke cannot drive the print panel. A build with the cargo feature
+`print-smoke` (only `native-smoke.yml` builds it;
+`src/printSmokeIsolation.test.ts` keeps it out of every other build, the
+release and the Labs configs) has the command
+`smoke_print_to_file(path, dwellMs)`: the next print skips the panel and saves
+to `path` — after `dwellMs`, which stands for the time a person spends in the
+panel. Everything else is the real export: the menu path
+(`plainva-print-active` → `printElement`), the host, its teardown, the
+operation and its end. On Linux WebKitGTK's `print` signal prints the page's
+own `window.print()` to the file without the dialog.
+
+- **P1** (Linux, macOS) — a long note (120 sections) printed at once: the PDF
+  has at least three pages, the note's first and last line, and no text of
+  the sidebar (a note named `print-decoy-sidebar`). On Linux this also proves
+  that `window.print()` returns only when the job has run.
+- **P2** (macOS) — the same with 65 s in "the panel", past the old deadline.
+
+The PDF is read with PDFKit on macOS and poppler (`pdfinfo`, `pdftotext`) on
+Linux; `wdio-logs/print.json` records pages, first and last line and the
+page's view of the print. Windows is not covered: WebView2 cannot print a
+page's `window.print()` to a file without its dialog. That `window.print()`
+blocks there until Chromium's preview has closed, and prints the copy made
+when it started, is read from Chromium's behaviour, not proven here.
 
 ## Updater signature test (since 2026-11-11)
 

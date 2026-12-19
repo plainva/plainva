@@ -149,7 +149,13 @@ describe("print / save as PDF", () => {
     );
     const started = Date.now();
     const last = { size: -1 };
-    await browser.waitUntil(() => finished(file, last), { timeout: dwellMs + 90_000, interval: 1000, timeoutMsg: `no finished PDF at ${file}` });
+    try {
+      await browser.waitUntil(() => finished(file, last), { timeout: dwellMs + 90_000, interval: 1000 });
+    } catch {
+      const seen = await trace().catch((e: unknown) => String(e));
+      report[name] = { dwellMs, noPdf: true, seen };
+      throw new Error(`no finished PDF at ${file}; the page saw ${JSON.stringify(seen)}`);
+    }
     const pdf = readPdf(file);
     const seen = await trace();
     report[name] = {

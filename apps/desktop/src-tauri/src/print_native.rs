@@ -72,22 +72,32 @@ pub fn smoke_print_to_file(path: String, dwell_ms: u64) -> Result<(), String> {
     }
 }
 
-/// DIAGNOSTIC STAGE (before the fix): the command keeps the shape it had —
-/// it starts the operation and returns at once, while the panel is still
-/// open. In a smoke build with a file target the same happens with the
-/// panel-less operation, started after the dwell.
+/// Prints the web view on macOS, where WKWebView ignores `window.print()`
+/// (issue #6), and answers when the print operation has ENDED — the job
+/// saved or printed, or the panel cancelled. AppKit renders the job when the
+/// person confirms, from the page as it is then: the page keeps its print
+/// host until this answers (issue #209; until 0.9.3 the command answered
+/// when the panel opened, and the page removed the host after 60 s).
+///
+/// In a smoke build with a file target, the panel is left out and the job
+/// starts after the dwell — the operation, its end and the page's host are
+/// the same as in a real print.
 #[tauri::command]
-pub async fn print_webview(webview_window: tauri::WebviewWindow) -> Result<(), String> {
-    #[cfg(all(target_os = "macos", feature = "print-smoke"))]
-    if let Some(target) = smoke::target() {
-        tauri::async_runtime::spawn(async move {
+pub async fn print_webview(webview_window: tauri::WebviewWindow) -> Result<PrintRun, String> {
+    #[cfg(target_os = "macos")]
+    {
+        #[cfg(feature = "print-smoke")]
+        if let Some(target) = smoke::target() {
             tokio::time::sleep(std::time::Duration::from_millis(target.dwell_ms)).await;
-            let outcome = mac::run(&webview_window, Some(target.path)).await;
-            eprintln!("[print-smoke] operation ended: {outcome:?}");
-        });
-        return Ok(());
+            return mac::run(&webview_window, Some(target.path)).await;
+        }
+        mac::run(&webview_window, None).await
     }
-    webview_window.print().map_err(|e| e.to_string())
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = webview_window;
+        Err("the native print command is for macOS; this platform prints with window.print()".into())
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -129,10 +139,13 @@ mod mac {
     );
 
     thread_local! {
-        // The delegate of the last operation: AppKit does not retain a modal
-        // delegate. It is replaced by the next one, never dropped inside its
-        // own callback.
-        static CURRENT: RefCell<Option<Retained<RunDelegate>>> = const { RefCell::new(None) };
+        // AppKit does not retain a modal delegate: every delegate stays here
+        // until its operation has answered. A page reloaded while the panel
+        // is open can start a second operation before the first has ended;
+        // dropping the first delegate then would leave AppKit calling a freed
+        // object. Answered ones go when the next operation starts — never
+        // inside their own callback.
+        static DELEGATES: RefCell<Vec<Retained<RunDelegate>>> = const { RefCell::new(Vec::new()) };
     }
 
     pub async fn run(window: &tauri::WebviewWindow, to_file: Option<PathBuf>) -> Result<PrintRun, String> {
@@ -198,7 +211,11 @@ mod mac {
             Some(sel!(printOperationDidRun:success:contextInfo:)),
             std::ptr::null_mut(),
         );
-        CURRENT.with(|current| *current.borrow_mut() = Some(delegate));
+        DELEGATES.with(|delegates| {
+            let mut delegates = delegates.borrow_mut();
+            delegates.retain(|waiting| waiting.ivars().done.borrow().is_some());
+            delegates.push(delegate);
+        });
         Ok(done_rx)
     }
 }
@@ -210,7 +227,16 @@ pub mod linux_smoke {
     //! without the dialog — in the same (synchronous) print mode WebKit gave
     //! the operation for a DOM print, so `window.print()` returns when the
     //! job has run, as it does after the dialog.
-    use webkit2gtk::{PrintOperationExt, WebViewExt};
+    //!
+    //! WebKit holds the operation only while the signal runs; a handler that
+    //! takes the print over must keep it until it has finished, or the job is
+    //! dropped before a page is drawn.
+    use std::cell::RefCell;
+    use webkit2gtk::{PrintOperation, PrintOperationExt, WebViewExt};
+
+    thread_local! {
+        static RUNNING: RefCell<Option<PrintOperation>> = const { RefCell::new(None) };
+    }
 
     pub fn install(window: &tauri::WebviewWindow) {
         let _ = window.with_webview(|webview| {
@@ -222,6 +248,13 @@ pub mod linux_smoke {
                 let uri = format!("file://{}", target.path.to_string_lossy());
                 settings.set(gtk::PRINT_SETTINGS_OUTPUT_URI.as_str(), Some(&uri));
                 operation.set_print_settings(&settings);
+                operation.connect_failed(|_, error| eprintln!("[print-smoke] the print failed: {error}"));
+                operation.connect_finished(|_| {
+                    eprintln!("[print-smoke] the print finished");
+                    RUNNING.with(|running| running.borrow_mut().take());
+                });
+                RUNNING.with(|running| *running.borrow_mut() = Some(operation.clone()));
+                eprintln!("[print-smoke] printing to {uri}");
                 operation.print();
                 true
             });
