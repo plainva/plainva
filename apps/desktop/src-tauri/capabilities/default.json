@@ -18,6 +18,7 @@
     "core:window:allow-set-title",
     "core:window:allow-destroy",
     "core:window:allow-available-monitors",
+    "core:app:allow-app-show",
     "core:webview:allow-set-webview-zoom",
     "core:webview:allow-create-webview-window",
     "dialog:default",
