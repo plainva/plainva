@@ -78,6 +78,10 @@ export interface RunSpec {
   /** Overrides the shell's download window (a worker option today, not a change of behaviour). */
   downloadConcurrency?: number;
   downloadBufferBytes?: number;
+  /** Follow-up scenarios: how many notes change (default ten). */
+  changes?: number;
+  /** All notes in one folder instead of folders of twenty (the backups of a folder then lie in one directory). */
+  flat?: boolean;
 }
 
 /** What the shells hand the worker today (desktop: the core's defaults; phone: `apps/mobile/src/services/syncService.ts`). */
@@ -114,8 +118,8 @@ function noteText(i: number, r: () => number, variant = 0): string {
   return lines.join("\n");
 }
 
-function notePath(i: number): string {
-  return `Area ${Math.floor(i / 200)}/Topic ${Math.floor(i / 20)}/Note ${i}.md`;
+function notePath(i: number, flat = false): string {
+  return flat ? `Inbox/Note ${i}.md` : `Area ${Math.floor(i / 200)}/Topic ${Math.floor(i / 20)}/Note ${i}.md`;
 }
 
 function attachmentBytes(r: () => number): Uint8Array {
@@ -131,7 +135,7 @@ function vaultFiles(spec: RunSpec): Map<string, Uint8Array> {
   const r = rng(spec.seed);
   const files = new Map<string, Uint8Array>();
   const enc = new TextEncoder();
-  for (let i = 0; i < spec.notes; i++) files.set(notePath(i), enc.encode(noteText(i, r)));
+  for (let i = 0; i < spec.notes; i++) files.set(notePath(i, spec.flat), enc.encode(noteText(i, r)));
   if (spec.scenario.startsWith("mixed")) {
     for (let i = 0; i < spec.notes; i += 20) files.set(`Area ${Math.floor(i / 200)}/Attachments/file ${i}.bin`, attachmentBytes(r));
   }
@@ -140,8 +144,8 @@ function vaultFiles(spec: RunSpec): Map<string, Uint8Array> {
 
 // ---------------------------------------------------------------- counting wrappers
 
-interface CallCounter { calls: number; ms: number; byMethod: Map<string, number> }
-const counter = (): CallCounter => ({ calls: 0, ms: 0, byMethod: new Map() });
+interface CallCounter { calls: number; ms: number; byMethod: Map<string, number>; msByMethod: Map<string, number> }
+const counter = (): CallCounter => ({ calls: 0, ms: 0, byMethod: new Map(), msByMethod: new Map() });
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
@@ -168,7 +172,11 @@ function counted<T extends object>(obj: T, c: CallCounter, bridgeMs: () => numbe
         if (wait > 0) await sleep(wait);
         return await fn.apply(self, args);
       } finally {
-        if (!skipTiming.has(name)) c.ms += performance.now() - t0;
+        if (!skipTiming.has(name)) {
+          const took = performance.now() - t0;
+          c.ms += took;
+          c.msByMethod.set(key, (c.msByMethod.get(key) ?? 0) + took);
+        }
       }
     };
   return new Proxy(obj, {
@@ -290,8 +298,9 @@ export interface RunResult {
   indexMs: number;
   filesPerSec: number;
   net: { requests: number; refused: number; peakInFlight: number; busyMs: number; bytes: number; byKind: Record<string, number> };
-  db: { calls: number; ms: number; top: Array<[string, number]> };
-  fsCalls: { calls: number; ms: number; top: Array<[string, number]> };
+  /** `top`: the most frequent calls; `slowest`: where their time went (ms). */
+  db: { calls: number; ms: number; top: Array<[string, number]>; slowest: Array<[string, number]> };
+  fsCalls: { calls: number; ms: number; top: Array<[string, number]>; slowest: Array<[string, number]> };
   same: boolean;
   difference?: string;
   errors: string[];
@@ -342,9 +351,10 @@ export async function run(spec: RunSpec): Promise<RunResult> {
       await device.indexPulled();
       const changed = new Map<string, Uint8Array>();
       const enc = new TextEncoder();
-      for (let k = 0; k < 10; k++) {
-        const i = Math.floor((k + 0.5) * (spec.notes / 10));
-        changed.set(notePath(i), enc.encode(noteText(i, r, k + 1)));
+      const changes = Math.min(spec.notes, spec.changes ?? 10);
+      for (let k = 0; k < changes; k++) {
+        const i = Math.floor((k + 0.5) * (spec.notes / changes));
+        changed.set(notePath(i, spec.flat), enc.encode(noteText(i, r, k + 1)));
       }
       if (down) remote.seed(changed);
       else for (const [p, b] of changed) await device.put(p, b);
@@ -354,8 +364,8 @@ export async function run(spec: RunSpec): Promise<RunResult> {
     // The measured part, on the run's network and with its bridge.
     Object.assign(profile, spec.net);
     model.reset();
-    device.dbCount.calls = 0; device.dbCount.ms = 0; device.dbCount.byMethod.clear();
-    device.fsCount.calls = 0; device.fsCount.ms = 0; device.fsCount.byMethod.clear();
+    device.dbCount.calls = 0; device.dbCount.ms = 0; device.dbCount.byMethod.clear(); device.dbCount.msByMethod.clear();
+    device.fsCount.calls = 0; device.fsCount.ms = 0; device.fsCount.byMethod.clear(); device.fsCount.msByMethod.clear();
     setBridge(spec.bridgeMs);
     if (!down) {
       const t0 = performance.now();
@@ -367,8 +377,8 @@ export async function run(spec: RunSpec): Promise<RunResult> {
     const wallMs = performance.now() - t0;
     const netStats = snapshot(model.stats);
     const top = (m: Map<string, number>) => [...m].sort((a, b) => b[1] - a[1]).slice(0, 12);
-    const db = { calls: device.dbCount.calls, ms: device.dbCount.ms, top: top(device.dbCount.byMethod) };
-    const fsCalls = { calls: device.fsCount.calls, ms: device.fsCount.ms, top: top(device.fsCount.byMethod) };
+    const db = { calls: device.dbCount.calls, ms: device.dbCount.ms, top: top(device.dbCount.byMethod), slowest: top(device.dbCount.msByMethod) };
+    const fsCalls = { calls: device.fsCount.calls, ms: device.fsCount.ms, top: top(device.fsCount.byMethod), slowest: top(device.fsCount.msByMethod) };
     const t1 = performance.now();
     await device.indexPulled();
     indexMs += performance.now() - t1;
@@ -483,6 +493,29 @@ const MATRICES: Record<string, () => RunSpec[]> = {
       spec("webdav", "follow-down", "desktop", 2000, w), spec("webdav", "follow-up", "desktop", 2000, w),
     ];
   },
+  /**
+   * What one call across the phone's bridge may cost before a wider download
+   * window stops paying: the phone's pull with window 2 and 4 at 0, 1, 3 and
+   * 10 ms a call (the apply step runs one file after the other, so its calls
+   * add up while the downloads overlap).
+   */
+  bridge: () => {
+    const d = profileFrom(DRIVE_MS, {});
+    const specs: RunSpec[] = [];
+    for (const bridgeMs of [0, 1, 3, 10])
+      for (const downloadConcurrency of [2, 4]) specs.push(spec("drive", "down", "phone", 300, d, { bridgeMs, downloadConcurrency }));
+    return specs;
+  },
+  /**
+   * Whether the backup listing grows with the folder: a follow-up pull that
+   * changes every note, once in folders of twenty and once in one folder.
+   */
+  backups: () => {
+    const specs: RunSpec[] = [];
+    for (const notes of [500, 1000, 2000])
+      for (const flat of [false, true]) specs.push(spec("webdav", "follow-down", "desktop", notes, profileFrom(0, {}), { changes: notes, flat }));
+    return specs;
+  },
 };
 
 async function main() {
@@ -508,6 +541,8 @@ async function main() {
       bridgeMs: Number(arg("bridge") ?? "0"),
       seed: Number(arg("seed") ?? "1"),
       ...(arg("concurrency") ? { downloadConcurrency: Number(arg("concurrency")) } : {}),
+      ...(arg("changes") ? { changes: Number(arg("changes")) } : {}),
+      ...(process.argv.includes("--flat") ? { flat: true } : {}),
     }];
   }
   out(HEADER);
@@ -520,6 +555,8 @@ async function main() {
     if (process.argv.includes("--calls")) {
       for (const [k, n] of res.db.top) out(`  db ${n}: ${k}`);
       for (const [k, n] of res.fsCalls.top) out(`  fs ${n}: ${k}`);
+      for (const [k, ms] of res.db.slowest.slice(0, 5)) out(`  db ${Math.round(ms)} ms: ${k}`);
+      for (const [k, ms] of res.fsCalls.slowest.slice(0, 5)) out(`  fs ${Math.round(ms)} ms: ${k}`);
     }
     if (!res.same) out(`  statuses: ${res.statuses.join(" / ")}`);
   }
