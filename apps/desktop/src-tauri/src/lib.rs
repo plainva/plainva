@@ -607,6 +607,7 @@ pub fn run() {
             oauth_token_request,
             print_native::print_webview,
             print_native::smoke_print_to_file,
+            print_native::smoke_print_log,
             set_webview_spellcheck,
             tray::tray_enable,
             tray::tray_disable,

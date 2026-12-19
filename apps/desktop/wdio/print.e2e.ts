@@ -73,16 +73,25 @@ function finished(file: string, last: { size: number }): boolean {
   return steady;
 }
 
-type Trace = { events: string[]; hosts: number; printing: boolean };
+type Trace = { events: string[]; hosts: number; printing: boolean; native: string[] | string };
 
 /** What the page saw of the print: before/after print events, and whether the print host is still there. */
 async function trace(): Promise<Trace> {
-  return browser.execute(() => {
-    const w = window as unknown as { __printTrace?: string[] };
+  return browser.execute(async () => {
+    const w = window as unknown as {
+      __printTrace?: string[];
+      __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> };
+    };
+    // What the native side saw (smoke_print_log, src-tauri/src/print_native.rs).
+    const native = await w.__TAURI_INTERNALS__.invoke("smoke_print_log").then(
+      (lines) => lines as string[],
+      (error: unknown) => `smoke_print_log failed: ${String(error)}`,
+    );
     return {
       events: w.__printTrace ?? [],
       hosts: document.querySelectorAll(".pv-print-host").length,
       printing: document.body.hasAttribute("data-printing"),
+      native,
     };
   });
 }
@@ -108,8 +117,19 @@ describe("print / save as PDF", () => {
   });
 
   it("P0 opens the long note", async () => {
-    await $('[data-testid="ribbon-tasks"]').waitForExist({ timeout: 60_000 });
-    await browser.switchToWindow(await browser.getWindowHandle());
+    // The app may still run from the spec before (its tray keeps it, S4c),
+    // with that spec's windows open: print from the main window, the one
+    // with the ribbon.
+    await browser.waitUntil(
+      async () => {
+        for (const handle of await browser.getWindowHandles()) {
+          await browser.switchToWindow(handle);
+          if (await $('[data-testid="ribbon-tasks"]').isExisting()) return true;
+        }
+        return false;
+      },
+      { timeout: 60_000, interval: 1000, timeoutMsg: "no window with the ribbon" },
+    );
     if (isMac) mac.activatePlainva();
     for (let round = 0; round < 3 && (await $('[role="dialog"]').isExisting()); round += 1) {
       await browser.keys("Escape");
@@ -129,9 +149,20 @@ describe("print / save as PDF", () => {
       const w = window as unknown as { __printTrace?: string[] };
       w.__printTrace = [];
       const t0 = performance.now();
+      const at = () => `${Math.round(performance.now() - t0)}ms`;
       for (const type of ["beforeprint", "afterprint"]) {
-        window.addEventListener(type, () => w.__printTrace!.push(`${type}@${Math.round(performance.now() - t0)}ms`));
+        window.addEventListener(type, () => w.__printTrace!.push(`${type}@${at()}`));
       }
+      // Whether the page called window.print(), and when it came back.
+      const print = window.print.bind(window);
+      window.print = () => {
+        w.__printTrace!.push(`print()@${at()}`);
+        try {
+          print();
+        } finally {
+          w.__printTrace!.push(`print() returned@${at()}`);
+        }
+      };
     });
   });
 
@@ -168,6 +199,7 @@ describe("print / save as PDF", () => {
       textStart: pdf.text.slice(0, 300),
       pageEvents: seen.events,
       hostsLeft: seen.hosts,
+      native: seen.native,
     };
     console.log(`[print] ${name}: ${JSON.stringify(report[name])}`);
     return pdf;

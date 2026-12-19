@@ -46,6 +46,18 @@ pub mod smoke {
     }
 
     static TARGET: Mutex<Option<Target>> = Mutex::new(None);
+    /// What the native side saw of the smoke's prints, for the spec's report.
+    static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    pub fn note(line: impl Into<String>) {
+        if let Ok(mut log) = LOG.lock() {
+            log.push(line.into());
+        }
+    }
+
+    pub fn log() -> Vec<String> {
+        LOG.lock().map(|log| log.clone()).unwrap_or_default()
+    }
 
     pub fn target() -> Option<Target> {
         TARGET.lock().ok().and_then(|t| t.clone())
@@ -72,6 +84,15 @@ pub fn smoke_print_to_file(path: String, dwell_ms: u64) -> Result<(), String> {
     }
 }
 
+/// What the native side saw of the smoke's prints — in a smoke build only.
+#[tauri::command]
+pub fn smoke_print_log() -> Result<Vec<String>, String> {
+    #[cfg(feature = "print-smoke")]
+    return Ok(smoke::log());
+    #[cfg(not(feature = "print-smoke"))]
+    Err("the print log is only in the smoke build".into())
+}
+
 /// Prints the web view on macOS, where WKWebView ignores `window.print()`
 /// (issue #6), and answers when the print operation has ENDED — the job
 /// saved or printed, or the panel cancelled. AppKit renders the job when the
@@ -89,7 +110,10 @@ pub async fn print_webview(webview_window: tauri::WebviewWindow) -> Result<Print
         #[cfg(feature = "print-smoke")]
         if let Some(target) = smoke::target() {
             tokio::time::sleep(std::time::Duration::from_millis(target.dwell_ms)).await;
-            return mac::run(&webview_window, Some(target.path)).await;
+            smoke::note(format!("mac: operation to {}", target.path.display()));
+            let outcome = mac::run(&webview_window, Some(target.path)).await;
+            smoke::note(format!("mac: answered {outcome:?}"));
+            return outcome;
         }
         mac::run(&webview_window, None).await
     }
@@ -240,7 +264,9 @@ pub mod linux_smoke {
 
     pub fn install(window: &tauri::WebviewWindow) {
         let _ = window.with_webview(|webview| {
+            super::smoke::note("linux: print handler installed");
             webview.inner().connect_print(|_view, operation| {
+                super::smoke::note("linux: print signal");
                 let Some(target) = super::smoke::target() else { return false };
                 let settings = gtk::PrintSettings::new();
                 settings.set_printer("Print to File");
@@ -248,14 +274,15 @@ pub mod linux_smoke {
                 let uri = format!("file://{}", target.path.to_string_lossy());
                 settings.set(gtk::PRINT_SETTINGS_OUTPUT_URI.as_str(), Some(&uri));
                 operation.set_print_settings(&settings);
-                operation.connect_failed(|_, error| eprintln!("[print-smoke] the print failed: {error}"));
+                operation.connect_failed(|_, error| super::smoke::note(format!("linux: failed: {error}")));
                 operation.connect_finished(|_| {
-                    eprintln!("[print-smoke] the print finished");
+                    super::smoke::note("linux: finished");
                     RUNNING.with(|running| running.borrow_mut().take());
                 });
                 RUNNING.with(|running| *running.borrow_mut() = Some(operation.clone()));
-                eprintln!("[print-smoke] printing to {uri}");
+                super::smoke::note(format!("linux: printing to {uri}"));
                 operation.print();
+                super::smoke::note("linux: print() returned");
                 true
             });
         });
