@@ -1,0 +1,343 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { test, expect, type Page } from './fixtures/clockedTest';
+
+/**
+ * A window follows a rename made anywhere in the vault (issue #209).
+ *
+ * The page is an auxiliary window (`?win=aux…`) with a stub owner behind the
+ * event plugin, as in aux-shell.spec.ts. The owner's chain tells every window
+ * of a move that landed (`path-changed`); the stub sends that broadcast the
+ * way the real owner does. What the fixture cannot show: two real OS windows
+ * at once, and the central window's side of the same broadcast — those are
+ * held by the unit tests of the editor and the tab strips.
+ */
+
+test.beforeEach(async ({ page }) => {
+  page.on('pageerror', (err) => console.log('PAGE ERROR:', err.message));
+  page.on('console', (msg) => { if (msg.type() === 'error' || msg.type() === 'warning') console.log('PAGE ' + msg.type().toUpperCase() + ':', msg.text().slice(0, 300)); });
+  await page.addInitScript(() => {
+    (window as any).mockFs = {
+      '/test-vault': { isDir: true },
+      '/test-vault/.plainva': { isDir: true },
+      '/test-vault/Doc.md': '# Doc\n\naktuelle Fassung',
+      '/test-vault/Welcome.md': '# Hello\nWelcome to the mock vault!',
+    };
+    /** What the stub owner was asked over the bus, in order. */
+    (window as any).__rpc = [] as Array<{ kind: string; args: any }>;
+
+    // --- the event plugin, with a stub owner behind it -----------------------
+    const callbacks = new Map<number, (e: unknown) => void>();
+    const listeners = new Map<string, number>();
+    /** Every handler of the bus's broadcast event: each `onBroadcast` listens on its own. */
+    const broadcastHandlers: number[] = [];
+    let nextId = 0;
+    /** The stub owner's broadcast to this window, as the real owner's chain sends it (`path-changed`). */
+    const broadcast = (channel: string, payload: unknown) => {
+      for (const id of broadcastHandlers) callbacks.get(id)?.({ event: 'pv:broadcast', id: 0, payload: { from: 'main', channel, vaultPath: '/test-vault', payload } });
+    };
+    /** Says a move the stub already made (late word from the owner). */
+    (window as any).__tell = (from: string, to: string) => broadcast('path-changed', { change: { kind: 'moved', from, to } });
+    (window as any).__broadcastOther = (channel: string, payload: unknown) => {
+      for (const id of broadcastHandlers) callbacks.get(id)?.({ event: 'pv:broadcast', id: 0, payload: { from: 'main', channel, vaultPath: '/other-vault', payload } });
+    };
+    /** Moves a file of the mock vault, as another window's rename would, and says so when asked to. */
+    (window as any).__move = (from: string, to: string, tell: boolean) => {
+      const fs = (window as any).mockFs;
+      fs['/test-vault/' + to] = fs['/test-vault/' + from];
+      delete fs['/test-vault/' + from];
+      if (tell) broadcast('path-changed', { change: { kind: 'moved', from, to } });
+    };
+    /** Whether the stub owner says the moves it makes itself (the real one always does). */
+    (window as any).__tellOwnRenames = true;
+    (window as any).__holdSaves = false;
+    (window as any).__releaseSaves = [] as Array<() => void>;
+    /** Removes a file of the mock vault, as another window's deletion would, and says so. */
+    (window as any).__remove = (path: string) => {
+      delete (window as any).mockFs['/test-vault/' + path];
+      broadcast('path-changed', { change: { kind: 'removed', path } });
+    };
+    const answer = (kind: string, args: any): unknown => {
+      const fs = (window as any).mockFs;
+      const abs = (p: string) => (String(p).startsWith('/') ? String(p) : '/test-vault/' + String(p));
+      if (kind === 'write') {
+        fs[abs(args.path)] = String(args.content);
+        return null;
+      }
+      // The owner's chain refuses an editor save into a path that is gone (issue #110): never recreated.
+      if (kind === 'editor-write') {
+        if (fs[abs(args.path)] === undefined && args.baseText !== null) throw new Error('File not found: ' + args.path);
+        fs[abs(args.path)] = String(args.content);
+        return { stored: String(args.content), session: null };
+      }
+      if (kind === 'rename') {
+        (window as any).__move(args.from, args.to, (window as any).__tellOwnRenames);
+        return null;
+      }
+      if (kind === 'reveal-in-tree') return { where: 'owner' };
+      if (kind === 'open-content') return { where: 'caller' };
+      if (kind === 'focus-content') return false;
+      if (kind === 'workspace-status') return null;
+      if (kind === 'bookmarks-list' || kind === 'rename-bookmarks') return [];
+      return null;
+    };
+
+    // `unlisten` goes through the event plugin's own internals, not invoke.
+    (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+    (window as any).__TAURI_INTERNALS__ = {
+      plugins: { path: { sep: '/' } },
+      // `getCurrentWindow()` reads its label from here — the bus transport
+      // needs it before anything else in a client window.
+      metadata: { currentWindow: { label: 'aux-1' }, currentWebview: { label: 'aux-1', windowLabel: 'aux-1' } },
+      transformCallback: (cb: (e: unknown) => void) => {
+        nextId += 1;
+        callbacks.set(nextId, cb);
+        return nextId;
+      },
+      invoke: async (cmd: string, args: any, options: any) => {
+        const fs = (window as any).mockFs;
+
+        if (cmd === 'plugin:event|listen') {
+          listeners.set(String(args.event), Number(args.handler));
+          if (String(args.event) === 'pv:broadcast') broadcastHandlers.push(Number(args.handler));
+          return Number(args.handler);
+        }
+        if (cmd === 'plugin:event|unlisten') return null;
+        if (cmd === 'plugin:event|emit_to' || cmd === 'plugin:event|emit') {
+          if (String(args.event) === 'pv:rpc') {
+            const env = args.payload;
+            (window as any).__rpc.push({ kind: env.kind, args: env.args });
+            // An editor save can be held at the owner (`__holdSaves`): the move then lands while it is on its way.
+            const held = env.kind === 'editor-write' && (window as any).__holdSaves ? new Promise<void>((resolve) => { (window as any).__releaseSaves.push(resolve); }) : Promise.resolve();
+            void held.then(() => {
+              let reply: any;
+              try { reply = { id: env.id, ok: true, value: answer(env.kind, env.args) }; }
+              catch (e) { reply = { id: env.id, ok: false, error: e instanceof Error ? e.message : String(e) }; }
+              const id = listeners.get('pv:rpc-reply');
+              const cb = id ? callbacks.get(id) : undefined;
+              if (cb) setTimeout(() => cb({ event: 'pv:rpc-reply', id: 0, payload: reply }), 0);
+            });
+          }
+          return null;
+        }
+        if (String(cmd).startsWith('plugin:window|')) return null;
+
+        if (cmd === 'plugin:path|normalize') {
+          let p = args.path.replace(/\\/g, '/');
+          while (p.includes('//')) p = p.replace('//', '/');
+          return p;
+        }
+        if (cmd === 'plugin:path|join') return args.paths.join('/').replace(/\\/g, '/').replace(/\/+/g, '/');
+        if (cmd === 'plugin:path|resolve_directory') return '/appdata';
+
+        if (cmd === 'plugin:store|load') return 1;
+        if (cmd === 'plugin:app|version') return '9.9.9';
+        if (cmd === 'plugin:store|get') {
+          if (args.key === 'whatsNewSeenVersion') return ['9.9.9', true];
+          return [null, false];
+        }
+        if (cmd === 'plugin:store|set' || cmd === 'plugin:store|save') return null;
+
+        if (cmd === 'plugin:dialog|ask' || cmd === 'plugin:dialog|confirm') return true;
+        if (cmd === 'plugin:dialog|message') return String(args?.buttons) === 'OkCancel' ? 'Ok' : 'Yes';
+
+        if (cmd === 'plugin:sql|load') return args.db;
+        if (cmd === 'plugin:sql|execute') return [0, 0];
+        if (cmd === 'plugin:sql|select') {
+          const q = String(args.query);
+          if (q.includes('path, title, mode FROM files') || q.includes('FROM files WHERE mode')) {
+            return Object.keys(fs)
+              .filter((p) => !fs[p].isDir && p.startsWith('/test-vault/') && !p.startsWith('/test-vault/.plainva'))
+              .map((p) => {
+                const rel = p.replace('/test-vault/', '');
+                return { path: rel, title: rel.split('/').pop()!.replace(/\.md$/i, ''), mode: 'note' };
+              });
+          }
+          return [];
+        }
+        if (cmd === 'plugin:sql|select_one') return null;
+        if (cmd === "register_write_root") return "mock-root:" + String(args.path).replace(/\/$/, "");
+
+        if (cmd === 'plugin:fs|exists') {
+          const p = args.path.endsWith('/') ? args.path.slice(0, -1) : args.path;
+          return !!fs[p];
+        }
+        if (cmd === 'plugin:fs|stat') {
+          const p = args.path.endsWith('/') ? args.path.slice(0, -1) : args.path;
+          const file = fs[p];
+          if (!file) throw new Error('File not found');
+          return { isDir: !!file.isDir, isFile: !file.isDir, mtime: Date.now(), size: typeof file === 'string' ? file.length : 0 };
+        }
+        if (cmd === 'plugin:fs|read_dir') {
+          const p = args.path.endsWith('/') ? args.path.slice(0, -1) : args.path;
+          const entries: Record<string, { name: string; isDirectory: boolean; isFile: boolean; isSymlink: boolean }> = {};
+          for (const path of Object.keys(fs)) {
+            if (path !== p && path.startsWith(p + '/')) {
+              const name = path.substring(p.length + 1).split('/')[0];
+              if (!entries[name]) {
+                const isDir = !!fs[`${p}/${name}`]?.isDir;
+                entries[name] = { name, isDirectory: isDir, isFile: !isDir, isSymlink: false };
+              }
+            }
+          }
+          return Object.values(entries);
+        }
+        if (cmd === 'plugin:fs|read_text_file' || cmd === 'plugin:fs|read_file') {
+          const rawPath = options?.headers?.path ? decodeURIComponent(options.headers.path) : (args?.path || '');
+          const p = rawPath.endsWith('/') ? rawPath.slice(0, -1) : rawPath;
+          const content = fs[p];
+          if (content === undefined || content.isDir) throw new Error('File not found');
+          return Array.from(new TextEncoder().encode(content));
+        }
+        // A client window never writes locally — every save goes over the bus
+        // to the stub owner above. Should one slip through, it fails loudly.
+        if (cmd === 'plugin:fs|write_text_file' || cmd === 'plugin:fs|write_file' || cmd === 'write_file_atomic') {
+          throw new Error('a client window wrote locally: ' + cmd);
+        }
+        if (cmd === 'plugin:fs|watch') return 1;
+        if (cmd === 'plugin:fs|unwatch') return null;
+
+        return null;
+      },
+    };
+  });
+});
+
+const AUX_URL = '/?win=aux&vault=%2Ftest-vault&content=Doc.md&label=aux-1';
+
+async function openAuxNote(page: Page) {
+  await page.goto(AUX_URL);
+  await expect(page.getByTestId('aux-titlebar')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('.cm-content').first()).toContainText('aktuelle Fassung', { timeout: 15000 });
+}
+
+const rpc = (page: Page) => page.evaluate(() => (window as any).__rpc as Array<{ kind: string; args: any }>);
+const file = (page: Page, path: string) => page.evaluate((p) => (window as any).mockFs['/test-vault/' + p] as string | undefined, path);
+const movedOutside = /Moved outside Plainva|Außerhalb von Plainva verschoben/;
+
+test('a rename in another window takes this window\'s tab along, with the text typed here', async ({ page }) => {
+  await openAuxNote(page);
+  await page.locator('.cm-content').first().click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' getippt');
+  // Another window renames the note before this one saved: the owner says so.
+  await page.evaluate(() => (window as any).__move('Doc.md', 'Doc 2027.md', true));
+
+  await expect(page.getByTestId('aux-titlebar')).toContainText('Doc 2027', { timeout: 10000 });
+  await expect.poll(() => file(page, 'Doc 2027.md'), { timeout: 10000 }).toContain('getippt');
+  // Never a save at the old place, never a second note there.
+  expect(await file(page, 'Doc.md')).toBeUndefined();
+  expect((await rpc(page)).filter((r) => r.kind === 'editor-write' && r.args.path === 'Doc.md' && String(r.args.content).includes('getippt'))).toEqual([]);
+  await expect(page.locator('.cm-content').first()).toContainText('getippt');
+  await expect(page.getByText(movedOutside)).toHaveCount(0);
+});
+
+test('a clean tab follows a rename in another window', async ({ page }) => {
+  await openAuxNote(page);
+  await page.evaluate(() => (window as any).__move('Doc.md', 'Doc 2027.md', true));
+  await expect(page.getByTestId('aux-titlebar')).toContainText('Doc 2027', { timeout: 10000 });
+  await expect(page.locator('.cm-content').first()).toContainText('aktuelle Fassung');
+  await expect(page.getByText(movedOutside)).toHaveCount(0);
+});
+
+test('the window\'s own rename retargets its tab, and is no move outside Plainva', async ({ page }) => {
+  await openAuxNote(page);
+  // The tab follows from the rename itself here, not from the owner's word.
+  await page.evaluate(() => { (window as any).__tellOwnRenames = false; });
+  await page.getByTestId('editor-menu-btn').click();
+  await page.getByTestId('editor-menu-rename').click();
+  const field = page.locator('.pv-modal input').first();
+  await field.fill('Doc renamed');
+  await field.press('Enter');
+
+  await expect.poll(async () => (await rpc(page)).filter((r) => r.kind === 'rename').map((r) => r.args.to), { timeout: 10000 }).toEqual(['Doc renamed.md']);
+  await expect(page.getByTestId('aux-titlebar')).toContainText('Doc renamed', { timeout: 10000 });
+  await page.waitForTimeout(1500);
+  await expect(page.getByText(movedOutside)).toHaveCount(0);
+});
+
+/** Types at the end of the note. */
+async function typeAtEnd(page: Page, text: string) {
+  await page.locator('.cm-content').first().click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(text);
+}
+const savesTo = async (page: Page, path: string, part: string) =>
+  (await rpc(page)).filter((r) => r.kind === 'editor-write' && r.args.path === path && String(r.args.content).includes(part)).length;
+
+test('the move lands while this window\'s save is on its way: the text is under the new name once, never under the old', async ({ page }) => {
+  await openAuxNote(page);
+  await page.evaluate(() => { (window as any).__holdSaves = true; });
+  await typeAtEnd(page, ' unterwegs');
+  // The autosave goes out and waits at the owner.
+  await expect.poll(() => savesTo(page, 'Doc.md', 'unterwegs'), { timeout: 10000 }).toBe(1);
+  // The owner's lock lets the save land first, then the rename moves the file with it.
+  await page.evaluate(() => {
+    (window as any).__holdSaves = false;
+    for (const release of (window as any).__releaseSaves.splice(0)) release();
+  });
+  await expect.poll(() => file(page, 'Doc.md'), { timeout: 10000 }).toContain('unterwegs');
+  await page.evaluate(() => (window as any).__move('Doc.md', 'Doc 2027.md', true));
+
+  await expect(page.getByTestId('aux-titlebar')).toContainText('Doc 2027', { timeout: 10000 });
+  expect(await file(page, 'Doc.md')).toBeUndefined();
+  expect((await file(page, 'Doc 2027.md'))?.split('unterwegs').length).toBe(2);
+  await expect(page.getByText(movedOutside)).toHaveCount(0);
+});
+
+test('a save refused after the move does not lose the text: it lands under the new name once the move is heard', async ({ page }) => {
+  await openAuxNote(page);
+  await typeAtEnd(page, ' danach');
+  // The move lands, unheard for now: the autosave goes to the old place and is refused.
+  await page.evaluate(() => (window as any).__move('Doc.md', 'Doc 2027.md', false));
+  await expect.poll(() => savesTo(page, 'Doc.md', 'danach'), { timeout: 10000 }).toBeGreaterThan(0);
+  expect(await file(page, 'Doc.md')).toBeUndefined();
+  // Now the owner's word arrives.
+  await page.evaluate(() => (window as any).__tell('Doc.md', 'Doc 2027.md'));
+  await expect(page.getByTestId('aux-titlebar')).toContainText('Doc 2027', { timeout: 10000 });
+  await expect.poll(() => file(page, 'Doc 2027.md'), { timeout: 10000 }).toContain('danach');
+  expect(await file(page, 'Doc.md')).toBeUndefined();
+  expect((await file(page, 'Doc 2027.md'))?.split('danach').length).toBe(2);
+});
+
+test('two renames in a row, and back again, carry the text to where the note is in the end', async ({ page }) => {
+  await openAuxNote(page);
+  await typeAtEnd(page, ' zweimal');
+  await page.evaluate(() => {
+    (window as any).__move('Doc.md', 'B.md', true);
+    (window as any).__move('B.md', 'C.md', true);
+  });
+  await expect(page.getByTestId('aux-titlebar')).toContainText('C', { timeout: 10000 });
+  await expect.poll(() => file(page, 'C.md'), { timeout: 10000 }).toContain('zweimal');
+  for (const gone of ['Doc.md', 'B.md']) expect(await file(page, gone)).toBeUndefined();
+
+  await typeAtEnd(page, ' zurueck');
+  await page.evaluate(() => {
+    (window as any).__move('C.md', 'Doc.md', true);
+  });
+  await expect(page.getByTestId('aux-titlebar')).toContainText('Doc', { timeout: 10000 });
+  await expect.poll(() => file(page, 'Doc.md'), { timeout: 10000 }).toContain('zurueck');
+  for (const gone of ['B.md', 'C.md']) expect(await file(page, gone)).toBeUndefined();
+  expect((await file(page, 'Doc.md'))?.split('zweimal').length).toBe(2);
+  // The journal entry under each old name is settled, not left behind to be offered again.
+  const clears = (await rpc(page)).filter((r) => r.kind === 'draft-clear').map((r) => r.args.notePath);
+  expect(clears).toEqual(expect.arrayContaining(['Doc.md', 'C.md']));
+});
+
+test('a note deleted in another window keeps the text typed here and says the file is gone, recreating nothing', async ({ page }) => {
+  await openAuxNote(page);
+  await typeAtEnd(page, ' behalten');
+  await page.evaluate(() => (window as any).__remove('Doc.md'));
+  await expect(page.getByTestId('editor-vanished')).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('.cm-content').first()).toContainText('behalten');
+  await page.waitForTimeout(2500);
+  expect(await file(page, 'Doc.md')).toBeUndefined();
+});
+
+test('another vault\'s move is nothing to this window', async ({ page }) => {
+  await openAuxNote(page);
+  // The same name moves in another vault; this vault's file stays.
+  await page.evaluate(() => (window as any).__broadcastOther('path-changed', { change: { kind: 'moved', from: 'Doc.md', to: 'Elsewhere.md' } }));
+  await page.waitForTimeout(1500);
+  await expect(page.getByTestId('aux-titlebar')).toContainText('Doc');
+  await expect(page.getByTestId('aux-titlebar')).not.toContainText('Elsewhere');
+});

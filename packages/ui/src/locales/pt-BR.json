@@ -8130,7 +8130,15 @@
     "transferBlockedByDraft": "A aba não foi transferida: esta janela teria de trocar de vault, e há uma mensagem aberta com dados não salvos.",
     "transferUnknown": "A janela principal ainda não confirmou. Seu rascunho continua aqui; verifique o status novamente.",
     "transferPending": "Transferindo a aba. Ela fica aberta aqui até a janela principal confirmar o recebimento.",
-    "transferCheck": "Verificar o status"
+    "transferCheck": "Verificar o status",
+    "transferReason": {
+      "gone": "O arquivo “{{name}}” não está mais onde esta aba o mostra: foi movido ou excluído.",
+      "notOpenedInTime": "A janela principal não abriu a aba a tempo.",
+      "otherChanges": "Na janela principal, esta nota tem outras alterações não salvas.",
+      "mainUnavailable": "A janela principal não está pronta.",
+      "source": "Esta janela não conseguiu entregar a aba.",
+      "other": "Motivo: {{error}}"
+    }
   },
   "commentNotify": {
     "actionOpen": "Abrir",

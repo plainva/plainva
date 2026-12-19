@@ -8130,7 +8130,15 @@
     "transferBlockedByDraft": "L’onglet n’a pas été transféré : cette fenêtre devrait changer de vault, et un message contenant une saisie non enregistrée y est ouvert.",
     "transferUnknown": "La fenêtre principale n’a pas encore confirmé. Votre brouillon reste ici ; vérifiez à nouveau l’état.",
     "transferPending": "Transfert de l’onglet. Il reste ouvert ici jusqu’à la confirmation de la fenêtre principale.",
-    "transferCheck": "Vérifier à nouveau"
+    "transferCheck": "Vérifier à nouveau",
+    "transferReason": {
+      "gone": "Le fichier « {{name}} » n’est plus là où cet onglet l’affiche : il a été déplacé ou supprimé.",
+      "notOpenedInTime": "La fenêtre principale n’a pas ouvert l’onglet à temps.",
+      "otherChanges": "Dans la fenêtre principale, cette note a d’autres modifications non enregistrées.",
+      "mainUnavailable": "La fenêtre principale n’est pas prête.",
+      "source": "Cette fenêtre n’a pas pu transmettre l’onglet.",
+      "other": "Raison : {{error}}"
+    }
   },
   "commentNotify": {
     "actionOpen": "Ouvrir",

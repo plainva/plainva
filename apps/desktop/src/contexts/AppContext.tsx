@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, ReactNode } from "react";
+import { TabTransferError } from "../services/tabTransferError";
 import { open } from "@tauri-apps/plugin-dialog";
 import i18n from "@plainva/ui/i18n";
 import { toast } from "@plainva/ui";
@@ -370,12 +371,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         .catch(() => {
           /* browser/test: no OS window to bring forward */
         });
-      throw new Error("The main window holds unsaved work");
+      throw new TabTransferError("main-holds-draft", "The main window holds unsaved work");
     }
     // Refused for another reason (an overlapping vault, said in a notice of its
     // own): the hand-over fails now instead of waiting for a vault that will
     // not come.
-    if (!(await openVault(path))) throw new Error("The main window did not open the vault");
+    if (!(await openVault(path))) throw new TabTransferError("main-unavailable", "The main window did not open the vault");
   }, [openVault]);
 
   useEffect(() => {

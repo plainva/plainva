@@ -109,6 +109,12 @@ export interface BroadcastMap {
    * own: a client says it there (`sayLineEndsConverted`).
    */
   "line-ends-converted": { path: string; eol: "\n" | "\r\n" };
+  /**
+   * A move, rename or removal landed through the owner's chain, whoever asked
+   * for it (issue #209): a client's tabs and editors on the old path follow
+   * (`tellPathChange`), as the owner's do.
+   */
+  "path-changed": { change: import("./fileMoved").PathChange };
   /** A setting the other windows must re-apply (theme, density, font, zoom). */
   "settings-changed": { domain: string };
   /**
@@ -507,6 +513,7 @@ export const BROADCAST_SCOPE: Record<BroadcastChannel, "vault" | "app"> = {
   "sync-status": "vault",
   "pim-changed": "vault",
   "line-ends-converted": "vault",
+  "path-changed": "vault",
   // App- or window-scoped: appearance is one setting for the process, and the
   // three window channels address a window by label, not a vault by path.
   "settings-changed": "app",

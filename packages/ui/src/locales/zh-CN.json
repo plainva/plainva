@@ -7792,7 +7792,15 @@
     "transferBlockedByDraft": "标签页未转移：此窗口需要切换仓库，而这里有一封含未保存内容的邮件正在撰写。",
     "transferUnknown": "主窗口尚未确认。草稿仍保留在此处，请再次检查状态。",
     "transferPending": "正在转移标签页。主窗口确认接收之前，它将在此处保持打开。",
-    "transferCheck": "再次检查状态"
+    "transferCheck": "再次检查状态",
+    "transferReason": {
+      "gone": "文件“{{name}}”已不在此标签页所示的位置：它已被移动或删除。",
+      "notOpenedInTime": "主窗口未能及时打开该标签页。",
+      "otherChanges": "在主窗口中，此笔记有其他未保存的更改。",
+      "mainUnavailable": "主窗口尚未就绪。",
+      "source": "此窗口无法移交该标签页。",
+      "other": "原因：{{error}}"
+    }
   },
   "commentNotify": {
     "actionOpen": "打开",

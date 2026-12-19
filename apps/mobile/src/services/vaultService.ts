@@ -1553,6 +1553,7 @@ async function boot(entry: VaultEntry, signal?: AbortSignal): Promise<MobileVaul
     // diagnostics, like on the desktop — the workspace's queue the same (D2).
     const chain = buildVaultChain(mobileChainPorts({
       storage: adapter,
+      vaultId: entry.id,
       versions: versionsOptions,
       deviceId: await mobileSyncDeviceId(),
       index: { db, queue },
@@ -1732,6 +1733,7 @@ async function boot(entry: VaultEntry, signal?: AbortSignal): Promise<MobileVaul
     const settings = getMobileSettings();
     const chain = buildVaultChain(mobileChainPorts({
       storage: adapter,
+      vaultId: entry.id,
       versions: { policy: { ...DEFAULT_BACKUP_RETENTION,
         minSnapshotIntervalSeconds: settings.backupIntervalSeconds, maxBackupsPerFile: settings.backupMaxPerFile, maxAgeDays: settings.backupMaxAgeDays },
       onBackupError: reportSnapshotFailure },

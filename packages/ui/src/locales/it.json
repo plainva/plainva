@@ -8130,7 +8130,15 @@
     "transferBlockedByDraft": "La scheda non è stata trasferita: questa finestra dovrebbe cambiare vault, e qui è aperto un messaggio con dati non salvati.",
     "transferUnknown": "La finestra principale non ha ancora confermato. La bozza rimane qui; verifica nuovamente lo stato.",
     "transferPending": "Trasferimento della scheda. Rimane aperta qui fino alla conferma della finestra principale.",
-    "transferCheck": "Verifica lo stato"
+    "transferCheck": "Verifica lo stato",
+    "transferReason": {
+      "gone": "Il file «{{name}}» non si trova più dove lo mostra questa scheda: è stato spostato o eliminato.",
+      "notOpenedInTime": "La finestra principale non ha aperto la scheda in tempo.",
+      "otherChanges": "Nella finestra principale questa nota ha altre modifiche non salvate.",
+      "mainUnavailable": "La finestra principale non è pronta.",
+      "source": "Questa finestra non è riuscita a consegnare la scheda.",
+      "other": "Motivo: {{error}}"
+    }
   },
   "commentNotify": {
     "actionOpen": "Apri",

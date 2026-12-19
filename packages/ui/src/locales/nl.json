@@ -7961,7 +7961,15 @@
     "transferBlockedByDraft": "Het tabblad is niet overgedragen: dit venster zou daarvoor van vault moeten wisselen, en hier staat een bericht met niet-opgeslagen invoer open.",
     "transferUnknown": "Het hoofdvenster heeft nog niet bevestigd. Je concept blijft hier; controleer de status opnieuw.",
     "transferPending": "Het tabblad wordt overgedragen. Het blijft hier open totdat het hoofdvenster de ontvangst bevestigt.",
-    "transferCheck": "Status opnieuw controleren"
+    "transferCheck": "Status opnieuw controleren",
+    "transferReason": {
+      "gone": "Het bestand ‘{{name}}’ staat niet meer waar dit tabblad het toont: het is verplaatst of verwijderd.",
+      "notOpenedInTime": "Het hoofdvenster heeft het tabblad niet op tijd geopend.",
+      "otherChanges": "In het hoofdvenster heeft deze notitie andere niet-opgeslagen wijzigingen.",
+      "mainUnavailable": "Het hoofdvenster is niet gereed.",
+      "source": "Dit venster kon het tabblad niet overdragen.",
+      "other": "Reden: {{error}}"
+    }
   },
   "commentNotify": {
     "actionOpen": "Openen",

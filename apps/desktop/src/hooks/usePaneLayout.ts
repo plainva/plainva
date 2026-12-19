@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isCarrying } from "../services/fileMoved";
 import type { SplitDirection } from "../components/SplitButton";
 import { isVirtualPath } from "../components/graph/virtualPaths";
 import { opensExternally } from "@plainva/ui";
@@ -215,20 +216,27 @@ export function togglePinInPane(pane: Pane, index: number): Pane {
   return { tabs, activeIndex: activeIndex >= 0 ? activeIndex : Math.min(pane.activeIndex, tabs.length - 1) };
 }
 
-export function closeByPrefixInPane(pane: Pane, prefix: string): Pane {
+/** `keep`: a tab on one of these paths stays — its editor holds unsaved text and answers for it (issue #209). */
+export function closeByPrefixInPane(pane: Pane, prefix: string, keep?: (path: string) => boolean): Pane {
   // Deliberately ignores `pinned`: the file is gone from disk, so keeping a tab
   // on it would leave a dead tab behind.
   return keepTabsInPane(pane, (tb) => {
     const p = tb.history[tb.historyIndex];
-    return p !== prefix && !p.startsWith(prefix + "/");
+    return (p !== prefix && !p.startsWith(prefix + "/")) || keep?.(p) === true;
   });
 }
 
-export function renamePrefixInPane(pane: Pane, oldPrefix: string, newPrefix: string): Pane {
+/**
+ * `skip`: paths left as they are — an editor carrying its unsaved text away
+ * from one retargets its tab itself once the text has landed (issue #209);
+ * renamed under it, it would unmount mid-write.
+ */
+export function renamePrefixInPane(pane: Pane, oldPrefix: string, newPrefix: string, skip?: (path: string) => boolean): Pane {
   let changed = false;
   const tabs = pane.tabs.map((tb) => {
     let hc = false;
     const history = tb.history.map((p) => {
+      if (skip?.(p)) return p;
       if (p === oldPrefix) { hc = true; return newPrefix; }
       if (p.startsWith(oldPrefix + "/")) { hc = true; return newPrefix + p.substring(oldPrefix.length); }
       return p;
@@ -638,12 +646,15 @@ export function usePaneLayout({ vaultPath, validatePath, onOpenPath, onRequestPi
   }, []);
 
   // Delete/rename affect every pane (the file may be open in more than one).
-  const closeTabsByPrefix = useCallback((prefix: string) => {
-    setLayout((prev) => normalizeLayout({ ...prev, panes: prev.panes.map((p) => closeByPrefixInPane(p, prefix)) }));
+  const closeTabsByPrefix = useCallback((prefix: string, keep?: (path: string) => boolean) => {
+    setLayout((prev) => normalizeLayout({ ...prev, panes: prev.panes.map((p) => closeByPrefixInPane(p, prefix, keep)) }));
   }, []);
 
-  const renameTabPrefix = useCallback((oldPrefix: string, newPrefix: string) => {
-    setLayout((prev) => ({ ...prev, panes: prev.panes.map((p) => renamePrefixInPane(p, oldPrefix, newPrefix)) }));
+  // Never under an editor that is carrying its text away from its tab's path,
+  // whoever asks — that editor retargets the tab itself (`holdWhileCarrying`).
+  const renameTabPrefix = useCallback((oldPrefix: string, newPrefix: string, skip?: (path: string) => boolean) => {
+    const leave = (path: string) => isCarrying(path) || skip?.(path) === true;
+    setLayout((prev) => ({ ...prev, panes: prev.panes.map((p) => renamePrefixInPane(p, oldPrefix, newPrefix, leave)) }));
   }, []);
 
   const focusPane = useCallback((paneIndex: number) => {

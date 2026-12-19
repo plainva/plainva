@@ -1,4 +1,5 @@
 import { useWindowBookmarks } from "./hooks/useWindowBookmarks";
+import { usePathChangeFollow } from "./hooks/usePathChangeFollow";
 import { useTabTransferSource } from "./hooks/useTabTransfer";
 import { COMPARISON_PREFIX } from "./services/comparisonWindow";
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
@@ -100,7 +101,7 @@ export function AuxApp() {
 
   const {
     layout, splitRatio, activePath, isSplit, activeSplitDirection,
-    openTab, openInFocusedPane, openInOtherPane, selectTab, closeTab, closeTabsBulk, closeTabsByPrefix, toggleTabPinned, focusPane,
+    openTab, openInFocusedPane, openInOtherPane, selectTab, closeTab, closeTabsBulk, closeTabsByPrefix, renameTabPrefix, toggleTabPinned, focusPane,
     splitEditorWithTab, moveTabTo, setSplitRatio,
   } = usePaneLayout({
     vaultPath,
@@ -109,6 +110,8 @@ export function AuxApp() {
     // untouched, so an existing layout survives the update.
     layoutScope: label,
   });
+  // A move, rename or removal anywhere in the vault reaches this window's tabs (issue #209).
+  usePathChangeFollow(vaultPath, renameTabPrefix, closeTabsByPrefix);
   const tabTransfer = useTabTransferSource(vaultPath, label, layout, selectTab, closeTab);
 
   // What the shared components ask the shell for (finding 2026-09-07): the
@@ -498,6 +501,7 @@ export function AuxApp() {
                       isActivePane={isActivePane}
                       onOpenPath={(p, then, onKeep) => openPath(i, p, then, onKeep)}
                       onOpenInSplit={(p) => openInOtherPane(i, p)}
+                      onRenamed={renameTabPrefix}
                       onToggleBookmark={toggleBookmark}
                       isBookmarked={bookmarks.some((b) => b.type === "file" && b.path === path)}
                       activeSplitDirection={activeSplitDirection}

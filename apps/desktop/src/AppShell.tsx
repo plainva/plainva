@@ -1,4 +1,5 @@
 import { useWindowBookmarks } from "./hooks/useWindowBookmarks";
+import { usePathChangeFollow } from "./hooks/usePathChangeFollow";
 import { useTabTransferSource, useTabTransferTarget } from "./hooks/useTabTransfer";
 import { useReturnedCaptures } from "./hooks/useReturnedCaptures";
 import { COMPARISON_PREFIX } from "./services/comparisonWindow";
@@ -421,6 +422,9 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
     window.addEventListener(PATH_RENAMED_EVENT, onRenamed);
     return () => window.removeEventListener(PATH_RENAMED_EVENT, onRenamed);
   }, [vaultPath, renameTabPrefix]);
+  // A move, rename or removal anywhere in the vault, asked for in this window
+  // or another, reaches this window's tabs (issue #209).
+  usePathChangeFollow(vaultPath, renameTabPrefix, closeTabsByPrefix);
   useTabTransferTarget(vaultPath, vaultAdapter, layoutReady, !windowLabel, adoptTransferredTab);
   const tabTransfer = useTabTransferSource(vaultPath, windowLabel ?? null, layout, selectTab, closeTab);
 

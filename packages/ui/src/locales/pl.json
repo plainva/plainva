@@ -8299,7 +8299,15 @@
     "transferBlockedByDraft": "Karta nie została przeniesiona: to okno musiałoby przełączyć vault, a jest tu otwarta wiadomość z niezapisanymi danymi.",
     "transferUnknown": "Główne okno jeszcze nie potwierdziło odbioru. Szkic pozostaje tutaj; sprawdź stan ponownie.",
     "transferPending": "Przenoszenie karty. Pozostanie otwarta tutaj, aż główne okno potwierdzi odbiór.",
-    "transferCheck": "Sprawdź stan ponownie"
+    "transferCheck": "Sprawdź stan ponownie",
+    "transferReason": {
+      "gone": "Plik „{{name}}” nie znajduje się już tam, gdzie pokazuje go ta karta: został przeniesiony lub usunięty.",
+      "notOpenedInTime": "Główne okno nie otworzyło karty na czas.",
+      "otherChanges": "W głównym oknie ta notatka ma inne niezapisane zmiany.",
+      "mainUnavailable": "Główne okno nie jest gotowe.",
+      "source": "To okno nie mogło przekazać karty.",
+      "other": "Przyczyna: {{error}}"
+    }
   },
   "commentNotify": {
     "actionOpen": "Otwórz",

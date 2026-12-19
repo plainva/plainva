@@ -8130,7 +8130,15 @@
     "transferBlockedByDraft": "La pestaña no se ha transferido: esta ventana tendría que cambiar de vault y hay un mensaje abierto con datos sin guardar.",
     "transferUnknown": "La ventana principal aún no ha confirmado. El borrador permanece aquí; comprueba el estado de nuevo.",
     "transferPending": "Transfiriendo la pestaña. Permanecerá abierta aquí hasta que la ventana principal confirme la recepción.",
-    "transferCheck": "Comprobar el estado"
+    "transferCheck": "Comprobar el estado",
+    "transferReason": {
+      "gone": "El archivo «{{name}}» ya no está donde lo muestra esta pestaña: se movió o se eliminó.",
+      "notOpenedInTime": "La ventana principal no abrió la pestaña a tiempo.",
+      "otherChanges": "En la ventana principal, esta nota tiene otros cambios sin guardar.",
+      "mainUnavailable": "La ventana principal no está lista.",
+      "source": "Esta ventana no pudo entregar la pestaña.",
+      "other": "Motivo: {{error}}"
+    }
   },
   "commentNotify": {
     "actionOpen": "Abrir",

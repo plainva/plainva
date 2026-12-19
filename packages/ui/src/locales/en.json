@@ -7961,7 +7961,15 @@
     "transferBlockedByDraft": "The tab was not transferred: this window would have to switch vaults, and a message with unsaved input is open here.",
     "transferUnknown": "The main window has not confirmed yet. Your draft stays here; check the status again.",
     "transferPending": "Transferring the tab. It stays open here until the main window confirms receipt.",
-    "transferCheck": "Check status again"
+    "transferCheck": "Check status again",
+    "transferReason": {
+      "gone": "The file “{{name}}” is no longer where this tab shows it: it was moved or deleted.",
+      "notOpenedInTime": "The main window did not open the tab in time.",
+      "otherChanges": "In the main window, this note has other unsaved changes.",
+      "mainUnavailable": "The main window is not ready.",
+      "source": "This window could not hand the tab over.",
+      "other": "Reason: {{error}}"
+    }
   },
   "commentNotify": {
     "actionOpen": "Open",

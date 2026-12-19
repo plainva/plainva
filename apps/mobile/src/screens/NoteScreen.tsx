@@ -74,7 +74,7 @@ import { EditorHost } from "../EditorHost";
 import { AppBar } from "../components/AppBar";
 import { aiEnabled, focusAiNote, openAiSheet, useMobileAiEnabled } from "../services/ai/mobileAiPorts";
 import { useMobileAiSession } from "../services/ai/mobileAiLoader";
-import { FILE_MOVED_EVENT, type FileMovedDetail } from "../services/fileMoved";
+import { FILE_MOVED_EVENT, movedPathOf, type FileMovedDetail } from "../services/fileMoved";
 import { NOTE_HISTORY_EVENT, takeNoteHistoryRequest } from "../services/noteHistoryRequest";
 import { loadPart } from "@plainva/ui/partLoad";
 
@@ -773,14 +773,23 @@ export function NoteScreen({
   // The sync moved the open note here (fileMoved.ts): the screen switches to
   // the new name directly, its unsaved text with it - never a save at the old
   // place, never the lookup for a file moved outside the app.
+  // Any move or rename that landed in the app comes this way, a folder's too
+  // (issue 209); the sync's own move is told twice (its engine and the
+  // chain), and the second finds this screen already on its way.
+  const followingRef = useRef<string | null>(null);
+  useEffect(() => { followingRef.current = null; }, [path]);
   const followSyncMove = useStableHandler((event: Event) => {
     const moved = (event as CustomEvent<FileMovedDetail>).detail;
-    if (!moved || moved.from !== path || moved.vaultId !== vault.vaultId) return;
+    if (!moved || moved.vaultId !== vault.vaultId) return;
+    const to = movedPathOf(path, moved.from, moved.to);
+    if (to === null || followingRef.current === path) return;
+    followingRef.current = path;
     if (vanishTimerRef.current !== null) { window.clearTimeout(vanishTimerRef.current); vanishTimerRef.current = null; }
     const text = liveText();
     const unsaved = noteSaver.hasPending(path, vault) || (text !== null && doc !== null && text !== (getLastPersistedText(vault, path) ?? doc));
-    if (unsaved) void carryAndFollow(moved.to, false, false);
-    else followMoved(moved.to, false);
+    const from = path;
+    if (unsaved) void carryAndFollow(to, false, false).finally(() => { if (followingRef.current === from) followingRef.current = null; });
+    else followMoved(to, false);
   });
   useEffect(() => {
     window.addEventListener(FILE_MOVED_EVENT, followSyncMove);

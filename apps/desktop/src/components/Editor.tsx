@@ -17,6 +17,7 @@ import { Button, buildMarkdownTable, deleteColumn, deleteRow, ICON, insertColumn
   type AnchorFrameHint, type AnchorHighlight, reconcileParkedSuggestion, parkedSuggestionBlocks, suggestionBase } from "@plainva/ui";
 import { MarkdownReader } from "./MarkdownReader";
 import { registerTabDocument, type TransferredDocument } from "../services/tabTransfer";
+import { TabTransferError } from "../services/tabTransferError";
 import { parkEditorSuggestion, clearEditorSuggestion } from "../services/editorSuggestionPark";
 import { AreaBoundary, askDiscard, ReadAsTextNotice, readSourceSelection, type ReadAsTextState } from "@plainva/ui";
 import { DocumentHeaderRead } from "./DocumentHeaderRead";
@@ -63,7 +64,7 @@ import { MenuSurface, MenuItem, MenuSeparator, MenuLabel } from "@plainva/ui";
 import { isOwnerWindow } from "../services/windowContext";
 import { applyIndexChanges, duplicateFile, promptRenameFile } from "../services/fileActions";
 import { retargetDesktopBookmarks } from "../services/bookmarks";
-import { FILE_MOVED_EVENT, type FileMovedDetail } from "../services/fileMoved";
+import { FILE_MOVED_EVENT, PATH_CHANGE_EDITORS_EVENT, currentPathOf, holdWhileCarrying, isCarrying, pathAfter, type FileMovedDetail, type PathChangeDetail } from "../services/fileMoved";
 import { sendTaskToProviderList } from "../services/pim/taskToProvider";
 import { getTemplateFolder } from "../services/newItemFlow";
 import { getConfiguredNoteType } from "../services/newNote";
@@ -2400,32 +2401,57 @@ export const Editor: React.FC<{
     const base = persisted === null ? null : shape ? applyTextShape(persisted, shape) : persisted;
     // Held still while it travels: a keystroke now would land at the old place.
     sessionRef.current?.setEditable(false);
+    // And the tab with it: retargeted now, by the rename that moved the file or
+    // by the window hearing of it, it would unmount this editor mid-write (issue #209).
+    const release = holdWhileCarrying(from);
+    // Where the note is when the text lands: renamed again while it travels
+    // (A to B to C, issue #209), the write to B fails, and the text goes on to
+    // where the moves this window heard put it. Only a place no later move
+    // explains fails the carry; the text then stays here, unsaved.
+    let dest = vaultPath ? currentPathOf(vaultPath, to) : to;
     try {
-      await withPendingWrite(vaultPath ?? "", to, async () => {
-        if (vaultAdapter.writeEditorText) {
-          await vaultAdapter.writeEditorText(to, text, base);
-        } else {
-          const disk = await vaultAdapter.readTextFile(to);
-          if (base !== null && disk !== base && disk !== text) throw new Error("The file changed at its new place");
-          await vaultAdapter.writeTextFile(to, text);
+      for (let tries = 0; ; tries++) {
+        try {
+          const target = dest;
+          await withPendingWrite(vaultPath ?? "", target, async () => {
+            if (vaultAdapter.writeEditorText) {
+              await vaultAdapter.writeEditorText(target, text, base);
+            } else {
+              const disk = await vaultAdapter.readTextFile(target);
+              if (base !== null && disk !== base && disk !== text) throw new Error("The file changed at its new place");
+              await vaultAdapter.writeTextFile(target, text);
+            }
+          });
+          break;
+        } catch (error) {
+          const later = vaultPath ? currentPathOf(vaultPath, to) : to;
+          if (later === dest || tries >= 8) throw error;
+          dest = later;
         }
-      });
-      if (indexer) await applyIndexChanges(indexer, { added: [to] }).catch(() => {});
+      }
+      if (indexer) await applyIndexChanges(indexer, { added: [dest] }).catch(() => {});
     } catch (e) {
       console.error("[Editor] carrying the unsaved text to the moved file failed", e);
+      release();
       toast.error(t("editor.saveFailed"));
       sessionRef.current?.setEditable(!workspaceReadOnly && !saveState.transferFrozen);
       return;
     }
-    if (picked) await adoptMove(from, to);
+    release();
+    if (picked) await adoptMove(from, dest);
     // The old place holds nothing any more; its journal entry is settled.
     saveState.update({ dirty: false });
     dirtyStore.set(from, false, saveState.id);
     if (vaultPath) {
-      void loadPart(() => import("../services/draftJournal")).then(({ clearDraft }) => clearDraft(vaultPath, from, saveState.revision, saveState.id)).catch(() => {});
+      // Under the new place too: a move in Plainva took this editor's older
+      // snapshots there (`relocateDrafts`), and the text they hold has landed.
+      void loadPart(() => import("../services/draftJournal")).then(async ({ clearDraft }) => {
+        await clearDraft(vaultPath, from, saveState.revision, saveState.id);
+        for (const place of new Set([to, dest])) await clearDraft(vaultPath, place, saveState.revision, saveState.id);
+      }).catch(() => {});
     }
     setVanished(null);
-    followMovedFile(from, to, movedOutside);
+    followMovedFile(from, dest, movedOutside);
   });
   // The sync moved the open file here (fileMoved.ts): the editor switches to
   // the new name directly, its unsaved text with it - never a save at the old
@@ -2434,6 +2460,8 @@ export const Editor: React.FC<{
     const onMoved = (event: Event) => {
       const moved = (event as CustomEvent<FileMovedDetail>).detail;
       if (!moved || moved.from !== activePathRef.current || (vaultPath && moved.vaultPath !== vaultPath)) return;
+      // The chain told the same move already, and this editor is on its way.
+      if (isCarrying(moved.from)) return;
       if (vanishTimerRef.current !== null) { window.clearTimeout(vanishTimerRef.current); vanishTimerRef.current = null; }
       if (saveState.dirty) void carryAndFollow(moved.from, moved.to, false, false);
       else followMovedFile(moved.from, moved.to, false);
@@ -2441,6 +2469,40 @@ export const Editor: React.FC<{
     window.addEventListener(FILE_MOVED_EVENT, onMoved);
     return () => window.removeEventListener(FILE_MOVED_EVENT, onMoved);
   }, [vaultPath, saveState, carryAndFollow, followMovedFile]);
+  // A move, rename or removal landed in the vault, asked for in this window or
+  // another (issue #209). A clean editor is left to its tab strip, which
+  // retargets or closes the tab; one with unsaved text claims its path: on a
+  // move it carries the text to the new place and follows, never a save at the
+  // old place and never the note "moved outside Plainva"; on a removal it
+  // keeps the text, and the vanish check says the file is gone. A surface
+  // without a tab of its own (the peek) follows by itself.
+  useEffect(() => {
+    const onPathChange = (event: Event) => {
+      const detail = (event as CustomEvent<PathChangeDetail>).detail;
+      const path = activePathRef.current;
+      if (!detail || !path || (vaultPath && detail.vaultPath !== vaultPath)) return;
+      const next = pathAfter(path, detail.change);
+      if (next === undefined) return;
+      if (isCarrying(path)) { detail.claimed.add(path); return; }
+      if (next === null) {
+        // Removed with unsaved text: the tab stays, the text with it, and the
+        // vanish check says the file is gone ("Save here again" only on the
+        // reader's word; the chain refuses to recreate it on its own).
+        if (saveState.dirty) { detail.claimed.add(path); vanishCheckRef.current?.(path); }
+        return;
+      }
+      if (vanishTimerRef.current !== null) { window.clearTimeout(vanishTimerRef.current); vanishTimerRef.current = null; }
+      if (saveState.dirty) {
+        detail.claimed.add(path);
+        void carryAndFollow(path, next, false, false);
+      } else if (!onRenamed) {
+        detail.claimed.add(path);
+        followMovedFile(path, next, false);
+      }
+    };
+    window.addEventListener(PATH_CHANGE_EDITORS_EVENT, onPathChange);
+    return () => window.removeEventListener(PATH_CHANGE_EDITORS_EVENT, onPathChange);
+  }, [vaultPath, saveState, carryAndFollow, followMovedFile, onRenamed]);
   /** "Save here again": the reader brings the file back where it was. */
   const restoreHere = useStableHandler(async () => {
     const path = activePath;
@@ -3480,7 +3542,7 @@ export const Editor: React.FC<{
 
   const adoptTabDocument = useStableHandler(async (document: TransferredDocument, transferId: string) => {
     if (!activePath || !vaultPath || !saveState.isActive() || saveState.transferFrozen || suggestingRef.current
-      || saveState.dirty && contentRef.current !== document.text) throw new Error("The target editor has other pending changes");
+      || saveState.dirty && contentRef.current !== document.text) throw new TabTransferError("other-changes", "The target editor has other pending changes");
     await waitForPendingWrites(activePath, vaultPath);
     if (!saveState.isActive()) throw new Error("The target editor closed");
     const dirty = document.text !== saveState.persisted;
@@ -3501,7 +3563,7 @@ export const Editor: React.FC<{
         await new Promise(resolve => setTimeout(resolve, 30));
         if (!saveState.isActive()) throw new Error("The target editor closed");
         if (document.viewMode === "read" ? !!readScrollRef.current?.querySelector(".markdown-reader") : !!sessionRef.current) break;
-        if (attempt > 300) throw new Error("The target view did not become ready");
+        if (attempt > 300) throw new TabTransferError("view-not-ready", "The target view did not become ready");
       }
       const session = sessionRef.current;
       if (document.suggestion && session) {

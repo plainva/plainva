@@ -1,6 +1,9 @@
 import { loadPart } from "@plainva/ui/partLoad";
 import type { TabItem } from "../hooks/usePaneLayout";
-import type { TextFileShape } from "@plainva/ui";
+import { logDiagnostic, type TextFileShape } from "@plainva/ui";
+import { TabTransferError, transferFailureOf, type TransferFailure } from "./tabTransferError";
+
+export { TabTransferError, transferFailureOf, type TransferFailure, type TransferFailureReason } from "./tabTransferError";
 
 export interface TransferredDocument {
   text: string;
@@ -20,8 +23,9 @@ export interface TabTransfer {
   document?: TransferredDocument;
 }
 export type TransferStatus = "pending" | "applying" | "accepted" | "canceled" | "failed" | "unknown";
-export interface TransferResult { status: TransferStatus }
-type Entry = { status: TransferStatus; fingerprint: string; source: string; snapshot?: TabTransfer };
+export interface TransferResult { status: TransferStatus; failure?: TransferFailure }
+
+type Entry = { status: TransferStatus; fingerprint: string; source: string; snapshot?: TabTransfer; failure?: TransferFailure };
 
 /** A timeout is not rejection: the source must ask this ledger before closing. */
 export class TabTransferManager {
@@ -30,6 +34,8 @@ export class TabTransferManager {
   constructor(private deps: {
     persist(snapshot: TabTransfer): Promise<void>;
     adopt(snapshot: TabTransfer): Promise<void>;
+    /** Hears every failure with its reason: the diagnosis keeps what the dialog says. */
+    failed?(snapshot: TabTransfer, failure: TransferFailure): void;
   }) {}
 
   async begin(snapshot: TabTransfer, from: string): Promise<TransferResult> {
@@ -52,7 +58,7 @@ export class TabTransferManager {
     if (existing) {
       if (existing.status === "canceled" && existing.source === from && !existing.fingerprint) return { status: "canceled" };
       if (existing.fingerprint !== fingerprint || existing.source !== from) throw new Error("Transfer ID already names different content");
-      return { status: existing.status };
+      return this.result(existing);
     }
     // Do not evict an accepted receipt whose acknowledgement may be lost.
     // The small ledger lasts for this owner process, with a hard memory cap.
@@ -69,8 +75,11 @@ export class TabTransferManager {
         entry.status = "applying";
         await this.deps.adopt(entry.snapshot!);
         entry.status = "accepted";
-      } catch { entry.status = "failed"; }
-      finally {
+      } catch (error) {
+        entry.status = "failed";
+        entry.failure = transferFailureOf(error);
+        try { this.deps.failed?.(entry.snapshot!, entry.failure); } catch { /* the diagnosis is no reason to lose the answer */ }
+      } finally {
         delete entry.snapshot;
       }
     });
@@ -79,7 +88,10 @@ export class TabTransferManager {
 
   status(id: string, from: string): TransferResult {
     const entry = this.entries.get(id);
-    return { status: entry?.source === from ? entry.status : "unknown" };
+    return entry?.source === from ? this.result(entry) : { status: "unknown" };
+  }
+  private result(entry: Entry): TransferResult {
+    return entry.failure ? { status: entry.status, failure: { ...entry.failure } } : { status: entry.status };
   }
   cancel(id: string, from: string): TransferResult {
     const entry = this.entries.get(id);
@@ -130,7 +142,7 @@ export async function waitForTabDocument(vault: string, path: string): Promise<T
     if (endpoint) return endpoint;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
-  throw new Error("The target editor did not become ready");
+  throw new TabTransferError("editor-not-ready", "The target editor did not become ready", path);
 }
 /** The owner's side of a tab move: journal the text, then hand it to the window's editor (exported for its test). */
 export const mainTabTransferPorts: ConstructorParameters<typeof TabTransferManager>[0] = {
@@ -141,15 +153,18 @@ export const mainTabTransferPorts: ConstructorParameters<typeof TabTransferManag
     }
   },
   async adopt(snapshot) {
-    if (!mainOpener) throw new Error("The main window is unavailable");
+    if (!mainOpener) throw new TabTransferError("main-unavailable", "The main window is unavailable");
     if (target?.vault !== snapshot.vaultPath) await mainOpener(snapshot.vaultPath);
     for (let i = 0; i < 300; i++) {
       const current = target;
       if (current?.vault === snapshot.vaultPath) { await current.adopt(snapshot); return; }
-      if (!mainOpener) throw new Error("The main window closed");
+      if (!mainOpener) throw new TabTransferError("main-unavailable", "The main window closed");
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    throw new Error("The main vault did not become ready");
+    throw new TabTransferError("main-unavailable", "The main vault did not become ready");
+  },
+  failed(snapshot, failure) {
+    logDiagnostic("window", `tab transfer ${snapshot.id} failed: ${failure.reason}${failure.error ? ` (${failure.error})` : ""}`);
   },
 };
 export const mainTabTransfers = new TabTransferManager(mainTabTransferPorts);
