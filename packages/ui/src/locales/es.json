@@ -310,6 +310,8 @@
       "noAnswer": "{{provider}} no respondió. Es posible que la solicitud haya llegado.",
       "imageTooBig": "Normalmente una imagen es demasiado grande.",
       "sendAgain": "Enviar de nuevo",
+      "sendAgainInConversation": "En la conversación de la IA puedes enviar la solicitud de nuevo.",
+      "openConversation": "Abrir",
       "leaveOutImage": "Omitir la imagen",
       "invalidRequest": "Plainva no pudo preparar esta solicitud. {{sent}} Infórmalo como error, por favor.",
       "openSetup": "Abrir configuración",
@@ -2851,6 +2853,18 @@
       "rows_many": "{{count}} filas",
       "rows_other": "{{count}} filas",
       "sources": "Fuentes de esta respuesta"
+    },
+    "delivery": {
+      "thread": "También se escribió en el hilo de comentarios.",
+      "selection": "Añadido a la nota como sugerencia.",
+      "gone": "No se escribió en la nota: la nota o el hilo ya no existen. La respuesta solo está aquí.",
+      "resolved": "No se escribió en el hilo: se ha resuelto entretanto. La respuesta solo está aquí.",
+      "movedOn": "No se escribió en el hilo: ha cambiado desde la pregunta. La respuesta solo está aquí.",
+      "changed": "No se sugirió: el fragmento ha cambiado entretanto. El texto solo está aquí.",
+      "vault": "No se escribió: ahora hay otro vault abierto. La respuesta solo está aquí.",
+      "unsure": "No se escribió en la nota: Plainva no puede saber con seguridad dónde va la respuesta. Solo está aquí.",
+      "postFailed": "No se ha podido escribir la respuesta en el hilo. Solo está aquí.",
+      "proposeFailed": "No se ha podido añadir la sugerencia a la nota. El texto solo está aquí."
     }
   },
   "settingsSync": {

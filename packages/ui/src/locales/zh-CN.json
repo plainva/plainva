@@ -266,6 +266,8 @@
       "noAnswer": "{{provider}} 没有回应。请求可能已经送达。",
       "imageTooBig": "通常是图片太大。",
       "sendAgain": "再次发送",
+      "sendAgainInConversation": "你可以在AI的对话中再次发送。",
+      "openConversation": "打开",
       "leaveOutImage": "去掉图片",
       "invalidRequest": "Plainva 无法组装此请求。{{sent}}请将此作为错误报告。",
       "openSetup": "打开设置",
@@ -2661,6 +2663,18 @@
       "copyTable": "以 Markdown 复制表格",
       "rows_other": "{{count}} 行",
       "sources": "此回答的来源"
+    },
+    "delivery": {
+      "thread": "也已写入评论讨论。",
+      "selection": "已作为建议添加到笔记中。",
+      "gone": "未写入笔记：笔记或讨论已不存在。回答只在这里。",
+      "resolved": "未写入讨论：它此后已解决。回答只在这里。",
+      "movedOn": "未写入讨论：自提问以来讨论已有改变。回答只在这里。",
+      "changed": "未提出建议：该段落此后已改变。文本只在这里。",
+      "vault": "未写入：现在打开的是另一个仓库。回答只在这里。",
+      "unsure": "未写入笔记：Plainva 无法确定回答应放在哪里。它只在这里。",
+      "postFailed": "回答未能写入讨论。它只在这里。",
+      "proposeFailed": "建议未能放进笔记。文本只在这里。"
     }
   },
   "settingsSync": {

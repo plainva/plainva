@@ -131,12 +131,14 @@ describe("what the assistant is told of a thread", () => {
         { author: "Plainva AI · m-1", at: "2026-09-24T09:06:00.000Z", body: "It does." },
       ],
       question: "and when?",
+      // The thread as it stood when the question went, the question among it (plan ki-erneut-senden-in-den-faden).
+      remarks: ["p1", "r1", "r2", "r3"],
     });
   });
 
   it("starts a thread with the passage the remark was attached to, and nothing else", () => {
     const request = threadReplyRequest({ path: "Contract.md", comments: [root, mine], posted: { commentId: "n1", parentCommentId: null, body: "@AI is this clause usual?", quote: "the clause" }, names: NAMES, selfId: SELF, label: "KI" });
-    expect(request).toEqual({ path: "Contract.md", rootCommentId: "n1", quote: "the clause", thread: [], question: "is this clause usual?" });
+    expect(request).toEqual({ path: "Contract.md", rootCommentId: "n1", quote: "the clause", thread: [], question: "is this clause usual?", remarks: ["n1"] });
   });
 
   it("names an unnamed author honestly and says what a proposal proposes", () => {
@@ -208,7 +210,7 @@ describe("the assistant for one note's comments", () => {
     await act(async () => {
       hook().answer(asked, context);
     });
-    expect(replyInThread).toHaveBeenCalledWith({ path: "Contract.md", rootCommentId: "n1", quote: "the clause", thread: [], question: "is this usual?" });
+    expect(replyInThread).toHaveBeenCalledWith({ path: "Contract.md", rootCommentId: "n1", quote: "the clause", thread: [], question: "is this usual?", remarks: ["n1"] });
     unmount();
   });
 

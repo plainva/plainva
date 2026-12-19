@@ -100,7 +100,8 @@ export function aiFailureText(t: T, failure: ModelFailure, recipient: string | F
       if (failure.reason === "unchecked") return t("ai.image.refused.unchecked");
       if (failure.surface === "image") return t("ai.image.refused.denied");
       if (failure.surface === "thread") return failure.reason === "encrypted" ? t("ai.thread.refused.encrypted") : t("ai.thread.refused.denied");
-      if (failure.surface === "selection") return failure.reason === "encrypted" ? t("ai.selection.refused.encrypted") : t("ai.selection.refused.denied");
+      if (failure.surface === "selection")
+        return failure.reason === "encrypted" ? t("ai.selection.refused.encrypted") : failure.reason === "withheld" ? t("ai.selection.refused.withheld") : t("ai.selection.refused.denied");
       return t("ai.learn.refused.denied");
     case "local_only":
       return said(t("ai.error.localOnly", { provider, sent }));

@@ -33,7 +33,7 @@ pub struct TrayState {
 
 /// Brings the main window back and focuses it.
 fn show_main<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(win) = app.get_webview_window("main") {
+    if let Some(win) = app.get_webview_window(MAIN_WINDOW) {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
@@ -131,11 +131,27 @@ pub fn tray_set_next(app: AppHandle, text: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Hides the window instead of quitting, but ONLY while a tray icon is
-/// registered. Returns true when the close was captured.
+/// The one window whose close may hide: the central one. Running in the
+/// background is what keeps reminders firing; the central window is the app.
+pub const MAIN_WINDOW: &str = "main";
+
+/// Whether a close of the window with this label may hide it instead of
+/// closing it.
+///
+/// Only the central window, and only while a tray icon is registered. Every
+/// other window — the quick capture, an auxiliary or full second window, a
+/// mail draft — closes for real: hidden, it kept its page, its memory and its
+/// timers, and whoever opened it again found an invisible window and only
+/// focused it (issue #210: the global quick capture opened once per start).
+pub fn may_hide_on_close(label: &str, tray_active: bool) -> bool {
+    tray_active && label == MAIN_WINDOW
+}
+
+/// Hides the central window instead of quitting, but ONLY while a tray icon is
+/// registered (`may_hide_on_close`). Returns true when the close was captured.
 pub fn hide_instead_of_quit<R: Runtime>(window: &tauri::Window<R>) -> bool {
     let app = window.app_handle();
-    if !tray_active(app) {
+    if !may_hide_on_close(window.label(), tray_active(app)) {
         return false;
     }
     let _ = window.hide();
@@ -155,7 +171,23 @@ mod tests {
     //! pinned here is the state machine around it: empty means inactive, and
     //! disabling empties it.
 
-    use super::TrayState;
+    use super::{may_hide_on_close, TrayState, MAIN_WINDOW};
+
+    #[test]
+    fn only_the_central_window_hides_on_close() {
+        assert!(may_hide_on_close(MAIN_WINDOW, true), "the central window runs on in the tray");
+        // Every other window the app opens closes for real (issue #210).
+        for label in ["capture-main", "aux-1", "full-2", "compose-3", "mainx", "Main", ""] {
+            assert!(!may_hide_on_close(label, true), "{label:?} must close, not hide");
+        }
+    }
+
+    #[test]
+    fn without_a_tray_icon_nothing_hides() {
+        for label in [MAIN_WINDOW, "capture-main", "aux-1"] {
+            assert!(!may_hide_on_close(label, false), "{label:?} must close without an icon");
+        }
+    }
 
     #[test]
     fn a_fresh_state_is_inactive() {
