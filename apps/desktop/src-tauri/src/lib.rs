@@ -319,12 +319,6 @@ fn wait_for_oauth_redirect_with(
     }
 }
 
-/// Moves a file or directory to the OS trash/recycle bin.
-#[tauri::command]
-fn move_to_trash(path: String) -> Result<(), String> {
-    trash::delete(&path).map_err(|e| e.to_string())
-}
-
 /// JSON-serializable HTTP response for the relayed OAuth token POST.
 #[derive(serde::Serialize)]
 struct TokenHttpResponse {
@@ -526,8 +520,8 @@ pub fn run() {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 db_tx::release_owner_later(window.app_handle(), window.label().to_string(), "its window was closed");
             }
-            // Only captured while a tray icon is actually registered — see
-            // src/tray.rs. Without one, closing quits as it always has.
+            // Only the central window, and only while a tray icon is actually
+            // registered — see src/tray.rs. Every other window closes for real.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if tray::hide_instead_of_quit(window) {
                     api.prevent_close();
@@ -617,7 +611,6 @@ pub fn run() {
             oauth_loopback_wait,
             oauth_loopback_cancel,
             oauth_token_request,
-            move_to_trash,
             print_webview,
             set_webview_spellcheck,
             tray::tray_enable,
@@ -638,6 +631,13 @@ pub fn run() {
             checked_fs::checked_path_exists,
             checked_fs::checked_read_text_file,
             checked_fs::checked_read_dir,
+            checked_fs::checked_read_binary_file,
+            checked_fs::checked_stat,
+            checked_fs::checked_rename,
+            checked_fs::checked_mkdir,
+            checked_fs::checked_remove,
+            checked_fs::checked_move_to_trash,
+            checked_fs::checked_shell_reads_another_path,
             index_read::read_files_for_index,
             vault_walk::vault_walk,
             vault_walk::vault_walk_cancel,

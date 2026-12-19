@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
+import { preprocess } from "micromark";
 import { describe, expect, it } from "vitest";
-import { labelsHeldByStageParsers, LINE_BLOCK_START, LINE_PIECE_START, LINE_TOP_BEGINS, lineStartsOf, readNoteBlocks, sameLine, type LineState } from "../src/blockStage.ts";
+import { LINE_BLOCK_START, LINE_PIECE_START, LINE_TOP_BEGINS, lineStartsOf, readNoteBlocks, sameLine, type LineState } from "../src/blockStage.ts";
+import { parserFor } from "../src/blockStageParsers.ts";
 import { mixedNote, NOTE, READER, rng, windowsAgainstWhole } from "../scripts/perf/blockStageNotes.ts";
 import { parseMarkdownTree } from "../src/markdown-parser.ts";
 import { forgetScans, NOTE_BUDGET, overBudgetInlineRanges, setNoteBudget } from "../src/inlineParseBudget.ts";
@@ -280,6 +282,47 @@ describe("the block stage's bound of work", () => {
     }, 300_000);
   }
 
+  /** Every reading's parsers: with and without tables, with and without a properties block (`parserFor`'s keys). */
+  const stageParsers = () => [false, true].flatMap((tables) => [false, true].map((properties) => parserFor({ tables, properties }, true)));
+  /** The labels the stage's parsers hold between documents. */
+  const labelsHeldByStageParsers = () => {
+    let definitions = 0;
+    let footnotes = 0;
+    for (const parser of stageParsers()) {
+      definitions += parser.defined.length;
+      footnotes += parser.gfmFootnotes?.length ?? 0;
+    }
+    return { definitions, footnotes };
+  };
+
+  it("counts the labels every parser of the stage holds, where a document left them", () => {
+    expect.hasAssertions();
+    // The two tests below hold the stage to no label between documents, by this count: a count that missed a list or a
+    // parser would hold nothing. Each parser is handed a document the stage does not let go, and the count sees it.
+    expect(labelsHeldByStageParsers()).toEqual({ definitions: 0, footnotes: 0 });
+    const held: { definitions: number; footnotes: number }[] = [];
+    for (const parser of stageParsers()) {
+      // Not a definition without GFM: a destination with more than a title behind it.
+      const pre = preprocess();
+      parser.document().write(pre("[^a]: a footnote\n\n[d]: /u\n\n[^b]: another one\n", undefined, true));
+      held.push(labelsHeldByStageParsers());
+    }
+    // The definitions are read in every reading, the footnotes where GFM reads (tables): each parser adds its own.
+    expect(held).toEqual([
+      { definitions: 1, footnotes: 0 },
+      { definitions: 2, footnotes: 0 },
+      { definitions: 3, footnotes: 2 },
+      { definitions: 4, footnotes: 4 },
+    ]);
+    // A window read lets its parser's labels go; the others' it does not touch.
+    readNoteBlocks("para\n", lineStartsOf("para\n"), { tables: true, properties: true }, { lines: 50 });
+    expect(labelsHeldByStageParsers()).toEqual({ definitions: 3, footnotes: 2 });
+    for (const reading of [false, true].flatMap((tables) => [false, true].map((properties) => ({ tables, properties })))) {
+      readNoteBlocks("para\n", lineStartsOf("para\n"), reading, { lines: 50 });
+    }
+    expect(labelsHeldByStageParsers()).toEqual({ definitions: 0, footnotes: 0 });
+  });
+
   it("holds no footnote label or definition of a window read, so a note's footnotes cost no later window", () => {
     expect.hasAssertions();
     // The stage's parsers live as long as the module. GFM enters each footnote label in `parser.gfmFootnotes` and
@@ -316,8 +359,10 @@ describe("the block stage's bound of work", () => {
 
   it("reads footnote definitions at window edges, over lines, indented, twice and around their calls as the note read whole", () => {
     expect.hasAssertions();
-    // The footnote labels are set back before each window (`parserFor`): the blocks must not change. A label decides a
-    // call `[^a]` in the inline stage only, which the stage does not run.
+    // The labels are let go as each window is read (`readWindow`), the lazy lines set back before each (`parserFor`):
+    // the blocks must not change. A label decides a call `[^a]` in the inline stage only, which the stage does not run,
+    // so no reading here can tell a label held from one let go — the counts above hold that. A lazy line held over from
+    // an earlier window changes what a window reads, and this test turns red without the setting back.
     const pieces = [
       (i: number) => `[^a${i}]: one line ${i}`,
       (i: number) => `[^b${i}]: first line\n    goes on\n\n    a paragraph of the footnote ${i}`,
@@ -329,6 +374,14 @@ describe("the block stage's bound of work", () => {
       (i: number) => `[^g${i}]:\n    code-like after an empty label line ${i}`,
       (i: number) => `para ${i}\n[^h${i}]: not at a paragraph's start`,
       (i: number) => `[^i${i}]: a definition\n===\n`,
+      // Lazy lines, and what a line read as lazy may not begin: the stage sets the parser's lazy lines back before
+      // each window, and a line one window read as lazy is none in the next.
+      (i: number) => `[^j${i}]: a footnote ${i}\nlazy behind it`,
+      (i: number) => `> [^k${i}]: in a quote\nlazy behind it ${i}`,
+      (i: number) => `- [^m${i}]: in an item\nlazy ${i}\n\n      indented in the footnote`,
+      (i: number) => `\n    indented code ${i}\n`,
+      (i: number) => `> quote ${i}\n<div>\nhtml ${i}\n</div>`,
+      (i: number) => `para ${i}\n---`,
     ];
     const found: string[] = [];
     const r = rng(822017);

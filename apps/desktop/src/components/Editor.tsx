@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { CustomDatePicker } from "./DatePicker";
 import { TableSizePicker } from "./TableSizePicker";
 import { TableContextMenu, type TableMenuAction, type TableAlignValue } from "./TableContextMenu";
-import { Button, buildMarkdownTable, deleteColumn, deleteRow, ICON, insertColumn, insertRow, parseMarkdownTable, planPaste, planTableInsertion, serializeTableInPlace, setColumnAlign,
+import { Button, buildMarkdownTable, deleteColumn, deleteRow, ICON, insertColumn, insertRow, planPaste, planTableInsertion, tableInRange, setColumnAlign,
   CommentOperationStatus, CommentDecisionReview, usePendingCommentOperations, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, type CommentEditorSnapshot,
   commentTaskReply, commentTaskTitle, commentTaskTrailer, createTaskInDatabase, errorText, importAttachment, useStableHandler,
   adoptExternalMove, healMissingNote, movedChoiceBodyKey, movedFolderLabel, planMissingNote, type KnownFileIdentity, type MissingFileSearch,
@@ -53,7 +53,7 @@ import { setEditorRangeReader, setEditorSelectionReader } from "../services/edit
 import { appConfirm, appPrompt } from "../services/appDialogs";
 import { toast } from "@plainva/ui";
 import { dirtyStore, saveLabelFor, useDirtyPaths } from "../services/dirtyStore";
-import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openVaultItem, revealVaultItem, VaultItemNotOpenable } from "../services/vaultOpener";
 import { openExternalUrl as openUrl } from "../services/openExternal";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { noteEmbedPlugin } from "./NoteEmbedPlugin";
@@ -594,10 +594,10 @@ export const Editor: React.FC<{
   const handleMenuReveal = async () => {
     if (!activePath || !vaultPath) return;
     try {
-      await revealItemInDir(`${vaultPath}/${activePath}`);
+      await revealVaultItem(vaultPath, activePath);
     } catch (err) {
       console.warn("[Editor] reveal in file manager failed", err);
-      toast.error(errorText(err));
+      toast.error(err instanceof VaultItemNotOpenable ? t("mobile.openAttachmentFailed") : errorText(err));
     }
   };
 
@@ -607,10 +607,10 @@ export const Editor: React.FC<{
   const handleMenuOpenInDefaultApp = async () => {
     if (!activePath || !vaultPath) return;
     try {
-      await openPath(`${vaultPath}/${activePath}`);
+      await openVaultItem(vaultPath, activePath);
     } catch (err) {
       console.warn("[Editor] open in default app failed", err);
-      toast.error(errorText(err));
+      toast.error(err instanceof VaultItemNotOpenable ? t("mobile.openAttachmentFailed") : errorText(err));
     }
   };
 
@@ -1983,7 +1983,8 @@ export const Editor: React.FC<{
         setTableMenu(null);
         return;
       }
-      const model = parseMarkdownTable(view.state.sliceDoc(from, safeTo));
+      const table = tableInRange(view.state, from, safeTo);
+      const model = table.model;
       if (model) {
         let next = model;
         switch (action) {
@@ -1997,7 +1998,7 @@ export const Editor: React.FC<{
           case "align-center": next = setColumnAlign(model, colIndex, "center"); break;
           case "align-right": next = setColumnAlign(model, colIndex, "right"); break;
         }
-        view.dispatch({ changes: { from, to: safeTo, insert: serializeTableInPlace(view.state.sliceDoc(from, safeTo), next) }, userEvent: "input" });
+        view.dispatch({ changes: { from, to: safeTo, insert: table.write(next) }, userEvent: "input" });
         view.focus();
       }
     }
@@ -2791,7 +2792,13 @@ export const Editor: React.FC<{
       readBinaryFile: async (absolutePath) => {
         const root = (vaultPath ?? "").replace(/\\/g, "/").replace(/\/$/, "") + "/";
         const normalized = absolutePath.replace(/\\/g, "/");
-        if (vaultAdapter && normalized.startsWith(root)) await checkedContentPath(normalized.slice(root.length), (folder) => vaultAdapter.listDir(folder, false));
+        // Inside the vault the read goes through its canonical root (a name ending in a dot or a space named its
+        // neighbour on Windows); only a picture outside the vault is read by its absolute path.
+        if (vaultAdapter && normalized.startsWith(root)) {
+          const relative = normalized.slice(root.length);
+          await checkedContentPath(relative, (folder) => vaultAdapter.listDir(folder, false));
+          return vaultAdapter.readBinaryFile(relative);
+        }
         return readFile(absolutePath);
       },
       // The `[[Note#` completion lists that note's headings (issue #92).
@@ -2811,7 +2818,7 @@ export const Editor: React.FC<{
           x: e.clientX, y: e.clientY, selection: "", editable: null,
           image: {
             open: () => { if (relative) onOpenPath?.(relative, false); },
-            loadBytes: () => readFile(absolutePath),
+            loadBytes: () => (relative && vaultAdapter ? vaultAdapter.readBinaryFile(relative) : readFile(absolutePath)),
             filename: absolutePath.split(/[/\\]/).pop() ?? "image",
             mime: imageMimeType(absolutePath),
             ...(relative ? { place: { path: relative, ...(activePath ? { notePath: activePath } : {}) } } : {}),

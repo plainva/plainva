@@ -19,6 +19,7 @@ import { vaultNestingConflict, vaultNestingMessage } from "../services/vaultNest
 import { askHeldWork, holdsUnsavedWork } from "../services/windowCloseGuard";
 import { isTauriRuntime } from "../components/WindowControls";
 import { loadPart } from "@plainva/ui/partLoad";
+import { bringWindowForward } from "../services/windowForward";
 
 /**
  * What the APP knows, as opposed to what a vault knows (multi-window stage D).
@@ -365,12 +366,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       // that bring an auxiliary window back, too. A notice in a window nobody
       // sees would say nothing.
       void loadPart(() => import("@tauri-apps/api/window"))
-        .then(async ({ getCurrentWindow }) => {
-          const win = getCurrentWindow();
-          await win.unminimize().catch(() => {});
-          await win.show().catch(() => {});
-          await win.setFocus();
-        })
+        .then(({ getCurrentWindow }) => bringWindowForward(getCurrentWindow()))
         .catch(() => {
           /* browser/test: no OS window to bring forward */
         });

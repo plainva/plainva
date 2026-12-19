@@ -89,12 +89,14 @@ export interface TranscriptOptions {
    */
   underWay?: number;
   /**
-   * The run under way reads one note at a time (`LiveRun.oneAtATime`): a read of several notes that has not answered
-   * yet is named the read of one note it will be (review ki-gespraech-p1-nachzug-3, F5). Only a step still open: one
-   * that answered says it itself (`firstOnly`), and one the run never let run read nothing and keeps the name the model
-   * called it by — that is what it was.
+   * The calls of the run under way as it will start them and as it started them (`LiveRun.named`, then `LiveRun.tools`;
+   * a later entry of a call wins), by call id: a step of that run that has not
+   * answered yet is named as the run named it when it started it — a read of several notes that reads the first one
+   * only is the read of one note from then (review ki-gespraech-p1-nachzug-3, F5), and a call the run does not offer
+   * keeps the name the model called it by (nachzug-4, b). Each name is the run's own, so a step of an earlier run, and
+   * every step once it answered, stands as the stored conversation names it (nachzug-3, P2 and P3).
    */
-  oneAtATime?: boolean;
+  started?: readonly { id: string; name: string }[];
 }
 
 export function transcriptOf(record: ConversationRecord, options: TranscriptOptions = {}): TranscriptItem[] {
@@ -133,6 +135,7 @@ export function transcriptOf(record: ConversationRecord, options: TranscriptOpti
   const callOf = new Map<string, { name: string; args: unknown }>();
   // The group each step stands in: a call that never ran leaves it.
   const groupOf = new Map<string, Extract<TranscriptItem, { kind: "steps" }>>();
+  // The turn each step was called in: a step of the run under way stands after its user turn.
   turns.forEach((turn, index) => {
     if (turn.role === "user") {
       const texts = turn.parts.filter((p) => p.type === "text");
@@ -192,7 +195,10 @@ export function transcriptOf(record: ConversationRecord, options: TranscriptOpti
       items.push({ kind: "run", key: n === 0 ? `r${index}` : `r${index}-${n}`, run });
     });
   });
-  if (options.oneAtATime) for (const step of stepIndex.values()) if (step.state === "open" && step.name === "read_notes") step.name = "read_note";
+  for (const call of options.started ?? []) {
+    const step = stepIndex.get(call.id);
+    if (step?.state === "open") step.name = call.name;
+  }
   // A group of steps none of which ran says nothing.
   return items.filter((item) => item.kind !== "steps" || item.steps.length > 0);
 }

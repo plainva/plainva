@@ -9,6 +9,7 @@ import { heldVaults, releaseHolder } from "./vaultRuntimes";
 import { vaultNestingConflict, vaultNestingMessage } from "./vaultNesting";
 import { detectMac } from "../components/WindowControls";
 import { loadPart } from "@plainva/ui/partLoad";
+import { bringWindowForward } from "./windowForward";
 
 /**
  * Opening, focusing and remembering auxiliary windows (multi-window P0).
@@ -403,15 +404,12 @@ export async function openAuxWindow(params: {
     // A window that holds unsaved work is asked first (finding 2026-10-09). It
     // stays open and puts the question to the person itself; it closes once
     // they said so. The question must not be asked where nobody sees it: the
-    // close may have come from the taskbar while the window was minimised, and
-    // while a tray icon is registered the close has already HIDDEN the window
-    // (`tray::hide_instead_of_quit` runs for every window). So it comes back
-    // to the front first — the three calls `focusAuxWindow` makes.
+    // close may have come from the taskbar while the window was minimised or
+    // merely behind. So it comes back to the front first, as every opener
+    // of an existing window brings it (`bringWindowForward`).
     if (await stillHoldsWork(label)) {
       event.preventDefault();
-      await win.unminimize().catch(() => {});
-      await win.show().catch(() => {});
-      await win.setFocus().catch(() => {});
+      await bringWindowForward(win).catch(() => {});
       return;
     }
     // What its editors typed in the last moments is still in the window's
@@ -610,9 +608,7 @@ export async function focusAuxWindow(label: string): Promise<boolean> {
     open.delete(label);
     return false;
   }
-  await win.unminimize().catch(() => {});
-  await win.show().catch(() => {});
-  await win.setFocus().catch(() => {});
+  await bringWindowForward(win).catch(() => {});
   return true;
 }
 

@@ -1,0 +1,54 @@
+# The holding npm audit of ci.yml, every morning on main.
+#
+# CI skips a commit that is already verified, so on main the audit ran only when some branch pushed: an advisory
+# published overnight showed up first as a red step on whichever branch pushed next. This run shows it on main the
+# same morning. It is not a required check and holds no landing; whoever lands reads it. It creates nothing (no
+# issue, no comment). Exit 2 ("the audit did not run: ...") and exit 1 (a finding, "npm audit: FAILED: ...") read
+# apart in the log as in ci.yml. Rules: docs/engineering/Dependency_Updates.md, "Security audits".
+#
+# GitHub turns a scheduled workflow off after 60 days without activity in the repository.
+name: npm audit (daily)
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-audit-daily
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: npm audit on main
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # The script needs node_modules: it reads pnpm-lock.yaml with the yaml library of packages/core
+      # (createRequire). No lifecycle script runs in a run that only checks: --ignore-scripts.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: npm audit (shipped dependencies)
+        timeout-minutes: 3
+        run: node scripts/npm-audit.mjs

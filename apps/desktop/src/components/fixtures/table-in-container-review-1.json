@@ -1,0 +1,614 @@
+[
+ {
+  "from": "w-seed1 head-lost-widget:list-tabmarker",
+  "op": "setCell(head,1,\"日本\")",
+  "line": 4,
+  "doc": "Intro\n\n-\tx\n\n\t|**f** | x y \n\t| - | --: |\n    - y"
+ },
+ {
+  "from": "w-seed1 head-lost-widget:list-tabmarker",
+  "op": "insertRow(1)",
+  "line": 5,
+  "doc": "---\nt: 1\n---\n-\tx\n\n\t| 3 |- x \n\t|-:|:-:|\n    | a| `c\\|d`|a\\|b | `c\\|d`|\n\t| a| `c\\|d`|a\\|b | `c\\|d`|\n\n- weiter\n"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:quote-nospace",
+  "op": "deleteRow(1)",
+  "line": 2,
+  "doc": "Intro\n\n>|3 |3 |\n>| -:| -:|\n> [^1]: n |a| a\\|b \n>    | 8 | 8 |"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:quote-nospace",
+  "op": "insertColumn(0)",
+  "line": 3,
+  "doc": "---\nt: 1\n---\n>|x y|Brot |\n>|---|------|\n>foo"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "insertRow(2)",
+  "line": 8,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> - x\n>\n>   |> |a\\|b|\n>   |------ | --- |\n>   |> | 🍞|\n> |a| > \n>   | \\> q|#tag \nfoo"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "setCell(body,1,0,\"[^2]: z\")",
+  "line": 4,
+  "doc": "Intro\n\n> - x\n>\n>   | \\> q |\n>   |------|\n> |x y |\n>   |x y |\n>   |-| 🍞| |\n>   > q"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "insertRow(2)",
+  "line": 4,
+  "doc": "Intro\n\n> - x\n>\n>   |日本語|\n>   | ------ |\n> | a\\|b |\n> | \\> q|\n>   | 日本語|\n\n- weiter\n"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "setCell(body,1,0,\"\")",
+  "line": 4,
+  "doc": "Intro\n\n> - x\n>\n>   |日本語|\n>   | ------ |\n> | a\\|b |\n> | \\> q|\n> |  |\n>   | 日本語|\n\n- weiter\n"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "deleteColumn(3)",
+  "line": 8,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> - x\n>\n>   **f**|\\> q |`c\\|d` | #tag |\n>   | --- | --- | --- | --- |\n> | [^1]: n |1. y | Brot| 3 |\n>   |- x|x y| [[W\\|w]]| a|\n>   | [[W\\|w]] |3 |Brot | [^1]: n |\n>   || - x | #tag|x y|\n\n- weiter\n"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "setCell(body,0,0,\"Zeile1<br>Zeile2\")",
+  "line": 8,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> - x\n>\n>   | **f** | \\> q | `c\\|d` |\n>   | --- | --- | --- |\n> | [^1]: n | 1. y | Brot |\n>   | - x | x y | [[W\\|w]] |\n>   | [[W\\|w]] | 3 | Brot |\n>   |  | - x | #tag |\n\n- weiter\n"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:callout-in-list",
+  "op": "setSame(head,0)",
+  "line": 5,
+  "doc": "Intro\n\n- x\n\n  > [!note]\n  > |-|\n  > |:-: |\n  > | **f** |\n  > | |\n  > |x y|\n  > |x y|\nfoo"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:callout-in-list",
+  "op": "deleteRow(1)",
+  "line": 5,
+  "doc": "Intro\n\n- x\n\n  > [!note]\n  > |-|\n  > |:-: |\n  > | **f** |\n  > | |\n  > |x y|\n  > |x y|\nfoo"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:callout-in-list",
+  "op": "setCell(body,0,3,\"4\")",
+  "line": 5,
+  "doc": "Intro\n\n- x\n\n  > [!note]\n  > | `c\\|d` | >| 🍞 | x y|\n  > |------|:--|  ---  | -:|\n  > | [^1]: n| 3|`c\\|d`| - |\n  >  [^1]: n |- x|- x|#tag\n  >  -|  || [[W\\|w]] \n  > <div>"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:callout-in-list",
+  "op": "insertColumn(0)",
+  "line": 5,
+  "doc": "Intro\n\n- x\n\n  > [!note]\n  > |[[W\\|w]] |\n  > | :-: |\n  > | |\n  > | 🍞|\n  > |x y |\n  > foo"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:quote-nested",
+  "op": "setCell(body,1,1,\"1. neu\")",
+  "line": 6,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> > | a\\|b|\\> q |a\\|b|a |\n> > | ---  | ------ | --- |------|\n> > |Brot| a\\|b|日本語 |- x |\n> > [^1]: n|Brot|a\\|b| - x |\n> > | > | >| Brot |#tag|\n\nEnde\n"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:quote",
+  "op": "insertColumn(0)",
+  "line": 3,
+  "doc": "---\nt: 1\n---\n> |Brot |a | [[W\\|w]] |\n> | --- | -| -|\n> [^1]: n |[^1]: n|**f**\n> 1. y| a|\\> q|\n> | **f**| [^1]: n |#tag |\n> |🍞 | [[W\\|w]] | a\\|b |\n> ***"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:callout",
+  "op": "deleteColumn(0)",
+  "line": 3,
+  "doc": "Intro\n\n> [!note] Titel\n> | 🍞 | > | x y |\n> | --- | --- | :-: |\n>  | **f** | 日本語 | **f** |\n> foo"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:callout",
+  "op": "deleteColumn(0)",
+  "line": 3,
+  "doc": "Intro\n\n> [!note] Titel\n> 🍞| 1. y| - \n> | :--|-:| - |\n> | Brot | 日本語 | |\n> | 3|-| Brot|\n> foo"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:callout-bare",
+  "op": "setCell(head,0,\"Zeile1<br>Zeile2\")",
+  "line": 4,
+  "doc": "---\nt: 1\n---\n> [!tip]-\n>|- |\n>| :-:|\nfoo"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:callout-bare",
+  "op": "setCell(body,2,0,\"Zeile1<br>Zeile2\")",
+  "line": 3,
+  "doc": "Intro\n\n> [!tip]-\n> a\\|b | a |\n>|  ---  |---\n>[^1]: n|日本語\n>| > |> |\n>| > |> |\n>| Brot |`c\\|d`| Brot|-|\n"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:callout-bare",
+  "op": "insertRow(3)",
+  "line": 3,
+  "doc": "Intro\n\n> [!tip]-\n> a\\|b | a |\n>|  ---  |---\n>[^1]: n|日本語\n>| > |> |\n>| Zeile1<br>Zeile2 | > |\n>| Brot |`c\\|d`| Brot|-|\n"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:M-quote",
+  "op": "setCell(body,0,0,\"a|b\")",
+  "line": 2,
+  "doc": "Intro\n\n> |-|日本語 |[[W\\|w]] \n> :--| ---  |------ |\n> |1. y|> | > |\n>  a\\|b|`c\\|d` | [^1]: n\n> [^1]: n | | x y \n> |**f** |\\> q | Brot|[[W\\|w]]| 1. y |\n> ***"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:M-quote",
+  "op": "setCell(head,1,\"#\")",
+  "line": 2,
+  "doc": "Intro\n\n> |-|日本語 |[[W\\|w]] \n> :--| ---  |------ |\n> | a\\|b | > | > |\n>  a\\|b|`c\\|d` | [^1]: n\n> [^1]: n | | x y \n> |**f** |\\> q | Brot|[[W\\|w]]| 1. y |\n> ***"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:M-quote",
+  "op": "setCell(head,2,\"Zeile1<br>Zeile2\")",
+  "line": 2,
+  "doc": "Intro\n\n> | - | # | [[W\\|w]] |\n> :--| ---  |------ |\n> | a\\|b | > | > |\n>  a\\|b|`c\\|d` | [^1]: n\n> [^1]: n | | x y \n> |**f** |\\> q | Brot|[[W\\|w]]| 1. y |\n> ***"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:M-quote",
+  "op": "setCell(body,3,1,\"#\")",
+  "line": 6,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> | Brot |`c\\|d`|x y|\n> -: |--: |  ---  |\n> |  |  |  |\n> |[[W\\|w]] |3 |1. y|\n> \\> q| `c\\|d` | [[W\\|w]]|\n>  [^1]: n | \\> q |#tag|\n> - y"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:quote-indented",
+  "op": "setCell(body,1,2,\"4\")",
+  "line": 6,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n > [[W\\|w]] |[^1]: n | [[W\\|w]]|> |\n >  :-- |--:| ---| --:\n > |`c\\|d`|3 | x y |a |\n >  [^1]: n |x y| [[W\\|w]]| 日本語 \n"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:quote-after-text",
+  "op": "insertColumn(0)",
+  "line": 8,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> Zitat\n>\n> a |- x | \\> q|\n> | --: | --- | --- |\n> foo"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:quote-in-list",
+  "op": "setCell(body,0,0,\"#\")",
+  "line": 5,
+  "doc": "---\nt: 1\n---\n- x\n\n  > | \\> q | -|x y | 3|\n  >  :-:|  --- |------| :-: \n  > | 日本語 | [^1]: n| x y |#tag|\n  > | \\> q |a| 🍞| - x |\n  >  [^1]: n| 1. y | -|>|\n  > | \\> q |\\> q | **f** | a\\|b | - x | |\n| 9 | 9 |"
+ },
+ {
+  "from": "w-seed1 head-wrong-main-none:read-gap:quote-in-list",
+  "op": "deleteColumn(2)",
+  "line": 5,
+  "doc": "---\nt: 1\n---\n- x\n\n  > | \\> q | -|x y | 3|\n  >  :-:|  --- |------| :-: \n  > | # | [^1]: n | x y | #tag |\n  > | \\> q |a| 🍞| - x |\n  >  [^1]: n| 1. y | -|>|\n  > | \\> q |\\> q | **f** | a\\|b | - x | |\n| 9 | 9 |"
+ },
+ {
+  "from": "w-seed2 head-lost-widget:list-tabmarker",
+  "op": "setCell(body,0,3,\"- neu\")",
+  "line": 4,
+  "doc": "Intro\n\n-\tx\n\n    | > | [[W\\|w]]| **f**| 3 |\n    |:-- | :-:| -: | ------|\n    |\\> q |[[W\\|w]]| 🍞 |a\\|b|\n    ***"
+ },
+ {
+  "from": "w-seed2 head-lost-widget:list-tabmarker",
+  "op": "setSame(head,0)",
+  "line": 4,
+  "doc": "Intro\n\n-\tx\n\n    |`c\\|d` |\n\t|------ |\n\t|#tag |\n    foo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:M-dash-quote",
+  "op": "deleteColumn(2)",
+  "line": 3,
+  "doc": "---\nt: 1\n---\n- > |#tag | x y| 1. y | 日本語|\n  > |------| --- | :-: | :--|\n  > | 1. y | [[W\\|w]] | > |   pad   |\n  >  [^1]: n | `c\\|d` |Brot|3 \n  > | #tag|日本語 |  | > |\n  > foo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:M-dash-quote",
+  "op": "insertColumn(1)",
+  "line": 3,
+  "doc": "---\nt: 1\n---\n- > |1. y |x y|\n  > |-| -|\n  > [^1]: n|🍞\n  > | \\> q | |\n  >  [^1]: n | 🍞\n  > |-|a\\|b |\n  >     | 8 | 8 |"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "insertColumn(1)",
+  "line": 8,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> - x\n>\n>   |🍞 | **f** |`c\\|d` \n>   |:-:|:-:| :--|\n>   |a\\|b| [[W\\|w]] |#tag |\n>   |\\> q| 🍞 |  |\n>     | 8 | 8 |"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "insertColumn(2)",
+  "line": 4,
+  "doc": "Intro\n\n> - x\n>\n>   | \\> q | \\> q |\n>   | :-: | - |\n>  Brot | `c\\|d`|\n>   |#tag| `c\\|d`|"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "setCell(body,2,0,\"Brot\")",
+  "line": 5,
+  "doc": "---\nt: 1\n---\n> - x\n>\n>   | Brot |日本語 |\n>   | ---| ------ |\n>   -| -\n>  Brot|- x\n>  a| 3 |\n>    a| 3 |\n"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "setCell(body,2,1,\"1. neu\")",
+  "line": 5,
+  "doc": "---\nt: 1\n---\n> - x\n>\n>   | Brot |日本語 |\n>   | ---| ------ |\n>   -| -\n>  Brot|- x\n>  | Brot | 3 |\n>    a| 3 |\n"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "insertRow(1)",
+  "line": 4,
+  "doc": "Intro\n\n> - x\n>\n>   | a |\n>   | -:|\n> |\\> q|\n>   |[^1]: n |\n>   |[^1]: n |\n\nEnde\n"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "setCell(body,2,0,\"4\")",
+  "line": 4,
+  "doc": "Intro\n\n> - x\n>\n>   | a |\n>   | -:|\n> |\\> q|\n> |  |\n>   |[^1]: n |\n>   |[^1]: n |\n\nEnde\n"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:quote-lazy-rows",
+  "op": "setCell(head,1,\"[^2]: z\")",
+  "line": 6,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> |[^1]: n|[^1]: n | a\\|b \n> |-:|-| --- |\n|\\> q|🍞| 🍞 \n> |\\> q|🍞| 🍞 \n[^1]: n |\\> q | **f**\n| 9 | 9 |"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:quote-mixed",
+  "op": "setCell(body,2,0,\"`p|q`\")",
+  "line": 6,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> |\\> q|3 |\n>\t :--| -:\n   >  [^1]: n|`c\\|d` |\n>|- x |-|\n>\t| 3|a |\n> |  | 1. y|\nfoo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:callout",
+  "op": "deleteColumn(0)",
+  "line": 3,
+  "doc": "Intro\n\n> [!note] Titel\n> | \\> q | [[W\\|w]]|\n> |------|  --- |\n> foo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:callout",
+  "op": "insertColumn(0)",
+  "line": 3,
+  "doc": "Intro\n\n> [!note] Titel\n> | > neu |\n> |:-:|\n> | - x |\n> |**f**|\n> |  |\n> foo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:callout",
+  "op": "insertRow(1)",
+  "line": 7,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> [!note] Titel\n> | 1. y |Brot|\n> | --:|  --- |\n>  [^1]: n|> |\n> ***"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:callout",
+  "op": "deleteRow(0)",
+  "line": 3,
+  "doc": "Intro\n\n> [!note] Titel\n> | - |\n> |------|\n> | >|x y|#tag |\n> | >|x y|#tag |\nfoo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:callout",
+  "op": "setCell(body,0,0,\"- neu\")",
+  "line": 3,
+  "doc": "Intro\n\n> [!note] Titel\n> | - |\n> |------|\n> | >|x y|#tag |\nfoo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:callout",
+  "op": "insertRow(3)",
+  "line": 7,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> [!note] Titel\n> Brot|`c\\|d` | `c\\|d` | > |\n> |:--| --: |-: | --- |\n> [^1]: n |Brot | | \\> q \n> [^1]: n |Brot | | \\> q \n> [[W\\|w]] |1. y|#tag |日本語 |\n> <div>"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:callout-bare",
+  "op": "insertColumn(0)",
+  "line": 7,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> [!tip]-\n>| 日本語 | > | x y |\n>| --: | --: | --- |\n>foo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:quote-indented",
+  "op": "setCell(body,0,0,\"[^2]: z\")",
+  "line": 2,
+  "doc": "Intro\n\n > |1. y| [[W\\|w]] |\n > | --- | ---|\n >  [^1]: n|[^1]: n "
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:quote-in-list-lazy",
+  "op": "deleteColumn(3)",
+  "line": 5,
+  "doc": "---\nt: 1\n---\n- x\n\n  > |1. y | a | >|a\\|b|\n  > | :--|:-: |--:|--: |\n  > | #tag|Brot |- x|[[W\\|w]]|\n  > | #tag|Brot |- x|[[W\\|w]]|\n  > [^1]: n |\\> q |x y|**f**|\n>  **f** |Brot | 1. y|[[W\\|w]]|\n| 9 | 9 |"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:quote-in-list-lazy",
+  "op": "deleteColumn(0)",
+  "line": 5,
+  "doc": "---\nt: 1\n---\n- x\n\n  > |- | a |[^1]: n |\n  > | --- | :--|  ---  |\n  > foo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:quote-in-list-lazy",
+  "op": "setCell(body,2,1,\"Zeile1<br>Zeile2\")",
+  "line": 5,
+  "doc": "---\nt: 1\n---\n- x\n\n  > |**f**|`c\\|d`|\n  > | :-: | ---|\n  > |> |\n  > | \\> q| |\n  > [^1]: n|- |\n> - y"
+ },
+ {
+  "from": "w-seed2 head-lost-widget:M-footnote-tab",
+  "op": "align(0,left)",
+  "line": 5,
+  "doc": "---\nt: 1\n---\nText[^1]\n\n[^1]: [^1]: n | **f** \n\t|--: | :-: |\n\t🍞 |Brot\n"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:callout-in-list",
+  "op": "insertRow(1)",
+  "line": 5,
+  "doc": "Intro\n\n- x\n\n  > [!note]\n  > | 🍞|3 | a \n  > | -|------ |------|\n  >  [^1]: n|- |- x|\n"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:callout-in-list",
+  "op": "setCell(body,1,2,\"4\")",
+  "line": 5,
+  "doc": "Intro\n\n- x\n\n  > [!note]\n  > | 🍞|3 | a \n  > | -|------ |------|\n  >  [^1]: n|- |- x|\n  >  |  |  |  |\n"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:callout-in-list",
+  "op": "insertColumn(0)",
+  "line": 9,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n- x\n\n  > [!note]\n  > |`c\\|d`|\n  > | -|\n  >  [^1]: n |\\> q\n  >     | 8 | 8 |"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:callout-in-list",
+  "op": "deleteColumn(0)",
+  "line": 9,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n- x\n\n  > [!note]\n  > |Brot|3|\n  > |:--|--: |\n  > |🍞| |\n  > |🍞| |\n  > |🍞| |\n  >  x y |>|\n  > foo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:quote-in-list",
+  "op": "insertColumn(0)",
+  "line": 8,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n- x\n\n  > | [^1]: n|\n  > |-|\n  > | Brot|\n  > |a\\|b|\n  > | - neu |\n  > foo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:quote-in-list",
+  "op": "deleteColumn(1)",
+  "line": 8,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n- x\n\n  > | a\\|b |3 |\n  > | -: | ------ |\n  >  [^1]: n| x y|🍞 |🍞|\n  > - x|-\n  > <div>"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:quote-nested-mixed",
+  "op": "deleteColumn(0)",
+  "line": 3,
+  "doc": "---\nt: 1\n---\n> > |**f**|#tag \n> >| --:| -: |\n>>| #tag|a\\|b |\n> >| Brot | #tag |\n>> |日本語| #tag |\n> >foo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:quote-nospace",
+  "op": "insertColumn(0)",
+  "line": 6,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n>| [[W\\|w]]|\n>|---|\n>|  |\n>|- |\n>| - |\n>| \\> q |3|- x \n>foo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:quote-nested-outer-only",
+  "op": "insertColumn(0)",
+  "line": 8,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> > x\n>\n> |x y |[[W\\|w]] |`c\\|d` |🍞 |\n>  ------|---| :-: | ---  \n> | a\\|b | 日本語 | Brot| Brot |\n> x y |>| \\> q | #tag \n> x y |>| \\> q | #tag \n> foo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:list-in-quote",
+  "op": "insertColumn(0)",
+  "line": 5,
+  "doc": "---\nt: 1\n---\n> - x\n>\n>   |日本語|\n>   | :--|\n>   |- |\n>   foo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:list-in-quote",
+  "op": "setCell(head,0,\"Zeile1<br>Zeile2\")",
+  "line": 4,
+  "doc": "Intro\n\n> - x\n>\n>   |`c\\|d`| #tag|[^1]: n|\\> q \n>   |---| - |:--|------ |\n>   | \\> q|1. y|x y|- \n>   [^1]: n |`c\\|d` |-|Brot |\n>   |3| [[W\\|w]]| - |#tag |\n"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:list-in-quote",
+  "op": "setCell(body,2,3,\"`p|q`\")",
+  "line": 4,
+  "doc": "Intro\n\n> - x\n>\n>   | Zeile1<br>Zeile2 | #tag | [^1]: n | \\> q |\n>   |---| - |:--|------ |\n>   | \\> q|1. y|x y|- \n>   [^1]: n |`c\\|d` |-|Brot |\n>   |3| [[W\\|w]]| - |#tag |\n"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:list-in-quote",
+  "op": "setSame(head,0)",
+  "line": 4,
+  "doc": "Intro\n\n> - x\n>\n>   | Zeile1<br>Zeile2 | #tag | [^1]: n | \\> q |\n>   |---| - |:--|------ |\n>   | \\> q|1. y|x y|- \n>   [^1]: n |`c\\|d` |-|Brot |\n>   | 3 | [[W\\|w]] | - | `p\\|q` |\n"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:quote",
+  "op": "insertColumn(0)",
+  "line": 3,
+  "doc": "---\nt: 1\n---\n> |a\\|b| **f**|\n> | -:| - |\n> #tag|[^1]: n |\n> foo"
+ },
+ {
+  "from": "w-seed2 head-wrong-main-none:read-gap:M-quote-dash",
+  "op": "deleteColumn(0)",
+  "line": 2,
+  "doc": "Intro\n\n> - |[^1]: n |- x|\n>    --- |-: \n>   |**f** |🍞|\n>   |3 | -|\n>   |3 | -|\n>   | [[W\\|w]] | - x |\n>   foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:callout-in-list",
+  "op": "insertColumn(0)",
+  "line": 9,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n- x\n\n  > [!note]\n  > | `c\\|d`|\n  > |  ---  |\n  > | |\n  > | |\n  > foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:callout-in-list",
+  "op": "setCell(body,0,2,\"> neu\")",
+  "line": 6,
+  "doc": "---\nt: 1\n---\n- x\n\n  > [!note]\n  > |**f** | 1. y | 🍞 |**f**\n  > | --:| - |--- |--:\n  >  [^1]: n| `c\\|d` | >| x y\n  > **f**|a | - x| a |\n  > >| `c\\|d` |1. y\n  > | [[W\\|w]]| 🍞| **f**|1. y|\n  > foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:callout-in-list",
+  "op": "deleteRow(0)",
+  "line": 9,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n- x\n\n  > [!note]\n  > |a | [^1]: n | [^1]: n|- x \n  > |--: |:--| -| ---  |\n  > |🍞| - x | - |3|\n  > [^1]: n| - | - x | -|\n\n- weiter\n"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:callout-in-list",
+  "op": "deleteRow(0)",
+  "line": 9,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n- x\n\n  > [!note]\n  > |a | [^1]: n | [^1]: n|- x \n  > |--: |:--| -| ---  |\n  > [^1]: n| - | - x | -|\n\n- weiter\n"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:callout-in-list",
+  "op": "insertRow(1)",
+  "line": 6,
+  "doc": "---\nt: 1\n---\n- x\n\n  > [!note]\n  > |-|\n  > |-: |\n  > | -|\n  > |🍞 |\n\n- weiter\n"
+ },
+ {
+  "from": "w-seed3 head-lost-widget:list-tabmarker",
+  "op": "setSame(head,0)",
+  "line": 4,
+  "doc": "Intro\n\n-\tx\n\n\t| 3|\n    | --- |\n\t| a |\n\t| 🍞|\n\t| #tag|\n\t| #tag|\n\nEnde\n"
+ },
+ {
+  "from": "w-seed3 head-lost-widget:list-tabmarker",
+  "op": "deleteColumn(0)",
+  "line": 5,
+  "doc": "---\nt: 1\n---\n-\tx\n\n    |x y | [^1]: n\n\t|---|------ |\n    - y"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:list-in-quote",
+  "op": "deleteColumn(0)",
+  "line": 4,
+  "doc": "Intro\n\n> - x\n>\n>   |>| - |a \n>   |-:| -:|:-:|\n>   |🍞| [^1]: n|- x |\n>    a| - x|🍞|\n>   foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "deleteRow(3)",
+  "line": 8,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> - x\n>\n>   🍞 |> \n>   |------|------|\n> | > | a \n> |1. y|\n>   🍞| 1. y|\n>   **f**|-\n>   ***"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "setCell(body,2,1,\"1. neu\")",
+  "line": 8,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> - x\n>\n>   🍞 |> \n>   |------|------|\n> | > | a \n> |1. y|\n>   🍞| 1. y|\n>   ***"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "deleteColumn(0)",
+  "line": 4,
+  "doc": "Intro\n\n> - x\n>\n>   | 1. y| Brot | 🍞|**f** |\n>   | --: | --- |--- | --- |\n>    [^1]: n| 3| `c\\|d` | a\\|b \n> <div>"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "setCell(body,3,2,\"  pad  \")",
+  "line": 5,
+  "doc": "---\nt: 1\n---\n> - x\n>\n>   |Brot | [^1]: n| Brot \n>   | --- | :-: | :-- |\n>   |[[W\\|w]] |🍞 | a|\n> |[[W\\|w]] |🍞 | a|\n> |[[W\\|w]] | #tag | >|\n> | - |- x |Brot |\n| 9 | 9 |"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "deleteColumn(2)",
+  "line": 8,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> - x\n>\n>   |Brot | `c\\|d` | x y|x y|\n>   --:|:-- |--:|  ---  |\n> |3 | `c\\|d` | - x| -|\n>   | `c\\|d`|- x | `c\\|d`|#tag |\n> |**f**|- x |1. y | [[W\\|w]]|\n> | [^1]: n | x y|Brot | |\n>   foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:list-in-quote-lazy",
+  "op": "insertColumn(0)",
+  "line": 8,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> - x\n>\n>    #tag| a\\|b\n>    -: |-\n>   |>| 1. y|\n> | Brot|  |\n> |1. y | \\> q |\n| 9 | 9 |"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-nested-outer-only",
+  "op": "setCell(body,0,2,\"#\")",
+  "line": 8,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> > x\n>\n> 日本語 | x y| \\> q | 1. y|\n> | :-- | --: | --- | --- |\n> [^1]: n|-|日本語|a \n> | Brot| [^1]: n | \\> q|1. y \n> a\\|b | >| 1. y |`c\\|d` |\n> |日本語| `c\\|d` | **f** | [[W\\|w]] |\n> - y"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-nested-outer-only",
+  "op": "insertColumn(0)",
+  "line": 4,
+  "doc": "Intro\n\n> > x\n>\n> |Brot |\n> | :--|\n> |🍞 | 3|  |\n> foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-nested-mixed",
+  "op": "insertColumn(0)",
+  "line": 2,
+  "doc": "Intro\n\n>> | - x |\n>> |-: |\n> > | x y|\n> > |1. y |\n>>x y |`c\\|d` | a|\n>>foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-nested-mixed",
+  "op": "deleteRow(2)",
+  "line": 3,
+  "doc": "---\nt: 1\n---\n> > | a\\|b |[^1]: n \n> > |------| --- |\n> > **f**| a |\n> >[^1]: n |x y \n> >| 3 | `c\\|d` |\n>><div>"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-nested-mixed",
+  "op": "insertColumn(2)",
+  "line": 3,
+  "doc": "---\nt: 1\n---\n> > | a\\|b |[^1]: n \n> > |------| --- |\n> > **f**| a |\n> >[^1]: n |x y \n>><div>"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:callout",
+  "op": "insertColumn(0)",
+  "line": 3,
+  "doc": "Intro\n\n> [!note] Titel\n> | >|\n> | ---|\n> foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:callout",
+  "op": "deleteColumn(0)",
+  "line": 4,
+  "doc": "---\nt: 1\n---\n> [!note] Titel\n> | x y | **f**|\n> | --- |- |\n> | 1. y | [[W\\|w]]|\n> 日本語|a\n> |  |  |\n> foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-nested",
+  "op": "insertColumn(4)",
+  "line": 3,
+  "doc": "---\nt: 1\n---\n> > |`c\\|d`|1. y|#tag | **f**|\n> > | :-- | -| :--| -:|\n> > |Brot|[[W\\|w]] |- x|🍞 |\n> >  [^1]: n|- |3 | \\> q |\n> > | #tag | 1. y| |- \n> > - y"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-nested",
+  "op": "setCell(body,0,0,\"Brot\")",
+  "line": 3,
+  "doc": "---\nt: 1\n---\n> > | [^1]: n | 日本語|a |\n> > |  ---  |- | --- |\n> >  [^1]: n | a\\|b| 1. y \n> > |[^1]: n |  | a| \\> q |\n> > foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-in-list",
+  "op": "insertColumn(0)",
+  "line": 5,
+  "doc": "---\nt: 1\n---\n- x\n\n  > |[[W\\|w]]|\n  > |--: |\n  > | **f** |\n  > | **f**|a |\n  > foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:callout-in-list",
+  "op": "deleteColumn(1)",
+  "line": 6,
+  "doc": "---\nt: 1\n---\n- x\n\n  > [!note]\n  > |-|1. y|\n  > |-| --- |\n  > |\\> q| >|\n  > | 3| - \n  > |**f**|-\n  > <div>"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-lazy-rows",
+  "op": "setCell(body,1,1,\"[^2]: z\")",
+  "line": 2,
+  "doc": "Intro\n\n> | [^1]: n |x y | #tag|> |\n> |------| --- | - |---|\n>  [^1]: n |> |[[W\\|w]]|\\> q \n> | #tag | a\\|b|  |- x |\n\nEnde\n"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-lazy-rows",
+  "op": "deleteRow(0)",
+  "line": 2,
+  "doc": "Intro\n\n> | > neu | x y | #tag | > |\n> |------| --- | - |---|\n>  [^1]: n |> |[[W\\|w]]|\\> q \n> | #tag | [^2]: z |  | - x |\n\nEnde\n"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-lazy-rows",
+  "op": "deleteColumn(0)",
+  "line": 6,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> |日本語 |#tag |\n>   --- |------ |\n> \\> q| Brot |\n> foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-lazy-rows",
+  "op": "insertColumn(0)",
+  "line": 6,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> |- |-| #tag|**f** \n> | ---|------|- |--:|\n> | Brot| a |x y |1. y|\n> #tag |>|x y |日本語|\n> | |[^1]: n|[[W\\|w]] | #tag| \\> q ||\n> 🍞 |#tag|x y | `c\\|d` |\n> foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote",
+  "op": "deleteRow(3)",
+  "line": 3,
+  "doc": "---\nt: 1\n---\n> | a | 🍞|x y|3 |\n>   ---  |  --- |--:| - \n> | 日本語|\\> q| 1. y|🍞 |\n> | a | > |\\> q | - x |\n>  [^1]: n |3 | - | 日本語\n> | 🍞|3|> | -|\n> - y"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:M-quote-dash",
+  "op": "insertColumn(0)",
+  "line": 6,
+  "doc": "Intro\n\n| p | q |\n| - | - |\n| 1 | 2 |\n\n> - | `p\\|q` |\n>   | ------|\n>   |  |\n>   |a |\n>   |x y |\n>   foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:M-quote",
+  "op": "deleteColumn(0)",
+  "line": 2,
+  "doc": "Intro\n\n> |1. y|#tag | 3 |\n> |  ---  |------ | ------|\n> | **f**| Brot | [[W\\|w]] |\n> | 日本 | Brot |  |\n> | \\> q |a |1. y |\n> foo"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-nospace",
+  "op": "insertColumn(1)",
+  "line": 3,
+  "doc": "---\nt: 1\n---\n>|**f** | a\\|b | **f**|\n> ------ | :-: |  ---  |\n>| - x | a\\|b|x y| **f** | -|\n>[^1]: n|`c\\|d` |日本語| a\\|b |"
+ },
+ {
+  "from": "w-seed3 head-wrong-main-none:read-gap:quote-mixed",
+  "op": "deleteColumn(0)",
+  "line": 3,
+  "doc": "---\nt: 1\n---\n > |x y |1. y\n > | :-: | ------\n   > | 日本語 |- x |\n>  foo"
+ }
+]

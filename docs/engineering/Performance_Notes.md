@@ -1137,7 +1137,11 @@ a group stopped at its time keeps what it measured, and only the forms it did no
 
 Where the plant is not seen on a version (it shows no more than `main` and `NOISE_MB` there), that
 reader is unchecked on that version, and an excess there can at most be yellow: yellow and unchecked
-are named and never fail a run. The verdict names the readers at which the 8 MB plant showed on
+are named and never fail a run. Where `main` itself does not read a form at its threshold under the
+shell's heap and the app does, there is nothing to compare: the verdict names the form under "main
+does not read at the threshold on Node N" with the app's MB. Such a reader is not unchecked (the plant
+beside `main` is not read there either), no excess can stand there, and it never fails a run (review
+of L14, round nine: links, embeds and three table forms). The verdict names the readers at which the 8 MB plant showed on
 every version in that run; it claims no smaller excess, and a later run may show an excess of that
 size at such a reader on one version only (probe plant, run 48637701589: tables50 tree +8 on Node 22,
 +0 on Node 24, yellow).
@@ -1659,7 +1663,10 @@ cannot know, it says so (`unread`) and writes nothing. A heading is read alone o
 Which definitions a note holds, the block stage does not work out by hand: each round of review found labels it
 matched otherwise than the parser (round one, H1: a definition in a container; round two, G1 to G3: escapes, case
 folding as micromark folds, a label over two lines of a quote, a label `^a b` that is no footnote's). So where the
-note holds a `]:` at all — every definition has one behind its label —, a heading with a `[` is not known, and the
+note holds a `]:` that may end a label — every definition has one behind its label; the `]:` of a `]]:` whose first
+`]` stands behind no backslash ends none, as a label holds no unescaped `]` —, a heading with a `[` is not known,
+unless its every `[` stands in a wiki link of its tree read alone (a wiki link is read from its characters alone,
+before anything opens a label there, so no definition changes it), and the
 journal is not known where the letters of its journal's heading stand in that heading's lines as written in their
 order, or a character reference does (a reading with a definition may hold letters the heading alone does not:
 `[a][b](c)` reads `a(c)` with `[b]` defined). The letters are folded one character at a time (lower case, NFKD,
