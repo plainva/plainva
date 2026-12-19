@@ -25,10 +25,12 @@ import { invoke } from "@tauri-apps/api/core";
  *   — the web process waits for the dialog and draws the job's pages before
  *   the call returns. Read from WebKitGTK, not proven by a test here: on the
  *   CI runner the call returns without a print (wdio/print.e2e.ts).
- * - Windows (WebView2): `window.print()` blocks until Chromium's print
- *   preview has closed, and the preview prints a copy of the document it
- *   made when the call started. Read from Chromium's behaviour, not proven
- *   by a test here: WebView2 cannot print to a file without the dialog.
+ * - Windows (WebView2): in Chromium, `window.print()` blocks the page's
+ *   script in a nested run loop until the print preview is done, and the
+ *   preview draws from the live page, not a copy — so the host stands while
+ *   it draws. Read from Chromium's source, not proven by a test here: that
+ *   WebView2 takes this path is unproven, and WebView2 cannot print to a
+ *   file without the dialog.
  */
 
 /** True on macOS — the only platform routed through the native print command. */

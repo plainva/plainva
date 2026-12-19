@@ -203,8 +203,10 @@ mod mac {
         let webview: &WKWebView = &*(webview as *const WKWebView);
         let window: &NSWindow = &*(window as *const NSWindow);
 
-        // A copy of the shared settings: the panel starts from what the person
-        // chose last, and the smoke's file target never reaches the shared one.
+        // A copy of the shared settings, so the smoke's file target never
+        // reaches the shared one. The panel starts from the shared settings;
+        // what the person chooses in it goes into this copy. Whether a choice
+        // is still there at the next print is not checked.
         let shared = NSPrintInfo::sharedPrintInfo();
         let info: Retained<NSPrintInfo> = msg_send![&*shared, copy];
         // As the web view library did before: page margins come from the

@@ -285,8 +285,9 @@ The PDF is read with PDFKit; `wdio-logs/print.json` records pages, first and
 last line, the page's view of the print and the native side's log
 (`smoke_print_log`). Windows and Linux are not covered. WebView2 cannot print
 a page's `window.print()` to a file without its dialog; that the call blocks
-until Chromium's preview has closed, and prints the copy made when it
-started, is read from Chromium's behaviour. On the Linux runner the page's
+the page's script until Chromium's preview is done, and that the preview
+draws from the live page rather than a copy, is read from Chromium's source
+(whether WebView2 takes that path is unproven). On the Linux runner the page's
 `window.print()` returns at once and WebKitGTK never raises its `print`
 signal (runs of 2026-12-19, before and after the fix), so a print-to-file
 hook there has nothing to catch; that a page's print is synchronous on a
