@@ -229,6 +229,19 @@ export function copyOut(event: ClipboardEvent, view: EditorView): boolean {
   return true;
 }
 
+/** A drag out of the live preview names its copy in the HTML; CodeMirror adds the readable text after this. */
+export function dragOut(event: DragEvent, view: EditorView): boolean {
+  const data = event.dataTransfer;
+  // A drawn part that is draggable itself (a picture) is CodeMirror's to drag.
+  if (!data || (event.target as HTMLElement | null)?.draggable) return false;
+  const range = view.state.selection.main;
+  if (range.empty) return false;
+  const formats = copyFormats(view.state.sliceDoc(range.from, range.to), view.state.facet(editorCopyVault));
+  data.setData("text/html", formats.html);
+  remember(formats.copy);
+  return false;
+}
+
 /**
  * Insert a remembered copy where a paste goes: as CodeMirror's own paste does (`doPaste`),
  * line by line over as many selections as the copy has lines, above the caret's line for a copy
@@ -298,6 +311,33 @@ export function pasteClipboardText(view: EditorView, data: ClipboardText): void 
   if (!data.plain) return;
   view.dispatch(view.state.replaceSelection(sameLines(data.plain)), { userEvent: "input.paste", scrollIntoView: true });
 }
+
+/**
+ * A drop of a copy out of Plainva: CodeMirror's own drop places it (and, for a drag within the
+ * note, removes it where it was), and reads its text through the input filter below — which
+ * turns exactly this text into the copy's Markdown. Cleared after the event, so it never reaches
+ * another paste.
+ */
+let droppedCopy: { plain: string; markdown: string } | null = null;
+
+export function dropIn(event: DragEvent, view: EditorView): boolean {
+  const data = event.dataTransfer;
+  if (view.state.readOnly || !data || (data.files && data.files.length > 0)) return false;
+  const copy = copyOnClipboard(textOf(data));
+  if (!copy) return false;
+  droppedCopy = { plain: sameLines(data.getData("text/plain")), markdown: copy.markdown };
+  queueMicrotask(() => {
+    droppedCopy = null;
+  });
+  return false;
+}
+
+/** The input filter of a drop (`dropIn`): the dropped copy's text becomes its Markdown, any other text stays. */
+export const dropInputFilter = EditorView.clipboardInputFilter.of((text) => {
+  const dropped = droppedCopy;
+  droppedCopy = null;
+  return dropped && sameLines(text) === dropped.plain ? dropped.markdown : text;
+});
 
 /**
  * Copy or cut from the app's own menu over an editor: through the platform's copy command, so the

@@ -10,7 +10,8 @@ import { installStabilityVault } from './fixtures/stabilityVault';
  * the engine carries are the ones a web view carries.
  *
  * Before: a passage copied in the live preview and pasted in Plainva came back
- * as readable text — headings, links, tasks and indents gone.
+ * as readable text — headings, links, tasks and indents gone — and a passage
+ * dragged within a note was moved as that text.
  */
 test.use({ viewport: { width: 1280, height: 800 }, hasTouch: false });
 
@@ -112,6 +113,29 @@ test('the clipboard of another program pastes as its text', async ({ page }) => 
     document.querySelector('.cm-content')!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   });
   await expect.poll(() => view(page)).toBe(NOTE + 'From elsewhere');
+});
+
+test('dragging a passage within the note moves its Markdown', async ({ page }) => {
+  await page.goto('/');
+  await openNote(page, 'Copy');
+  const from = NOTE.indexOf('## Steps');
+  const to = NOTE.indexOf('\n', from);
+  await select(page, from, to);
+  // The engine's own drag events, with its own data transfer: what CodeMirror reads on a drop.
+  const moved = await page.evaluate(([a, b]) => {
+    const v = (document.querySelector('.cm-content') as any).cmTile.root.view;
+    const data = new DataTransfer();
+    const start = v.coordsAtPos(a + 3)!;
+    const endLine = v.state.doc.lineAt(v.state.doc.length - 1);
+    const drop = v.coordsAtPos(endLine.from)!;
+    const target = v.domAtPos(a + 3).node.parentElement;
+    target.dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true, cancelable: true, clientX: start.left, clientY: start.top + 2 }));
+    v.contentDOM.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true, clientX: drop.left, clientY: drop.top + 2 }));
+    return { html: data.getData('text/html').startsWith('<div data-plainva-copy='), endLineFrom: endLine.from, b };
+  }, [from, to]);
+  expect(moved.html).toBe(true);
+  const passage = NOTE.slice(from, to);
+  await expect.poll(() => view(page)).toBe((NOTE.slice(0, from) + NOTE.slice(to)).replace('END', passage + 'END'));
 });
 
 test('copy and paste from the app\'s own menu keep the Markdown too', async ({ page, context, browserName }) => {

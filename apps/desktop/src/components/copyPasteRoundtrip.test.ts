@@ -190,6 +190,49 @@ describe("copy and paste in Plainva give back the Markdown (issue #209)", () => 
   });
 });
 
+describe("dragging a passage within a note moves its Markdown (finding since 72c086db4)", () => {
+  function drag(view: EditorView, from: number, to: number, at: number) {
+    view.focus();
+    view.dispatch({ selection: EditorSelection.single(from, to) });
+    const data = new Clipboard();
+    const start = new Event("dragstart", { bubbles: true, cancelable: true });
+    Object.defineProperty(start, "dataTransfer", { value: data });
+    view.contentDOM.dispatchEvent(start);
+    // Where the drop lands: jsdom has no layout, so the position comes from the editor itself.
+    const spy = vi.spyOn(view, "posAtCoords").mockReturnValue(at);
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: data });
+    view.contentDOM.dispatchEvent(drop);
+    spy.mockRestore();
+    return data;
+  }
+
+  for (const mode of ["live", "source"] as const) {
+    it(`${mode}: a heading and a task dragged to the end of the note arrive as their Markdown`, () => {
+      const note = "Intro\n\n## Steps **now**\n- [ ] Call [[Anna|her]]\n\nEND";
+      const view = editor(note, mode);
+      const from = note.indexOf("## Steps");
+      const to = note.indexOf("\n\nEND");
+      const passage = note.slice(from, to);
+      drag(view, from, to, note.length);
+      expect(view.state.doc.toString()).toBe(note.slice(0, from) + note.slice(to) + passage);
+    });
+  }
+
+  it("a drop of another program's text stays that text", () => {
+    const view = editor("Intro\n");
+    const data = new Clipboard();
+    data.setData("text/plain", "From elsewhere");
+    data.setData("text/html", "<h1>From elsewhere</h1>");
+    const spy = vi.spyOn(view, "posAtCoords").mockReturnValue(view.state.doc.length);
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: data });
+    view.contentDOM.dispatchEvent(drop);
+    spy.mockRestore();
+    expect(view.state.doc.toString()).toBe("Intro\nFrom elsewhere");
+  });
+});
+
 describe("a paste never inserts anything but what was copied (issue #209, rule 2)", () => {
   const text = "# Title\n\n- [x] done\n";
 
