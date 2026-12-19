@@ -1,6 +1,6 @@
 # Komentarze i propozycje
 
-Stan na: 2026-11-06
+Stan na: 2026-12-19
 
 Komentarze i propozycje istnieją w **każdym** sejfie — z synchronizacją lub bez, z szyfrowaniem lub bez. W szyfrowanym workspace są podpisanymi obiektami (zob. [Bezpieczeństwo i udostępnianie](Security_and_Sharing.md)); wszędzie indziej noszą imię z pola **Twoje imię (uwagi i przeglądy)** w ustawieniach. Propozycja to komentarz z tekstem zastępczym: oba przechodzą przez ten sam magazyn, tę samą kolumnę, ten sam arkusz. Jeśli imienia brakuje, Plainva pyta o nie raz przy pierwszym komentarzu; bez odpowiedzi urządzenie podpisuje własną etykietą (np. „Urządzenie Windows 4f3a”). Twoje własne uwagi widnieją jako **Ty**.
 
@@ -44,7 +44,7 @@ Gdy zbiorcze powiadomienie zgłasza kilka nowych uwag, jego kliknięcie otwiera 
 
 ## Gdzie leżą uwagi
 
-Bez workspace uwagi leżą w sejfie pod `.plainva/sync/`, po jednym pliku na urządzenie, `comments.<urządzenie>.json` — zapieczętowanym jako `.enc`, gdy istnieje hasło synchronizacji. Nigdy nie są zapisywane w notatce, a żadna odpowiedź nie trafia do jej historii wersji. Każde urządzenie zapisuje tylko własny plik i czyta wszystkie: dlatego nic się nie zderza, gdy folder jest udostępniany przez Dropbox, iCloud, Syncthing, udział sieciowy lub Git — pliki wędrują jak każde inne, a w sejfie Git należą do historii. Połączenie synchronizacji Plainva także je przenosi. Wszystkie urządzenia powinny mieć tę samą wersję Plainva: starsza czyta tylko dawny wspólny plik `comments.json`, który nadal jest czytany, ale już nie zapisywany.
+Bez workspace uwagi leżą w sejfie pod `.plainva/sync/`, po jednym pliku na urządzenie, `comments.<urządzenie>.json` — zapieczętowanym jako `.enc`, gdy istnieje hasło synchronizacji. Nigdy nie są zapisywane w notatce, a żadna odpowiedź nie trafia do jej historii wersji. Każde urządzenie zapisuje tylko własny plik i czyta wszystkie: dlatego nic się nie zderza, gdy folder jest udostępniany przez Dropbox, iCloud, Syncthing, udział sieciowy lub Git — pliki wędrują jak każde inne. W vaulcie z Git są objęte kopią tylko wtedy, gdy dodasz je celowo; jak to zrobić bez reszty `.plainva/sync/`, opisuje strona [Kopia zapasowa vaultu w Git](Git_Backup.md). Połączenie synchronizacji Plainva także je przenosi. Wszystkie urządzenia powinny mieć tę samą wersję Plainva: starsza czyta tylko dawny wspólny plik `comments.json`, który nadal jest czytany, ale już nie zapisywany.
 
 Gdy plik innego urządzenia nadejdzie przez obcą synchronizację, komputer pokaże go, gdy tylko folder to zgłosi; telefon przy następnym otwarciu lub po powrocie na pierwszy plan.
 

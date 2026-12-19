@@ -1,6 +1,6 @@
 # Backing up a vault with Git
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-19
 
 Plainva has no built-in Git. You can still back up your vault with Git yourself on your computer: a vault may be a Git repository, and Plainva leaves the `.git` folder alone. It does not appear in the file tree or in search, Plainva does not sync it, the ZIP backup leaves it out, and the assistant does not see it. Git adds to Plainva's **Backup & version history** (see [Backups & Version History](Backups_and_Versioning.md)); it does not replace it.
 
@@ -56,7 +56,7 @@ To get an old state back, `git log -- "Folder/Note.md"` lists a note's backups, 
 
 - **Git is a backup, not a sync.** Plainva does not sync through Git and makes no commits itself. On the phone, Plainva has no Git. If you use Plainva's sync, changes from the phone reach the computer and go into the next backup.
 - **One repository, one computer.** Plainva's sync leaves `.git` out, so other devices get the notes without the repository. Do not bring changes from a second computer into a vault that Plainva syncs (`git pull`, `git merge`). A merge conflict writes markers such as `<<<<<<<` into the note, and the sync carries the note to every device as it is. Resolve a conflict before Plainva sees the file.
-- **Restoring is a change like any other.** Plainva takes over what Git writes into the vault and syncs it. It does not keep the state before in the **Version history**, which holds only what Plainva itself wrote. So make a commit first. If a note is open with unsaved changes when Git changes it, your text stays beside it as a conflict copy (`.CONFLICT`).
+- **Restoring is a change like any other.** Plainva takes over what Git writes into the vault and syncs it. It does not keep the state before in the **Version history**, which holds only what Plainva itself wrote. So make a commit first. If a note is open with unsaved changes when Git changes it, your text stays beside it as a conflict copy (`.CONFLICT`) where it cannot be merged.
 - **No second sync program on `.git`.** If another program syncs the same folder including `.git` (the Drive, OneDrive or Dropbox client of the system, say, or Syncthing), it can damage the repository. Exclude `.git` there, or keep the repository out of such a folder.
 - **Git forgets nothing.** A deleted note stays in the history, and so does every attachment; large attachments make the repository large for good. What you send to a service stays there. The assistant's privacy rules (`cloud: deny`) do not apply to Git.
 - **`.agent/` stays in.** The assistant's rules, skills and memory belong to the vault, and Plainva's sync carries them too. Plainva follows a file there that is new or changed on a device only once you have approved it on that device. If the memory should not go to a service, add `.agent/` to the `.gitignore`; then the rules do not travel either.

@@ -1,6 +1,6 @@
 # Fazer backup do vault com Git
 
-Última revisão: 2026-12-18
+Última revisão: 2026-12-19
 
 O Plainva não tem Git embutido. Mesmo assim, você pode fazer o backup do seu vault com Git no seu computador: um vault pode ser um repositório Git, e o Plainva não mexe na pasta `.git`. Ela não aparece na árvore de arquivos nem na busca, o Plainva não a sincroniza, o backup ZIP a deixa de fora e o assistente não a vê. Assim, o Git complementa o **Backup e versionamento** do Plainva (veja [Backups & Histórico de Versões](Backups_and_Versioning.md)), mas não o substitui.
 
@@ -56,7 +56,7 @@ Para recuperar um estado antigo: `git log -- "Pasta/Nota.md"` mostra os backups 
 
 - **Git é backup, não sincronização.** O Plainva não sincroniza pelo Git e não faz commits por conta própria. No celular, o Plainva não tem Git. Se você usa a sincronização do Plainva, as alterações do celular chegam ao computador e entram no próximo backup.
 - **Um repositório, um computador.** A sincronização do Plainva deixa `.git` de fora, então os outros dispositivos recebem as notas sem o repositório. Não traga alterações de um segundo computador para um vault que o Plainva sincroniza (`git pull`, `git merge`). Um conflito de merge escreve marcações como `<<<<<<<` na nota, e a sincronização leva a nota assim mesmo para todos os dispositivos. Resolva um conflito antes que o Plainva veja o arquivo.
-- **Restaurar é uma alteração como qualquer outra.** O Plainva assume o que o Git escreve no vault e o sincroniza. O estado anterior ele não guarda no **Histórico de versões**, que só contém o que o próprio Plainva escreveu. Por isso, faça um commit antes. Se uma nota estiver aberta com alterações não salvas quando o Git a alterar, o seu texto fica ao lado como cópia de conflito (`.CONFLICT`).
+- **Restaurar é uma alteração como qualquer outra.** O Plainva assume o que o Git escreve no vault e o sincroniza. O estado anterior ele não guarda no **Histórico de versões**, que só contém o que o próprio Plainva escreveu. Por isso, faça um commit antes. Se uma nota estiver aberta com alterações não salvas quando o Git a alterar, o seu texto fica ao lado como cópia de conflito (`.CONFLICT`) onde não puder ser mesclado.
 - **Nenhum segundo programa de sincronização em `.git`.** Se outro programa sincronizar a mesma pasta incluindo `.git` (por exemplo, o cliente Drive, OneDrive ou Dropbox do sistema, ou o Syncthing), ele pode danificar o repositório. Exclua `.git` ali, ou não coloque o repositório numa pasta assim.
 - **O Git não esquece nada.** Uma nota excluída continua no histórico, assim como cada anexo, e anexos grandes deixam o repositório grande para sempre. O que você envia a um serviço fica lá. As regras de privacidade do assistente (`cloud: deny`) não valem para o Git.
 - **`.agent/` fica dentro.** As regras, as habilidades e a memória do assistente fazem parte do vault, e a sincronização do Plainva também as leva. Um arquivo novo ou alterado ali, o Plainva só segue em um dispositivo depois que você o aprovar nesse dispositivo. Se as lembranças não devem ir para um serviço, acrescente `.agent/` ao `.gitignore`; aí as regras também não viajam.
