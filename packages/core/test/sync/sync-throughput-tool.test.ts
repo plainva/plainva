@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { run, type Provider, type Scenario } from "../../scripts/perf/sync-throughput.js";
+
+/**
+ * The sync throughput measurement itself (scripts/perf/sync-throughput.ts) on
+ * a small vault: every scenario ends with device and remote holding the same
+ * files, byte for byte, and the requests it counts are the ones the targets
+ * send today. A change that moves a count fails here first — on purpose: the
+ * number is then a finding to read, not noise.
+ */
+const NO_NET = { name: "none", latencyMs: 0 };
+
+async function once(provider: Provider, scenario: Scenario, notes = 40) {
+  return run({ provider, scenario, shell: "desktop", notes, net: NO_NET, bridgeMs: 0, seed: 7 });
+}
+
+describe("sync throughput tool", () => {
+  it.each(["webdav", "drive"] as Provider[])("%s: down, up and the follow-up cycles end in the same files on both sides", async (provider) => {
+    for (const scenario of ["down", "up", "mixed-down", "follow-down", "follow-up"] as Scenario[]) {
+      const res = await once(provider, scenario);
+      expect({ scenario, same: res.same, difference: res.difference }).toEqual({ scenario, same: true, difference: undefined });
+      expect(res.files).toBeGreaterThan(0);
+    }
+  }, 120_000);
+
+  it("counts one download per pulled file on both providers", async () => {
+    const dav = await once("webdav", "down");
+    expect(dav.net.byKind.download).toBe(dav.files);
+    const drive = await once("drive", "down");
+    expect(drive.net.byKind.download).toBe(drive.files);
+  }, 60_000);
+
+  it("counts what a first upload sends per new file: WebDAV one PUT, Drive a name lookup and a multipart create", async () => {
+    const dav = await once("webdav", "up");
+    // 40 notes in two folders: the first PUT into a folder the server does
+    // not hold yet is answered 409, then come the MKCOLs and the PUT again.
+    expect(dav.net.byKind.upload).toBe(dav.files + 2);
+    expect(dav.net.byKind.mkcol).toBeGreaterThanOrEqual(2);
+    const drive = await once("drive", "up");
+    expect(drive.net.byKind["upload-new"]).toBe(drive.files);
+    expect(drive.net.byKind.lookup).toBeGreaterThanOrEqual(drive.files);
+  }, 60_000);
+});
