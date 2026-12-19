@@ -539,6 +539,36 @@ describe("\"Send again\" of a picture's turn (review ki-erneut-senden-regel-tor)
     }
   });
 
+  it("is refused once the picture's own folder keeps it from the model since (review ki-erneut-senden-regel-tor, F8)", async () => {
+    expect.hasAssertions();
+    const rules: FolderPolicyRule[] = [];
+    const vault = imageVault({ rules });
+    const { s, fake } = await failedPicture(vault);
+    rules.push({ folder: "Attachments/", cloud: "deny" });
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: { kind: "retry_refused", reason: "denied", surface: "image" } });
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("is refused once the note it was asked from, which only links the picture, keeps it from the model since (F5)", async () => {
+    expect.hasAssertions();
+    const vault = imageVault();
+    const linker = "# Linker\n\nThe board is at [Lone](../Attachments/Lone.png).";
+    NOTES["Notes/Linker.md"] = linker;
+    try {
+      const resolving = vault.host.policy as { resolveLink: (target: string, from: string) => Promise<string | null> };
+      resolving.resolveLink = async (target) => (target === "Linker" ? "Notes/Linker.md" : null);
+      const session_ = await session([FAILED, answer("A whiteboard.")], vault);
+      // A picture no note embeds: the turn belongs to no note but the one it was asked from, which only links it.
+      expect(await session_.s.explainImage(request("Attachments/Lone.png", { notePath: "Notes/Linker.md" }).made)).toMatchObject({ kind: "refused", reason: "failed" });
+      if (!session_.s.getState().active) await session_.s.open(session_.s.getState().summaries[0]!.id);
+      NOTES["Notes/Linker.md"] = `---\nplainva:\n  ai:\n    cloud: deny\n---\n${linker}`;
+      expect(await session_.s.retryLast()).toEqual({ kind: "failed", failure: { kind: "retry_refused", reason: "denied", surface: "image" } });
+      expect(session_.fake.sent).toHaveLength(1);
+    } finally {
+      delete NOTES["Notes/Linker.md"];
+    }
+  });
+
   it("is refused when the notes that show the picture cannot be looked up: not knowing is not 'none'", async () => {
     expect.hasAssertions();
     const vault = imageVault();

@@ -626,22 +626,23 @@ describe("\"Send again\" and the rule against the internet (review ki-erneut-sen
     expect(fake.sent).toHaveLength(1);
   });
 
-  it("(a) a link to a note kept from the internet since refuses at a cloud only: a model on this device is given links as they are", async () => {
+  it("(a) a link to a note kept from the internet since refuses at a cloud and at a model on this device with the internet's tools alike (review ki-erneut-senden-regel-tor, M1)", async () => {
     expect.hasAssertions();
     const linking = { "Offer.md": "# Offer\n\nRates as in [[Private]].", "Private.md": "# Private\n\nthe salary is 4,200" };
     const keptBack = "---\nplainva:\n  ai:\n    web: deny\n---\n# Private\n\nthe salary is 4,200";
-    const offer: Candidate[][] = [[{ path: "Offer.md", title: "Offer", signals: { lexical: 1 } }]];
-    for (const [profile, refused] of [[{ providerId: "anthropic", model: "m-1" }, true], [{ providerId: "ollama", model: "granite3.3:8b" }, false]] as const) {
+    const offer: Candidate[][] = [[{ path: "Offer.md", title: "Offer", signals: { pinned: 1 } }]];
+    for (const profile of [{ providerId: "anthropic", model: "m-1" }, { providerId: "ollama", model: "granite3.3:8b" }]) {
       const notes: Record<string, string> = { ...linking };
       const vault = webVault({ web: ON, notes, candidates: offer });
       const { s, fake } = await session([FAILED, turn({ text: "1,800." })], vault, undefined, profile);
       s.setDraftWeb(true);
       expect(await s.send("What are the rates?")).toEqual(expect.objectContaining({ kind: "failed" }));
       expect(body(fake.sent[0])).toMatch(/fetch_url|web_search/);
-      expect(body(fake.sent[0])).toContain("[[Private]]");
+      expect(body(fake.sent[0]), profile.providerId).toContain("[[Private]]");
       notes["Private.md"] = keptBack;
-      expect(await s.retryLast()).toEqual(refused ? { kind: "failed", failure: { kind: "retry_refused", reason: "denied" } } : { kind: "answered" });
-      expect(fake.sent).toHaveLength(refused ? 1 : 2);
+      // A first send now withholds the link from both: "Send again" refuses, nothing goes.
+      expect(await s.retryLast(), profile.providerId).toEqual({ kind: "failed", failure: { kind: "retry_refused", reason: "denied" } });
+      expect(fake.sent).toHaveLength(1);
     }
   });
 
