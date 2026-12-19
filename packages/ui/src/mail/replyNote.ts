@@ -25,7 +25,7 @@ export interface ReplyNoteFiles {
 /** Writes the reply note into `folder` under a name of its own; returns its path. */
 export async function writeReplyNote(opts: {
   files: ReplyNoteFiles;
-  message: Pick<MailMessage, "subject" | "from" | "replyTo" | "text" | "html">;
+  message: Pick<MailMessage, "subject" | "from" | "fromList" | "replyToList" | "text" | "html">;
   /** Vault-relative folder, where captured mail lands. */
   folder: string;
   /** The mailbox the message is in: its address is what the note leaves from. */

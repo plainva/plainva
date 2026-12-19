@@ -89,28 +89,17 @@ pub(crate) struct Mailbox {
     pub address: String,
 }
 
-/// One mailbox as a field writes it so it reads back as one (`formatMailbox` in addressList.ts): the name quoted,
-/// with `\\` and `"` escaped, where it holds a character that would split or end it; the address alone without a name.
-pub(crate) fn format_mailbox(name: Option<&str>, address: &str) -> String {
-    match name {
-        None => address.to_string(),
-        Some(name) if name.chars().any(|c| "\",;:<>()@[]\\".contains(c)) => {
-            format!("\"{}\" <{address}>", name.replace('\\', "\\\\").replace('"', "\\\""))
-        }
-        Some(name) => format!("{name} <{address}>"),
-    }
-}
-
 /// An address field read into its mailboxes, by the rules of `parseAddressList`
 /// (`packages/ui/src/mail/addressList.ts`); both are held to the cases in
 /// `packages/ui/src/mail/addressListCases.json`. A comma or a semicolon separates
-/// two mailboxes outside a quoted string, a comment and `<…>`; a colon there opens
-/// a group (its name dropped, its members kept); the address is what the LAST
-/// `<…>` outside quotes and comments holds. Pure.
+/// two mailboxes outside a quoted string, a comment and `<…>`; a colon there and
+/// outside a domain literal (`user@[IPv6:2001:db8::1]`) opens a group (its name
+/// dropped, its members kept); the address is what the LAST `<…>` outside quotes
+/// and comments holds; a blank is `is_blank`. Pure.
 pub(crate) fn parse_address_list(field: &str) -> Vec<Mailbox> {
     let mut entries = Vec::new();
     let mut current = String::new();
-    let (mut quoted, mut escaped, mut comment, mut angle) = (false, false, 0u32, false);
+    let (mut quoted, mut escaped, mut comment, mut angle, mut literal) = (false, false, 0u32, false, false);
     for c in field.chars() {
         if escaped {
             current.push(c);
@@ -138,9 +127,17 @@ pub(crate) fn parse_address_list(field: &str) -> Vec<Mailbox> {
             }
             continue;
         }
+        if literal {
+            current.push(c);
+            if c == ']' {
+                literal = false;
+            }
+            continue;
+        }
         match c {
             '"' => quoted = true,
             '(' => comment = 1,
+            '[' if !angle => literal = true,
             '<' => angle = true,
             '>' => angle = false,
             ',' | ';' if !angle => {
@@ -158,7 +155,7 @@ pub(crate) fn parse_address_list(field: &str) -> Vec<Mailbox> {
     entries.push(current);
     entries
         .iter()
-        .map(|entry| entry.trim())
+        .map(|entry| entry.trim_matches(is_blank))
         .filter(|entry| !entry.is_empty())
         .map(mailbox_of)
         .filter(|mailbox| !mailbox.address.is_empty() || mailbox.name.is_some())
@@ -211,7 +208,7 @@ fn mailbox_of(entry: &str) -> Mailbox {
             let name = phrase(&chars[..o], true);
             Mailbox {
                 name: (!name.is_empty()).then_some(name),
-                address: chars[o + 1..c].iter().collect::<String>().trim().to_string(),
+                address: chars[o + 1..c].iter().collect::<String>().trim_matches(is_blank).to_string(),
             }
         }
     }
@@ -266,7 +263,14 @@ fn phrase(text: &[char], unquote: bool) -> String {
             _ => out.push(c),
         }
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    out.split(is_blank).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// A blank of an address field: Unicode's White_Space and U+FEFF, the same set as
+/// `BLANKS` in `addressList.ts` (JavaScript's `\s` holds U+FEFF but not U+0085,
+/// `char::is_whitespace` the other way round). Pure.
+fn is_blank(c: char) -> bool {
+    c.is_whitespace() || c == '\u{feff}'
 }
 
 /// The envelope addresses of a recipient field. Pure.
@@ -689,9 +693,22 @@ mod tests {
     /// The cases both languages read a field by (`addressList.ts` takes the same file).
     #[test]
     fn reads_an_address_field_as_the_web_view_does() {
-        let table: serde_json::Value = serde_json::from_str(include_str!("../../../../packages/ui/src/mail/addressListCases.json")).expect("the case table parses");
+        assert!(reads_every_case_as_the_web_view(include_str!("../../../../packages/ui/src/mail/addressListCases.json")) >= 20);
+    }
+
+    /// The same reading as the web view's over a corpus of 1500 seeded random fields of special characters, Unicode
+    /// blanks, encoded words with a raw comma or `<` in them, quoted pairs, comments, groups and domain literals
+    /// (`addressListFuzz.json`, written by the web view's reader and held to it by `addressList.test.ts`): the review
+    /// of 2026-12-18 found 16 453 of 50 000 such fields read differently, every one over a blank.
+    #[test]
+    fn reads_a_corpus_of_random_fields_as_the_web_view_does() {
+        assert_eq!(reads_every_case_as_the_web_view(include_str!("../../../../packages/ui/src/mail/addressListFuzz.json")), 1500);
+    }
+
+    fn reads_every_case_as_the_web_view(json: &str) -> usize {
+        let table: serde_json::Value = serde_json::from_str(json).expect("the case table parses");
         let cases = table["cases"].as_array().expect("cases");
-        assert!(cases.len() >= 20);
+        let mut wrong = Vec::new();
         for case in cases {
             let field = case["field"].as_str().expect("field");
             let expected: Vec<Mailbox> = case["mailboxes"]
@@ -700,8 +717,13 @@ mod tests {
                 .iter()
                 .map(|m| Mailbox { name: m["name"].as_str().map(str::to_string), address: m["address"].as_str().expect("address").to_string() })
                 .collect();
-            assert_eq!(parse_address_list(field), expected, "{field:?}");
+            let read = parse_address_list(field);
+            if read != expected {
+                wrong.push(format!("{field:?}: read {read:?}, the web view {expected:?}"));
+            }
         }
+        assert!(wrong.is_empty(), "{} of {} fields read differently:\n{}", wrong.len(), cases.len(), wrong.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
+        cases.len()
     }
 
     /// The envelope: a comma in a quoted name is no second recipient, and a name

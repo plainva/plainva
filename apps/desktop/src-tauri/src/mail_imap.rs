@@ -91,7 +91,7 @@ pub struct MailEnvelope {
     /// phone's own reader, so the line is one line on both shells.
     pub opening_head: Option<String>,
     pub opening_body: Option<String>,
-    /// The SUBJECT, FROM and TO header lines as the server sent them, base64
+    /// The SUBJECT, FROM, TO and REPLY-TO header lines as the server sent them, base64
     /// (`shown_head_lines`): what `subject` and `from` are read from on the
     /// shared side, with the phone's reader. `subject` and `from` stay as
     /// mail-parser read them, for a caller that has nothing else.
@@ -119,8 +119,9 @@ fn body_form_lines(header_bytes: &[u8]) -> Vec<u8> {
 }
 
 /// The header lines of the fields an envelope or a message shows of its head
-/// — SUBJECT, FROM and TO —, with their folded continuation lines, as the
-/// server sent them. Pure over the bytes.
+/// — SUBJECT, FROM and TO —, and REPLY-TO, where a reply goes, with their
+/// folded continuation lines, as the server sent them, never cut. Pure over
+/// the bytes.
 ///
 /// They are not read here: the shared TypeScript side reads them with the
 /// phone's own reader (`decodeWords`, `headerAddresses` in `net/mime.ts`, see
@@ -130,7 +131,7 @@ fn body_form_lines(header_bytes: &[u8]) -> Vec<u8> {
 /// encoded form on the desktop while the phone read it (Fehlerliste 0.9.0 C7).
 /// One reader for both shells, so they cannot differ again.
 fn shown_head_lines(header_bytes: &[u8]) -> Vec<u8> {
-    named_header_lines(header_bytes, &[b"subject:", b"from:", b"to:"])
+    named_header_lines(header_bytes, &[b"subject:", b"from:", b"to:", b"reply-to:"])
 }
 
 /// The lines of the named fields (lower case, with their colon) out of a
@@ -207,11 +208,7 @@ pub struct MailMessage {
     /// open, not a POST to perform.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list_unsubscribe_post: Option<String>,
-    /// RFC 5322 `Reply-To`, read as `from` is, where the mail carries one: where a
-    /// reply goes instead of `from` (`replyTarget` in the web view).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reply_to: Option<String>,
-    /// The SUBJECT, FROM and TO header lines as sent, base64, as on an
+    /// The SUBJECT, FROM, TO and REPLY-TO header lines as sent, base64, as on an
     /// envelope (`shown_head_lines`).
     pub head_lines: String,
 }
@@ -553,24 +550,6 @@ fn shown_addresses(msg: &mail_parser::Message, name: mail_parser::HeaderName<'_>
         return read;
     }
     written_text(msg, name.as_str()).unwrap_or(read)
-}
-
-/// `Reply-To` as a field that reads back mailbox by mailbox (`formatMailbox` in the web view): a name with a comma
-/// quoted, so `replyTarget` sends to each address it names. Where mail-parser read a mailbox without an address,
-/// the header as written (`shown_addresses`); `None` where the mail has no Reply-To.
-fn reply_to_field(msg: &mail_parser::Message) -> Option<String> {
-    msg.headers().all("Reply-To").next()?;
-    let list = msg.headers().value(mail_parser::HeaderName::ReplyTo).and_then(|h| h.as_address());
-    let whole = list.is_some_and(|l| l.mailboxes().all(|a| a.address().is_some_and(|e| !e.is_empty())));
-    match list {
-        Some(l) if whole => Some(
-            l.mailboxes()
-                .map(|a| crate::mail_smtp::format_mailbox(a.name().filter(|n| !n.is_empty() && Some(*n) != a.address()), a.address().unwrap_or_default()))
-                .collect::<Vec<_>>()
-                .join(", "),
-        ),
-        _ => Some(shown_addresses(msg, mail_parser::HeaderName::ReplyTo)),
-    }
 }
 
 /// A header's value as written, unfolded and with its encoded words decoded as the subject's are: the same bytes
@@ -985,7 +964,6 @@ fn message_from_raw(raw: &[u8], uid: u32, uid_validity: Option<u32>) -> Result<M
         provider_message_id: parsed.message_id().map(str::to_string),
         list_unsubscribe: raw_header(&parsed, "List-Unsubscribe"),
         list_unsubscribe_post: raw_header(&parsed, "List-Unsubscribe-Post"),
-        reply_to: reply_to_field(&parsed),
         head_lines: base64::engine::general_purpose::STANDARD.encode(shown_head_lines(raw)),
     })
 }
@@ -2274,6 +2252,41 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&shown_head_lines(b"Subject: Hallo\r\nContent-Type: text/plain\r\n")), "Subject: Hallo\r\n");
     }
 
+    /// REPLY-TO goes along as FROM does, whatever its form: in any case, folded, with an encoded comma, as a group,
+    /// with an unreadable mailbox, and twice written as twice — the web view reads every one of them with the
+    /// phone's reader (`replyTo.test.ts`), and a field written twice gives it no mailbox. mail-parser's reading of
+    /// Reply-To is not used.
+    #[test]
+    fn hands_reply_to_on_as_sent_in_every_form() {
+        for reply_to in [
+            "Reply-To: \"Liste, Plainva\" <list@example.org>, b@example.org\r\n",
+            "reply-to: list@example.org\r\n",
+            "REPLY-TO: =?UTF-8?Q?a=40evil.example=2C?= <real@example.org>\r\n",
+            "Reply-To: Team: a@x.example,\r\n b@y.example;\r\n",
+            "Reply-To: <a\u{1}@x.example>, list@lists.example\r\n",
+            "Reply-To: first@x.example\r\nReply-To: second@y.example\r\n",
+        ] {
+            let raw = format!("From: Ada <ada@example.org>\r\n{reply_to}X-Reply-To: no@example.org\r\nSubject: s\r\n\r\nReply-To: in the body\r\n");
+            let lines = format!("From: Ada <ada@example.org>\r\n{reply_to}Subject: s\r\n");
+            assert_eq!(String::from_utf8_lossy(&shown_head_lines(raw.as_bytes())), lines, "{reply_to:?}");
+            let message = message_from_raw(raw.as_bytes(), 1, None).expect("parses");
+            let decoded = base64::engine::general_purpose::STANDARD.decode(message.head_lines).expect("base64");
+            assert_eq!(String::from_utf8_lossy(&decoded), lines, "{reply_to:?}");
+        }
+    }
+
+    /// The reply reads its recipients out of these lines (`mailboxesOfHead` in `mailClient.ts`), so they are never
+    /// cut: a cut line could leave the start of an address (`evil@y.o` of `evil@y.org`) that a server takes. A To of
+    /// 400 mailboxes over 400 folded lines, and a FROM and a TO written twice, go on whole (the shared side then
+    /// reads the twice-written field as none, `fieldMailboxes`).
+    #[test]
+    fn hands_the_head_lines_on_whole_however_long() {
+        let to: Vec<String> = (0..400).map(|i| format!("\"Name, {i}\" <person{i}@example.org>")).collect();
+        let lines = format!("From: a@example.org\r\nTo: {}\r\nfrom: b@example.org\r\nTO: c@example.org\r\nSubject: x\r\n", to.join(",\r\n "));
+        let raw = format!("{lines}Date: Mon, 20 Jul 2026 10:00:00 +0200\r\n\r\nbody\r\n");
+        assert_eq!(String::from_utf8_lossy(&shown_head_lines(raw.as_bytes())), lines);
+    }
+
     /// A part needs no header lines (RFC 2046, 5.1): it begins with the empty
     /// line then, and is plain text from its first line - outside a
     /// multipart/digest (`a_digest_part_without_a_type_is_an_enclosed_message`).
@@ -2747,23 +2760,6 @@ Der Text der weitergeleiteten.\r\n\
         let blank = message_from_raw(b"Subject: Neu\r\nList-Unsubscribe:  \r\n\r\nText\r\n", 7, None).expect("parses");
         assert_eq!(blank.list_unsubscribe, None);
         assert_eq!(message_from_raw(b"Subject: Neu\r\n\r\nText\r\n", 7, None).expect("parses").list_unsubscribe, None);
-    }
-
-    /// Reply-To, read as From is, where the mail carries one: where a reply goes (`replyTarget`).
-    #[test]
-    fn reads_reply_to_as_from_is_and_nothing_without_it() {
-        let raw = b"From: Ada <ada@example.org>\r\nReply-To: \"Liste, Plainva\" <list@example.org>, b@example.org\r\nSubject: s\r\n\r\nText\r\n";
-        let message = message_from_raw(raw, 7, None).expect("parses");
-        let reply_to = message.reply_to.expect("Reply-To");
-        let mailboxes = crate::mail_smtp::parse_address_list(&reply_to);
-        assert_eq!(
-            mailboxes.iter().map(|m| (m.name.as_deref(), m.address.as_str())).collect::<Vec<_>>(),
-            vec![(Some("Liste, Plainva"), "list@example.org"), (None, "b@example.org")],
-            "{reply_to:?}"
-        );
-        assert_eq!(message_from_raw(b"From: ada@example.org\r\nSubject: s\r\n\r\nText\r\n", 7, None).expect("parses").reply_to, None);
-        let lower = message_from_raw(b"From: ada@example.org\r\nreply-to: list@example.org\r\nSubject: s\r\n\r\nText\r\n", 7, None).expect("parses");
-        assert_eq!(lower.reply_to.as_deref(), Some("list@example.org"), "a header name is read in any case");
     }
 
     /// mail-parser 1.0.5: a mailbox whose address holds a control character (a bare CR, a NUL) has neither an

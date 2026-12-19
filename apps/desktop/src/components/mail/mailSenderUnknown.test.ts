@@ -42,7 +42,7 @@ describe("the desktop shows an empty sender as unknown", () => {
   });
 
   it("the reply buttons put only a readable address into the recipient field", () => {
-    expect(view()).toContain("to: replyAddress(replyTarget(message)) });");
+    expect(view()).toContain("to: replyAddress(replyTarget(message).mailboxes) });");
     expect(view()).toContain("to: replyAllRecipients(message,");
     expect(view()).not.toContain("to: fromAddr(");
   });

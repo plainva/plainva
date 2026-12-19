@@ -8,8 +8,10 @@
  * The rules, from RFC 5322 as far as a field a person typed or a header a server sent needs them:
  * - a comma or a semicolon separates two mailboxes, but not inside a quoted string, a comment or `<…>`;
  *   so `"Doe, John" <john@example.org>` is ONE mailbox;
- * - a colon outside those opens a group: the group's name is dropped, its members stay (`Team: a@x, b@y;`), and an
- *   empty group (`undisclosed-recipients:;`) gives no mailbox;
+ * - a colon outside those and outside a domain literal (`user@[IPv6:2001:db8::1]`) opens a group: the group's name
+ *   is dropped, its members stay (`Team: a@x, b@y;`), and an empty group (`undisclosed-recipients:;`) gives no
+ *   mailbox;
+ * - a blank is what Unicode calls white space, and U+FEFF besides (`BLANKS`), in both languages alike;
  * - the address is what the LAST `<…>` outside quotes and comments holds, else the entry without its comments;
  *   so a name that holds an address (`"Mallory <m@evil>" <real@example.org>`) never decides where a mail goes;
  * - the name is what stands before that `<`, its quoted parts unquoted and its comments left out.
@@ -23,6 +25,23 @@ export interface Mailbox {
   address: string;
 }
 
+/**
+ * A blank: Unicode's White_Space and U+FEFF, the same set as `is_blank` in `mail_smtp.rs`. JavaScript's `\s` holds
+ * U+FEFF but not U+0085, Rust's `char::is_whitespace` the other way round; neither is used alone here, so a field
+ * reads alike in both languages.
+ */
+const BLANKS = /[\s\u0085]+/g;
+const BLANK = /[\s\u0085]/;
+
+/** `text` without the blanks around it (a scan, not a regular expression: an edge pattern backtracks quadratically). */
+function trimBlank(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && BLANK.test(text[start]!)) start++;
+  while (end > start && BLANK.test(text[end - 1]!)) end--;
+  return text.slice(start, end);
+}
+
 /** The entries of a field, as written (trimmed), a group's name taken off. */
 function entries(field: string): string[] {
   const out: string[] = [];
@@ -31,25 +50,34 @@ function entries(field: string): string[] {
   let escaped = false;
   let comment = 0;
   let angle = false;
+  let literal = false;
   for (const c of field) {
     if (escaped) { current += c; escaped = false; continue; }
     if ((quoted || comment > 0) && c === "\\") { current += c; escaped = true; continue; }
     if (quoted) { current += c; if (c === '"') quoted = false; continue; }
     if (comment > 0) { current += c; if (c === "(") comment++; else if (c === ")") comment--; continue; }
+    // Inside a domain literal a quote or a parenthesis is plain text (RFC 5322 dtext), as in `mail_smtp.rs`.
+    if (literal) { current += c; if (c === "]") literal = false; continue; }
     if (c === '"') { quoted = true; current += c; continue; }
     if (c === "(") { comment = 1; current += c; continue; }
-    if (c === "<") angle = true;
+    if (c === "[" && !angle) literal = true;
+    else if (c === "<") angle = true;
     else if (c === ">") angle = false;
     else if (!angle && (c === "," || c === ";")) { out.push(current); current = ""; continue; }
     else if (!angle && c === ":") { current = ""; continue; }
     current += c;
   }
   out.push(current);
-  return out.map((entry) => entry.trim()).filter(Boolean);
+  return out.map(trimBlank).filter(Boolean);
 }
 
 /** One entry: the last `<…>` outside quotes and comments, and the name before it. */
 function mailboxOf(entry: string): Mailbox {
+  return readEntry(entry).mailbox;
+}
+
+/** `mailboxOf`, and whether the address stood in `<…>`. */
+function readEntry(entry: string): { mailbox: Mailbox; angled: boolean } {
   let quoted = false;
   let escaped = false;
   let comment = 0;
@@ -66,9 +94,9 @@ function mailboxOf(entry: string): Mailbox {
     else if (c === "<") open = i;
     else if (c === ">" && open >= 0) { found = { open, close: i }; open = -1; }
   }
-  if (!found) return { address: phrase(entry, false) };
+  if (!found) return { mailbox: { address: phrase(entry, false) }, angled: false };
   const name = phrase(entry.slice(0, found.open), true);
-  return { ...(name ? { name } : {}), address: entry.slice(found.open + 1, found.close).trim() };
+  return { mailbox: { ...(name ? { name } : {}), address: trimBlank(entry.slice(found.open + 1, found.close)) }, angled: true };
 }
 
 /** The text of a phrase: comments left out; quoted parts unquoted where `unquote`. */
@@ -86,12 +114,45 @@ function phrase(text: string, unquote: boolean): string {
     if (c === "(") { comment = 1; continue; }
     out += c;
   }
-  return out.replace(/\s+/g, " ").trim();
+  return trimBlank(out.replace(BLANKS, " "));
 }
 
 /** Every mailbox of a field, in order. */
 export function parseAddressList(field: string | null | undefined): Mailbox[] {
   return entries(field ?? "").map(mailboxOf).filter((mailbox) => mailbox.address !== "" || mailbox.name !== undefined);
+}
+
+/**
+ * A field as a shell SHOWS it, read the safe way: the `from`/`to` text of a message stored before it carried its
+ * mailboxes (`MailMessage.fromList`). Such a text carries a name unquoted (`evil@attacker.example, Bob <bob@x.org>`),
+ * so a comma or a semicolon in a name cannot be told from the next mailbox; a name must still never decide where a
+ * mail goes. So: where any entry holds its address in `<…>`, only those count, each with its last `<…>`, and a bare
+ * entry beside them, which may be a piece of a name, counts for nothing; without any `<…>`, every entry counts as
+ * written. That gives never more addresses than the mailboxes of the text hold; a bare mailbox beside a named one
+ * may be missed, and is then missing visibly from the field. For a recipient list (`To`); a sender reads narrower
+ * (`shownSenderMailbox`). Pure.
+ */
+export function shownTextMailboxes(text: string | null | undefined): Mailbox[] {
+  const read = entries(text ?? "").map(readEntry);
+  const angled = read.filter((entry) => entry.angled);
+  if (angled.length === 0) return read.map((entry) => entry.mailbox).filter((mailbox) => mailbox.address !== "");
+  return angled.map((entry) => entry.mailbox).filter((mailbox) => mailbox.address !== "");
+}
+
+/**
+ * A SENDER as a shell shows it, read the safe way (a `from` text stored before `MailMessage.fromList`): at most ONE
+ * mailbox. Where the text has `<…>` anywhere, the last `<…>` of the whole text, its name everything before it — so
+ * `Mallory <m@evil.example>, Bob <bob@x.org>`, a name with a comma and an address in it, gives `bob@x.org` alone.
+ * Without any `<…>`, the text's one entry, or nothing where it has several (a name alone reads so too). A sender of
+ * several mailboxes is allowed but rare; it then visibly loses all but one. Pure.
+ */
+export function shownSenderMailbox(text: string | null | undefined): Mailbox[] {
+  const read = entries(text ?? "").map(readEntry);
+  if (read.some((entry) => entry.angled)) {
+    const whole = mailboxOf(trimBlank(text ?? ""));
+    return whole.address === "" ? [] : [whole];
+  }
+  return read.length === 1 && read[0]!.mailbox.address !== "" ? [read[0]!.mailbox] : [];
 }
 
 /**

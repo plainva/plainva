@@ -5,11 +5,18 @@ import {
   addressHeaderValue,
   buildReplyNoteContent,
   envelopeRecipients,
+  fieldMailboxes,
+  graphMailboxes,
+  headerMailboxes,
   parseAddressList,
+  parseHeaders,
   readableAddress,
   replyAddress,
   replyAllRecipients,
+  repeatedHeaders,
   replyRecipient,
+  senderMailboxes,
+  shownTextMailboxes,
   toRecipients,
 } from "@plainva/ui/mail";
 
@@ -29,6 +36,17 @@ describe("reading an address field", () => {
   it("reads every case of the table both languages share", () => {
     expect(table.cases.length).toBeGreaterThanOrEqual(20);
     for (const { field, mailboxes } of table.cases) {
+      expect(parseAddressList(field), JSON.stringify(field)).toEqual(mailboxes.map(({ name, address }) => (name === null ? { address } : { name, address })));
+    }
+  });
+
+  it("reads a corpus of 1500 random fields as the desktop's Rust reader does (addressListFuzz.json)", () => {
+    // Seeded random fields of special characters, Unicode blanks, encoded words with a raw comma or `<`, quoted
+    // pairs, comments, groups and domain literals; `reads_a_corpus_of_random_fields_as_the_web_view_does` in
+    // mail_smtp.rs holds the Rust side to the same file. A change to the reading rewrites the file and both read it.
+    const fuzz = JSON.parse(readFileSync(join(__dirname, "../../../../../packages/ui/src/mail/addressListFuzz.json"), "utf8")) as typeof table;
+    expect(fuzz.cases.length).toBe(1500);
+    for (const { field, mailboxes } of fuzz.cases) {
       expect(parseAddressList(field), JSON.stringify(field)).toEqual(mailboxes.map(({ name, address }) => (name === null ? { address } : { name, address })));
     }
   });
@@ -77,48 +95,127 @@ describe("the send paths read the field the same way", () => {
   });
 });
 
+/** A sender as a message carries it now: the shown text, and the mailboxes read from the header. */
+const read = (from: string, raw: string) => ({ from, fromList: headerMailboxes(raw) });
+/** A message stored before it carried its mailboxes: the shown text alone. */
+const stored = (from: string) => ({ from });
+
+describe("the mailboxes a reply reads, on every way a message is read", () => {
+  it("IMAP: the header is read into mailboxes before a word is decoded, so a name never becomes a mailbox", () => {
+    expect(headerMailboxes('"evil@attacker.example, Bob" <bob@x.org>')).toEqual([{ name: "evil@attacker.example, Bob", address: "bob@x.org" }]);
+    expect(headerMailboxes("=?utf-8?Q?evil=40attacker.example=2C_Bob?= <bob@x.org>")).toEqual([{ name: "evil@attacker.example, Bob", address: "bob@x.org" }]);
+    expect(headerMailboxes(`=?utf-8?B?${Buffer.from("Doe, John").toString("base64")}?= <john@example.org>`)).toEqual([{ name: "Doe, John", address: "john@example.org" }]);
+    expect(headerMailboxes("undisclosed-recipients:;")).toEqual([]);
+    expect(headerMailboxes("a@x.org, Max <max@c.de>")).toEqual([{ address: "a@x.org" }, { name: "Max", address: "max@c.de" }]);
+    expect(headerMailboxes(undefined)).toEqual([]);
+  });
+
+  it("a field written twice gives no mailbox: the readers differ in which line they take", () => {
+    const block = 'From: "First" <first@x.example>\r\nTo: a@x.org,\r\n b@y.org\r\nfrom: second@y.example\r\nSubject: Hi\r\n';
+    const headers = parseHeaders(block);
+    const repeated = repeatedHeaders(block);
+    expect([...repeated]).toEqual(["from"]);
+    expect(fieldMailboxes(headers, repeated, "from")).toEqual([]);
+    expect(fieldMailboxes(headers, repeated, "to")).toEqual([{ address: "a@x.org" }, { address: "b@y.org" }]);
+    expect(fieldMailboxes(headers, repeated, "reply-to")).toBeUndefined();
+  });
+
+  it("Graph: its own fields, a name that repeats the address is none, one without an address left out", () => {
+    expect(
+      graphMailboxes([
+        { emailAddress: { name: "evil@attacker.example, Bob", address: "bob@x.org" } },
+        { emailAddress: { name: "max@c.de", address: "max@c.de" } },
+        { emailAddress: { name: "Nobody" } },
+        undefined,
+      ]),
+    ).toEqual([{ name: "evil@attacker.example, Bob", address: "bob@x.org" }, { address: "max@c.de" }]);
+  });
+
+  it("the text a shell shows (its name unquoted) is never read as an address field (review H1)", () => {
+    // What the desktop (`address_reading`), Graph (`addressLabel`) and the phone after decoding an encoded word show.
+    const shown = "evil@attacker.example, Bob <bob@x.org>";
+    const message = read(shown, '"evil@attacker.example, Bob" <bob@x.org>');
+    expect(replyAddress(senderMailboxes(message))).toBe("bob@x.org");
+    expect(replyRecipient(senderMailboxes(message))).toBe('"evil@attacker.example, Bob" <bob@x.org>');
+    expect(replyAllRecipients({ ...message, to: "Bob, evil@attacker.example <me@example.org>", toList: [{ name: "Bob, evil@attacker.example", address: "me@example.org" }] }, "me@example.org")).toBe("bob@x.org");
+    // Stored before: the safe reading, the same answer.
+    expect(replyAddress(senderMailboxes(stored(shown)))).toBe("bob@x.org");
+    expect(replyAllRecipients({ from: shown, to: "Bob, evil@attacker.example <me@example.org>, Max <max@c.de>" }, "me@example.org")).toBe("bob@x.org, max@c.de");
+  });
+
+  it("a stored text: only what stands in <…> counts where anything does, a bare text alone counts as written", () => {
+    expect(shownTextMailboxes("evil@attacker.example; Bob <bob@x.org>")).toEqual([{ name: "Bob", address: "bob@x.org" }]);
+    expect(shownTextMailboxes("Mallory <m@evil.example> <real@example.org>")).toEqual([{ name: "Mallory <m@evil.example>", address: "real@example.org" }]);
+    expect(shownTextMailboxes("Re: evil@attacker.example; <me@example.org>")).toEqual([{ address: "me@example.org" }]);
+    expect(shownTextMailboxes("a@x.org, b@y.org")).toEqual([{ address: "a@x.org" }, { address: "b@y.org" }]);
+    // A bare mailbox beside a named one is missed: fewer, never more.
+    expect(shownTextMailboxes("a@x.org, Anna <anna@x.org>, Max <max@c.de>")).toEqual([{ name: "Anna", address: "anna@x.org" }, { name: "Max", address: "max@c.de" }]);
+    expect(shownTextMailboxes("")).toEqual([]);
+  });
+});
+
 describe("the reply fields", () => {
-  it("a sender with a comma in the name: the phone's field keeps it quoted, and it reads back as one mailbox", () => {
-    expect(replyRecipient(DOE)).toBe(DOE);
-    expect(parseAddressList(replyRecipient(DOE))).toEqual([{ name: "Doe, John", address: "john@example.org" }]);
-    expect(envelopeRecipients({ to: replyRecipient(DOE) })).toEqual(["john@example.org"]);
-    expect(replyAddress(DOE)).toBe("john@example.org");
+  it("a sender with a comma in the name keeps it whole and quoted, and it reads back as one mailbox (review F1)", () => {
+    for (const message of [read("Doe, John <john@example.org>", DOE), stored("Doe, John <john@example.org>"), stored(DOE)]) {
+      expect(replyRecipient(senderMailboxes(message)), message.from).toBe(DOE);
+      expect(replyAddress(senderMailboxes(message)), message.from).toBe("john@example.org");
+    }
+    expect(parseAddressList(replyRecipient(senderMailboxes(stored(DOE))))).toEqual([{ name: "Doe, John", address: "john@example.org" }]);
+    expect(envelopeRecipients({ to: replyRecipient(senderMailboxes(stored(DOE))) })).toEqual(["john@example.org"]);
   });
 
   it("a name with a format or control character gives the address alone; such an address gives nothing", () => {
-    for (const name of ["Ev‮il", "Zero​Width", "B\u0001en"]) expect(replyRecipient(`${name} <e@example.org>`), JSON.stringify(name)).toBe("e@example.org");
+    for (const name of ["Ev‮il", "Zero​Width", "B\u0001en"]) {
+      expect(replyRecipient(senderMailboxes(stored(`${name} <e@example.org>`))), JSON.stringify(name)).toBe("e@example.org");
+      expect(replyRecipient(senderMailboxes({ from: "", fromList: [{ name, address: "e@example.org" }] })), JSON.stringify(name)).toBe("e@example.org");
+    }
     for (const address of ["e​@example.org", "e‮@example.org"]) {
-      expect(replyRecipient(`Eve <${address}>`)).toBe("");
-      expect(replyAddress(address)).toBe("");
+      expect(replyRecipient(senderMailboxes(stored(`Eve <${address}>`)))).toBe("");
+      expect(replyAddress(senderMailboxes({ from: address, fromList: [{ address }] }))).toBe("");
     }
   });
 
   it("a name that holds an address: the reply goes to the address after it (the last <…>)", () => {
-    for (const field of ['"Mallory <m@evil.example>" <real@example.org>', "Mallory <m@evil.example> <real@example.org>"]) {
-      expect(replyAddress(field), field).toBe("real@example.org");
-      expect(replyRecipient(field), field).toBe('"Mallory <m@evil.example>" <real@example.org>');
+    for (const message of [read("Mallory <m@evil.example> <real@example.org>", '"Mallory <m@evil.example>" <real@example.org>'), stored("Mallory <m@evil.example> <real@example.org>"), stored('"Mallory <m@evil.example>" <real@example.org>')]) {
+      expect(replyAddress(senderMailboxes(message)), message.from).toBe("real@example.org");
+      expect(replyRecipient(senderMailboxes(message)), message.from).toBe('"Mallory <m@evil.example>" <real@example.org>');
     }
   });
 
   it("a sender of two mailboxes or a group with members: both readable ones, as main carried them", () => {
-    expect(replyRecipient("a@x.org, b@y.org")).toBe("a@x.org, b@y.org");
-    expect(replyAddress("a@x.org, b@y.org")).toBe("a@x.org, b@y.org");
-    expect(replyRecipient("Team: Anna <a@x.org>, b@y.org;")).toBe("Anna <a@x.org>, b@y.org");
-    expect(replyRecipient("a@x.org, Kein Empfänger")).toBe("a@x.org");
+    expect(replyRecipient(senderMailboxes(read("a@x.org, b@y.org", "a@x.org, b@y.org")))).toBe("a@x.org, b@y.org");
+    expect(replyAddress(senderMailboxes(read("a@x.org, b@y.org", "a@x.org, b@y.org")))).toBe("a@x.org, b@y.org");
+    expect(replyRecipient(senderMailboxes(read("Team: Anna <a@x.org>, b@y.org;", "Team: Anna <a@x.org>, b@y.org;")))).toBe("Anna <a@x.org>, b@y.org");
+    expect(replyRecipient(senderMailboxes(read("a@x.org, Kein Empfänger", "a@x.org, Kein Empfänger")))).toBe("a@x.org");
+  });
+
+  it("a sender stored before its mailboxes: at most one address, the last <…> of the whole text", () => {
+    expect(replyAddress(senderMailboxes(stored("Mallory <m@evil.example>, Bob <bob@x.org>")))).toBe("bob@x.org");
+    expect(replyRecipient(senderMailboxes(stored("Mallory <m@evil.example>, Bob <bob@x.org>")))).toBe('"Mallory <m@evil.example>, Bob" <bob@x.org>');
+    expect(replyAddress(senderMailboxes(stored("evil@attacker.example, Bob <bob@x.org>")))).toBe("bob@x.org");
+    expect(replyAddress(senderMailboxes(stored("Mallory <m@evil.example> <\"quoted local\"@x.org>")))).toBe("");
+    expect(replyAddress(senderMailboxes(stored("anna@example.org")))).toBe("anna@example.org");
+    // Several bare entries could be a name with a comma: none, visibly.
+    expect(replyAddress(senderMailboxes(stored("a@x.org, b@y.org")))).toBe("");
+    expect(replyAddress(senderMailboxes(stored("evil@attacker.example, Bob")))).toBe("");
   });
 
   it("reply all: a quoted comma is no extra entry, and the own address and doubles stay out", () => {
-    expect(replyAllRecipients({ from: DOE, to: '"Roe, Jane" <jane@example.org>, me@example.org, JOHN@example.org' }, "me@example.org")).toBe(
+    const to = '"Roe, Jane" <jane@example.org>, me@example.org, JOHN@example.org';
+    expect(replyAllRecipients({ ...read("Doe, John <john@example.org>", DOE), to: "Roe, Jane <jane@example.org>, me@example.org, JOHN@example.org", toList: headerMailboxes(to) }, "me@example.org")).toBe(
       "john@example.org, jane@example.org",
     );
   });
 
   it("the reply note's recipient is what the phone's reply field shows", () => {
-    const note = buildReplyNoteContent({ subject: "Hi", from: DOE, text: "x", html: null }, "2026-12-18");
+    const note = buildReplyNoteContent({ subject: "Hi", ...read("Doe, John <john@example.org>", DOE), text: "x", html: null }, "2026-12-18");
     const line = note.split("\n").find((l) => l.startsWith("to: "));
     expect(line).toBeDefined();
     expect(line).toContain("john@example.org");
     expect(line).toContain("Doe, John");
+    const evil = read("evil@attacker.example, Bob <bob@x.org>", '"evil@attacker.example, Bob" <bob@x.org>');
+    expect(envelopeRecipients({ to: replyRecipient(senderMailboxes(evil)) })).toEqual(["bob@x.org"]);
+    expect(buildReplyNoteContent({ subject: "Hi", ...evil, text: "x", html: null }, "2026-12-18")).toContain("bob@x.org");
     expect(buildReplyNoteContent({ subject: "Hi", from: "Ev‮il <e@example.org>", text: "x", html: null }, "2026-12-18")).toMatch(/^to: e@example\.org$/m);
     expect(buildReplyNoteContent({ subject: "Hi", from: "undisclosed-recipients:;", text: "x", html: null }, "2026-12-18")).toMatch(/^to: null$/m);
   });

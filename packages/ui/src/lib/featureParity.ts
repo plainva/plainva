@@ -881,12 +881,14 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     kind: "gap",
     desktop: "partial",
     desktopReason:
-      "Both shells read the sender by the same rules and reply to the same " +
-      "addresses (replyAddress, replyRecipient, addressList.ts), and a mail " +
+      "Both shells read the sender's mailboxes by the same rules and reply " +
+      "to the same addresses (senderMailboxes, headerMailboxes, " +
+      "addressList.ts), and a mail " +
       "sent over SMTP carries every recipient with its name on both. The " +
       "phone's reply field shows the sender " +
       "as \"Name <addr>\" and the desktop's the address alone, as each did " +
-      "before; the mail arrives at the same address either way. Whether the " +
+      "before; a reply to a Reply-To shows its addresses alone on both " +
+      "(replyFieldText). The mail arrives at the same address either way. Whether the " +
       "desktop takes the name too is the maintainer's to decide - recorded " +
       "2026-12-18 as follow-up mail-antwortfeld-name-paritaet.",
     mobile: "yes",

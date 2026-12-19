@@ -6,7 +6,6 @@ import {
   createSocketMailTransport,
   encodeImapUtf7,
   pageEnvelopes,
-  parseAddressList,
   parseMessage,
   previewFromBodyPrefix,
   saveEmlFile,
@@ -700,6 +699,7 @@ describe("8-bit mail over the socket (finding 2026-10-09)", () => {
     expect(message.subject).toBe("Voilà");
     expect(row.from).toBe("Jürgen Müller <jm@example.org>");
     expect(message.from).toBe("Jürgen Müller <jm@example.org>");
+    expect(message.fromList).toEqual([{ name: "Jürgen Müller", address: "jm@example.org" }]);
     expect(message.text).toBe("Schöne Grüße aus Köln." + CRLF);
 
     // Raw Latin-1 in a header is nobody's rule. It is read as UTF-8 like every
@@ -1286,15 +1286,19 @@ describe("the opened message's unsubscribe way and files", () => {
     }
   });
 
-  it("hands on Reply-To read as From is, and nothing where the mail has none", async () => {
-    mailboxServer({
-      7: latin1(`${HEAD}Subject: Neu${CRLF}Reply-To: "Liste, Plainva" <list@example.org>, b@example.org${CRLF}Content-Type: text/plain; charset=utf-8${CRLF}${CRLF}Text${CRLF}`),
-    });
-    const message = await createSocketMailTransport().fetchMessage(creds, inbox);
-    expect(parseAddressList(message.replyTo ?? "")).toEqual([{ name: "Liste, Plainva", address: "list@example.org" }, { address: "b@example.org" }]);
+  it("hands on Reply-To as mailboxes read as From's are, none where it is written twice, nothing where the mail has none", async () => {
+    const replyTo = `Reply-To: "Liste, Plainva" <list@example.org>, =?UTF-8?Q?a=40evil.example=2C?= <b@example.org>${CRLF}`;
+    mailboxServer({ 7: latin1(`${HEAD}Subject: Neu${CRLF}${replyTo}Content-Type: text/plain; charset=utf-8${CRLF}${CRLF}Text${CRLF}`) });
+    expect((await createSocketMailTransport().fetchMessage(creds, inbox)).replyToList).toEqual([
+      { name: "Liste, Plainva", address: "list@example.org" },
+      { name: "a@evil.example,", address: "b@example.org" },
+    ]);
+    await releaseSocketSessions();
+    mailboxServer({ 7: latin1(`${HEAD}Subject: Neu${CRLF}${replyTo}Reply-To: c@example.org${CRLF}Content-Type: text/plain; charset=utf-8${CRLF}${CRLF}Text${CRLF}`) });
+    expect((await createSocketMailTransport().fetchMessage(creds, inbox)).replyToList).toEqual([]);
     await releaseSocketSessions();
     mailboxServer({ 7: latin1(`${HEAD}Subject: Neu${CRLF}Content-Type: text/plain; charset=utf-8${CRLF}${CRLF}Text${CRLF}`) });
-    expect((await createSocketMailTransport().fetchMessage(creds, inbox)).replyTo).toBeUndefined();
+    expect((await createSocketMailTransport().fetchMessage(creds, inbox)).replyToList).toBeUndefined();
   });
 
   it("lists a named picture of a multipart/mixed as a file, with or without a disposition", () => {
