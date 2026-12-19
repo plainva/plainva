@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { headerAddresses, runRules, type MailRule } from "@plainva/ui/mail";
+import { headerAddresses, matchesCondition, runRules, type MailRule } from "@plainva/ui/mail";
 
 /**
  * The phone reads a mail's sender with `headerAddresses` (the socket transport, `net/imap.ts`): for a mail without a
@@ -33,6 +33,10 @@ describe("a rule on the sender, on the phone", () => {
   it("\"does not contain\" acts on a mail without a sender, as on the desktop and at the provider", async () => {
     const result = await runRules([rule("notContains", "boss@")], mails, ops());
     expect(result.acted).toEqual(["none", "blank", "dana"]);
+  });
+
+  it("a blank Cc is a real \"none\": \"Cc does not contain X\" holds, as on main", () => {
+    expect(matchesCondition({ field: "cc", op: "notContains", value: "boss@" }, { cc: "" })).toBe(true);
   });
 
   it("never compares the \"Unknown sender\" placeholder", async () => {
