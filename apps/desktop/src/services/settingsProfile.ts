@@ -71,6 +71,7 @@ import {
   emptyDiagnostics,
   isMemberProfileField as isMemberProfileFieldShared,
   normalizeSyncDiagnostics,
+  syncDiagnosticsQuoteParseInput,
   logDiagnostic,
   reportSyncStepFailure,
   reportSyncStepSuccess,
@@ -383,10 +384,17 @@ export async function loadProfileAccountMap(vaultPath: string): Promise<ProfileA
 
 export async function loadSyncDiagnostics(vaultPath: string, store?: ISettingsStore): Promise<SyncDiagnostics> {
   const s = store ?? (await getSettingsStore());
-  return normalizeSyncDiagnostics(
-    (await s.get<SyncDiagnostics>(syncDiagnosticsKey(vaultPath))) ?? emptyDiagnostics(),
-  );
+  const stored = (await s.get<SyncDiagnostics>(syncDiagnosticsKey(vaultPath))) ?? emptyDiagnostics();
+  // A message stored before parse failures stopped quoting their input is
+  // written back cut, once per run: it stays on disk otherwise until the next failure.
+  if (syncDiagnosticsQuoteParseInput(stored) && !diagnosticsCut.has(vaultPath)) {
+    diagnosticsCut.add(vaultPath);
+    void updateDiagnostics(vaultPath, (d) => d);
+  }
+  return normalizeSyncDiagnostics(stored);
 }
+
+const diagnosticsCut = new Set<string>();
 
 /**
  * Serializes per-vault report writes. Profile completion, secret results and a

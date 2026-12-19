@@ -2,6 +2,7 @@ import { normalizeVerifiedProviderIdentity, verifiedProviderIdentityKey } from "
 import { oauthScopesCover, type OAuthFamily } from "./oauthScopes";
 import { hasStoredAccountGrant, sameOAuthClient, sameStoredAccountToken, tokenCoversService, type OAuthClientRegistration, type StoredAccountToken } from "./tokenBroker";
 import type { ProtectedSecretStore } from "./passwordChangeJournal";
+import { parseStoredSecret } from "../platform/credentials";
 
 /** The entire set is one secure-store value. No token is stored in a profile. */
 export type AccountCredentialDocument = StoredAccountToken | { version: 2; grants: StoredAccountToken[] };
@@ -113,14 +114,14 @@ export async function updateAccountCredentials(
 ): Promise<void> {
   for (let attempt = 0; attempt < 8; attempt++) {
     const raw = await store.read(key);
-    const current: unknown = raw === null ? await readLegacy?.() ?? null : JSON.parse(raw);
+    const current: unknown = raw === null ? await readLegacy?.() ?? null : parseStoredSecret(raw);
     if (raw !== null && current === null) throw new Error("The stored account sign-in is invalid");
     const next = update(current);
     const replacement = JSON.stringify(next);
     if (!await store.compareAndSet(key, raw, replacement)) continue;
     const confirmed = await store.read(key);
     if (confirmed === null) throw new Error("The account sign-in could not be confirmed in secure storage.");
-    const confirmedGrants = accountCredentialGrants(JSON.parse(confirmed));
+    const confirmedGrants = accountCredentialGrants(parseStoredSecret(confirmed));
     if (!accountCredentialGrants(next).every((grant) => confirmedGrants.some((stored) => sameStoredAccountToken(stored, grant)))) {
       throw new Error("The account sign-in changed before storage could be confirmed.");
     }
