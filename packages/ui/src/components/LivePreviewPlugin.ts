@@ -1,10 +1,10 @@
 import { readAsTextChanged, withoutReadAsText } from "./readAsText";
 import { Decoration, ViewPlugin, EditorView, ViewUpdate, DecorationSet, WidgetType } from "@codemirror/view";
 import { Range, StateField, EditorState, Extension, EditorSelection, Facet, type Text } from "@codemirror/state";
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, language, syntaxTree } from "@codemirror/language";
 import { parseCalloutMarker, calloutColorKey, calloutColor, calloutIconPath, calloutLineClass } from "./callouts";
 import { setCell, tableSourceLines, type TableModel, type TableAlign } from "./tableModel";
-import { findCellLines, type CellLines } from "./tableCellCarry";
+import { findCellLines, type CellLines, type TableLength } from "./tableCellCarry";
 import { lineBelow, tableContainersAt, tableInRange } from "./tableContainers";
 import { editTextToTableCell, fitFieldHeight, tableCellToEditText } from "../lib/growingField";
 import { renderInlineMarkdown, type InlineLinkHandlers } from "../lib/inlineMarkdown";
@@ -397,9 +397,14 @@ function alignToCss(a: TableAlign): "left" | "center" | "right" | "start" {
 // (`serializeTableInPlace`: unchanged lines stay, the indentation is kept).
 // No `selection` is set so the caret stays outside the table and the widget
 // keeps rendering (a caret inside the range would flip it back to raw markdown).
-function replaceTableRange(view: EditorView, from: number, to: number, model: TableModel) {
+// False, and nothing written, where the range is no longer a table that can be
+// written in place (`serializeTableInPlace` refuses, F3).
+function replaceTableRange(view: EditorView, from: number, to: number, model: TableModel): boolean {
   const safeTo = Math.min(to, view.state.doc.length);
-  view.dispatch({ changes: { from, to: safeTo, insert: tableInRange(view.state, from, safeTo).write(model) }, userEvent: "input" });
+  const text = tableInRange(view.state, from, safeTo).write(model);
+  if (text === null) return false;
+  view.dispatch({ changes: { from, to: safeTo, insert: text }, userEvent: "input" });
+  return true;
 }
 
 // Renders a GFM table as a real <table>. Clicking a cell opens a native field
@@ -517,7 +522,28 @@ export function carriedCellNow(
   kind: "header" | "body",
   colIndex: number,
 ): { table: { from: number; to: number }; model: TableModel; row: number; current: string } | null {
-  const lines = findCellLines(before.toJSON(), state.doc.toJSON(), at);
+  // Each table's end as the widget reads it, in the text before as well: a
+  // row without a pipe is one of its rows (strand tabellenende-wie-markdown).
+  // The text before gets a state of its own, with the same parser, only when
+  // a table there is asked about.
+  let stateBefore: EditorState | null = null;
+  const lengthIn = (of: () => EditorState): TableLength => (head) => {
+    const s = of();
+    if (head + 1 > s.doc.lines) return null;
+    const table = tableStartingAt(s, s.doc.line(head + 1).from);
+    return table ? s.doc.lineAt(table.to).number - head : null;
+  };
+  const lengths = {
+    before: lengthIn(() => {
+      if (!stateBefore) {
+        const lang = state.facet(language);
+        stateBefore = EditorState.create({ doc: before, extensions: lang ? lang.extension : [] });
+      }
+      return stateBefore;
+    }),
+    after: lengthIn(() => state),
+  };
+  const lines = findCellLines(before.toJSON(), state.doc.toJSON(), at, lengths);
   if (!lines) return null;
   const table = tableStartingAt(state, state.doc.line(lines.table + 1).from);
   const model = table ? tableInRange(state, table.from, table.to).model : null;
@@ -599,8 +625,8 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
     opened?.finish(false);
     if (!typed) return;
     if (changedElsewhere) { tellCarryOver("kept-elsewhere", carried.text); return; }
-    replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)));
-    tellCarryOver("written", carried.text);
+    const written = replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)));
+    tellCarryOver(written ? "written" : "gone", carried.text);
   });
 }
 
@@ -783,8 +809,8 @@ class TableWidget extends WidgetType {
         const value = changed ? editTextToTableCell(input.value) : original;
         renderCell(cell, value); // remove the field, restore the rendered cell
         cell.style.minWidth = heldWidth;
-        if (changed) {
-          replaceTableRange(view, this.from, this.to, setCell(this.model, kind, rowIndex, colIndex, value));
+        if (changed && !replaceTableRange(view, this.from, this.to, setCell(this.model, kind, rowIndex, colIndex, value))) {
+          tellCarryOver("gone", input.value);
         }
       };
       input.addEventListener("input", () => fitFieldHeight(input));
@@ -969,13 +995,11 @@ interface TableInfo {
 function tableAt(state: EditorState, node: { from: number; to: number }): BlockEntry<TableInfo> {
   const startLine = state.doc.lineAt(node.from).number;
   let endLine = state.doc.lineAt(Math.min(node.to, state.doc.length)).number;
-  // lezer folds the line directly below the table (when no blank line
-  // separates them) into the Table node. Trim back to the last real table
-  // row (one containing a pipe) so the caret being on that following line
-  // doesn't mark the table active (which would flip it to raw markdown).
-  while (endLine > startLine + 1 && !state.doc.line(endLine).text.includes("|")) endLine--;
-  // The table ends where Markdown ends it (`tableSourceLines`): lezer also
-  // counts a lazy line or a row indented four or more, which the reading view
+  // The table ends where Markdown ends it (`tableSourceLines`), never further
+  // than lezer's node. A line without a pipe below a row is one more row to
+  // GFM, and to lezer as well (strand tabellenende-wie-markdown: it is not cut
+  // off here). lezer also counts a lazy line, a row indented four or more, or
+  // a line that micromark reads as an HTML block, which the reading view
   // shows as text below the table (strand tabelle-im-container).
   const first = state.doc.line(startLine).from;
   const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first), lineBelow(state, state.doc.line(endLine).to));

@@ -1069,7 +1069,9 @@ export function EditorHost({
             case "align-center": next = setColumnAlign(model, colIndex, "center"); break;
             case "align-right": next = setColumnAlign(model, colIndex, "right"); break;
           }
-          view.dispatch({ changes: { from, to: safeTo, insert: table.write(next) }, userEvent: "input" });
+          // Nothing is written where the range is no longer a table that can be written in place.
+          const text = table.write(next);
+          if (text !== null) view.dispatch({ changes: { from, to: safeTo, insert: text }, userEvent: "input" });
         }
       }
     }

@@ -80,7 +80,7 @@ export function lineBelow(state: EditorState, at: number): string | null {
  * table menus and every writer share: its model, read without what belongs
  * to its containers, and the text that writes a model back in its place.
  */
-export function tableInRange(state: EditorState, from: number, to: number): { model: TableModel | null; write: (next: TableModel) => string } {
+export function tableInRange(state: EditorState, from: number, to: number): { model: TableModel | null; write: (next: TableModel) => string | null } {
   const outer = tableContainersAt(state, from);
   const src = state.sliceDoc(from, to);
   const after = lineBelow(state, to);

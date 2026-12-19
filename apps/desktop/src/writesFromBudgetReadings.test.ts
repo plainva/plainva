@@ -80,11 +80,14 @@ const NET_DESKTOP = "apps/desktop/src/components/budgetReadingWrites.test.ts";
 const NET_MOBILE = "apps/mobile/src/services/budgetReadingWrites.test.ts";
 const BLOCK_LINK_DESKTOP = "apps/desktop/src/blockLinkOverPieces.test.ts";
 const BLOCK_LINK_MOBILE = "apps/mobile/src/services/blockLinkOverPieces.test.ts";
+const TABLE_END = "apps/desktop/src/components/tableBudgetReading.test.ts";
 
 const REGISTER: Record<string, Entry> = {
   "apps/desktop/src/components/MarkdownReader.tsx": { verdict: "reads", why: "the reading view draws the note" },
   "apps/desktop/src/components/PropertiesSection.tsx": { verdict: "independent", why: "the panel reads and writes the properties block, which a failed reading leaves whole", held: [NET_DESKTOP, "starts from the note's own properties, as the panel and a database cell read them"] },
+  "apps/desktop/src/components/Editor.tsx": { verdict: "independent", why: "inserts the new table `planTableInsertion` plans from its size and the lines around the caret, read by no parse", held: [TABLE_END, "plans a new table from its size and the lines around the caret alone, whatever a reading met"] },
   "apps/desktop/src/components/StatusBar.tsx": { verdict: "reads", why: "counts words for the status bar" },
+  "apps/mobile/src/EditorHost.tsx": { verdict: "independent", why: "inserts the new table `planTableInsertion` plans from its size and the lines around the caret, read by no parse", held: [TABLE_END, "plans a new table from its size and the lines around the caret alone, whatever a reading met"] },
   "apps/mobile/src/components/NoteContextSheet.tsx": { verdict: "reads", why: "the sheet shows the properties; the phone writes them through `writeNoteProperty`" },
   "packages/core/src/ast-scanner.ts": { verdict: "reads", why: "the facts the index keeps" },
   "packages/core/src/db/noteUnread.ts": { verdict: "reads", why: "names the notes with a part not read" },
@@ -103,6 +106,7 @@ const REGISTER: Record<string, Entry> = {
   "packages/ui/src/base/writeProperty.ts": { verdict: "independent", why: "every write of one property starts from the properties block, which a failed reading leaves whole", held: [NET_DESKTOP, "sets one property and leaves every other one byte for byte"] },
   "packages/ui/src/components/editorTriggers.ts": { verdict: "reads", why: "headings offered while typing a link" },
   "packages/ui/src/components/lineLinks.ts": { verdict: "refuses", why: "writes the block id `planBlockLink` plans into the editor: none where the plan refuses, the id behind a piece's edge taken", held: [BLOCK_LINK_DESKTOP, "takes the id that stands on its own line behind the table, and writes nothing"] },
+  "packages/ui/src/components/tableModel.ts": { verdict: "refuses", why: "where a line starting with `<` ends a table: no table drawn, nothing written over it, where that line's reading failed", held: [TABLE_END, "draws no table where the line below a row was not read, and remembers no verdict for it"] },
   "packages/ui/src/components/ReadAsTextNotice.tsx": { verdict: "reads", why: "the notice of a part read as text" },
   "packages/ui/src/components/readAsTextScan.ts": { verdict: "reads", why: "what the editor draws as text, on its own thread where it can" },
   "packages/ui/src/components/readAsTextWorker.ts": { verdict: "reads", why: "the editor's scan on a thread of its own" },

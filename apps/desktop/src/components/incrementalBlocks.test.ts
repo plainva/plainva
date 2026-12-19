@@ -17,7 +17,7 @@ import { frontmatterBlock } from "../../../../packages/ui/src/components/frontma
 import { boundedInlineSyntax } from "../../../../packages/ui/src/lib/boundedMarkdown";
 import { wikiLinkInlineSyntax } from "../../../../packages/ui/src/components/wikiLinkInline";
 import { tableSourceLines } from "../../../../packages/ui/src/components/tableModel";
-import { tableContainersAt, tableInRange } from "../../../../packages/ui/src/components/tableContainers";
+import { lineBelow, tableContainersAt, tableInRange } from "../../../../packages/ui/src/components/tableContainers";
 import { formulaHoldsWikiLink } from "@plainva/core";
 
 /**
@@ -66,10 +66,10 @@ function legacyTables(state: EditorState): string[] {
       if (node.name !== "Table") return;
       const startLine = state.doc.lineAt(node.from).number;
       let endLine = state.doc.lineAt(Math.min(node.to, state.doc.length)).number;
-      while (endLine > startLine + 1 && !state.doc.line(endLine).text.includes("|")) endLine--;
       const from = state.doc.line(startLine).from;
-      // The table ends where Markdown ends it, read in its containers (strand tabelle-im-container).
-      const lines = tableSourceLines(state.sliceDoc(from, state.doc.line(endLine).to), tableContainersAt(state, from));
+      // The table ends where Markdown ends it, read in its containers (strand
+      // tabelle-im-container), a row without a pipe included (tabellenende-wie-markdown).
+      const lines = tableSourceLines(state.sliceDoc(from, state.doc.line(endLine).to), tableContainersAt(state, from), lineBelow(state, state.doc.line(endLine).to));
       if (lines) endLine = Math.min(endLine, startLine + lines.length - 1);
       for (let i = startLine; i <= endLine; i++) if (active.has(i)) return false;
       const to = state.doc.line(endLine).to;

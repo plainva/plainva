@@ -61,3 +61,31 @@ describe("the decorations skip a table drawn as a widget over the widget's range
     });
   }
 });
+
+/**
+ * Strand tabellenende-wie-markdown: a line without a pipe below a row is one
+ * more row of the table (to Markdown and to lezer), so it is inside the
+ * widget and not decorated as text; a line micromark reads as an HTML block
+ * ends the table before it, and lines below the table's end are text again.
+ */
+describe("a row without a pipe is inside the widget, the line where Markdown ends the table is not", () => {
+  it("free and in a quote, a row without a pipe: the widget runs over it, nothing in it is decorated", () => {
+    for (const pre of ["", "> "]) {
+      const doc = `Intro\n\n${pre}| a | b |\n${pre}| - | - |\n${pre}| 1 | 2 |\n${pre}**3** x\n\n**y** Ende\n`;
+      const { ranges, widget } = decorated(doc);
+      expect(widget, "the table is drawn").toBeTruthy();
+      const row = doc.indexOf("**3**");
+      expect(widget!.to, "the row without a pipe is in the widget").toBeGreaterThan(row);
+      expect(ranges.filter(([f, t]) => f < row + 5 && t > row)).toEqual([]);
+      const below = doc.indexOf("**y**");
+      expect(ranges.some(([f, t]) => f >= below && t <= below + 5), "the text below the table is decorated").toBe(true);
+    }
+  });
+  it("a line micromark reads as an HTML block ends the widget before it; the line is not drawn into the table", () => {
+    const doc = "Intro\n\n> | a | b |\n> | - | - |\n> | 1 | 2 |\n> <search> **y** | z\n\nEnde\n";
+    const { node, widget } = decorated(doc);
+    expect(widget, "the table is drawn").toBeTruthy();
+    expect(widget!.to, "the widget ends above the line").toBeLessThan(doc.indexOf("<search>"));
+    expect(node!.to, "lezer counts the line to the table").toBeGreaterThan(widget!.to);
+  });
+});
