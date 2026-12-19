@@ -632,6 +632,8 @@ describe("Plainva native smoke", () => {
   // "close-rounds" S4b's own rounds, "close-early" Esc the moment the page
   // takes it, "close-busy" the page animating, committing layers, when closed.
   const closeProbe = isMac ? process.env.PLAINVA_SMOKE_DRIVER_CLOSE_PROBE : undefined;
+  // A round takes three to five seconds; the default limit of a test would cut a probe short.
+  const PROBE_TIMEOUT_MS = 900_000;
   const exists = async () => (await browser.getWindowHandles()).includes(CAPTURE_WINDOW);
   const gone = async () => !JSON.stringify(await invoke("plugin:window|get_all_windows")).includes(CAPTURE_WINDOW);
 
@@ -642,7 +644,7 @@ describe("Plainva native smoke", () => {
       if (alive() === "none") throw new Error(`S9c pass ${pass}: the app's process ended`);
     }
     mac.activatePlainva();
-  });
+  }).timeout(PROBE_TIMEOUT_MS);
 
   (closeProbe === "close-early" ? it : it.skip)("S9d probe: the capture window closed by Esc the moment its page takes it, 60 times (macOS, diagnosis of the 19.12. crash)", async () => {
     const step = (text: string) => console.log(`[S9d early] ${new Date().toISOString()} ${text} (process: ${alive()})`);
@@ -666,7 +668,7 @@ describe("Plainva native smoke", () => {
       if (alive() === "none") throw new Error(`S9d early ${round}: the app's process ended after the close`);
     }
     mac.activatePlainva();
-  });
+  }).timeout(PROBE_TIMEOUT_MS);
 
   (closeProbe === "close-busy" ? it : it.skip)("S9e probe: the capture window closed by its x while its page animates, 60 times (macOS, diagnosis of the 19.12. crash)", async () => {
     // Sharpened: the page is committing layers when it is closed. A probe-only
@@ -693,5 +695,5 @@ describe("Plainva native smoke", () => {
       if (alive() === "none") throw new Error(`S9e busy ${round}: the app's process ended after the close`);
     }
     mac.activatePlainva();
-  });
+  }).timeout(PROBE_TIMEOUT_MS);
 });
