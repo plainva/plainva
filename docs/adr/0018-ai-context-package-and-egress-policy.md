@@ -276,9 +276,24 @@ thinking blocks are involved).
     gist, where its note now holds something back; a note found by a word or
     a meaning, where a link it withholds now may have found it; an area's or
     the vault's gist, where a note it stands for may not stand behind it now,
-    and any of them for a run with the internet's tools. Each list the package
-    fills names what "Send again" asks of it (`CONTEXT_PART_CHECKS`); a new one
-    fails its guard until it does. The strict side is wanted: where the rule
+    and any of them for a run with the internet's tools. What a first send
+    leaves out or redacts now is asked too (review of
+    ki-erneut-senden-in-den-faden, round 2): a property line of the open note that the fixed mood
+    names or the vault's mood property as it is set now leave out, for every
+    reader (`propertiesMayGoAgain`; a mood property that cannot be read now
+    counts as any); and, for a cloud, a source the conversation redacts now
+    and the turn's first run did not (its own `redact`: "Send again" builds
+    nothing anew), where that run's patterns saw
+    a redactable kind in what of it went (`redactionMayGoAgain`). The choice of
+    what goes redacted is read as it is stored, so a choice made in another
+    window counts; one that cannot be read counts as every source redacted.
+    These refuse with their own reason (`lessGoes`), the same words at every
+    door: the turn is not changed, a new message goes as it is set now. Each
+    list the package fills names what "Send again" asks of it
+    (`CONTEXT_PART_CHECKS`), and so do each kind of situation line
+    (`SITUATION_LINE_CHECKS`) and each place a text is screened or a property
+    left out (`CONTEXT_SCREENING_CHECKS`); a new one fails its guard until it
+    does. The strict side is wanted: where the rule
     of any note the turn carries changed so that a first send would leave it
     out, even one that went only as a name, the whole turn is refused, where
     a first send would leave out that one note. A folder's log is written

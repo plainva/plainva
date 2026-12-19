@@ -820,6 +820,11 @@
         "failed": "The image could not be explained: {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "lessGoes": "Since this question, you changed what may go to a model (redaction or mood). Ask the question again and the new setting applies."
+      }
+    },
     "capture": {
       "action": "Keep as a note",
       "done": "Kept as a note: {{name}}",

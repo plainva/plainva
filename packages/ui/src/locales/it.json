@@ -866,6 +866,11 @@
         "failed": "Non è stato possibile spiegare l'immagine: {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "lessGoes": "Da questa domanda hai cambiato ciò che può andare a un modello (oscuramento o umore). Fai di nuovo la domanda e vale la nuova impostazione."
+      }
+    },
     "capture": {
       "action": "Conserva come nota",
       "done": "Conservata come nota: {{name}}",

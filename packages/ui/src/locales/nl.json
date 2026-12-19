@@ -820,6 +820,11 @@
         "failed": "De afbeelding kon niet worden uitgelegd: {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "lessGoes": "Sinds deze vraag heb je gewijzigd wat naar een model mag gaan (afschermen of stemming). Stel de vraag opnieuw, dan geldt de nieuwe instelling."
+      }
+    },
     "capture": {
       "action": "Bewaren als notitie",
       "done": "Bewaard als notitie: {{name}}",

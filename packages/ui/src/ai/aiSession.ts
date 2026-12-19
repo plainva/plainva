@@ -190,6 +190,9 @@ import {
   buildContextPackage,
   contextBudgetFor,
   contextMayGoAgain,
+  propertiesMayGoAgain,
+  redactionMayGoAgain,
+  SITUATION_SOURCE,
   contextSavingsOf,
   PLATFORM_CONTEXT_DEFAULT,
   conversationMatches,
@@ -8253,7 +8256,7 @@ export class AiSession {
     // that action marks (`selection`): text selected in the editor while a conversation is asked is no selection's action.
     const door = retry.of.origin === "door" ? (imagesOf(turn.parts).length > 0 ? ("image" as const) : ("thread" as const)) : undefined;
     const surface = door ?? (tried.sources.some((source) => source.selection) ? ("selection" as const) : undefined);
-    const refusal = (reason: "denied" | "encrypted" | "unchecked" | "withheld") => ({ kind: "retry_refused" as const, reason, ...(surface ? { surface } : {}) });
+    const refusal = (reason: "denied" | "encrypted" | "unchecked" | "withheld" | "lessGoes") => ({ kind: "retry_refused" as const, reason, ...(surface ? { surface } : {}) });
     if ((surface === "thread" || surface === "selection") && vault.encrypted?.()) return refusal("encrypted");
     const verdicts = new Map<string, Promise<boolean>>();
     // As a first send asks it: a note with the text it holds now — the open one as the editor holds it, so an unsaved
@@ -8284,12 +8287,26 @@ export class AiSession {
       for (const path of embedders) notes.add(path);
     }
     for (const path of notes) if (!(await allowed(path))) return refusal("denied");
+    const texts = turn.parts.filter((part): part is TextPart => part.type === "text" && Boolean(part.context)).map((part) => part.text);
+    const cloud = isCloudRecipient(run.recipient);
+    const situation = await vault.situation({ recipient: run.recipient, webTools: run.webTools }).catch(() => null);
+    // What a first send leaves out now for every reader (review of ki-erneut-senden-in-den-faden, round 2): the open
+    // note's properties under the mood property as it is set now. One that cannot be read now counts as any.
+    if (!propertiesMayGoAgain(texts, situation ? (situation.moodKey ?? null) : undefined)) return refusal("lessGoes");
+    // What a first send redacts now: the conversation's choice as it is stored now — another window's included —, set
+    // against the one the turn's context was built with, by its first run ("Send again" builds nothing anew, so a
+    // retry's own choice says nothing of the parts). One that cannot be read counts as every source redacted.
+    const built = record.runs.find((meta) => meta.userTurn === retry.userTurn) ?? retry.of;
+    const stored = await vault.conversations.load(record.id).catch(() => undefined);
+    const redactNow =
+      stored === undefined
+        ? [SITUATION_SOURCE, ...tried.sources.map((source) => source.path)]
+        : [...new Set([...(record.redact ?? []), ...(stored?.redact ?? [])])];
+    if (!redactionMayGoAgain(built.manifest ?? tried, built.redact ?? [], redactNow, cloud)) return refusal("lessGoes");
     // What the turn's texts carry besides, asked as the package asks it (review ki-erneut-senden-regel-tor, M1/M2): a
     // link a first send would withhold now — for a cloud and for a run with the internet's tools alike —, a gist, a
     // note found through a link withheld now, an area's or the vault's gist.
-    if (!isCloudRecipient(run.recipient) && !run.webTools) return null;
-    const situation = await vault.situation({ recipient: run.recipient, webTools: run.webTools }).catch(() => null);
-    const texts = turn.parts.filter((part): part is TextPart => part.type === "text" && Boolean(part.context)).map((part) => part.text);
+    if (!cloud && !run.webTools) return null;
     const question = turn.parts.filter((part): part is TextPart => part.type === "text" && !part.context).map((part) => part.text).join("\n");
     const goes = await contextMayGoAgain(
       {

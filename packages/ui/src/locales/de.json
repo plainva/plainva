@@ -820,6 +820,11 @@
         "failed": "Das Bild ließ sich nicht erklären: {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "lessGoes": "Seit dieser Frage hast Du geändert, was an ein Modell gehen darf (Schwärzen oder Stimmung). Stell die Frage neu, dann gilt die neue Einstellung."
+      }
+    },
     "capture": {
       "action": "Als Notiz festhalten",
       "done": "Als Notiz festgehalten: {{name}}",

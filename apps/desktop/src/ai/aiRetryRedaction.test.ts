@@ -1,0 +1,145 @@
+/**
+ * "Send again" never sends whole what a first send of the same turn would now leave out or redact (review of
+ * ki-erneut-senden-in-den-faden, round 2): a source redacted since the try failed — in this window or in another, the
+ * choice as it is stored —, the open note's property that is the vault's mood property now. The turn is refused whole,
+ * nothing goes out, the turn stays as it was. Measured at the outcome: the requests the provider got and the notice.
+ */
+import { describe, expect, it } from "vitest";
+import type { AiSession } from "@plainva/ui/ai";
+import { CLOUD, LOCAL, turn } from "./mcpSessionHarness";
+import { memorySession, memoryVault } from "./memorySessionHarness";
+
+const FAILED = [{ type: "failed" as const, code: "network", message: "offline" }];
+const IBAN = "DE89 3704 0044 0532 0130 00";
+const PAYS = `# A\n\nPay to ${IBAN}.\n`;
+const LESS = { kind: "retry_refused", reason: "lessGoes" } as const;
+
+type Inner = { vault: Record<string, unknown> & { conversations: { load(id: string): Promise<Record<string, unknown> | null>; save(r: unknown): Promise<void> } } };
+const inner = (s: AiSession) => s as unknown as Inner;
+const held = (s: AiSession) => JSON.stringify({ turns: s.getState().active?.conversation.turns, runs: s.getState().active?.runs.length });
+
+async function pinned(files: Record<string, string>, model = CLOUD) {
+  const v = memoryVault(files);
+  const session = await memorySession([FAILED, turn({ text: "A says it." })], v, model);
+  await session.s.pin("A.md");
+  return { ...session, v };
+}
+
+describe("\"Send again\" sends nothing whole that the conversation redacts now (review ki-erneut-senden-in-den-faden, round 2)", () => {
+  it("goes, the number whole as it went, where nothing was redacted since (the measure of the refusals below)", async () => {
+    expect.hasAssertions();
+    const { s, fake } = await pinned({ "A.md": PAYS });
+    expect(await s.send("Where do I pay?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    expect(JSON.stringify(fake.sent[0]!.body)).toContain(IBAN);
+    expect(await s.retryLast()).toEqual({ kind: "answered" });
+    expect(fake.sent).toHaveLength(2);
+  });
+
+  it("refuses a note redacted in this window after the failure: nothing goes, the turn stays", async () => {
+    expect.hasAssertions();
+    const { s, fake } = await pinned({ "A.md": PAYS });
+    expect(await s.send("Where do I pay?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    await s.toggleRedact("A.md");
+    const before = held(s);
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: LESS });
+    expect(fake.sent).toHaveLength(1);
+    expect(held(s)).toBe(before);
+    expect(s.getState().notice?.stop).toEqual({ kind: "failed", failure: LESS });
+  });
+
+  it("refuses a note redacted in another window: the choice is read as it is stored, not as this window last saw it", async () => {
+    expect.hasAssertions();
+    const { s, fake } = await pinned({ "A.md": PAYS });
+    expect(await s.send("Where do I pay?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    const id = s.getState().active!.id;
+    const conversations = inner(s).vault.conversations;
+    const stored = await conversations.load(id);
+    await conversations.save({ ...stored, redact: ["A.md"] });
+    expect(s.getState().active?.redact ?? []).toEqual([]);
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: LESS });
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("refuses where the stored conversation cannot be read: every source counts as redacted", async () => {
+    expect.hasAssertions();
+    const { s, fake } = await pinned({ "A.md": PAYS });
+    expect(await s.send("Where do I pay?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    inner(s).vault.conversations.load = async () => {
+      throw new Error("unreadable");
+    };
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: LESS });
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("goes where the note went redacted already, or where only a note with nothing to redact is redacted since", async () => {
+    expect.hasAssertions();
+    const { s, fake } = await pinned({ "A.md": PAYS, "B.md": "# B\n\nNothing to hide.\n" });
+    await s.toggleRedact("A.md");
+    expect(await s.send("Where do I pay?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    expect(JSON.stringify(fake.sent[0]!.body)).not.toContain(IBAN);
+    await s.toggleRedact("B.md");
+    expect(await s.retryLast()).toEqual({ kind: "answered" });
+    expect(JSON.stringify(fake.sent[1]!.body)).not.toContain(IBAN);
+  });
+
+  it("lets a second \"Send again\" go where the redaction came back: the turn went redacted as its first run built it", async () => {
+    expect.hasAssertions();
+    const v = memoryVault({ "A.md": PAYS });
+    const { s, fake } = await memorySession([FAILED, FAILED, turn({ text: "A says it." })], v, CLOUD);
+    await s.pin("A.md");
+    await s.toggleRedact("A.md");
+    expect(await s.send("Where do I pay?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    // No longer redacted: the retry goes as the turn went, redacted, and fails again.
+    await s.toggleRedact("A.md");
+    expect(await s.retryLast()).toEqual(expect.objectContaining({ kind: "failed" }));
+    expect(fake.sent).toHaveLength(2);
+    // Redacted again: the turn's parts are those its first run built, redacted, and go again.
+    await s.toggleRedact("A.md");
+    expect(await s.retryLast()).toEqual({ kind: "answered" });
+    expect(JSON.stringify(fake.sent[2]!.body)).not.toContain(IBAN);
+  });
+});
+
+describe("\"Send again\" leaves the open note's mood out as a first send does now (review ki-erneut-senden-in-den-faden, round 2)", () => {
+  for (const model of [CLOUD, LOCAL]) {
+    it(`refuses a property that is the vault's mood property since the failure, for ${model === CLOUD ? "a cloud" : "a model on this device"}`, async () => {
+      expect.hasAssertions();
+      const v = memoryVault({ "A.md": "---\nenergy: low\n---\n# A\n\nA day.\n" });
+      const { s, fake } = await memorySession([FAILED, turn({ text: "A says it." })], v, model);
+      let moodKey: string | null = null;
+      inner(s).vault.situation = async () => ({
+        now: "2026-10-09 10:00", weekday: "Friday", calendarDay: "2026-10-09", journalDay: "2026-10-09",
+        active: { path: "A.md", title: "A", kind: "note", properties: { energy: "low" } },
+        moodKey, tabs: [], tasks: [], events: [], dailyNote: null,
+      });
+      expect(await s.send("How was the day?")).toEqual(expect.objectContaining({ kind: "failed" }));
+      expect(JSON.stringify(fake.sent[0]!.body)).toContain("energy: low");
+      moodKey = "energy";
+      const before = held(s);
+      expect(await s.retryLast()).toEqual({ kind: "failed", failure: LESS });
+      expect(fake.sent).toHaveLength(1);
+      expect(held(s)).toBe(before);
+    });
+  }
+
+  it("goes where the mood property is unchanged, and refuses where the situation cannot be read now", async () => {
+    expect.hasAssertions();
+    const v = memoryVault({ "A.md": "---\nenergy: low\n---\n# A\n\nA day.\n" });
+    const { s, fake } = await memorySession([FAILED, FAILED, turn({ text: "A says it." })], v, CLOUD);
+    let readable = true;
+    inner(s).vault.situation = async () => {
+      if (!readable) throw new Error("no situation");
+      return {
+        now: "2026-10-09 10:00", weekday: "Friday", calendarDay: "2026-10-09", journalDay: "2026-10-09",
+        active: { path: "A.md", title: "A", kind: "note", properties: { energy: "low" } },
+        moodKey: "focus", tabs: [], tasks: [], events: [], dailyNote: null,
+      };
+    };
+    expect(await s.send("How was the day?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    expect(await s.retryLast()).toEqual(expect.objectContaining({ kind: "failed", failure: expect.not.objectContaining({ kind: "retry_refused" }) }));
+    expect(fake.sent).toHaveLength(2);
+    readable = false;
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: LESS });
+    expect(fake.sent).toHaveLength(2);
+  });
+});

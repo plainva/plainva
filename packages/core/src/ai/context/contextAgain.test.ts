@@ -5,7 +5,21 @@ import { describe, expect, it } from "vitest";
 import { readFrontmatterPath } from "../../frontmatter-surgical.js";
 import type { EgressRecipient } from "../egressGate.js";
 import { DEFAULT_AI_POLICY, effectivePolicy, notePolicyFrom, parsePolicyFile } from "../policy.js";
-import { buildContextPackage, CONTEXT_PART_CHECKS, contextMayGoAgain, type ContextBuildHost, type ContextBuildInput, type PackageGists, type SituationInput } from "./package.js";
+import { SITUATION_SOURCE } from "./sensitiveHints.js";
+import {
+  buildContextPackage,
+  CONTEXT_PART_CHECKS,
+  CONTEXT_SCREENING_CHECKS,
+  contextMayGoAgain,
+  PROPERTIES_HEAD,
+  propertiesMayGoAgain,
+  redactionMayGoAgain,
+  SITUATION_LINE_CHECKS,
+  type ContextBuildHost,
+  type ContextBuildInput,
+  type PackageGists,
+  type SituationInput,
+} from "./package.js";
 
 /**
  * "Send again" never carries more of a context than a first send would now (review ki-erneut-senden-regel-tor, M1/M2):
@@ -166,5 +180,143 @@ describe("every list the package fills says what \"Send again\" asks of it (revi
     // A new list, or a new place a list is filled at: say in CONTEXT_PART_CHECKS what "Send again" asks of it.
     expect(pushes).toEqual(named);
     expect(Object.values(CONTEXT_PART_CHECKS).every((entry) => entry.checks.length > 0)).toBe(true);
+  });
+});
+
+/** The body of `buildContextPackage`, as the guards below read it. */
+function packageBody(): string {
+  const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "package.ts"), "utf8");
+  const start = source.indexOf("export async function buildContextPackage(");
+  return source.slice(start, source.indexOf("\n}\n", start));
+}
+
+describe("every situation line and every screening says what \"Send again\" asks of it (review ki-erneut-senden-in-den-faden, round 2)", () => {
+  it("names each kind of situation line by how it begins, and no line it does not write", () => {
+    expect.hasAssertions();
+    const heads = new Set<string>();
+    for (const line of packageBody().split("\n")) {
+      if (!/\blines\.(?:push|unshift)\(/.test(line)) continue;
+      for (const literal of line.replaceAll("${PROPERTIES_HEAD}", PROPERTIES_HEAD).matchAll(/`([^`]*)`/g)) {
+        const head = literal[1]!.split(/\$\{|\[\[|\\|"/)[0]!.trim();
+        if (head) heads.add(head);
+      }
+    }
+    // A new kind of line: say in SITUATION_LINE_CHECKS what "Send again" asks of it.
+    expect([...heads].sort()).toEqual(Object.keys(SITUATION_LINE_CHECKS).sort());
+    expect(Object.values(SITUATION_LINE_CHECKS).every((checks) => checks.length > 0)).toBe(true);
+  });
+
+  it("names each place a text is screened or a property left out, as often as it is", () => {
+    expect.hasAssertions();
+    const body = packageBody();
+    const calls = Object.fromEntries(Object.keys(CONTEXT_SCREENING_CHECKS).map((name) => [name, [...body.matchAll(new RegExp(`(?<![\\w.])${name}\\(`, "g"))].length]));
+    const named = Object.fromEntries(Object.entries(CONTEXT_SCREENING_CHECKS).map(([name, entry]) => [name, entry.calls]));
+    expect(calls).toEqual(named);
+  });
+});
+
+/** A valid IBAN: a redactable number the patterns see. */
+const IBAN = "DE89 3704 0044 0532 0130 00";
+
+describe("\"Send again\" leaves out the properties a first send leaves out now (review ki-erneut-senden-in-den-faden, round 2)", () => {
+  const open = (properties: Record<string, unknown>): SituationInput => ({
+    ...situation,
+    active: { path: "Projects/Quiet.md", title: "Quiet", kind: "note", properties },
+  });
+  const files = { ...FILES, "Projects/Quiet.md": "---\nenergy: low\nproject: Film\n---\n# Quiet\n\nNothing here.\n" };
+
+  for (const reader of [...READERS, { name: "a model on this device", recipient: local, webTools: false }] as const) {
+    it(`refuses a property that is the mood property now, for ${reader.name}`, async () => {
+      expect.hasAssertions();
+      const input = { question: "How is it going?", situation: open({ energy: "low", project: "Film" }), candidates: [], pins: [], recipient: reader.recipient, ...(reader.webTools ? { webTools: true } : {}) };
+      const tried = await buildContextPackage(input, host("", undefined, files));
+      expect(tried.part.text).toContain(`${PROPERTIES_HEAD}\nenergy: low`);
+      // The oracle: a first send with "energy" as the mood property now leaves it out.
+      const now = await buildContextPackage({ ...input, situation: { ...open({ energy: "low", project: "Film" }), moodKey: "energy" } }, host("", undefined, files));
+      expect(now.part.text).not.toContain("energy: low");
+      expect(propertiesMayGoAgain([tried.part.text], "energy")).toBe(false);
+      expect(propertiesMayGoAgain([tried.part.text], "Energy")).toBe(false);
+      // Unchanged, it goes; a mood property that cannot be told now refuses every property line.
+      expect(propertiesMayGoAgain([tried.part.text], null)).toBe(true);
+      expect(propertiesMayGoAgain([tried.part.text], "focus")).toBe(true);
+      expect(propertiesMayGoAgain([tried.part.text], undefined)).toBe(false);
+    });
+  }
+
+  it("lets a context without properties go, whatever the mood property is", () => {
+    expect.hasAssertions();
+    expect(propertiesMayGoAgain(["Notes:\n\nmood: fine, said the note"], undefined)).toBe(true);
+  });
+
+  it("reads every line under the head as a property, up to the next situation line", () => {
+    expect.hasAssertions();
+    const text = `Open: [[Quiet]] (Projects/Quiet.md).\n\n${PROPERTIES_HEAD}\nproject: Film\nStimmung: gut\n\nOpen tabs: [[Plan]].`;
+    // A fixed mood name refuses even where no first send carried it: the context is read, not trusted.
+    expect(propertiesMayGoAgain([text], null)).toBe(false);
+    expect(propertiesMayGoAgain([`${PROPERTIES_HEAD}\nproject: Film\n\nStimmung: gut`], null)).toBe(true);
+  });
+});
+
+describe("\"Send again\" never sends whole what the conversation redacts now (review ki-erneut-senden-in-den-faden, round 2)", () => {
+  const files = { ...FILES, "Projects/Offer.md": `# Offer\n\nPay to ${IBAN}, hourly rate 95.\n` };
+  const input = { question: "Where do I pay the offer?", situation, candidates: [], pins: ["Projects/Offer.md"], recipient: cloud };
+
+  it("refuses a source redacted since, whose numbers went whole", async () => {
+    expect.hasAssertions();
+    const tried = await buildContextPackage(input, host("", undefined, files));
+    expect(tried.part.text).toContain(IBAN);
+    // The oracle: a first send now, with the note redacted, does not carry the number.
+    const now = await buildContextPackage({ ...input, redact: new Set(["Projects/Offer.md"]) }, host("", undefined, files));
+    expect(now.part.text).not.toContain(IBAN);
+    const manifest = { local: false, sources: tried.refs, ...(tried.situationHint ? { situationHint: tried.situationHint } : {}) };
+    expect(redactionMayGoAgain(manifest, [], ["Projects/Offer.md"], true)).toBe(false);
+    // Redacted then as now, or nothing more redacted: it goes.
+    expect(redactionMayGoAgain(manifest, [], [], true)).toBe(true);
+    expect(redactionMayGoAgain(manifest, ["Projects/Offer.md"], ["Projects/Offer.md"], true)).toBe(true);
+    // Another note redacted since, with nothing of it in the turn: it goes.
+    expect(redactionMayGoAgain(manifest, [], ["Projects/Plan.md"], true)).toBe(true);
+    // No longer redacted: what went redacted goes as it went.
+    expect(redactionMayGoAgain(manifest, ["Projects/Offer.md"], [], true)).toBe(true);
+    // A first send redacts for a cloud alone.
+    expect(redactionMayGoAgain(manifest, [], ["Projects/Offer.md"], false)).toBe(true);
+    // A try that went to this device carries no hints: anything redacted now refuses it.
+    expect(redactionMayGoAgain({ ...manifest, local: true }, [], ["Projects/Plan.md"], true)).toBe(false);
+  });
+
+  it("refuses the open note's selection where the situation or its note is redacted since", async () => {
+    expect.hasAssertions();
+    const plain = { ...FILES, "Projects/Quiet.md": "# Quiet\n\nNothing here.\n" };
+    const selected: SituationInput = { ...situation, active: { path: "Projects/Quiet.md", title: "Quiet", kind: "note", selection: `Pay to ${IBAN}` } };
+    const tried = await buildContextPackage({ ...input, pins: [], situation: selected }, host("", undefined, plain));
+    expect(tried.part.text).toContain(IBAN);
+    const manifest = { local: false, sources: tried.refs, ...(tried.situationHint ? { situationHint: tried.situationHint } : {}) };
+    for (const redacted of [SITUATION_SOURCE, "Projects/Quiet.md"]) {
+      const now = await buildContextPackage({ ...input, pins: [], situation: selected, redact: new Set([redacted]) }, host("", undefined, plain));
+      expect(now.part.text).not.toContain(IBAN);
+      expect(redactionMayGoAgain(manifest, [], [redacted], true)).toBe(false);
+    }
+  });
+
+  it("refuses the situation's own text — an appointment, a task of no note — where the situation is redacted since", async () => {
+    expect.hasAssertions();
+    const own: SituationInput = { ...situation, tasks: [{ title: `Transfer to ${IBAN}`, path: null, due: "2026-10-01" }] };
+    const tried = await buildContextPackage({ ...input, pins: [], situation: own }, host("", undefined, files));
+    expect(tried.part.text).toContain(IBAN);
+    const now = await buildContextPackage({ ...input, pins: [], situation: own, redact: new Set([SITUATION_SOURCE]) }, host("", undefined, files));
+    expect(now.part.text).not.toContain(IBAN);
+    const manifest = { local: false, sources: tried.refs, ...(tried.situationHint ? { situationHint: tried.situationHint } : {}) };
+    expect(redactionMayGoAgain(manifest, [], [SITUATION_SOURCE], true)).toBe(false);
+    expect(redactionMayGoAgain(manifest, [SITUATION_SOURCE], [SITUATION_SOURCE], true)).toBe(true);
+  });
+
+  it("refuses a task of a note that is no source where anything is redacted since", async () => {
+    expect.hasAssertions();
+    const tasks: SituationInput = { ...situation, tasks: [{ title: `Transfer to ${IBAN}`, path: "Journal/Monday.md", due: "2026-10-01" }] };
+    const tried = await buildContextPackage({ ...input, pins: [], situation: tasks }, host("", undefined, files));
+    expect(tried.part.text).toContain(IBAN);
+    const now = await buildContextPackage({ ...input, pins: [], situation: tasks, redact: new Set(["Journal/Monday.md"]) }, host("", undefined, files));
+    expect(now.part.text).not.toContain(IBAN);
+    const manifest = { local: false, sources: tried.refs, ...(tried.situationHint ? { situationHint: tried.situationHint } : {}) };
+    expect(redactionMayGoAgain(manifest, [], ["Journal/Monday.md"], true)).toBe(false);
   });
 });

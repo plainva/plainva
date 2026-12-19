@@ -866,6 +866,11 @@
         "failed": "Não foi possível explicar a imagem: {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "lessGoes": "Desde esta pergunta, você mudou o que pode ir para um modelo (ocultação ou humor). Faça a pergunta de novo e a nova configuração vale."
+      }
+    },
     "capture": {
       "action": "Manter como nota",
       "done": "Mantida como nota: {{name}}",

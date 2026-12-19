@@ -912,6 +912,11 @@
         "failed": "Nie udało się wyjaśnić obrazu: {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "lessGoes": "Od tego pytania zmieniłeś, co może trafić do modelu (zaczernianie lub nastrój). Zadaj pytanie ponownie, a obowiązywać będzie nowe ustawienie."
+      }
+    },
     "capture": {
       "action": "Zachowaj jako notatkę",
       "done": "Zachowano jako notatkę: {{name}}",

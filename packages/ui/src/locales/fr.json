@@ -866,6 +866,11 @@
         "failed": "L'image n'a pas pu être expliquée : {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "lessGoes": "Depuis cette question, tu as modifié ce qui peut aller à un modèle (masquage ou humeur). Pose à nouveau la question et le nouveau réglage s’applique."
+      }
+    },
     "capture": {
       "action": "Conserver comme note",
       "done": "Conservée comme note : {{name}}",
