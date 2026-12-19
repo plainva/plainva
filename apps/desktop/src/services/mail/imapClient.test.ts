@@ -699,6 +699,7 @@ describe("8-bit mail over the socket (finding 2026-10-09)", () => {
     expect(message.subject).toBe("Voilà");
     expect(row.from).toBe("Jürgen Müller <jm@example.org>");
     expect(message.from).toBe("Jürgen Müller <jm@example.org>");
+    expect(message.fromList).toEqual([{ name: "Jürgen Müller", address: "jm@example.org" }]);
     expect(message.text).toBe("Schöne Grüße aus Köln." + CRLF);
 
     // Raw Latin-1 in a header is nobody's rule. It is read as UTF-8 like every

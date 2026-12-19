@@ -86,11 +86,31 @@ export interface AttachmentFetchResult {
   detail?: string;
 }
 
+/**
+ * One mailbox of a message's address header, its name apart from its address: what a reply reads its recipients
+ * from. The `from`/`to` texts beside it are for showing and never for sending: they carry a name unquoted, so a
+ * name like `evil@attacker.example, Bob` could not be told from a second mailbox there (review
+ * mail-antwort-nachzug-1, H1).
+ */
+export interface MailAddress {
+  /** The display name, decoded (RFC 2047) and unquoted; absent where the mailbox has none. */
+  name?: string;
+  /** The address, as the header holds it; not checked (`readableAddress`). */
+  address: string;
+}
+
 export interface MailMessage {
   id: string;
   subject: string;
   from: string;
   to: string;
+  /**
+   * The mailboxes of `From` and `To`, read from the header as sent by the one reader of both shells
+   * (`headerMailboxes`), or from Graph's own fields. Absent on a message stored before they existed (the body
+   * cache keeps its format): a reply then reads the shown text the safe way (`storedMailboxes` in `mailOut.ts`).
+   */
+  fromList?: MailAddress[];
+  toList?: MailAddress[];
   dateTs: number;
   text: string | null;
   html: string | null;
@@ -159,6 +179,9 @@ export interface RawImapMessage {
   subject: string;
   from: string;
   to: string;
+  /** See `MailMessage.fromList`; the phone's transport reads them itself, the desktop's from `headLines`. */
+  fromList?: MailAddress[];
+  toList?: MailAddress[];
   dateTs: number;
   text: string | null;
   html: string | null;

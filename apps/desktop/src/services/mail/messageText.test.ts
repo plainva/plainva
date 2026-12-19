@@ -279,6 +279,9 @@ describe("a message without a plain-text part, as each backend delivers it", () 
     expect(requests.some((request) => request.url.includes("/me/messages/AAMk-html-1") && !("Prefer" in request.headers))).toBe(true);
     expect(message.text).toBeNull();
     expect(message.html).toBe(HTML);
+    // What a reply reads: Graph's own fields, never the shown text.
+    expect(message.fromList).toEqual([{ name: "Anna Beispiel", address: "anna@example.org" }]);
+    expect(message.toList).toEqual([{ address: "me@outlook.com" }]);
 
     expect(buildReplyBody(message, "Anna:")).toBe("\n\nAnna:\n> Hallo Marco,\n> \n> anbei die Rechnung für Oktober.\n");
     expect(buildForwardBody(message)).toContain(`\n\n${TEXT}\n`);

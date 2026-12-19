@@ -9,9 +9,10 @@ import type {
   MailEnvelopePage,
   MailMessage,
   RawImapEnvelope,
+  RawImapMessage,
 } from "./types";
 import { threadFields } from "./threading";
-import { base64Bytes, decodeHeaderBlock, decodeWords, headerAddresses, parseHeaders, previewFromBodyPrefix } from "./net/mime";
+import { base64Bytes, decodeHeaderBlock, decodeWords, fieldMailboxes, headerAddresses, parseHeaders, previewFromBodyPrefix, repeatedHeaders } from "./net/mime";
 import { MAIL_BULK_LIMIT, type MailBulkAction, type MailBulkResult } from "./bulkActions";
 import { readVacation, vacationSupport, writeVacation, type VacationState } from "./vacation";
 import type { VacationSettings } from "./sieveScript";
@@ -157,7 +158,30 @@ export function openingLine(headBase64: string, bodyBase64: string): string {
 export async function fetchMessage(vaultPath: string, account: MailAccountConfig, mailbox: string, id: string): Promise<MailMessage> {
   if (mailAccountKind(account) === "microsoft") return graphFetchMessage(vaultPath, account, mailbox, id);
   const { headLines, ...m } = await withMailCredentials(vaultPath, account, credential => mailTransport().fetchMessage(credential, { mailbox, uid: Number(id) }));
-  return { ...m, ...headAsThePhoneReadsIt(headLines, m), id: String(m.uid) };
+  return { ...m, ...headAsThePhoneReadsIt(headLines, m), ...mailboxesOfHead(headLines, m), id: String(m.uid) };
+}
+
+/**
+ * The mailboxes of `From` and `To` (`MailMessage.fromList`), where the transport did not read them itself (the
+ * desktop's Rust client): out of the header lines it handed on as sent, with the phone's own reader
+ * (`fieldMailboxes`), so a reply reads its recipients alike on both shells; a field written twice gives none. A
+ * header the lines do not hold, or no lines at all, give nothing, and a reply then reads the shown text the safe way (`storedMailboxes`). Pure.
+ */
+export function mailboxesOfHead(headBase64: string | undefined, own: Pick<RawImapMessage, "fromList" | "toList">): Pick<MailMessage, "fromList" | "toList"> {
+  if (own.fromList !== undefined && own.toList !== undefined) return {};
+  if (headBase64 === undefined) return {};
+  let headers: Map<string, string>;
+  let repeated: Set<string>;
+  try {
+    const block = decodeHeaderBlock(base64Bytes(headBase64));
+    headers = parseHeaders(block);
+    repeated = repeatedHeaders(block);
+  } catch {
+    return {};
+  }
+  const fromList = own.fromList ?? fieldMailboxes(headers, repeated, "from");
+  const toList = own.toList ?? fieldMailboxes(headers, repeated, "to");
+  return { ...(fromList !== undefined ? { fromList } : {}), ...(toList !== undefined ? { toList } : {}) };
 }
 
 /** Raw RFC822 bytes, base64 (the ".eml beilegen" capture). */

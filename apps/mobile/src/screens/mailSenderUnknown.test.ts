@@ -35,7 +35,7 @@ describe("the phone shows an empty sender as unknown", () => {
 
   it("the reply buttons put only a readable address into the recipient field", () => {
     const reader = source("MailMessageScreen.tsx");
-    expect(reader).toContain("onReply(replyDraft(replyRecipient(message.from)))");
+    expect(reader).toContain("onReply(replyDraft(replyRecipient(senderMailboxes(message))))");
     expect(reader).toContain("onReply(replyDraft(replyAllRecipients(message,");
     expect(reader).not.toContain("replyDraft(message.from)");
   });

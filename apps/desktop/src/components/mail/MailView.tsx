@@ -5,7 +5,7 @@ import { Archive, Ban, BellOff, Clock, Copy, ExternalLink, FilePlus2, FileText, 
 import { AreaBoundary, Banner, Button, EmptyState, ICON, IconButton, mailboxesSwitchedOn, mailRowActions, MenuItem, MenuLabel, MenuSeparator, MenuSurface, RowActionList, SelectionBar, plainvaProducer, toast, useStableHandler, useWeekStartDay, type LinkTarget, type MailRowCaps } from "@plainva/ui";
 import { CLOUD_ACCOUNTS_EVENT, loadCloudAccounts } from "../../services/cloudAccounts";
 import { openExternalUrl as openUrl } from "../../services/openExternal";
-import { firstAngleValue, nameBeforeAngle } from "@plainva/core";
+import { nameBeforeAngle } from "@plainva/core";
 import "./mail.css";
 import { useVault, mailFolderKey, DEFAULT_MAIL_FOLDER, mailRemoteImagesKey, taskDatabaseKey } from "../../contexts/VaultContext";
 import { mailSnoozedKey } from "../../services/settingsProfile";
@@ -42,7 +42,7 @@ import { attachMailLinks, LinkTargetText, MailPlainText, mailtoDraft, messageJun
 import { addEmlToMailNote, captureMailAsNote, loadMailAccountAliases, mailCaptureNotice, mailDayKey, writeReplyNote } from "@plainva/ui/mail";
 import { fetchAttachment, formatAttachmentSize, forwardSource, saveMailAttachment, type ForwardSource, type MailAttachmentInfo } from "@plainva/ui/mail";
 import { AUTO_READ_DELAY_MS, applyManualSeen, retainOnlyOpen, shouldScheduleAutoRead } from "@plainva/ui/mail";
-import { buildReplyBody, replyAddress, replyAllRecipients, buildForwardBody, classifyFolderRole, applyJunk, planJunkAction, pickJunkFolder, listMailRules, runRules, mailFolderLabel, sortMailFolders, pickInboxFolder, pickSentFolder, pickTrashFolder, isTrashMailbox, isJunkFolder, threadRows, groupByOrigin, mergeInboxes, parseUnifiedId, rowAddress, unifiedId, addressRows, uidOf, inPlace } from "@plainva/ui/mail";
+import { buildReplyBody, replyAddress, replyAllRecipients, senderMailboxes, shownSenderMailbox, buildForwardBody, classifyFolderRole, applyJunk, planJunkAction, pickJunkFolder, listMailRules, runRules, mailFolderLabel, sortMailFolders, pickInboxFolder, pickSentFolder, pickTrashFolder, isTrashMailbox, isJunkFolder, threadRows, groupByOrigin, mergeInboxes, parseUnifiedId, rowAddress, unifiedId, addressRows, uidOf, inPlace } from "@plainva/ui/mail";
 import { appConfirm } from "../../services/appDialogs";
 import {
   clampMailColumns,
@@ -128,9 +128,11 @@ function fromName(from: string): string {
   return (nameBeforeAngle(from, true) ?? from).trim() || from;
 }
 
-/** "Name <addr>" -> just the address (or the whole string when bare). */
+/** "Name <addr>" -> just the address (or the whole string when bare): the one a reply to a stored message would
+ * take (`shownSenderMailbox`, the last `<…>`), not the first `<…>`, which a name like `Mallory <m@evil.example>`
+ * would decide. */
 function fromAddr(from: string): string {
-  return (firstAngleValue(from) ?? from).trim();
+  return (shownSenderMailbox(from)[0]?.address ?? from).trim();
 }
 
 function avatarInitial(name: string): string {
@@ -2094,7 +2096,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
   );
   const handleReply = useCallback(() => {
     if (!message) return;
-    composeMail({ accountId: messageAccountId, subject: replySubject(message), markdown: buildReplyBody(message, replyAttribution(message)), to: replyAddress(message.from) });
+    composeMail({ accountId: messageAccountId, subject: replySubject(message), markdown: buildReplyBody(message, replyAttribution(message)), to: replyAddress(senderMailboxes(message)) });
   }, [message, messageAccountId, replySubject, replyAttribution]);
   const handleReplyAll = useCallback(() => {
     if (!message) return;
@@ -2663,7 +2665,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                 <div className="pv-mail-who">
                   <div className="pv-mail-who-name">{senderOrUnknown(fromName(message.from), t("mail.unknownSender"))}</div>
                   <div className="pv-mail-who-addr">
-                    {fromAddr(message.from)}
+                    {senderMailboxes(message)[0]?.address ?? fromAddr(message.from)}
                     {/* Every recipient, as the phone shows them and the assistant reads them (B7, review B7-14, rule 5): not the first address alone. The reader scrolls where they are many (mail.css). */}
                     {message.to ? ` → ${message.to}` : ""}
                   </div>

@@ -2251,6 +2251,18 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&shown_head_lines(b"Subject: Hallo\r\nContent-Type: text/plain\r\n")), "Subject: Hallo\r\n");
     }
 
+    /// The reply reads its recipients out of these lines (`mailboxesOfHead` in `mailClient.ts`), so they are never
+    /// cut: a cut line could leave the start of an address (`evil@y.o` of `evil@y.org`) that a server takes. A To of
+    /// 400 mailboxes over 400 folded lines, and a FROM and a TO written twice, go on whole (the shared side then
+    /// reads the twice-written field as none, `fieldMailboxes`).
+    #[test]
+    fn hands_the_head_lines_on_whole_however_long() {
+        let to: Vec<String> = (0..400).map(|i| format!("\"Name, {i}\" <person{i}@example.org>")).collect();
+        let lines = format!("From: a@example.org\r\nTo: {}\r\nfrom: b@example.org\r\nTO: c@example.org\r\nSubject: x\r\n", to.join(",\r\n "));
+        let raw = format!("{lines}Date: Mon, 20 Jul 2026 10:00:00 +0200\r\n\r\nbody\r\n");
+        assert_eq!(String::from_utf8_lossy(&shown_head_lines(raw.as_bytes())), lines);
+    }
+
     /// A part needs no header lines (RFC 2046, 5.1): it begins with the empty
     /// line then, and is plain text from its first line - outside a
     /// multipart/digest (`a_digest_part_without_a_type_is_an_enclosed_message`).

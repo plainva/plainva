@@ -6,7 +6,7 @@ export { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
 import type { MailAccountConfig } from "./mailAccounts";
 import { getMailRefreshToken, listMailAccounts, saveMailRefreshToken } from "./mailAccounts";
 import { mailHttp } from "./transport";
-import type { AttachmentFetchResult, MailboxInfo, MailEnvelope, MailEnvelopePage, MailMessage, MailAttachmentInfo, MailFolderRole } from "./types";
+import type { AttachmentFetchResult, MailboxInfo, MailEnvelope, MailEnvelopePage, MailMessage, MailAddress, MailAttachmentInfo, MailFolderRole } from "./types";
 import type { MailAttachment } from "./mailOut";
 import { NO_STORED_SIGN_IN } from "../lib/authErrors";
 import { buildGraphRules, isPlainvaRule, type GraphMessageRule } from "./graphRules";
@@ -477,6 +477,21 @@ interface GraphMessageEnvelope {
   conversationId?: string;
 }
 
+/**
+ * Graph's recipients as mailboxes (`MailMessage.fromList`): the name apart from the address, as Graph gives them;
+ * one without an address is left out, a name that only repeats the address is none. Pure.
+ */
+export function graphMailboxes(list: ReadonlyArray<{ emailAddress?: { name?: string; address?: string } } | undefined>): MailAddress[] {
+  const out: MailAddress[] = [];
+  for (const entry of list) {
+    const address = (entry?.emailAddress?.address ?? "").trim();
+    if (!address) continue;
+    const name = (entry?.emailAddress?.name ?? "").trim();
+    out.push(name && name !== address ? { name, address } : { address });
+  }
+  return out;
+}
+
 function addressLabel(who: GraphMessageEnvelope["from"]): string {
   const ea = who?.emailAddress;
   if (!ea) return "";
@@ -558,6 +573,9 @@ export async function graphFetchMessage(vaultPath: string, account: MailAccountC
     subject: m.subject ?? "",
     from: addressLabel(m.from),
     to,
+    // What a reply goes to: Graph's own fields, never the shown text above (it carries a name unquoted).
+    fromList: graphMailboxes(m.from ? [m.from] : []),
+    toList: graphMailboxes(m.toRecipients ?? []),
     dateTs: m.receivedDateTime ? Date.parse(m.receivedDateTime) : 0,
     text: isHtml ? null : content,
     html: isHtml ? content : null,
