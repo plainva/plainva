@@ -2274,6 +2274,21 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&shown_head_lines(raw)), lines);
     }
 
+    /// The shared cases (`headLinesCases.json`): what this filter hands on for each raw head. `replyTo.test.ts` in
+    /// both shells reads exactly these lines with the desktop's reader and the raw head with the phone's, so a field
+    /// this filter drops (a blank or a tab before the colon, review mail-reply-to-2 G1) shows as a disagreement there.
+    #[test]
+    fn hands_on_the_head_lines_of_every_shared_case() {
+        let doc: serde_json::Value = serde_json::from_str(include_str!("../../../../packages/ui/src/mail/headLinesCases.json")).unwrap();
+        let cases = doc["cases"].as_array().unwrap();
+        assert!(cases.len() >= 6);
+        for case in cases {
+            let raw = case["raw"].as_str().unwrap();
+            let got = String::from_utf8_lossy(&shown_head_lines(raw.as_bytes())).to_string();
+            assert_eq!(got, case["lines"].as_str().unwrap(), "case {}", case["id"]);
+        }
+    }
+
     /// REPLY-TO goes along as FROM does, whatever its form: in any case, folded, with an encoded comma, as a group,
     /// with an unreadable mailbox, and twice written as twice — the web view reads every one of them with the
     /// phone's reader (`replyTo.test.ts`), and a field written twice gives it no mailbox. mail-parser's reading of

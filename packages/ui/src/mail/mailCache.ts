@@ -80,7 +80,7 @@ const MAX_BODIES = 200;
  * reads a message differently. Form 1 was the bare message, without a mark.
  *
  * Not raised for a field that is only ADDED and whose absence has a safe
- * reading (the mailboxes `fromList`/`toList`, 2026-12-19): raising makes every
+ * reading (the mailboxes `fromList`/`toList`/`replyToList`, 2026-12-19): raising makes every
  * stored body a miss, and a mail read once could no longer be opened without a
  * network. Both readers fetch an opened message anew whenever there is one and
  * store it again (MailView.tsx, MailMessageScreen.tsx), so a body gets the

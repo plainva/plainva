@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildReplyNoteContent,
@@ -42,6 +44,11 @@ function desktopRead(raw: string): Read {
   const head = raw.slice(0, raw.indexOf("\r\n\r\n") + 2);
   return { from: FROM, to: TO, ...mailboxesOfHead(Buffer.from(head, "utf8").toString("base64"), {}) };
 }
+
+/** Raw heads and the lines the desktop's Rust filter hands on for them (test `hands_on_the_head_lines_of_every_shared_case`). */
+const HEAD_CASES = (JSON.parse(readFileSync(join(__dirname, "../../../../../packages/ui/src/mail/headLinesCases.json"), "utf8")) as {
+  cases: Array<{ id: string; raw: string; lines: string; reply: string; replyTo: boolean }>;
+}).cases;
 
 /**
  * The review's forms (review-mail-reply-to-1, `cases.json`) with where a reply must go. `reply` is the desktop's
@@ -88,6 +95,22 @@ const FORMS: Array<{ id: string; head: string; reply: string; replyTo: boolean }
 ];
 
 describe("where a reply goes", () => {
+  it("reads the lines the Rust filter hands on as the phone reads the raw head (headLinesCases.json, G1)", () => {
+    const wrong: string[] = [];
+    for (const c of HEAD_CASES) {
+      const phone = phoneRead(c.raw);
+      const desktop = { from: FROM, to: TO, ...mailboxesOfHead(Buffer.from(c.lines, "utf8").toString("base64"), {}) };
+      for (const [way, message] of [["phone", phone], ["desktop", desktop]] as const) {
+        const target = replyTarget(message);
+        const got = { reply: replyAddress(target.mailboxes), replyTo: target.replyTo };
+        if (JSON.stringify(got) !== JSON.stringify({ reply: c.reply, replyTo: c.replyTo })) wrong.push(`${c.id} (${way}): ${JSON.stringify(got)}`);
+      }
+      if (JSON.stringify(phone.replyToList) !== JSON.stringify(desktop.replyToList)) wrong.push(`${c.id}: ${JSON.stringify(phone.replyToList)} / ${JSON.stringify(desktop.replyToList)}`);
+    }
+    expect(wrong).toEqual([]);
+    expect(HEAD_CASES.length).toBeGreaterThanOrEqual(6);
+  });
+
   it("reads every form of the review alike on both IMAP ways, and replies where the mail says, never to a name", () => {
     const wrong: string[] = [];
     for (const form of FORMS) {
