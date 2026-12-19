@@ -24,7 +24,7 @@ export function BaseCreateWizard({
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
-  const { queryService, vaultAdapter } = useVault();
+  const { queryService, vaultAdapter, vaultPath } = useVault();
 
   const [clauses, setClauses] = useState<string[]>([]);
   const [tags, setTags] = useState<string[]>([]);
@@ -132,6 +132,7 @@ export function BaseCreateWizard({
             onAdd={(clause) => setClauses((prev) => (prev.includes(clause) ? prev : [...prev, clause]))}
             onRemoveAt={(idx) => setClauses((prev) => prev.filter((_, i) => i !== idx))}
             onListFolders={listFolders}
+            folderSourceKey={vaultPath ?? ""}
             onCreateFolder={createFolder}
           />
           </div>

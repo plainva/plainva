@@ -25,12 +25,17 @@ export function FolderPickerSheet({
 }) {
   const { t } = useTranslation();
   const [path, setPath] = useState("");
-  const [folders, setFolders] = useState<string[]>([]);
+  // The rows belong to the folder they were listed for. Shown under the next
+  // one while it loads, a quick second tap joined a name of the old level to
+  // the new path, and "Use this folder" picked a folder that does not exist
+  // (finding 2026-12-19, the desktop picker's class).
+  const [listed, setListed] = useState<{ path: string; folders: string[] } | null>(null);
+  const folders = listed?.path === path ? listed.folders : null;
 
   useEffect(() => {
     let stale = false;
     void vaultOps.listFolder(vault, path).then((l) => {
-      if (!stale) setFolders(l.folders.filter((x) => { const next = path ? `${path}/${x.name}` : x.name; return next !== excludePrefix && !next.startsWith(`${excludePrefix}/`); }).map((x) => x.name));
+      if (!stale) setListed({ path, folders: l.folders.filter((x) => { const next = path ? `${path}/${x.name}` : x.name; return next !== excludePrefix && !next.startsWith(`${excludePrefix}/`); }).map((x) => x.name) });
     });
     return () => {
       stale = true;
@@ -52,8 +57,9 @@ export function FolderPickerSheet({
             <span>{t("webDavPicker.goUp")}</span>
           </button>
         )}
-        {folders.length === 0 && <p className="m-hint">{t("webDavPicker.emptyFolder")}</p>}
-        {folders.map((name) => (
+        {folders === null && <p className="m-hint">{t("common.loading")}</p>}
+        {folders?.length === 0 && <p className="m-hint">{t("webDavPicker.emptyFolder")}</p>}
+        {folders?.map((name) => (
           <button
             className="m-row"
             key={name}
