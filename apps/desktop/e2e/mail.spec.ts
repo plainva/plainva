@@ -1272,6 +1272,35 @@ test('mail: the cache is read before the network, and the banner says so (P7.1)'
   expect(order.indexOf('cache-body')).toBeLessThan(order.indexOf('network-body'));
 });
 
+test('a folder opened before shows its copy while the folder list is still on its way (plan mail-abruf)', async ({ page }) => {
+  await page.addInitScript(() => {
+    // The last visit showed the inbox of the first mailbox: remembered on this
+    // device, under the name the server listed (`lastMailbox.ts`).
+    localStorage.setItem('plainva-mail-last-mailbox:' + JSON.stringify(['/test-vault', 'm1']), 'INBOX');
+    (window as any).__cachedEnvelopes = [
+      { id: '77', subject: 'Aus dem Cache', sender: 'Cache <cache@example.org>', date_ts: Date.now(), seen: 1, flagged: 0, preview: 'lokal' },
+    ];
+    // A server that takes its time with the folder list: connection, sign-in, LIST.
+    (window as any).__firstFolderDelay = 6000;
+  });
+  await openVault(page);
+  await page.getByTestId('ribbon-mail').click();
+  await expect(page.getByTestId('mail-view')).toBeVisible();
+
+  // The copy is on screen well before the folder list has answered ...
+  await expect(page.getByTestId('mail-envelope').first()).toContainText('Aus dem Cache', { timeout: 3000 });
+  await expect(page.getByTestId('mail-offline')).toHaveText(/wird aktualisiert|updating/i);
+  // ... and nothing was asked of the server under the remembered name before it.
+  expect(await page.evaluate(() => (window as any).__envCalls ?? [])).toEqual([]);
+
+  // Then the folder list and the server's page come, and replace the copy.
+  await expect(page.getByTestId('mail-envelope')).toHaveCount(2, { timeout: 15000 });
+  await expect(page.getByTestId('mail-envelope').first()).toContainText('Rechnung Q3');
+  await expect(page.getByTestId('mail-offline')).toHaveCount(0);
+  const calls = await page.evaluate(() => (window as any).__envCalls as Array<{ user: string; mailbox: string }>);
+  expect(calls.filter((c) => c.mailbox === 'INBOX')).toEqual([{ user: 'marco@example.org', mailbox: 'INBOX' }]);
+});
+
 test('mail columns: two grips resize the panes, minimums hold, widths survive a reload (P8.1)', async ({ page }) => {
   // The three columns were fixed at 210/320/rest, so a long folder name was cut
   // off with no way to widen it.

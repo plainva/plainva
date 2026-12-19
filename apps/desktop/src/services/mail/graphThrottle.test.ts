@@ -88,7 +88,8 @@ describe("Graph throttling", () => {
     expect(boxes.map((b) => b.name)).toContain("Inbox");
   });
 
-  it("never has more than three requests for one mailbox in the air", async () => {
+  // Four: Microsoft's limit per app and mailbox, one gate shared by mail and calendar (`inGraphMailboxSlot`, plan `mail-abruf`).
+  it("never has more than four requests for one mailbox in the air", async () => {
     let inFlight = 0;
     let peak = 0;
     installPlatform(async () => {
@@ -103,6 +104,6 @@ describe("Graph throttling", () => {
     await vi.advanceTimersByTimeAsync(500);
     await all;
 
-    expect(peak).toBeLessThanOrEqual(3);
+    expect(peak).toBe(4);
   });
 });
