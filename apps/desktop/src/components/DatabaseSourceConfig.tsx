@@ -19,7 +19,7 @@ interface DatabaseSourceConfigProps {
 // the SOURCE conditions and leaves everything else in filters.and/or untouched.
 export const DatabaseSourceConfig: React.FC<DatabaseSourceConfigProps> = ({ dbConfig, onSaveConfig, alwaysExpanded }) => {
   const { t } = useTranslation();
-  const { queryService, vaultAdapter } = useVault();
+  const { queryService, vaultAdapter, vaultPath } = useVault();
 
   const [tags, setTags] = useState<string[]>([]);
   const [isExpanded, setIsExpanded] = useState(!!alwaysExpanded);
@@ -112,6 +112,7 @@ export const DatabaseSourceConfig: React.FC<DatabaseSourceConfigProps> = ({ dbCo
               onAdd={(clause) => addClause("and", clause)}
               onRemoveAt={(idx) => removeAt("and", idx)}
               onListFolders={listFolders}
+              folderSourceKey={vaultPath ?? ""}
               onCreateFolder={createFolder}
             />
           </div>
@@ -127,6 +128,7 @@ export const DatabaseSourceConfig: React.FC<DatabaseSourceConfigProps> = ({ dbCo
               onAdd={(clause) => addClause("or", clause)}
               onRemoveAt={(idx) => removeAt("or", idx)}
               onListFolders={listFolders}
+              folderSourceKey={vaultPath ?? ""}
               onCreateFolder={createFolder}
             />
           </div>

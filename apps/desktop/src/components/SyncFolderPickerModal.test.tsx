@@ -210,4 +210,59 @@ describe("SyncFolderPickerModal", () => {
     expect(createFolder).not.toHaveBeenCalled();
     expect(container.textContent).toContain("A folder with this name already exists.");
   });
+  // Finding 2026-12-19 (the E2E "Vault folder picker" that failed one run in
+  // two): SettingsModal hands the picker a new listFolders on every render.
+  // Each one reloaded the root, the folder walked into was gone, and "Use this
+  // folder" picked the vault root, silently.
+  it("keeps the folder walked into when the parent renders again with a new listFolders", async () => {
+    const onSelect = vi.fn();
+    const calls: string[] = [];
+    const el = () => (
+      <SyncFolderPickerModal
+        allowRoot
+        sourceKey="/vault"
+        listFolders={async (path) => { calls.push(path); return path === "" ? ["Tagebuch", "Vorlagen"] : []; }}
+        rootLabel="Vault"
+        onSelect={onSelect}
+        onCancel={() => {}}
+      />
+    );
+    await render(el());
+    await act(async () => rowByText("Vorlagen").click());
+    await render(el());
+    await render(el());
+    expect(container.textContent).toContain("Vault / Vorlagen");
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenCalledWith("Vorlagen");
+    expect(calls).toEqual(["", "Vorlagen"]);
+  });
+
+  it("lets only the latest listing land: a slow answer from before the source changed takes nothing back", async () => {
+    const onSelect = vi.fn();
+    let releaseOld: (names: string[]) => void = () => {};
+    const oldSource = vi.fn((path: string) => (path === "" ? Promise.resolve(["Vorlagen"]) : new Promise<string[]>((resolve) => { releaseOld = resolve; })));
+    const newSource = vi.fn(async (path: string) => (path === "" ? ["Fresh"] : []));
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/a" listFolders={oldSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    // The person walks into a folder of the old source; its listing is slow.
+    await act(async () => rowByText("Vorlagen").click());
+    // The source changes meanwhile, and the new root is listed at once.
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/b" listFolders={newSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    expect(container.textContent).toContain("Fresh");
+    // Now the old answer lands: it must not put the old folder back.
+    await act(async () => releaseOld([]));
+    expect(container.textContent).toContain("Fresh");
+    expect(container.textContent).not.toContain("Vault / Vorlagen");
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenCalledWith("");
+  });
+
+  it("starts again at the root when what is listed changes (another vault)", async () => {
+    const onSelect = vi.fn();
+    const of = (vault: string) => async (path: string) => (path === "" ? [`${vault}-folder`] : []);
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/a" listFolders={of("a")} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    await act(async () => rowByText("a-folder").click());
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/b" listFolders={of("b")} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    expect(container.textContent).toContain("b-folder");
+    expect(container.textContent).not.toContain("Vault / a-folder");
+  });
 });

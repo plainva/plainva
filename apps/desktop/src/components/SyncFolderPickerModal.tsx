@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Folder, FolderPlus, CornerLeftUp, Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ICON, Modal, useDiscardGuard } from "@plainva/ui";
@@ -31,6 +31,12 @@ interface SyncFolderPickerModalProps {
   onCancel: () => void;
   /** Dialog title; defaults to the sync wording ("Select Vault Folder"). */
   title?: string;
+  /**
+   * What is being listed (the vault's path, …). Only a change of it starts the
+   * browsing again at the root — never a new `listFolders` function: callers
+   * build that inline on every render.
+   */
+  sourceKey?: string;
 }
 
 export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
@@ -41,6 +47,7 @@ export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
   onSelect,
   onCancel,
   title,
+  sourceKey,
 }) => {
   const { t } = useTranslation();
   const [segments, setSegments] = useState<string[]>([]);
@@ -53,26 +60,38 @@ export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
-  const load = useCallback(
-    async (next: string[]) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const names = await listFolders(next.join("/"));
-        setFolders(names);
-        setSegments(next);
-      } catch (e) {
-        setError(errorText(e));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [listFolders]
-  );
+  // The folder walked into survives the parent rendering again (finding
+  // 2026-12-19: SettingsModal passes a new `listFolders` on every render, the
+  // reload of the root it caused took the person back to the root, and "Use
+  // this folder" then picked the vault root, silently). The function is read
+  // through a ref; what counts as a new source is `sourceKey`.
+  const listRef = useRef(listFolders);
+  useEffect(() => {
+    listRef.current = listFolders;
+  });
+  // Only the latest listing asked for may land: a slow answer for the root
+  // that comes after the person walked into a folder takes nothing back.
+  const latest = useRef(0);
+
+  const load = useCallback(async (next: string[]) => {
+    const mine = ++latest.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const names = await listRef.current(next.join("/"));
+      if (mine !== latest.current) return;
+      setFolders(names);
+      setSegments(next);
+    } catch (e) {
+      if (mine === latest.current) setError(errorText(e));
+    } finally {
+      if (mine === latest.current) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     void load([]);
-  }, [load]);
+  }, [load, sourceKey]);
 
   const currentPath = segments.join("/");
   const canUse = !loading && !error && (allowRoot || segments.length > 0);
