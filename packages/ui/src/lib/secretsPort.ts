@@ -853,7 +853,12 @@ async function carryRepairedKnowledge(
       // tombstone emptied the slot, and the slot received its password anew under
       // the new name (`carriedReceived`, eleventh round).
       if (!known?.tombstone) meta.carriedReceived = { ...(meta.carriedReceived ?? {}), [id]: await pairMark(mark, candidate.binding, candidate.secret) };
-    } else if (!(typedHere && removalNoted(meta, id) && before.imported[id])) delete meta.imported[id];
+    } else if (!(typedHere && removalNoted(meta, id) && before.imported[id] && before.repairRevs[id] === undefined)) delete meta.imported[id];
+    // Rule 2 holds the mark only where it is the removed account's: not where this device left
+    // the name with a repair of its own and nothing newer came there since (`repairRevs`). On
+    // `main` that repair wrote the tombstone of an absence there, this device's own, without the
+    // mark; a password typed back onto the name stayed there (review of the eleventh round, B,
+    // search seed 704341: it followed an older one typed elsewhere before).
     // A name with a removal open (`retired`: removed here, or taken away by
     // the profile) under the account repaired onto it (review 2026-11-27,
     // eighth round, S2; 2026-11-30, ninth round, rule 1): the slot is the
@@ -2228,15 +2233,21 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
         }
         // The password that left the name with a repair, below the tombstone
         // of the absence `main` has there (`absentBelow`): not received into
-        // the account connected anew under it (twelfth round).
-        const below = candidate.logicalId === logicalId ? meta.absentBelow?.[logicalId] : undefined;
+        // the account connected anew under it (twelfth round). Also where the
+        // record comes under the account's earlier id (`alias`, a device on
+        // 0.8.7 writes there): on `main` the tombstone under the slot's id
+        // stayed above it and the account stayed empty (review of the eleventh
+        // round, B, search seed 703862: filled from that record, the slot later
+        // repaired onto the name went out one revision too low there).
+        const belowId = candidate.logicalId;
+        const below = meta.absentBelow?.[belowId];
         if (below !== undefined) {
           if (!candidate.secret && entry.entryRev < below) {
             await rememberEntry(logicalId, entry);
             recordImportResult(result, logicalId, "unchanged", "address-changed-here");
             continue;
           }
-          delete meta.absentBelow![logicalId];
+          delete meta.absentBelow![belowId];
           if (Object.keys(meta.absentBelow!).length === 0) delete meta.absentBelow;
         }
         // A password typed here and never received through the sync is not

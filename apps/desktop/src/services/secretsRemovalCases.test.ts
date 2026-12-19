@@ -1593,7 +1593,7 @@ describe("a finding of the ninth review round, with today's outcome: the name ta
       await rr([n1, d2, d3], 4);
       expect([slotOf(n1, "y"), slotOf(d2, "y"), slotOf(d3, "y")], "today: the removed account's password reaches the new account where its profile came first").toEqual(["P1", "P1", "empty"]);
     });
-    for (const typer of ["a new device before its first round", "a device that took part"] as const) {
+    for (const typer of ["a new device before its first round", "a device that took part", "a device that took part, its profile lagging too"] as const) {
       it(`LagRepublishNewName ${kind ?? "calendar"}, a password typed later on ${typer}: today's outcome against main's (decided 2026-12-01, a named limit)`, async () => {
         const outcome = async (onMain: boolean) => {
           remote = null; clock = 0;
@@ -1607,11 +1607,22 @@ describe("a finding of the ninth review round, with today's outcome: the name ta
           await rr([n1, d2, d3], 3);
           await removeOnPurpose(n1, "x");
           n1.rows.push({ ...Y });
+          const fleet = [n1, d2, d3];
+          if (typer === "a device that took part, its profile lagging too") {
+            // D3 publishes P1 again above the tombstone; D2, its profile not there yet either, types
+            // for the account it still lists, then its profile brings the change.
+            await rr([n1, d3], 2);
+            typeInto(d2, "x", "LATER");
+            await rr([d2], 1);
+            await leftByProfile(d2, "x"); d2.rows.push({ ...Y });
+            await leftByProfile(d3, "x"); d3.rows.push({ ...Y });
+            await rr(fleet, 6);
+            return { slots: fleet.map((d) => slotOf(d, "y")), doc: docAt(Y, "a").split(" ")[0] };
+          }
           await leftByProfile(d2, "x"); d2.rows.push({ ...Y });
           await rr([n1, d2, d3], 2);
           await leftByProfile(d3, "x"); d3.rows.push({ ...Y });
           await rr([n1, d2, d3], 4);
-          const fleet = [n1, d2, d3];
           if (typer === "a device that took part") {
             typeInto(d2, "y", "LATER");
           } else {
@@ -1624,6 +1635,13 @@ describe("a finding of the ninth review round, with today's outcome: the name ta
         };
         const here = await outcome(false);
         const onMain = await outcome(true);
+        if (typer === "a device that took part, its profile lagging too") {
+          // Search seeds 703067 and 703300 (review of the eleventh round, B): typed before the removal
+          // reached that device, the password goes out below the one published again and does not arrive.
+          expect(here, "today: the new account gets P1 where its profile came first; LATER reaches no one").toEqual({ slots: ["P1", "empty", "empty"], doc: "val(P1)" });
+          expect(onMain, "on main, which has no republish there, LATER reaches the others").toEqual({ slots: ["LATER", "empty", "LATER"], doc: "val(LATER)" });
+          return;
+        }
         if (typer === "a device that took part") {
           expect(here.slots, "typed on a device that took part, it arrives everywhere").toEqual(["LATER", "LATER", "LATER"]);
           expect(onMain.slots).toEqual(["LATER", "LATER", "LATER"]);
@@ -2855,6 +2873,96 @@ describe("the revision a repair counts and the devices that never saw it (twelft
           expect(noWorseThanMain(here, onMain, "LATER"), `lag ${lag}, ${later}: here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
         }
       }
+    });
+    it(`${kind ?? "calendar"}, review of the eleventh round, B (search seed 704341): a device that left a name with a repair connects a second account there, removes it and repairs back onto that name typing a password in the same gap: typed here, as on main`, async () => {
+      const run = async (onMain: boolean, seen: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const X: Row = { id: "x", user: "anna", kind, at: "a" };
+        const Z: Row = { id: "z", user: "anna", kind, at: "a" };
+        const d0 = device("D0", k("new"), [X, K(kind)], 0, "on");
+        const d1 = device("D1", k("new"), [X, K(kind)], 0, "on");
+        const fleet = [d0, d1];
+        typeInto(d1, "x", "P1"); typeInto(d1, "k", "K");
+        await rr(fleet, 4);
+        for (const pass of ["P2", "P3"]) { typeInto(d1, "x", pass); await rr(fleet, 2); }
+        // D1 types once more and both leave the name with a repair before D0 has received that;
+        // D1 types under the new name, D0 too, before (or after) it sees that.
+        typeInto(d1, "x", "P4");
+        await rr([d1], 1);
+        repairAll(fleet, "x", "b");
+        await rr([d0], 1);
+        typeInto(d1, "x", "A5");
+        await rr([d1], 1);
+        if (seen) await rr([d0], 1);
+        typeInto(d0, "x", "A6");
+        await rr([d0], 1);
+        // In one gap D0 connects a second account of the same user at the old name, removes it
+        // and repairs X back onto that name, typing a password there.
+        d0.rows.push({ ...Z }); typeInto(d0, "z", "Z8");
+        await removeOnPurpose(d0, "z");
+        repairAll([d0], "x", "a");
+        typeInto(d0, "x", "A9");
+        await rr([d0], 1);
+        repairAll([d1], "x", "a");
+        await rr(fleet, 6);
+        return [slotOf(d0, "x"), slotOf(d1, "x"), docAt(X, "a")];
+      };
+      for (const seen of [false, true]) {
+        const onMain = await run(true, seen);
+        const here = await run(false, seen);
+        if (process.env.SHOWCASE) expect(`seen ${seen}: here ${here.join("/")} || main ${onMain.join("/")}`).toBe("show");
+        expect(onMain[0], `on main D0 keeps A9 (seen ${seen}; main ${onMain.join("/")})`).toBe("A9");
+        // With the mark of having received the name before its own repair held by rule 2, D0 followed an older password.
+        expect(noWorseThanMain(here, onMain, "A9"), `seen ${seen}: here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
+      }
+    });
+    it(`${kind ?? "calendar"}, review of the eleventh round, B (search seed 703862): a device on 0.8.7 still has the account at a name an updated device left with a repair; a second account connected there anew takes in nothing from its record, and a password typed back onto the name stays, as on main`, async () => {
+      const run = async (onMain: boolean, oldTypes: boolean) => {
+        remote = null; clock = 0;
+        const X: Row = { id: "x", user: "dora@example.test", kind, at: "a" };
+        const Y: Row = { id: "y", user: "dora@example.test", kind, at: "b" };
+        const d0 = device("D0", onMain ? "v090" : "new", [X, K(kind)], 0, "on");
+        const old = device("O", "v087", [X, K(kind)], 0, "on");
+        typeInto(old, "x", "P1"); typeInto(d0, "x", "Q1"); typeInto(d0, "k", "K");
+        await rr([old, d0], 1);
+        // D0 repairs X to B; the device on 0.8.7 follows a round later and writes P1 there.
+        repairAll([d0], "x", "b");
+        await rr([d0], 1);
+        repairAll([old], "x", "b");
+        await rr([old], 1);
+        // Both repair X back to A, the device on 0.8.7 without a round yet: D0 leaves B with a
+        // repair, and a second account of the same user is connected there on both devices.
+        repairAll([old, d0], "x", "a");
+        await rr([d0], 1);
+        old.rows.push({ ...Y }); d0.rows.push({ ...Y });
+        await rr([d0], 1);
+        const yAfter = slotOf(d0, "y");
+        await rr([old, d0], 2);
+        // In one gap D0 removes the second account and repairs X onto B, typing a password there.
+        await removeOnPurpose(d0, "y");
+        repairAll([d0], "x", "b");
+        typeInto(d0, "x", "D3");
+        // The device on 0.8.7 follows the profile and types under B before D0's next round (its own after it).
+        removedByProfile(old, "y"); repairAll([old], "x", "b");
+        if (oldTypes) typeInto(old, "x", "O2");
+        await rr([d0], 1);
+        await rr([old, d0], 6);
+        return [slotOf(d0, "x"), slotOf(old, "x"), docAt(X, "b"), yAfter];
+      };
+      const shown: string[] = [];
+      for (const oldTypes of [false, true]) {
+        const onMain = await run(true, oldTypes);
+        const here = await run(false, oldTypes);
+        shown.push(`old types ${oldTypes}: here ${here.join("/")} || main ${onMain.join("/")}`);
+        if (process.env.SHOWCASE) continue;
+        expect(onMain[0], `on main D0 keeps D3 (old types ${oldTypes}; main ${onMain.join("/")})`).toBe("D3");
+        // Filled from the record of the device on 0.8.7 under the earlier spelling, the second account
+        // left D3 one revision too low there, and the password that device typed later replaced it.
+        expect(here[3], `the second account takes in nothing from that record, as on main (main ${onMain.join("/")})`).toBe(onMain[3]);
+        expect(noWorseThanMain(here, onMain, "D3"), `old types ${oldTypes}: here ${here.join("/")}, main ${onMain.join("/")}`).toEqual([]);
+      }
+      if (process.env.SHOWCASE) expect(shown.join(" ## ")).toBe("show");
     });
     it(`${kind ?? "calendar"}, search seed 601933: a device on 0.9.0 left a name with a repair and wrote its own tombstone there; updated, it repairs back typing a password in the same save: typed here, not received, as on main`, async () => {
       const run = async (onMain: boolean) => {

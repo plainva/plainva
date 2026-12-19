@@ -168,7 +168,12 @@ record of the secrets sync). Three things go along, each by its own rule:
   there: there it keeps that name's mark and follows a change made elsewhere,
   as on `main`, where "received" is the name's (eleventh round: without it a
   password typed later on another device reached every device but this one,
-  where `main` gives it to all). A password typed later over one whose
+  where `main` gives it to all). Not where this device left that name itself
+  with a repair and nothing newer came there since (`repairRevs`): on `main`
+  that repair wrote the tombstone of an absence there, this device's own,
+  without the mark, and the password typed back onto the name stayed
+  (review of the eleventh round, B, search seed 704341; with the mark it
+  followed an older password typed elsewhere before). A password typed later over one whose
   "received" a repair carried is typed here, as on `main`
   (`carriedReceived`, see "Above a tombstone of another device"). An entry
   under the old spelling of the name (one a device up to 0.8.7 writes) counts
@@ -484,6 +489,12 @@ that repaired types afterwards", search seeds 603901 and 600816):
   least: one above what the document holds there, or the revision of its own
   (`leftBelow`). An account connected anew under that name, empty, takes in
   no entry below it (`absentBelow`): on `main` the slot stays empty there.
+  That holds for an entry under the old spelling of the name too (one a
+  device up to 0.8.7 writes, read through the alias): on `main` the
+  tombstone under the current spelling stayed above it (review of the
+  eleventh round, B, search seed 703862: filled from that entry, the slot
+  repaired onto the name later went out one revision too low there, and a
+  password the device on 0.8.7 typed after it replaced it).
   Without it, the new account received the older password, and a password
   typed into it later on another device could give way to it (twelfth
   round, class K1, search seeds 302031, 304201, 400479 and 403090; fixed
