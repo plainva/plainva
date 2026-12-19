@@ -43,6 +43,7 @@ import { SyncEngine } from "../../src/sync/SyncEngine.js";
 import { PHONE_DOWNLOAD_WINDOW, SyncWorker } from "../../src/sync/SyncWorker.js";
 import { WebDavSyncTarget } from "../../src/sync/WebDavSyncTarget.js";
 import { DriveSyncTarget } from "../../src/sync/DriveSyncTarget.js";
+import { resetRateBrakesForTests } from "../../src/sync/rateBrake.js";
 import type { IDatabaseAdapter } from "../../src/db/IDatabaseAdapter.js";
 import type { ISyncTarget } from "../../src/sync/ISyncTarget.js";
 
@@ -324,6 +325,7 @@ const snapshot = (s: NetStats) => ({
 
 export async function run(spec: RunSpec): Promise<RunResult> {
   errors.length = 0;
+  resetRateBrakesForTests();
   const restoreConsole = silenceConsole();
   // The set-up (seeding, a first cycle for the follow-up scenarios) runs on a
   // network without latency: only the measured part pays for it.

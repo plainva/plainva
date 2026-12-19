@@ -47,4 +47,16 @@ describe("sync throughput tool", () => {
       expect({ shell, same: res.same, peak: res.net.peakInFlight }).toEqual({ shell, same: true, peak: 4 });
     }
   }, 60_000);
+
+  it("pulls under a rate limit with sixteen downloads in flight without stopping, the account held as one (lever A4)", async () => {
+    // 20 requests a second, a burst of 5, Retry-After 1 s: before the brake,
+    // each request met the limit on its own and three refused files in a row
+    // stopped the pull.
+    const res = await run({
+      provider: "drive", scenario: "down", shell: "desktop", notes: 60, seed: 7, bridgeMs: 0, downloadConcurrency: 16,
+      net: { name: "throttled", latencyMs: 10, throttle: { requestsPerSec: 20, burst: 5, retryAfterSec: 1 } },
+    });
+    expect({ same: res.same, errors: res.errors }).toEqual({ same: true, errors: [] });
+    expect(res.net.refused).toBeGreaterThan(0);
+  }, 60_000);
 });

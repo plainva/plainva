@@ -4,12 +4,18 @@ import { parseDavListing } from "./xmlListing.js";
 import { ISyncTarget, RemoteStat, SyncOperation, PushResult, PullResult, SyncUploader, RemoteProbe, RemotePresence, RemoteChangedError, type ExpectedRemote } from "./ISyncTarget.js";
 import { ConditionalWrites, foldsToSameName } from "./conditionalWrite.js";
 import { fetchWithRetry } from "./httpRetry.js";
+import { rateBrakeFor, type RateBrake } from "./rateBrake.js";
 import { streamUpload } from "./streamUpload.js";
 import { trimChars, trimEndChars } from "../textScan.js";
 export { webDavFolderIdentity } from "./targetIdentities.js";
 import { FOLDER_TAGS_EVIDENCE_KEY, FOLDER_TAGS_REFUTED_KEY, FolderTagLedger, type FolderTagEvidence, type FolderTagListing, type Suspect } from "./webdavFolderTags.js";
 import type { SyncMetaStore } from "./ISyncTarget.js";
 
+
+/** The origin of a WebDAV URL, or the URL itself where it does not parse. */
+function webDavOrigin(url: string): string {
+  try { return new URL(url).origin; } catch { return url; }
+}
 
 export interface WebDavCredentials {
   url: string;
@@ -206,6 +212,8 @@ export type FetchFn = (input: RequestInfo | URL, init?: RequestInit) => Promise<
 
 export class WebDavSyncTarget implements ISyncTarget {
   private fetchFn: FetchFn;
+  /** The service account's brake for throttling answers (lever A4, rateBrake.ts). */
+  private readonly brake: RateBrake;
   /** Set once an uploader is injected — only then does the engine hand over
    *  a handle instead of a buffer. */
   public acceptsContentRef = false;
@@ -223,6 +231,8 @@ export class WebDavSyncTarget implements ISyncTarget {
     }
     this.fetchFn = fetchFn || (typeof fetch !== "undefined" ? fetch : (() => { throw new Error("No fetch available"); }) as any);
     this.acceptsContentRef = Boolean(uploader);
+    // One brake per server (lever A4): a small server's limit is the server's.
+    this.brake = rateBrakeFor(`webdav:${webDavOrigin(this.creds.url)}`);
   }
 
   private get headers(): Record<string, string> {
@@ -243,7 +253,7 @@ export class WebDavSyncTarget implements ISyncTarget {
     // Rate-limit/backoff (P3.2): PROPFIND/GET (listing, download) retry on
     // 429/5xx/network; every mutating verb only on 429 (server did not run it).
     const kind = method === "PROPFIND" || method === "GET" ? "read" : "write";
-    return fetchWithRetry(() => this.singleRequest(method, url, init), kind);
+    return fetchWithRetry(() => this.singleRequest(method, url, init), kind, { brake: this.brake });
   }
 
   private async singleRequest(method: string, url: string, init?: RequestInit): Promise<Response> {
@@ -285,7 +295,7 @@ export class WebDavSyncTarget implements ISyncTarget {
         url,
         method: "PUT",
         headers: { ...this.headers, ...edited, ...condition },
-      });
+      }, { brake: this.brake });
     }
     return this.request("PUT", url, {
       headers: { ...this.headers, ...edited, ...condition },

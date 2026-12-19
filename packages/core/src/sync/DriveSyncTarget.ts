@@ -4,6 +4,7 @@ import { refreshTokenBody, readRefreshResponse } from "./oauthRefresh.js";
 import type { FetchFn } from "./WebDavSyncTarget.js";
 import { mimeTypeForPath } from "./fileType.js";
 import { fetchWithRetry, parseRetryAfterMs } from "./httpRetry.js";
+import { rateBrakeFor, type RateBrake } from "./rateBrake.js";
 import { SyncProviderError, SyncRootMissingError, UnsyncableFileError } from "./errorKind.js";
 import { streamUpload } from "./streamUpload.js";
 import { foldPathNormalization } from "./pathIdentity.js";
@@ -125,6 +126,9 @@ function driveFailure(res: Response): Promise<DriveFailure> {
   driveFailures.set(res, reading); return reading;
 }
 
+/** Drive's 403 that names only rate limits (`rateLimitExceeded`, `userRateLimitExceeded`). */
+const driveRateLimited = async (response: Response): Promise<boolean> => response.status === 403 && (await driveFailure(response)).rateLimited;
+
 async function driveResponseError(operation: string, res: Response): Promise<Error> {
   const failure = await driveFailure(res);
   return new SyncProviderError(`Google Drive ${operation} failed (HTTP ${res.status}): ${failure.detail}`, res.status, failure.rateLimited, parseRetryAfterMs(res.headers?.get?.("Retry-After") ?? null) ?? undefined);
@@ -149,6 +153,8 @@ async function driveResponseError(operation: string, res: Response): Promise<Err
  */
 export class DriveSyncTarget implements ISyncTarget {
   private fetchFn: FetchFn;
+  /** The service account's brake for throttling answers (lever A4, rateBrake.ts). */
+  private readonly brake: RateBrake;
   /** Set once an uploader is injected (issue #48). */
   public acceptsContentRef = false;
   private accessToken?: string;
@@ -187,6 +193,9 @@ export class DriveSyncTarget implements ISyncTarget {
   ) {
     this.acceptsContentRef = Boolean(uploader);
     this.accessToken = creds.accessToken;
+    // One brake per OAuth client (lever A4): every vault on it, and Google's
+    // per-project quota, share it.
+    this.brake = rateBrakeFor(`drive:${creds.clientId}`);
     this.fetchFn =
       fetchFn ||
       (typeof fetch !== "undefined"
@@ -237,11 +246,13 @@ export class DriveSyncTarget implements ISyncTarget {
     // server did not execute), 5xx/network only for reads — a failed write
     // keeps flowing through the queue's retry-next-cycle semantics.
     const res = stream && this.uploader
-      ? await streamUpload(this.uploader, { ref: stream, url, method, headers })
+      ? await streamUpload(this.uploader, { ref: stream, url, method, headers }, { brake: this.brake, throttledResponse: driveRateLimited })
       : await fetchWithRetry(
           () => this.request(method, url, { ...init, headers }),
           method === "GET" ? "read" : "write",
-          { retryableReadResponse: async response => response.status === 403 && (await driveFailure(response)).rateLimited },
+          // A 403 rate limit holds the account for every kind; only a read is
+          // repeated, since Google does not say a refused write did not run.
+          { retryableReadResponse: driveRateLimited, throttledResponse: driveRateLimited, brake: this.brake },
         );
     if (res.status === 401 && !isRetry) {
       discardResponse(res);
