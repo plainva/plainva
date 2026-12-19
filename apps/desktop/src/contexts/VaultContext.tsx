@@ -41,7 +41,7 @@ import { fileBrokerTokenProvider, settleOwedAccountSignIns } from "../services/a
 import { migrateVaultGrants } from "../services/accountGrantMigration";
 import { resolveFileSyncAccess, unconfirmedSyncSlots } from "../services/fileSyncAccess";
 import { settleVaultEndpointConfirmations } from "../services/endpointConfirmationSettle";
-import { bindVaultSyncState, filesAccountIdForVault, filesIdentityForVault, filesOffForVault, isSyncPausedHere, markVaultSyncedBefore, queuesLocalChanges, syncedBeforeForVault } from "../services/filesSwitch";
+import { bindVaultSyncState, filesAccountIdForVault, filesIdentityForVault, filesOffForVault, isSyncPausedHere, markVaultSyncedBefore, queuesLocalChanges, syncedBeforeForVault, unreadableSlotOfVault, vaultSyncsThrough } from "../services/filesSwitch";
 import { readDriveDestination, readSyncRootFolder, writeSyncRootFolder } from "../services/syncRootFolder";
 import { syncStatusStore } from "../services/syncStatusStore";
 import { closeVaultRuntime } from "../services/closeRuntime";
@@ -1019,7 +1019,7 @@ export const VaultProvider: React.FC<{
       const [driveCreds, webdavCreds, oneDriveCreds, dropboxCreds, s3Creds] = [
         credentialReads[0].value, credentialReads[1].value, credentialReads[2].value, credentialReads[3].value, credentialReads[4].value,
       ] as const;
-      const unreadableCredentials = (["drive", "webdav", "onedrive", "dropbox", "s3"] as const).find((_, i) => !!credentialReads[i]!.unreadable) ?? null;
+      const unreadableRead = (["drive", "webdav", "onedrive", "dropbox", "s3"] as const).find((_, i) => !!credentialReads[i]!.unreadable) ?? null;
       // Whether this device can open the vault's provider is ONE rule, shared
       // with the account surface — see `fileSyncAccess.ts` for why it may not
       // be restated per caller.
@@ -1038,6 +1038,8 @@ export const VaultProvider: React.FC<{
       // Files off for the vault keeps the settings profile moving (settings
       // only, second review B3); paused here or signed out stops everything.
       const [filesOffHere, pausedHere] = await Promise.all([filesOffForVault(path), isSyncPausedHere(path)]);
+      // Said only for a vault that syncs through that provider (review F2).
+      const unreadableCredentials = unreadableSlotOfVault(unreadableRead, fileAccess, !!unreadableRead && (await vaultSyncsThrough(path, unreadableRead)));
       const filesRun = filesRunState({ filesOff: filesOffHere, pausedHere, signedOut: !!fileAccess.signedOut });
       // Standing still is said the way the phone says it: paused reads as off,
       // signed out here as "Sign-in needed", with the way to the sign-in (third

@@ -123,6 +123,8 @@ export function createTokenBroker(deps: TokenBrokerDeps): TokenBroker {
   const now = deps.now ?? (() => Date.now());
   const cache = new Map<string, { token: string; expiresAt: number }>();
   const inFlight = new Map<string, Promise<string>>();
+  /** Renewals started by a forced request: they answer later forced requests too. */
+  const forcedFlights = new WeakSet<Promise<string>>();
   const coordinator = createTokenRefreshCoordinator<RefreshResult>();
   let generation = 0;
 
@@ -185,23 +187,41 @@ export function createTokenBroker(deps: TokenBrokerDeps): TokenBroker {
   return {
     async getAccessToken(audience: string, client?: OAuthClientRegistration, opts?: { force?: boolean }): Promise<string> {
       const cacheKey = JSON.stringify([audience, client?.clientId, client?.clientSecret ?? ""]);
-      // A renewal already running answers a forced request too: it was
-      // started after the refused token was handed out.
+      const track = (pending: Promise<string>, forced: boolean): Promise<string> => {
+        const tracked = pending.finally(() => {
+          if (inFlight.get(cacheKey) === tracked) inFlight.delete(cacheKey);
+        });
+        if (forced) forcedFlights.add(tracked);
+        inFlight.set(cacheKey, tracked);
+        return tracked;
+      };
       if (opts?.force) {
         cache.delete(cacheKey);
-        // The native Google sign-in keeps an access token of its own; a forced
-        // request must not be answered from it either.
-        if (!inFlight.has(cacheKey)) deps.onForget?.();
+        const running = inFlight.get(cacheKey);
+        if (!running) {
+          // The native Google sign-in keeps an access token of its own; a
+          // forced request must not be answered from it either.
+          deps.onForget?.();
+        } else if (deps.onForget && !forcedFlights.has(running)) {
+          // A renewal running WITHOUT force may hand back what the native
+          // sign-in still holds: the very token just refused, when the
+          // broker's margin ran out before the native one did (review F1). A
+          // forced request waits for it, forgets the native token and renews
+          // once more. Without a native cache (`onForget`) a running renewal
+          // asks the token endpoint and answers a forced request as well.
+          deps.onForget();
+          const gen = generation;
+          return track(running.catch(() => undefined).then(() => {
+            cache.delete(cacheKey);
+            return refreshFor(audience, gen, client, cacheKey);
+          }), true);
+        }
       }
       const hit = cache.get(cacheKey);
       if (hit && hit.expiresAt > now()) return hit.token;
       const existing = inFlight.get(cacheKey);
       if (existing) return existing;
-      const pending = refreshFor(audience, generation, client, cacheKey).finally(() => {
-        if (inFlight.get(cacheKey) === pending) inFlight.delete(cacheKey);
-      });
-      inFlight.set(cacheKey, pending);
-      return pending;
+      return track(refreshFor(audience, generation, client, cacheKey), !!opts?.force);
     },
     forget(): void {
       generation += 1;

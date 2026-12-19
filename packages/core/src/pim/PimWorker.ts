@@ -18,9 +18,12 @@ import { decodeEventCursor, encodeEventCursor, needsFullRefresh } from "./eventC
  * callback.
  *
  * **Who is asked, and when** (decision E7, plan Befunde 2026-10-06):
- *  - Only a failed SIGN-IN parks an account. It stays parked until the
- *    sign-in changes or the person refreshes by hand — asking a revoked
- *    authorisation again answers the same way every time.
+ *  - Only a SIGN-IN the provider refused parks an account. It is asked at
+ *    once when the sign-in changes or the person refreshes by hand, and on
+ *    its own only rarely: after an hour, after six, then once a day
+ *    (`PIM_REFUSED_RETRY_MS`, stored, so a restart does not ask it). Asking a
+ *    revoked authorisation again answers the same way, and a server that
+ *    locks an account after a few wrong passwords must not be knocked on.
  *  - Every other account failure is asked again by the timer on its own,
  *    with a growing pause (`pimRetryDelayMs`): a server that is down for the
  *    night is not knocked on every two minutes, and nobody has to press a
@@ -135,6 +138,30 @@ export const PIM_RESUME_GAP_INTERVALS = 3;
 export const PIM_RETRY_CAP_MS = 30 * 60 * 1000;
 
 /**
+ * When a sign-in the provider REFUSED is asked again on its own, after the
+ * first, second and every later refusal in a row (review of `anmelde-urteil`,
+ * H1). The plan is stored with the account (`PimSignInPlan`): a start of the
+ * app does not reset it. A pause that doubled up to half an hour asked a
+ * CalDAV account with a changed password 52 times a day, four requests each,
+ * where servers lock an address after five wrong ones; asking never again
+ * left a refusal read from a captive portal standing for good. A new sign-in
+ * and a refresh by hand are asked at once, as before.
+ */
+export const PIM_REFUSED_RETRY_MS = [60 * 60 * 1000, 6 * 60 * 60 * 1000, 24 * 60 * 60 * 1000] as const;
+
+/** The pause after the n-th refusal in a row (1-based). */
+export function pimRefusedRetryDelayMs(refusals: number): number {
+  return PIM_REFUSED_RETRY_MS[Math.min(Math.max(1, refusals), PIM_REFUSED_RETRY_MS.length) - 1]!;
+}
+
+/**
+ * The longest a stored failure is held back after a start or a return while
+ * its account is being asked (review F8/F9): an attempt that hangs must not
+ * hide what was stored. Then it is shown again, and the views hear of it.
+ */
+export const PIM_HOLD_BACK_MAX_MS = 2 * 60 * 1000;
+
+/**
  * How long to leave a failing account or calendar alone after its n-th
  * failure in a row: one interval, then two, four, eight — capped, so even a
  * permanently broken one is asked twice an hour and heals without a hand.
@@ -201,6 +228,18 @@ export class PimWorker {
   private pendingTrigger = false;
   /** Next cycle asks parked accounts again — set by a manual refresh (N1/S2). */
   private retryParked = false;
+  /**
+   * Next cycle asks the accounts and calendars that wait out a pause, but not
+   * the ones parked on a refused sign-in — set by a return (sleep, the phone's
+   * front): a return is no reason to knock on a refusal (review H1).
+   */
+  private askWaiting = false;
+  /** Fires when the hold-back after a start or a return runs out (`PIM_HOLD_BACK_MAX_MS`). */
+  private holdTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Cycles finished since the last hold-back began. */
+  private cyclesSinceHold = 0;
+  /** Accounts whose stored refusal plan was dropped in this run, after a success. */
+  private planCleared = new Set<string>();
   /** When the running cycle began, and how many triggers it absorbed. */
   private cycleStartedAt = 0;
   private coalesced = 0;
@@ -276,6 +315,21 @@ export class PimWorker {
     return retry && retry.notBefore > now ? retry.message : null;
   }
 
+  /**
+   * A refusal moves the account's plan on (`PIM_REFUSED_RETRY_MS`). One that
+   * came before the planned time (a refresh by hand) leaves the plan as it
+   * is; a new sign-in starts it over.
+   */
+  private async planRefusal(accountId: string, revision: string | null): Promise<void> {
+    const now = this.clock();
+    this.planCleared.delete(accountId);
+    this.retries.delete(accountId);
+    const plan = await this.opts.cache.signInPlan(accountId).catch(() => null);
+    const refusals = !plan || plan.revision !== revision ? 1 : plan.next <= now ? plan.refusals + 1 : null;
+    if (refusals === null) return;
+    await this.opts.cache.setSignInPlan(accountId, { refusals, next: now + pimRefusedRetryDelayMs(refusals), revision }).catch(() => {});
+  }
+
   /** The account was asked in this run: its stored state is current. True when that is news for the views. */
   private confirm(accountId: string): boolean {
     return this.opts.cache.confirmFailures(accountId);
@@ -296,7 +350,7 @@ export class PimWorker {
     // What the last run stored is not what this run found (finding
     // 2026-12-18): until an account has been asked once, its stored failure is
     // not shown as current. The first cycle asks every account, parked or not.
-    this.opts.cache.holdBackFailures();
+    this.holdBack();
     this.lastTickAt = this.clock();
     this.timer = setInterval(() => void this.tick(), this.opts.intervalMs ?? DEFAULT_INTERVAL_MS);
     void this.runCycle("start");
@@ -319,21 +373,51 @@ export class PimWorker {
     const gap = now - this.lastTickAt;
     this.lastTickAt = now;
     if (gap > PIM_RESUME_GAP_INTERVALS * (this.opts.intervalMs ?? DEFAULT_INTERVAL_MS)) {
-      this.opts.cache.holdBackFailures();
-      this.retryParked = true;
-      if (this.running) {
-        this.pendingTrigger = true;
-        return;
-      }
-      await this.runCycle("resumed");
+      await this.resume();
       return;
     }
     await this.runCycle("timer");
   }
 
+  /**
+   * Holds back what the last run stored until each account was asked — at
+   * most `PIM_HOLD_BACK_MAX_MS`; if no cycle has finished by then, the views
+   * are told, so the stored failure is shown again (review F8).
+   */
+  private holdBack(): void {
+    this.opts.cache.holdBackFailures({ until: this.clock() + PIM_HOLD_BACK_MAX_MS, now: () => this.clock() });
+    this.cyclesSinceHold = 0;
+    if (this.holdTimer) clearTimeout(this.holdTimer);
+    this.holdTimer = setTimeout(() => {
+      this.holdTimer = null;
+      if (this.cyclesSinceHold === 0 && !this.stopped) this.opts.onDataChanged?.();
+    }, PIM_HOLD_BACK_MAX_MS);
+  }
+
+  /**
+   * A return: the stored failures are held back and every account that waits
+   * out a pause is asked now — the ones parked on a refused sign-in follow
+   * their plan. A return during a cycle queues one right after it, never
+   * rides along: the running cycle may have asked an account before the hold
+   * began (review F9).
+   */
+  private async resume(): Promise<void> {
+    this.holdBack();
+    this.askWaiting = true;
+    if (this.running) {
+      this.pendingTrigger = true;
+      return;
+    }
+    await this.runCycle("resumed");
+  }
+
   stop(): void {
     this.stopped = true;
     this.generation++;
+    if (this.holdTimer) {
+      clearTimeout(this.holdTimer);
+      this.holdTimer = null;
+    }
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
@@ -376,11 +460,11 @@ export class PimWorker {
   /**
    * The app came back to the front (the phone): what was stored before it
    * went away is held back until each account has been asked again, and the
-   * cycle that asks them runs now — the same promise a manual refresh makes.
+   * cycle that asks them runs now (`resume`). An account parked on a refused
+   * sign-in is not knocked on for it (review H1): its plan decides.
    */
   async recheck(): Promise<void> {
-    this.opts.cache.holdBackFailures();
-    await this.triggerImmediate();
+    await this.resume();
   }
 
   private clock(): number {
@@ -455,32 +539,36 @@ export class PimWorker {
       // (see triggerImmediate), and its half of the promise is this flag.
       const retryParked = this.retryParked;
       this.retryParked = false;
+      const askWaiting = retryParked || this.askWaiting;
+      this.askWaiting = false;
       const parkedAt = this.clock();
-      const parked = retryParked
-        ? new Set<string>()
-        : new Set(
-            (
-              await Promise.all(
-                enabled.map(async (a) => {
-                  const st = await cache.getScopeState(a.id, "account").catch(() => null);
-                  const revision = revisions.get(a.id);
-                  if (st?.lastErrorKind !== "fatal" || !isSignInFailure(st.lastError ?? "")) return null;
-                  // A fresh sign-in is asked at once, pause or not.
-                  if (revision && revision !== st.authRevision) {
-                    this.retries.delete(a.id);
-                    return null;
-                  }
-                  // Not asked in this run yet, or its pause is over: asked again.
-                  return this.waitingOn(a.id, parkedAt) === null ? null : a.id;
-                })
-              )
-            ).filter((id): id is string => id !== null)
-          );
+      // Accounts whose last attempt was a refused sign-in: asked, they get one
+      // request, not a second after a moment (`signInRefusedBefore`).
+      const refusedBefore = new Set<string>();
+      const parkedIds = await Promise.all(
+        enabled.map(async (a) => {
+          const st = await cache.getScopeState(a.id, "account").catch(() => null);
+          const revision = revisions.get(a.id);
+          if (st?.lastErrorKind !== "fatal" || !isSignInFailure(st.lastError ?? "")) return null;
+          // A fresh sign-in is asked at once, plan or not.
+          if (revision && revision !== st.authRevision) {
+            this.retries.delete(a.id);
+            return null;
+          }
+          refusedBefore.add(a.id);
+          if (retryParked) return null;
+          // A refusal stored by a build without a plan is asked once now,
+          // which makes its plan; otherwise the plan decides (review H1).
+          const plan = await cache.signInPlan(a.id).catch(() => null);
+          return !plan || plan.next <= parkedAt ? null : a.id;
+        })
+      );
+      const parked = new Set(parkedIds.filter((id): id is string => id !== null));
       // An account whose last attempts failed for a reason that may pass is
       // left alone until its pause is over — unless the person asked.
       const cycleNow = this.clock();
       const waiting = new Map<string, string>();
-      if (!retryParked) {
+      if (!askWaiting) {
         for (const a of enabled) {
           const message = parked.has(a.id) ? null : this.waitingOn(a.id, cycleNow);
           if (message !== null) waiting.set(a.id, message);
@@ -504,6 +592,10 @@ export class PimWorker {
         if (parked.has(a.id)) {
           stats.get(a.id)!.skipped = "parked";
           errors.set(a.id, enabled.length === 1 ? parkedMessage : `${a.label}: ${parkedMessage}`);
+          // Its refusal is the provider's answer and stays current until the
+          // plan asks again: held back after a start or a return, it would
+          // read as fresh for hours.
+          if (this.confirm(a.id)) wroteData = true;
         } else if (waiting.has(a.id)) {
           stats.get(a.id)!.skipped = "waiting";
           stats.get(a.id)!.error = waiting.get(a.id);
@@ -534,7 +626,8 @@ export class PimWorker {
             try {
               const target = await buildTarget(account);
               if (!target) return this.confirm(account.id);
-              const done = await this.refreshAccount(account, target, gen, retryParked);
+              if (refusedBefore.has(account.id)) target.signInRefusedBefore?.();
+              const done = await this.refreshAccount(account, target, gen, askWaiting);
               stat.events = done.events;
               if (done.calendarErrors.length > 0) stat.calendarErrors = done.calendarErrors.length;
               const taskListErrors = done.taskListErrors ?? [];
@@ -546,6 +639,10 @@ export class PimWorker {
               if (firstFailure !== undefined) errors.set(account.id, `${account.label}: ${firstFailure}`);
               if (!done.superseded) this.retries.delete(account.id);
               this.lookupStreak.ended(account.id);
+              if (!done.superseded && !this.planCleared.has(account.id)) {
+                this.planCleared.add(account.id);
+                await cache.setSignInPlan(account.id, null).catch(() => this.planCleared.delete(account.id));
+              }
               const shown = done.superseded ? false : this.confirm(account.id);
               return done.wrote || shown;
             } catch (e) {
@@ -578,10 +675,11 @@ export class PimWorker {
               await cache
                 .recordScopeFailure(account.id, "account", { lastError: msg, lastErrorKind: kind, authRevision: revisions.get(account.id) ?? null })
                 .catch(() => {});
-              // A refused sign-in pauses like every failure; only the pause
-              // decides when it is asked again (`parked` above). An unreadable
-              // sign-in has had its pause noted with the lookup above.
-              if (judged?.reason !== "unreadable") this.noteFailure(account.id, msg);
+              // A refused sign-in follows its stored plan (`parked` above,
+              // review H1); every other failure pauses in memory. An
+              // unreadable sign-in has had its pause noted with the lookup.
+              if (signIn) await this.planRefusal(account.id, revisions.get(account.id) ?? null);
+              else if (judged?.reason !== "unreadable") this.noteFailure(account.id, msg);
               stat.error = msg;
               errors.set(account.id, `${account.label}: ${msg}`);
               // The failure is now on the account's row: news once, not
@@ -601,6 +699,7 @@ export class PimWorker {
       this.running = false;
     }
     if (gen !== this.generation) return;
+    this.cyclesSinceHold++;
     try {
       this.opts.onCycle?.({ cause, ms: this.clock() - this.cycleStartedAt, wroteData, hadError, coalesced: this.coalesced, accounts: report });
     } catch {

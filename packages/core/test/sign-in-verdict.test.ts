@@ -58,6 +58,17 @@ const TABLE: ReadonlyArray<readonly [path: string, error: unknown, verdict: Sign
   ["mail: server busy with its words", new Error(`${MAIL_AUTH_UNAVAILABLE}: 454 4.7.0 Try again later`), "transient"],
   ["mail: connection lost during authenticate", new Error("mail connection lost during authentication: connection reset by peer"), "transient"],
   ["mail: graph mailbox without sign-in", new Error("no_stored_sign_in: this mailbox has no stored sign-in."), "rejected"],
+  // SMTP reply codes are not HTTP status codes (review F5).
+  ["smtp: password refused", new Error("smtp error (535): 5.7.8 Username and Password not accepted"), "rejected"],
+  ["smtp: xoauth2 550", new Error("SMTP XOAUTH2 authentication ended with reply 550"), "unknown"],
+  ["smtp: xoauth2 504", new Error("SMTP XOAUTH2 authentication ended with reply 504"), "unknown"],
+  ["smtp: message too large", new Error("smtp error (552): 5.3.4 Message size exceeds fixed maximum message size"), "unknown"],
+  ["smtp: try later", new Error("smtp error (451): 4.3.0 Temporary failure"), "transient"],
+  // Google: a client its owner deleted (review F6).
+  ["google token: deleted client", Object.assign(new Error('Drive token refresh failed: 401 Unauthorized — {"error":"deleted_client"}'), { status: 401 }), "config"],
+  // "Reconnect" is no ECONN (review F4).
+  ["files: reconnect asked for", new Error("The file account changed. Reconnect file sync."), "unknown"],
+  ["network: econnreset", new Error("read ECONNRESET"), "transient"],
   // File sync providers.
   ["dropbox: expired", new Error("Dropbox token refresh failed: 400 — invalid_grant: refresh token is malformed"), "rejected"],
   ["webdav: 401", new Error("WebDAV PROPFIND failed: 401 Unauthorized"), "rejected"],
@@ -90,5 +101,19 @@ describe("the sign-in verdict", () => {
   it("keeps the lookup's cause short", () => {
     const long = new SignInLookupError(new Error("x".repeat(1000)));
     expect(long.message.length).toBeLessThan(200);
+  });
+
+  // Review F3: a damaged keychain entry fails in JSON.parse, whose message
+  // quotes the start of the stored secret.
+  it("never carries the words of the cause, only its kind", () => {
+    let parseError: unknown;
+    try { JSON.parse('ya29.a0AfB_secret-access-token-value"refresh":"1//0gSECRET'); } catch (e) { parseError = e; }
+    const error = new SignInLookupError(parseError);
+    expect(error.message).toBe("sign_in_lookup_failed: SyntaxError");
+    expect(error.message).not.toMatch(/ya29|SECRET|secret/);
+    expect(new SignInLookupError(Object.assign(new Error("Keychain item for refresh 1//0gSECRET not readable"), { code: "errSecInteractionNotAllowed" })).message)
+      .toBe("sign_in_lookup_failed: Error (errSecInteractionNotAllowed)");
+    expect(new SignInLookupError("raw 1//0gSECRET").message).toBe("sign_in_lookup_failed: string");
+    expect(judgeSignIn(error)).toEqual({ verdict: "transient", reason: "lookup" });
   });
 });

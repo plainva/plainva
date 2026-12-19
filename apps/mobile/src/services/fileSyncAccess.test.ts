@@ -62,6 +62,13 @@ describe("whether this device reaches the vault's file provider", () => {
     const lapsed: MobileSyncProvider = { provider: "dropbox", creds: { appKey: "k", refreshToken: "" } };
     expect(resolveMobileFileAccess("dropbox", lapsed, false)).toEqual({ ready: false, blocked: true });
   });
+
+  // Review F10: a slot that could not be read is no blocked one; the card
+  // claims nothing, the vault's status names it.
+  it("a slot that cannot be read blocks nothing and asks for no sign-in", () => {
+    expect(resolveMobileFileAccess("webdav", null, false, true)).toEqual({ ready: false, blocked: false });
+    expect(resolveMobileFileAccess("webdav", null, false)).toEqual({ ready: false, blocked: true });
+  });
 });
 
 describe("whether the vault's sync worker starts", () => {
@@ -72,6 +79,8 @@ describe("whether the vault's sync worker starts", () => {
       .toEqual({ start: false, status: "error", messageKey: "settings.storedAccessFailed", queueLocalChanges: true });
     expect(mobileSyncStart({ filesOff: false, entryProvider: "webdav", stored: null }))
       .toEqual({ start: false, status: "error", messageKey: "cloudAccounts.filesNoAccess", queueLocalChanges: true });
+    // A vault without a sync shows no sync error for an unreadable slot (review F2).
+    expect(mobileSyncStart({ filesOff: false, stored: null, unreadable: true })).not.toMatchObject({ status: "error" });
   });
 
   const webdav = (creds: Record<string, unknown>) => ({ provider: "webdav", creds: { url: "https://dav", user: "u", ...creds } }) as MobileSyncProvider;

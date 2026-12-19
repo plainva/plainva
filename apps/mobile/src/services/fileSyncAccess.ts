@@ -1,4 +1,4 @@
-import { confirmationEndpoint, filesRunState, filesStoppedStatus, getPlatformServices, isEndpointConfirmedIn, isSignedOutSlot } from "@plainva/ui";
+import { confirmationEndpoint, filesRunState, filesStoppedStatus, getPlatformServices, isEndpointConfirmedIn, isSignedOutSlot, readStoredSignIn, type StoredSignInRead } from "@plainva/ui";
 import { fileBrokerTokenProvider } from "./accountBroker";
 import { syncProviderSlot, type MobileSyncProvider } from "./syncSlot";
 
@@ -42,8 +42,16 @@ export function resolveMobileFileAccess(
   stored: MobileSyncProvider | null,
   /** The account-wide token covers files (broker families). */
   filesViaBroker: boolean,
+  /**
+   * The slot could not be read, twice (`readStoredSignIn`). What it holds is
+   * unknown, so the card claims nothing: not blocked, not "sign in again"
+   * (review F10, the desktop's `accountSignedInHere`). The vault's sync status
+   * names it (`mobileSyncStart`).
+   */
+  unreadable = false,
 ): MobileFileSyncAccess {
   if (!entryProvider) return { ready: false, blocked: false };
+  if (!stored && unreadable) return { ready: false, blocked: false };
   if (!stored || stored.provider !== entryProvider) return { ready: false, blocked: true };
   // Only the mark sign-out leaves says "signed out"; an empty password alone is a server without one.
   const signedOut = isSignedOutSlot(stored, "creds");
@@ -106,7 +114,8 @@ export function mobileSyncStart(input: {
       ? { start: false, status: still.status, messageKey: still.messageKey, queueLocalChanges, signInNeeded: true }
       : { start: false, status: still.status, messageKey: still.messageKey, queueLocalChanges };
   }
-  if (!input.stored && input.unreadable) return { start: false, status: "error", messageKey: "settings.storedAccessFailed", queueLocalChanges };
+  // Only for a vault that syncs: a phone vault without a provider never shows a sync error (review F2).
+  if (!input.stored && input.unreadable && input.entryProvider) return { start: false, status: "error", messageKey: "settings.storedAccessFailed", queueLocalChanges };
   if (!input.stored) return input.entryProvider ? { start: false, status: "error", messageKey: "cloudAccounts.filesNoAccess", queueLocalChanges } : { start: false, status: "off", messageKey: null, queueLocalChanges };
   // Files off for the vault: no file moves, the settings profile keeps travelling (second review, B3).
   return { start: true, settingsOnly: run === "settingsOnly" };
@@ -119,12 +128,19 @@ export async function filesViaBrokerToken(vaultId: string, provider: string): Pr
   return !!(await fileBrokerTokenProvider(vaultId, { provider: stored.provider, ...stored.creds }));
 }
 
-/** Reads the vault's provider slot (a missing or unreadable slot counts as absent). */
+/**
+ * Reads the vault's provider slot: once more on failure, and a slot that
+ * still cannot be read comes back as `unreadable`, never as absent
+ * (`readStoredSignIn`, finding 2026-12-18).
+ */
+export async function readStoredProviderSlot(vaultId: string): Promise<StoredSignInRead<MobileSyncProvider>> {
+  const got = await readStoredSignIn("files", () => getPlatformServices().credentials.readSecret<MobileSyncProvider>(syncProviderSlot(vaultId)));
+  return got.unreadable ? got : { value: got.value && got.value.provider ? got.value : null };
+}
+
+/** Reads the vault's provider slot where "cannot say" may pass for absent: facts and repairs, never a state. */
 export async function readStoredProvider(vaultId: string): Promise<MobileSyncProvider | null> {
-  const stored = await getPlatformServices()
-    .credentials.readSecret<MobileSyncProvider>(syncProviderSlot(vaultId))
-    .catch(() => null);
-  return stored && stored.provider ? stored : null;
+  return (await readStoredProviderSlot(vaultId)).value;
 }
 
 /** The address a stored WebDAV or S3 slot sends its password to, as `endpointConfirmation.ts` keys it; null for the others. */

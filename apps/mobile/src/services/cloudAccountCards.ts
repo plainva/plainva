@@ -20,7 +20,7 @@ import { listMobileMailAccounts } from "./mail/mailRuntime";
 import { loadCloudAccounts } from "./cloudAccountsStore";
 import { accountRowState, deviceSignInStates, type DeviceSignInState } from "./deviceSignIn";
 import { getAccountToken } from "./accountBroker";
-import { filesViaBrokerToken, readStoredProvider, resolveMobileFileAccess } from "./fileSyncAccess";
+import { filesViaBrokerToken, readStoredProviderSlot, resolveMobileFileAccess } from "./fileSyncAccess";
 
 /**
  * What the phone calls a cloud ACCOUNT (mobile rework N4.1/N4.2).
@@ -162,10 +162,13 @@ export async function loadAccountCards(): Promise<{ cards: AccountCard[]; record
     // broker account leaves its own token blank on purpose, and a slot this
     // device never received simply is not there. Saying nothing made the card
     // claim a connection while nothing came through (finding 2026-08-19).
+    // A slot that could not be read is no blocked one (review F10).
+    const slot = await readStoredProviderSlot(entry.id);
     const access = resolveMobileFileAccess(
       entry.provider,
-      await readStoredProvider(entry.id),
+      slot.value,
       await filesViaBrokerToken(entry.id, entry.provider),
+      !!slot.unreadable,
     );
     add({
       key: cardKey(stored, family, label, entry.id, stored?.verifiedProviderIdentity),

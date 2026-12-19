@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { cardGrantHere, grantPresentHere, readStoredSignIn, STORED_SIGN_IN_RETRY_MS } from "@plainva/ui";
+import { unreadableSlotOfVault } from "./filesSwitch";
 import { SIGN_IN_LOOKUP_FAILED, signInVerdict } from "@plainva/core";
 
 /**
@@ -71,12 +72,30 @@ describe("the places that decide on a stored sign-in read it through the rule", 
     }
   });
 
-  it("the account page's file card reads the slots through readStoredSignIn and names an unreadable one", () => {
+  it("the account page's file card reads the slots through readStoredSignIn, and a card's own unreadable slot is no sign-out", () => {
     const text = source("apps/desktop/src/services/fileSyncAccess.ts");
     expect(text.match(/readStoredSignIn\("(drive|webdav|onedrive|dropbox|s3)"/g)).toHaveLength(5);
     expect(text).not.toMatch(/Credentials\(vaultPath\)\.catch\(\(\) => null\)/);
-    expect(text).toMatch(/return unreadable \? \{ \.\.\.access, unreadable \} : access;/);
+    // Review F10: no field nobody reads.
+    expect(text).not.toMatch(/unreadable\?: SyncProviderId/);
+    const cards = source("apps/desktop/src/services/deviceSignIn.ts");
+    expect(cards).toMatch(/if \(got\.unreadable\) return true;/);
+    const phone = source("apps/mobile/src/services/cloudAccountCards.ts");
+    expect(phone).toMatch(/readStoredProviderSlot\(entry\.id\)/);
+    expect(phone).toMatch(/!!slot\.unreadable,/);
   });
+
+  // Review F2: a vault without a sync never shows a sync error for a damaged
+  // slot of a provider it does not use.
+  it("an unreadable slot is the vault's concern only where the vault syncs through it", () => {
+    expect(unreadableSlotOfVault("s3", { provider: null }, true)).toBe("s3");
+    expect(unreadableSlotOfVault("s3", { provider: null }, false)).toBeNull();
+    expect(unreadableSlotOfVault("s3", { provider: "webdav" }, true)).toBeNull();
+    expect(unreadableSlotOfVault(null, { provider: null }, true)).toBeNull();
+    const text = source("apps/desktop/src/contexts/VaultContext.tsx");
+    expect(text).toMatch(/const unreadableCredentials = unreadableSlotOfVault\(unreadableRead, fileAccess, !!unreadableRead && \(await vaultSyncsThrough\(path, unreadableRead\)\)\);/);
+  });
+
 
   it("a card's own sign-in is read with cardGrantHere in both shells", () => {
     for (const rel of ["apps/desktop/src/services/deviceSignIn.ts", "apps/mobile/src/services/cloudAccountCards.ts", "apps/mobile/src/screens/CloudAccountDetailScreen.tsx"]) {

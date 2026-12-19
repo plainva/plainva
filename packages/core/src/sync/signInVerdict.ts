@@ -94,10 +94,17 @@ export function isSignInUnreadable(error: unknown): boolean {
   return syncErrorMessage(error).includes(SIGN_IN_UNREADABLE);
 }
 
-/** The cause's own words, kept short: a keychain error may quote nothing secret, but never needs more. */
+/**
+ * What of the cause is kept: its kind, never its words (review of
+ * `anmelde-urteil`, F3). A damaged keychain entry fails in `JSON.parse`, and
+ * the engines quote the start of the input in that message: the start of the
+ * stored secret. The text travels into "Info & Diagnose" and the cache, so
+ * only the error's name and a short code of its own go along.
+ */
 function lookupCauseText(cause: unknown): string {
-  const text = syncErrorMessage(cause).replace(/\s+/g, " ");
-  return text.length > 160 ? `${text.slice(0, 157)}...` : text;
+  const name = cause instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(cause.name) ? cause.name : typeof cause;
+  const code = (cause as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[A-Za-z0-9_.-]{1,40}$/.test(code) ? `${name} (${code})` : name;
 }
 
 /**
@@ -130,6 +137,8 @@ const REJECTED: ReadonlyArray<readonly [string, RegExp]> = [
 /** The app registration, not the sign-in. Checked before the generic 401 words. */
 const CONFIG: ReadonlyArray<readonly [string, RegExp]> = [
   ["invalid_client", /invalid[_ -]client/],
+  // Google's answer for a client the owner deleted: signing in again cannot help.
+  ["deleted_client", /deleted[_ -]client/],
   ["unauthorized_client", /unauthori[sz]ed[_ -]client/],
   ["redirect_uri", /redirect_uri/],
   ["aadsts7000218", /aadsts7000218/],
@@ -142,7 +151,7 @@ const CONFIG: ReadonlyArray<readonly [string, RegExp]> = [
 
 /** No answer, or an answer that says "later". */
 const TRANSIENT_WORDS =
-  /timed out|timeout|\babort|network|offline|failed to fetch|load failed|connection (?:reset|refused|closed|lost|aborted)|socket|\bdns\b|econn|enotfound|etimedout|eai_again|temporar|try again|http_network_error|broken pipe|unexpected eof|too many (?:simultaneous )?connections/;
+  /timed out|timeout|\babort|network|offline|failed to fetch|load failed|connection (?:reset|refused|closed|lost|aborted)|socket|\bdns\b|\beconn|enotfound|etimedout|eai_again|temporar|try again|http_network_error|broken pipe|unexpected eof|too many (?:simultaneous )?connections/;
 
 /**
  * The verdict for one failure, and why. Pure; never throws.
@@ -169,6 +178,16 @@ export function judgeSignIn(error: unknown): SignInJudgement {
   if (status === 401) return { verdict: "rejected", reason: "http_401" };
   if (/\bunauthori[sz]ed\b/.test(text)) return { verdict: "rejected", reason: "unauthorized" };
   if (tokenGone(text)) return { verdict: "rejected", reason: "token_gone" };
+  // A mail server's reply codes are SMTP's, not HTTP's (review F5): 530, 534
+  // and 535 refuse the sign-in, a 4xx refuses it for now, every other 5xx says
+  // nothing about the sign-in (a message too large, a mechanism not offered).
+  const smtp = /\bsmtp\b/.test(text) ? /\b([45]\d\d)\b/.exec(withoutUrls(text)) : null;
+  if (smtp) {
+    const code = Number(smtp[1]);
+    if (code === 530 || code === 534 || code === 535) return { verdict: "rejected", reason: `smtp_${code}` };
+    if (code < 500) return { verdict: "transient", reason: `smtp_${code}` };
+    return { verdict: "unknown", reason: `smtp_${code}` };
+  }
   // The number is only read outside of URLs, so `maxResults=401` does not pass for one.
   const bare = withoutUrls(text);
   if (/\b401\b/.test(bare)) return { verdict: "rejected", reason: "http_401" };

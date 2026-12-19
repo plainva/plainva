@@ -53,12 +53,6 @@ export interface FileSyncAccess {
    * account page's **Confirm address**.
    */
   unconfirmed?: boolean;
-  /**
-   * A slot of this provider could not be read, twice (finding 2026-12-18):
-   * what it holds is unknown here, so nothing is claimed about it — the card
-   * is not turned to "sign in", and opening the vault says it in its status.
-   */
-  unreadable?: SyncProviderId;
 }
 
 /** WebDAV and S3 addresses this device has not confirmed (`endpointConfirmation.ts`). */
@@ -126,12 +120,14 @@ export function resolveFileSyncAccess(slots: SyncSlots, filesViaBroker: { drive:
 }
 
 /**
- * Reads this vault's slots. A missing slot counts as absent; one that could
- * not be read is asked once more (`readStoredSignIn`) and then named in
- * `unreadable` — never taken for a vault without that provider, and never for
- * one signed out (finding 2026-12-18).
+ * Reads this vault's slots for the account page. A missing slot counts as
+ * absent; one that could not be read is asked once more (`readStoredSignIn`)
+ * and then passes for absent too — which on this page claims nothing: an
+ * absent slot blocks no provider, and a card's own sign-in is read where it
+ * says "unreadable" as present (`accountSignedInHere`). The vault's sync
+ * status names it (`VaultContext`, review F10).
  */
-export async function loadSyncSlots(vaultPath: string): Promise<SyncSlots & { unreadable: SyncProviderId | null }> {
+export async function loadSyncSlots(vaultPath: string): Promise<SyncSlots> {
   const reads = await Promise.all([
     readStoredSignIn("drive", () => credentialManager.getDriveCredentials(vaultPath)),
     readStoredSignIn("onedrive", () => credentialManager.getOneDriveCredentials(vaultPath)),
@@ -139,18 +135,15 @@ export async function loadSyncSlots(vaultPath: string): Promise<SyncSlots & { un
     readStoredSignIn("s3", () => credentialManager.getS3Credentials(vaultPath)),
     readStoredSignIn("webdav", () => credentialManager.getWebDavCredentials(vaultPath)),
   ] as const);
-  const order = ["drive", "onedrive", "dropbox", "s3", "webdav"] as const;
-  const unreadable = order.find((_, i) => !!reads[i]!.unreadable) ?? null;
-  return { drive: reads[0].value, onedrive: reads[1].value, dropbox: reads[2].value, s3: reads[3].value, webdav: reads[4].value, unreadable };
+  return { drive: reads[0].value, onedrive: reads[1].value, dropbox: reads[2].value, s3: reads[3].value, webdav: reads[4].value };
 }
 
 /** The full answer for a vault, broker included. */
 export async function readFileSyncAccess(vaultPath: string): Promise<FileSyncAccess> {
-  const { unreadable, ...slots } = await loadSyncSlots(vaultPath);
+  const slots = await loadSyncSlots(vaultPath);
   const viaBroker = {
     drive: !!(slots.drive && await fileBrokerTokenProvider(vaultPath, { provider: "drive", ...slots.drive })),
     onedrive: !!(slots.onedrive && await fileBrokerTokenProvider(vaultPath, { provider: "onedrive", ...slots.onedrive })),
   };
-  const access = resolveFileSyncAccess(slots, viaBroker, await unconfirmedSyncSlots(vaultPath, slots));
-  return unreadable ? { ...access, unreadable } : access;
+  return resolveFileSyncAccess(slots, viaBroker, await unconfirmedSyncSlots(vaultPath, slots));
 }

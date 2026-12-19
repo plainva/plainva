@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PIM_RESUME_GAP_INTERVALS, PIM_RETRY_CAP_MS, PimWorker, pimRetryDelayMs, type PimCycleInfo } from "../src/pim/PimWorker.ts";
+import { PIM_HOLD_BACK_MAX_MS, PIM_REFUSED_RETRY_MS, PIM_RESUME_GAP_INTERVALS, PIM_RETRY_CAP_MS, PimWorker, pimRetryDelayMs, type PimCycleInfo } from "../src/pim/PimWorker.ts";
 import { PimCacheRepository } from "../src/pim/PimCacheRepository.ts";
 import type { IDatabaseAdapter, SqlStatements } from "../src/db/IDatabaseAdapter.ts";
 import { initializeSchema } from "../src/db/Schema.ts";
@@ -261,28 +261,69 @@ describe("PimWorker: who is asked again (E7)", () => {
     expect(listCalendars).toHaveBeenCalledTimes(2);
   });
 
-  it("a refused sign-in parks between attempts, and the pause is capped (finding 2026-12-18)", async () => {
+  // Review of `anmelde-urteil`, H1: a refusal is asked again on its own only
+  // after an hour, after six, then once a day; a doubling pause asked it 52
+  // times a day. The plan is stored, so a restart does not ask it either.
+  it("a refused sign-in is asked again after an hour, after six, then once a day", async () => {
     const { t, listCalendars } = target(knobs);
     const worker = workerFor(t);
     knobs.listError = new Error("invalid_grant");
     await worker.triggerImmediate();
     const askedAt: number[] = [0];
-    for (let n = 1; n <= 45; n++) {
+    for (let n = 1; n <= 16 * 30; n++) {
       const before = listCalendars.mock.calls.length;
       await tick(worker);
       if (listCalendars.mock.calls.length > before) askedAt.push(n * 2);
     }
-    // Asked again at 2, 6, 14 and 30 minutes, then every half hour - never
-    // left alone for good, and never every cycle.
-    expect(askedAt).toEqual([0, 2, 6, 14, 30, 60, 90]);
+    expect(askedAt).toEqual([0, PIM_REFUSED_RETRY_MS[0] / MIN, (PIM_REFUSED_RETRY_MS[0] + PIM_REFUSED_RETRY_MS[1]) / MIN]);
+    expect(await cache.signInPlan("a1")).toMatchObject({ refusals: 3, next: clock - (16 * 30 * INTERVAL - (PIM_REFUSED_RETRY_MS[0] + PIM_REFUSED_RETRY_MS[1])) + PIM_REFUSED_RETRY_MS[2] });
     // In between it is not asked, and says so.
     await tick(worker);
     expect(cycles.at(-1)).toMatchObject({ hadError: true, accounts: [{ skipped: "parked" }] });
     expect(await cache.listSyncProblems()).toEqual([expect.objectContaining({ accountId: "a1", signIn: true })]);
-    // Someone asking is asked at once, pause or not.
+    // Someone asking is asked at once, plan or not, and the plan stays.
+    const plan = await cache.signInPlan("a1");
     const before = listCalendars.mock.calls.length;
     await worker.triggerImmediate();
     expect(listCalendars).toHaveBeenCalledTimes(before + 1);
+    expect(await cache.signInPlan("a1")).toEqual(plan);
+  });
+
+  it("a start does not reset the plan of a refused sign-in, and a success drops it", async () => {
+    const { t, listCalendars } = target(knobs);
+    knobs.listError = new Error("invalid_grant");
+    await workerFor(t).triggerImmediate();
+    expect(await cache.signInPlan("a1")).toMatchObject({ refusals: 1 });
+    clock += 10 * MIN;
+    const restarted = workerFor(t);
+    restarted.start();
+    try {
+      await vi.waitFor(() => expect(cycles).toHaveLength(2));
+      expect(listCalendars).toHaveBeenCalledTimes(1);
+      expect(cycles[1]).toMatchObject({ cause: "start", accounts: [{ skipped: "parked" }] });
+      // Not asked, so not held back: the refusal is the provider's answer.
+      expect(await cache.listSyncProblems()).toEqual([expect.objectContaining({ accountId: "a1", signIn: true })]);
+    } finally {
+      restarted.stop();
+    }
+    knobs.listError = null;
+    await workerFor(t).triggerImmediate();
+    expect(await cache.signInPlan("a1")).toBeNull();
+  });
+
+  it("a new sign-in is asked at once, and its refusal starts the plan over", async () => {
+    const { t, listCalendars } = target(knobs);
+    let revision = "r1";
+    const worker = new PimWorker({ cache, buildTarget: async () => t, now: () => clock, intervalMs: INTERVAL, accountAuthRevision: async () => revision });
+    knobs.listError = new Error("invalid_grant");
+    await worker.triggerImmediate();
+    clock += 2 * PIM_REFUSED_RETRY_MS[0];
+    await tick(worker);
+    expect(await cache.signInPlan("a1")).toMatchObject({ refusals: 2, revision: "r1" });
+    revision = "r2";
+    await tick(worker);
+    expect(listCalendars).toHaveBeenCalledTimes(3);
+    expect(await cache.signInPlan("a1")).toMatchObject({ refusals: 1, revision: "r2" });
   });
 
   it("a revoked sign-in is said at once, on the first attempt", async () => {
@@ -410,6 +451,27 @@ describe("PimWorker: who is asked again (E7)", () => {
     }
   });
 
+  // Review F8: an attempt that hangs must not hide what was stored for good.
+  it("a stored failure held back after start is shown again when the attempt hangs past the limit", async () => {
+    await cache.setScopeState("a1", "account", { lastError: "caldav PROPFIND 503 for /dav/", lastErrorKind: "transient", authRevision: null });
+    const { t } = target(knobs);
+    const hanging: IPimTarget = { ...t, listCalendars: () => new Promise(() => {}) };
+    let changed = 0;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const worker = new PimWorker({ cache, buildTarget: async () => hanging, now: () => clock, intervalMs: INTERVAL, onDataChanged: () => changed++ });
+    try {
+      worker.start();
+      expect(await cache.listSyncProblems()).toEqual([]);
+      clock += PIM_HOLD_BACK_MAX_MS;
+      await vi.advanceTimersByTimeAsync(PIM_HOLD_BACK_MAX_MS);
+      expect(await cache.listSyncProblems()).toEqual([expect.objectContaining({ accountId: "a1", error: "caldav PROPFIND 503 for /dav/" })]);
+      expect(changed).toBe(1);
+    } finally {
+      worker.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("a failure found after start is shown at once", async () => {
     const { t } = target(knobs);
     const worker = workerFor(t);
@@ -427,7 +489,7 @@ describe("PimWorker: who is asked again (E7)", () => {
   it("back in the front, a stored failure waits for the cycle that asks again", async () => {
     const { t } = target(knobs);
     const worker = workerFor(t);
-    knobs.listError = new Error("invalid_grant");
+    knobs.listError = new Error("caldav PROPFIND 503 for /dav/");
     await worker.triggerImmediate();
     expect(await cache.listSyncProblems()).toHaveLength(1);
     knobs.listError = null;
@@ -448,10 +510,10 @@ describe("PimWorker: who is asked again (E7)", () => {
   // clock, in both shells: a tick long after the previous one is a return.
   describe("a timer tick long after the previous one (sleep, background)", () => {
     type Ticking = { tick(): Promise<void>; opts: { buildTarget: () => Promise<IPimTarget> } };
-    async function startedWithStoredRefusal() {
+    async function startedWithStoredRefusal(error: Error = new Error("caldav PROPFIND 503 for /dav/")) {
       const { t } = target(knobs);
       const worker = workerFor(t);
-      knobs.listError = new Error("invalid_grant");
+      knobs.listError = error;
       worker.start();
       await vi.waitFor(() => expect(cycles).toHaveLength(1));
       expect(await cache.listSyncProblems()).toHaveLength(1);
@@ -471,10 +533,25 @@ describe("PimWorker: who is asked again (E7)", () => {
         expect((await cache.shownScopeState("a1", "account"))?.lastError ?? null).toBeNull();
         release();
         await ticking;
-        // Asked again and still refused: now it is current, and shown.
+        // Asked again and still failing: now it is current, and shown.
         expect(cycles.map((c) => c.cause)).toEqual(["start", "resumed"]);
         expect(await cache.listSyncProblems()).toHaveLength(1);
       } finally {
+        worker.stop();
+      }
+    });
+
+    // Review H1: a return is no reason to knock on a refused sign-in.
+    it("does not ask an account parked on a refused sign-in, and shows its refusal at once", async () => {
+      const { worker, release } = await startedWithStoredRefusal(new Error("invalid_grant"));
+      try {
+        clock += (PIM_RESUME_GAP_INTERVALS + 1) * INTERVAL;
+        await (worker as unknown as Ticking).tick();
+        expect(cycles.map((c) => c.cause)).toEqual(["start", "resumed"]);
+        expect(cycles[1]).toMatchObject({ accounts: [{ skipped: "parked" }] });
+        expect(await cache.listSyncProblems()).toEqual([expect.objectContaining({ accountId: "a1", signIn: true })]);
+      } finally {
+        release();
         worker.stop();
       }
     });
