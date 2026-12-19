@@ -25,7 +25,7 @@ import type {
 import { PimConflictError } from "./types.js";
 import { htmlToMarkdown } from "./htmlToMarkdown.js";
 import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
-import { paced, RequestGate, type PimPacingOptions } from "./requestPacing.js";
+import { paced, readToEnd, RequestGate, ThrottleBudget, type PimPacingOptions } from "./requestPacing.js";
 
 /**
  * Microsoft read adapter (stage 2): Graph calendars + To Do. `calendarView`
@@ -110,20 +110,26 @@ export class GraphPimTarget implements IPimTarget {
   readonly provider = "microsoft" as const;
 
   private gate = new RequestGate(GRAPH_CONCURRENT_REQUESTS);
+  private budget: ThrottleBudget;
 
   constructor(
     private auth: PimAuthProvider,
     private fetchFn: FetchFn = (...args) => globalThis.fetch(...args),
     private pacing: PimPacingOptions = {}
-  ) {}
+  ) {
+    this.budget = new ThrottleBudget(pacing.budgetMs);
+  }
 
   private async request(url: string, init?: RequestInit): Promise<Response> {
     // Every request passes the gate (writes too: waiting changes nothing that
     // is sent). Only reads wait out a throttled answer; a write is sent once,
-    // exactly as before (requestPacing.ts). The wait itself holds no slot.
+    // exactly as before (requestPacing.ts). A slot is held until the answer
+    // is read to its end (Graph counts the request until then); the wait
+    // after a throttled answer holds none.
     // Only a plain GET is asked again; anything else is a write and goes once.
     const read = (init?.method ?? "GET") === "GET";
-    const send = (token: string) => paced(() => this.gate.run(() => this.fetchFn(url, withAuth(init, token))), read, graphThrottled, this.pacing);
+    const send = (token: string) =>
+      paced(() => this.gate.run(async () => readToEnd(await this.fetchFn(url, withAuth(init, token)))), read, graphThrottled, this.pacing, this.budget);
     let token = await this.auth.getAccessToken();
     let res = await send(token);
     if (res.status === 401) {

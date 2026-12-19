@@ -309,7 +309,10 @@ export class ServerStats {
   breaches = 0;
   throttled = 0;
   writes = 0;
+  /** Bytes of the answer bodies. */
+  bytes = 0;
   reset(): void {
+    this.bytes = 0;
     this.requests = 0;
     this.byKind.clear();
     this.maxInFlight = 0;
@@ -353,7 +356,9 @@ async function serve(
       if (t.status === 403 && googleStyle) return json({ error: { code: 403, status: "PERMISSION_DENIED", errors: [{ reason: "rateLimitExceeded", message: "Rate Limit Exceeded" }] } }, 403, headers);
       return json({ error: { code: "TooManyRequests", message: "Too many requests" } }, t.status, headers);
     }
-    return answer();
+    const res = answer();
+    stats.bytes += (await res.clone().arrayBuffer()).byteLength;
+    return res;
   } finally {
     stats.inFlight--;
   }
