@@ -25,6 +25,7 @@ import { minimalDocChange } from "../lib/textDiff";
 import { isLineFolded, listFoldRange, toggleFoldAtLine } from "./foldingExtension";
 import { frontmatterLines, frontmatterLinesOf } from "./editorFrontmatter";
 import { blockDecorationsFromScratch, incrementalBlockField, nodeScopedDiscovery, selectionTouches, walkSubtree, type BlockEntry, type BlockFieldConfig, type BlockKind } from "./incrementalBlocks";
+import { pasteIntoField } from "./editorClipboard";
 
 const HIDE = Decoration.replace({});
 /** The info string of a fenced code block ("js"), shown as the block's label. */
@@ -788,6 +789,8 @@ class TableWidget extends WidgetType {
         }
       };
       input.addEventListener("input", () => fitFieldHeight(input));
+      // A copy out of Plainva pastes into the cell as its Markdown (issue #209).
+      input.addEventListener("paste", (e) => pasteIntoField(e, input));
       input.addEventListener("blur", () => finish(true));
       input.addEventListener("keydown", (e) => {
         e.stopPropagation(); // keep CM keymaps (e.g. select-all) out of the cell

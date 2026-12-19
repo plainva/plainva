@@ -3,7 +3,7 @@ import { Scissors, Copy, ClipboardPaste, Download, FilePlus2, Sparkles, TextSele
 import { ICON, MenuItem, MenuSeparator, MenuSurface } from "@plainva/ui";
 import { useImageExplainer } from "@plainva/ui";
 import { useContextMenu, closeContextMenu, type ImageContextTarget } from "../services/contextMenuStore";
-import { insertIntoEditable, deleteEditableSelection, selectAllInEditable } from "@plainva/ui";
+import { copyFromEditable, editableIsEditor, insertIntoEditable, deleteEditableSelection, pasteIntoEditable, selectAllInEditable } from "@plainva/ui";
 import { toast } from "@plainva/ui";
 import { loadPart } from "@plainva/ui/partLoad";
 import { errorText } from "@plainva/ui";
@@ -24,7 +24,15 @@ export function ContextMenuHost() {
   const hasSelection = selection.length > 0;
   const place = image?.place;
 
+  // Over an editor the editor copies itself (issue #209): the Markdown comes back on a paste in Plainva.
+  // Anything else writes the selected text at once, inside the click (a web view may need its gesture).
   const onCopy = () => {
+    if (editable && editableIsEditor(editable)) {
+      copyFromEditable(editable, false)
+        .then((done) => (done ? undefined : writeClipboard(selection)))
+        .catch(() => toast.error(t("contextMenu.copyFailed")));
+      return;
+    }
     writeClipboard(selection).catch(() => toast.error(t("contextMenu.copyFailed")));
   };
   const onCopyImage = () => {
@@ -38,12 +46,28 @@ export function ContextMenuHost() {
   const onCut = () => {
     if (!editable) return;
     // Delete only after the copy succeeds, so a clipboard failure never loses text.
+    // An editor cuts itself (it deletes only once its copy went out).
+    if (editableIsEditor(editable)) {
+      copyFromEditable(editable, true)
+        .then((done) => (done ? undefined : writeClipboard(selection).then(() => deleteEditableSelection(editable))))
+        .catch(() => toast.error(t("contextMenu.copyFailed")));
+      return;
+    }
     writeClipboard(selection)
       .then(() => deleteEditableSelection(editable))
       .catch(() => toast.error(t("contextMenu.copyFailed")));
   };
   const onPaste = () => {
     if (!editable) return;
+    // An editor pastes with the decision of a paste from the keyboard (issue #209).
+    if (editableIsEditor(editable)) {
+      pasteIntoEditable(editable)
+        .then((done) => (done ? undefined : readClipboard().then((text) => {
+          if (text) insertIntoEditable(editable, text);
+        })))
+        .catch(() => toast.error(t("contextMenu.pasteFailed")));
+      return;
+    }
     readClipboard()
       .then((text) => {
         if (text) insertIntoEditable(editable, text);

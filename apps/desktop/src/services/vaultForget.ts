@@ -1,4 +1,4 @@
-import { taskViewStateKey, forgetTaskViewState, SET_ASIDE_MARKER, SET_ASIDE_NOTE } from "@plainva/ui";
+import { editorCopyVaultPrefix, forgetEditorCopies, taskViewStateKey, forgetTaskViewState, SET_ASIDE_MARKER, SET_ASIDE_NOTE } from "@plainva/ui";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { exists, readDir, remove } from "@tauri-apps/plugin-fs";
 import { getSettingsStore } from "./settingsStore";
@@ -74,7 +74,9 @@ export function collectPerVaultLocalStorageKeys(vaultPath: string, allKeys: stri
   // prefix ends after the vault's encoded path, so forgetting `/v/Notes` leaves `/v/Notes Archive`'s unwritten text
   // alone (review of nachzug-5a, F1).
   const captures = capturesOnTheWayVaultPrefix(vaultPath);
-  return allKeys.filter((k) => k === taskViewStateKey(vaultPath) || k.startsWith(captures) || prefixes.some((p) => k === p || k.startsWith(p)));
+  // A passage copied in the vault, kept so a paste in Plainva gets its Markdown back (issue #209, `editorClipboard.ts`).
+  const copies = editorCopyVaultPrefix(vaultPath);
+  return allKeys.filter((k) => k === taskViewStateKey(vaultPath) || k.startsWith(captures) || k.startsWith(copies) || prefixes.some((p) => k === p || k.startsWith(p)));
 }
 
 /**
@@ -336,6 +338,8 @@ export async function forgetVaultData(
     for (const k of collectPerVaultLocalStorageKeys(vaultPath, all)) {
       window.localStorage.removeItem(k);
     }
+    // And this window's memory of a copy made in the vault (issue #209).
+    forgetEditorCopies(vaultPath);
   });
 
   // Sync credentials of all five providers (keyed per vault in the OS

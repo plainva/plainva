@@ -42,6 +42,7 @@ export const ALLOWED = {
   "packages/ui/src/ai/routineView.ts": { count: 1, why: "the rounded difference of two local midnights" },
   "packages/ui/src/ai/vaultTools.ts": { count: 1, why: "a limit on a range's length, with half a day of slack" },
   "packages/ui/src/base/dependencies.ts": { count: 1, why: "difference of two parsed UTC dates" },
+  "packages/ui/src/components/editorClipboard.ts": { count: 2, why: "duration: how long a copy is known to a paste (the draft journal's rules, issue #209)" },
   "packages/ui/src/graph/vaultMapScene.ts": { count: 4, why: "durations: how old a note is" },
   "packages/ui/src/lib/accountProfile.ts": { count: 1, why: "duration: how long a removed account is remembered" },
   "packages/ui/src/lib/dateTimeFormat.ts": { count: 5, why: "a label of elapsed time ('9 hours ago', '2 days ago') — it says how long ago, it sorts nothing onto a day; and calendarDaysBetween: the difference of two UTC day numbers" },
