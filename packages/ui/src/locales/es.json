@@ -868,7 +868,9 @@
     },
     "retry": {
       "refused": {
-        "lessGoes": "Desde esta pregunta has cambiado lo que puede ir a un modelo (ocultar o estado de ánimo). Vuelve a hacer la pregunta y se aplicará el nuevo ajuste."
+        "redacted": "Desde esta pregunta haces ocultar más en esta conversación. Vuelve a hacer la pregunta y también se enviará oculta.",
+        "mood": "Desde esta pregunta has cambiado qué propiedad cuenta como ánimo. Vuelve a hacer la pregunta y se aplicará el nuevo ajuste.",
+        "unreadable": "Plainva no pudo comprobar qué puede ir ahora a un modelo. Vuelve a hacer la pregunta."
       }
     },
     "capture": {

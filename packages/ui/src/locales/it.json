@@ -868,7 +868,9 @@
     },
     "retry": {
       "refused": {
-        "lessGoes": "Da questa domanda hai cambiato ciò che può andare a un modello (oscuramento o umore). Fai di nuovo la domanda e vale la nuova impostazione."
+        "redacted": "Da questa domanda fai oscurare di più in questa conversazione. Fai di nuovo la domanda e verrà inviata oscurata anche lei.",
+        "mood": "Da questa domanda hai cambiato quale proprietà vale come umore. Fai di nuovo la domanda e vale la nuova impostazione.",
+        "unreadable": "Plainva non ha potuto verificare cosa può andare ora a un modello. Fai di nuovo la domanda."
       }
     },
     "capture": {

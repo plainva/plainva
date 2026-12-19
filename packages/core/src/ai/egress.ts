@@ -95,7 +95,7 @@ export type ModelFailure =
    * The turn stays as it is; no provider ever answers with this. `surface`: the door the turn came through, whose own
    * words for the same refusal the notice uses.
    */
-  | { kind: "retry_refused"; reason: "denied" | "encrypted" | "unchecked" | "withheld" | "lessGoes"; surface?: "thread" | "selection" | "image" }
+  | { kind: "retry_refused"; reason: "denied" | "encrypted" | "unchecked" | "withheld" | "redactedSince" | "moodChanged" | "unreadable"; surface?: "thread" | "selection" | "image" }
   /**
    * Nothing was sent: the device is fully local (ADR 0030), and this request
    * was for a recipient that is not the device. No provider answers with

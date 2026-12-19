@@ -822,7 +822,9 @@
     },
     "retry": {
       "refused": {
-        "lessGoes": "Since this question, you changed what may go to a model (redaction or mood). Ask the question again and the new setting applies."
+        "redacted": "Since this question, you have set more to be redacted in this conversation. Ask the question again and it is sent redacted as well.",
+        "mood": "Since this question, you changed which property counts as the mood. Ask the question again and the new setting applies.",
+        "unreadable": "Plainva could not check what may go to a model now. Ask the question again."
       }
     },
     "capture": {

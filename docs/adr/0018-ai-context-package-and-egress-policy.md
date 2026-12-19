@@ -287,8 +287,10 @@ thinking blocks are involved).
     a redactable kind in what of it went (`redactionMayGoAgain`). The choice of
     what goes redacted is read as it is stored, so a choice made in another
     window counts; one that cannot be read counts as every source redacted.
-    These refuse with their own reason (`lessGoes`), the same words at every
-    door: the turn is not changed, a new message goes as it is set now. Each
+    These refuse with their own reasons, the same words at every door —
+    `redactedSince`, `moodChanged`, and `unreadable` where the situation or
+    the stored conversation cannot be read; where the mood and the redaction
+    both changed, the mood is said: the turn is not changed, a new message goes as it is set now. Each
     list the package fills names what "Send again" asks of it
     (`CONTEXT_PART_CHECKS`), and so do each kind of situation line
     (`SITUATION_LINE_CHECKS`) and each place a text is screened or a property

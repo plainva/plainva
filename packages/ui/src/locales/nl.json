@@ -822,7 +822,9 @@
     },
     "retry": {
       "refused": {
-        "lessGoes": "Sinds deze vraag heb je gewijzigd wat naar een model mag gaan (afschermen of stemming). Stel de vraag opnieuw, dan geldt de nieuwe instelling."
+        "redacted": "Sinds deze vraag laat je in dit gesprek meer weglakken. Stel de vraag opnieuw, dan wordt ook die weggelakt verstuurd.",
+        "mood": "Sinds deze vraag heb je gewijzigd welke eigenschap als stemming geldt. Stel de vraag opnieuw, dan geldt de nieuwe instelling.",
+        "unreadable": "Plainva kon niet controleren wat nu naar een model mag gaan. Stel de vraag opnieuw."
       }
     },
     "capture": {

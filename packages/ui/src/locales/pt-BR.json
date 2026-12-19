@@ -868,7 +868,9 @@
     },
     "retry": {
       "refused": {
-        "lessGoes": "Desde esta pergunta, você mudou o que pode ir para um modelo (ocultação ou humor). Faça a pergunta de novo e a nova configuração vale."
+        "redacted": "Desde esta pergunta, você manda ocultar mais nesta conversa. Faça a pergunta de novo e ela também será enviada oculta.",
+        "mood": "Desde esta pergunta, você mudou qual propriedade conta como humor. Faça a pergunta de novo e a nova configuração vale.",
+        "unreadable": "O Plainva não conseguiu verificar o que pode ir para um modelo agora. Faça a pergunta de novo."
       }
     },
     "capture": {

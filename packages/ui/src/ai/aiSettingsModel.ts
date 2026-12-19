@@ -98,8 +98,11 @@ export function aiFailureText(t: T, failure: ModelFailure, recipient: string | F
     case "retry_refused":
       // The words of the first send of the same door: "Send again" refuses what that send would refuse now.
       if (failure.reason === "unchecked") return t("ai.image.refused.unchecked");
-      // Less of a note is set to go since the question (redacted, or a mood property): the same words at every door.
-      if (failure.reason === "lessGoes") return t("ai.retry.refused.lessGoes");
+      // Less is set to go since the question — more redacted, another mood property —, or it could not be checked: the
+      // same words at every door.
+      if (failure.reason === "redactedSince") return t("ai.retry.refused.redacted");
+      if (failure.reason === "moodChanged") return t("ai.retry.refused.mood");
+      if (failure.reason === "unreadable") return t("ai.retry.refused.unreadable");
       if (failure.surface === "image") return t("ai.image.refused.denied");
       if (failure.surface === "thread") return failure.reason === "encrypted" ? t("ai.thread.refused.encrypted") : t("ai.thread.refused.denied");
       if (failure.surface === "selection")

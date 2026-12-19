@@ -5,6 +5,8 @@
  * nothing goes out, the turn stays as it was. Measured at the outcome: the requests the provider got and the notice.
  */
 import { describe, expect, it } from "vitest";
+import { aiFailureText } from "@plainva/ui/ai";
+import i18n from "@plainva/ui/i18n";
 import type { AiSession } from "@plainva/ui/ai";
 import { CLOUD, LOCAL, turn } from "./mcpSessionHarness";
 import { memorySession, memoryVault } from "./memorySessionHarness";
@@ -12,7 +14,9 @@ import { memorySession, memoryVault } from "./memorySessionHarness";
 const FAILED = [{ type: "failed" as const, code: "network", message: "offline" }];
 const IBAN = "DE89 3704 0044 0532 0130 00";
 const PAYS = `# A\n\nPay to ${IBAN}.\n`;
-const LESS = { kind: "retry_refused", reason: "lessGoes" } as const;
+const REDACTED = { kind: "retry_refused", reason: "redactedSince" } as const;
+const MOOD = { kind: "retry_refused", reason: "moodChanged" } as const;
+const UNREADABLE = { kind: "retry_refused", reason: "unreadable" } as const;
 
 type Inner = { vault: Record<string, unknown> & { conversations: { load(id: string): Promise<Record<string, unknown> | null>; save(r: unknown): Promise<void> } } };
 const inner = (s: AiSession) => s as unknown as Inner;
@@ -41,10 +45,10 @@ describe("\"Send again\" sends nothing whole that the conversation redacts now (
     expect(await s.send("Where do I pay?")).toEqual(expect.objectContaining({ kind: "failed" }));
     await s.toggleRedact("A.md");
     const before = held(s);
-    expect(await s.retryLast()).toEqual({ kind: "failed", failure: LESS });
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: REDACTED });
     expect(fake.sent).toHaveLength(1);
     expect(held(s)).toBe(before);
-    expect(s.getState().notice?.stop).toEqual({ kind: "failed", failure: LESS });
+    expect(s.getState().notice?.stop).toEqual({ kind: "failed", failure: REDACTED });
   });
 
   it("refuses a note redacted in another window: the choice is read as it is stored, not as this window last saw it", async () => {
@@ -56,18 +60,18 @@ describe("\"Send again\" sends nothing whole that the conversation redacts now (
     const stored = await conversations.load(id);
     await conversations.save({ ...stored, redact: ["A.md"] });
     expect(s.getState().active?.redact ?? []).toEqual([]);
-    expect(await s.retryLast()).toEqual({ kind: "failed", failure: LESS });
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: REDACTED });
     expect(fake.sent).toHaveLength(1);
   });
 
-  it("refuses where the stored conversation cannot be read: every source counts as redacted", async () => {
+  it("refuses where the stored conversation cannot be read, and says it could not check", async () => {
     expect.hasAssertions();
     const { s, fake } = await pinned({ "A.md": PAYS });
     expect(await s.send("Where do I pay?")).toEqual(expect.objectContaining({ kind: "failed" }));
     inner(s).vault.conversations.load = async () => {
       throw new Error("unreadable");
     };
-    expect(await s.retryLast()).toEqual({ kind: "failed", failure: LESS });
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: UNREADABLE });
     expect(fake.sent).toHaveLength(1);
   });
 
@@ -116,7 +120,7 @@ describe("\"Send again\" leaves the open note's mood out as a first send does no
       expect(JSON.stringify(fake.sent[0]!.body)).toContain("energy: low");
       moodKey = "energy";
       const before = held(s);
-      expect(await s.retryLast()).toEqual({ kind: "failed", failure: LESS });
+      expect(await s.retryLast()).toEqual({ kind: "failed", failure: MOOD });
       expect(fake.sent).toHaveLength(1);
       expect(held(s)).toBe(before);
     });
@@ -139,7 +143,40 @@ describe("\"Send again\" leaves the open note's mood out as a first send does no
     expect(await s.retryLast()).toEqual(expect.objectContaining({ kind: "failed", failure: expect.not.objectContaining({ kind: "retry_refused" }) }));
     expect(fake.sent).toHaveLength(2);
     readable = false;
-    expect(await s.retryLast()).toEqual({ kind: "failed", failure: LESS });
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: UNREADABLE });
     expect(fake.sent).toHaveLength(2);
+  });
+});
+
+describe("\"Send again\" says why in the words that were set free for it (review ki-erneut-senden-in-den-faden, round 2)", () => {
+  it("says the mood where the mood and the redaction both changed since the failure: the mood is asked first", async () => {
+    expect.hasAssertions();
+    const v = memoryVault({ "A.md": `---\nenergy: low\n---\n# A\n\nPay to ${IBAN}.\n` });
+    const { s, fake } = await memorySession([FAILED, turn({ text: "A says it." })], v, CLOUD);
+    let moodKey: string | null = null;
+    inner(s).vault.situation = async () => ({
+      now: "2026-10-09 10:00", weekday: "Friday", calendarDay: "2026-10-09", journalDay: "2026-10-09",
+      active: { path: "A.md", title: "A", kind: "note", properties: { energy: "low" } },
+      moodKey, tabs: [], tasks: [], events: [], dailyNote: null,
+    });
+    await s.pin("A.md");
+    expect(await s.send("How was the day?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    moodKey = "energy";
+    await s.toggleRedact("A.md");
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: MOOD });
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("names each reason by its own key, in the words set free for it", async () => {
+    expect.hasAssertions();
+    await i18n.changeLanguage("en");
+    const t = i18n.t.bind(i18n) as unknown as (key: string, options?: Record<string, unknown>) => string;
+    const line = (failure: typeof REDACTED | typeof MOOD | typeof UNREADABLE) => aiFailureText(t, failure, "Provider");
+    expect(line(REDACTED)).toBe(t("ai.retry.refused.redacted"));
+    expect(line(MOOD)).toBe(t("ai.retry.refused.mood"));
+    expect(line(UNREADABLE)).toBe(t("ai.retry.refused.unreadable"));
+    expect(line(REDACTED)).toBe("Since this question, you have set more to be redacted in this conversation. Ask the question again and it is sent redacted as well.");
+    expect(line(MOOD)).toBe("Since this question, you changed which property counts as the mood. Ask the question again and the new setting applies.");
+    expect(line(UNREADABLE)).toBe("Plainva could not check what may go to a model now. Ask the question again.");
   });
 });

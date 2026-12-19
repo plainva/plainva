@@ -914,7 +914,9 @@
     },
     "retry": {
       "refused": {
-        "lessGoes": "Od tego pytania zmieniłeś, co może trafić do modelu (zaczernianie lub nastrój). Zadaj pytanie ponownie, a obowiązywać będzie nowe ustawienie."
+        "redacted": "Od tego pytania w tej rozmowie zakrywasz więcej. Zadaj pytanie ponownie, a ono również zostanie wysłane z zakryciem.",
+        "mood": "Od tego pytania zmieniłeś, która właściwość jest uznawana za nastrój. Zadaj pytanie ponownie, a obowiązywać będzie nowe ustawienie.",
+        "unreadable": "Plainva nie mogła sprawdzić, co może teraz trafić do modelu. Zadaj pytanie ponownie."
       }
     },
     "capture": {

@@ -822,7 +822,9 @@
     },
     "retry": {
       "refused": {
-        "lessGoes": "Seit dieser Frage hast Du geändert, was an ein Modell gehen darf (Schwärzen oder Stimmung). Stell die Frage neu, dann gilt die neue Einstellung."
+        "redacted": "Seit dieser Frage lässt Du in diesem Gespräch mehr schwärzen. Stell die Frage neu, dann wird auch sie geschwärzt gesendet.",
+        "mood": "Seit dieser Frage hast Du geändert, welche Eigenschaft als Stimmung gilt. Stell die Frage neu, dann gilt die neue Einstellung.",
+        "unreadable": "Plainva konnte nicht prüfen, was jetzt an ein Modell gehen darf. Stell die Frage neu."
       }
     },
     "capture": {
