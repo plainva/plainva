@@ -433,8 +433,10 @@ describe("Plainva native smoke", () => {
   // Review of #210 (H1): with text in the capture window, Plainva hidden as a
   // whole (Cmd+H). No window of a hidden app reports itself visible; the next
   // press has to bring the application and the SAME window back, text and all
-  // — not replace it with an empty one. With a tray icon, as in the issue.
-  (isMac ? it : it.skip)("S4d brings a hidden Plainva back with the text still in the capture window (macOS, Cmd+H)", async () => {
+  // — not replace it with an empty one. With a tray icon, as in the issue, and
+  // the main window closed into it first: bringing the application back
+  // (NSApplication unhide) must not bring that window along.
+  (isMac ? it : it.skip)("S4d brings a hidden Plainva back with the text still in the capture window, the main window staying in the tray (macOS, Cmd+H)", async () => {
     const step = (text: string) => console.log(`[S4d] ${new Date().toISOString()} ${text} (process: ${alive()})`);
     const typed = "kept behind Cmd+H";
     await browser.switchToWindow(mainHandle);
@@ -444,8 +446,13 @@ describe("Plainva native smoke", () => {
       await browser.switchToWindow(mainHandle);
       return (await invoke("plugin:window|is_visible", { label: CAPTURE_WINDOW })) === true;
     };
+    const mainVisible = async () => (await invoke("plugin:window|is_visible", { label: "main" })) === true;
     let failed: unknown = null;
     try {
+      // Closed into the tray the way its x does: Rust hides it (tray::hide_instead_of_quit).
+      await invoke("plugin:window|close", { label: "main" });
+      await waitFor(async () => !(await mainVisible()), 10_000, async () => `S4d: closing the main window with a tray icon did not hide it (windows: ${await appWindows()})`);
+      step("main window closed into the tray");
       mac.activateFinder();
       await waitFor(() => mac.frontmostProcess() === "Finder", 10_000, () => `the Finder did not come to the front (in front: ${mac.frontmostProcess()})`);
       mac.keystroke("k", ["control", "option"]);
@@ -475,6 +482,12 @@ describe("Plainva native smoke", () => {
       const back = await $('[data-testid="quick-capture-field-input"]').getValue();
       if (back !== typed) throw new Error(`S4d: the capture window came back holding "${back}", not the text typed before Cmd+H`);
       step(`back with the text; in front: ${mac.frontmostProcess()}`);
+      await browser.switchToWindow(mainHandle);
+      // A moment for anything the application's return would still bring up.
+      await browser.pause(1_000);
+      if (await mainVisible()) throw new Error("S4d: bringing Plainva back after Cmd+H also brought the main window out of the tray");
+      step("the main window stayed in the tray");
+      await browser.switchToWindow(CAPTURE_WINDOW);
       await closeCaptureByRealClick("S4d", step);
     } catch (error) {
       failed = error;
@@ -482,6 +495,7 @@ describe("Plainva native smoke", () => {
     }
     try {
       await browser.switchToWindow(mainHandle);
+      await invoke("plugin:window|show", { label: "main" });
       await invoke("tray_disable");
       mac.activatePlainva();
     } catch (error) {
