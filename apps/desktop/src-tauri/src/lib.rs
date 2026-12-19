@@ -520,8 +520,8 @@ pub fn run() {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 db_tx::release_owner_later(window.app_handle(), window.label().to_string(), "its window was closed");
             }
-            // Only captured while a tray icon is actually registered — see
-            // src/tray.rs. Without one, closing quits as it always has.
+            // Only the central window, and only while a tray icon is actually
+            // registered — see src/tray.rs. Every other window closes for real.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if tray::hide_instead_of_quit(window) {
                     api.prevent_close();

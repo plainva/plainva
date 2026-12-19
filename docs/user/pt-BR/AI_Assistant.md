@@ -1,6 +1,6 @@
 # Assistente de IA (Beta)
 
-Última revisão: 2026-12-15
+Última revisão: 2026-12-18
 
 O Plainva pode responder perguntas sobre suas notas com um modelo de IA da sua escolha. Ele lê seu vault, cita as notas que usou, abre notas e visualizações para você e propõe alterações — como sugestões em uma nota, como rascunhos de algo novo ou como um plano que você confirma. Ele só muda uma nota sozinho onde você permite (**Aplicar diretamente**). O assistente é **experimental** e fica desligado até você ativá-lo, separadamente em cada dispositivo.
 
@@ -127,7 +127,7 @@ Um trecho de uma nota que suas regras mantêm longe da nuvem — ou um com links
 
 ## Em um tópico de comentários
 
-Dirija-se ao assistente em um comentário e ele responde no tópico. Digite um **@** no campo de comentário e escolha **IA** — a entrada com o símbolo da IA — ou escreva o nome você mesmo: **@IA**, **@AI** e **@KI** chegam todos a ele, seja qual for o idioma do app. Assim que seu comentário é enviado, o tópico mostra abaixo de **IA** a linha **está escrevendo uma resposta…**; **Parar** interrompe. A resposta aparece como resposta no mesmo tópico, com a linha de autor **Plainva IA · ⟨modelo⟩**. Diferente de uma sugestão, ela não espera ser aceita — é uma anotação ao lado da nota, nunca texto dentro dela — e, no dispositivo que perguntou, você a exclui como uma sua.
+Dirija-se ao assistente em um comentário e ele responde no tópico. Digite um **@** no campo de comentário e escolha **IA** — a entrada com o símbolo da IA — ou escreva o nome você mesmo: **@IA**, **@AI** e **@KI** chegam todos a ele, seja qual for o idioma do app. Assim que seu comentário é enviado, o tópico mostra abaixo de **IA** a linha **está escrevendo uma resposta…**; **Parar** interrompe. A resposta aparece como resposta no mesmo tópico, com a linha de autor **Plainva IA · ⟨modelo⟩**. Diferente de uma sugestão, ela não espera ser aceita — é uma anotação ao lado da nota, nunca texto dentro dela — e, no dispositivo que perguntou, você a exclui como uma sua. Se a primeira resposta a um comentário ou a uma ação sobre uma seleção falhou, **Enviar de novo** na conversa coloca a nova resposta onde a primeira teria ido — no mesmo tópico, ou como sugestão na nota — e diz isso abaixo da resposta. Se nesse meio-tempo o tópico foi resolvido ou mudou desde a pergunta, o trecho mudou ou a nota não existe mais, nada é escrito ali; a resposta fica na conversa, e a linha abaixo dela diz por quê.
 
 O tópico vai para o modelo como uma pergunta: seus comentários, o trecho ao qual está preso e a própria nota, pelo mesmo resumo. Um tópico de comentários é um tipo de dado próprio, por isso o resumo pergunta na primeira vez. Onde suas regras mantêm a nota longe da nuvem, os comentários dela também não vão para lá, e os links neles para notas assim são retidos. Só um comentário que você envia neste dispositivo chama o assistente; um que chega pela sincronização nunca faz isso, diga o que disser. Endereços da web que a IA traz por conta própria — em uma resposta, uma sugestão ou uma transcrição — são escritos de modo que nada os abra ou carregue (`https[://]…`); os endereços que seu próprio texto já continha ficam como estão. Em um workspace criptografado ainda não dá para se dirigir ao assistente: os comentários nele ainda não podem indicar a IA como autora.
 
