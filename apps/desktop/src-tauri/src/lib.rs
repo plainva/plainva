@@ -479,11 +479,6 @@ pub fn run() {
             // and only then on the screen: it is created hidden.
             window_state::restore(app.handle());
             window_state::show_main(app.handle());
-            // The native smoke prints to a file on Linux (src/print_native.rs).
-            #[cfg(all(target_os = "linux", feature = "print-smoke"))]
-            if let Some(win) = app.get_webview_window("main") {
-                print_native::linux_smoke::install(&win);
-            }
             // Started by a note link (Windows, Linux): it waits until the
             // window takes it (src/note_links.rs).
             note_links::arrive(app.handle(), note_links::note_link_args(std::env::args().skip(1)));

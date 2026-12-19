@@ -128,7 +128,7 @@ Per provider, a file round trip (create → appears on device B → change on B 
 
 ## 6. OS-dialog smokes (manual on every platform — no WebDriver covers these)
 
-- [ ] Print / save as PDF opens the OS dialog and produces correct pages (macOS goes through the native path — the issue #6 lesson; Windows/Linux use `window.print()`). The pages themselves are covered on macOS and Linux by the native smoke (P1, P2 in `WebDriver_Smoke.md`); the dialog, and Windows, only by hand — on macOS stay in the panel for over a minute before saving (issue #209).
+- [ ] Print / save as PDF opens the OS dialog and produces correct pages (macOS goes through the native path — the issue #6 lesson; Windows/Linux use `window.print()`). The pages themselves are covered on macOS by the native smoke (P1, P2 in `WebDriver_Smoke.md`); the dialog, Windows and Linux only by hand — on macOS stay in the panel for over a minute before saving (issue #209).
 - [ ] Keychain: connect a provider, restart, the secret is still there (macOS Keychain, Windows Credential Manager, Linux secret service or the documented fallback).
 - [ ] OS trash: deleting a note lands in the recycle bin/trash.
 - [ ] File watcher: an external edit shows up in the tree/editor within ~2 s.

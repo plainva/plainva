@@ -48,15 +48,15 @@ describe("printing to a file stays in the smoke build", () => {
     }
   });
 
-  it("is built only by the native smoke workflow, on Linux and macOS", () => {
+  it("is built only by the native smoke workflow, in its macOS job", () => {
     const dir = join(REPO, ".github/workflows");
     const naming = readdirSync(dir).filter((name) => read(join(dir, name)).includes(FEATURE));
     expect(naming).toEqual(["native-smoke.yml"]);
     const builds = read(join(dir, "native-smoke.yml"))
       .split("\n")
       .filter((line) => line.includes(FEATURE) && !line.trim().startsWith("#"));
-    expect(builds).toHaveLength(2);
-    for (const line of builds) expect(line).toMatch(/tauri build --debug /);
+    expect(builds).toHaveLength(1);
+    expect(builds[0]).toMatch(/tauri build --debug --bundles app /);
   });
 
   it("gates its Rust code on the feature, never on debug_assertions", () => {
@@ -68,11 +68,11 @@ describe("printing to a file stays in the smoke build", () => {
       return lines[at - 1]!.trim();
     };
     expect(gated("pub mod smoke")).toBe(`#[cfg(feature = "${FEATURE}")]`);
-    expect(gated("pub mod linux_smoke")).toBe(`#[cfg(all(target_os = "linux", feature = "${FEATURE}"))]`);
     expect(source).not.toMatch(/debug_assertions/);
-    // Outside print_native.rs, only the Linux install in lib.rs uses it, behind the same gate.
-    const lib = read(join(TAURI, "src/lib.rs")).split("\n");
-    const uses = lib.map((line, i) => [line, i] as const).filter(([line]) => line.includes("linux_smoke") || line.includes("print_native::smoke::"));
-    for (const [, i] of uses) expect(lib.slice(Math.max(0, i - 3), i).join("\n")).toContain(`feature = "${FEATURE}"`);
+    // Nothing outside print_native.rs reaches into the smoke module; the app
+    // only registers the two commands, which refuse without the feature.
+    const lib = read(join(TAURI, "src/lib.rs"));
+    expect(lib).not.toMatch(/print_native::smoke::|linux_smoke/);
+    expect(lib).not.toContain(FEATURE);
   });
 });

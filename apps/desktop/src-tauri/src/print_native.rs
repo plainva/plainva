@@ -34,6 +34,9 @@ pub struct PrintRun {
 #[cfg(feature = "print-smoke")]
 pub mod smoke {
     //! Print to a file without a panel — the native smoke only.
+    // Only the macOS print reads the target and the log; the smoke builds
+    // with this feature on macOS alone (native-smoke.yml).
+    #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
     use std::path::PathBuf;
     use std::sync::Mutex;
 
@@ -241,50 +244,5 @@ mod mac {
             delegates.push(delegate);
         });
         Ok(done_rx)
-    }
-}
-
-#[cfg(all(target_os = "linux", feature = "print-smoke"))]
-pub mod linux_smoke {
-    //! WebKitGTK prints the page's `window.print()` through its "print"
-    //! signal. With a smoke target set, the operation prints to that file
-    //! without the dialog — in the same (synchronous) print mode WebKit gave
-    //! the operation for a DOM print, so `window.print()` returns when the
-    //! job has run, as it does after the dialog.
-    //!
-    //! WebKit holds the operation only while the signal runs; a handler that
-    //! takes the print over must keep it until it has finished, or the job is
-    //! dropped before a page is drawn.
-    use std::cell::RefCell;
-    use webkit2gtk::{PrintOperation, PrintOperationExt, WebViewExt};
-
-    thread_local! {
-        static RUNNING: RefCell<Option<PrintOperation>> = const { RefCell::new(None) };
-    }
-
-    pub fn install(window: &tauri::WebviewWindow) {
-        let _ = window.with_webview(|webview| {
-            super::smoke::note("linux: print handler installed");
-            webview.inner().connect_print(|_view, operation| {
-                super::smoke::note("linux: print signal");
-                let Some(target) = super::smoke::target() else { return false };
-                let settings = gtk::PrintSettings::new();
-                settings.set_printer("Print to File");
-                settings.set(gtk::PRINT_SETTINGS_OUTPUT_FILE_FORMAT.as_str(), Some("pdf"));
-                let uri = format!("file://{}", target.path.to_string_lossy());
-                settings.set(gtk::PRINT_SETTINGS_OUTPUT_URI.as_str(), Some(&uri));
-                operation.set_print_settings(&settings);
-                operation.connect_failed(|_, error| super::smoke::note(format!("linux: failed: {error}")));
-                operation.connect_finished(|_| {
-                    super::smoke::note("linux: finished");
-                    RUNNING.with(|running| running.borrow_mut().take());
-                });
-                RUNNING.with(|running| *running.borrow_mut() = Some(operation.clone()));
-                super::smoke::note(format!("linux: printing to {uri}"));
-                operation.print();
-                super::smoke::note("linux: print() returned");
-                true
-            });
-        });
     }
 }

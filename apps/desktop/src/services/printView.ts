@@ -21,9 +21,10 @@ import { invoke } from "@tauri-apps/api/core";
  *   has ended (src-tauri/src/print_native.rs). Until 0.9.3 it answered when
  *   the panel opened, and the host went after 60 s: whoever stayed longer in
  *   the panel printed the app.
- * - Linux (WebKitGTK): a page's own `window.print()` runs the print
- *   operation synchronously and returns when the dialog has closed and the
- *   job has run; the native smoke proves it (wdio/print.e2e.ts).
+ * - Linux (WebKitGTK): a page's own `window.print()` is a synchronous print
+ *   — the web process waits for the dialog and draws the job's pages before
+ *   the call returns. Read from WebKitGTK, not proven by a test here: on the
+ *   CI runner the call returns without a print (wdio/print.e2e.ts).
  * - Windows (WebView2): `window.print()` blocks until Chromium's print
  *   preview has closed, and the preview prints a copy of the document it
  *   made when the call started. Read from Chromium's behaviour, not proven

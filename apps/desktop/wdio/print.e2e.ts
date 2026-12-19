@@ -1,5 +1,4 @@
 import { browser, $ } from "@wdio/globals";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,14 +21,15 @@ import * as mac from "./macos";
  *  P2  macOS: the same after 65 s in the panel — longer than any fixed
  *      clean-up time the page ever had (60 s until 2026-12)
  *
- * The proof is the PDF file, read by this process: on macOS through PDFKit
- * (JavaScript for Automation), on Linux with poppler's `pdfinfo` and
- * `pdftotext`. Windows is not here: WebView2 has no way to print to a file
- * from `window.print()` without its dialog.
+ * The proof is the PDF file, read by this process through PDFKit (JavaScript
+ * for Automation). macOS only: Windows (WebView2) has no way to print a
+ * page's `window.print()` to a file without its dialog, and on the Linux
+ * runner the page's `window.print()` returns at once without WebKitGTK ever
+ * raising its print signal (seen in the native smoke on 2026-12-19), so
+ * nothing there can be printed to a file either.
  */
 
 const isMac = process.platform === "darwin";
-const isLinux = process.platform === "linux";
 const START = "print-first-line-7fd2";
 const END = "print-last-line-9c41";
 /** Only the file tree shows this name; the note to print never says it. */
@@ -48,19 +48,13 @@ function longNote(): string {
 type Pdf = { pages: number; text: string };
 
 function readPdf(file: string): Pdf {
-  if (isMac) {
-    const script =
-      `ObjC.import('PDFKit');` +
-      `var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(${JSON.stringify(file)}));` +
-      `doc.isNil() ? 'null' : JSON.stringify({ pages: Number(doc.pageCount), text: ObjC.unwrap(doc.string) || '' });`;
-    const out = mac.osa(script, "JavaScript");
-    if (out === "null") throw new Error(`PDFKit cannot open ${file}`);
-    return JSON.parse(out) as Pdf;
-  }
-  const info = execFileSync("pdfinfo", [file], { encoding: "utf8" });
-  const pages = Number(/^Pages:\s+(\d+)/m.exec(info)?.[1] ?? NaN);
-  const text = execFileSync("pdftotext", ["-layout", file, "-"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  return { pages, text };
+  const script =
+    `ObjC.import('PDFKit');` +
+    `var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(${JSON.stringify(file)}));` +
+    `doc.isNil() ? 'null' : JSON.stringify({ pages: Number(doc.pageCount), text: ObjC.unwrap(doc.string) || '' });`;
+  const out = mac.osa(script, "JavaScript");
+  if (out === "null") throw new Error(`PDFKit cannot open ${file}`);
+  return JSON.parse(out) as Pdf;
 }
 
 /** A PDF that is there and written to its end (`%%EOF`), the same size twice in a row. */
@@ -102,7 +96,7 @@ describe("print / save as PDF", () => {
   const report: Record<string, unknown> = {};
 
   before(async function () {
-    if (!isMac && !isLinux) this.skip();
+    if (!isMac) this.skip();
     vault = process.env.PLAINVA_SMOKE_VAULT ?? "";
     if (!vault) throw new Error("PLAINVA_SMOKE_VAULT is not set (wdio.conf onPrepare)");
     out = mkdtempSync(join(tmpdir(), "plainva-print-"));
@@ -221,7 +215,6 @@ describe("print / save as PDF", () => {
   });
 
   it("P2 prints the note after 65 s in the panel (macOS)", async function () {
-    if (!isMac) this.skip();
     this.timeout(240_000);
     expectTheNote("P2", await printTo("P2", 65_000));
   });

@@ -120,8 +120,8 @@ tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
 [features]
 # Native smoke build only (.github/workflows/native-smoke.yml, macOS job).
 webdriver-smoke = ["dep:tauri-plugin-wdio-webdriver"]
-# Native smoke builds only (.github/workflows/native-smoke.yml, Linux and
-# macOS): the page may name a PDF file that the next print goes to without a
+# Native smoke build only (.github/workflows/native-smoke.yml, macOS job): the
+# page may name a PDF file that the next print goes to without a
 # panel (src/print_native.rs, `smoke_print_to_file`). No release asks for it.
 print-smoke = []
 
@@ -167,9 +167,6 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 # through tauri and wry, with the same feature set.
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "2", features = ["v2_40"] }
-# Print settings of the smoke's print-to-file (src/print_native.rs); the
-# same GTK the web view library uses.
-gtk = "0.18"
 
 [dev-dependencies]
 # The MCP server's connection tests run against Tauri's mock runtime.

@@ -60,7 +60,7 @@ One session, the cases in order, `apps/desktop/wdio/smoke.e2e.ts`:
    the process ended.
 5. **S5** (Linux, macOS) — the note moves into a second window, which shows it
    and writes to the file (#86).
-6. **P1, P2** (Linux, macOS; `apps/desktop/wdio/print.e2e.ts`) — print /
+6. **P1, P2** (macOS; `apps/desktop/wdio/print.e2e.ts`) — print /
    save as PDF of a long note into a PDF file; see "Print / save as PDF"
    below.
 
@@ -83,7 +83,7 @@ From the repository root, build the app once, then run the smoke:
 
 ```bash
 # Linux / Windows (Windows adds --config src-tauri/tauri.smoke.conf.json)
-pnpm --filter desktop exec tauri build --debug --no-bundle --features print-smoke
+pnpm --filter desktop exec tauri build --debug --no-bundle
 # macOS: the app bundle, with the embedded WebDriver server
 pnpm --filter desktop exec tauri build --debug --bundles app --features webdriver-smoke,print-smoke --config src-tauri/tauri.smoke.macos.conf.json
 
@@ -265,28 +265,32 @@ same print, and the print styles depend only on the host being there, not on
 a flag or on what the window shows.
 
 The smoke cannot drive the print panel. A build with the cargo feature
-`print-smoke` (only `native-smoke.yml` builds it;
+`print-smoke` (only the macOS job of `native-smoke.yml` builds it;
 `src/printSmokeIsolation.test.ts` keeps it out of every other build, the
 release and the Labs configs) has the command
 `smoke_print_to_file(path, dwellMs)`: the next print skips the panel and saves
 to `path` — after `dwellMs`, which stands for the time a person spends in the
 panel. Everything else is the real export: the menu path
 (`plainva-print-active` → `printElement`), the host, its teardown, the
-operation and its end. On Linux WebKitGTK's `print` signal prints the page's
-own `window.print()` to the file without the dialog.
+operation and its end.
 
-- **P1** (Linux, macOS) — a long note (120 sections) printed at once: the PDF
-  has at least three pages, the note's first and last line, and no text of
-  the sidebar (a note named `print-decoy-sidebar`). On Linux this also proves
-  that `window.print()` returns only when the job has run.
-- **P2** (macOS) — the same with 65 s in "the panel", past the old deadline.
+- **P1** — a long note (120 sections) printed at once: the PDF has at least
+  three pages, the note's first and last line, and no text of the sidebar (a
+  note named `print-decoy-sidebar`).
+- **P2** — the same with 65 s in "the panel", past the old deadline. Before
+  the fix P2 printed one page of the app (run `50408168863`); since then both
+  print the 16 pages of the note.
 
-The PDF is read with PDFKit on macOS and poppler (`pdfinfo`, `pdftotext`) on
-Linux; `wdio-logs/print.json` records pages, first and last line and the
-page's view of the print. Windows is not covered: WebView2 cannot print a
-page's `window.print()` to a file without its dialog. That `window.print()`
-blocks there until Chromium's preview has closed, and prints the copy made
-when it started, is read from Chromium's behaviour, not proven here.
+The PDF is read with PDFKit; `wdio-logs/print.json` records pages, first and
+last line, the page's view of the print and the native side's log
+(`smoke_print_log`). Windows and Linux are not covered. WebView2 cannot print
+a page's `window.print()` to a file without its dialog; that the call blocks
+until Chromium's preview has closed, and prints the copy made when it
+started, is read from Chromium's behaviour. On the Linux runner the page's
+`window.print()` returns at once and WebKitGTK never raises its `print`
+signal (runs of 2026-12-19, before and after the fix), so a print-to-file
+hook there has nothing to catch; that a page's print is synchronous on a
+Linux desktop is read from WebKitGTK, not proven here.
 
 ## Updater signature test (since 2026-11-11)
 

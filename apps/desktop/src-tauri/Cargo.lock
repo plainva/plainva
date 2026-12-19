@@ -3838,7 +3838,6 @@ dependencies = [
  "encoding_rs",
  "getrandom 0.4.4",
  "glob",
- "gtk",
  "imap",
  "imap-proto",
  "keyring",
