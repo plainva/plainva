@@ -126,6 +126,7 @@ export function memoryVault(files: Record<string, string> = {}, options: MemoryV
       const text = await read(path);
       return text === null ? null : { path, title: title(path), text };
     },
+    noteExists: async (path) => disk.has(path),
     situation: async () => ({ now: "2026-10-09 10:00", weekday: "Friday", calendarDay: "2026-10-09", journalDay: "2026-10-09", active: null, tabs: [], tasks: [], events: [], dailyNote: null }),
     retrieval: null,
     toolDeps: { search: async () => [], readNote: read, taskRows: async () => [], todayKey: () => "2026-10-09", commands: () => [], writes },
