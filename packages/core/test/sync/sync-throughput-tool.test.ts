@@ -32,10 +32,12 @@ describe("sync throughput tool", () => {
 
   it("counts what a first upload sends per new file: WebDAV one PUT, Drive a name lookup and a multipart create", async () => {
     const dav = await once("webdav", "up");
-    // 40 notes in two folders: the first PUT into a folder the server does
-    // not hold yet is answered 409, then come the MKCOLs and the PUT again.
-    expect(dav.net.byKind.upload).toBe(dav.files + 2);
-    expect(dav.net.byKind.mkcol).toBeGreaterThanOrEqual(2);
+    // 40 notes in folders the server does not hold yet: the folder is made
+    // before the first PUT into it (lever A3), never after a 409 — one PUT per
+    // file, one MKCOL per folder level ("Area 0", "Area 0/Topic 0" and
+    // "Area 0/Topic 1"), none for a level made before.
+    expect(dav.net.byKind.upload).toBe(dav.files);
+    expect(dav.net.byKind.mkcol).toBe(3);
     const drive = await once("drive", "up");
     expect(drive.net.byKind["upload-new"]).toBe(drive.files);
     expect(drive.net.byKind.lookup).toBeGreaterThanOrEqual(drive.files);

@@ -1,5 +1,5 @@
 import { syncHttpError, SyncRootMissingError } from "./errorKind.js";
-import { fetchWithTransferTimeout, discardResponse } from "./transferTimeout.js";
+import { fetchWithTransferTimeout, discardResponse, TransferCancelledError } from "./transferTimeout.js";
 import { parseDavListing } from "./xmlListing.js";
 import { ISyncTarget, RemoteStat, SyncOperation, PushResult, PullResult, SyncUploader, RemoteProbe, RemotePresence, RemoteChangedError, type ExpectedRemote } from "./ISyncTarget.js";
 import { ConditionalWrites, foldsToSameName } from "./conditionalWrite.js";
@@ -15,6 +15,13 @@ import type { SyncMetaStore } from "./ISyncTarget.js";
 /** The origin of a WebDAV URL, or the URL itself where it does not parse. */
 function webDavOrigin(url: string): string {
   try { return new URL(url).origin; } catch { return url; }
+}
+
+/** The folder a vault path lies in ("" for the vault folder itself). */
+function parentFolderOf(path: string): string {
+  const parts = path.replace(/\\/g, "/").split("/").filter((p) => p.length > 0);
+  parts.pop();
+  return parts.join("/");
 }
 
 export interface WebDavCredentials {
@@ -327,6 +334,17 @@ export class WebDavSyncTarget implements ISyncTarget {
    * missing parent: create it and retry once.
    */
   private async putCreatingParents(op: SyncOperation, url: string, condition: Record<string, string>): Promise<Response> {
+    // A folder the last full listing did not show is created before the PUT
+    // (sync throughput, lever A3) instead of after the PUT failed into it:
+    // one request less per new folder, and no MKCOL for a level the listing
+    // showed. Only a help: should it fail, or should a listed folder be gone
+    // by now, the PUT below meets the missing parent and goes the old way.
+    const parent = parentFolderOf(op.file_path);
+    if (parent && this.listedFolders && !this.listedFolders.has(parent)) {
+      await this.ensureDir(op.file_path, this.listedFolders).catch((err) => {
+        if (err instanceof TransferCancelledError) throw err;
+      });
+    }
     const res = await this.put(op, url, condition);
     if (res.status !== 409 && res.status !== 404) return res;
     discardResponse(res);
@@ -426,19 +444,28 @@ export class WebDavSyncTarget implements ISyncTarget {
     }
   }
 
-  private async ensureDir(filePath: string) {
+  /**
+   * MKCOL for every folder above `filePath`, the shallowest first; 405 means
+   * the folder is there. With `known`, a level in it is taken as there and
+   * not asked for.
+   */
+  private async ensureDir(filePath: string, known?: ReadonlySet<string>) {
       const normalizedPath = filePath.replace(/\\/g, "/");
       const parts = normalizedPath.split("/").filter(p => p.length > 0);
       parts.pop();
       let currentPath = "";
       for (const part of parts) {
           currentPath += part + "/";
+          const level = currentPath.slice(0, -1);
+          if (known?.has(level)) continue;
           const res = await this.request("MKCOL", this.urlForPath(currentPath), {
               headers: this.headers
           });
           if (!res.ok && res.status !== 405) {
               throw syncHttpError(`WebDAV MKCOL failed: ${res.status} ${res.statusText}`, res);
           }
+          discardResponse(res);
+          this.listedFolders?.add(level);
       }
   }
 
@@ -581,6 +608,11 @@ export class WebDavSyncTarget implements ISyncTarget {
   private metaStore: SyncMetaStore | undefined;
   private refutationLoaded: Promise<void> | undefined;
   private wroteSinceListing = false;
+  /**
+   * The folders the last full listing showed, and those this target created
+   * since (lever A3); null until a full listing has been read.
+   */
+  private listedFolders: Set<string> | null = null;
   /** The vault folder's tag a probe saw in this cycle, for the full listing right after it. */
   private probedTag: string | undefined;
   /** The last accepted listing as the ledger compares it (set by `listVault`). */
@@ -919,6 +951,7 @@ export class WebDavSyncTarget implements ISyncTarget {
       else if (tag !== undefined) ledgerFiles.set(rel, tag);
     }
     this.observed = { files: ledgerFiles, folders: ledgerFolders, mounted: askedMounts || marked ? mounted : undefined };
+    this.listedFolders = new Set(folders);
 
     return { etagMap, folders, mtimeMap };
   }
