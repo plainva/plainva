@@ -1,6 +1,6 @@
 # Backup i historia wersji
 
-Stan na: 2026-11-17
+Stan na: 2026-12-18
 
 Plainva chroni Twoją pracę na dwóch poziomach: **wersje plików** (automatyczne migawki każdego pojedynczego pliku podczas edycji i usuwania) oraz **kopie zapasowe vaultu** (regularne archiwa ZIP całego vaultu, przechowywane poza folderem vaultu). Obie funkcje działają w tle bez żadnej konfiguracji i można je dostosować w ustawieniach, w sekcji **Backup i historia wersji**.
 
@@ -66,6 +66,7 @@ Ustawienia → **Vault** → **Backup i historia wersji**:
 - Wersje plików to zwykłe kopie w `.plainva/backups/` — w razie potrzeby można je otworzyć bez Plainva w dowolnym menedżerze plików.
 - Własna synchronizacja Plainva nigdy nie przesyła `.plainva`. Jeśli synchronizujesz folder vaultu zewnętrznym klientem (np. aplikacją Nextcloud), migawki są przesyłane razem z nim — kosztuje to trochę miejsca, ale nie szkodzi.
 - Konflikty synchronizacji są dodatkowo chronione za pomocą plików `.CONFLICT` (patrz [FAQ](FAQ.md)); historia wersji uzupełnia to o oś czasu każdego pliku.
+- Vault możesz też samodzielnie zabezpieczać w Git; na co uważać, opisuje strona [Kopia zapasowa vaultu w Git](Git_Backup.md).
 
 Na telefonie **Backupy ZIP** to pierwsza grupa strony **Backup i historia wersji**, a pod nią następuje **Historia wersji** z pozycją **Przywróć usunięte pliki** na końcu.
 

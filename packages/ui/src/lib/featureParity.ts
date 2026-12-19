@@ -875,6 +875,26 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-11-20",
   },
   {
+    id: "mail-reply-field-name",
+    title: "The reply field keeps the sender's name (\"Name <addr>\")",
+    area: "pim",
+    kind: "gap",
+    desktop: "partial",
+    desktopReason:
+      "Both shells read the sender's mailboxes by the same rules and reply " +
+      "to the same addresses (senderMailboxes, headerMailboxes, " +
+      "addressList.ts), and a mail " +
+      "sent over SMTP carries every recipient with its name on both. The " +
+      "phone's reply field shows the sender " +
+      "as \"Name <addr>\" and the desktop's the address alone, as each did " +
+      "before; a reply to a Reply-To shows its addresses alone on both " +
+      "(replyFieldText). The mail arrives at the same address either way. Whether the " +
+      "desktop takes the name too is the maintainer's to decide - recorded " +
+      "2026-12-18 as follow-up mail-antwortfeld-name-paritaet.",
+    mobile: "yes",
+    verified: "2026-12-18",
+  },
+  {
     id: "note-copy-as-email",
     title: "Copying a note as formatted text for an email",
     area: "pim",
