@@ -195,6 +195,38 @@ describe("a throttled pull ends in bounded time (review kalender-abruf, round 1,
     expect(waits.length).toBe(PIM_THROTTLE_BUDGET_MS / 5000);
   });
 
+  for (const seconds of [PIM_THROTTLE_MAX_WAIT_MS / 1000 + 1, 20, BUDGET_S]) {
+    it(`a Retry-After of ${seconds} s (above the single cap, within the budget) is handed on at once`, async () => {
+      const sleep = vi.fn(async (_ms: number) => {});
+      for (const make of [(f: FetchFn) => new GooglePimTarget(fakeAuth(), f, { sleep }), (f: FetchFn) => new GraphPimTarget(fakeAuth(), f, { sleep })]) {
+        const fetch = vi.fn<FetchFn>(async () => json({}, 429, { "Retry-After": String(seconds) }));
+        await expect(make(fetch).listCalendars()).rejects.toThrow(/429/);
+        expect(fetch).toHaveBeenCalledTimes(1);
+      }
+      expect(sleep).not.toHaveBeenCalled();
+    });
+  }
+
+  it("each new target starts with the whole budget: a spent one does not carry over to the next cycle", async () => {
+    for (const make of [
+      (f: FetchFn, sleep: (ms: number) => Promise<void>) => new GooglePimTarget(fakeAuth(), f, { sleep }),
+      (f: FetchFn, sleep: (ms: number) => Promise<void>) => new GraphPimTarget(fakeAuth(), f, { sleep }),
+    ]) {
+      const waits: number[] = [];
+      const sleep = async (ms: number) => void waits.push(ms);
+      const always = vi.fn<FetchFn>(async () => json({}, 429, { "Retry-After": "5" }));
+      // This cycle's target spends its budget in full ...
+      const spent = make(always, sleep);
+      while (waits.reduce((a, b) => a + b, 0) < PIM_THROTTLE_BUDGET_MS) await spent.listCalendars().catch(() => {});
+      const before = waits.length;
+      await spent.listCalendars().catch(() => {});
+      expect(waits.length).toBe(before);
+      // ... and the next cycle's target waits again, as the first one did.
+      await make(always, sleep).listCalendars().catch(() => {});
+      expect(waits.slice(before)).toEqual([5000, 5000, 5000]);
+    }
+  });
+
   it("a listing still throttled when the budget is spent fails the pull, as before", async () => {
     const fetch = vi.fn(async () => json({}, 429, { "Retry-After": "1" }));
     await expect(new GooglePimTarget(fakeAuth(), fetch, { budgetMs: 0 }).pullEvents("c", START, END)).rejects.toThrow(/429/);
