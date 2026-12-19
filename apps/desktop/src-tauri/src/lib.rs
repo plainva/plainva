@@ -37,6 +37,7 @@ mod unzip;
 mod vault_walk;
 mod vault_watch;
 mod window_state;
+mod window_retire;
 
 mod secure_store;
 mod session;
@@ -462,6 +463,7 @@ pub fn run() {
         .manage(vault_watch::VaultWatchers::default())
         .manage(vault_walk::VaultWalks::default())
         .manage(tray::TrayState::default())
+        .manage(window_retire::Retiring::default())
         .manage(leave::LeaveState::default())
         .manage(ai_egress::AiEgress::default())
         .manage(mcp::McpState::default())
@@ -519,6 +521,7 @@ pub fn run() {
             window_state::track(window, event);
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 db_tx::release_owner_later(window.app_handle(), window.label().to_string(), "its window was closed");
+                window.state::<window_retire::Retiring>().end(window.label());
             }
             // Only the central window, and only while a tray icon is actually
             // registered — see src/tray.rs. Every other window closes for real.
@@ -529,6 +532,11 @@ pub fn run() {
                     // The central window closes once every window wrote the
                     // drafts it still buffers, or after a moment (src/leave.rs).
                     api.prevent_close();
+                } else if cfg!(target_os = "macos") && window_retire::closes_natively(window.label()) {
+                    // On macOS hidden first, destroyed a moment later
+                    // (src/window_retire.rs, finding 2026-12-19).
+                    api.prevent_close();
+                    window_retire::retire(window.app_handle(), window.label());
                 }
             }
             // The owner window is gone: the programs the assistant started for
@@ -541,6 +549,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             device_clock::device_clock,
+            window_retire::window_retire,
+            window_retire::window_retiring,
             secure_store::keychain_set,
             secure_store::keychain_get,
             secure_store::keychain_delete,

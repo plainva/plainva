@@ -10,6 +10,7 @@ import { vaultNestingConflict, vaultNestingMessage } from "./vaultNesting";
 import { detectMac } from "../components/WindowControls";
 import { loadPart } from "@plainva/ui/partLoad";
 import { bringWindowForward } from "./windowForward";
+import { retireWindow } from "./windowRetire";
 
 /**
  * Opening, focusing and remembering auxiliary windows (multi-window P0).
@@ -428,6 +429,13 @@ export async function openAuxWindow(params: {
     // keep indexing, watching and syncing for a window that is gone.
     releaseHolder(label);
     params.onClosed?.();
+    // On macOS the window is hidden first and destroyed a moment later, not
+    // destroyed here at once (src/services/windowRetire.ts). Its label is used
+    // once per process (`nextLabel`), so no opener can meet it while it waits.
+    if (detectMac()) {
+      event.preventDefault();
+      await retireWindow(label).catch(() => win.destroy().catch(() => {}));
+    }
   });
 
   return record;
