@@ -288,6 +288,8 @@
       "noAnswer": "{{provider}} hat nicht geantwortet. Die Anfrage kann angekommen sein.",
       "imageTooBig": "Meist ist ein Bild zu groß.",
       "sendAgain": "Erneut senden",
+      "sendAgainInConversation": "Im KI-Gespräch kannst Du es erneut senden.",
+      "openConversation": "Öffnen",
       "leaveOutImage": "Bild weglassen",
       "invalidRequest": "Plainva konnte diese Anfrage nicht zusammenstellen. {{sent}} Bitte melde das als Fehler.",
       "openSetup": "Einstellungen öffnen",
@@ -2756,6 +2758,18 @@
       "rows_one": "{{count}} Zeile",
       "rows_other": "{{count}} Zeilen",
       "sources": "Quellen dieser Antwort"
+    },
+    "delivery": {
+      "thread": "Auch in den Kommentar-Faden geschrieben.",
+      "selection": "Als Vorschlag in die Notiz gelegt.",
+      "gone": "Nicht in die Notiz geschrieben: die Notiz oder der Faden ist nicht mehr da. Die Antwort steht nur hier.",
+      "resolved": "Nicht in den Faden geschrieben: er ist inzwischen erledigt. Die Antwort steht nur hier.",
+      "movedOn": "Nicht in den Faden geschrieben: er hat sich seit der Frage geändert. Die Antwort steht nur hier.",
+      "changed": "Nicht vorgeschlagen: die Stelle hat sich inzwischen geändert. Der Text steht nur hier.",
+      "vault": "Nicht geschrieben: inzwischen ist ein anderer Vault offen. Die Antwort steht nur hier.",
+      "unsure": "Nicht in die Notiz geschrieben: Plainva kann nicht sicher sagen, wohin die Antwort gehört. Sie steht nur hier.",
+      "postFailed": "Die Antwort ließ sich nicht in den Faden schreiben. Sie steht nur hier.",
+      "proposeFailed": "Der Vorschlag ließ sich nicht in die Notiz legen. Der Text steht nur hier."
     }
   },
   "settingsSync": {

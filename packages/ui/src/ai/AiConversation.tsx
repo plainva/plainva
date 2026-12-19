@@ -32,6 +32,7 @@ import { startAiSkill } from "./aiStart";
 import { conversationFailureText, departureNames, failureRecipient, failureSender } from "./aiSettingsModel";
 import { aiSetupStep, requestAiSettingsIntent } from "./aiSetup";
 import type { AiDress, AiSession } from "./aiSession";
+import { SEND_AGAIN_FAILURES } from "./sendAgain";
 import { externalFailureText, externalOverviewLines, externalPrompts, externalToolLabel, type ExternalPrompt } from "./externalTools";
 import type { McpPromptReview } from "./mcpSession";
 import { scriptToolLabel } from "./scriptsWorkshop";
@@ -111,7 +112,6 @@ const isRuleHeld = (stop: RunStop): boolean => isKeptOnDevice(stop) || isLocalOn
 const PICTURE_REFUSALS = new Set<ModelFailure["kind"]>(["refused_by_provider", "provider_error"]);
 
 /** Failures after which the same turn may simply go again (B7): nothing else is to be fixed first. */
-const SEND_AGAIN_FAILURES = new Set<ModelFailure["kind"]>(["offline", "unreachable", "stream_broken", "rate_limited", "overloaded", "provider_error"]);
 
 /** How long the field waits after a key before its draft is kept (B7). */
 const COMPOSER_DRAFT_MS = 400;
@@ -403,9 +403,13 @@ export function AiConversation(props: AiConversationProps) {
   // empty, and what the new run writes stands under the new run's card from its first step (review
   // ki-gespraech-p1-nachzug-3, F1).
   const underWay = state?.live && !state.live.stored && state.live.conversationId === active?.id ? (state.live.userTurn ?? null) : null;
-  // The turn of a run under way that reads one note at a time: only its steps are named so (review nachzug-3, P3).
-  const oneAtATime = state?.live?.oneAtATime && state.live.conversationId === active?.id ? (state.live.userTurn ?? null) : null;
-  const items = useMemo(() => (active ? transcriptOf(active, { ...(underWay === null ? {} : { underWay }), ...(oneAtATime === null ? {} : { oneAtATime }) }) : []), [active, underWay, oneAtATime]);
+  // The calls of the run under way as it will start them and as it started them: a step that has not answered is named
+  // as its run names it (review ki-gespraech-p1-nachzug-4, b).
+  const ownLive = state?.live && state.live.conversationId === active?.id ? state.live : null;
+  const named = ownLive?.named;
+  const tools = ownLive?.tools;
+  const started = useMemo(() => (tools ? [...(named ?? []), ...tools] : null), [named, tools]);
+  const items = useMemo(() => (active ? transcriptOf(active, { ...(underWay === null ? {} : { underWay }), ...(started ? { started } : {}) }) : []), [active, underWay, started]);
   // The transcript as cards: each message of the user's, each run's answer (plan KI-Gespräch, package 1).
   // Each card that says the same as at the last drawing stays the object it was, and is not drawn again (H1).
   const freshCards = useMemo(() => turnCards(items), [items]);
@@ -920,6 +924,13 @@ export function AiConversation(props: AiConversationProps) {
         {unfounded.length > 0 && (
           <p className="pv-ai-nocite" role="note" data-testid="ai-unfounded">
             {t("ai.unfounded", { count: unfounded.length, notes: unfounded.join(", ") })}
+          </p>
+        )}
+        {/* Where "Send again" of a thread's or a selection's turn laid its answer, or why it stays here only (plan
+            ki-erneut-senden-in-den-faden): kept with the run, so it reads the same after a reopening. */}
+        {run && (run.delivered || run.undelivered) && (
+          <p className="pv-ai-delivery" role="note" data-testid="ai-delivery" data-delivery={run.delivered ?? run.undelivered}>
+            {run.delivered ? t(`ai.delivery.${run.delivered}`) : run.undelivered === "unchanged" ? t("ai.selection.unchanged") : t(`ai.delivery.${run.undelivered}`)}
           </p>
         )}
         {/* What the run laid down for the user to decide (plan P5): the notes that carry its proposals, and its drafts. */}

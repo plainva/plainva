@@ -31,9 +31,11 @@ describe("the CI workflow", () => {
   it("makes \"Checks\" a gate over every job that used to be part of it, failing unless each one succeeded", () => {
     const gate = Object.entries(jobs).find(([, j]) => j.name === "Checks")!;
     const [gateId, gateJob] = gate;
-    const split = Object.keys(jobs).filter((id) => !["verified", gateId, "webkit", "rust", "core-macos", "rust-macos", "rust-windows"].includes(id));
+    const split = Object.keys(jobs).filter((id) => !["verified", gateId, "webkit", "rust", "core-macos", "rust-macos"].includes(id));
     expect(split.length).toBeGreaterThanOrEqual(5);
     expect(needsOf(gateJob).sort()).toEqual(["verified", ...split].sort());
+    // The Windows tests of the path rules hold `main` through it (maintainer, 2026-12-18).
+    expect(needsOf(gateJob)).toContain("rust-windows");
     // A needed job that failed, was cancelled or skipped must not count as green:
     // the gate runs always() and checks each result itself.
     expect(gateJob.if).toContain("always()");

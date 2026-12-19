@@ -6,6 +6,7 @@ import { aiMentionNames, isAiAuthorId, isAiMentionId } from "../lib/aiMention";
 import { runVisibleCommentOperation } from "../lib/commentActionView";
 import { mentionedMemberIds, parseCommentMentions } from "../lib/commentMentions";
 import { useStableHandler } from "../lib/useStableHandler";
+import { threadRemarkIds } from "./threadRemarks";
 import { toast } from "../services/toastStore";
 import type { SuggestionAuthor } from "../ai/aiSelectionActions";
 import type { AiSession, AiState, ThreadReplyOutcome, ThreadReplyRequest } from "../ai/aiSession";
@@ -104,7 +105,9 @@ export function threadReplyRequest(input: {
   }));
   const anchored = root?.anchor && !isLegacyTableQuote(root.anchor) ? root.anchor.quote : null;
   const quote = (posted.parentCommentId ? anchored : posted.quote)?.trim() || null;
-  return { path: input.path, rootCommentId: rootId, quote, thread, question: withoutAiMention(posted.body, input.label) };
+  // The thread as it stood when the question went, the question among it whether or not the surface held it yet.
+  const remarks = [...new Set([...threadRemarkIds(input.comments, rootId), posted.commentId, rootId])].sort();
+  return { path: input.path, rootCommentId: rootId, quote, thread, question: withoutAiMention(posted.body, input.label), remarks };
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -176,7 +179,7 @@ type Translate = (key: string, vars?: Record<string, unknown>) => string;
  * whose send overview they declined is their own decision and needs no toast.
  */
 export async function runThreadReply(
-  session: Pick<AiSession, "replyInThread">,
+  session: Pick<AiSession, "replyInThread" | "sendAgainOffered" | "showConversation">,
   t: Translate,
   request: ThreadReplyRequest,
 ): Promise<ThreadReplyOutcome> {
@@ -187,7 +190,14 @@ export async function runThreadReply(
   } finally {
     if (current?.path === request.path && current.rootCommentId === request.rootCommentId) setTarget(null);
   }
-  if (outcome.kind === "refused" && outcome.reason !== "cancelled") toast.error(t(`ai.thread.refused.${outcome.reason}`));
+  if (outcome.kind === "refused" && outcome.reason !== "cancelled") {
+    const text = t(`ai.thread.refused.${outcome.reason}`);
+    // Where the conversation offers "Send again" for this turn, the toast says so and opens it (plan
+    // ki-erneut-senden-in-den-faden): "Send again" there answers in this thread.
+    const id = outcome.reason === "failed" ? outcome.conversationId : undefined;
+    if (id && session.sendAgainOffered(id)) toast.error(`${text} ${t("ai.error.sendAgainInConversation")}`, { label: t("ai.error.openConversation"), run: () => session.showConversation(id) });
+    else toast.error(text);
+  }
   return outcome;
 }
 

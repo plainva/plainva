@@ -51,6 +51,12 @@ export interface FormResult {
   /** The least heaps by the median (0: not read under the shell's heap at all); absent in results of before 2026-12-08. */
   app?: number;
   main?: number;
+  /**
+   * Where each side took its libraries from (`librariesOf`, `heapSides.ts`): micromark's version and patch on each
+   * side, and why the dependencies were not compared where the reference's own installation was demanded
+   * (`dependencyFault`). A reader with a fault is missing, never green. Absent in results of before 2026-12-18.
+   */
+  dependencies?: { app: string | null; main: string | null; fault: string | null };
 }
 
 export interface Verdict {
@@ -107,6 +113,8 @@ export function resultsJson(results: readonly FormResult[]): string {
  */
 type Reading = { kind: "excess"; more: number } | { kind: "blind" } | { kind: "mainFails" } | { kind: "noNumber"; why: string };
 function readingOf(result: FormResult): Reading {
+  // A comparison of the dependencies that is none: what the numbers say is not what the check claims to compare.
+  if (result.dependencies?.fault) return { kind: "noNumber", why: `not compared: ${result.dependencies.fault}` };
   const app = numberOf(result.app);
   const main = numberOf(result.main);
   if (app === 0) return { kind: "blind" };

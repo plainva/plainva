@@ -196,13 +196,20 @@ type Translate = (key: string, vars?: Record<string, unknown>) => string;
 
 /** Runs a suggest action and says what came of it: proposed, nothing to change, or why not. */
 export async function runSuggestAction(
-  session: Pick<AiSession, "proposeForSelection">,
+  session: Pick<AiSession, "proposeForSelection" | "sendAgainOffered" | "showConversation">,
   t: Translate,
   request: SelectionRequest,
 ): Promise<SelectionOutcome> {
   const outcome = await session.proposeForSelection(request);
   if (outcome.kind === "proposed") toast.success(t("ai.selection.proposed", { count: outcome.changes }));
   else if (outcome.kind === "unchanged") toast.info(t("ai.selection.unchanged"));
-  else if (outcome.reason !== "cancelled") toast.error(t(`ai.selection.refused.${outcome.reason}`));
+  else if (outcome.reason !== "cancelled") {
+    const text = t(`ai.selection.refused.${outcome.reason}`);
+    // Where the conversation offers "Send again" for this turn, the toast says so and opens it (plan
+    // ki-erneut-senden-in-den-faden): "Send again" there lays the suggestion where this one would have gone.
+    const id = outcome.reason === "failed" ? outcome.conversationId : undefined;
+    if (id && session.sendAgainOffered(id)) toast.error(`${text} ${t("ai.error.sendAgainInConversation")}`, { label: t("ai.error.openConversation"), run: () => session.showConversation(id) });
+    else toast.error(text);
+  }
   return outcome;
 }
