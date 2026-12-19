@@ -7,6 +7,7 @@ import { isVirtualPath } from "../components/graph/virtualPaths";
 import { getWindowBus } from "../services/windowBus";
 import { registerMainTabTarget, waitForTabDocument, type CapturedTabDocument, type TabTransfer, type TransferStatus } from "../services/tabTransfer";
 import { loadPart } from "@plainva/ui/partLoad";
+import { bringWindowForward } from "../services/windowForward";
 
 function carriesDocument(path: string): boolean {
   return !isVirtualPath(path) && ["editor", "text"].includes(resolveOpenAction(path));
@@ -29,7 +30,7 @@ export function useTabTransferTarget(vaultPath: string | null, adapter: IVaultAd
       } else await new Promise(resolve => setTimeout(resolve, 100));
       if (!alive) throw new Error("The target vault closed");
       const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));
-      await getCurrentWindow().setFocus().catch(() => {});
+      await bringWindowForward(getCurrentWindow()).catch(() => {});
     });
     return () => { alive = false; off(); };
   }, [vaultPath, adapter, ready, owner, adoptTab]);
