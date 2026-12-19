@@ -1,6 +1,6 @@
 # Copias de seguridad y versionado
 
-Última actualización: 2026-11-17
+Última actualización: 2026-12-18
 
 Plainva protege tu trabajo en dos niveles: **versiones de archivo** (snapshots automáticos de cada archivo individual al editar y eliminar) y **copias de seguridad del vault** (archivos ZIP periódicos de todo el vault, guardados fuera de la carpeta del vault). Ambos funcionan en segundo plano sin ninguna configuración y se pueden ajustar en la configuración bajo **Copias de seguridad y versionado**.
 
@@ -66,6 +66,7 @@ Configuración → **Vault** → **Copias de seguridad y versionado**:
 - Las versiones de archivo son copias normales bajo `.plainva/backups/` — si hace falta, puedes abrirlas sin Plainva en cualquier gestor de archivos.
 - La propia sincronización de Plainva nunca transfiere `.plainva`. Si sincronizas la carpeta del vault con un cliente de terceros (p. ej. la app de Nextcloud), los snapshots viajan también — eso cuesta algo de espacio, pero no hace daño.
 - Los conflictos de sincronización están protegidos adicionalmente mediante archivos `.CONFLICT` (ver [FAQ](FAQ.md)); el historial de versiones complementa eso con la línea temporal de cada archivo.
+- También puedes hacer tú mismo una copia de seguridad del vault con Git; lo que hay que tener en cuenta está en [Copia de seguridad del vault con Git](Git_Backup.md).
 
 En el teléfono, **Copias ZIP** es el primer grupo de la página **Copias de seguridad y versionado**; debajo sigue el **Historial de versiones**, con **Restaurar archivos eliminados** al final.
 

@@ -1,6 +1,6 @@
 # Plainva-gebruikershandleiding
 
-Laatst bijgewerkt: 2026-11-16
+Laatst bijgewerkt: 2026-12-18
 
 Deze vertaling is automatisch gegenereerd — correcties zijn welkom.
 
@@ -19,6 +19,7 @@ Plainva is een Markdown-vault-editor: je notities zijn gewone Markdown-bestanden
 | [Bestandsformaat-referentie](File_Format_Reference.md) | Het exacte bestandsformaat van elk vault-bestand op schijf — voor tools, scripts of een KI die notities en `.base`-bestanden rechtstreeks bewerkt |
 | [Automatisering & scripts](Automation_and_Scripts.md) | Plainva uitbreiden zonder plugins: hoe scripts, CLI-tools en KI-agents een vault veilig lezen en schrijven |
 | [Back-ups & versiegeschiedenis](Backups_and_Versioning.md) | Automatische bestandsversies, herstellen (ook van verwijderde bestanden) en dagelijkse ZIP-back-ups van de vault |
+| [Een vault met Git back-uppen](Git_Backup.md) | De vault op de computer ook met Git back-uppen: stappen, `.gitignore` en waar je op moet letten |
 | [De mobiele app](Mobile_App.md) | Plainva op Android en iOS: opbouw, bewerken, databases, synchronisatie en het vangnet |
 | [Sync instellen](Sync_Setup.md) | Stap voor stap per provider: WebDAV/Nextcloud, Google Drive, OneDrive, Dropbox, S3 |
 | [Beveiliging en delen](Security_and_Sharing.md) | Persoonlijke versleutelde workspace, herstel, migratie en vergrendeling |

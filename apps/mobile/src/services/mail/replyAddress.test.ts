@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildReplyNoteContent, replyAddress, replyAllRecipients, replyRecipient } from "@plainva/ui/mail";
+import { buildReplyNoteContent, replyAddress, replyAllRecipients, replyRecipient, senderMailboxes } from "@plainva/ui/mail";
+
+/** A message stored before it carried its mailboxes: the shown text alone, read the safe way. */
+const sender = (from: string) => senderMailboxes({ from });
 
 /**
  * A reply goes only to an address a server takes. Both shells show an address header the parser cannot read as
@@ -24,16 +27,16 @@ const CASES: ReadonlyArray<readonly [string, string]> = [
 describe("the address a reply goes to", () => {
   for (const [entry, address] of CASES) {
     it(JSON.stringify(entry), () => {
-      expect(replyAddress(entry)).toBe(address);
+      expect(replyAddress(sender(entry))).toBe(address);
     });
   }
 
   it("the phone's reply field keeps the sender's name as main did, only where its address is readable", () => {
-    expect(replyRecipient("Ben Beispiel <ben@example.org>")).toBe("Ben Beispiel <ben@example.org>");
-    expect(replyRecipient("  ben@example.org ")).toBe("ben@example.org");
-    expect(replyRecipient("Team: ben@example.org")).toBe("ben@example.org");
-    expect(replyRecipient("B\u0001en <ben@example.org>")).toBe("ben@example.org");
-    for (const entry of ["undisclosed-recipients:;", "Kein Empfänger", "Dana <d\u0001@example.org>", ""]) expect(replyRecipient(entry)).toBe("");
+    expect(replyRecipient(sender("Ben Beispiel <ben@example.org>"))).toBe("Ben Beispiel <ben@example.org>");
+    expect(replyRecipient(sender("  ben@example.org "))).toBe("ben@example.org");
+    expect(replyRecipient(sender("Team: ben@example.org"))).toBe("ben@example.org");
+    expect(replyRecipient(sender("B\u0001en <ben@example.org>"))).toBe("ben@example.org");
+    for (const entry of ["undisclosed-recipients:;", "Kein Empfänger", "Dana <d\u0001@example.org>", ""]) expect(replyRecipient(sender(entry))).toBe("");
   });
 
   it("reply all leaves out every entry without a readable address", () => {

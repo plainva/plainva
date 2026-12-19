@@ -1,6 +1,6 @@
 # Back-ups & versiegeschiedenis
 
-Laatst bijgewerkt: 2026-11-17
+Laatst bijgewerkt: 2026-12-18
 
 Plainva beschermt je werk op twee niveaus: **bestandsversies** (automatische snapshots van elk afzonderlijk bestand terwijl je bewerkt en verwijdert) en **vault-back-ups** (regelmatige ZIP-archieven van de hele vault, opgeslagen buiten de vault-map). Beide draaien op de achtergrond zonder enige instelling en zijn af te stemmen in de instellingen onder **Backup & versiegeschiedenis**.
 
@@ -66,6 +66,7 @@ Instellingen → **Vault** → **Backup & versiegeschiedenis**:
 - Bestandsversies zijn gewone kopieën onder `.plainva/backups/` — in geval van nood kun je ze ook zonder Plainva openen in elke bestandsbeheerder.
 - Plainva's eigen sync draagt `.plainva` nooit over. Synchroniseer je de vault-map met een externe client (bijv. de Nextcloud-app), dan gaan de snapshots wel mee — dat kost wat opslagruimte, maar is verder onschadelijk.
 - Sync-conflicten zijn bovendien beschermd via `.CONFLICT`-bestanden (zie de [FAQ](FAQ.md)); de versiegeschiedenis vult dit aan met de tijdlijn van elk bestand.
+- Je kunt een vault ook zelf met Git back-uppen; waar je op moet letten staat onder [Een vault met Git back-uppen](Git_Backup.md).
 
 Op de telefoon staat **ZIP-backups** als eerste groep op de pagina **Backup & versiegeschiedenis**; daaronder volgt de **Versiegeschiedenis** met **Verwijderde bestanden herstellen** aan het einde.
 

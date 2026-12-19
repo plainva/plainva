@@ -1,5 +1,6 @@
 import { htmlToPlainText } from "@plainva/core";
-import type { MailAttachmentInfo } from "../types";
+import type { MailAddress, MailAttachmentInfo } from "../types";
+import { parseAddressList } from "../addressList";
 import { decoderOrUtf8 } from "./charsets";
 
 /**
@@ -32,6 +33,8 @@ export interface ParsedPart {
 
 export interface ParsedMessage {
   headers: Map<string, string>;
+  /** The header fields the message holds more than once (`repeatedHeaders`); `headers` keeps the first of each. */
+  repeated: ReadonlySet<string>;
   text: string | null;
   html: string | null;
   attachments: MailAttachmentInfo[];
@@ -108,6 +111,34 @@ export function splitHeaders(raw: string): { head: string; body: string } {
   const m = /\r?\n\r?\n/.exec(raw);
   if (!m) return { head: raw, body: "" };
   return { head: raw.slice(0, m.index), body: raw.slice(m.index + m[0].length) };
+}
+
+/**
+ * The names (lower case) of the fields a header block holds more than once. The two readers of a header do not agree
+ * which of two lines counts: `parseHeaders` keeps the first, the desktop's mail-parser shows the last. Pure.
+ */
+export function repeatedHeaders(head: string): Set<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const line of head.replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/)) {
+    const i = line.indexOf(":");
+    if (i <= 0) continue;
+    const key = line.slice(0, i).trim().toLowerCase();
+    if (seen.has(key)) repeated.add(key);
+    seen.add(key);
+  }
+  return repeated;
+}
+
+/**
+ * The mailboxes of one address field of a header (`headerMailboxes`), the same rule in both shells: undefined where
+ * the header has no such field, and NONE where it has it more than once (RFC 5322 allows one `From`, `To`,
+ * `Reply-To`): which line a reply would go to would then depend on the reader, and the shells show different ones.
+ * A reply to such a mail has no recipient there, visibly. Pure.
+ */
+export function fieldMailboxes(headers: ReadonlyMap<string, string>, repeated: ReadonlySet<string>, field: string): MailAddress[] | undefined {
+  if (repeated.has(field)) return [];
+  return headers.has(field) ? headerMailboxes(headers.get(field)) : undefined;
 }
 
 /** Header map with unfolded values; later duplicates are kept as the first. */
@@ -619,7 +650,7 @@ export function parseMessage(raw: Uint8Array | string): ParsedMessage {
     .filter((p) => p.bytes !== null)
     .map((p) => ({ index: p.index, name: p.name ?? "attachment", mime: p.mime, size: p.bytes?.length ?? 0 }));
 
-  return { headers, text, html, attachments, parts };
+  return { headers, repeated: repeatedHeaders(decodeHeaderBlock(wireBytes(head))), text, html, attachments, parts };
 }
 
 /** A part as it is read: its header, and its body in `wireOf` form. */
@@ -808,6 +839,24 @@ export function previewFromBodyPrefix(raw: Uint8Array | string, max = 160, messa
   // No letters or digits at all means we hit plumbing, not prose.
   if (!/[\p{L}\p{N}]/u.test(flat)) return "";
   return flat.length > max ? flat.slice(0, max).trimEnd() + "…" : flat;
+}
+
+/**
+ * An address header as sent → its mailboxes, each name apart from its address. The field is read into mailboxes
+ * BEFORE any encoded word is decoded (`parseAddressList`), and only the names are decoded after: so a quoted name,
+ * an encoded word or a comment that holds a comma or an address never becomes a mailbox of its own. A mailbox
+ * without an address is left out. The one reader of both shells' IMAP (the desktop hands its header lines on as
+ * `headLines`). Pure.
+ */
+export function headerMailboxes(value: string | undefined): MailAddress[] {
+  if (!value) return [];
+  const out: MailAddress[] = [];
+  for (const mailbox of parseAddressList(value)) {
+    if (mailbox.address === "") continue;
+    const name = mailbox.name === undefined ? "" : decodeWords(mailbox.name).trim();
+    out.push(name && name !== mailbox.address ? { name, address: mailbox.address } : { address: mailbox.address });
+  }
+  return out;
 }
 
 /** Address list header → the display form the app shows ("A <a@x>, B <b@y>"). */
