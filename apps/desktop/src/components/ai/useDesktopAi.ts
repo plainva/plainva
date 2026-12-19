@@ -131,7 +131,7 @@ export function useDesktopAi(input: DesktopAiInput) {
   });
   // Appointments come from the PIM cache of the open vault, when it has one;
   // an AI suggestion round goes through its comment service (plan P1.5).
-  const { pimRuntime, commentOperations, dbAdapter, indexer, triggerFileTreeUpdate, listAllWorkspaceComments, listWorkspaceMembers, backupAdapter } = useVault();
+  const { pimRuntime, commentOperations, dbAdapter, indexer, triggerFileTreeUpdate, listAllWorkspaceComments, listWorkspaceComments, listWorkspaceMembers, backupAdapter } = useVault();
   const comments = useRef(commentOperations);
   // The vault's snapshot store, asked when a skill is rewritten (plan P6): read at that moment, like the comment service.
   const backup = useRef(backupAdapter);
@@ -167,11 +167,13 @@ export function useDesktopAi(input: DesktopAiInput) {
   // journal's entry. Read through a ref like everything else the host uses.
   const journalFiles = useJournalFiles();
   const allComments = useRef(listAllWorkspaceComments);
+  const noteComments = useRef(listWorkspaceComments);
   const authors = useRef(listWorkspaceMembers);
   // The ways that need the vault's adapter and index; opening the composer or the calendar needs neither (see below).
   const writeHost = useRef<Pick<DesktopWriteHost, "rename" | "move" | "discard" | "createTask" | "taskList" | "addJournal"> | null>(null);
   useLayoutEffect(() => {
     allComments.current = listAllWorkspaceComments;
+    noteComments.current = listWorkspaceComments;
     authors.current = listWorkspaceMembers;
     const { vaultAdapter: adapter, vaultPath: root, queryService: query, renameTabPrefix } = input;
     if (!adapter || !root) {
@@ -370,6 +372,7 @@ export function useDesktopAi(input: DesktopAiInput) {
         },
       },
       listComments: () => allComments.current(),
+      commentsOf: (path) => noteComments.current(path),
       authorNames: async () => new Map((await authors.current()).map((member) => [member.memberId, member.displayName])),
     });
     hostRef.current = host;

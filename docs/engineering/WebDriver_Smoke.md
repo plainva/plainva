@@ -31,7 +31,33 @@ One session, the cases in order, `apps/desktop/wdio/smoke.e2e.ts`:
    WebView's own setting (issue #135).
 4. **S4a** — the global quick capture is switched on and a shortcut recorded
    (issue #123). **S4b** (macOS) — the recorded shortcut, pressed with the
-   Finder in front, opens the capture window.
+   Finder in front, opens the capture window three times in a row, each time
+   visible and empty; a real click on its x (the driver standing on the main
+   window) closes it for real. **S4c** (macOS) — the same with a tray icon
+   registered (#210); S4b is its control. Both write a step log with the app's
+   process id to the job log; on a failure the macOS job also keeps the app's
+   standard error (`app-stderr.log`), crash reports and what launchd and
+   RunningBoard said about the process's end. **S4d** (macOS) — with a tray
+   icon, the main window closed into it, text typed in the capture window and
+   Plainva hidden as a whole (Cmd+H): the next press brings the application
+   and the same window back with the text, never an empty one, and the main
+   window stays in the tray. Before #210 the press did nothing there: tao's
+   `set_focus` acts only on a visible window (tao 0.37.1,
+   `platform_impl/macos/window.rs:675-683`), and no window of a hidden
+   application is visible.
+
+   Once, in the first macOS run of S4c (run `50375145523`, 18.12.2026), the
+   app's process ended without a trace when the capture window closed the
+   second time; the driver stood on that window and clicked its x. It did not
+   come back: not in 36 rounds of S4b and S4c with a real click (six runs:
+   `50385943953`, `50390585505`, `50398007554`, `50398019684`, `50398032021`,
+   `50415232591`; plus S4d once in the last), 5 rounds of the driver closing
+   its own window with a pause (S9, `50390585505`) and 30 without one (S9b,
+   ten in each of the three runs at `a070edfe0`), one process id per run
+   throughout. S9 and S9b stay in the spec behind the
+   `driver_close_probe` input of a manual dispatch (`paused`, `immediate`; off
+   in every other run). Should it happen again, the artefacts above say how
+   the process ended.
 5. **S5** (Linux, macOS) — the note moves into a second window, which shows it
    and writes to the file (#86).
 
@@ -178,7 +204,9 @@ new dependency, decided separately.
 | S2 note typed, marker in the file | yes | yes | yes (real Return and typing) | the write path down to the disk |
 | S3 spell checking | attribute | attribute | attribute + `defaults read … WebContinuousSpellCheckingEnabled` = 1 | #135 at its cause, not at the attribute |
 | S4a quick capture on, shortcut recorded | driver input | driver input | real click, real keys | #123 with real focus behaviour; the system accepts the key |
-| S4b shortcut from the Finder opens the capture window | — | — | yes | the system-wide key reaches the app |
+| S4b shortcut from the Finder opens the capture window, three times | — | — | yes | the system-wide key reaches the app; a really closed window comes back |
+| S4c the shortcut again and again with a tray icon | — | — | yes | #210: only the central window hides on close; a reopened capture window is shown and empty |
+| S4d shortcut after Cmd+H, text in the capture window, main window in the tray | — | — | yes | #210 review: a hidden app comes back with the same window and its text; the main window stays hidden |
 | S5 note in a second window writes to the file | yes | — (see below) | yes (real typing) | #86, the second window's write path |
 
 S5 does not run on Windows, and not because of the app: the Windows smoke
