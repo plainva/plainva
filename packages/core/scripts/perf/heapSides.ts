@@ -4,8 +4,9 @@
  * budget's check calls "no more than main", and the diagnosis beside it.
  *
  * `main`'s core is a checkout of `main`'s `packages/core/src` (the workflow
- * extracts it beside the branch, `PLAINVA_MAIN_CORE`). Both bundles take the
- * libraries from the branch's installation; the sides differ in the core.
+ * extracts it beside the branch, `PLAINVA_MAIN_CORE`). With `PLAINVA_MAIN_OWN_DEPS=1` its side takes the libraries
+ * from the reference's own installation (`modulesOf`), and the bundles say where each side's libraries came from
+ * (`dependencyFault`); without, both take the branch's and the sides differ in the core.
  *
  * The least heap is searched on a ladder of 8 MB around the edge: doubling up
  * from 16 MB to the first heap a run passes under, then halving the step down
@@ -13,7 +14,7 @@
  * read in turns, each as often as the other, and compared by their median.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -30,6 +31,20 @@ export interface Sides {
   env?: Partial<Record<Side, Record<string, string>>>;
   /** The `packages/core/src` of `main` the side `main` is bundled from. */
   mainCore?: string;
+  /** The libraries the side `main` (and the probe `self`) is bundled with (`modulesOf`). */
+  mainModules?: string[];
+  /** Whether those are the reference's own installation: then a change of the lockfile or the patches is compared. */
+  ownDependencies?: boolean;
+  /** Where each side's bundle took its libraries from, as esbuild resolved them (`librariesOf`). */
+  libraries?: Record<Side, Libraries>;
+}
+
+/** The libraries a bundle took, as esbuild resolved them: each package's folder, and micromark's version and patch. */
+export interface Libraries {
+  /** The folder of every package the bundle took a file from, resolved (pnpm's store folder, not the link). */
+  roots: string[];
+  /** micromark as the bundle took it: `micromark@<version>`, with pnpm's patch hash where a patch was applied. */
+  micromark: string | null;
 }
 
 /**
@@ -44,7 +59,18 @@ export interface Sides {
  * times, 68 once; the app 72 six times, 70 twice). The same engine: the flags
  * change how it collects, not what it reads.
  */
-export const SEEDS = [1, 2, 3, 4, 5];
+export const SEEDS = seedsOf(process.env.HEAP_SEEDS);
+
+/**
+ * The seeds `1..n`: five, or `HEAP_SEEDS` (by hand, `check_seeds`), a diagnosis of the spread — its first five are the
+ * five of every check, so one run shows the median of five beside the median of all. Anything but a whole number from
+ * 1 to 15 stops the check, named.
+ */
+export function seedsOf(given: string | undefined): number[] {
+  const n = given === undefined || given === "" ? 5 : Number(given);
+  if (!Number.isInteger(n) || n < 1 || n > 15) throw new Error(`HEAP_SEEDS: ${given} is not a number of seeds from 1 to 15`);
+  return Array.from({ length: n }, (_, i) => i + 1);
+}
 /**
  * And with a young generation of a fixed size: V8 sizes it by the heap's
  * limit, so that a reader passed under 72 MB, failed under 112 and 128 MB and
@@ -111,27 +137,102 @@ function esbuild(): { buildSync: (options: Record<string, unknown>) => unknown }
   return createRequire(fromCore.resolve("tsx/package.json"))("esbuild");
 }
 
-/** The two bundles of `heapChild.ts`: the branch's core and `main`'s (`mainCore`, a `packages/core/src` of `main`). */
-function bundleCore(core: string, outfile: string): void {
-  esbuild().buildSync({
-    entryPoints: [path.join(HERE, "heapChild.ts")],
+/** This state's libraries: the core's installation, and the UI's beside it. */
+const THIS_STATE_MODULES = [path.join(CORE, "node_modules"), path.resolve(CORE, "../ui/node_modules")];
+
+/**
+ * The libraries `main`'s side is bundled with. With `own` (`PLAINVA_MAIN_OWN_DEPS=1`, the performance workflow) the
+ * reference's own installation beside its core — `packages/core/node_modules` of the checkout `mainCore` lies in, its
+ * lockfile and patches installed —, so that a change of the dependencies is compared like a change of the core; it
+ * must be there. Without, this state's, as until 2026-12-15: a comparison that sees the core's part only.
+ */
+export function modulesOf(mainCore: string, own: boolean): string[] {
+  if (!own) return THIS_STATE_MODULES;
+  const modules = path.resolve(mainCore, "../node_modules");
+  if (!existsSync(modules)) throw new Error(`PLAINVA_MAIN_OWN_DEPS: no ${modules}: the reference has no installation of its own (pnpm install --frozen-lockfile --filter @plainva/core... in its checkout)`);
+  const ui = path.resolve(mainCore, "../../ui/node_modules");
+  return existsSync(ui) ? [modules, ui] : [modules];
+}
+
+/**
+ * A bundle of `heapChild.ts` with `core` and `modules`. The app's from where the child lies, beside this state's
+ * installation; `main`'s from a copy of it in `dir`, where no installation lies above it, so that its own imports
+ * (`unified`, the remark plugins) come from `modules` too, as the core's imports come from the installation beside
+ * that core.
+ */
+function bundleCore(core: string, outfile: string, modules: string[], dir?: string): Libraries {
+  let entry = path.join(HERE, "heapChild.ts");
+  if (dir) {
+    mkdirSync(path.join(dir, "entry"), { recursive: true });
+    cpSync(entry, path.join(dir, "entry", "heapChild.ts"));
+    entry = path.join(dir, "entry", "heapChild.ts");
+  }
+  const built = esbuild().buildSync({
+    metafile: true,
+    entryPoints: [entry],
     bundle: true,
     platform: "node",
     format: "esm",
     outfile,
     alias: { CORE: core },
-    nodePaths: [path.join(CORE, "node_modules"), path.resolve(CORE, "../ui/node_modules")],
+    nodePaths: modules,
     logLevel: "warning",
     banner: { js: 'import { createRequire as __heapSidesRequire } from "module"; const require = __heapSidesRequire(import.meta.url);' },
-  });
+  }) as { metafile: { inputs: Record<string, unknown> } };
+  return librariesOf(Object.keys(built.metafile.inputs).map((input) => path.resolve(input)));
 }
 
-export function bundleSides(mainCore: string): Sides {
+/**
+ * The packages among a bundle's input files (esbuild's metafile, paths resolved as it resolved them: through pnpm's
+ * links to the store folder): each package's folder, and micromark's version with the patch pnpm applied, from its
+ * folder's name in the store (`micromark@4.0.3_patch_hash=…`).
+ */
+export function librariesOf(files: readonly string[]): Libraries {
+  const roots = new Set<string>();
+  for (const file of files) {
+    const parts = file.split(/[\\/]/);
+    const at = parts.lastIndexOf("node_modules");
+    if (at < 0 || at + 1 >= parts.length) continue;
+    roots.add(parts.slice(0, at + (parts[at + 1].startsWith("@") ? 3 : 2)).join(path.sep));
+  }
+  const micromark = [...roots].find((root) => path.basename(root) === "micromark" && !path.dirname(root).endsWith(`${path.sep}@micromark`));
+  let mark: string | null = null;
+  if (micromark) {
+    const manifest = path.join(micromark, "package.json");
+    const version = existsSync(manifest) ? ((JSON.parse(readFileSync(manifest, "utf8")) as { version?: string }).version ?? "?") : "?";
+    const patch = /patch_hash=([0-9a-z]+)/.exec(micromark)?.[1];
+    mark = `micromark@${version}${patch ? ` patch ${patch.slice(0, 12)}` : ""}`;
+  }
+  return { roots: [...roots].sort(), micromark: mark };
+}
+
+/**
+ * Why the comparison of the dependencies is none, where the reference's own installation is demanded
+ * (`PLAINVA_MAIN_OWN_DEPS=1`): `main`'s side was not bundled with it, took no library at all, or took a library from
+ * where the app's side took it — then a change of the lockfile or the patches would be compared with itself (review
+ * of the memory gate's fourth part, round one, H2/H3: with its log still saying "with its own dependencies"). Null
+ * where it is a comparison, or where none was demanded. A comparison that is none is missing in the verdict, never
+ * green.
+ */
+export function dependencyFault(sides: Sides, demanded = process.env.PLAINVA_MAIN_OWN_DEPS === "1"): string | null {
+  if (!demanded) return null;
+  if (!sides.ownDependencies) return "the reference's own installation was demanded, main's side was bundled without it";
+  const libraries = sides.libraries;
+  if (!libraries || libraries.main.roots.length === 0) return "main's side took no library: where its libraries came from is not known";
+  if (libraries.app.roots.length === 0) return "the app's side took no library: where its libraries came from is not known";
+  const app = new Set(libraries.app.roots);
+  const shared = libraries.main.roots.filter((root) => app.has(root));
+  if (shared.length) return `main's side took ${shared.length} libraries from where the app's side took them (${shared.slice(0, 3).map((root) => path.basename(root)).join(", ")}${shared.length > 3 ? ", …" : ""}): the dependencies compared with themselves`;
+  return null;
+}
+
+export function bundleSides(mainCore: string, own = process.env.PLAINVA_MAIN_OWN_DEPS === "1"): Sides {
   const dir = mkdtempSync(path.join(tmpdir(), "heap-sides-"));
   const bundles = { app: path.join(dir, "app.mjs"), main: path.join(dir, "main.mjs") };
-  bundleCore(path.join(CORE, "src"), bundles.app);
-  bundleCore(mainCore, bundles.main);
-  return { bundles, dir, mainCore };
+  const mainModules = modulesOf(mainCore, own);
+  const app = bundleCore(path.join(CORE, "src"), bundles.app, THIS_STATE_MODULES);
+  const main = bundleCore(mainCore, bundles.main, mainModules, dir);
+  return { bundles, dir, mainCore, mainModules, ownDependencies: own, libraries: { app, main } };
 }
 
 /**
@@ -145,7 +246,7 @@ function bundleSelf(sides: Sides): string {
   const copy = path.join(sides.dir, "main-copy", "src");
   cpSync(sides.mainCore!, copy, { recursive: true });
   const outfile = path.join(sides.dir, "self.mjs");
-  bundleCore(copy, outfile);
+  bundleCore(copy, outfile, sides.mainModules ?? THIS_STATE_MODULES, path.join(sides.dir, "main-copy"));
   return outfile;
 }
 
@@ -304,6 +405,16 @@ export function growsWithNote(atNote: Pick<Comparison, "more">, atHalf: Pick<Com
 }
 
 /**
+ * Where `compareSides` searches a side's least heap from, once `main`'s under the first seed is found (`first`): the
+ * plant, which holds `PLANT_MB` beside `main`'s reading, from `first` and that — where it should lie —, every other
+ * side from `first`. From `first` the plant walked up a step at a time, each a run at the edge of its heap; the same
+ * answer in fewer runs (`leastNear`). Until 2026-12-15 it started at `first` too.
+ */
+export function searchedFrom(side: Side | "plant", first: number): number {
+  return side === "plant" ? first + PLANT_MB() : first;
+}
+
+/**
  * Each side's least heap under each of `SEEDS`, on a ladder of `step` MB, and
  * whether the app needs no more than `main` and `allowance` MB, by the median.
  * `main`'s least heap under the first seed is searched from the bottom, every
@@ -320,7 +431,7 @@ export function compareSides(sides: Sides, file: string, shell: string, reader: 
   for (const seed of seeds) {
     for (const side of (plantSides ? ["main", "app", "plant"] : ["main", "app"]) as Array<Side | "plant">) {
       const passes = (heap: number) => (side === "plant" ? runSide(plantSides!, "app", file, heap, shell, reader, 300_000, seed) : runSide(sides, side, file, heap, shell, reader, 300_000, seed)).ok;
-      const least = first > 0 ? leastNear(passes, most, first, step) : leastOnLadder(passes, most, step);
+      const least = first > 0 ? leastNear(passes, most, searchedFrom(side, first), step) : leastOnLadder(passes, most, step);
       if (first === 0 && side === "main") first = least;
       (side === "app" ? app : side === "plant" ? planted : main).push(least);
     }
