@@ -658,7 +658,8 @@ function packageReader(options: PackageReaderOptions, host: ContextBuildHost, on
  * again, with its text as it is now; `links` — every link in the texts, read from every note they belong to; `gist`,
  * `found`, `area` — the questions of `contextMayGoAgain`; `none` — no word of a note (the clock, appointments, whose
  * places are withheld whoever reads them); `kept` — what the package keeps for itself and never sends. A list or a
- * place it is filled at that this table does not name fails `context-again-parts.test.ts`: say what "Send again" asks of it first.
+ * place it is filled at that this table does not name fails `contextAgain.test.ts` (next to this file): say what
+ * "Send again" asks of it first.
  */
 export const CONTEXT_PART_CHECKS: Readonly<Record<string, { pushes: number; checks: readonly ("sources" | "links" | "gist" | "found" | "area" | "none" | "kept")[] }>> = {
   /** The header and the fenced parts below: what they carry is named by the lists that fill them. */
