@@ -15,7 +15,9 @@ import { initializeSchema } from "../src/db/Schema.ts";
  * a Nextcloud or a fail2ban locks the whole household's address after five.
  * Real worker, real cache (node:sqlite), real CalDAV target against a server
  * that answers every request with 401; the desktop's two-minute timer, a set
- * clock, 24 hours.
+ * clock, 24 hours. With `automatic`, the phone's two triggers nobody asked
+ * for come on top: a screen opened every two minutes (30 an hour, the
+ * foreground throttle's most) and a change in the device's store every six.
  */
 
 const { DatabaseSync } = (await import("node:sqlite")) as any;
@@ -44,7 +46,7 @@ const MIN = 60_000;
 const INTERVAL = 2 * MIN;
 const DAY = 24 * 60 * MIN;
 
-async function storm(kind: "caldav401" | "oauthInvalidGrant", restarts = 0) {
+async function storm(kind: "caldav401" | "oauthInvalidGrant", restarts = 0, automatic = false) {
   const db = new NodeSqliteAdapter(new DatabaseSync(":memory:"));
   await initializeSchema(db);
   const cache = new PimCacheRepository(db);
@@ -65,7 +67,7 @@ async function storm(kind: "caldav401" | "oauthInvalidGrant", restarts = 0) {
     requests++;
     throw new Error("google token refresh failed: 400 invalid_grant Token has been expired or revoked.");
   };
-  type Cycling = { runCycle(cause: string): Promise<void> };
+  type Cycling = { runCycle(cause: string): Promise<void>; triggerImmediate(opts?: { automatic?: boolean }): Promise<void> };
   const make = () => new PimWorker({ cache, buildTarget, now: () => clock, intervalMs: INTERVAL }) as unknown as Cycling;
   let worker = make();
   await worker.runCycle("start");
@@ -80,14 +82,23 @@ async function storm(kind: "caldav401" | "oauthInvalidGrant", restarts = 0) {
       continue;
     }
     await worker.runCycle("timer");
+    if (!automatic) continue;
+    clock += 1;
+    await worker.triggerImmediate({ automatic: true });
+    if (Math.round((clock - t0) / INTERVAL) % 3 === 0) await worker.triggerImmediate({ automatic: true });
   }
   const afterFirst = requestsAtAttempt[1] ?? requests;
   return { attemptsAt, attemptsAfterFirst: attemptsAt.length - 1, requestsAfterFirst: requests - afterFirst, firstAttemptRequests: afterFirst };
 }
 
 describe("a refused sign-in is not knocked on (review H1)", () => {
-  it.each([0, 4])("CalDAV with a wrong password, %i restarts a day: at most three attempts of one request each after the first refusal", async (restarts) => {
-    const result = await storm("caldav401", restarts);
+  it.each([
+    [0, false],
+    [4, false],
+    [0, true],
+    [4, true],
+  ])("CalDAV with a wrong password, %i restarts a day, automatic triggers %s: at most three attempts of one request each after the first refusal", async (restarts, automatic) => {
+    const result = await storm("caldav401", restarts, automatic);
     expect(result.attemptsAfterFirst).toBeLessThanOrEqual(3);
     expect(result.requestsAfterFirst).toBeLessThanOrEqual(3);
     // The first refusal: asked once more after a moment, never a third time.
@@ -96,8 +107,13 @@ describe("a refused sign-in is not knocked on (review H1)", () => {
     expect(result.attemptsAt).toEqual([0, PIM_REFUSED_RETRY_MS[0] / MIN, (PIM_REFUSED_RETRY_MS[0] + PIM_REFUSED_RETRY_MS[1]) / MIN]);
   });
 
-  it.each([0, 4])("OAuth invalid_grant, %i restarts a day: the same plan", async (restarts) => {
-    const result = await storm("oauthInvalidGrant", restarts);
+  it.each([
+    [0, false],
+    [4, false],
+    [0, true],
+    [4, true],
+  ])("OAuth invalid_grant, %i restarts a day, automatic triggers %s: the same plan", async (restarts, automatic) => {
+    const result = await storm("oauthInvalidGrant", restarts, automatic);
     expect(result.attemptsAfterFirst).toBeLessThanOrEqual(3);
     expect(result.requestsAfterFirst).toBeLessThanOrEqual(3);
     expect(result.attemptsAt).toEqual([0, 60, 420]);

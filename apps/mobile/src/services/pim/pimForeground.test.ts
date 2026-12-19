@@ -24,7 +24,13 @@ import * as pim from "./pimRuntime";
  * and nothing else.
  */
 
-const { triggered, rechecked, started, scopeState, workerOptions } = vi.hoisted(() => ({ triggered: { count: 0 }, rechecked: { count: 0 }, started: vi.fn(), scopeState: vi.fn(async () => {}), workerOptions: [] as Array<{ buildTarget?: (account: unknown) => Promise<unknown> }> }));
+const { triggered, rechecked, started, scopeState, workerOptions, triggerOpts, deviceChanged } = vi.hoisted(() => ({ triggered: { count: 0 }, rechecked: { count: 0 }, started: vi.fn(), scopeState: vi.fn(async () => {}), workerOptions: [] as Array<{ buildTarget?: (account: unknown) => Promise<unknown> }>, triggerOpts: [] as Array<{ automatic?: boolean; afterWrite?: boolean } | undefined>, deviceChanged: { fire: null as null | (() => void) } }));
+
+// The device's own store says "something changed": the listener the runtime registers is kept to fire it.
+vi.mock("../../platform/devicePim", () => ({
+  isDevicePimSupported: () => true,
+  onDevicePimChanged: (fire: () => void) => { deviceChanged.fire = fire; return () => {}; },
+}));
 
 const { rescheduleReminders } = vi.hoisted(() => ({ rescheduleReminders: vi.fn() }));
 vi.mock("../reminderScheduler", () => ({ rescheduleReminders }));
@@ -49,8 +55,9 @@ vi.mock("@plainva/core", () => {
     constructor(options: { buildTarget?: (account: unknown) => Promise<unknown> }) { workerOptions.push(options); }
     start() { started(); }
     stop() {}
-    triggerImmediate() {
+    triggerImmediate(opts?: { automatic?: boolean; afterWrite?: boolean }) {
       triggered.count += 1;
+      triggerOpts.push(opts);
       return Promise.resolve();
     }
     recheck() {
@@ -80,6 +87,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   triggered.count = 0;
+  triggerOpts.length = 0;
   rechecked.count = 0;
   started.mockClear();
   scopeState.mockClear();
@@ -135,6 +143,27 @@ describe("pimForegroundSync", () => {
     const { readFileSync } = await import("node:fs");
     const lifecycle = readFileSync(new URL("../appLifecycle.ts", import.meta.url), "utf8");
     expect(lifecycle).toMatch(/pimForegroundSync\(Date\.now\(\), \{ resumed: true \}\)/);
+  });
+
+  // Review H1 (anmelde-urteil, round 2): nobody asked, so an account resting on
+  // a refused sign-in is not knocked on; every other account is asked now.
+  it("a screen opening asks as nobody asking, a hand as a hand", () => {
+    pim.pimForegroundSync(1_000_000);
+    pim.pimSyncNow();
+    pim.pimSyncNow({ afterWrite: true });
+    expect(triggerOpts).toEqual([{ automatic: true }, {}, { afterWrite: true }]);
+    expect(rechecked.count).toBe(0);
+  });
+
+  it("a change in the device's store asks as nobody asking", () => {
+    expect(deviceChanged.fire).toBeTypeOf("function");
+    deviceChanged.fire!();
+    expect(triggerOpts).toEqual([{ automatic: true }]);
+  });
+
+  it("a new sign-in asks as a hand", async () => {
+    await pim.restartPimAccountAfterLogin("v1", "a1");
+    expect(triggerOpts).toEqual([undefined]);
   });
 
   it("throttles a burst of returns to one cycle", () => {

@@ -76,7 +76,7 @@ export interface PimWorkerOptions {
 
 /** Why a cycle ran: the worker starting, its timer, a manual refresh, or a
  *  manual refresh that arrived mid-cycle and was run afterwards. */
-export type PimCycleCause = "start" | "timer" | "manual" | "queued" | "resumed";
+export type PimCycleCause = "start" | "timer" | "manual" | "automatic" | "queued" | "resumed";
 
 export interface PimCycleInfo {
   cause: PimCycleCause;
@@ -435,8 +435,33 @@ export class PimWorker {
    * No running cycle can answer it — whatever that cycle has read, it may have
    * read before the write landed, and a cycle that lands with the event missing
    * took it off the screen again until the next timer (issue 119). It always
-   * gets a cycle of its own. */
-  async triggerImmediate(opts: { afterWrite?: boolean } = {}): Promise<void> {
+   * gets a cycle of its own.
+   *
+   * `automatic`: nobody asked — a screen opened, the device's store changed.
+   * It asks every account a hand would, except the ones resting on a refused
+   * sign-in: their plan decides (review H1), and thirty screens opened in an
+   * hour are not thirty requests to a service that said no. Nothing is held
+   * back for it: what the screen showed before stays on it. */
+  async triggerImmediate(opts: { afterWrite?: boolean; automatic?: boolean } = {}): Promise<void> {
+    if (opts.automatic) {
+      // Pauses that may pass are asked, as a hand would; refused sign-ins are
+      // not (no `retryParked`). The running cycle answers it as it answers a
+      // hand: before it has decided whom to skip, or when it skipped nobody.
+      if (this.running) {
+        const early = !opts.afterWrite && this.clock() - this.cycleStartedAt <= TRIGGER_COALESCE_MS;
+        if (early && this.parkedSkipped !== true) {
+          if (this.parkedSkipped === null) this.askWaiting = true;
+          this.coalesced++;
+          return;
+        }
+        this.askWaiting = true;
+        this.pendingTrigger = true;
+        return;
+      }
+      this.askWaiting = true;
+      await this.runCycle("automatic");
+      return;
+    }
     if (this.running) {
       // The cycle that just began answers this request (TRIGGER_COALESCE_MS) —
       // provided it also gives parked accounts their go, which is half of what

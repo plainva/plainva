@@ -289,6 +289,47 @@ describe("PimWorker: who is asked again (E7)", () => {
     expect(await cache.signInPlan("a1")).toEqual(plan);
   });
 
+  it("an automatic trigger never asks an account resting on its plan, and holds nothing back", async () => {
+    const { t, listCalendars } = target(knobs);
+    const worker = workerFor(t);
+    knobs.listError = new Error("invalid_grant");
+    await worker.triggerImmediate();
+    expect(listCalendars).toHaveBeenCalledTimes(1);
+    // Thirty screens opened (or device changes) within the hour: not one request.
+    for (let n = 0; n < 30; n++) {
+      clock += 2 * MIN - 1;
+      await worker.triggerImmediate({ automatic: true });
+      expect(await cache.listSyncProblems()).toEqual([expect.objectContaining({ accountId: "a1", signIn: true })]);
+    }
+    expect(listCalendars).toHaveBeenCalledTimes(1);
+    expect(cycles.at(-1)).toMatchObject({ cause: "automatic", accounts: [{ skipped: "parked" }] });
+    expect(await cache.signInPlan("a1")).toMatchObject({ refusals: 1 });
+    // Its plan still asks it when due, and a hand still asks it at once.
+    clock = T0 + PIM_REFUSED_RETRY_MS[0];
+    await worker.triggerImmediate({ automatic: true });
+    expect(listCalendars).toHaveBeenCalledTimes(2);
+    await worker.triggerImmediate();
+    expect(listCalendars).toHaveBeenCalledTimes(3);
+  });
+
+  it("an automatic trigger asks a healthy account every time, and one waiting out a pause", async () => {
+    const { t, listCalendars } = target(knobs);
+    const worker = workerFor(t);
+    for (let n = 0; n < 30; n++) {
+      clock += 2 * MIN - 1;
+      await worker.triggerImmediate({ automatic: true });
+    }
+    expect(listCalendars).toHaveBeenCalledTimes(30);
+    expect(await shown()).toEqual(["e1", "e2"]);
+    // A 503 is a pause, not a refusal: the automatic trigger asks it like a hand would.
+    knobs.listError = Object.assign(new Error("caldav propfind 503"), { status: 503 });
+    await worker.triggerImmediate({ automatic: true });
+    knobs.listError = null;
+    await worker.triggerImmediate({ automatic: true });
+    expect(listCalendars).toHaveBeenCalledTimes(32);
+    expect(await cache.listSyncProblems()).toEqual([]);
+  });
+
   it("a start does not reset the plan of a refused sign-in, and a success drops it", async () => {
     const { t, listCalendars } = target(knobs);
     knobs.listError = new Error("invalid_grant");
@@ -522,6 +563,23 @@ describe("PimWorker: who is asked again (E7)", () => {
       (worker as unknown as Ticking).opts.buildTarget = async () => ({ ...t, listCalendars: async () => { await gate; return t.listCalendars(); } });
       return { worker, release: () => release() };
     }
+
+    // Review H1, round 2: a screen opening is no return. What it showed before
+    // stays on it while the account is asked.
+    it("an automatic trigger holds nothing back while it asks", async () => {
+      const { worker, release } = await startedWithStoredRefusal();
+      try {
+        clock += INTERVAL;
+        const asking = worker.triggerImmediate({ automatic: true });
+        await vi.waitFor(() => expect((worker as unknown as { running: boolean }).running).toBe(true));
+        expect(await cache.listSyncProblems()).toHaveLength(1);
+        release();
+        await asking;
+        expect(cycles.map((c) => c.cause)).toEqual(["start", "automatic"]);
+      } finally {
+        worker.stop();
+      }
+    });
 
     it("holds stored failures back until the account was asked again, and asks it", async () => {
       const { worker, release } = await startedWithStoredRefusal();
