@@ -2697,7 +2697,8 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                 <div className="pv-mail-who">
                   <div className="pv-mail-who-name">{senderOrUnknown(fromName(message.from), t("mail.unknownSender"))}</div>
                   <div className="pv-mail-who-addr">
-                    {senderMailboxes(message)[0]?.address ?? fromAddr(message.from)}
+                    {/* The address a reply goes to, or none where the mail's sender has none (a From written twice; review mail-antwort-nachzug-2 F6): the stored text only for a message read before it carried its mailboxes. */}
+                    {senderMailboxes(message)[0]?.address ?? (message.fromList ? "" : fromAddr(message.from))}
                     {/* Every recipient, as the phone shows them and the assistant reads them (B7, review B7-14, rule 5): not the first address alone. The reader scrolls where they are many (mail.css). */}
                     {message.to ? ` → ${message.to}` : ""}
                   </div>
