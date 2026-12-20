@@ -33,6 +33,7 @@ import {
   listEnvelopes,
   pickInboxFolder,
   mergeInboxes,
+  readInboxesTogether,
   isJunkFolder,
   listMailRules,
   parseUnifiedId,
@@ -67,6 +68,7 @@ import { mActions, mConfirm, mTargets } from "../services/mobileDialogs";
 import { useLongPress } from "../lib/useLongPress";
 import { SheetGrip } from "../components/SheetGrip";
 import { usePullToRefresh } from "../lib/usePullToRefresh";
+import { MAIL_DUE_EVENT } from "../services/mail/mailDue";
 import type { MobileVault } from "../services/vaultService";
 import { AppBar } from "../components/AppBar";
 import { ChoiceMark } from "../components/ChoiceMark";
@@ -373,21 +375,20 @@ export function MailListScreen({
     if (!vault || accounts.length === 0) return;
     const seq = ++unifiedSeq.current;
     setUnifiedLoading(true);
-    const pages: MailEnvelope[][] = [];
-    const failures: Array<{ label: string; message: string }> = [];
-    for (const acct of accounts) {
+    // The mailboxes are asked together, their answers taken in the order of
+    // the accounts (`readInboxesTogether`, plan `mail-abruf`).
+    const answers = await readInboxesTogether(accounts, async (acct): Promise<{ page: MailEnvelope[] } | { failure: { label: string; message: string } }> => {
       try {
         const box = pickInboxFolder(await listMailboxesFor(vault, acct));
-        if (!box) {
-          failures.push({ label: mailAccountLabel(acct.label), message: t("mail.noInbox") });
-          continue;
-        }
+        if (!box) return { failure: { label: mailAccountLabel(acct.label), message: t("mail.noInbox") } };
         const page = await listEnvelopes(vault, acct, box, 0, PAGE);
-        pages.push(addressRows(page.messages, { accountId: acct.id, mailbox: box }));
+        return { page: addressRows(page.messages, { accountId: acct.id, mailbox: box }) };
       } catch (e) {
-        failures.push({ label: mailAccountLabel(acct.label), message: describeError(e) });
+        return { failure: { label: mailAccountLabel(acct.label), message: describeError(e) } };
       }
-    }
+    });
+    const pages = answers.flatMap((a) => ("page" in a ? [a.page] : []));
+    const failures = answers.flatMap((a) => ("failure" in a ? [a.failure] : []));
     // A newer read took over; its answer is the one that counts.
     if (seq !== unifiedSeq.current) return;
     setUnifiedRows(mergeInboxes(pages, PAGE));
@@ -551,7 +552,18 @@ export function MailListScreen({
 
   useEffect(() => {
     void load();
-  }, [load, bump]);
+  }, [load]);
+
+  // Read again when the mail may be stale, not on every change of the vault
+  // (`MAIL_DUE_EVENT`): a sync run or a saved note says nothing about the
+  // mailbox, and each one cost a full read of it (plan `mail-abruf`).
+  // Pulling the list down reads it on its own (`pullRefresh`).
+  const readAgain = useStableHandler(() => void (unified ? loadUnified() : load()));
+  useEffect(() => {
+    const onDue = () => readAgain();
+    window.addEventListener(MAIL_DUE_EVENT, onDue);
+    return () => window.removeEventListener(MAIL_DUE_EVENT, onDue);
+  }, [readAgain]);
 
   // Remember the pair once both are resolved (B1). Writing here rather than in
   // the pickers also records the fallback, so a vanished account does not leave
