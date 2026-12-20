@@ -35,7 +35,8 @@ import { Select } from "../Select";
 import { keepUnchangedAccounts, listMailAccounts, mailAccountKind, onMailAccountsChanged, pickDefaultMailAccount, releaseMailSessions, type MailAccountConfig } from "@plainva/ui/mail";
 import { loadDefaultMailAccount } from "../../services/mail/defaultMailAccount";
 import { rememberedMailbox, rememberMailbox } from "../../services/mail/lastMailbox";
-import { onWindowBackFromHidden } from "../../services/mail/mailDue";
+import { isTauri } from "@tauri-apps/api/core";
+import { onWindowBackFromHidden, tauriWindowSight } from "../../services/mail/mailDue";
 import { accountRowState, deviceSignInState, type DeviceSignInState } from "../../services/deviceSignIn";
 import { cacheEnvelopes, cachedEnvelopes, cacheMessage, cachedMessage, forgetCachedMessages, listEnvelopes, listMailboxesFor, fetchMessage, fetchRawMessage, setMessageSeen, setMessageFlagged, listFlaggedEnvelopes, moveMessage, setMessageJunk, createMailbox, searchEnvelopes, type MailEnvelope, type MailMessage, type MailboxInfo } from "@plainva/ui/mail";
 import { buildMailFrameDoc, applyFrameFit, mailBodyView, participantsOrUnknown, senderOrUnknown, useMailCanvas } from "@plainva/ui/mail";
@@ -1155,7 +1156,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
   // have come while it was away, and nothing else tells the list — the twin of
   // the phone's `m-mail-due` on its return to the front (plan `mail-abruf`).
   const readAgain = useStableHandler(() => void (unified ? loadUnified() : loadList(0)));
-  useEffect(() => onWindowBackFromHidden(readAgain), [readAgain]);
+  useEffect(() => onWindowBackFromHidden(readAgain, document, isTauri() ? tauriWindowSight() : null), [readAgain]);
 
   /** The account a merged row belongs to, for the label on it. */
   const accountLabel = useCallback(
