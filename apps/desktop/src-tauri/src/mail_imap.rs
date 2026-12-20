@@ -763,45 +763,9 @@ fn fetch_raw(session: &mut ImapSession, uid: u32) -> Result<Vec<u8>, String> {
 }
 
 fn parse_message(raw: &[u8]) -> Result<mail_parser::Message<'_>, String> {
-    let parser = mail_parser::MessageParser::default();
-    match head_without_lines_of_blanks(raw) {
-        None => parser.parse(raw),
-        Some(read) => parser.parse(read.as_slice()).map(mail_parser::Message::into_owned),
-    }
-    .ok_or_else(|| "unparseable message".to_string())
-}
-
-/// The message with every line of blanks (spaces and tabs only) left out of its head, or `None` where the head has
-/// none. Such a line is folding white space (RFC 5322 obs-FWS): the phone's parser and the head lines this side hands
-/// on (`named_header_lines`) read the head on past it, mail-parser ended the head there and showed the fields after
-/// it as text (review mail-reply-to-2, G4). Leaving it out reads every field as before and the same on both shells.
-/// The head ends at the first empty line. Pure.
-fn head_without_lines_of_blanks(raw: &[u8]) -> Option<Vec<u8>> {
-    let mut out: Vec<u8> = Vec::new();
-    let mut start = 0;
-    let mut dropped = false;
-    while start < raw.len() {
-        let end = raw[start..].iter().position(|&b| b == b'\n').map_or(raw.len(), |at| start + at + 1);
-        let line = &raw[start..end];
-        let content = line.strip_suffix(b"\n").map_or(line, |l| l.strip_suffix(b"\r").unwrap_or(l));
-        if content.is_empty() {
-            break;
-        }
-        if content.iter().all(|&b| b == b' ' || b == b'\t') {
-            if !dropped {
-                out.extend_from_slice(&raw[..start]);
-                dropped = true;
-            }
-        } else if dropped {
-            out.extend_from_slice(line);
-        }
-        start = end;
-    }
-    if !dropped {
-        return None;
-    }
-    out.extend_from_slice(&raw[start..]);
-    Some(out)
+    mail_parser::MessageParser::default()
+        .parse(raw)
+        .ok_or_else(|| "unparseable message".to_string())
 }
 
 /// The files of a message, in the order the reader numbers them: every part
@@ -2311,7 +2275,8 @@ mod tests {
     }
 
     /// A line of blanks in the head is folding white space, as on the phone: the fields after it stay fields and are
-    /// not shown as text (review mail-reply-to-2, G4).
+    /// not shown as text (review mail-reply-to-2, G4). mail-parser 1.0.5 reads so by itself, measured against the
+    /// forms of review mail-antwort-nachzug-3 (F4): this holds it there through an update.
     #[test]
     fn reads_the_head_on_past_a_line_of_blanks() {
         for blanks in [" ", "\t", " \t "] {
@@ -2322,10 +2287,9 @@ mod tests {
             assert!(!text.contains("Reply-To"), "{blanks:?}: {text}");
             assert!(text.contains("Body text"), "{blanks:?}");
         }
-        let plain = b"From: a@x.example\r\nSubject: s\r\n\r\n \r\nBody\r\n";
-        assert!(head_without_lines_of_blanks(plain).is_none());
-        let bare = b"From: a@x.example\n \nSubject: s\n\nBody\n";
-        assert_eq!(head_without_lines_of_blanks(bare).unwrap(), b"From: a@x.example\nSubject: s\n\nBody\n".to_vec());
+        let bare = message_from_raw(b"From: a@x.example\n \t \nReply-To: list@lists.example\nSubject: Hello\n\nBody\n", 1, None).unwrap();
+        assert_eq!(bare.subject, "Hello");
+        assert!(bare.text.as_deref().unwrap_or("").contains("Body"));
     }
 
     /// The shared cases (`headLinesCases.json`): what this filter hands on for each raw head. `replyTo.test.ts` in

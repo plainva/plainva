@@ -42,46 +42,79 @@ function filenameParameter(key: string, value: string): string {
   return pieces.map((piece, index) => `${CRLF} ${key}*${index}*=${index === 0 ? "utf-8''" : ""}${piece}`).join(";");
 }
 
-/** The most UTF-8 bytes one encoded word carries: 45 bytes are 60 base64 characters, 72 with `=?utf-8?B?` and `?=`. */
+/** The longest line that holds an encoded word (RFC 2047 § 2), its field name and the blank of a fold included. */
+const ENCODED_LINE = 76;
+
+/** The most UTF-8 bytes one encoded word carries: 45 bytes are 60 base64 characters, 72 with `=?utf-8?B?` and `?=` (at most 75). */
 const ENCODED_WORD_BYTES = 45;
 
+/** The most UTF-8 bytes an encoded word may carry where it starts at `column`: base64 of 3 bytes is 4 characters, `=?utf-8?B?` and `?=` 12. */
+function wordBytes(column: number): number {
+  return Math.min(ENCODED_WORD_BYTES, Math.max(0, Math.floor((ENCODED_LINE - column - 12) / 4) * 3));
+}
+
+/** How long the last line of `text` is, where its first line starts at `column`. */
+function lastLine(text: string, column: number): number {
+  const fold = text.lastIndexOf(CRLF);
+  return fold < 0 ? column + text.length : text.length - fold - CRLF.length;
+}
+
 /**
- * RFC 2047 for a header value; ASCII passes through untouched. Outside ASCII as encoded words of at most 75
- * characters each (RFC 2047 § 2), a character never split between two, on folded lines (review
- * mail-antwort-nachzug-1, F4): a reader joins adjacent encoded words without the blank between them.
+ * RFC 2047 for a header value; ASCII passes through untouched. Outside ASCII as encoded words, a character never
+ * split between two, one word to a line, each line with its word at most 76 characters (RFC 2047 § 2), the first
+ * counted from `column`, what stands before the value on its line (`Subject: ` is 9; review mail-antwort-nachzug-3,
+ * F2). Where no character fits after `column`, the value starts on a folded line. A reader joins adjacent encoded
+ * words without the blank between them.
  */
-export function encodeHeaderValue(value: string): string {
+export function encodeHeaderValue(value: string, column = 0): string {
   if (/^[\x20-\x7e]*$/.test(value)) return value;
   const encoder = new TextEncoder();
   const words: string[] = [];
+  let lead = "";
+  let budget = wordBytes(column);
   let piece = "";
   let bytes = 0;
   for (const char of value) {
     const size = encoder.encode(char).length;
-    if (bytes + size > ENCODED_WORD_BYTES && piece) { words.push(piece); piece = ""; bytes = 0; }
+    if (bytes + size > budget) {
+      if (piece) words.push(piece);
+      else lead = `${CRLF} `;
+      piece = "";
+      bytes = 0;
+      budget = wordBytes(1);
+    }
     piece += char;
     bytes += size;
   }
   if (piece) words.push(piece);
-  return words.map((word) => `=?utf-8?B?${b64Text(word)}?=`).join(`${CRLF} `);
+  return lead + words.map((word) => `=?utf-8?B?${b64Text(word)}?=`).join(`${CRLF} `);
 }
 
 /**
  * An address header as a server and every client read it (RFC 5322 and 2047): each mailbox of the field
- * (`parseAddressList`) as `Name <addr>` or the address alone; a name outside ASCII as an encoded word, one with a
- * character a phrase may not hold as a quoted string. The desktop writes the same through mail-builder
+ * (`parseAddressList`) as `Name <addr>` or the address alone; a name outside ASCII as encoded words, one with a
+ * character a phrase may not hold as a quoted string. `column` is what stands before the value on its line
+ * (`From: ` is 6): a line with an encoded word stays within 76 characters, so where ` <addr>` would carry it past,
+ * the address goes on a folded line of its own. The desktop writes the same through mail-builder
  * (`address_header` in mail_smtp.rs). A field without a mailbox is written as it is.
  */
-export function addressHeaderValue(field: string): string {
+export function addressHeaderValue(field: string, column = 0): string {
   const mailboxes = parseAddressList(field);
   if (mailboxes.length === 0) return field.trim();
-  return mailboxes.map(({ name, address }) => {
-    if (!name) return address;
-    const phrase = !/^[\x20-\x7e]*$/.test(name)
-      ? encodeHeaderValue(name)
-      : /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~ ]+$/.test(name) ? name : `"${name.replace(/[\\"]/g, (c) => "\\" + c)}"`;
-    return `${phrase} <${address}>`;
-  }).join(", ");
+  let out = "";
+  for (const [index, { name, address }] of mailboxes.entries()) {
+    if (index > 0) out += ", ";
+    if (!name) { out += address; continue; }
+    if (/^[\x20-\x7e]*$/.test(name)) {
+      out += /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~ ]+$/.test(name) ? name : `"${name.replace(/[\\"]/g, (c) => "\\" + c)}"`;
+      out += ` <${address}>`;
+      continue;
+    }
+    out += encodeHeaderValue(name, lastLine(out, column));
+    const angle = ` <${address}>`;
+    out += lastLine(out, column) + angle.length > ENCODED_LINE ? `${CRLF}${angle}` : angle;
+  }
+  return out;
 }
 
 function boundary(): string {
@@ -125,13 +158,13 @@ export function buildMimeMessage(args: BuildMimeArgs): string {
   const date = (args.date ?? new Date()).toUTCString().replace("GMT", "+0000");
   const headers: string[] = [
     `Date: ${date}`,
-    `From: ${addressHeaderValue(args.from)}`,
-    `To: ${addressHeaderValue(args.to)}`,
+    `From: ${addressHeaderValue(args.from, "From: ".length)}`,
+    `To: ${addressHeaderValue(args.to, "To: ".length)}`,
   ];
-  if (args.cc?.trim()) headers.push(`Cc: ${addressHeaderValue(args.cc)}`);
+  if (args.cc?.trim()) headers.push(`Cc: ${addressHeaderValue(args.cc, "Cc: ".length)}`);
   // Bcc deliberately absent from the headers — it lives in the SMTP envelope
   // only, otherwise every recipient would see the blind copies.
-  headers.push(`Subject: ${encodeHeaderValue(args.subject)}`);
+  headers.push(`Subject: ${encodeHeaderValue(args.subject, "Subject: ".length)}`);
   headers.push("MIME-Version: 1.0");
 
   const alternatives: string[] = [];

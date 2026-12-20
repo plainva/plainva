@@ -10,8 +10,12 @@
  *   so `"Doe, John" <john@example.org>` is ONE mailbox;
  * - a colon outside those and outside a domain literal (`user@[IPv6:2001:db8::1]`, opened only right after `@`) opens a group: the group's name
  *   is dropped, its members stay (`Team: a@x, b@y;`), and an empty group (`undisclosed-recipients:;`) gives no
- *   mailbox; but not after an `@` of the same entry, for a group's name is a phrase and holds none
- *   (`a@x.example\rReply-To: b@y.example`, a line run into the next, is one unreadable entry, not the group of b);
+ *   mailbox; but not after an `@`, a `<` or a `>` of the same entry, for a group's name is a phrase and holds
+ *   none: such an entry is unreadable as a whole (`bob@x.org From: <evil@x.example>`, a line folded into the next,
+ *   gives no mailbox), never its last `<…>`;
+ * - a field that holds a line break (CR or LF) after unfolding gives no mailbox at all: no header holds one, so one
+ *   there is a line run into the next (`list@x.example\rReply-To: <evil@x.example>`), and what follows it must
+ *   never decide where a mail goes (review mail-antwort-nachzug-3, H1; rather no address than a wrong one);
  * - a `<` or a domain literal that never closes is plain text (`Ben <ben@x.org, c@y.org`): it never swallows the
  *   rest of the field (`plainOpeners`); a quote or a comment that never closes still does, for what it holds may be a
  *   name or a remark, and its text must never become a mailbox;
@@ -90,7 +94,8 @@ function plainOpeners(chars: readonly string[], kinds: Openers): Set<number> {
 }
 
 /** The entries of a field, as written (trimmed), a group's name taken off. */
-function entries(field: string): string[] {
+function entries(field: string): Entry[] {
+  if (LINE_BREAK.test(field)) return [];
   const chars = Array.from(field);
   const plain = plainOpeners(chars, "field");
   const out: string[] = [];
@@ -100,7 +105,8 @@ function entries(field: string): string[] {
   let comment = 0;
   let angle = false;
   let literal = false;
-  let at = false;
+  let notPhrase = false;
+  let broken = false;
   for (let i = 0; i < chars.length; i++) {
     const c = chars[i]!;
     if (escaped) { current += c; escaped = false; continue; }
@@ -109,7 +115,7 @@ function entries(field: string): string[] {
     if (comment > 0) { current += c; if (c === "(") comment++; else if (c === ")") comment--; continue; }
     // Inside a domain literal a quote or a parenthesis is plain text (RFC 5322 dtext), as in `mail_smtp.rs`.
     if (literal) { current += c; if (c === "]") literal = false; continue; }
-    if (plain.has(i)) { current += c; continue; }
+    if (plain.has(i)) { current += c; if (c === "<") notPhrase = true; continue; }
     if (c === '"') { quoted = true; current += c; continue; }
     if (c === "(") { comment = 1; current += c; continue; }
     // A domain literal stands only right after an `@` (RFC 5322 `domain-literal`): a `[` in a name (`Anna [Acme <…>`)
@@ -117,35 +123,70 @@ function entries(field: string): string[] {
     if (c === "[" && !angle && current.endsWith("@")) literal = true;
     else if (c === "<" && !angle) angle = true;
     else if (c === ">" && angle) angle = false;
-    else if (!angle && (c === "," || c === ";")) { out.push(current); current = ""; at = false; continue; }
-    else if (!angle && c === ":" && !at) { current = ""; continue; }
-    else if (c === "@") at = true;
+    else if (!angle && (c === "," || c === ";")) { out.push({ text: current, broken }); current = ""; notPhrase = false; broken = false; continue; }
+    else if (!angle && c === ":") {
+      if (!notPhrase) { current = ""; continue; }
+      broken = true;
+    }
+    if (c === "@" || c === "<" || c === ">") notPhrase = true;
     current += c;
   }
-  out.push(current);
-  return out.map(trimBlank).filter(Boolean);
+  out.push({ text: current, broken });
+  return out.map((entry) => ({ text: trimBlank(entry.text), broken: entry.broken })).filter((entry) => entry.text !== "");
 }
 
+/** An entry of a field, trimmed; `broken` where a colon stood after an `@`, a `<` or a `>` of it (no group, no mailbox). */
+interface Entry {
+  text: string;
+  broken: boolean;
+}
+
+/** A line break: CR or LF. */
+const LINE_BREAK = /[\r\n]/;
+
 /** One entry: the last `<…>` outside quotes and comments, and the name before it. */
-function mailboxOf(entry: string): Mailbox {
+function mailboxOf(entry: Entry): Mailbox {
   return readEntry(entry, false).mailbox;
 }
 
 /**
  * `mailboxOf`, and whether the address stood in `<…>`. Where `shown` (a text a shell showed, stored before the
- * mailboxes were read): an entry whose quote never closes and that has no `<…>` otherwise is read once more with
- * that quote as plain text. Such a text holds its names unquoted, so a `"` in a name is a character of it, and the
- * `<…>` after it is the address (`" <bob@x.org>` is `bob@x.org`; review mail-antwort-nachzug-2, F5). A header as
- * sent is never read so: there an open quote may hold anything, and what it holds never becomes a mailbox.
+ * mailboxes were read), one form more reads: the desktop stored a mailbox as `{name} <{address}>`, its name as
+ * mail-parser read it, so a name may end in a quote or a parenthesis that never closes (`" <bob@x.org>` was the name
+ * `"` and `bob@x.org`; review mail-antwort-nachzug-2, F5). Only that form, `shownRescue`: the opener stands right
+ * before ` <…>`, the end of the entry. Any other text with an opener that never closes gives no address, for there
+ * the opener may hold the `<…>` (`"Bank Support <evil@x.example>` as the phone stored a header; review
+ * mail-antwort-nachzug-3, F1): the message reads its fresh head the next time it opens online. A header as sent is
+ * never read so: there an open quote may hold anything, and what it holds never becomes a mailbox.
  */
-function readEntry(entry: string, shown: boolean): { mailbox: Mailbox; angled: boolean } {
+function readEntry({ text: entry, broken }: Entry, shown: boolean): { mailbox: Mailbox; angled: boolean } {
+  // Read as written, which is no address (it holds the colon): never the last `<…>` of a line run into the next.
+  if (broken) return { mailbox: { address: phrase(entry, false) }, angled: false };
   const units = entry.split("");
   let found = lastAngle(units, new Set());
-  if (shown && !found.angle && found.open) found = lastAngle(units, plainOpeners(units, "entry"));
+  if (shown && !found.angle && found.open) {
+    const opener = shownRescue(units);
+    if (opener !== undefined) found = lastAngle(units, new Set([opener]));
+  }
   const angle = found.angle;
   if (!angle) return { mailbox: { address: phrase(entry, false) }, angled: false };
   const name = phrase(entry.slice(0, angle.open), true);
   return { mailbox: { ...(name ? { name } : {}), address: trimBlank(entry.slice(angle.open + 1, angle.close)) }, angled: true };
+}
+
+/**
+ * Where `units` is `{name} <{address}>` as the desktop stored it and the name ends in a quote or a parenthesis that
+ * never closes: that opener's position, read then as plain text; else undefined. The `<…>` ends the entry, holds no
+ * `<` or `>`, follows the opener after one space, and with the opener as plain text nothing stays open. Pure.
+ */
+function shownRescue(units: readonly string[]): number | undefined {
+  const close = units.length - 1;
+  const open = units.lastIndexOf("<");
+  if (units[close] !== ">" || open < 2 || units.indexOf(">", open) !== close || units[open - 1] !== " ") return undefined;
+  const opener = open - 2;
+  if (units[opener] !== '"' && units[opener] !== "(") return undefined;
+  const found = lastAngle(units, new Set([opener]));
+  return found.angle?.open === open && !found.open ? opener : undefined;
 }
 
 /** The last `<…>` of `units` outside quotes and comments (those at `plain` read as plain text), and whether a quote or a comment is still open at the end. */
@@ -223,9 +264,10 @@ export function shownTextMailboxes(text: string | null | undefined): Mailbox[] {
  * several mailboxes is allowed but rare; it then visibly loses all but one. Pure.
  */
 export function shownSenderMailbox(text: string | null | undefined): Mailbox[] {
-  const read = entries(text ?? "").map((entry) => readEntry(entry, true));
+  const parts = entries(text ?? "");
+  const read = parts.map((entry) => readEntry(entry, true));
   if (read.some((entry) => entry.angled)) {
-    const whole = readEntry(trimBlank(text ?? ""), true).mailbox;
+    const whole = readEntry({ text: trimBlank(text ?? ""), broken: parts.some((entry) => entry.broken) }, true).mailbox;
     return whole.address === "" ? [] : [whole];
   }
   return read.length === 1 && read[0]!.mailbox.address !== "" ? [read[0]!.mailbox] : [];

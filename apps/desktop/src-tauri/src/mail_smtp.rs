@@ -94,15 +94,23 @@ pub(crate) struct Mailbox {
 /// `packages/ui/src/mail/addressListCases.json`. A comma or a semicolon separates
 /// two mailboxes outside a quoted string, a comment and `<…>`; a colon there and
 /// outside a domain literal (`user@[IPv6:2001:db8::1]`) opens a group (its name
-/// dropped, its members kept), but not after an `@` of the same entry; an opener
-/// that never closes is plain text (`plain_openers`); the address is what the
-/// LAST `<…>` outside quotes and comments holds; a blank is `is_blank`. Pure.
+/// dropped, its members kept), but not after an `@`, a `<` or a `>` of the same
+/// entry, which is then unreadable as a whole; a field with a line break (CR or
+/// LF) gives no mailbox; an opener that never closes is plain text
+/// (`plain_openers`); the address is what the LAST `<…>` outside quotes and
+/// comments holds; a blank is `is_blank`. Pure.
 pub(crate) fn parse_address_list(field: &str) -> Vec<Mailbox> {
-    let mut entries = Vec::new();
+    // No header holds a line break: one here is a line run into the next, and what
+    // follows it must never decide where a mail goes (review mail-antwort-nachzug-3, H1).
+    if field.contains(['\r', '\n']) {
+        return Vec::new();
+    }
+    let mut entries: Vec<(String, bool)> = Vec::new();
     let mut current = String::new();
     let chars: Vec<char> = field.chars().collect();
     let plain = plain_openers(&chars, true);
-    let (mut quoted, mut escaped, mut comment, mut angle, mut literal, mut at) = (false, false, 0u32, false, false, false);
+    let (mut quoted, mut escaped, mut comment, mut angle, mut literal) = (false, false, 0u32, false, false);
+    let (mut not_phrase, mut broken) = (false, false);
     for (i, &c) in chars.iter().enumerate() {
         if escaped {
             current.push(c);
@@ -139,6 +147,9 @@ pub(crate) fn parse_address_list(field: &str) -> Vec<Mailbox> {
         }
         if plain[i] {
             current.push(c);
+            if c == '<' {
+                not_phrase = true;
+            }
             continue;
         }
         match c {
@@ -149,26 +160,40 @@ pub(crate) fn parse_address_list(field: &str) -> Vec<Mailbox> {
             '<' if !angle => angle = true,
             '>' if angle => angle = false,
             ',' | ';' if !angle => {
-                entries.push(std::mem::take(&mut current));
-                at = false;
+                entries.push((std::mem::take(&mut current), broken));
+                not_phrase = false;
+                broken = false;
                 continue;
             }
-            // A group's name is a phrase and holds no `@`: after one, a colon is plain text.
-            ':' if !angle && !at => {
-                current.clear();
-                continue;
+            // A group's name is a phrase and holds no `@`, `<` or `>`: after one, a
+            // colon opens no group and leaves the entry unreadable as a whole.
+            ':' if !angle => {
+                if !not_phrase {
+                    current.clear();
+                    continue;
+                }
+                broken = true;
             }
-            '@' => at = true,
             _ => {}
+        }
+        if matches!(c, '@' | '<' | '>') {
+            not_phrase = true;
         }
         current.push(c);
     }
-    entries.push(current);
+    entries.push((current, broken));
     entries
         .iter()
-        .map(|entry| entry.trim_matches(is_blank))
-        .filter(|entry| !entry.is_empty())
-        .map(mailbox_of)
+        .map(|(entry, broken)| (entry.trim_matches(is_blank), *broken))
+        .filter(|(entry, _)| !entry.is_empty())
+        .map(|(entry, broken)| {
+            if broken {
+                // Read as written, which is no address: never the last `<…>` of a line run into the next.
+                Mailbox { name: None, address: phrase(&entry.chars().collect::<Vec<char>>(), false) }
+            } else {
+                mailbox_of(entry)
+            }
+        })
         .filter(|mailbox| !mailbox.address.is_empty() || mailbox.name.is_some())
         .collect()
 }

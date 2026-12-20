@@ -87,7 +87,8 @@ const FORMS: Array<{ id: string; head: string; reply: string; replyTo: boolean }
   { id: "same-as-from", head: "Reply-To: Ada <ada@example.org>", reply: "ada@example.org", replyTo: true },
   { id: "self", head: "Reply-To: me@example.org", reply: "me@example.org", replyTo: true },
   { id: "list", head: "Reply-To: Plainva-Liste <list@lists.example>", reply: "list@lists.example", replyTo: true },
-  { id: "bare-cr-name", head: 'Reply-To: "A\rB" <a@x.example>', reply: "a@x.example", replyTo: true },
+  // A line break in a field, even inside a quoted name, makes it no field: the reply goes to the sender (mail-antwort-nachzug-3, H1).
+  { id: "bare-cr-name", head: 'Reply-To: "A\rB" <a@x.example>', reply: "ada@example.org", replyTo: false },
   { id: "folded", head: 'Reply-To: "Support"\r\n <help@x.example>,\r\n ticket@x.example', reply: "help@x.example, ticket@x.example", replyTo: true },
   { id: "unreadable-plus-readable", head: "Reply-To: <a\u0001@x.example>, list@lists.example", reply: "list@lists.example", replyTo: true },
   { id: "name-equals-address", head: "Reply-To: t@x.example <t@x.example>", reply: "t@x.example", replyTo: true },
@@ -159,6 +160,31 @@ describe("where a reply goes", () => {
     }
   });
 
+  it("no line run into a field, by a bare CR or by a fold after an address, ever decides where a reply goes (mail-antwort-nachzug-3 H1), on both ways", () => {
+    const replyTo = [
+      "list@lists.example\rReply-To: <evil@x.example>\rX-Mailer: foo",
+      "Bob <bob@x.org>\rReply-To: <evil@x.example>\rX: y",
+      "bob@x.org\rReply-To: Evil <evil@x.example>\rX-Mailer: z",
+      "Support\rReply-To: <evil@x.example>\rX: y",
+      "Support\rReply-To: evil@x.example",
+      "<\rReply-To: evil@x.example",
+      "<)\r\n From: evil@x.example",
+      "<list>\r\n From: evil@x.example",
+    ];
+    for (const value of replyTo) {
+      const raw = `From: ${FROM}\r\nReply-To: ${value}\r\nSubject: s\r\n\r\nText\r\n`;
+      for (const message of [phoneRead(raw), desktopRead(raw)]) {
+        expect(replyTarget(message)).toEqual({ mailboxes: [{ name: "Ada", address: "ada@example.org" }], replyTo: false });
+      }
+    }
+    const folded = `From: bob@x.org\r\n From: <evil@x.example>\r\n Date: Mon\r\nSubject: s\r\n\r\nText\r\n`;
+    for (const message of [phoneRead(folded), desktopRead(folded)]) {
+      // What the fold left is one entry, read as written: no address a server takes, never the injected one.
+      expect(message.fromList?.map((mailbox) => mailbox.address)).not.toContain("evil@x.example");
+      expect(replyAddress(replyTarget(message).mailboxes)).not.toContain("evil");
+    }
+  });
+
   it("a Reply-To whose address is an encoded word takes no reply from the sender (G6), on both ways", () => {
     const raw = `From: ${FROM}\r\nReply-To: list@=?utf-8?B?bGlzdHMuZXhhbXBsZQ==?=\r\nSubject: s\r\n\r\nText\r\n`;
     for (const message of [phoneRead(raw), desktopRead(raw)]) {
@@ -169,8 +195,18 @@ describe("where a reply goes", () => {
   it("a stored text with a quote that never closes keeps its address; what the quote holds never becomes one (mail-antwort-nachzug-2 F5)", () => {
     const stored = { from: '" <bob@x.org>', to: '" <c@y.org>, Dee <d@z.org>, me@example.org' };
     expect(replyAddress(replyTarget(stored).mailboxes)).toBe("bob@x.org");
-    // The open quote holds the rest of the text; its last <…> counts, as a name never does.
-    expect(replyAllRecipients(stored, SELF)).toBe("bob@x.org, d@z.org");
+    // The open quote holds the rest of the text, which is no `{name} <{address}>` the desktop stored: no address
+    // from it, and the recipients it holds are missing visibly (mail-antwort-nachzug-3, F1).
+    expect(replyAllRecipients(stored, SELF)).toBe("bob@x.org");
+    expect(replyAddress(replyTarget({ from: "Bob ( <bob@x.org>" }).mailboxes)).toBe("bob@x.org");
+  });
+
+  it("a stored text whose open quote or comment may hold the <…> gives no address from it (mail-antwort-nachzug-3, F1)", () => {
+    for (const from of ['"Bank Support <evil@x.example>', "(Support <evil@x.example>", '"support@bank.example (Kundenservice) <evil@x.example>', '"Eve <evil@x.example> ', 'Bob "<evil@x.example>']) {
+      expect(replyAddress(replyTarget({ from }).mailboxes)).not.toContain("evil@x.example");
+    }
+    const stored = { from: FROM, to: 'Dee <d@z.org>, "Eve <evil@x.example>' };
+    expect(replyAllRecipients(stored, SELF)).toBe("ada@example.org, d@z.org");
   });
 
   it("a message stored before Reply-To was read replies to the sender, as before", () => {

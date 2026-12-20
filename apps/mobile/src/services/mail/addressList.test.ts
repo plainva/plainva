@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   addressHeaderValue,
+  buildMimeMessage,
   buildReplyNoteContent,
   envelopeRecipients,
   fieldMailboxes,
@@ -108,6 +109,28 @@ describe("the send paths read the field the same way", () => {
     expect(decoded.join("")).toBe(name);
     for (const part of decoded) expect(part).not.toContain("\uFFFD");
     expect(value.split("\r\n").slice(1).every((line) => line.startsWith(" "))).toBe(true);
+  });
+
+  it("keeps every header line with an encoded word within 76 characters, its field name counted (mail-antwort-nachzug-3, F2)", () => {
+    const long = "Ärztekammer Nordrhein-Westfalen Geschäftsstelle Düsseldorf Öffentlichkeitsarbeit 👩‍⚕️";
+    const mime = buildMimeMessage({
+      from: `${long} <info@example.org>`,
+      to: `a.very.long.recipient.address@subdomain.example.org, ${long} <someone.with.a.long.address@example.org>, Jörg <j@x.org>`,
+      cc: `Ünal <u@x.org>`,
+      subject: `Betreff: ${long} ${long}`,
+      text: "x",
+      date: new Date(0),
+    });
+    const head = mime.slice(0, mime.indexOf("\r\n\r\n"));
+    const lines = head.split("\r\n");
+    const encoded = lines.filter((line) => line.includes("=?utf-8?B?"));
+    expect(encoded.length).toBeGreaterThan(6);
+    for (const line of encoded) expect(line.length, line).toBeLessThanOrEqual(76);
+    for (const line of lines) expect(/^[ \t]|^[A-Za-z-]+: /.test(line), line).toBe(true);
+    // The words still read back: the subject decodes to what was written.
+    const subject = head.slice(head.indexOf("Subject: ") + 9).split(/\r\n(?! )/)[0]!;
+    const words = subject.match(/=\?utf-8\?B\?[^?]*\?=/g) ?? [];
+    expect(words.map((word) => Buffer.from(word.slice(10, -2), "base64").toString("utf8")).join("")).toBe(`Betreff: ${long} ${long}`);
   });
 });
 
