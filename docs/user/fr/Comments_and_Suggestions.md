@@ -1,6 +1,6 @@
 # Commentaires et suggestions
 
-Dernière mise à jour : 2026-11-06
+Dernière mise à jour : 2026-12-19
 
 Les commentaires et les suggestions existent dans **chaque** vault — avec ou sans synchronisation, avec ou sans chiffrement. Dans un espace chiffré ce sont des objets signés (voir [Sécurité et partage](Security_and_Sharing.md)) ; partout ailleurs ils portent le nom saisi sous **Votre nom (annotations et relectures)** dans les réglages. Une suggestion est un commentaire avec un texte de remplacement : les deux passent par le même stockage, la même colonne, la même feuille. Si le nom manque, Plainva le demande une fois au premier commentaire ; sans réponse, l’appareil signe avec sa propre étiquette (par exemple « Appareil Windows 4f3a »). Vos propres annotations s’affichent comme **Vous**.
 
@@ -44,7 +44,7 @@ Quand une notification groupée signale plusieurs remarques nouvelles, son clic 
 
 ## Où vivent les annotations
 
-Sans espace de travail, les annotations vivent dans le vault sous `.plainva/sync/`, un fichier par appareil, `comments.<appareil>.json` — scellé en `.enc` dès qu’une phrase secrète de synchronisation existe. Elles ne sont jamais écrites dans la note et aucune réponse n’atterrit dans son historique des versions. Chaque appareil n’écrit que son propre fichier et lit tous les autres : c’est pourquoi rien n’entre en collision quand le dossier est partagé par Dropbox, iCloud, Syncthing, un partage réseau ou Git — les fichiers voyagent comme les autres, et dans un vault Git ils font partie de l’historique. Une connexion de synchronisation Plainva les transporte aussi. Tous les appareils devraient avoir la même version de Plainva : une version plus ancienne ne lit que l’ancien fichier commun `comments.json`, toujours lu mais plus jamais écrit.
+Sans espace de travail, les annotations vivent dans le vault sous `.plainva/sync/`, un fichier par appareil, `comments.<appareil>.json` — scellé en `.enc` dès qu’une phrase secrète de synchronisation existe. Elles ne sont jamais écrites dans la note et aucune réponse n’atterrit dans son historique des versions. Chaque appareil n’écrit que son propre fichier et lit tous les autres : c’est pourquoi rien n’entre en collision quand le dossier est partagé par Dropbox, iCloud, Syncthing, un partage réseau ou Git — les fichiers voyagent comme les autres. Dans un vault Git, ils ne sont sauvegardés que si vous les incluez exprès ; comment le faire sans emporter le reste de `.plainva/sync/` est décrit dans [Sauvegarder un vault avec Git](Git_Backup.md). Une connexion de synchronisation Plainva les transporte aussi. Tous les appareils devraient avoir la même version de Plainva : une version plus ancienne ne lit que l’ancien fichier commun `comments.json`, toujours lu mais plus jamais écrit.
 
 Quand le fichier d’un autre appareil arrive par une synchronisation tierce, le bureau l’affiche dès que le dossier le signale ; le téléphone à la prochaine ouverture ou au retour au premier plan.
 

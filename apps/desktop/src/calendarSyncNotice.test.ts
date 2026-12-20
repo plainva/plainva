@@ -67,6 +67,8 @@ describe("the line above the calendar", () => {
     expect(syncProblemReason(problem({ error: "local calendar cache: database is locked" }), t)).toBe("The local database was busy.");
     expect(syncProblemReason(problem({ error: "network timeout" }), t)).toBe("The server is not answering.");
     expect(syncProblemReason(problem({ signIn: true, error: "anything" }), t)).toBe("The sign-in is no longer accepted.");
+    // A sign-in unreadable for a long time is said as that (finding 2026-12-18).
+    expect(syncProblemReason(problem({ error: "sign_in_unreadable: sign_in_lookup_failed: secure store read failed" }), t)).toBe("The keychain could not be read.");
     const raw = syncProblemReason(problem({ error: "google api 403 forbidden for https://www.googleapis.com/calendar/v3/calendars/someone%40example.com/events?maxResults=250" }), t);
     expect(raw).toBe("google api 403 forbidden for https://www.googleapis.com/…");
     expect(raw).not.toContain("someone");

@@ -1,4 +1,4 @@
-import { isLocalStoreBusy, isRequestSendFailure, type PimSyncProblem } from "@plainva/core";
+import { isLocalStoreBusy, isRequestSendFailure, isSignInUnreadable, type PimSyncProblem } from "@plainva/core";
 import { classifyAuthError } from "../lib/authErrors";
 import { withoutUrlPaths } from "../services/pimCycleReport";
 import { unconfirmedEndpointInText } from "../lib/endpointConfirmation";
@@ -46,6 +46,9 @@ export function syncProblemReason(problem: PimSyncProblem, t: Translate): string
   const unconfirmed = unconfirmedEndpointInText(problem.error);
   if (unconfirmed) return t("cloudAccounts.confirmAddress", { address: unconfirmed });
   if (problem.signIn) return t("pim.problemSignIn");
+  // The stored sign-in could not be read for a long time (finding
+  // 2026-12-18): said as that, never as "sign in again".
+  if (isSignInUnreadable(problem.error)) return t("settings.storedAccessFailed");
   // What the task reconciler could not carry into the notes (B2): Plainva's
   // own reason, said in the reader's language.
   if (problem.error.startsWith(TASK_NOTE_PROBLEM_PREFIX)) {

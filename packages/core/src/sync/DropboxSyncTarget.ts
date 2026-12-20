@@ -4,6 +4,7 @@ import { ISyncTarget, RemoteStat, SyncOperation, PushResult, PullResult, SyncCon
 import { ConditionalWrites, foldsToSameName } from "./conditionalWrite.js";
 import type { FetchFn } from "./WebDavSyncTarget.js";
 import { fetchWithRetry } from "./httpRetry.js";
+import { rateBrakeFor, type RateBrake } from "./rateBrake.js";
 import { streamUpload } from "./streamUpload.js";
 import { refreshDropboxAccessToken } from "./DropboxAuth.js";
 import { trimEndChars } from "../textScan.js";
@@ -89,6 +90,8 @@ export function httpHeaderSafeJson(value: unknown): string {
  */
 export class DropboxSyncTarget implements ISyncTarget {
   private fetchFn: FetchFn;
+  /** The service account's brake for throttling answers (lever A4, rateBrake.ts). */
+  private readonly brake: RateBrake;
   /** Set once an uploader is injected (issue #48). */
   public acceptsContentRef = false;
   private accessToken?: string;
@@ -110,6 +113,8 @@ export class DropboxSyncTarget implements ISyncTarget {
     private readonly uploader?: SyncUploader
   ) {
     this.acceptsContentRef = Boolean(uploader);
+    // One brake per app key (lever A4).
+    this.brake = rateBrakeFor(`dropbox:${creds.appKey}`);
     this.simpleUploadLimit = limits?.simpleUpload ?? SIMPLE_UPLOAD_LIMIT;
     this.uploadChunk = limits?.chunk ?? UPLOAD_CHUNK;
     this.accessToken = creds.accessToken;
@@ -234,8 +239,8 @@ export class DropboxSyncTarget implements ISyncTarget {
           headers,
           offset: stream.offset,
           length: stream.length,
-        })
-      : await fetchWithRetry(() => this.request("POST", url, { ...init, headers }), kind);
+        }, { brake: this.brake })
+      : await fetchWithRetry(() => this.request("POST", url, { ...init, headers }), kind, { brake: this.brake, signal: init.signal });
     if (res.status === 401 && !isRetry) {
       discardResponse(res);
       await this.refreshAccessToken();

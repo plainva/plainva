@@ -31,12 +31,14 @@ mod mail_smtp;
 mod mail_sieve;
 mod model_store;
 mod note_links;
+mod print_native;
 mod sync_upload;
 mod tray;
 mod unzip;
 mod vault_walk;
 mod vault_watch;
 mod window_state;
+mod window_retire;
 
 mod secure_store;
 mod session;
@@ -346,18 +348,6 @@ async fn oauth_token_request(url: String, body: String) -> Result<TokenHttpRespo
     Ok(TokenHttpResponse { status, body })
 }
 
-/// Opens the native print dialog for the main webview.
-///
-/// WKWebView on macOS silently ignores the in-page `window.print()` (user
-/// report, GitHub issue #6), so the frontend routes macOS through this
-/// native path; Windows/Linux keep `window.print()`, which WebView2 and
-/// WebKitGTK honor (wry's native print is macOS-only anyway). Deliberately
-/// synchronous: AppKit print UI must run on the main thread.
-#[tauri::command]
-fn print_webview(webview_window: tauri::WebviewWindow) -> Result<(), String> {
-    webview_window.print().map_err(|e| e.to_string())
-}
-
 /// What `set_webview_spellcheck` tells the page after switching the checker
 /// on (Linux only): the dictionaries WebKit actually loaded - empty means
 /// nothing is checked. The AppImage carries its own relocatable Enchant with
@@ -415,7 +405,7 @@ pub fn run() {
         // A launch for a note link leaves the focus to the window, which takes
         // it only when it opens the note or asks about it (src/note_links.rs).
         if links.is_empty() {
-            if let Some(win) = app.get_webview_window("main") {
+            if let Some(win) = window_retire::live_window(app, "main") {
                 let _ = win.unminimize();
                 let _ = win.show();
                 let _ = win.set_focus();
@@ -462,6 +452,8 @@ pub fn run() {
         .manage(vault_watch::VaultWatchers::default())
         .manage(vault_walk::VaultWalks::default())
         .manage(tray::TrayState::default())
+        .manage(window_retire::Retiring::default())
+        .manage(window_retire::ClosedByPage::default())
         .manage(leave::LeaveState::default())
         .manage(ai_egress::AiEgress::default())
         .manage(mcp::McpState::default())
@@ -507,6 +499,8 @@ pub fn run() {
                 db_tx::release_owner_later(webview.app_handle(), webview.label().to_string(), "its page loaded");
                 // And it no longer listens for the way out (src/leave.rs).
                 leave::page_loading(webview.app_handle(), webview.label());
+                // And no longer closes the auxiliary windows (src/window_retire.rs).
+                window_retire::on_page_loading(webview.app_handle(), webview.label());
                 // WebKitGTK checks spelling only while the app has its checker
                 // on (src/linux_spellcheck.rs): a new page, a second window's
                 // too, takes over the switch as a window last reported it, and
@@ -519,6 +513,7 @@ pub fn run() {
             window_state::track(window, event);
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 db_tx::release_owner_later(window.app_handle(), window.label().to_string(), "its window was closed");
+                window_retire::on_destroyed(window.app_handle(), window.label());
             }
             // Only the central window, and only while a tray icon is actually
             // registered — see src/tray.rs. Every other window closes for real.
@@ -529,6 +524,12 @@ pub fn run() {
                     // The central window closes once every window wrote the
                     // drafts it still buffers, or after a moment (src/leave.rs).
                     api.prevent_close();
+                } else if window_retire::close_here(window.app_handle(), window.label(), cfg!(target_os = "macos")) {
+                    // On macOS hidden first, destroyed a moment later, every
+                    // window whose close no page handles (src/window_retire.rs,
+                    // finding 2026-12-19).
+                    api.prevent_close();
+                    window_retire::retire(window.app_handle(), window.label());
                 }
             }
             // The owner window is gone: the programs the assistant started for
@@ -541,6 +542,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             device_clock::device_clock,
+            window_retire::window_retire,
+            window_retire::window_retiring,
+            window_retire::window_closed_by_page,
             secure_store::keychain_set,
             secure_store::keychain_get,
             secure_store::keychain_delete,
@@ -611,7 +615,9 @@ pub fn run() {
             oauth_loopback_wait,
             oauth_loopback_cancel,
             oauth_token_request,
-            print_webview,
+            print_native::print_webview,
+            print_native::smoke_print_to_file,
+            print_native::smoke_print_log,
             set_webview_spellcheck,
             tray::tray_enable,
             tray::tray_disable,
@@ -684,6 +690,13 @@ pub fn run() {
         .run(|app, event| {
             // Quitting from the tray (`app.exit`) closes no window first, so
             // no close request writes the window's place: it is written here.
+            // The programs the assistant started end with the process too: the
+            // central window sends no `Destroyed` when the app quits while it
+            // is open, or while it waits to be destroyed (src/window_retire.rs).
+            if let tauri::RunEvent::Exit = &event {
+                mcp_client::shutdown(&app.state::<mcp_client::McpClientState>());
+                acp::shutdown(&app.state::<acp::AcpState>());
+            }
             if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
                 window_state::flush(app);
                 // The same hold as the central window's close: what the

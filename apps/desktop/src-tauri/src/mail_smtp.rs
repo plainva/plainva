@@ -82,12 +82,349 @@ fn dot_stuff(body: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Comma-separated recipient list -> trimmed, non-empty addresses. Pure.
-fn split_recipients(to: &str) -> Vec<String> {
-    to.split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+/// A mailbox of an address field: its display name (unquoted) and its address as written.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Mailbox {
+    pub name: Option<String>,
+    pub address: String,
+}
+
+/// An address field read into its mailboxes, by the rules of `parseAddressList`
+/// (`packages/ui/src/mail/addressList.ts`); both are held to the cases in
+/// `packages/ui/src/mail/addressListCases.json`. A comma or a semicolon separates
+/// two mailboxes outside a quoted string, a comment and `<…>`; a colon there and
+/// outside a domain literal (`user@[IPv6:2001:db8::1]`) opens a group (its name
+/// dropped, its members kept), but not after an `@`, a `<` or a `>` of the same
+/// entry, which is then unreadable as a whole; a field with a line break (CR or
+/// LF) gives no mailbox; an opener that never closes is plain text
+/// (`plain_openers`); the address is what the LAST `<…>` outside quotes and
+/// comments holds; a blank is `is_blank`. Pure.
+pub(crate) fn parse_address_list(field: &str) -> Vec<Mailbox> {
+    // No header holds a line break: one here is a line run into the next, and what
+    // follows it must never decide where a mail goes (review mail-antwort-nachzug-3, H1).
+    if field.contains(['\r', '\n']) {
+        return Vec::new();
+    }
+    let mut entries: Vec<(String, bool)> = Vec::new();
+    let mut current = String::new();
+    let chars: Vec<char> = field.chars().collect();
+    let plain = plain_openers(&chars, true);
+    let (mut quoted, mut escaped, mut comment, mut angle, mut literal) = (false, false, 0u32, false, false);
+    let (mut not_phrase, mut broken) = (false, false);
+    for (i, &c) in chars.iter().enumerate() {
+        if escaped {
+            current.push(c);
+            escaped = false;
+            continue;
+        }
+        if (quoted || comment > 0) && c == '\\' {
+            current.push(c);
+            escaped = true;
+            continue;
+        }
+        if quoted {
+            current.push(c);
+            if c == '"' {
+                quoted = false;
+            }
+            continue;
+        }
+        if comment > 0 {
+            current.push(c);
+            if c == '(' {
+                comment += 1;
+            } else if c == ')' {
+                comment -= 1;
+            }
+            continue;
+        }
+        if literal {
+            current.push(c);
+            if c == ']' {
+                literal = false;
+            }
+            continue;
+        }
+        if plain[i] {
+            current.push(c);
+            if c == '<' {
+                not_phrase = true;
+            }
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            '(' => comment = 1,
+            // A domain literal stands only right after an `@`, as in `addressList.ts`: a `[` in a name is plain text.
+            '[' if !angle && current.ends_with('@') => literal = true,
+            '<' if !angle => angle = true,
+            '>' if angle => angle = false,
+            ',' | ';' if !angle => {
+                entries.push((std::mem::take(&mut current), broken));
+                not_phrase = false;
+                broken = false;
+                continue;
+            }
+            // A group's name is a phrase and holds no `@`, `<` or `>`: after one, a
+            // colon opens no group and leaves the entry unreadable as a whole.
+            ':' if !angle => {
+                if !not_phrase {
+                    current.clear();
+                    continue;
+                }
+                broken = true;
+            }
+            _ => {}
+        }
+        if matches!(c, '@' | '<' | '>') {
+            not_phrase = true;
+        }
+        current.push(c);
+    }
+    entries.push((current, broken));
+    entries
+        .iter()
+        .map(|(entry, broken)| (entry.trim_matches(is_blank), *broken))
+        .filter(|(entry, _)| !entry.is_empty())
+        .map(|(entry, broken)| {
+            if broken {
+                // Read as written, which is no address: never the last `<…>` of a line run into the next.
+                Mailbox { name: None, address: phrase(&entry.chars().collect::<Vec<char>>(), false) }
+            } else {
+                mailbox_of(entry)
+            }
+        })
+        .filter(|mailbox| !mailbox.address.is_empty() || mailbox.name.is_some())
         .collect()
+}
+
+/// How far `plain_openers` reads; past it the rest reads as written (a bound, not a rule).
+const PLAIN_ROUNDS: usize = 64;
+
+/// The positions of `chars` whose opener never closes and is taken as plain
+/// text, by the rules of `parse_address_list`: where `field`, a `<` and a domain
+/// literal (a quote or a comment there still swallows the rest: its text may be a
+/// name and must never become a mailbox); else a quote and a comment. Each round
+/// takes the innermost such opener still open at the end, as `plainOpeners` in
+/// `addressList.ts` does. Pure.
+fn plain_openers(chars: &[char], field: bool) -> Vec<bool> {
+    let mut plain = vec![false; chars.len()];
+    for _ in 0..PLAIN_ROUNDS {
+        let mut open: Vec<(usize, bool)> = Vec::new();
+        let (mut quoted, mut escaped, mut comment, mut angle, mut literal) = (false, false, 0u32, false, false);
+        for (i, &c) in chars.iter().enumerate() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if (quoted || comment > 0) && c == '\\' {
+                escaped = true;
+                continue;
+            }
+            if quoted {
+                if c == '"' {
+                    quoted = false;
+                    open.pop();
+                }
+                continue;
+            }
+            if comment > 0 {
+                if c == '(' {
+                    comment += 1;
+                    open.push((i, !field));
+                } else if c == ')' {
+                    comment -= 1;
+                    open.pop();
+                }
+                continue;
+            }
+            if literal {
+                if c == ']' {
+                    literal = false;
+                    open.pop();
+                }
+                continue;
+            }
+            if plain[i] {
+                continue;
+            }
+            match c {
+                '"' => {
+                    quoted = true;
+                    open.push((i, !field));
+                }
+                '(' => {
+                    comment = 1;
+                    open.push((i, !field));
+                }
+                '[' if field && !angle && i > 0 && chars[i - 1] == '@' => {
+                    literal = true;
+                    open.push((i, true));
+                }
+                '<' if field && !angle => {
+                    angle = true;
+                    open.push((i, true));
+                }
+                '>' if field && angle => {
+                    angle = false;
+                    open.pop();
+                }
+                _ => {}
+            }
+        }
+        match open.iter().rev().find(|(_, mark)| *mark) {
+            Some(&(i, _)) => plain[i] = true,
+            None => break,
+        }
+    }
+    plain
+}
+
+/// One entry: the last `<…>` outside quotes and comments and the name before it,
+/// as `mailboxOf` in `addressList.ts` reads a header (never a shown text, which
+/// only the web view reads).
+fn mailbox_of(entry: &str) -> Mailbox {
+    let chars: Vec<char> = entry.chars().collect();
+    match last_angle(&chars) {
+        None => Mailbox { name: None, address: phrase(&chars, false) },
+        Some((o, c)) => {
+            let name = phrase(&chars[..o], true);
+            Mailbox {
+                name: (!name.is_empty()).then_some(name),
+                address: chars[o + 1..c].iter().collect::<String>().trim_matches(is_blank).to_string(),
+            }
+        }
+    }
+}
+
+/// The last `<…>` of `chars` outside quotes and comments. Pure.
+fn last_angle(chars: &[char]) -> Option<(usize, usize)> {
+    let (mut quoted, mut escaped, mut comment) = (false, false, 0u32);
+    let mut open: Option<usize> = None;
+    let mut found: Option<(usize, usize)> = None;
+    for (i, &c) in chars.iter().enumerate() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if (quoted || comment > 0) && c == '\\' {
+            escaped = true;
+            continue;
+        }
+        if quoted {
+            if c == '"' {
+                quoted = false;
+            }
+            continue;
+        }
+        if comment > 0 {
+            if c == '(' {
+                comment += 1;
+            } else if c == ')' {
+                comment -= 1;
+            }
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            '(' => comment = 1,
+            '<' => open = Some(i),
+            '>' => {
+                if let Some(o) = open.take() {
+                    found = Some((o, i));
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The text of a phrase: comments left out; quoted parts unquoted where `unquote`.
+fn phrase(text: &[char], unquote: bool) -> String {
+    // A name's quote or comment that never closes is plain text in it; an address's is left out, as before.
+    let plain = if unquote { plain_openers(text, false) } else { vec![false; text.len()] };
+    let mut out = String::new();
+    let (mut quoted, mut escaped, mut comment) = (false, false, 0u32);
+    for (i, &c) in text.iter().enumerate() {
+        if escaped {
+            if comment == 0 {
+                out.push(c);
+            }
+            escaped = false;
+            continue;
+        }
+        if (quoted || comment > 0) && c == '\\' {
+            escaped = true;
+            if !unquote && comment == 0 {
+                out.push(c);
+            }
+            continue;
+        }
+        if quoted {
+            if c == '"' {
+                quoted = false;
+                if !unquote {
+                    out.push(c);
+                }
+            } else {
+                out.push(c);
+            }
+            continue;
+        }
+        if comment > 0 {
+            if c == '(' {
+                comment += 1;
+            } else if c == ')' {
+                comment -= 1;
+            }
+            continue;
+        }
+        if plain[i] {
+            out.push(c);
+            continue;
+        }
+        match c {
+            '"' => {
+                quoted = true;
+                if !unquote {
+                    out.push(c);
+                }
+            }
+            '(' => comment = 1,
+            _ => out.push(c),
+        }
+    }
+    out.split(is_blank).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// A blank of an address field: Unicode's White_Space and U+FEFF, the same set as
+/// `BLANKS` in `addressList.ts` (JavaScript's `\s` holds U+FEFF but not U+0085,
+/// `char::is_whitespace` the other way round). Pure.
+fn is_blank(c: char) -> bool {
+    c.is_whitespace() || c == '\u{feff}'
+}
+
+/// The envelope addresses of a recipient field. Pure.
+fn split_recipients(to: &str) -> Vec<String> {
+    parse_address_list(to).into_iter().map(|mailbox| mailbox.address).filter(|address| !address.is_empty()).collect()
+}
+
+/// An address header for mail-builder: every mailbox of the field with its name,
+/// which mail-builder quotes or encodes (RFC 5322, 2047). Before, the whole field
+/// went in as ONE address without a name and came out as `<Ben <ben@x>>` or
+/// `<a@x, b@y>`. A field without a mailbox goes in as it is.
+pub(crate) fn address_header(field: &str) -> mail_builder::headers::address::Address<'static> {
+    let mailboxes = parse_address_list(field);
+    if mailboxes.is_empty() {
+        return field.trim().to_string().into();
+    }
+    mail_builder::headers::address::Address::new_list(
+        mailboxes
+            .into_iter()
+            .map(|mailbox| mail_builder::headers::address::Address::new_address(mailbox.name, mailbox.address))
+            .collect(),
+    )
 }
 
 /// An outgoing attachment (mail-client E5): base64 content decoded in Rust.
@@ -136,12 +473,12 @@ pub fn attach_all<'a>(
 fn build_send_mime(from: &str, to: &str, cc: &str, subject: &str, text: &str, html: Option<&str>, attachments: &[MailAttachment]) -> Result<Vec<u8>, String> {
     validate_headers(&[from, to, cc, subject])?;
     let mut builder = mail_builder::MessageBuilder::new()
-        .from(from.to_string())
-        .to(to.to_string())
+        .from(address_header(from))
+        .to(address_header(to))
         .subject(subject.to_string())
         .text_body(text.to_string());
     if !cc.trim().is_empty() {
-        builder = builder.cc(cc.to_string());
+        builder = builder.cc(address_header(cc));
     }
     if let Some(html) = html {
         builder = builder.html_body(html.to_string());
@@ -200,11 +537,11 @@ fn build_invite_mime(
     }
     let root = MimePart::new("multipart/mixed", parts);
     let mut builder = mail_builder::MessageBuilder::new()
-        .from(from.to_string())
-        .to(to.to_string())
+        .from(address_header(from))
+        .to(address_header(to))
         .subject(subject.to_string());
     if !cc.trim().is_empty() {
-        builder = builder.cc(cc.to_string());
+        builder = builder.cc(address_header(cc));
     }
     builder
         .body(root)
@@ -272,6 +609,19 @@ fn auth_mechanisms(ehlo: &str) -> Vec<String> {
         .collect()
 }
 
+/// The verdict on the server's reply to AUTH XOAUTH2 (finding 2026-12-18).
+/// 535, 534 and 530 refuse the sign-in; a 4xx (454 "try again later", 421
+/// "service not available") refuses it FOR NOW, and was read as a refused
+/// sign-in until now. Any other code says nothing about the sign-in.
+pub(crate) fn smtp_xoauth2_outcome(code: u16) -> Result<(), String> {
+    match code {
+        235 => Ok(()),
+        530 | 534 | 535 => Err("MAIL_OAUTH_REJECTED".into()),
+        400..=499 => Err(format!("MAIL_AUTH_UNAVAILABLE: smtp error ({code})")),
+        other => Err(format!("SMTP XOAUTH2 authentication ended with reply {other}")),
+    }
+}
+
 fn authenticate(stream: &mut SmtpStream, ehlo: &str, user: &str, pass: &str, auth: Option<crate::mail_imap::MailAuth>) -> Result<(), String> {
     let mechanisms = auth_mechanisms(ehlo);
     if auth == Some(crate::mail_imap::MailAuth::Xoauth2) {
@@ -285,7 +635,7 @@ fn authenticate(stream: &mut SmtpStream, ehlo: &str, user: &str, pass: &str, aut
             stream.flush().map_err(|_| "SMTP authentication connection failed".to_string())?;
             code = read_reply(stream).map_err(|_| "SMTP authentication connection failed".to_string())?.0;
         }
-        return if code == 235 { Ok(()) } else { Err("MAIL_OAUTH_REJECTED".into()) };
+        return smtp_xoauth2_outcome(code);
     }
     if mechanisms.iter().any(|m| m == "PLAIN") {
         let payload = base64::engine::general_purpose::STANDARD.encode(format!("\0{user}\0{pass}").as_bytes());
@@ -397,9 +747,10 @@ pub async fn mail_send(
 
         authenticate(&mut stream, &ehlo, &user, &pass, auth)?;
 
-        cmd(&mut stream, &format!("MAIL FROM:<{}>", envelope_addr(&from)), 250)?;
+        let sender = split_recipients(&from).into_iter().next().unwrap_or_else(|| from.trim().to_string());
+        cmd(&mut stream, &format!("MAIL FROM:<{sender}>"), 250)?;
         for rcpt in &recipients {
-            cmd(&mut stream, &format!("RCPT TO:<{}>", envelope_addr(rcpt)), 250)?;
+            cmd(&mut stream, &format!("RCPT TO:<{rcpt}>"), 250)?;
         }
         cmd(&mut stream, "DATA", 354)?;
         let mut payload = dot_stuff(&mime);
@@ -421,14 +772,20 @@ fn client_ident() -> &'static str {
     "plainva.local"
 }
 
-/// Extracts the bare address from a "Name <addr>" string for the SMTP envelope. Pure.
-fn envelope_addr(addr: &str) -> String {
-    if let (Some(lt), Some(gt)) = (addr.rfind('<'), addr.rfind('>')) {
-        if lt < gt {
-            return addr[lt + 1..gt].trim().to_string();
+#[cfg(test)]
+mod xoauth2_outcome_tests {
+    use super::smtp_xoauth2_outcome;
+
+    #[test]
+    fn only_a_refusal_code_is_a_refused_sign_in() {
+        assert_eq!(smtp_xoauth2_outcome(235), Ok(()));
+        for code in [530, 534, 535] { assert_eq!(smtp_xoauth2_outcome(code), Err("MAIL_OAUTH_REJECTED".to_string()), "{code}"); }
+        for code in [421, 432, 454] {
+            let said = smtp_xoauth2_outcome(code).unwrap_err();
+            assert!(said.starts_with("MAIL_AUTH_UNAVAILABLE"), "{code}: {said}");
         }
+        assert_ne!(smtp_xoauth2_outcome(504), Err("MAIL_OAUTH_REJECTED".to_string()));
     }
-    addr.trim().to_string()
 }
 
 #[cfg(test)]
@@ -494,11 +851,88 @@ mod tests {
         assert!(s.contains("begin:vcalendar"));
     }
 
+    /// The cases both languages read a field by (`addressList.ts` takes the same file).
     #[test]
-    fn envelope_strips_display_name() {
-        assert_eq!(envelope_addr("Anna <anna@example.org>"), "anna@example.org");
-        assert_eq!(envelope_addr("plain@example.org"), "plain@example.org");
-        assert_eq!(envelope_addr("  spaced@example.org "), "spaced@example.org");
+    fn reads_an_address_field_as_the_web_view_does() {
+        assert!(reads_every_case_as_the_web_view(include_str!("../../../../packages/ui/src/mail/addressListCases.json")) >= 20);
+    }
+
+    /// The same reading as the web view's over a corpus of 1500 seeded random fields of special characters, Unicode
+    /// blanks, encoded words with a raw comma or `<` in them, quoted pairs, comments, groups and domain literals
+    /// (`addressListFuzz.json`, written by the web view's reader and held to it by `addressList.test.ts`): the review
+    /// of 2026-12-18 found 16 453 of 50 000 such fields read differently, every one over a blank.
+    #[test]
+    fn reads_a_corpus_of_random_fields_as_the_web_view_does() {
+        assert_eq!(reads_every_case_as_the_web_view(include_str!("../../../../packages/ui/src/mail/addressListFuzz.json")), 1500);
+    }
+
+    fn reads_every_case_as_the_web_view(json: &str) -> usize {
+        let table: serde_json::Value = serde_json::from_str(json).expect("the case table parses");
+        let cases = table["cases"].as_array().expect("cases");
+        let mut wrong = Vec::new();
+        for case in cases {
+            let field = case["field"].as_str().expect("field");
+            let expected: Vec<Mailbox> = case["mailboxes"]
+                .as_array()
+                .expect("mailboxes")
+                .iter()
+                .map(|m| Mailbox { name: m["name"].as_str().map(str::to_string), address: m["address"].as_str().expect("address").to_string() })
+                .collect();
+            let read = parse_address_list(field);
+            if read != expected {
+                wrong.push(format!("{field:?}: read {read:?}, the web view {expected:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{} of {} fields read differently:\n{}", wrong.len(), cases.len(), wrong.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
+        cases.len()
+    }
+
+    /// The envelope: a comma in a quoted name is no second recipient, and a name
+    /// that holds an address never decides where the mail goes.
+    #[test]
+    fn the_envelope_takes_every_mailbox_and_only_its_address() {
+        assert_eq!(split_recipients("\"Doe, John\" <john@example.org>, b@y.org"), vec!["john@example.org", "b@y.org"]);
+        assert_eq!(split_recipients("\"Mallory <m@evil.example>\" <real@example.org>"), vec!["real@example.org"]);
+        assert_eq!(split_recipients("Team: a@x.org, b@y.org;"), vec!["a@x.org", "b@y.org"]);
+        assert!(split_recipients("undisclosed-recipients:;").is_empty());
+    }
+
+    /// The headers carry each mailbox with its name, quoted or encoded; before,
+    /// the whole field was one address without a name (`<Ben <ben@x>>`).
+    #[test]
+    fn address_headers_carry_each_mailbox_with_its_name() {
+        let mime = build_send_mime(
+            "Plainva Test <me@example.org>",
+            "\"Doe, John\" <john@example.org>, Jörg Müller <joerg@example.org>, b@y.org",
+            "Ben Beispiel <ben@example.org>",
+            "Hi",
+            "x",
+            None,
+            &[],
+        )
+        .expect("builds");
+        let parsed = mail_parser::MessageParser::default().parse(&mime).expect("parses");
+        let to: Vec<(Option<String>, Option<String>)> = parsed
+            .to()
+            .expect("To")
+            .mailboxes()
+            .map(|a| (a.name().map(str::to_string), a.address().map(str::to_string)))
+            .collect();
+        assert_eq!(
+            to,
+            vec![
+                (Some("Doe, John".into()), Some("john@example.org".into())),
+                (Some("Jörg Müller".into()), Some("joerg@example.org".into())),
+                (None, Some("b@y.org".into())),
+            ]
+        );
+        let cc = parsed.cc().expect("Cc").first().expect("one");
+        assert_eq!((cc.name(), cc.address()), (Some("Ben Beispiel"), Some("ben@example.org")));
+        let from = parsed.from().expect("From").first().expect("one");
+        assert_eq!((from.name(), from.address()), (Some("Plainva Test"), Some("me@example.org")));
+        let head = String::from_utf8_lossy(&mime);
+        assert!(!head.contains("<Ben Beispiel"), "{head}");
+        assert!(head.lines().all(|line| line.is_ascii()), "headers stay ASCII: {head}");
     }
 
     #[test]

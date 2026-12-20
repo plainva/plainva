@@ -1,5 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { withAccountCredentialLock, type ProtectedSecretStore } from "@plainva/ui";
+import { parseStoredSecret, withAccountCredentialLock, type ProtectedSecretStore } from "@plainva/ui";
 import { credentialManager } from "./CredentialManager";
 import { protectedSecrets } from "./protectedSecrets";
 
@@ -15,7 +15,7 @@ export const accountCredentialStore: ProtectedSecretStore = {
     return withAccountCredentialLock(`browser-account-cas:${key}`, async () => {
       if (await accountCredentialStore.read(key) !== expected) return false;
       if (value === null) await credentialManager.removeSecret(key);
-      else await credentialManager.writeSecret(key, JSON.parse(value));
+      else await credentialManager.writeSecret(key, parseStoredSecret(value));
       return true;
     });
   },

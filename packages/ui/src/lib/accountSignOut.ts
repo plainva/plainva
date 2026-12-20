@@ -4,6 +4,7 @@ import { reportVisible } from "../services/backgroundErrors";
 import type { CloudServiceId } from "./cloudAccounts";
 import type { ProtectedSecretStore } from "./passwordChangeJournal";
 import { replaceProtectedCredential } from "./protectedCredentialUpdate";
+import { parseStoredSecret } from "../platform/credentials";
 
 /**
  * "Sign out on this device" and "Remove account" (plan "Verbinden", V0 and E2)
@@ -125,7 +126,7 @@ export async function signOutAccountHere(ports: DeviceSignOutPorts): Promise<voi
     for (const key of [...new Set(slot.keys)]) {
       const raw = await ports.store.read(key);
       if (raw === null) continue;
-      const value: unknown = JSON.parse(raw);
+      const value: unknown = parseStoredSecret(raw);
       if (value && typeof value === "object" && !Array.isArray(value)) {
         const next = retiredServiceSignIn(value as Record<string, unknown>, slot.nested);
         if (next) await replaceProtectedCredential(ports.store, key, value, next);

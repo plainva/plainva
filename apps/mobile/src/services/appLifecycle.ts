@@ -2,6 +2,7 @@ import { flushGraphStates, flushTaskViewStates, releaseHeldFieldBlur } from "@pl
 import { foregroundSync } from "./syncService";
 import { pimForegroundSync } from "./pim/pimService";
 import { loadPart } from "@plainva/ui/partLoad";
+import { MAIL_DUE_EVENT } from "./mail/mailDue";
 
 /**
  * What the app does when it changes hands with the operating system.
@@ -34,7 +35,7 @@ export function onAppForeground(): void {
   // the app was away is noticed on return - the parity catalogue says so
   // plainly rather than promising the desktop's near-immediacy.
   void loadPart(() => import("./commentNotifier")).then((m) => m.runMobileCommentNotifications()).catch(() => {});
-  pimForegroundSync();
+  pimForegroundSync(Date.now(), { resumed: true });
   // Somebody else may have written into the vault while the app was away —
   // another program in an external folder (P5), the iOS Files app in the
   // app's own one (issue 110, E9). EVERY vault is re-read on return,
@@ -48,6 +49,9 @@ export function onAppForeground(): void {
   // every note; the open surfaces re-read.
   window.dispatchEvent(new CustomEvent("plainva-workspace-comments-changed", { detail: { path: "*" } }));
   window.dispatchEvent(new CustomEvent("m-backup-due"));
+  // The open mail list reads its mailbox again (`MAIL_DUE_EVENT`): mail may
+  // have come while the app was away, and nothing else tells the list now.
+  window.dispatchEvent(new CustomEvent(MAIL_DUE_EVENT));
   window.dispatchEvent(new CustomEvent("m-poll-share"));
   // The home screen went on showing whatever was true when we left, and a
   // tick made on it is still waiting (plan Widgets, E7/W5). Redeem FIRST,

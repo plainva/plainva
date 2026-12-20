@@ -1,6 +1,6 @@
 # Backup e cronologia delle versioni
 
-Ultimo aggiornamento: 2026-11-17
+Ultimo aggiornamento: 2026-12-18
 
 Plainva protegge il tuo lavoro su due livelli: **versioni dei file** (snapshot automatici di ogni singolo file durante la modifica e l'eliminazione) e **backup del vault** (archivi ZIP regolari dell'intero vault, salvati fuori dalla cartella del vault). Entrambi funzionano in background senza alcuna configurazione e possono essere regolati nelle impostazioni sotto **Backup e cronologia delle versioni**.
 
@@ -66,6 +66,7 @@ Impostazioni → **Vault** → **Backup e cronologia delle versioni**:
 - Le versioni dei file sono normali copie sotto `.plainva/backups/` — in caso di necessità puoi aprirle anche senza Plainva in qualsiasi file manager.
 - La sincronizzazione propria di Plainva non trasferisce mai `.plainva`. Se sincronizzi la cartella del vault con un client di terze parti (ad es. l'app di Nextcloud), gli snapshot viaggiano insieme — questo costa un po' di spazio, ma non causa danni.
 - I conflitti di sincronizzazione sono protetti aggiuntivamente tramite file `.CONFLICT` (vedi le [FAQ](FAQ.md)); la cronologia delle versioni completa questo con la storia temporale di ogni file.
+- Puoi anche fare da solo il backup di un vault con Git; cosa tenere presente è spiegato in [Fare il backup del vault con Git](Git_Backup.md).
 
 Sul telefono **Backup ZIP** è il primo gruppo della pagina **Backup e cronologia delle versioni**; segue la **Cronologia delle versioni**, che termina con **Ripristina i file eliminati**.
 

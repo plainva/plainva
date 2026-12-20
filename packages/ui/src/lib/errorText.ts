@@ -21,7 +21,7 @@
 import { connectionErrorText } from "./connectionErrorText";
 import { isPartLoadFailure } from "./partLoad";
 import { unconfirmedEndpointOf } from "./endpointConfirmation";
-import { isDamagedFullText, isStructureNeedsIndexError, notShownYetOf } from "@plainva/core";
+import { isDamagedFullText, isStructureNeedsIndexError, notShownYetOf, withoutParseExcerpt } from "@plainva/core";
 import i18n from "i18next";
 
 const INPUT_REJECTIONS = new Map([
@@ -171,7 +171,15 @@ export function eventWriteRefusalText(err: unknown, what: "save" | "delete"): st
 }
 
 /** Never returns an empty string: a blank reason is worse than an ugly one. */
+/**
+ * The readable text of a failure, never with the piece of input a parse
+ * failure quoted (finding 2026-12-19): it reaches toasts and banners.
+ */
 export function errorText(err: unknown): string {
+  return withoutParseExcerpt(rawErrorText(err));
+}
+
+function rawErrorText(err: unknown): string {
   // A part of the app's bundle that could not be loaded, or did not arrive in time (package B1b): the app's own
   // sentence, never the browser's ("Failed to fetch dynamically imported module …").
   if (isPartLoadFailure(err)) return i18n.t("errors.partLoad");

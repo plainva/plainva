@@ -6,6 +6,7 @@ import { readIndexedRow, type IndexedRowStamp } from "../vault/indexedRowStamp.j
 import { EDITED_AT_SQL } from "../vault/editedAt.js";
 import type { OwedStructure } from "../vault/owedQueueEntries.js";
 import { outsideWorkspaceNamespaceSql } from "../workspace/path.js";
+import { keptErrorText } from "../parseErrorText.js";
 
 function containsPath(parent: string, path: string): boolean {
   return path === parent || path.startsWith(parent + "/");
@@ -735,7 +736,7 @@ export class SyncQueue {
   async deferToReconcile(queueId: number, reason: string): Promise<void> {
     await this.db.execute(
       `UPDATE offline_queue SET next_retry_at = 0, last_error = ? WHERE id = ?`,
-      [reason, queueId]
+      [keptErrorText(reason), queueId]
     );
   }
 
@@ -744,7 +745,7 @@ export class SyncQueue {
       `UPDATE offline_queue
        SET retry_count = retry_count + 1, next_retry_at = ?, last_error = ?
        WHERE id = ?`,
-      [nextRetryAt, lastError || null, queueId]
+      [nextRetryAt, keptErrorText(lastError) || null, queueId]
     );
   }
 
@@ -756,7 +757,7 @@ export class SyncQueue {
            last_error = ?,
            next_retry_at = 0
        WHERE id = ?`,
-      [lastError || null, queueId]
+      [keptErrorText(lastError) || null, queueId]
     );
   }
 

@@ -120,6 +120,10 @@ tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
 [features]
 # Native smoke build only (.github/workflows/native-smoke.yml, macOS job).
 webdriver-smoke = ["dep:tauri-plugin-wdio-webdriver"]
+# Native smoke build only (.github/workflows/native-smoke.yml, macOS job): the
+# page may name a PDF file that the next print goes to without a
+# panel (src/print_native.rs, `smoke_print_to_file`). No release asks for it.
+print-smoke = []
 
 # One process per installation (multi-window, P0). Two processes would open the
 # same appData index database and the same sync queue; nothing in the app is
@@ -150,7 +154,13 @@ libc = "0.2"
 # pattern of the current locale (device_clock.rs). Already in the lock file
 # through tauri and wry; only these classes are asked for.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSUserDefaults", "NSDateFormatter", "NSFormatter", "NSLocale"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSUserDefaults", "NSDateFormatter", "NSFormatter", "NSLocale", "NSURL", "NSDictionary"] }
+# The print operation of the web view, run by the app itself so it can answer
+# when the job has ended (src/print_native.rs, issue #209). Already in the
+# lock file through wry, with the classes it uses.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSPrintInfo", "NSPrintOperation", "NSWindow", "NSView", "NSResponder"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-app-kit", "WKWebView"] }
 
 # Spell checking in WebKitGTK (src/linux_spellcheck.rs): the checker and its
 # languages are set on the web view's context. Already in the lock file

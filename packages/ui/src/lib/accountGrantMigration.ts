@@ -6,6 +6,7 @@ import { hasStoredAccountGrant, sameOAuthClient, tokenCoversService, type Refres
 import { accountCredentialGrants } from "./accountCredentials";
 import { verifiedProviderIdentityKey } from "./accountProfile";
 import type { ProtectedSecretStore } from "./passwordChangeJournal";
+import { parseStoredSecret } from "../platform/credentials";
 
 export interface LegacyAccountGrant {
   token: StoredAccountToken;
@@ -39,7 +40,7 @@ export function createLegacyGrantSource(ports: {
       const raw = await ports.store.read(key);
       if (raw === null) continue;
       const binding = await ports.binding?.() ?? null;
-      const value: unknown = JSON.parse(raw);
+      const value: unknown = parseStoredSecret(raw);
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("The stored service sign-in is invalid");
       const token = ports.token(value as Record<string, unknown>, binding);
       if (!token) return null;
@@ -48,9 +49,10 @@ export function createLegacyGrantSource(ports: {
     return null;
   };
   return { readSource, writeSource: async (refreshToken: string, snapshot: string): Promise<void> => {
-    const expected = JSON.parse(snapshot) as { key: string; raw: string; binding: unknown };
+    // The snapshot carries the stored sign-in itself (`raw`): parsed the way it is.
+    const expected = parseStoredSecret<{ key: string; raw: string; binding: unknown }>(snapshot);
     if (!ports.keys.includes(expected.key) || (await readSource())?.snapshot !== snapshot) throw new Error("The service sign-in changed during migration. Existing sign-ins were kept.");
-    const next = JSON.stringify(ports.replace(JSON.parse(expected.raw) as Record<string, unknown>, refreshToken));
+    const next = JSON.stringify(ports.replace(parseStoredSecret<Record<string, unknown>>(expected.raw), refreshToken));
     if (!await ports.store.compareAndSet(expected.key, expected.raw, next)) throw new Error("The service sign-in changed during migration. Existing sign-ins were kept.");
     if (await ports.store.read(expected.key) !== next) throw new Error("The service sign-in could not be confirmed in secure storage.");
   } };

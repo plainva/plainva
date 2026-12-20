@@ -685,8 +685,9 @@ export function parseWorkspaceDocument(bytes: Uint8Array): WorkspaceSignedDocume
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch (cause) {
-    throw new WorkspaceProtocolError("format", "invalid control-document JSON", { cause });
+  } catch {
+    // No `cause`: a parse failure quotes its input.
+    throw new WorkspaceProtocolError("format", "invalid control-document JSON");
   }
   const value = asRecord(parsed, "control document");
   assertExactKeys(value, ["kind", "protocolVersion", "workspaceId", "payload", "signatures"], "control document");
