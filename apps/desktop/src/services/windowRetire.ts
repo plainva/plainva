@@ -19,3 +19,15 @@ export async function windowRetiring(label: string): Promise<boolean> {
   const { invoke } = await loadPart(() => import("@tauri-apps/api/core"));
   return (await invoke<boolean>("window_retiring", { label })) === true;
 }
+
+/**
+ * Tells the backend that the central window's handler closes this auxiliary
+ * window: on macOS the backend then leaves its close to that handler, which
+ * writes its drafts first. Every other window — one whose handler is not in
+ * place yet, or is gone with a central window that closed or reloads — the
+ * backend hides and destroys itself.
+ */
+export async function windowClosedByPage(label: string): Promise<void> {
+  const { invoke } = await loadPart(() => import("@tauri-apps/api/core"));
+  await invoke("window_closed_by_page", { label });
+}

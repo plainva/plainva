@@ -696,4 +696,53 @@ describe("Plainva native smoke", () => {
     }
     mac.activatePlainva();
   }).timeout(PROBE_TIMEOUT_MS);
+
+  // An auxiliary window opened from the editor's menu and closed by the
+  // window's own close request, 40 times: since 20.12. the central page hands
+  // it to the backend, which hides it and destroys it a moment later
+  // (src-tauri/src/window_retire.rs). The central window is not probed here:
+  // closed, it ends the run.
+  (closeProbe === "close-aux" ? it : it.skip)("S9f probe: an auxiliary window opened and closed 40 times (macOS, diagnosis of the 19.12. crash)", async () => {
+    const step = (text: string) => console.log(`[S9f aux] ${new Date().toISOString()} ${text} (process: ${alive()})`);
+    const labels = async () => ((await invoke("plugin:window|get_all_windows")) as string[]).filter((label) => label !== "main" && label !== CAPTURE_WINDOW);
+    await browser.switchToWindow(mainHandle);
+    await closeDialog();
+    for (let round = 1; round <= 40; round += 1) {
+      await browser.switchToWindow(mainHandle);
+      const before = await labels();
+      await $('[data-testid="editor-menu-btn"]').click();
+      const item = $('[data-testid="editor-menu-new-window"]');
+      await item.waitForExist({ timeout: 10_000 });
+      await item.click();
+      let opened = "";
+      await waitFor(
+        async () => {
+          opened = (await labels()).find((label) => !before.includes(label)) ?? "";
+          return opened !== "";
+        },
+        20_000,
+        async () => `S9f aux ${round}: no window opened (windows: ${await appWindows()}; process: ${alive()})`,
+      );
+      // Its page loaded and drawing: the editor is there.
+      await waitFor(
+        async () => (await browser.getWindowHandles()).includes(opened),
+        20_000,
+        async () => `S9f aux ${round}: the driver never saw ${opened}`,
+      );
+      await browser.switchToWindow(opened);
+      await $(".cm-content").waitForExist({ timeout: 20_000 });
+      await browser.switchToWindow(mainHandle);
+      step(`round ${round}: close ${opened}`);
+      await invoke("plugin:window|close", { label: opened });
+      await waitFor(
+        async () => !(await labels()).includes(opened),
+        15_000,
+        async () => `S9f aux ${round}: ${opened} is still in the app's window list (windows: ${await appWindows()})`,
+      );
+      step(`round ${round}: gone`);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      if (alive() === "none") throw new Error(`S9f aux ${round}: the app's process ended after the close`);
+    }
+    mac.activatePlainva();
+  }).timeout(PROBE_TIMEOUT_MS);
 });

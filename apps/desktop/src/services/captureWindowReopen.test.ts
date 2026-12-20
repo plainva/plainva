@@ -164,6 +164,22 @@ describe("the opener on its own", () => {
     expect(world.capture()).toMatchObject({ visible: true, focused: true, text: "" });
   });
 
+  it("does not wait when the backend cannot say whether a window waits to go", async () => {
+    const world = platform({ tray: false });
+    let waits = 0;
+    world.api.retiring = async () => {
+      throw new Error("no answer");
+    };
+    const wait = world.api.wait;
+    world.api.wait = async (ms) => {
+      waits += 1;
+      await wait(ms);
+    };
+    await openCaptureWindow(world.api);
+    expect(waits).toBe(0);
+    expect(world.capture()).toMatchObject({ visible: true, focused: true });
+  });
+
   it("waits for a window on its way out instead of focusing nothing", async () => {
     const world = platform({ tray: true });
     // The last window was told to close, its label is not free yet, and the list no longer reports it.
