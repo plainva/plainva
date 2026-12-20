@@ -96,6 +96,19 @@ describe("the send paths read the field the same way", () => {
     expect(/^[\x20-\x7e]*$/.test(encoded)).toBe(true);
     expect(addressHeaderValue("you@example.com")).toBe("you@example.com");
   });
+
+  it("writes a long name outside ASCII as encoded words of at most 75 characters, no character split (F4 of the first round)", () => {
+    const name = "Ärztekammer Nordrhein-Westfalen Geschäftsstelle Düsseldorf Öffentlichkeitsarbeit 👩‍⚕️";
+    const value = addressHeaderValue(`${name} <info@example.org>`);
+    const words = value.match(/=\?utf-8\?B\?[^?]*\?=/g) ?? [];
+    expect(words.length).toBeGreaterThan(1);
+    for (const word of words) expect(word.length).toBeLessThanOrEqual(75);
+    expect(value.endsWith(" <info@example.org>")).toBe(true);
+    const decoded = words.map((word) => Buffer.from(word.slice(10, -2), "base64").toString("utf8"));
+    expect(decoded.join("")).toBe(name);
+    for (const part of decoded) expect(part).not.toContain("\uFFFD");
+    expect(value.split("\r\n").slice(1).every((line) => line.startsWith(" "))).toBe(true);
+  });
 });
 
 /** A sender as a message carries it now: the shown text, and the mailboxes read from the header. */

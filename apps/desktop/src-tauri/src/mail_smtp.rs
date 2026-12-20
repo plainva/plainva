@@ -94,13 +94,16 @@ pub(crate) struct Mailbox {
 /// `packages/ui/src/mail/addressListCases.json`. A comma or a semicolon separates
 /// two mailboxes outside a quoted string, a comment and `<…>`; a colon there and
 /// outside a domain literal (`user@[IPv6:2001:db8::1]`) opens a group (its name
-/// dropped, its members kept); the address is what the LAST `<…>` outside quotes
-/// and comments holds; a blank is `is_blank`. Pure.
+/// dropped, its members kept), but not after an `@` of the same entry; an opener
+/// that never closes is plain text (`plain_openers`); the address is what the
+/// LAST `<…>` outside quotes and comments holds; a blank is `is_blank`. Pure.
 pub(crate) fn parse_address_list(field: &str) -> Vec<Mailbox> {
     let mut entries = Vec::new();
     let mut current = String::new();
-    let (mut quoted, mut escaped, mut comment, mut angle, mut literal) = (false, false, 0u32, false, false);
-    for c in field.chars() {
+    let chars: Vec<char> = field.chars().collect();
+    let plain = plain_openers(&chars, true);
+    let (mut quoted, mut escaped, mut comment, mut angle, mut literal, mut at) = (false, false, 0u32, false, false, false);
+    for (i, &c) in chars.iter().enumerate() {
         if escaped {
             current.push(c);
             escaped = false;
@@ -134,21 +137,28 @@ pub(crate) fn parse_address_list(field: &str) -> Vec<Mailbox> {
             }
             continue;
         }
+        if plain[i] {
+            current.push(c);
+            continue;
+        }
         match c {
             '"' => quoted = true,
             '(' => comment = 1,
             // A domain literal stands only right after an `@`, as in `addressList.ts`: a `[` in a name is plain text.
             '[' if !angle && current.ends_with('@') => literal = true,
-            '<' => angle = true,
-            '>' => angle = false,
+            '<' if !angle => angle = true,
+            '>' if angle => angle = false,
             ',' | ';' if !angle => {
                 entries.push(std::mem::take(&mut current));
+                at = false;
                 continue;
             }
-            ':' if !angle => {
+            // A group's name is a phrase and holds no `@`: after one, a colon is plain text.
+            ':' if !angle && !at => {
                 current.clear();
                 continue;
             }
+            '@' => at = true,
             _ => {}
         }
         current.push(c);
@@ -163,8 +173,107 @@ pub(crate) fn parse_address_list(field: &str) -> Vec<Mailbox> {
         .collect()
 }
 
+/// How far `plain_openers` reads; past it the rest reads as written (a bound, not a rule).
+const PLAIN_ROUNDS: usize = 64;
+
+/// The positions of `chars` whose opener never closes and is taken as plain
+/// text, by the rules of `parse_address_list`: where `field`, a `<` and a domain
+/// literal (a quote or a comment there still swallows the rest: its text may be a
+/// name and must never become a mailbox); else a quote and a comment. Each round
+/// takes the innermost such opener still open at the end, as `plainOpeners` in
+/// `addressList.ts` does. Pure.
+fn plain_openers(chars: &[char], field: bool) -> Vec<bool> {
+    let mut plain = vec![false; chars.len()];
+    for _ in 0..PLAIN_ROUNDS {
+        let mut open: Vec<(usize, bool)> = Vec::new();
+        let (mut quoted, mut escaped, mut comment, mut angle, mut literal) = (false, false, 0u32, false, false);
+        for (i, &c) in chars.iter().enumerate() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if (quoted || comment > 0) && c == '\\' {
+                escaped = true;
+                continue;
+            }
+            if quoted {
+                if c == '"' {
+                    quoted = false;
+                    open.pop();
+                }
+                continue;
+            }
+            if comment > 0 {
+                if c == '(' {
+                    comment += 1;
+                    open.push((i, !field));
+                } else if c == ')' {
+                    comment -= 1;
+                    open.pop();
+                }
+                continue;
+            }
+            if literal {
+                if c == ']' {
+                    literal = false;
+                    open.pop();
+                }
+                continue;
+            }
+            if plain[i] {
+                continue;
+            }
+            match c {
+                '"' => {
+                    quoted = true;
+                    open.push((i, !field));
+                }
+                '(' => {
+                    comment = 1;
+                    open.push((i, !field));
+                }
+                '[' if field && !angle && i > 0 && chars[i - 1] == '@' => {
+                    literal = true;
+                    open.push((i, true));
+                }
+                '<' if field && !angle => {
+                    angle = true;
+                    open.push((i, true));
+                }
+                '>' if field && angle => {
+                    angle = false;
+                    open.pop();
+                }
+                _ => {}
+            }
+        }
+        match open.iter().rev().find(|(_, mark)| *mark) {
+            Some(&(i, _)) => plain[i] = true,
+            None => break,
+        }
+    }
+    plain
+}
+
+/// One entry: the last `<…>` outside quotes and comments and the name before it,
+/// as `mailboxOf` in `addressList.ts` reads a header (never a shown text, which
+/// only the web view reads).
 fn mailbox_of(entry: &str) -> Mailbox {
     let chars: Vec<char> = entry.chars().collect();
+    match last_angle(&chars) {
+        None => Mailbox { name: None, address: phrase(&chars, false) },
+        Some((o, c)) => {
+            let name = phrase(&chars[..o], true);
+            Mailbox {
+                name: (!name.is_empty()).then_some(name),
+                address: chars[o + 1..c].iter().collect::<String>().trim_matches(is_blank).to_string(),
+            }
+        }
+    }
+}
+
+/// The last `<…>` of `chars` outside quotes and comments. Pure.
+fn last_angle(chars: &[char]) -> Option<(usize, usize)> {
     let (mut quoted, mut escaped, mut comment) = (false, false, 0u32);
     let mut open: Option<usize> = None;
     let mut found: Option<(usize, usize)> = None;
@@ -203,23 +312,16 @@ fn mailbox_of(entry: &str) -> Mailbox {
             _ => {}
         }
     }
-    match found {
-        None => Mailbox { name: None, address: phrase(&chars, false) },
-        Some((o, c)) => {
-            let name = phrase(&chars[..o], true);
-            Mailbox {
-                name: (!name.is_empty()).then_some(name),
-                address: chars[o + 1..c].iter().collect::<String>().trim_matches(is_blank).to_string(),
-            }
-        }
-    }
+    found
 }
 
 /// The text of a phrase: comments left out; quoted parts unquoted where `unquote`.
 fn phrase(text: &[char], unquote: bool) -> String {
+    // A name's quote or comment that never closes is plain text in it; an address's is left out, as before.
+    let plain = if unquote { plain_openers(text, false) } else { vec![false; text.len()] };
     let mut out = String::new();
     let (mut quoted, mut escaped, mut comment) = (false, false, 0u32);
-    for &c in text {
+    for (i, &c) in text.iter().enumerate() {
         if escaped {
             if comment == 0 {
                 out.push(c);
@@ -251,6 +353,10 @@ fn phrase(text: &[char], unquote: bool) -> String {
             } else if c == ')' {
                 comment -= 1;
             }
+            continue;
+        }
+        if plain[i] {
+            out.push(c);
             continue;
         }
         match c {

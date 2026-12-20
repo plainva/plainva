@@ -31,6 +31,18 @@
     { "field": "Anna [Acme <a@x.org>, b@y.org", "mailboxes": [{ "name": "Anna [Acme", "address": "a@x.org" }, { "name": null, "address": "b@y.org" }] },
     { "field": "[EXT] Ben <ben@x.org>, c@y.org", "mailboxes": [{ "name": "[EXT] Ben", "address": "ben@x.org" }, { "name": null, "address": "c@y.org" }] },
     { "field": "a@x.org, user@[IPv6:2001:db8::1], b@y.org", "mailboxes": [{ "name": null, "address": "a@x.org" }, { "name": null, "address": "user@[IPv6:2001:db8::1]" }, { "name": null, "address": "b@y.org" }] },
-    { "field": "Team: user@[1.2.3.4], <c@z.org>;", "mailboxes": [{ "name": null, "address": "user@[1.2.3.4]" }, { "name": null, "address": "c@z.org" }] }
+    { "field": "Team: user@[1.2.3.4], <c@z.org>;", "mailboxes": [{ "name": null, "address": "user@[1.2.3.4]" }, { "name": null, "address": "c@z.org" }] },
+    { "field": "Ben <ben@x.org, c@y.org", "mailboxes": [{ "name": null, "address": "Ben <ben@x.org" }, { "name": null, "address": "c@y.org" }]},
+    { "field": "\" <bob@x.org>", "mailboxes": [{ "name": null, "address": "\" <bob@x.org>" }]},
+    { "field": "\" <bob@x.org>, c@y.org", "mailboxes": [{ "name": null, "address": "\" <bob@x.org>, c@y.org" }]},
+    { "field": "Ann \"Smith <ann@x.org>, Bob <bob@y.org>", "mailboxes": [{ "name": null, "address": "Ann \"Smith <ann@x.org>, Bob <bob@y.org>" }]},
+    { "field": "(unclosed comment a@x.org, b@y.org", "mailboxes": []},
+    { "field": "a@x.org, user@[1.2.3, b@y.org", "mailboxes": [{ "name": null, "address": "a@x.org" }, { "name": null, "address": "user@[1.2.3" }, { "name": null, "address": "b@y.org" }]},
+    { "field": "list@lists.example\rReply-To: evil@x.example", "mailboxes": [{ "name": null, "address": "list@lists.example Reply-To: evil@x.example" }]},
+    { "field": "bob@x.org From: evil@x.example", "mailboxes": [{ "name": null, "address": "bob@x.org From: evil@x.example" }]},
+    { "field": "a@x.org, Team: b@y.org, c@z.org;", "mailboxes": [{ "name": null, "address": "a@x.org" }, { "name": null, "address": "b@y.org" }, { "name": null, "address": "c@z.org" }]},
+    { "field": "Real <real@x.org> \"blah <evil@y.org>", "mailboxes": [{ "name": "Real", "address": "real@x.org" }]},
+    { "field": "Real <real@x.org> (blah <evil@y.org>", "mailboxes": [{ "name": "Real", "address": "real@x.org" }]},
+    { "field": "\"Mallory, m@evil.example, <real@x.org>", "mailboxes": [{ "name": null, "address": "\"Mallory, m@evil.example, <real@x.org>" }]}
   ]
 }

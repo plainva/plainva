@@ -144,6 +144,35 @@ describe("where a reply goes", () => {
     expect(replyAddress(replyTarget(phoneRead(raw)).mailboxes)).toBe("ada@example.org");
   });
 
+  it("an address written twice, in two spellings, stands once in the reply field (G3)", () => {
+    const target = replyTarget({ from: FROM, replyToList: [{ address: "Me@Self.Example" }, { name: "Me", address: "ME@SELF.EXAMPLE" }, { address: "b@y.example" }] });
+    expect(replyAddress(target.mailboxes)).toBe("Me@Self.Example, b@y.example");
+    expect(replyFieldText(target)).toBe("Me@Self.Example, b@y.example");
+  });
+
+  it("a Reply-To line run into the next by a bare CR is no group and takes no reply from the sender (G5), on both ways", () => {
+    const raw = `From: ${FROM}\r\nReply-To: list@lists.example\rReply-To: evil@x.example\r\nSubject: s\r\n\r\nText\r\n`;
+    for (const message of [phoneRead(raw), desktopRead(raw)]) {
+      const target = replyTarget(message);
+      expect(target.replyTo).toBe(false);
+      expect(replyAddress(target.mailboxes)).toBe("ada@example.org");
+    }
+  });
+
+  it("a Reply-To whose address is an encoded word takes no reply from the sender (G6), on both ways", () => {
+    const raw = `From: ${FROM}\r\nReply-To: list@=?utf-8?B?bGlzdHMuZXhhbXBsZQ==?=\r\nSubject: s\r\n\r\nText\r\n`;
+    for (const message of [phoneRead(raw), desktopRead(raw)]) {
+      expect(replyTarget(message)).toEqual({ mailboxes: [{ name: "Ada", address: "ada@example.org" }], replyTo: false });
+    }
+  });
+
+  it("a stored text with a quote that never closes keeps its address; what the quote holds never becomes one (mail-antwort-nachzug-2 F5)", () => {
+    const stored = { from: '" <bob@x.org>', to: '" <c@y.org>, Dee <d@z.org>, me@example.org' };
+    expect(replyAddress(replyTarget(stored).mailboxes)).toBe("bob@x.org");
+    // The open quote holds the rest of the text; its last <…> counts, as a name never does.
+    expect(replyAllRecipients(stored, SELF)).toBe("bob@x.org, d@z.org");
+  });
+
   it("a message stored before Reply-To was read replies to the sender, as before", () => {
     expect(replyTarget({ from: FROM })).toEqual({ mailboxes: [{ name: "Ada", address: "ada@example.org" }], replyTo: false });
   });

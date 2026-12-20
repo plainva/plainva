@@ -42,9 +42,28 @@ function filenameParameter(key: string, value: string): string {
   return pieces.map((piece, index) => `${CRLF} ${key}*${index}*=${index === 0 ? "utf-8''" : ""}${piece}`).join(";");
 }
 
-/** RFC 2047 for a header value; ASCII passes through untouched. */
+/** The most UTF-8 bytes one encoded word carries: 45 bytes are 60 base64 characters, 72 with `=?utf-8?B?` and `?=`. */
+const ENCODED_WORD_BYTES = 45;
+
+/**
+ * RFC 2047 for a header value; ASCII passes through untouched. Outside ASCII as encoded words of at most 75
+ * characters each (RFC 2047 § 2), a character never split between two, on folded lines (review
+ * mail-antwort-nachzug-1, F4): a reader joins adjacent encoded words without the blank between them.
+ */
 export function encodeHeaderValue(value: string): string {
-  return /^[\x20-\x7e]*$/.test(value) ? value : `=?utf-8?B?${b64Text(value)}?=`;
+  if (/^[\x20-\x7e]*$/.test(value)) return value;
+  const encoder = new TextEncoder();
+  const words: string[] = [];
+  let piece = "";
+  let bytes = 0;
+  for (const char of value) {
+    const size = encoder.encode(char).length;
+    if (bytes + size > ENCODED_WORD_BYTES && piece) { words.push(piece); piece = ""; bytes = 0; }
+    piece += char;
+    bytes += size;
+  }
+  if (piece) words.push(piece);
+  return words.map((word) => `=?utf-8?B?${b64Text(word)}?=`).join(`${CRLF} `);
 }
 
 /**
