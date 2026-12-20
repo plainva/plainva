@@ -306,7 +306,7 @@ export function NewItemFolderDialog({
   onConfirm: (folder: string) => void;
   onCancel: () => void;
 }) {
-  const { vaultAdapter } = useVault();
+  const { vaultAdapter, vaultPath } = useVault();
   const [value, setValue] = useState<string>(current ?? folderSources[0] ?? "");
   // A folder typed in place of the one offered is asked about (finding 2026-10-22).
   const [offered] = useState(value);
@@ -375,6 +375,7 @@ export function NewItemFolderDialog({
         {pickerOpen && vaultAdapter && (
           <SyncFolderPickerModal
             listFolders={(p) => listVaultFolders(vaultAdapter, p)}
+            sourceKey={vaultPath ?? ""}
             rootLabel="/"
             createFolder={async (p) => { await vaultAdapter.createDir(p); }}
             onSelect={(path) => { setPickerOpen(false); if (path) setValue(path); }}
