@@ -151,6 +151,7 @@ export * from "./pim/CalDavPimTarget.js";
 export * from "./pim/createUid.js";
 export * from "./pim/GooglePimTarget.js";
 export * from "./pim/GraphPimTarget.js";
+export * from "./pim/graphMailboxGate.js";
 export * from "./pim/DevicePimTarget.js";
 export * from "./pim/PimWorker.js";
 export { foldPathForCollision, foldPathNormalization, toPathIdentity, isTwinSpelling, hasSpellingVariants } from "./sync/pathIdentity.js";
