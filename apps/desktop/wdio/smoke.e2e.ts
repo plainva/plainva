@@ -707,6 +707,17 @@ describe("Plainva native smoke", () => {
     const labels = async () => ((await invoke("plugin:window|get_all_windows")) as string[]).filter((label) => label !== "main" && label !== CAPTURE_WINDOW);
     await browser.switchToWindow(mainHandle);
     await closeDialog();
+    // S5 left its window open with the note in it: asked for a new window,
+    // the app brings that one forward instead. It goes first.
+    for (const left of await labels()) {
+      step(`before the rounds: close ${left}`);
+      await invoke("plugin:window|close", { label: left });
+      await waitFor(
+        async () => !(await labels()).includes(left),
+        15_000,
+        async () => `S9f aux: ${left} from before is still in the app's window list (windows: ${await appWindows()})`,
+      );
+    }
     for (let round = 1; round <= 40; round += 1) {
       await browser.switchToWindow(mainHandle);
       // The note back in the central window: S5 and every round before moved
