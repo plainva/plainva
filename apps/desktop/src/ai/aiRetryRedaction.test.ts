@@ -95,6 +95,30 @@ describe("\"Send again\" sends nothing whole that the conversation redacts now (
     expect(JSON.stringify(fake.sent[1]!.body)).not.toContain(IBAN);
   });
 
+  it("goes where a source of the turn is redacted since but carried nothing to redact (review regel-tor-2, F7)", async () => {
+    expect.hasAssertions();
+    const { s, fake } = await pinned({ "A.md": PAYS, "B.md": "# B\n\nNothing to hide.\n" });
+    await s.pin("B.md");
+    expect(await s.send("Where do I pay?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    expect(JSON.stringify(fake.sent[0]!.body)).toContain("Nothing to hide.");
+    await s.toggleRedact("B.md");
+    expect(await s.retryLast()).toEqual({ kind: "answered" });
+    expect(fake.sent).toHaveLength(2);
+  });
+
+  it("refuses where the stored file is damaged, as the store reads it (review regel-tor-2, F3)", async () => {
+    expect.hasAssertions();
+    const { s, fake, v } = await pinned({ "A.md": PAYS });
+    expect(await s.send("Where do I pay?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    const id = s.getState().active!.id;
+    const file = [...v.appData.files.keys()].find((path) => path.endsWith(`/conversations/${id}.json`));
+    expect(file).toBeDefined();
+    v.appData.files.set(file!, "{ damaged");
+    expect(await inner(s).vault.conversations.load(id)).toBeNull();
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: UNREADABLE });
+    expect(fake.sent).toHaveLength(1);
+  });
+
   it("lets a second \"Send again\" go where the redaction came back: the turn went redacted as its first run built it", async () => {
     expect.hasAssertions();
     const v = memoryVault({ "A.md": PAYS });

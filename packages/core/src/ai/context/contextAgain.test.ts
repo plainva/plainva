@@ -384,6 +384,19 @@ describe("\"Send again\" never sends whole what the conversation redacts now (re
     expect(redactionMayGoAgain({ ...manifest, local: true }, [], ["Projects/Plan.md"], true)).toBe(false);
   });
 
+  it("lets a source of the turn go, redacted since, where its text carried nothing to redact (review regel-tor-2, F7)", async () => {
+    expect.hasAssertions();
+    const both = { ...input, pins: ["Projects/Offer.md", "Projects/Plan.md"] };
+    const tried = await buildContextPackage(both, host("", undefined, files));
+    expect(tried.refs.map((ref) => ref.path)).toContain("Projects/Plan.md");
+    // The oracle: a first send now, with the note without numbers redacted, sends the same text.
+    const now = await buildContextPackage({ ...both, redact: new Set(["Projects/Plan.md"]) }, host("", undefined, files));
+    expect(now.part.text).toBe(tried.part.text);
+    const manifest = { local: false, sources: tried.refs, ...(tried.situationHint ? { situationHint: tried.situationHint } : {}) };
+    expect(redactionMayGoAgain(manifest, [], ["Projects/Plan.md"], true)).toBe(true);
+    expect(redactionMayGoAgain(manifest, [], ["Projects/Offer.md"], true)).toBe(false);
+  });
+
   it("refuses the open note's selection where the situation or its note is redacted since", async () => {
     expect.hasAssertions();
     const plain = { ...FILES, "Projects/Quiet.md": "# Quiet\n\nNothing here.\n" };
