@@ -1,3 +1,4 @@
+import { mayQuoteParseInput, withoutParseExcerpt } from "../parseErrorText.js";
 import { BatchStatement, IDatabaseAdapter } from "../db/IDatabaseAdapter.js";
 import type { PimAttendee, PimAttendeeStatus, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList } from "./types.js";
 import { isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
@@ -19,6 +20,12 @@ import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
  * The statements of a replace are now built first and handed over together
  * (`writeAtomic`); a reader sees the old state or the new one.
  */
+
+
+/** An error as it is kept: never with the piece of input a parse failure quoted. */
+function keptError(error: string | null | undefined): string | null {
+  return typeof error === "string" ? withoutParseExcerpt(error) : null;
+}
 
 export interface PimAccountRow {
   id: string;
@@ -963,7 +970,7 @@ export class PimCacheRepository {
       opts.cursor === undefined ? (await this.getScopeState(accountId, scope))?.cursor ?? null : opts.cursor;
     await this.db.execute(
       `INSERT OR REPLACE INTO pim_state (account_id, scope, cursor, last_sync_ts, last_error, last_error_kind, auth_revision) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [accountId, scope, cursor, opts.lastSyncTs ?? Date.now(), opts.lastError ?? null, opts.lastErrorKind ?? null, opts.authRevision ?? null]
+      [accountId, scope, cursor, opts.lastSyncTs ?? Date.now(), keptError(opts.lastError), opts.lastErrorKind ?? null, opts.authRevision ?? null]
     );
   }
 
@@ -988,8 +995,30 @@ export class PimCacheRepository {
       `INSERT INTO pim_state (account_id, scope, cursor, last_sync_ts, last_error, last_error_kind, auth_revision) VALUES (?, ?, ?, NULL, ?, ?, ?)
        ON CONFLICT(account_id, scope) DO UPDATE SET last_error = excluded.last_error, last_error_kind = excluded.last_error_kind,
          auth_revision = excluded.auth_revision${keepCursor ? "" : ", cursor = excluded.cursor"}`,
-      [accountId, scope, opts.cursor ?? null, opts.lastError, opts.lastErrorKind ?? null, opts.authRevision ?? null]
+      [accountId, scope, opts.cursor ?? null, keptError(opts.lastError), opts.lastErrorKind ?? null, opts.authRevision ?? null]
     );
+  }
+
+  /**
+   * Cuts what a parse failure quoted out of the errors already kept (a stored
+   * secret's start, written by a version that passed the parser's words on).
+   * Once per start; a row written meanwhile is left to its writer, which
+   * keeps its error cut anyway (`keptError`).
+   */
+  async scrubStoredErrors(): Promise<number> {
+    const rows = await this.db.query<{ account_id: string; scope: string; last_error: string }>(
+      `SELECT account_id, scope, last_error FROM pim_state WHERE last_error LIKE '%JSON%'`
+    );
+    let cut = 0;
+    for (const row of rows) {
+      if (!mayQuoteParseInput(row.last_error)) continue;
+      await this.db.execute(
+        `UPDATE pim_state SET last_error = ? WHERE account_id = ? AND scope = ? AND last_error = ?`,
+        [withoutParseExcerpt(row.last_error), row.account_id, row.scope, row.last_error]
+      );
+      cut++;
+    }
+    return cut;
   }
 
   /**

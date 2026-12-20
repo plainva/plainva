@@ -1,6 +1,6 @@
 # Kommentare & Vorschläge
 
-Stand: 2026-11-06
+Stand: 2026-12-19
 
 Kommentare und Vorschläge gibt es in **jedem** Vault — mit oder ohne Sync, mit oder ohne Verschlüsselung. In einem verschlüsselten Workspace sind sie signierte Objekte (siehe [Sicherheit & Freigaben](Security_and_Sharing.md)); überall sonst tragen sie den Namen aus **Dein Name (Anmerkungen und Prüfungen)** in den Einstellungen. Ein Vorschlag ist ein Kommentar mit Ersatztext: Beide laufen durch denselben Speicher, dieselbe Spalte, dasselbe Blatt. Fehlt der Name, fragt Plainva beim ersten Kommentar einmal danach; ohne Antwort zeichnet das Gerät mit seiner eigenen Bezeichnung (etwa „Windows-Gerät 4f3a“). Deine eigenen Anmerkungen stehen als **Du** da.
 
@@ -44,7 +44,7 @@ Meldet eine gesammelte Benachrichtigung mehrere neue Anmerkungen, öffnet ihr Kl
 
 ## Wo die Anmerkungen liegen
 
-Ohne Workspace liegen die Anmerkungen im Vault unter `.plainva/sync/`, je Gerät in einer eigenen Datei `comments.<gerät>.json` — mit Sync-Passphrase versiegelt als `.enc`. Sie stehen nie in der Notiz, und keine Antwort landet in deren Versionsverlauf. Jedes Gerät schreibt nur seine eigene Datei und liest alle: Deshalb kollidiert nichts, wenn der Ordner über Dropbox, iCloud, Syncthing, ein Netzlaufwerk oder Git geteilt wird — die Dateien reisen wie jede andere mit, und in einem Git-Vault gehören sie in die Historie. Eine Plainva-Sync-Verbindung trägt sie zusätzlich selbst. Alle Geräte sollten dieselbe Plainva-Version haben: Eine ältere liest nur die frühere gemeinsame Datei `comments.json`, die weiterhin gelesen, aber nicht mehr geschrieben wird.
+Ohne Workspace liegen die Anmerkungen im Vault unter `.plainva/sync/`, je Gerät in einer eigenen Datei `comments.<gerät>.json` — mit Sync-Passphrase versiegelt als `.enc`. Sie stehen nie in der Notiz, und keine Antwort landet in deren Versionsverlauf. Jedes Gerät schreibt nur seine eigene Datei und liest alle: Deshalb kollidiert nichts, wenn der Ordner über Dropbox, iCloud, Syncthing, ein Netzlaufwerk oder Git geteilt wird — die Dateien reisen wie jede andere mit. In einem Git-Vault sind sie nur gesichert, wenn Du sie ausdrücklich aufnimmst; wie das geht, ohne den Rest von `.plainva/sync/` mitzunehmen, steht unter [Vault mit Git sichern](Git_Backup.md). Eine Plainva-Sync-Verbindung trägt sie zusätzlich selbst. Alle Geräte sollten dieselbe Plainva-Version haben: Eine ältere liest nur die frühere gemeinsame Datei `comments.json`, die weiterhin gelesen, aber nicht mehr geschrieben wird.
 
 Kommt die Datei eines anderen Geräts über einen fremden Sync an, siehst Du sie am Desktop, sobald der Ordner sich meldet, am Telefon beim nächsten Öffnen oder bei der Rückkehr in den Vordergrund.
 

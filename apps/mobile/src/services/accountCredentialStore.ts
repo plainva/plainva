@@ -1,5 +1,5 @@
 import { Capacitor } from "@capacitor/core";
-import { withAccountCredentialLock, type ProtectedSecretStore } from "@plainva/ui";
+import { parseStoredSecret, withAccountCredentialLock, type ProtectedSecretStore } from "@plainva/ui";
 import { secureCredentialStore } from "../platform/secureStore";
 import { protectedSecrets } from "../platform/protectedSecrets";
 
@@ -22,7 +22,7 @@ export const accountCredentialStore: ProtectedSecretStore = {
     return withAccountCredentialLock(`browser-account-cas:${key}`, async () => {
       if (await accountCredentialStore.read(key) !== expected) return false;
       if (value === null) await secureCredentialStore.removeSecret(key);
-      else await secureCredentialStore.writeSecret(key, JSON.parse(value));
+      else await secureCredentialStore.writeSecret(key, parseStoredSecret(value));
       return true;
     });
   },

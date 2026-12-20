@@ -379,6 +379,8 @@ export class PimWorker {
     this.holdBack();
     this.lastTickAt = this.clock();
     this.timer = setInterval(() => void this.tick(), this.opts.intervalMs ?? DEFAULT_INTERVAL_MS);
+    // Errors kept by an older version may quote a stored secret's start.
+    void Promise.resolve().then(() => this.opts.cache.scrubStoredErrors()).catch(() => {});
     void this.runCycle("start");
   }
 

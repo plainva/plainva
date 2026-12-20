@@ -4,6 +4,7 @@ import { refreshTokenBody, readRefreshResponse } from "./oauthRefresh.js";
 import type { FetchFn } from "./WebDavSyncTarget.js";
 import { mimeTypeForPath } from "./fileType.js";
 import { fetchWithRetry, parseRetryAfterMs } from "./httpRetry.js";
+import { rateBrakeFor, type RateBrake } from "./rateBrake.js";
 import { SyncProviderError, SyncRootMissingError, UnsyncableFileError } from "./errorKind.js";
 import { streamUpload } from "./streamUpload.js";
 import { foldPathNormalization } from "./pathIdentity.js";
@@ -56,6 +57,19 @@ const DRIVE_API = "https://www.googleapis.com/drive/v3";
 const DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 const TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const FOLDER_MIME = "application/vnd.google-apps.folder";
+
+/**
+ * Folder listings asked for at once during a full listing (lever A2). A list
+ * call costs 100 of the 325 000 quota units a user has a minute (Drive API,
+ * "Usage limits"). At 150 ms a round trip, eight in flight make about 53
+ * lists a second, some 318 000 units a minute: a tree of more than about
+ * 3 000 folders can meet the quota (on a faster link sooner), and then the
+ * brake (rateBrake.ts) holds the account until Google lets it go on.
+ */
+const FOLDER_LISTINGS_IN_FLIGHT = 8;
+
+/** One folder of a full listing as Drive answered it, its subfolders by their place in `files`. */
+interface ListedFolder { files: DriveFile[]; pages: number; children: Map<number, ListedFolder> }
 
 
 
@@ -125,6 +139,9 @@ function driveFailure(res: Response): Promise<DriveFailure> {
   driveFailures.set(res, reading); return reading;
 }
 
+/** Drive's 403 that names only rate limits (`rateLimitExceeded`, `userRateLimitExceeded`). */
+const driveRateLimited = async (response: Response): Promise<boolean> => response.status === 403 && (await driveFailure(response)).rateLimited;
+
 async function driveResponseError(operation: string, res: Response): Promise<Error> {
   const failure = await driveFailure(res);
   return new SyncProviderError(`Google Drive ${operation} failed (HTTP ${res.status}): ${failure.detail}`, res.status, failure.rateLimited, parseRetryAfterMs(res.headers?.get?.("Retry-After") ?? null) ?? undefined);
@@ -149,6 +166,8 @@ async function driveResponseError(operation: string, res: Response): Promise<Err
  */
 export class DriveSyncTarget implements ISyncTarget {
   private fetchFn: FetchFn;
+  /** The service account's brake for throttling answers (lever A4, rateBrake.ts). */
+  private readonly brake: RateBrake;
   /** Set once an uploader is injected (issue #48). */
   public acceptsContentRef = false;
   private accessToken?: string;
@@ -187,6 +206,9 @@ export class DriveSyncTarget implements ISyncTarget {
   ) {
     this.acceptsContentRef = Boolean(uploader);
     this.accessToken = creds.accessToken;
+    // One brake per OAuth client (lever A4): every vault on it, and Google's
+    // per-project quota, share it.
+    this.brake = rateBrakeFor(`drive:${creds.clientId}`);
     this.fetchFn =
       fetchFn ||
       (typeof fetch !== "undefined"
@@ -237,11 +259,13 @@ export class DriveSyncTarget implements ISyncTarget {
     // server did not execute), 5xx/network only for reads — a failed write
     // keeps flowing through the queue's retry-next-cycle semantics.
     const res = stream && this.uploader
-      ? await streamUpload(this.uploader, { ref: stream, url, method, headers })
+      ? await streamUpload(this.uploader, { ref: stream, url, method, headers }, { brake: this.brake, throttledResponse: driveRateLimited })
       : await fetchWithRetry(
           () => this.request(method, url, { ...init, headers }),
           method === "GET" ? "read" : "write",
-          { retryableReadResponse: async response => response.status === 403 && (await driveFailure(response)).rateLimited },
+          // A 403 rate limit holds the account for every kind; only a read is
+          // repeated, since Google does not say a refused write did not run.
+          { retryableReadResponse: driveRateLimited, throttledResponse: driveRateLimited, brake: this.brake },
         );
     if (res.status === 401 && !isRetry) {
       discardResponse(res);
@@ -971,6 +995,17 @@ export class DriveSyncTarget implements ISyncTarget {
     return { etagMap, folders, mtimeMap, idMap, listing };
   }
 
+  /**
+   * The full listing of one folder and everything below it (sync throughput,
+   * lever A2). The pages of different folders are asked for side by side, up
+   * to {@link FOLDER_LISTINGS_IN_FLIGHT} at once — one after the other, a
+   * vault of 500 folders took 500 round trips before the first download. The
+   * answers are then taken in exactly the order the walk took them before
+   * (depth first, each folder's pages in their order): the maps, the path and
+   * folder caches and the counters come out the same, entry for entry and in
+   * the same order. A failed folder fails the whole listing, as before; no
+   * further folder is asked for after a failure.
+   */
   private async listFolder(
     folderId: string,
     prefix: string,
@@ -979,8 +1014,55 @@ export class DriveSyncTarget implements ISyncTarget {
     idMap?: Map<string, string>,
     walk?: { folders: number; pages: number; files: number }
   ): Promise<void> {
+    const tree = await this.fetchFolderTree(folderId);
+    this.takeFolder(tree, prefix, etagMap, mtimeMap, idMap, walk);
+  }
+
+  /** Asks for the pages of `rootId` and of every folder below it, several folders at once. */
+  private async fetchFolderTree(rootId: string): Promise<ListedFolder> {
+    let inFlight = 0;
+    const waiting: Array<() => void> = [];
+    const failure: { failed: boolean; error?: unknown } = { failed: false };
+    const turn = async <T>(ask: () => Promise<T>): Promise<T> => {
+      while (inFlight >= FOLDER_LISTINGS_IN_FLIGHT) await new Promise<void>((r) => waiting.push(r));
+      if (failure.failed) {
+        // Passes the wake on: every folder still waiting gives up as well.
+        waiting.shift()?.();
+        throw failure.error;
+      }
+      inFlight++;
+      try {
+        return await ask();
+      } catch (error) {
+        if (!failure.failed) { failure.failed = true; failure.error = error; }
+        throw error;
+      } finally {
+        inFlight--;
+        waiting.shift()?.();
+      }
+    };
+    const fetchNode = async (folderId: string): Promise<ListedFolder> => {
+      const { files, pages } = await turn(() => this.fetchFolderPages(folderId));
+      const node: ListedFolder = { files, pages, children: new Map() };
+      const below = files.flatMap((f, i) => (f.mimeType === FOLDER_MIME && !isInternalFolderName(f.name) ? [{ f, i }] : []));
+      const settled = await Promise.allSettled(below.map(({ f, i }) => fetchNode(f.id).then((child) => { node.children.set(i, child); })));
+      const rejected = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+      if (rejected) throw rejected.reason;
+      return node;
+    };
+    try {
+      return await fetchNode(rootId);
+    } catch (error) {
+      // The failure reported is the first answer that failed.
+      throw failure.failed ? failure.error : error;
+    }
+  }
+
+  /** Every page of one folder, in order. */
+  private async fetchFolderPages(folderId: string): Promise<{ files: DriveFile[]; pages: number }> {
+    const files: DriveFile[] = [];
+    let pages = 0;
     let pageToken: string | undefined;
-    if (walk) walk.folders++;
     do {
       const params = new URLSearchParams({
         q: `${driveQueryString(folderId)} in parents and trashed=false`,
@@ -991,36 +1073,50 @@ export class DriveSyncTarget implements ISyncTarget {
       const res = await this.authedFetch("GET", `${DRIVE_API}/files?${params.toString()}`);
       if (!res.ok) throw await driveResponseError("folder listing", res);
       const json = (await res.json()) as { files: DriveFile[]; nextPageToken?: string };
-      if (walk) walk.pages++;
-      for (const f of json.files || []) {
-        const path = prefix ? `${prefix}/${f.name}` : f.name;
-        if (f.mimeType === FOLDER_MIME) {
-          // Never walk device-local/VCS trees (.plainva backups, .git, …): they are not
-          // vault content and only slow the listing down. See INTERNAL_FOLDER_NAMES.
-          if (isInternalFolderName(f.name)) {
-            this.ignoredFolderIds.add(f.id);
-            continue;
-          }
-          this.cacheFolder(path, f.id);
-          await this.listFolder(f.id, path, etagMap, mtimeMap, idMap, walk);
-        } else if (isGoogleNative(f.mimeType)) {
-          // Google-native files (Docs/Sheets/Slides/...) have no binary content and
-          // cannot be downloaded with alt=media (they return 403). They are not vault
-          // content, so skip them entirely.
-          continue;
-        } else if (!path.includes(".CONFLICT")) {
-          if (walk) walk.files++;
-          this.cachePath(path, f.id);
-          idMap?.set(path, f.id);
-          etagMap.set(path, f.md5Checksum || f.modifiedTime || f.id);
-          if (mtimeMap && f.modifiedTime) {
-            const t = Date.parse(f.modifiedTime);
-            if (!Number.isNaN(t)) mtimeMap.set(path, t);
-          }
-        }
-      }
+      pages++;
+      for (const f of json.files || []) files.push(f);
       pageToken = json.nextPageToken;
     } while (pageToken);
+    return { files, pages };
+  }
+
+  /** Takes a listed folder into the maps and caches, in the walk's order. */
+  private takeFolder(
+    node: ListedFolder,
+    prefix: string,
+    etagMap: Map<string, string>,
+    mtimeMap?: Map<string, number>,
+    idMap?: Map<string, string>,
+    walk?: { folders: number; pages: number; files: number }
+  ): void {
+    if (walk) { walk.folders++; walk.pages += node.pages; }
+    node.files.forEach((f, i) => {
+      const path = prefix ? `${prefix}/${f.name}` : f.name;
+      if (f.mimeType === FOLDER_MIME) {
+        // Never walk device-local/VCS trees (.plainva backups, .git, …): they are not
+        // vault content and only slow the listing down. See INTERNAL_FOLDER_NAMES.
+        if (isInternalFolderName(f.name)) {
+          this.ignoredFolderIds.add(f.id);
+          return;
+        }
+        this.cacheFolder(path, f.id);
+        this.takeFolder(node.children.get(i)!, path, etagMap, mtimeMap, idMap, walk);
+      } else if (isGoogleNative(f.mimeType)) {
+        // Google-native files (Docs/Sheets/Slides/...) have no binary content and
+        // cannot be downloaded with alt=media (they return 403). They are not vault
+        // content, so skip them entirely.
+        return;
+      } else if (!path.includes(".CONFLICT")) {
+        if (walk) walk.files++;
+        this.cachePath(path, f.id);
+        idMap?.set(path, f.id);
+        etagMap.set(path, f.md5Checksum || f.modifiedTime || f.id);
+        if (mtimeMap && f.modifiedTime) {
+          const t = Date.parse(f.modifiedTime);
+          if (!Number.isNaN(t)) mtimeMap.set(path, t);
+        }
+      }
+    });
   }
 
   private async pullChanges(cursor: string): Promise<PullResult> {

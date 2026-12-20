@@ -521,8 +521,9 @@ function parseCanonicalJson<T>(bytes: Uint8Array, label: string): T {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch (cause) {
-    throw new WorkspaceProtocolError("format", `${label} is not JSON`, { cause });
+  } catch {
+    // No `cause`: a parse failure quotes its input, here decrypted plaintext.
+    throw new WorkspaceProtocolError("format", `${label} is not JSON`);
   }
   protocolAssert(canonicalJson(parsed) === text, "canonical", `${label} is not canonical JSON`);
   return parsed as T;
