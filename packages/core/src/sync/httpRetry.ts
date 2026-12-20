@@ -32,6 +32,17 @@
  * Which answers are repeated for which kind of request does not change. A
  * `signal` that aborts ends every wait at once (a hold, a backoff) with
  * {@link TransferCancelledError}, and no further attempt is sent.
+ *
+ * The signal's way is laid but not used yet: Drive, OneDrive, Dropbox and
+ * WebDAV pass the `signal` of their request on, and no caller of the five
+ * targets sets one today (only `fetchWithTransferTimeout` reads it). A sync
+ * cycle stops between operations (`isAborted` of `processQueue` and the
+ * worker's `alive()`), and a close past its deadline fences the vault's
+ * database and storage (`callOff.ts`), which does not wait for the network.
+ * So a request held by the brake still sits out its hold (at most 8 rounds
+ * of 32 s, `BRAKE_MAX_HOLD_MS`) before that fence or the next check stops
+ * its cycle. Whoever hands a target a signal (a cancel button, a close that
+ * should not wait) ends that wait at once through this path.
  */
 
 import type { RateBrake } from "./rateBrake.js";
