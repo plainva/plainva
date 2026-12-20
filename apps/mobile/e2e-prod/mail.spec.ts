@@ -156,6 +156,23 @@ async function hold(page: Page, at: { x: number; y: number }) {
   await cdp.detach();
 }
 
+test("the list reads its mailbox again when mail may have come, not on every change of the vault (plan mail-abruf)", async ({ page, context }) => {
+  const { mail } = await bootMail(context, page);
+  await expect.poll(() => mail.lists).toBeGreaterThan(0);
+  const lists = mail.lists;
+  // A sync run, an index update, a saved note: each one read the whole
+  // mailbox again before. They say nothing about it.
+  await page.evaluate(() => {
+    for (let i = 0; i < 3; i++) window.dispatchEvent(new CustomEvent("m-vault-changed"));
+  });
+  await page.waitForTimeout(1500);
+  expect(mail.lists).toBe(lists);
+  await expect(page.locator("button.m-mailrow")).toHaveCount(3);
+  // The app coming back to the front is the moment mail can have come unseen.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("m-mail-due")));
+  await expect.poll(() => mail.lists).toBe(lists + 1);
+});
+
 test("a link in a mail: a tap opens it through the app, a hold shows where it leads", async ({ page, context }, testInfo) => {
   const { sql } = await bootMail(context, page);
   try {
@@ -429,12 +446,13 @@ test("mail search: the hits stay through a background reload and through opening
     await expect(rows.first()).toContainText("Newsletter September");
     expect(mail.searches).toEqual([{ folder: "inbox", term: "newsletter" }]);
 
-    // THE DEFECT (TestFlight 02.10.): a sync run, an index update, a reminder
-    // sync — anything that bumps the screen — reloads the folder. The hits
-    // lived in the folder's own list, so the folder came back over them while
-    // the field still showed the question.
+    // THE DEFECT (TestFlight 02.10.): anything that reads the folder again in
+    // the background — then every change of the vault, now the return of the
+    // app (`m-mail-due`, plan `mail-abruf`) — reloads it. The hits lived in
+    // the folder's own list, so the folder came back over them while the field
+    // still showed the question.
     const lists = mail.lists;
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent("m-vault-changed")));
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("m-mail-due")));
     await expect.poll(() => mail.lists).toBeGreaterThan(lists);
     await page.waitForTimeout(500);
     await expect(rows).toHaveCount(1);

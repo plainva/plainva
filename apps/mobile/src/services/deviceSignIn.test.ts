@@ -64,11 +64,12 @@ describe("deviceSignInState", () => {
     await expect(deviceSignInState("pim", "v1", "acc")).resolves.toBe("signin");
   });
 
-  it("treats an unreadable slot as 'signin', never as an error", async () => {
-    // A broken keystore entry needs exactly the same fix as a missing one, and
-    // the screen must keep rendering — so the read never rejects outward.
+  it("never reads an unreadable slot as a missing sign-in, and never as an error (finding 2026-12-18)", async () => {
+    // A keystore that does not answer a moment after the app woke up is no
+    // missing sign-in; the screen keeps rendering, and the row says what the
+    // last real attempt said (`accountRowState`).
     readSecret.mockRejectedValue(new Error("keystore unavailable"));
-    await expect(deviceSignInState("mail", "v1", "acc")).resolves.toBe("signin");
+    await expect(deviceSignInState("mail", "v1", "acc")).resolves.toBe("active");
   });
 });
 

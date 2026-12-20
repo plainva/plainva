@@ -4,6 +4,7 @@ import { MailCredentialsMissingError, MailEndpointNotConfirmedError } from "./cr
 import type { ImapCreds } from "./transport";
 import { isMailOAuthRejection } from "./net/xoauth2";
 import { isEndpointConfirmedIn, mailboxEndpoints } from "../lib/endpointConfirmation";
+import { logSignInVerdict } from "../lib/authErrors";
 
 export async function mailCredentials(vaultPath: string, account: MailAccountConfig, force = false): Promise<ImapCreds> {
   if (account.kind === "gmail") {
@@ -30,7 +31,9 @@ export async function mailCredentials(vaultPath: string, account: MailAccountCon
 export async function withMailCredentials<T>(vaultPath: string, account: MailAccountConfig, operation: (creds: ImapCreds) => Promise<T>): Promise<T> {
   try { return await operation(await mailCredentials(vaultPath, account)); }
   catch (error) {
+    logSignInVerdict(`mail ${account.kind}`, error);
     if (account.kind !== "gmail" || !isMailOAuthRejection(error)) throw error;
-    return operation(await mailCredentials(vaultPath, account, true));
+    try { return await operation(await mailCredentials(vaultPath, account, true)); }
+    catch (again) { logSignInVerdict(`mail ${account.kind} after renewal`, again); throw again; }
   }
 }

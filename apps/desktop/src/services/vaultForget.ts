@@ -7,6 +7,7 @@ import { backupZipDestKey, defaultZipDestination, vaultFolderName } from "./back
 import { zipNamePattern } from "./vaultZipBackup";
 import { credentialManager } from "./CredentialManager";
 import { allVaultSlots, vaultSlotIds } from "./keychainSlots";
+import { rememberedMailboxVaultPrefix } from "./mail/lastMailbox";
 import { forgetVaultName } from "./vaultNames";
 import { capturesOnTheWayVaultPrefix } from "./capturesOnTheWay";
 import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
@@ -76,7 +77,10 @@ export function collectPerVaultLocalStorageKeys(vaultPath: string, allKeys: stri
   const captures = capturesOnTheWayVaultPrefix(vaultPath);
   // A passage copied in the vault, kept so a paste in Plainva gets its Markdown back (issue #209, `editorClipboard.ts`).
   const copies = editorCopyVaultPrefix(vaultPath);
-  return allKeys.filter((k) => k === taskViewStateKey(vaultPath) || k.startsWith(captures) || k.startsWith(copies) || prefixes.some((p) => k === p || k.startsWith(p)));
+  // The mail folder last shown per account (`lastMailbox.ts`, plan `mail-abruf`): matched to the end of the vault's
+  // encoded path like the entries above, so a vault whose path starts with this one's keeps its places.
+  const mailPlaces = rememberedMailboxVaultPrefix(vaultPath);
+  return allKeys.filter((k) => k === taskViewStateKey(vaultPath) || k.startsWith(captures) || k.startsWith(copies) || k.startsWith(mailPlaces) || prefixes.some((p) => k === p || k.startsWith(p)));
 }
 
 /**

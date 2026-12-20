@@ -134,7 +134,7 @@ export function parseWorkspacePairingRequest(token: string, options: { now?: str
   let request: WorkspacePairingRequest;
   const text = utf8DecodeFatal(bytes);
   try { request = JSON.parse(text) as WorkspacePairingRequest; }
-  catch (cause) { throw new WorkspaceProtocolError("format", "pairing token is not JSON", { cause }); }
+  catch { throw new WorkspaceProtocolError("format", "pairing token is not JSON"); } // no `cause`: a parse failure quotes its input
   protocolAssert(canonicalJson(request) === text, "canonical", "pairing token is not canonical JSON");
   const requestRecord = asRecord(request, "pairing request");
   assertExactKeys(requestRecord, ["payload", "signature"], "pairing request");
@@ -327,7 +327,7 @@ export async function loadWorkspacePairingApproval(store: WorkspaceObjectStore, 
       const text = utf8DecodeFatal(bytes);
       let bundle: WorkspacePairingResponseBundle;
       try { bundle = JSON.parse(text) as WorkspacePairingResponseBundle; }
-      catch (cause) { throw new WorkspaceProtocolError("format", "pairing response is not JSON", { cause }); }
+      catch { throw new WorkspaceProtocolError("format", "pairing response is not JSON"); } // no `cause`: a parse failure quotes its input
       protocolAssert(canonicalJson(bundle) === text && bundle.version === 1 && bundle.approval.request.payload.pairingId === pairingId, "integrity", "pairing response binding is invalid");
       return bundle;
     }

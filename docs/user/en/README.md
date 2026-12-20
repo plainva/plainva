@@ -1,6 +1,6 @@
 # Plainva User Guide
 
-Last reviewed: 2026-11-16
+Last reviewed: 2026-12-18
 
 Plainva is a Markdown vault editor: your notes are ordinary Markdown files in a folder (a "vault") on your computer — no database silo, no forced cloud account. This guide explains how to work with Plainva and how the file formats work.
 
@@ -17,6 +17,7 @@ Plainva is a Markdown vault editor: your notes are ordinary Markdown files in a 
 | [File Format Reference](File_Format_Reference.md) | The exact on-disk format of every vault file — for tools, scripts or an AI editing notes and `.base` files directly |
 | [Automation & Scripts](Automation_and_Scripts.md) | Extending Plainva without plugins: how scripts, CLI tools and AI agents read and write a vault safely |
 | [Backups & Version History](Backups_and_Versioning.md) | Automatic file versions, restoring (including deleted files) and daily ZIP backups of the vault |
+| [Backing up a vault with Git](Git_Backup.md) | Back up the vault on the computer with Git as well: steps, `.gitignore` and what to keep in mind |
 | [The mobile app](Mobile_App.md) | Plainva on Android and iOS: layout, editing, databases, sync and the safety net |
 | [Sync Setup](Sync_Setup.md) | Step by step per provider: WebDAV/Nextcloud, Google Drive, OneDrive, Dropbox, S3 |
 | [Security & Sharing](Security_and_Sharing.md) | Personal encrypted workspace, recovery backup, migration and locking |

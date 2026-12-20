@@ -1,4 +1,4 @@
-import { cardSignInState, createDeviceSignIn, hasStoredAccountGrant, isSignInDeletionOwed, isSignedOutSlot, type CloudAccountRecord, type DeviceSignInState } from "@plainva/ui";
+import { cardGrantHere, readStoredSignIn, cardSignInState, createDeviceSignIn, isSignInDeletionOwed, isSignedOutSlot, type CloudAccountRecord, type DeviceSignInState } from "@plainva/ui";
 import { mailSecretKey } from "@plainva/ui/mail";
 import { pimSecretKey } from "./pim/pimCredentials";
 import { accountSecretKey, getAccountToken, owedSignInResources } from "./accountBroker";
@@ -71,15 +71,14 @@ export async function accountSignedInHere(
   // intact under its old one, and reading only the new name would report a
   // working account as "not signed in".
   const read = async (readable: string, legacy: string): Promise<boolean> => {
-    try {
-      // A slot whose password "Sign out on this device" emptied is no sign-in.
-      const value = await readSlot<unknown>(credentialManager, readable, legacy);
-      return !!value && !isSignedOutSlot(value);
-    } catch {
-      // An unreadable slot is not proof of absence — a locked keychain would
-      // otherwise mark every working account as "not signed in".
-      return false;
-    }
+    // An unreadable slot is not proof of absence — a locked keychain would
+    // otherwise mark every working account as "not signed in". The comment
+    // said so while the code answered "absent" (review F10): asked once more,
+    // a slot that still cannot be read counts as present, as `cardGrantHere`.
+    const got = await readStoredSignIn("account slot", () => readSlot<unknown>(credentialManager, readable, legacy));
+    if (got.unreadable) return true;
+    // A slot whose password "Sign out on this device" emptied is no sign-in.
+    return !!got.value && !isSignedOutSlot(got.value);
   };
 
   // A card whose removal still owes the deletion of its sign-in is not
@@ -119,7 +118,7 @@ export async function accountSignInStateHere(
   files: "blocked" | "signedOut" | null = null,
 ): Promise<DeviceSignInState | undefined> {
   const broker = record.family === "google" || record.family === "microsoft";
-  const cardGrant = broker ? hasStoredAccountGrant(await getAccountToken(vaultPath, record.id).catch(() => null)) : null;
+  const cardGrant = broker ? await cardGrantHere(() => getAccountToken(vaultPath, record.id)) : null;
   const serviceStates: DeviceSignInState[] = [];
   if (!broker) {
     const here = await accountSignedInHere(vaultPath, record);

@@ -70,6 +70,7 @@ import {
   perVaultStoreSuffix,
 } from "./vaultForget";
 import { indexDbFileName } from "./indexDbPath";
+import { rememberedMailbox, rememberMailbox } from "./mail/lastMailbox";
 import { accountSecretKey } from "./accountBroker";
 import { pimSecretKey } from "./pim/pimCredentials";
 import { mailSecretKey } from "@plainva/ui/mail";
@@ -152,6 +153,23 @@ describe("collectPerVaultLocalStorageKeys", () => {
     expect(hit).not.toContain("plainva-mail-cols-C:/Vaults/Anderer");
     expect(hit).not.toContain("plainva-expanded-C:/Vaults/Anderer-full-1");
     expect(hit).not.toContain("plainva-calendar-show-weeks");
+  });
+});
+
+describe("the mail folder last shown (lastMailbox, plan mail-abruf)", () => {
+  it("is forgotten with its vault, for every account, and only its vault's", () => {
+    expect.hasAssertions();
+    localStorage.clear();
+    const others = [`${VAULT} Archive`, "C:/Vaults/Anderer"];
+    for (const vault of [VAULT, ...others]) {
+      rememberMailbox(vault, "acct-1", "Archive");
+      rememberMailbox(vault, "acct-2", "INBOX/Lists");
+    }
+    const all = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!);
+    for (const k of collectPerVaultLocalStorageKeys(VAULT, all)) localStorage.removeItem(k);
+    expect([rememberedMailbox(VAULT, "acct-1"), rememberedMailbox(VAULT, "acct-2")]).toEqual([null, null]);
+    for (const vault of others) expect([rememberedMailbox(vault, "acct-1"), rememberedMailbox(vault, "acct-2")]).toEqual(["Archive", "INBOX/Lists"]);
+    localStorage.clear();
   });
 });
 
