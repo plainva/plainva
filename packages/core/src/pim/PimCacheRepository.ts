@@ -1,4 +1,4 @@
-import { mayQuoteParseInput, withoutParseExcerpt } from "../parseErrorText.js";
+import { scrubKeptParseExcerpts, withoutParseExcerpt } from "../parseErrorText.js";
 import { BatchStatement, IDatabaseAdapter } from "../db/IDatabaseAdapter.js";
 import type { PimAttendee, PimAttendeeStatus, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList } from "./types.js";
 import { isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
@@ -910,19 +910,7 @@ export class PimCacheRepository {
    * keeps its error cut anyway (`keptError`).
    */
   async scrubStoredErrors(): Promise<number> {
-    const rows = await this.db.query<{ account_id: string; scope: string; last_error: string }>(
-      `SELECT account_id, scope, last_error FROM pim_state WHERE last_error LIKE '%JSON%'`
-    );
-    let cut = 0;
-    for (const row of rows) {
-      if (!mayQuoteParseInput(row.last_error)) continue;
-      await this.db.execute(
-        `UPDATE pim_state SET last_error = ? WHERE account_id = ? AND scope = ? AND last_error = ?`,
-        [withoutParseExcerpt(row.last_error), row.account_id, row.scope, row.last_error]
-      );
-      cut++;
-    }
-    return cut;
+    return scrubKeptParseExcerpts(this.db, ["pim_state"]);
   }
 
   /**

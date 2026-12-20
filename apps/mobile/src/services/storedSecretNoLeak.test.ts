@@ -6,7 +6,7 @@ import { setPlatformServices, type CloudAccountRecord } from "@plainva/ui";
  * native phone the account slots are read raw (`protectedSecrets`, so damaged
  * JSON cannot read as absent) and parsed by the shared readers: a damaged
  * entry must throw a fixed error there, and the account lookup's explanation
- * may name only the kind of a failure. A sync record kept by an older version
+ * names a failure without what it quoted. A sync record kept by an older version
  * is written back cut. Both engine forms of the parse message, JavaScriptCore
  * (iOS) played, V8 (the Android WebView) as Node speaks it. Invented data only.
  */
@@ -46,7 +46,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("a damaged sign-in on the phone carries no text of its secret", () => {
-  it("the account slot throws the fixed error, the lookup names only a kind, the console stays clean", async () => {
+  it("the account slot throws the fixed error, the lookup names no piece of it, the console stays clean", async () => {
     const { getAccountToken, describeBrokerLookup } = await import("./accountBroker");
     let thrown = "";
     try {
@@ -67,10 +67,21 @@ describe("a damaged sign-in on the phone carries no text of its secret", () => {
     prefs.set(key, {
       lastSecretsError: { at: "2026-12-18T08:00:00Z", message: `secrets: JSON Parse error: Unexpected identifier "${SECRET.slice(0, 6)}"` },
       lastError: { at: "2026-12-18T08:00:00Z", message: `settings: Unexpected token 'G', ..."pass":${SECRET.slice(0, 10)}"... is not valid JSON` },
+      lastCommentsError: { at: "2026-12-18T08:00:00Z", message: `comments: Unexpected token 'G', "Geheim\nPasswort" is not valid JSON` },
     });
     const read = await loadSyncDiagnostics("v1");
     expect(carriesSecret(JSON.stringify(read))).toBe(false);
     await vi.waitFor(() => expect(carriesSecret(JSON.stringify(prefs.get(key)))).toBe(false));
     expect((prefs.get(key) as { lastSecretsError?: { message: string } }).lastSecretsError?.message).toBe("secrets: JSON Parse error: Unexpected identifier [REDACTED]");
+    expect((prefs.get(key) as { lastCommentsError?: { message: string } }).lastCommentsError?.message).toBe("comments: Unexpected token [REDACTED] is not valid JSON");
+  });
+
+  it("a toast says a failure without what a parse failure quoted", async () => {
+    const { errorText } = await import("@plainva/ui");
+    for (const message of [`Unexpected token 'G', "Geheim\nPasswort" is not valid JSON`, `JSON Parse error: Unexpected identifier "${SECRET.slice(0, 6)}"`]) {
+      const said = errorText(new SyntaxError(message));
+      expect(carriesSecret(said), said).toBe(false);
+      expect(said).toMatch(/\[REDACTED\]/);
+    }
   });
 });

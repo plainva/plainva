@@ -1,5 +1,6 @@
 import type { PimCacheRepository, PimAccountRow } from "./PimCacheRepository.js";
 import { classifySyncError, isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
+import { withoutParseExcerpt } from "../parseErrorText.js";
 import type { IPimTarget, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList } from "./types.js";
 import { eventCalendarsOf } from "./types.js";
 import { CONFIRMED_ACCESS_KEY, confirmedAccessOf, sameConfirmedAccess, withOwnConfirmedAccess } from "./confirmedAccess.js";
@@ -130,8 +131,9 @@ export function pimRetryDelayMs(failures: number, intervalMs: number): number {
   return Math.min(PIM_RETRY_CAP_MS, intervalMs * 2 ** doublings);
 }
 
+/** A failure's text as it is shown, kept and judged: never with what a parse failure quoted. */
 function messageOf(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  return withoutParseExcerpt(e instanceof Error ? e.message : String(e));
 }
 /**
  * A manual trigger this soon after a cycle started is ANSWERED by that cycle:

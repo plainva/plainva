@@ -1,6 +1,7 @@
 import { FatalSyncProtocolError } from "../settingsSync/errors.js";
 import { connectionFailureCode } from "./connectionFailure.js";
 import { parseRetryAfterMs } from "./httpRetry.js";
+import { withoutParseExcerpt } from "../parseErrorText.js";
 
 /**
  * Is a failure worth waiting out, or is it an answer? (mobile round 3.)
@@ -16,7 +17,17 @@ import { parseRetryAfterMs } from "./httpRetry.js";
  */
 
 /** Never let an empty WebView/native rejection degrade into a blank dialog. */
+/**
+ * Never with the piece of input a parse failure quoted (finding 2026-12-19):
+ * the text is shown and kept, and the verdicts below read the same text a
+ * kept one has, so a word only a parse failure quoted (`"Unauthorized"`) never
+ * decides a sign-in, before or after it was kept.
+ */
 export function syncErrorMessage(error: unknown): string {
+  return withoutParseExcerpt(rawSyncErrorMessage(error));
+}
+
+function rawSyncErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message.trim()) return error.message.trim();
   if (typeof error === "string" && error.trim()) return error.trim();
   if (error && typeof error === "object") {

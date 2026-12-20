@@ -4,6 +4,7 @@ import { isCommentDecisionProof, type CommentDecisionProof, type SuggestionDecis
 import type { BatchStatement } from "../db/IDatabaseAdapter.js";
 import { IDatabaseAdapter } from "../db/IDatabaseAdapter.js";
 import { runStatementsAtomic } from "../db/batch.js";
+import { keptErrorText } from "../parseErrorText.js";
 import type { OwedStructure } from "../vault/owedQueueEntries.js";
 import type { WorkspaceCommentAnchor } from "./commentAnchor.js";
 import type { PublicationManifest } from "./publication.js";
@@ -1144,10 +1145,10 @@ export class SqlWorkspaceStateStore implements WorkspaceStateStore {
     return rows.map(commentOutboxFromRow);
   }
   async enqueueCommentOutbox(entry: WorkspaceCommentOutboxEntry): Promise<void> {
-    await this.db.execute(`INSERT INTO workspace_comment_outbox (outbox_id,comment_id,path,target_object_id,body,parent_comment_id,resolved_comment_id,retracts_comment_id,anchor,suggestion,suggestion_outcome,created_at,attempts,last_error,suggestion_batch_id,batch_index,batch_note,decision_proof,legacy_origin) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [entry.outboxId, entry.commentId, entry.path, entry.targetObjectId, entry.body, entry.parentCommentId, entry.resolvedCommentId, entry.retractsCommentId ?? null, entry.anchor ? JSON.stringify(entry.anchor) : null, entry.suggestion ? JSON.stringify(entry.suggestion) : null, entry.suggestionOutcome, entry.createdAt, entry.attempts, entry.lastError, entry.suggestionBatchId ?? null, entry.batchIndex ?? null, entry.batchNote ?? null, entry.decisionProof ? JSON.stringify(entry.decisionProof) : null, entry.legacyOrigin ? JSON.stringify(entry.legacyOrigin) : null]);
+    await this.db.execute(`INSERT INTO workspace_comment_outbox (outbox_id,comment_id,path,target_object_id,body,parent_comment_id,resolved_comment_id,retracts_comment_id,anchor,suggestion,suggestion_outcome,created_at,attempts,last_error,suggestion_batch_id,batch_index,batch_note,decision_proof,legacy_origin) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [entry.outboxId, entry.commentId, entry.path, entry.targetObjectId, entry.body, entry.parentCommentId, entry.resolvedCommentId, entry.retractsCommentId ?? null, entry.anchor ? JSON.stringify(entry.anchor) : null, entry.suggestion ? JSON.stringify(entry.suggestion) : null, entry.suggestionOutcome, entry.createdAt, entry.attempts, keptErrorText(entry.lastError), entry.suggestionBatchId ?? null, entry.batchIndex ?? null, entry.batchNote ?? null, entry.decisionProof ? JSON.stringify(entry.decisionProof) : null, entry.legacyOrigin ? JSON.stringify(entry.legacyOrigin) : null]);
   }
   async updateCommentOutbox(outboxId: string, patch: { attempts: number; lastError: string | null }): Promise<void> {
-    await this.db.execute(`UPDATE workspace_comment_outbox SET attempts = ?, last_error = ? WHERE outbox_id = ?`, [patch.attempts, patch.lastError, outboxId]);
+    await this.db.execute(`UPDATE workspace_comment_outbox SET attempts = ?, last_error = ? WHERE outbox_id = ?`, [patch.attempts, keptErrorText(patch.lastError), outboxId]);
   }
   async deleteCommentOutbox(outboxId: string): Promise<void> {
     await this.db.execute(`DELETE FROM workspace_comment_outbox WHERE outbox_id = ?`, [outboxId]);
@@ -1208,7 +1209,7 @@ export class SqlWorkspaceStateStore implements WorkspaceStateStore {
     // it was created, and every later save is a refresh of what it holds.
     await this.db.execute(
       `INSERT INTO workspace_publication (publication_id,slice_id,config_json,manifest_json,last_error,last_refreshed_at,created_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(publication_id) DO UPDATE SET slice_id=excluded.slice_id,config_json=excluded.config_json,manifest_json=excluded.manifest_json,last_error=excluded.last_error,last_refreshed_at=excluded.last_refreshed_at`,
-      [record.publicationId, record.sliceId, JSON.stringify(record.config), JSON.stringify(record.manifest), record.lastError, record.lastRefreshedAt, record.createdAt]
+      [record.publicationId, record.sliceId, JSON.stringify(record.config), JSON.stringify(record.manifest), keptErrorText(record.lastError), record.lastRefreshedAt, record.createdAt]
     );
   }
   async deletePublication(publicationId: string): Promise<void> {
@@ -1342,7 +1343,7 @@ export class SqlWorkspaceStateStore implements WorkspaceStateStore {
     await runStatementsAtomic(this.db, [...consumedMarks([queueId]), { sql: `DELETE FROM workspace_queue WHERE id = ?`, params: [queueId] }]);
   }
   async markQueueFailed(queueId: number, message: string): Promise<void> {
-    await this.db.execute(`UPDATE workspace_queue SET retry_count = retry_count + 1, last_error = ? WHERE id = ?`, [message.slice(0, 1000), queueId]);
+    await this.db.execute(`UPDATE workspace_queue SET retry_count = retry_count + 1, last_error = ? WHERE id = ?`, [keptErrorText(message).slice(0, 1000), queueId]);
   }
   async retryFailed(): Promise<void> {
     await this.db.execute(`UPDATE workspace_queue SET last_error = NULL`);
