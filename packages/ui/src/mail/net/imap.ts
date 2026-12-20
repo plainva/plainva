@@ -616,7 +616,11 @@ export async function pageEnvelopes(
   if (range && !conn.sequenceMoved) {
     if (range.lo > range.hi) return { total: exists, unseen, messages: [] };
     const read = (await conn.fetchEnvelopesBySequence(range.lo, range.hi))?.sort((a, b) => a.seq - b.seq);
-    if (read && !conn.sequenceMoved && sameStretch(read.map((r) => r.seq), range.lo, range.hi) && rising(read.map((r) => r.envelope.uid))) {
+    const uids = read?.map((r) => r.envelope.uid) ?? [];
+    // A server that moves the numbers without telling (a breach of RFC 3501 §7.4.1) could hand back rows of the
+    // page above; a row at or over `beforeUid` sends the page the old way (review of `mail-abruf`, F1).
+    const allBelow = !beforeUid || uids.every((uid) => uid < beforeUid);
+    if (read && !conn.sequenceMoved && sameStretch(read.map((r) => r.seq), range.lo, range.hi) && rising(uids) && allBelow) {
       return { total: exists, unseen, messages: read.map((r) => r.envelope).reverse() };
     }
   }

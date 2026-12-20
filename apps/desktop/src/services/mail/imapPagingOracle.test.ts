@@ -71,13 +71,24 @@ afterEach(() => setMailSocket(null));
 /** The oracles below read thousands of pages; under a full parallel suite (and on a CI runner) that takes longer than the default 20 s. */
 const ORACLE_TIMEOUT_MS = 90_000;
 
+/**
+ * The sample size. The default keeps each oracle near a few seconds, since it
+ * runs in every desktop pre-commit hook; `ORACLE_SEEDS=<n>` runs n random
+ * histories per oracle and every boundary of the sweep (the big run of the
+ * plan: `ORACLE_SEEDS=400`).
+ */
+const BIG = Number(process.env.ORACLE_SEEDS) || 0;
+const histories = (normal: number) => (BIG > 0 ? BIG : normal);
+const BETWEEN = histories(100);
+const MID_READ = histories(200);
+
 describe("reading a mail list by sequence numbers (plan mail-abruf, part 2)", () => {
-  it("pages the list as the old way did, over 400 random histories with changes between the pages", async () => {
+  it(`pages the list as the old way did, over ${BETWEEN} random histories with changes between the pages`, async () => {
     expect.hasAssertions();
     let pages = 0;
     let oldWayPages = 0;
     let quietOldWay = 0;
-    for (let seed = 1; seed <= 400; seed++) {
+    for (let seed = 1; seed <= BETWEEN; seed++) {
       const r = rng(seed);
       const s = serverFor(r);
       setMailSocket(s.bridge());
@@ -111,9 +122,9 @@ describe("reading a mail list by sequence numbers (plan mail-abruf, part 2)", ()
     expect(oldWayPages / pages).toBeLessThan(0.05);
   }, ORACLE_TIMEOUT_MS);
 
-  it("keeps order, no duplicates and no gaps when the mailbox changes in the middle of a read, over 600 random histories", async () => {
+  it(`keeps order, no duplicates and no gaps when the mailbox changes in the middle of a read, over ${MID_READ} random histories`, async () => {
     expect.hasAssertions();
-    for (let seed = 1001; seed <= 1600; seed++) {
+    for (let seed = 1001; seed < 1001 + MID_READ; seed++) {
       const r = rng(seed);
       const s = serverFor(r);
       // One server in five tells of an expunge where RFC 3501 says it may not.
@@ -197,7 +208,9 @@ describe("reading a mail list by sequence numbers (plan mail-abruf, part 2)", ()
       const conn = await ImapConnection.connect(creds);
       const legacy = await ImapConnection.connect(creds);
       const uids = s.boxes.get("INBOX")!.messages.map((m) => m.uid);
-      for (const before of [uids[0], uids[1], uids[30], uids[150], uids[259], uids[260], uids[299], uids[299] + 1]) {
+      // The default sample takes four boundaries (inside, at the top, past the end); the big run all eight.
+      const boundaries = BIG > 0 ? [uids[0], uids[1], uids[30], uids[150], uids[259], uids[260], uids[299], uids[299] + 1] : [uids[1], uids[150], uids[260], uids[299] + 1];
+      for (const before of boundaries) {
         for (let offset = 0; offset <= 300; offset++) {
           const from = s.counters.log.length;
           const got = await pageEnvelopes(conn, "INBOX", offset, 5, before);

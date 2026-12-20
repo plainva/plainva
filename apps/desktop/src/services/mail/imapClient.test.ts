@@ -276,6 +276,63 @@ describe("IMAP over a raw socket", () => {
     expect({ total: page.total, unseen: page.unseen, uids: page.messages.map((m) => m.uid) }).toEqual({ total: 2, unseen: 1, uids: [7, 5] });
   });
 
+  // A later page (`beforeUid` 60, five rows above it) of a mailbox of ten, UIDs 10, 20, …, 100 at numbers 1 to 10.
+  const laterPage = async (answer: { uids: (lo: number, hi: number) => string; envelopes: (lo: number, hi: number) => string }) => {
+    const header = `Subject: Angebot${CRLF}From: Ada <ada@example.com>${CRLF}${CRLF}`;
+    const line = (seq: number, uid: number) => `* ${seq} FETCH (UID ${uid} FLAGS () BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {${header.length}}${CRLF}${header})${CRLF}`;
+    const commands: string[] = [];
+    const sock = new ScriptedSocket(
+      "* OK ready" + CRLF,
+      imapServer((tag, cmd, args) => {
+        commands.push(`${cmd} ${args}`.trim());
+        if (cmd === "LOGIN") return `${tag} OK ok${CRLF}`;
+        if (cmd === "EXAMINE") return `* 10 EXISTS${CRLF}* OK [UIDVALIDITY 42] .${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "SEARCH") return `* SEARCH${CRLF}${tag} OK done${CRLF}`;
+        const range = /^(\d+):(\d+) /.exec(args);
+        if (cmd === "FETCH" && range && /\(UID\)$/.test(args)) return answer.uids(Number(range[1]), Number(range[2])) + `${tag} OK done${CRLF}`;
+        if (cmd === "FETCH" && range) {
+          const lo = Number(range[1]);
+          const hi = Number(range[2]);
+          return answer.envelopes(lo, hi).replace(/\* (\d+) FETCH \(UID (\d+)\)\r\n/g, (_m, seq, uid) => line(Number(seq), Number(uid))) + `${tag} OK done${CRLF}`;
+        }
+        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH ALL")) return `* SEARCH 10 20 30 40 50 60 70 80 90 100${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "UID" && args.toUpperCase().startsWith("FETCH")) {
+          const wanted = args.split(" ")[1].split(",").map(Number);
+          return wanted.map((uid) => line(uid / 10, uid)).join("") + `${tag} OK done${CRLF}`;
+        }
+        return `${tag} OK${CRLF}`;
+      }),
+    );
+    setMailSocket(sock);
+    const page = await pageEnvelopes(await ImapConnection.connect(creds), "INBOX", 5, 30, 60);
+    return { commands, uids: page.messages.map((m) => m.uid), total: page.total };
+  };
+  const uidLines = (lo: number, hi: number, skip?: number) => {
+    let out = "";
+    for (let seq = lo; seq <= hi; seq++) if (seq !== skip) out += `* ${seq} FETCH (UID ${seq * 10})${CRLF}`;
+    return out;
+  };
+
+  it("reads a later page by every UID when the boundary search's FETCH (UID) leaves a number out (review of mail-abruf, F11)", async () => {
+    const page = await laterPage({ uids: (lo, hi) => uidLines(lo, hi, 3), envelopes: (lo, hi) => uidLines(lo, hi) });
+    expect(page.commands.some((c) => /^UID SEARCH ALL/i.test(c))).toBe(true);
+    expect(page.uids).toEqual([50, 40, 30, 20, 10]);
+  });
+
+  it("reads a later page by every UID when the server moved the numbers without telling, and no row of the page above comes back (review of mail-abruf, F1)", async () => {
+    // The boundary search sees 10…100; the page read after it answers numbers 1 to 5 with the UIDs one place up,
+    // as if a message had gone without an EXPUNGE: 60 is a row of the page above.
+    const page = await laterPage({ uids: (lo, hi) => uidLines(lo, hi), envelopes: (lo, hi) => uidLines(lo + 1, hi + 1).replace(/\* (\d+) FETCH/g, (_m, seq) => `* ${Number(seq) - 1} FETCH`) });
+    expect(page.commands.some((c) => /^UID SEARCH ALL/i.test(c))).toBe(true);
+    expect(page.uids).toEqual([50, 40, 30, 20, 10]);
+  });
+
+  it("reads the same later page by sequence numbers when the server keeps to the rules", async () => {
+    const page = await laterPage({ uids: (lo, hi) => uidLines(lo, hi), envelopes: (lo, hi) => uidLines(lo, hi) });
+    expect(page.commands.some((c) => /^UID SEARCH ALL/i.test(c))).toBe(false);
+    expect(page.uids).toEqual([50, 40, 30, 20, 10]);
+  });
+
   it("takes the list preview from the SECOND literal of the same FETCH (B3)", async () => {
     // Two body sections mean two counted literals per FETCH line. The answer
     // below deliberately puts BODY[TEXT] FIRST: nothing obliges a server to

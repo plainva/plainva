@@ -755,7 +755,10 @@ fn list_page<T: std::io::Read + std::io::Write>(
             if let Ok(fetches) = session.fetch(format!("{lo}:{hi}"), envelope_fetch_items()) {
                 let mut read: Vec<(u32, u32)> = fetches.iter().filter_map(|f| f.uid.map(|uid| (f.message, uid))).collect();
                 read.sort_unstable();
-                if whole_stretch(&read, fetches.len(), lo, hi) && !sequence_moved(session) {
+                // A server that moves the numbers without telling (a breach of RFC 3501 §7.4.1) could hand back rows of
+                // the page above; a row at or over `before_uid` sends the page the old way (review of `mail-abruf`, F1).
+                let all_below = before_uid.is_none_or(|before| read.iter().all(|(_, uid)| *uid < before));
+                if whole_stretch(&read, fetches.len(), lo, hi) && all_below && !sequence_moved(session) {
                     let mut messages: Vec<MailEnvelope> = fetches.iter().filter_map(|f| fetch_to_envelope(f, mb.uid_validity)).collect();
                     messages.sort_by_key(|m| std::cmp::Reverse(m.uid));
                     return Ok(MailEnvelopePage { total, unseen, messages });
@@ -2930,6 +2933,11 @@ mod list_page_tests {
         expunge_anytime: bool,
         /// A message a FETCH by sequence number leaves out, though it is there.
         hidden_by_sequence: Option<u64>,
+        /// A message only the boundary search's `FETCH (UID)` by sequence number leaves out.
+        hidden_from_uid_look: Option<u64>,
+        /// A server that moved its numbers without telling: a FETCH of the page by sequence number answers
+        /// number n with the message that stands at n + 1 (a breach of RFC 3501 §7.4.1).
+        page_shifted: bool,
         log: Vec<String>,
         /// Runs before each command is answered: the mailbox changes mid-read here.
         before_command: Option<Hook>,
@@ -2939,7 +2947,7 @@ mod list_page_tests {
 
     impl Server {
         fn new(count: u32, gap_every: u32, unseen_every: u32, expunged_fetch: ExpungedFetch) -> Self {
-            let mut s = Server { uid_validity: 1000, uid_next: 1, next_id: 1, messages: Vec::new(), expunged_fetch, expunge_anytime: false, hidden_by_sequence: None, log: Vec::new(), before_command: None };
+            let mut s = Server { uid_validity: 1000, uid_next: 1, next_id: 1, messages: Vec::new(), expunged_fetch, expunge_anytime: false, hidden_by_sequence: None, hidden_from_uid_look: None, page_shifted: false, log: Vec::new(), before_command: None };
             for i in 0..count {
                 if gap_every > 0 && i % gap_every == 0 {
                     s.uid_next += 1;
@@ -3074,6 +3082,17 @@ mod list_page_tests {
                     if !ranges.iter().any(|(lo, hi)| (*lo..=*hi).contains(&key)) || (!by_uid && server.hidden_by_sequence == Some(m.id)) {
                         continue;
                     }
+                    if !by_uid && !wants_header && server.hidden_from_uid_look == Some(m.id) {
+                        continue;
+                    }
+                    let m = if !by_uid && wants_header && server.page_shifted {
+                        match self.view.get(i + 1) {
+                            Some(next) => next,
+                            None => continue,
+                        }
+                    } else {
+                        m
+                    };
                     let m = match current(m) {
                         Some(c) => c,
                         None if by_uid || server.expunged_fetch == ExpungedFetch::Omit => continue,
@@ -3167,10 +3186,17 @@ mod list_page_tests {
         Rc::new(RefCell::new(Server::new(count, gap, unseen, mode)))
     }
 
+    /// The sample size: the default keeps each oracle near a few seconds;
+    /// `ORACLE_SEEDS=<n>` runs n random histories per oracle and every
+    /// boundary of the sweep (the big run of the plan: `ORACLE_SEEDS=400`).
+    fn big_sample() -> Option<u64> {
+        std::env::var("ORACLE_SEEDS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0)
+    }
+
     #[test]
     fn pages_the_list_as_the_old_way_did_over_random_histories() {
         let (mut pages, mut old_way, mut quiet_old_way) = (0, 0, 0);
-        for seed in 1..=300u64 {
+        for seed in 1..=big_sample().unwrap_or(80) {
             let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
             let server = server_for(&mut r);
             let mut new = session(&server);
@@ -3217,7 +3243,7 @@ mod list_page_tests {
 
     #[test]
     fn keeps_order_no_duplicates_and_no_gaps_when_the_mailbox_changes_mid_read() {
-        for seed in 1001..=1400u64 {
+        for seed in 1001..1001 + big_sample().unwrap_or(120) {
             let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
             let server = server_for(&mut r);
             // One server in five tells of an expunge where RFC 3501 says it may not.
@@ -3287,6 +3313,34 @@ mod list_page_tests {
         }
     }
 
+    /// A later page of 300 messages, the page above it read rightly; then `bend` changes how the server answers.
+    fn later_page_against_the_old_way(bend: impl Fn(&mut Server, &[Msg])) {
+        let server = Rc::new(RefCell::new(Server::new(300, 4, 5, ExpungedFetch::No)));
+        let mut s = session(&server);
+        let first = list_page(&mut s, "INBOX", 0, 30, None).expect("reads");
+        let before = first.messages.last().map(|m| m.uid);
+        let messages = server.borrow().messages.clone();
+        bend(&mut server.borrow_mut(), &messages);
+        let from = server.borrow().log.len();
+        let got = list_page(&mut s, "INBOX", 30, 30, before).expect("reads");
+        let want = old_page(&mut session(&server), 30, 30, before);
+        assert_eq!(shape(&got), shape(&want));
+        assert!(got.messages.iter().all(|m| before.is_none_or(|b| m.uid < b)), "no row of the page above");
+        assert!(server.borrow().log[from..].iter().any(|l| l.starts_with("UID SEARCH ALL")), "read the old way");
+    }
+
+    #[test]
+    fn reads_a_later_page_the_old_way_when_the_boundary_searchs_fetch_by_sequence_number_leaves_a_number_out() {
+        // Review of `mail-abruf`, F11: the message just below the boundary, inside the first look.
+        later_page_against_the_old_way(|server, messages| server.hidden_from_uid_look = Some(messages[265].id));
+    }
+
+    #[test]
+    fn reads_a_later_page_the_old_way_when_the_server_moved_its_numbers_without_telling() {
+        // Review of `mail-abruf`, F1: the page read by sequence number would reach one row into the page above.
+        later_page_against_the_old_way(|server, _| server.page_shifted = true);
+    }
+
     #[test]
     fn finds_the_boundary_of_a_later_page_wherever_the_lists_length_puts_the_first_look() {
         // Every offset from 0 to the whole mailbox, with the boundary anywhere,
@@ -3296,7 +3350,10 @@ mod list_page_tests {
             let mut new = session(&server);
             let mut old = session(&server);
             let uids: Vec<u32> = server.borrow().messages.iter().map(|m| m.uid).collect();
-            for before in [uids[0], uids[1], uids[30], uids[150], uids[259], uids[260], uids[299], uids[299] + 1] {
+            // The default sample takes four boundaries (inside, at the top, past the end); the big run all eight.
+            let all = [uids[0], uids[1], uids[30], uids[150], uids[259], uids[260], uids[299], uids[299] + 1];
+            let boundaries: Vec<u32> = if big_sample().is_some() { all.to_vec() } else { vec![uids[1], uids[150], uids[260], uids[299] + 1] };
+            for before in boundaries {
                 for offset in 0..=300 {
                     let from = server.borrow().log.len();
                     let got = list_page(&mut new, "INBOX", offset, 30, Some(before)).expect("reads");
