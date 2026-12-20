@@ -7,6 +7,7 @@ import { backupZipDestKey, defaultZipDestination, vaultFolderName } from "./back
 import { zipNamePattern } from "./vaultZipBackup";
 import { credentialManager } from "./CredentialManager";
 import { allVaultSlots, vaultSlotIds } from "./keychainSlots";
+import { rememberedMailboxVaultPrefix } from "./mail/lastMailbox";
 import { forgetVaultName } from "./vaultNames";
 import { capturesOnTheWayVaultPrefix } from "./capturesOnTheWay";
 import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
@@ -74,7 +75,10 @@ export function collectPerVaultLocalStorageKeys(vaultPath: string, allKeys: stri
   // prefix ends after the vault's encoded path, so forgetting `/v/Notes` leaves `/v/Notes Archive`'s unwritten text
   // alone (review of nachzug-5a, F1).
   const captures = capturesOnTheWayVaultPrefix(vaultPath);
-  return allKeys.filter((k) => k === taskViewStateKey(vaultPath) || k.startsWith(captures) || prefixes.some((p) => k === p || k.startsWith(p)));
+  // The mail folder last shown per account (`lastMailbox.ts`, plan `mail-abruf`): matched to the end of the vault's
+  // encoded path like the entries above, so a vault whose path starts with this one's keeps its places.
+  const mailPlaces = rememberedMailboxVaultPrefix(vaultPath);
+  return allKeys.filter((k) => k === taskViewStateKey(vaultPath) || k.startsWith(captures) || k.startsWith(mailPlaces) || prefixes.some((p) => k === p || k.startsWith(p)));
 }
 
 /**
