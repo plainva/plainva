@@ -260,7 +260,7 @@ export class WebDavSyncTarget implements ISyncTarget {
     // Rate-limit/backoff (P3.2): PROPFIND/GET (listing, download) retry on
     // 429/5xx/network; every mutating verb only on 429 (server did not run it).
     const kind = method === "PROPFIND" || method === "GET" ? "read" : "write";
-    return fetchWithRetry(() => this.singleRequest(method, url, init), kind, { brake: this.brake });
+    return fetchWithRetry(() => this.singleRequest(method, url, init), kind, { brake: this.brake, signal: init?.signal });
   }
 
   private async singleRequest(method: string, url: string, init?: RequestInit): Promise<Response> {

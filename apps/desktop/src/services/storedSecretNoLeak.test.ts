@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { PimCacheRepository, PimWorker, initializeSchema, type IDatabaseAdapter, type PimCycleInfo } from "@plainva/core";
-import { describeBrokerLookup, emptyDiagnostics, formatPimCycle, normalizeSyncDiagnostics, noteSyncStepFailure, parseStoredSecret, redactDiagnosticText, syncDiagnosticsQuoteParseInput } from "@plainva/ui";
+import { describeBrokerLookup, emptyDiagnostics, errorText, formatPimCycle, normalizeSyncDiagnostics, noteSyncStepFailure, parseStoredSecret, redactDiagnosticText, syncDiagnosticsQuoteParseInput } from "@plainva/ui";
 
 /**
  * A damaged keychain entry never puts the secret's text anywhere (finding
@@ -121,7 +121,7 @@ describe("a damaged keychain entry carries no text of its secret", () => {
     expect(parseStoredSecret<{ pass: string }>(JSON.stringify({ pass: SECRET })).pass).toBe(SECRET);
   });
 
-  it("the account lookup's explanation names the kind of a failure, never its words", async () => {
+  it("the account lookup's explanation names a failure without what a parse failure quoted", async () => {
     const quoting = new SyntaxError(`Unexpected token 'G', ..."pass":${SECRET.slice(0, 10)}"... is not valid JSON`);
     for (const ports of [
       { records: async () => { throw quoting; }, token: async () => null },
@@ -183,12 +183,36 @@ describe("a damaged keychain entry carries no text of its secret", () => {
       expect(carriesSecret(row?.lastError ?? "")).toBe(false);
     });
 
-    const stored = { lastSecretsError: { at: "2026-12-18T08:00:00Z", message: `secrets: ${QUOTED[0]}` }, lastError: { at: "2026-12-18T08:00:00Z", message: `settings: ${QUOTED[2]}` } };
+    const stored = { lastSecretsError: { at: "2026-12-18T08:00:00Z", message: `secrets: ${QUOTED[0]}` }, lastError: { at: "2026-12-18T08:00:00Z", message: `settings: ${QUOTED[2]}` }, lastCommentsError: { at: "2026-12-18T08:00:00Z", message: `comments: ${QUOTED[1]}` } };
     expect(syncDiagnosticsQuoteParseInput(stored)).toBe(true);
+    expect(syncDiagnosticsQuoteParseInput({ lastCommentsError: stored.lastCommentsError })).toBe(true);
     const read = normalizeSyncDiagnostics(stored);
     expect(carriesSecret(JSON.stringify(read))).toBe(false);
     expect(syncDiagnosticsQuoteParseInput(read)).toBe(false);
     expect(read.lastSecretsError?.message).toMatch(/^secrets: Unexpected token \[REDACTED\] is not valid JSON$/);
+    expect(read.lastCommentsError?.message).toBe("comments: Unexpected token [REDACTED] is not valid JSON");
+  });
+
+  it("a parse site built later: not in the status line, the kept text, a toast or the lookup", async () => {
+    // A failure that quotes as `JSON.parse` does, thrown where no reader cut it first.
+    const raw = new SyntaxError(`Unexpected token 'G', "{"pass":Geheim\nPas"... is not valid JSON`);
+    const db = new NodeSqliteAdapter();
+    await initializeSchema(db);
+    const cache = new PimCacheRepository(db);
+    await cache.upsertAccount({ id: "a1", provider: "caldav", label: "Work", config: {}, enabled: true });
+    const status: string[] = [];
+    const worker = new PimWorker({
+      cache,
+      buildTarget: async () => { throw raw; },
+      onStatusChange: (_status, message) => { if (message) status.push(message); },
+    });
+    await worker.triggerImmediate();
+    expect(status.length).toBeGreaterThan(0);
+    const kept = (await cache.getScopeState("a1", "account"))?.lastError ?? "";
+    for (const text of [...status, kept, errorText(raw), await describeBrokerLookup({ records: async () => { throw raw; }, token: async () => null }, "calendar", "p1")]) {
+      expect(carriesSecret(text), text).toBe(false);
+      expect(text).not.toContain("'G'");
+    }
   });
 
   it("the desktop writes a sync record that still quotes back cut, once", async () => {
