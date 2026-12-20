@@ -2,6 +2,7 @@ import i18n from "@plainva/ui/i18n";
 import { getSettingsStore } from "./settingsStore";
 import { loadPart } from "@plainva/ui/partLoad";
 import { bringWindowForward, type ForwardableWindow } from "./windowForward";
+import { windowRetiring } from "./windowRetire";
 
 /**
  * The global quick capture (plan Journal, J7) — central window only.
@@ -221,7 +222,17 @@ export interface CaptureWindowApi {
    * focusing one does nothing. A no-op on the other platforms.
    */
   showApp(): Promise<void>;
+  /**
+   * Whether the window under this label was closed and waits, hidden, to be
+   * destroyed (macOS, `src/services/windowRetire.ts`). It must not be brought
+   * back: in a moment it is gone, and with it what the press opened.
+   */
+  retiring?(label: string): Promise<boolean>;
 }
+
+/** The longest a press waits for a closed capture window to go (it goes after 500 ms). */
+const RETIRING_WAIT_MS = 2_000;
+const RETIRING_POLL_MS = 25;
 
 export const tauriCaptureWindowApi: CaptureWindowApi = {
   find: async (label) => {
@@ -256,6 +267,7 @@ export const tauriCaptureWindowApi: CaptureWindowApi = {
     const { show } = await loadPart(() => import("@tauri-apps/api/app"));
     await show();
   },
+  retiring: (label) => windowRetiring(label),
 };
 
 /** How often a refused creation is tried again, and how long apart: a closing window gives its label back within a few frames. */
@@ -296,6 +308,12 @@ async function openOnce(api: CaptureWindowApi): Promise<void> {
   // A hidden application shows none of its windows, an old one or a new one,
   // and focuses none; showing an application that is not hidden does nothing.
   await api.showApp().catch(() => undefined);
+  // A capture window just closed is hidden until it is destroyed: the press
+  // waits for it to go and then builds a new one, never brings it back.
+  for (let waited = 0; waited < RETIRING_WAIT_MS; waited += RETIRING_POLL_MS) {
+    if (!(await api.retiring?.(CAPTURE_WINDOW_LABEL).catch(() => false))) break;
+    await api.wait(RETIRING_POLL_MS);
+  }
   let refused: unknown = null;
   for (let round = 0; round < CREATE_ROUNDS; round += 1) {
     if (round > 0) await api.wait(CREATE_RETRY_MS);

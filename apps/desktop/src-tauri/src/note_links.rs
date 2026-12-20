@@ -80,7 +80,9 @@ pub fn arrive<R: Runtime>(app: &AppHandle<R>, urls: Vec<String>) {
         let mut waiting = state.waiting.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         added = keep(&mut waiting, urls);
     }
-    if added {
+    // A central window that waits to be destroyed would take the links with
+    // it: they wait, as they do while no central window is open.
+    if added && crate::window_retire::live_window(app, "main").is_some() {
         let _ = app.emit_to("main", ARRIVED_EVENT, ());
     }
 }
@@ -104,7 +106,8 @@ fn keep(waiting: &mut Vec<String>, urls: Vec<String>) -> bool {
 /// single-instance callback makes for a second launch (src/lib.rs).
 #[tauri::command]
 pub fn note_link_bring_forward<R: Runtime>(app: AppHandle<R>) {
-    if let Some(win) = app.get_webview_window("main") {
+    // Not the central window that waits to be destroyed (src/window_retire.rs).
+    if let Some(win) = crate::window_retire::live_window(&app, "main") {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
