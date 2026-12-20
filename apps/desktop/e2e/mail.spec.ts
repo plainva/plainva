@@ -1301,6 +1301,31 @@ test('a folder opened before shows its copy while the folder list is still on it
   expect(calls.filter((c) => c.mailbox === 'INBOX')).toEqual([{ user: 'marco@example.org', mailbox: 'INBOX' }]);
 });
 
+test('the open list reads its folder again when the window is back from hidden, not on a focus (plan mail-abruf, review F10)', async ({ page }) => {
+  await openVault(page);
+  await page.getByTestId('ribbon-mail').click();
+  await expect(page.getByTestId('mail-envelope').first()).toBeVisible();
+  await page.waitForTimeout(500);
+  const read = () => page.evaluate(() => ((window as any).__envCalls ?? []).length as number);
+  const before = await read();
+  const visibility = (state: 'hidden' | 'visible') =>
+    page.evaluate((s) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => s });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+
+  // A window that only lost and got back the focus was never away.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await visibility('visible');
+  await page.waitForTimeout(500);
+  expect(await read()).toBe(before);
+
+  // Minimised and back: the folder is read again.
+  await visibility('hidden');
+  await visibility('visible');
+  await expect.poll(read).toBeGreaterThan(before);
+});
+
 test('mail columns: two grips resize the panes, minimums hold, widths survive a reload (P8.1)', async ({ page }) => {
   // The three columns were fixed at 210/320/rest, so a long folder name was cut
   // off with no way to widen it.
