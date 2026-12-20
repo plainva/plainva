@@ -43,3 +43,18 @@ export function rememberMailbox(vaultPath: string, accountId: string, mailbox: s
     /* a full or locked storage forgets the place; nothing else depends on it */
   }
 }
+
+/**
+ * Removing a mailbox on this device takes its remembered folder with it
+ * (`noteAccountRemovedLocally`, which every removal of a mailbox here passes):
+ * the key is under the account's id, which nothing ever uses again, so it
+ * would only lie in the storage.
+ */
+export function forgetRememberedMailbox(vaultPath: string, accountId: string): void {
+  if (!vaultPath || !accountId) return;
+  try {
+    localStorage.removeItem(key(vaultPath, accountId));
+  } catch {
+    /* unreadable storage holds nothing to forget */
+  }
+}
