@@ -1,0 +1,241 @@
+import { describe, expect, it, vi } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { KEPT_ERROR_COLUMNS, keptErrorText, keptStrings, scrubKeptParseExcerpts, withoutParseExcerpt } from "../src/parseErrorText.js";
+import { initializeSchema } from "../src/db/Schema.js";
+import type { BatchStatement, IDatabaseAdapter } from "../src/db/IDatabaseAdapter.js";
+import { MemoryWorkspaceStateStore, SqlWorkspaceStateStore, type WorkspaceQuarantineRecord, type WorkspaceRuntimeMeta } from "../src/workspace/state.js";
+import { CalDavPimTarget } from "../src/pim/CalDavPimTarget.js";
+import { resumeWorkspaceRekey } from "../src/workspace/rotation.js";
+
+/**
+ * The second line of `geheimnis-im-parse-fehler` (review of the follow-up,
+ * N1–N8): a text shortened before it was cut, the JavaScriptCore identifier
+ * without its close, the workspace's own state, the cleanup in one trip per
+ * table, and the CalDAV 401 read on the cut text. Invented data only.
+ */
+const SECRET = "Geheim-Passwort-4711";
+const carriesSecret = (text: string) => text.includes("Geheim") || text.includes("Passwort") || text.includes("'G'");
+
+/** What V8 says about `JSON.parse(text)`, for a text the test makes up. */
+function v8Message(text: string): string {
+  try { JSON.parse(text); } catch (error) { return (error as Error).message; }
+  throw new Error("parsed");
+}
+
+class NodeSqliteAdapter implements IDatabaseAdapter {
+  batches = 0;
+  updates = 0;
+  afterSelect: (() => void) | null = null;
+  constructor(private db: DatabaseSync, private batching: boolean) {
+    if (!batching) Object.defineProperty(this, "runBatch", { value: undefined });
+  }
+  async execute(sql: string, params: unknown[] = []): Promise<void> {
+    if (/^UPDATE/.test(sql)) this.updates++;
+    this.db.prepare(sql).run(...(params as never[]));
+  }
+  async query<T = unknown>(sql: string, params: unknown[] = []): Promise<T[]> {
+    const rows = this.db.prepare(sql).all(...(params as never[])) as T[];
+    if (/^SELECT rowid AS id/.test(sql) && rows.length && this.afterSelect) { const hook = this.afterSelect; this.afterSelect = null; hook(); }
+    return rows;
+  }
+  async queryOne<T = unknown>(sql: string, params: unknown[] = []): Promise<T | null> {
+    return (await this.query<T>(sql, params))[0] ?? null;
+  }
+  async runBatch(statements: BatchStatement[]): Promise<void> {
+    this.batches++;
+    this.db.exec("BEGIN");
+    try {
+      for (const s of statements) this.db.prepare(s.sql).run(...((s.params ?? []) as never[]));
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  async transaction<T>(fn: (adapter: IDatabaseAdapter) => Promise<T>): Promise<T> { return fn(this); }
+  async initialize(): Promise<void> {}
+  async close(): Promise<void> {}
+}
+
+async function openIndex(batching = true): Promise<{ raw: DatabaseSync; db: NodeSqliteAdapter }> {
+  const raw = new DatabaseSync(":memory:");
+  const db = new NodeSqliteAdapter(raw, batching);
+  await initializeSchema(db);
+  db.updates = 0;
+  db.batches = 0;
+  return { raw, db };
+}
+
+describe("a text shortened before it was cut (N1)", () => {
+  it("a head without its tail goes with all a run could hold after it", () => {
+    const full = v8Message(`Geheim\nPasswort`);
+    expect(carriesSecret(full)).toBe(true);
+    const first = full.split("\n", 1)[0]!;
+    expect(first).toBe(`Unexpected token 'G', "Geheim`);
+    expect(carriesSecret(withoutParseExcerpt(first))).toBe(false);
+    for (let n = "Unexpected token".length; n <= full.length; n++) {
+      expect(carriesSecret(withoutParseExcerpt(full.slice(0, n))), full.slice(0, n)).toBe(false);
+    }
+  });
+
+  it("JavaScriptCore's fixed token text stays; V8's head after a structure character goes", () => {
+    for (const c of ["}", "]", ",", ":", "{", "["]) expect(withoutParseExcerpt(`JSON Parse error: Unexpected token '${c}'`)).toBe(`JSON Parse error: Unexpected token '${c}'`);
+    expect(carriesSecret(withoutParseExcerpt(`Unexpected token '}', "Geheim`))).toBe(false);
+    expect(withoutParseExcerpt(`Unexpected token 'G'`)).toBe("Unexpected token [REDACTED]");
+  });
+
+  it("cut first, then shortened: nothing of the secret at any length", () => {
+    const full = `push failed: ${v8Message(SECRET)} (retry 2)`;
+    for (let n = 0; n <= full.length; n++) expect(carriesSecret(keptErrorText(full).slice(0, n))).toBe(false);
+  });
+
+  it("the head alone keeps the words before it and stops after a run's reach", () => {
+    const head = `outbox: Unexpected token 'G', "${SECRET}`;
+    expect(withoutParseExcerpt(head)).toBe("outbox: Unexpected token [REDACTED]");
+    const later = `${head}${" ".repeat(60)}next line`;
+    expect(withoutParseExcerpt(later).endsWith("next line")).toBe(true);
+  });
+});
+
+describe("the JavaScriptCore identifier without its close (N4)", () => {
+  it("cuts up to the next quote, or to the end, however long the name", () => {
+    // The secret past the 200 units an identifier can be named with.
+    const long = `${"x".repeat(210)}${SECRET}${"x".repeat(100)}`;
+    expect(carriesSecret(withoutParseExcerpt(`JSON Parse error: Unexpected identifier "${long}`))).toBe(false);
+    expect(carriesSecret(withoutParseExcerpt(`JSON Parse error: Unexpected identifier "${long}" (retry)`))).toBe(false);
+    expect(withoutParseExcerpt(`JSON Parse error: Unexpected identifier "${long}" (retry)`).endsWith(" (retry)")).toBe(true);
+  });
+});
+
+describe("overlapping cuts (N8, M14)", () => {
+  it("two templates over the same piece are cut once, the words around them stay", () => {
+    // A quoted excerpt that itself ends in the tail: two tails, one head in reach of both.
+    const text = `a: Unexpected token 'G', "${SECRET}" is not valid JSON" is not valid JSON :b`;
+    const kept = withoutParseExcerpt(text);
+    expect(carriesSecret(kept)).toBe(false);
+    expect(kept.startsWith("a: Unexpected token [REDACTED]")).toBe(true);
+    expect(kept.endsWith(" :b")).toBe(true);
+    expect(kept.match(/\[REDACTED\]/g)?.length).toBe(1);
+  });
+});
+
+describe("a stored value with every string in it cut", () => {
+  it("cuts at any depth, keeps the rest and its identity when nothing changed", () => {
+    const clean = { phase: "active", lastError: null, list: ["ok", 3] };
+    expect(keptStrings(clean)).toBe(clean);
+    const dirty = { phase: "error", nested: { lastSyncFailure: { message: v8Message(SECRET), at: 1 } }, list: ["ok", v8Message(SECRET)] };
+    const kept = keptStrings(dirty);
+    expect(carriesSecret(JSON.stringify(kept))).toBe(false);
+    expect(kept.phase).toBe("error");
+    expect(kept.nested.lastSyncFailure.at).toBe(1);
+    expect(kept.list[0]).toBe("ok");
+    expect(Array.isArray(kept.list)).toBe(true);
+  });
+});
+
+const meta = (lastError: string | null): WorkspaceRuntimeMeta => ({ lastError, lastSyncFailure: lastError ? { kind: "transient", message: lastError, at: 1 } : null } as unknown as WorkspaceRuntimeMeta);
+const quarantine = (reason: string): WorkspaceQuarantineRecord => ({
+  quarantineId: "q1", artifactKind: "object", remoteKey: "k", artifactBase64: "", artifactSha256: "", errorCode: "E", reasonCode: "unknown",
+  reason, details: { message: reason }, firstSeenAt: "2026-12-20T00:00:00Z", lastTriedAt: "2026-12-20T00:00:00Z", status: "pending", resolvedAt: null,
+} as unknown as WorkspaceQuarantineRecord);
+
+describe("the workspace's own state (N3)", () => {
+  it("the SQL store keeps meta and quarantine cut", async () => {
+    const { raw, db } = await openIndex();
+    const store = new SqlWorkspaceStateStore(db);
+    await store.saveMeta(meta(v8Message(SECRET)));
+    await store.saveQuarantine(quarantine(v8Message(SECRET)));
+    const stored = JSON.stringify([raw.prepare("SELECT * FROM workspace_meta").all(), raw.prepare("SELECT * FROM workspace_quarantine").all()]);
+    expect(carriesSecret(stored)).toBe(false);
+    expect(stored).toContain("Unexpected token");
+  });
+
+  it("the store in memory too", async () => {
+    const store = new MemoryWorkspaceStateStore();
+    await store.saveMeta(meta(v8Message(SECRET)));
+    await store.saveQuarantine(quarantine(v8Message(SECRET)));
+    expect(carriesSecret(JSON.stringify([await store.loadMeta(), await store.listQuarantine()]))).toBe(false);
+  });
+});
+
+describe("the cleanup on open (N3, N6, N8)", () => {
+  async function seed(raw: DatabaseSync): Promise<void> {
+    const message = v8Message(SECRET);
+    raw.prepare("INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json").run(JSON.stringify({ ...meta(message), rekeyJob: { lastError: `JSON Parse error: Unexpected identifier "${SECRET}"` } }));
+    raw.prepare("INSERT INTO workspace_quarantine (quarantine_id,artifact_kind,remote_key,artifact_base64,artifact_sha256,error_code,reason_code,reason,details_json,first_seen_at,last_tried_at,status,resolved_at) VALUES ('q1','object','k','','','E','unknown',?,?,'2026-12-20','2026-12-20','pending',NULL)")
+      .run(message, JSON.stringify({ message }));
+    raw.prepare("INSERT INTO workspace_quarantine (quarantine_id,artifact_kind,remote_key,artifact_base64,artifact_sha256,error_code,reason_code,reason,details_json,first_seen_at,last_tried_at,status,resolved_at) VALUES ('q2','object','k2','','','E','unknown',?,NULL,'2026-12-20','2026-12-20','pending',NULL)")
+      .run(`second: ${message}`);
+    // Only JavaScriptCore's words, in a JSON column: found by their escaped spelling (`\"`).
+    raw.prepare("INSERT INTO workspace_quarantine (quarantine_id,artifact_kind,remote_key,artifact_base64,artifact_sha256,error_code,reason_code,reason,details_json,first_seen_at,last_tried_at,status,resolved_at) VALUES ('q3','object','k3','','','E','unknown','fixed',?,'2026-12-20','2026-12-20','pending',NULL)")
+      .run(JSON.stringify({ message: `JSON Parse error: Unexpected identifier "${SECRET}"` }));
+  }
+
+  it("cuts the JSON state and the quarantine, one trip per table", async () => {
+    const { raw, db } = await openIndex();
+    await seed(raw);
+    const cut = await scrubKeptParseExcerpts(db);
+    expect(cut).toBe(5);
+    expect(db.updates).toBe(0);
+    expect(db.batches).toBe(3);
+    const stored = JSON.stringify([raw.prepare("SELECT * FROM workspace_meta").all(), raw.prepare("SELECT * FROM workspace_quarantine").all()]);
+    expect(carriesSecret(stored)).toBe(false);
+    expect(JSON.parse((raw.prepare("SELECT state_json FROM workspace_meta").get() as { state_json: string }).state_json).lastSyncFailure.at).toBe(1);
+    expect(await scrubKeptParseExcerpts(db)).toBe(0);
+  });
+
+  it("without a batch, one statement at a time does the same", async () => {
+    const { raw, db } = await openIndex(false);
+    await seed(raw);
+    expect(await scrubKeptParseExcerpts(db)).toBe(5);
+    expect(db.updates).toBe(5);
+    expect(carriesSecret(JSON.stringify(raw.prepare("SELECT * FROM workspace_quarantine").all()))).toBe(false);
+  });
+
+  it("a row its writer changed meanwhile is left to the writer (M16)", async () => {
+    for (const batching of [true, false]) {
+      const { raw, db } = await openIndex(batching);
+      raw.prepare("INSERT INTO offline_queue (file_path, operation, queued_at, retry_count, last_error) VALUES ('a.md','upload',1,0,?)").run(v8Message(SECRET));
+      db.afterSelect = () => raw.prepare("UPDATE offline_queue SET last_error = 'newer text' WHERE file_path = 'a.md'").run();
+      expect(await scrubKeptParseExcerpts(db, ["offline_queue"])).toBe(1);
+      expect((raw.prepare("SELECT last_error FROM offline_queue").get() as { last_error: string }).last_error).toBe("newer text");
+    }
+  });
+
+  it("knows every column the index keeps a failure's text in", () => {
+    expect(KEPT_ERROR_COLUMNS.map((c) => `${c.table}.${c.column}`).sort()).toEqual([
+      "offline_queue.last_error", "pim_state.last_error", "workspace_comment_outbox.last_error", "workspace_meta.state_json",
+      "workspace_publication.last_error", "workspace_quarantine.details_json", "workspace_quarantine.reason", "workspace_queue.last_error",
+    ]);
+  });
+});
+
+describe("CalDAV reads a 401 on the cut text (N7)", () => {
+  it("a 401 inside a parse excerpt is no refused sign-in: discovery goes on", async () => {
+    let calls = 0;
+    const fetchFn = vi.fn(async () => {
+      calls++;
+      if (calls === 1) throw new Error(v8Message("x 401 y"));
+      return new Response("nope", { status: 404 });
+    });
+    const target = new CalDavPimTarget({ url: "https://dav.example.test/cal/", user: "u", pass: "p" }, fetchFn as never);
+    await target.listCalendars().catch(() => undefined);
+    expect(calls).toBeGreaterThan(1);
+  });
+});
+
+describe("the rekey job keeps its failure cut (N3)", () => {
+  it("rotation.ts: cut first, then shortened to 1000", async () => {
+    let saved: WorkspaceRuntimeMeta | null = null;
+    const message = `${"x".repeat(960)} ${v8Message(SECRET)}`;
+    const state = {
+      loadMeta: async () => ({ rekeyJob: { phase: "rewriting", items: [{ objectId: "o1", complete: false, baselineRevisionId: "r1" }], completed: 0, total: 1 } }),
+      getObjectById: async () => { throw new Error(message); },
+      saveMeta: async (meta: WorkspaceRuntimeMeta) => { saved = meta; },
+    };
+    const job = await resumeWorkspaceRekey(state as never);
+    expect(job?.lastError).toBeTruthy();
+    expect(carriesSecret(job?.lastError ?? "")).toBe(false);
+    expect(carriesSecret(JSON.stringify(saved))).toBe(false);
+  });
+});

@@ -20,6 +20,14 @@ vi.mock("./accountCredentialStore", () => ({
   accountCredentialStore: { read: async () => state.raw, compareAndSet: async () => false },
 }));
 vi.mock("./cloudAccountsStore", () => ({ loadCloudAccounts: async () => state.records }));
+const capPrefs = vi.hoisted(() => new Map<string, string>());
+vi.mock("@capacitor/preferences", () => ({
+  Preferences: {
+    get: async ({ key }: { key: string }) => ({ value: capPrefs.get(key) ?? null }),
+    set: async ({ key, value }: { key: string; value: string }) => void capPrefs.set(key, value),
+    remove: async ({ key }: { key: string }) => void capPrefs.delete(key),
+  },
+}));
 
 const prefs = new Map<string, unknown>();
 const consoleLines: string[] = [];
@@ -83,5 +91,17 @@ describe("a damaged sign-in on the phone carries no text of its secret", () => {
       expect(carriesSecret(said), said).toBe(false);
       expect(said).toMatch(/\[REDACTED\]/);
     }
+  });
+  it("the workspace status: kept by an older version, read cut and written back cut (N2)", async () => {
+    const said = (() => { try { JSON.parse(`Geheim\nPasswort`); } catch (e) { return (e as Error).message; } return ""; })();
+    const leaks = (text: string) => carriesSecret(text) || text.includes("Passwort") || text.includes("'G'");
+    const { getMobileWorkspaceStatus } = await import("./mobileWorkspaceSecurity");
+    capPrefs.clear();
+    const statusKey = "workspace_status_mobile_v1";
+    capPrefs.set(statusKey, JSON.stringify({ version: 1, phase: "setup-incomplete", lastError: `setup: ${said}` }));
+    const read = await getMobileWorkspaceStatus("v1");
+    expect(read?.phase).toBe("setup-incomplete");
+    expect(leaks(JSON.stringify(read))).toBe(false);
+    expect(leaks(capPrefs.get(statusKey) ?? "")).toBe(false);
   });
 });

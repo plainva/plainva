@@ -42,13 +42,13 @@ const V8_OLD_HEAD = "Unexpected token ";
 const V8_OLD_TAIL = " in JSON at position";
 
 const JSC_IDENTIFIER = 'Unexpected identifier "';
-const JSC_IDENTIFIER_MAX = 200 + 3;
 const JSC_TOKEN = "Unrecognized token '";
 const JSC_ESCAPE = "Invalid escape character ";
 const JSC_UNICODE_TAIL = '" is not a valid unicode escape';
 
 /** Text a quoting template always carries: what is not here quotes nothing. */
-const MARKERS = [V8_TAIL, V8_OLD_TAIL, JSC_IDENTIFIER, JSC_TOKEN, JSC_ESCAPE, JSC_UNICODE_TAIL];
+// The V8 head counts on its own: a text shortened before it was cut keeps it without its tail.
+const MARKERS = [V8_TAIL, V8_TOKEN, V8_OLD_TAIL, JSC_IDENTIFIER, JSC_TOKEN, JSC_ESCAPE, JSC_UNICODE_TAIL];
 
 /** UTF-16 units of the one character at `at` (a surrogate pair is two). */
 function charUnits(text: string, at: number): number {
@@ -79,6 +79,16 @@ function v8Cuts(text: string): Cut[] {
     // Not one of the four words: whatever is quoted here goes, up to 20 units back.
     cuts.push({ from: open >= 0 && tail - open <= 22 ? open : Math.max(0, tail - 22), to: tail, with: REDACTED });
   }
+  // A head whose tail was cut off (a sink that shortened the text first, a
+  // first line of a message whose excerpt held a line break): everything a run
+  // could hold after it goes, across lines, up to the end of the text.
+  for (const head of occurrences(text, V8_TOKEN)) {
+    if (cuts.some((cut) => cut.from <= head && head < cut.to)) continue;
+    // JavaScriptCore's fixed `Unexpected token '}'` names a JSON structure
+    // character, no input: it stays, unless V8's excerpt follows it.
+    if (/^[{}[\],:]'(?!, ")/.test(text.slice(head + V8_TOKEN.length, head + V8_TOKEN.length + 5))) continue;
+    cuts.push({ from: head, to: Math.min(text.length, head + V8_RUN_MAX + V8_TAIL.length), with: `Unexpected token ${REDACTED}` });
+  }
   for (const tail of occurrences(text, V8_OLD_TAIL)) {
     for (const units of [1, 2]) {
       const at = tail - units;
@@ -96,8 +106,9 @@ function jscCuts(text: string): Cut[] {
   for (const at of occurrences(text, JSC_IDENTIFIER)) {
     const start = at + JSC_IDENTIFIER.length;
     const close = text.indexOf('"', start);
-    // An identifier holds no quote; without a close in reach, cut all it could be.
-    const end = close >= 0 && close - start <= JSC_IDENTIFIER_MAX ? close + 1 : Math.min(text.length, start + JSC_IDENTIFIER_MAX + 1);
+    // An identifier holds no quote, so the next one closes it; without one (a
+    // text shortened before it was cut), everything after the head goes.
+    const end = close >= 0 ? close + 1 : text.length;
     cuts.push({ from: start - 1, to: end, with: REDACTED });
   }
   for (const at of occurrences(text, JSC_TOKEN)) {
@@ -142,39 +153,97 @@ export function keptErrorText<T extends string | null | undefined>(text: T): T {
   return (typeof text === "string" ? withoutParseExcerpt(text) : text) as T;
 }
 
-/** `LIKE` patterns (escape `\`) that find every kept text a template could have quoted into. */
-export const PARSE_EXCERPT_LIKE: readonly string[] = MARKERS.map((marker) => `%${marker.replace(/[%_\\]/g, (c) => `\\${c}`)}%`);
+/**
+ * A stored value (a status, a workspace's state) with every string in it cut:
+ * the error texts it carries, under whatever name, never with the piece a
+ * parse failure quoted. Returns the same object when nothing changed.
+ */
+export function keptStrings<T>(value: T): T {
+  if (typeof value === "string") return withoutParseExcerpt(value) as T;
+  if (Array.isArray(value)) {
+    const next = value.map((item) => keptStrings(item));
+    return (next.some((item, i) => item !== value[i]) ? next : value) as T;
+  }
+  if (value && typeof value === "object") {
+    let changed = false;
+    const next: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      next[key] = keptStrings(item);
+      if (next[key] !== item) changed = true;
+    }
+    return (changed ? next : value) as T;
+  }
+  return value;
+}
 
-/** The index tables that keep an error text in `last_error`. */
-export const KEPT_ERROR_TABLES = ["pim_state", "offline_queue", "workspace_queue", "workspace_comment_outbox", "workspace_publication"] as const;
+/** `LIKE` patterns (escape `\`) that find a template in a text; in a JSON text, its escaped spelling. */
+function likePatterns(json: boolean): string[] {
+  return MARKERS.map((marker) => (json ? JSON.stringify(marker).slice(1, -1) : marker)).map((marker) => `%${marker.replace(/[%_\\]/g, (c) => `\\${c}`)}%`);
+}
+
+/** Where the index keeps a text a failure wrote; `json` columns hold a serialized value. */
+export const KEPT_ERROR_COLUMNS: ReadonlyArray<{ table: string; column: string; json?: true }> = [
+  { table: "pim_state", column: "last_error" },
+  { table: "offline_queue", column: "last_error" },
+  { table: "workspace_queue", column: "last_error" },
+  { table: "workspace_comment_outbox", column: "last_error" },
+  { table: "workspace_publication", column: "last_error" },
+  { table: "workspace_quarantine", column: "reason" },
+  { table: "workspace_quarantine", column: "details_json", json: true },
+  { table: "workspace_meta", column: "state_json", json: true },
+];
+
+/** The tables with a `last_error` column (the cache of the calendar, the queues). */
+export const KEPT_ERROR_TABLES = KEPT_ERROR_COLUMNS.filter((c) => c.column === "last_error").map((c) => c.table);
 
 interface ScrubDb {
   query<T>(sql: string, params?: unknown[]): Promise<T[]>;
   execute(sql: string, params?: unknown[]): Promise<unknown>;
+  /** Several statements in one trip (`SqlStatements.runBatch`: one IPC call on the desktop). */
+  runBatch?(statements: Array<{ sql: string; params?: unknown[] }>): Promise<unknown>;
+}
+
+function cutStored(text: string, json: boolean): string {
+  if (!json) return withoutParseExcerpt(text);
+  try {
+    const value: unknown = JSON.parse(text);
+    const kept = keptStrings(value);
+    return kept === value ? text : JSON.stringify(kept);
+  } catch {
+    return text;
+  }
 }
 
 /**
- * Cuts what a parse failure quoted out of every error text the index keeps,
- * written by a version that kept the parser's words. A row changed meanwhile
- * is left to its writer (`AND last_error = ?`), which cuts anyway; a table that
- * does not exist is skipped. Returns how many texts it cut.
+ * Cuts what a parse failure quoted out of every text the index keeps from a
+ * failure (`KEPT_ERROR_COLUMNS`), written by a version that kept the parser's
+ * words. All of a table's changes go in one trip where the adapter can batch
+ * them. A row changed meanwhile is left to its writer (`AND <column> = ?`),
+ * which cuts anyway; a table that does not exist is skipped. Returns how many
+ * texts it cut.
  */
-export async function scrubKeptParseExcerpts(db: ScrubDb, tables: readonly string[] = KEPT_ERROR_TABLES): Promise<number> {
-  const where = PARSE_EXCERPT_LIKE.map(() => "last_error LIKE ? ESCAPE '\\'").join(" OR ");
+export async function scrubKeptParseExcerpts(db: ScrubDb, tables?: readonly string[]): Promise<number> {
   let cut = 0;
-  for (const table of tables) {
-    let rows: Array<{ id: number; last_error: string }>;
+  for (const { table, column, json } of KEPT_ERROR_COLUMNS) {
+    if (tables && !tables.includes(table)) continue;
+    const patterns = likePatterns(json === true);
+    const where = patterns.map(() => `${column} LIKE ? ESCAPE '\\'`).join(" OR ");
+    let rows: Array<{ id: number; text: string }>;
     try {
-      rows = await db.query<{ id: number; last_error: string }>(`SELECT rowid AS id, last_error FROM ${table} WHERE ${where}`, [...PARSE_EXCERPT_LIKE]);
+      rows = await db.query<{ id: number; text: string }>(`SELECT rowid AS id, ${column} AS text FROM ${table} WHERE ${where}`, patterns);
     } catch {
       continue;
     }
+    const statements: Array<{ sql: string; params: unknown[] }> = [];
     for (const row of rows) {
-      const text = withoutParseExcerpt(row.last_error);
-      if (text === row.last_error) continue;
-      await db.execute(`UPDATE ${table} SET last_error = ? WHERE rowid = ? AND last_error = ?`, [text, row.id, row.last_error]);
-      cut++;
+      const text = cutStored(row.text, json === true);
+      if (text === row.text) continue;
+      statements.push({ sql: `UPDATE ${table} SET ${column} = ? WHERE rowid = ? AND ${column} = ?`, params: [text, row.id, row.text] });
     }
+    if (statements.length === 0) continue;
+    if (db.runBatch) await db.runBatch(statements);
+    else for (const statement of statements) await db.execute(statement.sql, statement.params);
+    cut += statements.length;
   }
   return cut;
 }

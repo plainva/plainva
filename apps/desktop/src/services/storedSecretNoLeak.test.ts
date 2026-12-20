@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { PimCacheRepository, PimWorker, initializeSchema, type IDatabaseAdapter, type PimCycleInfo } from "@plainva/core";
-import { describeBrokerLookup, emptyDiagnostics, errorText, formatPimCycle, normalizeSyncDiagnostics, noteSyncStepFailure, parseStoredSecret, redactDiagnosticText, syncDiagnosticsQuoteParseInput } from "@plainva/ui";
+import { describeAreaError, describeBrokerLookup, emptyDiagnostics, errorText, formatPimCycle, normalizeSyncDiagnostics, noteSyncStepFailure, parseStoredSecret, redactDiagnosticText, syncDiagnosticsQuoteParseInput } from "@plainva/ui";
 
 /**
  * A damaged keychain entry never puts the secret's text anywhere (finding
@@ -232,5 +232,35 @@ describe("a damaged keychain entry carries no text of its secret", () => {
     await vi.waitFor(() => expect(written.size).toBe(1));
     expect(carriesSecret(JSON.stringify([...written.values()]))).toBe(false);
     vi.unstubAllGlobals();
+  });
+  it("the second line: workspace status, status line, activation, area diagnostics (N1, N2)", async () => {
+    const said = (() => { try { JSON.parse(`Geheim\nPasswort`); } catch (e) { return (e as Error).message; } return ""; })();
+    expect(carriesSecret(said) || said.includes("'G'")).toBe(true);
+    const leaks = (text: string) => carriesSecret(text) || text.includes("Passwort") || text.includes("'G'");
+    // The workspace status: kept by an older version, read cut and written back cut; saved cut.
+    const written = new Map<string, unknown>();
+    const kept = { phase: "error", lastError: `start: ${said}` };
+    fileStore.get.mockImplementation((async (key: string) => (written.has(key) ? written.get(key) : kept)) as never);
+    fileStore.set.mockImplementation((async (key: string, value: unknown) => void written.set(key, value)) as never);
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { dispatchEvent: () => true }));
+    const { getWorkspaceSecurityStatus, saveWorkspaceSecurityStatus } = await import("./workspaceSecurity/workspaceKeychain");
+    expect(leaks(JSON.stringify(await getWorkspaceSecurityStatus("/v-ws")))).toBe(false);
+    expect(written.size).toBe(1);
+    expect(leaks(JSON.stringify([...written.values()]))).toBe(false);
+    written.clear();
+    await saveWorkspaceSecurityStatus("/v-ws2", { phase: "setup-incomplete", lastError: said } as never);
+    expect(leaks(JSON.stringify([...written.values()]))).toBe(false);
+    vi.unstubAllGlobals();
+    // The status line and the activation overlay.
+    const { syncStatusStore } = await import("./syncStatusStore");
+    syncStatusStore.set("/v-line", { status: "error", message: said });
+    expect(leaks(syncStatusStore.get("/v-line").message ?? "")).toBe(false);
+    const { workspaceActivationStore } = await import("./workspaceActivationStore");
+    workspaceActivationStore.start("/v-act", "activate");
+    workspaceActivationStore.fail(said);
+    expect(leaks(JSON.stringify(workspaceActivationStore.get()))).toBe(false);
+    // An area's diagnostics line: cut before its first line and 160 units are taken.
+    expect(leaks(describeAreaError(new SyntaxError(said)))).toBe(false);
+    expect(describeAreaError(new SyntaxError(said))).toContain("SyntaxError: Unexpected token");
   });
 });
