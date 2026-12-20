@@ -315,9 +315,8 @@ fn start<R: Runtime>(app: &AppHandle<R>) {
         match ended.then {
             Then::Exit(code) => handle.exit(code),
             Then::CloseMain => {
-                if let Some(main) = handle.get_webview_window(MAIN) {
-                    let _ = main.destroy();
-                }
+                // On macOS hidden first, destroyed a moment later (src/window_retire.rs).
+                crate::window_retire::retire(&handle, MAIN);
             }
             Then::Stay => {}
             Then::AskAgain => continue,

@@ -18,9 +18,9 @@ on:
   workflow_dispatch:
     inputs:
       driver_close_probe:
-        description: 'macOS only, diagnosis of #210: the driver closes the capture window it stands on - "paused" five times with a pause after each close, "immediate" ten times without one, as the first S4c run did (off in every normal run)'
+        description: 'macOS only, diagnosis of #210: the driver closes the capture window it stands on - "paused" five times with a pause after each close, "immediate" ten times without one, as the first S4c run did; diagnosis of the 19.12. crash: "close-rounds" repeats the rounds of S4b 90 times, "close-early" closes it by Esc the moment its page takes it 60 times, "close-busy" closes it by its x while its page animates 60 times, "close-aux" opens and closes an auxiliary window 40 times (off in every normal run)'
         type: choice
-        options: ['off', 'paused', 'immediate']
+        options: ['off', 'paused', 'immediate', 'close-rounds', 'close-early', 'close-busy', 'close-aux']
         default: 'off'
   schedule:
     - cron: '23 5 * * 1'
