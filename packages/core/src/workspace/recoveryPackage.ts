@@ -140,8 +140,9 @@ export function openWorkspaceRecoveryPackage(
   const text = utf8DecodeFatal(bytes);
   try {
     parsed = JSON.parse(text);
-  } catch (cause) {
-    throw new WorkspaceProtocolError("format", "recovery package is not JSON", { cause });
+  } catch {
+    // No `cause`: a parse failure quotes its input.
+    throw new WorkspaceProtocolError("format", "recovery package is not JSON");
   }
   protocolAssert(canonicalJson(parsed) === text, "canonical", "recovery package is not canonical JSON");
   const file = parsed as WorkspaceRecoveryPackageFile;
@@ -168,8 +169,9 @@ export function openWorkspaceRecoveryPackage(
   const payloadText = utf8DecodeFatal(plaintext);
   try {
     payload = JSON.parse(payloadText) as WorkspaceRecoveryPackagePayload;
-  } catch (cause) {
-    throw new WorkspaceProtocolError("format", "recovery package payload is not JSON", { cause });
+  } catch {
+    // No `cause`: a parse failure quotes its input, here decrypted plaintext.
+    throw new WorkspaceProtocolError("format", "recovery package payload is not JSON");
   }
   protocolAssert(canonicalJson(payload) === payloadText, "canonical", "recovery package payload is not canonical JSON");
   protocolAssert(payload.workspaceId === file.workspaceId, "integrity", "recovery package workspace binding mismatch");

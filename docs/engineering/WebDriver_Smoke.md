@@ -37,21 +37,32 @@ One session, the cases in order, `apps/desktop/wdio/smoke.e2e.ts`:
    registered (#210); S4b is its control. Both write a step log with the app's
    process id to the job log; on a failure the macOS job also keeps the app's
    standard error (`app-stderr.log`), crash reports and what launchd and
-   RunningBoard said about the process's end. **S4d** (macOS) — text typed in
-   the capture window, Plainva hidden as a whole (Cmd+H): the next press brings
-   the application and the same window back with the text, never an empty one.
+   RunningBoard said about the process's end. **S4d** (macOS) — with a tray
+   icon, the main window closed into it, text typed in the capture window and
+   Plainva hidden as a whole (Cmd+H): the next press brings the application
+   and the same window back with the text, never an empty one, and the main
+   window stays in the tray. Before #210 the press did nothing there: tao's
+   `set_focus` acts only on a visible window (tao 0.37.1,
+   `platform_impl/macos/window.rs:675-683`), and no window of a hidden
+   application is visible.
 
    Once, in the first macOS run of S4c (run `50375145523`, 18.12.2026), the
    app's process ended without a trace when the capture window closed the
    second time; the driver stood on that window and clicked its x. It did not
-   come back: not in 24 rounds with a real click (S4b, S4c), 5 rounds of the
-   driver closing its own window with a pause (S9) and 30 without one (S9b),
-   one process id per run throughout. S9 and S9b stay in the spec behind the
+   come back: not in 36 rounds of S4b and S4c with a real click (six runs:
+   `50385943953`, `50390585505`, `50398007554`, `50398019684`, `50398032021`,
+   `50415232591`; plus S4d once in the last), 5 rounds of the driver closing
+   its own window with a pause (S9, `50390585505`) and 30 without one (S9b,
+   ten in each of the three runs at `a070edfe0`), one process id per run
+   throughout. S9 and S9b stay in the spec behind the
    `driver_close_probe` input of a manual dispatch (`paused`, `immediate`; off
    in every other run). Should it happen again, the artefacts above say how
    the process ended.
 5. **S5** (Linux, macOS) — the note moves into a second window, which shows it
    and writes to the file (#86).
+6. **P1, P2** (macOS; `apps/desktop/wdio/print.e2e.ts`) — print /
+   save as PDF of a long note into a PDF file; see "Print / save as PDF"
+   below.
 
 The spec switches to the main window explicitly once at the start: without
 that the service looks for the active window before every find and click,
@@ -63,7 +74,8 @@ command, the SQLite index, the global-shortcut plugin and the multi-window
 write path. The proof of a write is the FILE, read by the test process — not
 the window after a restart (see "State on 2026-10-06"). OS dialogs (print,
 keychain prompts, folder pickers) can NOT be driven by WebDriver — those stay
-in the manual §6 of the Release Gate Checklist.
+in the manual §6 of the Release Gate Checklist. Printing is covered up to the
+panel itself: the smoke build prints to a file in its place (P1, P2).
 
 ## How to run it
 
@@ -73,7 +85,7 @@ From the repository root, build the app once, then run the smoke:
 # Linux / Windows (Windows adds --config src-tauri/tauri.smoke.conf.json)
 pnpm --filter desktop exec tauri build --debug --no-bundle
 # macOS: the app bundle, with the embedded WebDriver server
-pnpm --filter desktop exec tauri build --debug --bundles app --features webdriver-smoke --config src-tauri/tauri.smoke.macos.conf.json
+pnpm --filter desktop exec tauri build --debug --bundles app --features webdriver-smoke,print-smoke --config src-tauri/tauri.smoke.macos.conf.json
 
 pnpm --filter desktop test:native           # wdio run ./wdio.conf.ts
 ```
@@ -198,7 +210,7 @@ new dependency, decided separately.
 | S4a quick capture on, shortcut recorded | driver input | driver input | real click, real keys | #123 with real focus behaviour; the system accepts the key |
 | S4b shortcut from the Finder opens the capture window, three times | — | — | yes | the system-wide key reaches the app; a really closed window comes back |
 | S4c the shortcut again and again with a tray icon | — | — | yes | #210: only the central window hides on close; a reopened capture window is shown and empty |
-| S4d shortcut after Cmd+H, text in the capture window | — | — | yes | #210 review: a hidden app comes back with the same window and its text |
+| S4d shortcut after Cmd+H, text in the capture window, main window in the tray | — | — | yes | #210 review: a hidden app comes back with the same window and its text; the main window stays hidden |
 | S5 note in a second window writes to the file | yes | — (see below) | yes (real typing) | #86, the second window's write path |
 
 S5 does not run on Windows, and not because of the app: the Windows smoke
@@ -221,7 +233,7 @@ Events. What still goes through the driver on macOS — opening the settings,
 the switch, the menu, reading the page — is page logic, not input behaviour.
 
 Not proven: that WebKit actually draws the red line (only on a screenshot),
-printing, keychain and folder picker (OS dialogs, §6 of the Release Gate
+the print panel itself, keychain and folder picker (OS dialogs, §6 of the Release Gate
 Checklist), macOS versions older than the runner's, and session restore after
 a restart.
 
@@ -235,6 +247,51 @@ legs. A red Linux or Windows smoke turns the release run red. macOS is on
 it with `macos_may_fail`, the job runs and its result goes into the release
 record, but it does not stop the release. It is not a required check for
 `main`.
+
+## Print / save as PDF (since 2026-12-19, issue #209)
+
+On macOS "Print / Save as PDF…" could give one page of the app window instead
+of the note. The page prints a CLONE of the read view in a body-level host
+(`src/services/printView.ts`, print styles in `src/App.css`), and AppKit
+renders the job a second time when the person clicks Save — from the page as
+it is THEN (WebKit's `WKPrintingView`). The native command used to answer
+when the panel opened, and the page removed the host 60 s later: whoever
+stayed longer in the panel printed the app.
+
+Since then the command answers when the operation has ended
+(`src-tauri/src/print_native.rs`, AppKit's `didRunSelector`), the page keeps
+the host exactly that long (no timer), a second print while one runs is the
+same print, and the print styles depend only on the host being there, not on
+a flag or on what the window shows.
+
+The smoke cannot drive the print panel. A build with the cargo feature
+`print-smoke` (only the macOS job of `native-smoke.yml` builds it;
+`src/printSmokeIsolation.test.ts` keeps it out of every other build, the
+release and the Labs configs) has the command
+`smoke_print_to_file(path, dwellMs)`: the next print skips the panel and saves
+to `path` — after `dwellMs`, which stands for the time a person spends in the
+panel. Everything else is the real export: the menu path
+(`plainva-print-active` → `printElement`), the host, its teardown, the
+operation and its end.
+
+- **P1** — a long note (120 sections) printed at once: the PDF has at least
+  three pages, the note's first and last line, and no text of the sidebar (a
+  note named `print-decoy-sidebar`).
+- **P2** — the same with 65 s in "the panel", past the old deadline. Before
+  the fix P2 printed one page of the app (run `50408168863`); since then both
+  print the 16 pages of the note.
+
+The PDF is read with PDFKit; `wdio-logs/print.json` records pages, first and
+last line, the page's view of the print and the native side's log
+(`smoke_print_log`). Windows and Linux are not covered. WebView2 cannot print
+a page's `window.print()` to a file without its dialog; that the call blocks
+the page's script until Chromium's preview is done, and that the preview
+draws from the live page rather than a copy, is read from Chromium's source
+(whether WebView2 takes that path is unproven). On the Linux runner the page's
+`window.print()` returns at once and WebKitGTK never raises its `print`
+signal (runs of 2026-12-19, before and after the fix), so a print-to-file
+hook there has nothing to catch; that a page's print is synchronous on a
+Linux desktop is read from WebKitGTK, not proven here.
 
 ## Updater signature test (since 2026-11-11)
 

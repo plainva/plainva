@@ -354,6 +354,20 @@ export function pickProbeSample<T extends { state: { remote_id: string | null } 
 const DEFAULT_DOWNLOAD_CONCURRENCY = 4;
 const DEFAULT_DOWNLOAD_BUFFER_BYTES = 32 * 1024 * 1024;
 
+/**
+ * The phone's download window (sync throughput, lever A1): as many downloads
+ * in flight as on the desktop, under a smaller byte budget. With two, the
+ * phone's first pull of a Drive vault ran at about half the desktop's rate
+ * while the network sat idle (measured with scripts/perf/sync-throughput.ts:
+ * 11.6 against 20.6 notes a second at 150 ms a request). The budget, not the
+ * number of requests, bounds the memory: a batch of large attachments still
+ * stops new downloads at 8 MiB buffered.
+ */
+export const PHONE_DOWNLOAD_WINDOW = {
+  downloadConcurrency: DEFAULT_DOWNLOAD_CONCURRENCY,
+  downloadBufferBytes: 8 * 1024 * 1024,
+} as const;
+
 export interface SyncWorkerOptions {
   downloadConcurrency?: number;
   downloadBufferBytes?: number;

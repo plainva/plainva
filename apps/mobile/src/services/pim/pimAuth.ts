@@ -3,6 +3,7 @@ import {
   refreshOneDriveAccessToken,
   GRAPH_CALENDAR_SCOPES,
   GOOGLE_CALENDAR_SCOPES,
+  SignInLookupError,
   type PimAuthProvider,
 } from "@plainva/core";
 import { webdavFetch } from "../../adapters/webdavHttp";
@@ -59,6 +60,21 @@ export function buildPimAuthProvider(
 
   /** Probed once: broker-backed accounts read through the broker. */
   let brokerProbe: Promise<((force: boolean) => Promise<string>) | undefined> | null = null;
+  /**
+   * A lookup that FAILED is no answer (finding 2026-12-18): it used to be
+   * caught as "no broker", fell through to the blanked per-service token and
+   * came out as `no_stored_sign_in` — the calendar parked the account and the
+   * person was told to sign in again, though the keychain or the account list
+   * had only not answered. Now it is thrown as a lookup failure, which nothing
+   * reads as a rejection, and it is not kept: the next call looks again.
+   */
+  const probeBroker = (): Promise<((force: boolean) => Promise<string>) | undefined> => {
+    const probe = brokerTokenProvider(vaultId, "calendar", accountId).catch((error: unknown) => {
+      if (brokerProbe === probe) brokerProbe = null;
+      throw new SignInLookupError(error);
+    });
+    return probe;
+  };
 
   return {
     async getAccessToken(force?: boolean): Promise<string> {
@@ -77,16 +93,21 @@ export function buildPimAuthProvider(
       const ownGoogleSignIn = (!!currentRefreshToken && (creds.kind === "google" || !!options.onRotation))
         || (creds.kind === "google" && !!creds.nativeGoogle && !!options.onRotation);
       if ((creds.kind === "microsoft" || creds.kind === "google") && !ownGoogleSignIn) {
-        if (!brokerProbe) brokerProbe = brokerTokenProvider(vaultId, "calendar", accountId).catch(() => undefined);
+        if (!brokerProbe) brokerProbe = probeBroker();
         // A NEGATIVE probe is not trusted while there is no per-service token to
         // fall back on: repairing the account writes a slot while this provider
         // is alive, and a cached "no broker" kept the account broken until the
         // app restarted — which is what "I signed in again and nothing changed"
         // looked like.
         if (!currentRefreshToken && !(await brokerProbe)) {
-          brokerProbe = brokerTokenProvider(vaultId, "calendar", accountId).catch(() => undefined);
+          brokerProbe = probeBroker();
         }
-        const viaBroker = await brokerProbe;
+        // A per-service sign-in of its own still serves when the lookup
+        // failed, as before; without one, the failed lookup is the answer.
+        const viaBroker = await (brokerProbe ?? (brokerProbe = probeBroker())).catch((error: unknown) => {
+          if (currentRefreshToken) return undefined;
+          throw error;
+        });
         if (viaBroker) return viaBroker(force ?? false);
       }
       if (creds.kind === "google" && creds.nativeGoogle) {

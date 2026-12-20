@@ -6,6 +6,7 @@ import type {
 } from "@plainva/core";
 import { classifySyncError, syncErrorMessage } from "@plainva/core";
 import { redactDiagnosticText } from "../services/diagnosticsLog";
+import { mayQuoteParseInput, withoutParseExcerpt } from "@plainva/core";
 import { capitalize } from "./capitalize";
 import { errorText } from "./errorText";
 import { isPartLoadFailure } from "./partLoad";
@@ -151,8 +152,32 @@ export function emptyDiagnostics(): SyncDiagnostics {
  * Lossless read migration for the old ambiguous record. An old "export" proves
  * that the local projection was checked, but not that `target.push` succeeded.
  */
-export function normalizeSyncDiagnostics(d: SyncDiagnostics | null | undefined): SyncDiagnostics {
-  if (!d) return emptyDiagnostics();
+const FAILURE_FIELDS = ["lastError", "lastSecretsError", "lastCommentsError"] as const;
+
+/**
+ * A record written before a parse failure's quoting was cut at the source may
+ * still hold a piece of a stored secret in a step's message (`JSON.parse`
+ * quotes its input). Every reader sees it cut; the next write, or the one a
+ * reader asks for (`syncDiagnosticsQuoteParseInput`), stores it so.
+ */
+function withoutQuotedParseInput(d: SyncDiagnostics): SyncDiagnostics {
+  if (!syncDiagnosticsQuoteParseInput(d)) return d;
+  const out: SyncDiagnostics = { ...d };
+  for (const field of FAILURE_FIELDS) {
+    const record = out[field];
+    if (record && typeof record.message === "string") out[field] = { ...record, message: withoutParseExcerpt(record.message) };
+  }
+  return out;
+}
+
+/** Whether a stored record still quotes what a parse failure saw: then it is to be written back cut. */
+export function syncDiagnosticsQuoteParseInput(d: SyncDiagnostics | null | undefined): boolean {
+  return !!d && FAILURE_FIELDS.some((field) => typeof d[field]?.message === "string" && mayQuoteParseInput(d[field]!.message));
+}
+
+export function normalizeSyncDiagnostics(stored: SyncDiagnostics | null | undefined): SyncDiagnostics {
+  if (!stored) return emptyDiagnostics();
+  const d = withoutQuotedParseInput(stored);
   if (!d.lastExport && !d.lastImport) return d;
   return {
     ...d,

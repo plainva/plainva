@@ -10,7 +10,8 @@ import {
   accountCheckDiagnostic,
   accountServices,
   checkAccountConnection,
-  hasStoredAccountGrant,
+  cardGrantHere,
+  grantPresentHere,
   logDiagnostic,
   checkRowActionKey,
   checkRowActions,
@@ -60,11 +61,11 @@ export const AccountCheckModal: React.FC<{
       const checked = await checkAccountConnection({
         services: accountServices(record),
         // A card signed out on this device says so for every service (plan "Verbinden", V0).
-        cardSignedIn: async () => (family ? hasStoredAccountGrant(await getAccountToken(vaultPath, record.id).catch(() => null)) : null),
+        cardSignedIn: async () => (family ? await cardGrantHere(() => getAccountToken(vaultPath, record.id)) : null),
         covered: async (service) => {
           if (!family) return null;
           if (service === "mail" && family === "google" && mailbox?.kind !== "gmail") return null;
-          return !!(await getAccountToken(vaultPath, record.id, service, family).catch(() => null));
+          return grantPresentHere(() => getAccountToken(vaultPath, record.id, service, family));
         },
         probe: async (service) => {
           if (service === "files") {
