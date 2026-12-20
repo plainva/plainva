@@ -1,6 +1,6 @@
 # Backups & Version History
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-12-18
 
 Plainva protects your work on two levels: **file versions** (automatic snapshots of every single file as you edit and delete) and **vault backups** (regular ZIP archives of the whole vault, stored outside the vault folder). Both run in the background without any setup and can be tuned in the settings under **Backup & version history**.
 
@@ -66,6 +66,7 @@ Settings → **Vault** → **Backup & version history**:
 - File versions are ordinary copies under `.plainva/backups/` — if push comes to shove you can open them without Plainva in any file manager.
 - Plainva's own sync never transfers `.plainva`. If you sync the vault folder with a third-party client (e.g. the Nextcloud app), the snapshots travel along — that costs some storage but does no harm.
 - Sync conflicts are additionally protected via `.CONFLICT` files (see the [FAQ](FAQ.md)); the version history complements that with the timeline of every file.
+- You can also back up a vault with Git yourself; what to keep in mind is under [Backing up a vault with Git](Git_Backup.md).
 
 On the phone, **ZIP backups** is the first group of the **Backup & version history** page, followed by the **Version history** with **Restore deleted files** at its end.
 

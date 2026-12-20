@@ -1,4 +1,4 @@
-import { connectionFailureCode, isRequestSendFailure } from "@plainva/core";
+import { connectionFailureCode, isRequestSendFailure, isSignInUnreadable } from "@plainva/core";
 import { classifyAuthError, isApiNotEnabled } from "./authErrors";
 import { serviceConnectionFailure, type ConnectionTranslate } from "./serviceConnection";
 import { unconfirmedEndpointInText } from "./endpointConfirmation";
@@ -47,6 +47,9 @@ export function pimAccountFailure(message: string, provider: string, t: Connecti
   // account, no sign-in to offer - the address waits for Confirm (review of F57, O-5).
   const unconfirmed = unconfirmedEndpointInText(message);
   if (unconfirmed) return { title: t("cloudAccounts.confirmAddress", { address: unconfirmed }), text: t("cloudAccounts.confirmAddressHint"), raw: message, signIn: false };
+  // The stored sign-in could not be read for a long time (finding
+  // 2026-12-18): the device's own store failed, nobody refused anything.
+  if (isSignInUnreadable(message)) return { title: t("connectRun.failedOnDevice"), text: t("settings.storedAccessFailed"), raw: message, signIn: false };
   // The desktop's HTTP stack words a request that never got an answer as "error
   // sending request for url (…)"; that is no connection too — unless a
   // certificate is the reason, which `connectionFailureCode` names.

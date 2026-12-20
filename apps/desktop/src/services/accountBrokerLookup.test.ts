@@ -94,6 +94,8 @@ describe("why the broker did not answer", () => {
 
   it("explains instead of failing when the registry cannot be read", async () => {
     const broken = { ...ports, records: async () => { throw new Error("store locked"); } };
-    await expect(describeBrokerLookup(broken, "mail", "box-a")).resolves.toMatch(/could not be read \(store locked\)/);
+    // Its words, without what a parse failure quoted (H-F3, F7 of the first review).
+    const said = await describeBrokerLookup(broken, "mail", "box-a");
+    expect(said).toMatch(/could not be read \(store locked\)/);
   });
 });

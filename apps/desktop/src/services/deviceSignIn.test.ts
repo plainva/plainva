@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setPlatformServices, keychainSlotName } from "@plainva/ui";
 import { setMailPassword } from "@plainva/ui/mail";
-import { deviceCredentialKey, deviceSignInState } from "./deviceSignIn";
+import { accountSignedInHere, deviceCredentialKey, deviceSignInState } from "./deviceSignIn";
+import type { CloudAccountRecord } from "@plainva/ui";
 
 /**
  * P2 — the desktop side of "is this account signed in on THIS device?".
@@ -13,6 +14,8 @@ import { deviceCredentialKey, deviceSignInState } from "./deviceSignIn";
  */
 
 const readSecret = vi.fn<(key: string) => Promise<unknown>>();
+// The desktop's own store reads the same mock (`accountSignedInHere` reads through it).
+vi.mock("./CredentialManager", () => ({ credentialManager: { readSecret: (key: string) => readSecret(key) } }));
 const writeSecret = vi.fn<(key: string, value: unknown) => Promise<void>>();
 const settingsSet = vi.fn<(key: string, value: unknown) => Promise<void>>();
 
@@ -63,8 +66,30 @@ describe("desktop device sign-in", () => {
     expect(deviceCredentialKey("pim", VAULT, "acc-1")).not.toBe(`pim_${VAULT}_acc-1`);
   });
 
-  it("treats an unreadable slot as 'sign in', never as an error", async () => {
+  it("never reads an unreadable slot as a missing sign-in, and never as an error (finding 2026-12-18)", async () => {
+    // A keychain that does not answer for a moment is no missing sign-in:
+    // the row then says what the last real attempt said (`accountRowState`).
     readSecret.mockRejectedValue(new Error("keychain locked"));
+    await expect(deviceSignInState("mail", VAULT, "acc-1")).resolves.toBe("active");
+  });
+
+  // Review F10: the comment said "an unreadable slot is not proof of
+  // absence" while the code answered "absent", and a WebDAV card turned to
+  // "sign in" for a keychain that did not answer.
+  it("a card whose own slot cannot be read is not 'not signed in here'", async () => {
+    const record = { id: "card-1", family: "webdav", label: "dav", services: { files: { provider: "webdav" } } } as unknown as CloudAccountRecord;
+    readSecret.mockRejectedValue(new Error("keychain locked"));
+    await expect(accountSignedInHere(VAULT, record)).resolves.toBe(true);
+  }, 15_000);
+
+  it("a card whose own slot is empty is still not signed in here", async () => {
+    const record = { id: "card-2", family: "webdav", label: "dav", services: { files: { provider: "webdav" } } } as unknown as CloudAccountRecord;
+    readSecret.mockResolvedValue(null);
+    await expect(accountSignedInHere("/home/marco/Vaults/other", record)).resolves.toBe(false);
+  });
+
+  it("still reads an empty slot as 'sign in'", async () => {
+    readSecret.mockResolvedValue(null);
     await expect(deviceSignInState("mail", VAULT, "acc-1")).resolves.toBe("signin");
   });
 

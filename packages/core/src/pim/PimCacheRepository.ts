@@ -1,3 +1,4 @@
+import { scrubKeptParseExcerpts, withoutParseExcerpt } from "../parseErrorText.js";
 import { BatchStatement, IDatabaseAdapter } from "../db/IDatabaseAdapter.js";
 import type { PimAttendee, PimAttendeeStatus, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList } from "./types.js";
 import { isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
@@ -19,6 +20,12 @@ import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
  * The statements of a replace are now built first and handed over together
  * (`writeAtomic`); a reader sees the old state or the new one.
  */
+
+
+/** An error as it is kept: never with the piece of input a parse failure quoted. */
+function keptError(error: string | null | undefined): string | null {
+  return typeof error === "string" ? withoutParseExcerpt(error) : null;
+}
 
 export interface PimAccountRow {
   id: string;
@@ -106,6 +113,23 @@ type PimAccountCacheTable =
 
 /** The `pim_state` scope that carries the account row's revision (F21). */
 const ACCOUNT_ROW_SCOPE = "account-row";
+/** The `pim_state` scope that carries when a refused sign-in is asked again (`PimSignInPlan`). */
+const SIGN_IN_PLAN_SCOPE = "signin-plan";
+
+/**
+ * When an account whose sign-in the provider refused is asked again on its
+ * own (review of `anmelde-urteil`, H1). Stored, so a restart does not ask it
+ * again: a server that locks an account or an address after a few wrong
+ * passwords must not be knocked on by every start of the app.
+ */
+export interface PimSignInPlan {
+  /** Refusals in a row, the first one included. */
+  refusals: number;
+  /** Not asked on its own before this time. */
+  next: number;
+  /** The sign-in revision the refusals were about; a new sign-in starts over. */
+  revision: string | null;
+}
 let accountRevisions = 0;
 
 const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
@@ -209,6 +233,85 @@ export const ACCOUNTS_AFTER_REBUILD_KEY = "pim_accounts_after_rebuild";
 
 export class PimCacheRepository {
   constructor(private db: IDatabaseAdapter) {}
+
+  /**
+   * Whether stored failures are held back until their account has been asked
+   * (finding 2026-12-18). In memory on purpose — it
+   * says what THIS run has asked, and the worker that asks is the one that
+   * shares this instance with the views.
+   *
+   * After the app started or came back to the front, the views read the
+   * failure the last run stored and drew it ("sign in again") before the
+   * cycle they had just asked for came back with the answer that all was well.
+   * The worker holds them back at `start()` and `recheck()`, and lets each go
+   * once that account has been asked.
+   */
+  private holding = false;
+  /** Accounts asked since the last `holdBackFailures()`. */
+  private askedSinceHold = new Set<string>();
+
+  /** Until when the hold lasts at most (`holdBackFailures`), and the clock it is read against. */
+  private holdUntil = Infinity;
+  private holdClock: () => number = () => Date.now();
+
+  /**
+   * Holds back the stored failures of every account until it has been asked
+   * — or until `until`, whichever comes first (review F8): an attempt that
+   * hangs must not hide what was stored for longer than that.
+   */
+  holdBackFailures(opts: { until?: number; now?: () => number } = {}): void {
+    this.holding = true;
+    this.askedSinceHold.clear();
+    this.holdUntil = opts.until ?? Infinity;
+    if (opts.now) this.holdClock = opts.now;
+  }
+
+  /** The account was asked: its stored state is current. True when it had been held back. */
+  confirmFailures(accountId: string): boolean {
+    if (!this.holding || this.askedSinceHold.has(accountId)) return false;
+    this.askedSinceHold.add(accountId);
+    return true;
+  }
+
+  /** Whether this account's stored failures are from before its first attempt in this run. */
+  isFailureHeldBack(accountId: string): boolean {
+    return this.holding && !this.askedSinceHold.has(accountId) && this.holdClock() < this.holdUntil;
+  }
+
+  /** When a refused sign-in is asked again on its own; null when no plan is stored. */
+  async signInPlan(accountId: string): Promise<PimSignInPlan | null> {
+    const raw = (await this.getScopeState(accountId, SIGN_IN_PLAN_SCOPE))?.cursor;
+    if (!raw) return null;
+    try {
+      const plan = JSON.parse(raw) as Partial<PimSignInPlan>;
+      if (!Number.isFinite(plan.refusals) || !Number.isFinite(plan.next)) return null;
+      return { refusals: plan.refusals!, next: plan.next!, revision: typeof plan.revision === "string" ? plan.revision : null };
+    } catch {
+      return null;
+    }
+  }
+
+  async setSignInPlan(accountId: string, plan: PimSignInPlan | null): Promise<void> {
+    if (!plan) {
+      await this.db.execute(`DELETE FROM pim_state WHERE account_id = ? AND scope = ?`, [accountId, SIGN_IN_PLAN_SCOPE]);
+      return;
+    }
+    await this.db.execute(
+      `INSERT OR REPLACE INTO pim_state (account_id, scope, cursor, last_sync_ts, last_error, last_error_kind, auth_revision) VALUES (?, ?, ?, ?, NULL, NULL, NULL)`,
+      [accountId, SIGN_IN_PLAN_SCOPE, JSON.stringify(plan), Date.now()]
+    );
+  }
+
+  /**
+   * `getScopeState` as a view may show it: the failure of an account that has
+   * not been asked yet in this run reads as none. The worker itself reads
+   * `getScopeState`, which is never held back.
+   */
+  async shownScopeState(accountId: string, scope: string): ReturnType<PimCacheRepository["getScopeState"]> {
+    const state = await this.getScopeState(accountId, scope);
+    if (!state || !this.isFailureHeldBack(accountId)) return state;
+    return { ...state, lastError: null, lastErrorKind: null };
+  }
 
   /**
    * Runs the statements of one replace as a unit: the adapter's native batch
@@ -519,7 +622,16 @@ export class PimCacheRepository {
    * [windowStartTs, windowEndTs) with the fresh pull — one delete + chunked
    * inserts, applied as ONE step (see the class comment): a failed insert
    * leaves the previous window in place. Rows outside the window (older
-   * cache) stay untouched. */
+   * cache) stay, with one exception: a series master before the window that
+   * no row of the calendar points at any more.
+   *
+   * A master starts at the series' first occurrence, so it often lies before
+   * the window and the window's delete never reached it: once its series had
+   * no occurrence left in the window (moved, shortened, deleted), the row
+   * stayed for good, read by nobody (`listEvents` shows no masters, and a
+   * write to a series starts from one of its occurrences). A master an
+   * occurrence still points at, inside the window or in the older cache,
+   * stays: it carries the series' rule and what a write needs. */
   async replaceEventWindow(
     accountId: string,
     calId: string,
@@ -533,6 +645,15 @@ export class PimCacheRepository {
         params: [accountId, calId, windowStartTs, windowEndTs],
       },
       ...this.eventInsertStatements(accountId, calId, events),
+      {
+        // After the inserts, so the fresh occurrences count; one pass over the
+        // calendar's rows for the referenced masters (the subquery runs once).
+        sql:
+          `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND recurrence IS NOT NULL AND series_master IS NULL ` +
+          `AND start_ts < ? ` +
+          `AND uid NOT IN (SELECT series_master FROM pim_events WHERE account_id = ? AND cal_id = ? AND series_master IS NOT NULL)`,
+        params: [accountId, calId, windowStartTs, accountId, calId],
+      },
     ]);
   }
 
@@ -867,7 +988,7 @@ export class PimCacheRepository {
       opts.cursor === undefined ? (await this.getScopeState(accountId, scope))?.cursor ?? null : opts.cursor;
     await this.db.execute(
       `INSERT OR REPLACE INTO pim_state (account_id, scope, cursor, last_sync_ts, last_error, last_error_kind, auth_revision) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [accountId, scope, cursor, opts.lastSyncTs ?? Date.now(), opts.lastError ?? null, opts.lastErrorKind ?? null, opts.authRevision ?? null]
+      [accountId, scope, cursor, opts.lastSyncTs ?? Date.now(), keptError(opts.lastError), opts.lastErrorKind ?? null, opts.authRevision ?? null]
     );
   }
 
@@ -892,8 +1013,18 @@ export class PimCacheRepository {
       `INSERT INTO pim_state (account_id, scope, cursor, last_sync_ts, last_error, last_error_kind, auth_revision) VALUES (?, ?, ?, NULL, ?, ?, ?)
        ON CONFLICT(account_id, scope) DO UPDATE SET last_error = excluded.last_error, last_error_kind = excluded.last_error_kind,
          auth_revision = excluded.auth_revision${keepCursor ? "" : ", cursor = excluded.cursor"}`,
-      [accountId, scope, opts.cursor ?? null, opts.lastError, opts.lastErrorKind ?? null, opts.authRevision ?? null]
+      [accountId, scope, opts.cursor ?? null, keptError(opts.lastError), opts.lastErrorKind ?? null, opts.authRevision ?? null]
     );
+  }
+
+  /**
+   * Cuts what a parse failure quoted out of the errors already kept (a stored
+   * secret's start, written by a version that passed the parser's words on).
+   * Once per start; a row written meanwhile is left to its writer, which
+   * keeps its error cut anyway (`keptError`).
+   */
+  async scrubStoredErrors(): Promise<number> {
+    return scrubKeptParseExcerpts(this.db, ["pim_state"]);
   }
 
   /**
@@ -909,7 +1040,7 @@ export class PimCacheRepository {
    * calendars failed, and those are reported per calendar instead.
    */
   async listSyncProblems(): Promise<PimSyncProblem[]> {
-    const rows = await this.db.query<{
+    let rows = await this.db.query<{
       account_id: string;
       scope: string;
       last_sync_ts: number | null;
@@ -924,6 +1055,8 @@ export class PimCacheRepository {
          AND (s.scope = 'account' OR s.scope = 'tasklists' OR s.scope LIKE 'events:%' OR s.scope LIKE 'tasks:%' OR s.scope LIKE 'tasknotes:%')
        ORDER BY a.label, s.scope`
     );
+    // An account not asked yet in this run has nothing current to report.
+    rows = rows.filter((r) => !this.isFailureHeldBack(r.account_id));
     if (rows.length === 0) return [];
     const failedAccounts = new Set(rows.filter((r) => r.scope === "account" && r.last_error_kind !== null).map((r) => r.account_id));
     const calendars = rows.some((r) => r.scope.startsWith("events:")) ? await this.listCalendars() : [];

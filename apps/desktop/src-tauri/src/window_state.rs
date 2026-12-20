@@ -155,7 +155,7 @@ pub fn restore<R: Runtime>(app: &AppHandle<R>) {
 /// Shows the main window, which every window config creates hidden. Called
 /// from `setup` after `restore`, so it appears once, where it belongs.
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(win) = app.get_webview_window(MAIN_LABEL) {
+    if let Some(win) = crate::window_retire::live_window(app, MAIN_LABEL) {
         let _ = win.show();
     }
 }

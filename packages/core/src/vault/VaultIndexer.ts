@@ -1245,6 +1245,19 @@ export class VaultIndexer {
    * file as it lies there (`isMarkerTakenWithoutMark`, asked by the callers,
    * which hold the text). The file is the one on record. The marker itself is
    * left to whoever writes or opens the file next.
+   *
+   * A new local file is announced for an upload (`announce`) unless the row
+   * proves the remote holds it already (sync throughput, lever A5): a file
+   * the sync just pulled and no pass has read yet. The proof is the one the
+   * engine skips an upload by ("already in sync with the server"): the file's
+   * hash IS the base the sync recorded and the row names the remote's
+   * version. Both hashes are of the file's bytes (`LocalText.sha256`, the
+   * engine hashes what it would send). Announced all the same, as before: a
+   * row with an upload under way (`pending_push_sha`), one left to be looked
+   * at again (`recheck`), and a path the queue holds an operation for (a
+   * deletion waiting while a note of the same name and text was made anew:
+   * without its write the deletion would go up). The index row says `synced`
+   * then, as the engine's skip would have left it.
    */
   private judgeSyncState(
     path: string,
@@ -1253,14 +1266,19 @@ export class VaultIndexer {
     knownToIndex: boolean,
     pass: IndexPass,
     markerNamesThisFile = false,
-  ): { isNewLocalFile: boolean; keepsSyncedBase: boolean; externallyModified: boolean } {
+    queued = true,
+  ): { isNewLocalFile: boolean; announce: boolean; keepsSyncedBase: boolean; externallyModified: boolean } {
     const orphaned = !!oldSyncState && !knownToIndex;
     const differs = !!oldSyncState?.local_sha256 && oldSyncState.local_sha256 !== sha256;
     const externallyModified = differs && !orphaned && !markerNamesThisFile && !this.options?.isOwnWrite?.(path, sha256);
     if (externallyModified) {
       pass.externalMods.push({ path, oldHash: oldSyncState!.local_sha256!, newHash: sha256 });
     }
-    return { isNewLocalFile: !oldSyncState || orphaned, keepsSyncedBase: orphaned && !!oldSyncState?.base_sha256, externallyModified };
+    const isNewLocalFile = !oldSyncState || orphaned;
+    const onTheRemote = !!oldSyncState && !queued
+      && oldSyncState.base_sha256 === sha256
+      && !!oldSyncState.remote_etag && !oldSyncState.pending_push_sha && !oldSyncState.recheck;
+    return { isNewLocalFile, announce: isNewLocalFile && !onTheRemote, keepsSyncedBase: orphaned && !!oldSyncState?.base_sha256, externallyModified };
   }
 
   /**
@@ -1403,7 +1421,7 @@ export class VaultIndexer {
       : await this.syncRepo.getSyncState(fileInfo.path, tx);
     const knownToIndex = existingFileState !== null;
     const markerNamesThisFile = read.exact && await isMarkerTakenWithoutMark({ text: read.text, sha256 }, oldSyncState);
-    const { isNewLocalFile, keepsSyncedBase, externallyModified } = this.judgeSyncState(fileInfo.path, sha256, oldSyncState, knownToIndex, pass, markerNamesThisFile);
+    const { isNewLocalFile, announce, keepsSyncedBase, externallyModified } = this.judgeSyncState(fileInfo.path, sha256, oldSyncState, knownToIndex, pass, markerNamesThisFile, hasPendingQueueOp);
     const rowSyncState = this.rowSyncState(indexedSyncState, externallyModified);
     // A row is written for the path: a pass that read the index earlier leaves it alone (stillMine).
     this.touch(fileInfo.path);
@@ -1628,7 +1646,8 @@ export class VaultIndexer {
 
     // A brand-new local file is indexed (and visible) but was never enqueued for sync.
     // Buffer it; the host is notified after the transaction commits (see flush below).
-    if (isNewLocalFile) {
+    // Not one the remote holds already (lever A5, judgeSyncState).
+    if (announce) {
       pass.newLocalFiles.push(fileInfo.path);
     }
   }
@@ -1696,7 +1715,7 @@ export class VaultIndexer {
       : await this.syncRepo.getSyncState(fileInfo.path, tx);
     const knownToIndex = existingFileState !== null;
     const markerNamesThisFile = textContent !== null && await isMarkerTakenWithoutMark({ text: textContent, sha256 }, oldSyncState);
-    const { isNewLocalFile, keepsSyncedBase, externallyModified } = this.judgeSyncState(fileInfo.path, sha256, oldSyncState, knownToIndex, pass, markerNamesThisFile);
+    const { isNewLocalFile, announce, keepsSyncedBase, externallyModified } = this.judgeSyncState(fileInfo.path, sha256, oldSyncState, knownToIndex, pass, markerNamesThisFile, hasPendingQueueOp);
     const rowSyncState = this.rowSyncState(indexedSyncState, externallyModified);
     this.touch(fileInfo.path);
     // The id the row is written under (rowIdFor), asked after the lookups above.
@@ -1728,7 +1747,8 @@ export class VaultIndexer {
         // sync knows keeps the base the sync recorded (see judgeSyncState).
         await this.syncRepo.updateLocalHash(fileInfo.path, sha256, writer);
       }
-      pass.newLocalFiles.push(fileInfo.path);
+      // Not one the remote holds already (lever A5, judgeSyncState).
+      if (announce) pass.newLocalFiles.push(fileInfo.path);
     }
 
     // Text by its name and not by its bytes: no base_text either — not even

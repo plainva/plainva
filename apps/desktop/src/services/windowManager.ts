@@ -10,6 +10,7 @@ import { vaultNestingConflict, vaultNestingMessage } from "./vaultNesting";
 import { detectMac } from "../components/WindowControls";
 import { loadPart } from "@plainva/ui/partLoad";
 import { bringWindowForward } from "./windowForward";
+import { retireWindow, windowClosedByPage } from "./windowRetire";
 
 /**
  * Opening, focusing and remembering auxiliary windows (multi-window P0).
@@ -400,7 +401,7 @@ export async function openAuxWindow(params: {
 
   // A window can also be closed by the OS (Alt+F4, the system menu), so the
   // registry follows the window rather than the code path that closed it.
-  void win.onCloseRequested(async (event) => {
+  const handled = win.onCloseRequested(async (event) => {
     // A window that holds unsaved work is asked first (finding 2026-10-09). It
     // stays open and puts the question to the person itself; it closes once
     // they said so. The question must not be asked where nobody sees it: the
@@ -428,7 +429,18 @@ export async function openAuxWindow(params: {
     // keep indexing, watching and syncing for a window that is gone.
     releaseHolder(label);
     params.onClosed?.();
+    // On macOS the window is hidden first and destroyed a moment later, not
+    // destroyed here at once (src/services/windowRetire.ts). Its label is used
+    // once per process (`nextLabel`), so no opener can meet it while it waits.
+    if (detectMac()) {
+      event.preventDefault();
+      await retireWindow(label).catch(() => win.destroy().catch(() => {}));
+    }
   });
+  // Once the handler is in place, the backend leaves this window's close to it
+  // (macOS; src-tauri/src/window_retire.rs). Before, and after a reload of
+  // this page, the backend retires the window itself.
+  void handled.then(() => (detectMac() ? windowClosedByPage(label) : undefined)).catch(() => {});
 
   return record;
 }

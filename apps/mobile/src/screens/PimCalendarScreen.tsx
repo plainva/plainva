@@ -237,7 +237,7 @@ export function PimCalendarScreen({
       const cache = getPimCache();
       const rows = await Promise.all(
         a.map(async (r) => {
-          const scope = cache ? await cache.getScopeState(r.id, "account").catch(() => null) : null;
+          const scope = cache ? await cache.shownScopeState(r.id, "account").catch(() => null) : null;
           const reason = scope?.lastError ?? undefined;
           return { ...r, reason, state: accountRowState(states.get(r.id) ?? "active", reason) };
         })

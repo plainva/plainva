@@ -3,6 +3,7 @@ import { PasswordChangeError, type PasswordChangeTarget } from "./accountPasswor
 import type { CloudServiceId } from "./cloudAccounts";
 import type { ProtectedSecretStore } from "./passwordChangeJournal";
 import { withoutSignOutMark } from "./accountSignOut";
+import { parseStoredSecret } from "../platform/credentials";
 
 /** A snapshot includes only the secret and the fields that bind it to its
  * endpoint. Cosmetic account metadata remains owned by its normal editor. */
@@ -27,7 +28,7 @@ export function createPasswordCredentialTarget<T, B>(opts: {
     return { credential, binding: await opts.readBinding() };
   };
   type Source = Awaited<ReturnType<typeof source>>;
-  const parse = (value: string) => JSON.parse(value) as Source;
+  const parse = (value: string) => parseStoredSecret<Source>(value);
   return {
     service: opts.service,
     read: async () => JSON.stringify(await source()),
@@ -49,7 +50,7 @@ export function createPasswordCredentialTarget<T, B>(opts: {
     const replacement = parse(next);
     if (!sameStoredValue(current.binding, replacement.binding)) throw new PasswordChangeError("changed", opts.service);
     const raw = await opts.store.read(opts.key);
-    if (raw === null || !sameStoredValue(JSON.parse(raw), current.credential)
+    if (raw === null || !sameStoredValue(parseStoredSecret(raw), current.credential)
       || !sameStoredValue(await opts.readBinding(), current.binding)) throw new PasswordChangeError("changed", opts.service);
     if (!await opts.store.compareAndSet(opts.key, raw, JSON.stringify(replacement.credential))) throw new PasswordChangeError("changed", opts.service);
   }

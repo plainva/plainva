@@ -1,0 +1,47 @@
+{
+  "$comment": "Raw heads, the lines the desktop's Rust filter hands on for them (shown_head_lines in mail_imap.rs, test hands_on_the_head_lines_of_every_shared_case), and where a reply must go. replyTo.test.ts in both shells reads the lines with the desktop's reader and the raw head with the phone's, and both must agree.",
+  "cases": [
+    {
+      "id": "blank-before-colon",
+      "raw": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nReply-To : list@lists.example\r\nX-Reply-To: no@example.org\r\nReply-Tox: no@example.org\r\nSubject\t: s\r\n\r\nReply-To: in the body\r\n",
+      "lines": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nReply-To : list@lists.example\r\nSubject\t: s\r\n",
+      "reply": "list@lists.example",
+      "replyTo": true
+    },
+    {
+      "id": "tab-before-colon",
+      "raw": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nReply-To\t: list@lists.example\r\nX-Reply-To: no@example.org\r\nReply-Tox: no@example.org\r\nSubject\t: s\r\n\r\nReply-To: in the body\r\n",
+      "lines": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nReply-To\t: list@lists.example\r\nSubject\t: s\r\n",
+      "reply": "list@lists.example",
+      "replyTo": true
+    },
+    {
+      "id": "twice-second-blank",
+      "raw": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nReply-To: first@x.example\r\nReply-To : second@y.example\r\nX-Reply-To: no@example.org\r\nReply-Tox: no@example.org\r\nSubject\t: s\r\n\r\nReply-To: in the body\r\n",
+      "lines": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nReply-To: first@x.example\r\nReply-To : second@y.example\r\nSubject\t: s\r\n",
+      "reply": "ada@example.org",
+      "replyTo": false
+    },
+    {
+      "id": "twice-first-blank",
+      "raw": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nReply-To : second@y.example\r\nReply-To: first@x.example\r\nX-Reply-To: no@example.org\r\nReply-Tox: no@example.org\r\nSubject\t: s\r\n\r\nReply-To: in the body\r\n",
+      "lines": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nReply-To : second@y.example\r\nReply-To: first@x.example\r\nSubject\t: s\r\n",
+      "reply": "ada@example.org",
+      "replyTo": false
+    },
+    {
+      "id": "twice-tab-and-blank",
+      "raw": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nReply-To\t: first@x.example\r\nReply-To : second@y.example\r\nX-Reply-To: no@example.org\r\nReply-Tox: no@example.org\r\nSubject\t: s\r\n\r\nReply-To: in the body\r\n",
+      "lines": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nReply-To\t: first@x.example\r\nReply-To : second@y.example\r\nSubject\t: s\r\n",
+      "reply": "ada@example.org",
+      "replyTo": false
+    },
+    {
+      "id": "from-blank-before-colon-with-reply-to",
+      "raw": "From : Ada <ada@example.org>\r\nTo: me@example.org\r\nReply-To : list@lists.example\r\nX-Reply-To: no@example.org\r\nReply-Tox: no@example.org\r\nSubject\t: s\r\n\r\nReply-To: in the body\r\n",
+      "lines": "From : Ada <ada@example.org>\r\nTo: me@example.org\r\nReply-To : list@lists.example\r\nSubject\t: s\r\n",
+      "reply": "list@lists.example",
+      "replyTo": true
+    }
+  ]
+}

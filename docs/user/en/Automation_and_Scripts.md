@@ -1,6 +1,6 @@
 # Automation & Scripts
 
-Last reviewed: 2026-10-22
+Last reviewed: 2026-12-19
 
 Plainva has no plugin system that runs third-party code. Instead the vault itself is the extension interface: your notes are plain Markdown, databases are plain YAML (`.base`), and the [OKF conventions](OKF.md) give every file a predictable structure. Anything that can read and write files — a shell script, a Python program, a CLI tool, a scheduled job or an AI agent — can extend, generate or reorganize your vault without a single Plainva-specific API.
 
@@ -33,7 +33,7 @@ Follow these rules and Plainva (and Obsidian) will accept your changes cleanly. 
 1. **Write UTF-8.** Give a new file LF line endings and no BOM — that is what Plainva writes. A file that already has CRLF line endings or a BOM may keep them: Plainva reads both and leaves them as they are, also when the note is edited or synced. The exception is a carriage return on its own as a line ending — what old Mac files have: Plainva reads such a file, but saves it with LF the first time it changes it. What it cannot read is another encoding — UTF-16 or Windows-1252, which some Windows tools write by default. Plainva does not open such a file: it shows **This file is not text** and offers it to the system's program (**Open in default app**; on the phone **Share**), and nothing in Plainva writes a text over it — no save, no property, no link a rename rewrites. The **Version history** keeps it byte for byte, and restoring or duplicating it copies its bytes. To edit it in Plainva, save it as UTF-8 in the other program. If another program saves a file in another encoding while you have unsaved changes in it, Plainva keeps your changes beside it as a `.CONFLICT` file; the comparison then offers **Replace current file with conflict copy**, **Keep both files** and **Delete conflict copy**. A sync carries it over intact all the same — byte for byte, like an image: it is not merged, and if two devices changed it at the same time, your version is kept as a `.CONFLICT` file.
 2. **Write atomically.** Write to a temporary file in the same folder, then rename it over the target. A half-written note (for example after a crash) is worse than no change. Plainva itself writes every note this way.
 3. **Preserve OKF frontmatter and unknown keys.** Keep `type` and `okf_version` when you rewrite a note, and never drop frontmatter keys you do not recognize — round-trip them unchanged. Do not "tidy" keys you do not understand.
-4. **Never touch `.plainva/`.** That folder holds Plainva's device-local index, backups, graph pins and sync state. It is not part of your content and must never be written, synced or committed to Git by your scripts.
+4. **Never touch `.plainva/`.** That folder holds Plainva's device-local index, backups, graph pins and sync state. It is not part of your content, and your scripts must never write or sync it. It does not belong in Git either; the one exception, comments without a workspace, is described in [Backing up a vault with Git](Git_Backup.md).
 5. **Respect the `.base` rules.** A `.base` uses only Obsidian's four top-level keys (`filters`, `formulas`, `properties`, `views`); every view needs a `name`; filters are single-rooted. All Plainva-specific data goes under nested `plainva:` sub-keys. The [File Format Reference](File_Format_Reference.md#databases-base) has the full contract, including a two-sided relations example.
 6. **Don't fight the editor.** If a note is open *and* has unsaved edits in Plainva, prefer not to rewrite it from a script at the same moment. Plainva has a conflict resolver as a safety net, but the cleanest path is to let the app save first (or edit notes that are not currently open).
 
@@ -63,7 +63,7 @@ Because the contract is a document, not a live API, the same instructions work w
 
 **Reading without touching the files.** An AI app on this computer — Claude Code, Claude Desktop, an editor — can also read the vault through Plainva instead of the folder: it sees only the folders you allowed, the privacy rules apply, and it changes nothing by itself — at most it proposes changes, where you allow that. See [Connecting AI apps](Connect_AI_Apps.md).
 
-**What a direct write skips.** Plainva notices changes from outside and syncs them, but it makes no backup of the text an agent replaces: the version history only holds what Plainva itself wrote. For larger edits, keep the vault under version control (Git).
+**What a direct write skips.** Plainva notices changes from outside and syncs them, but it makes no backup of the text an agent replaces: the version history only holds what Plainva itself wrote. For larger edits, keep the vault under version control ([Git](Git_Backup.md)).
 
 ## Safety recap
 
