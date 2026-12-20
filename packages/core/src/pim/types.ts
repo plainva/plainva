@@ -450,6 +450,13 @@ export interface IPimTarget {
    * password target has one (see `confirmedAccess.ts`).
    */
   confirmedAccess?(): ConfirmedAccess | undefined;
+  /**
+   * The account's last attempt was a sign-in the provider refused (review of
+   * `anmelde-urteil`, H1): a refusal now is taken as the answer at once, never
+   * asked a second time after a moment. Each attempt on a refused password
+   * costs ONE request; a server may lock the account after a few.
+   */
+  signInRefusedBefore?(): void;
   /** All event instances of the calendar overlapping [rangeStart, rangeEnd)
    * (UTC ms). Recurring series arrive EXPANDED (server-side for Google/Graph,
    * ical.js for CalDAV) plus one master row carrying `recurrence`. */

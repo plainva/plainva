@@ -1,6 +1,7 @@
 import { FatalSyncProtocolError } from "../settingsSync/errors.js";
 import { connectionFailureCode } from "./connectionFailure.js";
 import { parseRetryAfterMs } from "./httpRetry.js";
+import { judgeSignIn, signInVerdict } from "./signInVerdict.js";
 
 /**
  * Is a failure worth waiting out, or is it an answer? (mobile round 3.)
@@ -104,10 +105,6 @@ export function isLocalStoreBusy(error: unknown): boolean {
   return /database (?:table )?is locked|sqlite_busy|sqlite_locked|database is busy/.test(text);
 }
 
-/** The provider's own words for "this sign-in no longer works". */
-const SIGN_IN_WORDS =
-  /invalid[_ -]?grant|invalid[_ -]client|unauthori[sz]ed|unauthenticated|invalid credentials|insufficient ?permissions?|no_stored_sign_in|aadsts(?:50173|700082|900144)|account is not connected|does not grant its required permissions/;
-
 /**
  * Is the SIGN-IN what failed? (decision E7, plan Befunde 2026-10-06.)
  *
@@ -117,35 +114,16 @@ const SIGN_IN_WORDS =
  * one calendar, a 404 and every sentence it does not recognise, and parking on
  * those is how a whole account went quiet over one unreadable calendar.
  *
- * A 401 counts wherever it comes from; the number is only read outside of
- * URLs, so `maxResults=401` in an unanswered request does not pass for one.
+ * Since 2026-12-18 the answer is the shared verdict (`judgeSignIn`): only a
+ * sign-in the service rejected, or one proven absent. A lookup that failed, a
+ * busy server and an app registration that is wrong are not this.
  */
 export function isSignInFailure(error: unknown): boolean {
-  if (isRequestSendFailure(error) || isLocalStoreBusy(error)) return false;
-  if ((error as { status?: unknown } | null)?.status === 401) return true;
-  const text = syncErrorMessage(error).toLowerCase();
-  if (SIGN_IN_WORDS.test(text) || tokenGone(text)) return true;
-  return /\b401\b/.test(withoutUrls(text));
+  return signInVerdict(error) === "rejected";
 }
 
 function tokenGone(text: string): boolean {
   return text.split(/[\r\n\u2028\u2029]/).some(line => { const token = line.indexOf("token"); return token >= 0 && /revoked|expired/.test(line.slice(token + 5)); });
-}
-
-/** Drops every `scheme://…` run up to the next whitespace or bracket. Linear. */
-function withoutUrls(text: string): string {
-  let out = "";
-  let from = 0;
-  for (;;) {
-    const at = text.indexOf("://", from);
-    if (at < 0) return out + text.slice(from);
-    let start = at;
-    while (start > from && /[a-z0-9+.-]/.test(text[start - 1]!)) start--;
-    let end = at + 3;
-    while (end < text.length && !/[\s()<>"']/.test(text[end]!)) end++;
-    out += text.slice(from, start);
-    from = end;
-  }
 }
 
 /**
@@ -172,6 +150,11 @@ export function classifySyncError(error: unknown): SyncErrorKind {
 
   const name = error instanceof Error ? error.name : "";
   const text = syncErrorMessage(error).toLowerCase();
+
+  // A sign-in that could not be LOOKED UP, a mail server that will not decide
+  // the sign-in now, a renewal another one superseded: no answer of anyone's,
+  // and the next attempt may get one (finding 2026-12-18).
+  if (["lookup", "mail_auth_unavailable", "renewal_superseded"].includes(judgeSignIn(error).reason)) return "transient";
 
   // Authentication is fatal even when it arrives wrapped in a 5xx-looking
   // sentence: `invalid_grant` means the refresh token is gone for good.

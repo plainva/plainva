@@ -157,19 +157,29 @@ describe("PimWorker: one request, one cycle", () => {
 
   it("an early trigger AFTER the cycle skipped a parked account is queued, not swallowed", async () => {
     await cache.upsertAccount({ id: "a2", provider: "caldav", label: "Zweit", config: {}, enabled: true });
-    await cache.setScopeState("a2", "account", { lastError: "invalid_grant", lastErrorKind: "fatal", authRevision: null });
     const t = gatedTarget();
     const asked: string[] = [];
     const worker = new PimWorker({
       cache,
       buildTarget: async (account) => {
         asked.push(account.id);
+        if (account.id === "a2") throw new Error("invalid_grant");
         return t.target;
       },
       now: () => clock,
-      intervalMs: 3_600_000,
+      // Short enough that a2's first pause is longer than "the next tick".
+      intervalMs: 600_000,
       onCycle: (info) => cycles.push(info),
     });
+    // Park a2 in THIS run: a fresh run asks every account once, so a failure
+    // only written down by an earlier run would not be skipped.
+    t.release();
+    await worker.triggerImmediate();
+    t.rearm();
+    asked.length = 0;
+    cycles.length = 0;
+    clock += 60_000; // inside a2's first pause (five minutes)
+    t.listCalendars.mockClear();
     worker.start();
     // The cycle is in flight for a1 only — a2 was skipped as parked.
     await vi.waitFor(() => expect(t.listCalendars).toHaveBeenCalledTimes(1));
