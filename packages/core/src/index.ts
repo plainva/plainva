@@ -173,3 +173,4 @@ export { htmlToVisibleDocument, htmlToVisibleText, JUDGED_BY_THE_WALK, MARKUP_NO
 export { keptMailStyle, MAIL_STYLE, mailStyleDeclarations, ownsLineHeight, readMailStyle, tinyLineHeight, type MailDeclaration, type MailStyle, type MailStyleKind } from "./pim/mailStyle.js";
 export { MailShaper, LEFT_MAX, REACH_MAX, type ShapeAccess, type ShapeState } from "./pim/mailShape.js";
 export { readColour, type Rgba } from "./pim/mailColour.js";
+export * from "./parseErrorText.js";

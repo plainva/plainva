@@ -108,6 +108,7 @@ export async function describeBrokerLookup(
     }
     return `a shared sign-in is stored (${withToken}/${candidates.length}) but could not be used for this service — reconnect the account with "one login for all services".`;
   } catch (err) {
-    return `the cloud account list could not be read (${err instanceof Error ? err.message : String(err)}).`;
+    // Its kind only: the words of a failure to read a sign-in may quote it (H-F3).
+    return `the cloud account list could not be read (${err instanceof Error ? err.name : typeof err}).`;
   }
 }

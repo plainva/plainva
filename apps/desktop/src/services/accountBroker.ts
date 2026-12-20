@@ -39,6 +39,7 @@ import {
   refreshOneDriveAccessToken,
 } from "@plainva/core";
 import { forgetGraphMailRuntime } from "@plainva/ui/mail";
+import { parseStoredSecret } from "@plainva/ui";
 import { credentialManager } from "./CredentialManager";
 import { fetch as httpFetch } from "@tauri-apps/plugin-http";
 import { microsoftAuthFetch } from "./authFetch";
@@ -115,7 +116,8 @@ async function readAccountCredentialsUnlocked(vaultPath: string, accountId: stri
   for (const key of [slot.account(vaultPath, accountId), legacySlot.account(vaultPath, accountId)]) {
     const raw = await accountCredentialStore.read(key);
     if (raw !== null) {
-      const value: unknown = JSON.parse(raw);
+      // A damaged entry throws a fixed error, never the parser's message: that quotes the secret (H-F3).
+      const value: unknown = parseStoredSecret(raw);
       if (value === null) throw new Error("The stored account sign-in is invalid");
       return value;
     }

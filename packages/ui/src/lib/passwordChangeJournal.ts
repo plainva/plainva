@@ -1,5 +1,6 @@
 import { sameStoredValue } from "@plainva/core";
 import { PasswordChangeError, type PasswordChangePorts } from "./accountPasswordChange";
+import { parseStoredSecret } from "../platform/credentials";
 
 /** Native-only storage. The compare and write share a lane with every native
  * writer, including other windows; no settings or plaintext fallback. */
@@ -12,7 +13,7 @@ export function createPasswordChangeJournal(store: ProtectedSecretStore, key: st
   const parse = (raw: string | null): unknown | null => {
     if (raw === null) return null;
     if (typeof raw !== "string") throw new PasswordChangeError("storage");
-    const value: unknown = JSON.parse(raw);
+    const value: unknown = parseStoredSecret(raw);
     if (value === null) throw new PasswordChangeError("storage");
     return value;
   };
