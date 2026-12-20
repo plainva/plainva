@@ -1,4 +1,5 @@
 import { IDatabaseAdapter, type BatchStatement } from "./IDatabaseAdapter.js";
+import { scrubKeptParseExcerpts } from "../parseErrorText.js";
 import { migratePathIdentity } from "./pathIdentityMigration.js";
 import { flagLossyTextBases } from "./lossyTextBaseMigration.js";
 import { mergeWorkspaceQueueCopies } from "./workspaceQueueCopies.js";
@@ -62,6 +63,10 @@ export async function initializeSchema(db: IDatabaseAdapter): Promise<void> {
     await runStatementsAtomic(db, await fullTextAnew(db));
     await bringSchemaUp(db);
   }
+  // Error texts kept by a version that kept a parse failure's words, which can
+  // quote a piece of a stored secret (finding 2026-12-19): cut once per open,
+  // in both shells. Never keeps the vault from opening.
+  await scrubKeptParseExcerpts(db).catch(() => 0);
 }
 
 async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {

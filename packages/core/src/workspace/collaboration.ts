@@ -278,7 +278,7 @@ export async function openWorkspaceComment(input: {
   const text = utf8DecodeFatal(opened.plaintext);
   let body: WorkspaceCommentBody;
   try { body = JSON.parse(text) as WorkspaceCommentBody; }
-  catch (cause) { throw new WorkspaceProtocolError("format", "comment payload is not JSON", { cause }); }
+  catch { throw new WorkspaceProtocolError("format", "comment payload is not JSON"); } // no `cause`: a parse failure quotes its input, here decrypted text
   protocolAssert(canonicalJson(body) === text && body.version === 1 && body.commentId === input.operation.payload.objectId && body.targetRevisionId === input.operation.payload.parentRevisionIds[0], "integrity", "comment content binding is invalid");
   protocolAssert(typeof body.body === "string" && utf8Encode(body.body).length <= 64 * 1024, "bounds", "comment body is too large");
   if (body.anchor !== undefined && body.anchor !== null) assertWorkspaceCommentAnchor(body.anchor);
