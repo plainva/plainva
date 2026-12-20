@@ -68,6 +68,10 @@ describe("every mail row list is filled with addressed rows", () => {
   }
 
   it("the merged list's pages are addressed before they are merged, in both shells", () => {
-    for (const src of Object.values(sources)) expect(src).toMatch(/pages\.push\(addressRows\(page\.messages, \{ accountId: acct\.id, mailbox: box \}\)\)/);
+    // Each account's answer carries its page addressed (`readInboxesTogether`, plan `mail-abruf`), and only those pages are merged.
+    for (const src of Object.values(sources)) {
+      expect(src).toMatch(/return \{ page: addressRows\(page\.messages, \{ accountId: acct\.id, mailbox: box \}\) \};/);
+      expect(src).toMatch(/const pages = answers\.flatMap\(\(a\) => \("page" in a \? \[a\.page\] : \[\]\)\);/);
+    }
   });
 });

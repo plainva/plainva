@@ -265,7 +265,7 @@ export class DriveSyncTarget implements ISyncTarget {
           method === "GET" ? "read" : "write",
           // A 403 rate limit holds the account for every kind; only a read is
           // repeated, since Google does not say a refused write did not run.
-          { retryableReadResponse: driveRateLimited, throttledResponse: driveRateLimited, brake: this.brake },
+          { retryableReadResponse: driveRateLimited, throttledResponse: driveRateLimited, brake: this.brake, signal: init.signal },
         );
     if (res.status === 401 && !isRetry) {
       discardResponse(res);

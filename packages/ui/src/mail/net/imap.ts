@@ -1,10 +1,10 @@
-import { trimEndChars } from "@plainva/core";
+import { MAIL_AUTH_UNAVAILABLE, trimEndChars } from "@plainva/core";
 import type { MailboxInfo, RawImapEnvelope, RawImapEnvelopePage, RawImapMessage } from "../types";
 import type { AppendDraftArgs, FetchedAttachment, ImapCreds } from "../transport";
 import { LineSocket } from "./socket";
 import { decodeHeaderBlock, decodeWords, headerAddresses, headerDate, fieldMailboxes, parseHeaders, parseMessage, previewFromBodyPrefix } from "./mime";
 import { bytesToBase64, decodeImapUtf7, mailboxRoles } from "../mailOut";
-import { MAIL_OAUTH_REJECTED, xoauth2Payload } from "./xoauth2";
+import { imapXoauth2Refusal, xoauth2Payload } from "./xoauth2";
 import { validatedUids, type ImapBulkArgs, type ImapBulkResult } from "../bulkActions";
 import { bodyStructureAttachments } from "./bodyStructure";
 
@@ -133,12 +133,26 @@ interface Response {
    */
   literals: Uint8Array[];
   ok: boolean;
+  /** The tagged answer was BAD: a protocol answer, never a refused sign-in. */
+  bad?: boolean;
   text: string;
 }
+
+/** What the list shows of a message, in ONE request: see `fetchEnvelopes`. */
+const ENVELOPE_ITEMS = `(UID FLAGS BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.${PREVIEW_BYTES}>)`;
+const FETCH_LINE = /^\*\s+(\d+)\s+FETCH/i;
+/** An answer telling that sequence numbers moved: a message left the mailbox (RFC 3501 §7.4.1, RFC 7162 VANISHED). */
+const EXPUNGE_LINE = /^\*\s+(?:\d+\s+EXPUNGE|VANISHED)\b/i;
 
 export class ImapConnection {
   private tag = 0;
   private uidValidity?: number;
+  /**
+   * Set when an answer since the last EXAMINE told of an expunge: from then on
+   * a sequence number read earlier may name another message. A page read by
+   * sequence numbers (`pageEnvelopes`) is only taken while this is false.
+   */
+  sequenceMoved = false;
 
   private constructor(private readonly sock: LineSocket) {}
 
@@ -166,7 +180,7 @@ export class ImapConnection {
       : await conn.command(`LOGIN ${quoteImapString(creds.user)} ${quoteImapString(creds.pass)}`);
     if (!login.ok) {
       await sock.close();
-      throw new Error(creds.auth === "xoauth2" ? MAIL_OAUTH_REJECTED : login.text || "login rejected by the mail server");
+      throw new Error(creds.auth === "xoauth2" ? imapXoauth2Refusal(login) : login.text || "login rejected by the mail server");
     }
     return conn;
   }
@@ -183,7 +197,8 @@ export class ImapConnection {
     await this.sock.writeText(`${tag} AUTHENTICATE XOAUTH2${CRLF}`);
     let challenges = 0;
     const result = await this.readResponse(tag, async () => {
-      if (++challenges > 2) throw new Error(MAIL_OAUTH_REJECTED);
+      // A third challenge is no refusal of the sign-in, only a server off script.
+      if (++challenges > 2) throw new Error(`${MAIL_AUTH_UNAVAILABLE}: unexpected challenge`);
       await this.sock.writeText((challenges === 1 ? payload : "") + CRLF);
     });
     return challenges === 1 ? result : { ...result, ok: false };
@@ -240,8 +255,9 @@ export class ImapConnection {
       }
       if (line.startsWith(tag + " ")) {
         const rest = line.slice(tag.length + 1);
+        if (lines.some((l) => EXPUNGE_LINE.test(l))) this.sequenceMoved = true;
         const ok = /^OK\b/i.test(rest);
-        return { lines, literals, ok, text: rest.replace(/^(OK|NO|BAD)\s*/i, "") };
+        return { lines, literals, ok, bad: /^BAD\b/i.test(rest), text: rest.replace(/^(OK|NO|BAD)\s*/i, "") };
       }
       lines.push(line);
     }
@@ -272,6 +288,8 @@ export class ImapConnection {
   /** EXAMINE (read-only) → message count and unseen count. */
   async examine(mailbox: string): Promise<{ exists: number; uidValidity: number }> {
     const res = await this.command(`EXAMINE ${quoteImapString(encodeImapUtf7(mailbox))}`);
+    // A new selection numbers the mailbox afresh (RFC 3501 §6.3.1).
+    this.sequenceMoved = false;
     if (!res.ok) throw new Error(res.text || `could not open ${mailbox}`);
     let exists = 0;
     let uidValidity = 0;
@@ -325,14 +343,57 @@ export class ImapConnection {
    */
   async fetchEnvelopes(uids: number[]): Promise<RawImapEnvelope[]> {
     if (uids.length === 0) return [];
-    const res = await this.command(
-      `UID FETCH ${uids.join(",")} (UID FLAGS BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID IN-REPLY-TO REFERENCES CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.${PREVIEW_BYTES}>)`,
-    );
+    const res = await this.command(`UID FETCH ${uids.join(",")} ${ENVELOPE_ITEMS}`);
     if (!res.ok) throw new Error(res.text || "could not read the message list");
+    return this.envelopesOf(res);
+  }
+
+  /**
+   * The envelopes of the messages `lo..hi` by SEQUENCE number (plan
+   * `mail-abruf`), each with its sequence number; null when the server said
+   * no (RFC 2180 §4.1.2: a message another client expunged may be refused).
+   */
+  async fetchEnvelopesBySequence(lo: number, hi: number): Promise<Array<{ seq: number; envelope: RawImapEnvelope }> | null> {
+    const res = await this.command(`FETCH ${lo}:${hi} ${ENVELOPE_ITEMS}`);
+    if (!res.ok) return null;
+    const envelopes = this.envelopesOf(res);
+    const seqs = res.lines.filter((l) => FETCH_LINE.test(l) && /UID\s+\d+/i.test(l)).map((l) => Number(FETCH_LINE.exec(l)?.[1]));
+    if (seqs.length !== envelopes.length) return null;
+    return envelopes.map((envelope, i) => ({ seq: seqs[i], envelope }));
+  }
+
+  /**
+   * `FETCH lo:hi (UID)`: the UID of each message in `lo..hi`, by sequence
+   * number; null when the server said no. A number left out stays out.
+   */
+  async uidsBySequence(lo: number, hi: number): Promise<Map<number, number> | null> {
+    const res = await this.command(`FETCH ${lo}:${hi} (UID)`);
+    if (!res.ok) return null;
+    const out = new Map<number, number>();
+    for (const line of res.lines) {
+      const seq = FETCH_LINE.exec(line);
+      const uid = /UID\s+(\d+)/i.exec(line);
+      if (seq && uid) out.set(Number(seq[1]), Number(uid[1]));
+    }
+    return out;
+  }
+
+  /** How many messages are unread: a SEARCH by sequence number, which an expunge may not interrupt (RFC 3501 §7.4.1). */
+  async countUnseen(): Promise<number> {
+    const res = await this.command("SEARCH UNSEEN");
+    if (!res.ok) throw new Error("The mail server could not complete the search");
+    for (const line of res.lines) {
+      const hits = imapSearchText(line);
+      if (hits !== undefined) return hits.split(/\s+/).filter(Boolean).length;
+    }
+    return 0;
+  }
+
+  private envelopesOf(res: Response): RawImapEnvelope[] {
     const out: RawImapEnvelope[] = [];
     let li = 0;
     for (const line of res.lines) {
-      if (!/^\*\s+\d+\s+FETCH/i.test(line)) continue;
+      if (!FETCH_LINE.test(line)) continue;
       const segments = line.split(LITERAL_MARK);
       // One literal per splice point; the LAST segment carries no literal.
       const taken = res.literals.slice(li, li + segments.length - 1);
@@ -528,7 +589,29 @@ export class ImapConnection {
   }
 }
 
-/** Page of envelopes, newest first — the shape the shared client expects. */
+/**
+ * How far a later page's first look reaches past the place the list says the
+ * boundary sat, each way; doubled with every further look.
+ */
+const PAGE_MARGIN = 20;
+/** Looks for a later page's boundary before the page is read the old way. */
+const MAX_LOOKS = 8;
+
+/**
+ * Page of envelopes, newest first — the shape the shared client expects.
+ *
+ * Without `UID SEARCH ALL` (plan `mail-abruf`, 2026-12-18): in a mailbox the
+ * UIDs rise with the sequence numbers (RFC 3501 §2.3.1.1), so the newest
+ * `limit` messages are the sequence range at the top, which EXAMINE's count
+ * names, and the newest below `beforeUid` are the range just below the first
+ * message whose UID reaches it. That boundary is found with `FETCH (UID)` over
+ * a short stretch around the place the list's own length says it sat. Every
+ * command after EXAMINE goes by sequence number, which an expunge may not
+ * interrupt (RFC 3501 §7.4.1): the numbers read stay the numbers of the same
+ * messages. Anything else — an expunge told anyway, a refused or partial
+ * answer, a boundary not found in `MAX_LOOKS` — reads the page the old way:
+ * every UID of the mailbox, the same answer as before.
+ */
 export async function pageEnvelopes(
   conn: ImapConnection,
   mailbox: string,
@@ -536,13 +619,105 @@ export async function pageEnvelopes(
   limit: number,
   beforeUid?: number,
 ): Promise<RawImapEnvelopePage> {
-  await conn.examine(mailbox);
+  const { exists } = await conn.examine(mailbox);
+  const unseen = await conn.countUnseen();
+  const range = beforeUid ? await rangeBelow(conn, exists, beforeUid, limit, offset) : topRange(exists, offset, limit);
+  if (range && !conn.sequenceMoved) {
+    if (range.lo > range.hi) return { total: exists, unseen, messages: [] };
+    const read = (await conn.fetchEnvelopesBySequence(range.lo, range.hi))?.sort((a, b) => a.seq - b.seq);
+    const uids = read?.map((r) => r.envelope.uid) ?? [];
+    // A server that moves the numbers without telling (a breach of RFC 3501 §7.4.1) could hand back rows of the
+    // page above; a row at or over `beforeUid` sends the page the old way (review of `mail-abruf`, F1).
+    const allBelow = !beforeUid || uids.every((uid) => uid < beforeUid);
+    if (read && !conn.sequenceMoved && sameStretch(read.map((r) => r.seq), range.lo, range.hi) && rising(uids) && allBelow) {
+      return { total: exists, unseen, messages: read.map((r) => r.envelope).reverse() };
+    }
+  }
+  return pageTheOldWay(conn, offset, limit, unseen, beforeUid);
+}
+
+/** The page from every UID of the mailbox: the way it was read until 2026-12. */
+async function pageTheOldWay(conn: ImapConnection, offset: number, limit: number, unseen: number, beforeUid?: number): Promise<RawImapEnvelopePage> {
   const all = await conn.searchUids("ALL");
-  const unseen = (await conn.searchUids("UNSEEN")).length;
   const desc = all.slice().sort((a, b) => b - a);
   const from = beforeUid ? desc.filter((u) => u < beforeUid) : desc.slice(offset);
-  const slice = from.slice(0, limit);
-  const messages = await conn.fetchEnvelopes(slice);
+  const messages = await conn.fetchEnvelopes(from.slice(0, limit));
   messages.sort((a, b) => b.uid - a.uid);
   return { total: all.length, unseen, messages };
+}
+
+interface SeqRange {
+  lo: number;
+  hi: number;
+}
+
+/** The first page and any page by offset: the `limit` messages below the `offset` newest. An empty range is `lo > hi`. */
+function topRange(exists: number, offset: number, limit: number): SeqRange {
+  const hi = exists - Math.max(0, offset);
+  if (hi < 1 || limit <= 0) return { lo: 1, hi: 0 };
+  return { lo: Math.max(1, hi - limit + 1), hi };
+}
+
+/**
+ * The `limit` newest messages below `beforeUid`, as a sequence range; null when
+ * the boundary could not be placed. `offset` (the rows the list holds) says
+ * where the boundary sat when the page above was read.
+ */
+async function rangeBelow(conn: ImapConnection, exists: number, beforeUid: number, limit: number, offset: number): Promise<SeqRange | null> {
+  const below = await countBelow(conn, exists, beforeUid, offset);
+  if (below === null) return null;
+  if (below < 1 || limit <= 0) return { lo: 1, hi: 0 };
+  return { lo: Math.max(1, below - limit + 1), hi: below };
+}
+
+/** How many messages have a UID below `beforeUid`, or null. */
+async function countBelow(conn: ImapConnection, exists: number, beforeUid: number, offset: number): Promise<number | null> {
+  if (exists < 1) return 0;
+  // What the looks so far proved: up to `under` every UID is below, from `over` on none is.
+  let under = 0;
+  let over = exists + 1;
+  const guess = Math.min(exists, Math.max(0, exists - Math.max(0, offset)));
+  let step = PAGE_MARGIN;
+  let lo = guess - step + 1;
+  let hi = guess + step;
+  for (let look = 0; look < MAX_LOOKS; look++) {
+    lo = Math.max(lo, under + 1);
+    hi = Math.min(hi, over - 1);
+    if (lo > hi) return under;
+    // An expunge told here stays in `sequenceMoved`: `pageEnvelopes` reads it before it takes the page.
+    const uids = await conn.uidsBySequence(lo, hi);
+    if (!uids) return null;
+    const stretch: number[] = [];
+    for (let seq = lo; seq <= hi; seq++) {
+      const uid = uids.get(seq);
+      if (uid === undefined) return null;
+      stretch.push(uid);
+    }
+    if (uids.size !== stretch.length || !rising(stretch)) return null;
+    step *= 2;
+    if (stretch[stretch.length - 1] < beforeUid) {
+      // Every message here lies below: the boundary is higher up.
+      under = hi;
+      lo = hi + 1;
+      hi = hi + step;
+    } else if (stretch[0] >= beforeUid) {
+      // Every message here lies at or above: the boundary is further down.
+      over = lo;
+      hi = lo - 1;
+      lo = lo - step;
+    } else {
+      return lo - 1 + stretch.filter((uid) => uid < beforeUid).length;
+    }
+    if (over === under + 1) return under;
+  }
+  return null;
+}
+
+function rising(uids: readonly number[]): boolean {
+  for (let i = 1; i < uids.length; i++) if (uids[i] <= uids[i - 1]) return false;
+  return true;
+}
+
+function sameStretch(seqs: readonly number[], lo: number, hi: number): boolean {
+  return seqs.length === hi - lo + 1 && seqs.every((seq, i) => seq === lo + i);
 }

@@ -268,8 +268,8 @@ function CalendarPart({ vaultPath, pimAccountId, runtime }: { vaultPath: string;
     setCalendars(await runtime.cache.listCalendars(pimAccountId).catch(() => []));
     setLists(await runtime.cache.listTaskLists(pimAccountId).catch(() => []));
     const [account, tasks, rows] = await Promise.all([
-      runtime.cache.getScopeState(pimAccountId, "account").catch(() => null),
-      runtime.cache.getScopeState(pimAccountId, "tasklists").catch(() => null),
+      runtime.cache.shownScopeState(pimAccountId, "account").catch(() => null),
+      runtime.cache.shownScopeState(pimAccountId, "tasklists").catch(() => null),
       runtime.cache.listAccounts().catch(() => []),
     ]);
     setScope({ account: account?.lastError ?? undefined, lists: tasks?.lastError ?? undefined, provider: rows.find((row) => row.id === pimAccountId)?.provider ?? "" });

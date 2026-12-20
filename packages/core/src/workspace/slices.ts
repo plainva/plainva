@@ -37,7 +37,7 @@ export type WorkspaceSliceDefinitionError =
 function dynamicDefinition(value: string): WorkspaceDynamicSliceDefinition {
   let parsed: unknown;
   try { parsed = JSON.parse(value); }
-  catch (cause) { throw new WorkspaceProtocolError("format", "dynamic slice definition is not JSON", { cause }); }
+  catch { throw new WorkspaceProtocolError("format", "dynamic slice definition is not JSON"); } // no `cause`: a parse failure quotes its input
   protocolAssert(parsed !== null && typeof parsed === "object" && !Array.isArray(parsed), "format", "dynamic slice definition must be an object");
   protocolAssert(Object.keys(parsed).every((key) => key === "all"), "format", "dynamic slice definition has unknown fields");
   const definition = parsed as WorkspaceDynamicSliceDefinition;

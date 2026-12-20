@@ -98,6 +98,7 @@ import {
 } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { getSettingsStore } from "./settingsStore";
+import { forgetRememberedMailbox } from "./mail/lastMailbox";
 import { desktopPersonalDesign } from "./personalDesign";
 import { mergePersonalDesignValues } from "@plainva/ui";
 import { accountFieldsHeldBack, fillHeldAccountField, restoreAccountsAfterRebuild, settleAccountsAfterRebuild } from "@plainva/ui";
@@ -219,6 +220,7 @@ export async function noteAccountRemovedLocally(
   kind: "pim" | "mail",
   localId: string,
 ): Promise<void> {
+  if (kind === "mail") forgetRememberedMailbox(vaultPath, localId);
   const store = await getSettingsStore();
   const map = normalizeAccountMap(await store.get<ProfileAccountMap>(profileAccountMapKey(vaultPath)));
   const next = rememberRemovedAccount(map, kind, localId, new Date().toISOString(), await getDeviceId(store));

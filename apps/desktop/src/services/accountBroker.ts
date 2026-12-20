@@ -37,6 +37,7 @@ import { getSettingsStore } from "./settingsStore";
 import {
   refreshDriveAccessToken,
   refreshOneDriveAccessToken,
+  SignInLookupError,
 } from "@plainva/core";
 import { forgetGraphMailRuntime } from "@plainva/ui/mail";
 import { parseStoredSecret } from "@plainva/ui";
@@ -391,8 +392,7 @@ export function calendarGrantProbe(vaultPath: string, accountId: string, family:
     token: () => getAccountToken(vaultPath, accountId, "calendar", family, ownClient),
     accessToken: async (force) => {
       const broker = getAccountBroker(vaultPath, accountId, family);
-      if (force) broker.forget();
-      return broker.getAccessToken("calendar", ownClient);
+      return broker.getAccessToken("calendar", ownClient, { force });
     },
   });
 }
@@ -552,8 +552,7 @@ export async function brokerTokenProvider(
       const { accountId, family } = pending;
       return async (force: boolean) => {
         const broker = getAccountBroker(vaultPath, accountId, family);
-        if (force) broker.forget();
-        return broker.getAccessToken(service);
+        return broker.getAccessToken(service, undefined, { force });
       };
     }
   }
@@ -568,19 +567,23 @@ export async function brokerTokenProvider(
   // A candidate is a card that points at the account that asks, and no other
   // (`brokerCardsFor`): no match means no broker, and the service falls back
   // to its own sign-in — never to a stranger's.
+  // A card whose sign-in could not be taken over is no proof that it has
+  // none (finding 2026-12-18): when no other card answers, that is said as a
+  // failed lookup, never as "not connected".
+  let lookupFailed = false;
   for (const record of brokerCardsFor(records, service, subsystemId)) {
     const family = brokerFamily(record.family);
     if (!family) continue;
-    if (!await adoptLegacyGrant(vaultPath, record, service)) continue;
+    if (!await adoptLegacyGrant(vaultPath, record, service)) { lookupFailed = true; continue; }
     const stored = await getAccountToken(vaultPath, record.id, service, family);
     if (!hasStoredAccountGrant(stored)) continue;
     if (!tokenCoversService(stored, service, family)) continue;
     return async (force: boolean) => {
       const broker = getAccountBroker(vaultPath, record.id, family);
-      if (force) broker.forget();
-      return broker.getAccessToken(service);
+      return broker.getAccessToken(service, undefined, { force });
     };
   }
+  if (lookupFailed) throw new SignInLookupError(new Error(`the ${service} sign-in of a card could not be taken over`));
   return undefined;
 }
 
@@ -594,8 +597,7 @@ export async function fileBrokerTokenProvider(vaultPath: string, binding: FileBr
   return async (force) => {
     if ((await resolve())?.id !== record.id) throw new Error("The file account changed. Reconnect file sync.");
     const broker = getAccountBroker(vaultPath, record.id, binding.provider === "drive" ? "google" : "microsoft");
-    if (force) broker.forget();
-    return broker.getAccessToken("files", binding);
+    return broker.getAccessToken("files", binding, { force });
   };
 }
 

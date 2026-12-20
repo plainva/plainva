@@ -157,6 +157,9 @@ const NOT_PROVABLY_OURS = Symbol("not provably ours");
 
 const xmlText = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** The pause before a read that got a 401 is sent once more (`davRequest`). */
+export const CALDAV_UNAUTHORIZED_RETRY_MS = 1000;
+
 export class CalDavPimTarget implements IPimTarget {
   readonly provider = "caldav" as const;
   private base: URL;
@@ -164,6 +167,8 @@ export class CalDavPimTarget implements IPimTarget {
   private principal: string | undefined;
   /** Whether a `listCalendars` succeeded: only then is the access confirmed. */
   private discovered = false;
+  /** See `IPimTarget.signInRefusedBefore`: a 401 is the answer at once. */
+  private refusedBefore = false;
 
   constructor(
     private creds: WebDavCredentials,
@@ -179,7 +184,7 @@ export class CalDavPimTarget implements IPimTarget {
   }
 
   private async davRequest(url: string, method: string, depth: string, body: string): Promise<string> {
-    const res = await this.fetchFn(url, {
+    const send = () => this.fetchFn(url, {
       method,
       headers: {
         Authorization: this.authHeader(),
@@ -188,6 +193,18 @@ export class CalDavPimTarget implements IPimTarget {
       },
       body,
     });
+    let res = await send();
+    // A 401 is read as a refused sign-in, and a refused sign-in parks the
+    // account. Google and Graph only conclude that after asking a second time
+    // with a renewed token; a basic-auth server has nothing to renew, so it is
+    // asked a second time with the same credentials after a moment (finding
+    // 2026-12-18: one 401 parked a CalDAV account). Reads only: a write is
+    // never sent twice by this. An account refused before is not asked twice
+    // (review H1): that second request is the one that counts towards a lock.
+    if (res.status === 401 && !this.refusedBefore) {
+      await this.wait(CALDAV_UNAUTHORIZED_RETRY_MS);
+      res = await send();
+    }
     if (res.status === 207) return await res.text();
     throw new Error(`caldav ${method} ${res.status} for ${new URL(url).pathname}`);
   }
@@ -204,6 +221,10 @@ export class CalDavPimTarget implements IPimTarget {
    * calendar home → Depth:1 listing. Every step tolerates servers that answer
    * the richer question directly (a configured calendar URL short-circuits).
    */
+  signInRefusedBefore(): void {
+    this.refusedBefore = true;
+  }
+
   confirmedAccess(): ConfirmedAccess | undefined {
     if (!this.discovered) return undefined;
     return { url: this.creds.url, user: this.creds.user, ...(this.principal ? { principal: this.principal } : {}) };
@@ -284,7 +305,10 @@ export class CalDavPimTarget implements IPimTarget {
         const homeEntries = parseCalDavMultistatus(homeXml);
         if (homeEntries[0]?.calendarHomeSet) return this.resolve(homeEntries[0].calendarHomeSet);
       }
-    } catch {
+    } catch (e) {
+      // A refused sign-in is the answer: asking the configured URL directly
+      // would send the same password once more (review H1).
+      if (/\b401\b/.test(e instanceof Error ? e.message : String(e))) throw e;
       /* fall through to using the configured URL directly */
     }
     return this.base.toString();

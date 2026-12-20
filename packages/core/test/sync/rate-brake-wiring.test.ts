@@ -55,6 +55,40 @@ describe("rate brake wiring (lever A4)", () => {
     expect(noted.mock.contexts[0]).toBe(rateBrakeFor("drive:cid"));
   });
 
+  // F-A4-1: the caller's signal ends a hold at once. The account is held for
+  // the longest hold; without the signal reaching the wait, the call would
+  // sit out 32 s and the test time out.
+  const sending: Array<[string, string, (fetchFn: Fetch) => (init: RequestInit) => Promise<Response>]> = [
+    ["Google Drive", "drive:cid", (f) => {
+      const t = new DriveSyncTarget({ clientId: "cid", clientSecret: "s", refreshToken: "r", rootFolderId: "root-id" }, f);
+      t.accessTokenProvider = async () => "a";
+      return (init) => (t as never as { authedFetch(m: string, u: string, i: RequestInit): Promise<Response> }).authedFetch("GET", "https://www.googleapis.com/drive/v3/files", init);
+    }],
+    ["OneDrive", "onedrive:cid", (f) => {
+      const t = new OneDriveSyncTarget({ clientId: "cid", refreshToken: "r", accessToken: "a" }, f);
+      return (init) => (t as never as { authedFetch(m: string, u: string, i: RequestInit): Promise<Response> }).authedFetch("GET", "https://graph.microsoft.com/v1.0/me/drive/root", init);
+    }],
+    ["Dropbox", "dropbox:key", (f) => {
+      const t = new DropboxSyncTarget({ appKey: "key", refreshToken: "r", accessToken: "a" }, f);
+      return (init) => (t as never as { authedFetch(u: string, i: RequestInit): Promise<Response> }).authedFetch("https://api.dropboxapi.com/2/files/list_folder", init);
+    }],
+    ["WebDAV", "webdav:https://dav.example", (f) => {
+      const t = new WebDavSyncTarget({ url: "https://dav.example/remote.php/webdav", user: "u", pass: "p" }, f);
+      return (init) => (t as never as { request(m: string, u: string, i: RequestInit): Promise<Response> }).request("PROPFIND", "https://dav.example/remote.php/webdav/", init);
+    }],
+  ];
+
+  it.each(sending)("%s ends a hold at once when the caller aborts (F-A4-1)", async (_name, scope, make) => {
+    rateBrakeFor(scope).noteThrottled(32_000);
+    const fetchFn = vi.fn<Fetch>(async () => new Response("", { status: 200 }));
+    const controller = new AbortController();
+    const out = make(fetchFn)({ signal: controller.signal }).then(() => "answered", (e: Error) => e.name);
+    await new Promise<void>(r => setTimeout(r, 20));
+    controller.abort();
+    expect(await out).toBe("AbortError");
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
   it("a streamed upload holds the brake it is handed", async () => {
     const noted = vi.spyOn(RateBrake.prototype, "noteThrottled");
     const brake = rateBrakeFor("stream:test");

@@ -94,11 +94,11 @@ describe("rate brake (sync throughput, lever A4)", () => {
     expect(refused).toHaveBeenCalledTimes(4);
   });
 
-  it("holds the account after a 503 or a provider's throttle, but still does not repeat a write", async () => {
-    for (const [status, named] of [[503, false], [403, true]] as const) {
+  it("holds the account after a 503 that says how long or a provider's throttle, but still does not repeat a write", async () => {
+    for (const [status, named, headers] of [[503, false, { "Retry-After": "1" }], [403, true, {}]] as const) {
       const time = manualTime();
       const brake = new RateBrake(time.now, () => 0);
-      const write = vi.fn().mockResolvedValue(res(status));
+      const write = vi.fn().mockResolvedValue(res(status, headers));
       const throttledResponse = async (r: Response) => named && r.status === 403;
       expect((await fetchWithRetry(write, "write", { brake, sleep: time.sleep, throttledResponse })).status).toBe(status);
       expect(write).toHaveBeenCalledTimes(1);
@@ -110,6 +110,83 @@ describe("rate brake (sync throughput, lever A4)", () => {
       time.advance(1000);
       expect((await later).status).toBe(200);
     }
+  });
+
+  it("a 503 without Retry-After holds no other request and is tried 4 times, however much the account is served (F-A4-2)", async () => {
+    const time = manualTime();
+    const brake = new RateBrake(time.now, () => 0);
+    const broken = vi.fn(async () => { brake.noteServed(); return res(503); });
+    const out = fetchWithRetry(broken, "read", { brake, sleep: time.sleep, random: () => 0 });
+    await flush();
+    // After the first 503 the account is not held: another request goes at once.
+    expect(broken).toHaveBeenCalledTimes(1);
+    expect(brake.remaining()).toBe(0);
+    const meanwhile = vi.fn().mockResolvedValue(res(200));
+    const between = fetchWithRetry(meanwhile, "read", { brake, sleep: time.sleep });
+    await flush();
+    expect(meanwhile).toHaveBeenCalledTimes(1);
+    expect((await between).status).toBe(200);
+    for (let i = 0; i < 6; i++) { await flush(); time.advance(1000); }
+    expect((await out).status).toBe(503);
+    expect(broken).toHaveBeenCalledTimes(4);
+    expect(brake.remaining()).toBe(0);
+    const other = vi.fn().mockResolvedValue(res(200));
+    expect((await fetchWithRetry(other, "read", { brake, sleep: time.sleep })).status).toBe(200);
+    expect(time.parked).toEqual([]);
+  });
+
+  it("a 5xx is not the account's progress: a paced request then counts its attempts (F-A4-4)", async () => {
+    const time = manualTime();
+    const brake = new RateBrake(time.now, () => 0);
+    const elsewhere = vi.fn().mockResolvedValue(res(500));
+    let calls = 0;
+    const paced = vi.fn(async () => {
+      calls++;
+      // Another request of the account meets a 500 while this one is paced.
+      await fetchWithRetry(elsewhere, "write", { brake, sleep: time.sleep });
+      return res(429, { "Retry-After": "1" });
+    });
+    const out = fetchWithRetry(paced, "read", { brake, sleep: time.sleep });
+    for (let i = 0; i < 8; i++) { await flush(); time.advance(1000); }
+    expect((await out).status).toBe(429);
+    expect(calls).toBe(4);
+    expect(brake.progress()).toBe(0);
+  });
+
+  it("an abort ends a hold at once and sends nothing more (F-A4-1)", async () => {
+    const time = manualTime();
+    const brake = new RateBrake(time.now, () => 0);
+    brake.noteThrottled(BRAKE_MAX_HOLD_MS);
+    const controller = new AbortController();
+    const held = vi.fn().mockResolvedValue(res(200));
+    const out = fetchWithRetry(held, "read", { brake, sleep: time.sleep, signal: controller.signal });
+    const settled = out.then(() => "answered", (e: Error) => e.name);
+    await flush();
+    expect(time.parked.map(p => p.ms)).toEqual([BRAKE_MAX_HOLD_MS]);
+    controller.abort();
+    // Settled with the clock unmoved: the hold did not run out.
+    expect(await settled).toBe("AbortError");
+    expect(held).not.toHaveBeenCalled();
+  });
+
+  it("an abort ends the backoff after a 429 and a 5xx too, and an aborted signal sends nothing (F-A4-1)", async () => {
+    for (const [status, brake] of [[429, new RateBrake(() => 0, () => 0)], [503, undefined], [429, undefined]] as const) {
+      const time = manualTime();
+      const controller = new AbortController();
+      const call = vi.fn().mockResolvedValue(res(status));
+      const settled = fetchWithRetry(call, "read", { brake, sleep: time.sleep, signal: controller.signal })
+        .then(() => "answered", (e: Error) => e.name);
+      await flush();
+      expect(call).toHaveBeenCalledTimes(1);
+      controller.abort();
+      expect(await settled).toBe("AbortError");
+      expect(call).toHaveBeenCalledTimes(1);
+    }
+    const controller = new AbortController();
+    controller.abort();
+    const never = vi.fn().mockResolvedValue(res(200));
+    await expect(fetchWithRetry(never, "write", { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(never).not.toHaveBeenCalled();
   });
 
   it("repeats a read the provider names as throttled after the hold", async () => {
