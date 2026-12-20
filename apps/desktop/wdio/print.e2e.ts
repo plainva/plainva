@@ -1,4 +1,4 @@
-import { browser, $ } from "@wdio/globals";
+import { browser, $, expect } from "@wdio/globals";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,9 +17,15 @@ import * as mac from "./macos";
  * waits first for a "dwell", the time a person spends in the panel.
  *
  *  P1  a long note prints whole: several pages, its first and its last line,
- *      nothing of the app around it (a note name that only the file tree shows)
- *  P2  macOS: the same after 65 s in the panel — longer than any fixed
- *      clean-up time the page ever had (60 s until 2026-12)
+ *      nothing of the app around it (a note name that only the file tree
+ *      shows) and nothing beside the app (a "toast" placed under <body>)
+ *  P2  macOS: the same after 65 s before the job — longer than any fixed
+ *      clean-up time the page ever had (60 s until 2026-12) —, and it starts
+ *      from the settings P1's panel ended with (a scale "chosen" there)
+ *  P3  macOS: a print whose answer never comes (held back) is let go by the
+ *      next print, which prints whole; the late answer changes nothing
+ *  P4  macOS: with the print panel open for 30 s, then confirmed: a second
+ *      print meanwhile is the same print, and the note prints whole
  *
  * The proof is the PDF file, read by this process through PDFKit (JavaScript
  * for Automation). macOS only: Windows (WebView2) has no way to print a
@@ -34,6 +40,10 @@ const START = "print-first-line-7fd2";
 const END = "print-last-line-9c41";
 /** Only the file tree shows this name; the note to print never says it. */
 const DECOY = "print-decoy-sidebar";
+/** A "toast" beside the app, directly under <body>, as a portal puts it. */
+const PORTAL_DECOY = "print-decoy-portal-3b8e";
+/** The scale P1's panel "chooses"; P2 must start from it. */
+const CHOSEN_SCALE = 0.97;
 const SECTIONS = 120;
 
 function longNote(): string {
@@ -87,6 +97,29 @@ async function trace(): Promise<Trace> {
       printing: document.body.hasAttribute("data-printing"),
       native,
     };
+  });
+}
+
+async function nativeCall<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  return browser.execute(
+    async (c: string, a: Record<string, unknown>) => {
+      const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+      return internals.invoke(c, a);
+    },
+    cmd,
+    args,
+  ) as Promise<T>;
+}
+
+async function nativeLog(): Promise<string[]> {
+  return nativeCall<string[]>("smoke_print_log");
+}
+
+/** The note's host text the page holds now ("" without a host). */
+async function hostText(): Promise<{ hosts: number; text: string }> {
+  return browser.execute(() => {
+    const all = document.querySelectorAll(".pv-print-host");
+    return { hosts: all.length, text: all[0]?.textContent ?? "" };
   });
 }
 
@@ -150,6 +183,10 @@ describe("print / save as PDF", () => {
       for (const type of ["beforeprint", "afterprint"]) {
         window.addEventListener(type, () => w.__printTrace.push(type + "@" + at()));
       }
+      const toast = document.createElement("div");
+      toast.textContent = ${JSON.stringify(PORTAL_DECOY)};
+      toast.style.cssText = "position:fixed;right:8px;bottom:8px;z-index:9999;padding:8px;background:#fff;color:#000";
+      document.body.appendChild(toast);
       const print = window.print.bind(window);
       window.print = () => {
         w.__printTrace.push("print()@" + at());
@@ -162,28 +199,39 @@ describe("print / save as PDF", () => {
     `);
   });
 
-  async function printTo(name: string, dwellMs: number): Promise<Pdf> {
+  type PrintOptions = {
+    /** Show the print panel; the native side confirms it after the dwell. */
+    panel?: boolean;
+    /** Runs once the print has been asked for, before the PDF is awaited. */
+    during?: () => Promise<Record<string, unknown>>;
+  };
+
+  async function printTo(name: string, dwellMs: number, options: PrintOptions = {}): Promise<Pdf> {
     const file = join(out, `${name}.pdf`);
     await browser.execute(
-      async (path: string, dwell: number) => {
+      async (path: string, dwell: number, panel: boolean) => {
         const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
-        await internals.invoke("smoke_print_to_file", { path, dwellMs: dwell });
+        await internals.invoke("smoke_print_to_file", { path, dwellMs: dwell, panel });
         // The command palette's way to "Print / Save as PDF…" (the editor menu takes the same handler).
         window.dispatchEvent(new CustomEvent("plainva-print-active"));
       },
       file,
       dwellMs,
+      options.panel ?? false,
     );
     const started = Date.now();
+    const meanwhile = options.during ? await options.during() : undefined;
     const last = { size: -1 };
     try {
       await browser.waitUntil(() => finished(file, last), { timeout: dwellMs + 90_000, interval: 1000 });
     } catch {
       const seen = await trace().catch((e: unknown) => String(e));
-      report[name] = { dwellMs, noPdf: true, seen };
+      report[name] = { dwellMs, noPdf: true, meanwhile, seen };
       throw new Error(`no finished PDF at ${file}; the page saw ${JSON.stringify(seen)}`);
     }
     const pdf = readPdf(file);
+    // The page's print ends just after the job: give its host a moment to go.
+    await browser.waitUntil(async () => (await trace()).hosts === 0, { timeout: 10_000, interval: 250 }).catch(() => undefined);
     const seen = await trace();
     report[name] = {
       dwellMs,
@@ -192,7 +240,9 @@ describe("print / save as PDF", () => {
       hasFirstLine: pdf.text.includes(START),
       hasLastLine: pdf.text.includes(END),
       showsTheApp: pdf.text.includes(DECOY),
+      showsThePortal: pdf.text.includes(PORTAL_DECOY),
       textStart: pdf.text.slice(0, 300),
+      meanwhile,
       pageEvents: seen.events,
       hostsLeft: seen.hosts,
       native: seen.native,
@@ -207,15 +257,91 @@ describe("print / save as PDF", () => {
     if (!pdf.text.includes(START)) problems.push("the note's first line is missing");
     if (!pdf.text.includes(END)) problems.push("the note's last line is missing");
     if (pdf.text.includes(DECOY)) problems.push("the app's file tree is printed");
+    if (pdf.text.includes(PORTAL_DECOY)) problems.push("a toast beside the app is printed");
     if (problems.length) throw new Error(`${name}: ${problems.join("; ")} — text starts with ${JSON.stringify(pdf.text.slice(0, 200))}`);
   }
 
   it("P1 prints the whole note, and nothing of the app", async () => {
+    // As if the person chose a scale in the panel: P2 must start from it.
+    await nativeCall("smoke_print_options", { holdAnswer: false, chooseScale: CHOSEN_SCALE });
     expectTheNote("P1", await printTo("P1", 0));
+    expect((await trace()).hosts).toBe(0);
   });
 
-  it("P2 prints the note after 65 s in the panel (macOS)", async function () {
+  it("P2 prints the note after 65 s before the job, starting from the settings P1 ended with (macOS)", async function () {
     this.timeout(240_000);
+    const before = (await nativeLog()).length;
     expectTheNote("P2", await printTo("P2", 65_000));
+    const starts = (await nativeLog()).slice(before).filter((line) => line.startsWith("mac: starts with scale"));
+    expect(starts).toEqual([`mac: starts with scale ${CHOSEN_SCALE}`]);
+  });
+
+  it("P3 lets a print go that never answered: the next print prints whole, the late answer changes nothing (macOS)", async function () {
+    this.timeout(240_000);
+    await nativeCall("smoke_print_options", { holdAnswer: true });
+    expectTheNote("P3a", await printTo("P3a", 0));
+    // The job ran, but its answer is held back: the page's print still runs.
+    await browser.waitUntil(async () => (await nativeLog()).includes("mac: answer held back"), { timeout: 30_000, interval: 250 });
+    expect(await hostText()).toMatchObject({ hosts: 1 });
+
+    const p3b = join(out, "P3b.pdf");
+    expectTheNote(
+      "P3b",
+      await printTo("P3b", 20_000, {
+        during: async () => {
+          // The next print asked whether the first still runs, and started.
+          await browser.waitUntil(async () => (await nativeLog()).some((l) => l.startsWith(`mac: print to ${p3b}`)), {
+            timeout: 30_000,
+            interval: 250,
+            timeoutMsg: "the next print did not start",
+          });
+          const asked = (await nativeLog()).filter((l) => l.startsWith("mac: in progress"));
+          const whileRunning = await hostText();
+          // Now the late answer of the first print: it ends without an answer.
+          const released = await nativeCall<number>("smoke_print_release_held");
+          await browser.waitUntil(async () => (await nativeLog()).some((l) => l.startsWith("mac: answered Err")), { timeout: 30_000, interval: 250 });
+          await browser.pause(1000);
+          const afterLate = await hostText();
+          expect(asked).toEqual(["mac: in progress Ok(false)"]);
+          expect(whileRunning.hosts).toBe(1);
+          expect(released).toBe(1);
+          // The second print keeps its host.
+          expect(afterLate.hosts).toBe(1);
+          expect(afterLate.text).toContain(START);
+          return { asked, whileRunning: whileRunning.hosts, released, afterLate: afterLate.hosts };
+        },
+      }),
+    );
+    const seen = await trace();
+    expect(seen.hosts).toBe(0);
+    // No window.print() fallback on macOS, late answer or not.
+    expect(seen.events.filter((e) => e.startsWith("print()"))).toEqual([]);
+  });
+
+  it("P4 keeps the note while the print panel is open, and a second print meanwhile is the same print (macOS)", async function () {
+    this.timeout(240_000);
+    const before = (await nativeLog()).length;
+    let pdf: Pdf | undefined;
+    let failure: string | undefined;
+    try {
+      pdf = await printTo("P4", 30_000, {
+        panel: true,
+        during: async () => {
+          await browser.waitUntil(async () => (await nativeLog()).slice(before).some((l) => l.startsWith("mac: operation to")), { timeout: 30_000, interval: 250 });
+          await browser.pause(3000);
+          const open = await nativeCall<boolean>("print_in_progress").catch((e: unknown) => String(e));
+          // A second print while the panel is open.
+          await browser.execute(() => window.dispatchEvent(new CustomEvent("plainva-print-active")));
+          await browser.pause(2000);
+          const operations = (await nativeLog()).slice(before).filter((l) => l.startsWith("mac: operation to")).length;
+          return { open, operations, hosts: (await hostText()).hosts };
+        },
+      });
+    } catch (e) {
+      failure = String(e);
+    }
+    const log = (await nativeLog()).slice(before);
+    report.P4 = { ...(report.P4 as Record<string, unknown> | undefined), pages: pdf?.pages, failure, log };
+    console.log(`[print] P4 (panel, report only in this run): ${JSON.stringify(report.P4)}`);
   });
 });

@@ -260,26 +260,54 @@ stayed longer in the panel printed the app.
 
 Since then the command answers when the operation has ended
 (`src-tauri/src/print_native.rs`, AppKit's `didRunSelector`), the page keeps
-the host exactly that long (no timer), a second print while one runs is the
-same print, and the print styles depend only on the host being there, not on
-a flag or on what the window shows.
+the host exactly that long (no timer), and the print styles depend only on
+the host being there, not on a flag or on what the window shows: every child
+of `<body>` other than the host is hidden, the app's root as much as a portal
+or a toast. A failed print raises `PrintFailed` and the menu path hands it to
+the caller (`printFromMenu`); on macOS there is no fallback to the page's
+`window.print()`, which WebKit ignores there.
+
+A second print while one is pending asks the native side first
+(`print_in_progress`): it is the same print while this window has an
+unanswered operation AND a sheet attached; otherwise the earlier one never
+answered (AppKit dropped it), the page lets it go — its host goes, a late
+answer from it changes nothing — and starts anew. Without an answer from the
+native side the earlier print counts as running. Known limit: after the panel
+has closed and while AppKit still renders the job (no sheet), a second print
+lets that job go; its host is gone, so what it renders from then on is the
+app.
+
+When an operation ends with success, its print info becomes the shared one
+(`NSPrintInfo.setSharedPrintInfo`, with disposition and saving URL reset), so
+the next print starts with the choices made in the panel.
 
 The smoke cannot drive the print panel. A build with the cargo feature
 `print-smoke` (only the macOS job of `native-smoke.yml` builds it;
 `src/printSmokeIsolation.test.ts` keeps it out of every other build, the
 release and the Labs configs) has the command
-`smoke_print_to_file(path, dwellMs)`: the next print skips the panel and saves
-to `path` — after `dwellMs`, which stands for the time a person spends in the
-panel. Everything else is the real export: the menu path
+`smoke_print_to_file(path, dwellMs, panel)`: the next print saves to `path`
+— after `dwellMs`, which stands for the time a person spends in the panel;
+with `panel` the real panel opens as a sheet and the hook confirms it after
+`dwellMs`. `smoke_print_options(holdAnswer, chooseScale)` shapes the next
+operation only: a scale stands for a choice in the panel, and a held answer
+stands for an operation AppKit never answers (`smoke_print_release_held` ends
+it without an answer). Everything else is the real export: the menu path
 (`plainva-print-active` → `printElement`), the host, its teardown, the
 operation and its end.
 
 - **P1** — a long note (120 sections) printed at once: the PDF has at least
-  three pages, the note's first and last line, and no text of the sidebar (a
-  note named `print-decoy-sidebar`).
-- **P2** — the same with 65 s in "the panel", past the old deadline. Before
-  the fix P2 printed one page of the app (run `50408168863`); since then both
-  print the 16 pages of the note.
+  three pages, the note's first and last line, no text of the sidebar (a note
+  named `print-decoy-sidebar`) and none of a toast-like element appended to
+  `<body>` (`print-decoy-portal-3b8e`). P1 chooses the scale 0.97.
+- **P2** — the same with 65 s in "the panel", past the old deadline, and it
+  starts with the scale P1 chose. Before the fix P2 printed one page of the
+  app (run `50408168863`); since then both print the 16 pages of the note.
+- **P3** — a print whose answer is held (an operation AppKit never answers),
+  then a second print: the native side says nothing is open, the second
+  prints the note, and the late end of the first changes nothing on the page.
+- **P4** — the real panel as a sheet, confirmed by the hook after 30 s; a
+  second print meanwhile must be the same print. Experimental: its result is
+  recorded, not asserted, until it has been stable on the runner.
 
 The PDF is read with PDFKit; `wdio-logs/print.json` records pages, first and
 last line, the page's view of the print and the native side's log

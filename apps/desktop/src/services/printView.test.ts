@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue({ completed: true }) }));
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
-import { invoke } from "@tauri-apps/api/core";
-import { isMacPlatform, printElement } from "./printView";
+type PrintView = typeof import("./printView");
+/** A fresh module per test: a print one test leaves running never reaches the next. */
+let view: PrintView;
 
 function setUserAgent(ua: string) {
   Object.defineProperty(window.navigator, "userAgent", { value: ua, configurable: true });
@@ -14,27 +16,43 @@ function setUserAgent(ua: string) {
 
 const WIN_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/120";
 const MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15";
+const LINUX_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)";
 
-/** A native print that ends when the test says so — the panel stays open until then. */
-function openPanel(): { end: () => void } {
-  let end!: () => void;
-  vi.mocked(invoke).mockImplementationOnce(() => new Promise((resolve) => { end = () => resolve({ completed: true }); }));
-  return { end: () => end() };
+type NativePrint = { end: (completed?: boolean) => void; fail: (error: Error) => void };
+
+/**
+ * The native side: each `print_webview` is a print that ends when the test
+ * says so (the panel stays open until then); `print_in_progress` answers
+ * whether a panel is open.
+ */
+function native(panelOpen: () => boolean = () => true): { prints: NativePrint[] } {
+  const prints: NativePrint[] = [];
+  vi.mocked(invoke).mockImplementation((cmd: string) => {
+    if (cmd === "print_in_progress") return Promise.resolve(panelOpen());
+    return new Promise((resolve, reject) => {
+      prints.push({ end: (completed = true) => resolve({ completed }), fail: reject });
+    });
+  });
+  return { prints };
 }
 
+const hosts = () => document.querySelectorAll(".pv-print-host");
 const host = () => document.querySelector(".pv-print-host");
 const note = (text: string) => {
   const el = document.createElement("div");
   el.textContent = text;
   return el;
 };
+const calls = (cmd: string) => vi.mocked(invoke).mock.calls.filter(([c]) => c === cmd).length;
 
 describe("printView", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    vi.resetModules();
+    view = await import("./printView");
     vi.useFakeTimers();
     vi.mocked(invoke).mockReset();
     vi.mocked(invoke).mockResolvedValue({ completed: true });
-    document.querySelectorAll(".pv-print-host").forEach((n) => n.remove());
+    document.body.replaceChildren();
     window.print = vi.fn();
   });
   afterEach(() => {
@@ -42,15 +60,15 @@ describe("printView", () => {
   });
 
   it("detects macOS user agents only", () => {
-    expect(isMacPlatform(MAC_UA)).toBe(true);
-    expect(isMacPlatform(WIN_UA)).toBe(false);
-    expect(isMacPlatform("Mozilla/5.0 (X11; Linux x86_64) WebKitGTK")).toBe(false);
+    expect(view.isMacPlatform(MAC_UA)).toBe(true);
+    expect(view.isMacPlatform(WIN_UA)).toBe(false);
+    expect(view.isMacPlatform("Mozilla/5.0 (X11; Linux x86_64) WebKitGTK")).toBe(false);
   });
 
   it("macOS: the note stays in the print host until the print operation has ended, however long the panel is open (#209)", async () => {
     setUserAgent(MAC_UA);
-    const panel = openPanel();
-    const done = printElement(note("note body"));
+    const { prints } = native();
+    const done = view.printElement(note("note body"));
 
     expect(invoke).toHaveBeenCalledWith("print_webview");
     expect(window.print).not.toHaveBeenCalled();
@@ -62,37 +80,151 @@ describe("printView", () => {
     window.dispatchEvent(new Event("afterprint"));
     expect(host()?.textContent).toBe("note body");
 
-    panel.end();
+    prints[0]!.end();
     await done;
     expect(host()).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("a second print while one runs is that same print: one host, one operation", async () => {
-    setUserAgent(MAC_UA);
-    const panel = openPanel();
-    const first = printElement(note("first"));
-    const second = printElement(note("second"));
+  it("the host is a direct child of <body>, beside the app's root — the print styles hide everything else there", async () => {
+    setUserAgent(WIN_UA);
+    const root = document.createElement("div");
+    root.id = "root";
+    const reader = note("note body");
+    root.appendChild(reader);
+    document.body.appendChild(root);
+    let parent: Element | null | undefined;
+    window.print = vi.fn(() => { parent = host()?.parentElement; });
 
-    expect(second).toBe(first);
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(document.querySelectorAll(".pv-print-host")).toHaveLength(1);
-    expect(host()?.textContent).toBe("first");
+    await view.printElement(reader);
 
-    panel.end();
-    await first;
-    expect(host()).toBeNull();
-    // Afterwards a print is a new print again.
-    await printElement(note("third"));
-    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(parent).toBe(document.body);
+    expect(root.querySelector(".pv-print-host")).toBeNull();
+    expect(reader.parentElement).toBe(root);
   });
 
-  it("Windows and Linux: the host is there while window.print() runs and goes when it returns, with no timer", async () => {
-    setUserAgent(WIN_UA);
+  it("macOS: a second print while the panel is open is that same print: one host, one operation", async () => {
+    setUserAgent(MAC_UA);
+    const { prints } = native(() => true);
+    const first = view.printElement(note("first"));
+    const second = view.printElement(note("second"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(calls("print_in_progress")).toBe(1);
+    expect(calls("print_webview")).toBe(1);
+    expect(hosts()).toHaveLength(1);
+    expect(host()?.textContent).toBe("first");
+
+    let secondDone = false;
+    void second.then(() => { secondDone = true; });
+    prints[0]!.end();
+    await first;
+    await second;
+    expect(secondDone).toBe(true);
+    expect(host()).toBeNull();
+    // Afterwards a print is a new print again, without asking.
+    const third = view.printElement(note("third"));
+    prints[1]!.end();
+    await third;
+    expect(calls("print_webview")).toBe(2);
+    expect(calls("print_in_progress")).toBe(1);
+  });
+
+  it("macOS: when the native side cannot say, the earlier print counts as running", async () => {
+    setUserAgent(MAC_UA);
+    const prints: NativePrint[] = [];
+    vi.mocked(invoke).mockImplementation((cmd: string) => {
+      if (cmd === "print_in_progress") return Promise.reject(new Error("no window"));
+      return new Promise((resolve, reject) => { prints.push({ end: () => resolve({ completed: true }), fail: reject }); });
+    });
+    const first = view.printElement(note("first"));
+    void view.printElement(note("second"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls("print_webview")).toBe(1);
+    expect(host()?.textContent).toBe("first");
+    prints[0]!.end();
+    await first;
+  });
+
+  it("macOS: a print that never answered is let go when no panel is open — the next print works, and the late answer changes nothing", async () => {
+    setUserAgent(MAC_UA);
+    let panelOpen = true;
+    const { prints } = native(() => panelOpen);
+    const first = view.printElement(note("first"));
+    let firstFailed = false;
+    void first.catch(() => { firstFailed = true; });
+
+    // The panel is gone, but AppKit never called back.
+    panelOpen = false;
+    const second = view.printElement(note("second"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls("print_webview")).toBe(2);
+    expect(hosts()).toHaveLength(1);
+    expect(host()?.textContent).toBe("second");
+
+    // The first one's answer arrives late — a failure: no message, no
+    // fallback, and the second print keeps its host.
+    prints[0]!.fail(new Error("the print operation ended without an answer"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(firstFailed).toBe(false);
+    expect(window.print).not.toHaveBeenCalled();
+    expect(host()?.textContent).toBe("second");
+
+    // A third print now asks again and is the second one.
+    panelOpen = true;
+    const third = view.printElement(note("third"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls("print_webview")).toBe(2);
+    prints[1]!.end();
+    await second;
+    await third;
+    expect(host()).toBeNull();
+  });
+
+  it("macOS: a late success of a print let go does not end the print that replaced it", async () => {
+    setUserAgent(MAC_UA);
+    let panelOpen = false;
+    const { prints } = native(() => panelOpen);
+    void view.printElement(note("first"));
+    const second = view.printElement(note("second"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls("print_webview")).toBe(2);
+
+    prints[0]!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host()?.textContent).toBe("second");
+    // The second print is still the one that runs: a further print asks again.
+    panelOpen = true;
+    void view.printElement(note("third"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls("print_in_progress")).toBe(2);
+    expect(calls("print_webview")).toBe(2);
+    prints[1]!.end();
+    await second;
+    expect(host()).toBeNull();
+  });
+
+  it("macOS: two prints asking at once start one new print", async () => {
+    setUserAgent(MAC_UA);
+    const { prints } = native(() => false);
+    void view.printElement(note("first"));
+    const a = view.printElement(note("second"));
+    const b = view.printElement(note("third"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls("print_in_progress")).toBe(1);
+    expect(calls("print_webview")).toBe(2);
+    expect(hosts()).toHaveLength(1);
+    prints[1]!.end();
+    await a;
+    await b;
+  });
+
+  it.each([["Windows", WIN_UA], ["Linux", LINUX_UA]])("%s: the host is there while window.print() runs and goes when it returns, with no timer", async (_name, ua) => {
+    setUserAgent(ua);
     let seen: string | null | undefined;
     window.print = vi.fn(() => { seen = host()?.textContent; });
 
-    await printElement(note("note body"));
+    await view.printElement(note("note body"));
 
     expect(window.print).toHaveBeenCalledTimes(1);
     expect(invoke).not.toHaveBeenCalled();
@@ -101,17 +233,61 @@ describe("printView", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("cleans up when the native command fails (fallback) or window.print() throws", async () => {
+  it("macOS: a failed native print fails the print (no window.print(), which WKWebView ignores) and cleans up", async () => {
     setUserAgent(MAC_UA);
     vi.mocked(invoke).mockRejectedValueOnce(new Error("unsupported"));
-    await printElement(note("a"));
-    expect(window.print).toHaveBeenCalledTimes(1);
+    const failed = view.printElement(note("a"));
+    await expect(failed).rejects.toBeInstanceOf(view.PrintFailed);
+    await expect(failed).rejects.toThrow("unsupported");
+    expect(window.print).not.toHaveBeenCalled();
     expect(host()).toBeNull();
+    // The next print is a new one.
+    vi.mocked(invoke).mockResolvedValueOnce({ completed: true });
+    await view.printElement(note("b"));
+    expect(calls("print_webview")).toBe(2);
+  });
 
-    setUserAgent(WIN_UA);
+  it.each([["Windows", WIN_UA], ["Linux", LINUX_UA]])("%s: a throwing window.print() fails the print and cleans up", async (_name, ua) => {
+    setUserAgent(ua);
     window.print = vi.fn(() => { throw new Error("no printer"); });
-    await expect(printElement(note("b"))).rejects.toThrow("no printer");
+    const failed = view.printElement(note("b"));
+    await expect(failed).rejects.toBeInstanceOf(view.PrintFailed);
+    await expect(failed).rejects.toThrow("no printer");
     expect(host()).toBeNull();
+  });
+
+  it.each([
+    ["macOS: the native print failed", MAC_UA],
+    ["Windows: window.print() threw", WIN_UA],
+    ["Linux: window.print() threw", LINUX_UA],
+  ])("a print from the menu that fails reaches its error path, never an unhandled rejection (%s)", async (_name, ua) => {
+    setUserAgent(ua);
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("unsupported"));
+    window.print = vi.fn(() => { throw new Error("no printer"); });
+    const onFailed = vi.fn();
+    view.printFromMenu(note("a"), onFailed);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onFailed).toHaveBeenCalledTimes(1);
+    expect(onFailed.mock.calls[0]![0]).toBeInstanceOf(view.PrintFailed);
+    expect(host()).toBeNull();
+  });
+
+  it.each([["macOS", MAC_UA], ["Windows", WIN_UA], ["Linux", LINUX_UA]])("a print from the menu that runs reaches no error path (%s)", async (_name, ua) => {
+    setUserAgent(ua);
+    vi.mocked(invoke).mockResolvedValueOnce({ completed: true });
+    const onFailed = vi.fn();
+    view.printFromMenu(note("a"), onFailed);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onFailed).not.toHaveBeenCalled();
+    expect(calls("print_webview") + vi.mocked(window.print).mock.calls.length).toBe(1);
+  });
+
+  it("a cancelled print on macOS cleans up and is no failure", async () => {
+    setUserAgent(MAC_UA);
+    vi.mocked(invoke).mockResolvedValueOnce({ completed: false });
+    await view.printElement(note("a"));
+    expect(host()).toBeNull();
+    expect(window.print).not.toHaveBeenCalled();
   });
 });
 
