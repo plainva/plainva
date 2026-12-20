@@ -107,6 +107,7 @@ export * from "./sync/ownRemovalNotes.js";
 export * from "./sync/callOff.js";
 export * from "./sync/owedToRemote.js";
 export { SyncRootMissingError, UnsyncableFileError, isLocalStoreBusy, isRequestSendFailure, isSignInFailure } from "./sync/errorKind.js";
+export { MAIL_AUTH_UNAVAILABLE, SIGN_IN_LOOKUP_FAILED, SIGN_IN_UNREADABLE, SIGN_IN_UNREADABLE_AFTER, SignInLookupError, SignInLookupStreak, isSignInLookupFailure, isSignInUnreadable, judgeSignIn, signInVerdict, type SignInJudgement, type SignInVerdict } from "./sync/signInVerdict.js";
 export { listUnsyncablePaths, unsyncableCopyPath, type UnsyncableEntry } from "./sync/unsyncablePaths.js";
 export * from "./sync/syncLifecycle.js";
 export * from "./settingsSync/paths.js";

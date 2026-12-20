@@ -466,15 +466,24 @@ describe("PimWorker", () => {
       return new PimWorker({ cache, buildTarget: async () => target, now: () => NOW, ...extra });
     }
 
-    it("retries a persisted failure on a new runtime only for a fresh sign-in", async () => {
+    // Since 2026-12-18 (anmelde-urteil): a new run asks a persisted failure
+    // once, because a failure an earlier run wrote down may have been a passing
+    // one read wrongly. If it is still refused, it parks again in this run.
+    it("asks a persisted failure once on a new runtime, and parks it again if it still fails", async () => {
       await cache.setScopeState("a1", "account", { lastError: "invalid_grant", lastErrorKind: "fatal", authRevision: "old-login" });
-      const unchanged = fakeTarget([]);
-      await autoCycle(workerFor(unchanged, { accountAuthRevision: async () => "old-login" }));
-      expect(unchanged.listCalendars).not.toHaveBeenCalled();
+      const refused = { ...fakeTarget([]), listCalendars: vi.fn(async () => { throw new Error("invalid_grant"); }) };
+      const worker = workerFor(refused, { accountAuthRevision: async () => "old-login" });
+      await autoCycle(worker);
+      await vi.waitFor(() => expect(refused.listCalendars).toHaveBeenCalledTimes(1));
+      await new Promise((r) => setTimeout(r, 10));
+      worker.stop();
+      await autoCycle(worker);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(refused.listCalendars).toHaveBeenCalledTimes(1);
       const repaired = fakeTarget([]);
       await autoCycle(workerFor(repaired, { accountAuthRevision: async () => "fresh-login" }));
-      expect(repaired.listCalendars).toHaveBeenCalledTimes(1);
-      expect((await cache.getScopeState("a1", "account"))?.lastErrorKind).toBeNull();
+      await vi.waitFor(() => expect(repaired.listCalendars).toHaveBeenCalledTimes(1));
+      await vi.waitFor(async () => expect((await cache.getScopeState("a1", "account"))?.lastErrorKind).toBeNull());
     });
 
     it("a fresh login also wakes failures written before revisions existed", async () => {
@@ -505,16 +514,19 @@ describe("PimWorker", () => {
       const failed = { ...fakeTarget([]), listCalendars: vi.fn(async () => { throw new Error("invalid_grant"); }) };
       const worker = workerFor(failed, { accountAuthRevision: async () => "fresh-login" });
       await worker.triggerImmediate();
-      await autoCycle(workerFor(failed, { accountAuthRevision: async () => "fresh-login" }));
+      await autoCycle(worker);
       expect(failed.listCalendars).toHaveBeenCalledTimes(1);
       expect((await cache.getScopeState("a1", "account"))?.authRevision).toBe("fresh-login");
     });
 
     it("a credential read failure does not treat a parked login as replaced", async () => {
-      await cache.setScopeState("a1", "account", { lastError: "invalid_grant", lastErrorKind: "fatal", authRevision: "old-login" });
-      const target = fakeTarget([]);
-      await autoCycle(workerFor(target, { accountAuthRevision: async () => { throw new Error("keychain locked"); } }));
-      expect(target.listCalendars).not.toHaveBeenCalled();
+      const failed = { ...fakeTarget([]), listCalendars: vi.fn(async () => { throw new Error("invalid_grant"); }) };
+      let revision: () => Promise<string> = async () => "old-login";
+      const worker = workerFor(failed, { accountAuthRevision: () => revision() });
+      await worker.triggerImmediate();
+      revision = async () => { throw new Error("keychain locked"); };
+      await autoCycle(worker);
+      expect(failed.listCalendars).toHaveBeenCalledTimes(1);
     });
 
     it("is skipped once its last failure was an answer, and keeps saying so", async () => {

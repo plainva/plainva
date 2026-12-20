@@ -609,6 +609,19 @@ fn auth_mechanisms(ehlo: &str) -> Vec<String> {
         .collect()
 }
 
+/// The verdict on the server's reply to AUTH XOAUTH2 (finding 2026-12-18).
+/// 535, 534 and 530 refuse the sign-in; a 4xx (454 "try again later", 421
+/// "service not available") refuses it FOR NOW, and was read as a refused
+/// sign-in until now. Any other code says nothing about the sign-in.
+pub(crate) fn smtp_xoauth2_outcome(code: u16) -> Result<(), String> {
+    match code {
+        235 => Ok(()),
+        530 | 534 | 535 => Err("MAIL_OAUTH_REJECTED".into()),
+        400..=499 => Err(format!("MAIL_AUTH_UNAVAILABLE: smtp error ({code})")),
+        other => Err(format!("SMTP XOAUTH2 authentication ended with reply {other}")),
+    }
+}
+
 fn authenticate(stream: &mut SmtpStream, ehlo: &str, user: &str, pass: &str, auth: Option<crate::mail_imap::MailAuth>) -> Result<(), String> {
     let mechanisms = auth_mechanisms(ehlo);
     if auth == Some(crate::mail_imap::MailAuth::Xoauth2) {
@@ -622,7 +635,7 @@ fn authenticate(stream: &mut SmtpStream, ehlo: &str, user: &str, pass: &str, aut
             stream.flush().map_err(|_| "SMTP authentication connection failed".to_string())?;
             code = read_reply(stream).map_err(|_| "SMTP authentication connection failed".to_string())?.0;
         }
-        return if code == 235 { Ok(()) } else { Err("MAIL_OAUTH_REJECTED".into()) };
+        return smtp_xoauth2_outcome(code);
     }
     if mechanisms.iter().any(|m| m == "PLAIN") {
         let payload = base64::engine::general_purpose::STANDARD.encode(format!("\0{user}\0{pass}").as_bytes());
@@ -757,6 +770,22 @@ pub async fn mail_send(
 
 fn client_ident() -> &'static str {
     "plainva.local"
+}
+
+#[cfg(test)]
+mod xoauth2_outcome_tests {
+    use super::smtp_xoauth2_outcome;
+
+    #[test]
+    fn only_a_refusal_code_is_a_refused_sign_in() {
+        assert_eq!(smtp_xoauth2_outcome(235), Ok(()));
+        for code in [530, 534, 535] { assert_eq!(smtp_xoauth2_outcome(code), Err("MAIL_OAUTH_REJECTED".to_string()), "{code}"); }
+        for code in [421, 432, 454] {
+            let said = smtp_xoauth2_outcome(code).unwrap_err();
+            assert!(said.starts_with("MAIL_AUTH_UNAVAILABLE"), "{code}: {said}");
+        }
+        assert_ne!(smtp_xoauth2_outcome(504), Err("MAIL_OAUTH_REJECTED".to_string()));
+    }
 }
 
 #[cfg(test)]
