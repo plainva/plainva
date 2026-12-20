@@ -148,7 +148,17 @@ export function fieldMailboxes(headers: ReadonlyMap<string, string>, repeated: R
  * address field with it reads as no mailbox (`parseAddressList`).
  */
 function unfoldedLines(head: string): string[] {
-  return head.replace(/\r*\n[ \t]+/g, " ").split(/\r*\n/);
+  // The CRs before a line feed go in one pass: a regular expression for them would run quadratic on a long run of CRs.
+  let text = "";
+  let crs = 0;
+  for (const c of head) {
+    if (c === "\r") { crs++; continue; }
+    if (c !== "\n") text += "\r".repeat(crs);
+    crs = 0;
+    text += c;
+  }
+  text += "\r".repeat(crs);
+  return text.replace(/\n[ \t]+/g, " ").split("\n");
 }
 
 /** Header map with unfolded values; later duplicates are kept as the first. */
