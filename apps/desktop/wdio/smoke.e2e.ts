@@ -709,8 +709,15 @@ describe("Plainva native smoke", () => {
     await closeDialog();
     for (let round = 1; round <= 40; round += 1) {
       await browser.switchToWindow(mainHandle);
+      // The note back in the central window: S5 and every round before moved
+      // it into the window that was then closed.
+      const entry = $('//*[@data-testid="file-tree"]//*[normalize-space(text())="smoke-note"]');
+      await entry.waitForExist({ timeout: 10_000 });
+      await entry.click();
+      const menu = $('[data-testid="editor-menu-btn"]');
+      await menu.waitForExist({ timeout: 10_000 });
       const before = await labels();
-      await $('[data-testid="editor-menu-btn"]').click();
+      await menu.click();
       const item = $('[data-testid="editor-menu-new-window"]');
       await item.waitForExist({ timeout: 10_000 });
       await item.click();
