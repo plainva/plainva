@@ -48,6 +48,12 @@
 //!   then is refused by Tauri ("could not restore a window").
 //! - A `destroy` that fails leaves the window hidden for good; it fails only
 //!   for a window that is gone already.
+//! - Should `Destroyed` not come after a queued destroy, the label waits
+//!   `DESTROYED_WITHIN` (10 s) and is then freed all the same: in those
+//!   seconds no opener brings the window back. Is the window still there
+//!   after the deadline (hidden, its destroy queued and never run), an opener
+//!   finds that old window and brings it forward. That is meant: an old
+//!   window rather than none, and the label is never unusable for good.
 //! - In the moment between the central page's handler being in place and the
 //!   backend hearing of it, a close is retired twice over: the handler writes,
 //!   and the backend may destroy the window 500 ms after the request.
@@ -63,7 +69,7 @@
 //! - At the app's exit, MCP and ACP programs end together, but a program that
 //!   does not go waits out its grace period on the main thread (up to 4 s).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
@@ -75,29 +81,50 @@ pub const RETIRE_WAIT: Option<Duration> = Some(Duration::from_millis(500));
 #[cfg(not(target_os = "macos"))]
 pub const RETIRE_WAIT: Option<Duration> = None;
 
-/// The labels of windows that are hidden and wait to be destroyed.
+/// The labels of windows that are hidden and wait to be destroyed, each with
+/// the number of its retirement: a late fallback frees only the retirement it
+/// belongs to, never a later one under the same label.
 #[derive(Default)]
-pub struct Retiring(Mutex<HashSet<String>>);
+pub struct Retiring(Mutex<(u64, HashMap<String, u64>)>);
 
 impl Retiring {
-    fn begin(&self, label: &str) -> bool {
-        self.0
-            .lock()
-            .map(|mut set| set.insert(label.to_string()))
-            .unwrap_or(false)
+    /// Starts a retirement; `None` when one waits under this label already.
+    fn begin(&self, label: &str) -> Option<u64> {
+        let mut inner = self.0.lock().ok()?;
+        if inner.1.contains_key(label) {
+            return None;
+        }
+        inner.0 += 1;
+        let number = inner.0;
+        inner.1.insert(label.to_string(), number);
+        Some(number)
     }
     pub fn contains(&self, label: &str) -> bool {
         self.0
             .lock()
-            .map(|set| set.contains(label))
+            .map(|inner| inner.1.contains_key(label))
             .unwrap_or(false)
     }
     pub fn end(&self, label: &str) {
-        if let Ok(mut set) = self.0.lock() {
-            set.remove(label);
+        if let Ok(mut inner) = self.0.lock() {
+            inner.1.remove(label);
+        }
+    }
+    /// Ends this retirement if it still waits; a later one is left alone.
+    fn end_if(&self, label: &str, number: u64) {
+        if let Ok(mut inner) = self.0.lock() {
+            if inner.1.get(label) == Some(&number) {
+                inner.1.remove(label);
+            }
         }
     }
 }
+
+/// How long a queued destroy may take before the label is freed anyway. Far
+/// longer than a destroy takes: it is there for a `Destroyed` that never comes,
+/// so that a label is never unusable for good (the capture window could not be
+/// opened again until a restart).
+const DESTROYED_WITHIN: Duration = Duration::from_secs(10);
 
 /// Waits until a hidden window may be destroyed. A fixed wait for now; a signal
 /// from WebKit that its last tree was presented would go here.
@@ -121,6 +148,17 @@ fn retire_after<R: Runtime>(
     wait: Option<Duration>,
     destroy: impl FnOnce(&tauri::WebviewWindow<R>) -> bool + Send + 'static,
 ) {
+    retire_after_with(app, label, wait, DESTROYED_WITHIN, destroy);
+}
+
+/// `retire_after` with the fallback's deadline given, for the tests.
+fn retire_after_with<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    wait: Option<Duration>,
+    within: Duration,
+    destroy: impl FnOnce(&tauri::WebviewWindow<R>) -> bool + Send + 'static,
+) {
     let Some(window) = app.get_webview_window(label) else {
         return;
     };
@@ -128,9 +166,9 @@ fn retire_after<R: Runtime>(
         let _ = destroy(&window);
         return;
     };
-    if !app.state::<Retiring>().begin(label) {
+    let Some(number) = app.state::<Retiring>().begin(label) else {
         return;
-    }
+    };
     let _ = window.hide();
     let handle = app.clone();
     let label = label.to_string();
@@ -149,7 +187,18 @@ fn retire_after<R: Runtime>(
             // (review of 2026-12-20, F9). Nothing queued: free it now.
             if !queued {
                 inner.state::<Retiring>().end(&label);
+                return;
             }
+            // The fallback: should `Destroyed` never come, the label is freed
+            // after `within` all the same (review of 2026-12-20, on F9).
+            let late = inner.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(within);
+                let last = late.clone();
+                let _ = late.run_on_main_thread(move || {
+                    last.state::<Retiring>().end_if(&label, number);
+                });
+            });
         });
     });
 }
@@ -307,15 +356,15 @@ mod tests {
     #[test]
     fn a_label_waits_once_and_is_free_again_when_it_ends() {
         let retiring = Retiring::default();
-        assert!(retiring.begin("capture-main"));
+        assert!(retiring.begin("capture-main").is_some());
         assert!(retiring.contains("capture-main"));
         assert!(
-            !retiring.begin("capture-main"),
+            retiring.begin("capture-main").is_none(),
             "a second close while it waits starts nothing"
         );
         retiring.end("capture-main");
         assert!(!retiring.contains("capture-main"));
-        assert!(retiring.begin("capture-main"));
+        assert!(retiring.begin("capture-main").is_some());
     }
 
     use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
@@ -407,7 +456,7 @@ mod tests {
     fn a_destroyed_window_frees_its_label_and_its_claim() {
         let app = app_with(&["aux-note-1"]);
         let handle = app.handle().clone();
-        assert!(handle.state::<Retiring>().begin("aux-note-1"));
+        assert!(handle.state::<Retiring>().begin("aux-note-1").is_some());
         handle.state::<ClosedByPage>().add("aux-note-1");
         handle.state::<ClosedByPage>().add("aux-note-2");
         on_destroyed(&handle, "aux-note-1");
@@ -491,7 +540,7 @@ mod tests {
         let app = app_with(&["main"]);
         let handle = app.handle().clone();
         assert!(live_window(&handle, "main").is_some());
-        assert!(handle.state::<Retiring>().begin("main"));
+        assert!(handle.state::<Retiring>().begin("main").is_some());
         assert!(live_window(&handle, "main").is_none());
         // Every Rust way that shows the central window asks for it this way.
         for (file, source) in [
@@ -553,6 +602,53 @@ mod tests {
             !handle.state::<Retiring>().contains(CAPTURE_WINDOW),
             "gone: its label is free again"
         );
+    }
+
+    #[test]
+    fn a_destroyed_that_never_comes_frees_the_label_after_the_deadline() {
+        let app = app_with(&[CAPTURE_WINDOW]);
+        let handle = app.handle().clone();
+        let (seen, destroy) = recorder();
+        let within = Duration::from_millis(600);
+        retire_after_with(&handle, CAPTURE_WINDOW, WAIT, within, destroy());
+        assert!(wait_until(|| !destroyed(&seen).is_empty()));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            handle.state::<Retiring>().contains(CAPTURE_WINDOW),
+            "inside the deadline it still waits"
+        );
+        assert!(
+            wait_until(|| !handle.state::<Retiring>().contains(CAPTURE_WINDOW)),
+            "no `Destroyed` came: the label is free all the same"
+        );
+        // The recorder destroyed nothing: the old window is still there, and
+        // an opener finds it and brings it forward. Meant so: an old window
+        // rather than none.
+        assert!(
+            live_window(&handle, CAPTURE_WINDOW).is_some(),
+            "after the deadline the old window is found again"
+        );
+    }
+
+    #[test]
+    fn the_fallback_of_an_earlier_retirement_leaves_a_later_one_alone() {
+        let app = app_with(&[CAPTURE_WINDOW]);
+        let handle = app.handle().clone();
+        let (seen, destroy) = recorder();
+        let within = Duration::from_millis(600);
+        retire_after_with(&handle, CAPTURE_WINDOW, WAIT, within, destroy());
+        assert!(wait_until(|| !destroyed(&seen).is_empty()));
+        // Gone, and a new window under the label is closed in its turn.
+        on_destroyed(&handle, CAPTURE_WINDOW);
+        let later = handle.state::<Retiring>().begin(CAPTURE_WINDOW);
+        assert!(later.is_some());
+        std::thread::sleep(Duration::from_millis(900));
+        assert!(
+            handle.state::<Retiring>().contains(CAPTURE_WINDOW),
+            "the earlier fallback did not free the later retirement"
+        );
+        handle.state::<Retiring>().end_if(CAPTURE_WINDOW, later.unwrap());
+        assert!(!handle.state::<Retiring>().contains(CAPTURE_WINDOW));
     }
 
     #[test]
