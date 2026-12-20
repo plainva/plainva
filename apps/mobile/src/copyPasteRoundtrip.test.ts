@@ -56,11 +56,15 @@ describe("copy and paste on the phone (issue #209)", () => {
     // A paste that is neither a file nor a link over a selection returns false: the session's paste takes it.
     expect(host).toMatch(/handlePaste: \(event, view\) => \{[\s\S]*?return true;\s*\}\s*return false;\s*\},/);
     expect(host).toMatch(/writeNoteCopy\(selected, vault\.vaultId\)/);
+    // Its copies are filed under the vault's id, the key "Forget this vault" clears (`forgetVaultMemories`).
+    expect(host).toMatch(/copyVault: vault\.vaultId,/);
   });
 
   it("a passage copied in the phone's live preview pastes back as its Markdown", () => {
     for (const [name, text] of Object.entries(COPY_CORPUS)) {
       const source = phoneEditor(text);
+      // Focused, so the page's selection lies in the editor, as a copy on the phone has it.
+      source.view.focus();
       source.view.dispatch({ selection: { anchor: 0, head: text.length } });
       const clipboard = new Clipboard();
       fire(source.view.contentDOM, "copy", clipboard);

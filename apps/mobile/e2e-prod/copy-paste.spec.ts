@@ -85,7 +85,9 @@ test("the reader's Copy, pasted while editing: the passage's Markdown, character
   await open(page);
   const sel = await selectText(page, "Steps", "deeper");
   expect(sel.to).toBeGreaterThan(sel.from);
-  const passage = NOTE.slice(sel.from, sel.to);
+  // Selected from the heading's first letter: the copy takes its hidden `## ` too (review 1, F9).
+  expect(NOTE.slice(sel.from - 3, sel.from)).toBe("## ");
+  const passage = NOTE.slice(sel.from - 3, sel.to);
   // The passage spans a heading, a task with a wiki link and a nested numbered list.
   expect(passage).toContain("- [ ] Call [[Anna|her]]");
   await page.getByTestId("read-selection-copy").click();
@@ -107,7 +109,7 @@ test("copy and paste while editing, a selection that begins and ends inside a li
   await open(page);
   await page.getByTestId("note-edit").click();
   await expect(page.locator('.m-editor .cm-content[contenteditable="true"]')).toBeVisible();
-  const from = NOTE.indexOf("Steps");
+  const from = NOTE.indexOf("Call") + 2;
   const to = NOTE.indexOf("deeper") + 3;
   await page.evaluate(([a, b]) => {
     const v = (document.querySelector(".m-editor .cm-content") as any).cmTile.root.view;

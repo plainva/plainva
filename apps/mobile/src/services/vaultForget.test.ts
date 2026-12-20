@@ -16,7 +16,7 @@ vi.mock("@capacitor/filesystem", () => ({
   },
 }));
 
-import { setPlatformServices, barLayoutKey, type ISettingsStore } from "@plainva/ui";
+import { setPlatformServices, barLayoutKey, editorCopyVaultPrefix, writeNoteCopy, type ISettingsStore } from "@plainva/ui";
 import { mailAccountsKey, mailSecretKey } from "@plainva/ui/mail";
 import { accountSecretKey } from "./accountBroker";
 import { pimSecretKey } from "./pim/pimCredentials";
@@ -28,6 +28,7 @@ import {
   mobileKeyringCacheKey,
   forgetVaultSecrets,
   forgetVaultStoreKeys,
+  forgetVaultMemories,
 } from "./vaultForget";
 
 const VAULT = "abc123";
@@ -205,5 +206,26 @@ describe("forgetVaultMemories (feedback round 2026-09-01, P8)", () => {
     expect(localStorage.getItem("plainva-profile-announced-v1")).toBeNull();
     expect(localStorage.getItem("plainva-scroll-v2")).toBe("{}");
     expect(localStorage.getItem("plainva-folder-sort")).toBe("title");
+  });
+});
+
+describe("\"Forget this vault\" clears the passage copied in it (issue 209, review 1: M27/M31)", () => {
+  it("removes that vault's stored copy and keeps another vault's", async () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => {} } });
+    try {
+      localStorage.clear();
+      await writeNoteCopy("# Mine", VAULT);
+      const keys = () => Object.keys(localStorage).filter((k) => k.startsWith("plainva-editor-copy:"));
+      expect(keys()).toHaveLength(1);
+      expect(keys()[0].startsWith(editorCopyVaultPrefix(VAULT))).toBe(true);
+      forgetVaultMemories(OTHER);
+      expect(keys()).toHaveLength(1);
+      forgetVaultMemories(VAULT);
+      expect(keys()).toEqual([]);
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+    }
   });
 });

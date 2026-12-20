@@ -126,15 +126,15 @@ export function editableIsEditor(t: EditableTarget): boolean {
 /**
  * Copy or cut from the app's menu (issue #209). Over a CodeMirror editor through the editor's own
  * copy, so the clipboard carries what a copy from the keyboard carries and a paste in Plainva gets
- * the Markdown back. False where the target is no editor: the menu then writes the selected text.
+ * the Markdown back. False where the target is no editor or the editor's copy did not run: the menu
+ * then writes the selected text.
  */
 export async function copyFromEditable(t: EditableTarget, cut: boolean): Promise<boolean> {
   const root = codeMirrorRoot(t);
   if (!root) return false;
   const module = codeMirror ?? (await loadCodeMirror());
-  const done = await module.copyInCodeMirror(root, cut);
-  if (done === false) throw new Error("copy failed");
-  return done === true;
+  // False also where the editor's copy could not run: the menu then writes the selected text, as before (review 1, F6).
+  return (await module.copyInCodeMirror(root, cut)) === true;
 }
 
 /**

@@ -89,7 +89,7 @@ test('copy in one note, paste in another: the Markdown, character for character'
 test('a selection that begins and ends inside a line, cut and pasted back', async ({ page }) => {
   await page.goto('/');
   await openNote(page, 'Copy');
-  const from = NOTE.indexOf('Steps');
+  const from = NOTE.indexOf('Call') + 2;
   const to = NOTE.indexOf('deeper') + 3;
   await select(page, from, to);
   await page.keyboard.press('ControlOrMeta+x');
@@ -153,4 +153,30 @@ test('copy and paste from the app\'s own menu keep the Markdown too', async ({ p
   await page.locator('.cm-line').first().click({ button: 'right' });
   await page.getByRole('menuitem', { name: /^(Paste|Einfügen)$/ }).click();
   await expect.poll(() => view(page)).toBe('Target\n' + NOTE.slice(0, PASSAGE_END));
+});
+
+test('a selection made with the mouse from the visible start of a heading copies the heading (review 1, F9)', async ({ page }) => {
+  await page.goto('/');
+  await openNote(page, 'Copy');
+  const heading = NOTE.indexOf('## Steps');
+  const deeper = NOTE.indexOf('deeper') + 'deeper'.length;
+  await caretAt(page, NOTE.indexOf('END'));
+  // The live preview hides `## ` while the caret is elsewhere: the person starts on the "S" they see.
+  const [start, end] = await page.evaluate(([a, b]) => {
+    const v = (document.querySelector('.cm-content') as any).cmTile.root.view;
+    const s = v.coordsAtPos(a + 3)!;
+    const e = v.coordsAtPos(b)!;
+    return [{ x: s.left + 1, y: (s.top + s.bottom) / 2 }, { x: e.right, y: (e.top + e.bottom) / 2 }];
+  }, [heading, deeper]);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move((start.x + end.x) / 2, (start.y + end.y) / 2, { steps: 5 });
+  await page.mouse.move(end.x, end.y, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.press('ControlOrMeta+c');
+  await caretAt(page, 'end');
+  await page.keyboard.press('ControlOrMeta+v');
+  const pasted = (await view(page)).slice(NOTE.length);
+  expect(pasted.slice(0, 16)).toBe('## Steps **now**');
+  expect(pasted.endsWith('deeper')).toBe(true);
 });

@@ -5,11 +5,13 @@ import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
 // whose module-level `Store.load` needs the Tauri bridge (absent in jsdom).
 vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 
-import { EditorSelection } from "@codemirror/state";
+import { EditorSelection, StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { i18n as I18nInstance } from "i18next";
 import { undo } from "@codemirror/commands";
-import { COPY_ATTRIBUTE, COPY_KEPT_MS, COPY_STORED_MAX_CHARS, createEditorSession, editorCopyVaultPrefix, forgetCopyInThisWindowForTests, forgetEditorCopies, markdownToPlainText, pasteIntoField, setCopyClockForTests, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
+import { COPY_ATTRIBUTE, COPY_KEPT_MS, COPY_RICH_HTML_MAX_CHARS, COPY_RICH_HTML_MAX_PREFIX, COPY_STORED_MAX_CHARS, copyFromEditable, copyGetsRichHtml, copyStart, copyMarkdownToHtml, createEditorSession, dropIn, editorCopyVaultPrefix, forgetCopyInThisWindowForTests, forgetEditorCopies, markdownToHtml, markdownToPlainText, pasteClipboardText, pasteIntoField, setCopyClockForTests, writeNoteCopy, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
+import { EditorView as CMView } from "@codemirror/view";
+import { forceFullParse } from "../test-parse";
 import { collectPerVaultLocalStorageKeys } from "../services/vaultForget";
 import { COPY_CORPUS } from "./copyPasteCorpus";
 
@@ -70,10 +72,10 @@ function deps(): EditorSessionDeps {
 
 const open: EditorSession[] = [];
 /** A session as the desktop builds it, or as the phone does (`touchInput`). */
-function editor(doc: string, mode: "live" | "source" = "live", touchInput = false, vaultPath = "/vaults/A"): EditorView {
+function editor(doc: string, mode: "live" | "source" = "live", touchInput = false, vaultPath = "/vaults/A", more: { editable?: boolean; deps?: Partial<EditorSessionDeps> } = {}): EditorView {
   const parent = document.createElement("div");
   document.body.appendChild(parent);
-  const session = createEditorSession({ parent, doc, mode, vaultPath, i18n: fakeI18n, headerTexts: HEADER_TEXTS, deps: { current: deps() }, touchInput });
+  const session = createEditorSession({ parent, doc, mode, vaultPath, i18n: fakeI18n, headerTexts: HEADER_TEXTS, deps: { current: { ...deps(), ...more.deps } }, touchInput, editable: more.editable });
   open.push(session);
   return session.view;
 }
@@ -128,7 +130,9 @@ describe("copy and paste in Plainva give back the Markdown (issue #209)", () => 
             for (const [a, b] of stretches(text)) {
               const clipboard = copy(source, base + a, base + b);
               const target = editor("", into, shell === "phone");
-              expect(paste(target, clipboard), `${name} [${a}, ${b}]`).toBe(text.slice(a, b));
+              // The live preview takes a heading's hidden marks with a passage begun at its first letter (copyStart, F9).
+              const start = from === "live" ? copyStart(source.state, base + a, base + b) - base : a;
+              expect(paste(target, clipboard), `${name} [${a}, ${b}]`).toBe(text.slice(start, b));
               checked++;
             }
           }
@@ -349,5 +353,282 @@ describe("the remembered copy lies outside the vault by the draft journal's rule
     expect(paste(editor(""), clipboard)).toBe(big);
     forgetCopyInThisWindowForTests();
     expect(paste(editor(""), clipboard)).toBe(markdownToPlainText(big));
+  });
+});
+
+/** The text a filter chain of the editor makes of a drop's or a paste's text (CodeMirror's `textFilter`). */
+const inputFilters = (view: EditorView, text: string) => view.state.facet(CMView.clipboardInputFilter).reduce((t, f) => f(t, view.state), text);
+const idOf = (html: string) => new RegExp(`${COPY_ATTRIBUTE}="([^"]+)"`).exec(html)![1];
+
+describe("what CodeMirror's own handlers do before they dispatch, the editor's handlers do too (review 1 of #209)", () => {
+  /** A character typed into the DOM that the editor has not read yet (an IME composition, a held key). */
+  function typedUnread(view: EditorView, char: string) {
+    const walker = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT);
+    let node: Text | null = null;
+    while (walker.nextNode()) node = walker.currentNode as Text;
+    node!.nodeValue += char;
+    document.getSelection()!.collapse(node!, node!.nodeValue!.length);
+  }
+
+  it("H1: a paste of a copy keeps text typed and not yet read, from the keyboard and from the menu", async () => {
+    const clipboard = copy(editor("**bold**"), 0, 8);
+    const formats = { plain: clipboard.getData("text/plain"), html: clipboard.getData("text/html") };
+    const byKey = editor("hello");
+    byKey.focus();
+    byKey.dispatch({ selection: EditorSelection.cursor(5) });
+    typedUnread(byKey, "X");
+    fire(byKey, "paste", clipboard);
+    expect(byKey.state.doc.toString()).toBe("helloX**bold**");
+    const byMenu = editor("hello");
+    byMenu.focus();
+    byMenu.dispatch({ selection: EditorSelection.cursor(5) });
+    typedUnread(byMenu, "X");
+    pasteClipboardText(byMenu, formats);
+    expect(byMenu.state.doc.toString()).toBe("helloX**bold**");
+    // Another program's text from the menu: the same.
+    const foreign = editor("hello");
+    foreign.focus();
+    foreign.dispatch({ selection: EditorSelection.cursor(5) });
+    typedUnread(foreign, "X");
+    pasteClipboardText(foreign, { plain: "bold", html: "" });
+    expect(foreign.state.doc.toString()).toBe("helloXbold");
+  });
+
+  it("H1: a cut keeps text typed and not yet read", () => {
+    const view = editor("hello\n\n**bold**");
+    view.focus();
+    view.dispatch({ selection: EditorSelection.single(7, 15) });
+    const walker = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT);
+    let hello: Text | null = null;
+    while (walker.nextNode()) if (walker.currentNode.nodeValue === "hello") hello = walker.currentNode as Text;
+    // Appended, so the page's selection stays on the passage in the next line.
+    hello!.appendData("X");
+    fire(view, "cut", new Clipboard());
+    expect(view.state.doc.toString()).toBe("helloX\n\n");
+  });
+
+  it("F8: the editor's input filters see what a copy inserts", () => {
+    const clipboard = copy(editor("**bold**"), 0, 8);
+    const target = editor("");
+    target.dispatch({ effects: StateEffect.appendConfig.of(CMView.clipboardInputFilter.of((t) => t.toUpperCase())) });
+    expect(paste(target, clipboard)).toBe("**BOLD**");
+    const byMenu = editor("");
+    byMenu.dispatch({ effects: StateEffect.appendConfig.of(CMView.clipboardInputFilter.of((t) => t.toUpperCase())) });
+    pasteClipboardText(byMenu, { plain: clipboard.getData("text/plain"), html: clipboard.getData("text/html") });
+    expect(byMenu.state.doc.toString()).toBe("**BOLD**");
+  });
+
+  it("F2: a selection with nothing readable (a fence line) is left to the platform's copy, as CodeMirror leaves it", () => {
+    for (const doc of ["```", "  ```"]) {
+      const clipboard = copy(editor(`${doc}\n`), 0, doc.length);
+      expect(clipboard.getData("text/html"), doc).toBe("");
+    }
+  });
+
+  it("F3: a copy whose selection the page holds outside the editor is not the editor's", () => {
+    const view = editor("# Title\n");
+    view.focus();
+    view.dispatch({ selection: EditorSelection.single(0, 7) });
+    const outside = document.createElement("p");
+    outside.textContent = "outside";
+    document.body.appendChild(outside);
+    document.getSelection()!.selectAllChildren(outside);
+    const clipboard = new Clipboard();
+    fire(view, "copy", clipboard);
+    expect(clipboard.getData("text/html")).toBe("");
+  });
+
+  it("M8/M9: in read mode (the phone's reader) a cut deletes nothing and a paste writes nothing", () => {
+    const text = "# Title\n\nBody\n";
+    const reader = editor(text, "live", true, "/vaults/A", { editable: false });
+    const clipboard = copy(reader, 0, text.length, "cut");
+    expect(reader.state.doc.toString()).toBe(text);
+    expect(clipboard.getData("text/html")).toContain(COPY_ATTRIBUTE);
+    paste(reader, clipboard, 0);
+    expect(reader.state.doc.toString()).toBe(text);
+    pasteClipboardText(reader, { plain: clipboard.getData("text/plain"), html: clipboard.getData("text/html") });
+    expect(reader.state.doc.toString()).toBe(text);
+  });
+
+  it("M20: a paste the shell takes itself (a file, a link over a selection) is not also the copy's", () => {
+    const clipboard = copy(editor("**bold**"), 0, 8);
+    const target = editor("", "live", false, "/vaults/A", { deps: { handlePaste: () => true } });
+    expect(paste(target, clipboard)).toBe("");
+  });
+
+  it("M32: the field of a table cell in the live preview takes a copy as its Markdown", () => {
+    const clipboard = copy(editor("**bold** [[Note|n]]"), 0, 19);
+    // The caret stays on the first line: a table under the caret shows its source.
+    const doc = "Intro\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    const view = editor(doc);
+    forceFullParse(view, doc.length);
+    const cell = view.dom.querySelector<HTMLTableElement>("table.cm-md-table")!.tBodies[0].rows[0].cells[1];
+    cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    const field = view.dom.querySelector<HTMLTextAreaElement>("textarea.cm-md-table-input")!;
+    expect(field).toBeTruthy();
+    field.setSelectionRange(field.value.length, field.value.length);
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: clipboard });
+    field.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(field.value).toBe("2**bold** [[Note|n]]");
+  });
+});
+
+describe("a copy, a cut and the start of a drag cost what they cost before, however large or deep (review 1 of #209, H2)", () => {
+  it("the HTML built as the reading view builds it is made up to a size and a line prefix, one pass to tell", () => {
+    expect(copyGetsRichHtml("a".repeat(COPY_RICH_HTML_MAX_CHARS))).toBe(true);
+    expect(copyGetsRichHtml("a".repeat(COPY_RICH_HTML_MAX_CHARS + 1))).toBe(false);
+    expect(copyGetsRichHtml(`${" ".repeat(COPY_RICH_HTML_MAX_PREFIX)}- x`)).toBe(true);
+    expect(copyGetsRichHtml(`a\n${" ".repeat(COPY_RICH_HTML_MAX_PREFIX + 1)}- x`)).toBe(false);
+    expect(copyGetsRichHtml(`${"> ".repeat(COPY_RICH_HTML_MAX_PREFIX / 2 + 1)}q`)).toBe(false);
+    expect(copyGetsRichHtml(`\t${"\t".repeat(COPY_RICH_HTML_MAX_PREFIX)}x`)).toBe(false);
+    // Space inside a line is no prefix.
+    expect(copyGetsRichHtml(`x${" ".repeat(500)}y`)).toBe(true);
+  });
+
+  it("over the size: the HTML the editor gave before, with the id; the round trip is whole", () => {
+    const block = "## Part **one**\n\n- [ ] task [[Note|n]]\n  - sub\n\n";
+    const big = block.repeat(Math.ceil((COPY_RICH_HTML_MAX_CHARS + 1) / block.length));
+    const clipboard = copy(editor(big), 0, big.length);
+    const html = clipboard.getData("text/html");
+    expect(html).toBe(`<div ${COPY_ATTRIBUTE}="${idOf(html)}">${markdownToHtml(big)}</div>`);
+    expect(paste(editor(""), clipboard)).toBe(big);
+  });
+
+  it("deeper than the prefix: the HTML the editor gave before, also for the start of a drag", () => {
+    const deep = Array.from({ length: COPY_RICH_HTML_MAX_PREFIX }, (_, i) => `${"  ".repeat(i)}- level ${i}`).join("\n");
+    const clipboard = copy(editor(deep), 0, deep.length);
+    const html = clipboard.getData("text/html");
+    expect(html).toBe(`<div ${COPY_ATTRIBUTE}="${idOf(html)}">${markdownToHtml(deep)}</div>`);
+    const view = editor(deep);
+    view.focus();
+    view.dispatch({ selection: EditorSelection.single(0, deep.length) });
+    const data = new Clipboard();
+    const start = new Event("dragstart", { bubbles: true, cancelable: true });
+    Object.defineProperty(start, "dataTransfer", { value: data });
+    view.contentDOM.dispatchEvent(start);
+    const dragged = data.getData("text/html");
+    expect(dragged).toBe(`<div ${COPY_ATTRIBUTE}="${idOf(dragged)}">${markdownToHtml(deep)}</div>`);
+  });
+
+  it("an ordinary passage keeps the HTML built as the reading view builds it", () => {
+    const text = "- a\n  - b\n    1. c\n";
+    const html = copy(editor(text), 0, text.length).getData("text/html");
+    expect(html).toBe(`<div ${COPY_ATTRIBUTE}="${idOf(html)}">${copyMarkdownToHtml(text)}</div>`);
+  });
+});
+
+describe("the copy on the clipboard and the passage being dragged (review 1 of #209)", () => {
+  function dragStart(view: EditorView, from: number, to: number): Clipboard {
+    view.focus();
+    view.dispatch({ selection: EditorSelection.single(from, to) });
+    const data = new Clipboard();
+    const start = new Event("dragstart", { bubbles: true, cancelable: true });
+    Object.defineProperty(start, "dataTransfer", { value: data });
+    view.contentDOM.dispatchEvent(start);
+    return data;
+  }
+
+  it("F1: a drag does not displace the copy: a paste after it still gets the copy's Markdown", () => {
+    const clipboard = copy(editor("# A **one**\n"), 0, 11);
+    dragStart(editor("## B [[two]]\n"), 0, 12);
+    expect(paste(editor(""), clipboard)).toBe("# A **one**");
+    // In another window too (both stored, each in its own place).
+    forgetCopyInThisWindowForTests();
+    expect(paste(editor(""), clipboard)).toBe("# A **one**");
+  });
+
+  it("M13: \"Forget this vault\" clears that vault's copy and keeps another vault's", () => {
+    const keys = () => Object.keys(localStorage).filter((k) => k.startsWith("plainva-editor-copy:"));
+    copy(editor("# A\n", "live", false, "/v/A"), 0, 3);
+    const dragged = dragStart(editor("# B\n", "live", false, "/v/B"), 0, 3);
+    expect(keys()).toHaveLength(2);
+    forgetEditorCopies("/v/A");
+    expect(keys()).toHaveLength(1);
+    expect(keys()[0].startsWith(editorCopyVaultPrefix("/v/B"))).toBe(true);
+    const drop = new Clipboard();
+    drop.setData("text/plain", dragged.getData("text/plain") || markdownToPlainText("# B"));
+    drop.setData("text/html", dragged.getData("text/html"));
+    forgetCopyInThisWindowForTests();
+    const target = editor("");
+    expect(dropIn({ dataTransfer: drop } as unknown as DragEvent, target)).toBe(false);
+    expect(inputFilters(target, markdownToPlainText("# B"))).toBe("# B");
+  });
+
+  it("M14: a stored copy whose key names another vault than it says is not known", () => {
+    const clipboard = copy(editor("# A **x**\n", "live", false, "/v/A"), 0, 9);
+    const [key] = Object.keys(localStorage).filter((k) => k.startsWith("plainva-editor-copy:"));
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), vault: "/v/B" }));
+    forgetCopyInThisWindowForTests();
+    expect(paste(editor(""), clipboard)).toBe(markdownToPlainText("# A **x**"));
+  });
+
+  it("M17/M22: a drop that carries files is the shell's; a drop's copy is gone once its event is", async () => {
+    const dragged = dragStart(editor("## B [[two]]\n"), 0, 12);
+    const plain = markdownToPlainText("## B [[two]]");
+    const data = { getData: (t: string) => (t === "text/html" ? dragged.getData("text/html") : plain), files: [new File(["x"], "x.txt")] };
+    const target = editor("");
+    expect(dropIn({ dataTransfer: data } as unknown as DragEvent, target)).toBe(false);
+    expect(inputFilters(target, plain)).toBe(plain);
+    const textOnly = { getData: data.getData, files: [] };
+    dropIn({ dataTransfer: textOnly } as unknown as DragEvent, target);
+    expect(inputFilters(target, plain)).toBe("## B [[two]]");
+    dropIn({ dataTransfer: textOnly } as unknown as DragEvent, target);
+    await Promise.resolve();
+    expect(inputFilters(target, plain)).toBe(plain);
+  });
+});
+
+describe("the clipboard API's ways (review 1 of #209)", () => {
+  it("F5: a web view that refuses HTML through the clipboard API gets the text", async () => {
+    const written: string[] = [];
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const hadItem = "ClipboardItem" in globalThis;
+    (globalThis as unknown as { ClipboardItem: unknown }).ClipboardItem ??= class { constructor(readonly items: unknown) {} };
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { write: async () => { throw new Error("NotAllowedError"); }, writeText: async (t: string) => { written.push(t); } } });
+    try {
+      await writeNoteCopy("# Title [[Note|n]]", "/vaults/A");
+      expect(written).toEqual([markdownToPlainText("# Title [[Note|n]]")]);
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+      if (!hadItem) delete (globalThis as unknown as { ClipboardItem?: unknown }).ClipboardItem;
+    }
+  });
+
+  it("F6: where the editor's copy cannot run, the menu is told so and writes the selected text itself", async () => {
+    const view = editor("");
+    const exec = (document as unknown as { execCommand?: unknown }).execCommand;
+    (document as unknown as { execCommand: () => boolean }).execCommand = () => false;
+    try {
+      await expect(copyFromEditable({ kind: "contenteditable", el: view.contentDOM, selStart: null, selEnd: null }, false)).resolves.toBe(false);
+    } finally {
+      (document as unknown as { execCommand?: unknown }).execCommand = exec;
+    }
+  });
+});
+
+describe("a passage begun at the first letter of a heading takes its hidden marks (review 1 of #209, F9)", () => {
+  const text = "Intro\n\n## Steps **now**\n\n- item\n";
+  const at = text.indexOf("Steps");
+
+  it("from the first letter to past the line: the heading from the line's start, in a copy and a cut", () => {
+    expect(paste(editor(""), copy(editor(text), at, text.length))).toBe(text.slice(at - 3));
+    const view = editor(text);
+    copy(view, at, text.length, "cut");
+    expect(view.state.doc.toString()).toBe(text.slice(0, at - 3));
+    // In a quote too.
+    const quoted = "> ### Q\n> more\n";
+    expect(paste(editor(""), copy(editor(quoted), 6, quoted.length))).toBe(quoted);
+  });
+
+  it("a word of the heading, a passage from inside its text, the source mode and a paragraph stay as selected", () => {
+    expect(paste(editor(""), copy(editor(text), at, at + 5))).toBe("Steps");
+    expect(paste(editor(""), copy(editor(text), at + 1, text.length))).toBe(text.slice(at + 1));
+    expect(paste(editor(""), copy(editor(text, "source"), at, text.length))).toBe(text.slice(at));
+    expect(copyStart(editor("ab cd\n").state, 3, 6)).toBe(3);
+    expect(copyStart(editor("#tag rest\n").state, 5, 10)).toBe(5);
+    expect(copyStart(editor("####### seven\n").state, 8, 14)).toBe(8);
   });
 });

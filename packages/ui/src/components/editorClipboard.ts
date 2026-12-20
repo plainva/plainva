@@ -28,6 +28,7 @@
 import { EditorSelection, Facet, type EditorState, type SelectionRange } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { copyMarkdownToHtml } from "../lib/copyHtml";
+import { markdownToHtml } from "../lib/markdownToHtml";
 import { markdownToPlainText } from "../lib/markdownToPlainText";
 
 /** A copy out of a Plainva editor, as it is remembered. */
@@ -61,10 +62,26 @@ export const COPY_KEPT_MS = 24 * 60 * 60 * 1000;
 /** A larger copy is known only in the window that made it: the storage holds no megabytes of a note. */
 export const COPY_STORED_MAX_CHARS = 256 * 1024;
 
+/**
+ * The HTML that builds blocks as the reading view does (`copyMarkdownToHtml`, a full parse) is
+ * made for a passage up to this size and a line prefix (indent, quote marks) up to this length; a
+ * larger or deeper one gets the HTML the editor gave before (`markdownToHtml`, line by line, lists
+ * flat), so a copy, a cut and the start of a drag cost what they cost before (review 1, H2: a
+ * full parse of 4 MB took 9 s, of a list 600 levels deep 6 s). The round trip in Plainva needs only
+ * the id, which both carry.
+ */
+export const COPY_RICH_HTML_MAX_CHARS = 16 * 1024;
+export const COPY_RICH_HTML_MAX_PREFIX = 64;
+
 /** The vault an editor's copies are filed under (the session sets it, `createEditorSession`). */
 export const editorCopyVault = Facet.define<string, string>({ combine: (values) => values[0] ?? "" });
 
-let lastCopy: PlainvaCopy | null = null;
+/**
+ * Two places: the copy on the clipboard, and the passage being dragged. A drag does not displace
+ * the clipboard's copy (review 1, F1): a paste after a drag still gets the copy's Markdown.
+ */
+type Slot = "copy" | "drag";
+const remembered: Record<Slot, PlainvaCopy | null> = { copy: null, drag: null };
 let clock: () => number = () => Date.now();
 
 function newCopyId(): string {
@@ -76,13 +93,18 @@ function newCopyId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** The keys of stored copies, of every vault. */
-function storedKeys(): string[] {
+/** The key of a stored copy: the vault's prefix, then the id (a drag's: `drag:` and the id). */
+const storeKey = (copy: Pick<PlainvaCopy, "vault" | "id">, slot: Slot) => `${editorCopyVaultPrefix(copy.vault)}${slot === "drag" ? "drag:" : ""}${copy.id}`;
+/** A key's place: after the vault's prefix (which holds no ":"), a drag's key goes on with `drag:`. */
+const slotOfKey = (key: string): Slot => (key.slice(STORE_PREFIX.length).split(":")[1] === "drag" ? "drag" : "copy");
+
+/** The keys of stored copies, of every vault (of one place, if given). */
+function storedKeys(slot?: Slot): string[] {
   const keys: string[] = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(STORE_PREFIX)) keys.push(key);
+      if (key?.startsWith(STORE_PREFIX) && (!slot || slotOfKey(key) === slot)) keys.push(key);
     }
   } catch {
     /* no storage: nothing stored */
@@ -100,13 +122,13 @@ function removeKeys(keys: string[]): void {
   }
 }
 
-function remember(copy: PlainvaCopy): void {
-  lastCopy = copy;
-  // One copy at a time, whatever its vault: the one before goes first, so it never stays behind this one.
-  removeKeys(storedKeys());
+function remember(copy: PlainvaCopy, slot: Slot = "copy"): void {
+  remembered[slot] = copy;
+  // One copy at a time in each place, whatever its vault: the one before goes first, so it never stays behind this one.
+  removeKeys(storedKeys(slot));
   if (copy.markdown.length + copy.plain.length > COPY_STORED_MAX_CHARS) return;
   try {
-    localStorage.setItem(`${editorCopyVaultPrefix(copy.vault)}${copy.id}`, JSON.stringify(copy));
+    localStorage.setItem(storeKey(copy, slot), JSON.stringify(copy));
   } catch {
     /* the storage is full or missing: this window still knows it */
   }
@@ -115,8 +137,11 @@ function remember(copy: PlainvaCopy): void {
 const fresh = (copy: PlainvaCopy) => clock() - copy.at >= 0 && clock() - copy.at < COPY_KEPT_MS;
 
 function recall(id: string): PlainvaCopy | null {
-  if (lastCopy && !fresh(lastCopy)) lastCopy = null;
-  if (lastCopy?.id === id) return lastCopy;
+  for (const slot of ["copy", "drag"] as const) {
+    const copy = remembered[slot];
+    if (copy && !fresh(copy)) remembered[slot] = null;
+    else if (copy?.id === id) return copy;
+  }
   let found: PlainvaCopy | null = null;
   const stale: string[] = [];
   for (const key of storedKeys()) {
@@ -127,7 +152,7 @@ function recall(id: string): PlainvaCopy | null {
         stale.push(key);
         continue;
       }
-      if (key === `${editorCopyVaultPrefix(copy.vault!)}${copy.id}` && copy.id === id) found = { ...(copy as PlainvaCopy), linewise: copy.linewise === true };
+      if (key === storeKey(copy as PlainvaCopy, slotOfKey(key)) && copy.id === id) found = { ...(copy as PlainvaCopy), linewise: copy.linewise === true };
     } catch {
       stale.push(key);
     }
@@ -141,7 +166,7 @@ function recall(id: string): PlainvaCopy | null {
  * desktop's sweep also finds the key by its prefix (`collectPerVaultLocalStorageKeys`).
  */
 export function forgetEditorCopies(vault: string): void {
-  if (lastCopy?.vault === vault) lastCopy = null;
+  for (const slot of ["copy", "drag"] as const) if (remembered[slot]?.vault === vault) remembered[slot] = null;
   removeKeys(storedKeys().filter((key) => key.startsWith(editorCopyVaultPrefix(vault))));
 }
 
@@ -150,11 +175,67 @@ function sameLines(text: string): string {
   return text.replace(/\r\n?/g, "\n");
 }
 
-/** What a copy puts on the clipboard: readable text, HTML naming the copy, and the copy to remember. */
-export function copyFormats(markdown: string, vault: string, linewise = false): { plain: string; html: string; copy: PlainvaCopy } {
-  const plain = markdownToPlainText(markdown);
+/** Whether a passage gets the HTML built as the reading view builds it (see `COPY_RICH_HTML_MAX_CHARS`); one pass, no parse. */
+export function copyGetsRichHtml(markdown: string): boolean {
+  if (markdown.length > COPY_RICH_HTML_MAX_CHARS) return false;
+  let prefix = 0;
+  let atLineStart = true;
+  for (let i = 0; i < markdown.length; i++) {
+    const c = markdown.charCodeAt(i);
+    if (c === 10) {
+      prefix = 0;
+      atLineStart = true;
+    } else if (atLineStart && (c === 32 || c === 9 || c === 62)) {
+      if (++prefix > COPY_RICH_HTML_MAX_PREFIX) return false;
+    } else {
+      atLineStart = false;
+    }
+  }
+  return true;
+}
+
+/** The HTML of a copy for other programs (see `copyGetsRichHtml`). */
+function copyHtmlOf(markdown: string): string {
+  return copyGetsRichHtml(markdown) ? copyMarkdownToHtml(markdown) : markdownToHtml(markdown);
+}
+
+/**
+ * What a copy puts on the clipboard: readable text, HTML naming the copy, and the copy to
+ * remember. `plain` is the readable text as the editor's output filter gave it, where there is one.
+ */
+export function copyFormats(markdown: string, vault: string, linewise = false, plain = markdownToPlainText(markdown)): { plain: string; html: string; copy: PlainvaCopy } {
   const copy: PlainvaCopy = { id: newCopyId(), markdown, plain, linewise, vault, at: clock() };
-  return { plain, html: `<div ${COPY_ATTRIBUTE}="${copy.id}">${copyMarkdownToHtml(markdown)}</div>`, copy };
+  return { plain, html: `<div ${COPY_ATTRIBUTE}="${copy.id}">${copyHtmlOf(markdown)}</div>`, copy };
+}
+
+/**
+ * What CodeMirror's own clipboard handlers do before they dispatch, done here too, step by step
+ * (`handlers.copy`/`paste`, `doPaste`, `dropText` in @codemirror/view 6.43): read what the DOM
+ * holds and the editor has not read yet, so a paste never throws away typed text (review 1, H1:
+ * an IME composition on iOS, a held key on Android); and let the editor's input filters see what
+ * is inserted (F8). The observer is CodeMirror's own and not in its types; the paste tests with a
+ * pending DOM change fail if an update takes it away.
+ */
+function readPendingInput(view: EditorView): void {
+  (view as unknown as { observer?: { flush?: () => unknown } }).observer?.flush?.();
+}
+
+function inputFiltered(view: EditorView, text: string): string {
+  for (const filter of view.state.facet(EditorView.clipboardInputFilter)) text = filter(text, view.state);
+  return text;
+}
+
+function outputFiltered(state: EditorState, text: string): string {
+  for (const filter of state.facet(EditorView.clipboardOutputFilter)) text = filter(text, state);
+  return text;
+}
+
+/** Whether the page's selection lies in the editor (CodeMirror's copy takes it only then). */
+function selectionInEditor(view: EditorView): boolean {
+  const root = view.root as Document | ShadowRoot;
+  const selection = "getSelection" in root && typeof root.getSelection === "function" ? root.getSelection() : document.getSelection();
+  const anchor = selection?.anchorNode;
+  return !!anchor && view.contentDOM.contains(anchor);
 }
 
 /** Remember a copy whose formats went onto the clipboard. */
@@ -187,14 +268,33 @@ function textOf(data: DataTransfer): ClipboardText {
   return { plain: data.getData("text/plain"), html: data.getData("text/html") };
 }
 
-/** What a copy takes, as CodeMirror reads it (`copiedRange` in @codemirror/view): the selections, or the caret's lines. */
-export function copiedRanges(state: EditorState): { markdown: string; ranges: { from: number; to: number }[]; linewise: boolean } {
+/** The marks in front of a heading's text, which the live preview hides while the caret is elsewhere. */
+const HIDDEN_HEADING_PREFIX = /^[ \t>]*#{1,6}[ \t]+$/;
+
+/**
+ * Where a copy in the live preview begins: a selection made from the first letter the person sees
+ * of a heading begins after its hidden `## `, which no mouse can reach (review 1, F9). When it
+ * starts there and reaches the end of that line, it takes the heading from the line's start. A
+ * passage that ends inside the heading's line (a word of it) stays as selected.
+ */
+export function copyStart(state: EditorState, from: number, to: number): number {
+  const line = state.doc.lineAt(from);
+  if (from === line.from || to < line.to) return from;
+  return HIDDEN_HEADING_PREFIX.test(state.sliceDoc(line.from, from)) ? line.from : from;
+}
+
+/**
+ * What a copy takes, as CodeMirror reads it (`copiedRange` in @codemirror/view): the selections, or
+ * the caret's lines. `live`: a selection is widened over a heading's hidden marks (`copyStart`).
+ */
+export function copiedRanges(state: EditorState, live = false): { markdown: string; ranges: { from: number; to: number }[]; linewise: boolean } {
   const content: string[] = [];
   const ranges: { from: number; to: number }[] = [];
   for (const range of state.selection.ranges) {
     if (range.empty) continue;
-    content.push(state.sliceDoc(range.from, range.to));
-    ranges.push(range);
+    const from = live ? copyStart(state, range.from, range.to) : range.from;
+    content.push(state.sliceDoc(from, range.to));
+    ranges.push({ from, to: range.to });
   }
   if (content.length > 0) return { markdown: content.join(state.lineBreak), ranges, linewise: false };
   let upto = -1;
@@ -215,10 +315,15 @@ export function copiedRanges(state: EditorState): { markdown: string; ranges: { 
  */
 export function copyOut(event: ClipboardEvent, view: EditorView): boolean {
   const data = event.clipboardData;
-  if (!data) return false;
-  const { markdown, ranges, linewise } = copiedRanges(view.state);
-  if (!markdown && !linewise) return false;
-  const formats = copyFormats(markdown, view.state.facet(editorCopyVault), linewise);
+  // As CodeMirror's copy: only a selection the page holds in this editor (F3).
+  if (!data || !selectionInEditor(view)) return false;
+  // A cut dispatches: what the DOM holds unread is read first, or the update would drop it (H1).
+  if (event.type === "cut") readPendingInput(view);
+  const { markdown, ranges, linewise } = copiedRanges(view.state, true);
+  const plain = outputFiltered(view.state, markdown);
+  // Nothing readable and not whole lines (a fence line, only a comment): the platform's own copy, as CodeMirror leaves it (F2).
+  if (!plain && !linewise) return false;
+  const formats = copyFormats(markdown, view.state.facet(editorCopyVault), linewise, plain);
   data.clearData();
   data.setData("text/plain", formats.plain);
   data.setData("text/html", formats.html);
@@ -236,20 +341,24 @@ export function dragOut(event: DragEvent, view: EditorView): boolean {
   if (!data || (event.target as HTMLElement | null)?.draggable) return false;
   const range = view.state.selection.main;
   if (range.empty) return false;
-  const formats = copyFormats(view.state.sliceDoc(range.from, range.to), view.state.facet(editorCopyVault));
+  const markdown = view.state.sliceDoc(range.from, range.to);
+  const formats = copyFormats(markdown, view.state.facet(editorCopyVault), false, outputFiltered(view.state, markdown));
   data.setData("text/html", formats.html);
-  remember(formats.copy);
+  remember(formats.copy, "drag");
   return false;
 }
 
 /**
- * Insert a remembered copy where a paste goes: as CodeMirror's own paste does (`doPaste`),
- * line by line over as many selections as the copy has lines, above the caret's line for a copy
- * of whole lines, else over the selection.
+ * Insert a remembered copy where a paste goes: as CodeMirror's own paste does (`doPaste`) — what
+ * the DOM holds is read first, the input filters see the text — line by line over as many
+ * selections as the copy has lines, above the caret's line for a copy of whole lines, else over
+ * the selection.
  */
 export function insertCopy(view: EditorView, copy: Pick<PlainvaCopy, "markdown" | "linewise">): void {
+  readPendingInput(view);
+  const input = inputFiltered(view, copy.markdown);
   const { state } = view;
-  const text = state.toText(copy.markdown);
+  const text = state.toText(input);
   const byLine = text.lines === state.selection.ranges.length;
   let i = 1;
   let changes;
@@ -259,7 +368,7 @@ export function insertCopy(view: EditorView, copy: Pick<PlainvaCopy, "markdown" 
       const line = state.doc.lineAt(range.from);
       if (line.from === lastLine) return { range };
       lastLine = line.from;
-      const insert = state.toText((byLine ? text.line(i++).text : copy.markdown) + state.lineBreak);
+      const insert = state.toText((byLine ? text.line(i++).text : input) + state.lineBreak);
       return { changes: { from: line.from, insert }, range: EditorSelection.cursor(range.from + insert.length, -1) };
     });
   } else if (byLine) {
@@ -308,8 +417,10 @@ export function pasteClipboardText(view: EditorView, data: ClipboardText): void 
     insertCopy(view, copy);
     return;
   }
-  if (!data.plain) return;
-  view.dispatch(view.state.replaceSelection(sameLines(data.plain)), { userEvent: "input.paste", scrollIntoView: true });
+  readPendingInput(view);
+  const text = inputFiltered(view, sameLines(data.plain));
+  if (!text) return;
+  view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
 }
 
 /**
@@ -347,28 +458,37 @@ export const dropInputFilter = EditorView.clipboardInputFilter.of((text) => {
 export async function copyFromView(view: EditorView, cut: boolean): Promise<boolean> {
   const vault = view.state.facet(editorCopyVault);
   view.focus();
-  if (document.execCommand(cut ? "cut" : "copy")) return true;
-  const { markdown, ranges, linewise } = copiedRanges(view.state);
-  if (!markdown) return false;
+  if (typeof document.execCommand === "function" && document.execCommand(cut ? "cut" : "copy")) return true;
   // The source mode copies the Markdown as written (no filter there), the live preview its formats.
   const live = view.contentDOM.getAttribute("data-pv-live-preview") === "true";
-  const formats = copyFormats(markdown, vault, linewise);
+  const { markdown, linewise } = copiedRanges(view.state, live);
+  if (!markdown) return false;
+  const formats = copyFormats(markdown, vault, linewise, outputFiltered(view.state, markdown));
   await writeFormats(live ? formats : null, markdown);
   if (live) remember(formats.copy);
-  if (cut && !view.state.readOnly) view.dispatch({ changes: ranges, scrollIntoView: true, userEvent: "delete.cut" });
+  if (cut && !view.state.readOnly) {
+    // The clipboard API waited: the document may have changed meanwhile, so the ranges are read again.
+    readPendingInput(view);
+    view.dispatch({ changes: copiedRanges(view.state, live).ranges, scrollIntoView: true, userEvent: "delete.cut" });
+  }
   return true;
 }
 
+/** Write the formats through the clipboard API; a web view that refuses HTML there gets the text (review 1, F5). */
 async function writeFormats(formats: { plain: string; html: string } | null, raw: string): Promise<void> {
   const clipboard = navigator.clipboard;
   if (formats && clipboard?.write && typeof ClipboardItem !== "undefined") {
-    await clipboard.write([
-      new ClipboardItem({
-        "text/plain": new Blob([formats.plain], { type: "text/plain" }),
-        "text/html": new Blob([formats.html], { type: "text/html" }),
-      }),
-    ]);
-    return;
+    try {
+      await clipboard.write([
+        new ClipboardItem({
+          "text/plain": new Blob([formats.plain], { type: "text/plain" }),
+          "text/html": new Blob([formats.html], { type: "text/html" }),
+        }),
+      ]);
+      return;
+    } catch (error) {
+      if (!clipboard.writeText) throw error;
+    }
   }
   if (!clipboard?.writeText) throw new Error("clipboard write unavailable");
   await clipboard.writeText(formats ? formats.plain : raw);
@@ -407,7 +527,8 @@ export async function readClipboardText(): Promise<ClipboardText> {
 
 /** Tests: this window forgets the copy it holds in memory, as a second window or a restarted app does not know it. */
 export function forgetCopyInThisWindowForTests(): void {
-  lastCopy = null;
+  remembered.copy = null;
+  remembered.drag = null;
 }
 
 /** Tests: the clock the age of a copy is read with (`null`: the real one). */
