@@ -23,7 +23,7 @@ import { AreaBoundary,
   familyLabel,
   filesCarrier,
   GroupCard,
-  hasStoredAccountGrant,
+  cardGrantHere,
   ICON,
   isOwnClientRejected,
   passwordServicesOf,
@@ -138,7 +138,7 @@ export function CloudAccountDetailScreen({
           if (found.record && (found.record.family === "google" || found.record.family === "microsoft")) {
             unifiable = await canUnifyMobileAccount(vaultId, found.record);
             // The grant, not its refresh token: Android's system sign-in holds none.
-            here = hasStoredAccountGrant(await getAccountToken(vaultId, found.record.id).catch(() => null));
+            here = await cardGrantHere(() => getAccountToken(vaultId, found.record!.id));
           } else {
             here = found.family !== "device" && !!found.signIn && found.signIn !== "signin";
           }

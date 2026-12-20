@@ -27,6 +27,7 @@ vi.mock("@plainva/core", async (importOriginal) => ({
 }));
 
 import { buildPimAuthProvider } from "./pimAuth";
+import { signInVerdict } from "@plainva/core";
 
 const shared = (token: string) => async () => async () => token;
 
@@ -35,6 +36,7 @@ describe("mobile calendar token precedence", () => {
     state.brokerToken.mockReset();
     state.brokerToken.mockResolvedValue(undefined);
     state.refreshDrive.mockClear();
+    state.refreshOneDrive.mockClear();
     state.saved = [];
   });
 
@@ -85,5 +87,28 @@ describe("mobile calendar token precedence", () => {
     const provider = buildPimAuthProvider("v1", "a1", { kind: "google", clientId: "c", clientSecret: "s", refreshToken: "" });
     await expect(provider.getAccessToken()).rejects.toThrow(/no stored sign-in|connect it again/i);
     expect(state.refreshDrive).not.toHaveBeenCalled();
+  });
+
+  it("a lookup that fails is said as one, never as a missing sign-in (finding 2026-12-18)", async () => {
+    state.brokerToken.mockRejectedValue(new Error("secure store read failed"));
+    const provider = buildPimAuthProvider("v1", "a1", { kind: "microsoft", clientId: "c", refreshToken: "" });
+    const failure = await provider.getAccessToken().then(() => null, (error: unknown) => error);
+    expect(String(failure)).toMatch(/sign_in_lookup_failed/);
+    expect(String(failure)).not.toMatch(/no_stored_sign_in/);
+    expect(signInVerdict(failure)).toBe("transient");
+    expect(state.refreshOneDrive).not.toHaveBeenCalled();
+  });
+
+  it("a failed lookup is not kept: the next call looks again and works", async () => {
+    state.brokerToken.mockRejectedValueOnce(new Error("secure store read failed")).mockImplementation(shared("woken-access"));
+    const provider = buildPimAuthProvider("v1", "a1", { kind: "microsoft", clientId: "c", refreshToken: "" });
+    await expect(provider.getAccessToken()).rejects.toThrow(/sign_in_lookup_failed/);
+    await expect(provider.getAccessToken()).resolves.toBe("woken-access");
+  });
+
+  it("with a sign-in of its own, a failed lookup falls back to it as before", async () => {
+    state.brokerToken.mockRejectedValue(new Error("secure store read failed"));
+    const provider = buildPimAuthProvider("v1", "a1", { kind: "microsoft", clientId: "c", refreshToken: "own-refresh" });
+    await expect(provider.getAccessToken()).resolves.toBe("own-ms-access");
   });
 });

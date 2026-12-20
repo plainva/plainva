@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ImapConnection, setMailSocket, type MailSocket } from "@plainva/ui/mail";
 import { smtpSend } from "../../../../../packages/ui/src/mail/net/smtp";
 import { MAIL_OAUTH_REJECTED, xoauth2Payload } from "../../../../../packages/ui/src/mail/net/xoauth2";
+import { MAIL_AUTH_UNAVAILABLE, signInVerdict } from "@plainva/core";
 import { sessionKey } from "../../../../../packages/ui/src/mail/net/sessionPool";
 
 class Server implements MailSocket {
@@ -37,6 +38,43 @@ describe("mail XOAUTH2 protocol", () => {
     expect(server.written.some(line => line.includes("LOGIN"))).toBe(false);
     expect(server.closed).toBe(true);
     if (!accepted) expect(server.written).toContain("\r\n");
+  });
+
+  it.each([
+    ["a2 NO [UNAVAILABLE] Temporary authentication failure\r\n", "unavailable"],
+    ["a2 NO [ALERT] Too many simultaneous connections. (Failure)\r\n", "unavailable"],
+    ["a2 BAD Invalid SASL argument\r\n", "unavailable"],
+    ["a2 NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n", "rejected"],
+  ])("reads only a plain NO to AUTHENTICATE as a refused sign-in (finding 2026-12-18): %s", async (answer, verdict) => {
+    const server = new Server("* OK ready\r\n", line => {
+      if (line === "a1 CAPABILITY\r\n") return "* CAPABILITY IMAP4rev1 AUTH=XOAUTH2\r\na1 OK capability\r\n";
+      if (line === "a2 AUTHENTICATE XOAUTH2\r\n") return "+ \r\n";
+      if (line === xoauth2Payload(creds.user, creds.pass) + "\r\n") return answer;
+      return "a3 OK logout\r\n";
+    });
+    setMailSocket(server);
+    const failure = await ImapConnection.connect(creds).then(() => null, (error: unknown) => error);
+    expect(String(failure)).toContain(verdict === "rejected" ? MAIL_OAUTH_REJECTED : MAIL_AUTH_UNAVAILABLE);
+    expect(signInVerdict(failure)).toBe(verdict === "rejected" ? "rejected" : "transient");
+    expect(String(failure)).not.toContain("fake-token");
+  });
+
+  it.each([
+    [454, "transient"],
+    [421, "transient"],
+    [535, "rejected"],
+    [534, "rejected"],
+  ])("reads only a refusal code to SMTP AUTH as a refused sign-in: %s", async (code, verdict) => {
+    const server = new Server("220 ready\r\n", line => {
+      if (line === "EHLO plainva\r\n") return "250-server\r\n250 AUTH PLAIN LOGIN XOAUTH2\r\n";
+      if (line.startsWith("AUTH XOAUTH2 ")) return `${code} 4.7.0 fake-token try again later\r\n`;
+      if (line === "QUIT\r\n") return "221 bye\r\n";
+      return "250 accepted\r\n";
+    });
+    setMailSocket(server);
+    const failure = await smtpSend({ ...creds, host: "smtp.gmail.com", port: 465, from: creds.user, to: "recipient@example.test", subject: "test", text: "test" }, "Subject: test\r\n\r\ntest").then(() => null, (error: unknown) => error);
+    expect(signInVerdict(failure)).toBe(verdict);
+    expect(String(failure)).not.toContain("fake-token");
   });
 
   it.each([true, false])("uses SMTP XOAUTH2 without password fallback (accepted=%s)", async accepted => {

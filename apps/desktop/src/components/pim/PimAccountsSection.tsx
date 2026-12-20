@@ -81,7 +81,7 @@ export function PimAccountsSection({ onOpenCloudAccounts }: { onOpenCloudAccount
       // Awaits the cycle unless one is already running (then it queues, and the
       // pim-changed event below refreshes us when it lands).
       await pimRuntime.worker.triggerImmediate();
-      const state = await pimRuntime.cache.getScopeState(accountId, "account").catch(() => null);
+      const state = await pimRuntime.cache.shownScopeState(accountId, "account").catch(() => null);
       const after = state?.lastError ?? undefined;
       setRetriedError((m) => {
         const next = { ...m };
@@ -217,8 +217,8 @@ export function PimAccountsSection({ onOpenCloudAccounts }: { onOpenCloudAccount
         const states = await Promise.all(
           acc.map(async (a) => {
             const [account, tasks] = await Promise.all([
-              pimRuntime.cache.getScopeState(a.id, "account").catch(() => null),
-              pimRuntime.cache.getScopeState(a.id, "tasklists").catch(() => null),
+              pimRuntime.cache.shownScopeState(a.id, "account").catch(() => null),
+              pimRuntime.cache.shownScopeState(a.id, "tasklists").catch(() => null),
             ]);
             return [a.id, { account: account?.lastError ?? undefined, taskLists: tasks?.lastError ?? undefined }] as const;
           })
