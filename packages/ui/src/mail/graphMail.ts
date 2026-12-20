@@ -197,15 +197,17 @@ export function forgetAllGraphMailRuntimes(): void {
  * limits": <https://learn.microsoft.com/graph/throttling-limits#outlook-service-limits>).
  * So the gate is one per mailbox, not one for the whole app: a second mailbox
  * never waited for the first's folder list before (plan `mail-abruf`,
- * 2026-12-18). The calendar of the same account reads the same mailbox, so
- * both share one gate of four (`inGraphMailboxSlot` in the core), served in
- * the order they wait; an overflow still meets the 429 retry below.
+ * 2026-12-18). It holds every mail request to Graph (JSON, the raw .eml and
+ * the upload's chunks), served in the order they wait; an overflow still
+ * meets the 429 retry below. The calendar of the same account does NOT pass
+ * through it yet: `GraphPimTarget` keeps its own four slots, so one mailbox
+ * can still see eight requests at once. Joining them needs a key the calendar
+ * account knows too (follow-up `graph-sperre-kalender`).
  */
 
-/** The mailbox's key in the shared gate: the one rule for a mailbox's identity
- *  (`mailIdentity`), so two vaults (or two runtimes, or mail and calendar)
- *  reading the same mailbox share the limit the mailbox has; an account
- *  without an address has its own. */
+/** The mailbox's key in the gate: the one rule for a mailbox's identity
+ *  (`mailIdentity`), so two vaults (or two runtimes) reading the same mailbox
+ *  share the limit the mailbox has; an account without an address has its own. */
 function gateKeyFor(account: MailAccountConfig): string {
   return account.user.trim() ? mailIdentity(account) : `id:${account.id}`;
 }
@@ -219,9 +221,42 @@ function retryDelayMs(res: Response, attempt: number): number {
   return seconds * 1000;
 }
 
+/**
+ * One request to Graph in a slot of the mailbox's gate, with a fresh token on
+ * 401 and the waits Graph asks for on 429. Every attempt takes its own slot
+ * and `read` runs inside it, so a body still coming in counts as a request in
+ * the air; the wait after a 429 holds none, so the mailbox's other requests
+ * are not held up by one that was throttled (review of `mail-abruf`, round 2,
+ * with the calendar strand: its requests hold no slot while they wait either).
+ */
+async function graphCall<T>(
+  rt: GraphMailRuntime,
+  url: string,
+  init: (token: string) => RequestInit,
+  read: (res: Response) => Promise<T>
+): Promise<T> {
+  type Attempt = { done: true; value: T } | { done: false; res: Response };
+  const once = (fresh: boolean, again: (status: number) => boolean) =>
+    inGraphMailboxSlot(rt.gateKey, async (): Promise<Attempt> => {
+      const res = await mailHttp().api(url, init(await rt.getAccessToken(fresh)));
+      return again(res.status) ? { done: false, res } : { done: true, value: await read(res) };
+    });
+  let t = await once(false, (status) => status === 401 || status === 429);
+  if (!t.done && t.res.status === 401) t = await once(true, (status) => status === 429);
+  // Three more tries after a 429, as before; the last one's answer is read whatever it is.
+  for (let attempt = 0; !t.done; attempt++) {
+    await sleep(retryDelayMs(t.res, attempt));
+    const last = attempt >= 2;
+    t = await once(false, (status) => status === 429 && !last);
+  }
+  return t.value;
+}
+
 async function graphJson<T>(rt: GraphMailRuntime, method: string, path: string, body?: unknown): Promise<T> {
-  const call = async (token: string): Promise<Response> =>
-    mailHttp().api(`${GRAPH}${path}`, {
+  return graphCall(
+    rt,
+    `${GRAPH}${path}`,
+    (token) => ({
       method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -229,19 +264,14 @@ async function graphJson<T>(rt: GraphMailRuntime, method: string, path: string, 
         ...(path.includes("$search") || path.includes("$count") ? { ConsistencyLevel: "eventual" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-  return inGraphMailboxSlot(rt.gateKey, async () => {
-    let res = await call(await rt.getAccessToken());
-    if (res.status === 401) res = await call(await rt.getAccessToken(true));
-    for (let attempt = 0; res.status === 429 && attempt < 3; attempt++) {
-      await sleep(retryDelayMs(res, attempt));
-      res = await call(await rt.getAccessToken());
+    }),
+    async (res) => {
+      if (!res.ok) throw new Error(`Graph mail ${method} ${path} failed: ${res.status} ${await res.text().catch(() => "")}`.trim());
+      if (res.status === 204) return undefined as T;
+      const text = await res.text();
+      return (text ? JSON.parse(text) : undefined) as T;
     }
-    if (!res.ok) throw new Error(`Graph mail ${method} ${path} failed: ${res.status} ${await res.text().catch(() => "")}`.trim());
-    if (res.status === 204) return undefined as T;
-    const text = await res.text();
-    return (text ? JSON.parse(text) : undefined) as T;
-  });
+  );
 }
 
 // ---- Folder id resolution ------------------------------------------------
@@ -611,11 +641,17 @@ export async function graphFetchMessage(vaultPath: string, account: MailAccountC
 /** Raw MIME (.eml) of a message, base64 — the "+ .eml beilegen" capture. */
 export async function graphFetchRaw(vaultPath: string, account: MailAccountConfig, _mailbox: string, id: string): Promise<string> {
   const rt = await runtimeFor(vaultPath, account);
-  const res = await mailHttp().api(`${GRAPH}/me/messages/${encodeURIComponent(id)}/$value`, {
-    headers: { Authorization: `Bearer ${await rt.getAccessToken()}` },
-  });
-  if (!res.ok) throw new Error(`Graph mail raw fetch failed: ${res.status}`);
-  const buf = new Uint8Array(await res.arrayBuffer());
+  // Through the mailbox's gate like every other mail request (it went around
+  // it before, and without the 401 and 429 handling).
+  const buf = await graphCall(
+    rt,
+    `${GRAPH}/me/messages/${encodeURIComponent(id)}/$value`,
+    (token) => ({ headers: { Authorization: `Bearer ${token}` } }),
+    async (res) => {
+      if (!res.ok) throw new Error(`Graph mail raw fetch failed: ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
+    }
+  );
   let bin = "";
   for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
   return btoa(bin);
@@ -963,8 +999,9 @@ async function uploadInSession(rt: GraphMailRuntime, draftId: string, attachment
       if (start >= size) return;
     }
   } catch (e) {
-    // Cancelled without a token, as the session's own address asks.
-    await mailHttp().api(uploadUrl, { method: "DELETE" }).catch(() => undefined);
+    // Cancelled without a token, as the session's own address asks; in a slot
+    // of the mailbox's gate like the chunks.
+    await inGraphMailboxSlot(rt.gateKey, () => mailHttp().api(uploadUrl, { method: "DELETE" })).catch(() => undefined);
     throw e;
   }
 }

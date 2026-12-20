@@ -1,19 +1,24 @@
 /**
- * One gate per Microsoft mailbox, shared by everything that reads it through
- * Microsoft Graph: mail (`packages/ui/src/mail/graphMail.ts`) and the calendar
- * (`GraphPimTarget`). Microsoft limits the Outlook resources to "4 concurrent
+ * One gate per Microsoft mailbox for the requests that read it through
+ * Microsoft Graph. Microsoft limits the Outlook resources to "4 concurrent
  * requests" per app AND mailbox (Microsoft Graph throttling limits, "Outlook
  * service limits":
  * <https://learn.microsoft.com/graph/throttling-limits#outlook-service-limits>)
- * and answers 429 "ApplicationThrottled" above it. Mail and calendar of one
- * account are the same mailbox, so they share the four slots: no fixed split,
- * whoever waits first is served first, and one side uses all four while the
- * other rests (plan `mail-abruf`, 2026-12-19).
+ * and answers 429 "ApplicationThrottled" above it. Whoever waits first is
+ * served first (plan `mail-abruf`, 2026-12-19).
+ *
+ * Today only mail passes through it (`packages/ui/src/mail/graphMail.ts`:
+ * every JSON request, the raw .eml, the upload's chunks). The calendar of the
+ * same account is the same mailbox but does not: `GraphPimTarget` keeps its own
+ * four slots (`GRAPH_CONCURRENT_REQUESTS`), so one mailbox can still have eight
+ * requests in the air, and an overflow meets the 429 retries on both sides.
+ * Joining the calendar needs a key its account knows too (follow-up
+ * `graph-sperre-kalender`).
  *
  * The key names the mailbox and is opaque here: every caller passes the same
- * string for the same mailbox. For a Microsoft account that is `mailIdentity`
- * of its mail account (`packages/ui/src/lib/accountProfile.ts`); this module
- * folds no case and compares nothing but the key.
+ * string for the same mailbox. For mail that is `mailIdentity` of the account
+ * (`packages/ui/src/lib/accountProfile.ts`); this module folds no case and
+ * compares nothing but the key.
  */
 export const GRAPH_MAILBOX_SLOTS = 4;
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setPlatformServices } from "@plainva/ui";
-import { graphListFolders, mailSecretKey, setMailPlatform, type MailAccountConfig } from "@plainva/ui/mail";
+import { graphFetchRaw, graphListFolders, mailSecretKey, setMailPlatform, type MailAccountConfig } from "@plainva/ui/mail";
 
 /**
  * Graph answers 429 "ApplicationThrottled — over its MailboxConcurrency limit"
@@ -88,7 +88,7 @@ describe("Graph throttling", () => {
     expect(boxes.map((b) => b.name)).toContain("Inbox");
   });
 
-  // Four: Microsoft's limit per app and mailbox, one gate shared by mail and calendar (`inGraphMailboxSlot`, plan `mail-abruf`).
+  // Four: Microsoft's limit per app and mailbox, one gate for every mail request (`inGraphMailboxSlot`, plan `mail-abruf`; the calendar is not in it yet).
   it("never has more than four requests for one mailbox in the air", async () => {
     let inFlight = 0;
     let peak = 0;
@@ -105,5 +105,62 @@ describe("Graph throttling", () => {
     await all;
 
     expect(peak).toBe(4);
+  });
+
+  // A throttled request waited in its slot before (review of `mail-abruf`, round 2, with the calendar strand).
+  it("holds no slot while a throttled request waits for its retry", async () => {
+    const throttledOnce = new Set<string>();
+    installPlatform(async (url) => {
+      const u = String(url);
+      if (u.endsWith("/$value") && !throttledOnce.has(u)) {
+        throttledOnce.add(u);
+        return new Response("", { status: 429, headers: { "Retry-After": "5" } });
+      }
+      return new Response(u.endsWith("/$value") ? "raw" : folders, { status: 200 });
+    });
+
+    const raws = Promise.all(Array.from({ length: 4 }, (_, i) => graphFetchRaw("v1", account, "Inbox", `w${i}`)));
+    await vi.advanceTimersByTimeAsync(100);
+    let listed = false;
+    const list = graphListFolders("v1", account).then(() => (listed = true));
+    await vi.advanceTimersByTimeAsync(100);
+
+    // All four are waiting out their five seconds; the folder list did not wait with them.
+    expect(throttledOnce.size).toBe(4);
+    expect(listed).toBe(true);
+    await vi.advanceTimersByTimeAsync(6000);
+    await Promise.all([raws, list]);
+  });
+
+  // The raw .eml went around the gate and its 401/429 handling (review of `mail-abruf`, round 2).
+  it("counts the raw .eml fetches in the same four and retries them when throttled", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    let throttled = false;
+    installPlatform(async (url) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((r) => setTimeout(r, 10));
+      inFlight--;
+      if (String(url).endsWith("/$value")) {
+        if (!throttled) {
+          throttled = true;
+          return new Response("", { status: 429, headers: { "Retry-After": "1" } });
+        }
+        return new Response("raw", { status: 200 });
+      }
+      return new Response(folders, { status: 200, headers: { "content-type": "application/json" } });
+    });
+
+    const all = Promise.all([
+      ...Array.from({ length: 6 }, (_, i) => graphFetchRaw("v1", account, "Inbox", `m${i}`)),
+      ...Array.from({ length: 2 }, () => graphListFolders("v1", account)),
+    ]);
+    await vi.advanceTimersByTimeAsync(3000);
+    const [raw] = await all;
+
+    expect(peak).toBe(4);
+    expect(throttled).toBe(true);
+    expect(raw).toBe(btoa("raw"));
   });
 });
