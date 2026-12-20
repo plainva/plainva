@@ -1169,7 +1169,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
           allowRoot
           rootLabel={vaultLabelOf(section)}
           listFolders={listVaultFolders}
-          sourceKey={section}
+          // What is listed: the open vault (`listVaultFolders` goes through its adapter).
+          sourceKey={vaultPath ?? ""}
           onSelect={(picked) => {
             // The browser lists `.plainva` as well: no folder setting may point there (3.127 no. 4).
             if (refuseVaultPathSetting(picked)) return;
