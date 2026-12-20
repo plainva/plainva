@@ -2,7 +2,7 @@ import { trimEndChars } from "@plainva/core";
 import type { MailboxInfo, RawImapEnvelope, RawImapEnvelopePage, RawImapMessage } from "../types";
 import type { AppendDraftArgs, FetchedAttachment, ImapCreds } from "../transport";
 import { LineSocket } from "./socket";
-import { decodeHeaderBlock, decodeWords, headerAddresses, headerDate, parseHeaders, parseMessage, previewFromBodyPrefix } from "./mime";
+import { decodeHeaderBlock, decodeWords, headerAddresses, headerDate, fieldMailboxes, parseHeaders, parseMessage, previewFromBodyPrefix } from "./mime";
 import { bytesToBase64, decodeImapUtf7, mailboxRoles } from "../mailOut";
 import { MAIL_OAUTH_REJECTED, xoauth2Payload } from "./xoauth2";
 import { validatedUids, type ImapBulkArgs, type ImapBulkResult } from "../bulkActions";
@@ -389,6 +389,10 @@ export class ImapConnection {
       subject: decodeWords(h.get("subject") ?? ""),
       from: headerAddresses(h.get("from")),
       to: headerAddresses(h.get("to")),
+      // What a reply goes to: the mailboxes, read from the header as sent (`fieldMailboxes`), never the text above;
+      // a field written twice gives none.
+      fromList: fieldMailboxes(h, parsed.repeated, "from") ?? [],
+      toList: fieldMailboxes(h, parsed.repeated, "to") ?? [],
       dateTs: headerDate(h.get("date")),
       text: parsed.text,
       html: parsed.html,
@@ -399,6 +403,8 @@ export class ImapConnection {
       // and for Graph. This client never handed it on (finding 2026-10-29).
       listUnsubscribe: h.get("list-unsubscribe") || undefined,
       listUnsubscribePost: h.get("list-unsubscribe-post") || undefined,
+      // Where a reply goes, where the mail names it: its mailboxes, read as From's are (absent without the header).
+      ...(h.has("reply-to") ? { replyToList: fieldMailboxes(h, parsed.repeated, "reply-to") ?? [] } : {}),
     };
   }
 

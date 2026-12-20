@@ -299,8 +299,10 @@ jobs:
       # empties the update sources and builds no updater artefacts (they would
       # need the release signing key). Debug builds are signed ad hoc and carry
       # no quarantine attribute, so Gatekeeper does not ask.
+      # `print-smoke`: the print case (wdio/print.e2e.ts) names a PDF file the
+      # next print goes to without the panel (src-tauri/src/print_native.rs).
       - name: Build the smoke app (with the embedded WebDriver server)
-        run: pnpm --filter desktop exec tauri build --debug --bundles app --features webdriver-smoke --config src-tauri/tauri.smoke.macos.conf.json
+        run: pnpm --filter desktop exec tauri build --debug --bundles app --features webdriver-smoke,print-smoke --config src-tauri/tauri.smoke.macos.conf.json
       # Positive control for the release check: the same script that fails a
       # release binary carrying the server has to find it here — in the app's
       # own binary. The bundle carries a second program beside it, the MCP

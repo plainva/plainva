@@ -6,7 +6,7 @@
  */
 import { memoryProbeLines, memoryProbeResult } from "../lib/memoryProbe";
 import { formatBuildLine } from "../lib/buildInfo";
-import { countUnstampedFiles, readIndexDiagnostics, type IDatabaseAdapter } from "@plainva/core";
+import { countUnstampedFiles, readIndexDiagnostics, withoutParseExcerpt, type IDatabaseAdapter } from "@plainva/core";
 
 export interface DiagEntry {
   ts: number;
@@ -35,7 +35,8 @@ const QUOTED = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`;
  * The exporter never reads credential stores; this additionally protects
  * against provider/library errors that echo a request field or URL userinfo. */
 export function redactDiagnosticText(input: string): string {
-  return input
+  // A parse failure quotes its input, for a stored secret its start.
+  return withoutParseExcerpt(input)
     .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)[^\s/@]+@/gi, "$1[REDACTED]@")
     // An AWS signature header carries its signature among commas: the whole value goes.
     .replace(/(authorization\s*[:=]\s*)AWS4-HMAC-SHA256\s+[^\r\n]+/gi, "$1[REDACTED]")

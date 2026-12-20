@@ -19,6 +19,7 @@ import {
   type SerializedPersonalWorkspaceRuntime,
 } from "@plainva/core/workspace";
 import { credentialManager } from "../CredentialManager";
+import { parseStoredSecret } from "@plainva/ui";
 import { getSettingsStore } from "../settingsStore";
 import { deriveKekOffThread } from "./deriveKekOffThread";
 
@@ -261,7 +262,7 @@ export async function unlockWorkspaceRuntime(vaultPath: string, passphrase?: str
     } catch {
       throw new Error("workspace-wrong-passphrase");
     }
-    runtime = deserializePersonalWorkspaceRuntime(JSON.parse(utf8Decode(plaintext)) as SerializedPersonalWorkspaceRuntime);
+    runtime = deserializePersonalWorkspaceRuntime(parseStoredSecret<SerializedPersonalWorkspaceRuntime>(utf8Decode(plaintext)));
     sessionKeks.set(vaultPath, new Uint8Array(kek));
   }
   cache.set(vaultPath, runtime);
@@ -456,7 +457,7 @@ export async function readPublicationRuntime(
   if (!kek) return { state: "locked", storage: "passphrase" };
   const plain = aeadDecrypt(kek, fromBase64(envelope.nonce), fromBase64(envelope.ciphertext), fallbackAad());
   const runtime = deserializePersonalWorkspaceRuntime(
-    JSON.parse(utf8Decode(plain)) as SerializedPersonalWorkspaceRuntime,
+    parseStoredSecret<SerializedPersonalWorkspaceRuntime>(utf8Decode(plain)),
   );
   publicationCache.set(slot, runtime);
   return { state: "unlocked", runtime };

@@ -275,6 +275,8 @@ export class PimWorker {
     if (this.timer) return;
     this.stopped = false;
     this.timer = setInterval(() => void this.runCycle("timer"), this.opts.intervalMs ?? DEFAULT_INTERVAL_MS);
+    // Errors kept by an older version may quote a stored secret's start.
+    void Promise.resolve().then(() => this.opts.cache.scrubStoredErrors()).catch(() => {});
     void this.runCycle("start");
   }
 

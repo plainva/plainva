@@ -40,6 +40,7 @@ import { secureCredentialStore } from "../platform/secureStore";
 import { webdavFetch } from "../adapters/webdavHttp";
 import { loadCloudAccounts } from "./cloudAccountsStore";
 import { forgetGraphMailRuntime } from "@plainva/ui/mail";
+import { parseStoredSecret } from "@plainva/ui";
 import { accountCredentialStore } from "./accountCredentialStore";
 import { authorizeNativeGoogle, forgetNativeGoogleTokens } from "./googleNativeAuthorization";
 import { loadPart } from "@plainva/ui/partLoad";
@@ -107,7 +108,8 @@ async function readAccountCredentials(vaultId: string, accountId: string): Promi
   if (await isSignInDeletionOwed(owedSignInResources(vaultId), accountId)) return null;
   const raw = await accountCredentialStore.read(accountSecretKey(vaultId, accountId));
   if (raw === null) return null;
-  const value: unknown = JSON.parse(raw);
+  // A damaged entry throws a fixed error, never the parser's message: that quotes the secret (H-F3).
+  const value: unknown = parseStoredSecret(raw);
   if (value === null) throw new Error("The stored account sign-in is invalid");
   return value;
 }

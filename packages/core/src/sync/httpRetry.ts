@@ -13,8 +13,17 @@
  *
  * Backoff: exponential with full jitter, capped; Retry-After wins when the
  * server sent one.
+ *
+ * With a {@link RateBrake} (sync throughput, lever A4), a throttling answer
+ * holds every request of the same service account instead of only the one
+ * that met it, and the wait comes from the brake. A throttled attempt is not
+ * counted against `maxAttempts` while other requests of the account were
+ * served in the meantime (the account makes progress, the service only
+ * paces it), at most `maxFreeRetries` times per request. Which answers are
+ * repeated for which kind of request does not change.
  */
 
+import type { RateBrake } from "./rateBrake.js";
 import { discardResponse, TransferCancelledError } from "./transferTimeout.js";
 
 export type HttpOpKind = "read" | "write";
@@ -29,7 +38,20 @@ export interface HttpRetryOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Injection point for tests (defaults to Math.random). */
   random?: () => number;
+  /** The service account's brake (lever A4); without one, every request backs off on its own as before. */
+  brake?: RateBrake;
+  /**
+   * Answers the provider names as throttling besides 429 and 503, such as
+   * Drive's 403 `rateLimitExceeded`. They set the brake; whether they are
+   * repeated is still decided by `retryableReadResponse` (reads only).
+   */
+  throttledResponse?: (response: Response) => Promise<boolean>;
+  /** With a brake: how many throttled attempts per request may go uncounted while the account makes progress. */
+  maxFreeRetries?: number;
 }
+
+/** The most throttled attempts per request that go uncounted while the account makes progress. */
+export const DEFAULT_MAX_FREE_RETRIES = 16;
 
 const RETRYABLE_READ_STATUS = new Set([500, 502, 503, 504]);
 
@@ -68,9 +90,14 @@ export async function fetchWithRetry(
 ): Promise<Response> {
   const maxAttempts = opts.maxAttempts ?? 4;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const brake = opts.brake;
+  const maxFree = opts.maxFreeRetries ?? DEFAULT_MAX_FREE_RETRIES;
   let attempt = 0;
+  let free = 0;
   while (true) {
+    if (brake) await holdWhileBraked(brake, sleep);
     attempt++;
+    const progressBefore = brake?.progress() ?? 0;
     let res: Response;
     try {
       res = await doFetch();
@@ -84,16 +111,41 @@ export async function fetchWithRetry(
       }
       throw err;
     }
-    if (res.status === 429 && attempt < maxAttempts) {
+    const retryAfter = res.headers?.get?.("Retry-After") ?? null;
+    let uncounted = false;
+    if (brake) {
+      const throttled = res.status === 429 || res.status === 503 || (await opts.throttledResponse?.(res)) === true;
+      if (!throttled) brake.noteServed();
+      else {
+        brake.noteThrottled(parseRetryAfterMs(retryAfter));
+        uncounted = brake.progress() > progressBefore && free < maxFree;
+      }
+    }
+    if (res.status === 429 && (attempt < maxAttempts || uncounted)) {
       discardResponse(res);
-      await sleep(retryDelayMs(attempt, res.headers?.get?.("Retry-After") ?? null, opts));
+      if (brake) {
+        if (uncounted) { attempt--; free++; }
+        continue; // the hold at the top of the loop is the wait
+      }
+      await sleep(retryDelayMs(attempt, retryAfter, opts));
       continue;
     }
-    if (kind === "read" && attempt < maxAttempts && (RETRYABLE_READ_STATUS.has(res.status) || await opts.retryableReadResponse?.(res))) {
+    if (kind === "read" && (attempt < maxAttempts || uncounted) && (RETRYABLE_READ_STATUS.has(res.status) || await opts.retryableReadResponse?.(res))) {
       discardResponse(res);
-      await sleep(retryDelayMs(attempt, res.headers?.get?.("Retry-After") ?? null, opts));
+      if (uncounted) { attempt--; free++; }
+      if (brake && brake.remaining() > 0) continue; // the hold at the top of the loop is the wait
+      await sleep(retryDelayMs(attempt, retryAfter, opts));
       continue;
     }
     return res;
+  }
+}
+
+/** Waits out the brake's hold; a hold another request extends meanwhile is waited out too (a bounded number of times). */
+async function holdWhileBraked(brake: RateBrake, sleep: (ms: number) => Promise<void>): Promise<void> {
+  for (let round = 0; round < 8; round++) {
+    const wait = brake.remaining();
+    if (wait <= 0) return;
+    await sleep(wait);
   }
 }

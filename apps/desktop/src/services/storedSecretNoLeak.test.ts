@@ -1,0 +1,212 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { PimCacheRepository, PimWorker, initializeSchema, type IDatabaseAdapter, type PimCycleInfo } from "@plainva/core";
+import { describeBrokerLookup, emptyDiagnostics, formatPimCycle, normalizeSyncDiagnostics, noteSyncStepFailure, parseStoredSecret, redactDiagnosticText, syncDiagnosticsQuoteParseInput } from "@plainva/ui";
+
+/**
+ * A damaged keychain entry never puts the secret's text anywhere (finding
+ * 2026-12-19, `geheimnis-im-parse-fehler`; first seen in the second review of
+ * `anmelde-urteil`, H-F3). V8's `JSON.parse` quotes the start of its input
+ * in its message — for a stored sign-in that is the start of a password. That
+ * message reached the calendar cache (`last_error`) and the diagnostics line.
+ * The rule at the source: no error raised while reading or parsing a secret
+ * carries any text of it. Invented data only.
+ */
+
+const SECRET = "Geheim-Passwort-4711";
+// A damaged entry: valid up to the password, which lost its quotes.
+const DAMAGED = `{"kind":"caldav","url":"https://dav.example.test/","user":"u","pass":${SECRET}}`;
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+const fileStore = { get: vi.fn(async () => undefined), set: vi.fn(), save: vi.fn(), delete: vi.fn() };
+vi.mock("@tauri-apps/plugin-store", () => ({ load: vi.fn(async () => fileStore), Store: { load: vi.fn(async () => fileStore) } }));
+vi.mock("./settingsStore", () => ({ getSettingsStore: async () => fileStore }));
+
+const { invoke } = await import("@tauri-apps/api/core");
+const { credentialManager } = await import("./CredentialManager");
+const { getPimCredentials } = await import("./pim/pimCredentials");
+
+class NodeSqliteAdapter implements IDatabaseAdapter {
+  private db = new DatabaseSync(":memory:");
+  async execute(sql: string, params: unknown[] = []): Promise<void> {
+    this.db.prepare(sql).run(...(params as never[]));
+  }
+  async query<T>(sql: string, params: unknown[] = []): Promise<T[]> {
+    return this.db.prepare(sql).all(...(params as never[])) as T[];
+  }
+  async queryOne<T>(sql: string, params: unknown[] = []): Promise<T | null> {
+    return (await this.query<T>(sql, params))[0] ?? null;
+  }
+  async transaction<T>(fn: (adapter: IDatabaseAdapter) => Promise<T>): Promise<T> {
+    return fn(this);
+  }
+  async initialize(): Promise<void> {}
+  async close(): Promise<void> {
+    this.db.close();
+  }
+}
+
+/** Every piece of the secret a message could carry: the whole and its first characters. */
+const carriesSecret = (text: string) => text.includes(SECRET.slice(0, 6));
+
+const consoleLines: string[] = [];
+beforeEach(() => {
+  consoleLines.length = 0;
+  vi.mocked(invoke).mockReset();
+  // Every slot reads the damaged entry: the readable name and the legacy one alike.
+  vi.mocked(invoke).mockImplementation(async (command: string) => (command === "keychain_get" ? DAMAGED : null));
+  for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+    vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { consoleLines.push(args.map((a) => (a instanceof Error ? `${a.name}: ${a.message}` : String(a))).join(" ")); });
+  }
+});
+afterEach(() => vi.restoreAllMocks());
+
+async function thrownBy(run: () => Promise<unknown>): Promise<string> {
+  try {
+    await run();
+  } catch (error) {
+    return error instanceof Error ? `${error.name}: ${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error);
+  }
+  throw new Error("expected a throw");
+}
+
+describe("a damaged keychain entry carries no text of its secret", () => {
+  it("the store's own reads throw a fixed error", async () => {
+    for (const read of [() => credentialManager.readSecret("k"), () => credentialManager.readSecretStrict("k")]) {
+      const message = await thrownBy(read);
+      expect(carriesSecret(message), message).toBe(false);
+      expect(message).toMatch(/damaged/);
+    }
+  });
+
+  it("a stored calendar sign-in: not in the throw, not in the cache, not in the diagnostics, not on the console", async () => {
+    expect(carriesSecret(await thrownBy(() => getPimCredentials("/v", "a1")))).toBe(false);
+
+    const db = new NodeSqliteAdapter();
+    await initializeSchema(db);
+    const cache = new PimCacheRepository(db);
+    await cache.upsertAccount({ id: "a1", provider: "caldav", label: "Work", config: {}, enabled: true });
+    const lines: string[] = [];
+    let clock = Date.parse("2026-12-19T08:00:00Z");
+    const worker = new PimWorker({
+      cache,
+      now: () => clock,
+      buildTarget: async (account) => {
+        await getPimCredentials("/v", account.id);
+        return null;
+      },
+      onCycle: (info: PimCycleInfo) => lines.push(formatPimCycle(info)),
+      onStatusChange: (_status, message) => { if (message) lines.push(message); },
+    });
+    // One failed read says nothing (`SIGN_IN_UNREADABLE_AFTER`); read after read
+    // over a quarter of an hour is said, and that saying is what is checked.
+    for (let n = 0; n < 6; n++) {
+      await worker.triggerImmediate();
+      clock += 5 * 60_000;
+    }
+    const state = await cache.getScopeState("a1", "account");
+    expect(state?.lastError ?? "", "the cycle recorded no failure").not.toBe("");
+    for (const text of [state?.lastError ?? "", ...lines, ...consoleLines]) expect(carriesSecret(text), text).toBe(false);
+  });
+
+  it("every parse of a stored secret's text throws the fixed error", () => {
+    let message = "";
+    try {
+      parseStoredSecret(DAMAGED);
+    } catch (error) {
+      message = `${(error as Error).name}: ${(error as Error).message}`;
+    }
+    expect(message).toBe("StoredSecretDamagedError: stored secret is damaged");
+    expect(parseStoredSecret<{ pass: string }>(JSON.stringify({ pass: SECRET })).pass).toBe(SECRET);
+  });
+
+  it("the account lookup's explanation names the kind of a failure, never its words", async () => {
+    const quoting = new SyntaxError(`Unexpected token 'G', ..."pass":${SECRET.slice(0, 10)}"... is not valid JSON`);
+    for (const ports of [
+      { records: async () => { throw quoting; }, token: async () => null },
+      { records: async () => [{ id: "c1", family: "google", services: { calendar: true } }] as never, token: async () => { throw quoting; } },
+    ]) {
+      const said = await describeBrokerLookup(ports, "calendar", "p1");
+      expect(carriesSecret(said), said).toBe(false);
+    }
+  });
+
+  // The second line, at the sinks: a parse site built later, or a text kept by
+  // an older version, still never shows or keeps the quoted piece. Both engine
+  // forms; JavaScriptCore's is played here, Node speaks V8.
+  const QUOTED = [
+    `Unexpected token 'G', ..."u","pass":${SECRET.slice(0, 10)}"... is not valid JSON`,
+    `Unexpected token 'G', "${SECRET}" is not valid JSON`,
+    `JSON Parse error: Unexpected identifier "${SECRET.slice(0, 6)}"`,
+    `JSON Parse error: Unrecognized token '${SECRET.slice(0, 1)}${SECRET.slice(1, 6)}'`,
+  ];
+
+  it("the sinks cut what a parse failure quoted: diagnostics, sync record, calendar cache", async () => {
+    const db = new NodeSqliteAdapter();
+    await initializeSchema(db);
+    const cache = new PimCacheRepository(db);
+    await cache.upsertAccount({ id: "a1", provider: "caldav", label: "Work", config: {}, enabled: true });
+    for (const said of QUOTED) {
+      const message = `calendar sign-in: ${said}`;
+      expect(carriesSecret(redactDiagnosticText(message)), said).toBe(false);
+      const { diagnostics } = noteSyncStepFailure(emptyDiagnostics(), "secrets", "2026-12-19T08:00:00Z", new SyntaxError(said));
+      expect(carriesSecret(JSON.stringify(diagnostics)), said).toBe(false);
+      await cache.recordScopeFailure("a1", "account", { lastError: message, lastErrorKind: "fatal" });
+      expect(carriesSecret((await cache.getScopeState("a1", "account"))?.lastError ?? ""), said).toBe(false);
+      await cache.setScopeState("a1", "tasklists", { lastError: message });
+      expect(carriesSecret((await cache.getScopeState("a1", "tasklists"))?.lastError ?? ""), said).toBe(false);
+    }
+  });
+
+  it("what an older version kept is cut: the calendar cache at start, the sync record when read", async () => {
+    const db = new NodeSqliteAdapter();
+    await initializeSchema(db);
+    const cache = new PimCacheRepository(db);
+    await cache.upsertAccount({ id: "a1", provider: "caldav", label: "Work", config: {}, enabled: true });
+    for (const [n, said] of QUOTED.entries()) {
+      await db.execute(`INSERT INTO pim_state (account_id, scope, last_error) VALUES (?, ?, ?)`, ["a1", `events:c${n}`, `calendar: ${said}`]);
+    }
+    await db.execute(`INSERT INTO pim_state (account_id, scope, last_error) VALUES (?, ?, ?)`, ["a1", "events:plain", "HTTP 503"]);
+    expect(await cache.scrubStoredErrors()).toBe(QUOTED.length);
+    const kept = await db.query<{ last_error: string }>(`SELECT last_error FROM pim_state WHERE last_error IS NOT NULL`);
+    for (const { last_error } of kept) expect(carriesSecret(last_error), last_error).toBe(false);
+    expect(kept.map((r) => r.last_error)).toContain("HTTP 503");
+
+    // A worker's start does the same, in both shells (the worker is shared).
+    await db.execute(`UPDATE pim_state SET last_error = ? WHERE scope = 'events:plain'`, [`calendar: ${QUOTED[2]}`]);
+    const worker = new PimWorker({ cache, buildTarget: async () => null, intervalMs: 3_600_000 });
+    worker.start();
+    worker.stop();
+    await vi.waitFor(async () => {
+      const row = await cache.getScopeState("a1", "events:plain");
+      expect(carriesSecret(row?.lastError ?? "")).toBe(false);
+    });
+
+    const stored = { lastSecretsError: { at: "2026-12-18T08:00:00Z", message: `secrets: ${QUOTED[0]}` }, lastError: { at: "2026-12-18T08:00:00Z", message: `settings: ${QUOTED[2]}` } };
+    expect(syncDiagnosticsQuoteParseInput(stored)).toBe(true);
+    const read = normalizeSyncDiagnostics(stored);
+    expect(carriesSecret(JSON.stringify(read))).toBe(false);
+    expect(syncDiagnosticsQuoteParseInput(read)).toBe(false);
+    expect(read.lastSecretsError?.message).toMatch(/^secrets: Unexpected token \[REDACTED\] is not valid JSON$/);
+  });
+
+  it("the desktop writes a sync record that still quotes back cut, once", async () => {
+    const written = new Map<string, unknown>();
+    const store = {
+      get: async (key: string) => (written.has(key) ? written.get(key) : { lastSecretsError: { at: "2026-12-18T08:00:00Z", message: `secrets: ${QUOTED[1]}` } }),
+      set: async (key: string, value: unknown) => void written.set(key, value),
+      save: async () => {},
+      delete: async () => {},
+    };
+    fileStore.get.mockImplementation(store.get as never);
+    fileStore.set.mockImplementation(store.set as never);
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { dispatchEvent: () => true }));
+    const { loadSyncDiagnostics } = await import("./settingsProfile");
+    const read = await loadSyncDiagnostics("/v-cut");
+    expect(carriesSecret(JSON.stringify(read))).toBe(false);
+    await vi.waitFor(() => expect(written.size).toBe(1));
+    expect(carriesSecret(JSON.stringify([...written.values()]))).toBe(false);
+    vi.unstubAllGlobals();
+  });
+});

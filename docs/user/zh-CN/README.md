@@ -1,6 +1,6 @@
 # Plainva用户手册
 
-更新日期：2026-11-16
+更新日期：2026-12-18
 
 本翻译由机器自动生成，欢迎指正。
 
@@ -19,6 +19,7 @@ Plainva是一款Markdown仓库编辑器：你的笔记就是电脑上某个文�
 | [文件格式参考](File_Format_Reference.md) | 仓库中每个文件在磁盘上的精确格式——面向直接编辑笔记和`.base`文件的工具、脚本或AI |
 | [自动化与脚本](Automation_and_Scripts.md) | 无需插件即可扩展Plainva：脚本、CLI工具和AI助手如何安全地读写仓库 |
 | [Backups与版本历史](Backups_and_Versioning.md) | 自动文件版本、恢复（包括已删除的文件）以及仓库的每日ZIP备份 |
+| [用 Git 备份仓库](Git_Backup.md) | 在电脑上另外用 Git 备份仓库：步骤、`.gitignore` 和注意事项 |
 | [移动应用](Mobile_App.md) | Android 和 iOS 上的 Plainva：布局、编辑、数据库、同步与安全网 |
 | [设置同步](Sync_Setup.md) | 各服务商的分步指南：WebDAV/Nextcloud、Google Drive、OneDrive、Dropbox、S3 |
 | [安全与共享](Security_and_Sharing.md) | 个人加密工作区、恢复备份、迁移与锁定 |

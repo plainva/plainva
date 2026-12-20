@@ -1,6 +1,6 @@
 # Backups & Versionsverlauf
 
-Stand: 2026-11-17
+Stand: 2026-12-18
 
 Plainva sichert Deine Arbeit auf zwei Ebenen: **Datei-Versionen** (automatische Snapshots jeder einzelnen Datei beim Bearbeiten und Löschen) und **Vault-Backups** (regelmäßige ZIP-Sicherungen des ganzen Vaults außerhalb des Vault-Ordners). Beides läuft ohne Zutun im Hintergrund und lässt sich in den Einstellungen unter **Backup & Versionierung** anpassen.
 
@@ -66,6 +66,7 @@ Einstellungen → **Vault** → **Backup & Versionierung**:
 - Die Datei-Versionen sind gewöhnliche Kopien unter `.plainva/backups/` — Du kannst sie zur Not auch ohne Plainva im Dateimanager öffnen.
 - Plainvas eigener Sync überträgt `.plainva` nie. Synchronisierst Du den Vault-Ordner aber mit einem Drittanbieter-Client (z. B. der Nextcloud-App), wandern die Snapshots dort mit — das kostet etwas Speicher, schadet aber nicht.
 - Sync-Konflikte sind zusätzlich über `.CONFLICT`-Dateien abgesichert (siehe [FAQ](FAQ.md)); der Versionsverlauf ergänzt das um die zeitliche Historie jeder Datei.
+- Einen Vault kannst Du zusätzlich selbst mit Git sichern; was dabei zu beachten ist, steht unter [Vault mit Git sichern](Git_Backup.md).
 
 Am Telefon steht **ZIP-Backups** als erste Gruppe der Seite **Backup & Versionierung**, darunter folgt der **Versionsverlauf** mit **Gelöschte Dateien wiederherstellen** an seinem Ende.
 
