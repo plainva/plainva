@@ -16,6 +16,7 @@ vi.mock("@tauri-apps/plugin-http", () => ({ fetch: vi.fn() }));
 vi.mock("../authFetch", () => ({ microsoftAuthFetch: vi.fn() }));
 
 import { buildPimAuthProvider } from "./pimAuth";
+import { signInVerdict } from "@plainva/core";
 
 /**
  * Which sign-in the calendar uses — the question behind "I connected the
@@ -58,5 +59,37 @@ describe("google calendar auth", () => {
 
     expect(await auth.getAccessToken()).toBe("shared-token");
     expect(refreshDrive).not.toHaveBeenCalled();
+  });
+});
+
+describe("a sign-in that could not be looked up (finding 2026-12-18)", () => {
+  beforeEach(() => {
+    brokerTokenProvider.mockReset();
+    refreshDrive.mockReset();
+    refreshDrive.mockResolvedValue({ accessToken: "own-token", expiresIn: 3600 });
+  });
+
+  it("is said as a failed lookup, never as a missing sign-in", async () => {
+    brokerTokenProvider.mockRejectedValue(new Error("keychain locked"));
+    const auth = buildPimAuthProvider("/vault", "pim1", { kind: "google", clientId: "cid", clientSecret: "sec", refreshToken: "" });
+    const failure = await auth.getAccessToken().then(() => null, (error: unknown) => error);
+    expect(String(failure)).toMatch(/sign_in_lookup_failed/);
+    expect(String(failure)).not.toMatch(/no_stored_sign_in/);
+    expect(signInVerdict(failure)).toBe("transient");
+    expect(refreshDrive).not.toHaveBeenCalled();
+  });
+
+  it("is looked up again on the next call", async () => {
+    brokerTokenProvider.mockRejectedValueOnce(new Error("keychain locked")).mockResolvedValue(async () => "shared-token");
+    const auth = buildPimAuthProvider("/vault", "pim1", { kind: "google", clientId: "cid", clientSecret: "sec", refreshToken: "" });
+    await expect(auth.getAccessToken()).rejects.toThrow(/sign_in_lookup_failed/);
+    expect(await auth.getAccessToken()).toBe("shared-token");
+  });
+
+  it("still proves a missing sign-in when the lookup answered", async () => {
+    brokerTokenProvider.mockResolvedValue(undefined);
+    const auth = buildPimAuthProvider("/vault", "pim1", { kind: "google", clientId: "cid", clientSecret: "sec", refreshToken: "" });
+    const failure = await auth.getAccessToken().then(() => null, (error: unknown) => error);
+    expect(signInVerdict(failure)).toBe("rejected");
   });
 });

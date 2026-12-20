@@ -29,6 +29,9 @@ export function formatPimCycle(info: PimCycleInfo): string {
       bits.push(`${account.taskListErrors} task list${account.taskListErrors === 1 ? "" : "s"} failed${why}`);
     }
     if (account.error) bits.push(`error: ${withoutUrlPaths(account.error)}`);
+    // Which rule read the failure as a sign-in problem, or as none (finding
+    // 2026-12-18): a code, never the account's address or a secret.
+    if (account.signIn) bits.push(`sign-in: ${account.signIn.verdict} (${account.signIn.reason})`);
     return `${account.provider}#${index + 1}: ${bits.join(", ")}`;
   });
   return accounts.length > 0 ? `${head}; ${accounts.join("; ")}` : head;

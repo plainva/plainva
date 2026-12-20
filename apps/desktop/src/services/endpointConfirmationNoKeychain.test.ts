@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SignInLookupError } from "@plainva/core";
 
 /**
  * F57's switch-over on a desktop whose keychain is not there at all (Linux
@@ -116,7 +117,8 @@ describe("the switch-over on a desktop without a keychain", () => {
     state.file.clear();
     state.settings.set(HOME, "keychain");
     state.keychainError = "Couldn't access platform secure storage: locked";
-    await expect(settleVaultEndpointConfirmations(v, {} as never)).rejects.toThrow("locked");
+    // An unreadable keychain is passed on as its kind only (H-F3): never its words.
+    await expect(settleVaultEndpointConfirmations(v, {} as never)).rejects.toBeInstanceOf(SignInLookupError);
     expect(await confirmed(v)).toEqual({ caldav: false, imap: false });
   });
 
