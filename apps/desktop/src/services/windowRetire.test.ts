@@ -16,7 +16,13 @@ const ipc = vi.hoisted(() => ({
   calls: [] as Array<{ cmd: string; args: unknown }>,
   answer: (_cmd: string): unknown => undefined,
 }));
-const os = vi.hoisted(() => ({ handlers: new Map<string, CloseHandler>(), destroyed: [] as string[], mac: true }));
+const os = vi.hoisted(() => ({
+  handlers: new Map<string, CloseHandler>(),
+  destroyed: [] as string[],
+  mac: true,
+  /** Holds `onCloseRequested` until it resolves: the listener is not in place before. */
+  listening: Promise.resolve() as Promise<void>,
+}));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (cmd: string, args: unknown) => {
@@ -33,6 +39,7 @@ vi.mock("@tauri-apps/api/webviewWindow", () => ({
     }
     async onCloseRequested(handler: CloseHandler) {
       os.handlers.set(this.label, handler);
+      await os.listening;
       return () => {};
     }
     async destroy() {
@@ -77,6 +84,7 @@ beforeEach(() => {
   os.handlers.clear();
   os.destroyed.length = 0;
   os.mac = true;
+  os.listening = Promise.resolve();
   resetWindowRegistryForTest();
 });
 
@@ -112,6 +120,42 @@ describe("an auxiliary window on macOS", () => {
   it("tells the backend that its close is handled here, once the handler is in place", async () => {
     const win = await openOne();
     await vi.waitFor(() => expect(ipc.calls).toContainEqual({ cmd: "window_closed_by_page", args: { label: win.label } }));
+  });
+
+  it("claims the close only after the listener is in place (review of 2026-12-20, F17)", async () => {
+    let inPlace!: () => void;
+    os.listening = new Promise<void>((resolve) => (inPlace = resolve));
+    await openAuxWindow({ role: "aux", vaultPath: "/v", content: "a.md" });
+    await vi.waitFor(() => expect(os.handlers.size).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(ipc.calls.map((c) => c.cmd)).not.toContain("window_closed_by_page");
+    inPlace();
+    await vi.waitFor(() => expect(ipc.calls.map((c) => c.cmd)).toContain("window_closed_by_page"));
+  });
+
+  it("tries a failed claim again (review of 2026-12-20, F11)", async () => {
+    let refusals = 2;
+    ipc.answer = (cmd) => {
+      if (cmd === "window_closed_by_page" && refusals-- > 0) throw new Error("not yet");
+      return undefined;
+    };
+    await openOne();
+    await vi.waitFor(() =>
+      expect(ipc.calls.filter((c) => c.cmd === "window_closed_by_page")).toHaveLength(3),
+    );
+  });
+
+  it("reports a claim that fails every time, and stops trying", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    ipc.answer = (cmd) => {
+      if (cmd === "window_closed_by_page") throw new Error("never");
+      return undefined;
+    };
+    const win = await openOne();
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining("keeps the close"), win.label, expect.any(Error)));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(ipc.calls.filter((c) => c.cmd === "window_closed_by_page")).toHaveLength(3);
+    warn.mockRestore();
   });
 });
 

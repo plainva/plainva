@@ -178,9 +178,14 @@ pub(crate) fn stop(state: &McpClientState, server_id: &str) {
 /// Stops every program: the app is closing.
 pub(crate) fn stop_all(state: &McpClientState) {
     let all: Vec<Running> = state.programs.lock().map(|mut programs| programs.drain().map(|(_, running)| running).collect()).unwrap_or_default();
-    for running in all {
-        end(running);
-    }
+    // Each ends on its own thread, all at once: ending one waits up to its
+    // grace period for it to go, and the app's exit waits for them together,
+    // not one after the other (review of 2026-12-20, F13).
+    std::thread::scope(|scope| {
+        for running in all {
+            scope.spawn(move || end(running));
+        }
+    });
 }
 
 #[tauri::command]
