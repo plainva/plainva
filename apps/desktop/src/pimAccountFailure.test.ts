@@ -26,6 +26,13 @@ describe("pimAccountFailure", () => {
     expect(pimAccountFailure("error sending request for url (https://x/): invalid peer certificate: UnknownIssuer", "caldav", t).text).not.toBe("pim.authNetwork");
   });
 
+  // Finding 2026-12-18: a sign-in that cannot be read for a long time is the
+  // device's own store, said as that, and offers no "sign in again".
+  it("a sign-in unreadable for a long time is the device's, not an expiry", () => {
+    const raw = "sign_in_unreadable: sign_in_lookup_failed: secure store read failed";
+    expect(pimAccountFailure(raw, "google", t)).toEqual({ title: "connectRun.failedOnDevice", text: "settings.storedAccessFailed", raw, signIn: false });
+  });
+
   it("keeps the provider's own words, small, for every failure", () => {
     const view = pimAccountFailure("400 Bad Request", "microsoft", t);
     expect(view.text).toBe("pim.accountFailed");

@@ -117,5 +117,11 @@ describe("useDisplaySyncStatus", () => {
     expect(isSyncAuthenticationError("Drive token refresh failed: 401 invalid_grant")).toBe(true);
     expect(isSyncAuthenticationError("Google Drive request timed out after 30s")).toBe(false);
     expect(isSyncAuthenticationError("Google Drive list failed (HTTP 503): backendError")).toBe(false);
+    // The shared verdict (finding 2026-12-18): words about a sign-in in a
+    // sentence that is no refusal of it do not ask for a new one.
+    expect(isSyncAuthenticationError("the refresh token request timed out after 30s")).toBe(false);
+    expect(isSyncAuthenticationError("sign_in_lookup_failed: keychain locked")).toBe(false);
+    expect(isSyncAuthenticationError("Dropbox list_folder failed: 401 — expired_access_token")).toBe(true);
+    expect(isSyncAuthenticationError("WebDAV PROPFIND failed: 401 Unauthorized")).toBe(true);
   });
 });

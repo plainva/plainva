@@ -24,7 +24,7 @@ vi.mock("./accountBroker", () => ({ getAccountToken: async (_vault: string, acco
 // file connection is simply assumed to work, so the fold is what is measured.
 let filesReachable = true;
 vi.mock("./fileSyncAccess", () => ({
-  readStoredProvider: async () => (filesReachable ? { provider: "drive", creds: { refreshToken: "r" } } : null),
+  readStoredProviderSlot: async () => ({ value: filesReachable ? { provider: "drive", creds: { refreshToken: "r" } } : null }),
   filesViaBrokerToken: async () => false,
   resolveMobileFileAccess: () => ({ ready: filesReachable, blocked: !filesReachable }),
 }));
