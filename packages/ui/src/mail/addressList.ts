@@ -98,7 +98,7 @@ function entries(field: string): Entry[] {
   if (LINE_BREAK.test(field)) return [];
   const chars = Array.from(field);
   const plain = plainOpeners(chars, "field");
-  const out: string[] = [];
+  const out: Entry[] = [];
   let current = "";
   let quoted = false;
   let escaped = false;
