@@ -22,6 +22,7 @@ export * from "./mailClient";
 export * from "./graphMail";
 export * from "./checkMailbox";
 export * from "./mailOut";
+export * from "./addressList";
 export * from "./junk";
 export * from "./remoteImages";
 export * from "./mailLinks";

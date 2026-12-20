@@ -1899,8 +1899,8 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
   if (generation !== startGeneration) return; // stopped meanwhile (finding 4)
   deletionJournal = journal;
   const w = new sync.SyncWorker(engine, target, v.syncRepo!, v.belowChain, v.syncQueue!, syncIntervalMs(), {
-    downloadConcurrency: 2,
-    downloadBufferBytes: 8 * 1024 * 1024,
+    // The phone's download window comes from the core (lever A1), next to the desktop's default.
+    ...sync.PHONE_DOWNLOAD_WINDOW,
     settingsSync,
     deletionJournal: journal,
     ownDeletions: v.ownDeletions,

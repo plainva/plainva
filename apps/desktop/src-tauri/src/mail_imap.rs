@@ -91,7 +91,7 @@ pub struct MailEnvelope {
     /// phone's own reader, so the line is one line on both shells.
     pub opening_head: Option<String>,
     pub opening_body: Option<String>,
-    /// The SUBJECT, FROM and TO header lines as the server sent them, base64
+    /// The SUBJECT, FROM, TO and REPLY-TO header lines as the server sent them, base64
     /// (`shown_head_lines`): what `subject` and `from` are read from on the
     /// shared side, with the phone's reader. `subject` and `from` stay as
     /// mail-parser read them, for a caller that has nothing else.
@@ -119,8 +119,9 @@ fn body_form_lines(header_bytes: &[u8]) -> Vec<u8> {
 }
 
 /// The header lines of the fields an envelope or a message shows of its head
-/// — SUBJECT, FROM and TO —, with their folded continuation lines, as the
-/// server sent them. Pure over the bytes.
+/// — SUBJECT, FROM and TO —, and REPLY-TO, where a reply goes, with their
+/// folded continuation lines, as the server sent them, never cut. Pure over
+/// the bytes.
 ///
 /// They are not read here: the shared TypeScript side reads them with the
 /// phone's own reader (`decodeWords`, `headerAddresses` in `net/mime.ts`, see
@@ -130,12 +131,23 @@ fn body_form_lines(header_bytes: &[u8]) -> Vec<u8> {
 /// encoded form on the desktop while the phone read it (Fehlerliste 0.9.0 C7).
 /// One reader for both shells, so they cannot differ again.
 fn shown_head_lines(header_bytes: &[u8]) -> Vec<u8> {
-    named_header_lines(header_bytes, &[b"subject:", b"from:", b"to:"])
+    named_header_lines(header_bytes, &[b"subject:", b"from:", b"to:", b"reply-to:"])
+}
+
+/// Whether a header line starts the field `name` (lower case, with its
+/// colon): the name, then blanks or none, then the colon. A blank before the
+/// colon (`From : x`, RFC 5322 obs-optional) is read as mail-parser and the
+/// phone's `parseHeaders` read it, so a field written twice that way still
+/// counts twice on both shells (`fieldMailboxes`).
+fn named(lower_line: &[u8], name: &[u8]) -> bool {
+    let bare = &name[..name.len() - 1];
+    lower_line.starts_with(bare) && lower_line[bare.len()..].iter().find(|b| **b != b' ' && **b != b'\t') == Some(&b':')
 }
 
 /// The lines of the named fields (lower case, with their colon) out of a
 /// header block — or out of a whole message, whose header ends at the first
-/// empty line.
+/// empty line, as the phone's reader ends it (`splitHeaders`): a line of
+/// blanks only is a fold there, not the end.
 fn named_header_lines(header_bytes: &[u8], names: &[&[u8]]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut keep = false;
@@ -146,7 +158,7 @@ fn named_header_lines(header_bytes: &[u8], names: &[&[u8]]) -> Vec<u8> {
         let folded = matches!(line.first(), Some(b' ') | Some(b'\t'));
         if !folded {
             let lower = line.to_ascii_lowercase();
-            keep = names.iter().any(|name| lower.starts_with(name));
+            keep = names.iter().any(|name| named(&lower, name));
         }
         if keep {
             out.extend_from_slice(line);
@@ -207,7 +219,7 @@ pub struct MailMessage {
     /// open, not a POST to perform.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list_unsubscribe_post: Option<String>,
-    /// The SUBJECT, FROM and TO header lines as sent, base64, as on an
+    /// The SUBJECT, FROM, TO and REPLY-TO header lines as sent, base64, as on an
     /// envelope (`shown_head_lines`).
     pub head_lines: String,
 }
@@ -1290,15 +1302,15 @@ pub async fn mail_fetch_attachments(
 fn build_draft_mime(to: &str, cc: &str, bcc: &str, subject: &str, text: &str, html: Option<&str>, attachments: &[crate::mail_smtp::MailAttachment]) -> Result<Vec<u8>, String> {
     crate::mail_smtp::validate_headers(&[to, cc, bcc, subject])?;
     let mut builder = mail_builder::MessageBuilder::new()
-        .to(to.to_string())
+        .to(crate::mail_smtp::address_header(to))
         .subject(subject.to_string())
         .text_body(text.to_string());
     // A stored draft keeps Cc and Bcc so the user's mail client shows them.
     if !cc.trim().is_empty() {
-        builder = builder.cc(cc.to_string());
+        builder = builder.cc(crate::mail_smtp::address_header(cc));
     }
     if !bcc.trim().is_empty() {
-        builder = builder.bcc(bcc.to_string());
+        builder = builder.bcc(crate::mail_smtp::address_header(bcc));
     }
     if let Some(html) = html {
         builder = builder.html_body(html.to_string());
@@ -1659,6 +1671,18 @@ mod tests {
         assert_eq!(part.attachment_name(), Some(name.as_str()));
         assert_eq!(part_contents(&part), [0, 1, 2, 3, 255, 254]);
         assert!(build_draft_mime("to@example.invalid", "", "", "x\r\nBcc: injected@example.invalid", "", None, &[]).is_err());
+    }
+
+    /// A stored draft carries every recipient with its name, as the sent mail does
+    /// (`address_header` in mail_smtp.rs), so another client opens it with the same fields.
+    #[test]
+    fn a_draft_keeps_each_recipient_and_its_name() {
+        let mime = build_draft_mime("\"Doe, John\" <john@example.org>, b@y.org", "Jörg <joerg@example.org>", "", "x", "", None, &[]).unwrap();
+        let parsed = parse_message(&mime).unwrap();
+        let to: Vec<(Option<&str>, Option<&str>)> = parsed.to().unwrap().mailboxes().map(|a| (a.name(), a.address())).collect();
+        assert_eq!(to, vec![(Some("Doe, John"), Some("john@example.org")), (None, Some("b@y.org"))]);
+        let cc = parsed.cc().unwrap().first().unwrap();
+        assert_eq!((cc.name(), cc.address()), (Some("Jörg"), Some("joerg@example.org")));
     }
 
     #[test]
@@ -2239,6 +2263,67 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&shown_head_lines(b"Subject: Hallo\r\nContent-Type: text/plain\r\n")), "Subject: Hallo\r\n");
     }
 
+    /// A blank before the colon is read as mail-parser and the phone's `parseHeaders` read it (`From : x`), so a
+    /// From written twice that way reaches the web view twice and gives no mailbox there, as on the phone; a field
+    /// whose name only starts the same (`From-X:`, `Tox:`) is not one of them. A line of blanks only does not end
+    /// the head, as it does not on the phone (`splitHeaders`).
+    #[test]
+    fn hands_on_a_field_with_a_blank_before_its_colon_and_reads_past_a_line_of_blanks() {
+        let raw = b"From : first@x.example\r\nFrom-X: no\r\nTox: no\r\nFrom\t: second@y.example\r\n \r\nTo: me@example.org\r\n\r\nTo: in the body\r\n";
+        let lines = "From : first@x.example\r\nFrom\t: second@y.example\r\n \r\nTo: me@example.org\r\n";
+        assert_eq!(String::from_utf8_lossy(&shown_head_lines(raw)), lines);
+    }
+
+    /// The shared cases (`headLinesCases.json`): what this filter hands on for each raw head. `replyTo.test.ts` in
+    /// both shells reads exactly these lines with the desktop's reader and the raw head with the phone's, so a field
+    /// this filter drops (a blank or a tab before the colon, review mail-reply-to-2 G1) shows as a disagreement there.
+    #[test]
+    fn hands_on_the_head_lines_of_every_shared_case() {
+        let doc: serde_json::Value = serde_json::from_str(include_str!("../../../../packages/ui/src/mail/headLinesCases.json")).unwrap();
+        let cases = doc["cases"].as_array().unwrap();
+        assert!(cases.len() >= 6);
+        for case in cases {
+            let raw = case["raw"].as_str().unwrap();
+            let got = String::from_utf8_lossy(&shown_head_lines(raw.as_bytes())).to_string();
+            assert_eq!(got, case["lines"].as_str().unwrap(), "case {}", case["id"]);
+        }
+    }
+
+    /// REPLY-TO goes along as FROM does, whatever its form: in any case, folded, with an encoded comma, as a group,
+    /// with an unreadable mailbox, and twice written as twice — the web view reads every one of them with the
+    /// phone's reader (`replyTo.test.ts`), and a field written twice gives it no mailbox. mail-parser's reading of
+    /// Reply-To is not used.
+    #[test]
+    fn hands_reply_to_on_as_sent_in_every_form() {
+        for reply_to in [
+            "Reply-To: \"Liste, Plainva\" <list@example.org>, b@example.org\r\n",
+            "reply-to: list@example.org\r\n",
+            "REPLY-TO: =?UTF-8?Q?a=40evil.example=2C?= <real@example.org>\r\n",
+            "Reply-To: Team: a@x.example,\r\n b@y.example;\r\n",
+            "Reply-To: <a\u{1}@x.example>, list@lists.example\r\n",
+            "Reply-To: first@x.example\r\nReply-To: second@y.example\r\n",
+        ] {
+            let raw = format!("From: Ada <ada@example.org>\r\n{reply_to}X-Reply-To: no@example.org\r\nSubject: s\r\n\r\nReply-To: in the body\r\n");
+            let lines = format!("From: Ada <ada@example.org>\r\n{reply_to}Subject: s\r\n");
+            assert_eq!(String::from_utf8_lossy(&shown_head_lines(raw.as_bytes())), lines, "{reply_to:?}");
+            let message = message_from_raw(raw.as_bytes(), 1, None).expect("parses");
+            let decoded = base64::engine::general_purpose::STANDARD.decode(message.head_lines).expect("base64");
+            assert_eq!(String::from_utf8_lossy(&decoded), lines, "{reply_to:?}");
+        }
+    }
+
+    /// The reply reads its recipients out of these lines (`mailboxesOfHead` in `mailClient.ts`), so they are never
+    /// cut: a cut line could leave the start of an address (`evil@y.o` of `evil@y.org`) that a server takes. A To of
+    /// 400 mailboxes over 400 folded lines, and a FROM and a TO written twice, go on whole (the shared side then
+    /// reads the twice-written field as none, `fieldMailboxes`).
+    #[test]
+    fn hands_the_head_lines_on_whole_however_long() {
+        let to: Vec<String> = (0..400).map(|i| format!("\"Name, {i}\" <person{i}@example.org>")).collect();
+        let lines = format!("From: a@example.org\r\nTo: {}\r\nfrom: b@example.org\r\nTO: c@example.org\r\nSubject: x\r\n", to.join(",\r\n "));
+        let raw = format!("{lines}Date: Mon, 20 Jul 2026 10:00:00 +0200\r\n\r\nbody\r\n");
+        assert_eq!(String::from_utf8_lossy(&shown_head_lines(raw.as_bytes())), lines);
+    }
+
     /// A part needs no header lines (RFC 2046, 5.1): it begins with the empty
     /// line then, and is plain text from its first line - outside a
     /// multipart/digest (`a_digest_part_without_a_type_is_an_enclosed_message`).
@@ -2719,7 +2804,7 @@ Der Text der weitergeleiteten.\r\n\
     /// the header as written, as the phone does (`shown_addresses`): the envelope of the list and the message of
     /// the reader carry the same text, and a list with another mailbox is shown whole, never half.
     #[test]
-    fn a_sender_with_a_control_character_comes_as_an_empty_entry_and_nothing_throws() {
+    fn a_sender_with_a_control_character_is_shown_as_written_and_nothing_throws() {
         let forms: [(&str, &[u8]); 3] = [
             ("bare CR", b"From: a@b.example\r@c.example\r\nSubject: s\r\n\r\nText\r\n"),
             ("NUL", b"From: \"Eve\" <a\0@b.example>\r\nSubject: s\r\n\r\nText\r\n"),

@@ -43,6 +43,10 @@ const ALLOWED = new Map<string, string>([
     "compares the scan of a note with the scan of one four times its size, each the least of three: a ratio, not a budget; the absolute bound goes through within()",
   ],
   ["apps/desktop/src/components/graph/graphEngine.test.ts", "hands a frame callback the time it expects; nothing is measured"],
+  [
+    "packages/core/test/pim-fetch-cost.test.ts",
+    "times each calendar cycle only to print it with PIM_COST_PRINT for the measurement; it asserts request counts, nothing on the clock",
+  ],
   ["apps/desktop/src/composedLocaleKeys.test.ts", "times its one checker run only to print a line past 15 s (F53 of release 0.9.0); it asserts nothing on the clock"],
 ]);
 
