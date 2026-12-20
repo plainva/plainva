@@ -303,6 +303,12 @@ mod mac {
             let dictionary = next.dictionary();
             let _: () = msg_send![&*dictionary, removeObjectForKey: NSPrintJobSavingURL];
             NSPrintInfo::setSharedPrintInfo(&next);
+            #[cfg(feature = "print-smoke")]
+            super::smoke::note(format!(
+                "mac: shares scale {} (shared now {})",
+                used.scalingFactor(),
+                NSPrintInfo::sharedPrintInfo().scalingFactor()
+            ));
         }
     }
 
@@ -394,6 +400,8 @@ mod mac {
         // shared ones when the print has run (`share_settings`).
         let shared = NSPrintInfo::sharedPrintInfo();
         let info: Retained<NSPrintInfo> = msg_send![&*shared, copy];
+        #[cfg(feature = "print-smoke")]
+        super::smoke::note(format!("mac: shared scale {}, copy {}", shared.scalingFactor(), info.scalingFactor()));
         // As the web view library did before: page margins come from the
         // page's own `@page` rule (App.css), not from the printer defaults.
         info.setTopMargin(0.0);

@@ -305,9 +305,13 @@ operation and its end.
 - **P3** — a print whose answer is held (an operation AppKit never answers),
   then a second print: the native side says nothing is open, the second
   prints the note, and the late end of the first changes nothing on the page.
-- **P4** — the real panel as a sheet, confirmed by the hook after 30 s; a
-  second print meanwhile must be the same print. Experimental: its result is
-  recorded, not asserted, until it has been stable on the runner.
+- **P4** — the real panel as a sheet: while it is open the native side says
+  a print is in progress, a second print is the same print and the host
+  stays; when the sheet ends, the operation answers once and the host goes.
+  Ending the sheet from outside (`endSheet:returnCode:` with OK) does not run
+  the job — no PDF, the operation answers "not completed" (run
+  `50679600809`) — so that the note prints whole after time in the real
+  panel is not proven by the smoke; P2 stands in for that time.
 
 The PDF is read with PDFKit; `wdio-logs/print.json` records pages, first and
 last line, the page's view of the print and the native side's log

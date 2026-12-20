@@ -24,8 +24,12 @@ import * as mac from "./macos";
  *      from the settings P1's panel ended with (a scale "chosen" there)
  *  P3  macOS: a print whose answer never comes (held back) is let go by the
  *      next print, which prints whole; the late answer changes nothing
- *  P4  macOS: with the print panel open for 30 s, then confirmed: a second
- *      print meanwhile is the same print, and the note prints whole
+ *  P4  macOS: with the real print panel open as a sheet, the native side
+ *      says a print is in progress, a second print meanwhile is the same
+ *      print and the note stays; when the sheet ends, the page cleans up.
+ *      Ending the sheet from outside does not run the job (no PDF, the
+ *      operation answers "not completed"), so whether the note prints whole
+ *      after time in the real panel stays unproven here (P2 stands in)
  *
  * The proof is the PDF file, read by this process through PDFKit (JavaScript
  * for Automation). macOS only: Windows (WebView2) has no way to print a
@@ -318,13 +322,12 @@ describe("print / save as PDF", () => {
     expect(seen.events.filter((e) => e.startsWith("print()"))).toEqual([]);
   });
 
-  it("P4 keeps the note while the print panel is open, and a second print meanwhile is the same print (macOS)", async function () {
+  it("P4 is one print while the panel is open, and cleans up when the sheet ends (macOS)", async function () {
     this.timeout(240_000);
     const before = (await nativeLog()).length;
-    let pdf: Pdf | undefined;
     let failure: string | undefined;
     try {
-      pdf = await printTo("P4", 30_000, {
+      await printTo("P4", 30_000, {
         panel: true,
         during: async () => {
           await browser.waitUntil(async () => (await nativeLog()).slice(before).some((l) => l.startsWith("mac: operation to")), { timeout: 30_000, interval: 250 });
@@ -338,10 +341,15 @@ describe("print / save as PDF", () => {
         },
       });
     } catch (e) {
+      // Expected: the sheet ended from outside runs no job, so there is no PDF.
       failure = String(e);
     }
     const log = (await nativeLog()).slice(before);
-    report.P4 = { ...(report.P4 as Record<string, unknown> | undefined), pages: pdf?.pages, failure, log };
-    console.log(`[print] P4 (panel, report only in this run): ${JSON.stringify(report.P4)}`);
+    const p4 = report.P4 as { meanwhile?: { open: unknown; operations: number; hosts: number } } | undefined;
+    report.P4 = { ...(p4 as Record<string, unknown> | undefined), failure, log };
+    console.log(`[print] P4: ${JSON.stringify(report.P4)}`);
+    expect(p4?.meanwhile).toEqual({ open: true, operations: 1, hosts: 1 });
+    expect(log.filter((l) => l.startsWith("mac: answered"))).toHaveLength(1);
+    await browser.waitUntil(async () => (await hostText()).hosts === 0, { timeout: 20_000, interval: 250 });
   });
 });
