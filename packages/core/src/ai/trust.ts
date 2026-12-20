@@ -236,6 +236,12 @@ export const writesMarkup = (text: string): boolean => MARKUP.test(text);
 
 const FENCE_TAG = "untrusted_data";
 
+/**
+ * Where a fenced block ends (`fenceUntrusted`): its data is defused against the tag, so this stands only where Plainva
+ * closes the block — an end that data cannot forge.
+ */
+export const UNTRUSTED_FENCE_END = `\n</${FENCE_TAG}>`;
+
 function describeOrigin(origin: PayloadOrigin): string {
   switch (origin.kind) {
     case "app":

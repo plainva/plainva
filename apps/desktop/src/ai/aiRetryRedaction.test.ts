@@ -75,6 +75,15 @@ describe("\"Send again\" sends nothing whole that the conversation redacts now (
     expect(fake.sent).toHaveLength(1);
   });
 
+  it("refuses where the stored conversation is not there or damaged (the store reads it as nothing), and says it could not check", async () => {
+    expect.hasAssertions();
+    const { s, fake } = await pinned({ "A.md": PAYS });
+    expect(await s.send("Where do I pay?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    inner(s).vault.conversations.load = async () => null;
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: UNREADABLE });
+    expect(fake.sent).toHaveLength(1);
+  });
+
   it("goes where the note went redacted already, or where only a note with nothing to redact is redacted since", async () => {
     expect.hasAssertions();
     const { s, fake } = await pinned({ "A.md": PAYS, "B.md": "# B\n\nNothing to hide.\n" });
@@ -123,6 +132,25 @@ describe("\"Send again\" leaves the open note's mood out as a first send does no
       expect(await s.retryLast()).toEqual({ kind: "failed", failure: MOOD });
       expect(fake.sent).toHaveLength(1);
       expect(held(s)).toBe(before);
+    });
+  }
+
+  for (const model of [CLOUD, LOCAL]) {
+    it(`sees each property after a value of several lines (review ki-erneut-senden-regel-tor-2, H1), for ${model === CLOUD ? "a cloud" : "a model on this device"}`, async () => {
+      expect.hasAssertions();
+      const v = memoryVault({ "A.md": "---\nsummary: |\n  short text\nfeeling: tired\n---\n# A\n\nA day.\n" });
+      const { s, fake } = await memorySession([FAILED, turn({ text: "A says it." })], v, model);
+      let moodKey: string | null = null;
+      inner(s).vault.situation = async () => ({
+        now: "2026-10-09 10:00", weekday: "Friday", calendarDay: "2026-10-09", journalDay: "2026-10-09",
+        active: { path: "A.md", title: "A", kind: "note", properties: { summary: "short text\n", feeling: "tired" } },
+        moodKey, tabs: [{ path: "A.md", title: "A" }], tasks: [], events: [], dailyNote: null,
+      });
+      expect(await s.send("How was the day?")).toEqual(expect.objectContaining({ kind: "failed" }));
+      expect(JSON.stringify(fake.sent[0]!.body)).toContain("feeling: tired");
+      moodKey = "feeling";
+      expect(await s.retryLast()).toEqual({ kind: "failed", failure: MOOD });
+      expect(fake.sent).toHaveLength(1);
     });
   }
 

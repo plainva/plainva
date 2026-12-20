@@ -3,7 +3,7 @@ import { CONTEXT_NOTE_LIMIT, contextStamp, withholdDeniedLinks, type ContextPoli
 import { frontmatterKeys, notePropertiesAsWritten } from "../../frontmatter-surgical.js";
 import { frontmatterSpan } from "../../frontmatter-block.js";
 import { gateDecision, isCloudRecipient, type EgressRecipient, type GateDecision, type GateExclusion } from "../egressGate.js";
-import { fenceUntrusted, payload } from "../trust.js";
+import { UNTRUSTED_FENCE_END, fenceUntrusted, payload } from "../trust.js";
 import { isAiHiddenPath } from "../hiddenPaths.js";
 import { chunkNote } from "../embeddings/chunks.js";
 import { noteHash } from "../runSnapshot.js";
@@ -299,6 +299,11 @@ export interface ContextPackage {
   redactions: { withheldLinks: number; places: number; moodProperties: number; sensitive: number };
   /** What the patterns saw in the situation's own text — due tasks, appointments, the open note's details — that no listed note carries (P2b-6). */
   situationHint?: SourceHint;
+  /**
+   * The keys of the open note's properties that went under `PROPERTIES_HEAD`, as the note names them (before any
+   * withholding in their line): what "Send again" asks of them (`propertiesAgain`), never read back from the text.
+   */
+  propertyKeys?: string[];
   /** The kinds in what goes unredacted (P2b-6): the overview's reason to come back. */
   sensitive?: SensitiveKind[];
   dataClasses: DataClass[];
@@ -657,11 +662,13 @@ function packageReader(options: PackageReaderOptions, host: ContextBuildHost, on
  * carries (`contextMayGoAgain`, review ki-erneut-senden-regel-tor): `sources` — the caller gates each source note
  * again, with its text as it is now; `links` — every link in the texts, read from every note they belong to; `gist`,
  * `found`, `area` — the questions of `contextMayGoAgain`; `mood` — the properties a first send now leaves out
- * (`propertiesMayGoAgain`); `redact` — what is sent redacted at the reader's choice (`redactionMayGoAgain`); `none` —
+ * (`propertiesAgain`); `redact` — what is sent redacted at the reader's choice (`redactionMayGoAgain`); `none` —
  * no word of a note (the clock, appointments, whose places are withheld whoever reads them); `kept` — what the
  * package keeps for itself and never sends. A list or a
  * place it is filled at that this table does not name fails `contextAgain.test.ts` (next to this file): say what
- * "Send again" asks of it first.
+ * "Send again" asks of it first. It sees a list filled by `push` or `unshift` in the body of `buildContextPackage`,
+ * by its name — not one filled elsewhere, built whole, or reached under another name, and not whether the check named
+ * reads what the list carries.
  */
 export type ContextPartCheck = "sources" | "links" | "gist" | "found" | "area" | "mood" | "redact" | "none" | "kept";
 
@@ -680,6 +687,8 @@ export const CONTEXT_PART_CHECKS: Readonly<Record<string, { pushes: number; chec
   lines: { pushes: 8, checks: ["sources", "links", "redact", "none"] },
   /** The open note's properties, under `PROPERTIES_HEAD`. */
   shown: { pushes: 1, checks: ["sources", "links", "mood", "redact"] },
+  /** The keys of those properties, kept with the send's overview for "Send again" to ask (`propertiesAgain`). */
+  propertyKeys: { pushes: 1, checks: ["kept"] },
   tabs: { pushes: 1, checks: ["sources", "links"] },
   tasks: { pushes: 1, checks: ["sources", "links", "redact"] },
   own: { pushes: 5, checks: ["kept"] },
@@ -690,7 +699,10 @@ export const CONTEXT_PART_CHECKS: Readonly<Record<string, { pushes: number; chec
 
 /**
  * Every situation line `buildContextPackage` writes, by how it begins, with what "Send again" asks of it (review of
- * ki-erneut-senden-in-den-faden, round 2): a line this table does not name fails `contextAgain.test.ts`.
+ * ki-erneut-senden-in-den-faden, round 2): a line this table does not name fails `contextAgain.test.ts`. It sees a
+ * line pushed in the body of `buildContextPackage` as a template on one source line, by its text up to the first
+ * placeholder — not one in quotes, in a variable, over several lines or in the list's first entry, not one written
+ * outside that body, and not whether the check named reads it.
  */
 export const SITUATION_LINE_CHECKS: Readonly<Record<string, readonly ContextPartCheck[]>> = {
   "Open: the database": ["sources", "links"],
@@ -707,7 +719,9 @@ export const SITUATION_LINE_CHECKS: Readonly<Record<string, readonly ContextPart
 /**
  * Where the package screens a text for numbers and secrets (`screen`, `situationText`) and leaves properties out
  * (`withoutSensitiveProperties`), with how often: a new place fails `contextAgain.test.ts` — say what "Send again" asks
- * of it first (`redactionMayGoAgain`, `propertiesMayGoAgain`).
+ * of it first (`redactionMayGoAgain`, `propertiesAgain`). It counts calls by these names in the body of
+ * `buildContextPackage` — not a text redacted or a property left out under another name (`redactSensitive`,
+ * `sensitiveFindings`) or outside that body (`packageReader`, the tools' own screening).
  */
 export const CONTEXT_SCREENING_CHECKS: Readonly<Record<string, { calls: number; checks: readonly ContextPartCheck[] }>> = {
   screen: { calls: 5, checks: ["redact"] },
@@ -715,7 +729,7 @@ export const CONTEXT_SCREENING_CHECKS: Readonly<Record<string, { calls: number; 
   withoutSensitiveProperties: { calls: 1, checks: ["mood"] },
 };
 
-/** The line the open note's properties go under in a context's situation, one `key: value` a line (`propertiesMayGoAgain`). */
+/** The line the open note's properties go under in a context's situation, one `key: value` a line (`propertiesAgain`). */
 export const PROPERTIES_HEAD = "Properties of the open note:";
 
 /** The line the areas' and the vault's gists go under in a context (`contextMayGoAgain` reads them by it). */
@@ -788,37 +802,49 @@ export async function contextMayGoAgain(input: ContextAgainInput, host: ContextB
 }
 
 /**
- * The keys of the properties a context's texts carry under `PROPERTIES_HEAD`: one `key: value` a line, up to the
- * situation's next line. A line without `: ` is read whole as a key, so nothing under the head escapes the question.
+ * The keys a context's texts may carry under `PROPERTIES_HEAD`, read without the keys its build carried — a turn
+ * stored before they were (review of ki-erneut-senden-regel-tor-2, round 1, H1): a value may hold line breaks and
+ * blank lines, so no line after the head is proven to be no key. Every line up to the end of the head's fenced block
+ * counts (key: before its first `: `, else the whole line); that end is the one place data cannot forge
+ * (`UNTRUSTED_FENCE_END`). Only the first fenced block is read, the situation the package writes first; a head beyond
+ * it is a note's own text. Null: a head and no end of that block, nothing proven.
  */
-export function propertyKeysIn(text: string): string[] {
-  const keys: string[] = [];
+export function propertyKeysIn(text: string): string[] | null {
   const head = `${PROPERTIES_HEAD}\n`;
-  for (let at = text.indexOf(head); at >= 0; at = text.indexOf(head, at + head.length)) {
-    const from = at + head.length;
-    const end = text.indexOf("\n\n", from);
-    for (const line of text.slice(from, end < 0 ? undefined : end).split("\n")) {
+  const at = text.indexOf(head);
+  if (at < 0) return [];
+  // The properties stand in the situation, the package's first fenced block: a head after its end is a note's text.
+  const end = text.indexOf(UNTRUSTED_FENCE_END);
+  if (end < 0) return null;
+  if (at > end) return [];
+  return text
+    .slice(at + head.length, end)
+    .split("\n")
+    .map((line) => {
       const colon = line.indexOf(": ");
-      keys.push(colon >= 0 ? line.slice(0, colon) : line);
-    }
-  }
-  return keys;
+      return colon >= 0 ? line.slice(0, colon) : line;
+    });
 }
 
 /**
  * Whether the properties a failed turn carried may go again (review of ki-erneut-senden-in-den-faden, round 2): a first
  * send now leaves out the fixed mood names and the vault's mood property as it is set now, for every reader — one of
- * them among the turn's property lines refuses it. `moodKey` undefined: the mood property cannot be told now, and any
- * property line refuses.
+ * them among the turn's properties refuses it (`"mood"`). The keys are the ones its build carried (`carried`, the
+ * manifest's `propertyKeys`); a build that carried none is read from its texts (`propertyKeysIn`), and where that
+ * reading proves nothing, it could not be checked (`"unreadable"`). `moodKey` undefined: the mood property cannot be
+ * told now, and any property refuses as not checked. Null: they may go.
  */
-export function propertiesMayGoAgain(texts: readonly string[], moodKey: string | null | undefined): boolean {
-  for (const text of texts) {
-    const keys = propertyKeysIn(text);
-    if (!keys.length) continue;
-    if (moodKey === undefined) return false;
-    if (withoutSensitiveProperties(Object.fromEntries(keys.map((key) => [key, true])), moodKey).withheld > 0) return false;
-  }
-  return true;
+export function propertiesAgain(
+  texts: readonly string[],
+  moodKey: string | null | undefined,
+  carried?: readonly string[],
+): "mood" | "unreadable" | null {
+  const read = carried ? [carried] : texts.map(propertyKeysIn);
+  if (read.some((keys) => keys === null)) return "unreadable";
+  const keys = read.flatMap((each) => each ?? []);
+  if (!keys.length) return null;
+  if (moodKey === undefined) return "unreadable";
+  return withoutSensitiveProperties(Object.fromEntries(keys.map((key) => [key, true])), moodKey).withheld > 0 ? "mood" : null;
 }
 
 /**
@@ -1217,6 +1243,7 @@ export async function buildContextPackage(input: ContextBuildInput, host: Contex
     return screened.text;
   };
   const dataClasses = new Set<DataClass>(["situation"]);
+  const propertyKeys: string[] = [];
   const lines: string[] = [`Now: ${situation.weekday}, ${situation.now}. Today for appointments and due dates: ${situation.calendarDay}; the journal's day: ${situation.journalDay}.`];
   const active = situation.active && !input.leaveOut?.has(situation.active.path) ? situation.active : null;
   if (active && (await allowed(active.path))) {
@@ -1244,7 +1271,10 @@ export async function buildContextPackage(input: ContextBuildInput, host: Contex
       const { properties, withheld } = withoutSensitiveProperties(seenProperties, situation.moodKey);
       redactions.moodProperties += withheld;
       const shown: string[] = [];
-      for (const [k, v] of Object.entries(properties).slice(0, 12)) shown.push(cutPropertyLine(await clean(propertyLine(k, v), active.path)));
+      for (const [k, v] of Object.entries(properties).slice(0, 12)) {
+        shown.push(cutPropertyLine(await clean(propertyLine(k, v), active.path)));
+        propertyKeys.push(k);
+      }
       if (shown.length) lines.push(`${PROPERTIES_HEAD}\n${situationText(shown.join("\n"), active.path)}`);
     }
   }
@@ -1304,6 +1334,7 @@ export async function buildContextPackage(input: ContextBuildInput, host: Contex
     excluded,
     redactions,
     ...(situationHint.sensitive ? { situationHint: { sensitive: situationHint.sensitive, ...(situationHint.redacted ? { redacted: situationHint.redacted } : {}) } } : {}),
+    ...(propertyKeys.length ? { propertyKeys } : {}),
     ...(going.size ? { sensitive: SENSITIVE_KINDS.filter((kind) => going.has(kind)) } : {}),
     dataClasses: [...dataClasses],
     estimatedTokens: estimateTokens(text),

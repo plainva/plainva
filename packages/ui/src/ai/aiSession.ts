@@ -190,7 +190,7 @@ import {
   buildContextPackage,
   contextBudgetFor,
   contextMayGoAgain,
-  propertiesMayGoAgain,
+  propertiesAgain,
   redactionMayGoAgain,
   SITUATION_SOURCE,
   contextSavingsOf,
@@ -8293,18 +8293,22 @@ export class AiSession {
     // What a first send leaves out now for every reader (review of ki-erneut-senden-in-den-faden, round 2): the open
     // note's properties under the mood property as it is set now. One that cannot be read now counts as any, and says
     // that it could not be checked. Asked before the redaction: where both changed, the mood is what the notice says.
-    const moodKey = situation ? (situation.moodKey ?? null) : undefined;
-    if (!propertiesMayGoAgain(texts, moodKey)) return refusal(moodKey === undefined ? "unreadable" : "moodChanged");
-    // What a first send redacts now: the conversation's choice as it is stored now — another window's included —, set
-    // against the one the turn's context was built with, by its first run ("Send again" builds nothing anew, so a
-    // retry's own choice says nothing of the parts). One that cannot be read counts as every source redacted.
+    // The keys are the ones the turn's build carried, by its first run ("Send again" builds nothing anew, so a retry's
+    // own overview says nothing of the parts); a build that carried none has its texts read (`propertiesAgain`).
     const built = record.runs.find((meta) => meta.userTurn === retry.userTurn) ?? retry.of;
-    const stored = await vault.conversations.load(record.id).catch(() => undefined);
-    const redactNow =
-      stored === undefined
-        ? [SITUATION_SOURCE, ...tried.sources.map((source) => source.path)]
-        : [...new Set([...(record.redact ?? []), ...(stored?.redact ?? [])])];
-    if (!redactionMayGoAgain(built.manifest ?? tried, built.redact ?? [], redactNow, cloud)) return refusal(stored === undefined ? "unreadable" : "redactedSince");
+    const moodKey = situation ? (situation.moodKey ?? null) : undefined;
+    const properties = propertiesAgain(texts, moodKey, (built.manifest ?? tried).propertyKeys);
+    if (properties) return refusal(properties === "mood" ? "moodChanged" : "unreadable");
+    // What a first send redacts now: the conversation's choice as it is stored now — another window's included —, set
+    // against the one the turn's context was built with, by its first run. Read after this window's writes of it, so
+    // one on its way is no stored conversation missing; one that cannot be read, or is not stored, counts as every
+    // source redacted.
+    await this.writing.get(record.id)?.done;
+    const stored = await vault.conversations.load(record.id).catch(() => null);
+    const redactNow = stored
+      ? [...new Set([...(record.redact ?? []), ...(stored.redact ?? [])])]
+      : [SITUATION_SOURCE, ...tried.sources.map((source) => source.path)];
+    if (!redactionMayGoAgain(built.manifest ?? tried, built.redact ?? [], redactNow, cloud)) return refusal(stored ? "redactedSince" : "unreadable");
     // What the turn's texts carry besides, asked as the package asks it (review ki-erneut-senden-regel-tor, M1/M2): a
     // link a first send would withhold now — for a cloud and for a run with the internet's tools alike —, a gist, a
     // note found through a link withheld now, an area's or the vault's gist.
@@ -8315,7 +8319,8 @@ export class AiSession {
         recipient: run.recipient,
         webTools: run.webTools,
         moodKey: situation?.moodKey ?? null,
-        ...(record.redact?.length ? { redact: new Set(record.redact) } : {}),
+        // The same choice the redaction was asked by: as it is stored now, another window's included.
+        ...(redactNow.length ? { redact: new Set(redactNow) } : {}),
         question,
         sources: tried.sources.filter((source) => !source.image),
         from: [...notes],

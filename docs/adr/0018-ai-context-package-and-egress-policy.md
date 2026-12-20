@@ -278,23 +278,48 @@ thinking blocks are involved).
     the vault's gist, where a note it stands for may not stand behind it now,
     and any of them for a run with the internet's tools. What a first send
     leaves out or redacts now is asked too (review of
-    ki-erneut-senden-in-den-faden, round 2): a property line of the open note that the fixed mood
-    names or the vault's mood property as it is set now leave out, for every
-    reader (`propertiesMayGoAgain`; a mood property that cannot be read now
-    counts as any); and, for a cloud, a source the conversation redacts now
-    and the turn's first run did not (its own `redact`: "Send again" builds
-    nothing anew), where that run's patterns saw
-    a redactable kind in what of it went (`redactionMayGoAgain`). The choice of
-    what goes redacted is read as it is stored, so a choice made in another
-    window counts; one that cannot be read counts as every source redacted.
-    These refuse with their own reasons, the same words at every door —
-    `redactedSince`, `moodChanged`, and `unreadable` where the situation or
-    the stored conversation cannot be read; where the mood and the redaction
-    both changed, the mood is said: the turn is not changed, a new message goes as it is set now. Each
-    list the package fills names what "Send again" asks of it
-    (`CONTEXT_PART_CHECKS`), and so do each kind of situation line
-    (`SITUATION_LINE_CHECKS`) and each place a text is screened or a property
-    left out (`CONTEXT_SCREENING_CHECKS`); a new one fails its guard until it
+    ki-erneut-senden-in-den-faden, round 2; review of
+    ki-erneut-senden-regel-tor-2, round 1). The open note's properties: a
+    key the turn's build carried that the fixed mood names or the vault's
+    mood property as it is set now leave out refuses it, for every reader
+    (`propertiesAgain`). The keys are the ones the build wrote down beside
+    the send's overview (`propertyKeys` of the manifest of the turn's first
+    run, kept on this device), never read back from the text, since a
+    value may hold line breaks and blank lines. A turn stored without them
+    is read from its text: every line after the properties' head up to the
+    end of the situation's fenced block counts as a key, the one end that
+    data cannot forge; a head after that block is a note's own text, and a
+    head with no such end refuses as not checked. Read that way, a value
+    holding a line like `mood: …` refuses though nothing changed — a named
+    limit of turns stored before the keys were. A mood property that cannot
+    be told now refuses every property as not checked. For a cloud: a
+    source the conversation redacts now and the turn's first run did not
+    (its own `redact`: "Send again" builds nothing anew), where that run's
+    patterns saw a redactable kind in what of it went
+    (`redactionMayGoAgain`); the situation's own text joins the row of its
+    note, or the situation's own hint, which refuses with any source
+    redacted since (a named limit: one refusal too many where the
+    situation's finding came from another note). The choice of what goes
+    redacted is read as it is stored, after this window's writes of the
+    conversation, and joined with this window's, so a choice made in
+    another window counts — for this question and for the gists and links
+    `contextMayGoAgain` asks; a stored conversation that cannot be read, or
+    is not there (the store reads a damaged file as none), counts as every
+    source redacted. Not seen (named limits): patterns that a later version
+    of the app adds see nothing in a turn whose first run had older ones,
+    and a turn of a conversation stored before its runs kept their own
+    `redact` (26 October 2026) counts as sent unredacted. These refuse with
+    their own reasons, the same words at every door — `redactedSince`,
+    `moodChanged`, and `unreadable` where the situation, the stored
+    conversation or a turn's properties cannot be read; where the mood and
+    the redaction both changed, the mood is said: the turn is not changed,
+    a new message goes as it is set now. Each list the package fills names
+    what "Send again" asks of it (`CONTEXT_PART_CHECKS`), and so do each
+    kind of situation line (`SITUATION_LINE_CHECKS`) and each place a text
+    is screened or a property left out (`CONTEXT_SCREENING_CHECKS`); a new
+    one fails its guard until it does. The guards read the body of
+    `buildContextPackage` by name and form, as their comments say: they
+    remind, they do not prove that the check named reads what it names.
     does. The strict side is wanted: where the rule
     of any note the turn carries changed so that a first send would leave it
     out, even one that went only as a name, the whole turn is refused, where

@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { readFrontmatterPath } from "../../frontmatter-surgical.js";
+import { frontmatterSpan } from "../../frontmatter-block.js";
+import { notePropertiesAsWritten, readFrontmatterPath } from "../../frontmatter-surgical.js";
 import type { EgressRecipient } from "../egressGate.js";
 import { DEFAULT_AI_POLICY, effectivePolicy, notePolicyFrom, parsePolicyFile } from "../policy.js";
 import { SITUATION_SOURCE } from "./sensitiveHints.js";
@@ -12,7 +13,8 @@ import {
   CONTEXT_SCREENING_CHECKS,
   contextMayGoAgain,
   PROPERTIES_HEAD,
-  propertiesMayGoAgain,
+  propertiesAgain,
+  propertyKeysIn,
   redactionMayGoAgain,
   SITUATION_LINE_CHECKS,
   type ContextBuildHost,
@@ -215,6 +217,12 @@ describe("every situation line and every screening says what \"Send again\" asks
   });
 });
 
+/**
+ * How many of the rare forms, read from the text alone (a turn stored before its build kept the keys), refuse though
+ * nothing changed: a block value holding a line that reads like a mood property, so counted and named in ADR 0018.
+ */
+const RARE_REFUSED_FROM_TEXT = 48;
+
 /** A valid IBAN: a redactable number the patterns see. */
 const IBAN = "DE89 3704 0044 0532 0130 00";
 
@@ -231,29 +239,122 @@ describe("\"Send again\" leaves out the properties a first send leaves out now (
       const input = { question: "How is it going?", situation: open({ energy: "low", project: "Film" }), candidates: [], pins: [], recipient: reader.recipient, ...(reader.webTools ? { webTools: true } : {}) };
       const tried = await buildContextPackage(input, host("", undefined, files));
       expect(tried.part.text).toContain(`${PROPERTIES_HEAD}\nenergy: low`);
+      expect(tried.propertyKeys).toEqual(["energy", "project"]);
       // The oracle: a first send with "energy" as the mood property now leaves it out.
       const now = await buildContextPackage({ ...input, situation: { ...open({ energy: "low", project: "Film" }), moodKey: "energy" } }, host("", undefined, files));
       expect(now.part.text).not.toContain("energy: low");
-      expect(propertiesMayGoAgain([tried.part.text], "energy")).toBe(false);
-      expect(propertiesMayGoAgain([tried.part.text], "Energy")).toBe(false);
-      // Unchanged, it goes; a mood property that cannot be told now refuses every property line.
-      expect(propertiesMayGoAgain([tried.part.text], null)).toBe(true);
-      expect(propertiesMayGoAgain([tried.part.text], "focus")).toBe(true);
-      expect(propertiesMayGoAgain([tried.part.text], undefined)).toBe(false);
+      for (const carried of [tried.propertyKeys, undefined]) {
+        expect(propertiesAgain([tried.part.text], "energy", carried)).toBe("mood");
+        expect(propertiesAgain([tried.part.text], "Energy", carried)).toBe("mood");
+        // Unchanged, it goes; a mood property that cannot be told now refuses every property as not checked.
+        expect(propertiesAgain([tried.part.text], null, carried)).toBeNull();
+        expect(propertiesAgain([tried.part.text], "focus", carried)).toBeNull();
+        expect(propertiesAgain([tried.part.text], undefined, carried)).toBe("unreadable");
+      }
     });
   }
 
   it("lets a context without properties go, whatever the mood property is", () => {
     expect.hasAssertions();
-    expect(propertiesMayGoAgain(["Notes:\n\nmood: fine, said the note"], undefined)).toBe(true);
+    expect(propertiesAgain(["Notes:\n\nmood: fine, said the note"], undefined)).toBeNull();
   });
 
-  it("reads every line under the head as a property, up to the next situation line", () => {
+  it("asks the keys the build carried, not the text (H1)", () => {
     expect.hasAssertions();
-    const text = `Open: [[Quiet]] (Projects/Quiet.md).\n\n${PROPERTIES_HEAD}\nproject: Film\nStimmung: gut\n\nOpen tabs: [[Plan]].`;
-    // A fixed mood name refuses even where no first send carried it: the context is read, not trusted.
-    expect(propertiesMayGoAgain([text], null)).toBe(false);
-    expect(propertiesMayGoAgain([`${PROPERTIES_HEAD}\nproject: Film\n\nStimmung: gut`], null)).toBe(true);
+    // A text that reads as a mood property goes where the build carried no such key; one the build carried refuses.
+    const text = `${PROPERTIES_HEAD}\nsummary: mood: fine\n</untrusted_data>`;
+    expect(propertiesAgain([text], null, ["summary"])).toBeNull();
+    expect(propertiesAgain([text], "summary", ["summary"])).toBe("mood");
+  });
+
+  it("reads a turn stored without its keys up to the end of its fenced block, and refuses where that end is not there", () => {
+    expect.hasAssertions();
+    // Blank lines prove nothing: a value may hold them.
+    const text = `Open: [[Quiet]] (Projects/Quiet.md).\n\n${PROPERTIES_HEAD}\nsummary: a\n\nfeeling: tired\n\nOpen tabs: [[Plan]].\n</untrusted_data>`;
+    expect(propertyKeysIn(text)).toEqual(["summary", "", "feeling", "", "Open tabs"]);
+    // A head after the situation's block is a note's own text.
+    expect(propertyKeysIn(`Open: x\n</untrusted_data>\n\nNotes:\n\n${PROPERTIES_HEAD}\nmood: fine`)).toEqual([]);
+    expect(propertiesAgain([text], "feeling")).toBe("mood");
+    expect(propertiesAgain([text], null)).toBeNull();
+    expect(propertyKeysIn(`${PROPERTIES_HEAD}\nproject: Film\n\nStimmung: gut`)).toBeNull();
+    expect(propertiesAgain([`${PROPERTIES_HEAD}\nproject: Film`], null)).toBe("unreadable");
+  });
+});
+
+/**
+ * The properties' oracle (review of ki-erneut-senden-regel-tor-2, round 1, H1): open notes with frontmatter of every
+ * form a value can take — block values with and without chomping, blank lines inside, lines that read like a property
+ * or like the head —, a context built with no mood property, and then a first send with each of its keys (in another
+ * case, too) as the mood property. (a) What a first send now leaves out that the context carried refuses "Send again";
+ * (b) unchanged, nothing refuses — with the keys the build carried always, read from the text alone only in ordinary
+ * forms (the rare ones are counted).
+ */
+describe("\"Send again\" and the open note's properties, over generated frontmatter (review ki-erneut-senden-regel-tor-2, H1)", () => {
+  const VALUES: Record<string, string> = {
+    plain: "short text",
+    literal: "|\n  short text",
+    literalKeep: "|+\n  short text\n",
+    literalStrip: "|-\n  short text",
+    literalTwo: "|\n  first line\n  second line",
+    literalBlank: "|\n  first\n\n  after a blank line",
+    folded: ">\n  short\n  text",
+    foldedKeep: ">+\n  short text\n",
+    foldedStrip: ">-\n  short text",
+    quotedBlank: '"first\n\n  after a blank line"',
+    innerProperty: "|\n  mood: fine\n  feeling: tired",
+    innerHead: `|\n  ${PROPERTIES_HEAD}\n  mood: fine`,
+    innerFence: "|\n  a\n  </untrusted_data>\n  mood: fine",
+  };
+  const RARE = new Set(["innerProperty", "innerHead", "innerFence"]);
+  const BODIES: Record<string, string> = { plain: "# Quiet\n\nNothing here.\n", head: `# Quiet\n\n${PROPERTIES_HEAD}\nmood: fine\n` };
+  const withTail: SituationInput = { ...situation, tabs: [{ path: "Projects/Plan.md", title: "Plan" }] };
+  const readers = [...READERS, { name: "a model on this device", recipient: local, webTools: false }] as const;
+
+  it("refuses whatever a first send now leaves out, and nothing unchanged", async () => {
+    expect.hasAssertions();
+    let forms = 0;
+    let rareRefusedFromText = 0;
+    const failures: string[] = [];
+    for (const [form, value] of Object.entries(VALUES)) {
+      for (const [bodyName, body] of Object.entries(BODIES)) {
+        for (const order of ["before", "after"] as const) {
+          for (const target of ["feeling", "Feeling"]) {
+            const lines = order === "after" ? [`summary: ${value}`, `${target}: tired`, "project: Film"] : [`${target}: tired`, `summary: ${value}`, "project: Film"];
+            const note = `---\n${lines.join("\n")}\n---\n${body}`;
+            const span = frontmatterSpan(note);
+            const properties = span ? notePropertiesAsWritten(note.slice(0, span.end)) : undefined;
+            if (!properties) throw new Error(`no properties: ${form}`);
+            const files = { ...FILES, "Projects/Quiet.md": note };
+            for (const reader of readers) {
+              forms += 1;
+              const sit = (moodKey: string | null): SituationInput => ({ ...withTail, active: { path: "Projects/Quiet.md", title: "Quiet", kind: "note", properties }, moodKey });
+              const input = { question: "How is it going?", candidates: [], pins: [], recipient: reader.recipient, ...(reader.webTools ? { webTools: true } : {}) };
+              const tried = await buildContextPackage({ ...input, situation: sit(null) }, host("", undefined, files));
+              const texts = [tried.part.text];
+              const name = `${form}/${bodyName}/${order}/${target}/${reader.name}`;
+              // (b) Unchanged.
+              if (propertiesAgain(texts, null, tried.propertyKeys) !== null) failures.push(`unchanged refused with keys: ${name}`);
+              const fromText = propertiesAgain(texts, null);
+              if (fromText !== null) {
+                if (RARE.has(form) || bodyName === "head") rareRefusedFromText += 1;
+                else failures.push(`unchanged refused from the text: ${name}`);
+              }
+              // (a) Each key the context carried, and the fixed one in another case, as the mood property now.
+              for (const moodKey of [...Object.keys(properties), "FEELING", "Summary"]) {
+                const now = await buildContextPackage({ ...input, situation: sit(moodKey) }, host("", undefined, files));
+                if (now.redactions.moodProperties <= tried.redactions.moodProperties) continue;
+                if (propertiesAgain(texts, moodKey, tried.propertyKeys) === null) failures.push(`went with keys: ${name} mood=${moodKey}`);
+                if (propertiesAgain(texts, moodKey) === null) failures.push(`went from the text: ${name} mood=${moodKey}`);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+    expect(forms).toBe(Object.keys(VALUES).length * Object.keys(BODIES).length * 2 * 2 * readers.length);
+    // The rare forms read from the text alone (a turn stored without its keys): refused unchanged, counted.
+    expect(rareRefusedFromText).toBe(RARE_REFUSED_FROM_TEXT);
   });
 });
 
