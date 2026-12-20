@@ -43,7 +43,11 @@ export function CloudFolderPickerSheet({
 }) {
   const { t } = useTranslation();
   const [path, setPath] = useState("");
-  const [folders, setFolders] = useState<string[]>([]);
+  // The rows belong to the folder they were listed for: under the next one
+  // while it loads, a quick second tap would join a name of the old level to
+  // the new path (finding 2026-12-19).
+  const [listed, setListed] = useState<{ path: string; folders: string[] } | null>(null);
+  const folders = listed?.path === path ? listed.folders : [];
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
@@ -79,7 +83,7 @@ export function CloudFolderPickerSheet({
     setLoading(true);
     setError(null);
     void listFolders(path)
-      .then((l) => { if (!stale) setFolders(l); })
+      .then((l) => { if (!stale) setListed({ path, folders: l }); })
       .catch((e) => { if (!stale) setError(errorText(e)); })
       .finally(() => { if (!stale) setLoading(false); });
     return () => { stale = true; };

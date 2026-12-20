@@ -1,4 +1,5 @@
 import { firstAngleValue } from "@plainva/core";
+import { parseAddressList } from "./addressList";
 import { inGraphMailboxSlot, refreshOneDriveAccessToken } from "@plainva/core";
 import { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
 import { mailIdentity } from "../lib/accountProfile";
@@ -6,7 +7,7 @@ export { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
 import type { MailAccountConfig } from "./mailAccounts";
 import { getMailRefreshToken, listMailAccounts, saveMailRefreshToken } from "./mailAccounts";
 import { mailHttp } from "./transport";
-import type { AttachmentFetchResult, MailboxInfo, MailEnvelope, MailEnvelopePage, MailMessage, MailAttachmentInfo, MailFolderRole } from "./types";
+import type { AttachmentFetchResult, MailboxInfo, MailEnvelope, MailEnvelopePage, MailMessage, MailAddress, MailAttachmentInfo, MailFolderRole } from "./types";
 import type { MailAttachment } from "./mailOut";
 import { NO_STORED_SIGN_IN } from "../lib/authErrors";
 import { buildGraphRules, isPlainvaRule, type GraphMessageRule } from "./graphRules";
@@ -490,6 +491,21 @@ interface GraphMessageEnvelope {
   conversationId?: string;
 }
 
+/**
+ * Graph's recipients as mailboxes (`MailMessage.fromList`): the name apart from the address, as Graph gives them;
+ * one without an address is left out, a name that only repeats the address is none. Pure.
+ */
+export function graphMailboxes(list: ReadonlyArray<{ emailAddress?: { name?: string; address?: string } } | undefined>): MailAddress[] {
+  const out: MailAddress[] = [];
+  for (const entry of list) {
+    const address = (entry?.emailAddress?.address ?? "").trim();
+    if (!address) continue;
+    const name = (entry?.emailAddress?.name ?? "").trim();
+    out.push(name && name !== address ? { name, address } : { address });
+  }
+  return out;
+}
+
 function addressLabel(who: GraphMessageEnvelope["from"]): string {
   const ea = who?.emailAddress;
   if (!ea) return "";
@@ -536,6 +552,7 @@ interface GraphMessageFull {
   subject?: string;
   from?: GraphMessageEnvelope["from"];
   toRecipients?: Array<{ emailAddress?: { name?: string; address?: string } }>;
+  replyTo?: Array<{ emailAddress?: { name?: string; address?: string } }>;
   receivedDateTime?: string;
   body?: { contentType?: string; content?: string };
   hasAttachments?: boolean;
@@ -555,7 +572,7 @@ export async function graphFetchMessage(vaultPath: string, account: MailAccountC
   const m = await graphJson<GraphMessageFull>(
     rt,
     "GET",
-    `/me/messages/${encodeURIComponent(id)}?$select=id,subject,from,toRecipients,receivedDateTime,body,hasAttachments,internetMessageId,internetMessageHeaders`
+    `/me/messages/${encodeURIComponent(id)}?$select=id,subject,from,toRecipients,replyTo,receivedDateTime,body,hasAttachments,internetMessageId,internetMessageHeaders`
   );
   const isHtml = (m.body?.contentType ?? "").toLowerCase() === "html";
   const content = m.body?.content ?? "";
@@ -574,6 +591,9 @@ export async function graphFetchMessage(vaultPath: string, account: MailAccountC
     subject: m.subject ?? "",
     from: addressLabel(m.from),
     to,
+    // What a reply goes to: Graph's own fields, never the shown text above (it carries a name unquoted).
+    fromList: graphMailboxes(m.from ? [m.from] : []),
+    toList: graphMailboxes(m.toRecipients ?? []),
     dateTs: m.receivedDateTime ? Date.parse(m.receivedDateTime) : 0,
     text: isHtml ? null : content,
     html: isHtml ? content : null,
@@ -583,6 +603,8 @@ export async function graphFetchMessage(vaultPath: string, account: MailAccountC
     // `internetMessageHeaders`, which has to be asked for by name (S23).
     listUnsubscribe: headerValue(m, "List-Unsubscribe"),
     listUnsubscribePost: headerValue(m, "List-Unsubscribe-Post"),
+    // Where a reply goes, where the mail names it: Graph's own mailboxes, as `fromList`.
+    ...(m.replyTo?.length ? { replyToList: graphMailboxes(m.replyTo) } : {}),
   };
 }
 
@@ -682,15 +704,9 @@ export async function graphListFlaggedEnvelopes(
 
 // ---- Outgoing (compose send / draft) -------------------------------------
 
+/** Graph's recipients: the address of every mailbox of the field, read as the SMTP path reads it (`parseAddressList`). */
 export function toRecipients(to: string): Array<{ emailAddress: { address: string } }> {
-  return to
-    .split(/[,;]/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((raw) => {
-      const m = firstAngleValue(raw);
-      return { emailAddress: { address: (m ?? raw).trim() } };
-    });
+  return parseAddressList(to).filter((mailbox) => mailbox.address).map((mailbox) => ({ emailAddress: { address: mailbox.address } }));
 }
 
 export function graphAttachments(attachments: MailAttachment[]): Array<Record<string, unknown>> {

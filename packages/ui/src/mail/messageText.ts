@@ -118,7 +118,6 @@ export function senderOrUnknown(shown: string | null | undefined, unknown: strin
   return hasVisibleText(shown) ? shown! : unknown;
 }
 
-
 /** The sender line of a folded conversation: its senders, or `unknown` where none of its mails has one. */
 export function participantsOrUnknown(participants: readonly string[], unknown: string): string {
   return senderOrUnknown(participants.filter(hasVisibleText).join(", "), unknown);

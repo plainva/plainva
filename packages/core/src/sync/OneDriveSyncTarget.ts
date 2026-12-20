@@ -5,6 +5,7 @@ import { ConditionalWrites, foldsToSameName } from "./conditionalWrite.js";
 import type { FetchFn } from "./WebDavSyncTarget.js";
 import { mimeTypeForPath } from "./fileType.js";
 import { fetchWithRetry } from "./httpRetry.js";
+import { rateBrakeFor, type RateBrake } from "./rateBrake.js";
 import { streamUpload } from "./streamUpload.js";
 import { refreshOneDriveAccessToken } from "./OneDriveAuth.js";
 import { trimChars } from "../textScan.js";
@@ -84,6 +85,8 @@ interface GraphItem {
  */
 export class OneDriveSyncTarget implements ISyncTarget {
   private fetchFn: FetchFn;
+  /** The service account's brake for throttling answers (lever A4, rateBrake.ts). */
+  private readonly brake: RateBrake;
   /** Set once an uploader is injected (issue #48). */
   public acceptsContentRef = false;
   private accessToken?: string;
@@ -101,6 +104,8 @@ export class OneDriveSyncTarget implements ISyncTarget {
   ) {
     this.acceptsContentRef = Boolean(uploader);
     this.accessToken = creds.accessToken;
+    // One brake per app registration (lever A4): Graph throttles per user and per app.
+    this.brake = rateBrakeFor(`onedrive:${creds.clientId}`);
     this.fetchFn =
       fetchFn ||
       (typeof fetch !== "undefined"
@@ -208,7 +213,8 @@ export class OneDriveSyncTarget implements ISyncTarget {
     // Rate-limit handling (P3.2): Graph throttles with 429 + Retry-After.
     const res = await fetchWithRetry(
       () => this.request(method, url, { ...init, headers }),
-      method === "GET" ? "read" : "write"
+      method === "GET" ? "read" : "write",
+      { brake: this.brake }
     );
     if (res.status === 401 && !isRetry) {
       discardResponse(res);

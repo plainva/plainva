@@ -78,6 +78,14 @@ const MAX_BODIES = 200;
  * fetch (or without a network) quoted it. A body of another form is a miss, and
  * the next fetch stores it again. Raise this whenever a reader in either shell
  * reads a message differently. Form 1 was the bare message, without a mark.
+ *
+ * Not raised for a field that is only ADDED and whose absence has a safe
+ * reading (the mailboxes `fromList`/`toList`/`replyToList`, 2026-12-19): raising makes every
+ * stored body a miss, and a mail read once could no longer be opened without a
+ * network. Both readers fetch an opened message anew whenever there is one and
+ * store it again (MailView.tsx, MailMessageScreen.tsx), so a body gets the
+ * field at its next reading online; until then the absence is read the safe
+ * way (`storedMailboxes`, `senderMailboxes` in mailOut.ts).
  */
 export const MAIL_BODY_FORMAT = 2;
 

@@ -49,6 +49,10 @@ describe("matching one condition", () => {
     }
   });
 
+  it("a blank Cc is a real \"none\": \"Cc does not contain X\" holds, as on main", () => {
+    expect(matchesCondition({ field: "cc", op: "notContains", value: "boss@" }, { cc: "" })).toBe(true);
+  });
+
   it("never compares the \"Unknown sender\" placeholder: a rule on its words misses a mail without a sender", () => {
     const dir = join(__dirname, "../../../../../packages/ui/src/locales");
     const words = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => (JSON.parse(readFileSync(join(dir, f), "utf8")) as { mail: { unknownSender: string } }).mail.unknownSender);

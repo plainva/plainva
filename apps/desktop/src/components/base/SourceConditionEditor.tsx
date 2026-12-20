@@ -20,6 +20,7 @@ export function SourceConditionEditor({
   onRemoveAt,
   onListFolders,
   onCreateFolder,
+  folderSourceKey,
 }: {
   /** Editable source clauses with their index in the underlying filter list. */
   conditions: { clause: string; idx: number }[];
@@ -31,6 +32,8 @@ export function SourceConditionEditor({
   onListFolders: (path: string) => Promise<string[]>;
   /** Creates the folder in the vault; resolves true on success. */
   onCreateFolder?: (path: string) => Promise<boolean>;
+  /** What `onListFolders` lists (the vault's path): the folder picker starts again at the root only when it changes. */
+  folderSourceKey?: string;
 }) {
   const [type, setType] = useState<"folder" | "tag">("folder");
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -103,6 +106,7 @@ export function SourceConditionEditor({
       {pickerOpen && (
         <SyncFolderPickerModal
           listFolders={onListFolders}
+          sourceKey={folderSourceKey}
           rootLabel={`/ (${t("database.rootFolder", "Hauptverzeichnis")})`}
           allowRoot
           createFolder={

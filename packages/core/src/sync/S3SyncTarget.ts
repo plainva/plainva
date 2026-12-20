@@ -5,6 +5,7 @@ import { ConditionalWrites } from "./conditionalWrite.js";
 import type { FetchFn } from "./WebDavSyncTarget.js";
 import { mimeTypeForPath } from "./fileType.js";
 import { fetchWithRetry } from "./httpRetry.js";
+import { rateBrakeFor, type RateBrake } from "./rateBrake.js";
 import { streamUpload } from "./streamUpload.js";
 import { signS3Request, sha256Hex, encodeS3Key, rfc3986Encode } from "./sigv4.js";
 import { parseListingRoot } from "./xmlListing.js";
@@ -88,6 +89,8 @@ function decodeXmlEntities(value: string): string {
  */
 export class S3SyncTarget implements ISyncTarget {
   private fetchFn: FetchFn;
+  /** The service account's brake for throttling answers (lever A4, rateBrake.ts). */
+  private readonly brake: RateBrake;
   private readonly endpointUrl: URL;
   private readonly pathStyle: boolean;
   private readonly prefix: string;
@@ -114,6 +117,8 @@ export class S3SyncTarget implements ISyncTarget {
             throw new Error("No fetch available");
           }) as any));
     this.endpointUrl = new URL(creds.endpoint);
+    // One brake per bucket (lever A4): S3 paces per prefix, a small store per server.
+    this.brake = rateBrakeFor(`s3:${this.endpointUrl.host}/${creds.bucket}`);
     this.pathStyle = creds.forcePathStyle !== false;
     this.prefix = trimChars((creds.prefix ?? "").replace(/\\/g, "/"), "/");
   }
@@ -223,7 +228,7 @@ export class S3SyncTarget implements ISyncTarget {
         url,
         method,
         headers: allHeaders,
-      });
+      }, { brake: this.brake });
     }
     return fetchWithRetry(
       () =>
@@ -231,7 +236,8 @@ export class S3SyncTarget implements ISyncTarget {
           headers: allHeaders,
           body: opts.body ? ((opts.body as unknown) as BodyInit) : undefined,
         }),
-      method === "GET" ? "read" : "write"
+      method === "GET" ? "read" : "write",
+      { brake: this.brake }
     );
   }
 
