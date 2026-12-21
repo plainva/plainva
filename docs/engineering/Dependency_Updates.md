@@ -235,6 +235,25 @@ merge, and that the lockfile holds micromark in one version only. Then:
 4. Move `PATCHED_VERSION` in the test, run it, and commit the patch, the
    root `package.json`, the lockfile and the test together.
 
+## ical.js: the expansion's work is counted through one hook
+
+`expandIcsEvents` (`packages/core/src/pim/CalDavPimTarget.ts`) bounds the
+expansion of a recurring CalDAV event by the work ical.js does. It wraps
+`check_contracting_rules` of each iterator in `RecurExpansion.ruleIterators`,
+per instance and never on the prototype: that method is called once for every
+candidate the search inside `RecurIterator.next()` tests, and it is the only
+point from outside where a search that does not end (an impossible rule finer
+than a month) can be stopped. Neither is public API. Where an update removes
+or renames either, the hook finds nothing to wrap and the series is not
+expanded at all, said in the diagnostics log, rather than without a bound.
+
+At every ical.js update run `packages/core/test/caldav-expansion-bound.test.ts`:
+it fails when the hook counts nothing (a known series has a fixed count) and
+when an impossible rule is not stopped (the suite's timeout makes a hang red).
+Then read whether the search loop of `next()` and the exception handling of
+`RecurExpansion.next()` still work as the comment above
+`EXPANSION_WORK_LIMIT` describes.
+
 ## imap-proto: ignored until imap moves
 
 `imap` 2.4.1 depends on `imap-proto` 0.10 and brings its own copy. Moving the

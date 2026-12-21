@@ -50,6 +50,86 @@ import { eventSubstanceOf, sameEventSubstance, type PimEventSubstance } from "./
 const MAX_INSTANCES_PER_SERIES = 500;
 
 /**
+ * The work an expansion may do for one object (caldav-entfaltung-grenze,
+ * review of 21.12.). It runs on the UI thread in both shells, once per object
+ * and full pull and again before a delete, so one object may hold that thread
+ * for about 200 ms on a phone at most.
+ *
+ * The 500 occurrences above do not bound that: ical.js searches inside one
+ * `next()` until a candidate passes the rule's filters, and checks UNTIL and
+ * COUNT only after that search. Measured 21.12. on the desktop: hourly on 29
+ * February since 2000 tests 245 000 candidates (0.3 s), minutely on 29
+ * February 2.1 million (1.7 s); an impossible rule finer than a month
+ * (`FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30`) searches forever (stopped after
+ * 30 s) - only MONTHLY and YEARLY give up. One such object, shared or sent as
+ * an invitation, held the calendar's pull.
+ *
+ * So what ical.js does is counted: every candidate its search tests
+ * (`check_contracting_rules` of each rule iterator) is one unit, every
+ * occurrence that comes back `RETURN_WORK` more, for mapping it costs that
+ * much. Over the limit the series keeps the occurrences it found and is
+ * reported (`SeriesExpansionCut`); the other objects of the calendar come as
+ * ever. The hook is wrapped round each iterator instance, never the
+ * prototype, so nothing outlives one expansion; an ical.js without the hook
+ * is expanded not at all rather than without a bound (`Dependency_Updates.md`
+ * names the test to run at an update).
+ *
+ * The numbers, measured 21.12. on the desktop: about 1 microsecond per tested
+ * candidate, 36 per returned occurrence in UTC and up to 120 with a TZID. So
+ * 50 000 units are about 50 ms here and 200 ms on a phone (four times
+ * slower); an ordinary series spends at most 500 returns and as many
+ * candidates, about 20 000 units.
+ */
+export const EXPANSION_WORK_LIMIT = 50_000;
+export const RETURN_WORK = 40;
+
+/** Thrown out of ical.js's search loop when an expansion has spent its work. */
+const WORK_SPENT = new Error("caldav: expansion work spent");
+
+/** What one expansion did, for its tests: candidates tested and occurrences returned. */
+export interface ExpansionWork {
+  tested: number;
+  returned: number;
+}
+
+/** A series the expansion did not finish, and why. No title, no uid. */
+export interface SeriesExpansionCut {
+  /** "work": over `EXPANSION_WORK_LIMIT`; "no-hook": ical.js offers no way to count, nothing expanded. */
+  limit: "work" | "no-hook";
+  /** The rule's frequency, for the diagnostics line. */
+  freq: string;
+}
+
+/** Optional parts of a CalDAV target. */
+export interface CalDavTargetOptions {
+  /** A line for the diagnostics log (no title, no address, nothing private). */
+  onDiagnostic?: (line: string) => void;
+}
+
+/** The series already said to be cut in this session (`CalDavPimTarget.cutAt`): address and limit, in memory only. */
+const cutSaid = new Set<string>();
+
+type CountedIterator = { check_contracting_rules?: unknown };
+
+/**
+ * Wraps the search of each rule iterator of an expansion so its candidates
+ * are counted against the limit; false where ical.js offers no such hook.
+ */
+function meterExpansion(expansion: InstanceType<typeof ICAL.RecurExpansion>, count: () => boolean): boolean {
+  const iterators = (expansion as unknown as { ruleIterators?: CountedIterator[] }).ruleIterators;
+  if (!Array.isArray(iterators)) return false;
+  for (const iterator of iterators) {
+    const check = iterator.check_contracting_rules;
+    if (typeof check !== "function") return false;
+    iterator.check_contracting_rules = function (this: unknown, ...args: unknown[]) {
+      if (!count()) throw WORK_SPENT;
+      return (check as (...a: unknown[]) => unknown).apply(this, args);
+    };
+  }
+  return true;
+}
+
+/**
  * How long a read gives an object Plainva has just written to show up (issue
  * 119): the pauses between the reads, about five and a half seconds in all.
  * iCloud accepts a new object and answers a GET for it with 404 for a moment
@@ -174,9 +254,29 @@ export class CalDavPimTarget implements IPimTarget {
     private creds: WebDavCredentials,
     private fetchFn: FetchFn = (...args) => globalThis.fetch(...args),
     /** The pause between two reads of a just-written object (tests pass their own clock). */
-    private wait: (ms: number) => Promise<void> = pause
+    private wait: (ms: number) => Promise<void> = pause,
+    private options: CalDavTargetOptions = {}
   ) {
     this.base = new URL(creds.url.endsWith("/") ? creds.url : creds.url + "/");
+  }
+
+  /**
+   * A series not expanded to the end of its range, said in the diagnostics
+   * log once per object and session (`cutSaid`), not at every pull. Neither
+   * the address nor the title goes into the line.
+   */
+  private cutAt(href: string): (c: SeriesExpansionCut) => void {
+    return (c) => {
+      const key = `${href}\u0000${c.limit}`;
+      if (cutSaid.has(key)) return;
+      if (cutSaid.size >= 1_000) cutSaid.clear();
+      cutSaid.add(key);
+      this.options.onDiagnostic?.(
+        c.limit === "no-hook"
+          ? `caldav: a ${c.freq || "RECURRING"} series was not expanded (ical.js offers no way to bound it)`
+          : `caldav: a ${c.freq || "RECURRING"} series was expanded only in part (work limit)`
+      );
+    };
   }
 
   private authHeader(): string {
@@ -338,7 +438,8 @@ export class CalDavPimTarget implements IPimTarget {
     for (const e of entries) {
       if (!e.href || !e.calendarData) continue;
       try {
-        events.push(...expandIcsEvents(e.calendarData, calendarId, this.resolve(e.href), e.etag, rangeStartTs, rangeEndTs));
+        const href = this.resolve(e.href);
+        events.push(...expandIcsEvents(e.calendarData, calendarId, href, e.etag, rangeStartTs, rangeEndTs, this.cutAt(href)));
       } catch (err) {
         // One unparseable object must not lose the calendar (permissive
         // consumption, like the frontmatter reader).
@@ -405,14 +506,8 @@ export class CalDavPimTarget implements IPimTarget {
       for (const e of parseCalDavMultistatus(multi)) {
         if (!e.href || !e.calendarData) continue;
         try {
-          const expanded = expandIcsEvents(
-            e.calendarData,
-            calendarId,
-            this.resolve(e.href),
-            e.etag,
-            rangeStartTs,
-            rangeEndTs
-          );
+          const href = this.resolve(e.href);
+          const expanded = expandIcsEvents(e.calendarData, calendarId, href, e.etag, rangeStartTs, rangeEndTs, this.cutAt(href));
           // `expandIcsEvents` bounds the OCCURRENCES of a series, but leaves a
           // single event as it is — for `pullEvents` the server's `time-range`
           // already did that filtering. `sync-collection` has no filter at all,
@@ -1034,7 +1129,7 @@ export class CalDavPimTarget implements IPimTarget {
       // the window.
       const around = key ? icalTimeFromKey(key).toJSDate().getTime() : 0;
       const year = 366 * 24 * 3600_000;
-      const rows = expandIcsEvents(ics, calendarId, href, undefined, around - year, around + year);
+      const rows = expandIcsEvents(ics, calendarId, href, undefined, around - year, around + year, this.cutAt(href));
       const now = rows.find((row) => row.uid === uid);
       return !!now && sameEventSubstance(expected, eventSubstanceOf(now));
     } catch {
@@ -1317,7 +1412,11 @@ export function expandIcsEvents(
   href: string,
   etag: string | undefined,
   rangeStartTs: number,
-  rangeEndTs: number
+  rangeEndTs: number,
+  /** Told when a series could not be expanded to the end of the range (`SeriesExpansionCut`). */
+  onCut?: (cut: SeriesExpansionCut) => void,
+  /** Filled with the work the expansion did (for its tests). */
+  work: ExpansionWork = { tested: 0, returned: 0 }
 ): PimEvent[] {
   const jcal = ICAL.parse(ics);
   const comp = new ICAL.Component(jcal);
@@ -1346,10 +1445,29 @@ export function expandIcsEvents(
 
   const expansion = new ICAL.RecurExpansion({ component: master, dtstart: masterEvent.startDate });
   const durationSec = masterEvent.duration ? masterEvent.duration.toSeconds() : 0;
+  const freq = String((rrule as { freq?: string } | null)?.freq ?? "");
+  const within = () => work.tested + work.returned * RETURN_WORK <= EXPANSION_WORK_LIMIT;
+  if (!meterExpansion(expansion, () => (work.tested++, within()))) {
+    onCut?.({ limit: "no-hook", freq });
+    return out;
+  }
   let guard = 0;
   let next: InstanceType<typeof ICAL.Time> | null;
-  while ((next = expansion.next()) && guard < MAX_INSTANCES_PER_SERIES) {
+  for (;;) {
+    try {
+      next = expansion.next();
+    } catch (error) {
+      if (error !== WORK_SPENT) throw error;
+      onCut?.({ limit: "work", freq });
+      break;
+    }
+    if (!next || guard >= MAX_INSTANCES_PER_SERIES) break;
     guard++;
+    work.returned++;
+    if (!within()) {
+      onCut?.({ limit: "work", freq });
+      break;
+    }
     const occStart = next.toJSDate().getTime();
     if (occStart >= rangeEndTs) break;
     const details = masterEvent.getOccurrenceDetails(next);
