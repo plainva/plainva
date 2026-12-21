@@ -1,4 +1,4 @@
-import { judgeSignIn, signInVerdict } from "@plainva/core";
+import { judgeSignIn, signInVerdict, type SignInVerdict } from "@plainva/core";
 import { logDiagnosticCounted } from "../services/diagnosticsLog";
 
 /**
@@ -50,10 +50,14 @@ const NETWORK = ["failed to fetch", "networkerror", "http_network_error", "timed
 /**
  * Classifies a failure message. The sign-in part is the core's verdict; only
  * "network" (no answer came, retrying is the right move) is read here.
+ *
+ * `kept`: the verdict the run stored with a kept failure (review B-1). It
+ * decides over the text, which is cut and has lost the HTTP status; a row of
+ * an older build has none (null) and is read from its text.
  */
-export function classifyAuthError(message: string | null | undefined): AuthErrorKind {
+export function classifyAuthError(message: string | null | undefined, kept?: SignInVerdict | null): AuthErrorKind {
   if (!message) return "unknown";
-  const verdict = signInVerdict(message);
+  const verdict = kept ?? signInVerdict(message);
   if (verdict === "rejected") return "expired";
   if (verdict === "config") return "config";
   const text = message.toLowerCase();
@@ -74,8 +78,8 @@ export function isApiNotEnabled(message: string): boolean {
 }
 
 /** Whether re-authorising the account is what this failure calls for. */
-export function needsReauthorisation(message: string | null | undefined): boolean {
-  return classifyAuthError(message) === "expired";
+export function needsReauthorisation(message: string | null | undefined, kept?: SignInVerdict | null): boolean {
+  return classifyAuthError(message, kept) === "expired";
 }
 
 /**

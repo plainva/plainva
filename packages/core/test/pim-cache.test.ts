@@ -86,7 +86,7 @@ describe("PimCacheRepository", () => {
     ]);
     await repo.replaceTaskLists("acc1", [{ id: "l1", name: "Tasks" }]);
     await repo.replaceTasks("acc1", "l1", [{ uid: "t1", listId: "l1", title: "T", completed: false }]);
-    await repo.setScopeState("acc1", "events:cal1", { cursor: "cursor", lastSyncTs: 5, lastError: "invalid_grant", lastErrorKind: "fatal", authRevision: "login-1" });
+    await repo.setScopeState("acc1", "events:cal1", { cursor: "cursor", lastSyncTs: 5, lastError: "invalid_grant", lastErrorKind: "fatal", lastErrorVerdict: "rejected", authRevision: "login-1" });
     await repo.upsertTaskState({
       accountId: "acc1",
       listId: "l1",
@@ -111,6 +111,8 @@ describe("PimCacheRepository", () => {
       lastSyncTs: 5,
       lastError: "invalid_grant",
       lastErrorKind: "fatal",
+      // The verdict the run kept travels with the row (anmelde-urteil-speichern).
+      lastErrorVerdict: "rejected",
       authRevision: "login-1",
     });
     expect(await repo.getTaskStates("acc1", "l1")).toMatchObject([
@@ -262,6 +264,7 @@ describe("PimCacheRepository", () => {
       lastSyncTs: 42,
       lastError: null,
       lastErrorKind: null,
+      lastErrorVerdict: null,
     });
   });
 

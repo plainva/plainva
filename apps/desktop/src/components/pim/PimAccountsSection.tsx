@@ -3,7 +3,7 @@ import { settingNotSaved } from "../../services/settingNotSaved";
 import { useTranslation } from "react-i18next";
 import { CalendarDays, RefreshCw } from "lucide-react";
 import { AccountFailureNote, Banner, Button, EmptyState, ICON, MEETING_TEMPLATE_TOKENS, SettingCard, SettingCardActions, SettingCardBlock, SettingCardNote, SettingRow, TextInput, listTemplates, logDiagnostic, needsReauthorisation, pimAccountFailure, pimProviderName, refuseVaultPathSetting, reviewDuplicatePimRows, type CloudServiceId } from "@plainva/ui";
-import type { PimAccountRow, PimCalendar, PimTaskList } from "@plainva/core";
+import type { PimAccountRow, PimCalendar, PimTaskList, SignInVerdict } from "@plainva/core";
 import { useVault, meetingFolderKey, meetingNoteTemplateKey, templateFolderKey, DEFAULT_MEETING_FOLDER, defaultCalendarKey } from "../../contexts/VaultContext";
 import { getSettingsStore } from "../../services/settingsStore";
 import { vaultFeaturesSaved } from "../../services/vaultFeaturesRelay";
@@ -64,7 +64,7 @@ export function PimAccountsSection({ onOpenCloudAccounts }: { onOpenCloudAccount
   // state; nothing ever showed them, so a failing account looked like an empty
   // one (issue #34 — the reporter mistook an emoji in a list name for our
   // error indicator, because we had none).
-  const [errors, setErrors] = useState<Record<string, { account?: string; taskLists?: string }>>({});
+  const [errors, setErrors] = useState<Record<string, { account?: string; accountVerdict?: SignInVerdict | null; taskLists?: string }>>({});
   const [tick, setTick] = useState(0);
   /**
    * "Try again" ran the cycle and said nothing, so it looked like a dead button
@@ -220,7 +220,7 @@ export function PimAccountsSection({ onOpenCloudAccounts }: { onOpenCloudAccount
               pimRuntime.cache.shownScopeState(a.id, "account").catch(() => null),
               pimRuntime.cache.shownScopeState(a.id, "tasklists").catch(() => null),
             ]);
-            return [a.id, { account: account?.lastError ?? undefined, taskLists: tasks?.lastError ?? undefined }] as const;
+            return [a.id, { account: account?.lastError ?? undefined, accountVerdict: account?.lastErrorVerdict ?? null, taskLists: tasks?.lastError ?? undefined }] as const;
           })
         );
         if (!alive) return;
@@ -313,14 +313,14 @@ export function PimAccountsSection({ onOpenCloudAccounts }: { onOpenCloudAccount
                       provider's own words small under it — "400 Bad Request" answered
                       nothing as a headline (finding 2026-10-30: the same parts as the phone). */}
                   <AccountFailureNote
-                    failure={pimAccountFailure(accErrors.account, account.provider, t)}
+                    failure={pimAccountFailure(accErrors.account, account.provider, t, accErrors.accountVerdict)}
                     name={account.label}
                     testId={`pim-account-error-${account.id}`}
                     actions={
                       <>
                         {/* An expired grant cannot be retried into working. The
                             primary action has to be the one that helps. */}
-                        {needsReauthorisation(accErrors.account) && onOpenCloudAccounts && (
+                        {needsReauthorisation(accErrors.account, accErrors.accountVerdict) && onOpenCloudAccounts && (
                           <Button variant="secondary" size="sm" onClick={() => onOpenCloudAccounts(account.id)} data-testid="pim-reauthorise">
                             {t("cloudAccounts.reconnect")}
                           </Button>
