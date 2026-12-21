@@ -7,7 +7,7 @@ import { AreaBoundary, accountInputProps, AccountFailureNote, Banner, Button, ca
 import i18n from "@plainva/ui/i18n";
 import { accessProblemKey, isGoogleAuthorizationCancelled, serviceConnectionMessage, type AccessFamily, type AccessResolution } from "@plainva/ui";
 import { getReminderState, subscribeReminderState } from "../services/reminderScheduler";
-import type { PimAccountRow, PimCalendar } from "@plainva/core";
+import type { PimAccountRow, PimCalendar, SignInVerdict } from "@plainva/core";
 import { mConfirm, mDayTime, mMultiSelect, mSelect } from "../services/mobileDialogs";
 import { getMobileSettings, updateMobileSettings, type MobileSettings } from "../services/mobileSettings";
 import {
@@ -217,6 +217,8 @@ export function PimAccountsScreen({
   // The last real failure per account (findings P6.1). The worker has always
   // recorded it; the phone never read it, so an expired token read as "aktiv".
   const [errors, setErrors] = useState<Map<string, string>>(new Map());
+  // The verdict kept with each failure (review B-1): it decides "sign in again", not the cut text.
+  const [verdicts, setVerdicts] = useState<Map<string, SignInVerdict | null>>(new Map());
   /** Which account a CalDAV re-sign-in is for — the form repairs it in place. */
   const [reconnect, setReconnect] = useState<PimAccountRow | null>(null);
   const [deviceStatus, setDeviceStatus] = useState<DevicePimStatus | null>(null);
@@ -231,13 +233,18 @@ export function PimAccountsScreen({
         setDeviceStatus(rows.some((r) => r.provider === "device") && isDevicePimSupported() ? await devicePimAuthorization().catch(() => null) : null);
         const cache = getPimCache();
         const next = new Map<string, string>();
+        const kept = new Map<string, SignInVerdict | null>();
         if (cache) {
           for (const r of rows) {
             const scope = await cache.shownScopeState(r.id, "account").catch(() => null);
-            if (scope?.lastError) next.set(r.id, scope.lastError);
+            if (scope?.lastError) {
+              next.set(r.id, scope.lastError);
+              kept.set(r.id, scope.lastErrorVerdict);
+            }
           }
         }
         setErrors(next);
+        setVerdicts(kept);
       })
       .catch(() => setAccounts([]));
     void listPimCalendars().then(setCalendars).catch(() => setCalendars([]));
@@ -662,7 +669,7 @@ export function PimAccountsScreen({
           accounts.filter(a => selectedAccountId ? a.id === selectedAccountId : !calendarRun).map((a) => {
             const cals = calendars.filter((c) => c.accountId === a.id);
             const failure = errors.get(a.id);
-            const state = accountRowState(signIn.get(a.id) ?? "active", failure);
+            const state = accountRowState(signIn.get(a.id) ?? "active", failure, verdicts.get(a.id));
             return (
               <div key={a.id} className="m-pimacct">
                 {/* The account is ONE card (finding 2026-10-30): its own row first —
@@ -740,7 +747,7 @@ export function PimAccountsScreen({
                     provider's own words small under it, as on the desktop. */}
                 {state === "active" && failure && (
                   <AccountFailureNote
-                    failure={pimAccountFailure(failure, a.provider, t)}
+                    failure={pimAccountFailure(failure, a.provider, t, verdicts.get(a.id))}
                     name={a.label}
                     testId={`pim-account-error-${a.id}`}
                   />

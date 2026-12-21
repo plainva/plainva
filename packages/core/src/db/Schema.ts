@@ -426,6 +426,12 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       -- kept spending a network round per cycle, forever.
       last_error_kind TEXT,
       auth_revision TEXT,
+      -- The sign-in verdict the run gave the failure ("rejected" | "transient"
+      -- | "config" | "unknown", from signInVerdict). Read in the next cycle instead
+      -- of judging the kept text again: the kept text is cut (a parse
+      -- excerpt) and has lost the HTTP status, so it could judge otherwise
+      -- (review B-1). NULL on rows of older builds: those are read from the text.
+      last_error_verdict TEXT,
       PRIMARY KEY (account_id, scope)
     );`,
     `CREATE TABLE IF NOT EXISTS pim_task_state (
@@ -581,6 +587,10 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
   const pimColumns = await db.query<{ name: string }>(`PRAGMA table_info(pim_state)`);
   if (!pimColumns.some((column) => column.name === "auth_revision")) {
     await db.execute(`ALTER TABLE pim_state ADD COLUMN auth_revision TEXT;`);
+  }
+  // Additive (review B-1): an older row reads NULL and is judged from its text, as before.
+  if (!pimColumns.some((column) => column.name === "last_error_verdict")) {
+    await db.execute(`ALTER TABLE pim_state ADD COLUMN last_error_verdict TEXT;`);
   }
 
   try {
