@@ -1,5 +1,5 @@
 import { SyncQueue, REMOTE_REFUSAL } from "./SyncQueue.js";
-import { ISyncTarget, RemoteChangedError, SyncContentRef, type ExpectedRemote, type SyncOperation } from "./ISyncTarget.js";
+import { ISyncTarget, RemoteChangedError, SyncContentRef, type ExpectedRemote, type PushResult, type SyncOperation } from "./ISyncTarget.js";
 import type { SyncStateRepository } from "../vault/SyncStateRepository.js";
 import { IVaultAdapter, type VaultFileInfo } from "../vault/IVaultAdapter.js";
 import { findCollidingPath, foldPathForCollision, foldPathNormalization, isTwinSpelling, toPathIdentity, type NameCollision } from "./pathIdentity.js";
@@ -36,6 +36,14 @@ export type ContentRefResolver = (
   filePath: string,
   minBytes: number,
 ) => Promise<SyncContentRef | null>;
+
+/** How a booked write leaves the failure streak of a pass (sync throughput, B1). */
+type WriteOutcome = "reset" | "keep" | "failed";
+/** The writes a write records after its upload, run in the order of the queue. */
+type WriteBooking = () => Promise<WriteOutcome>;
+type PreparedWrite =
+  | { kind: "done"; book: WriteBooking }
+  | { kind: "send"; pushedSha: string | null; expectedLocalSha: string | null };
 
 /**
  * What an upload of a file with this sync row expects on the remote
@@ -368,6 +376,334 @@ export class SyncEngine {
   }
 
   /**
+   * How many writes go out at once (sync throughput, B1). Unset, the target's
+   * own `writeConcurrency` decides, and without one it is 1: one write after
+   * the other, as before.
+   */
+  public pushConcurrency?: number;
+
+  /**
+   * Whether `op` may go out alongside other writes: an ordinary write the
+   * gates at the top of the loop would pass untouched (no system junk, no twin
+   * spelling, nothing refused for good or held back this pass). Anything else
+   * runs alone, after the window is booked.
+   */
+  private sendsAlongside(op: SyncOperation, refusedForGood: ReadonlySet<string>, heldBack: ReadonlyMap<string, string>): boolean {
+    return op.operation === "write" && refusedForGood.size === 0 && heldBack.size === 0
+      && !isSystemJunkPath(op.file_path) && !isTwinSpelling(op.file_path);
+  }
+
+  /**
+   * The preparation of one write (sync throughput, B1): reads its sync row and
+   * its content, and decides whether it goes out. It writes nothing but the
+   * push journal (`setPendingPushSha`, right before the upload); every other
+   * write it would make is handed back as its booking (`done`), so that a
+   * window of parallel writes books them in the order of the queue.
+   */
+  private async prepareWrite(op: SyncOperation): Promise<PreparedWrite> {
+    const done = (book: WriteBooking): PreparedWrite => ({ kind: "done", book });
+    try {
+      // Read the marker BEFORE the file content: `expected` may be older
+      // than the pushed content, never newer, or the guard could still
+      // clobber a concurrent save's hash.
+      const state = this.stateRepo ? await this.stateRepo.getSyncState(op.file_path) : null;
+      // A row an older version left to be looked at again
+      // (`SyncState.recheck`, lossyTextBaseMigration.ts) waits for the
+      // reconcile: what lies here may be the decoded text that version
+      // wrote over the file, and a push — a forced one too — would put
+      // it in place of the original the server still holds. The
+      // reconcile runs before the push in every cycle, compares the two
+      // and takes the mark off.
+      if (state?.recheck) {
+        // A file that is gone has nothing to carry: the write is retired,
+        // as the read below would have retired it.
+        if (!(await this.vault.exists(op.file_path))) {
+          return done(async () => { await this.queue.markSynced(op.id, op.file_path, op.file_path); return "reset"; });
+        }
+        // The file is here, so a queued DELETE of it — or of a folder above
+        // it — is stale by the rule further up. Left queued, it would wait
+        // behind this write for good, and the reconcile for it in turn.
+        // Stays queued and spends no retry.
+        console.log(`[SyncEngine] holding push of ${op.file_path}: it is compared with the remote copy first`);
+        return done(async () => { await this.dropStaleDeletesOf(op.file_path); return "keep"; });
+      }
+      const expectedLocalSha = state?.local_sha256 ?? null;
+      // A large file is handed over as a handle, not as bytes: carrying
+      // 90 MB through the IPC boundary is what froze the app (issue
+      // #48). The hash comes from the same native pass, so nothing reads
+      // the file twice. Everything below the threshold — and every
+      // target that has to see the bytes, such as the encryption
+      // wrapper — keeps the buffer path unchanged.
+      const ref = this.target.acceptsContentRef && this.resolveContentRef
+        ? await this.resolveContentRef(op.file_path, STREAM_UPLOAD_MIN_BYTES)
+        : null;
+      if (ref) {
+        op.contentRef = ref;
+        op.content = undefined;
+      } else {
+        op.content = await this.vault.readBinaryFile(op.file_path);
+        // An AppleDouble sidecar (E10): with the bytes at hand, the
+        // header decides — a user's own `._notes.md` still uploads.
+        if (isAppleDoubleName(op.file_path.slice(op.file_path.lastIndexOf("/") + 1)) && hasAppleDoubleHeader(op.content)) {
+          return done(async () => { await this.queue.markSynced(op.id, op.file_path, op.file_path); return "reset"; });
+        }
+      }
+      const currentSha = ref ? ref.sha256 : await sha256Bytes(op.content!);
+      const pushedSha = currentSha;
+
+      // Skip push if local content is identical to base_sha256 (e.g. from a recent pull).
+      // A forced re-encrypt write (content-E2E migration/rotation) bypasses
+      // BOTH this shortcut and the optimistic-concurrency deferral below, so
+      // the file is re-uploaded as ciphertext even though its plaintext is
+      // unchanged and the remote may already hold ciphertext under a different
+      // etag. The push journal + guarded base update below run unchanged.
+      if (!op.force && state && state.base_sha256) {
+         if (currentSha === state.base_sha256 && state.remote_etag) {
+           // Already in sync with the server, skip push.
+           return done(async () => {
+             this.refusals.delete(op.file_path);
+             await this.queue.markSynced(op.id, op.file_path, op.file_path);
+             return "reset";
+           });
+         }
+
+         // 3b — optimistic-concurrency guard. Local diverged from the base we
+         // last synced against (a real edit). If the target can cheaply report
+         // the CURRENT remote marker and it no longer matches our base_etag,
+         // another writer moved the remote after our base. Overwriting now would
+         // clobber that change with NO .CONFLICT (the reported data loss). Defer
+         // instead: the next cycle's reconcile (which runs before this push)
+         // downloads the remote and 3-way-merges it or preserves a conflict.
+         // Providers without remoteEtag fall back to the worker's
+         // reconcile-before-push guarantee (3a).
+         if (state.base_etag && this.target.remoteEtag) {
+           let currentRemote: string | null = null;
+           try {
+             currentRemote = await this.target.remoteEtag(op.file_path);
+           } catch (probeErr) {
+             // A metadata probe failure must not block the pipeline; fall through
+             // to the normal push and let its own error handling run.
+             console.warn(`[SyncEngine] remoteEtag probe failed for ${op.file_path}:`, probeErr);
+           }
+           if (currentRemote != null && currentRemote !== state.base_etag) {
+             console.warn(`[SyncEngine] deferring push of ${op.file_path}: remote moved since base (remote=${currentRemote.slice(0, 8)}, base=${state.base_etag.slice(0, 8)})`);
+             return done(async () => {
+               await this.queue.incrementRetry(op.id, Date.now() + 5000, "remote changed since base; deferring to reconcile");
+               return "keep";
+             });
+           }
+         }
+      }
+
+      // The upload names the version it expects on the remote, and a
+      // target that can makes the write conditional on it (Sammelplan
+      // § 3.103). Pulling first and pushing after is no comparison at
+      // the moment of writing: another device that uploaded in between
+      // had its version overwritten, and its change was lost on the
+      // server and on both devices, without a conflict copy. A forced
+      // re-encrypt write stays unconditional, as with 3b above.
+      op.expectedRemote = op.force ? undefined : expectedRemoteOf(state);
+
+      // Push journal (2026-07-16): persist the content hash BEFORE the
+      // upload starts. If the app dies (or the response is lost) after
+      // the server committed the write but before the base advanced
+      // below, the next reconcile finds the remote content equal to
+      // this journal entry and adopts it as our own echo instead of
+      // 3-way-merging it against the stale base — which fabricated
+      // .CONFLICT files from nothing but typing with pauses.
+      if (this.stateRepo) {
+        await this.stateRepo.setPendingPushSha(op.file_path, currentSha);
+      }
+      return { kind: "send", pushedSha, expectedLocalSha };
+    } catch (err: any) {
+      if (err.name === 'VaultFileNotFoundError') {
+        // File deleted before we could sync the write. Skip this op.
+        return done(async () => { await this.queue.markSynced(op.id, op.file_path, op.file_path); return "reset"; });
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * One write, prepared and sent (sync throughput, B1). Answers its booking:
+   * everything the write records in the queue and the sync row after the
+   * upload, run by the caller in the order of the queue. It never throws; a
+   * failure is booked as the loop has always booked it (`bookFailure`).
+   */
+  private async sendWrite(op: SyncOperation, refusedThisPass: Set<string>): Promise<WriteBooking> {
+    let prepared: PreparedWrite;
+    try {
+      prepared = await this.prepareWrite(op);
+    } catch (error) {
+      return () => this.bookFailure(op, error);
+    }
+    if (prepared.kind === "done") return prepared.book;
+    let result: PushResult | void;
+    try {
+      result = await this.target.push(op);
+    } catch (err) {
+      if (isRemoteChanged(err)) return () => this.bookWriteRefused(op, err, refusedThisPass);
+      return () => this.bookFailure(op, err);
+    }
+    return async () => {
+      try {
+        await this.bookPushed(op, result, { pushedSha: prepared.pushedSha, expectedLocalSha: prepared.expectedLocalSha, knownBeforeMove: null });
+        return "reset";
+      } catch (error) {
+        return this.bookFailure(op, error);
+      }
+    };
+  }
+
+  /**
+   * The remote no longer holds what the upload expected, and nothing was
+   * written. Not a failure: the upload stays queued, due at once, and spends
+   * no retry — the next cycle's reconcile, which runs before its push, merges
+   * the remote version in or keeps this device's version as a conflict copy,
+   * and the upload after it expects the version it found.
+   */
+  private async bookWriteRefused(op: SyncOperation, err: unknown, refusedThisPass: Set<string>): Promise<WriteOutcome> {
+    refusedThisPass.add(op.file_path);
+    const message = (err as Error).message;
+    if (this.stateRepo) await this.stateRepo.clearPendingPushSha(op.file_path);
+    const inARow = (this.refusals.get(op.file_path) ?? 0) + 1;
+    this.refusals.set(op.file_path, inARow);
+    if (inARow >= this.maxRetryCount) {
+      // From here the queue row is the record: it waits for a person
+      // or for a newer write of the file, which starts at zero. Nor is
+      // it reconciled again by force — that would queue it anew each
+      // cycle.
+      console.error(`[SyncEngine] not pushing ${op.file_path}: ${message}, ${inARow} times in a row; it needs attention`);
+      await this.queue.markRequiresManualIntervention(op.id, `${REMOTE_REFUSAL} ${message} (${inARow} times in a row)`);
+      this.refusals.delete(op.file_path);
+    } else {
+      console.warn(`[SyncEngine] not pushing ${op.file_path}: ${message}; it is reconciled first`);
+      await this.queue.deferToReconcile(op.id, message);
+      this.reconcileAgain.add(op.file_path);
+    }
+    return "keep";
+  }
+
+  /** What a pushed operation records: the queue row, the sync row and the base. */
+  private async bookPushed(
+    op: SyncOperation,
+    result: PushResult | void,
+    known: { pushedSha: string | null; expectedLocalSha: string | null; knownBeforeMove: string | null },
+  ): Promise<void> {
+    const { pushedSha, expectedLocalSha, knownBeforeMove } = known;
+    const syncedPath = op.operation === "rename" && op.new_path ? op.new_path : op.file_path;
+    console.log(`[SyncEngine] pushed ${op.operation} ${op.file_path}`);
+    this.refusals.delete(syncedPath);
+    await this.queue.markSynced(op.id, op.file_path, syncedPath);
+
+    // A delete is only safe to forget once the remote delete succeeded; clean the
+    // sync_state here (the indexer no longer purges it eagerly, to avoid resurrection).
+    if (this.stateRepo && op.operation === "delete") {
+      await this.stateRepo.deleteSyncState(op.file_path);
+    }
+
+    // A folder has no sync row (F60): the listing never carries one, and a
+    // row the move of a folder recorded counted as a missing file in every
+    // listing from then on — the listing looked incomplete, and no
+    // deletion was mirrored any more.
+    const folderMoved = (op.operation === "rename" || op.operation === "mkdir") && this.stateRepo
+      && (await (async () => {
+        try {
+          return (await this.vault.getFileInfo?.(syncedPath))?.isDirectory === true;
+        } catch {
+          // silent: a path that cannot be asked about is no folder here; its state is recorded as before.
+          return false;
+        }
+      })());
+    if (folderMoved && this.stateRepo) {
+      await this.stateRepo.deleteSyncState(syncedPath);
+    } else if (this.stateRepo) {
+       const etag = result && result.etag ? result.etag : null;
+       // Persist the remote id/etag for providers that return one (Drive always; many
+       // WebDAV servers omit the ETag header on PUT). Only touch remote_etag when we
+       // actually got one.
+       if (etag && op.operation === "rename" && knownBeforeMove && etag !== knownBeforeMove) {
+         // A move takes the remote's version along, which may be newer
+         // than the one this device knows — another device changed the
+         // file in between (F44). That marker is not this device's: the
+         // row keeps the one it knows, and the path is reconciled with
+         // the remote in the next pull, which brings the newer version.
+         await this.stateRepo.updateRemoteState(syncedPath, knownBeforeMove, (result && result.remoteId) ?? null, Date.now());
+         this.reconcileAgain.add(syncedPath);
+       } else if (etag) {
+         await this.stateRepo.updateRemoteState(syncedPath, etag, (result && result.remoteId) ?? null, Date.now());
+       }
+
+       // A streamed write has no buffer — but its base MUST still advance,
+       // or the next cycle would reconcile against a stale base and push
+       // the same file forever.
+       if (op.operation === "write" && (op.content || op.contentRef)) {
+         // Computed once, above, on the very bytes that were pushed.
+         const shaStr = pushedSha ?? await sha256Bytes(op.content!);
+
+         // Advance the merge base to the just-pushed content. This MUST happen even
+         // when the server returns no ETag on PUT: if the base never advances, the next
+         // pull reconciles the user's *next* local edit against a stale base and
+         // produces spurious .CONFLICT files (and overwrites local config such as a
+         // .base file's view settings). Without an etag we leave remote_etag untouched;
+         // the next pull reconciles once (local == base -> fast-forward, no conflict)
+         // and records the etag then.
+         //
+         // Hash, ETag, text and the local marker in one statement
+         // (`recordSyncedBase`, Sammelplan § 3.102 no. 7).
+         //
+         // Only text files keep a base_text for 3-way merge; decoding binary content
+         // to text would corrupt the stored base. Guarded (P1 conflict-race):
+         // local_sha256 is only adopted while it still equals the value read at
+         // push start — a save that landed during the upload keeps its newer hash
+         // (the base still advances unconditionally).
+         //
+         // The base is the file's text as every adapter reads it, mark
+         // included: without it the base no longer hashed to the bytes
+         // that were pushed, and the next change from elsewhere found
+         // "no base version" for a file that starts with a mark.
+         //
+         // And it is a text only where the pushed bytes ARE one
+         // (`mergeableText`). A `.csv` in Windows-1252 got the lossy
+         // decode of its bytes as its base here — a text that hashes to
+         // nothing that was ever pushed, kept for the next merge.
+         //
+         // A streamed file has no text in hand: decoding megabytes just to
+         // store them would undo the point of streaming. Its row holds no
+         // text from here on — the text of the version before, which it
+         // used to keep under the new hash, is the text of another version
+         // (§ 3.102 no. 2).
+         const textContent = op.content ? mergeableText(syncedPath, op.content) : null;
+         // Bytes in hand that are no UTF-8 under a name that says text: the row says so (§ 3.86 no. 2).
+         const notText = !!op.content && textContent === null && isTextFile(syncedPath);
+         await this.stateRepo.recordSyncedBase(syncedPath, { sha256: shaStr, etag, text: textContent, notText }, { sha256: shaStr, expected: expectedLocalSha });
+         // The push round-trip completed and the base advanced: retire the
+         // push-journal entry (see setPendingPushSha above).
+         await this.stateRepo.clearPendingPushSha(syncedPath);
+       }
+    }
+  }
+
+  /** A failed push: retried with backoff, or left for a person after `maxRetryCount`. */
+  private async bookFailure(op: SyncOperation, error: unknown): Promise<"failed"> {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`[SyncEngine] push failed for ${op.operation} ${op.file_path}: ${message}`);
+    const nextRetryCount = op.retry_count + 1;
+    if (nextRetryCount >= this.maxRetryCount) {
+      await this.queue.markRequiresManualIntervention(op.id, message);
+    } else {
+      // Exponential backoff strategy: 10s, 30s, 2m, 5m, 10m
+      const backoffMinutes = [0.166, 0.5, 2, 5, 10];
+      const index = Math.min(op.retry_count, backoffMinutes.length - 1);
+      const delayMs = backoffMinutes[index] * 60 * 1000;
+      const nextRetryAt = Date.now() + delayMs;
+
+      await this.queue.incrementRetry(op.id, nextRetryAt, message);
+    }
+    return "failed";
+  }
+
+  /**
    * Retires queued DELETEs of `path` and of every folder above it. The caller
    * has just found `path` on this device, and a DELETE of a path that is here
    * is stale by the rule in `processQueue` — dropped, never pushed. Done ahead
@@ -419,11 +755,36 @@ export class SyncEngine {
     const heldBack = await this.heldBackStarters();
     const localListings = new Map<string, Promise<VaultFileInfo[] | null>>();
     const remoteFolders: { value?: Map<string, Set<string>> } = {};
+    // The window of parallel writes (sync throughput, B1): up to
+    // `pushConcurrency` writes of distinct files are prepared and sent at
+    // once, and booked strictly in the order of the queue. Anything else is a
+    // barrier: the window is booked first, then it runs alone, as before.
+    const window: Array<{ key: string; booking: Promise<WriteBooking> }> = [];
+    let stopped = false;
+    const bookWindow = async (keep: number) => {
+      while (window.length > keep) {
+        const outcome = await (await window.shift()!.booking)();
+        if (outcome === "reset") consecutiveFailures = 0;
+        else if (outcome === "failed" && ++consecutiveFailures >= this.maxConsecutiveFailures) stopped = true;
+      }
+    };
+    const alongside = Math.max(1, Math.floor(this.pushConcurrency ?? this.target.writeConcurrency ?? 1));
     for (let op of pending) {
+      if (stopped) break;
       if (isAborted && isAborted()) break;
       // Progress ticks for the status bar (WP6); the desktop throttles rendering.
       if (onProgress) onProgress(pushIdx, pending.length);
       pushIdx++;
+      if (alongside > 1 && this.sendsAlongside(op, refusedForGood, heldBack)) {
+        const key = foldPathForCollision(op.file_path);
+        if (window.some((w) => w.key === key)) await bookWindow(0);
+        if (stopped) break;
+        window.push({ key, booking: this.sendWrite(op, refusedThisPass) });
+        await bookWindow(alongside - 1);
+        continue;
+      }
+      await bookWindow(0);
+      if (stopped) break;
       // The local marker recorded at push start; the guarded post-push update
       // only adopts the pushed hash while local_sha256 still equals this value,
       // so an editor save landing during the upload keeps its newer hash and the
@@ -572,131 +933,15 @@ export class SyncEngine {
           consecutiveFailures = 0;
           continue;
         }
-         if (op.operation === "write") {
-            try {
-              // Read the marker BEFORE the file content: `expected` may be older
-              // than the pushed content, never newer, or the guard could still
-              // clobber a concurrent save's hash.
-              const state = this.stateRepo ? await this.stateRepo.getSyncState(op.file_path) : null;
-              // A row an older version left to be looked at again
-              // (`SyncState.recheck`, lossyTextBaseMigration.ts) waits for the
-              // reconcile: what lies here may be the decoded text that version
-              // wrote over the file, and a push — a forced one too — would put
-              // it in place of the original the server still holds. The
-              // reconcile runs before the push in every cycle, compares the two
-              // and takes the mark off.
-              if (state?.recheck) {
-                // A file that is gone has nothing to carry: the write is retired,
-                // as the read below would have retired it.
-                if (!(await this.vault.exists(op.file_path))) {
-                  await this.queue.markSynced(op.id, op.file_path, op.file_path);
-                  consecutiveFailures = 0;
-                  continue;
-                }
-                // The file is here, so a queued DELETE of it — or of a folder above
-                // it — is stale by the rule further up. Left queued, it would wait
-                // behind this write for good, and the reconcile for it in turn.
-                await this.dropStaleDeletesOf(op.file_path);
-                // Stays queued and spends no retry.
-                console.log(`[SyncEngine] holding push of ${op.file_path}: it is compared with the remote copy first`);
-                continue;
-              }
-              expectedLocalSha = state?.local_sha256 ?? null;
-              // A large file is handed over as a handle, not as bytes: carrying
-              // 90 MB through the IPC boundary is what froze the app (issue
-              // #48). The hash comes from the same native pass, so nothing reads
-              // the file twice. Everything below the threshold — and every
-              // target that has to see the bytes, such as the encryption
-              // wrapper — keeps the buffer path unchanged.
-              const ref = this.target.acceptsContentRef && this.resolveContentRef
-                ? await this.resolveContentRef(op.file_path, STREAM_UPLOAD_MIN_BYTES)
-                : null;
-              if (ref) {
-                op.contentRef = ref;
-                op.content = undefined;
-              } else {
-                op.content = await this.vault.readBinaryFile(op.file_path);
-                // An AppleDouble sidecar (E10): with the bytes at hand, the
-                // header decides — a user's own `._notes.md` still uploads.
-                if (isAppleDoubleName(op.file_path.slice(op.file_path.lastIndexOf("/") + 1)) && hasAppleDoubleHeader(op.content)) {
-                  await this.queue.markSynced(op.id, op.file_path, op.file_path);
-                  consecutiveFailures = 0;
-                  continue;
-                }
-              }
-              const currentSha = ref ? ref.sha256 : await sha256Bytes(op.content!);
-              pushedSha = currentSha;
-
-              // Skip push if local content is identical to base_sha256 (e.g. from a recent pull).
-              // A forced re-encrypt write (content-E2E migration/rotation) bypasses
-              // BOTH this shortcut and the optimistic-concurrency deferral below, so
-              // the file is re-uploaded as ciphertext even though its plaintext is
-              // unchanged and the remote may already hold ciphertext under a different
-              // etag. The push journal + guarded base update below run unchanged.
-              if (!op.force && state && state.base_sha256) {
-                 if (currentSha === state.base_sha256 && state.remote_etag) {
-                   // Already in sync with the server, skip push.
-                   this.refusals.delete(op.file_path);
-                   await this.queue.markSynced(op.id, op.file_path, op.file_path);
-                   consecutiveFailures = 0;
-                   continue;
-                 }
-
-                 // 3b — optimistic-concurrency guard. Local diverged from the base we
-                 // last synced against (a real edit). If the target can cheaply report
-                 // the CURRENT remote marker and it no longer matches our base_etag,
-                 // another writer moved the remote after our base. Overwriting now would
-                 // clobber that change with NO .CONFLICT (the reported data loss). Defer
-                 // instead: the next cycle's reconcile (which runs before this push)
-                 // downloads the remote and 3-way-merges it or preserves a conflict.
-                 // Providers without remoteEtag fall back to the worker's
-                 // reconcile-before-push guarantee (3a).
-                 if (state.base_etag && this.target.remoteEtag) {
-                   let currentRemote: string | null = null;
-                   try {
-                     currentRemote = await this.target.remoteEtag(op.file_path);
-                   } catch (probeErr) {
-                     // A metadata probe failure must not block the pipeline; fall through
-                     // to the normal push and let its own error handling run.
-                     console.warn(`[SyncEngine] remoteEtag probe failed for ${op.file_path}:`, probeErr);
-                   }
-                   if (currentRemote != null && currentRemote !== state.base_etag) {
-                     console.warn(`[SyncEngine] deferring push of ${op.file_path}: remote moved since base (remote=${currentRemote.slice(0, 8)}, base=${state.base_etag.slice(0, 8)})`);
-                     await this.queue.incrementRetry(op.id, Date.now() + 5000, "remote changed since base; deferring to reconcile");
-                     continue;
-                   }
-                 }
-              }
-
-              // The upload names the version it expects on the remote, and a
-              // target that can makes the write conditional on it (Sammelplan
-              // § 3.103). Pulling first and pushing after is no comparison at
-              // the moment of writing: another device that uploaded in between
-              // had its version overwritten, and its change was lost on the
-              // server and on both devices, without a conflict copy. A forced
-              // re-encrypt write stays unconditional, as with 3b above.
-              op.expectedRemote = op.force ? undefined : expectedRemoteOf(state);
-
-              // Push journal (2026-07-16): persist the content hash BEFORE the
-              // upload starts. If the app dies (or the response is lost) after
-              // the server committed the write but before the base advanced
-              // below, the next reconcile finds the remote content equal to
-              // this journal entry and adopts it as our own echo instead of
-              // 3-way-merging it against the stale base — which fabricated
-              // .CONFLICT files from nothing but typing with pauses.
-              if (this.stateRepo) {
-                await this.stateRepo.setPendingPushSha(op.file_path, currentSha);
-              }
-            } catch (err: any) {
-              if (err.name === 'VaultFileNotFoundError') {
-                // File deleted before we could sync the write. Skip this op.
-                await this.queue.markSynced(op.id, op.file_path, op.file_path);
-                consecutiveFailures = 0;
-                continue;
-              }
-              throw err;
-            }
-         }
+        if (op.operation === "write") {
+          // A write takes its own way (sync throughput, B1): prepared, sent and
+          // booked here at once, by the very steps the window of parallel
+          // writes takes (`sendWrite`).
+          const outcome = await (await this.sendWrite(op, refusedThisPass))();
+          if (outcome === "reset") consecutiveFailures = 0;
+          if (outcome === "failed" && ++consecutiveFailures >= this.maxConsecutiveFailures) break;
+          continue;
+        }
         if (op.operation === "delete" && this.stateRepo) {
           op.expectedRemote = expectedDeletionOf(await this.stateRepo.getSyncState(op.file_path));
         }
@@ -749,33 +994,6 @@ export class SyncEngine {
             await this.queue.replaceRefusedRename(op);
             this.reconcileAgain.add(op.new_path);
             consecutiveFailures = 0;
-            continue;
-          }
-          // The remote no longer holds what the upload expected, and nothing
-          // was written. Not a failure: the upload stays queued, due at once,
-          // and spends no retry — the next cycle's reconcile, which runs
-          // before its push, merges the remote version in or keeps this
-          // device's version as a conflict copy, and the upload after it
-          // expects the version it found.
-          if (op.operation === "write" && isRemoteChanged(err)) {
-            refusedThisPass.add(op.file_path);
-            const message = (err as Error).message;
-            if (this.stateRepo) await this.stateRepo.clearPendingPushSha(op.file_path);
-            const inARow = (this.refusals.get(op.file_path) ?? 0) + 1;
-            this.refusals.set(op.file_path, inARow);
-            if (inARow >= this.maxRetryCount) {
-              // From here the queue row is the record: it waits for a person
-              // or for a newer write of the file, which starts at zero. Nor is
-              // it reconciled again by force — that would queue it anew each
-              // cycle.
-              console.error(`[SyncEngine] not pushing ${op.file_path}: ${message}, ${inARow} times in a row; it needs attention`);
-              await this.queue.markRequiresManualIntervention(op.id, `${REMOTE_REFUSAL} ${message} (${inARow} times in a row)`);
-              this.refusals.delete(op.file_path);
-            } else {
-              console.warn(`[SyncEngine] not pushing ${op.file_path}: ${message}; it is reconciled first`);
-              await this.queue.deferToReconcile(op.id, message);
-              this.reconcileAgain.add(op.file_path);
-            }
             continue;
           }
           if (!deletedOnNewMarker) throw err;
@@ -845,120 +1063,19 @@ export class SyncEngine {
           }
           result = await this.target.push(op);
         }
-        const syncedPath = op.operation === "rename" && op.new_path ? op.new_path : op.file_path;
-        console.log(`[SyncEngine] pushed ${op.operation} ${op.file_path}`);
-        this.refusals.delete(syncedPath);
-        await this.queue.markSynced(op.id, op.file_path, syncedPath);
-
-        // A delete is only safe to forget once the remote delete succeeded; clean the
-        // sync_state here (the indexer no longer purges it eagerly, to avoid resurrection).
-        if (this.stateRepo && op.operation === "delete") {
-          await this.stateRepo.deleteSyncState(op.file_path);
-        }
-
-        // A folder has no sync row (F60): the listing never carries one, and a
-        // row the move of a folder recorded counted as a missing file in every
-        // listing from then on — the listing looked incomplete, and no
-        // deletion was mirrored any more.
-        const folderMoved = (op.operation === "rename" || op.operation === "mkdir") && this.stateRepo
-          && (await (async () => {
-            try {
-              return (await this.vault.getFileInfo?.(syncedPath))?.isDirectory === true;
-            } catch {
-              // silent: a path that cannot be asked about is no folder here; its state is recorded as before.
-              return false;
-            }
-          })());
-        if (folderMoved && this.stateRepo) {
-          await this.stateRepo.deleteSyncState(syncedPath);
-        } else if (this.stateRepo) {
-           const etag = result && result.etag ? result.etag : null;
-           // Persist the remote id/etag for providers that return one (Drive always; many
-           // WebDAV servers omit the ETag header on PUT). Only touch remote_etag when we
-           // actually got one.
-           if (etag && op.operation === "rename" && knownBeforeMove && etag !== knownBeforeMove) {
-             // A move takes the remote's version along, which may be newer
-             // than the one this device knows — another device changed the
-             // file in between (F44). That marker is not this device's: the
-             // row keeps the one it knows, and the path is reconciled with
-             // the remote in the next pull, which brings the newer version.
-             await this.stateRepo.updateRemoteState(syncedPath, knownBeforeMove, (result && result.remoteId) ?? null, Date.now());
-             this.reconcileAgain.add(syncedPath);
-           } else if (etag) {
-             await this.stateRepo.updateRemoteState(syncedPath, etag, (result && result.remoteId) ?? null, Date.now());
-           }
-
-           // A streamed write has no buffer — but its base MUST still advance,
-           // or the next cycle would reconcile against a stale base and push
-           // the same file forever.
-           if (op.operation === "write" && (op.content || op.contentRef)) {
-             // Computed once, above, on the very bytes that were pushed.
-             const shaStr = pushedSha ?? await sha256Bytes(op.content!);
-
-             // Advance the merge base to the just-pushed content. This MUST happen even
-             // when the server returns no ETag on PUT: if the base never advances, the next
-             // pull reconciles the user's *next* local edit against a stale base and
-             // produces spurious .CONFLICT files (and overwrites local config such as a
-             // .base file's view settings). Without an etag we leave remote_etag untouched;
-             // the next pull reconciles once (local == base -> fast-forward, no conflict)
-             // and records the etag then.
-             //
-             // Hash, ETag, text and the local marker in one statement
-             // (`recordSyncedBase`, Sammelplan § 3.102 no. 7).
-             //
-             // Only text files keep a base_text for 3-way merge; decoding binary content
-             // to text would corrupt the stored base. Guarded (P1 conflict-race):
-             // local_sha256 is only adopted while it still equals the value read at
-             // push start — a save that landed during the upload keeps its newer hash
-             // (the base still advances unconditionally).
-             //
-             // The base is the file's text as every adapter reads it, mark
-             // included: without it the base no longer hashed to the bytes
-             // that were pushed, and the next change from elsewhere found
-             // "no base version" for a file that starts with a mark.
-             //
-             // And it is a text only where the pushed bytes ARE one
-             // (`mergeableText`). A `.csv` in Windows-1252 got the lossy
-             // decode of its bytes as its base here — a text that hashes to
-             // nothing that was ever pushed, kept for the next merge.
-             //
-             // A streamed file has no text in hand: decoding megabytes just to
-             // store them would undo the point of streaming. Its row holds no
-             // text from here on — the text of the version before, which it
-             // used to keep under the new hash, is the text of another version
-             // (§ 3.102 no. 2).
-             const textContent = op.content ? mergeableText(syncedPath, op.content) : null;
-             // Bytes in hand that are no UTF-8 under a name that says text: the row says so (§ 3.86 no. 2).
-             const notText = !!op.content && textContent === null && isTextFile(syncedPath);
-             await this.stateRepo.recordSyncedBase(syncedPath, { sha256: shaStr, etag, text: textContent, notText }, { sha256: shaStr, expected: expectedLocalSha });
-             // The push round-trip completed and the base advanced: retire the
-             // push-journal entry (see setPendingPushSha above).
-             await this.stateRepo.clearPendingPushSha(syncedPath);
-           }
-        }
+        await this.bookPushed(op, result, { pushedSha, expectedLocalSha, knownBeforeMove });
         consecutiveFailures = 0;
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        console.error(`[SyncEngine] push failed for ${op.operation} ${op.file_path}: ${message}`);
-        const nextRetryCount = op.retry_count + 1;
-        if (nextRetryCount >= this.maxRetryCount) {
-          await this.queue.markRequiresManualIntervention(op.id, message);
-        } else {
-          // Exponential backoff strategy: 10s, 30s, 2m, 5m, 10m
-          const backoffMinutes = [0.166, 0.5, 2, 5, 10];
-          const index = Math.min(op.retry_count, backoffMinutes.length - 1);
-          const delayMs = backoffMinutes[index] * 60 * 1000;
-          const nextRetryAt = Date.now() + delayMs;
-
-          await this.queue.incrementRetry(op.id, nextRetryAt, message);
-        }
-
+        await this.bookFailure(op, error);
         // One failing file must not block the push of all the others (they are
         // independent) — but a failure streak means the provider itself is down.
         consecutiveFailures++;
         if (consecutiveFailures >= this.maxConsecutiveFailures) break;
       }
     }
+    // What is on its way is booked, an abort or a failure streak included:
+    // its upload has happened.
+    await bookWindow(0);
     // A count belongs to one run of refusals of a file's upload: once no write
     // of the path waits any more — uploaded, retired because the file went,
     // superseded by a move or a deletion — the next run starts at zero.

@@ -1,0 +1,303 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { realSqlite } from "../helpers/realSqlite.js";
+import { MemoryVaultAdapter } from "../helpers/memoryVault.js";
+import { driveApiFake } from "../helpers/driveApiFake.js";
+import type { IDatabaseAdapter } from "../../src/db/IDatabaseAdapter.js";
+import type { ISyncTarget, PushResult, SyncOperation } from "../../src/sync/ISyncTarget.js";
+import { SyncQueue } from "../../src/sync/SyncQueue.js";
+import { SyncEngine } from "../../src/sync/SyncEngine.js";
+import { SyncStateRepository } from "../../src/vault/SyncStateRepository.js";
+import { DriveSyncTarget } from "../../src/sync/DriveSyncTarget.js";
+import { DropboxSyncTarget } from "../../src/sync/DropboxSyncTarget.js";
+import { WebDavSyncTarget } from "../../src/sync/WebDavSyncTarget.js";
+import { S3SyncTarget } from "../../src/sync/S3SyncTarget.js";
+import { OneDriveSyncTarget } from "../../src/sync/OneDriveSyncTarget.js";
+
+/**
+ * The window of parallel writes (sync throughput, B1), one rule per test:
+ * writes of distinct files go out together and are booked in the order of the
+ * queue; anything else is a barrier and runs alone; what is sent is booked,
+ * an abort and a failure streak included. `parallel-writes-oracle.test.ts`
+ * runs the whole chain against one write at a time.
+ */
+
+/** A target whose uploads wait until the test lets them finish. */
+class HeldTarget implements ISyncTarget {
+  writeConcurrency?: number;
+  started: string[] = [];
+  inFlight = 0;
+  maxInFlight = 0;
+  hold = true;
+  failPaths = new Set<string>();
+  private waiting = new Map<string, () => void>();
+
+  async push(op: SyncOperation): Promise<PushResult | void> {
+    const name = `${op.operation} ${op.file_path}`;
+    this.started.push(name);
+    this.inFlight++;
+    this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
+    try {
+      if (this.hold) await new Promise<void>((resolve) => this.waiting.set(op.file_path, resolve));
+      if (this.failPaths.has(op.file_path)) throw new Error("Network error");
+      return { etag: `e-${op.file_path}` };
+    } finally {
+      this.inFlight--;
+    }
+  }
+  /** Lets the upload of `path` finish. */
+  release(path: string) {
+    const go = this.waiting.get(path);
+    if (!go) throw new Error(`no upload of ${path} waits`);
+    this.waiting.delete(path);
+    go();
+  }
+  waitingFor(): string[] {
+    return [...this.waiting.keys()];
+  }
+  async pull() { return { etagMap: new Map<string, string>() }; }
+  async download() { return new Uint8Array(); }
+}
+
+const enc = new TextEncoder();
+let db: IDatabaseAdapter;
+let queue: SyncQueue;
+let repo: SyncStateRepository;
+let vault: MemoryVaultAdapter;
+let target: HeldTarget;
+let engine: SyncEngine;
+let booked: string[];
+
+beforeEach(async () => {
+  for (const m of ["log", "warn", "info", "error"] as const) vi.spyOn(console, m).mockImplementation(() => undefined);
+  db = await realSqlite();
+  queue = new SyncQueue(db);
+  repo = new SyncStateRepository(db);
+  vault = new MemoryVaultAdapter();
+  target = new HeldTarget();
+  engine = new SyncEngine(queue, target, vault, repo);
+  booked = [];
+  const markSynced = queue.markSynced.bind(queue);
+  vi.spyOn(queue, "markSynced").mockImplementation(async (id, path, newPath) => {
+    booked.push(newPath ?? path);
+    return markSynced(id, path, newPath);
+  });
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await db.close();
+});
+
+let edit = 0;
+async function writes(...paths: string[]) {
+  for (const p of paths) {
+    await vault.writeBinaryFile(p, enc.encode(`# ${p}\n\nedit ${++edit}\n`));
+    await queue.queueWrite(p);
+  }
+}
+
+/**
+ * The uploads started so far (the first `n`), sorted: uploads that go out
+ * together are prepared at once, and which starts first is not fixed. The
+ * order of the booking is.
+ */
+function sent(n?: number): string[] {
+  return (n === undefined ? [...target.started] : target.started.slice(0, n)).sort();
+}
+
+/** Waits until `n` uploads are held (or fails after a while). */
+async function untilWaiting(n: number) {
+  for (let i = 0; i < 500 && target.waitingFor().length < n; i++) await new Promise((r) => setTimeout(r, 1));
+  expect(target.waitingFor().length).toBe(n);
+}
+
+describe("parallel writes (sync throughput, B1)", () => {
+  it("sends writes of distinct files together and books them in the order of the queue", async () => {
+    await writes("A.md", "B.md", "C.md", "D.md", "E.md");
+    engine.pushConcurrency = 8;
+    const run = engine.processQueue();
+    await untilWaiting(5);
+    expect(target.inFlight).toBe(5);
+    for (const p of ["E.md", "C.md", "A.md", "D.md", "B.md"]) target.release(p);
+    await run;
+    expect(booked).toEqual(["A.md", "B.md", "C.md", "D.md", "E.md"]);
+    for (const p of ["A.md", "B.md", "C.md", "D.md", "E.md"]) expect((await repo.getSyncState(p))?.remote_etag).toBe(`e-${p}`);
+    expect(await queue.getPendingOperations(Number.MAX_SAFE_INTEGER)).toEqual([]);
+  });
+
+  it("keeps at most `pushConcurrency` uploads in flight; the next goes when the first is booked", async () => {
+    await writes("A.md", "B.md", "C.md");
+    engine.pushConcurrency = 2;
+    const run = engine.processQueue();
+    await untilWaiting(2);
+    expect(sent()).toEqual(["write A.md", "write B.md"]);
+    // B finishing first books nothing and sends nothing: A is first in the queue.
+    target.release("B.md");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(booked).toEqual([]);
+    expect(target.started).toHaveLength(2);
+    target.release("A.md");
+    await untilWaiting(1);
+    expect(booked).toEqual(["A.md", "B.md"]);
+    target.release("C.md");
+    await run;
+    expect(target.maxInFlight).toBe(2);
+  });
+
+  it("runs a deletion between writes alone: after the writes before it are booked, before the ones after it are sent", async () => {
+    await writes("A.md", "B.md", "Gone.md");
+    target.hold = false;
+    engine.pushConcurrency = 1;
+    await engine.processQueue();
+    target.hold = true;
+    target.started = [];
+    booked = [];
+    await writes("A.md", "B.md");
+    await vault.deleteItem("Gone.md");
+    await queue.queueDelete("Gone.md", { confirmed: true } as never);
+    await writes("D.md");
+    engine.pushConcurrency = 8;
+    const run = engine.processQueue();
+    await untilWaiting(2);
+    expect(sent()).toEqual(["write A.md", "write B.md"]);
+    target.release("B.md");
+    target.release("A.md");
+    await untilWaiting(1);
+    expect(sent(2)).toEqual(["write A.md", "write B.md"]);
+    expect(target.started[2]).toBe("delete Gone.md");
+    expect(booked).toEqual(["A.md", "B.md"]);
+    target.release("Gone.md");
+    await untilWaiting(1);
+    expect(target.started.at(-1)).toBe("write D.md");
+    target.release("D.md");
+    await run;
+    expect(booked).toEqual(["A.md", "B.md", "Gone.md", "D.md"]);
+  });
+
+  it("does not send two writes of one name (case and composition folded) at once", async () => {
+    await writes("Note.md", "note.md", "Other.md");
+    engine.pushConcurrency = 8;
+    const run = engine.processQueue();
+    await untilWaiting(1);
+    expect(target.started).toEqual(["write Note.md"]);
+    target.release("Note.md");
+    await untilWaiting(2);
+    // Which of the two starts first is not fixed (both are prepared at once); the booking is.
+    expect(sent()).toEqual(["write Note.md", "write Other.md", "write note.md"]);
+    target.release("note.md");
+    target.release("Other.md");
+    await run;
+    expect(booked).toEqual(["Note.md", "note.md", "Other.md"]);
+  });
+
+  it("sends one write at a time when neither the engine nor the target says otherwise", async () => {
+    await writes("A.md", "B.md", "C.md");
+    target.hold = false;
+    await engine.processQueue();
+    expect(target.maxInFlight).toBe(1);
+    expect(booked).toEqual(["A.md", "B.md", "C.md"]);
+  });
+
+  it("takes the target's `writeConcurrency` when the engine sets none", async () => {
+    await writes("A.md", "B.md", "C.md");
+    target.writeConcurrency = 3;
+    const run = engine.processQueue();
+    await untilWaiting(3);
+    for (const p of ["C.md", "B.md", "A.md"]) target.release(p);
+    await run;
+    expect(target.maxInFlight).toBe(3);
+  });
+
+  it("books what is on its way when the pass is cut off, and sends nothing after", async () => {
+    await writes("A.md", "B.md", "C.md", "D.md", "E.md");
+    engine.pushConcurrency = 3;
+    let aborted = false;
+    const run = engine.processQueue(() => aborted);
+    await untilWaiting(3);
+    aborted = true;
+    for (const p of ["C.md", "A.md", "B.md"]) target.release(p);
+    await run;
+    expect(sent()).toEqual(["write A.md", "write B.md", "write C.md"]);
+    expect(booked).toEqual(["A.md", "B.md", "C.md"]);
+    expect((await queue.getPendingOperations(Number.MAX_SAFE_INTEGER)).map((op) => op.file_path)).toEqual(["D.md", "E.md"]);
+  });
+
+  it("stops sending after a failure streak, and books every write already sent (failed or not)", async () => {
+    await writes("A.md", "B.md", "C.md", "D.md", "E.md", "F.md", "G.md", "H.md");
+    for (const p of ["A.md", "B.md", "C.md"]) target.failPaths.add(p);
+    engine.pushConcurrency = 4;
+    const run = engine.processQueue();
+    await untilWaiting(4);
+    target.hold = false;
+    for (const p of ["D.md", "C.md", "B.md", "A.md"]) target.release(p);
+    await run;
+    // A, B and C fail in a row (the limit is 3); each booking frees a place,
+    // so E and F go out meanwhile. Once C is booked nothing more is sent:
+    // G and H wait. D, E and F were on their way (a named limit: up to
+    // k - 1 more after the streak) and are booked.
+    expect(sent()).toEqual(["write A.md", "write B.md", "write C.md", "write D.md", "write E.md", "write F.md"]);
+    expect(booked).toEqual(["D.md", "E.md", "F.md"]);
+    const rows = await db.query<{ file_path: string; retry_count: number }>(
+      "SELECT file_path, retry_count FROM offline_queue ORDER BY file_path",
+    );
+    expect(rows).toEqual([
+      { file_path: "A.md", retry_count: 1 },
+      { file_path: "B.md", retry_count: 1 },
+      { file_path: "C.md", retry_count: 1 },
+      { file_path: "G.md", retry_count: 0 },
+      { file_path: "H.md", retry_count: 0 },
+    ]);
+  });
+
+  it("runs every write alone while a file is refused for good, so the gate keeps uploads off it", async () => {
+    await writes("A.md", "Locked.md", "C.md");
+    await repo.markUnsyncable("Locked.md", "the provider does not hand it out", "etag-1");
+    engine.pushConcurrency = 8;
+    target.hold = false;
+    await engine.processQueue();
+    expect(target.started).not.toContain("write Locked.md");
+    expect(target.maxInFlight).toBe(1);
+  });
+
+  it("runs every write alone while starter files are held back, so the gate keeps them here", async () => {
+    await writes("A.md", "Starter.md", "C.md");
+    const bytes = await vault.readBinaryFile("Starter.md");
+    await repo.holdBackStarters(new Map([["Starter.md", createHash("sha256").update(bytes).digest("hex")]]));
+    engine.pushConcurrency = 8;
+    target.hold = false;
+    await engine.processQueue();
+    expect(target.started).not.toContain("write Starter.md");
+    expect(target.maxInFlight).toBe(1);
+    expect(booked).toContain("Starter.md");
+  });
+
+  it("leaves no service sending together until its number is measured", () => {
+    const targets: ISyncTarget[] = [
+      new WebDavSyncTarget({ url: "https://dav.example.com/", user: "u", pass: "p" }),
+      new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Plainva" }),
+      new DropboxSyncTarget({ appKey: "key", refreshToken: "r", accessToken: "a" } as never),
+      new OneDriveSyncTarget({ clientId: "c", refreshToken: "r" } as never),
+      new S3SyncTarget({ endpoint: "https://s3.example.com", region: "x", bucket: "b", accessKeyId: "a", secretAccessKey: "s" } as never),
+    ];
+    for (const t of targets) expect(t.writeConcurrency).toBeUndefined();
+  });
+});
+
+describe("Drive folders under parallel writes (sync throughput, B1)", () => {
+  it("creates a new folder once when two uploads into it run at once", async () => {
+    const drive = driveApiFake();
+    const t = new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Plainva" }, drive.fetchFn);
+    const op = (p: string): SyncOperation => ({ id: 0, file_path: p, operation: "write", content: enc.encode(p), retry_count: 0, next_retry_at: 0, queued_at: 0 } as SyncOperation);
+    await Promise.all([t.push(op("New/Deep/One.md")), t.push(op("New/Deep/Two.md")), t.push(op("New/Three.md"))]);
+    expect(drive.folderPaths()).toEqual(["New", "New/Deep"]);
+    expect([...drive.files().keys()].sort()).toEqual(["New/Deep/One.md", "New/Deep/Two.md", "New/Three.md"]);
+  });
+
+  it("creates a new vault folder once when the first uploads run at once", async () => {
+    const drive = driveApiFake();
+    const t = new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Fresh" }, drive.fetchFn);
+    const op = (p: string): SyncOperation => ({ id: 0, file_path: p, operation: "write", content: enc.encode(p), retry_count: 0, next_retry_at: 0, queued_at: 0 } as SyncOperation);
+    await Promise.all([t.push(op("One.md")), t.push(op("Two.md")), t.push(op("Three.md"))]);
+    expect(drive.childFolders("root")).toEqual(["Fresh", "Plainva"]);
+  });
+});

@@ -358,7 +358,16 @@ export class DriveSyncTarget implements ISyncTarget {
     if (this.onTokenRefreshed) await this.onTokenRefreshed(accessToken, expiresIn);
   }
 
-  private async getRootFolderId(): Promise<string> {
+  /** The vault folder being resolved: requests that run at once resolve it once (see `foldersUnderWay`). */
+  private rootUnderWay: Promise<string> | null = null;
+
+  private getRootFolderId(): Promise<string> {
+    if (this.rootFolderId) return Promise.resolve(this.rootFolderId);
+    if (!this.rootUnderWay) this.rootUnderWay = this.resolveRootFolderId().finally(() => { this.rootUnderWay = null; });
+    return this.rootUnderWay;
+  }
+
+  private async resolveRootFolderId(): Promise<string> {
     if (this.rootFolderId) return this.rootFolderId;
     if (this.creds.rootFolderId) {
       const folder = await this.readFolderMetadata(this.creds.rootFolderId);
@@ -516,8 +525,23 @@ export class DriveSyncTarget implements ISyncTarget {
     return candidates[0].id;
   }
 
-  private async findOrCreateFolder(name: string, parentId: string): Promise<string> {
-    return (await this.findOrCreateFolderEx(name, parentId)).id;
+  /**
+   * Folders being looked up or created, by parent and name (sync throughput,
+   * B1). Drive holds two folders of one name side by side: two writes into a
+   * new folder that run at once must not each create it. The second waits for
+   * the first and takes its folder.
+   */
+  private foldersUnderWay = new Map<string, Promise<string>>();
+
+  private findOrCreateFolder(name: string, parentId: string): Promise<string> {
+    const key = `${parentId}/${name}`;
+    const underWay = this.foldersUnderWay.get(key);
+    if (underWay) return underWay;
+    const made: Promise<string> = this.findOrCreateFolderEx(name, parentId)
+      .then((step) => step.id)
+      .finally(() => { if (this.foldersUnderWay.get(key) === made) this.foldersUnderWay.delete(key); });
+    this.foldersUnderWay.set(key, made);
+    return made;
   }
 
   /**
@@ -803,6 +827,8 @@ export class DriveSyncTarget implements ISyncTarget {
   private forgetFolders(): void {
     this.folderToId.clear();
     this.folderIdToPath.clear();
+    // A lookup on its way may answer from before: the next one asks afresh.
+    this.foldersUnderWay.clear();
   }
 
   public async push(op: SyncOperation): Promise<PushResult | void> {

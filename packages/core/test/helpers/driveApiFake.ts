@@ -210,7 +210,13 @@ export function driveApiFake(options: DriveApiFakeOptions = {}) {
     const hit = [...items.values()].find((it) => !it.folder && pathOf(it.id) === path);
     if (hit) remove(hit.id);
   };
-  return { fetchFn, put, files, removePath, rootId: root.id };
+  /** Folder paths, one entry per folder: a name Drive holds twice is listed twice. */
+  const folderPaths = () => [...items.values()].filter((it) => it.folder && it.id !== root.id && items.has(it.parent)).map((it) => pathOf(it.id)).sort();
+  /** The vault path of an item, or null for one the fake does not hold. */
+  const pathOfId = (id: string): string | null => (items.has(id) ? pathOf(id) : null);
+  /** Names of the folders right below `parentId` ("root" is My Drive), one entry per folder. */
+  const childFolders = (parentId: string) => [...items.values()].filter((it) => it.folder && it.parent === parentId).map((it) => it.name).sort();
+  return { fetchFn, put, files, removePath, rootId: root.id, folderPaths, pathOfId, childFolders };
 }
 
 /** Request kinds of the Drive API, for the net model. */

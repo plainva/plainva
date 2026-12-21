@@ -16,6 +16,7 @@
  *
  *   pnpm exec tsx scripts/perf/sync-throughput.ts --provider drive --scenario down --notes 500 --latency 150 --shell phone
  *   pnpm exec tsx scripts/perf/sync-throughput.ts --matrix quick
+ *   pnpm exec tsx scripts/perf/sync-throughput.ts --provider webdav --scenario up --latency 50 --alongside 4
  *
  * Scenarios: `down` (first sync of an empty device against a full remote),
  * `up` (first sync of a full device against an empty remote), `mixed-down` /
@@ -79,6 +80,8 @@ export interface RunSpec {
   /** Overrides the shell's download window (a worker option today, not a change of behaviour). */
   downloadConcurrency?: number;
   downloadBufferBytes?: number;
+  /** Writes sent at once (`SyncEngine.pushConcurrency`, sync throughput B1); unset, the target decides (one). */
+  pushConcurrency?: number;
   /** Follow-up scenarios: how many notes change (default ten). */
   changes?: number;
   /** All notes in one folder instead of folders of twenty (the backups of a folder then lie in one directory). */
@@ -233,7 +236,7 @@ function makeRemote(provider: Provider, profile: NetProfile) {
   return { remote, model };
 }
 
-async function makeDevice(target: ISyncTarget, options: { downloadConcurrency: number; downloadBufferBytes: number }, bridgeMs: () => number) {
+async function makeDevice(target: ISyncTarget, options: { downloadConcurrency: number; downloadBufferBytes: number }, bridgeMs: () => number, pushConcurrency?: number) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "plainva-sync-throughput-"));
   const dbCount = counter();
   const fsCount = counter();
@@ -255,6 +258,7 @@ async function makeDevice(target: ISyncTarget, options: { downloadConcurrency: n
     onLocalFileDeleted: (p) => later(() => queue.queueDelete(p)),
   });
   const engine = new SyncEngine(queue, target, app, repo);
+  if (pushConcurrency !== undefined) engine.pushConcurrency = pushConcurrency;
   const worker = new SyncWorker(engine, target, repo, backup, queue, 60_000, options);
   (worker as unknown as { isRunning: boolean }).isRunning = true;
   const pulled: string[] = [];
@@ -336,7 +340,7 @@ export async function run(spec: RunSpec): Promise<RunResult> {
     downloadConcurrency: spec.downloadConcurrency ?? SHELLS[spec.shell].downloadConcurrency,
     downloadBufferBytes: spec.downloadBufferBytes ?? SHELLS[spec.shell].downloadBufferBytes,
   };
-  const device = await makeDevice(remote.target, downloads, () => bridgeNow);
+  const device = await makeDevice(remote.target, downloads, () => bridgeNow, spec.pushConcurrency);
   const files = vaultFiles(spec);
   const r = rng(spec.seed ^ 0x9e3779b9);
   let measuredFiles = files.size;
@@ -418,7 +422,7 @@ export function line(res: RunResult): string {
   const perFile = (res.net.requests / Math.max(1, res.files)).toFixed(2);
   const idle = Math.max(0, res.wallMs - res.net.busyMs);
   return [
-    `${s.provider}`, s.scenario, `${s.shell}${s.downloadConcurrency ? ` c${s.downloadConcurrency}` : ""}`, `${res.files}`, `${s.net.latencyMs} ms`,
+    `${s.provider}`, s.scenario, `${s.shell}${s.downloadConcurrency ? ` c${s.downloadConcurrency}` : ""}${s.pushConcurrency ? ` w${s.pushConcurrency}` : ""}`, `${res.files}`, `${s.net.latencyMs} ms`,
     s.net.bandwidthBytesPerSec ? `${((s.net.bandwidthBytesPerSec * 8) / 1e6).toFixed(0)} Mbit/s` : "-",
     `${s.bridgeMs} ms`,
     `${(res.wallMs / 1000).toFixed(1)} s`, `${res.filesPerSec.toFixed(1)}`, perFile,
@@ -543,6 +547,7 @@ async function main() {
       bridgeMs: Number(arg("bridge") ?? "0"),
       seed: Number(arg("seed") ?? "1"),
       ...(arg("concurrency") ? { downloadConcurrency: Number(arg("concurrency")) } : {}),
+      ...(arg("alongside") ? { pushConcurrency: Number(arg("alongside")) } : {}),
       ...(arg("changes") ? { changes: Number(arg("changes")) } : {}),
       ...(process.argv.includes("--flat") ? { flat: true } : {}),
     }];

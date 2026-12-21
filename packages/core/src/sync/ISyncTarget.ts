@@ -248,6 +248,13 @@ export interface ISyncTarget {
    */
   acceptsContentRef?: boolean;
   /**
+   * How many writes of distinct files the service takes at once (sync
+   * throughput, B1): the engine sends up to this many uploads together and
+   * books them in the order of its queue. Unset means one at a time. Dropbox
+   * takes one write per namespace at a time and stays unset.
+   */
+  readonly writeConcurrency?: number;
+  /**
    * Does the remote itself refuse to delete a folder while a file lies in it?
    * Only then does a folder deleted on this device outside the app go from
    * the remote too (F44). A check before the DELETE is not enough: a note
