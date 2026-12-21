@@ -235,33 +235,57 @@ merge, and that the lockfile holds micromark in one version only. Then:
 4. Move `PATCHED_VERSION` in the test, run it, and commit the patch, the
    root `package.json`, the lockfile and the test together.
 
-## ical.js: the expansion's work is counted on three methods
+## ical.js: the expansion's work is counted on five methods
 
 `expandIcsEvents` (`packages/core/src/pim/CalDavPimTarget.ts`) bounds the work
-ical.js does for one CalDAV object. For the length of that call only
-(`withMeteredIcal`) it wraps three methods on their prototypes and restores
-them in a `finally`: `RecurIterator.prototype.check_contracting_rules` (once
-per candidate any search tests, the constructor's first search included),
-`RecurIterator.prototype.expand_year_days` (once per year the YEARLY search
-in `RecurIterator.init` steps) and `Timezone.prototype._ensureCoverage` (marks
-the work done while a `VTIMEZONE` is expanded, which has a smaller cap of its
-own). One budget per object, shared by every rule and zone, and once spent it
-stays spent. None of the three is public API. Where an update removes or
-renames one, no series is expanded and a single event is mapped as before,
-said once in the diagnostics log, never thrown.
+ical.js does for one CalDAV object; `meteredTs` does the same for one time
+of a task (its `LAST-MODIFIED`). For the length of that call only
+(`withMeteredIcal`) it wraps five methods on their prototypes and restores
+them in a `finally`:
 
-ical.js must not catch the counter's throw and go on: in 2.2.1 the only
-`catch` (the `RecurIterator` constructor) passes on everything but
+- `RecurIterator.prototype.check_contracting_rules`: once per candidate any
+  search tests, the constructor's first search included.
+- `RecurIterator.prototype.expand_year_days`: once per year the YEARLY search
+  in `RecurIterator.init` steps.
+- `RecurIterator.prototype.increment_monthday`: the days a rule steps between
+  two candidates (`INTERVAL` for DAILY, seven times that for WEEKLY, the
+  carry of a finer rule), one unit per four days, counted before it steps.
+- `Time.prototype.adjust`: the days a time is moved by (a DURATION, a carry),
+  past about four years one unit per 1 000 days, counted before it steps.
+- `Timezone.prototype._ensureCoverage`: marks the work done while a
+  `VTIMEZONE` is expanded. Each expansion has a smaller cap of its own, and
+  where it works the zone out again it first counts the zone's RDATEs and the
+  changes it sorts.
+
+One budget per object, shared by every rule and zone, and once spent it stays
+spent; no row worked out after it is spent is kept. None of the five is
+public API. Where an update removes or renames one, no series is expanded and
+a single event is mapped as before, said once in the diagnostics log, never
+thrown.
+
+Not counted, because it is linear in the size of the object and was measured
+under five seconds (review of 21.12.): `ICAL.parse`, the RDATE and EXDATE
+lists of an event (`RecurExpansion._extractDates`), the overrides of a series
+(the `Event` constructor), long BY lists. Known not to be bounded by the
+count: a YEARLY search counts 30 a year, so a rule begun more than about
+1 600 years before the range may be cut where ical.js would have found its
+occurrence (review of 21.12., F1).
+
+ical.js 2.2.1 does not catch the counter's throw: its only `catch` (the
+`RecurIterator` constructor) passes on everything but
 `InvalidRecurrenceRuleError`. A zone left half expanded by the throw is never
-read again, because the parsed tree is dropped with the object.
+read again, because the parsed tree is dropped with the object. Were a later
+ical.js to catch it and go on, the rows it worked out after are not kept (a
+test holds that with a zone that swallows the throw).
 
 At every ical.js update run `packages/core/test/caldav-expansion-bound.test.ts`:
-it fails when one of the three methods is gone, when the counter counts
-nothing (a known series has a fixed count), and when a form that once froze
-is not stopped. Those forms run in child processes with their own time limit
-(`spawnSync`), because a synchronous search cannot be stopped by the suite's
-timeout. Then read whether the search loops and the `catch` above still work
-as the comment above `EXPANSION_WORK_LIMIT` describes.
+it fails when one of the five methods is gone, when the counter counts
+nothing (a known series has a fixed count), when a form that once froze is not
+stopped, and when a new call in `CalDavPimTarget.ts` works out a time outside
+the counted functions. Those forms run in child processes with their own time
+limit (`spawnSync`), because a synchronous search cannot be stopped by the
+suite's timeout. Then read whether the search loops and the `catch` above
+still work as the comment above `EXPANSION_WORK_LIMIT` describes.
 
 ## imap-proto: ignored until imap moves
 

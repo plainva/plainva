@@ -17,16 +17,31 @@ const zoneWith = (start: string, rule: string) => [
   "END:VTIMEZONE",
 ];
 
-/** `start` as "…Z" (UTC) or "TZ:…" (Europe/Berlin, or the zone given). */
-function object(start: string, rules: string[], zone = BERLIN): string {
+/** `start` as "…Z" (UTC) or "TZ:…" (Europe/Berlin, or the zone given); `extra` lines of the event, a DURATION among them replacing the half hour. */
+function object(start: string, rules: string[], zone = BERLIN, extra: string[] = []): string {
   const zoned = start.startsWith("TZ:");
   return [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//test//EN", ...(zoned ? zone : []),
-    "BEGIN:VEVENT", "UID:w", "DTSTAMP:20261201T000000Z", zoned ? `DTSTART;TZID=Europe/Berlin:${start.slice(3)}` : `DTSTART:${start}`, "DURATION:PT30M",
-    ...rules.map((r) => `RRULE:${r}`), "SUMMARY:w", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:w", "DTSTAMP:20261201T000000Z", zoned ? `DTSTART;TZID=Europe/Berlin:${start.slice(3)}` : `DTSTART:${start}`,
+    ...(extra.some((l) => l.startsWith("DURATION")) ? [] : ["DURATION:PT30M"]),
+    ...rules.map((r) => `RRULE:${r}`), ...extra, "SUMMARY:w", "END:VEVENT",
     "END:VCALENDAR", "",
   ].join("\r\n");
 }
+
+const year = (n: number) => String(n).padStart(4, "0");
+/**
+ * A zone of RDATE parts only, 1 000 of them, and an event whose 1 000 RDATEs
+ * reach a new year every six years: ical.js works the whole zone out again
+ * for each (review of 21.12., H2: 12.8 s, nothing counted).
+ */
+const rdateZone = [
+  "BEGIN:VTIMEZONE", "TZID:Europe/Berlin",
+  "BEGIN:STANDARD", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0100", "DTSTART:19700101T000000",
+  ...Array.from({ length: 1_000 }, (_, i) => `RDATE:${year(1971 + i)}0101T000000`),
+  "END:STANDARD", "END:VTIMEZONE",
+];
+const rdatesEverySixYears = Array.from({ length: 1_000 }, (_, i) => `RDATE;TZID=Europe/Berlin:${year(2032 + 6 * i)}0101T090000`);
 
 export const FORMS: Array<[string, string]> = [
   ["daily on 30 February", object("20200101T000000Z", ["FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30"])],
@@ -48,6 +63,17 @@ export const FORMS: Array<[string, string]> = [
   ["yearly every 100 000 years", object("20200101T090000Z", ["FREQ=YEARLY;INTERVAL=100000"])],
   ["yearly every 100 000 years in Berlin", object("TZ:20200101T090000", ["FREQ=YEARLY;INTERVAL=100000"])],
   ["weekly in the last week, begun on 31 December 9999", object("TZ:99991231T090000", ["FREQ=WEEKLY;BYWEEKNO=-1"])],
+  // The review of 21.12.: steps ical.js took without a candidate (H1), a
+  // zone worked out again and again (H2), a duration stepped month by month (B1).
+  ["daily every 100 000 000 days", object("20261222T090000Z", ["FREQ=DAILY;INTERVAL=100000000"])],
+  ["weekly every 2 000 000 000 weeks", object("20261222T090000Z", ["FREQ=WEEKLY;INTERVAL=2000000000"])],
+  ["hourly every 2 000 000 000 hours", object("20261222T090000Z", ["FREQ=HOURLY;INTERVAL=2000000000"])],
+  ["a single event whose time zone's rule steps 2 000 000 000 days", object("TZ:20261222T090000", [], zoneWith("19701025T030000", "FREQ=DAILY;INTERVAL=2000000000"))],
+  ["a series in a zone of 1 000 RDATEs, with RDATEs every six years", object("TZ:20261222T090000", ["FREQ=YEARLY;COUNT=2"], rdateZone, rdatesEverySixYears)],
+  ["the same with EXDATEs", object("TZ:20261222T090000", ["FREQ=YEARLY;COUNT=2"], rdateZone, rdatesEverySixYears.map((l) => l.replace("RDATE", "EXDATE")))],
+  ["a single event lasting 99 999 999 999 days", object("20261222T090000Z", [], BERLIN, ["DURATION:P99999999999D"])],
+  ["a series of events lasting 99 999 999 999 days", object("20261222T090000Z", ["FREQ=DAILY;COUNT=3"], BERLIN, ["DURATION:P99999999999D"])],
+  ["a single event lasting 1 000 000 000 days", object("20261222T090000Z", [], BERLIN, ["DURATION:P1000000000D"])],
 ];
 
 const start = Date.parse("2026-10-21T08:00:00Z");

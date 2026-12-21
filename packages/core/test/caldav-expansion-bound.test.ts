@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ICAL from "ical.js";
 import { describe, expect, it } from "vitest";
@@ -39,7 +41,7 @@ const BERLIN_ONE = (start: string, rule: string) =>
     "END:VCALENDAR", "",
   ].join("\r\n");
 /** The zone work of Berlin since 1970 for a series in 2026 (measured, then pinned). */
-const ZONE_WORK_SEEN = 250;
+const ZONE_WORK_SEEN = 251;
 
 function expand(ics: string) {
   const cuts: SeriesExpansionCut[] = [];
@@ -83,11 +85,22 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     "a single event whose time zone's rule is impossible": ["zone", 0],
     "a single event whose time zone changes every minute": ["zone", 0],
     "a series whose time zone changes every second": ["zone", 0],
-    "daily every 100 000 days in Berlin": ["", 1],
-    "weekly every 100 000 weeks in Berlin": ["zone", 1],
+    // Steps of 100 000 days and more count by the day (review of 21.12., H1):
+    // two of them spend the budget, and nothing of these lies in the range.
+    "daily every 100 000 days in Berlin": ["work", 1],
+    "weekly every 100 000 weeks in Berlin": ["work", 1],
     "yearly every 100 000 years": ["", 1],
     "yearly every 100 000 years in Berlin": ["zone", 1],
     "weekly in the last week, begun on 31 December 9999": ["zone", 0],
+    "daily every 100 000 000 days": ["work", 1],
+    "weekly every 2 000 000 000 weeks": ["work", 1],
+    "hourly every 2 000 000 000 hours": ["work", 1],
+    "a single event whose time zone's rule steps 2 000 000 000 days": ["zone", 0],
+    "a series in a zone of 1 000 RDATEs, with RDATEs every six years": ["work", 1],
+    "the same with EXDATEs": ["work", 1],
+    "a single event lasting 99 999 999 999 days": ["work", 0],
+    "a series of events lasting 99 999 999 999 days": ["work", 0],
+    "a single event lasting 1 000 000 000 days": ["work", 0],
   };
 
   it("a form that once froze the app (searches in rule, constructor and time zone) ends at its limit, and says so", () => {
@@ -147,7 +160,7 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     const berlin = expand(BERLIN_ONE("20261201T090000", "FREQ=DAILY;COUNT=30"));
     expect(berlin.rows).toHaveLength(30);
     expect(berlin.cuts).toEqual([]);
-    expect(berlin.work).toEqual({ tested: 29 + ZONE_WORK_SEEN, returned: 30, zone: ZONE_WORK_SEEN });
+    expect(berlin.work).toEqual({ tested: 29 + ZONE_WORK_SEEN, returned: 30, zone: ZONE_WORK_SEEN, zoneExpansions: 1 });
   });
 
   // Every series that main shows is shown the same where main needed less
@@ -170,24 +183,35 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     });
   }
 
-  // ical.js 2.2.1 has the three methods the counter wraps; an update
+  // ical.js 2.2.1 has the five methods the counter wraps; an update
   // without one of them is a red test here, and at run time a line in the
   // diagnostics (`no-hook`), never a throw.
+  const WRAPPED = [
+    ["RecurIterator", "check_contracting_rules"],
+    ["RecurIterator", "expand_year_days"],
+    ["RecurIterator", "increment_monthday"],
+    ["Time", "adjust"],
+    ["Timezone", "_ensureCoverage"],
+  ] as const;
+  const prototypeOf = (owner: string) => (ICAL as unknown as Record<string, { prototype: Record<string, unknown> }>)[owner]!.prototype;
   it("ical.js has the methods the counter wraps", () => {
-    const iterator = ICAL.RecurIterator.prototype as unknown as Record<string, unknown>;
-    const zone = ICAL.Timezone.prototype as unknown as Record<string, unknown>;
-    expect([typeof iterator.check_contracting_rules, typeof iterator.expand_year_days, typeof zone._ensureCoverage]).toEqual(["function", "function", "function"]);
+    expect(WRAPPED.map(([owner, method]) => typeof prototypeOf(owner)[method])).toEqual(WRAPPED.map(() => "function"));
   });
 
-  for (const [owner, method] of [["RecurIterator", "check_contracting_rules"], ["RecurIterator", "expand_year_days"], ["Timezone", "_ensureCoverage"]] as const) {
+  for (const [owner, method] of WRAPPED) {
     it(`an ical.js without ${method} expands no series, maps a single event, and says so`, () => {
       const proto = (ICAL as unknown as Record<string, { prototype: Record<string, unknown> }>)[owner]!.prototype;
       const kept = proto[method];
       try {
         delete proto[method];
-        // ical.js calls its own methods; without one it would throw, so the
-        // test keeps it on the instance's way while the counter sees none.
-        Object.defineProperty(proto, method, { value: undefined, configurable: true, writable: true });
+        // ical.js calls its own methods and cannot work without one, so the
+        // method stays where ical.js looks for it, and only the counter
+        // (`withMeteredIcal`) finds none: an update that renamed it.
+        Object.defineProperty(proto, method, {
+          configurable: true,
+          get: () => (new Error().stack?.includes("withMeteredIcal") ? undefined : kept),
+          set: () => {},
+        });
         const { rows, cuts } = expand(one("20261201T090000Z", "FREQ=DAILY;COUNT=30"));
         expect(rows).toEqual([]);
         expect(cuts).toEqual([{ limit: "no-hook", freq: "DAILY" }]);
@@ -200,11 +224,7 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     });
   }
 
-  const originals = () => {
-    const iterator = ICAL.RecurIterator.prototype as unknown as Record<string, unknown>;
-    const zone = ICAL.Timezone.prototype as unknown as Record<string, unknown>;
-    return [iterator.check_contracting_rules, iterator.expand_year_days, zone._ensureCoverage];
-  };
+  const originals = () => WRAPPED.map(([owner, method]) => prototypeOf(owner)[method]);
   it("the methods are ical.js's own again after an expansion ends, is cut, or throws", () => {
     const before = originals();
     expand(BERLIN_ONE("20261201T090000", "FREQ=DAILY;COUNT=30"));
@@ -279,6 +299,119 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     expect(lines).toEqual(["caldav: a MINUTELY series was expanded only in part (work limit)"]);
   });
 
+  // ical.js 2.2.1 catches nothing the counter throws (one `catch`, in the
+  // RecurIterator constructor, and it rethrows). Were a later one to catch it
+  // and go on, the rows it worked out after are not kept: here an ical.js
+  // whose time zone swallows the throw and answers "no offset".
+  it("where ical.js caught the counter's throw and went on, no row it worked out after is kept", () => {
+    const zone = ["BEGIN:VTIMEZONE", "TZID:Z", "BEGIN:STANDARD", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0100", "DTSTART:20210101T000000", "RRULE:FREQ=DAILY", "END:STANDARD", "END:VTIMEZONE"];
+    const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//test//EN", ...zone,
+      "BEGIN:VEVENT", "UID:w", "DTSTAMP:20261201T000000Z", "DTSTART;TZID=Z:20261201T090000", "DURATION:PT30M", "RRULE:FREQ=DAILY;COUNT=40", "SUMMARY:w", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:w", "DTSTAMP:20261201T000000Z", "RECURRENCE-ID;TZID=Z:20261220T090000", "DTSTART;TZID=Z:20900101T090000", "DURATION:PT30M", "SUMMARY:moved", "END:VEVENT",
+      "END:VCALENDAR", ""].join("\r\n");
+    const proto = ICAL.Timezone.prototype as unknown as { utcOffset: (this: unknown, ...a: unknown[]) => number };
+    const kept = proto.utcOffset;
+    let swallowed = 0;
+    let result: ReturnType<typeof expand>;
+    try {
+      proto.utcOffset = function (this: unknown, ...a: unknown[]) {
+        try {
+          return kept.apply(this, a);
+        } catch {
+          swallowed++;
+          return 0;
+        }
+      };
+      result = expand(ics);
+    } finally {
+      proto.utcOffset = kept;
+    }
+    expect(swallowed).toBeGreaterThan(0);
+    expect(result.cuts).toEqual([{ limit: "zone", freq: "DAILY" }]);
+    // Nine o'clock at +01:00 is 8:00 UTC; "no offset" would say 9:00.
+    expect(result.rows.length).toBeGreaterThan(0);
+    for (const r of result.rows) expect(new Date(r.start.ts).getUTCHours()).toBe(8);
+    expect(result.rows.some((r) => r.uid.endsWith("2026-12-20T09:00:00"))).toBe(false);
+  });
+
+  // An Outlook zone begins in 1601, and ical.js works it out again from there
+  // for every year past what it covers (review of 21.12., F2): each expansion
+  // has its own cap, so two occurrences moved years ahead cut nothing.
+  it("a weekly Outlook series with two occurrences moved to 2035 and 2045 shows what main showed", () => {
+    const tz = "W. Europe Standard Time";
+    const outlook = ["BEGIN:VTIMEZONE", `TZID:${tz}`,
+      "BEGIN:STANDARD", "TZOFFSETFROM:+0200", "TZOFFSETTO:+0100", "DTSTART:16010101T030000", "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10", "END:STANDARD",
+      "BEGIN:DAYLIGHT", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0200", "DTSTART:16010101T020000", "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3", "END:DAYLIGHT",
+      "END:VTIMEZONE"];
+    const ev = (lines: string[]) => ["BEGIN:VEVENT", "UID:w", "DTSTAMP:20261201T000000Z", "SUMMARY:w", "DURATION:PT1H", ...lines, "END:VEVENT"];
+    const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//test//EN", ...outlook,
+      ...ev([`DTSTART;TZID=${tz}:20261201T090000`, "RRULE:FREQ=WEEKLY"]),
+      ...ev([`RECURRENCE-ID;TZID=${tz}:20261222T090000`, `DTSTART;TZID=${tz}:20350101T090000`]),
+      ...ev([`RECURRENCE-ID;TZID=${tz}:20261229T090000`, `DTSTART;TZID=${tz}:20450101T090000`]),
+      "END:VCALENDAR", ""].join("\r\n");
+    const { rows, cuts, work } = expand(ics);
+    expect(cuts).toEqual([]);
+    expect(rows.length).toBeGreaterThan(50);
+    expect(rows.map((r) => [r.uid.slice(r.uid.indexOf("#") + 1), r.start.ts])).toEqual(asMainShowed(ics));
+    expect(work.zoneExpansions).toBeGreaterThanOrEqual(3);
+    expect(work.zone).toBeLessThan(ZONE_WORK_LIMIT / 2);
+  });
+
+  // Every time ical.js works out from a server's object runs counted
+  // (review of 21.12., H3): a call that can expand a time zone or step a
+  // rule sits in a function that runs inside `withMeteredIcal`, or is named
+  // here with the reason it cannot. And ical.js is read in this one file.
+  it("every time of ical.js the CalDAV target works out is counted, or named with its reason", () => {
+    const root = fileURLToPath(new URL("../../../", import.meta.url));
+    const sources: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        if (name === "node_modules" || name.startsWith(".")) continue;
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) walk(path);
+        else if (/\.(ts|tsx|mts)$/.test(name) && !/\.test\./.test(name)) sources.push(path);
+      }
+    };
+    for (const top of ["packages", "apps"]) for (const pkg of readdirSync(join(root, top))) {
+      const src = join(root, top, pkg, "src");
+      if (statSync(join(root, top, pkg)).isDirectory() && readdirSync(join(root, top, pkg)).includes("src")) walk(src);
+    }
+    const readers = sources.filter((path) => /from "ical\.js"/.test(readFileSync(path, "utf8"))).map((path) => path.slice(root.length));
+    expect(readers).toEqual(["packages/core/src/pim/CalDavPimTarget.ts"]);
+
+    const COUNTED = new Set(["expandInto", "mapVevent", "meteredTs"]);
+    const NAMED: Record<string, string> = {
+      isStill: "the key is Plainva's own occurrence key, a floating time: no zone is worked out",
+    };
+    const CALLS = /\.toJSDate\(|\.toUnixTime\(|\.utcOffset\(|\.convertToZone\(|\.subtractDate(Tz)?\(|new ICAL\.RecurExpansion|\.iterator\(|getOccurrenceDetails\(|\.duration\b|\.endDate\b|\.addDuration\(|\.adjust\(|\.compare(DateOnlyTz)?\(|new ICAL\.Event\(|\.isRecurring\(/;
+    const text = readFileSync(join(root, "packages/core/src/pim/CalDavPimTarget.ts"), "utf8").split("\n");
+    const found: Record<string, number> = {};
+    const callers: Record<string, string[]> = { mapVevent: [], expandInto: [] };
+    let fn = "";
+    for (const line of text) {
+      const head = line.match(/^(?:export )?(?:async )?function\*? (\w+)/) ?? line.match(/^ {2}(?:(?:private|public|protected|static|async) )*(?!if\b|for\b|while\b|switch\b|catch\b)(\w+)\s*(?:<[^>]*>)?\(.*[{(]\s*$/);
+      if (head) fn = head[1]!;
+      const code = line.trim();
+      if (code.startsWith("//") || code.startsWith("*") || code.startsWith("/*")) continue;
+      if (CALLS.test(line)) found[fn] = (found[fn] ?? 0) + 1;
+      for (const callee of Object.keys(callers)) if (new RegExp(`\\b${callee}\\(`).test(line) && !line.includes(`function ${callee}`)) callers[callee]!.push(fn);
+    }
+    for (const where of Object.keys(found)) expect({ where, counted: COUNTED.has(where) || where in NAMED }).toEqual({ where, counted: true });
+    expect(Object.keys(found)).toEqual(expect.arrayContaining([...COUNTED]));
+    // The counted functions run only where the counter sits: `mapVevent`
+    // from `expandInto`, `expandInto` from `expandIcsEvents` (inside
+    // `withMeteredIcal`, or, where ical.js offers no way to count, for a
+    // single event alone; `Dependency_Updates.md`).
+    expect(new Set(callers.mapVevent)).toEqual(new Set(["expandInto"]));
+    expect(new Set(callers.expandInto)).toEqual(new Set(["expandIcsEvents"]));
+  });
+
+  it("a task whose LAST-MODIFIED carries a zone that never ends is read without its time, and the list comes", () => {
+    for (const form of ["minute", "rule"]) {
+      expect(child("caldav-task-zone.ts", form)).toEqual([["stuck", null], ["zoned", Date.parse("2026-11-30T23:00:00Z")], ["fine", Date.parse("2026-12-01T00:00:00Z")]]);
+    }
+  });
+
   const child = (fixture: string, arg: string) => {
     const run = spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(new URL(`./fixtures/${fixture}`, import.meta.url)), arg], { encoding: "utf8", timeout: 30_000 });
     expect(run.error).toBeUndefined();
@@ -291,7 +424,7 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
   for (const [form, line] of [
     ["rule", "caldav: a DAILY series was expanded only in part (work limit)"],
     ["zone", "caldav: an event was skipped (time zone limit)"],
-    ["interval", "caldav: a WEEKLY series was expanded only in part (time zone limit)"],
+    ["interval", "caldav: a WEEKLY series was expanded only in part (work limit)"],
   ] as const) {
     it(`a cycle over a calendar with such an object (${form}) ends, loads the rest and stores its cursor`, () => {
       const out = child("caldav-cycle-on-stuck.ts", form);
