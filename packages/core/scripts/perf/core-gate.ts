@@ -115,6 +115,16 @@ interface BaselineFile {
   environments: Record<string, EnvironmentBaseline>;
 }
 
+/**
+ * The first line of the verdict. It names the runner's CPU model: the label is
+ * the environment (`environmentName`), but how much a run's ratios spread
+ * depends on the model it was handed, and a red run is read with it. Output
+ * only: nothing of the verdict depends on it.
+ */
+export function verdictHeader(env: string, result: CoreResult, baseline: Pick<EnvironmentBaseline, "calibrationMs">): string {
+  return `Performance budget (core), ${COUNT} notes, environment "${env}", runner CPU ${result.meta.cpu}, calibration ${result.calibrationMs} ms (baseline ${baseline.calibrationMs} ms):`;
+}
+
 export function environmentName(): string {
   // A hosted runner label is not one machine: GitHub hands out several CPU
   // models under it. With a single calibration per run, search and listTasks
@@ -251,7 +261,10 @@ async function main() {
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
-  if (jsonAt) await fs.writeFile(jsonAt, JSON.stringify({ environment: env, result, asBaseline: toBaseline(result) }, null, 2) + "\n");
+  // `runnerClass` is the CPU model the runner handed out under the label: the
+  // spread of a run's ratios differs between the models (Performance_Notes.md,
+  // "Performance gates"), and this is where a reader of the artifact finds it.
+  if (jsonAt) await fs.writeFile(jsonAt, JSON.stringify({ environment: env, runnerClass: result.meta.cpu, result, asBaseline: toBaseline(result) }, null, 2) + "\n");
 
   const found = lookupBaseline(file.environments, env);
   if (update) {
@@ -271,7 +284,7 @@ async function main() {
     process.exit(1);
   }
   const verdicts = judge(baseline, result, file.tolerance ?? TOLERANCE);
-  console.log(`\nPerformance budget (core), ${COUNT} notes, environment "${env}", calibration ${result.calibrationMs} ms (baseline ${baseline.calibrationMs} ms):`);
+  console.log(`\n${verdictHeader(env, result, baseline)}`);
   for (const v of verdicts) {
     const shown = v.metric === "dbBytes" ? `${(v.now / 1e6).toFixed(1)} MB (baseline ${(v.baseline / 1e6).toFixed(1)} MB)` : `${result.metrics[v.metric as keyof CoreMetrics]} ms (baseline ratio ${v.baseline}, now ${v.now.toFixed(5)})`;
     console.log(`  ${v.over ? "OVER " : "ok   "} ${v.metric.padEnd(12)} ${shown}  x${v.ratio.toFixed(2)}`);

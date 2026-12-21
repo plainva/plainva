@@ -117,6 +117,11 @@ The pass without changes is almost all file system (two SQL statements, ten thou
 `stat`s), which the loop does not see: on this machine it moved between 0.5 and 6.7 s for the same
 code while other work read the disk. It is divided by a plain walk of the vault folder
 (`fsWalkMs`: every folder listed, every entry stat'ed) measured right before each pass instead.
+Each round of the `perf-core` artifact keeps its three walks and three passes as well
+(`fsWalkSamplesMs`, `warmIndexSamplesMs`, in the order they ran), and the artifact names the CPU
+model the runner handed out under its label (`runnerClass`, also in the verdict's first line): on
+one model the walk, the divisor, spread far more within a run than on the others. Both are for
+reading; the verdict judges the medians, as before.
 
 Small times move by more than their tolerance for nothing, so a metric fails only when it is also
 worse by its floor in absolute terms (2 s cold index, 50 ms warm pass, 0.5 ms / 3 ms save p50 /
