@@ -1,7 +1,7 @@
-import type { PimCacheRepository, PimAccountRow, PimSignInPlan } from "./PimCacheRepository.js";
+import { keptSignInRefused, type PimCacheRepository, type PimAccountRow, type PimSignInPlan } from "./PimCacheRepository.js";
 import { classifySyncError, isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
 import { withoutParseExcerpt } from "../parseErrorText.js";
-import { SIGN_IN_UNREADABLE, SignInLookupStreak, judgeSignIn, type SignInJudgement } from "../sync/signInVerdict.js";
+import { SIGN_IN_UNREADABLE, SignInLookupStreak, judgeSignIn, signInVerdict, type SignInJudgement, type SignInVerdict } from "../sync/signInVerdict.js";
 import type { IPimTarget, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList } from "./types.js";
 import { eventCalendarsOf } from "./types.js";
 import { CONFIRMED_ACCESS_KEY, confirmedAccessOf, sameConfirmedAccess, withOwnConfirmedAccess } from "./confirmedAccess.js";
@@ -479,8 +479,8 @@ export class PimWorker {
       // hand: before it has decided whom to skip, or when it skipped nobody.
       if (this.running) {
         const early = !opts.afterWrite && this.clock() - this.cycleStartedAt <= TRIGGER_COALESCE_MS;
-        if (early && this.parkedSkipped !== true) {
-          if (this.parkedSkipped === null) this.askWaiting = true;
+        if (early && this.ridesAlong()) {
+          if (!this.flagsTaken) this.askWaiting = true;
           this.coalesced++;
           return;
         }
@@ -499,8 +499,8 @@ export class PimWorker {
       // the request simply rides along (`retryParked` is read at that point);
       // afterwards only a cycle that skipped nobody may swallow it.
       const early = !opts.afterWrite && this.clock() - this.cycleStartedAt <= TRIGGER_COALESCE_MS;
-      if (early && this.parkedSkipped !== true) {
-        if (this.parkedSkipped === null) this.retryParked = true;
+      if (early && this.ridesAlong()) {
+        if (!this.flagsTaken) this.retryParked = true;
         this.coalesced++;
         return;
       }
@@ -536,12 +536,27 @@ export class PimWorker {
   /** Whether the running cycle skipped a parked account: null = not decided yet. */
   private parkedSkipped: boolean | null = null;
 
+  /**
+   * Whether the running cycle has read the trigger flags (`retryParked`,
+   * `askWaiting`). Between that read and the decision whom to skip lie
+   * awaits: a trigger there can neither set a flag this cycle still reads nor
+   * know that nobody will be skipped, so it is queued (review B-2; before, it
+   * set a flag only the next cycle read, and a hand waited for the timer).
+   */
+  private flagsTaken = false;
+
+  /** A trigger now is answered by the running cycle: its flags are still unread, or it skipped nobody. */
+  private ridesAlong(): boolean {
+    return !this.flagsTaken || this.parkedSkipped === false;
+  }
+
   private async runCycle(cause: PimCycleCause): Promise<void> {
     if (this.running || this.stopped) return;
     this.running = true;
     this.cycleStartedAt = this.clock();
     this.coalesced = 0;
     this.parkedSkipped = null;
+    this.flagsTaken = false;
     const gen = ++this.generation;
     const { cache, buildTarget } = this.opts;
     let hadError: boolean;
@@ -596,6 +611,7 @@ export class PimWorker {
       this.retryParked = false;
       const askWaiting = retryParked || this.askWaiting;
       this.askWaiting = false;
+      this.flagsTaken = true;
       const parkedAt = this.clock();
       // Accounts whose last attempt was a refused sign-in: asked, they get one
       // request, not a second after a moment (`signInRefusedBefore`).
@@ -604,9 +620,10 @@ export class PimWorker {
         enabled.map(async (a) => {
           const st = await cache.getScopeState(a.id, "account").catch(() => null);
           const revision = revisions.get(a.id);
-          if (st?.lastErrorKind !== "fatal" || !isSignInFailure(st.lastError ?? "")) return null;
+          // The verdict the run kept decides (review B-1), the text only for a row of an older build.
+          if (!keptSignInRefused(st)) return null;
           // A fresh sign-in is asked at once, plan or not.
-          if (revision && revision !== st.authRevision) {
+          if (revision && revision !== st?.authRevision) {
             this.retries.delete(a.id);
             return null;
           }
@@ -729,7 +746,7 @@ export class PimWorker {
               // parked nor paused, asked every cycle for good.
               const kind: SyncErrorKind = cacheWrite ? "transient" : signIn ? "fatal" : classifySyncError(e);
               await cache
-                .recordScopeFailure(account.id, "account", { lastError: msg, lastErrorKind: kind, authRevision: revisions.get(account.id) ?? null })
+                .recordScopeFailure(account.id, "account", { lastError: msg, lastErrorKind: kind, lastErrorVerdict: judged?.verdict ?? "unknown", authRevision: revisions.get(account.id) ?? null })
                 .catch(() => {});
               // A refused sign-in follows its stored plan (`parked` above,
               // review H1); every other failure pauses in memory. An
@@ -850,6 +867,10 @@ export class PimWorker {
       /** The verdict for `error`, and whether it was the sign-in that failed. */
       kind?: SyncErrorKind;
       signIn?: boolean;
+      /** The sign-in verdict, kept with the failure (review B-1). */
+      verdict?: SignInVerdict;
+      /** The failed pull itself: a refused sign-in is the account's failure, judged on it. */
+      cause?: unknown;
     };
     const calKey = (calId: string) => `${account.id}\n${calId}`;
     // A calendar whose pull keeps failing waits out its own pause (E7): it
@@ -912,7 +933,7 @@ export class PimWorker {
             // The cursor goes with it: a rejected or expired token must not park
             // the calendar on a feed it can no longer follow, so the next cycle
             // is a full refresh and heals itself.
-            return { calId: cal.id, full, cursor: null, error: messageOf(e), kind: classifySyncError(e), signIn: isSignInFailure(e) };
+            return { calId: cal.id, full, cursor: null, error: messageOf(e), kind: classifySyncError(e), signIn: isSignInFailure(e), verdict: signInVerdict(e), cause: e };
           }
         })
       );
@@ -920,20 +941,22 @@ export class PimWorker {
     }
     // The failures first: they are bookkeeping only, and recording them must
     // not depend on a write further down getting through.
-    let signInError: string | undefined;
+    // The refused pull itself, not its kept (cut) text: the account is judged
+    // on what the provider said, status included (review B-1).
+    let signInError: unknown;
     for (const r of pulled) {
       if (gen !== this.generation) return stoppedHere();
       if (!r.error) continue;
       keep(`events:${r.calId}`);
       calendarErrors.push(r.error);
-      if (r.signIn) signInError = signInError ?? r.error;
+      if (r.signIn) signInError = signInError ?? r.cause;
       else this.noteFailure(calKey(r.calId), r.error);
       await cache
         // `cursor` is what the pull decided, never coalesced here: a failed
         // step returns null, and null means "drop it" while `undefined`
         // would mean "keep it". Coalescing would hide that distinction.
         // Through `recordScopeFailure`, so the row keeps saying since when.
-        .recordScopeFailure(account.id, `events:${r.calId}`, { cursor: r.cursor, lastError: r.error, lastErrorKind: r.kind ?? null })
+        .recordScopeFailure(account.id, `events:${r.calId}`, { cursor: r.cursor, lastError: r.error, lastErrorKind: r.kind ?? null, lastErrorVerdict: r.verdict ?? null })
         .catch(() => {});
     }
     for (const r of pulled) {
@@ -972,7 +995,7 @@ export class PimWorker {
     // A sign-in that died on a pull is the ACCOUNT's failure: every other
     // calendar and list would answer the same way next time. What did get
     // through is already stored; the caller parks the account.
-    if (signInError) throw new Error(signInError);
+    if (signInError !== undefined) throw signInError;
     await this.store(() =>
       cache.setScopeState(account.id, "account", {
         // No verdict on purpose: the account itself got through. A calendar
@@ -1009,10 +1032,10 @@ export class PimWorker {
     askEveryone: boolean,
     parts: Map<string, string>,
     keep: (key: string) => void
-  ): Promise<{ errors: string[]; signInError?: string } | null> {
+  ): Promise<{ errors: string[]; signInError?: unknown } | null> {
     const { cache } = this.opts;
     const errors: string[] = [];
-    let signInError: string | undefined;
+    let signInError: unknown;
     // Task lists: a failure here used to be swallowed (`.catch(() => null)`),
     // which silently meant "this account has no task lists" — for good, and
     // without a word to the user (issue #34). Now the previously known lists
@@ -1036,14 +1059,14 @@ export class PimWorker {
         if (e instanceof PimCacheWriteError) throw e;
         const msg = messageOf(e);
         errors.push(msg);
-        if (isSignInFailure(e)) signInError = msg;
+        if (isSignInFailure(e)) signInError = e;
         else this.noteFailure(listingKey, msg);
-        await cache.recordScopeFailure(account.id, "tasklists", { lastError: msg, lastErrorKind: classifySyncError(e) }).catch(() => {});
+        await cache.recordScopeFailure(account.id, "tasklists", { lastError: msg, lastErrorKind: classifySyncError(e), lastErrorVerdict: signInVerdict(e) }).catch(() => {});
       }
     }
     if (gen !== this.generation) return null;
     // A sign-in that the listing already refused refuses every list too.
-    if (signInError) return { errors, signInError };
+    if (signInError !== undefined) return { errors, signInError };
     if (lists) {
       const fresh = lists;
       await this.store(() => cache.replaceTaskLists(account.id, fresh));
@@ -1069,9 +1092,9 @@ export class PimWorker {
         if (gen !== this.generation) return null;
         const msg = messageOf(e);
         errors.push(msg);
-        if (isSignInFailure(e)) signInError = signInError ?? msg;
+        if (isSignInFailure(e)) signInError = signInError ?? e;
         else this.noteFailure(listKey(list.id), msg);
-        await cache.recordScopeFailure(account.id, `tasks:${list.id}`, { lastError: msg, lastErrorKind: classifySyncError(e) }).catch(() => {});
+        await cache.recordScopeFailure(account.id, `tasks:${list.id}`, { lastError: msg, lastErrorKind: classifySyncError(e), lastErrorVerdict: signInVerdict(e) }).catch(() => {});
         keep(`tasks:${list.id}`);
         continue;
       }
@@ -1083,6 +1106,6 @@ export class PimWorker {
       this.retries.delete(listKey(list.id));
       parts.set(`tasks:${list.id}`, fingerprint(pulled));
     }
-    return { errors, ...(signInError ? { signInError } : {}) };
+    return { errors, ...(signInError !== undefined ? { signInError } : {}) };
   }
 }

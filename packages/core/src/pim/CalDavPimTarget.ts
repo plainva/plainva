@@ -1,3 +1,4 @@
+import { withoutParseExcerpt } from "../parseErrorText.js";
 import { parseDavListing } from "../sync/xmlListing.js";
 import { pimRequestError, PimRequestError } from "./requestError.js";
 import { splitAtWordTags, tagAttributeWords, wordTagContent } from "./davTagScan.js";
@@ -408,7 +409,9 @@ export class CalDavPimTarget implements IPimTarget {
     } catch (e) {
       // A refused sign-in is the answer: asking the configured URL directly
       // would send the same password once more (review H1).
-      if (/\b401\b/.test(e instanceof Error ? e.message : String(e))) throw e;
+      // Read on the cut text, as the sign-in verdict reads it: a 401 inside a
+      // parse excerpt is no answer of the server.
+      if (/\b401\b/.test(withoutParseExcerpt(e instanceof Error ? e.message : String(e)))) throw e;
       /* fall through to using the configured URL directly */
     }
     return this.base.toString();
