@@ -56,8 +56,11 @@ const SECTIONS = 120;
 /** P5's note: long enough that its job renders for a while after it starts. */
 const HUGE_SECTIONS = 1000;
 
-function longNote(sections = SECTIONS): string {
-  const lines = [`# Print smoke`, "", START, ""];
+/** P5's note says this at its top; only that note does. */
+const HUGE_TITLE = "Huge print smoke 5d1a";
+
+function longNote(sections = SECTIONS, title = "Print smoke"): string {
+  const lines = [`# ${title}`, "", START, ""];
   for (let i = 1; i <= sections; i += 1) {
     lines.push(`## Section ${i}`, "", `Paragraph ${i} of a long note. It is long enough to need many pages when it is printed, and every section says so again.`, "");
   }
@@ -144,7 +147,7 @@ describe("print / save as PDF", () => {
     if (!vault) throw new Error("PLAINVA_SMOKE_VAULT is not set (wdio.conf onPrepare)");
     out = mkdtempSync(join(tmpdir(), "plainva-print-"));
     writeFileSync(join(vault, "print-long.md"), longNote(), "utf8");
-    writeFileSync(join(vault, "print-huge.md"), longNote(HUGE_SECTIONS), "utf8");
+    writeFileSync(join(vault, "print-huge.md"), longNote(HUGE_SECTIONS, HUGE_TITLE), "utf8");
     writeFileSync(join(vault, `${DECOY}.md`), "A note only the file tree names.\n", "utf8");
   });
 
@@ -362,8 +365,10 @@ describe("print / save as PDF", () => {
     this.timeout(300_000);
     await $('[data-tree-path="print-huge.md"]').click();
     await browser.waitUntil(
-      async () => browser.execute((last: string) => document.body.innerText.includes(last), `Paragraph ${HUGE_SECTIONS} of a long note`),
-      { timeout: 60_000, interval: 500, timeoutMsg: "the huge note did not open whole" },
+      // The editor draws only the lines in view: its top says which note is open;
+      // that it prints whole, the PDF shows (its last paragraph, below).
+      async () => browser.execute((title: string) => document.body.innerText.includes(title), HUGE_TITLE),
+      { timeout: 60_000, interval: 500, timeoutMsg: "the huge note did not open" },
     );
     const before = (await nativeLog()).length;
     const pdf = await printTo("P5", 0, {
@@ -419,6 +424,8 @@ describe("print / save as PDF", () => {
     expect(log.filter((l) => l.startsWith("mac: operation to"))).toHaveLength(1);
     expect(log.filter((l) => l.startsWith("mac: answered"))).toHaveLength(1);
     expectTheNote("P5", pdf);
+    expect(pdf.text).toContain(HUGE_TITLE);
+    expect(pdf.text).toContain(`Paragraph ${HUGE_SECTIONS} of a long note`);
     expect((await trace()).hosts).toBe(0);
   });
 });
