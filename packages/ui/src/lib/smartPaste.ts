@@ -1,3 +1,6 @@
+import type { EditorView } from "@codemirror/view";
+import { loadPart } from "./partLoad";
+
 /**
  * What a paste into the editor MEANS (S17).
  *
@@ -43,4 +46,71 @@ export function planPaste(
     return { kind: "link", insert: `[${selection.text}](${url})` };
   }
   return { kind: "default" };
+}
+
+/** What a paste event's data has to answer: the part of `DataTransfer` read here. */
+export interface PasteData {
+  readonly files?: ArrayLike<File> | null;
+  getData(format: string): string;
+}
+
+/**
+ * The HTML of a paste that carries HTML and no text (issue #214): no file, an
+ * empty `text/plain` and an empty `text/uri-list`, and a `text/html` that is not
+ * empty. `null` for every other paste, which goes on exactly as before.
+ *
+ * CodeMirror pastes `text/plain`, else `text/uri-list`, and takes the event in
+ * any case: a paste with HTML alone inserted nothing, and said nothing.
+ */
+export function htmlOnlyPaste(data: PasteData): string | null {
+  if ((data.files?.length ?? 0) > 0) return null;
+  if (data.getData("text/plain") !== "" || data.getData("text/uri-list") !== "") return null;
+  const html = data.getData("text/html");
+  return html.trim() === "" ? null : html;
+}
+
+type HtmlTextPart = { pastedHtmlText: (html: string) => string };
+let htmlTextPart: Promise<HtmlTextPart> | null = null;
+function loadHtmlText(): Promise<HtmlTextPart> {
+  htmlTextPart ??= loadPart(() => import("./pastedHtmlText")).catch((error: unknown) => {
+    // The next such paste loads anew.
+    htmlTextPart = null;
+    throw error;
+  });
+  return htmlTextPart;
+}
+
+/**
+ * Pastes the text of an HTML-only paste (`htmlOnlyPaste`) as if `text/plain`
+ * had carried it: the same plan (`planPaste`, a bare URL over a selection is a
+ * link around it), otherwise CodeMirror's paste of a text — one step in the
+ * history, `input.paste`. Returns whether it took the event; `false` leaves the
+ * paste to CodeMirror, as before.
+ *
+ * Limits, by name: HTML without any text (an image alone) inserts nothing, as
+ * before, and says nothing; the parser loads on the first such paste, and if
+ * that load fails nothing is inserted (the next paste tries again). The text is
+ * inserted once the parser has answered, at the selection of that moment.
+ */
+export function pasteWithoutText(event: ClipboardEvent, view: EditorView, load: () => Promise<HtmlTextPart> = loadHtmlText): boolean {
+  const data = event.clipboardData;
+  if (!data || view.state.readOnly) return false;
+  const html = htmlOnlyPaste(data);
+  if (html === null) return false;
+  event.preventDefault();
+  void load().then(
+    ({ pastedHtmlText }) => {
+      const text = pastedHtmlText(html);
+      if (text === "" || !view.dom.isConnected || view.state.readOnly) return;
+      const sel = view.state.selection.main;
+      const plan = planPaste([], text, { empty: sel.empty, text: view.state.sliceDoc(sel.from, sel.to) });
+      if (plan.kind === "link") {
+        view.dispatch({ changes: { from: sel.from, to: sel.to, insert: plan.insert }, selection: { anchor: sel.from + plan.insert.length }, userEvent: "input" });
+        return;
+      }
+      view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+    },
+    () => undefined,
+  );
+  return true;
 }

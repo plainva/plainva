@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { CustomDatePicker } from "./DatePicker";
 import { TableSizePicker } from "./TableSizePicker";
 import { TableContextMenu, type TableMenuAction, type TableAlignValue } from "./TableContextMenu";
-import { Button, buildMarkdownTable, deleteColumn, deleteRow, ICON, insertColumn, insertRow, planPaste, planTableInsertion, tableInRange, setColumnAlign,
+import { Button, buildMarkdownTable, deleteColumn, deleteRow, ICON, insertColumn, insertRow, pasteWithoutText, planPaste, planTableInsertion, tableInRange, setColumnAlign,
   CommentOperationStatus, CommentDecisionReview, usePendingCommentOperations, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, type CommentEditorSnapshot,
   commentTaskReply, commentTaskTitle, commentTaskTrailer, createTaskInDatabase, errorText, importAttachment, useStableHandler,
   adoptExternalMove, healMissingNote, movedChoiceBodyKey, movedFolderLabel, planMissingNote, type KnownFileIdentity, type MissingFileSearch,
@@ -1827,7 +1827,8 @@ export const Editor: React.FC<{
       view.dispatch({ changes: { from: sel.from, to: sel.to, insert: plan.insert }, selection: { anchor: sel.from + plan.insert.length }, userEvent: "input" });
       return true;
     }
-    return false;
+    // HTML and no text (issue #214): its text, the way a text paste goes.
+    return pasteWithoutText(event, view);
   };
 
   // OS file drop into the editor (P3.2): the sibling of smart paste — every
