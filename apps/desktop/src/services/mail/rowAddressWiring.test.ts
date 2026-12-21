@@ -51,6 +51,8 @@ function allowed(arg: string): boolean {
   if (/^\(?\s*\w+\s*\)?\s*=>/.test(arg) || /^(change|keep|apply)$/.test(arg)) return true;
   // A list built by this same rule a line above (`listed`, `mergeInboxes(pages…)` of addressed pages).
   if (/^listed$/.test(arg) || /^mergeInboxes\(pages/.test(arg) || /^\[\.\.\.rows, \.\.\.listed\./.test(arg)) return true;
+  // "Load more" adds the addressed rows of its page that the list does not show yet (`unseenRows`, way C).
+  if (/^\[\.\.\.rows, \.\.\.unseenRows\(rows, listed\)\]$/.test(arg)) return true;
   return false;
 }
 

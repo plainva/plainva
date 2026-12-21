@@ -173,6 +173,60 @@ describe("the desktop's word that the mail may be stale (review of mail-abruf, F
     await settle();
     expect(asked).toBe(1);
   });
+
+  it("does not take an answer \"visible\" that comes after the window went to the tray as its return (review N15)", async () => {
+    const { doc } = fakeDocument("visible");
+    let give: (visible: boolean) => void = () => undefined;
+    let focusHandler: (focused: boolean) => void = () => undefined;
+    let trayHandler: () => void = () => undefined;
+    let visibleNow = true;
+    let handOut = true;
+    const sight: AppWindowSight = {
+      isMinimized: async () => false,
+      // Answered by hand while `handOut`, at once afterwards.
+      isVisible: () => (handOut ? new Promise<boolean>((resolve) => (give = resolve)) : Promise.resolve(visibleNow)),
+      onResized: () => Promise.resolve(() => undefined),
+      onFocusChanged: (f) => ((focusHandler = f), Promise.resolve(() => undefined)),
+      onHiddenToTray: (f) => ((trayHandler = f), Promise.resolve(() => undefined)),
+    };
+    let calls = 0;
+    onWindowBackFromHidden(() => calls++, doc, sight);
+    await settle();
+
+    focusHandler(true); // a question, asked while the window is still in front
+    await settle();
+    visibleNow = false;
+    trayHandler(); // the window goes to the tray before the answer comes
+    give(true); // the answer to the question asked before: "visible"
+    await settle();
+    expect(calls).toBe(0);
+
+    handOut = false;
+    visibleNow = true;
+    focusHandler(true); // the window back from the tray
+    await settle();
+    expect(calls).toBe(1);
+  });
+
+  it("asks where the window stands after the LAST resize of a stream, so one that ends minimised is seen (review N15)", async () => {
+    const { doc } = fakeDocument("visible");
+    const win = fakeWindow();
+    let calls = 0;
+    onWindowBackFromHidden(() => calls++, doc, win.sight);
+    await settle();
+
+    // Dragging an edge, and the stream ends with the window minimised, without a focus in between.
+    for (let i = 0; i < 20; i++) {
+      win.resize();
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    win.minimise();
+    await settle();
+    expect(calls).toBe(0);
+    win.restore();
+    await settle();
+    expect(calls).toBe(1);
+  });
 });
 
 /** Lets the window's promised answers come in, after the resize has rested. */

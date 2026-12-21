@@ -23,7 +23,7 @@ import {
   snoozeUntil,
   undoSnoozes,
   type SnoozeEntry,
-  type SnoozePreset, mailErrorText, listedHere, newestPageOver } from "@plainva/ui/mail";
+  type SnoozePreset, mailErrorText, listedHere, rereadRows, unseenRows, takeListAnchor, restoreListAnchor, type ListAnchor } from "@plainva/ui/mail";
 import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
 import { flatMailRows, mailListKeyAction, stepMailRow, stepMailRowInto, threadNavId, threadedMailRows, type MailNavStep } from "@plainva/ui/mail";
 import { getSettingsStore } from "../../services/settingsStore";
@@ -212,6 +212,8 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
   const [envelopes, setEnvelopes] = useState<MailEnvelope[]>([]);
   const envelopesRef = useRef<MailEnvelope[]>([]);
   useEffect(() => { envelopesRef.current = envelopes; }, [envelopes]);
+  /** The row the list stood at before it was read again (N4): put back once the new rows are drawn. */
+  const listAnchor = useRef<ListAnchor | null>(null);
   const [total, setTotal] = useState(0);
   const [unseen, setUnseen] = useState(0);
   const [loadingList, setLoadingList] = useState(false);
@@ -330,6 +332,12 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
   const [navId, setNavId] = useState<string | null>(null);
   const navFocusRef = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
+  // A list read again stands at the row it stood at (N4): before paint, so it never shows the jump.
+  useLayoutEffect(() => {
+    if (!listAnchor.current) return;
+    restoreListAnchor(listRef.current, "data-nav-id", listAnchor.current);
+    listAnchor.current = null;
+  }, [envelopes]);
   const readerRef = useRef<HTMLDivElement>(null);
   /**
    * The Sent folder, read along in conversation mode. Your own replies live
@@ -809,10 +817,12 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       // a row is where it lies, never the folder that happens to be shown.
       const place = { accountId: account.id, mailbox };
       // The folder read again while its list is on screen ("Refresh now", the
-      // window back in front): the list stays as it is until the newest page
-      // comes, and what "Load more" added below it stays (`newestPageOver`).
-      // Changing the folder empties the list first (the layout effect below).
+      // window back in front): the list stays as it is until the new one
+      // comes, which is as long as the list shown (`rereadRows`), and the
+      // place in it stays at its row (`takeListAnchor`). Changing the folder
+      // empties the list first (the layout effect below).
       const rereading = offset === 0 && listedHere(envelopesRef.current, place);
+      const rows = rereading ? rereadRows(envelopesRef.current.length, PAGE_SIZE) : PAGE_SIZE;
       setLoadingList(true);
       setListError(null);
       // Cache FIRST, network second (report 2026-07-29 F4a). The last page of a
@@ -843,12 +853,13 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       try {
         const last = offset > 0 ? envelopesRef.current[envelopesRef.current.length - 1]?.id : undefined;
         const beforeId = last === undefined ? undefined : uidOf(last);
-        const page = await listEnvelopes(vaultPath, account, mailbox, offset, PAGE_SIZE, beforeId);
+        const page = await listEnvelopes(vaultPath, account, mailbox, offset, rows, beforeId);
         if (!current()) return; // a newer account/mailbox took over
         setTotal(page.total);
         setUnseen(page.unseen);
         const listed = addressRows(page.messages, place);
-        setEnvelopes((prev) => (offset === 0 ? newestPageOver(prev, listed, PAGE_SIZE) : [...prev, ...listed]));
+        if (rereading) listAnchor.current = takeListAnchor(listRef.current, "data-nav-id");
+        setEnvelopes((prev) => (offset === 0 ? listed : [...prev, ...unseenRows(prev, listed)]));
         setStale(false);
         setListAnsweredFor(forShown);
         // The first page IS the newest window of this folder, so it may also
