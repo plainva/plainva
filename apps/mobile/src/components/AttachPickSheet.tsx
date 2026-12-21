@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CornerLeftUp, File as FileIcon, Folder } from "lucide-react";
-import { ICON } from "@plainva/ui";
+import { Banner, ICON, errorText } from "@plainva/ui";
 import { SheetGrip } from "./SheetGrip";
 import type { MobileVault } from "../services/vaultService";
 
@@ -27,33 +27,39 @@ export function AttachPickSheet({
 }) {
   const { t } = useTranslation();
   const [path, setPath] = useState("");
-  const [folders, setFolders] = useState<string[]>([]);
-  const [files, setFiles] = useState<Array<{ name: string; path: string }>>([]);
+  // The rows belong to the folder they were listed for (finding 2026-12-19, the
+  // folder pickers' class): shown under the next one while it loads, a quick
+  // second tap joined a folder of the old level to the new path, and a file of
+  // the old level was offered under the new one.
+  type Listing = { folders: string[]; files: Array<{ name: string; path: string }> };
+  const [listed, setListed] = useState<{ path: string; listing: Listing | null; error: string | null } | null>(null);
+  const shown = listed?.path === path ? listed : null;
+  const folders = shown?.listing?.folders ?? [];
+  const files = shown?.listing?.files ?? [];
 
   useEffect(() => {
     let stale = false;
-    void vault.files
+    vault.files
       .listDir(path)
       .then((entries) => {
         if (stale) return;
-        setFolders(
-          entries
-            .filter((e) => e.isDirectory && !e.name.startsWith("."))
-            .map((e) => e.name)
-            .sort(),
-        );
-        setFiles(
-          entries
-            .filter((e) => !e.isDirectory && !e.name.startsWith("."))
-            .map((e) => ({ name: e.name, path: e.path }))
-            .sort((a, b) => a.name.localeCompare(b.name)),
-        );
+        setListed({
+          path,
+          error: null,
+          listing: {
+            folders: entries
+              .filter((e) => e.isDirectory && !e.name.startsWith("."))
+              .map((e) => e.name)
+              .sort(),
+            files: entries
+              .filter((e) => !e.isDirectory && !e.name.startsWith("."))
+              .map((e) => ({ name: e.name, path: e.path }))
+              .sort((a, b) => a.name.localeCompare(b.name)),
+          },
+        });
       })
-      .catch(() => {
-        if (!stale) {
-          setFolders([]);
-          setFiles([]);
-        }
+      .catch((e: unknown) => {
+        if (!stale) setListed({ path, listing: null, error: errorText(e) });
       });
     return () => {
       stale = true;
@@ -72,7 +78,9 @@ export function AttachPickSheet({
             <span>{t("webDavPicker.goUp")}</span>
           </button>
         )}
-        {folders.length === 0 && files.length === 0 && (
+        {shown === null && <p className="m-hint">{t("common.loading")}</p>}
+        {shown?.error && <Banner kind="error" rounded>{shown.error}</Banner>}
+        {shown?.listing && folders.length === 0 && files.length === 0 && (
           <p className="m-hint">{t("webDavPicker.emptyFolder")}</p>
         )}
         {folders.map((name) => (
