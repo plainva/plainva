@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo } from "react";
 import { isBaseConfigPath, reportingTo, suggestionRoundEnds, suggestionToSend, type SuggestionToSend, formatDateTime } from "@plainva/ui";
 import { BookOpen, Code, Pencil, ArrowLeft, ArrowRight, MoreVertical, Bookmark, Trash2, FoldHorizontal, UnfoldHorizontal, Copy, History, ClipboardCopy, Link2, FolderOpen, FolderTree, Printer, FileDown, ExternalLink, Database, Mail, Paperclip, FileX, FolderInput, MessageSquare, PenLine } from "lucide-react";
-import { printFromMenu } from "../services/printView";
+import { printFailedReporter, printFromMenu } from "../services/printView";
 import { EditorView } from '@codemirror/view';
 import { getSettingsStore } from "../services/settingsStore";
 import { templateVaultOf } from "../services/dailyNotes";
@@ -1193,7 +1193,7 @@ export const Editor: React.FC<{
   const handleMenuPrint = () => {
     const printNow = () => {
       const reader = readScrollRef.current?.querySelector<HTMLElement>(".markdown-reader");
-      if (reader) printFromMenu(reader, (e) => { console.error("[Editor] print failed", e); });
+      if (reader) printFromMenu(reader, printFailedReporter(t));
     };
     if (viewMode === "read") {
       printNow();

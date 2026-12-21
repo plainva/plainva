@@ -4002,6 +4002,7 @@
     "conflictOpenCopy": "Otwórz kopię konfliktu",
     "fileImportFailed": "Nie udało się zaimportować pliku '{{name}}'.",
     "print": "Drukuj / Zapisz jako PDF…",
+    "printFailed": "Plainva nie mogła wydrukować tej notatki. Spróbuj jeszcze raz.",
     "exportMarkdown": "Eksportuj jako Markdown…",
     "exportAttachmentsHint": "Powiązane załączniki (obrazy itp.) nie są eksportowane — tylko plik Markdown.",
     "exportFailed": "Eksport nie powiódł się.",

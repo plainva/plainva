@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+const { invoke, reportVisible } = vi.hoisted(() => ({ invoke: vi.fn(), reportVisible: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@plainva/ui", () => ({ reportVisible }));
 
 type PrintView = typeof import("./printView");
 /** A fresh module per test: a print one test leaves running never reaches the next. */
@@ -356,6 +357,31 @@ describe("printView", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(onFailed).not.toHaveBeenCalled();
     expect(calls("print_webview") + vi.mocked(window.print).mock.calls.length).toBe(1);
+  });
+
+  it.each([
+    ["macOS: the native print failed", MAC_UA],
+    ["Windows: window.print() threw", WIN_UA],
+    ["Linux: window.print() threw", LINUX_UA],
+  ])("a print from the menu that fails says editor.printFailed; the reason goes to the diagnostics only (%s)", async (_name, ua) => {
+    setUserAgent(ua);
+    reportVisible.mockReset();
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("unsupported: raw-reason-71c2"));
+    window.print = vi.fn(() => { throw new Error("no printer: raw-reason-71c2"); });
+    view.printFromMenu(note("a"), view.printFailedReporter((key) => `said:${key}`));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reportVisible).toHaveBeenCalledTimes(1);
+    const [area, error, message] = reportVisible.mock.calls[0]!;
+    expect(area).toBe("editor:print");
+    expect(error).toBeInstanceOf(view.PrintFailed);
+    expect(String((error as Error).message)).toContain("raw-reason-71c2");
+    expect(message).toBe("said:editor.printFailed");
+  });
+
+  it("the editor's print reports a failure with printFailedReporter, not only to the console", () => {
+    const editor = readFileSync(resolve(__dirname, "../components/Editor.tsx"), "utf8");
+    expect(editor).toMatch(/printFromMenu\(reader, printFailedReporter\(t\)\)/);
+    expect(editor).not.toMatch(/\[Editor\] print failed/);
   });
 
   it("a cancelled print on macOS cleans up and is no failure", async () => {

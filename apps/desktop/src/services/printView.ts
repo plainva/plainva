@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { reportVisible } from "@plainva/ui";
 
 /**
  * Prints the read view of a note (P3.10) — "print / save as PDF" via the OS
@@ -35,7 +36,7 @@ import { invoke } from "@tauri-apps/api/core";
  *   the panel printed the app. When the command fails there is no fallback:
  *   WKWebView ignores `window.print()`, so the print fails with
  *   `PrintFailed`, and reaches the caller's `onFailed` (`printFromMenu`); the
- *   editor logs it, a visible hint is not built yet.
+ *   editor says it in the person's words (`printFailedReporter`).
  * - Linux (WebKitGTK): a page's own `window.print()` is a synchronous print
  *   — the web process waits for the dialog and draws the job's pages before
  *   the call returns. Read from WebKitGTK, not proven by a test here: on the
@@ -101,6 +102,15 @@ export function printElement(source: HTMLElement): Promise<void> {
  */
 export function printFromMenu(source: HTMLElement, onFailed: (error: unknown) => void): void {
   printElement(source).catch(onFailed);
+}
+
+/**
+ * What the editor does with a print that failed: the person reads the
+ * sentence `editor.printFailed`; the reason goes to the diagnostics, cut and
+ * redacted there (`logDiagnosticCounted`), never into the notice.
+ */
+export function printFailedReporter(t: (key: string) => string): (error: unknown) => void {
+  return (error) => reportVisible("editor:print", error, t("editor.printFailed"));
 }
 
 function letGo(run: Run): void {

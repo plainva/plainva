@@ -3905,6 +3905,7 @@
     "conflictOpenCopy": "Abrir cópia de conflito",
     "fileImportFailed": "Não foi possível importar o arquivo '{{name}}'.",
     "print": "Imprimir / Salvar como PDF…",
+    "printFailed": "O Plainva não conseguiu imprimir esta nota. Tente de novo.",
     "exportMarkdown": "Exportar como Markdown…",
     "exportAttachmentsHint": "Anexos vinculados (imagens etc.) não são exportados — apenas o arquivo Markdown.",
     "exportFailed": "Falha na exportação.",
