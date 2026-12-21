@@ -263,6 +263,25 @@ describe("a rename that could not finish does not hide the credential", () => {
     await expect(readSlot(credentials, "new", "old")).rejects.toBeInstanceOf(SignInLookupError);
   });
 
+  // Third review of `anmelde-urteil`, B-3: a store that rejects with a falsy
+  // value failed all the same; read as "no error" it became "no sign-in".
+  it("reads a falsy rejection as a failure, under one name and under two", async () => {
+    for (const thrown of [undefined, null, "", 0, false]) {
+      for (const legacy of ["new", "old"]) {
+        const { credentials, impl } = store();
+        impl.readSecret.mockRejectedValueOnce(thrown);
+        const error = await readSlot(credentials, "new", legacy).then(() => "resolved", (e: unknown) => e);
+        expect(error, `${String(thrown)} / ${legacy}`).toBeInstanceOf(SignInLookupError);
+      }
+      // The legacy name throws too: the readable name's failure is passed on.
+      const { credentials, impl } = store();
+      impl.readSecret.mockRejectedValueOnce(thrown).mockRejectedValueOnce(new Error("legacy locked"));
+      const error = await readSlot(credentials, "new", "old").catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(SignInLookupError);
+      expect((error as Error).message).toBe(`sign_in_lookup_failed: ${typeof thrown}`);
+    }
+  });
+
   // Second review of `anmelde-urteil`, H-F3: what a store throws may quote what
   // it read (V8's JSON.parse quotes its input). A slot passes on its kind only.
   it("passes on no word of what the store said, only its kind", async () => {
