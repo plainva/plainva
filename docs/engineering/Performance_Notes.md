@@ -987,7 +987,16 @@ why), so that a window that grows by lines instead of a factor, or a stage that 
 twice, is found on any runner without a clock (`stage-count.test.ts`). The most the hunt's seeds read
 (2026-12-18): one block of 2 089 lines read 2.86 times; a note behind lines of some 8 KB each, read in
 windows of about a line each, 7.8 times its lines, linear as well (`gen:956860:40`: 535 KB in 0.70 s,
-4.3 MB in 5.7 s), where the bound allows 14.6.
+4.3 MB in 5.7 s), where the bound allows 14.6. The bound holds for a note of one block, which is all
+the hunt makes (`stage-count.test.ts` reads the notes of four seeds: one block of more than two lines,
+and in 27 of 800 two lines of definitions after it, which the window that ends the note reads): in a note of several blocks a
+window that grows in the middle reads up to just under four times what it moves on by (four tables of
+`gen:956860:90` joined: 7 556 lines read where the bound allows 7 392). Where no factor under 64 reads
+both sides alike, or the step is not between the sizes the counts put it at, the hunt reports the table
+instead of measuring (until 2026-12-21 it timed the scan at 64 and 512 times the table, and passed a
+missing step). And at the step the scan is timed as well: one row more than a note read in one window
+may take at most eight times as long and 50 ms (`stepWithin`; measured 2.7 to 4.5 times), so that a
+stage that grows dearer a line without reading more lines is found too.
 
 **What the budget costs against `origin/main`** (the fourth review, `review-tables-5/cap.mts`;
 the maintainer decided on 2026-11-15 to keep the margin of about 30 %). The table gives the most

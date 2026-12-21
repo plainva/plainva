@@ -34,12 +34,12 @@
  * measurement in the phone's WebView first.
  */
 import { runtimeRefusal } from "./calibratedRuntime.js";
-import { growsLinearly, judgedTimes, matchedFactor, stageReadBound, stageStep, timed, type StageCount } from "./scanTiming.js";
+import { grown, growsLinearly, judgedTimes, matchedFactor, STEP_TIMES, stageReadBound, stageStep, stepWithin, timed, type StageCount } from "./scanTiming.js";
 import { CUT_MARGIN } from "../../src/blockStage.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as path from "node:path";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { forgetScans, noteBlockStageStats, READER_READING, TABLE_CELL_WEIGHT, TABLE_LITERAL_WEIGHT, TABLE_MARKER_WEIGHT, TABLE_READ_BUDGET, TABLE_LINK_WEIGHT, TABLE_REFERENCE_WEIGHT, TABLE_ROW_WEIGHT, TABLE_SYNTAX_WEIGHT, TABLE_WORD_WEIGHT, opensNoContainers, overBudgetInlineRanges, boundMarkdownInRanges, unitedRanges, tableLineStart, tableMarkerCost, tableMarkerCount, tableReadCost, tableRowParts } from "../../src/inlineParseBudget.js";
 import { prepareReaderSource } from "../../src/noteSource.js";
 import { toHast } from "mdast-util-to-hast";
@@ -789,44 +789,53 @@ function scanAgrees(name: string, rows: number): string | null {
  * stage (`matchedFactor`): where the note at its rows is read in windows that
  * held what they read and the note eight times as large in windows that grew,
  * both sides are doubled until they match, and the step between is counted
- * (`stageStep`). At every size measured or counted, the lines the stage read
- * are within what its reading allows (`stageReadBound`): counted, so that a
- * stage that reads the square of its lines is found on any runner. `null`
- * where all hold, else what did not.
+ * (`stageStep`) and timed (`stepWithin`). At every size counted, the lines
+ * the stage read are within what its reading allows (`stageReadBound`, for a
+ * note of one block, which is what the hunt makes): counted, so that a stage
+ * that reads the square of its lines is found on any runner. Where no factor
+ * reads both sides alike, or the step is not where the counts put it, that
+ * is what did not hold — never a pass. `null` where all hold, else what did
+ * not.
  */
 export function scanIsLinear(name: string, rows: number): string | null {
   const long = name.startsWith("gen:") && settingsOf(Number(name.split(":")[1]), Number(name.split(":")[2])).long;
-  // A long row grows in its length, every other table in its rows.
-  const textAt = (factor: number) => (long ? shapeTable(name, rows, factor) : shapeTable(name, rows * factor));
-  const counts = new Map<number, StageCount>();
-  const countAt = (factor: number) => {
-    let count = counts.get(factor);
-    if (!count) counts.set(factor, (count = noteBlockStageStats(textAt(factor))));
+  // A long row grows in its length, every other table in its rows. Each size is read once: the counts at the
+  // factor and at the step share their readings (review of tabellen-suche-956860, F7).
+  const once = <K,>(map: Map<K, StageCount>, key: K, read: () => StageCount) => {
+    let count = map.get(key);
+    if (!count) map.set(key, (count = read()));
     return count;
   };
+  const byRows = new Map<number, StageCount>();
+  const byLength = new Map<number, StageCount>();
+  const countRows = (at: number) => once(byRows, at, () => noteBlockStageStats(shapeTable(name, at)));
+  const textAt = (factor: number) => (long ? shapeTable(name, rows, factor) : shapeTable(name, rows * factor));
+  const countAt = (factor: number) => (long ? once(byLength, factor, () => noteBlockStageStats(textAt(factor))) : countRows(rows * factor));
   const factor = matchedFactor(countAt);
+  if (factor === null) {
+    const grownAt = [1, 8, 64].map((f) => `${f} x ${grown(countAt(f)) ? "grown" : "not grown"}`).join(", ");
+    return `no factor under 64 reads the note and the note eight times as large alike in the block stage (${grownAt}): the stage does not grow once for good`;
+  }
   const overBound = (count: StageCount, what: string) =>
     count.lines <= stageReadBound(count, CUT_MARGIN) ? null : `the block stage read ${count.lines} lines for a note of ${count.noteLines} at ${what} (at most ${stageReadBound(count, CUT_MARGIN)}: ${count.windows} windows, ${count.regrows} grown)`;
   const counted = overBound(countAt(factor), `${factor} x its size`) ?? overBound(countAt(8 * factor), `${8 * factor} x its size`);
   if (counted) return counted;
-  // The step itself, counted on both sides of it: the rows at which a window first grows.
-  if (factor > 1 && !long) {
-    const rowCounts = new Map<number, StageCount>();
-    const countRows = (at: number) => {
-      let count = rowCounts.get(at);
-      if (!count) rowCounts.set(at, (count = noteBlockStageStats(shapeTable(name, at))));
-      return count;
-    };
-    const step = stageStep(countRows, rows * (factor / 2), rows * factor);
-    const atStep = step && (overBound(countRows(step.below), `${step.below} rows, under the stage's step`) ?? overBound(countRows(step.at), `${step.at} rows, its step`));
-    if (atStep) return atStep;
-  }
   // Each run a first scan: what a scan keeps for the next would make the second a reading back (`forgetScans`).
   const time = (text: string) => () =>
     timed(() => {
       forgetScans();
       overBudgetInlineRanges(text);
     });
+  // The step itself, counted on both sides of it (the rows at which a window first grows), and timed: a stage that
+  // grows dearer a line without reading more lines is found there (F4).
+  if (factor > 1 && !long) {
+    const step = stageStep(countRows, rows * (factor / 2), rows * factor);
+    if (!step) return `the block stage's step is not between ${rows * (factor / 2)} and ${rows * factor} rows, where its counts put it (grown there: ${grown(countRows(rows * (factor / 2)))}, ${grown(countRows(rows * factor))})`;
+    const atStep = overBound(countRows(step.below), `${step.below} rows, under the stage's step`) ?? overBound(countRows(step.at), `${step.at} rows, its step`);
+    if (atStep) return atStep;
+    const across = judgedTimes(time(shapeTable(name, step.below)), time(shapeTable(name, step.at)), stepWithin);
+    if (!across.ok) return `the scan took ${Math.round(across.a)} ms at ${step.below} rows and ${Math.round(across.b)} ms at ${step.at} rows, the stage's step (at most ${STEP_TIMES} times and 50 ms; the fastest of ${across.runs} runs each)`;
+  }
   const judged = judgedTimes(time(textAt(factor)), time(textAt(8 * factor)), growsLinearly);
   return judged.ok ? null : `the scan took ${Math.round(judged.a)} ms at ${factor} x its size and ${Math.round(judged.b)} ms at ${8 * factor} x (the fastest of ${judged.runs} runs each)`;
 }
@@ -853,7 +862,7 @@ function scanFits(name: string, rows: number): string | null {
  * does not pass is printed with its seed, its number and its settings, and
  * the run fails. A run the minutes cut short has no verdict (`huntVerdict`).
  */
-export function hunt(args: string[]): HuntOutcome {
+export function hunt(args: string[], env: NodeJS.ProcessEnv = process.env): HuntOutcome {
   const at = (flag: string, fallback: number) => (args.includes(flag) ? Number(args[args.indexOf(flag) + 1]) : fallback);
   const count = at("--hunt", 50);
   const minutes = at("--minutes", 20);
@@ -876,7 +885,23 @@ export function hunt(args: string[]): HuntOutcome {
   }
   const verdict = huntVerdict({ asked: count, tried, failed, seconds: Math.round((performance.now() - started) / 1000), minutes });
   console.log(verdict.line);
+  reportHunt(verdict, env);
   return verdict.outcome;
+}
+
+/**
+ * The verdict where the overview of a run shows it, not only in the log: a line in the job's summary
+ * (`GITHUB_STEP_SUMMARY`) and, for a run that is not green, an annotation whose title says which of the two it is —
+ * a table that failed, or no verdict because the time ran out (both end the job red).
+ */
+export function reportHunt(verdict: { outcome: HuntOutcome; line: string }, env: NodeJS.ProcessEnv = process.env): void {
+  const said = verdict.line.replace(/^hunt\s+/, "");
+  const title = verdict.outcome === "fail" ? "Table budget search: a table failed" : verdict.outcome === "no-verdict" ? "Table budget search: no verdict, the time ran out" : "Table budget search: every table passes";
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `**${title}**\n\n${said}\n\n`);
+  // A workflow command escapes its data, and its properties besides `:` and `,` (the runner's own rules).
+  const data = (text: string) => text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  const property = (text: string) => data(text).replace(/:/g, "%3A").replace(/,/g, "%2C");
+  if (env.GITHUB_ACTIONS && verdict.outcome !== "pass") console.log(`::error title=${property(title)}::${data(said)}`);
 }
 
 /** What a hunt found: every table asked for read and passed, a table that failed, or no verdict. */
