@@ -25,8 +25,10 @@ export function folderNameOf(typed: string): string {
  * when the sheet opens and when it moves to another level, not when its
  * parent renders: `listFolders` is read when a level is listed, so a caller
  * that builds it anew on every render no longer lists the level again on
- * every render (review of 2026-12-20, F4). The source does not change while
- * the sheet is open (it is built for one connection).
+ * every render (review of 2026-12-20, F4). So a sheet must not outlive its
+ * source: every caller mounts it per source (review of 2026-12-21) — the
+ * connection run (`PendingConnectFolderPick`), the vault and provider of an
+ * account page, or one connect form behind the sheet (`AddVaultScreen`).
  */
 export function CloudFolderPickerSheet({
   title,

@@ -173,7 +173,8 @@ export function AccountServiceScreen({
 
 /* ---------- files ---------- */
 
-function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: MobileVault; on: boolean }) {
+/** Exported for its test (`AccountServiceFilesPart.test.tsx`). */
+export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: MobileVault; on: boolean }) {
   const { t } = useTranslation();
   const status = useSyncExternalStore(subscribeSyncStatus, getSyncStatus);
   const [folder, setFolder] = useState("");
@@ -190,6 +191,15 @@ function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: MobileVault
     setPaused(!!entry?.pausedHere);
   }, [vaultId]);
   useEffect(() => { void reload(); }, [reload]);
+  // A folder pick belongs to the vault it was opened in (review of
+  // 2026-12-21, B2): it lists that vault's stored provider and binds its pick
+  // to the vault on screen. When another vault takes the screen, the pick
+  // closes; it never sends the old provider's folder to the new vault.
+  useEffect(() => {
+    if (active) return;
+    setFolderPick(null);
+    setDrivePicker(null);
+  }, [active]);
 
   const togglePause = (next: boolean) => {
     setBusy(true);
@@ -266,14 +276,14 @@ function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: MobileVault
         <span data-testid="account-files-limit">{t("cloudAccounts.filesOffLimitLine")}</span>{" "}
         <InfoTip label={t("cloudAccounts.filesGroup")} info={t("cloudAccounts.filesOffLimit")} testId="account-files-limit-info" />
       </p>
-      {drivePicker && <DriveDestinationDialog session={drivePicker} onClose={() => setDrivePicker(null)}
+      {drivePicker && active && <DriveDestinationDialog key={vaultId} session={drivePicker} onClose={() => setDrivePicker(null)}
         onSave={async (selected) => {
           // Where the vault was left meanwhile the step says so itself (`closing.stepNotRun`): nothing more to say here.
           try { await changeRemoteFolder(vault, selected.path, selected.id); } catch (error) { if (isStepNoticeError(error)) return; throw error; }
           await reload();
         }} />}
-      {folderPick && (
-        <AreaBoundary area="sheet:cloudFolderPicker" size="dialog" exit={{ label: t("common.close"), onExit: () => setFolderPick(null) }}>
+      {folderPick && active && (
+        <AreaBoundary key={`${vaultId}\n${folderPick.provider}`} area="sheet:cloudFolderPicker" size="dialog" exit={{ label: t("common.close"), onExit: () => setFolderPick(null) }}>
         <CloudFolderPickerSheet
           title={t("mobile.changeCloudFolder")}
           listFolders={(path) => listProviderFolders(folderPick, path)}

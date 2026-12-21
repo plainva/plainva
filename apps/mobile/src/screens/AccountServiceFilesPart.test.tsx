@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import i18n from "@plainva/ui/i18n";
+
+/**
+ * "Cloud folder" on an account page belongs to the vault it was opened in
+ * (review of 2026-12-21, B2). The sheet listed the stored provider of the
+ * vault it opened for, and its pick went to the vault on screen: with another
+ * vault taking the screen while it was open, the old provider's folder was
+ * bound to the new vault.
+ */
+
+const sync = vi.hoisted(() => ({ changed: [] as { vaultId: string; path: string }[], status: { state: "idle" }, listed: 0 }));
+vi.mock("../services/syncService", async (original) => ({
+  ...(await original<object>()),
+  changeRemoteFolder: async (vault: { vaultId: string }, path: string) => { sync.changed.push({ vaultId: vault.vaultId, path }); },
+  createProviderFolder: async () => {},
+  getStoredProvider: async () => ({ provider: "onedrive", creds: { clientId: "c", refreshToken: "r" } }),
+  getSyncStatus: () => sync.status,
+  listProviderFolders: async (_provider: unknown, path: string) => { sync.listed++; return path === "" ? ["OneFolder"] : []; },
+  openDriveDestination: async () => null,
+  pauseSyncHere: async () => {},
+  restartSync: async () => {},
+  resumeSyncHere: async () => {},
+  subscribeSyncStatus: () => () => {},
+}));
+vi.mock("../services/syncRootFolder", async (original) => ({ ...(await original<object>()), readSyncRootFolder: async () => "" }));
+vi.mock("../services/vaultRegistry", async (original) => ({ ...(await original<object>()), getVaultEntry: async () => null }));
+vi.mock("../services/fileSyncAccess", async (original) => ({ ...(await original<object>()), folderPickAllowed: async () => true }));
+vi.mock("../hooks/useSheetGuard", () => ({ useSheetGuard: (_id: string, _dirty: boolean, onClose: () => void) => onClose }));
+
+import { FilesPart } from "./AccountServiceScreen";
+import type { MobileVault } from "../services/vaultService";
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(async () => {
+  await i18n.changeLanguage("en");
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  sync.changed = [];
+  sync.listed = 0;
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+const button = (text: string) => [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
+const part = (active: string) => <FilesPart vaultId="one" vault={{ vaultId: active } as MobileVault} on />;
+
+describe("FilesPart: the cloud folder pick", () => {
+  it("closes when another vault takes the screen, and never binds the old provider's folder to it", async () => {
+    await act(async () => root.render(part("one")));
+    await act(async () => (container.querySelector('[data-testid="account-files-folder"]') as HTMLElement).click());
+    expect(button("OneFolder")).toBeDefined();
+    const listedBefore = sync.listed;
+    await act(async () => root.render(part("two")));
+    // Not even for one frame under the new vault: no sheet mounts there to list the old provider.
+    expect(sync.listed).toBe(listedBefore);
+    expect(button("OneFolder")).toBeUndefined();
+    expect(button("Use this folder")).toBeUndefined();
+    // Back on the first vault, the pick does not come back by itself.
+    await act(async () => root.render(part("one")));
+    expect(button("OneFolder")).toBeUndefined();
+    expect(sync.changed).toEqual([]);
+  });
+
+  it("binds the folder to the vault it was opened in", async () => {
+    await act(async () => root.render(part("one")));
+    await act(async () => (container.querySelector('[data-testid="account-files-folder"]') as HTMLElement).click());
+    await act(async () => button("OneFolder")!.click());
+    await act(async () => button("Use this folder")!.click());
+    expect(sync.changed).toEqual([{ vaultId: "one", path: "OneFolder" }]);
+  });
+});
