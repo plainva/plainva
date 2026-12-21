@@ -333,12 +333,13 @@ operation and its end.
   clock decides, and a job that ended before the first question makes P5
   red, never silently green.
   The native log notes at each question whether a sheet hangs at the window.
-- **P6** — a probe that never fails the run: a note of 1000 sections is
-  opened and printed, and `print.json` records whether it opened, whether the
-  page had a read view, whether the native side started a print, and how
-  long each took. On 2026-12-21 two runs saw no print start for such a note
-  (runs `50810150394`, `50810170160`); P6 is there to tell the test from the
-  app.
+- **P6** — a note of 1000 sections (136 855 characters), opened in the live
+  view and printed, prints whole (its last paragraph is in the PDF) and once,
+  after its read view is drawn; `print.json` also records how long that view
+  took (`readerDrawnMs`), the number behind the print's deadline
+  (`READER_WAIT_MS` in `apps/desktop/src/services/printWhenReady.ts`). Until
+  0.9.4 the print looked for the read view after two frames, and such a note
+  silently printed nothing (runs `50810150394`, `50810170160`, `50825329753`).
 
 The PDF is read with PDFKit; `wdio-logs/print.json` records pages, first and
 last line, the page's view of the print and the native side's log

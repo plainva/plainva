@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useState, useRef, useCallback, useMe
 import { isBaseConfigPath, reportingTo, suggestionRoundEnds, suggestionToSend, type SuggestionToSend, formatDateTime } from "@plainva/ui";
 import { BookOpen, Code, Pencil, ArrowLeft, ArrowRight, MoreVertical, Bookmark, Trash2, FoldHorizontal, UnfoldHorizontal, Copy, History, ClipboardCopy, Link2, FolderOpen, FolderTree, Printer, FileDown, ExternalLink, Database, Mail, Paperclip, FileX, FolderInput, MessageSquare, PenLine } from "lucide-react";
 import { printFailedReporter, printFromMenu } from "../services/printView";
+import { createReaderPrint, type PrintViewState } from "../services/printWhenReady";
 import { EditorView } from '@codemirror/view';
 import { getSettingsStore } from "../services/settingsStore";
 import { templateVaultOf } from "../services/dailyNotes";
@@ -262,6 +263,11 @@ export const Editor: React.FC<{
   // reaches React.
   const [selectionQuote, setSelectionQuote] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<EditorViewMode>(() => resolveViewModeForPath(activePath));
+  // What a waiting print reads on each look (`printWhenReady`): the note, the view, whether this pane is the active one.
+  const printStateRef = useRef<PrintViewState>({ path: activePath ?? null, mode: viewMode, active: isActivePane, loading: true });
+  useLayoutEffect(() => {
+    printStateRef.current = { path: activePath ?? null, mode: viewMode, active: isActivePane, loading: isLoading };
+  });
   // Remembers the last editing sub-mode (live/source) so Mod+E restores it when
   // toggling back out of reading mode (default: live preview).
   const lastEditModeRef = useRef<EditorViewMode>("live");
@@ -843,6 +849,9 @@ export const Editor: React.FC<{
   // navigation to this pane's read view instead of a document-wide id lookup
   // (which would hit the first/left pane in a split — #4).
   const readScrollRef = useRef<HTMLDivElement>(null);
+  // The print that waits for the read view (`printWhenReady`), one per pane.
+  const [readerPrint] = useState(createReaderPrint);
+  useEffect(() => () => readerPrint.cancel(), [readerPrint]);
 
   useLayoutEffect(() => {
     saveState.activate();
@@ -1189,19 +1198,18 @@ export const Editor: React.FC<{
 
   // Print / save as PDF (P3.10): always prints the READ view — from live or
   // source mode the editor switches to read first (the CM surface with its
-  // widgets does not print usefully), waits one frame for the render, prints.
+  // widgets does not print usefully), and the print waits until the read view
+  // is drawn whole (`printWhenReady`): never a fixed number of frames, never
+  // another note, and a read view that does not come says so.
   const handleMenuPrint = () => {
-    const printNow = () => {
-      const reader = readScrollRef.current?.querySelector<HTMLElement>(".markdown-reader");
-      if (reader) printFromMenu(reader, printFailedReporter(t));
-    };
-    if (viewMode === "read") {
-      printNow();
-      return;
-    }
-    setViewMode("read");
-    // Two frames: one for React to commit, one for the reader to lay out.
-    requestAnimationFrame(() => requestAnimationFrame(printNow));
+    if (viewMode !== "read") setViewMode("read");
+    const say = printFailedReporter(t);
+    readerPrint.request({
+      state: () => printStateRef.current,
+      findReader: () => readScrollRef.current?.querySelector<HTMLElement>(".markdown-reader") ?? null,
+      print: (reader) => printFromMenu(reader, say),
+      failed: () => say(new Error("the read view was not drawn in time")),
+    });
   };
 
   // "Export as Markdown…" (issue #6): saved-state copy via the OS save dialog.

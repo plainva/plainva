@@ -380,7 +380,9 @@ describe("printView", () => {
 
   it("the editor's print reports a failure with printFailedReporter, not only to the console", () => {
     const editor = readFileSync(resolve(__dirname, "../components/Editor.tsx"), "utf8");
-    expect(editor).toMatch(/printFromMenu\(reader, printFailedReporter\(t\)\)/);
+    expect(editor).toMatch(/const say = printFailedReporter\(t\);/);
+    expect(editor).toMatch(/print: \(reader\) => printFromMenu\(reader, say\)/);
+    expect(editor).toMatch(/failed: \(\) => say\(/);
     expect(editor).not.toMatch(/\[Editor\] print failed/);
   });
 

@@ -36,10 +36,10 @@ import * as mac from "./macos";
  *      The long note's job renders for about 2 s (P1's PDF is written about
  *      2 s after the print), the page asks every few milliseconds; no clock
  *      decides it, and a job that ended before the question makes P5 red
- *  P6  macOS, a probe that never fails the run: a note of 1000 sections is
- *      opened and printed; the report says whether it opened, whether the
- *      page had a read view, whether the native side started a print, and
- *      how long each took (two runs on 2026-12-21 saw no print start for it)
+ *  P6  macOS: a note of 1000 sections (136 855 characters), opened in the
+ *      live view and printed, prints whole and once after its read view is
+ *      drawn; the report also says how long that view took (until 0.9.4 the
+ *      print looked for it after two frames and silently printed nothing)
  *
  * The proof is the PDF file, read by this process through PDFKit (JavaScript
  * for Automation). macOS only: Windows (WebView2) has no way to print a
@@ -426,7 +426,7 @@ describe("print / save as PDF", () => {
     expect((await trace()).hosts).toBe(0);
   });
 
-  it("P6 probes a note of 1000 sections: opened, read view, print started (macOS; reports, never fails)", async function () {
+  it("P6 prints a note of 1000 sections from the live view whole, once, after its read view is drawn (macOS)", async function () {
     this.timeout(240_000);
     const probe: Record<string, unknown> = {};
     const t0 = Date.now();
@@ -443,6 +443,22 @@ describe("print / save as PDF", () => {
         async (path: string) => {
           const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
           await internals.invoke("smoke_print_to_file", { path, dwellMs: 0, panel: false, progress: false });
+          // How long the read view takes to be drawn: the number behind the print's deadline (READER_WAIT_MS).
+          const w = window as unknown as { __p6?: { readerMs?: number } };
+          const t = performance.now();
+          w.__p6 = {};
+          const seen = () => {
+            const reader = document.querySelector(".markdown-reader");
+            if (reader && !reader.matches("[data-reader-pending]") && !reader.querySelector("[data-reader-pending]")) {
+              w.__p6!.readerMs = Math.round(performance.now() - t);
+              return true;
+            }
+            return false;
+          };
+          if (!seen()) {
+            const watch = new MutationObserver(() => { if (seen()) watch.disconnect(); });
+            watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-reader-pending"] });
+          }
           window.dispatchEvent(new CustomEvent("plainva-print-active"));
         },
         file,
@@ -463,6 +479,7 @@ describe("print / save as PDF", () => {
         probe.hasLastParagraph = pdf.text.includes(`Paragraph ${HUGE_SECTIONS} of a long note`);
       }
       probe.native = (await nativeLog()).slice(before);
+      probe.readerDrawnMs = await browser.execute(() => (window as unknown as { __p6?: { readerMs?: number } }).__p6?.readerMs ?? null);
       // Let a print still running end, so nothing after this spec meets it.
       await browser.waitUntil(async () => (await hostText()).hosts === 0, { timeout: 60_000, interval: 500 }).catch(() => undefined);
     } catch (e) {
@@ -470,5 +487,14 @@ describe("print / save as PDF", () => {
     }
     report.P6 = probe;
     console.log(`[print] P6 probe: ${JSON.stringify(probe)}`);
+    // Until 0.9.4 this note silently printed nothing: the print looked for the
+    // read view after two frames, and it came later.
+    expect(probe.error).toBeUndefined();
+    expect(probe.readerBefore).toBe(false);
+    expect(typeof probe.printStartedAfterMs).toBe("number");
+    expect(typeof probe.pdfAfterMs).toBe("number");
+    expect(probe.hasLastParagraph).toBe(true);
+    expect((probe.native as string[]).filter((l) => l.startsWith("mac: print to")).length).toBe(1);
+    expect((await hostText()).hosts).toBe(0);
   });
 });
