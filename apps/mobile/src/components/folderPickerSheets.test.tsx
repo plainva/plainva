@@ -234,7 +234,7 @@ describe("the folder pickers after the second review", () => {
     expect(onPick).toHaveBeenCalledWith("Slow");
   });
 
-  it("FolderPickerSheet: another vault while the sheet is open starts at its top", async () => {
+  it("FolderPickerSheet: another vault while the sheet is open is listed from its root", async () => {
     const asked: string[] = [];
     listing.fn = async (p: string) => {
       asked.push(p);
@@ -253,6 +253,40 @@ describe("the folder pickers after the second review", () => {
     await act(async () => button("Deep")!.click());
     await act(async () => root.render(<FolderPickerSheet vault={{ vaultId: "two" } as MobileVault} title="Folder" onPick={() => {}} onClose={() => {}} />));
     expect(container.textContent).toContain("/Deep");
+  });
+
+  it("AttachPickSheet: another vault while the sheet is open is listed from its root, with none of the old vault's rows", async () => {
+    let release: (entries: Entry[]) => void = () => {};
+    const one = (p: string) => Promise.resolve(p === "" ? [dir("A"), file("one.pdf")] : p === "A" ? [file("A/deep.pdf")] : []);
+    const onPick = vi.fn();
+    await act(async () => root.render(<AttachPickSheet vault={{ vaultId: "one", files: { listDir: one } } as unknown as MobileVault} onPick={onPick} onClose={() => {}} />));
+    await act(async () => button("A")!.click());
+    expect(button("deep.pdf")).toBeDefined();
+    const two = (p: string) => (p === "" ? new Promise<Entry[]>((resolve) => { release = resolve; }) : Promise.resolve([]));
+    await act(async () => root.render(<AttachPickSheet vault={{ vaultId: "two", files: { listDir: two } } as unknown as MobileVault} onPick={onPick} onClose={() => {}} />));
+    expect(container.textContent).toContain("/");
+    expect(container.textContent).not.toContain("/A");
+    expect(button("deep.pdf")).toBeUndefined();
+    expect(button("one.pdf")).toBeUndefined();
+    await act(async () => release([file("two.pdf")]));
+    expect(button("one.pdf")).toBeUndefined();
+    await act(async () => button("two.pdf")!.click());
+    expect(onPick).toHaveBeenCalledWith("two.pdf");
+  });
+
+  it("FolderPickerSheet: after another vault, no root row of the old one stands under it while the new root loads", async () => {
+    let release: (names: string[]) => void = () => {};
+    listing.fn = async () => ["OldOnly"];
+    await act(async () => root.render(<FolderPickerSheet vault={{ vaultId: "one" } as MobileVault} title="Folder" onPick={() => {}} onClose={() => {}} />));
+    expect(button("OldOnly")).toBeDefined();
+    listing.fn = () => new Promise<string[]>((resolve) => { release = resolve; });
+    await act(async () => root.render(<FolderPickerSheet vault={{ vaultId: "two" } as MobileVault} title="Folder" onPick={() => {}} onClose={() => {}} />));
+    expect(button("OldOnly")).toBeUndefined();
+    expect(button("Use this folder")!.disabled).toBe(true);
+    await act(async () => release(["NewOnly"]));
+    expect(button("Use this folder")!.disabled).toBe(false);
+    expect(button("NewOnly")).toBeDefined();
+    expect(button("OldOnly")).toBeUndefined();
   });
 
   it("CloudFolderPickerSheet: \"Use this folder\" only for a level whose listing came through (F1)", async () => {

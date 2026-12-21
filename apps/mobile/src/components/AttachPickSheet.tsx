@@ -26,24 +26,32 @@ export function AttachPickSheet({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const [path, setPath] = useState("");
+  // The place and the rows belong to the vault they were taken in (review of
+  // 2026-12-21, B5, as in `FolderPickerSheet`): after a switch, a file of the
+  // old vault's list handed its path to the new vault. By its id: the vault
+  // object may be built anew on a render; every vault the app builds has one.
+  const [at, setAt] = useState<{ vaultId: string | undefined; path: string }>({ vaultId: vault.vaultId, path: "" });
+  const path = at.vaultId === vault.vaultId ? at.path : "";
+  const setPath = (next: string) => setAt({ vaultId: vault.vaultId, path: next });
   // The rows belong to the folder they were listed for (finding 2026-12-19, the
   // folder pickers' class): shown under the next one while it loads, a quick
   // second tap joined a folder of the old level to the new path, and a file of
   // the old level was offered under the new one.
   type Listing = { folders: string[]; files: Array<{ name: string; path: string }> };
-  const [listed, setListed] = useState<{ path: string; listing: Listing | null; error: string | null } | null>(null);
-  const shown = listed?.path === path ? listed : null;
+  const [listed, setListed] = useState<{ vaultId: string | undefined; path: string; listing: Listing | null; error: string | null } | null>(null);
+  const shown = listed?.path === path && listed.vaultId === vault.vaultId ? listed : null;
   const folders = shown?.listing?.folders ?? [];
   const files = shown?.listing?.files ?? [];
 
   useEffect(() => {
     let stale = false;
+    const vaultId = vault.vaultId;
     vault.files
       .listDir(path)
       .then((entries) => {
         if (stale) return;
         setListed({
+          vaultId,
           path,
           error: null,
           listing: {
@@ -59,7 +67,7 @@ export function AttachPickSheet({
         });
       })
       .catch((e: unknown) => {
-        if (!stale) setListed({ path, listing: null, error: errorText(e) });
+        if (!stale) setListed({ vaultId, path, listing: null, error: errorText(e) });
       });
     return () => {
       stale = true;

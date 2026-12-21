@@ -257,6 +257,25 @@ describe("SyncFolderPickerModal", () => {
     expect(calls).toEqual(["", "Vorlagen"]);
   });
 
+  it("lets a slow failing answer from before the source changed take nothing back either (review of 2026-12-21, F6)", async () => {
+    const onSelect = vi.fn();
+    let failOld: (error: Error) => void = () => {};
+    const oldSource = vi.fn((path: string) => (path === "" ? Promise.resolve(["Vorlagen"]) : new Promise<string[]>((_resolve, reject) => { failOld = reject; })));
+    const newSource = vi.fn(async (path: string) => (path === "" ? ["Fresh"] : []));
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/a" listFolders={oldSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    await act(async () => rowByText("Vorlagen").click());
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/b" listFolders={newSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    expect(container.textContent).toContain("Fresh");
+    // The old folder's listing fails now: no error, no old folder, the pick stays free.
+    await act(async () => failOld(new Error("The old folder cannot be read")));
+    expect(container.textContent).not.toContain("cannot be read");
+    expect(container.textContent).toContain("Fresh");
+    expect(container.textContent).not.toContain("Vault / Vorlagen");
+    expect(useButton().disabled).toBe(false);
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenCalledWith("");
+  });
+
   it("lets only the latest listing land: a slow answer from before the source changed takes nothing back", async () => {
     const onSelect = vi.fn();
     let releaseOld: (names: string[]) => void = () => {};
