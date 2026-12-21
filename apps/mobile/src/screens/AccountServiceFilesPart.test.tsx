@@ -73,6 +73,20 @@ describe("FilesPart: the cloud folder pick", () => {
     expect(sync.changed).toEqual([]);
   });
 
+  it("a pick handler that holds another vault than the one it was opened for binds nothing, with the render guard in place", async () => {
+    // The page itself moves to another vault's account while the sheet is
+    // open: the vault on screen matches the page again, so the render guard
+    // lets the sheet stand, and its handler now holds the second vault.
+    await act(async () => root.render(part("one")));
+    await act(async () => (container.querySelector('[data-testid="account-files-folder"]') as HTMLElement).click());
+    await act(async () => root.render(<FilesPart vaultId="two" vault={{ vaultId: "two" } as MobileVault} on />));
+    // The sheet still stands here (this test reaches the handler, not the guard).
+    await act(async () => button("OneFolder")!.click());
+    await act(async () => button("Use this folder")!.click());
+    expect(sync.changed).toEqual([]);
+    expect(button("Use this folder")).toBeUndefined();
+  });
+
   it("binds the folder to the vault it was opened in", async () => {
     await act(async () => root.render(part("one")));
     await act(async () => (container.querySelector('[data-testid="account-files-folder"]') as HTMLElement).click());

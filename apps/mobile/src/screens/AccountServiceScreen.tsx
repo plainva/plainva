@@ -180,7 +180,9 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
   const [folder, setFolder] = useState("");
   const [paused, setPaused] = useState(false);
   const [interval, setIntervalSeconds] = useState(() => getMobileSettings().syncIntervalSeconds);
-  const [folderPick, setFolderPick] = useState<MobileSyncProvider | null>(null);
+  // The pick remembers the vault it was opened for: its handler binds only
+  // there, whatever vault a later render hands it (review of 2026-12-21, B2a).
+  const [folderPick, setFolderPick] = useState<{ stored: MobileSyncProvider; forVault: string } | null>(null);
   const [drivePicker, setDrivePicker] = useState<Awaited<ReturnType<typeof openDriveDestination>> | null>(null);
   const [busy, setBusy] = useState(false);
   const active = vault.vaultId === vaultId;
@@ -192,9 +194,12 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
   }, [vaultId]);
   useEffect(() => { void reload(); }, [reload]);
   // A folder pick belongs to the vault it was opened in (review of
-  // 2026-12-21, B2): it lists that vault's stored provider and binds its pick
-  // to the vault on screen. When another vault takes the screen, the pick
-  // closes; it never sends the old provider's folder to the new vault.
+  // 2026-12-21, B2): it lists that vault's stored provider. What keeps it off
+  // another vault is the render guard (`active &&` below): in the very render
+  // in which another vault takes the screen, the sheet is not drawn, so no
+  // handler of it holds that vault. This effect only clears the pick, so it
+  // does not come back when the vault returns; the pick handler itself binds
+  // only to the vault the sheet was opened for.
   useEffect(() => {
     if (active) return;
     setFolderPick(null);
@@ -220,6 +225,7 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
     });
   };
   const pickFolder = () => {
+    const forVault = vaultId;
     setBusy(true);
     void getStoredProvider(vaultId)
       .then(async (stored) => {
@@ -228,7 +234,7 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
         // The stored keys browse only an address this phone confirmed (F57);
         // until then the account page carries **Confirm address**.
         if (!(await folderPickAllowed(vaultId, stored))) return;
-        setFolderPick(stored);
+        setFolderPick({ stored, forVault });
       })
       .catch((error) => toast.warning(errorText(error)))
       .finally(() => setBusy(false));
@@ -283,14 +289,17 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
           await reload();
         }} />}
       {folderPick && active && (
-        <AreaBoundary key={`${vaultId}\n${folderPick.provider}`} area="sheet:cloudFolderPicker" size="dialog" exit={{ label: t("common.close"), onExit: () => setFolderPick(null) }}>
+        <AreaBoundary key={`${vaultId}\n${folderPick.stored.provider}`} area="sheet:cloudFolderPicker" size="dialog" exit={{ label: t("common.close"), onExit: () => setFolderPick(null) }}>
         <CloudFolderPickerSheet
           title={t("mobile.changeCloudFolder")}
-          listFolders={(path) => listProviderFolders(folderPick, path)}
-          createFolder={(path) => createProviderFolder(folderPick, path)}
+          listFolders={(path) => listProviderFolders(folderPick.stored, path)}
+          createFolder={(path) => createProviderFolder(folderPick.stored, path)}
           onClose={() => setFolderPick(null)}
           onPick={(path) => {
             setFolderPick(null);
+            // Not through the render guard alone: a handler of a render that
+            // already holds another vault binds nothing.
+            if (vault.vaultId !== folderPick.forVault) return;
             void changeRemoteFolder(vault, path).then(reload).catch((e) => { if (!isStepNoticeError(e)) toast.warning(errorText(e)); });
           }}
         />
