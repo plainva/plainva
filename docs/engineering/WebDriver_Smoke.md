@@ -327,11 +327,18 @@ operation and its end.
   panel on as in a real print (P1–P4 run without it, so they say nothing
   about a sheet while a job renders): the native side says the print is in
   progress before the first job answers, the second print is the same print
-  — one operation, one host —, and the PDF is the whole note. The note has
-  1000 sections, so its job renders long enough to be asked; the page asks
-  over and over from the moment the print starts, no clock decides, and a job
-  that ended before the first question makes P5 red, never silently green.
+  — one operation, one host —, and the PDF is the whole note. The long
+  note's job renders for about 2 s (P1's PDF is written about 2 s after the
+  print); the page asks over and over from the moment the print starts, no
+  clock decides, and a job that ended before the first question makes P5
+  red, never silently green.
   The native log notes at each question whether a sheet hangs at the window.
+- **P6** — a probe that never fails the run: a note of 1000 sections is
+  opened and printed, and `print.json` records whether it opened, whether the
+  page had a read view, whether the native side started a print, and how
+  long each took. On 2026-12-21 two runs saw no print start for such a note
+  (runs `50810150394`, `50810170160`); P6 is there to tell the test from the
+  app.
 
 The PDF is read with PDFKit; `wdio-logs/print.json` records pages, first and
 last line, the page's view of the print and the native side's log

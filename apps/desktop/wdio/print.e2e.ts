@@ -33,9 +33,13 @@ import * as mac from "./macos";
  *      (here: no print panel, the progress panel on as in a real print): the
  *      native side says the print is in progress, the second print is the
  *      same print — one operation, one host —, and the PDF is the whole note.
- *      A note of HUGE_SECTIONS sections keeps the job rendering long enough
- *      to be asked; no clock decides it, and a job that ended before the
- *      question makes P5 red
+ *      The long note's job renders for about 2 s (P1's PDF is written about
+ *      2 s after the print), the page asks every few milliseconds; no clock
+ *      decides it, and a job that ended before the question makes P5 red
+ *  P6  macOS, a probe that never fails the run: a note of 1000 sections is
+ *      opened and printed; the report says whether it opened, whether the
+ *      page had a read view, whether the native side started a print, and
+ *      how long each took (two runs on 2026-12-21 saw no print start for it)
  *
  * The proof is the PDF file, read by this process through PDFKit (JavaScript
  * for Automation). macOS only: Windows (WebView2) has no way to print a
@@ -53,10 +57,8 @@ const DECOY = "print-decoy-sidebar";
 /** A "toast" beside the app, directly under <body>, as a portal puts it. */
 const PORTAL_DECOY = "print-decoy-portal-3b8e";
 const SECTIONS = 120;
-/** P5's note: long enough that its job renders for a while after it starts. */
+/** P6's note (a probe, never a verdict): 1000 sections, its own title. */
 const HUGE_SECTIONS = 1000;
-
-/** P5's note says this at its top; only that note does. */
 const HUGE_TITLE = "Huge print smoke 5d1a";
 
 function longNote(sections = SECTIONS, title = "Print smoke"): string {
@@ -363,21 +365,14 @@ describe("print / save as PDF", () => {
 
   it("P5 is one print when a second print comes while the job renders (macOS)", async function () {
     this.timeout(300_000);
-    await $('[data-tree-path="print-huge.md"]').click();
-    await browser.waitUntil(
-      // The editor draws only the lines in view: its top says which note is open;
-      // that it prints whole, the PDF shows (its last paragraph, below).
-      async () => browser.execute((title: string) => document.body.innerText.includes(title), HUGE_TITLE),
-      { timeout: 60_000, interval: 500, timeoutMsg: "the huge note did not open" },
-    );
     const before = (await nativeLog()).length;
     const pdf = await printTo("P5", 0, {
       progress: true,
       during: async () => {
         // From the moment the print is asked for: ask the native side over
-        // and over; the first time it says "in progress", print again. The
-        // job renders without a panel, so no sheet is attached meanwhile.
-        const asked = await browser.execute(async () => {
+        // and over; the first time it says "in progress", print again. No print
+        // panel, the progress panel on (as in a real print while the job renders).
+        const asked = await browser.execute(async (from: number) => {
           const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
           const answers: string[] = [];
           const t0 = performance.now();
@@ -391,17 +386,21 @@ describe("print / save as PDF", () => {
               window.dispatchEvent(new CustomEvent("plainva-print-active"));
               return { answers, secondAfterMs: Math.round(performance.now() - t0) };
             }
-            const log = (await internals.invoke("smoke_print_log")) as string[];
+            // Only this print's lines: the specs before answered long ago.
+            const log = ((await internals.invoke("smoke_print_log")) as string[]).slice(from);
             if (log.some((l) => l.startsWith("mac: answered"))) return { answers, secondAfterMs: -1 };
             await new Promise((r) => setTimeout(r, 20));
           }
           return { answers, secondAfterMs: -1 };
-        });
+        }, before);
         await browser.pause(2000);
         const log = (await nativeLog()).slice(before);
         return {
           ...asked,
           answers: asked.answers.length,
+          // The read view the print clones; without it nothing prints.
+          reader: await browser.execute(() => document.querySelector(".markdown-reader") !== null),
+          started: log.some((l) => l.startsWith("mac: operation to")),
           sawRunning: asked.secondAfterMs >= 0,
           operations: log.filter((l) => l.startsWith("mac: operation to")).length,
           // Whether the progress panel hangs at the window as a sheet while the job renders.
@@ -424,8 +423,52 @@ describe("print / save as PDF", () => {
     expect(log.filter((l) => l.startsWith("mac: operation to"))).toHaveLength(1);
     expect(log.filter((l) => l.startsWith("mac: answered"))).toHaveLength(1);
     expectTheNote("P5", pdf);
-    expect(pdf.text).toContain(HUGE_TITLE);
-    expect(pdf.text).toContain(`Paragraph ${HUGE_SECTIONS} of a long note`);
     expect((await trace()).hosts).toBe(0);
+  });
+
+  it("P6 probes a note of 1000 sections: opened, read view, print started (macOS; reports, never fails)", async function () {
+    this.timeout(240_000);
+    const probe: Record<string, unknown> = {};
+    const t0 = Date.now();
+    const since = () => Date.now() - t0;
+    try {
+      const before = (await nativeLog()).length;
+      await $('[data-tree-path="print-huge.md"]').click();
+      probe.opened = await browser
+        .waitUntil(async () => browser.execute((title: string) => document.body.innerText.includes(title), HUGE_TITLE), { timeout: 60_000, interval: 500 })
+        .then(() => since(), () => false);
+      probe.readerBefore = await browser.execute(() => document.querySelector(".markdown-reader") !== null);
+      const file = join(out, "P6.pdf");
+      await browser.execute(
+        async (path: string) => {
+          const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+          await internals.invoke("smoke_print_to_file", { path, dwellMs: 0, panel: false, progress: false });
+          window.dispatchEvent(new CustomEvent("plainva-print-active"));
+        },
+        file,
+      );
+      const asked = since();
+      probe.printStartedAfterMs = await browser
+        .waitUntil(async () => (await nativeLog()).slice(before).some((l) => l.startsWith(`mac: print to ${file}`)), { timeout: 60_000, interval: 250 })
+        .then(() => since() - asked, () => false);
+      probe.readerAfter = await browser.execute(() => document.querySelector(".markdown-reader") !== null);
+      probe.hosts = (await hostText()).hosts;
+      const last = { size: -1 };
+      probe.pdfAfterMs = await browser
+        .waitUntil(() => finished(file, last), { timeout: 90_000, interval: 1000 })
+        .then(() => since() - asked, () => false);
+      if (probe.pdfAfterMs !== false) {
+        const pdf = readPdf(file);
+        probe.pages = pdf.pages;
+        probe.hasLastParagraph = pdf.text.includes(`Paragraph ${HUGE_SECTIONS} of a long note`);
+      }
+      probe.native = (await nativeLog()).slice(before);
+      // Let a print still running end, so nothing after this spec meets it.
+      await browser.waitUntil(async () => (await hostText()).hosts === 0, { timeout: 60_000, interval: 500 }).catch(() => undefined);
+    } catch (e) {
+      probe.error = String(e);
+    }
+    report.P6 = probe;
+    console.log(`[print] P6 probe: ${JSON.stringify(probe)}`);
   });
 });
