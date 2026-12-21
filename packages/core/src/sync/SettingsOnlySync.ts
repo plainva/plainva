@@ -108,7 +108,9 @@ export class SettingsOnlySync {
     const wait = this.refusedUntil - Date.now();
     // A refusal stands: its plan. Its time passed and the run then failed for a
     // reason that may pass (nobody answered): the growing pause, never zero.
-    return wait > 0 ? wait : syncBackoffDelayMs(this.intervalMs, this.failures);
+    // Never shorter than the interval: an interval above the cap (the phone
+    // offers 15 minutes) must not make a failure ask more often than success.
+    return wait > 0 ? wait : Math.max(this.intervalMs, syncBackoffDelayMs(this.intervalMs, this.failures));
   }
 
   /** What a failed run means for the next one (see the class comment). */

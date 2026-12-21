@@ -248,3 +248,19 @@ describe("a run by hand next to the timer's run", () => {
     await sync.stopAndDrain();
   });
 });
+
+describe("an interval above the cap", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it.each([[900_000, 900_000], [3_600_000, 3_600_000], [15_000, 30_000]])("at a %i ms interval the run after a failure comes after %i ms, never sooner than the interval", async (interval, after) => {
+    const runner = { run: vi.fn().mockRejectedValue(new Error("Failed to fetch")) };
+    const sync = new SettingsOnlySync(runner, { download: vi.fn(), upload: vi.fn(), pull: vi.fn() } as never, {} as never, interval, () => undefined);
+    sync.start();
+    await vi.advanceTimersByTimeAsync(after - 1);
+    expect(runner.run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(runner.run).toHaveBeenCalledTimes(2);
+    await sync.stopAndDrain();
+  });
+});
