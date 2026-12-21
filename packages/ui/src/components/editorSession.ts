@@ -46,7 +46,7 @@ import { coveredTopMargins } from "./lineJump";
 import { minimalDocChange } from "../lib/textDiff";
 import { countWords } from "../lib/wordCount";
 import { markdownToPlainText } from "../lib/markdownToPlainText";
-import { copyOut, dragOut, dropIn, dropInputFilter, editorCopyVault, pasteIn } from "./editorClipboard";
+import { copyOut, dragEnded, dragOut, dropIn, dropInputFilter, editorCopyVault, pasteIn } from "./editorClipboard";
 import { spellcheckAttr, spellcheckFor, subscribeSpellcheck, type WritingPurpose } from "../lib/spellcheck";
 import { spellcheckExemptions } from "./spellcheckExemptions";
 import type { EditorTriggerDeps } from "./editorTriggers";
@@ -440,6 +440,7 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
               copy: (event, view) => copyOut(event, view),
               cut: (event, view) => copyOut(event, view),
               dragstart: (event, view) => dragOut(event, view),
+              dragend: () => dragEnded(),
             }),
           ]
         : [],

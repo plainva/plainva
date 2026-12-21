@@ -254,8 +254,17 @@ describe("Plainva native smoke", () => {
     }, passage);
     mac.activatePlainva();
     mac.keystroke("c", ["command"]);
-    const html = mac.osa("ObjC.import('AppKit'); ObjC.unwrap($.NSPasteboard.generalPasteboard.stringForType('public.html')) || ''", "JavaScript");
-    if (!html.includes("data-plainva-copy=")) throw new Error(`the pasteboard's HTML after Cmd+C carries no copy id: ${html.slice(0, 300) || "(no HTML)"}`);
+    // The pasteboard is written as the key is handled: asked again for a while, not once (review 2, F12).
+    let html = "";
+    await waitFor(
+      async () => {
+        html = mac.osa("ObjC.import('AppKit'); ObjC.unwrap($.NSPasteboard.generalPasteboard.stringForType('public.html')) || ''", "JavaScript");
+        return html.includes("data-plainva-copy=");
+      },
+      10_000,
+      () => `the pasteboard's HTML after Cmd+C carries no copy id: ${html.slice(0, 300) || "(no HTML)"}`,
+    );
+    console.log(`S2b: the pasteboard's HTML begins ${JSON.stringify(html.slice(0, 160))}`);
     await browser.execute(() => {
       const v = (document.querySelector(".cm-content") as unknown as { cmTile: { root: { view: any } } }).cmTile.root.view; // eslint-disable-line @typescript-eslint/no-explicit-any
       v.focus();

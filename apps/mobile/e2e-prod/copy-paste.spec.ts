@@ -91,6 +91,8 @@ test("the reader's Copy, pasted while editing: the passage's Markdown, character
   // The passage spans a heading, a task with a wiki link and a nested numbered list.
   expect(passage).toContain("- [ ] Call [[Anna|her]]");
   await page.getByTestId("read-selection-copy").click();
+  // The bar writes the clipboard after the click; its message says the write is done.
+  await expect(page.getByText("Copied", { exact: true })).toBeVisible();
   // Other programs get readable text, and the HTML.
   const plain = await page.evaluate(() => navigator.clipboard.readText());
   expect(plain).not.toContain("[[");

@@ -1595,9 +1595,9 @@ export function EditorHost({
               const drawn = readDrawnSelection(view.contentDOM);
               const { from: selFrom, to } = view.state.selection.main;
               const asNote = resolveOpenAction(path) !== "text";
-              // As the editor's own copy: a passage selected from a heading's first letter takes its hidden marks (copyStart).
+              // As the editor's own copy: a passage selected from a heading's first letter takes its marks where they are not drawn (copyStart: the reader, not while editing).
               const live = view.contentDOM.getAttribute("data-pv-live-preview") === "true";
-              const from = asNote && live && selFrom < to ? copyStart(view.state, selFrom, to) : selFrom;
+              const from = asNote && live && selFrom < to ? copyStart(view.state, selFrom, to, view) : selFrom;
               const selected = view.state.sliceDoc(from, to);
               const text = readerCopyText({
                 drawn,
@@ -1607,7 +1607,7 @@ export function EditorHost({
               if (text === null) { if (!drawn) setDrawnSelection(null); return; }
               // A passage of a note copies as the editor's own copy does (issue 209): readable
               // text and HTML, and a paste in Plainva gets the Markdown back. Drawn content copies what it shows.
-              const written = !drawn && asNote ? writeNoteCopy(selected, vault.vaultId) : navigator.clipboard.writeText(text);
+              const written = !drawn && asNote ? writeNoteCopy(selected, vault.vaultId, selFrom - from) : navigator.clipboard.writeText(text);
               void written
                 .then(() => toast.info(t("editor.copied")))
                 .catch(() => toast.error(t("contextMenu.copyFailed")));

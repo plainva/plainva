@@ -27,6 +27,10 @@
 
 import { EditorSelection, Facet, type EditorState, type SelectionRange } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { syntaxTree } from "@codemirror/language";
+import type { SyntaxNode } from "./incrementalBlocks";
+import { isEditorInteractive } from "./editorInteractive";
+import { readAsTextTouches } from "./readAsText";
 import { copyMarkdownToHtml } from "../lib/copyHtml";
 import { markdownToHtml } from "../lib/markdownToHtml";
 import { markdownToPlainText } from "../lib/markdownToPlainText";
@@ -44,6 +48,11 @@ export interface PlainvaCopy {
   vault: string;
   /** When it was copied (ms): a copy is known for a day, then a paste gets its text. */
   at: number;
+  /**
+   * How many characters at its start are a heading's marks the person did not see and the copy
+   * took (`copyStart`): written only where they make a heading (`headingPlace`), else left out.
+   */
+  lead?: number;
 }
 
 /** The attribute that names the copy in the HTML fragment. */
@@ -64,13 +73,17 @@ export const COPY_STORED_MAX_CHARS = 256 * 1024;
 
 /**
  * The HTML that builds blocks as the reading view does (`copyMarkdownToHtml`, a full parse) is
- * made for a passage up to this size and a line prefix (indent, quote marks) up to this length; a
+ * made for a passage up to this size and a line prefix up to this length; the prefix is what a line
+ * opens its blocks with (indent, quote marks and list markers, `- - - x` as much as `> > x`). A
  * larger or deeper one gets the HTML the editor gave before (`markdownToHtml`, line by line, lists
  * flat), so a copy, a cut and the start of a drag cost what they cost before (review 1, H2: a
- * full parse of 4 MB took 9 s, of a list 600 levels deep 6 s). The round trip in Plainva needs only
- * the id, which both carry.
+ * full parse of 4 MB took 9 s, of a list 600 levels deep 6 s; review 2, H5: `- ` 800 times in one
+ * line took 245 ms and 1 200 times overflowed the stack). The round trip in Plainva needs only the
+ * id, which both carry.
  */
-export const COPY_RICH_HTML_MAX_CHARS = 16 * 1024;
+// 8 KB (review 2, F14): measured on 21.12. per content, the dearest (footnotes) took 31 ms at 8 KB
+// and 72 ms at 16 KB, where the HTML the editor gave before took under 3 ms; under 50 ms at this size.
+export const COPY_RICH_HTML_MAX_CHARS = 8 * 1024;
 export const COPY_RICH_HTML_MAX_PREFIX = 64;
 
 /** The vault an editor's copies are filed under (the session sets it, `createEditorSession`). */
@@ -152,13 +165,19 @@ function recall(id: string): PlainvaCopy | null {
         stale.push(key);
         continue;
       }
-      if (key === storeKey(copy as PlainvaCopy, slotOfKey(key)) && copy.id === id) found = { ...(copy as PlainvaCopy), linewise: copy.linewise === true };
+      if (key === storeKey(copy as PlainvaCopy, slotOfKey(key)) && copy.id === id) found = { ...(copy as PlainvaCopy), linewise: copy.linewise === true, lead: leadOf(copy) };
     } catch {
       stale.push(key);
     }
   }
   removeKeys(stale);
   return found;
+}
+
+/** The marks a stored copy took, where they are a count within its Markdown; else none. */
+function leadOf(copy: Partial<PlainvaCopy>): number {
+  const lead = copy.lead;
+  return typeof lead === "number" && Number.isInteger(lead) && lead > 0 && lead < (copy.markdown?.length ?? 0) ? lead : 0;
 }
 
 /**
@@ -178,20 +197,38 @@ function sameLines(text: string): string {
 /** Whether a passage gets the HTML built as the reading view builds it (see `COPY_RICH_HTML_MAX_CHARS`); one pass, no parse. */
 export function copyGetsRichHtml(markdown: string): boolean {
   if (markdown.length > COPY_RICH_HTML_MAX_CHARS) return false;
-  let prefix = 0;
-  let atLineStart = true;
-  for (let i = 0; i < markdown.length; i++) {
-    const c = markdown.charCodeAt(i);
-    if (c === 10) {
-      prefix = 0;
-      atLineStart = true;
-    } else if (atLineStart && (c === 32 || c === 9 || c === 62)) {
-      if (++prefix > COPY_RICH_HTML_MAX_PREFIX) return false;
-    } else {
-      atLineStart = false;
+  let i = 0;
+  while (i < markdown.length) {
+    // The line's prefix: blanks, quote marks and list markers, each character read once.
+    const start = i;
+    for (;;) {
+      const c = markdown.charCodeAt(i);
+      const step = c === 32 || c === 9 || c === 62 ? 1 : listMarkerLength(markdown, i);
+      if (step === 0) break;
+      i += step;
+      if (i - start > COPY_RICH_HTML_MAX_PREFIX) return false;
     }
+    const end = markdown.indexOf("\n", i);
+    if (end < 0) break;
+    i = end + 1;
   }
   return true;
+}
+
+function isBlankOrEnd(text: string, i: number): boolean {
+  const c = text.charCodeAt(i);
+  return i >= text.length || c === 32 || c === 9 || c === 10 || c === 13;
+}
+
+/** The length of a list marker at `i` (`-`, `*`, `+`, `1.`, `1)` followed by a blank or the line's end), else 0. */
+function listMarkerLength(text: string, i: number): number {
+  const c = text.charCodeAt(i);
+  if (c === 45 || c === 42 || c === 43) return isBlankOrEnd(text, i + 1) ? 1 : 0;
+  let j = i;
+  while (j < text.length && j - i < 9 && text.charCodeAt(j) >= 48 && text.charCodeAt(j) <= 57) j++;
+  if (j === i) return 0;
+  const d = text.charCodeAt(j);
+  return (d === 46 || d === 41) && isBlankOrEnd(text, j + 1) ? j + 1 - i : 0;
 }
 
 /** The HTML of a copy for other programs (see `copyGetsRichHtml`). */
@@ -203,8 +240,8 @@ function copyHtmlOf(markdown: string): string {
  * What a copy puts on the clipboard: readable text, HTML naming the copy, and the copy to
  * remember. `plain` is the readable text as the editor's output filter gave it, where there is one.
  */
-export function copyFormats(markdown: string, vault: string, linewise = false, plain = markdownToPlainText(markdown)): { plain: string; html: string; copy: PlainvaCopy } {
-  const copy: PlainvaCopy = { id: newCopyId(), markdown, plain, linewise, vault, at: clock() };
+export function copyFormats(markdown: string, vault: string, linewise = false, plain = markdownToPlainText(markdown), lead = 0): { plain: string; html: string; copy: PlainvaCopy } {
+  const copy: PlainvaCopy = { id: newCopyId(), markdown, plain, linewise, vault, at: clock(), ...(lead > 0 ? { lead } : {}) };
   return { plain, html: `<div ${COPY_ATTRIBUTE}="${copy.id}">${copyHtmlOf(markdown)}</div>`, copy };
 }
 
@@ -268,35 +305,73 @@ function textOf(data: DataTransfer): ClipboardText {
   return { plain: data.getData("text/plain"), html: data.getData("text/html") };
 }
 
-/** The marks in front of a heading's text, which the live preview hides while the caret is elsewhere. */
-const HIDDEN_HEADING_PREFIX = /^[ \t>]*#{1,6}[ \t]+$/;
+/** What may stand in front of a heading's text on its line: blanks, quote marks, the heading's marks. */
+const HEADING_PREFIX = /^[ \t>]*#{1,6}[ \t]+$/;
 
 /**
  * Where a copy in the live preview begins: a selection made from the first letter the person sees
- * of a heading begins after its hidden `## `, which no mouse can reach (review 1, F9). When it
- * starts there and reaches the end of that line, it takes the heading from the line's start. A
- * passage that ends inside the heading's line (a word of it) stays as selected.
+ * of a heading begins after its `## `, which no mouse can reach where the live preview hides them
+ * (review 1, F9). When it starts there and reaches the end of that line, it takes the heading from
+ * the line's start. Only where the marks are hidden while the selection stands (review 2, H3/H4),
+ * which is in a reader: an editor that is not interactive (`isEditorInteractive`), the phone's read
+ * mode or a desktop note that cannot be edited (a shared workspace read only, a note frozen while it
+ * is moved), both set through `setEditable`; read from the state at the moment of the copy.
+ * - not while editing: the lines a selection touches show their marks (`activeLineSet` in
+ *   LivePreviewPlugin.ts), so the person sees the `## ` outside the selection, and a paste or a cut
+ *   there takes exactly the selection;
+ * - only on a line the syntax tree reads as an ATX heading whose marks end where the selection
+ *   begins: a `# ` in code, math, HTML, front matter or a comment is text and shows;
+ * - not in a stretch read as text (the marks show there, `withoutReadAsText`);
+ * - with the view, only where its line draws nothing in front of the selection: the tree reads a
+ *   `# ` in a block the parser does not know (`$$` math) as a heading, which the reader draws as a
+ *   block of its own. Every copy, cut and drag passes its view; without one (a test of the rules
+ *   above) the drawing is not asked.
+ * A passage that ends inside the heading's line (a word of it) stays as selected.
  */
-export function copyStart(state: EditorState, from: number, to: number): number {
+export function copyStart(state: EditorState, from: number, to: number, view?: EditorView): number {
   const line = state.doc.lineAt(from);
-  if (from === line.from || to < line.to) return from;
-  return HIDDEN_HEADING_PREFIX.test(state.sliceDoc(line.from, from)) ? line.from : from;
+  if (from === line.from || to < line.to || isEditorInteractive(state)) return from;
+  if (!HEADING_PREFIX.test(state.sliceDoc(line.from, from)) || readAsTextTouches(state, line.from, from)) return from;
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(from, -1); node; node = node.parent) {
+    if (!/^ATXHeading[1-6]$/.test(node.name)) continue;
+    // An ATX heading is one line, and `HEADING_PREFIX` put its marks in front of `from`.
+    return !view || drawsNothingBefore(view, from) ? line.from : from;
+  }
+  return from;
+}
+
+/** Whether the line of `pos` draws nothing in front of it, as a line of text (`.cm-line`) of the view. */
+function drawsNothingBefore(view: EditorView, pos: number): boolean {
+  try {
+    const { node, offset } = view.domAtPos(pos);
+    const line = (node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest(".cm-line");
+    if (!line || !view.contentDOM.contains(line)) return false;
+    const range = document.createRange();
+    range.setStart(line, 0);
+    range.setEnd(node, offset);
+    return range.toString().trim() === "";
+  } catch {
+    // Not drawn (outside the viewport): nothing is taken.
+    return false;
+  }
 }
 
 /**
  * What a copy takes, as CodeMirror reads it (`copiedRange` in @codemirror/view): the selections, or
  * the caret's lines. `live`: a selection is widened over a heading's hidden marks (`copyStart`).
  */
-export function copiedRanges(state: EditorState, live = false): { markdown: string; ranges: { from: number; to: number }[]; linewise: boolean } {
+export function copiedRanges(state: EditorState, live = false, view?: EditorView): { markdown: string; ranges: { from: number; to: number }[]; linewise: boolean; lead: number } {
   const content: string[] = [];
   const ranges: { from: number; to: number }[] = [];
-  for (const range of state.selection.ranges) {
-    if (range.empty) continue;
-    const from = live ? copyStart(state, range.from, range.to) : range.from;
+  const selected = state.selection.ranges.filter((range) => !range.empty);
+  // One selection only: the marks a copy took stand at its start (`PlainvaCopy.lead`).
+  const widen = live && selected.length === 1;
+  for (const range of selected) {
+    const from = widen ? copyStart(state, range.from, range.to, view) : range.from;
     content.push(state.sliceDoc(from, range.to));
     ranges.push({ from, to: range.to });
   }
-  if (content.length > 0) return { markdown: content.join(state.lineBreak), ranges, linewise: false };
+  if (content.length > 0) return { markdown: content.join(state.lineBreak), ranges, linewise: false, lead: selected[0].from - ranges[0].from };
   let upto = -1;
   for (const { from } of state.selection.ranges) {
     const line = state.doc.lineAt(from);
@@ -306,7 +381,25 @@ export function copiedRanges(state: EditorState, live = false): { markdown: stri
     }
     upto = line.number;
   }
-  return { markdown: content.join(state.lineBreak), ranges, linewise: true };
+  return { markdown: content.join(state.lineBreak), ranges, linewise: true, lead: 0 };
+}
+
+/** Where a heading's marks make a heading: at a line's start, behind blanks, quote marks and list markers only. */
+const HEADING_PLACE = /^(?:[ \t>]|(?:[-*+]|\d{1,9}[.)])[ \t])*$/;
+
+/** Whether marks written at `pos` begin a heading (`HEADING_PLACE`). */
+function headingPlace(state: EditorState, pos: number): boolean {
+  return HEADING_PLACE.test(state.sliceDoc(state.doc.lineAt(pos).from, pos));
+}
+
+/**
+ * The Markdown a copy writes at these places: the marks it took (`lead`) only where every place
+ * makes them a heading; elsewhere (inside a line, a table cell) the passage as selected (review 2).
+ */
+function markdownAt(copy: Pick<PlainvaCopy, "markdown" | "lead">, state: EditorState | null, places: readonly number[]): string {
+  const lead = copy.lead ?? 0;
+  if (lead <= 0) return copy.markdown;
+  return state && places.every((pos) => headingPlace(state, pos)) ? copy.markdown : copy.markdown.slice(lead);
 }
 
 /**
@@ -319,11 +412,11 @@ export function copyOut(event: ClipboardEvent, view: EditorView): boolean {
   if (!data || !selectionInEditor(view)) return false;
   // A cut dispatches: what the DOM holds unread is read first, or the update would drop it (H1).
   if (event.type === "cut") readPendingInput(view);
-  const { markdown, ranges, linewise } = copiedRanges(view.state, true);
+  const { markdown, ranges, linewise, lead } = copiedRanges(view.state, true, view);
   const plain = outputFiltered(view.state, markdown);
   // Nothing readable and not whole lines (a fence line, only a comment): the platform's own copy, as CodeMirror leaves it (F2).
   if (!plain && !linewise) return false;
-  const formats = copyFormats(markdown, view.state.facet(editorCopyVault), linewise, plain);
+  const formats = copyFormats(markdown, view.state.facet(editorCopyVault), linewise, plain, lead);
   data.clearData();
   data.setData("text/plain", formats.plain);
   data.setData("text/html", formats.html);
@@ -341,10 +434,21 @@ export function dragOut(event: DragEvent, view: EditorView): boolean {
   if (!data || (event.target as HTMLElement | null)?.draggable) return false;
   const range = view.state.selection.main;
   if (range.empty) return false;
-  const markdown = view.state.sliceDoc(range.from, range.to);
-  const formats = copyFormats(markdown, view.state.facet(editorCopyVault), false, outputFiltered(view.state, markdown));
+  // As a copy: a passage begun at a heading's first letter takes the marks it does not show (`copyStart`).
+  const from = copyStart(view.state, range.from, range.to, view);
+  const markdown = view.state.sliceDoc(from, range.to);
+  // The text CodeMirror gives the drag: the selection's, through the output filter.
+  const plain = outputFiltered(view.state, view.state.sliceDoc(range.from, range.to));
+  const formats = copyFormats(markdown, view.state.facet(editorCopyVault), false, plain, range.from - from);
   data.setData("text/html", formats.html);
   remember(formats.copy, "drag");
+  return false;
+}
+
+/** The end of a drag, dropped or not: its passage is no longer remembered (review 2, F11). A drop reads it before this. */
+export function dragEnded(): boolean {
+  remembered.drag = null;
+  removeKeys(storedKeys("drag"));
   return false;
 }
 
@@ -354,9 +458,10 @@ export function dragOut(event: DragEvent, view: EditorView): boolean {
  * selections as the copy has lines, above the caret's line for a copy of whole lines, else over
  * the selection.
  */
-export function insertCopy(view: EditorView, copy: Pick<PlainvaCopy, "markdown" | "linewise">): void {
+export function insertCopy(view: EditorView, copy: Pick<PlainvaCopy, "markdown" | "linewise" | "lead">): void {
   readPendingInput(view);
-  const input = inputFiltered(view, copy.markdown);
+  const places = view.state.selection.ranges.map((range) => (copy.linewise && range.empty ? view.state.doc.lineAt(range.from).from : range.from));
+  const input = inputFiltered(view, markdownAt(copy, view.state, places));
   const { state } = view;
   const text = state.toText(input);
   const byLine = text.lines === state.selection.ranges.length;
@@ -401,8 +506,10 @@ export function pasteIntoField(event: ClipboardEvent, field: HTMLTextAreaElement
   const copy = copyOnClipboard(textOf(event.clipboardData));
   if (!copy) return;
   event.preventDefault();
-  if (typeof document.execCommand === "function" && document.execCommand("insertText", false, copy.markdown)) return;
-  field.setRangeText(copy.markdown, field.selectionStart, field.selectionEnd, "end");
+  // A cell holds no heading: a copy's hidden marks stay out.
+  const markdown = markdownAt(copy, null, []);
+  if (typeof document.execCommand === "function" && document.execCommand("insertText", false, markdown)) return;
+  field.setRangeText(markdown, field.selectionStart, field.selectionEnd, "end");
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
@@ -436,7 +543,9 @@ export function dropIn(event: DragEvent, view: EditorView): boolean {
   if (view.state.readOnly || !data || (data.files && data.files.length > 0)) return false;
   const copy = copyOnClipboard(textOf(data));
   if (!copy) return false;
-  droppedCopy = { plain: sameLines(data.getData("text/plain")), markdown: copy.markdown };
+  // Where CodeMirror's drop places it (`dropPos` in @codemirror/view: the point under the pointer).
+  const at = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+  droppedCopy = { plain: sameLines(data.getData("text/plain")), markdown: markdownAt(copy, view.state, [at]) };
   queueMicrotask(() => {
     droppedCopy = null;
   });
@@ -461,15 +570,18 @@ export async function copyFromView(view: EditorView, cut: boolean): Promise<bool
   if (typeof document.execCommand === "function" && document.execCommand(cut ? "cut" : "copy")) return true;
   // The source mode copies the Markdown as written (no filter there), the live preview its formats.
   const live = view.contentDOM.getAttribute("data-pv-live-preview") === "true";
-  const { markdown, linewise } = copiedRanges(view.state, live);
+  const { markdown, linewise, ranges, lead } = copiedRanges(view.state, live, view);
   if (!markdown) return false;
-  const formats = copyFormats(markdown, vault, linewise, outputFiltered(view.state, markdown));
+  const doc = view.state.doc;
+  const formats = copyFormats(markdown, vault, linewise, outputFiltered(view.state, markdown), lead);
   await writeFormats(live ? formats : null, markdown);
   if (live) remember(formats.copy);
   if (cut && !view.state.readOnly) {
-    // The clipboard API waited: the document may have changed meanwhile, so the ranges are read again.
+    // The clipboard API waited: the cut deletes what was copied, and only while the note is as it
+    // was then; a selection moved meanwhile is not what was copied (review 2, F10). A note changed
+    // meanwhile keeps its text, the copy is on the clipboard.
     readPendingInput(view);
-    view.dispatch({ changes: copiedRanges(view.state, live).ranges, scrollIntoView: true, userEvent: "delete.cut" });
+    if (view.state.doc.eq(doc)) view.dispatch({ changes: ranges, scrollIntoView: true, userEvent: "delete.cut" });
   }
   return true;
 }
@@ -498,8 +610,8 @@ async function writeFormats(formats: { plain: string; html: string } | null, raw
  * Copy a passage of a note through the clipboard API (the phone's selection bar): readable text,
  * the HTML and the copy's id, as the editor's own copy puts them.
  */
-export async function writeNoteCopy(markdown: string, vault: string): Promise<void> {
-  const formats = copyFormats(markdown, vault);
+export async function writeNoteCopy(markdown: string, vault: string, lead = 0): Promise<void> {
+  const formats = copyFormats(markdown, vault, false, markdownToPlainText(markdown), lead);
   await writeFormats(formats, markdown);
   remember(formats.copy);
 }

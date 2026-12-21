@@ -5,15 +5,17 @@ import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
 // whose module-level `Store.load` needs the Tauri bridge (absent in jsdom).
 vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 
-import { EditorSelection, StateEffect } from "@codemirror/state";
+import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
+import { markdown } from "@codemirror/lang-markdown";
 import type { EditorView } from "@codemirror/view";
 import type { i18n as I18nInstance } from "i18next";
 import { undo } from "@codemirror/commands";
-import { COPY_ATTRIBUTE, COPY_KEPT_MS, COPY_RICH_HTML_MAX_CHARS, COPY_RICH_HTML_MAX_PREFIX, COPY_STORED_MAX_CHARS, copyFromEditable, copyGetsRichHtml, copyStart, copyMarkdownToHtml, createEditorSession, dropIn, editorCopyVaultPrefix, forgetCopyInThisWindowForTests, forgetEditorCopies, markdownToHtml, markdownToPlainText, pasteClipboardText, pasteIntoField, setCopyClockForTests, writeNoteCopy, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
+import { COPY_ATTRIBUTE, COPY_KEPT_MS, COPY_RICH_HTML_MAX_CHARS, COPY_RICH_HTML_MAX_PREFIX, COPY_STORED_MAX_CHARS, copyFromEditable, copyFromView, copyGetsRichHtml, copyStart, copyMarkdownToHtml, createEditorSession, dropIn, editorCopyVaultPrefix, forgetCopyInThisWindowForTests, forgetEditorCopies, markdownToHtml, markdownToPlainText, pasteClipboardText, pasteIntoField, setCopyClockForTests, writeNoteCopy, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
 import { EditorView as CMView } from "@codemirror/view";
 import { forceFullParse } from "../test-parse";
 import { collectPerVaultLocalStorageKeys } from "../services/vaultForget";
 import { COPY_CORPUS } from "./copyPasteCorpus";
+import { readAsTextField } from "../../../../packages/ui/src/components/readAsText";
 
 /**
  * Copy and paste between Plainva's editors give back the Markdown, character
@@ -477,14 +479,40 @@ describe("what CodeMirror's own handlers do before they dispatch, the editor's h
 
 describe("a copy, a cut and the start of a drag cost what they cost before, however large or deep (review 1 of #209, H2)", () => {
   it("the HTML built as the reading view builds it is made up to a size and a line prefix, one pass to tell", () => {
+    // Measured (review 2, F14): over 8 KB the dearest content took more than 50 ms.
+    expect(COPY_RICH_HTML_MAX_CHARS).toBeLessThanOrEqual(8 * 1024);
     expect(copyGetsRichHtml("a".repeat(COPY_RICH_HTML_MAX_CHARS))).toBe(true);
     expect(copyGetsRichHtml("a".repeat(COPY_RICH_HTML_MAX_CHARS + 1))).toBe(false);
-    expect(copyGetsRichHtml(`${" ".repeat(COPY_RICH_HTML_MAX_PREFIX)}- x`)).toBe(true);
+    // The list marker and its blank belong to the prefix (review 2, H5).
+    expect(copyGetsRichHtml(`${" ".repeat(COPY_RICH_HTML_MAX_PREFIX - 2)}- x`)).toBe(true);
+    expect(copyGetsRichHtml(`${" ".repeat(COPY_RICH_HTML_MAX_PREFIX - 1)}- x`)).toBe(false);
     expect(copyGetsRichHtml(`a\n${" ".repeat(COPY_RICH_HTML_MAX_PREFIX + 1)}- x`)).toBe(false);
     expect(copyGetsRichHtml(`${"> ".repeat(COPY_RICH_HTML_MAX_PREFIX / 2 + 1)}q`)).toBe(false);
     expect(copyGetsRichHtml(`\t${"\t".repeat(COPY_RICH_HTML_MAX_PREFIX)}x`)).toBe(false);
     // Space inside a line is no prefix.
     expect(copyGetsRichHtml(`x${" ".repeat(500)}y`)).toBe(true);
+  });
+
+  it("H5: list markers open blocks as quote marks do: a line of them is as deep as its prefix, wherever they stand", () => {
+    // The forms of review 2: each parsed fully took hundreds of milliseconds, or overflowed the stack.
+    expect(copyGetsRichHtml(`${"- ".repeat(800)}x`)).toBe(false);
+    expect(copyGetsRichHtml(`${"1. ".repeat(800)}x`)).toBe(false);
+    expect(copyGetsRichHtml(`${"> - ".repeat(400)}x`)).toBe(false);
+    expect(copyGetsRichHtml(`ok\n\n${"* ".repeat(40)}x`)).toBe(false);
+    expect(copyGetsRichHtml(`${"+ ".repeat(40)}x`)).toBe(false);
+    expect(copyGetsRichHtml(`${"2) ".repeat(30)}x`)).toBe(false);
+    expect(copyGetsRichHtml(`${"- ".repeat(70)}`)).toBe(false); // markers to the line's end
+    // Up to the prefix, and what is no marker.
+    expect(copyGetsRichHtml(`${"- ".repeat(COPY_RICH_HTML_MAX_PREFIX / 2)}x`)).toBe(true);
+    expect(copyGetsRichHtml(`${"- ".repeat(COPY_RICH_HTML_MAX_PREFIX / 2 + 1)}x`)).toBe(false);
+    expect(copyGetsRichHtml(`${"-".repeat(2000)}`)).toBe(true); // a rule
+    expect(copyGetsRichHtml(`${"**".repeat(2000)}`)).toBe(true);
+    expect(copyGetsRichHtml(`${"1".repeat(2000)}. x`)).toBe(true); // ten digits and more are no list marker
+    expect(copyGetsRichHtml(`x ${"- ".repeat(800)}`)).toBe(true); // inside the line: text
+    // And a copy of the first form goes the old way.
+    const line = `${"- ".repeat(800)}x`;
+    const html = copy(editor(line), 0, line.length).getData("text/html");
+    expect(html).toBe(`<div ${COPY_ATTRIBUTE}="${idOf(html)}">${markdownToHtml(line)}</div>`);
   });
 
   it("over the size: the HTML the editor gave before, with the id; the round trip is whole", () => {
@@ -609,26 +637,357 @@ describe("the clipboard API's ways (review 1 of #209)", () => {
   });
 });
 
-describe("a passage begun at the first letter of a heading takes its hidden marks (review 1 of #209, F9)", () => {
+describe("a passage begun at the first letter of a heading takes its hidden marks, only where they are hidden (review 1 of #209, F9; review 2, H3/H4)", () => {
   const text = "Intro\n\n## Steps **now**\n\n- item\n";
   const at = text.indexOf("Steps");
+  /** A reader: the phone's read mode, or a desktop note that cannot be edited. */
+  const reader = (doc: string, phone = true) => editor(doc, "live", phone, "/vaults/A", { editable: false });
 
-  it("from the first letter to past the line: the heading from the line's start, in a copy and a cut", () => {
-    expect(paste(editor(""), copy(editor(text), at, text.length))).toBe(text.slice(at - 3));
-    const view = editor(text);
-    copy(view, at, text.length, "cut");
-    expect(view.state.doc.toString()).toBe(text.slice(0, at - 3));
-    // In a quote too.
-    const quoted = "> ### Q\n> more\n";
-    expect(paste(editor(""), copy(editor(quoted), 6, quoted.length))).toBe(quoted);
+  it("in a reader, from the first letter to past the line: the heading from the line's start", () => {
+    for (const phone of [true, false]) {
+      expect(paste(editor(""), copy(reader(text, phone), at, text.length))).toBe(text.slice(at - 3));
+      const quoted = "> ### Q\n> more\n";
+      expect(paste(editor(""), copy(reader(quoted, phone), 6, quoted.length))).toBe(quoted);
+    }
+  });
+
+  it("the reader is the one switch both shells set (`setEditable`), read at the moment of the copy", () => {
+    // Desktop (`Editor.tsx`: a shared workspace read only, a note frozen while it is moved; each pane of
+    // the split view is such an editor) and phone (`EditorHost.tsx`: the read mode) set it; no other
+    // surface builds an editor session (the mail composer's own editor carries none of these handlers).
+    for (const phone of [false, true]) {
+      const view = editor(text, "live", phone);
+      const session = open[open.length - 1];
+      expect(copyStart(view.state, at, text.length, view)).toBe(at);
+      session.setEditable(false);
+      expect(copyStart(view.state, at, text.length, view)).toBe(at - 3);
+      const clipboard = copy(view, at, text.length);
+      session.setEditable(true);
+      expect(copyStart(view.state, at, text.length, view)).toBe(at);
+      // The copy made in the reader keeps what it took then.
+      expect(paste(editor(""), clipboard)).toBe(text.slice(at - 3));
+    }
+  });
+
+  it("while editing the selection shows the heading's marks: a copy, a paste over it and a cut take exactly the selection", () => {
+    for (const phone of [false, true]) {
+      expect(paste(editor(""), copy(editor(text, "live", phone), at, text.length))).toBe(text.slice(at));
+      // H3: a paste over the selection it was copied from gives the note back.
+      const view = editor("Intro\n\n## Title here\n\nPara", "live", phone);
+      const title = view.state.doc.toString().indexOf("Title");
+      const end = title + "Title here".length;
+      const clipboard = copy(view, title, end);
+      view.dispatch({ selection: EditorSelection.single(title, end) });
+      fire(view, "paste", clipboard);
+      expect(view.state.doc.toString()).toBe("Intro\n\n## Title here\n\nPara");
+      copy(view, title, end, "cut");
+      expect(view.state.doc.toString()).toBe("Intro\n\n## \n\nPara");
+      // The state says so alone, before any drawing is asked.
+      expect(copyStart(editor(text, "live", phone).state, at, text.length)).toBe(at);
+    }
+  });
+
+  it("a reader's selection of several passages takes exactly them: the taken marks stand at one start only", () => {
+    for (const phone of [true, false]) {
+      const view = reader(text, phone);
+      const item = text.indexOf("item");
+      view.focus();
+      view.dispatch({ selection: EditorSelection.create([EditorSelection.range(at, at + 13), EditorSelection.range(item, item + 4)]) });
+      expect(view.state.selection.ranges.length).toBe(2);
+      const clipboard = new Clipboard();
+      fire(view, "copy", clipboard);
+      expect(paste(editor(""), clipboard)).toBe("Steps **now**\nitem");
+    }
+  });
+
+  it("H4: a `# ` that is text (code, math, HTML, front matter, a comment, a tag) is never taken", () => {
+    for (const doc of ["$$\n# m\n$$\n", "```sh\n# install deps\n```\n", "Intro\n\n    # nested comment\n", "<div>\n# h\n</div>\n", "---\ntitle: x\n# c\n---\nBody\n", "#tag rest\n", "####### seven\n"]) {
+      const view = reader(doc);
+      const line = view.state.doc.lines > 1 ? view.state.doc.line(doc.startsWith("Intro") ? 3 : 2) : view.state.doc.line(1);
+      const hash = line.text.indexOf("#");
+      const from = line.from + line.text.indexOf(" ", hash) + 1;
+      expect(copyStart(view.state, from, line.to, view), doc).toBe(from);
+      // The tree alone says so too, without asking the drawing.
+      expect(copyStart(view.state, from, line.to), `${doc} (the tree)`).toBe(doc.startsWith("$$") ? line.from : from);
+    }
+  });
+
+  it("a stretch read as text shows its marks: nothing is taken there", () => {
+    const doc = "Intro\n\n## Title\n";
+    const from = doc.indexOf("Title");
+    const state = (ranges: { from: number; to: number }[]) =>
+      EditorState.create({ doc, extensions: [markdown(), EditorState.readOnly.of(true), readAsTextField.init(() => ({ ranges, unread: [] }) as never)] });
+    expect(copyStart(state([]), from, doc.length)).toBe(from - 3);
+    expect(copyStart(state([{ from: 0, to: doc.length }]), from, doc.length)).toBe(from);
   });
 
   it("a word of the heading, a passage from inside its text, the source mode and a paragraph stay as selected", () => {
-    expect(paste(editor(""), copy(editor(text), at, at + 5))).toBe("Steps");
-    expect(paste(editor(""), copy(editor(text), at + 1, text.length))).toBe(text.slice(at + 1));
+    expect(paste(editor(""), copy(reader(text), at, at + 5))).toBe("Steps");
+    expect(paste(editor(""), copy(reader(text), at + 1, text.length))).toBe(text.slice(at + 1));
     expect(paste(editor(""), copy(editor(text, "source"), at, text.length))).toBe(text.slice(at));
-    expect(copyStart(editor("ab cd\n").state, 3, 6)).toBe(3);
-    expect(copyStart(editor("#tag rest\n").state, 5, 10)).toBe(5);
-    expect(copyStart(editor("####### seven\n").state, 8, 14)).toBe(8);
+    expect(copyStart(reader("ab cd\n").state, 3, 6)).toBe(3);
+  });
+});
+
+/**
+ * The oracle of review 2: every form of line, every selection that begins in its first characters.
+ * While editing, a copy pasted back over its selection and a cut pasted back where it was give the
+ * note back, and a cut deletes exactly the selection. In a reader, a copy takes more than the
+ * selection only over marks that are not drawn, on a heading, and on a heading it always does.
+ */
+describe("copy, cut and paste at the same place give the same note, in every form of line (review 2 of #209, oracle)", () => {
+  const FORMS: { name: string; text: string; headings: number[]; atStart?: boolean }[] = [
+    { name: "h1", text: "# Title here", headings: [0] },
+    { name: "h2 bold", text: "## Steps **now**", headings: [0] },
+    { name: "h6", text: "###### six", headings: [0] },
+    { name: "seven", text: "####### seven", headings: [] },
+    { name: "tag", text: "#tag rest", headings: [] },
+    { name: "indented heading", text: "   ## three spaces", headings: [0] },
+    { name: "closing marks", text: "## closed ##", headings: [0] },
+    { name: "empty heading", text: "## ", headings: [0] },
+    { name: "lists", text: "- item\n- [ ] task\n1. one\n  - nested", headings: [] },
+    { name: "quote", text: "> q\n> ## quoted head\n> > ### deeper", headings: [1, 2] },
+    { name: "heading in a list", text: "- ## list head\n> - ## in both", headings: [] },
+    { name: "callout", text: "> [!note] Title\n> ## inside", headings: [1] },
+    { name: "fence", text: "```sh\n# install deps\n```", headings: [] },
+    { name: "indented code", text: "    # nested comment", headings: [] },
+    { name: "math", text: "$$\n# m\n$$", headings: [] },
+    { name: "html", text: "<div>\n# h\n</div>", headings: [] },
+    // The editor knows no `%% … %%` (no node in its tree): it draws `# c` there as a heading, marks hidden.
+    { name: "comment", text: "%%\n# c\n%%", headings: [1] },
+    { name: "table", text: "| # a | b |\n| --- | --- |\n| # c | d |", headings: [] },
+    { name: "footnote", text: "Text[^1]\n\n[^1]: # x", headings: [] },
+    { name: "front matter", text: "---\ntitle: x\n# c\n---", headings: [], atStart: true },
+    { name: "setext", text: "Title\n===", headings: [] },
+    { name: "paragraph", text: "plain words", headings: [] },
+  ];
+  const docOf = (form: (typeof FORMS)[number]) => (form.atStart ? `${form.text}\n\nOutro\n` : `Intro\n\n${form.text}\n\nOutro\n`);
+  const firstLine = (form: (typeof FORMS)[number]) => (form.atStart ? 1 : 3);
+  type Case = { form: string; line: number; ranges: { from: number; to: number }[] };
+  function cases(form: (typeof FORMS)[number], doc: string): Case[] {
+    const out: Case[] = [];
+    const lines = doc.split("\n");
+    const offsets = lines.map((_, i) => lines.slice(0, i).join("\n").length + (i ? 1 : 0));
+    const count = form.text.split("\n").length;
+    for (let k = 0; k < count; k++) {
+      const n = firstLine(form) - 1 + k;
+      const from0 = offsets[n];
+      const to0 = from0 + lines[n].length;
+      // Every start among a line's first characters (where its marks are) and at its end.
+      const starts = new Set<number>();
+      for (let from = from0; from <= Math.min(to0, from0 + 6); from++) starts.add(from);
+      if (to0 > from0) starts.add(to0 - 1);
+      for (const from of starts) {
+        const ends = new Set([to0, Math.min(doc.length, to0 + 1), from + Math.floor((to0 - from) / 2)]);
+        if (from === from0) ends.add(doc.length);
+        for (const to of ends) if (to > from) out.push({ form: form.name, line: k, ranges: [{ from, to }] });
+        // Several selections: this one to its line's end, and the last word of the note.
+        if (to0 > from && from - from0 <= 3) out.push({ form: form.name, line: k, ranges: [{ from, to: to0 }, { from: doc.length - 6, to: doc.length - 1 }] });
+      }
+    }
+    return out;
+  }
+  const select = (view: EditorView, ranges: { from: number; to: number }[]) => {
+    view.focus();
+    view.dispatch({ selection: EditorSelection.create(ranges.map((r) => EditorSelection.range(r.from, r.to))) });
+  };
+  const event = (view: EditorView, type: "copy" | "cut" | "paste", clipboard: Clipboard) => fire(view, type, clipboard);
+
+  // One test per editor, each with its own time (the full suite runs many files at once).
+  it.each([["live", false], ["live", true], ["source", false]] as const)("while editing: %s, phone %s", (mode, phone) => {
+    let checked = 0;
+    let platform = 0;
+    let frontMatter = 0;
+    {
+      for (const form of FORMS) {
+        const doc = docOf(form);
+        const view = editor(doc, mode, phone);
+        for (const c of cases(form, doc)) {
+          const label = `${mode}${phone ? " phone" : ""} ${c.form} ${JSON.stringify(c.ranges)}`;
+          // Left out, as main 9a2f14669 does it too (measured on 21.12. with this case, byte for byte):
+          // a selection in the live preview's front matter, drawn as a block, copies "" as whole lines,
+          // and pasting that adds an empty line after it. Not this branch's; a follow-up of its own.
+          if (mode === "live" && form.atStart && c.ranges[0].from <= form.text.length) {
+            frontMatter++;
+            continue;
+          }
+          if (view.state.doc.toString() !== doc) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc } });
+          select(view, c.ranges);
+          const clipboard = new Clipboard();
+          // Nothing readable: the platform's copy, as CodeMirror leaves it (F2); jsdom has none.
+          if (!event(view, "copy", clipboard).defaultPrevented) {
+            platform++;
+            continue;
+          }
+          select(view, c.ranges);
+          event(view, "paste", clipboard);
+          expect(view.state.doc.toString(), `copy, paste over: ${label}`).toBe(doc);
+          select(view, c.ranges);
+          const cut = new Clipboard();
+          event(view, "cut", cut);
+          let without = doc;
+          for (const r of [...c.ranges].reverse()) without = without.slice(0, r.from) + without.slice(r.to);
+          expect(view.state.doc.toString(), `cut deletes the selection only: ${label}`).toBe(without);
+          if (c.ranges.length === 1) {
+            view.dispatch({ selection: EditorSelection.cursor(c.ranges[0].from) });
+            event(view, "paste", cut);
+            expect(view.state.doc.toString(), `cut, paste back: ${label}`).toBe(doc);
+          }
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(400);
+    expect(platform).toBeLessThan(checked / 10);
+    expect(frontMatter).toBeLessThan(checked / 10);
+    // 16 to 33 s alone on the workstation; the full local suite runs it about ten times slower.
+  }, 600_000);
+
+  /** The text the reader draws on the line in front of `pos`. */
+  function drawnBefore(view: EditorView, pos: number): string | null {
+    const end = view.domAtPos(pos);
+    const el = (end.node.nodeType === 1 ? (end.node as Element) : end.node.parentElement)?.closest(".cm-line");
+    // Drawn as a block of its own (front matter, math, a table): no line of text to select in.
+    if (!el || !view.contentDOM.contains(el)) return null;
+    const range = document.createRange();
+    range.setStart(el, 0);
+    range.setEnd(end.node, end.offset);
+    return range.toString();
+  }
+
+  it("in a reader: more than the selection only over marks that are not drawn, on a heading, and there always", () => {
+    let widened = 0;
+    let checked = 0;
+    for (const phone of [true, false]) {
+      for (const form of FORMS) {
+        const doc = docOf(form);
+        const view = editor(doc, "live", phone, "/vaults/A", { editable: false });
+        forceFullParse(view.state);
+        const target = editor("");
+        for (const c of cases(form, doc)) {
+          const { from, to } = c.ranges[0];
+          const line = view.state.doc.lineAt(from);
+          const label = `${phone ? "phone" : "desktop"} ${c.form} [${from}, ${to}]`;
+          const start = copyStart(view.state, from, to, view);
+          const before = drawnBefore(view, from);
+          if (before === null) {
+            expect(start, `inside a drawn block: ${label}`).toBe(from);
+            continue;
+          }
+          const drawn = before.trim();
+          const heading = form.headings.includes(c.line);
+          if (start !== from) {
+            expect(start, label).toBe(line.from);
+            expect(drawn, `takes only what is not drawn: ${label}`).toBe("");
+            expect(heading, `takes only a heading's marks: ${label}`).toBe(true);
+            widened++;
+          } else if (heading && to >= line.to && drawn === "" && view.state.sliceDoc(line.from, from).trim() !== "" && /^[ \t>]*#{1,6}[ \t]+$/.test(view.state.sliceDoc(line.from, from))) {
+            throw new Error(`a heading whose marks are not drawn keeps them: ${label}`);
+          }
+          if (c.ranges.length === 1) {
+            select(view, c.ranges);
+            const clipboard = new Clipboard();
+            if (!event(view, "copy", clipboard).defaultPrevented) continue; // the platform's copy (F2)
+            target.dispatch({ changes: { from: 0, to: target.state.doc.length, insert: "" } });
+            event(target, "paste", clipboard);
+            expect(target.state.doc.toString(), `the copy: ${label}`).toBe(doc.slice(start, to));
+            // Inside a line no marks it took: the passage as selected, no `#` where there was none.
+            target.dispatch({ changes: { from: 0, to: target.state.doc.length, insert: "Para text\n" }, selection: { anchor: 5 } });
+            event(target, "paste", clipboard);
+            expect(target.state.doc.toString(), `inside a line: ${label}`).toBe(`Para ${doc.slice(from, to)}text\n`);
+          }
+          checked++;
+        }
+      }
+    }
+    expect(widened).toBeGreaterThan(20);
+    expect(checked).toBeGreaterThan(500);
+  }, 600_000);
+});
+
+describe("where a heading's taken marks are written, a menu cut and the end of a drag (review 2 of #209)", () => {
+  const text = "Intro\n\n## Steps **now**\n\n- item\n";
+  const at = text.indexOf("Steps");
+  const reader = (doc: string) => editor(doc, "live", true, "/vaults/A", { editable: false });
+
+  it("a copy that took a heading's marks writes them where they make a heading, elsewhere the passage as selected", () => {
+    const clipboard = copy(reader(text), at, at + "Steps **now**".length + 1);
+    const into = (doc: string, at: number) => {
+      const view = editor(doc);
+      view.dispatch({ selection: EditorSelection.cursor(at) });
+      fire(view, "paste", clipboard);
+      return view.state.doc.toString();
+    };
+    expect(into("", 0)).toBe("## Steps **now**\n");
+    expect(into("> ", 2)).toBe("> ## Steps **now**\n");
+    expect(into("- ", 2)).toBe("- ## Steps **now**\n");
+    expect(into("Para text", 5)).toBe("Para Steps **now**\ntext");
+    expect(into("## Other", 3)).toBe("## Steps **now**\nOther");
+    // Several carets, one of them inside a line: the passage as selected at each.
+    const several = editor("a\nbc");
+    several.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(3)]) });
+    fire(several, "paste", clipboard);
+    expect(several.state.doc.toString()).not.toContain("## ");
+    // A table cell holds no heading.
+    const field = document.createElement("textarea");
+    document.body.appendChild(field);
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: clipboard });
+    pasteIntoField(paste as ClipboardEvent, field);
+    expect(field.value).toBe("Steps **now**\n");
+    // Known as such in another window too.
+    forgetCopyInThisWindowForTests();
+    expect(into("Para text", 5)).toBe("Para Steps **now**\ntext");
+    expect(into("", 0)).toBe("## Steps **now**\n");
+  });
+
+  it("F10: a cut from the menu deletes what it copied, and nothing when the note changed while the clipboard waited", async () => {
+    const realExec = (document as unknown as { execCommand?: unknown }).execCommand;
+    const realClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    let release: () => void = () => {};
+    const waited = new Promise<void>((resolve) => (release = resolve));
+    (document as unknown as { execCommand?: unknown }).execCommand = () => false;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => waited } });
+    try {
+      // The selection moves meanwhile: the copied passage goes.
+      const view = editor("one two three", "source");
+      view.dispatch({ selection: EditorSelection.single(0, 3) });
+      const cut = copyFromView(view, true);
+      view.dispatch({ selection: EditorSelection.single(8, 13) });
+      release();
+      await cut;
+      expect(view.state.doc.toString()).toBe(" two three");
+      // The note changes meanwhile: nothing is deleted.
+      let again: () => void = () => {};
+      const waitedAgain = new Promise<void>((resolve) => (again = resolve));
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => waitedAgain } });
+      const other = editor("one two three", "source");
+      other.dispatch({ selection: EditorSelection.single(4, 7) });
+      const cut2 = copyFromView(other, true);
+      other.dispatch({ changes: { from: 0, insert: "X" } });
+      again();
+      await cut2;
+      expect(other.state.doc.toString()).toBe("Xone two three");
+    } finally {
+      (document as unknown as { execCommand?: unknown }).execCommand = realExec;
+      if (realClipboard) Object.defineProperty(navigator, "clipboard", realClipboard);
+      else delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+    }
+  });
+
+  it("F11: the end of a drag, dropped or not, leaves no passage behind", () => {
+    const view = editor(text);
+    view.focus();
+    view.dispatch({ selection: EditorSelection.single(at, at + 5) });
+    const data = new Clipboard();
+    const start = new Event("dragstart", { bubbles: true, cancelable: true });
+    Object.defineProperty(start, "dataTransfer", { value: data });
+    view.contentDOM.dispatchEvent(start);
+    expect(Object.keys(localStorage).some((key) => key.includes(":drag:"))).toBe(true);
+    view.contentDOM.dispatchEvent(new Event("dragend", { bubbles: true }));
+    expect(Object.keys(localStorage).some((key) => key.includes(":drag:"))).toBe(false);
+    // And the paste of its HTML is known no more.
+    data.setData("text/plain", "Steps");
+    expect(paste(editor(""), data)).toBe("Steps");
   });
 });

@@ -155,7 +155,7 @@ test('copy and paste from the app\'s own menu keep the Markdown too', async ({ p
   await expect.poll(() => view(page)).toBe('Target\n' + NOTE.slice(0, PASSAGE_END));
 });
 
-test('a selection made with the mouse from the visible start of a heading copies the heading (review 1, F9)', async ({ page }) => {
+test('a selection made with the mouse from the visible start of a heading shows the heading\'s marks, and the copy is what is selected (review 1, F9; review 2, H3)', async ({ page }) => {
   await page.goto('/');
   await openNote(page, 'Copy');
   const heading = NOTE.indexOf('## Steps');
@@ -173,10 +173,18 @@ test('a selection made with the mouse from the visible start of a heading copies
   await page.mouse.move((start.x + end.x) / 2, (start.y + end.y) / 2, { steps: 5 });
   await page.mouse.move(end.x, end.y, { steps: 5 });
   await page.mouse.up();
+  // While editing, the lines the selection touches show their marks: the person sees `## ` outside the selection.
+  const shown = await page.evaluate((a) => {
+    const v = (document.querySelector('.cm-content') as any).cmTile.root.view;
+    const line = v.domAtPos(a).node;
+    const el = (line.nodeType === 1 ? line : line.parentElement).closest('.cm-line');
+    return { text: el.textContent as string, from: v.state.selection.main.from as number };
+  }, heading);
+  expect(shown.text.startsWith('## Steps')).toBe(true);
+  expect(shown.from).toBe(heading + 3);
   await page.keyboard.press('ControlOrMeta+c');
   await caretAt(page, 'end');
   await page.keyboard.press('ControlOrMeta+v');
   const pasted = (await view(page)).slice(NOTE.length);
-  expect(pasted.slice(0, 16)).toBe('## Steps **now**');
-  expect(pasted.endsWith('deeper')).toBe(true);
+  expect(pasted).toBe(NOTE.slice(heading + 3, deeper));
 });
