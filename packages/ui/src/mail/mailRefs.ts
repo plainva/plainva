@@ -2,6 +2,7 @@ import type { MailAccountConfig } from "./mailAccounts";
 import { listEnvelopes, mailRef, type MailRef } from "./mailClient";
 import { MAIL_MAILBOX_CHANGED } from "./transport";
 import type { MailEnvelope } from "./types";
+import { parseUnifiedId } from "./unified";
 
 /**
  * Whether two rows of the same folder and number are the same message (plan
@@ -24,31 +25,79 @@ export function sameMessage(
 }
 
 /**
+ * Where a row was picked (plan `mail-einzelaktion-epoche`, review round 2,
+ * H3/H4): the epoch of the row that was ticked, held or right-clicked, or
+ * `null` where the list on screen held no row at that address then. A pick is
+ * an address WITH its epoch: a renumbering gives the number to another
+ * message, and the pick must not move along to it.
+ */
+export type RowPick = { uidValidity: number | undefined } | null;
+/** The picks of a selection, by address. */
+export type RowPicks = ReadonlyMap<string, RowPick>;
+
+/** The pick of `address` on the list on screen now. */
+export function pickOf(address: string, shown: readonly (ActionRow & { id: string })[]): RowPick {
+  const row = shown.find((e) => e.id === address);
+  return row ? { uidValidity: row.uidValidity } : null;
+}
+
+/**
+ * The picks of `selected`: an address picked before keeps the epoch it was
+ * picked under, one picked now takes its row's on the list on screen
+ * (`pickOf`), and one no longer selected leaves.
+ */
+export function pickRows(prev: RowPicks, selected: Iterable<string>, shown: readonly (ActionRow & { id: string })[]): Map<string, RowPick> {
+  const out = new Map<string, RowPick>();
+  for (const address of selected) out.set(address, prev.has(address) ? prev.get(address)! : pickOf(address, shown));
+  return out;
+}
+
+/**
  * The row an action on the message at `address` acts at (plan
- * `mail-einzelaktion-epoche`, review round 1, H1/H2).
+ * `mail-einzelaktion-epoche`, review rounds 1 and 2) — one rule for both
+ * shells.
  *
- * The rows of the list on screen (`shown`) decide; where it holds none, every
- * list the screen keeps (`held`). The open message (`open`) counts with them:
- * it acts at the epoch it was read under, also where no list holds its row
- * any more. All of them must name ONE epoch: two copies of an address with
- * different epochs are two messages under one number (a search hit read
- * before a renumbering beside the folder row read after it), and taking the
- * first would act on the other one. Then the answer is `conflict`, and the
- * action is refused. `none` is an address nothing on screen holds.
+ * Only the list on screen (`shown`) and the open message (`open`) count: a
+ * list behind it (the folder behind a search, the starred list behind a hit)
+ * is never asked, since its row at the same address can be another message.
+ * All rows found must name ONE epoch, and where the address was picked
+ * (`pick`, from a selection, a row's sheet or menu) it must be the epoch it
+ * was picked under. Anything else is `conflict`, and the action is refused —
+ * also a picked address the list on screen no longer holds. `none` is an
+ * address that is neither on screen, open nor picked.
  */
 export function rowAt(
   address: string,
   shown: readonly (ActionRow & { id: string })[],
-  held: readonly (readonly (ActionRow & { id: string })[])[],
   open?: { address: string; row: ActionRow },
+  pick?: RowPick,
 ): { kind: "row"; row: ActionRow } | { kind: "none" } | { kind: "conflict" } {
-  const mine = open && open.address === address ? [open.row] : [];
-  let rows: ActionRow[] = shown.filter((e) => e.id === address);
-  if (rows.length === 0) rows = held.flatMap((list) => list.filter((e) => e.id === address));
-  rows = [...mine, ...rows];
-  if (rows.length === 0) return { kind: "none" };
+  if (pick === null) return { kind: "conflict" };
+  const rows: ActionRow[] = [...(open && open.address === address ? [open.row] : []), ...shown.filter((e) => e.id === address)];
+  if (rows.length === 0) return pick ? { kind: "conflict" } : { kind: "none" };
   const epoch = rows[0]!.uidValidity;
+  if (pick && pick.uidValidity !== epoch) return { kind: "conflict" };
   return rows.every((r) => r.uidValidity === epoch) ? { kind: "row", row: rows[0]! } : { kind: "conflict" };
+}
+
+/**
+ * After the folder at `place` was read anew from the top (`fresh`): which rows
+ * of that folder name a message by a number read under another epoch — search
+ * hits, starred rows, the open message, picks. They leave the screen and the
+ * selection, so "please reload" leads somewhere and no action reaches the
+ * message that now carries the number. `null` where the folder names no epoch
+ * (Graph, or nothing read): then nothing is stale.
+ */
+export function otherEpoch(
+  place: { accountId: string; mailbox: string },
+  fresh: readonly Pick<MailEnvelope, "uidValidity">[],
+): ((id: string, uidValidity: number | undefined) => boolean) | null {
+  const epoch = fresh.find((e) => Number.isInteger(e.uidValidity))?.uidValidity;
+  if (epoch === undefined) return null;
+  return (id, uidValidity) => {
+    const at = parseUnifiedId(id);
+    return !!at && at.accountId === place.accountId && at.mailbox === place.mailbox && uidValidity !== epoch;
+  };
 }
 
 /** What an action knows of the row it acts on. */

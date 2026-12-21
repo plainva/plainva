@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { actionRef, MAIL_MAILBOX_CHANGED, mailRef, rowAt, sameMessage, type ActionRow, type MailAccountConfig } from "@plainva/ui/mail";
+import { actionRef, MAIL_MAILBOX_CHANGED, mailRef, otherEpoch, pickOf, pickRows, rowAt, sameMessage, unifiedId, type ActionRow, type MailAccountConfig } from "@plainva/ui/mail";
 
 /**
  * The reference an action on one message takes (plan
@@ -77,36 +77,71 @@ describe("proof by date, sender and subject", () => {
   });
 });
 
-describe("the row an action acts at (review round 1, H1/H2)", () => {
+describe("the row an action acts at (review rounds 1 and 2)", () => {
   const A = { id: "a1|INBOX|2", ...row({ subject: "Offer A", messageId: "a@x", uidValidity: 42 }) };
   const B = { id: "a1|INBOX|2", ...row({ subject: "Other", messageId: "b@x", uidValidity: 43 }) };
 
-  it("takes the row of the list on screen, not a row of another list at the same address", () => {
-    // A search hit read before a renumbering beside the folder row read after it.
-    expect(rowAt(A.id, [A], [[B], [A]])).toEqual({ kind: "row", row: A });
-    expect(rowAt(B.id, [B], [[B], [A]])).toEqual({ kind: "row", row: B });
+  it("takes the row of the list on screen", () => {
+    expect(rowAt(A.id, [A])).toEqual({ kind: "row", row: A });
+    expect(rowAt(B.id, [B])).toEqual({ kind: "row", row: B });
   });
 
-  it("refuses where only the address is known and the rows held name two epochs", () => {
-    expect(rowAt(A.id, [], [[B], [A]])).toEqual({ kind: "conflict" });
-    expect(rowAt(A.id, [], [[A], [{ ...A }]])).toEqual({ kind: "row", row: A });
-  });
-
-  it("acts at the open message's epoch where no list holds its row any more", () => {
-    const open = { address: A.id, row: { ...A } };
-    expect(rowAt(A.id, [], [], open)).toEqual({ kind: "row", row: open.row });
-    expect(rowAt(A.id, [], [])).toEqual({ kind: "none" });
+  it("acts at the open message's epoch where the list on screen holds no row", () => {
+    const open = { address: A.id, row: A };
+    expect(rowAt(A.id, [], open)).toEqual({ kind: "row", row: open.row });
+    expect(rowAt(A.id, [])).toEqual({ kind: "none" });
   });
 
   it("refuses where the open message and the row on screen name two epochs", () => {
-    expect(rowAt(A.id, [B], [], { address: A.id, row: A })).toEqual({ kind: "conflict" });
+    expect(rowAt(A.id, [B], { address: A.id, row: A })).toEqual({ kind: "conflict" });
     // Another address open is not this one's business.
-    expect(rowAt(A.id, [A], [], { address: "a1|INBOX|3", row: B })).toEqual({ kind: "row", row: A });
+    expect(rowAt(A.id, [A], { address: "a1|INBOX|3", row: B })).toEqual({ kind: "row", row: A });
+  });
+
+  it("opens without the open message: the one on screen is the one being left (`withOpen: false`)", () => {
+    // Conflict at opening only where the list itself names two epochs.
+    expect(rowAt(A.id, [A, B])).toEqual({ kind: "conflict" });
+    expect(rowAt(A.id, [B])).toEqual({ kind: "row", row: B });
   });
 
   it("compares a missing epoch like any other: a copy without one beside a read with one is two", () => {
     const copy = { ...A, uidValidity: undefined };
-    expect(rowAt(A.id, [copy, A], [])).toEqual({ kind: "conflict" });
-    expect(rowAt(A.id, [copy], [])).toEqual({ kind: "row", row: copy });
+    expect(rowAt(A.id, [copy, A])).toEqual({ kind: "conflict" });
+    expect(rowAt(A.id, [copy])).toEqual({ kind: "row", row: copy });
+  });
+
+  // H3: a hit ticked at epoch 42, the folder renumbered, the hit gone from the
+  // screen; the row now on screen at that address is another message.
+  it("acts at a picked address only under the epoch it was picked under", () => {
+    expect(rowAt(A.id, [B], undefined, { uidValidity: 42 })).toEqual({ kind: "conflict" });
+    expect(rowAt(A.id, [A], undefined, { uidValidity: 42 })).toEqual({ kind: "row", row: A });
+    expect(rowAt(A.id, [], undefined, { uidValidity: 42 })).toEqual({ kind: "conflict" });
+    expect(rowAt(A.id, [A], undefined, null)).toEqual({ kind: "conflict" });
+  });
+});
+
+describe("picks: an address with the epoch it was picked under (review round 2, H3/H4, B4)", () => {
+  const A = { id: "a1|INBOX|5", ...row({ messageId: "a@x", uidValidity: 1 }) };
+  const B = { id: "a1|INBOX|5", ...row({ messageId: "b@x", uidValidity: 2 }) };
+
+  it("records a new pick from the list on screen and keeps an old one across a change of list", () => {
+    const first = pickRows(new Map(), [A.id], [A]);
+    expect(first.get(A.id)).toEqual({ uidValidity: 1 });
+    // The folder read anew under epoch 2: the pick does not move along to B.
+    expect(pickRows(first, [A.id], [B]).get(A.id)).toEqual({ uidValidity: 1 });
+    expect(pickRows(first, [], [B]).size).toBe(0);
+    expect(pickOf("a1|INBOX|9", [A])).toBeNull();
+  });
+
+  it("names the rows of a folder read under another epoch, and only those", () => {
+    const stale = otherEpoch({ accountId: "a1", mailbox: "INBOX" }, [{ uidValidity: undefined }, { uidValidity: 2 }])!;
+    const at = (accountId: string, mailbox: string) => unifiedId({ accountId, mailbox, uid: "5" });
+    expect(stale(at("a1", "INBOX"), 1)).toBe(true);
+    expect(stale(at("a1", "INBOX"), undefined)).toBe(true);
+    expect(stale(at("a1", "INBOX"), 2)).toBe(false);
+    expect(stale(at("a1", "Archive"), 1)).toBe(false);
+    expect(stale(at("a2", "INBOX"), 1)).toBe(false);
+    expect(stale("5", 1)).toBe(false);
+    expect(otherEpoch({ accountId: "a1", mailbox: "INBOX" }, [{ uidValidity: undefined }])).toBeNull();
   });
 });

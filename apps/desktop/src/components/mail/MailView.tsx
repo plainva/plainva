@@ -25,7 +25,7 @@ import {
   type SnoozeEntry,
   type SnoozePreset, mailErrorText, listedHere, rereadRows, unseenRows, takeListAnchor, restoreListAnchor, type ListAnchor } from "@plainva/ui/mail";
 import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
-import { actionRef, mailRef, rowAt, MAIL_MAILBOX_CHANGED, type MailRef } from "@plainva/ui/mail";
+import { actionRef, mailRef, otherEpoch, pickOf, pickRows, rowAt, MAIL_MAILBOX_CHANGED, type MailRef, type RowPick, type RowPicks } from "@plainva/ui/mail";
 import { flatMailRows, mailListKeyAction, stepMailRow, stepMailRowInto, threadNavId, threadedMailRows, type MailNavStep } from "@plainva/ui/mail";
 import { getSettingsStore } from "../../services/settingsStore";
 import { templateVaultOf } from "../../services/dailyNotes";
@@ -208,6 +208,8 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
   /** Stale-response guards: only the newest request per channel writes state. */
   const listSeq = useRef(0);
   const msgSeq = useRef(0);
+  /** The open message's address, for a removal that comes back after a wait. */
+  const openIdRef = useRef<string | null>(null);
   const searchSeq = useRef(0);
   const flaggedSeq = useRef(0);
   const [envelopes, setEnvelopes] = useState<MailEnvelope[]>([]);
@@ -360,24 +362,54 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
    */
   const [unifiedEnvelopes, setUnifiedEnvelopes] = useState<MailEnvelope[]>([]);
   /**
+   * The rows on screen: the list shown, and in conversations the replies read
+   * along from Sent. Only these and the open message name the epoch an action
+   * acts at (`rowAt`); a list behind them is never asked.
+   */
+  const displayedEnvelopes = unified ? unifiedEnvelopes : (searchResults ?? flaggedResults ?? envelopes);
+  // `showThreads` without its "the folder has rows": with none, no reply from
+  // Sent is on screen either, and nothing there can be picked.
+  const shownRows = useStableHandler((): MailEnvelope[] =>
+    !filterAttachments && threadMode && !searchResults && !flaggedResults ? [...displayedEnvelopes, ...sentEnvelopes] : displayedEnvelopes);
+  /**
+   * Where each selected address was picked (plan `mail-einzelaktion-epoche`,
+   * review round 2, H3): the epoch of its row when it was ticked. A pick is
+   * kept when the list changes, so an action never moves along to the message
+   * that took over the number.
+   */
+  const picksRef = useRef<RowPicks>(new Map());
+  useEffect(() => { picksRef.current = pickRows(picksRef.current, selectedIds, shownRows()); }, [selectedIds, shownRows]);
+  /** The row a context menu was opened on, with its epoch. */
+  const ctxPickRef = useRef<{ address: string; pick: RowPick } | null>(null);
+  const openCtxMenu = useStableHandler((id: string, x: number, y: number) => {
+    ctxPickRef.current = { address: id, pick: pickOf(id, shownRows()) };
+    setCtxMenu({ id, x, y });
+  });
+  /** What an address was picked under: the selection, else the row's menu. */
+  const pickFor = (address: string): RowPick | undefined =>
+    selectedIds.has(address)
+      ? (picksRef.current.has(address) ? picksRef.current.get(address)! : pickOf(address, shownRows()))
+      : ctxPickRef.current?.address === address ? ctxPickRef.current.pick : undefined;
+  /**
    * The row an action on the message at an address acts at (plan
-   * `mail-einzelaktion-epoche`): the list on screen decides, else every list
-   * the screen keeps, and the open message counts with them (`rowAt`). Two
-   * rows of one address under different epochs are two messages: `conflict`,
-   * and nothing acts. `withOpen: false` is for opening a message, where the
-   * message still on screen is the one being left.
+   * `mail-einzelaktion-epoche`): the rows on screen and the open message, at
+   * the epoch the address was picked under (`rowAt`). Two epochs, or a picked
+   * address no longer on screen, are `conflict`, and nothing acts.
+   * `withOpen: false` is for opening a message, where the message still on
+   * screen is the one being left.
    */
   const heldRow = useStableHandler((address: string, withOpen: boolean = true) =>
     rowAt(
       address,
-      displayedEnvelopes,
-      [unifiedEnvelopes, envelopes, sentEnvelopes, searchResults ?? [], flaggedResults ?? []],
+      shownRows(),
       withOpen && selectedId && message ? { address: selectedId, row: message } : undefined,
+      withOpen ? pickFor(address) : undefined,
     ));
   const rowRef = useStableHandler((acct: MailAccountConfig, box: string, uid: string): Promise<MailRef> => {
     const at = heldRow(unifiedId({ accountId: acct.id, mailbox: box, uid }));
-    if (at.kind === "conflict") return Promise.reject(new Error(MAIL_MAILBOX_CHANGED));
-    return actionRef(vaultPath ?? "", acct, box, uid, at.kind === "row" ? at.row : undefined);
+    // Nothing on screen, open or picked at this address: nothing to act at.
+    if (at.kind !== "row") return Promise.reject(new Error(MAIL_MAILBOX_CHANGED));
+    return actionRef(vaultPath ?? "", acct, box, uid, at.row);
   });
   /** The open message acts at the epoch it was read under, or its row's. */
   const shownRef = useStableHandler((acct: MailAccountConfig, box: string, shown: MailMessage): Promise<MailRef> => {
@@ -386,26 +418,30 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
   });
   /**
    * After the folder was read anew (plan `mail-einzelaktion-epoche`, review
-   * round 1, condition 3): search hits, starred rows and the open message of
+   * rounds 1 and 2): search hits, starred rows, picks and the open message of
    * that folder read under another epoch name messages by numbers that now
-   * name others. They leave the screen, so "please reload" leads somewhere:
-   * the next search, or the star filter switched on again, reads them at the
-   * new epoch. Without a renumbering every epoch matches and nothing changes.
+   * name others (`otherEpoch`). They leave the screen and the selection, so
+   * "please reload" leads somewhere: the next search, or the star filter
+   * switched on again, reads them at the new epoch. Without a renumbering
+   * every epoch matches and nothing changes.
    */
   const dropOtherEpoch = useStableHandler((place: { accountId: string; mailbox: string }, fresh: readonly MailEnvelope[]) => {
-    const epoch = fresh.find((e) => Number.isInteger(e.uidValidity))?.uidValidity;
-    if (epoch === undefined) return;
-    const stale = (id: string, uidValidity: number | undefined): boolean => {
-      const at = parseUnifiedId(id);
-      return !!at && at.accountId === place.accountId && at.mailbox === place.mailbox && uidValidity !== epoch;
-    };
+    const stale = otherEpoch(place, fresh);
+    if (!stale) return;
     const keep = (list: MailEnvelope[]) => (list.some((e) => stale(e.id, e.uidValidity)) ? list.filter((e) => !stale(e.id, e.uidValidity)) : list);
     setSearchResults((r) => (r ? keep(r) : r));
     setFlaggedResults((r) => (r ? keep(r) : r));
+    const gone = [...picksRef.current].filter(([id, pick]) => pick && stale(id, pick.uidValidity)).map(([id]) => id);
+    if (gone.length > 0) setSelectedIds((prev) => new Set([...prev].filter((id) => !gone.includes(id))));
+    const ctx = ctxPickRef.current;
+    if (ctx?.pick && stale(ctx.address, ctx.pick.uidValidity)) { ctxPickRef.current = null; setCtxMenu(null); }
     if (selectedId && message && stale(selectedId, message.uidValidity)) {
+      // An opening still under way must not put the message back (F7).
+      msgSeq.current++;
       openIdRef.current = null;
       setSelectedId(null);
       setMessage(null);
+      setLoadingMessage(false);
     }
   });
   const [unifiedBusy, setUnifiedBusy] = useState(false);
@@ -1259,7 +1295,6 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
   );
 
   // ---- Mailbox actions (E4) ----
-  const displayedEnvelopes = unified ? unifiedEnvelopes : (searchResults ?? flaggedResults ?? envelopes);
   // Quick filter (client-side over the loaded list; the server search runs
   // independently). "Ungelesen" keeps only unread envelopes.
   const visibleEnvelopes = useMemo(
@@ -1554,9 +1589,9 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       // must be that folder's, not the one of a row with the same number in
       // the folder on screen — or, in the merged list, in another mailbox's
       // folder of the same name.
-      // One rule with the single actions (`heldRow`): the list on screen, the
-      // open message, and no epoch where two copies of the address disagree —
-      // such a message is refused as "changed".
+      // One rule with the single actions (`heldRow`): the rows on screen and
+      // the open message, at the epoch the address was picked under — a
+      // message that fails it carries no epoch and is refused as "changed".
       const entries = group.uids.map(uid => {
         const addressed = unifiedId({ accountId: group.account.id, mailbox: group.mailbox, uid });
         const at = heldRow(addressed);
@@ -1741,8 +1776,6 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
     detachFrameLinks.current = attachMailLinks(doc, linkEvents);
   }, [linkEvents]);
 
-  /** The open message's address, for a removal that comes back after a wait. */
-  const openIdRef = useRef<string | null>(null);
   useEffect(() => {
     openIdRef.current = selectedId;
   }, [selectedId]);
@@ -1889,7 +1922,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
         clearSel();
       }
     },
-    [vaultPath, account, boxes, actionBusy, foldersAnswered, originGroups, removeFromList, delimiter, clearSel, t, dbAdapter]
+    [vaultPath, account, boxes, actionBusy, foldersAnswered, originGroups, removeFromList, delimiter, clearSel, t, dbAdapter, rowRef]
   );
 
   const bulkDeleteToTrash = useCallback(
@@ -2092,7 +2125,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
         toast.error(mailErrorText(e, t));
       }
     },
-    [vaultPath, vaultAdapter, accounts, accountId, openOrigin, message, mailbox, mailFolder, indexer, triggerFileTreeUpdate, onOpenPath, t]
+    [vaultPath, vaultAdapter, accounts, accountId, openOrigin, message, mailbox, mailFolder, indexer, triggerFileTreeUpdate, onOpenPath, t, shownRef]
   );
 
   /**
@@ -2123,7 +2156,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
         setSavingFile(null);
       }
     },
-    [vaultPath, vaultAdapter, accounts, accountId, mailbox, openOrigin, message, savingFile, mailFolder, indexer, triggerFileTreeUpdate, t]
+    [vaultPath, vaultAdapter, accounts, accountId, mailbox, openOrigin, message, savingFile, mailFolder, indexer, triggerFileTreeUpdate, t, shownRef]
   );
 
   const captureTask = useCallback(async () => {
@@ -2601,7 +2634,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                       if (ev.shiftKey) { ev.preventDefault(); selectThreadRange(row.thread.key); return; }
                       clearSel(); threadAnchorRef.current = row.thread.key; void openMessage(latest.id);
                     }}
-                    onContextMenu={(ev) => { ev.preventDefault(); setCtxMenu({ id: sid, x: ev.clientX, y: ev.clientY }); }}
+                    onContextMenu={(ev) => { ev.preventDefault(); openCtxMenu(sid, ev.clientX, ev.clientY); }}
                   >
                     <span className="pv-mail-unread" />
                     <span className="pv-mail-ebody">
@@ -2646,7 +2679,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                         return next;
                       });
                     }}
-                    onContextMenu={(ev) => { ev.preventDefault(); if (!threadSel) toggleThreadSel(threadIds); setCtxMenu({ id: threadIds[0], x: ev.clientX, y: ev.clientY }); }}
+                    onContextMenu={(ev) => { ev.preventDefault(); if (!threadSel) toggleThreadSel(threadIds); openCtxMenu(threadIds[0], ev.clientX, ev.clientY); }}
                   >
                     <span className="pv-mail-unread" />
                     <span className="pv-mail-ebody">
@@ -2683,7 +2716,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                           if (ev.metaKey || ev.ctrlKey) { ev.preventDefault(); toggleThreadSel([mid]); return; }
                           clearSel(); void openMessage(m.id);
                         }}
-                        onContextMenu={(ev) => { ev.preventDefault(); setCtxMenu({ id: mid, x: ev.clientX, y: ev.clientY }); }}
+                        onContextMenu={(ev) => { ev.preventDefault(); openCtxMenu(mid, ev.clientX, ev.clientY); }}
                       >
                         <span className="pv-mail-unread" />
                         <span className="pv-mail-ebody">
@@ -2726,7 +2759,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                     if (ev.shiftKey) { ev.preventDefault(); selectRange(e.id, visibleEnvelopes); return; }
                     clearSel(); anchorRef.current = e.id; void openMessage(e.id);
                   }}
-                  onContextMenu={(ev) => { ev.preventDefault(); setCtxMenu({ id: e.id, x: ev.clientX, y: ev.clientY }); }}
+                  onContextMenu={(ev) => { ev.preventDefault(); openCtxMenu(e.id, ev.clientX, ev.clientY); }}
                 >
                   <span className="pv-mail-unread" />
                   <span className="pv-mail-ebody">

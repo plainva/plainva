@@ -121,3 +121,50 @@ test('Spam in the reader moves the open message after the search that listed it 
   const calls = await page.evaluate(() => (window as any).__epochCalls ?? []);
   expect(calls.filter((c: any) => c.cmd === 'mail_move_message').map((c: any) => c.uidValidity)).toEqual([5]);
 });
+
+// Review round 2, H3 and B4: a selection is an address WITH the epoch it was
+// ticked under. After a renumbering the ticked row leaves the screen and the
+// selection with it, and nothing acts at the message that took its number.
+for (const where of ['search', 'folder'] as const) {
+  test(`a row ticked in the ${where} before a renumbering leaves the selection when the folder is read again`, async ({ page }) => {
+    await page.addInitScript((a) => {
+      const w = window as any;
+      w.__envelopes = [a];
+      w.__searchHits = [a];
+      w.__messages = { 5: { subject: 'Angebot A', text: 'Rumpf A', html: '<p>Rumpf A</p>' } };
+    }, row(5, 'Angebot A', 1));
+    await openMail(page);
+    const rows = page.getByTestId('mail-envelope');
+    if (where === 'search') {
+      await page.getByTestId('mail-search').fill('Angebot');
+      await page.getByTestId('mail-search').press('Enter');
+    }
+    await expect(rows).toHaveCount(1);
+    await rows.first().click({ modifiers: ['ControlOrMeta'] });
+    await expect(page.getByTestId('mail-bulkbar')).toBeVisible();
+
+    await page.evaluate((b) => {
+      const w = window as any;
+      w.__uidValidity = 2;
+      w.__envelopes = [b];
+      w.__messages = { 5: { subject: 'Andere Mail', text: 'Rumpf B', html: '<p>Rumpf B</p>' } };
+      w.__epochCalls = [];
+    }, row(5, 'Andere Mail', 2));
+    await page.getByTestId('mail-refresh').click();
+    await expect.poll(() => page.evaluate(() => ((window as any).__listAnswered ?? []).length)).toBeGreaterThan(1);
+    if (where === 'folder') await expect(rows.first()).toContainText('Andere Mail');
+    else await expect(rows.filter({ hasText: 'Angebot A' })).toHaveCount(0);
+
+    // Nothing stands picked: the bar is gone, and no row carries the tick over to B.
+    await expect(page.getByTestId('mail-bulkbar')).toHaveCount(0);
+    await expect(page.locator('[data-testid="mail-envelope"][aria-selected="true"]')).toHaveCount(0);
+    if (where === 'search') await page.getByTestId('mail-search-clear').click();
+    await expect(rows.first()).toContainText('Andere Mail');
+    await expect(page.locator('[data-testid="mail-envelope"][aria-selected="true"]')).toHaveCount(0);
+    await page.getByTestId('mail-list').focus().catch(() => {});
+    await page.keyboard.press('Delete');
+    await page.waitForTimeout(300);
+    const calls = await page.evaluate(() => (window as any).__epochCalls ?? []);
+    expect(calls.filter((c: any) => WRITES.includes(c.cmd))).toEqual([]);
+  });
+}

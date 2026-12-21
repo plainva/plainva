@@ -120,36 +120,53 @@ describe("every action on one message takes its epoch", () => {
 });
 
 /**
- * Where an action finds the epoch it acts at (review round 1, H1/H2). On the
- * desktop one rule decides, `rowAt`: the list on screen, else every list kept,
- * the open message with them, and nothing where two copies of one address
- * disagree. A second lookup ("the first row with this address wins") took the
- * epoch of another message under the same number. A list read anew drops what
- * was read under another epoch, so "please reload" leads somewhere.
+ * Where an action finds the epoch it acts at (plan `mail-einzelaktion-epoche`,
+ * review rounds 1 and 2). One rule for both shells, `rowAt`: the rows on
+ * screen and the open message, at the epoch an address was picked under; a
+ * list behind them is never asked. A list read anew drops what was read under
+ * another epoch, from the screen and from the selection.
  */
-describe("where the desktop finds the epoch an action acts at", () => {
+describe("where both shells find the epoch an action acts at", () => {
   const view = read("apps/desktop/src/components/mail/MailView.tsx");
+  const list = read("apps/mobile/src/screens/MailListScreen.tsx");
 
-  it("looks the row up in one place, `rowAt`, for single actions, opening and bulk actions alike", () => {
-    expect(view).toMatch(/const heldRow = useStableHandler\([^]*?rowAt\(/);
+  it("desktop: looks the row up in one place, `rowAt`, on the rows on screen, with the pick", () => {
+    expect(view).toMatch(/const heldRow = useStableHandler\([^]*?rowAt\(\s*address,\s*shownRows\(\),/);
     expect(view.match(/heldRow\(/g)?.length).toBeGreaterThanOrEqual(3);
     expect(view).toContain("const at = heldRow(openId, false);");
-    // Opening and single actions refuse a conflict; bulk actions get no epoch for it.
-    expect(view.match(/if \(at\.kind === "conflict"\)/g)?.length).toBe(2);
     expect(view).toContain("const at = heldRow(addressed);");
-    // The open message counts with the lists.
     expect(view).toContain("withOpen && selectedId && message ? { address: selectedId, row: message } : undefined");
-    // No second lookup over the lists by address.
-    expect(view).not.toMatch(/\.\.\.\(searchResults \?\? \[\]\), \.\.\.\(flaggedResults \?\? \[\]\)\]\.find/);
-    expect(view).not.toMatch(/held\.find\(e => e\.id === addressed\)/);
+    expect(view).toContain("withOpen ? pickFor(address) : undefined");
+    // No list behind the one on screen is asked.
+    expect(view).not.toMatch(/rowAt\([^)]*\[unifiedEnvelopes, envelopes/);
+    // The selection and the row's menu keep where they were picked.
+    expect(view).toContain("picksRef.current = pickRows(picksRef.current, selectedIds, shownRows())");
+    expect(view.match(/openCtxMenu\(/g)?.length).toBe(4);
+    expect(view).not.toMatch(/setCtxMenu\(\{ id:/);
   });
 
-  it("drops rows of another epoch when the folder's first page was read anew", () => {
+  it("desktop: drops rows, picks and the open message of another epoch when the folder's first page was read anew", () => {
     expect(view).toContain("if (offset === 0) dropOtherEpoch(place, page.messages);");
+    expect(view).toMatch(/const dropOtherEpoch = useStableHandler\([^]*?otherEpoch\(place, fresh\)[^]*?setSelectedIds\([^]*?msgSeq\.current\+\+/);
+  });
+
+  it("phone: acts at the rows on screen, under the pick, through the same rule", () => {
+    expect(list).toContain("const own = shownSource({ unified, unifiedRows, rows, searchRows, flaggedRows });");
+    expect(list).toContain("rowAt(id, shownRows, undefined, pick)");
+    expect(list).toContain("picksRef.current = pickRows(picksRef.current, selection ?? [], shownRef.current)");
+    // The row sheet and the selection resolve through it, not through a map of every list.
+    expect(list).toContain("const m = pickedRow(rowSheet, sheetPick);");
+    expect(list).toContain("pick: pickOf(rowSheet, shownRows)");
+    expect(list).toContain("const row = pickedRow(selectionId, pickOfSelected(selectionId))!;");
+    expect(list).not.toMatch(/for \(const m of flaggedRows \?\? \[\]\) out\.set/);
+  });
+
+  it("phone: drops rows, picks and the sheet of another epoch after a reread", () => {
+    expect(list).toContain("dropOtherEpoch({ accountId: account.id, mailbox }, page.messages);");
+    expect(list).toMatch(/const dropOtherEpoch = useStableHandler\([^]*?otherEpoch\(place, fresh\)[^]*?setSelection\(/);
   });
 
   it("shows a mail failure on the phone in the core's words, never the raw code", () => {
-    const list = read("apps/mobile/src/screens/MailListScreen.tsx");
     expect(list).not.toMatch(/toast\.error\(errorText\(e\)\)/);
   });
 });
