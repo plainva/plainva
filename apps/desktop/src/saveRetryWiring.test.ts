@@ -51,7 +51,7 @@ describe("the desktop editor tries a failed save again", () => {
   it("hands a failed save of a note the pane has left to the saver beside it, which outlives the pane", () => {
     expect.hasAssertions();
     // The branch of a failed save once the pane no longer holds the note.
-    const left = between("} else if (draftVault && !saveState.transferFrozen && saveState.revision === revAtSave) {", "throw error;");
+    const left = between("} else if (draftVault && !saveState.transferFrozen && !saveState.goneUnder && saveState.revision === revAtSave) {", "throw error;");
     expect(left).toMatch(/adoptLeftNoteSave\(\{/);
     // The same text, of the same note, in the same vault: the closure of the lifetime that wrote it.
     expect(left).toMatch(/retry: \(\) => persistText\(val\),/);

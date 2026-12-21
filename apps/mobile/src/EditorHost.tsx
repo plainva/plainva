@@ -56,6 +56,7 @@ import { TemplatePickSheet } from "./components/TemplatePickSheet";
 import {
   editorDiskText,
   getLastPersistedText,
+  isGoneUnder,
   noteSaver,
   rememberPersistedText,
   rememberCommentWrite,
@@ -813,6 +814,10 @@ export function EditorHost({
     const handleExternalUpdate = () => noteSaver.withWriteLock(path, vault, async () => {
       const s = session;
       if (sessionRef.current !== s) return;
+      // The file went while this editor held unsaved text (issue 209): what
+      // lies under the name now is another file, never a version of this
+      // note — no conflict copy of this text beside it, no realigning to it.
+      if (isGoneUnder(vault, path)) return;
       let disk: string;
       try {
         disk = await vaultOps.readEditor(vault, path);

@@ -31,6 +31,20 @@ export function movedChoiceBodyKey(candidates: number): "editor.movedFileAskBody
 }
 
 /**
+ * The sentence on the card of a note that is gone while its editor holds
+ * unsaved text (issue #209, maintainer 2026-12-21: "Fassung B"). "Deleted"
+ * where the deletion came through Plainva — the chain told the editor
+ * (`heardDeleted`: this window or another, the assistant; on the phone also
+ * the sync) — and wherever that cannot be told apart: on the desktop the sync
+ * deletes outside the chain, so with a sync running a file found gone may be
+ * its doing (`syncOutsideChain`). "Removed outside Plainva" only where nothing
+ * of Plainva can have done it.
+ */
+export function vanishedGoneKey(heardDeleted: boolean, syncOutsideChain: boolean): "editor.vanishedDeleted" | "editor.vanishedGone" {
+  return heardDeleted || syncOutsideChain ? "editor.vanishedDeleted" : "editor.vanishedGone";
+}
+
+/**
  * What an open note does once its file turned out to be missing, for both
  * shells alike. `unsaved`: the note holds text that never reached the disk.
  *

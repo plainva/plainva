@@ -29,7 +29,7 @@ import {
   type PersonalWorkspaceRuntime,
 } from "@plainva/core/workspace";
 import { isHiddenPath, isInternalPath, linkTargetName, wikiLinkParts, resolveLinkTarget, updateVaultText, type TextChange, type TextFileUpdate, type TextUpdateFiles, buildLinkTargetIndex, markdownLinkTarget, resolveMarkdownLinkIndexed, type MarkdownLinkAnswer } from "@plainva/core";
-import { buildVaultChain, MANUAL_REFRESH_TRIGGER, type BackupVaultAdapterOptions, type VaultStorageReader, type VaultVersionsControl, copyFileContent, NotTextFileError } from "@plainva/core";
+import { buildVaultChain, MANUAL_REFRESH_TRIGGER, type BackupVaultAdapterOptions, type VaultStorageReader, type VaultVersionsControl, copyFileContent, NotTextFileError, VaultFileNotFoundError } from "@plainva/core";
 import { adoptOwnRemovals, createVaultCallOff, isCalledOffError, sweepPlainOwed, sweepWorkspaceOwed, createLocalQueueing, queuesForTheRemote, readFullTextDamage, vaultFolderIsThere, watchFullTextDamage } from "@plainva/core";
 import { mActions } from "./mobileDialogs";
 import { ensureVaultsFolder, sandboxNewVaultPorts, writeWithRetry } from "./newVaultWrite";
@@ -2743,7 +2743,27 @@ export function getLastPersistedText(vault: MobileVault, path: string): string |
   return lastPersistedText.get(JSON.stringify([vault.vaultId, path])) ?? null;
 }
 
+/**
+ * Notes whose screen saw the file gone while it held unsaved text (issue
+ * 209, second review H2, F11): from then on nothing is saved at the path by
+ * itself — a file there may be another note made or put under the name, and
+ * a new note is often empty or fresh from a template, so no text proves it
+ * is this one. Only "Save here again" writes, where nothing lies, and lifts
+ * it. The desktop keeps the same in its editor's save lifetime (`goneUnder`).
+ */
+const goneUnder = new Set<string>();
+export function markGoneUnder(vault: MobileVault, path: string): void {
+  goneUnder.add(JSON.stringify([vault.vaultId, path]));
+}
+export function liftGoneUnder(vault: MobileVault, path: string): void {
+  goneUnder.delete(JSON.stringify([vault.vaultId, path]));
+}
+export function isGoneUnder(vault: MobileVault, path: string): boolean {
+  return goneUnder.has(JSON.stringify([vault.vaultId, path]));
+}
+
 export function clearPersistedTextCache(): void {
+  goneUnder.clear();
   lastPersistedText.clear();
   editorBaseText.clear();
   editorTextShape.clear();
@@ -2769,6 +2789,9 @@ export const noteSaver: SaveCoordinator<MobileVault> = (() => {
     contextKey: (vault) => vault.vaultId,
     write: async (vault, path, text, revision) => {
       const key = JSON.stringify([vault.vaultId, path]);
+      // The file went while the screen held unsaved text: nothing goes into
+      // another note under its name (`goneUnder`, issue 209 H2).
+      if (goneUnder.has(key)) throw new VaultFileNotFoundError(path);
       // One save, the desktop's own (`writeEditorSave` in @plainva/ui, stability
       // plan R6): no write of an unchanged text (finding 2026-10-08), the text in
       // the shape its file was read in and the disk's answer read back into the

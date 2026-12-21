@@ -328,6 +328,8 @@ test('a note deleted in another window keeps the text typed here and says the fi
   await typeAtEnd(page, ' behalten');
   await page.evaluate(() => (window as any).__remove('Doc.md'));
   await expect(page.getByTestId('editor-vanished')).toBeVisible({ timeout: 10000 });
+  // Deleted through Plainva, in another window: the card says "deleted" (Fassung B).
+  await expect(page.getByTestId('editor-vanished')).toContainText(/This file was deleted\. Your unsaved changes are kept here\.|Diese Datei wurde gelöscht\. Deine ungespeicherten Änderungen bleiben hier erhalten\./);
   await expect(page.locator('.cm-content').first()).toContainText('behalten');
   await page.waitForTimeout(2500);
   expect(await file(page, 'Doc.md')).toBeUndefined();

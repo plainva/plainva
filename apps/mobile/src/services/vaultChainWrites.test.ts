@@ -74,7 +74,7 @@ const saverSource = all(serviceFile, ts.isVariableDeclaration).find((d) => d.nam
 const rememberSource = all(serviceFile, ts.isFunctionDeclaration).find((f) => f.name?.text === "rememberPersistedText");
 if (fileMethods.length !== 3 || !saverSource || !rememberSource) throw new Error("the phone's read, save, update and note saver moved — re-point this harness");
 const serviceCode =
-  "const lastPersistedText = new Map(); const editorBaseText = new Map(); const editorTextShape = new Map(); const keptTexts = new Map();\n" +
+  "const lastPersistedText = new Map(); const goneUnder = new Set(); const editorBaseText = new Map(); const editorTextShape = new Map(); const keptTexts = new Map();\n" +
   `${rememberSource.getText(serviceFile).replace(/^export /, "")}\n` +
   `const vaultOps = {${fileMethods.map((m) => m.getText(serviceFile)).join(",\n")}}; const noteSaver = ${saverSource.getText(serviceFile)};`;
 

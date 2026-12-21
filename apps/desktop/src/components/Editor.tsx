@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo } from "react";
+import { flushSync } from "react-dom";
 import { isBaseConfigPath, reportingTo, suggestionRoundEnds, suggestionToSend, type SuggestionToSend, formatDateTime } from "@plainva/ui";
 import { BookOpen, Code, Pencil, ArrowLeft, ArrowRight, MoreVertical, Bookmark, Trash2, FoldHorizontal, UnfoldHorizontal, Copy, History, ClipboardCopy, Link2, FolderOpen, FolderTree, Printer, FileDown, ExternalLink, Database, Mail, Paperclip, FileX, FolderInput, MessageSquare, PenLine } from "lucide-react";
 import { printElement } from "../services/printView";
@@ -30,7 +31,7 @@ import { copyDesktopNoteLink, desktopVaultLinkName } from "../services/noteLinkR
 import { registerLineLinkEditor } from "../services/editorLineLinks";
 import { openLink } from "../services/openLink";
 import { EMPTY_NOTE_DATABASE_CONTEXT, noteDisplayName, type NoteDatabaseContext } from "@plainva/ui";
-import { answerEditorPathProbe } from "@plainva/ui";
+import { answerEditorPathProbe, vanishedGoneKey } from "@plainva/ui";
 import { EmojiPicker, type EmojiPickerLabels } from "./EmojiPicker";
 import { docIconValue, editedNoteProperties, withNoteColor, withNoteIcon } from "@plainva/ui";
 import { ColorPopover } from "./ColorPopover";
@@ -86,7 +87,7 @@ import { parkTreeReveal } from "@plainva/ui";
 import { imageMimeType } from "@plainva/ui";
 import { openContextMenu } from "../services/contextMenuStore";
 import { pendingWriteFor, withPendingWrite, waitForPendingWrites } from "../services/pendingWrites";
-import { frontmatterSpan, isNotTextFileError, readIndexedIdentity, vaultFolderIsThere, type MissingFileOutcome } from "@plainva/core";
+import { frontmatterSpan, isNotTextFileError, readIndexedIdentity, vaultFolderIsThere, VaultFileNotFoundError, type MissingFileOutcome } from "@plainva/core";
 import { EditorSaveLifetime } from "../services/editorSaveLifetime";
 import { propertyCommentStore } from "../services/propertyComments";
 import { editorCommandTarget } from "../services/editorCommandTarget";
@@ -798,12 +799,22 @@ export const Editor: React.FC<{
    */
   // `deleted`: the vault's chain said the file was removed in Plainva (issue #209, first review F3) — no move outside to look for.
   const [vanished, setVanished] = useState<{ kind: "checking" } | { kind: "ask"; candidates: string[]; searching: boolean } | { kind: "gone"; searching: boolean; deleted?: boolean } | null>(null);
+  // Another file lies at the note's old place now (issue #209, maintainer
+  // 2026-12-21: "card with button"): the card says so and offers that file
+  // instead of "Save here again". Looked at when the card shows, whenever the
+  // vault's files change or this path is written elsewhere, and on the click.
+  const [occupied, setOccupied] = useState(false);
   /**
    * Content hash and modification time the index held for this file at the
    * last load or save. By the time an open note learns that its file
    * vanished, the watcher has usually removed the row that carried them.
    */
   const knownIdentityRef = useRef<KnownFileIdentity | null>(null);
+  // Found gone or asked about — by a deletion, a failed save or the watcher —
+  // the editor writes nothing at the path but into its own file (`goneUnder`).
+  useEffect(() => {
+    if (vanished && vanished.kind !== "checking") saveState.update({ goneUnder: true });
+  }, [vanished, saveState]);
   /** A clean note whose file vanished reloads, and the failed load looks for it. */
   const [reloadNonce, setReloadNonce] = useState(0);
   /** The vanish check, defined further down; a failed save asks it too. */
@@ -945,6 +956,13 @@ export const Editor: React.FC<{
       // This save takes the place of a retry still planned.
       if (current()) saveRetry.starting();
       try {
+        // The file went while this editor held unsaved text (issue #209,
+        // second review H2): from then on nothing is written at the path by
+        // itself. A file there now may be another note under the name — and a
+        // new one is often empty or fresh from a template, so not even a file
+        // word for word as last saved proves it is this one. Only "Save here
+        // again" writes, where nothing lies.
+        if (saveState.goneUnder) throw new VaultFileNotFoundError(path);
         // One save, the phone's own (`writeEditorSave` in @plainva/ui,
         // stability plan R6): no write of an unchanged text (finding
         // 2026-10-08), the text in the shape its file was read in and the
@@ -1046,7 +1064,7 @@ export const Editor: React.FC<{
             setConflictInfo({ conflictPath: e.conflictPath ?? "" });
             toast.warning(t("dialogs.conflictSavedMsg", { path: e.conflictPath ? conflictCopyLabel(e.conflictPath, i18n.language) : ".CONFLICT" }));
           }
-        } else if (draftVault && !saveState.transferFrozen && saveState.revision === revAtSave) {
+        } else if (draftVault && !saveState.transferFrozen && !saveState.goneUnder && saveState.revision === revAtSave) {
           // The pane left this note — another note, the tab or the pane
           // closed — and its last try failed: the save is tried again by
           // itself beside the pane (`leftNoteSaves.ts`), as the phone's saver
@@ -2515,6 +2533,7 @@ export const Editor: React.FC<{
         if (saveState.dirty) {
           detail.claimed.add(path);
           if (vanishTimerRef.current !== null) { window.clearTimeout(vanishTimerRef.current); vanishTimerRef.current = null; }
+          saveState.update({ goneUnder: true });
           setVanished({ kind: "gone", searching: false, deleted: true });
         }
         return;
@@ -2532,6 +2551,53 @@ export const Editor: React.FC<{
     return () => window.removeEventListener(PATH_CHANGE_EDITORS_EVENT, onPathChange);
   }, [vaultPath, saveState, carryAndFollow, followMovedFile, onRenamed]);
   /** "Save here again": the reader brings the file back where it was. */
+  useEffect(() => {
+    const path = activePath;
+    if (!vanished || vanished.kind === "checking" || !path || !vaultAdapter) { setOccupied(false); return; }
+    let stale = false;
+    const look = () => {
+      void vaultAdapter.exists(path).then((there) => { if (!stale) setOccupied(there); }, () => {});
+    };
+    look();
+    const onUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<{ path?: string; vaultPath?: string }>).detail;
+      if (!detail || detail.path === path) look();
+    };
+    window.addEventListener("plainva-external-update", onUpdate);
+    window.addEventListener("plainva-file-restored", onUpdate);
+    window.addEventListener("plainva-file-ops", look);
+    return () => {
+      stale = true;
+      window.removeEventListener("plainva-external-update", onUpdate);
+      window.removeEventListener("plainva-file-restored", onUpdate);
+      window.removeEventListener("plainva-file-ops", look);
+    };
+  }, [vanished, activePath, vaultAdapter, vaultContext.fileTreeVersion]);
+
+  // "Open the other file": the tab closes and the file that lies there now
+  // opens in its place. This editor's text is laid down in the draft journal
+  // first, and the other file offers it in its banner; nothing is written into
+  // that file without the reader's click. When the journal cannot hold the
+  // text, the tab stays and says the save failed.
+  const openOtherFile = useStableHandler(async () => {
+    const path = activePath;
+    if (!path) return;
+    try {
+      const { recordDraft } = await loadPart(() => import("../services/draftJournal"));
+      await recordDraft(vaultPath ?? "", path, liveText(), saveState.revision, saveState.id);
+    } catch (error) {
+      console.error("[Editor] the text could not be kept in the draft journal", error);
+      toast.error(t("editor.vanishedDraftFailed"));
+      return;
+    }
+    if (saveTimeoutRef.current !== null) { window.clearTimeout(saveTimeoutRef.current); saveTimeoutRef.current = null; }
+    // The close commits before the open: the pane keys its editor by path, and
+    // a close and an open of the same path in one render would keep this very
+    // editor — its card and its text — instead of loading the other file.
+    flushSync(() => { onCloseTab?.(); });
+    onOpenPath?.(path, false);
+  });
+
   const restoreHere = useStableHandler(async () => {
     const path = activePath;
     if (!vaultAdapter || !path) return;
@@ -2540,6 +2606,13 @@ export const Editor: React.FC<{
     // lie hidden under the drive once it is back (review 2026-11-18).
     if ((await vaultFolderIsThere(vaultAdapter)) === false) {
       toast.error(t("editor.saveFailed"));
+      return;
+    }
+    // Back where it was only where nothing lies there now: never over another
+    // note made or put under the name meanwhile (issue #209, second review H2).
+    // Found taken at the click, the card says so and offers that file.
+    if (await vaultAdapter.exists(path)) {
+      if (saveState.isActive()) setOccupied(true);
       return;
     }
     const shape = saveState.shape;
@@ -2554,6 +2627,7 @@ export const Editor: React.FC<{
       toast.error(t("editor.saveFailed"));
       return;
     }
+    saveState.update({ goneUnder: false });
     saveState.update({ persisted: draft });
     saveState.update({ baseInput: draft });
     saveState.update({ dirty: false });
@@ -2641,6 +2715,9 @@ export const Editor: React.FC<{
     const onSaved = (event: Event) => {
       const d = (event as CustomEvent<{ path?: string; vaultPath?: string }>).detail;
       if (!activePath || d?.path !== activePath || (d.vaultPath !== undefined && d.vaultPath !== (vaultPath ?? ""))) return;
+      // Another note saved under the name of this one, which went with unsaved
+      // text: the question stands (issue #209, second review H2).
+      if (saveState.goneUnder) return;
       setVanished(null);
       if (queryService?.db) {
         void readIndexedIdentity(queryService.db, activePath).then((identity) => { if (identity) knownIdentityRef.current = identity; }).catch(() => {});
@@ -2648,7 +2725,7 @@ export const Editor: React.FC<{
     };
     window.addEventListener("plainva-note-saved", onSaved);
     return () => window.removeEventListener("plainva-note-saved", onSaved);
-  }, [activePath, vaultPath, queryService]);
+  }, [activePath, vaultPath, queryService, saveState]);
 
   // Listen for external updates
   useEffect(() => {
@@ -2708,6 +2785,10 @@ export const Editor: React.FC<{
         const reopened = openEditorText(path, raw);
         if (reopened) saveState.update({ shape: reopened.shape });
         const disk = editorTextOf(raw);
+        // The file went while this editor held unsaved text: what lies there
+        // now may be another note (issue #209, second review H2). Nothing of
+        // this editor goes into it, not even as a conflict copy of it.
+        if (saveState.goneUnder) return;
         const draft = capturedSession?.view.state.doc.toString() ?? contentRef.current;
         const revision = saveState.revision;
         const action = saveState.dirty
@@ -3915,13 +3996,19 @@ export const Editor: React.FC<{
                     {candidate}
                   </Button>
                 ))}
-                <Button size="sm" variant="secondary" data-testid="editor-vanished-restore" onClick={() => { void restoreHere(); }}>
-                  {t("editor.vanishedRestore")}
-                </Button>
+                {occupied ? (
+                  <Button size="sm" variant="secondary" data-testid="editor-vanished-open-other" onClick={() => { void openOtherFile(); }}>
+                    {t("editor.vanishedOpenOther")}
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="secondary" data-testid="editor-vanished-restore" onClick={() => { void restoreHere(); }}>
+                    {t("editor.vanishedRestore")}
+                  </Button>
+                )}
               </>
             }
           >
-            {vanished.kind === "ask" ? t("editor.vanishedAsk") : t("editor.vanishedGone")}
+            {occupied ? t("editor.vanishedOccupied") : vanished.kind === "ask" ? t("editor.vanishedAsk") : t(vanishedGoneKey(vanished.deleted === true, !!vaultContext.syncWorker))}
             {vanished.searching && <> {t("editor.movedFileStillLooking")}</>}
           </Banner>
         </div>

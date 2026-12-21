@@ -652,9 +652,9 @@ export function usePaneLayout({ vaultPath, validatePath, onOpenPath, onRequestPi
   }, []);
 
   /**
-   * After a deletion, whatever removed the file (the tree, a folder with the
-   * note in it, the cascade dialog, the assistant, the sync through the
-   * chain), in every window: a tab whose editor holds unsaved text stays
+   * After a deletion through the chain, whatever asked for it (the tree, a
+   * folder with the note in it, the cascade dialog, the assistant), in every
+   * window: a tab whose editor holds unsaved text stays
    * (issue #209, first review F3). Its editor says the file is gone, and only
    * "Save here again" writes it back; closing the tab then recreates nothing.
    * A clean tab closes as before. Saving the open text before a deletion in

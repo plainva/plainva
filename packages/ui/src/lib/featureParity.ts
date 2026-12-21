@@ -581,26 +581,6 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-09-19",
   },
   {
-    id: "delete-with-unsaved-text",
-    title: "Deleting a note whose open editor holds unsaved text",
-    area: "editor",
-    kind: "gap",
-    desktop: "yes",
-    mobile: "partial",
-    mobileReason:
-      "On the desktop no deletion closes a tab that holds unsaved text, in any window and on " +
-      "any way (the tree, a folder, the cascade dialog, the assistant, the sync through the " +
-      "chain; issue #209, closeDeletedTabs in usePaneLayout.ts): the tab stays, keeps the text " +
-      "and says the file is gone, and only \"Save here again\" writes it back. On the phone a " +
-      "deletion by the assistant or the sync does the same (m-file-removed in fileMoved.ts), but " +
-      "its own deletions - the note's menu, a list, a folder - save what is open first (S2, " +
-      "vaultOps.remove and removeFolder) and then delete: the text lies in the note's snapshot " +
-      "in the versions and the screen closes. Which of the two both shells follow is deferred to " +
-      "the maintainer's decision (asked on 2026-12-21), follow-up strand " +
-      "loeschen-mit-ungespeichertem-text in the implementation plan.",
-    verified: "2026-12-21",
-  },
-  {
     id: "image-editor",
     title: "Crop, rotate and draw on an attached image",
     area: "editor",
@@ -803,6 +783,32 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "to put it inside a word - so the pill opens while the note is being read, which is " +
       "how the phone treats every link in a note.",
     verified: "2026-09-19",
+  },
+  {
+    id: "vanished-card-who-deleted",
+    title: "The card of a note gone with unsaved text says who deleted it",
+    area: "editor",
+    kind: "gap",
+    desktop: "partial",
+    mobile: "yes",
+    desktopReason:
+      "Both shells say \"This file was deleted\" where the chain told the editor of the " +
+      "deletion and \"removed outside Plainva\" where nothing of Plainva can have done it " +
+      "(vanishedGoneKey in movedNote.ts; issue #209, maintainer 2026-12-21). On the phone " +
+      "the sync deletes through the chain, so a file found gone without that word was " +
+      "removed outside. On the desktop the sync deletes outside the chain and the file " +
+      "watcher cannot tell it from another app: while a sync runs, a file removed by another " +
+      "app is said to be deleted too (\"a sync switched on\" is the worker the vault holds, not " +
+      "a cycle under way: the watcher hears of a sync's deletion only after the cycle ended). " +
+      "A second window holds a stand-in worker whatever the vault does (clientSyncWorker.ts), " +
+      "so there the card always says deleted. And three surfaces still say \"removed outside " +
+      "Plainva\" for any file gone while they hold a change, because the word of the chain " +
+      "does not reach them - a deletion through it closes their tab: the image tab " +
+      "(ImageViewer.tsx), the database tab (MissingFileView.tsx) and the phone's database and " +
+      "image screens (MissingFileState.tsx). Closing it means the desktop sync telling what it " +
+      "deleted and those surfaces hearing it; follow-up strand " +
+      "loeschen-mit-ungespeichertem-text-nachzug in the implementation plan.",
+    verified: "2026-12-21",
   },
   {
     id: "blockers-follow-their-event",
