@@ -739,7 +739,10 @@ definition, tags, formulas, highlights, entities, CJK, emoji, long words, CRLF, 
 in quotes, lists and callouts) and chooses the weights over all of them, and the performance
 workflow runs `--hunt` daily on `main` and by hand (on every push until 2026-11-27): 200 generated tables of a seed drawn anew, each at the budget
 under 128 MB in every reading, at most 20 minutes; a table that does not pass names its seed and
-shape, and goes into the fixed shapes. `--check` also compares with the scan of `origin/main`
+shape, and goes into the fixed shapes. A hunt the 20 minutes cut short has no verdict and is not
+green (exit 2, "NO VERDICT"; `huntVerdict`): a table it never read is never a pass, and its last
+line names how many tables it read of how many. That is no finding at a table; the minutes or the
+number of tables change only on a proposal with numbers. `--check` also compares with the scan of `origin/main`
 (read through `git show`): every shape this scan reads as a table at more rows than main does must
 pass at the budget.
 
