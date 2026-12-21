@@ -4605,7 +4605,8 @@
     "emptyFolder": "Cartella vuota",
     "newFolder": "Nuova cartella",
     "createFolder": "Crea",
-    "folderExists": "Esiste già una cartella con questo nome."
+    "folderExists": "Esiste già una cartella con questo nome.",
+    "folderUnreadable": "Impossibile leggere questa cartella."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Sezione «{{anchor}}» non trovata.",

@@ -4490,7 +4490,8 @@
     "emptyFolder": "Leerer Ordner",
     "newFolder": "Neuer Ordner",
     "createFolder": "Anlegen",
-    "folderExists": "Ein Ordner mit diesem Namen existiert bereits."
+    "folderExists": "Ein Ordner mit diesem Namen existiert bereits.",
+    "folderUnreadable": "Dieser Ordner lässt sich nicht lesen."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Abschnitt „{{anchor}}“ nicht gefunden.",

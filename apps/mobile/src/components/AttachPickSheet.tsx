@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CornerLeftUp, File as FileIcon, Folder } from "lucide-react";
-import { Banner, ICON, errorText } from "@plainva/ui";
+import { Banner, ICON, folderListFailureText } from "@plainva/ui";
 import { SheetGrip } from "./SheetGrip";
 import type { MobileVault } from "../services/vaultService";
 
@@ -67,7 +67,7 @@ export function AttachPickSheet({
         });
       })
       .catch((e: unknown) => {
-        if (!stale) setListed({ vaultId, path, listing: null, error: errorText(e) });
+        if (!stale) setListed({ vaultId, path, listing: null, error: folderListFailureText(e) });
       });
     return () => {
       stale = true;

@@ -4375,7 +4375,8 @@
     "emptyFolder": "空文件夹",
     "newFolder": "新建文件夹",
     "createFolder": "创建",
-    "folderExists": "已存在同名文件夹。"
+    "folderExists": "已存在同名文件夹。",
+    "folderUnreadable": "无法读取此文件夹。"
   },
   "dialogs": {
     "anchorNotFoundMsg": "未找到章节“{{anchor}}”。",

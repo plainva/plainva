@@ -4720,7 +4720,8 @@
     "emptyFolder": "Pusty folder",
     "newFolder": "Nowy folder",
     "createFolder": "Utwórz",
-    "folderExists": "Folder o tej nazwie już istnieje."
+    "folderExists": "Folder o tej nazwie już istnieje.",
+    "folderUnreadable": "Nie można odczytać tego folderu."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Nie znaleziono sekcji „{{anchor}}”.",

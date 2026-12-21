@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import i18n from "@plainva/ui/i18n";
+import { getDiagnostics } from "@plainva/ui";
 
 /**
  * The phone's two folder pickers and the desktop picker's class (finding
@@ -102,10 +103,12 @@ describe.each(pickers)("$name", ({ mount }) => {
 
 describe("FolderPickerSheet when the listing fails", () => {
   it("says so instead of loading for good", async () => {
-    listing.fn = async () => { throw new Error("The folder cannot be read"); };
+    listing.fn = async () => { throw new Error("EACCES: permission denied"); };
     await act(async () => root.render(<FolderPickerSheet vault={{} as MobileVault} title="Folder" onPick={() => {}} onClose={() => {}} />));
-    expect(container.textContent).toContain("The folder cannot be read");
+    expect(container.textContent).toContain("This folder can't be read.");
+    expect(container.textContent).not.toContain("EACCES");
     expect(container.textContent).not.toContain("Loading");
+    expect(getDiagnostics().some((e) => e.source === "folder-picker" && e.message.includes("EACCES: permission denied"))).toBe(true);
   });
 });
 
@@ -153,17 +156,17 @@ describe("the folder pickers after the second review", () => {
     await attach(
       (p) =>
         p === "" ? Promise.resolve([dir("Bad"), dir("Good")])
-        : p === "Bad" ? Promise.reject(new Error("The folder cannot be read"))
+        : p === "Bad" ? Promise.reject(new Error("EACCES: permission denied"))
         : p === "Good" ? Promise.resolve([file("Good/g.pdf")]) : Promise.resolve([]),
       onPick,
     );
     await act(async () => button("Bad")!.click());
-    expect(container.textContent).toContain("The folder cannot be read");
+    expect(container.textContent).toContain("This folder can't be read.");
     expect(container.textContent).not.toContain("Empty folder");
     expect(container.textContent).not.toContain("Loading");
     await act(async () => goUp().click());
     await act(async () => button("Good")!.click());
-    expect(container.textContent).not.toContain("The folder cannot be read");
+    expect(container.textContent).not.toContain("This folder can't be read.");
     await act(async () => button("g.pdf")!.click());
     expect(onPick).toHaveBeenCalledWith("Good/g.pdf");
   });
@@ -172,8 +175,12 @@ describe("the folder pickers after the second review", () => {
     await attach((p) =>
       p === "" ? (async () => { JSON.parse('{"token":sk-SECRET123456}'); return []; })() : Promise.resolve([]),
     );
-    expect(container.textContent).toContain("not valid JSON");
-    expect(container.textContent).not.toContain("SECRET");
+    // The sheet says the one sentence; the reason goes to the diagnostics, cut.
+    expect(container.textContent).toContain("This folder can't be read.");
+    expect(container.textContent).not.toContain("JSON");
+    const logged = getDiagnostics().filter((e) => e.source === "folder-picker").map((e) => e.message).join("\n");
+    expect(logged).toContain("not valid JSON");
+    expect(logged).not.toContain("SECRET");
   });
 
   it("FolderPickerSheet: the folder that is moved, and everything under it, stays hidden", async () => {
@@ -192,15 +199,15 @@ describe("the folder pickers after the second review", () => {
     const onPick = vi.fn();
     listing.fn = async (p: string) => {
       if (p === "") return ["Bad", "Good"];
-      if (p === "Bad") throw new Error("The folder cannot be read");
+      if (p === "Bad") throw new Error("EACCES: permission denied");
       return [];
     };
     await act(async () => root.render(<FolderPickerSheet vault={{} as MobileVault} title="Folder" onPick={onPick} onClose={() => {}} />));
     await act(async () => button("Bad")!.click());
-    expect(container.textContent).toContain("The folder cannot be read");
+    expect(container.textContent).toContain("This folder can't be read.");
     await act(async () => goUp().click());
     await act(async () => button("Good")!.click());
-    expect(container.textContent).not.toContain("The folder cannot be read");
+    expect(container.textContent).not.toContain("This folder can't be read.");
     await act(async () => button("Use this folder")!.click());
     expect(onPick).toHaveBeenCalledWith("Good");
   });

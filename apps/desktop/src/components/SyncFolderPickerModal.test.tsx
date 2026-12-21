@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import "@plainva/ui/i18n";
+import { folderListFailureText, getDiagnostics } from "@plainva/ui";
 import { SyncFolderPickerModal } from "./SyncFolderPickerModal";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -255,6 +256,19 @@ describe("SyncFolderPickerModal", () => {
     await act(async () => useButton().click());
     expect(onSelect).toHaveBeenCalledWith("Vorlagen");
     expect(calls).toEqual(["", "Vorlagen"]);
+  });
+
+  it("says the one sentence for a vault folder that cannot be listed, and logs the reason (review of 2026-12-20, F2)", async () => {
+    const listFolders = async (path: string) => {
+      if (path === "") return ["Bad"];
+      throw new Error("EACCES: permission denied");
+    };
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/vault" listFolders={listFolders} listErrorText={folderListFailureText} rootLabel="Vault" onSelect={() => {}} onCancel={() => {}} />);
+    await act(async () => rowByText("Bad").click());
+    expect(container.textContent).toContain("This folder can't be read.");
+    expect(container.textContent).not.toContain("EACCES");
+    expect(useButton().disabled).toBe(true);
+    expect(getDiagnostics().some((e) => e.source === "folder-picker" && e.message.includes("EACCES: permission denied"))).toBe(true);
   });
 
   it("lets a slow failing answer from before the source changed take nothing back either (review of 2026-12-21, F6)", async () => {

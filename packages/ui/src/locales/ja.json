@@ -4375,7 +4375,8 @@
     "emptyFolder": "空のフォルダー",
     "newFolder": "新しいフォルダー",
     "createFolder": "作成",
-    "folderExists": "同じ名前のフォルダーが既に存在します。"
+    "folderExists": "同じ名前のフォルダーが既に存在します。",
+    "folderUnreadable": "このフォルダーを読み込めません。"
   },
   "dialogs": {
     "anchorNotFoundMsg": "セクション「{{anchor}}」が見つかりません。",

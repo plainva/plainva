@@ -4605,7 +4605,8 @@
     "emptyFolder": "Pasta vazia",
     "newFolder": "Nova pasta",
     "createFolder": "Criar",
-    "folderExists": "Já existe uma pasta com este nome."
+    "folderExists": "Já existe uma pasta com este nome.",
+    "folderUnreadable": "Não é possível ler esta pasta."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Seção “{{anchor}}” não encontrada.",

@@ -3,7 +3,7 @@ import { SheetGrip } from "./SheetGrip";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, CornerLeftUp, Folder } from "lucide-react";
 import { vaultOps, type MobileVault } from "../services/vaultService";
-import { Banner, Button, ICON, errorText } from "@plainva/ui";
+import { Banner, Button, ICON, folderListFailureText } from "@plainva/ui";
 
 /**
  * Vault-internal folder picker (R3.3): level-by-level navigation over the
@@ -63,7 +63,7 @@ export function FolderPickerSheet({
         setListed({ vaultId, path, folders: kept, error: null });
       })
       .catch((e: unknown) => {
-        if (!stale) setListed({ vaultId, path, folders: null, error: errorText(e) });
+        if (!stale) setListed({ vaultId, path, folders: null, error: folderListFailureText(e) });
       });
     return () => {
       stale = true;

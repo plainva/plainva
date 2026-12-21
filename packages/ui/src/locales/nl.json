@@ -4490,7 +4490,8 @@
     "emptyFolder": "Lege map",
     "newFolder": "Nieuwe map",
     "createFolder": "Aanmaken",
-    "folderExists": "Er bestaat al een map met deze naam."
+    "folderExists": "Er bestaat al een map met deze naam.",
+    "folderUnreadable": "Deze map kan niet worden gelezen."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Sectie ‘{{anchor}}’ niet gevonden.",

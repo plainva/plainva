@@ -37,6 +37,13 @@ interface SyncFolderPickerModalProps {
    * build that inline on every render.
    */
   sourceKey?: string;
+  /**
+   * What a level that cannot be listed says. A cloud picker keeps the
+   * provider's reason (the default); a picker of the vault or the device
+   * passes `folderListFailureText`, one sentence in both shells, the reason
+   * in the diagnostics log (review of 2026-12-20, F2).
+   */
+  listErrorText?: (err: unknown) => string;
 }
 
 export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
@@ -48,6 +55,7 @@ export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
   onCancel,
   title,
   sourceKey,
+  listErrorText = errorText,
 }) => {
   const { t } = useTranslation();
   const [segments, setSegments] = useState<string[]>([]);
@@ -66,8 +74,10 @@ export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
   // this folder" then picked the vault root, silently). The function is read
   // through a ref; what counts as a new source is `sourceKey`.
   const listRef = useRef(listFolders);
+  const errorTextRef = useRef(listErrorText);
   useEffect(() => {
     listRef.current = listFolders;
+    errorTextRef.current = listErrorText;
   });
   // Only the latest listing asked for may land: a slow answer for the root
   // that comes after the person walked into a folder takes nothing back.
@@ -88,7 +98,7 @@ export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
       // (review of 2026-12-20, F1). Before, the list went and only "Cancel"
       // was left.
       if (mine !== latest.current) return;
-      setError(errorText(e));
+      setError(errorTextRef.current(e));
       setFolders([]);
       setSegments(next);
     } finally {
