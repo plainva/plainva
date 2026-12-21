@@ -256,7 +256,8 @@ describe("Plainva native smoke", () => {
       const editor = $(".cm-content");
       await editor.click();
       await editor.click({ button: "right" });
-      const paste = $(`[role="menu"] [role="menuitem"]*=${en.contextMenu.paste}`);
+      // WebDriver takes no text match on an attribute selector: XPath names the item by role and label.
+      const paste = $(`//*[@role="menu"]//*[@role="menuitem"][contains(normalize-space(.), "${en.contextMenu.paste}")]`);
       await paste.waitForExist({ timeout: 10_000 });
       await paste.click();
       await waitFor(
