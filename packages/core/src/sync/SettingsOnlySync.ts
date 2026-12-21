@@ -134,8 +134,11 @@ export class SettingsOnlySync {
 
   private held = false;
 
-  private runSerially(asked = false): Promise<"ok" | "failed" | "held"> {
-    const run = this.chain.then(async (): Promise<"ok" | "failed" | "held"> => {
+  private runSerially(asked = false): Promise<"ok" | "failed" | "held" | "skipped"> {
+    const run = this.chain.then(async (): Promise<"ok" | "failed" | "held" | "skipped"> => {
+      // The timer's run waited behind one by hand that was refused meanwhile:
+      // the plan's time stands, the timer does not knock again right after.
+      if (!asked && this.refusedUntil > Date.now()) return "skipped";
       try {
         if (this.sessionCheck && !this.sessionChecked) {
           await this.sessionCheck();

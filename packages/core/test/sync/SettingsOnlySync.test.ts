@@ -211,6 +211,46 @@ describe("a refused sign-in is not knocked on by the settings-only sync", () => 
     await sync.stopAndDrain();
   });
 
+  it("S3: the timer's run that waited behind a refused run by hand does not knock again right after it", async () => {
+    const t0 = Date.now();
+    const runsAt: number[] = [];
+    const runner = { run: vi.fn(async () => { runsAt.push(Date.now() - t0); await new Promise((resolve) => setTimeout(resolve, 10)); throw refused(); }) };
+    const sync = new SettingsOnlySync(runner, target, vault, 15_000, () => undefined);
+    sync.start();
+    // Each run takes 10 ms, so the plan's time is an hour after the first
+    // refusal, at P. The hand's run starts just before it; the timer falls due
+    // while it waits at the server.
+    const P = HOUR + 10;
+    await vi.advanceTimersByTimeAsync(P - 5);
+    const push = sync.pushSettingsNow();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await push;
+    expect(runsAt).toEqual([0, P - 5]);
+    // One step of the plan for the one refusal: six hours from it, not 24.
+    await vi.advanceTimersByTimeAsync(6 * HOUR);
+    expect(runsAt).toEqual([0, P - 5, P + 5 + 6 * HOUR]);
+    await sync.stopAndDrain();
+  });
+
+  it("S12: two runs by hand queued just before the plan's time, the timer's run behind them - one step of the plan", async () => {
+    const t0 = Date.now();
+    const runsAt: number[] = [];
+    const runner = { run: vi.fn(async () => { runsAt.push(Date.now() - t0); await new Promise((resolve) => setTimeout(resolve, 10)); throw refused(); }) };
+    const sync = new SettingsOnlySync(runner, target, vault, 15_000, () => undefined);
+    sync.start();
+    const P = HOUR + 10; // as above: the plan's time, an hour after the first refusal
+    await vi.advanceTimersByTimeAsync(P - 5);
+    const pushes = [sync.pushSettingsNow(), sync.pushSettingsNow()];
+    await vi.advanceTimersByTimeAsync(60_000);
+    await Promise.all(pushes);
+    // The first by hand is refused after the plan's time (step two), the second
+    // by hand is asked at once and leaves the plan; the timer's is not asked.
+    expect(runsAt).toEqual([0, P - 5, P + 5]);
+    await vi.advanceTimersByTimeAsync(6 * HOUR);
+    expect(runsAt).toEqual([0, P - 5, P + 5, P + 5 + 6 * HOUR]);
+    await sync.stopAndDrain();
+  });
+
   it("the plan's run that nobody answers waits a growing pause, never asks in a loop", async () => {
     let calls = 0;
     const runner = { run: vi.fn(async () => { calls++; if (calls === 1) throw refused(); throw new Error("Failed to fetch"); }) };
