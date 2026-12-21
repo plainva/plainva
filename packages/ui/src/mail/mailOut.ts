@@ -296,8 +296,19 @@ export interface ReplyTarget {
  * before it was read. Pure.
  */
 export function replyTarget(message: Pick<MailMessage, "from" | "fromList" | "replyToList">): ReplyTarget {
-  const named = (message.replyToList ?? []).filter((mailbox) => readableAddress(mailbox.address));
-  return named.length > 0 ? { mailboxes: named, replyTo: true } : { mailboxes: senderMailboxes(message), replyTo: false };
+  const named = onePerAddress((message.replyToList ?? []).filter((mailbox) => readableAddress(mailbox.address)));
+  return named.length > 0 ? { mailboxes: named, replyTo: true } : { mailboxes: onePerAddress(senderMailboxes(message)), replyTo: false };
+}
+
+/** `mailboxes` with each address once, the first spelling kept (an address is compared without case, as reply-all does; review mail-reply-to-2 G3). Pure. */
+function onePerAddress(mailboxes: readonly Mailbox[]): Mailbox[] {
+  const seen = new Set<string>();
+  return mailboxes.filter((mailbox) => {
+    const key = mailbox.address.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /**

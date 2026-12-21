@@ -120,7 +120,7 @@ export function splitHeaders(raw: string): { head: string; body: string } {
 export function repeatedHeaders(head: string): Set<string> {
   const seen = new Set<string>();
   const repeated = new Set<string>();
-  for (const line of head.replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/)) {
+  for (const line of unfoldedLines(head)) {
     const i = line.indexOf(":");
     if (i <= 0) continue;
     const key = line.slice(0, i).trim().toLowerCase();
@@ -141,11 +141,30 @@ export function fieldMailboxes(headers: ReadonlyMap<string, string>, repeated: R
   return headers.has(field) ? headerMailboxes(headers.get(field)) : undefined;
 }
 
+/**
+ * The lines of a header block, each fold joined into one blank. A line may end in more than one CR before its LF
+ * (`\r\r\n`, a mail converted to CRLF twice): those CRs belong to the line end, not to the value, so a folded
+ * address field still reads (review mail-antwort-nachzug-3-2, F10). A CR anywhere else stays in the value, and an
+ * address field with it reads as no mailbox (`parseAddressList`).
+ */
+function unfoldedLines(head: string): string[] {
+  // The CRs before a line feed go in one pass: a regular expression for them would run quadratic on a long run of CRs.
+  let text = "";
+  let crs = 0;
+  for (const c of head) {
+    if (c === "\r") { crs++; continue; }
+    if (c !== "\n") text += "\r".repeat(crs);
+    crs = 0;
+    text += c;
+  }
+  text += "\r".repeat(crs);
+  return text.replace(/\n[ \t]+/g, " ").split("\n");
+}
+
 /** Header map with unfolded values; later duplicates are kept as the first. */
 export function parseHeaders(head: string): Map<string, string> {
   const out = new Map<string, string>();
-  const unfolded = head.replace(/\r?\n[ \t]+/g, " ");
-  for (const line of unfolded.split(/\r?\n/)) {
+  for (const line of unfoldedLines(head)) {
     const i = line.indexOf(":");
     if (i <= 0) continue;
     const key = line.slice(0, i).trim().toLowerCase();

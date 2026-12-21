@@ -622,7 +622,16 @@ export class PimCacheRepository {
    * [windowStartTs, windowEndTs) with the fresh pull — one delete + chunked
    * inserts, applied as ONE step (see the class comment): a failed insert
    * leaves the previous window in place. Rows outside the window (older
-   * cache) stay untouched. */
+   * cache) stay, with one exception: a series master before the window that
+   * no row of the calendar points at any more.
+   *
+   * A master starts at the series' first occurrence, so it often lies before
+   * the window and the window's delete never reached it: once its series had
+   * no occurrence left in the window (moved, shortened, deleted), the row
+   * stayed for good, read by nobody (`listEvents` shows no masters, and a
+   * write to a series starts from one of its occurrences). A master an
+   * occurrence still points at, inside the window or in the older cache,
+   * stays: it carries the series' rule and what a write needs. */
   async replaceEventWindow(
     accountId: string,
     calId: string,
@@ -636,6 +645,15 @@ export class PimCacheRepository {
         params: [accountId, calId, windowStartTs, windowEndTs],
       },
       ...this.eventInsertStatements(accountId, calId, events),
+      {
+        // After the inserts, so the fresh occurrences count; one pass over the
+        // calendar's rows for the referenced masters (the subquery runs once).
+        sql:
+          `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND recurrence IS NOT NULL AND series_master IS NULL ` +
+          `AND start_ts < ? ` +
+          `AND uid NOT IN (SELECT series_master FROM pim_events WHERE account_id = ? AND cal_id = ? AND series_master IS NOT NULL)`,
+        params: [accountId, calId, windowStartTs, accountId, calId],
+      },
     ]);
   }
 

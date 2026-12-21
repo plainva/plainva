@@ -33,7 +33,7 @@ pub struct TrayState {
 
 /// Brings the main window back and focuses it.
 fn show_main<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(win) = app.get_webview_window(MAIN_WINDOW) {
+    if let Some(win) = crate::window_retire::live_window(app, MAIN_WINDOW) {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();

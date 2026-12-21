@@ -33,16 +33,25 @@
  * `signal` that aborts ends every wait at once (a hold, a backoff) with
  * {@link TransferCancelledError}, and no further attempt is sent.
  *
- * The signal's way is laid but not used yet: Drive, OneDrive, Dropbox and
- * WebDAV pass the `signal` of their request on, and no caller of the five
- * targets sets one today (only `fetchWithTransferTimeout` reads it). A sync
- * cycle stops between operations (`isAborted` of `processQueue` and the
- * worker's `alive()`), and a close past its deadline fences the vault's
- * database and storage (`callOff.ts`), which does not wait for the network.
- * So a request held by the brake still sits out its hold (at most 8 rounds
- * of 32 s, `BRAKE_MAX_HOLD_MS`) before that fence or the next check stops
- * its cycle. Whoever hands a target a signal (a cancel button, a close that
- * should not wait) ends that wait at once through this path.
+ * The signal's way is laid but not used yet. The authenticated request of
+ * Drive, OneDrive and Dropbox and the buffered request of WebDAV pass the
+ * `signal` of their request on, the streamed uploads of Drive and Dropbox
+ * included (the native uploader itself cannot be stopped, only the waits
+ * around it). No signal reaches: S3 (its signed request takes none), the
+ * streamed upload of WebDAV and the upload session of OneDrive (a push
+ * carries none), and the token refresh of Drive (one refresh serves every
+ * waiting request, so one request's abort must not end it for the others).
+ * No caller of the five targets sets a signal today; only
+ * `fetchWithTransferTimeout` reads it besides this function. A sync cycle
+ * stops between operations (`isAborted` of `processQueue` and the worker's
+ * `alive()`), and a close past its deadline fences the vault's database and
+ * storage (`callOff.ts`), which does not wait for the network. So a request
+ * held by the brake still sits out its waits before that fence or the next
+ * check stops its cycle: each hold before an attempt waits at most 8 rounds
+ * of up to 32 s (`BRAKE_MAX_HOLD_MS`), and a request makes at most
+ * `maxAttempts` + `maxFreeRetries` attempts (4 + 16 by default). Whoever
+ * hands a target a signal (a cancel button, a close that should not wait)
+ * ends those waits at once through this path.
  */
 
 import type { RateBrake } from "./rateBrake.js";

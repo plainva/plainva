@@ -165,6 +165,37 @@ describe("PimCacheRepository", () => {
     expect(all.map((e) => e.uid).sort()).toEqual(["aug2", "sep1"]);
   });
 
+  it("drops a series master before the window once no occurrence points at it, and keeps every other row outside the window", async () => {
+    const win = (from: string, to: string) => [Date.parse(from), Date.parse(to)] as const;
+    const [a, b] = win("2026-10-01T00:00:00Z", "2027-01-01T00:00:00Z");
+    const rows = async () =>
+      (await db.query<{ uid: string }>(`SELECT uid FROM pim_events WHERE account_id = 'acc1' AND cal_id = 'cal1' ORDER BY uid`)).map((r) => r.uid);
+    // Older cache before the window: a past single, a past occurrence and its master.
+    await repo.replaceEventWindow("acc1", "cal1", ...win("2026-08-01T00:00:00Z", "2026-10-01T00:00:00Z"), [
+      ev("past", "2026-08-02T10:00:00Z", "2026-08-02T11:00:00Z"),
+      ev("old-master", "2026-08-03T09:00:00Z", "2026-08-03T09:30:00Z", { recurrence: "RRULE:FREQ=WEEKLY;COUNT=3" }),
+      ev("old-master_1", "2026-08-03T09:00:00Z", "2026-08-03T09:30:00Z", { seriesMaster: "old-master" }),
+    ]);
+    // The window: two series that started before it, each with an occurrence in it.
+    await repo.replaceEventWindow("acc1", "cal1", a, b, [
+      ev("gone-master", "2026-09-01T09:00:00Z", "2026-09-01T09:30:00Z", { recurrence: "RRULE:FREQ=WEEKLY" }),
+      ev("gone-master_9", "2026-11-03T09:00:00Z", "2026-11-03T09:30:00Z", { seriesMaster: "gone-master" }),
+      ev("kept-master", "2026-09-02T09:00:00Z", "2026-09-02T09:30:00Z", { recurrence: "RRULE:FREQ=WEEKLY" }),
+      ev("kept-master_9", "2026-11-04T09:00:00Z", "2026-11-04T09:30:00Z", { seriesMaster: "kept-master" }),
+    ]);
+    await repo.replaceEventWindow("acc1", "cal1", ...win("2027-01-01T00:00:00Z", "2027-03-01T00:00:00Z"), [
+      ev("after", "2027-02-01T09:00:00Z", "2027-02-01T10:00:00Z", { recurrence: "RRULE:FREQ=DAILY" }),
+    ]);
+    expect(await rows()).toEqual(["after", "gone-master", "gone-master_9", "kept-master", "kept-master_9", "old-master", "old-master_1", "past"]);
+    // The next pull: "gone-master" has no occurrence left in the window, and
+    // the pull of "kept-master" could not read its master (instances alone).
+    await repo.replaceEventWindow("acc1", "cal1", a, b, [ev("kept-master_9", "2026-11-04T09:00:00Z", "2026-11-04T09:30:00Z", { seriesMaster: "kept-master" })]);
+    // Gone: only the master no row points at. Kept: the master an occurrence
+    // in the window still names, the past series with its occurrence, the
+    // past single, and a master after the window (only masters before it are cleared).
+    expect(await rows()).toEqual(["after", "kept-master", "kept-master_9", "old-master", "old-master_1", "past"]);
+  });
+
   it("listEvents filters deselected calendars, disabled accounts, cancelled events and series masters", async () => {
     await repo.replaceEventWindow("acc1", "cal1", 0, Date.parse("2027-01-01T00:00:00Z"), [
       ev("plain", "2026-08-01T10:00:00Z", "2026-08-01T11:00:00Z", { attendees: ["Anna"], etag: '"1"', blockOf: "source-uid" }),

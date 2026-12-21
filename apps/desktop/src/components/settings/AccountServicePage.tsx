@@ -229,6 +229,7 @@ function FilesPart({ vaultPath, record, on }: { vaultPath: string; record: Cloud
       {showPicker && provider !== "webdav" && (
         <SyncFolderPickerModal
           listFolders={(path) => listSyncFoldersFromSlots(vaultPath, provider, path)}
+          sourceKey={`${vaultPath}\n${provider}`}
           createFolder={(path) => createSyncFolderFromSlots(vaultPath, provider, path)}
           rootLabel={record.label || provider}
           allowRoot={provider === "s3"}
