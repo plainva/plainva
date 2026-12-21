@@ -3815,6 +3815,7 @@
     "conflictOpenCopy": "Open conflict copy",
     "fileImportFailed": "File '{{name}}' could not be imported.",
     "print": "Print / Save as PDF…",
+    "printFailed": "Plainva could not print this note. Try again.",
     "exportMarkdown": "Export as Markdown…",
     "exportAttachmentsHint": "Linked attachments (images etc.) are not exported — only the Markdown file.",
     "exportFailed": "Export failed.",

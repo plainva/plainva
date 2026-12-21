@@ -293,9 +293,12 @@ thinking blocks are involved).
     stands before its first `: `, as the build wrote it — invisible
     characters removed, the fence's tag defused, places and denied links
     withheld, findings maybe redacted —, so it may not be the property's
-    name: a mood property whose name any of that could change, or that
-    holds `: ` or a line break, is not told apart there and refuses as not
-    checked (review of ki-erneut-senden-regel-tor-2, round 2, H2); any
+    name: a mood property whose name any of that could change, in its own
+    case, in lower or in upper case (the note may spell it otherwise), or
+    that holds `: `, `[`, `<` or a line break, is not told apart there and
+    refuses as not checked (review of ki-erneut-senden-regel-tor-2, round 2,
+    H2; a named limit: a name that only a pattern with a fixed mix of cases
+    would find, such as an access key's prefix, is not asked so); any
     other is cut at its own end, so a line that begins with its name and
     `: `, in any case, is read as that property. Read that way, a value
     holding a line like `mood: …` refuses though nothing changed — a named

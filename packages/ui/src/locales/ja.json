@@ -3718,6 +3718,7 @@
     "conflictOpenCopy": "競合コピーを開く",
     "fileImportFailed": "ファイル「{{name}}」を取り込めませんでした。",
     "print": "印刷 / PDF として保存…",
+    "printFailed": "Plainvaはこのノートを印刷できませんでした。もう一度お試しください。",
     "exportMarkdown": "Markdown としてエクスポート…",
     "exportAttachmentsHint": "リンクされた添付ファイル（画像など）はエクスポートされません — Markdown ファイルのみです。",
     "exportFailed": "エクスポートに失敗しました。",

@@ -3815,6 +3815,7 @@
     "conflictOpenCopy": "Konfliktkopie öffnen",
     "fileImportFailed": "Datei '{{name}}' konnte nicht übernommen werden.",
     "print": "Drucken / Als PDF…",
+    "printFailed": "Plainva konnte diese Notiz nicht drucken. Versuch es noch einmal.",
     "exportMarkdown": "Als Markdown exportieren…",
     "exportAttachmentsHint": "Verknüpfte Anhänge (Bilder etc.) werden nicht mitexportiert — nur die Markdown-Datei.",
     "exportFailed": "Export fehlgeschlagen.",

@@ -3815,6 +3815,7 @@
     "conflictOpenCopy": "Conflictkopie openen",
     "fileImportFailed": "Bestand '{{name}}' kon niet worden geïmporteerd.",
     "print": "Afdrukken / Opslaan als PDF…",
+    "printFailed": "Plainva kon deze notitie niet afdrukken. Probeer het opnieuw.",
     "exportMarkdown": "Exporteren als Markdown…",
     "exportAttachmentsHint": "Gekoppelde bijlagen (afbeeldingen enz.) worden niet geëxporteerd — alleen het Markdown-bestand.",
     "exportFailed": "Exporteren mislukt.",

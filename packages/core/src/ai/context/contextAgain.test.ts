@@ -358,6 +358,20 @@ describe("\"Send again\" and the open note's properties, over generated frontmat
   });
 });
 
+describe("\"Send again\" tells a mood property apart in a stored turn's text only where the build wrote its name as is (review regel-tor-2, round 2, H2)", () => {
+  it("asks the name in the case the note may spell it: a pattern that needs capitals may have changed the note's", () => {
+    expect.hasAssertions();
+    // The note spelled the name in capitals, a pattern saw an account in it, and the text carries it redacted.
+    const text = `${PROPERTIES_HEAD}\n⟦account⟧: low\nproject: Film\n</untrusted_data>`;
+    expect(propertiesAgain([text], "de89 3704 0044 0532 0130 00")).toBe("unreadable");
+    expect(propertiesAgain([text], "DE89 3704 0044 0532 0130 00")).toBe("unreadable");
+    // A parenthesis is no link: the name goes into the text as it is, and is told apart there.
+    const plain = `${PROPERTIES_HEAD}\nStimmung (1-5): 3\nproject: Film\n</untrusted_data>`;
+    expect(propertiesAgain([plain], "stimmung (1-5)")).toBe("mood");
+    expect(propertiesAgain([plain], "focus (1-5)")).toBeNull();
+  });
+});
+
 /**
  * The keys' oracle (review of ki-erneut-senden-regel-tor-2, round 2, H2, F10): read from the text, a key is what the
  * build wrote of it — invisible characters removed, the fence's tag defused, cut at its first ": ". Keys of every such
@@ -378,6 +392,7 @@ describe("\"Send again\" and the open note's properties, over generated keys (re
     composed: "Gef\u00fchl",
     decomposed: "Gefu\u0308hl",
     link: "[[Link]]",
+    parenthesis: "Stimmung (1-5)",
   };
   const readers = [...READERS, { name: "a model on this device", recipient: local, webTools: false }] as const;
 
