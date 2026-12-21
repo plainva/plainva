@@ -46,8 +46,100 @@ import { eventSubstanceOf, sameEventSubstance, type PimEventSubstance } from "./
  * master is emitted once with its RRULE text for the recurrence badge.
  */
 
-/** Safety valve: a broken RRULE must never spin the expansion forever. */
-const MAX_INSTANCES_PER_SERIES = 500;
+/**
+ * Safety valves of the expansion: a broken or endless RRULE must never spin it
+ * forever, and neither may cut a series short in silence.
+ *
+ * They count different things (caldav-alte-serien, review of 20.12.): the
+ * old single limit of 500 counted every step from DTSTART, the skipped ones
+ * before the window too, so a daily series begun more than about 500 days ago
+ * had no occurrence left in the calendar at all.
+ *
+ * - `MAX_WINDOW_INSTANCES`: occurrences emitted in the asked range. An hourly
+ *   series fills the calendar's window (460 days) with about 11 000, and a
+ *   write's check reads two years; anything beyond is no calendar a person
+ *   reads.
+ * - `MAX_STEPS_BEFORE_WINDOW`: steps taken before the range where the start
+ *   cannot be moved up to it (`jumpedStart`: a COUNT, BYSETPOS, several rules,
+ *   a rule finer than a minute). Measured 20.12. at about 15 to 28 µs a step
+ *   (Node 24, ical.js 2.2.1): 200 000 steps are a few seconds, once per object
+ *   and pull, for a rule no client writes for a real appointment.
+ *
+ * Reaching either is reported (`SeriesExpansionCut`), never swallowed.
+ */
+const MAX_WINDOW_INSTANCES = 20_000;
+const MAX_STEPS_BEFORE_WINDOW = 200_000;
+const DAY_MS = 24 * 3600_000;
+
+/** A series the expansion did not finish, and which limit stopped it. No title, no uid. */
+export interface SeriesExpansionCut {
+  limit: "window-instances" | "steps-before-window";
+  /** The rule's frequency, for the diagnostics line. */
+  freq: string;
+}
+
+function gcd(a: number, b: number): number {
+  return b === 0 ? a : gcd(b, a % b);
+}
+
+/**
+ * Where the expansion of a series may start instead of its DTSTART: the last
+ * start before the range that the rule reaches in whole periods, so every
+ * occurrence from there on is the one stepping from DTSTART would reach.
+ *
+ * Only where that is certain, otherwise DTSTART itself:
+ * - one RRULE, no COUNT (it counts from DTSTART) and no BYSETPOS;
+ * - DAILY, WEEKLY, HOURLY or MINUTELY, moved in whole days that are a whole
+ *   number of the rule's periods (ical.js steps the wall clock of DTSTART, and
+ *   whole days keep both its time of day and the rule's phase; a week rule
+ *   moves in whole weeks, so its week and WKST phase stay);
+ * - far enough before the range that the new first instance (ical.js emits
+ *   its start as one even where BYDAY would not) and anything it would have
+ *   emitted before ends before the range: the event's length and two days;
+ * - not past an exception (RECURRENCE-ID) whose own dates reach the range:
+ *   ical.js finds it at its original time, so that time must still be
+ *   stepped over.
+ *
+ * Exported for its tests only: the result of an expansion is the same with or
+ * without the jump, only its cost is not.
+ */
+export function jumpedStart(
+  master: InstanceType<typeof ICAL.Component>,
+  event: InstanceType<typeof ICAL.Event>,
+  start: InstanceType<typeof ICAL.Time>,
+  rangeStartTs: number,
+  durationMs: number
+): InstanceType<typeof ICAL.Time> {
+  const rules = master.getAllProperties("rrule");
+  if (rules.length !== 1 || master.getAllProperties("rdate").length > 0 || master.getAllProperties("exrule").length > 0) return start;
+  const rule = rules[0].getFirstValue() as InstanceType<typeof ICAL.Recur> | null;
+  if (!rule || rule.count || rule.parts?.BYSETPOS) return start;
+  const interval = rule.interval && rule.interval > 0 ? rule.interval : 1;
+  const periodDays =
+    rule.freq === "DAILY" ? interval
+    : rule.freq === "WEEKLY" ? 7 * interval
+    : rule.freq === "HOURLY" ? interval / gcd(interval, 24)
+    : rule.freq === "MINUTELY" ? interval / gcd(interval, 1440)
+    : null;
+  if (!periodDays || !Number.isInteger(periodDays)) return start;
+  let target = rangeStartTs - Math.max(0, durationMs) - 2 * DAY_MS;
+  const exceptions = event.exceptions as unknown as Record<string, InstanceType<typeof ICAL.Event>>;
+  for (const id of Object.keys(exceptions)) {
+    const exception = exceptions[id];
+    const end = (exception.endDate ?? exception.startDate)?.toJSDate().getTime();
+    const original = exception.recurrenceId?.toJSDate().getTime();
+    if (end === undefined || original === undefined || !Number.isFinite(original)) return start;
+    if (end > rangeStartTs - 2 * DAY_MS) target = Math.min(target, original - 2 * DAY_MS);
+  }
+  const startTs = start.toJSDate().getTime();
+  // Whole periods of whole days, one day short of the target for the clock
+  // changes in between.
+  const periods = Math.floor((target - startTs) / DAY_MS / periodDays) - 1;
+  if (!(periods > 0)) return start;
+  const moved = start.clone();
+  moved.adjust(periods * periodDays, 0, 0, 0);
+  return moved.toJSDate().getTime() < target ? moved : start;
+}
 
 /**
  * How long a read gives an object Plainva has just written to show up (issue
@@ -160,6 +252,11 @@ const xmlText = (text: string): string => text.replace(/&/g, "&amp;").replace(/<
 /** The pause before a read that got a 401 is sent once more (`davRequest`). */
 export const CALDAV_UNAUTHORIZED_RETRY_MS = 1000;
 
+export interface CalDavTargetOptions {
+  /** A line for the diagnostics log (no title, no address): a series the expansion did not finish. */
+  onDiagnostic?: (line: string) => void;
+}
+
 export class CalDavPimTarget implements IPimTarget {
   readonly provider = "caldav" as const;
   private base: URL;
@@ -174,10 +271,16 @@ export class CalDavPimTarget implements IPimTarget {
     private creds: WebDavCredentials,
     private fetchFn: FetchFn = (...args) => globalThis.fetch(...args),
     /** The pause between two reads of a just-written object (tests pass their own clock). */
-    private wait: (ms: number) => Promise<void> = pause
+    private wait: (ms: number) => Promise<void> = pause,
+    private options: CalDavTargetOptions = {}
   ) {
     this.base = new URL(creds.url.endsWith("/") ? creds.url : creds.url + "/");
   }
+
+  /** A series not expanded to the end of its range, said in the diagnostics log. */
+  private readonly cut = (c: SeriesExpansionCut): void => {
+    this.options.onDiagnostic?.(`caldav: a ${c.freq || "RECURRING"} series was expanded only in part (${c.limit} limit)`);
+  };
 
   private authHeader(): string {
     return "Basic " + btoa(`${this.creds.user}:${this.creds.pass}`);
@@ -338,7 +441,7 @@ export class CalDavPimTarget implements IPimTarget {
     for (const e of entries) {
       if (!e.href || !e.calendarData) continue;
       try {
-        events.push(...expandIcsEvents(e.calendarData, calendarId, this.resolve(e.href), e.etag, rangeStartTs, rangeEndTs));
+        events.push(...expandIcsEvents(e.calendarData, calendarId, this.resolve(e.href), e.etag, rangeStartTs, rangeEndTs, this.cut));
       } catch (err) {
         // One unparseable object must not lose the calendar (permissive
         // consumption, like the frontmatter reader).
@@ -411,7 +514,8 @@ export class CalDavPimTarget implements IPimTarget {
             this.resolve(e.href),
             e.etag,
             rangeStartTs,
-            rangeEndTs
+            rangeEndTs,
+            this.cut
           );
           // `expandIcsEvents` bounds the OCCURRENCES of a series, but leaves a
           // single event as it is — for `pullEvents` the server's `time-range`
@@ -1035,7 +1139,7 @@ export class CalDavPimTarget implements IPimTarget {
       // the window.
       const around = key ? icalTimeFromKey(key).toJSDate().getTime() : 0;
       const year = 366 * 24 * 3600_000;
-      const rows = expandIcsEvents(ics, calendarId, href, undefined, around - year, around + year);
+      const rows = expandIcsEvents(ics, calendarId, href, undefined, around - year, around + year, this.cut);
       const now = rows.find((row) => row.uid === uid);
       return !!now && sameEventSubstance(expected, eventSubstanceOf(now));
     } catch {
@@ -1291,7 +1395,9 @@ export function expandIcsEvents(
   href: string,
   etag: string | undefined,
   rangeStartTs: number,
-  rangeEndTs: number
+  rangeEndTs: number,
+  /** Told when a series could not be expanded to the end of the range (`SeriesExpansionCut`). */
+  onCut?: (cut: SeriesExpansionCut) => void
 ): PimEvent[] {
   const jcal = ICAL.parse(ics);
   const comp = new ICAL.Component(jcal);
@@ -1318,18 +1424,31 @@ export function expandIcsEvents(
     out.push(masterRow);
   }
 
-  const expansion = new ICAL.RecurExpansion({ component: master, dtstart: masterEvent.startDate });
   const durationSec = masterEvent.duration ? masterEvent.duration.toSeconds() : 0;
-  let guard = 0;
+  const from = jumpedStart(master, masterEvent, masterEvent.startDate, rangeStartTs, durationSec * 1000);
+  const expansion = new ICAL.RecurExpansion({ component: master, dtstart: from });
+  const freq = String((master.getFirstPropertyValue("rrule") as { freq?: string } | null)?.freq ?? "");
+  let before = 0;
+  let inRange = 0;
   let next: InstanceType<typeof ICAL.Time> | null;
-  while ((next = expansion.next()) && guard < MAX_INSTANCES_PER_SERIES) {
-    guard++;
+  while ((next = expansion.next())) {
     const occStart = next.toJSDate().getTime();
     if (occStart >= rangeEndTs) break;
     const details = masterEvent.getOccurrenceDetails(next);
     const startTs = details.startDate.toJSDate().getTime();
     const endTs = details.endDate ? details.endDate.toJSDate().getTime() : startTs + durationSec * 1000;
-    if (endTs <= rangeStartTs) continue;
+    if (endTs <= rangeStartTs) {
+      if (++before >= MAX_STEPS_BEFORE_WINDOW) {
+        onCut?.({ limit: "steps-before-window", freq });
+        break;
+      }
+      continue;
+    }
+    if (inRange >= MAX_WINDOW_INSTANCES) {
+      onCut?.({ limit: "window-instances", freq });
+      break;
+    }
+    inRange++;
     const allDay = details.startDate.isDate;
     out.push({
       uid: `${uid}#${details.recurrenceId.toString()}`,

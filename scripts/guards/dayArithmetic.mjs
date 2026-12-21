@@ -29,6 +29,7 @@ export const ALLOWED = {
   "packages/core/src/ai/folderLog.ts": { count: 1, why: "duration: the first look's grace" },
   "packages/core/src/ai/history.ts": { count: 1, why: "duration: how far back history is kept" },
   "packages/core/src/ai/upkeep/upkeep.ts": { count: 4, why: "durations: unused, repeated and old entries" },
+  "packages/core/src/pim/CalDavPimTarget.ts": { count: 5, why: "slack (durations) where an old series' expansion may start: two days before the range, and a whole-day count it stays one period short of; the occurrences themselves are stepped by ical.js in wall time" },
   "packages/core/src/pim/DevicePimTarget.ts": { count: 11, why: "UTC day numbers (Date.UTC / 86 400 000 is exact)" },
   "packages/core/src/pim/PimWorker.ts": { count: 4, why: "the sync horizon in the past and future (a duration from now), and the once-a-day retry of a refused sign-in (a duration since the last refusal)" },
   "packages/core/src/sync/SyncWorker.ts": { count: 2, why: "duration: grace before a retraction, and its check" },
