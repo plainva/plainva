@@ -1,19 +1,37 @@
 /**
- * One gate per Microsoft mailbox, shared by everything that reads it through
- * Microsoft Graph: mail (`packages/ui/src/mail/graphMail.ts`) and the calendar
- * (`GraphPimTarget`). Microsoft limits the Outlook resources to "4 concurrent
+ * One gate per Microsoft mailbox for the requests that read it through
+ * Microsoft Graph. Microsoft limits the Outlook resources to "4 concurrent
  * requests" per app AND mailbox (Microsoft Graph throttling limits, "Outlook
  * service limits":
  * <https://learn.microsoft.com/graph/throttling-limits#outlook-service-limits>)
- * and answers 429 "ApplicationThrottled" above it. Mail and calendar of one
- * account are the same mailbox, so they share the four slots: no fixed split,
- * whoever waits first is served first, and one side uses all four while the
- * other rests (plan `mail-abruf`, 2026-12-19).
+ * and answers 429 "ApplicationThrottled" above it. Whoever waits first is
+ * served first (plan `mail-abruf`, 2026-12-19).
+ *
+ * A request met by a 429 waits out `Retry-After` IN its slot and tries again
+ * there (`graphCall` in `packages/ui/src/mail/graphCall.ts`): the slot stays
+ * taken while it waits, so the line behind it waits too (review of the mail
+ * fetch follow-up, round 1, H1). Two other rules were measured against this
+ * one and lost: letting the slot go while waiting churned the four slots with
+ * fast 429s once another client of the same app read the mailbox; holding
+ * the whole mailbox after a 429, even with one request first when the hold
+ * ended, met more 429s than this rule wherever that client's load was what
+ * Graph answered (the gate's oracle,
+ * `apps/desktop/src/services/mail/graphGateUnderLoad.test.ts`, which holds
+ * this rule to the one before it).
+ *
+ * Today only mail passes through it (`packages/ui/src/mail/graphMail.ts`:
+ * every JSON request, the raw .eml, the upload's chunks and its cancel). The
+ * calendar of the same account is the same mailbox but does not yet:
+ * `GraphPimTarget` keeps its own four slots (`GRAPH_CONCURRENT_REQUESTS`), so
+ * one mailbox can still have eight requests in the air, and Graph then answers
+ * the overflow with 429s on either side. Joining the calendar is the follow-up
+ * `graph-sperre-kalender`.
  *
  * The key names the mailbox and is opaque here: every caller passes the same
- * string for the same mailbox. For a Microsoft account that is `mailIdentity`
- * of its mail account (`packages/ui/src/lib/accountProfile.ts`); this module
- * folds no case and compares nothing but the key.
+ * string for the same mailbox. For mail that is `mailIdentity` of the account
+ * (`packages/ui/src/lib/accountProfile.ts`); this module folds no case and
+ * compares nothing but the key. The key carries an address: it lives in
+ * memory only and is never logged.
  */
 export const GRAPH_MAILBOX_SLOTS = 4;
 
@@ -77,4 +95,9 @@ export async function inGraphMailboxSlot<T>(key: string, fn: () => Promise<T>, s
   } finally {
     release(key, gate);
   }
+}
+
+/** Tests only: forgets every gate. */
+export function resetGraphMailboxGatesForTests(): void {
+  gates.clear();
 }
