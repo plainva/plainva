@@ -796,7 +796,8 @@ export const Editor: React.FC<{
    * and the question sits above it; nothing is written back to the old place
    * unless the reader says so.
    */
-  const [vanished, setVanished] = useState<{ kind: "checking" } | { kind: "ask"; candidates: string[]; searching: boolean } | { kind: "gone"; searching: boolean } | null>(null);
+  // `deleted`: the vault's chain said the file was removed in Plainva (issue #209, first review F3) — no move outside to look for.
+  const [vanished, setVanished] = useState<{ kind: "checking" } | { kind: "ask"; candidates: string[]; searching: boolean } | { kind: "gone"; searching: boolean; deleted?: boolean } | null>(null);
   /**
    * Content hash and modification time the index held for this file at the
    * last load or save. By the time an open note learns that its file
@@ -2510,7 +2511,12 @@ export const Editor: React.FC<{
         // Removed with unsaved text: the tab stays, the text with it, and the
         // vanish check says the file is gone ("Save here again" only on the
         // reader's word; the chain refuses to recreate it on its own).
-        if (saveState.dirty) { detail.claimed.add(path); vanishCheckRef.current?.(path); }
+        // Deleted in Plainva, as the chain says: nothing to look for.
+        if (saveState.dirty) {
+          detail.claimed.add(path);
+          if (vanishTimerRef.current !== null) { window.clearTimeout(vanishTimerRef.current); vanishTimerRef.current = null; }
+          setVanished({ kind: "gone", searching: false, deleted: true });
+        }
         return;
       }
       if (vanishTimerRef.current !== null) { window.clearTimeout(vanishTimerRef.current); vanishTimerRef.current = null; }

@@ -101,7 +101,7 @@ export function AuxApp() {
 
   const {
     layout, splitRatio, activePath, isSplit, activeSplitDirection,
-    openTab, openInFocusedPane, openInOtherPane, selectTab, closeTab, closeTabsBulk, closeTabsByPrefix, renameTabPrefix, toggleTabPinned, focusPane,
+    openTab, openInFocusedPane, openInOtherPane, selectTab, closeTab, closeTabsBulk, closeTabsByPrefix, closeDeletedTabs, renameTabPrefix, toggleTabPinned, focusPane,
     splitEditorWithTab, moveTabTo, setSplitRatio,
   } = usePaneLayout({
     vaultPath,
@@ -111,7 +111,7 @@ export function AuxApp() {
     layoutScope: label,
   });
   // A move, rename or removal anywhere in the vault reaches this window's tabs (issue #209).
-  usePathChangeFollow(vaultPath, renameTabPrefix, closeTabsByPrefix);
+  usePathChangeFollow(vaultPath, renameTabPrefix, closeDeletedTabs);
   const tabTransfer = useTabTransferSource(vaultPath, label, layout, selectTab, closeTab);
 
   // What the shared components ask the shell for (finding 2026-09-07): the
@@ -614,7 +614,7 @@ export function AuxApp() {
       <AreaBoundary area="dialog:tabTransfer" size="dialog">{tabTransfer.modal}</AreaBoundary>
       {/* Every delete entry point of this window (Today's edited notes, the graph) asks the cascade host, as in the
           central window: without one here a request waited for ever (review of c5, round 1). */}
-      <AreaBoundary area="dialog:cascadeDelete" size="dialog"><CascadeDeleteHost onDeleted={(paths) => { for (const p of paths) closeTabsByPrefix(p); }} /></AreaBoundary>
+      <AreaBoundary area="dialog:cascadeDelete" size="dialog"><CascadeDeleteHost onDeleted={(paths) => { for (const p of paths) closeDeletedTabs(p); }} /></AreaBoundary>
     </div>
   );
 }

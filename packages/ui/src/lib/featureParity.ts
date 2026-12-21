@@ -581,6 +581,26 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-09-19",
   },
   {
+    id: "delete-with-unsaved-text",
+    title: "Deleting a note whose open editor holds unsaved text",
+    area: "editor",
+    kind: "gap",
+    desktop: "yes",
+    mobile: "partial",
+    mobileReason:
+      "On the desktop no deletion closes a tab that holds unsaved text, in any window and on " +
+      "any way (the tree, a folder, the cascade dialog, the assistant, the sync through the " +
+      "chain; issue #209, closeDeletedTabs in usePaneLayout.ts): the tab stays, keeps the text " +
+      "and says the file is gone, and only \"Save here again\" writes it back. On the phone a " +
+      "deletion by the assistant or the sync does the same (m-file-removed in fileMoved.ts), but " +
+      "its own deletions - the note's menu, a list, a folder - save what is open first (S2, " +
+      "vaultOps.remove and removeFolder) and then delete: the text lies in the note's snapshot " +
+      "in the versions and the screen closes. Which of the two both shells follow is deferred to " +
+      "the maintainer's decision (asked on 2026-12-21), follow-up strand " +
+      "loeschen-mit-ungespeichertem-text in the implementation plan.",
+    verified: "2026-12-21",
+  },
+  {
     id: "image-editor",
     title: "Crop, rotate and draw on an attached image",
     area: "editor",

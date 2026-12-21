@@ -1,5 +1,5 @@
 import { formatQueueEntryReport, type BackupVaultAdapterOptions, type IDatabaseAdapter, type IVaultAdapter, type SyncQueue, type VaultChainKind, type VaultChainPorts } from "@plainva/core";
-import { FILE_MOVED_EVENT, type FileMovedDetail } from "./fileMoved";
+import { FILE_MOVED_EVENT, FILE_REMOVED_EVENT, type FileMovedDetail, type FileRemovedDetail } from "./fileMoved";
 import { type PersonalWorkspaceRuntime, type WorkspaceStateStore } from "@plainva/core/workspace";
 import { logDiagnostic, sayLineEndsConverted, workspaceWriteAuthorizer, type WorkspaceMoveQuestion } from "@plainva/ui";
 import { loadPart } from "@plainva/ui/partLoad";
@@ -66,9 +66,11 @@ export function mobileChainPorts(input: MobileChainInput): VaultChainPorts {
     // assistant, the sync (issue 209): the note screen open on the old path,
     // or on a note in a moved folder, follows with its unsaved text, as on
     // the desktop, and never takes it for a move outside the app.
+    // A removal the same way: the screen keeps its unsaved text (first review F3).
     onPathChanged: (change) => {
-      if (change.kind !== "moved" || !input.vaultId) return;
-      window.dispatchEvent(new CustomEvent(FILE_MOVED_EVENT, { detail: { from: change.from, to: change.to, vaultId: input.vaultId } satisfies FileMovedDetail }));
+      if (!input.vaultId) return;
+      if (change.kind === "moved") window.dispatchEvent(new CustomEvent(FILE_MOVED_EVENT, { detail: { from: change.from, to: change.to, vaultId: input.vaultId } satisfies FileMovedDetail }));
+      else window.dispatchEvent(new CustomEvent(FILE_REMOVED_EVENT, { detail: { path: change.path, vaultId: input.vaultId } satisfies FileRemovedDetail }));
     },
     kind: input.kind,
     remote: input.remote,
