@@ -312,8 +312,8 @@ function CalendarPart({ pimAccountId, vault }: { pimAccountId: string; vault: Mo
     setLists((await listPimTaskLists()).filter((list) => list.accountId === pimAccountId));
     const cache = getPimCache();
     const [account, tasks, rows] = await Promise.all([
-      cache?.getScopeState(pimAccountId, "account").catch(() => null) ?? null,
-      cache?.getScopeState(pimAccountId, "tasklists").catch(() => null) ?? null,
+      cache?.shownScopeState(pimAccountId, "account").catch(() => null) ?? null,
+      cache?.shownScopeState(pimAccountId, "tasklists").catch(() => null) ?? null,
       listPimAccounts().catch(() => []),
     ]);
     setScope({ account: account?.lastError ?? undefined, lists: tasks?.lastError ?? undefined, provider: rows.find((row) => row.id === pimAccountId)?.provider ?? "" });

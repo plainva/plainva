@@ -30,6 +30,7 @@ export * from "./lib/newCatalog";
 export * from "./lib/dayIcons";
 export * from "./lib/pendingNew";
 export * from "./lib/deviceSignIn";
+export * from "./lib/storedSignInRead";
 export * from "./lib/indexMdGenerate";
 export * from "./lib/indexMd";
 export * from "./lib/okfConversion";

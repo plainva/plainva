@@ -219,6 +219,28 @@ describe("CalDavPimTarget discovery", () => {
     expect(bare.confirmedAccess()).toEqual({ url: CREDS.url, user: "marco" });
   });
 
+  it("a single 401 does not refuse the sign-in: the read is asked once more (finding 2026-12-18)", async () => {
+    let first = true;
+    const waits: number[] = [];
+    const fetchFn = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (first) { first = false; return new Response("", { status: 401 }); }
+      return init?.method === "PROPFIND" && (init.headers as Record<string, string>)?.Depth === "0"
+        ? new Response("nope", { status: 404 })
+        : davRes(HOME_LIST);
+    });
+    const t = new CalDavPimTarget(CREDS, fetchFn, async (ms) => void waits.push(ms));
+    await expect(t.listCalendars()).resolves.toHaveLength(2);
+    expect(waits).toEqual([1000]);
+  });
+
+  it("a 401 that comes again is the server's answer", async () => {
+    const fetchFn = vi.fn(async () => new Response("", { status: 401 }));
+    const t = new CalDavPimTarget(CREDS, fetchFn, async () => {});
+    await expect(t.listCalendars()).rejects.toThrow(/\b401\b/);
+    // Each read asked twice, never more.
+    expect(fetchFn.mock.calls.length % 2).toBe(0);
+  });
+
   it("task lists are the VTODO-capable calendars", async () => {
     const fetchFn: FetchFn = vi.fn(async (input, init) => {
       const url = String(input);

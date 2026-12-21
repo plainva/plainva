@@ -16,11 +16,42 @@
  *
  * With a {@link RateBrake} (sync throughput, lever A4), a throttling answer
  * holds every request of the same service account instead of only the one
- * that met it, and the wait comes from the brake. A throttled attempt is not
- * counted against `maxAttempts` while other requests of the account were
- * served in the meantime (the account makes progress, the service only
- * paces it), at most `maxFreeRetries` times per request. Which answers are
- * repeated for which kind of request does not change.
+ * that met it, and the wait comes from the brake:
+ *
+ * - Pacing (429, or what the provider names, such as Drive's 403
+ *   `rateLimitExceeded`): holds the account, and the attempt is not counted
+ *   against `maxAttempts` while other requests of the account were served in
+ *   the meantime (the account makes progress, the service only paces it), at
+ *   most `maxFreeRetries` times per request.
+ * - A 503 holds the account only when it says how long (`Retry-After`), and
+ *   is always counted: a 503 without it may be one broken path, which must
+ *   neither hold the others nor be tried more than `maxAttempts` times.
+ * - Served is an answer below 500 that is not pacing; a 5xx is neither
+ *   served nor pacing, so it never counts as the account's progress.
+ *
+ * Which answers are repeated for which kind of request does not change. A
+ * `signal` that aborts ends every wait at once (a hold, a backoff) with
+ * {@link TransferCancelledError}, and no further attempt is sent.
+ *
+ * The signal's way is laid but not used yet. The authenticated request of
+ * Drive, OneDrive and Dropbox and the buffered request of WebDAV pass the
+ * `signal` of their request on, the streamed uploads of Drive and Dropbox
+ * included (the native uploader itself cannot be stopped, only the waits
+ * around it). No signal reaches: S3 (its signed request takes none), the
+ * streamed upload of WebDAV and the upload session of OneDrive (a push
+ * carries none), and the token refresh of Drive (one refresh serves every
+ * waiting request, so one request's abort must not end it for the others).
+ * No caller of the five targets sets a signal today; only
+ * `fetchWithTransferTimeout` reads it besides this function. A sync cycle
+ * stops between operations (`isAborted` of `processQueue` and the worker's
+ * `alive()`), and a close past its deadline fences the vault's database and
+ * storage (`callOff.ts`), which does not wait for the network. So a request
+ * held by the brake still sits out its waits before that fence or the next
+ * check stops its cycle: each hold before an attempt waits at most 8 rounds
+ * of up to 32 s (`BRAKE_MAX_HOLD_MS`), and a request makes at most
+ * `maxAttempts` + `maxFreeRetries` attempts (4 + 16 by default). Whoever
+ * hands a target a signal (a cancel button, a close that should not wait)
+ * ends those waits at once through this path.
  */
 
 import type { RateBrake } from "./rateBrake.js";
@@ -48,6 +79,8 @@ export interface HttpRetryOptions {
   throttledResponse?: (response: Response) => Promise<boolean>;
   /** With a brake: how many throttled attempts per request may go uncounted while the account makes progress. */
   maxFreeRetries?: number;
+  /** The caller's cancellation: ends a wait at once and sends no further attempt. */
+  signal?: AbortSignal | null;
 }
 
 /** The most throttled attempts per request that go uncounted while the account makes progress. */
@@ -92,10 +125,14 @@ export async function fetchWithRetry(
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const brake = opts.brake;
   const maxFree = opts.maxFreeRetries ?? DEFAULT_MAX_FREE_RETRIES;
+  const signal = opts.signal ?? null;
+  const pause = (ms: number) => waitUnlessCancelled(ms, sleep, signal);
   let attempt = 0;
   let free = 0;
   while (true) {
-    if (brake) await holdWhileBraked(brake, sleep);
+    throwIfCancelled(signal);
+    // An abort during the hold ends it with the error (waitUnlessCancelled).
+    if (brake) await holdWhileBraked(brake, pause);
     attempt++;
     const progressBefore = brake?.progress() ?? 0;
     let res: Response;
@@ -106,7 +143,7 @@ export async function fetchWithRetry(
       // Network-level failure: the request may never have left — but for a
       // write we cannot know, so only reads retry.
       if (kind === "read" && attempt < maxAttempts) {
-        await sleep(retryDelayMs(attempt, null, opts));
+        await pause(retryDelayMs(attempt, null, opts));
         continue;
       }
       throw err;
@@ -114,11 +151,15 @@ export async function fetchWithRetry(
     const retryAfter = res.headers?.get?.("Retry-After") ?? null;
     let uncounted = false;
     if (brake) {
-      const throttled = res.status === 429 || res.status === 503 || (await opts.throttledResponse?.(res)) === true;
-      if (!throttled) brake.noteServed();
-      else {
+      const pacing = res.status === 429 || (await opts.throttledResponse?.(res)) === true;
+      const busyFor = res.status === 503 ? parseRetryAfterMs(retryAfter) : null;
+      if (pacing) {
         brake.noteThrottled(parseRetryAfterMs(retryAfter));
         uncounted = brake.progress() > progressBefore && free < maxFree;
+      } else if (busyFor !== null) {
+        brake.noteThrottled(busyFor);
+      } else if (res.status < 500) {
+        brake.noteServed();
       }
     }
     if (res.status === 429 && (attempt < maxAttempts || uncounted)) {
@@ -127,14 +168,14 @@ export async function fetchWithRetry(
         if (uncounted) { attempt--; free++; }
         continue; // the hold at the top of the loop is the wait
       }
-      await sleep(retryDelayMs(attempt, retryAfter, opts));
+      await pause(retryDelayMs(attempt, retryAfter, opts));
       continue;
     }
     if (kind === "read" && (attempt < maxAttempts || uncounted) && (RETRYABLE_READ_STATUS.has(res.status) || await opts.retryableReadResponse?.(res))) {
       discardResponse(res);
       if (uncounted) { attempt--; free++; }
       if (brake && brake.remaining() > 0) continue; // the hold at the top of the loop is the wait
-      await sleep(retryDelayMs(attempt, retryAfter, opts));
+      await pause(retryDelayMs(attempt, retryAfter, opts));
       continue;
     }
     return res;
@@ -142,10 +183,30 @@ export async function fetchWithRetry(
 }
 
 /** Waits out the brake's hold; a hold another request extends meanwhile is waited out too (a bounded number of times). */
-async function holdWhileBraked(brake: RateBrake, sleep: (ms: number) => Promise<void>): Promise<void> {
+async function holdWhileBraked(brake: RateBrake, pause: (ms: number) => Promise<void>): Promise<void> {
   for (let round = 0; round < 8; round++) {
     const wait = brake.remaining();
     if (wait <= 0) return;
-    await sleep(wait);
+    await pause(wait);
+  }
+}
+
+function throwIfCancelled(signal: AbortSignal | null): void {
+  if (signal?.aborted) throw new TransferCancelledError(signal.reason);
+}
+
+/** `sleep(ms)`, ended at once by the signal (TransferCancelledError). */
+async function waitUnlessCancelled(ms: number, sleep: (ms: number) => Promise<void>, signal: AbortSignal | null): Promise<void> {
+  throwIfCancelled(signal);
+  if (!signal) return sleep(ms);
+  let onAbort = () => {};
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(new TransferCancelledError(signal.reason));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    await Promise.race([sleep(ms), cancelled]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
   }
 }

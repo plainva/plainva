@@ -1,4 +1,4 @@
-import { accountCheckDiagnostic, accountServices, checkAccountConnection, hasStoredAccountGrant, logDiagnostic, serviceConnectionMessage, ServiceCheckError, type CloudAccountRecord, type CloudServiceId, type ServiceCheck } from "@plainva/ui";
+import { accountCheckDiagnostic, accountServices, cardGrantHere, checkAccountConnection, grantPresentHere, logDiagnostic, serviceConnectionMessage, ServiceCheckError, type CloudAccountRecord, type CloudServiceId, type ServiceCheck } from "@plainva/ui";
 import { checkMailbox, listMailAccounts } from "@plainva/ui/mail";
 import i18n from "@plainva/ui/i18n";
 import { getAccountToken } from "./accountBroker";
@@ -37,11 +37,11 @@ export async function checkMobileAccount(vaultId: string, record: CloudAccountRe
   const mailbox = mailAccountId ? (await listMailAccounts(vaultId)).find((entry) => entry.id === mailAccountId) : undefined;
   const results = await checkAccountConnection({
     services,
-    cardSignedIn: async () => (family ? hasStoredAccountGrant(await getAccountToken(vaultId, record.id).catch(() => null)) : null),
+    cardSignedIn: async () => (family ? await cardGrantHere(() => getAccountToken(vaultId, record.id)) : null),
     covered: async (service) => {
       if (!family) return null;
       if (service === "mail" && family === "google" && mailbox?.kind !== "gmail") return null;
-      return !!(await getAccountToken(vaultId, record.id, service, family).catch(() => null));
+      return grantPresentHere(() => getAccountToken(vaultId, record.id, service, family));
     },
     probe: async (service) => {
       if (service === "files") {

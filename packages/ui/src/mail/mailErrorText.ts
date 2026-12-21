@@ -1,3 +1,4 @@
+import { MAIL_AUTH_UNAVAILABLE } from "@plainva/core";
 import { errorText } from "../lib/errorText";
 import { isMailCredentialsMissing } from "./credentialsError";
 import { unconfirmedEndpointOf } from "../lib/endpointConfirmation";
@@ -70,7 +71,10 @@ export function isMailServiceBusy(text: string): boolean {
     /\bfailed: (?:429|502|503|504)\b/.test(text) ||
     /\b(?:ServiceUnavailable|TooManyRequests|ApplicationThrottled|ErrorServerBusy|MailboxConcurrency)\b/i.test(text) ||
     /(?:^|[\s(:-])4\.3\.2(?=\s|$)/.test(text) ||
-    /smtp error \(421\)|^421[ -]/im.test(text)
+    /smtp error \(421\)|^421[ -]/im.test(text) ||
+    // A sign-in the server would not decide now (SMTP 454, IMAP [UNAVAILABLE]):
+    // the core's sign-in verdict waits it out (finding 2026-12-18).
+    text.includes(MAIL_AUTH_UNAVAILABLE)
   );
 }
 

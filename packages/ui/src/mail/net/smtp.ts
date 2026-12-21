@@ -1,7 +1,7 @@
 import { parseAddressList } from "../addressList";
 import type { SmtpSendArgs } from "../transport";
 import { LineSocket } from "./socket";
-import { MAIL_OAUTH_REJECTED, xoauth2Payload } from "./xoauth2";
+import { smtpXoauth2Refusal, xoauth2Payload } from "./xoauth2";
 
 /**
  * The envelope of a mail: the address of every mailbox of To, Cc and Bcc, read as a header is (`parseAddressList`):
@@ -85,7 +85,8 @@ export async function smtpSend(args: SmtpSendArgs, mime: string, timeoutMs = 30_
       await sock.writeText(`AUTH XOAUTH2 ${xoauth2Payload(args.user, args.pass)}${CRLF}`);
       let result = await reply(sock);
       if (result.code === 334) { await sock.writeText(CRLF); result = await reply(sock); }
-      if (result.code !== 235) throw new Error(MAIL_OAUTH_REJECTED);
+      const refused = smtpXoauth2Refusal(result.code);
+      if (refused) throw new Error(refused);
     } else {
     // AUTH PLAIN is the common case; LOGIN is the fallback for servers without it.
     try {
