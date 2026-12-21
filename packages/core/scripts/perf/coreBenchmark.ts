@@ -83,6 +83,15 @@ export interface CoreRound {
   calibrationMs: number;
   fsWalkMs: number;
   warmIndexMs: number;
+  /**
+   * The three walks and the three passes without changes of the round, in the
+   * order they ran (walk, pass, walk, pass, …); `fsWalkMs` and `warmIndexMs`
+   * are their medians. For reading only: the gate judges the medians, and
+   * these show which of the two moved when a run's ratio did (the spread of
+   * the walk on one runner class, Performance_Notes.md, "Performance gates").
+   */
+  fsWalkSamplesMs?: number[];
+  warmIndexSamplesMs?: number[];
   saveP50Ms: number;
   saveP95Ms: number;
   searchMs: number;
@@ -269,13 +278,15 @@ export async function runCoreBenchmark(options: CoreBenchmarkOptions): Promise<C
       calibrationMs: round(calibrationMs),
       fsWalkMs: round(median(walks)),
       warmIndexMs: round(median(warm)),
+      fsWalkSamplesMs: walks.map(round),
+      warmIndexSamplesMs: warm.map(round),
       saveP50Ms: round(median(saves)),
       saveP95Ms: round(percentile(saves, 95)),
       searchMs: round(median([...fastestPerQuery.values()])),
       listTasksMs: round(Math.min(...tasks)),
     });
   }
-  const ofRounds = (key: keyof CoreRound) => round(median(rounds.map((r) => r[key])));
+  const ofRounds = (key: Exclude<keyof CoreRound, "fsWalkSamplesMs" | "warmIndexSamplesMs">) => round(median(rounds.map((r) => r[key])));
   log(`warm pass ${ofRounds("warmIndexMs")} ms; save p50 ${ofRounds("saveP50Ms")} ms, p95 ${ofRounds("saveP95Ms")} ms; search ${ofRounds("searchMs")} ms; listTasks ${ofRounds("listTasksMs")} ms (${taskCount} tasks) — medians of ${ROUNDS} rounds`);
   for (const query of SEARCHES) extra[`search hits "${query}"`] = (await service.searchFullText(query, 50)).length;
   extra.tasksListed = taskCount;
