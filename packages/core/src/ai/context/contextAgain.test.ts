@@ -358,6 +358,64 @@ describe("\"Send again\" and the open note's properties, over generated frontmat
   });
 });
 
+/**
+ * The keys' oracle (review of ki-erneut-senden-regel-tor-2, round 2, H2, F10): read from the text, a key is what the
+ * build wrote of it — invisible characters removed, the fence's tag defused, cut at its first ": ". Keys of every such
+ * form, and ordinary ones as the counter-check, as the mood property now: what a first send leaves out refuses, with
+ * the keys the build carried and from the text alone; unchanged, nothing refuses with the keys carried.
+ */
+describe("\"Send again\" and the open note's properties, over generated keys (review ki-erneut-senden-regel-tor-2, round 2, H2)", () => {
+  const KEYS: Record<string, string> = {
+    colonBlank: "a: b",
+    fenceTag: "k<untrusted_data>",
+    zeroWidth: "fee\u200bling",
+    softHyphen: "fee\u00adling",
+    trailingColon: "key: ",
+    colon: "a:b",
+    blankColon: "a :b",
+    blank: "fee ling",
+    tab: "fee\tling",
+    composed: "Gef\u00fchl",
+    decomposed: "Gefu\u0308hl",
+    link: "[[Link]]",
+  };
+  const readers = [...READERS, { name: "a model on this device", recipient: local, webTools: false }] as const;
+
+  it("refuses whatever a first send now leaves out, whatever the key is written like", async () => {
+    expect.hasAssertions();
+    const failures: string[] = [];
+    let checked = 0;
+    for (const [form, key] of Object.entries(KEYS)) {
+      for (const order of ["before", "after"] as const) {
+        const lines = order === "after" ? ["summary: short text", `${JSON.stringify(key)}: tired`] : [`${JSON.stringify(key)}: tired`, "summary: short text"];
+        const note = `---\n${lines.join("\n")}\n---\n# Quiet\n\nNothing here.\n`;
+        const span = frontmatterSpan(note);
+        const properties = span ? notePropertiesAsWritten(note.slice(0, span.end)) : undefined;
+        if (!properties || !(key in properties)) throw new Error(`no such key: ${form}`);
+        const files = { ...FILES, "Projects/Quiet.md": note };
+        for (const reader of readers) {
+          const sit = (moodKey: string | null): SituationInput => ({ ...situation, active: { path: "Projects/Quiet.md", title: "Quiet", kind: "note", properties }, moodKey });
+          const input = { question: "How is it going?", candidates: [], pins: [], recipient: reader.recipient, ...(reader.webTools ? { webTools: true } : {}) };
+          const tried = await buildContextPackage({ ...input, situation: sit(null) }, host("", undefined, files));
+          const texts = [tried.part.text];
+          const name = `${form}/${order}/${reader.name}`;
+          if (propertiesAgain(texts, null, tried.propertyKeys) !== null) failures.push(`unchanged refused with keys: ${name}`);
+          for (const moodKey of [key, key.toUpperCase(), "summary"]) {
+            const now = await buildContextPackage({ ...input, situation: sit(moodKey) }, host("", undefined, files));
+            if (now.redactions.moodProperties <= tried.redactions.moodProperties) continue;
+            checked += 1;
+            if (propertiesAgain(texts, moodKey, tried.propertyKeys) === null) failures.push(`went with keys: ${name} mood=${JSON.stringify(moodKey)}`);
+            if (propertiesAgain(texts, moodKey) === null) failures.push(`went from the text: ${name} mood=${JSON.stringify(moodKey)}`);
+          }
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+    // Every key, in its own case and upper case where that is another key no first send tells apart, and "summary".
+    expect(checked).toBeGreaterThanOrEqual(Object.keys(KEYS).length * 2 * readers.length * 2);
+  });
+});
+
 describe("\"Send again\" never sends whole what the conversation redacts now (review ki-erneut-senden-in-den-faden, round 2)", () => {
   const files = { ...FILES, "Projects/Offer.md": `# Offer\n\nPay to ${IBAN}, hourly rate 95.\n` };
   const input = { question: "Where do I pay the offer?", situation, candidates: [], pins: ["Projects/Offer.md"], recipient: cloud };

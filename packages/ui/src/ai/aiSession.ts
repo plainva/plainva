@@ -8302,7 +8302,9 @@ export class AiSession {
     // What a first send redacts now: the conversation's choice as it is stored now — another window's included —, set
     // against the one the turn's context was built with, by its first run. Read after this window's writes of it, so
     // one on its way is no stored conversation missing; one that cannot be read, or is not stored, counts as every
-    // source redacted.
+    // source redacted. A named limit (review of ki-erneut-senden-regel-tor-2, round 2, F9): while a run of this
+    // conversation is on its way in another window, that window stores its choice only with the run's end
+    // (`storeChoice`), and until then it is not seen here.
     await this.writing.get(record.id)?.done;
     const stored = await vault.conversations.load(record.id).catch(() => null);
     const redactNow = stored

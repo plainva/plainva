@@ -242,6 +242,11 @@ const FENCE_TAG = "untrusted_data";
  */
 export const UNTRUSTED_FENCE_END = `\n</${FENCE_TAG}>`;
 
+/** How a text stands inside a fence (`fenceUntrusted`): invisible characters removed, the fence's own tag defused. */
+export function asFenced(text: string): string {
+  return defuseTags(stripInvisible(text).text, [FENCE_TAG]);
+}
+
 function describeOrigin(origin: PayloadOrigin): string {
   switch (origin.kind) {
     case "app":

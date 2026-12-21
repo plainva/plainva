@@ -3,7 +3,7 @@ import { CONTEXT_NOTE_LIMIT, contextStamp, withholdDeniedLinks, type ContextPoli
 import { frontmatterKeys, notePropertiesAsWritten } from "../../frontmatter-surgical.js";
 import { frontmatterSpan } from "../../frontmatter-block.js";
 import { gateDecision, isCloudRecipient, type EgressRecipient, type GateDecision, type GateExclusion } from "../egressGate.js";
-import { UNTRUSTED_FENCE_END, fenceUntrusted, payload } from "../trust.js";
+import { UNTRUSTED_FENCE_END, asFenced, fenceUntrusted, payload } from "../trust.js";
 import { isAiHiddenPath } from "../hiddenPaths.js";
 import { chunkNote } from "../embeddings/chunks.js";
 import { noteHash } from "../runSnapshot.js";
@@ -844,7 +844,21 @@ export function propertiesAgain(
   const keys = read.flatMap((each) => each ?? []);
   if (!keys.length) return null;
   if (moodKey === undefined) return "unreadable";
+  // Read from the text, a key is its line up to the first ": ", as the build wrote it (review regel-tor-2, round 2,
+  // H2): invisible characters removed, the fence's tag defused, places and denied links withheld, sensitive findings
+  // maybe redacted. A mood property whose name any of that could change is not told apart in the text: unreadable.
+  if (!carried && moodKey && !writtenAsIs(moodKey)) return "unreadable";
+  // One that nothing changes is cut nowhere but at its own end: a line that begins with it and ": ", in any case, is
+  // read as that property.
   return withoutSensitiveProperties(Object.fromEntries(keys.map((key) => [key, true])), moodKey).withheld > 0 ? "mood" : null;
+}
+
+/** Whether the build writes a property's name into the text unchanged, so that a key read back from it is that name. */
+function writtenAsIs(key: string): boolean {
+  if (asFenced(key) !== key) return false;
+  if (key.includes(": ") || /[\r\n[\]()<>]/.test(key)) return false;
+  if (withholdPlaces(`${key}: x`).withheld > 0) return false;
+  return sensitiveFindings(key).length === 0;
 }
 
 /**

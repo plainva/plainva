@@ -287,9 +287,17 @@ thinking blocks are involved).
     run, kept on this device), never read back from the text, since a
     value may hold line breaks and blank lines. A turn stored without them
     is read from its text: every line after the properties' head up to the
-    end of the situation's fenced block counts as a key, the one end that
-    data cannot forge; a head after that block is a note's own text, and a
-    head with no such end refuses as not checked. Read that way, a value
+    end of the situation's fenced block counts, the one end that data
+    cannot forge; a head after that block is a note's own text, and a head
+    with no such end refuses as not checked. The key of such a line is what
+    stands before its first `: `, as the build wrote it — invisible
+    characters removed, the fence's tag defused, places and denied links
+    withheld, findings maybe redacted —, so it may not be the property's
+    name: a mood property whose name any of that could change, or that
+    holds `: ` or a line break, is not told apart there and refuses as not
+    checked (review of ki-erneut-senden-regel-tor-2, round 2, H2); any
+    other is cut at its own end, so a line that begins with its name and
+    `: `, in any case, is read as that property. Read that way, a value
     holding a line like `mood: …` refuses though nothing changed — a named
     limit of turns stored before the keys were. A mood property that cannot
     be told now refuses every property as not checked. For a cloud: a
@@ -302,8 +310,11 @@ thinking blocks are involved).
     situation's finding came from another note). The choice of what goes
     redacted is read as it is stored, after this window's writes of the
     conversation, and joined with this window's, so a choice made in
-    another window counts — for this question and for the gists and links
-    `contextMayGoAgain` asks; a stored conversation that cannot be read, or
+    another window counts once it is stored — for this question and for the
+    gists and links `contextMayGoAgain` asks. A named limit (round 2, F9):
+    while a run of the same conversation is on its way in another window,
+    that window stores the choice only with the run's end, and until then
+    "Send again" here does not see it; a stored conversation that cannot be read, or
     is not there (the store reads a damaged file as none), counts as every
     source redacted. Not seen (named limits): patterns that a later version
     of the app adds see nothing in a turn whose first run had older ones,
@@ -320,7 +331,7 @@ thinking blocks are involved).
     one fails its guard until it does. The guards read the body of
     `buildContextPackage` by name and form, as their comments say: they
     remind, they do not prove that the check named reads what it names.
-    does. The strict side is wanted: where the rule
+    The strict side is wanted: where the rule
     of any note the turn carries changed so that a first send would leave it
     out, even one that went only as a name, the whole turn is refused, where
     a first send would leave out that one note. A folder's log is written

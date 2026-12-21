@@ -119,6 +119,54 @@ describe("\"Send again\" sends nothing whole that the conversation redacts now (
     expect(fake.sent).toHaveLength(1);
   });
 
+  it("refuses a gist of a note another window redacts since: the stored choice is asked, not this window's (review regel-tor-2, F8)", async () => {
+    expect.hasAssertions();
+    const AREA = "Work area: the payment plan";
+    const v = memoryVault({ "Work/A.md": "# A\n\nalpha text\n", "Work/B.md": `# B\n\nPay to ${IBAN}.\n` });
+    const { s, fake } = await memorySession([FAILED, turn({ text: "ok" })], v, CLOUD);
+    inner(s).vault.gists = () => ({
+      section: async () => null,
+      note: async () => null,
+      area: async (area: string) => (area === "Work" ? AREA : null),
+      vault: async () => null,
+      notes: async () => [...v.disk.keys()].filter((path) => path.startsWith("Work/")).map((path) => ({ path, text: v.disk.get(path) ?? null })),
+    });
+    await s.pin("Work/A.md");
+    expect(await s.send("What does A say?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    expect(JSON.stringify(fake.sent[0]!.body)).toContain(AREA);
+    expect(JSON.stringify(fake.sent[0]!.body)).not.toContain(IBAN);
+    // Another window redacts B: only the stored conversation knows it; this window's choice is empty.
+    const id = s.getState().active!.id;
+    const conversations = inner(s).vault.conversations;
+    await conversations.save({ ...(await conversations.load(id)), redact: ["Work/B.md"] });
+    expect(s.getState().active?.redact ?? []).toEqual([]);
+    expect(await s.retryLast()).toEqual({ kind: "failed", failure: expect.objectContaining({ kind: "retry_refused" }) });
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("reads the stored choice after this window's write of it, while that write is still on its way (review regel-tor-2, F12)", async () => {
+    expect.hasAssertions();
+    const { s, fake } = await pinned({ "A.md": PAYS, "B.md": "# B\n\nNothing to hide.\n" });
+    expect(await s.send("Where do I pay?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    // A store that, while a write is on its way, reads the conversation as not there (a file being replaced).
+    const conversations = inner(s).vault.conversations;
+    const { load, save } = { load: conversations.load.bind(conversations), save: conversations.save.bind(conversations) };
+    let writing = 0;
+    conversations.save = async (record: unknown) => {
+      writing += 1;
+      await new Promise((done) => setTimeout(done, 30));
+      await save(record);
+      writing -= 1;
+    };
+    conversations.load = async (id: string) => (writing > 0 ? null : load(id));
+    const toggled = s.toggleRedact("B.md");
+    await Promise.resolve();
+    // Asked at once: "Send again" waits for the write, reads the choice, and goes (B carried nothing to redact).
+    expect(await s.retryLast()).toEqual({ kind: "answered" });
+    await toggled;
+    expect(fake.sent).toHaveLength(2);
+  });
+
   it("lets a second \"Send again\" go where the redaction came back: the turn went redacted as its first run built it", async () => {
     expect.hasAssertions();
     const v = memoryVault({ "A.md": PAYS });
@@ -177,6 +225,21 @@ describe("\"Send again\" leaves the open note's mood out as a first send does no
       expect(fake.sent).toHaveLength(1);
     });
   }
+
+  it("lets a value that reads like a mood property go unchanged: the keys the build carried are asked, not the text", async () => {
+    expect.hasAssertions();
+    const v = memoryVault({ "A.md": "---\nsummary: |\n  first\n  mood: fine\nproject: Film\n---\n# A\n\nA day.\n" });
+    const { s, fake } = await memorySession([FAILED, turn({ text: "A says it." })], v, CLOUD);
+    inner(s).vault.situation = async () => ({
+      now: "2026-10-09 10:00", weekday: "Friday", calendarDay: "2026-10-09", journalDay: "2026-10-09",
+      active: { path: "A.md", title: "A", kind: "note", properties: { summary: "first\nmood: fine\n", project: "Film" } },
+      moodKey: null, tabs: [], tasks: [], events: [], dailyNote: null,
+    });
+    expect(await s.send("How was the day?")).toEqual(expect.objectContaining({ kind: "failed" }));
+    expect(JSON.stringify(fake.sent[0]!.body)).toContain("mood: fine");
+    expect(await s.retryLast()).toEqual({ kind: "answered" });
+    expect(fake.sent).toHaveLength(2);
+  });
 
   it("goes where the mood property is unchanged, and refuses where the situation cannot be read now", async () => {
     expect.hasAssertions();
