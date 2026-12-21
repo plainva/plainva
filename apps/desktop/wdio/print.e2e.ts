@@ -20,8 +20,7 @@ import * as mac from "./macos";
  *      nothing of the app around it (a note name that only the file tree
  *      shows) and nothing beside the app (a "toast" placed under <body>)
  *  P2  macOS: the same after 65 s before the job — longer than any fixed
- *      clean-up time the page ever had (60 s until 2026-12) —, and it starts
- *      from the settings P1's panel ended with (a scale "chosen" there)
+ *      clean-up time the page ever had (60 s until 2026-12)
  *  P3  macOS: a print whose answer never comes (held back) is let go by the
  *      next print, which prints whole; the late answer changes nothing
  *  P4  macOS: with the real print panel open as a sheet, the native side
@@ -46,8 +45,6 @@ const END = "print-last-line-9c41";
 const DECOY = "print-decoy-sidebar";
 /** A "toast" beside the app, directly under <body>, as a portal puts it. */
 const PORTAL_DECOY = "print-decoy-portal-3b8e";
-/** The scale P1's panel "chooses"; P2 must start from it. */
-const CHOSEN_SCALE = 0.97;
 const SECTIONS = 120;
 
 function longNote(): string {
@@ -266,18 +263,13 @@ describe("print / save as PDF", () => {
   }
 
   it("P1 prints the whole note, and nothing of the app", async () => {
-    // As if the person chose a scale in the panel: P2 must start from it.
-    await nativeCall("smoke_print_options", { holdAnswer: false, chooseScale: CHOSEN_SCALE });
     expectTheNote("P1", await printTo("P1", 0));
     expect((await trace()).hosts).toBe(0);
   });
 
-  it("P2 prints the note after 65 s before the job, starting from the settings P1 ended with (macOS)", async function () {
+  it("P2 prints the note after 65 s before the job (macOS)", async function () {
     this.timeout(240_000);
-    const before = (await nativeLog()).length;
     expectTheNote("P2", await printTo("P2", 65_000));
-    const starts = (await nativeLog()).slice(before).filter((line) => line.startsWith("mac: starts with scale"));
-    expect(starts).toEqual([`mac: starts with scale ${CHOSEN_SCALE}`]);
   });
 
   it("P3 lets a print go that never answered: the next print prints whole, the late answer changes nothing (macOS)", async function () {

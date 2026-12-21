@@ -277,9 +277,12 @@ has closed and while AppKit still renders the job (no sheet), a second print
 lets that job go; its host is gone, so what it renders from then on is the
 app.
 
-When an operation ends with success, its print info becomes the shared one
-(`NSPrintInfo.setSharedPrintInfo`, with disposition and saving URL reset), so
-the next print starts with the choices made in the panel.
+Each print starts from a copy of the shared print settings, and what the
+person chooses in the panel holds for that print only. Handing the choices
+on with `NSPrintInfo.setSharedPrintInfo` after a successful run was tried:
+the shared settings carried the chosen scale right after the run and were
+back to the default at the next print (run `50698985174`), so it is not
+built.
 
 The smoke cannot drive the print panel. A build with the cargo feature
 `print-smoke` (only the macOS job of `native-smoke.yml` builds it;
@@ -287,10 +290,9 @@ The smoke cannot drive the print panel. A build with the cargo feature
 release and the Labs configs) has the command
 `smoke_print_to_file(path, dwellMs, panel)`: the next print saves to `path`
 — after `dwellMs`, which stands for the time a person spends in the panel;
-with `panel` the real panel opens as a sheet and the hook confirms it after
-`dwellMs`. `smoke_print_options(holdAnswer, chooseScale)` shapes the next
-operation only: a scale stands for a choice in the panel, and a held answer
-stands for an operation AppKit never answers (`smoke_print_release_held` ends
+with `panel` the real panel opens as a sheet and the hook ends it with OK
+after `dwellMs`. `smoke_print_options(holdAnswer)` shapes the next operation
+only: a held answer stands for an operation AppKit never answers (`smoke_print_release_held` ends
 it without an answer). Everything else is the real export: the menu path
 (`plainva-print-active` → `printElement`), the host, its teardown, the
 operation and its end.
@@ -298,9 +300,8 @@ operation and its end.
 - **P1** — a long note (120 sections) printed at once: the PDF has at least
   three pages, the note's first and last line, no text of the sidebar (a note
   named `print-decoy-sidebar`) and none of a toast-like element appended to
-  `<body>` (`print-decoy-portal-3b8e`). P1 chooses the scale 0.97.
-- **P2** — the same with 65 s in "the panel", past the old deadline, and it
-  starts with the scale P1 chose. Before the fix P2 printed one page of the
+  `<body>` (`print-decoy-portal-3b8e`).
+- **P2** — the same with 65 s in "the panel", past the old deadline. Before the fix P2 printed one page of the
   app (run `50408168863`); since then both print the 16 pages of the note.
 - **P3** — a print whose answer is held (an operation AppKit never answers),
   then a second print: the native side says nothing is open, the second

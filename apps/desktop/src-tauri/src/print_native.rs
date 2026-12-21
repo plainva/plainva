@@ -17,10 +17,12 @@
 //! print still runs while its panel is open at the window. When it is not,
 //! the earlier operation never answered, and the page lets it go.
 //!
-//! The settings the person chose in the panel (printer, paper, orientation,
-//! scale) become the shared ones when a print has run, so the next print
-//! starts from them; the operation itself runs on a copy, so the smoke's file
-//! target never reaches the shared settings.
+//! Each print runs on a copy of the shared settings, so the smoke's file
+//! target never reaches them. What the person chooses in the panel holds for
+//! that print only: the next one starts from the shared settings again.
+//! Handing the choices on with `setSharedPrintInfo` after the run was tried
+//! and did not carry over — the shared settings were back to their defaults
+//! at the next print (native smoke run `50698985174`, 2026-12-21).
 //!
 //! The smoke (`wdio/print.e2e.ts`, cargo feature `print-smoke`) names a PDF
 //! file (`smoke_print_to_file`); the same operation then saves there —
@@ -63,12 +65,10 @@ pub mod smoke {
     pub struct Options {
         /// The next operation's answer is held back, as if AppKit never called.
         pub hold_answer: bool,
-        /// A scale "the person chose in the panel" for the next operation.
-        pub choose_scale: Option<f64>,
     }
 
     static TARGET: Mutex<Option<Target>> = Mutex::new(None);
-    static OPTIONS: Mutex<Options> = Mutex::new(Options { hold_answer: false, choose_scale: None });
+    static OPTIONS: Mutex<Options> = Mutex::new(Options { hold_answer: false });
     /// Answers held back (`hold_answer`), until the smoke lets them go.
     static HELD: Mutex<Vec<oneshot::Sender<bool>>> = Mutex::new(Vec::new());
     /// What the native side saw of the smoke's prints, for the spec's report.
@@ -131,15 +131,14 @@ pub fn smoke_print_to_file(path: String, dwell_ms: u64, panel: Option<bool>) -> 
     }
 }
 
-/// For the next print only: hold its answer back, and "choose" a scale in
-/// its panel — in a smoke build only.
+/// For the next print only: hold its answer back — in a smoke build only.
 #[tauri::command]
-pub fn smoke_print_options(hold_answer: bool, choose_scale: Option<f64>) -> Result<(), String> {
+pub fn smoke_print_options(hold_answer: bool) -> Result<(), String> {
     #[cfg(feature = "print-smoke")]
-    return smoke::set_options(smoke::Options { hold_answer, choose_scale });
+    return smoke::set_options(smoke::Options { hold_answer });
     #[cfg(not(feature = "print-smoke"))]
     {
-        let _ = (hold_answer, choose_scale);
+        let _ = hold_answer;
         Err("print options are only in the smoke build".into())
     }
 }
@@ -251,7 +250,7 @@ mod mac {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, Bool, NSObject};
     use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
-    use objc2_app_kit::{NSPrintInfo, NSPrintJobSavingURL, NSPrintOperation, NSPrintSaveJob, NSPrintSpoolJob, NSWindow};
+    use objc2_app_kit::{NSPrintInfo, NSPrintJobSavingURL, NSPrintOperation, NSPrintSaveJob, NSWindow};
     use objc2_foundation::{NSString, NSURL};
     use objc2_web_kit::WKWebView;
     use tokio::sync::oneshot;
@@ -276,10 +275,7 @@ mod mac {
 
         impl RunDelegate {
             #[unsafe(method(printOperationDidRun:success:contextInfo:))]
-            fn did_run(&self, operation: &NSPrintOperation, success: Bool, _context: *mut c_void) {
-                if success.as_bool() {
-                    share_settings(operation);
-                }
+            fn did_run(&self, _operation: &NSPrintOperation, success: Bool, _context: *mut c_void) {
                 if let Some(done) = self.ivars().done.borrow_mut().take() {
                     #[cfg(feature = "print-smoke")]
                     if self.ivars().hold_answer {
@@ -292,25 +288,6 @@ mod mac {
             }
         }
     );
-
-    /// The panel's choices become the shared settings, for the next print —
-    /// as a print job to the printer, never to the file the operation saved to.
-    fn share_settings(operation: &NSPrintOperation) {
-        let used = operation.printInfo();
-        unsafe {
-            let next: Retained<NSPrintInfo> = msg_send![&*used, copy];
-            next.setJobDisposition(NSPrintSpoolJob);
-            let dictionary = next.dictionary();
-            let _: () = msg_send![&*dictionary, removeObjectForKey: NSPrintJobSavingURL];
-            NSPrintInfo::setSharedPrintInfo(&next);
-            #[cfg(feature = "print-smoke")]
-            super::smoke::note(format!(
-                "mac: shares scale {} (shared now {})",
-                used.scalingFactor(),
-                NSPrintInfo::sharedPrintInfo().scalingFactor()
-            ));
-        }
-    }
 
     thread_local! {
         // AppKit does not retain a modal delegate: every delegate stays here
@@ -395,13 +372,10 @@ mod mac {
         let window: &NSWindow = &*(window as *const NSWindow);
 
         // A copy of the shared settings, so the smoke's file target never
-        // reaches the shared one. The panel starts from them; what the person
-        // chooses there goes into the operation's settings, which become the
-        // shared ones when the print has run (`share_settings`).
+        // reaches the shared one. The panel starts from them, and what the
+        // person chooses there holds for this print only (module comment).
         let shared = NSPrintInfo::sharedPrintInfo();
         let info: Retained<NSPrintInfo> = msg_send![&*shared, copy];
-        #[cfg(feature = "print-smoke")]
-        super::smoke::note(format!("mac: shared scale {}, copy {}", shared.scalingFactor(), info.scalingFactor()));
         // As the web view library did before: page margins come from the
         // page's own `@page` rule (App.css), not from the printer defaults.
         info.setTopMargin(0.0);
@@ -425,15 +399,6 @@ mod mac {
 
         #[cfg(feature = "print-smoke")]
         let options = super::smoke::take_options();
-        #[cfg(feature = "print-smoke")]
-        {
-            let used = operation.printInfo();
-            super::smoke::note(format!("mac: starts with scale {}", used.scalingFactor()));
-            if let Some(scale) = options.choose_scale {
-                // As if the person chose it in the panel.
-                used.setScalingFactor(scale);
-            }
-        }
 
         let (done_tx, done_rx) = oneshot::channel();
         let delegate = mtm
