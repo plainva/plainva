@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import "@plainva/ui/i18n";
+import { folderListFailureText, getDiagnostics } from "@plainva/ui";
 import { SyncFolderPickerModal } from "./SyncFolderPickerModal";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -117,6 +118,26 @@ describe("SyncFolderPickerModal", () => {
     );
     expect(container.textContent).toContain("S3 list failed: 403");
     expect(useButton().disabled).toBe(true);
+  });
+
+  it("stands in a folder that could not be read, and goes up from it (review of 2026-12-20, F1)", async () => {
+    const listFolders = vi.fn(async (path: string) => {
+      if (path === "Bad") throw new Error("Bad: 403");
+      return path === "" ? ["Bad", "Good"] : [];
+    });
+    const onSelect = vi.fn();
+    await render(<SyncFolderPickerModal listFolders={listFolders} rootLabel="bucket" onSelect={onSelect} onCancel={() => {}} />);
+    await act(async () => rowByText("Bad").click());
+    expect(container.textContent).toContain("Bad: 403");
+    expect(container.textContent).toContain("bucket / Bad");
+    expect(container.textContent).not.toContain("Empty folder");
+    expect(useButton().disabled).toBe(true);
+    await act(async () => rowByText(".. (Go up)").click());
+    expect(container.textContent).not.toContain("Bad: 403");
+    await act(async () => rowByText("Good").click());
+    expect(useButton().disabled).toBe(false);
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenCalledWith("Good");
   });
 
   // --- "New folder" row (2026-07-13) -------------------------------------
@@ -235,6 +256,38 @@ describe("SyncFolderPickerModal", () => {
     await act(async () => useButton().click());
     expect(onSelect).toHaveBeenCalledWith("Vorlagen");
     expect(calls).toEqual(["", "Vorlagen"]);
+  });
+
+  it("says the one sentence for a vault folder that cannot be listed, and logs the reason (review of 2026-12-20, F2)", async () => {
+    const listFolders = async (path: string) => {
+      if (path === "") return ["Bad"];
+      throw new Error("EACCES: permission denied");
+    };
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/vault" listFolders={listFolders} listErrorText={folderListFailureText} rootLabel="Vault" onSelect={() => {}} onCancel={() => {}} />);
+    await act(async () => rowByText("Bad").click());
+    expect(container.textContent).toContain("This folder can't be read.");
+    expect(container.textContent).not.toContain("EACCES");
+    expect(useButton().disabled).toBe(true);
+    expect(getDiagnostics().some((e) => e.source === "folder-picker" && e.message.includes("EACCES: permission denied"))).toBe(true);
+  });
+
+  it("lets a slow failing answer from before the source changed take nothing back either (review of 2026-12-21, F6)", async () => {
+    const onSelect = vi.fn();
+    let failOld: (error: Error) => void = () => {};
+    const oldSource = vi.fn((path: string) => (path === "" ? Promise.resolve(["Vorlagen"]) : new Promise<string[]>((_resolve, reject) => { failOld = reject; })));
+    const newSource = vi.fn(async (path: string) => (path === "" ? ["Fresh"] : []));
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/a" listFolders={oldSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    await act(async () => rowByText("Vorlagen").click());
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/b" listFolders={newSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    expect(container.textContent).toContain("Fresh");
+    // The old folder's listing fails now: no error, no old folder, the pick stays free.
+    await act(async () => failOld(new Error("The old folder cannot be read")));
+    expect(container.textContent).not.toContain("cannot be read");
+    expect(container.textContent).toContain("Fresh");
+    expect(container.textContent).not.toContain("Vault / Vorlagen");
+    expect(useButton().disabled).toBe(false);
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenCalledWith("");
   });
 
   it("lets only the latest listing land: a slow answer from before the source changed takes nothing back", async () => {

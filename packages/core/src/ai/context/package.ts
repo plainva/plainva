@@ -853,12 +853,19 @@ export function propertiesAgain(
   return withoutSensitiveProperties(Object.fromEntries(keys.map((key) => [key, true])), moodKey).withheld > 0 ? "mood" : null;
 }
 
-/** Whether the build writes a property's name into the text unchanged, so that a key read back from it is that name. */
+/**
+ * Whether the build writes a property's name into the text unchanged, so that a key read back from it is that name.
+ * The note may spell the name in another case than the setting (they are matched without case): removing invisible
+ * characters, defusing the fence's tag and withholding places do not ask the case, and a link needs `[` or `<` — a
+ * parenthesis alone is no link. Some patterns of `sensitiveFindings` ask for capitals (an IBAN, an access key), so the
+ * name is asked in lower and in upper case too; one that only a fixed mix of both matches (a key's prefix such as
+ * `AIza`) is a named limit (ADR 0018, decision 15).
+ */
 function writtenAsIs(key: string): boolean {
   if (asFenced(key) !== key) return false;
-  if (key.includes(": ") || /[\r\n[\]()<>]/.test(key)) return false;
+  if (key.includes(": ") || /[\r\n[\]<>]/.test(key)) return false;
   if (withholdPlaces(`${key}: x`).withheld > 0) return false;
-  return sensitiveFindings(key).length === 0;
+  return [key, key.toLowerCase(), key.toUpperCase()].every((spelled) => sensitiveFindings(spelled).length === 0);
 }
 
 /**

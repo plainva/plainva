@@ -3718,6 +3718,7 @@
     "conflictOpenCopy": "競合コピーを開く",
     "fileImportFailed": "ファイル「{{name}}」を取り込めませんでした。",
     "print": "印刷 / PDF として保存…",
+    "printFailed": "Plainvaはこのノートを印刷できませんでした。もう一度お試しください。",
     "exportMarkdown": "Markdown としてエクスポート…",
     "exportAttachmentsHint": "リンクされた添付ファイル（画像など）はエクスポートされません — Markdown ファイルのみです。",
     "exportFailed": "エクスポートに失敗しました。",
@@ -4382,7 +4383,8 @@
     "emptyFolder": "空のフォルダー",
     "newFolder": "新しいフォルダー",
     "createFolder": "作成",
-    "folderExists": "同じ名前のフォルダーが既に存在します。"
+    "folderExists": "同じ名前のフォルダーが既に存在します。",
+    "folderUnreadable": "このフォルダーを読み込めません。"
   },
   "dialogs": {
     "anchorNotFoundMsg": "セクション「{{anchor}}」が見つかりません。",

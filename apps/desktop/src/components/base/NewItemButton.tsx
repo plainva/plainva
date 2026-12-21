@@ -1,6 +1,6 @@
 import { trimChars } from "@plainva/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorText, ICON, useFixedPopover, useOutsidePress, Modal, Button, useDiscardGuard } from "@plainva/ui";
+import { errorText, ICON, useFixedPopover, useOutsidePress, Modal, Button, useDiscardGuard, folderListFailureText } from "@plainva/ui";
 import { Plus, ChevronDown, ChevronRight, Check, Star, Database, FolderCog, FilePlus2, FolderOpen } from "lucide-react";
 import { useVault } from "../../contexts/VaultContext";
 import { groupTemplatesForBase, templateMatchesBase, type ScopedTemplateItem } from "../../services/newItemFlow";
@@ -374,6 +374,7 @@ export function NewItemFolderDialog({
         )}
         {pickerOpen && vaultAdapter && (
           <SyncFolderPickerModal
+            listErrorText={folderListFailureText}
             listFolders={(p) => listVaultFolders(vaultAdapter, p)}
             sourceKey={vaultPath ?? ""}
             rootLabel="/"

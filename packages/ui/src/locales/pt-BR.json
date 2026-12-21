@@ -3912,6 +3912,7 @@
     "conflictOpenCopy": "Abrir cópia de conflito",
     "fileImportFailed": "Não foi possível importar o arquivo '{{name}}'.",
     "print": "Imprimir / Salvar como PDF…",
+    "printFailed": "O Plainva não conseguiu imprimir esta nota. Tente de novo.",
     "exportMarkdown": "Exportar como Markdown…",
     "exportAttachmentsHint": "Anexos vinculados (imagens etc.) não são exportados — apenas o arquivo Markdown.",
     "exportFailed": "Falha na exportação.",
@@ -4612,7 +4613,8 @@
     "emptyFolder": "Pasta vazia",
     "newFolder": "Nova pasta",
     "createFolder": "Criar",
-    "folderExists": "Já existe uma pasta com este nome."
+    "folderExists": "Já existe uma pasta com este nome.",
+    "folderUnreadable": "Não é possível ler esta pasta."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Seção “{{anchor}}” não encontrada.",
