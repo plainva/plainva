@@ -17,6 +17,13 @@ import { minimalDocChange } from "../lib/textDiff";
  * first (`toText`), as CodeMirror reads an inserted text, so a `\r\n` the
  * caller hands in is no lone `\r` against the document's `\n`.
  *
+ * That holds for CodeMirror's default line separator only, which every
+ * editor state of the app uses. A state with its own `lineSeparator` (say
+ * `"\r\n"`) can split a stretch between a `\r` and a `\n` of the document,
+ * and the partial change then gives another document than the whole one
+ * (review of 2026-12-21, F1): whoever sets `lineSeparator` makes this compare
+ * whole lines first.
+ *
  * A text equal to the document still makes a change, as the change of the
  * whole document did: the last character replaced by itself (the selection
  * maps through that unchanged, see the tests). Whoever listens for a changed document (dirty state, the draft
@@ -32,6 +39,15 @@ export function replaceDocument(state: EditorState, text: string, spec: Omit<Tra
   const pair = end >= 2 && isLow(current.charCodeAt(end - 1)) && isHigh(current.charCodeAt(end - 2));
   const from = pair ? end - 2 : end - 1;
   return { ...spec, changes: { from, to: end, insert: current.slice(from) } };
+}
+
+/**
+ * Filling an empty note with `text` (the properties of a note that had none):
+ * the document becomes `text`, the caret goes to its end, counted as the
+ * editor counts it (`toText`, so a `\r\n` is one position).
+ */
+export function fillEmptyDocument(state: EditorState, text: string): TransactionSpec {
+  return replaceDocument(state, text, { selection: { anchor: state.toText(text).length } });
 }
 
 /**

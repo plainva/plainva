@@ -18,7 +18,7 @@ import { Button, buildMarkdownTable, deleteColumn, deleteRow, ICON, insertColumn
 import { MarkdownReader } from "./MarkdownReader";
 import { registerTabDocument, type TransferredDocument } from "../services/tabTransfer";
 import { parkEditorSuggestion, clearEditorSuggestion } from "../services/editorSuggestionPark";
-import { AreaBoundary, askDiscard, ReadAsTextNotice, readSourceSelection, replaceDocument, type ReadAsTextState } from "@plainva/ui";
+import { AreaBoundary, askDiscard, ReadAsTextNotice, fillEmptyDocument, readSourceSelection, replaceDocument, type ReadAsTextState } from "@plainva/ui";
 import { DocumentHeaderRead } from "./DocumentHeaderRead";
 import { NoteDatabaseBar } from "./NoteDatabaseBar";
 import { isVirtualPath } from "./graph/virtualPaths";
@@ -89,7 +89,7 @@ import { frontmatterSpan, isNotTextFileError, readIndexedIdentity, vaultFolderIs
 import { EditorSaveLifetime } from "../services/editorSaveLifetime";
 import { propertyCommentStore } from "../services/propertyComments";
 import { editorCommandTarget } from "../services/editorCommandTarget";
-import { recallScrollTop, rememberScrollTop } from "@plainva/ui";
+import { recallScrollTop, rememberScrollTop, scrollTopToKeep } from "@plainva/ui";
 import { createSaveRetryTimer, type SaveRetryState } from "../services/saveRetryTimer";
 import { adoptLeftNoteSave } from "../services/leftNoteSaves";
 import { leftNoteSaveDue } from "../services/leftNoteSaveDue";
@@ -1266,7 +1266,7 @@ export const Editor: React.FC<{
       const headEnd = (text: string, block: typeof oldBlock) => block?.end ?? (text.charCodeAt(0) === 0xfeff ? 1 : 0);
 
       if (current.trim() === "") {
-        view.dispatch(replaceDocument(view.state, newContent, { selection: { anchor: view.state.toText(newContent).length } }));
+        view.dispatch(fillEmptyDocument(view.state, newContent));
       } else if (oldBlock || newBlock) {
         view.dispatch({
           changes: { from: 0, to: headEnd(current, oldBlock), insert: newContent.slice(0, headEnd(newContent, newBlock)) }
@@ -2899,13 +2899,16 @@ export const Editor: React.FC<{
     // out, and remembered on the way out and while scrolling.
     const scrollKey = vaultPath && activePath ? { vault: vaultPath, path: activePath } : null;
     const remembered = scrollKey ? recallScrollTop(scrollKey.vault, scrollKey.path) : null;
+    // The position last seen, for the way out (`scrollTopToKeep`).
+    let lastTop = remembered ?? 0;
     if (remembered !== null) {
       requestAnimationFrame(() => {
-        if (sessionRef.current === session) session.view.scrollDOM.scrollTop = remembered;
+        if (sessionRef.current === session) { session.view.scrollDOM.scrollTop = remembered; lastTop = session.view.scrollDOM.scrollTop; }
       });
     }
     let scrollTimer: number | null = null;
     const onScroll = () => {
+      lastTop = session.view.scrollDOM.scrollTop;
       if (!scrollKey) return;
       if (scrollTimer !== null) window.clearTimeout(scrollTimer);
       scrollTimer = window.setTimeout(() => {
@@ -2944,7 +2947,7 @@ export const Editor: React.FC<{
       if (dropVault && dropPath) void loadPart(() => import("../services/draftJournal")).then(({ dropDraft }) => dropDraft(dropVault, dropPath, saveState.id)).catch(() => {});
       session.view.scrollDOM.removeEventListener("scroll", onScroll);
       if (scrollTimer !== null) window.clearTimeout(scrollTimer);
-      if (scrollKey) rememberScrollTop(scrollKey.vault, scrollKey.path, session.view.scrollDOM.scrollTop);
+      if (scrollKey) rememberScrollTop(scrollKey.vault, scrollKey.path, scrollTopToKeep(session.view.scrollDOM, lastTop));
       sessionRef.current = null;
       offLineLinks();
       session.destroy();

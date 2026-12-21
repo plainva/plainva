@@ -67,6 +67,18 @@ export function rememberScrollTop(vaultKey: string, path: string, top: number, s
   writeMap(vaultKey, map, storage);
 }
 
+/**
+ * The scroll position to remember when an editor goes (review of 2026-12-21,
+ * F6). An editor's cleanup can run after its view has left the document (a
+ * remount by key, the pane closing): a detached element reads `scrollTop` 0,
+ * and 0 forgets the position — on the phone, "Restore draft" remounts the
+ * editor and the note opened at its top. Read the element while it is in the
+ * document, else the last position it was seen at.
+ */
+export function scrollTopToKeep(element: Pick<HTMLElement, "isConnected" | "scrollTop">, lastSeen: number): number {
+  return element.isConnected ? element.scrollTop : lastSeen;
+}
+
 /** The remembered position for `path`, or null when the file starts at the top. */
 export function recallScrollTop(vaultKey: string, path: string, storage: StorageLike | null = defaultStorage()): number | null {
   const entry = readMap(vaultKey, storage)[path];

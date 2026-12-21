@@ -6,6 +6,7 @@ import {
   recallLastOpen,
   recallScrollTop,
   rememberLastOpen,
+  scrollTopToKeep,
   rememberScrollTop,
 } from "@plainva/ui";
 
@@ -55,5 +56,14 @@ describe("scroll memory (feedback round 2026-09-01, A5 + T6)", () => {
     expect(recallScrollTop("v1", "a.md", s)).toBeNull();
     rememberScrollTop("v1", "a.md", 5, s);
     expect(recallScrollTop("v1", "a.md", s)).toBe(5);
+  });
+});
+
+describe("scrollTopToKeep (review of 2026-12-21, F6)", () => {
+  it("reads the element while it is in the document, else keeps the position last seen", () => {
+    expect(scrollTopToKeep({ isConnected: true, scrollTop: 420 }, 6345)).toBe(420);
+    // A view that left the document reads 0, which would forget the position.
+    expect(scrollTopToKeep({ isConnected: false, scrollTop: 0 }, 6345)).toBe(6345);
+    expect(scrollTopToKeep({ isConnected: false, scrollTop: 0 }, 0)).toBe(0);
   });
 });

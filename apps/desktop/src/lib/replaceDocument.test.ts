@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import { history, undo } from "@codemirror/commands";
-import { replaceDocument, docChangeTo, minimalDocChange } from "@plainva/ui";
+import { replaceDocument, docChangeTo, fillEmptyDocument, minimalDocChange } from "@plainva/ui";
 
 /**
  * Turning the document into another text without the view jumping (finding
@@ -121,4 +121,21 @@ describe("replaceDocument", () => {
     expect(tr.state.selection.main.head).toBe(1);
     expect(spec.scrollIntoView).toBe(false);
   });
+});
+
+describe("fillEmptyDocument (the properties of a note that had none, review F4)", () => {
+  for (const [name, doc, text] of [
+    ["an empty note", "", "---\ntags: a\n---\n"],
+    ["a blank note", "\n  \n", "---\ntags: a\n---\n"],
+    ["CRLF handed in", "", "---\r\ntags: a\r\n---\r\n"],
+    ["a text ending in an emoji", "", "---\ntitle: 😀\n---"],
+  ] as const) {
+    it(`${name}: the document becomes the text and the caret stands at its end`, () => {
+      const state = EditorState.create({ doc });
+      const next = state.update(fillEmptyDocument(state, text)).state;
+      expect(next.doc.toString()).toBe(whole(state, text).doc.toString());
+      expect(next.selection.main.anchor).toBe(next.doc.length);
+      expect(next.selection.main.empty).toBe(true);
+    });
+  }
 });

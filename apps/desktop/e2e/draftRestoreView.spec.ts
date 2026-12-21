@@ -31,6 +31,25 @@ const view = (page: Page) =>
     return { scrollTop: sc.scrollTop, bottomGap: sc.scrollHeight - sc.clientHeight - sc.scrollTop, doc };
   });
 
+/** The scroll position once it holds still over three frames (no fixed wait). */
+const settled = async (page: Page) => {
+  let last = Number.NaN;
+  await expect
+    .poll(async () => {
+      const now = await page.evaluate(
+        () =>
+          new Promise<number>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve((document.querySelector('.cm-scroller') as HTMLElement).scrollTop)))),
+          ),
+      );
+      const still = now === last;
+      last = now;
+      return still;
+    }, { timeout: 10000, intervals: [50] })
+    .toBe(true);
+  return view(page);
+};
+
 test('restoring a draft keeps the view where it stands, also above the end of the note', async ({ page }) => {
   test.setTimeout(90_000);
   await page.addInitScript(() => {
@@ -73,13 +92,11 @@ test('restoring a draft keeps the view where it stands, also above the end of th
     const sc = document.querySelector('.cm-scroller') as HTMLElement;
     sc.scrollTop = sc.scrollHeight - sc.clientHeight - 100;
   });
-  await page.waitForTimeout(300);
-  const before = await view(page);
+  const before = await settled(page);
   expect(before.bottomGap).toBeGreaterThan(50);
   await restore.click();
   await expect.poll(async () => (await view(page)).doc).toContain(TYPED);
-  await page.waitForTimeout(300);
-  const after = await view(page);
+  const after = await settled(page);
   // Where it stood, give or take the line that came: never the top of the note.
   expect(Math.abs(after.scrollTop - before.scrollTop)).toBeLessThan(80);
   await expect(editor).toContainText(TYPED);

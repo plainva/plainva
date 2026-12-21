@@ -76,7 +76,7 @@ import { getMobileSettings } from "./services/mobileSettings";
 import { phoneTemplateVault } from "./services/templateVault";
 import { availablePhotoPath, cameraErrorMessage, isCameraCancellation, mediaResultBytes } from "./services/photoCapture";
 import { pickDeviceFiles } from "./services/pickFiles";
-import { editedNoteProperties, recallScrollTop, rememberScrollTop, replaceDocument, withNoteColor, withNoteIcon } from "@plainva/ui";
+import { editedNoteProperties, recallScrollTop, rememberScrollTop, replaceDocument, scrollTopToKeep, withNoteColor, withNoteIcon } from "@plainva/ui";
 import { readDrawnSelection, readerCopyText, readSelectionVerbs, selectAll, type DrawnSelection, type SelectionToolbarPosition } from "@plainva/ui";
 import { flushDraftOf } from "./services/draftJournal";
 import { deferredPart } from "./lib/deferredParts";
@@ -721,9 +721,11 @@ export function EditorHost({
     // per file, device-local, restored once the view has laid the document
     // out, and remembered on the way out and while scrolling.
     const remembered = recallScrollTop(vault.vaultId, path);
+    // The position last seen, for the way out (`scrollTopToKeep`).
+    let lastTop = remembered ?? 0;
     if (remembered !== null) {
       requestAnimationFrame(() => {
-        if (sessionRef.current === session) { session.view.scrollDOM.scrollTop = remembered; publishScroll(remembered, true); }
+        if (sessionRef.current === session) { session.view.scrollDOM.scrollTop = remembered; lastTop = session.view.scrollDOM.scrollTop; publishScroll(remembered, true); }
       });
     }
     const chromeSource = readerScrollSource(vault.vaultId, path);
@@ -731,6 +733,7 @@ export function EditorHost({
     publishScroll(session.view.scrollDOM.scrollTop);
     let scrollTimer: number | null = null;
     const onScroll = () => {
+      lastTop = session.view.scrollDOM.scrollTop;
       publishScroll(session.view.scrollDOM.scrollTop, false, scrolledToEnd(session.view.scrollDOM));
       if (scrollTimer !== null) window.clearTimeout(scrollTimer);
       scrollTimer = window.setTimeout(() => {
@@ -933,7 +936,7 @@ export function EditorHost({
       session.view.scrollDOM.removeEventListener("scroll", onScroll);
       if (getChromeScroll().source === chromeSource) resetChromeScroll();
       if (scrollTimer !== null) window.clearTimeout(scrollTimer);
-      rememberScrollTop(vault.vaultId, path, session.view.scrollDOM.scrollTop);
+      rememberScrollTop(vault.vaultId, path, scrollTopToKeep(session.view.scrollDOM, lastTop));
       sessionRef.current = null;
       session.destroy();
     };

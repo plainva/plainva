@@ -450,6 +450,18 @@ describe("editorSession", () => {
     expect(deps.current.onDocChanged).not.toHaveBeenCalled();
   });
 
+  it("reads external text with the editor's line breaks: CRLF against LF is no change, and no lone CR (review F3)", () => {
+    const { session, deps } = makeSession();
+    const before = session.view.state.doc.toString();
+    expect(before).toContain("\n");
+    expect(session.applyExternalText(before.replace(/\n/g, "\r\n"))).toBe(false);
+    expect(session.view.state.doc.toString()).toBe(before);
+    const next = before.replace("Ende.", "Ende!").replace(/\n/g, "\r\n");
+    expect(session.applyExternalText(next)).toBe(true);
+    expect(session.view.state.doc.toString()).toBe(before.replace("Ende.", "Ende!"));
+    expect(deps.current.onDocChanged).not.toHaveBeenCalled();
+  });
+
   it("adopts an external diff without dirtying and without an undo entry (E4)", () => {
     const { session, deps } = makeSession();
     const next = DOC.replace("Ende.", "Ende!");
