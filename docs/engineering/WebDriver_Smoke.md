@@ -268,14 +268,24 @@ the caller (`printFromMenu`); on macOS there is no fallback to the page's
 `window.print()`, which WebKit ignores there.
 
 A second print while one is pending asks the native side first
-(`print_in_progress`): it is the same print while this window has an
-unanswered operation AND a sheet attached; otherwise the earlier one never
-answered (AppKit dropped it), the page lets it go — its host goes, a late
-answer from it changes nothing — and starts anew. Without an answer from the
-native side the earlier print counts as running. Known limit: after the panel
-has closed and while AppKit still renders the job (no sheet), a second print
-lets that job go; its host is gone, so what it renders from then on is the
-app.
+(`print_in_progress`) about the earlier print's ticket — every print carries
+a fresh id from the page. The answer is "over" only when that is proven:
+AppKit called the operation's `didRunSelector` (the answer never reached the
+page), or AppKit released the operation without calling it (the delegate
+holds a weak reference to it, read on the main thread only). Everything else
+is "running": the panel open; the job rendering after the panel has closed,
+when no print panel hangs at the window — the sheet decides nothing; a ticket
+the native side has not seen yet (a second print right after the first); a
+question that fails or is asked off the main thread. While the earlier print
+runs, a second print starts nothing and touches no host: a job renders from
+the page as it is then, and two hosts would both print. Only a print proven
+over is let go — its host goes, a late answer from it changes nothing — and
+the new print starts. The native side holds the same rule for every caller:
+it refuses to start an operation at a window where one still runs, so two
+jobs never render from one page (a page reloaded while a job renders gets an
+error, not a second job). Known limit: an operation that AppKit keeps without
+ever answering keeps the print running, and further prints do nothing until
+the page reloads — as before 0.9.4.
 
 Each print starts from a copy of the shared print settings, and what the
 person chooses in the panel holds for that print only. Handing the choices
@@ -292,8 +302,8 @@ release and the Labs configs) has the command
 — after `dwellMs`, which stands for the time a person spends in the panel;
 with `panel` the real panel opens as a sheet and the hook ends it with OK
 after `dwellMs`. `smoke_print_options(holdAnswer)` shapes the next operation
-only: a held answer stands for an operation AppKit never answers (`smoke_print_release_held` ends
-it without an answer). Everything else is the real export: the menu path
+only: a held answer stands for a print whose answer never reaches the page — the operation has
+ended natively (`smoke_print_release_held` ends the page's wait without an answer). Everything else is the real export: the menu path
 (`plainva-print-active` → `printElement`), the host, its teardown, the
 operation and its end.
 
@@ -303,8 +313,8 @@ operation and its end.
   `<body>` (`print-decoy-portal-3b8e`).
 - **P2** — the same with 65 s in "the panel", past the old deadline. Before the fix P2 printed one page of the
   app (run `50408168863`); since then both print the 16 pages of the note.
-- **P3** — a print whose answer is held (an operation AppKit never answers),
-  then a second print: the native side says nothing is open, the second
+- **P3** — a print whose answer is held (it ended natively, the page never
+  hears), then a second print: the native side says nothing runs, the second
   prints the note, and the late end of the first changes nothing on the page.
 - **P4** — the real panel as a sheet: while it is open the native side says
   a print is in progress, a second print is the same print and the host
@@ -313,6 +323,15 @@ operation and its end.
   the job — no PDF, the operation answers "not completed" (run
   `50679600809`) — so that the note prints whole after time in the real
   panel is not proven by the smoke; P2 stands in for that time.
+- **P5** — a second print while the first job renders, with the progress
+  panel on as in a real print (P1–P4 run without it, so they say nothing
+  about a sheet while a job renders): the native side says the print is in
+  progress before the first job answers, the second print is the same print
+  — one operation, one host —, and the PDF is the whole note. The note has
+  1000 sections, so its job renders long enough to be asked; the page asks
+  over and over from the moment the print starts, no clock decides, and a job
+  that ended before the first question makes P5 red, never silently green.
+  The native log notes at each question whether a sheet hangs at the window.
 
 The PDF is read with PDFKit; `wdio-logs/print.json` records pages, first and
 last line, the page's view of the print and the native side's log

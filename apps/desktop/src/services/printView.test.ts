@@ -18,22 +18,37 @@ const WIN_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg
 const MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15";
 const LINUX_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)";
 
-type NativePrint = { end: (completed?: boolean) => void; fail: (error: Error) => void };
+type NativePrint = { ticket: string; end: (completed?: boolean) => void; fail: (error: Error) => void };
+
+/**
+ * Where a print's operation is, natively — the four states the native side
+ * tells apart (`still_runs` in src-tauri/src/print_native.rs, tested there):
+ * it runs with its panel open or while its job renders after the panel has
+ * closed; it is over once AppKit answered (the answer lost on the way here)
+ * or released the operation without answering.
+ */
+type NativeState = "panel" | "rendering" | "answered" | "released";
+const runs = (state: NativeState) => state === "panel" || state === "rendering";
 
 /**
  * The native side: each `print_webview` is a print that ends when the test
  * says so (the panel stays open until then); `print_in_progress` answers
- * whether a panel is open.
+ * whether the print with the ticket asked about still runs.
  */
-function native(panelOpen: () => boolean = () => true): { prints: NativePrint[] } {
+function native(running: (ticket: string) => boolean = () => true): { prints: NativePrint[]; asked: string[] } {
   const prints: NativePrint[] = [];
-  vi.mocked(invoke).mockImplementation((cmd: string) => {
-    if (cmd === "print_in_progress") return Promise.resolve(panelOpen());
+  const asked: string[] = [];
+  vi.mocked(invoke).mockImplementation((cmd: string, args?: unknown) => {
+    const ticket = String((args as { ticket?: unknown } | undefined)?.ticket);
+    if (cmd === "print_in_progress") {
+      asked.push(ticket);
+      return Promise.resolve(running(ticket));
+    }
     return new Promise((resolve, reject) => {
-      prints.push({ end: (completed = true) => resolve({ completed }), fail: reject });
+      prints.push({ ticket, end: (completed = true) => resolve({ completed }), fail: reject });
     });
   });
-  return { prints };
+  return { prints, asked };
 }
 
 const hosts = () => document.querySelectorAll(".pv-print-host");
@@ -70,7 +85,7 @@ describe("printView", () => {
     const { prints } = native();
     const done = view.printElement(note("note body"));
 
-    expect(invoke).toHaveBeenCalledWith("print_webview");
+    expect(invoke).toHaveBeenCalledWith("print_webview", { ticket: expect.any(String) });
     expect(window.print).not.toHaveBeenCalled();
     // AppKit draws the job's pages when the person saves — ten minutes later
     // the note is still what prints.
@@ -102,6 +117,67 @@ describe("printView", () => {
     expect(root.querySelector(".pv-print-host")).toBeNull();
     expect(reader.parentElement).toBe(root);
   });
+
+  it("macOS: while the first job renders after its panel closed, a second print starts nothing and leaves the first host (H1)", async () => {
+    setUserAgent(MAC_UA);
+    const state = new Map<string, NativeState>();
+    const { prints, asked } = native((ticket) => runs(state.get(ticket) ?? "panel"));
+    const first = view.printElement(note("first"));
+    await vi.advanceTimersByTimeAsync(0);
+    const ticket = prints[0]!.ticket;
+    expect(ticket).toMatch(/^[0-9a-f-]{36}$/);
+
+    state.set(ticket, "rendering");
+    let secondDone = false;
+    const second = view.printElement(note("second"));
+    void second.then(() => { secondDone = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    // Asked about the first print's own ticket; nothing started, no host touched.
+    expect(asked).toEqual([ticket]);
+    expect(prints).toHaveLength(1);
+    expect(hosts()).toHaveLength(1);
+    expect(host()?.textContent).toBe("first");
+    expect(secondDone).toBe(false);
+
+    // The second caller hears what the first print ends with.
+    prints[0]!.end();
+    await first;
+    await second;
+    expect(secondDone).toBe(true);
+    expect(hosts()).toHaveLength(0);
+  });
+
+  it.each([["released without an answer", "released"], ["answered, the answer lost", "answered"]] as const)(
+    "macOS: a print whose operation was %s is let go: the next print starts with its own ticket",
+    async (_name, over) => {
+      setUserAgent(MAC_UA);
+      const state = new Map<string, NativeState>();
+      const { prints, asked } = native((ticket) => runs(state.get(ticket) ?? "panel"));
+      const first = view.printElement(note("first"));
+      let firstFailed = false;
+      void first.catch(() => { firstFailed = true; });
+      await vi.advanceTimersByTimeAsync(0);
+      const ticket = prints[0]!.ticket;
+
+      state.set(ticket, over);
+      const second = view.printElement(note("second"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked).toEqual([ticket]);
+      expect(prints).toHaveLength(2);
+      expect(prints[1]!.ticket).not.toBe(ticket);
+      expect(hosts()).toHaveLength(1);
+      expect(host()?.textContent).toBe("second");
+
+      // A late end of the first changes nothing for the second.
+      prints[0]!.fail(new Error("the print operation ended without an answer"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(firstFailed).toBe(false);
+      expect(host()?.textContent).toBe("second");
+      prints[1]!.end();
+      await second;
+      expect(hosts()).toHaveLength(0);
+    },
+  );
 
   it("macOS: a second print while the panel is open is that same print: one host, one operation", async () => {
     setUserAgent(MAC_UA);
@@ -135,7 +211,7 @@ describe("printView", () => {
     const prints: NativePrint[] = [];
     vi.mocked(invoke).mockImplementation((cmd: string) => {
       if (cmd === "print_in_progress") return Promise.reject(new Error("no window"));
-      return new Promise((resolve, reject) => { prints.push({ end: () => resolve({ completed: true }), fail: reject }); });
+      return new Promise((resolve, reject) => { prints.push({ ticket: "", end: () => resolve({ completed: true }), fail: reject }); });
     });
     const first = view.printElement(note("first"));
     void view.printElement(note("second"));
@@ -146,7 +222,7 @@ describe("printView", () => {
     await first;
   });
 
-  it("macOS: a print that never answered is let go when no panel is open — the next print works, and the late answer changes nothing", async () => {
+  it("macOS: a print the native side proves over is let go — the next print works, and the late answer changes nothing", async () => {
     setUserAgent(MAC_UA);
     let panelOpen = true;
     const { prints } = native(() => panelOpen);
@@ -154,7 +230,7 @@ describe("printView", () => {
     let firstFailed = false;
     void first.catch(() => { firstFailed = true; });
 
-    // The panel is gone, but AppKit never called back.
+    // Over natively (its answer lost on the way to the page).
     panelOpen = false;
     const second = view.printElement(note("second"));
     await vi.advanceTimersByTimeAsync(0);

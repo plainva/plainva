@@ -29,6 +29,13 @@ import * as mac from "./macos";
  *      Ending the sheet from outside does not run the job (no PDF, the
  *      operation answers "not completed"), so whether the note prints whole
  *      after time in the real panel stays unproven here (P2 stands in)
+ *  P5  macOS: a second print while the first job renders, after the panel
+ *      (here: no print panel, the progress panel on as in a real print): the
+ *      native side says the print is in progress, the second print is the
+ *      same print — one operation, one host —, and the PDF is the whole note.
+ *      A note of HUGE_SECTIONS sections keeps the job rendering long enough
+ *      to be asked; no clock decides it, and a job that ended before the
+ *      question makes P5 red
  *
  * The proof is the PDF file, read by this process through PDFKit (JavaScript
  * for Automation). macOS only: Windows (WebView2) has no way to print a
@@ -46,10 +53,12 @@ const DECOY = "print-decoy-sidebar";
 /** A "toast" beside the app, directly under <body>, as a portal puts it. */
 const PORTAL_DECOY = "print-decoy-portal-3b8e";
 const SECTIONS = 120;
+/** P5's note: long enough that its job renders for a while after it starts. */
+const HUGE_SECTIONS = 1000;
 
-function longNote(): string {
+function longNote(sections = SECTIONS): string {
   const lines = [`# Print smoke`, "", START, ""];
-  for (let i = 1; i <= SECTIONS; i += 1) {
+  for (let i = 1; i <= sections; i += 1) {
     lines.push(`## Section ${i}`, "", `Paragraph ${i} of a long note. It is long enough to need many pages when it is printed, and every section says so again.`, "");
   }
   lines.push(END, "");
@@ -135,6 +144,7 @@ describe("print / save as PDF", () => {
     if (!vault) throw new Error("PLAINVA_SMOKE_VAULT is not set (wdio.conf onPrepare)");
     out = mkdtempSync(join(tmpdir(), "plainva-print-"));
     writeFileSync(join(vault, "print-long.md"), longNote(), "utf8");
+    writeFileSync(join(vault, "print-huge.md"), longNote(HUGE_SECTIONS), "utf8");
     writeFileSync(join(vault, `${DECOY}.md`), "A note only the file tree names.\n", "utf8");
   });
 
@@ -203,6 +213,8 @@ describe("print / save as PDF", () => {
   type PrintOptions = {
     /** Show the print panel; the native side confirms it after the dwell. */
     panel?: boolean;
+    /** Show the progress panel while the job renders, as a real print does. */
+    progress?: boolean;
     /** Runs once the print has been asked for, before the PDF is awaited. */
     during?: () => Promise<Record<string, unknown>>;
   };
@@ -210,15 +222,16 @@ describe("print / save as PDF", () => {
   async function printTo(name: string, dwellMs: number, options: PrintOptions = {}): Promise<Pdf> {
     const file = join(out, `${name}.pdf`);
     await browser.execute(
-      async (path: string, dwell: number, panel: boolean) => {
+      async (path: string, dwell: number, panel: boolean, progress: boolean) => {
         const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
-        await internals.invoke("smoke_print_to_file", { path, dwellMs: dwell, panel });
+        await internals.invoke("smoke_print_to_file", { path, dwellMs: dwell, panel, progress });
         // The command palette's way to "Print / Save as PDF…" (the editor menu takes the same handler).
         window.dispatchEvent(new CustomEvent("plainva-print-active"));
       },
       file,
       dwellMs,
       options.panel ?? false,
+      options.progress ?? false,
     );
     const started = Date.now();
     const meanwhile = options.during ? await options.during() : undefined;
@@ -343,5 +356,69 @@ describe("print / save as PDF", () => {
     expect(p4?.meanwhile).toEqual({ open: true, operations: 1, hosts: 1 });
     expect(log.filter((l) => l.startsWith("mac: answered"))).toHaveLength(1);
     await browser.waitUntil(async () => (await hostText()).hosts === 0, { timeout: 20_000, interval: 250 });
+  });
+
+  it("P5 is one print when a second print comes while the job renders (macOS)", async function () {
+    this.timeout(300_000);
+    await $('[data-tree-path="print-huge.md"]').click();
+    await browser.waitUntil(
+      async () => browser.execute((last: string) => document.body.innerText.includes(last), `Paragraph ${HUGE_SECTIONS} of a long note`),
+      { timeout: 60_000, interval: 500, timeoutMsg: "the huge note did not open whole" },
+    );
+    const before = (await nativeLog()).length;
+    const pdf = await printTo("P5", 0, {
+      progress: true,
+      during: async () => {
+        // From the moment the print is asked for: ask the native side over
+        // and over; the first time it says "in progress", print again. The
+        // job renders without a panel, so no sheet is attached meanwhile.
+        const asked = await browser.execute(async () => {
+          const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+          const answers: string[] = [];
+          const t0 = performance.now();
+          while (performance.now() - t0 < 30_000) {
+            const open = await internals.invoke("print_in_progress").then(
+              (v) => v === true,
+              () => false,
+            );
+            answers.push(String(open));
+            if (open) {
+              window.dispatchEvent(new CustomEvent("plainva-print-active"));
+              return { answers, secondAfterMs: Math.round(performance.now() - t0) };
+            }
+            const log = (await internals.invoke("smoke_print_log")) as string[];
+            if (log.some((l) => l.startsWith("mac: answered"))) return { answers, secondAfterMs: -1 };
+            await new Promise((r) => setTimeout(r, 20));
+          }
+          return { answers, secondAfterMs: -1 };
+        });
+        await browser.pause(2000);
+        const log = (await nativeLog()).slice(before);
+        return {
+          ...asked,
+          answers: asked.answers.length,
+          sawRunning: asked.secondAfterMs >= 0,
+          operations: log.filter((l) => l.startsWith("mac: operation to")).length,
+          // Whether the progress panel hangs at the window as a sheet while the job renders.
+          sheets: log.filter((l) => l.startsWith("mac: sheet at window")),
+          // "In progress" before the first job's answer: the spec's question, then the second print's own.
+          runningAnswersBeforeAnswer: (() => {
+            const answered = log.findIndex((l) => l.startsWith("mac: answered"));
+            return (answered < 0 ? log : log.slice(0, answered)).filter((l) => l === "mac: in progress Ok(true)").length;
+          })(),
+        };
+      },
+    });
+    const log = (await nativeLog()).slice(before);
+    const p5 = report.P5 as { meanwhile?: { sawRunning: boolean; operations: number; runningAnswersBeforeAnswer: number } } | undefined;
+    report.P5 = { ...(p5 as Record<string, unknown> | undefined), log };
+    console.log(`[print] P5: ${JSON.stringify(report.P5)}`);
+    // A job that ended before the first question proves nothing: red, not green.
+    expect(p5?.meanwhile?.sawRunning).toBe(true);
+    expect(p5?.meanwhile?.runningAnswersBeforeAnswer).toBeGreaterThanOrEqual(2);
+    expect(log.filter((l) => l.startsWith("mac: operation to"))).toHaveLength(1);
+    expect(log.filter((l) => l.startsWith("mac: answered"))).toHaveLength(1);
+    expectTheNote("P5", pdf);
+    expect((await trace()).hosts).toBe(0);
   });
 });

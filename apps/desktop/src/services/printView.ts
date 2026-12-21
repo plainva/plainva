@@ -15,10 +15,16 @@ import { invoke } from "@tauri-apps/api/core";
  * The host lives exactly as long as the print (issue #209): it goes when the
  * print has really ended, never after a fixed time. Until then a second
  * "print" is the same print, not a second host — on macOS as long as the
- * native side says the print panel of this window is still open. When it is
- * not, the earlier print never answered (AppKit never called back): that
- * print is let go — its host goes, and its late answer, if one still comes,
- * changes nothing —, and the new print starts.
+ * native side does not prove the earlier print over: each print carries a
+ * ticket, and the native side answers "over" only for an operation that
+ * answered there (the answer never reached the page) or that AppKit released
+ * without an answer. Its panel open, its job rendering after the panel has
+ * closed, a ticket not started yet, a question that fails: running. A job
+ * renders from the page as it is then, so a second host or a host taken away
+ * mid-job would print something else; while the earlier print runs, a second
+ * print touches no host and starts nothing, and its caller hears what the
+ * earlier print ends with. Only a print proven over is let go: its host goes,
+ * a late answer changes nothing, and the new print starts.
  *
  * - macOS: WKWebView ignores `window.print()` (issue #6), so the native
  *   `print_webview` command runs the web view's print operation. AppKit draws
@@ -28,7 +34,8 @@ import { invoke } from "@tauri-apps/api/core";
  *   the panel opened, and the host went after 60 s: whoever stayed longer in
  *   the panel printed the app. When the command fails there is no fallback:
  *   WKWebView ignores `window.print()`, so the print fails with
- *   `PrintFailed`, and the caller tells the person.
+ *   `PrintFailed`, and reaches the caller's `onFailed` (`printFromMenu`); the
+ *   editor logs it, a visible hint is not built yet.
  * - Linux (WebKitGTK): a page's own `window.print()` is a synchronous print
  *   — the web process waits for the dialog and draws the job's pages before
  *   the call returns. Read from WebKitGTK, not proven by a test here: on the
@@ -55,6 +62,8 @@ export class PrintFailed extends Error {
 }
 
 type Run = {
+  /** This print's id, for the native side (macOS). */
+  ticket: string;
   promise: Promise<void>;
   host: HTMLElement | null;
   /** Let go: a later print found the earlier one ended without an answer. */
@@ -73,7 +82,7 @@ export function printElement(source: HTMLElement): Promise<void> {
     const earlier = current;
     asking = (async (): Promise<Run> => {
       // Without an answer from the native side the earlier print counts as running.
-      const open = await invoke<boolean>("print_in_progress").catch(() => true);
+      const open = await invoke<boolean>("print_in_progress", { ticket: earlier.ticket }).catch(() => true);
       if (current !== earlier) return current ?? start(source);
       if (open) return earlier;
       letGo(earlier);
@@ -102,7 +111,7 @@ function letGo(run: Run): void {
 }
 
 function start(source: HTMLElement): Run {
-  const run: Run = { promise: Promise.resolve(), host: null, abandoned: false };
+  const run: Run = { ticket: crypto.randomUUID(), promise: Promise.resolve(), host: null, abandoned: false };
   current = run;
   run.promise = printOnce(source, run).finally(() => {
     if (current === run) current = null;
@@ -120,7 +129,7 @@ async function printOnce(source: HTMLElement, run: Run): Promise<void> {
   try {
     if (isMacPlatform()) {
       try {
-        await invoke("print_webview");
+        await invoke("print_webview", { ticket: run.ticket });
       } catch (err) {
         // A print let go has ended for the page already; its late failure is no news.
         if (!run.abandoned) throw new PrintFailed(err);
