@@ -688,39 +688,62 @@ struct EnvelopeHeaders {
     references: Option<String>,
 }
 
-/// The fields a message shows of its head, read by mail-parser out of the lines the rule of both shells reads
-/// (`chosen_head`), never out of a line the rule does not know: mail-parser read alone takes `\rFrom:` for a field
-/// and the last of two, and showed a sender the phone does not (mail-kopf-feldname). Where `From` or `To` is
-/// uncertain (`header_lines.rs`), it shows none; the web view says so from the head lines as well.
-struct ShownHead {
+/// The fields a message shows or keeps of its head, read by mail-parser out of the lines the rule of both shells
+/// reads (`chosen_head`), never out of a line the rule does not know: mail-parser read alone takes `\rFrom:` for a
+/// field and the last of two, and showed a sender the phone does not (mail-kopf-feldname). Where `From` or `To` is
+/// uncertain (`header_lines.rs`), it shows none; the web view says so from the head lines as well. The thread ids,
+/// the date and the unsubscribe ways come from the same lines (mail-kopf-feldname, second commit): of a field
+/// written twice the first, as the phone reads it (`parseHeaders` in `net/mime.ts`); mail-parser alone took the
+/// last for the date and the Message-ID and the first for the rest.
+#[derive(Default)]
+struct HeadFields {
     subject: String,
     from: String,
     to: String,
+    date_ts: i64,
+    message_id: Option<String>,
+    first_message_id: Option<String>,
+    in_reply_to: Option<String>,
+    references: Option<String>,
+    list_unsubscribe: Option<String>,
+    list_unsubscribe_post: Option<String>,
 }
 
-fn shown_head(header_bytes: &[u8]) -> ShownHead {
+/// The fields `head_fields` reads, lower case.
+const HEAD_FIELDS: [&str; 9] =
+    ["subject", "from", "to", "date", "message-id", "in-reply-to", "references", "list-unsubscribe", "list-unsubscribe-post"];
+
+fn head_fields(header_bytes: &[u8]) -> HeadFields {
     let reading = crate::header_lines::read_header_block(header_bytes);
-    let chosen = crate::header_lines::chosen_head(&reading, &["subject", "from", "to"]);
+    let chosen = crate::header_lines::chosen_head(&reading, &HEAD_FIELDS);
     let Some(head) = mail_parser::MessageParser::default().parse(&chosen) else {
-        return ShownHead { subject: String::new(), from: String::new(), to: String::new() };
+        return HeadFields::default();
     };
     let shown = |name: &str, field: mail_parser::HeaderName<'_>| {
         if reading.uncertain.contains(name) { String::new() } else { shown_addresses(&head, field) }
     };
-    ShownHead { subject: header_text(&head, mail_parser::HeaderName::Subject), from: shown("from", mail_parser::HeaderName::From), to: shown("to", mail_parser::HeaderName::To) }
+    HeadFields {
+        subject: header_text(&head, mail_parser::HeaderName::Subject),
+        from: shown("from", mail_parser::HeaderName::From),
+        to: shown("to", mail_parser::HeaderName::To),
+        date_ts: head.date().map(|d| d.to_timestamp() * 1000).unwrap_or(0),
+        message_id: head.message_id().map(str::to_string),
+        first_message_id: first_message_id(&head, mail_parser::HeaderName::MessageId),
+        in_reply_to: first_message_id(&head, mail_parser::HeaderName::InReplyTo),
+        references: message_id_list(&head, mail_parser::HeaderName::References),
+        list_unsubscribe: raw_header(&head, "List-Unsubscribe"),
+        list_unsubscribe_post: raw_header(&head, "List-Unsubscribe-Post"),
+    }
 }
 
 fn envelope_headers(header_bytes: &[u8]) -> EnvelopeHeaders {
-    let Some(m) = mail_parser::MessageParser::default().parse(header_bytes) else {
-        return EnvelopeHeaders::default();
-    };
-    let head = shown_head(header_bytes);
+    let head = head_fields(header_bytes);
     EnvelopeHeaders {
         subject: head.subject,
         from: head.from,
-        message_id: first_message_id(&m, mail_parser::HeaderName::MessageId),
-        in_reply_to: first_message_id(&m, mail_parser::HeaderName::InReplyTo),
-        references: message_id_list(&m, mail_parser::HeaderName::References),
+        message_id: head.first_message_id,
+        in_reply_to: head.in_reply_to,
+        references: head.references,
     }
 }
 
@@ -1149,20 +1172,20 @@ fn message_from_raw(raw: &[u8], uid: u32, uid_validity: Option<u32>) -> Result<M
             size: attachment_bytes(&part).len(),
         })
         .collect();
-    let head = shown_head(raw);
+    let head = head_fields(raw);
     Ok(MailMessage {
         uid,
         subject: head.subject,
         from: head.from,
         to: head.to,
-        date_ts: parsed.date().map(|d| d.to_timestamp() * 1000).unwrap_or(0),
+        date_ts: head.date_ts,
         text: plain_text_body(&parsed),
         html: html_body(&parsed),
         attachments,
         uid_validity,
-        provider_message_id: parsed.message_id().map(str::to_string),
-        list_unsubscribe: raw_header(&parsed, "List-Unsubscribe"),
-        list_unsubscribe_post: raw_header(&parsed, "List-Unsubscribe-Post"),
+        provider_message_id: head.message_id,
+        list_unsubscribe: head.list_unsubscribe,
+        list_unsubscribe_post: head.list_unsubscribe_post,
         head_lines: base64::engine::general_purpose::STANDARD.encode(shown_head_lines(raw)),
     })
 }
@@ -2665,6 +2688,140 @@ mod tests {
         // Inside a multipart a part with an empty Content-Type is plain text.
         let empty = b"Subject: Reise\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: \r\n\r\nHallo Marco,\r\n--b--\r\n";
         assert_eq!(message_from_raw(empty, 1, None).expect("parses").text.as_deref(), Some("Hallo Marco,"));
+    }
+
+    /// The old reading of the date, the thread ids and the unsubscribe ways (mail-parser over the whole head),
+    /// before mail-kopf-feldname read them out of the rule's lines (`head_fields`).
+    fn old_head_fields(raw: &[u8]) -> [String; 7] {
+        let Some(m) = mail_parser::MessageParser::default().parse(raw) else { return Default::default() };
+        [
+            m.date().map(|d| d.to_timestamp() * 1000).unwrap_or(0).to_string(),
+            format!("{:?}", m.message_id()),
+            format!("{:?}", first_message_id(&m, mail_parser::HeaderName::MessageId)),
+            format!("{:?}", first_message_id(&m, mail_parser::HeaderName::InReplyTo)),
+            format!("{:?}", message_id_list(&m, mail_parser::HeaderName::References)),
+            format!("{:?}", raw_header(&m, "List-Unsubscribe")),
+            format!("{:?}", raw_header(&m, "List-Unsubscribe-Post")),
+        ]
+    }
+
+    fn new_head_fields(raw: &[u8]) -> [String; 7] {
+        let h = head_fields(raw);
+        [
+            h.date_ts.to_string(),
+            format!("{:?}", h.message_id),
+            format!("{:?}", h.first_message_id),
+            format!("{:?}", h.in_reply_to),
+            format!("{:?}", h.references),
+            format!("{:?}", h.list_unsubscribe),
+            format!("{:?}", h.list_unsubscribe_post),
+        ]
+    }
+
+    /// mail-kopf-feldname, second commit: on ordinary heads the desktop reads the date, the thread ids and the
+    /// unsubscribe ways out of the rule's lines exactly as it read them out of the whole head: every date form
+    /// (RFC 5322, obsolete forms with zone names, two-digit years, comments, no weekday, no seconds), folded
+    /// References with many ids, ids without angle brackets, List-Unsubscribe with several ways and folds. The
+    /// only deviations are the fields written twice, where the old reading took the last line for the date, the
+    /// Message-ID, In-Reply-To and References (the unsubscribe ways took the first): they are pinned here, each
+    /// one, and now read the first line, as the phone does.
+    #[test]
+    fn reads_date_ids_and_unsubscribe_as_before_on_ordinary_heads() {
+        let dates = [
+            "Mon, 21 Dec 2026 10:15:30 +0100",
+            "21 Dec 2026 10:15:30 +0100",
+            "Mon, 21 Dec 2026 10:15 +0100",
+            "Mon, 21 Dec 26 10:15:30 +0100",
+            "Mon, 21 Dec 96 10:15:30 +0100",
+            "Mon, 21 Dec 2026 10:15:30 GMT",
+            "Mon, 21 Dec 2026 10:15:30 UT",
+            "Mon, 21 Dec 2026 10:15:30 EST",
+            "Mon, 21 Dec 2026 10:15:30 PDT",
+            "Mon, 21 Dec 2026 10:15:30 Z",
+            "Mon, 21 Dec 2026 10:15:30 -0000",
+            "Mon, 21 Dec 2026 10:15:30 +0100 (CET)",
+            "Mon, 21 Dec 2026 10:15:30 +0100 (Mitteleurop\u{e4}ische Zeit)",
+            "Mon (Montag), 21 Dec 2026 10:15:30 +0100",
+            "Mon,  1 Dec 2026  9:05:03 +0100",
+            "Mon, 21 Dec 2026\r\n 10:15:30 +0100",
+            "Mon, 21 Dec 2026 10:15:30.123 +0100",
+            "2026-12-21T10:15:30+01:00",
+            "Montag, 21. Dezember 2026",
+            "",
+        ];
+        let ids = [
+            "<a@x.org>",
+            "a@x.org",
+            "<a@x.org> (comment)",
+            "  <a.b+c@x-y.example>  ",
+            "<\"quoted id\"@x.org>",
+            "<a@[127.0.0.1]>",
+            "<a@x.org> <b@y.org>",
+            "",
+        ];
+        let references = [
+            "<a@x.org> <b@y.org> <c@z.org>",
+            "<a@x.org>\r\n\t<b@y.org>\r\n <c@z.org>",
+            "<a@x.org><b@y.org>",
+            "a@x.org b@y.org",
+            "<a@x.org>, <b@y.org>",
+            "<a@x.org> (old) <b@y.org>",
+        ];
+        let many: String = (0..60).map(|i| format!("<id{i}@many.example>")).collect::<Vec<_>>().join("\r\n ");
+        let unsubscribe = [
+            "<mailto:bye@list.example?subject=unsubscribe>, <https://list.example/u/1>",
+            "<https://list.example/u/1>,\r\n\t<mailto:bye@list.example>",
+            "  <https://list.example/u/1>  ",
+            "<https://list.example/u/1> (click)",
+            "<mailto:a@x.org>, <mailto:b@y.org>, <https://c.example/u?x=1&y=2>",
+            "https://list.example/u/1",
+            "",
+        ];
+        let mut heads: Vec<String> = Vec::new();
+        for date in dates {
+            heads.push(format!("From: a@x.org\r\nSubject: s\r\nDate: {date}\r\nMessage-ID: <m@x.org>\r\n"));
+        }
+        for id in ids {
+            heads.push(format!("From: a@x.org\r\nMessage-ID: {id}\r\nIn-Reply-To: {id}\r\nReferences: {id}\r\n"));
+        }
+        for r in references.iter().map(|r| r.to_string()).chain([many]) {
+            heads.push(format!("From: a@x.org\r\nIn-Reply-To: <b@y.org>\r\nReferences: {r}\r\nSubject: Re: s\r\n"));
+        }
+        for u in unsubscribe {
+            heads.push(format!("From: news@x.org\r\nList-Unsubscribe: {u}\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\nDate: Mon, 21 Dec 2026 10:15:30 +0100\r\n"));
+        }
+        // Every field in one head, in another case, with LF line ends, and with a body behind it.
+        heads.push("from: a@x.org\r\ndate: Mon, 21 Dec 2026 10:15:30 +0100\r\nmessage-id: <m@x.org>\r\nreferences: <a@x.org>\r\nlist-unsubscribe: <https://u.example>\r\n".to_string());
+        heads.push("From: a@x.org\nDate: Mon, 21 Dec 2026 10:15:30 +0100\nMessage-ID: <m@x.org>\nReferences: <a@x.org>\n <b@y.org>\n".to_string());
+        let mut checked = 0;
+        for head in &heads {
+            for end in ["\r\n", "\r\nText\r\n"] {
+                let raw = format!("{head}{end}");
+                assert_eq!(new_head_fields(raw.as_bytes()), old_head_fields(raw.as_bytes()), "{raw:?}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 88, "every head with both ends");
+        // The deviations: every field written twice. Each is pinned, the old reading and the new.
+        let twice = concat!(
+            "From: a@x.org\r\n",
+            "Date: Mon, 21 Dec 2026 10:15:30 +0100\r\nDate: Tue, 22 Dec 2026 10:15:30 +0100\r\n",
+            "Message-ID: <first@x.org>\r\nMessage-ID: <last@x.org>\r\n",
+            "In-Reply-To: <r1@x.org>\r\nIn-Reply-To: <r2@x.org>\r\n",
+            "References: <f1@x.org>\r\nReferences: <f2@x.org>\r\n",
+            "List-Unsubscribe: <https://one.example>\r\nList-Unsubscribe: <https://two.example>\r\n",
+            "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\nList-Unsubscribe-Post: x=y\r\n",
+            "\r\n"
+        );
+        let shown = |a: [String; 7]| a.join(" | ");
+        assert_eq!(shown(old_head_fields(twice.as_bytes())), concat!(
+            "1797930930000 | Some(\"last@x.org\") | Some(\"last@x.org\") | Some(\"r2@x.org\") | Some(\"f2@x.org\")",
+            " | Some(\"<https://one.example>\") | Some(\"List-Unsubscribe=One-Click\")"
+        ));
+        assert_eq!(shown(new_head_fields(twice.as_bytes())), concat!(
+            "1797844530000 | Some(\"first@x.org\") | Some(\"first@x.org\") | Some(\"r1@x.org\") | Some(\"f1@x.org\")",
+            " | Some(\"<https://one.example>\") | Some(\"List-Unsubscribe=One-Click\")"
+        ));
     }
 
     /// P9.1: the thread headers of an envelope, read out of the header block the
