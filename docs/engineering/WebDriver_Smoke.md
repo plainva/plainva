@@ -337,7 +337,9 @@ operation and its end.
   view and printed, prints whole (its last paragraph is in the PDF) and once,
   after its read view is drawn; `print.json` also records how long that view
   took (`readerDrawnMs`), the number behind the print's deadline
-  (`READER_WAIT_MS` in `apps/desktop/src/services/printWhenReady.ts`). Until
+  (`READER_WAIT_MS` in `apps/desktop/src/services/printWhenReady.ts`, 20 s;
+  measured on 2026-12-21, run `50874748904`: 648 ms, print started after
+  591 ms, PDF of 144 pages after 1.6 s). Until
   0.9.4 the print looked for the read view after two frames, and such a note
   silently printed nothing (runs `50810150394`, `50810170160`, `50825329753`).
 

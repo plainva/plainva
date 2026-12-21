@@ -126,6 +126,17 @@ describe("print when the read view is drawn", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("a print asked in a pane that is not the active one (its own menu, by keyboard) prints", async () => {
+    const p = pane({ active: false });
+    createReaderPrint().request(p.request);
+    p.state.mode = "read";
+    await vi.advanceTimersByTimeAsync(500);
+    p.draw();
+    await vi.advanceTimersByTimeAsync(60);
+    expect(p.printed).toEqual(["note body"]);
+    expect(p.failures()).toBe(0);
+  });
+
   it("prints nothing and says nothing when the editor goes away while it waits", async () => {
     const p = pane();
     const readerPrint = createReaderPrint();

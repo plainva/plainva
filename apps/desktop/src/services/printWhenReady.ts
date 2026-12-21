@@ -10,9 +10,10 @@
  * draws the whole note in one commit, so a reader that is there and pending
  * nowhere is the whole note.
  *
- * - It prints only the note it was asked for: when the note, the pane or the
- *   view changes meanwhile, or the editor goes away, it prints nothing and
- *   says nothing.
+ * - It prints only the note it was asked for: when the note or the view
+ *   changes meanwhile, the pane stops being the active one, or the editor
+ *   goes away, it prints nothing and says nothing. A pane that was not the
+ *   active one when asked (its own menu, reached by keyboard) still prints.
  * - A second request while one waits is that request: one print.
  * - When the read view is not drawn within `READER_WAIT_MS`, the person is
  *   told (`failed`), and that request never prints afterwards.
@@ -23,9 +24,10 @@
 
 /**
  * How long a read view may take to be drawn. Measured on the macOS smoke
- * runner: a note of 136 855 characters (1000 sections) — see
- * docs/engineering/WebDriver_Smoke.md, P6. Equal to the deadline for a part
- * of the app to load (`loadPart`, 20 s).
+ * runner on 2026-12-21 (run 50874748904, P6): the read view of a note of
+ * 136 855 characters (1000 sections) was drawn after 648 ms — see
+ * docs/engineering/WebDriver_Smoke.md. The deadline is the one for a part of
+ * the app to load (`loadPart`, 20 s), far above that.
  */
 export const READER_WAIT_MS = 20_000;
 const LOOK_EVERY_MS = 50;
@@ -70,7 +72,10 @@ export function createReaderPrint(waitMs: number = READER_WAIT_MS): { request: (
       const now = req.state();
       if (now.mode === "read") sawRead = true;
       // Another note, another pane, another view, or the editor gone: nothing.
-      if (now.path !== asked.path || !now.active || (sawRead && now.mode !== "read")) {
+      // Only a CHANGE of pane counts: a pane's own menu prints it while
+      // another pane is the active one (a pane turns active on a mouse down,
+      // not on the keyboard), as before 0.9.4.
+      if (now.path !== asked.path || (asked.active && !now.active) || (sawRead && now.mode !== "read")) {
         cancel();
         return;
       }
