@@ -25,6 +25,7 @@ import {
   type SnoozeEntry,
   type SnoozePreset, mailErrorText } from "@plainva/ui/mail";
 import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
+import { actionRef, mailRef, type MailRef } from "@plainva/ui/mail";
 import { flatMailRows, mailListKeyAction, stepMailRow, stepMailRowInto, threadNavId, threadedMailRows, type MailNavStep } from "@plainva/ui/mail";
 import { getSettingsStore } from "../../services/settingsStore";
 import { templateVaultOf } from "../../services/dailyNotes";
@@ -349,6 +350,20 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
    * screen while that happens.
    */
   const [unifiedEnvelopes, setUnifiedEnvelopes] = useState<MailEnvelope[]>([]);
+  /**
+   * The row the screen holds at an address, in any list it shows (plan
+   * `mail-einzelaktion-epoche`): an action on one message acts at the epoch
+   * that row was read under (`actionRef`).
+   */
+  const heldRow = useStableHandler((address: string): MailEnvelope | undefined =>
+    [...unifiedEnvelopes, ...envelopes, ...sentEnvelopes, ...(searchResults ?? []), ...(flaggedResults ?? [])].find((e) => e.id === address));
+  const rowRef = useStableHandler((acct: MailAccountConfig, box: string, uid: string): Promise<MailRef> =>
+    actionRef(vaultPath ?? "", acct, box, uid, heldRow(unifiedId({ accountId: acct.id, mailbox: box, uid }))));
+  /** The open message acts at the epoch it was read under, or its row's. */
+  const shownRef = useStableHandler((acct: MailAccountConfig, box: string, shown: MailMessage): Promise<MailRef> => {
+    const read = mailRef(acct, shown.id, shown.uidValidity);
+    return read ? Promise.resolve(read) : rowRef(acct, box, shown.id);
+  });
   const [unifiedBusy, setUnifiedBusy] = useState(false);
   /** Accounts whose inbox could not be read, with the reason. One failing
    *  account must not empty the list of the others. */
@@ -748,19 +763,22 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
 
       const trash = pickTrashFolder(boxes);
       const junkBox = pickJunkFolder(boxes);
+      // Each rule acts at the epoch its row was just read under.
+      const rowOf = new Map(fresh.map((m) => [m.id, m]));
+      const refOf = (id: string) => actionRef(vaultPath, account, box, uidOf(id), rowOf.get(id));
       const result = await runRules(rules, fresh.map((m) => ({ id: m.id, from: m.from, subject: m.subject })), {
-        moveTo: (id, target) => moveMessage(vaultPath, account, box, uidOf(id), target),
-        markRead: (id) => setMessageSeen(vaultPath, account, box, uidOf(id), true),
-        flag: (id) => setMessageFlagged(vaultPath, account, box, uidOf(id), true),
+        moveTo: async (id, target) => moveMessage(vaultPath, account, box, await refOf(id), target),
+        markRead: async (id) => setMessageSeen(vaultPath, account, box, await refOf(id), true),
+        flag: async (id) => setMessageFlagged(vaultPath, account, box, await refOf(id), true),
         // Without a junk or trash folder there is nowhere to put it — refusing
         // beats moving mail into a folder name Plainva invented.
-        junk: (id) => (junkBox ? moveMessage(vaultPath, account, box, uidOf(id), junkBox) : Promise.reject(new Error("no junk folder"))),
-        trash: (id) => (trash ? moveMessage(vaultPath, account, box, uidOf(id), trash) : Promise.reject(new Error("no trash folder"))),
+        junk: async (id) => (junkBox ? moveMessage(vaultPath, account, box, await refOf(id), junkBox) : Promise.reject(new Error("no junk folder"))),
+        trash: async (id) => (trash ? moveMessage(vaultPath, account, box, await refOf(id), trash) : Promise.reject(new Error("no trash folder"))),
         // Filing needs the BODY, which an envelope does not carry — so the
         // message is fetched, and only for the ones a rule actually matched.
         capture: vaultAdapter
           ? async (id) => {
-              const msg = await fetchMessage(vaultPath, account, box, uidOf(id));
+              const msg = await fetchMessage(vaultPath, account, box, await refOf(id));
               await captureMailAsNote({ adapter: vaultAdapter, message: msg, accountId: account.id, mailbox: box, folder: await mailFolder(), generatedBy: await plainvaProducer("mail-capture"), accountAliases: await loadMailAccountAliases(vaultPath).catch(() => ({})) });
             }
           : undefined,
@@ -1041,21 +1059,24 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       setShowRemoteOnce(false);
       // Same as the list: a message read once shows INSTANTLY from the cache
       // while the fetch runs (F4a). Remote images stay blocked either way.
-      const warm = await cachedMessage(dbAdapter, acct.id, box, uid);
+      // The row it is opened from names the epoch the number was read under:
+      // a stored copy of another epoch is another message and is not shown.
+      const row = heldRow(openId);
+      const warm = await cachedMessage(dbAdapter, acct.id, box, uid, row?.uidValidity);
       if (!current()) return;
       if (warm) {
         setMessage(warm);
         setLoadingMessage(false);
       }
       try {
-        const msg = await fetchMessage(vaultPath, acct, box, uid);
+        const msg = await fetchMessage(vaultPath, acct, box, await actionRef(vaultPath, acct, box, uid, row));
         if (!current()) return;
         setMessage(msg);
         void cacheMessage(dbAdapter, acct.id, box, msg);
       } catch (e) {
         if (!current()) return;
         // A message read once stays readable without the network.
-        const cached = await cachedMessage(dbAdapter, acct.id, box, uid);
+        const cached = await cachedMessage(dbAdapter, acct.id, box, uid, row?.uidValidity);
         if (!current()) return;
         if (cached) setMessage(cached);
         else toast.error(mailErrorText(e, t));
@@ -1066,7 +1087,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
     // `accounts`/`accountId` are read above (code review B1): without them
     // here, a unified-inbox row opened after an account switch resolved
     // against the account list of the previous render.
-    [vaultPath, accounts, accountId, mailbox, unified, dbAdapter, t]
+    [vaultPath, accounts, accountId, mailbox, unified, dbAdapter, heldRow, t]
   );
 
   // ONE rule for both shells (M2): "always" does not reach into the junk
@@ -1780,8 +1801,8 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       try {
         for (const { g, report, target } of runs) {
           const result = await applyJunk(g.uids.map((uid) => ({ mailbox: g.mailbox, uid })), target, report, {
-            setJunk: (item, junk) => setMessageJunk(vaultPath, account, item.mailbox, item.uid, junk),
-            move: (item, to) => moveMessage(vaultPath, account, item.mailbox, item.uid, to),
+            setJunk: async (item, junk) => setMessageJunk(vaultPath, account, item.mailbox, await rowRef(account, item.mailbox, item.uid), junk),
+            move: async (item, to) => moveMessage(vaultPath, account, item.mailbox, await rowRef(account, item.mailbox, item.uid), to),
           });
           void forgetCachedMessages(dbAdapter, g.account.id, g.mailbox, g.uids);
           for (const uid of g.uids) removeFromList(unifiedId({ accountId: g.account.id, mailbox: g.mailbox, uid }));
@@ -1989,7 +2010,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
         // links none — the phone's rule, one function for both (open-items
         // plan 3.77). It was asked of a NEW note only here.
         const eml = withEml
-          ? await addEmlToMailNote({ adapter: vaultAdapter, message, note: res, folder, fetchRaw: () => fetchRawMessage(vaultPath, from, origin.mailbox, message.id) })
+          ? await addEmlToMailNote({ adapter: vaultAdapter, message, note: res, folder, fetchRaw: async () => fetchRawMessage(vaultPath, from, origin.mailbox, await shownRef(from, origin.mailbox, message)) })
           : { emlPath: null, added: false };
         if (eml.emlPath) touched.push(eml.emlPath);
         if (res.created || res.filled || eml.added) {
@@ -2024,7 +2045,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       if (!vaultPath || !vaultAdapter || !from || !message || savingFile !== null) return;
       setSavingFile(file.index);
       try {
-        const content = await fetchAttachment(vaultPath, from, origin.mailbox, message.id, file.index);
+        const content = await fetchAttachment(vaultPath, from, origin.mailbox, await shownRef(from, origin.mailbox, message), file.index);
         const path = await saveMailAttachment(vaultAdapter, await mailFolder(), file.name, content, file.mime);
         if (indexer) await applyIndexChanges(indexer, { added: [path] }).catch(() => undefined);
         triggerFileTreeUpdate([path]);

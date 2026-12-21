@@ -91,7 +91,7 @@ beforeEach(() => {
 describe("the app shows and writes a mail's text as the mail has it (review B7-14, rule 4 (a, b))", () => {
   it("every reader of the mail client hands each field on unchanged, what steers direction among it", async () => {
     const page = await listEnvelopes("/v", ACCOUNT, "INBOX", 0, 10);
-    const message = await fetchMessage("/v", ACCOUNT, "INBOX", "7");
+    const message = await fetchMessage("/v", ACCOUNT, "INBOX", { id: "7", uidValidity: 1 });
     const searched = await searchEnvelopes("/v", ACCOUNT, "INBOX", "x");
     const flagged = await listFlaggedEnvelopes("/v", ACCOUNT, "INBOX");
     expect([page.messages[0]!.subject, page.messages[0]!.from, searched[0]!.subject, flagged[0]!.from]).toEqual([rawEnvelope.subject, rawEnvelope.from, rawEnvelope.subject, rawEnvelope.from]);
@@ -121,7 +121,7 @@ const SOURCE = {
     return ["INBOX"];
   },
   async newest() {
-    return { messages: [{ id: "7", subject: rawEnvelope.subject, from: rawEnvelope.from, dateTs: 1, seen: true, flagged: false }], offline: false };
+    return { messages: [{ id: "7", uidValidity: 1, subject: rawEnvelope.subject, from: rawEnvelope.from, dateTs: 1, seen: true, flagged: false }], offline: false };
   },
   async search() {
     return [];
@@ -134,8 +134,8 @@ const SOURCE = {
 const withFiles = (names: string[]) =>
   mailToolOutcome({ ...SOURCE, async message() {
     return { ...rawMessage, id: "7", attachments: names.map((name, index) => ({ index, name, mime: "application/pdf", size: 1 })) };
-  } }, { name: "read_mail" } as never, { message: mailHandle({ id: "m1aaaaaa-0000" }, "INBOX", "7") });
-const read = () => mailToolOutcome(SOURCE, { name: "read_mail" } as never, { message: mailHandle({ id: "m1aaaaaa-0000" }, "INBOX", "7") });
+  } }, { name: "read_mail" } as never, { message: mailHandle({ id: "m1aaaaaa-0000" }, "INBOX", "7", 1) });
+const read = () => mailToolOutcome(SOURCE, { name: "read_mail" } as never, { message: mailHandle({ id: "m1aaaaaa-0000" }, "INBOX", "7", 1) });
 const search = () => mailToolOutcome(SOURCE, { name: "search_mail" } as never, { limit: 50 });
 /** Everything a model gets of a tool's answer. */
 const given = (outcome: Awaited<ReturnType<typeof read>>) => [outcome?.content ?? "", outcome?.quarantine?.text ?? "", outcome?.quarantine?.title ?? "", outcome?.note ?? ""].join("\n");
@@ -154,7 +154,7 @@ describe("the assistant reads a mail's text only as the reader shows it (review 
     const long = Array.from({ length: 60 }, (_, n) => `word${n + 1}`).join(" ");
     const outcome = await mailToolOutcome({ ...SOURCE, async message() {
       return { ...rawMessage, id: "7", subject: long };
-    } }, { name: "read_mail" } as never, { message: mailHandle({ id: "m1aaaaaa-0000" }, "INBOX", "7") });
+    } }, { name: "read_mail" } as never, { message: mailHandle({ id: "m1aaaaaa-0000" }, "INBOX", "7", 1) });
     const line = outcome!.content.split("\n")[0]!;
     expect(line.endsWith(" …")).toBe(true);
     const words = line.slice("Message: ".length, -2).split(" ");
@@ -192,9 +192,9 @@ describe("the assistant reads a mail's text only as the reader shows it (review 
     const blank = { ...SOURCE, async message() {
       return { ...rawMessage, id: "7", from: " " };
     }, async newest() {
-      return { messages: [{ id: "7", subject: "Hi", from: "", dateTs: 1, seen: true, flagged: false }], offline: false };
+      return { messages: [{ id: "7", uidValidity: 1, subject: "Hi", from: "", dateTs: 1, seen: true, flagged: false }], offline: false };
     } };
-    const message = await mailToolOutcome(blank, { name: "read_mail" } as never, { message: mailHandle({ id: "m1aaaaaa-0000" }, "INBOX", "7") });
+    const message = await mailToolOutcome(blank, { name: "read_mail" } as never, { message: mailHandle({ id: "m1aaaaaa-0000" }, "INBOX", "7", 1) });
     expect(message!.content).toContain(`From: ${UNKNOWN_SENDER}\n`);
     expect(message!.quarantine?.text).toContain(`From: ${UNKNOWN_SENDER}\n`);
     const list = await mailToolOutcome(blank, { name: "search_mail" } as never, { limit: 50 });

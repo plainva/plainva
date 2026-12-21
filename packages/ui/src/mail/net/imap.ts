@@ -146,7 +146,12 @@ const EXPUNGE_LINE = /^\*\s+(?:\d+\s+EXPUNGE|VANISHED)\b/i;
 
 export class ImapConnection {
   private tag = 0;
-  private uidValidity?: number;
+  /**
+   * The epoch of the selected mailbox, `0` where the server names none: RFC
+   * 3501 never uses 0, so `0` stands for "the server names none" on both shells
+   * (`epoch_of` in `apps/desktop/src-tauri/src/mail_imap.rs`).
+   */
+  private uidValidity = 0;
   /**
    * Set when an answer since the last EXAMINE told of an expunge: from then on
    * a sequence number read earlier may name another message. A page read by
@@ -299,14 +304,16 @@ export class ImapConnection {
       const v = /UIDVALIDITY\s+(\d+)/i.exec(line);
       if (v) uidValidity = Number(v[1]);
     }
-    this.uidValidity = uidValidity || undefined;
+    this.uidValidity = uidValidity;
     return { exists, uidValidity };
   }
 
-  async select(mailbox: string): Promise<void> {
+  /** SELECT (read-write) → the mailbox's epoch, `0` where the server names none. */
+  async select(mailbox: string): Promise<number> {
     const res = await this.command(`SELECT ${quoteImapString(encodeImapUtf7(mailbox))}`);
     if (!res.ok) throw new Error(res.text || `could not open ${mailbox}`);
-    this.uidValidity = Number(/UIDVALIDITY\s+(\d+)/i.exec(res.lines.join(" "))?.[1]) || undefined;
+    this.uidValidity = Number(/UIDVALIDITY\s+(\d+)/i.exec(res.lines.join(" "))?.[1]) || 0;
+    return this.uidValidity;
   }
 
   async searchUids(criteria: string): Promise<number[]> {
@@ -548,7 +555,7 @@ export class ImapConnection {
     };
     try {
       await this.select(args.mailbox);
-      if (args.uidValidity !== undefined && args.uidValidity !== this.uidValidity) return uids.map(uid => ({ uid, status: "failed", reason: "changed" }));
+      if (args.uidValidity !== this.uidValidity) return uids.map(uid => ({ uid, status: "failed", reason: "changed" }));
       const capability = await this.command("CAPABILITY");
       const caps = capability.lines.join(" ");
       const action = args.action;

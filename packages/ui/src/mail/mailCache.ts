@@ -34,6 +34,7 @@ const SCHEMA = [
      in_reply_to TEXT NOT NULL DEFAULT '',
      refs TEXT NOT NULL DEFAULT '',
      cached_at INTEGER NOT NULL,
+     uid_validity INTEGER,
      PRIMARY KEY (account, mailbox, id)
    )`,
   `CREATE INDEX IF NOT EXISTS idx_mail_env_box ON mail_envelopes (account, mailbox, date_ts DESC)`,
@@ -64,6 +65,11 @@ const ADDED_COLUMNS = [
   `ALTER TABLE mail_envelopes ADD COLUMN message_id TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE mail_envelopes ADD COLUMN in_reply_to TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE mail_envelopes ADD COLUMN refs TEXT NOT NULL DEFAULT ''`,
+  // The epoch an IMAP UID was read under (plan `mail-einzelaktion-epoche`,
+  // 2026-12-21). Nullable and without a default on purpose: `NULL` is a row
+  // cached before the column, whose epoch nobody knows; `0` is "the server
+  // names none". A writer of 0.9.3 leaves it out and gets `NULL`, which is true.
+  `ALTER TABLE mail_envelopes ADD COLUMN uid_validity INTEGER`,
 ];
 
 /** Bodies are the big rows; keep the most recent ones only. */
@@ -112,6 +118,8 @@ export interface MailCacheSnapshot {
     in_reply_to: string;
     refs: string;
     cached_at: number;
+    /** Absent in a snapshot taken before the column (restored as unknown). */
+    uid_validity?: number | null;
   }>;
   bodies: Array<{
     account: string;
@@ -185,14 +193,14 @@ export async function cacheEnvelopes(
   for (const m of rows) {
     await db.execute(
       `INSERT INTO mail_envelopes (account, mailbox, id, subject, sender, date_ts, seen, flagged, preview,
-                                   thread_id, message_id, in_reply_to, refs, cached_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                   thread_id, message_id, in_reply_to, refs, cached_at, uid_validity)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(account, mailbox, id) DO UPDATE SET
          subject = excluded.subject, sender = excluded.sender, date_ts = excluded.date_ts,
          seen = excluded.seen, flagged = excluded.flagged, preview = excluded.preview,
          thread_id = excluded.thread_id, message_id = excluded.message_id,
          in_reply_to = excluded.in_reply_to, refs = excluded.refs,
-         cached_at = excluded.cached_at`,
+         cached_at = excluded.cached_at, uid_validity = excluded.uid_validity`,
       [
         account,
         mailbox,
@@ -209,6 +217,8 @@ export async function cacheEnvelopes(
         // Stored in the header's own form, so one parser reads it back.
         formatMessageIds(m.references),
         now,
+        // A row read now names its epoch; one without (Graph) stays unknown.
+        Number.isInteger(m.uidValidity) ? m.uidValidity! : null,
       ]
     );
   }
@@ -278,8 +288,9 @@ export async function cachedEnvelopes(
     message_id: string | null;
     in_reply_to: string | null;
     refs: string | null;
+    uid_validity: number | null;
   }>(
-    `SELECT id, subject, sender, date_ts, seen, flagged, preview, thread_id, message_id, in_reply_to, refs
+    `SELECT id, subject, sender, date_ts, seen, flagged, preview, thread_id, message_id, in_reply_to, refs, uid_validity
      FROM mail_envelopes
      WHERE account = ? AND mailbox = ? ORDER BY date_ts DESC LIMIT ?`,
     [account, mailbox, limit]
@@ -292,6 +303,8 @@ export async function cachedEnvelopes(
     seen: r.seen === 1,
     flagged: r.flagged === 1,
     preview: r.preview ?? "",
+    // A row cached before the column carries none: it is shown, never acted on by itself (`mailRef`).
+    ...(r.uid_validity !== null && r.uid_validity !== undefined ? { uidValidity: r.uid_validity } : {}),
     // Same normaliser as the live path, so a cached conversation groups exactly
     // like a fetched one — an offline list that grouped differently would be a
     // worse lie than no grouping at all.
@@ -320,11 +333,19 @@ export async function cacheMessage(
   );
 }
 
+/**
+ * The stored copy of a message. `uidValidity` is the epoch of the row it is
+ * shown under, where that row knows one: a copy read under another epoch is
+ * another message with the same number and is not shown there (plan
+ * `mail-einzelaktion-epoche`). A copy without an epoch (stored before it was
+ * kept, or a Graph message) is shown as before.
+ */
 export async function cachedMessage(
   db: IDatabaseAdapter | null | undefined,
   account: string,
   mailbox: string,
-  id: string
+  id: string,
+  uidValidity?: number
 ): Promise<MailMessage | null> {
   if (!db || !(await ensure(db))) return null;
   const rows = await db.query<{ payload: string }>(
@@ -335,7 +356,10 @@ export async function cachedMessage(
   try {
     const stored = JSON.parse(rows[0].payload) as Partial<StoredBody> | null;
     // Another form - an older reader's reading - is a miss like a corrupt row.
-    return stored?.format === MAIL_BODY_FORMAT && stored.message ? stored.message : null;
+    if (stored?.format !== MAIL_BODY_FORMAT || !stored.message) return null;
+    const kept = stored.message.uidValidity;
+    if (uidValidity !== undefined && Number.isInteger(kept) && kept !== uidValidity) return null;
+    return stored.message;
   } catch {
     return null; // a corrupt row is a cache miss, never an error
   }
@@ -376,7 +400,7 @@ export async function snapshotCachedMail(
   if (!db || !(await ensure(db))) return { version: 1, account, envelopes: [], bodies: [] };
   const envelopes = await db.query<MailCacheSnapshot["envelopes"][number]>(
     `SELECT account, mailbox, id, subject, sender, date_ts, seen, flagged, preview,
-            thread_id, message_id, in_reply_to, refs, cached_at
+            thread_id, message_id, in_reply_to, refs, cached_at, uid_validity
        FROM mail_envelopes WHERE account = ?`,
     [account],
   );
@@ -401,12 +425,12 @@ export async function restoreCachedMail(
       await tx.execute(
         `INSERT OR REPLACE INTO mail_envelopes
            (account, mailbox, id, subject, sender, date_ts, seen, flagged, preview,
-            thread_id, message_id, in_reply_to, refs, cached_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            thread_id, message_id, in_reply_to, refs, cached_at, uid_validity)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           row.account, row.mailbox, row.id, row.subject, row.sender, row.date_ts,
           row.seen, row.flagged, row.preview, row.thread_id, row.message_id,
-          row.in_reply_to, row.refs, row.cached_at,
+          row.in_reply_to, row.refs, row.cached_at, row.uid_validity ?? null,
         ],
       );
     }

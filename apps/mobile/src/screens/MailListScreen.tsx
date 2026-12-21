@@ -6,6 +6,7 @@ import { AreaBoundary, Banner, Button, EmptyState, Fab, formatDateTime, ICON, Ic
 import { mailRowDate } from "./mail/mailRowDate";
 import { addSnooze, filterSnoozedRows, onlySnoozedRows, parseSnoozeState, pruneSnoozes, removeSnooze, SNOOZE_PRESETS, snoozeEntryFor, snoozeUntil, undoSnoozes, type SnoozeEntry, type SnoozePreset, mailErrorText } from "@plainva/ui/mail";
 import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
+import { actionRef, mailRef, unifiedId } from "@plainva/ui/mail";
 import { mailListView } from "./mail/mailListView";
 import { useFloatingSelectionSpace } from "../hooks/useFloatingSelectionSpace";
 import { mailStatus } from "./mail/mailStatus";
@@ -104,8 +105,11 @@ async function preloadNewestBody(
   const newest = messages[0];
   if (!newest) return;
   try {
-    if (await cachedMessage(db, account.id, mailbox, newest.id)) return;
-    const msg = await fetchMessage(vaultId, account, mailbox, newest.id);
+    // Fresh rows name their epoch; one that does not is never fetched by itself.
+    const ref = mailRef(account, newest.id, newest.uidValidity);
+    if (!ref) return;
+    if (await cachedMessage(db, account.id, mailbox, newest.id, newest.uidValidity)) return;
+    const msg = await fetchMessage(vaultId, account, mailbox, ref);
     await cacheMessage(db, account.id, mailbox, msg);
   } catch {
     // Preloading is a courtesy — never an error the user has to see.
@@ -126,7 +130,8 @@ export function MailListScreen({
   onBack?: () => void;
   /** App settings in the leading slot of a root surface (N1.5). */
   onMenu?: () => void;
-  onOpenMessage: (accountId: string, mailbox: string, id: string, flagged: boolean, seen: boolean) => void;
+  /** `row` is the row it is opened from: its epoch, or what proves the message after a fresh read. */
+  onOpenMessage: (accountId: string, mailbox: string, id: string, flagged: boolean, seen: boolean, row: MailEnvelope) => void;
   onOpenAccounts: () => void;
   onCompose: (accountId: string) => void;
 }) {
@@ -442,16 +447,19 @@ export function MailListScreen({
 
     const trash = pickTrashFolder(folders);
     const junkBox = pickJunkFolder(folders);
+    // Each rule acts at the epoch its row was just read under.
+    const rowOf = new Map(fresh.map((m) => [m.id, m]));
+    const refOf = (id: string) => actionRef(vault, acct, box, uidOf(id), rowOf.get(id));
     const result = await runRules(rules, fresh.map((m) => ({ id: m.id, from: m.from, subject: m.subject })), {
-      moveTo: (id, target) => moveMessage(vault, acct, box, uidOf(id), target),
-      markRead: (id) => setMessageSeen(vault, acct, box, uidOf(id), true),
-      flag: (id) => setMessageFlagged(vault, acct, box, uidOf(id), true),
-      junk: (id) => (junkBox ? moveMessage(vault, acct, box, uidOf(id), junkBox) : Promise.reject(new Error("no junk folder"))),
-      trash: (id) => (trash ? moveMessage(vault, acct, box, uidOf(id), trash) : Promise.reject(new Error("no trash folder"))),
+      moveTo: async (id, target) => moveMessage(vault, acct, box, await refOf(id), target),
+      markRead: async (id) => setMessageSeen(vault, acct, box, await refOf(id), true),
+      flag: async (id) => setMessageFlagged(vault, acct, box, await refOf(id), true),
+      junk: async (id) => (junkBox ? moveMessage(vault, acct, box, await refOf(id), junkBox) : Promise.reject(new Error("no junk folder"))),
+      trash: async (id) => (trash ? moveMessage(vault, acct, box, await refOf(id), trash) : Promise.reject(new Error("no trash folder"))),
       // Filing needs the BODY, which an envelope does not carry — so the
       // message is fetched, and only for the ones a rule actually matched.
       capture: async (id) => {
-        const message = await fetchMessage(vault, acct, box, uidOf(id));
+        const message = await fetchMessage(vault, acct, box, await refOf(id));
         const v = await getMobileVault();
         const filed = await captureMailAsNote({
           adapter: v.files,
@@ -744,7 +752,7 @@ export function MailListScreen({
    */
   const openRow = (m: MailEnvelope & { mailbox?: string }) => {
     const at = rowAddress(m, { accountId: account?.id ?? "", mailbox: mailbox ?? "" });
-    if (at.accountId && at.mailbox) onOpenMessage(at.accountId, at.mailbox, at.uid, m.flagged, m.seen);
+    if (at.accountId && at.mailbox) onOpenMessage(at.accountId, at.mailbox, at.uid, m.flagged, m.seen, m);
   };
 
   /** Whole conversation on or off in one go — what picking a thread means. */
@@ -1024,6 +1032,7 @@ export function MailListScreen({
           account,
           folders,
           items: g.uids.map((uid) => ({ mailbox: g.mailbox, uid })),
+          refOf: (item) => actionRef(vault, account, item.mailbox, item.uid, messages.find((m) => m.id === unifiedId({ accountId: account.id, mailbox: item.mailbox, uid: item.uid }))),
           // Asked once, for the first folder that needs it.
           confirmCreate: asked ? undefined : () => { asked = true; return mConfirm({ title: t("mail.junkNoFolderTitle"), message: t("mail.junkNoFolderMsg") }); },
         });
@@ -1073,7 +1082,7 @@ export function MailListScreen({
     const { account, box, uid } = originOf(m);
     if (!vault || !account || !box) return;
     try {
-      await setMessageSeen(vault, account, box, uid, seen);
+      await setMessageSeen(vault, account, box, await actionRef(vault, account, box, uid, m), seen);
       patchRows((prev) => prev.map((r) => (r.id === m.id ? { ...r, seen } : r)));
       // The count is the shown folder's: a row of the merged list or of Sent is not in it.
       if (m.seen !== seen && !unified && account.id === accountId && box === mailbox) setUnseen((n) => Math.max(0, seen ? n - 1 : n + 1));
@@ -1086,7 +1095,7 @@ export function MailListScreen({
     const { account, box, uid } = originOf(m);
     if (!vault || !account || !box) return;
     try {
-      await setMessageFlagged(vault, account, box, uid, flagged);
+      await setMessageFlagged(vault, account, box, await actionRef(vault, account, box, uid, m), flagged);
       patchRows((prev) => prev.map((r) => (r.id === m.id ? { ...r, flagged } : r)));
     } catch (e) {
       toast.error(describeError(e));
@@ -1108,7 +1117,7 @@ export function MailListScreen({
     });
     if (!target) return;
     try {
-      await moveMessage(vault, account, box, uid, target);
+      await moveMessage(vault, account, box, await actionRef(vault, account, box, uid, m), target);
       patchRows((prev) => prev.filter((r) => r.id !== m.id));
     } catch (e) {
       toast.error(describeError(e));
@@ -1282,16 +1291,16 @@ export function MailListScreen({
     if (inTrash) {
       if (!(await mConfirm({ title: t("mail.deleteForeverConfirm"), message: m.subject, danger: true }))) return;
       try {
-        await deleteMessagePermanently(vault, account, box, uid);
+        await deleteMessagePermanently(vault, account, box, await actionRef(vault, account, box, uid, m));
         patchRows((prev) => prev.filter((r) => r.id !== m.id));
         toast.success(t("mail.deleted"));
       } catch (e) {
-        toast.error(errorText(e));
+        toast.error(describeError(e));
       }
       return;
     }
     try {
-      await moveMessage(vault, account, box, uid, trash);
+      await moveMessage(vault, account, box, await actionRef(vault, account, box, uid, m), trash);
       patchRows((prev) => prev.filter((r) => r.id !== m.id));
       toast.success(t("mail.movedToTrash"), {
         label: t("common.undo"),
@@ -1300,7 +1309,7 @@ export function MailListScreen({
             const out = await undoMoveToTrash(
               {
                 listNewest: async (b, limit) => (await listEnvelopes(vault, account, b, 0, limit)).messages,
-                moveMessage: (from, id, to) => moveMessage(vault, account, from, id, to),
+                moveMessage: async (from, found, to) => moveMessage(vault, account, from, await actionRef(vault, account, from, found.id, found), to),
               },
               { subject: m.subject, dateTs: m.dateTs, from: m.from },
               trash,
@@ -1320,7 +1329,7 @@ export function MailListScreen({
           })(),
       });
     } catch (e) {
-      toast.error(errorText(e));
+      toast.error(describeError(e));
     }
   };
 
@@ -1372,12 +1381,13 @@ export function MailListScreen({
       const box = own.mailbox;
       const uid = own.uid;
       try {
-        if (box === trash) await deleteMessagePermanently(vault, account, box, uid);
-        else await moveMessage(vault, account, box, uid, trash);
+        const ref = await actionRef(vault, account, box, uid, m);
+        if (box === trash) await deleteMessagePermanently(vault, account, box, ref);
+        else await moveMessage(vault, account, box, ref, trash);
         patchRows((prev) => prev.filter((r) => r.id !== m.id));
         done += 1;
       } catch (e) {
-        toast.error(errorText(e));
+        toast.error(describeError(e));
         break;
       }
     }

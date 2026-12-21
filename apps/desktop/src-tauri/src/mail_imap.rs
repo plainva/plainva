@@ -486,20 +486,82 @@ fn with_session<T>(
     )
 }
 
-/// `with_session` plus a writable `SELECT` (flag/move/append commands).
-/// Re-selecting the same mailbox on a reused session is a normal IMAP no-op.
-fn with_writable<T>(
-    host: &str,
-    port: u16,
-    user: &str,
-    pass: &str, auth: Option<MailAuth>,
+/// What one action does to one message once its epoch holds.
+enum OneWrite<'a> {
+    Seen(bool),
+    Flagged(bool),
+    Junk(bool),
+    Move(&'a str),
+}
+
+/// One writing action on one message (plan `mail-einzelaktion-epoche`):
+/// `mailbox` selected read-write, its epoch checked against `uid_validity`,
+/// the epoch the caller's UID was read under, and only then the UID command;
+/// all in the same session, so no renumbering by another client can fall
+/// between the check and the action. A mismatch is `MAIL_MAILBOX_CHANGED`
+/// and sends nothing further.
+fn write_one<T: std::io::Read + std::io::Write>(
+    session: &mut imap::Session<T>,
     mailbox: &str,
-    f: impl FnOnce(&mut ImapSession) -> Result<T, String>,
-) -> Result<T, String> {
-    with_session(host, port, user, pass, auth, |session| {
-        session.select(mailbox).map_err(|e| format!("select failed: {e}"))?;
-        f(session)
-    })
+    uid_validity: u32,
+    uid: u32,
+    action: OneWrite<'_>,
+) -> Result<(), String> {
+    let selected = session.select(mailbox).map_err(|e| format!("select failed: {e}"))?;
+    same_epoch(uid_validity, selected.uid_validity)?;
+    match action {
+        OneWrite::Seen(seen) => {
+            let op = if seen { "+FLAGS (\\Seen)" } else { "-FLAGS (\\Seen)" };
+            session.uid_store(uid.to_string(), op).map_err(|e| format!("store failed: {e}"))?;
+        }
+        OneWrite::Flagged(flagged) => {
+            let op = if flagged { "+FLAGS (\\Flagged)" } else { "-FLAGS (\\Flagged)" };
+            session.uid_store(uid.to_string(), op).map_err(|e| format!("store failed: {e}"))?;
+        }
+        OneWrite::Junk(junk) => {
+            let (add, remove) = if junk { ("$Junk", "$NotJunk") } else { ("$NotJunk", "$Junk") };
+            session
+                .uid_store(uid.to_string(), format!("+FLAGS ({add})"))
+                .map_err(|e| format!("store failed: {e}"))?;
+            // Clearing the opposite keyword may fail on its own; the message is
+            // already marked correctly, so that is not worth failing over.
+            let _ = session.uid_store(uid.to_string(), format!("-FLAGS ({remove})"));
+        }
+        OneWrite::Move(target) => {
+            if !session.capabilities().map_err(|_| "Could not read mailbox capabilities")?.has_str("MOVE") {
+                return Err("MAIL_BULK_UNSUPPORTED".into());
+            }
+            session.uid_mv(uid.to_string(), target).map_err(|e| format!("move failed: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// One message's bytes, read-only (`EXAMINE`), at the epoch `uid_validity`
+/// its UID was read under: checked before the UID FETCH, in the same session.
+/// Returns the bytes and the epoch they were read at.
+fn read_one<T: std::io::Read + std::io::Write>(
+    session: &mut imap::Session<T>,
+    mailbox: &str,
+    uid_validity: u32,
+    uid: u32,
+) -> Result<(Vec<u8>, Option<u32>), String> {
+    let selected = session.examine(mailbox).map_err(|e| format!("examine failed: {e}"))?;
+    same_epoch(uid_validity, selected.uid_validity)?;
+    Ok((fetch_raw(session, uid)?, selected.uid_validity))
+}
+
+/// The epoch a server names for a mailbox, `0` where it names none: RFC 3501
+/// never uses 0, so `0` stands for "the server names none" on both shells
+/// (`epochOf` in `packages/ui/src/mail/net/imap.ts`).
+fn epoch_of(named: Option<u32>) -> u32 {
+    named.unwrap_or(0)
+}
+
+/// A UID names a message only within the epoch it was read under: once the
+/// server has renumbered the mailbox the same number is another message.
+fn same_epoch(expected: u32, named: Option<u32>) -> Result<(), String> {
+    if epoch_of(named) == expected { Ok(()) } else { Err(MAILBOX_CHANGED.to_string()) }
 }
 
 /// Releases pooled sessions: one account when `user` is given (the user switched
@@ -740,7 +802,7 @@ fn fetch_to_envelope(f: &imap::types::Fetch, uid_validity: Option<u32>) -> Optio
     let opening_body = f.text().map(|body| base64::engine::general_purpose::STANDARD.encode(body));
     let opening_head = opening_body.as_ref().map(|_| base64::engine::general_purpose::STANDARD.encode(body_form_lines(f.header().unwrap_or_default())));
     let head_lines = f.header().map(|header| base64::engine::general_purpose::STANDARD.encode(shown_head_lines(header)));
-    Some(MailEnvelope { uid, uid_validity, has_attachments, subject, from, date_ts, seen, flagged, message_id, in_reply_to, references, opening_head, opening_body, head_lines })
+    Some(MailEnvelope { uid, uid_validity: Some(epoch_of(uid_validity)), has_attachments, subject, from, date_ts, seen, flagged, message_id, in_reply_to, references, opening_head, opening_body, head_lines })
 }
 
 #[tauri::command]
@@ -942,7 +1004,7 @@ fn whole_stretch(read: &[(u32, u32)], answered: usize, lo: u32, hi: u32) -> bool
         && read.windows(2).all(|w| w[0].1 < w[1].1)
 }
 
-fn fetch_raw(session: &mut ImapSession, uid: u32) -> Result<Vec<u8>, String> {
+fn fetch_raw<T: std::io::Read + std::io::Write>(session: &mut imap::Session<T>, uid: u32) -> Result<Vec<u8>, String> {
     let fetches = session
         .uid_fetch(uid.to_string(), "(BODY.PEEK[])")
         .map_err(|e| format!("uid fetch failed: {e}"))?;
@@ -1162,7 +1224,7 @@ fn message_from_raw(raw: &[u8], uid: u32, uid_validity: Option<u32>) -> Result<M
         text: plain_text_body(&parsed),
         html: html_body(&parsed),
         attachments,
-        uid_validity,
+        uid_validity: Some(epoch_of(uid_validity)),
         provider_message_id: parsed.message_id().map(str::to_string),
         list_unsubscribe: raw_header(&parsed, "List-Unsubscribe"),
         list_unsubscribe_post: raw_header(&parsed, "List-Unsubscribe-Post"),
@@ -1171,6 +1233,7 @@ fn message_from_raw(raw: &[u8], uid: u32, uid_validity: Option<u32>) -> Result<M
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mail_fetch_message(
     host: String,
     port: u16,
@@ -1178,15 +1241,12 @@ pub async fn mail_fetch_message(
     pass: String, auth: Option<MailAuth>,
     mailbox: String,
     uid: u32,
+    uid_validity: u32,
 ) -> Result<MailMessage, String> {
     tauri::async_runtime::spawn_blocking(move || {
         with_session(&host, port, &user, &pass, auth, |session| {
-            let selected = session
-                .examine(&mailbox)
-                .map_err(|e| format!("examine failed: {e}"))?;
-            let uid_validity = selected.uid_validity;
-            let raw = fetch_raw(session, uid)?;
-            message_from_raw(&raw, uid, uid_validity)
+            let (raw, epoch) = read_one(session, &mailbox, uid_validity, uid)?;
+            message_from_raw(&raw, uid, epoch)
         })
     })
     .await
@@ -1194,6 +1254,7 @@ pub async fn mail_fetch_message(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mail_fetch_raw(
     host: String,
     port: u16,
@@ -1201,13 +1262,11 @@ pub async fn mail_fetch_raw(
     pass: String, auth: Option<MailAuth>,
     mailbox: String,
     uid: u32,
+    uid_validity: u32,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         with_session(&host, port, &user, &pass, auth, |session| {
-            session
-                .examine(&mailbox)
-                .map_err(|e| format!("examine failed: {e}"))?;
-            let raw = fetch_raw(session, uid)?;
+            let (raw, _) = read_one(session, &mailbox, uid_validity, uid)?;
             Ok(raw_message_base64(&raw))
         })
     })
@@ -1226,13 +1285,11 @@ pub async fn mail_fetch_attachment(
     mailbox: String,
     uid: u32,
     index: usize,
+    uid_validity: u32,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         with_session(&host, port, &user, &pass, auth, |session| {
-            session
-                .examine(&mailbox)
-                .map_err(|e| format!("examine failed: {e}"))?;
-            let raw = fetch_raw(session, uid)?;
+            let (raw, _) = read_one(session, &mailbox, uid_validity, uid)?;
             attachment_contents(&raw, &[index])?
                 .pop()
                 .map(|found| found.content_base64)
@@ -1469,17 +1526,11 @@ pub async fn mail_fetch_attachments(
     mailbox: String,
     uid: u32,
     indexes: Vec<usize>,
-    uid_validity: Option<u32>,
+    uid_validity: u32,
 ) -> Result<Vec<FetchedAttachment>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         with_session(&host, port, &user, &pass, auth, |session| {
-            let selected = session
-                .examine(&mailbox)
-                .map_err(|e| format!("examine failed: {e}"))?;
-            if uid_validity.is_some() && selected.uid_validity.is_some() && uid_validity != selected.uid_validity {
-                return Err(MAILBOX_CHANGED.to_string());
-            }
-            let raw = fetch_raw(session, uid)?;
+            let (raw, _) = read_one(session, &mailbox, uid_validity, uid)?;
             attachment_contents(&raw, &indexes)
         })
     })
@@ -1573,13 +1624,9 @@ fn build_search_arg(query: &str) -> Result<String, String> {
 /// Sets or clears the `\Seen` flag on a message.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mail_set_seen(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, seen: bool) -> Result<(), String> {
+pub async fn mail_set_seen(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, uid_validity: u32, seen: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_writable(&host, port, &user, &pass, auth, &mailbox, |session| {
-            let op = if seen { "+FLAGS (\\Seen)" } else { "-FLAGS (\\Seen)" };
-            session.uid_store(uid.to_string(), op).map_err(|e| format!("store failed: {e}"))?;
-            Ok(())
-        })
+        with_session(&host, port, &user, &pass, auth, |session| write_one(session, &mailbox, uid_validity, uid, OneWrite::Seen(seen)))
     })
     .await
     .map_err(|e| format!("task join failed: {e}"))?
@@ -1588,13 +1635,9 @@ pub async fn mail_set_seen(host: String, port: u16, user: String, pass: String, 
 /// Sets or clears the RFC 3501 `\Flagged` marker on a message.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mail_set_flagged(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, flagged: bool) -> Result<(), String> {
+pub async fn mail_set_flagged(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, uid_validity: u32, flagged: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_writable(&host, port, &user, &pass, auth, &mailbox, |session| {
-            let op = if flagged { "+FLAGS (\\Flagged)" } else { "-FLAGS (\\Flagged)" };
-            session.uid_store(uid.to_string(), op).map_err(|e| format!("store failed: {e}"))?;
-            Ok(())
-        })
+        with_session(&host, port, &user, &pass, auth, |session| write_one(session, &mailbox, uid_validity, uid, OneWrite::Flagged(flagged)))
     })
     .await
     .map_err(|e| format!("task join failed: {e}"))?
@@ -1612,18 +1655,9 @@ pub async fn mail_set_flagged(host: String, port: u16, user: String, pass: Strin
 /// round, so a message never carries both at once.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mail_set_junk(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, junk: bool) -> Result<(), String> {
+pub async fn mail_set_junk(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, uid_validity: u32, junk: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_writable(&host, port, &user, &pass, auth, &mailbox, |session| {
-            let (add, remove) = if junk { ("$Junk", "$NotJunk") } else { ("$NotJunk", "$Junk") };
-            session
-                .uid_store(uid.to_string(), format!("+FLAGS ({add})"))
-                .map_err(|e| format!("store failed: {e}"))?;
-            // Clearing the opposite keyword may fail on its own; the message is
-            // already marked correctly, so that is not worth failing over.
-            let _ = session.uid_store(uid.to_string(), format!("-FLAGS ({remove})"));
-            Ok(())
-        })
+        with_session(&host, port, &user, &pass, auth, |session| write_one(session, &mailbox, uid_validity, uid, OneWrite::Junk(junk)))
     })
     .await
     .map_err(|e| format!("task join failed: {e}"))?
@@ -1654,7 +1688,7 @@ pub enum MailBulkAction { Seen { value: bool }, Flagged { value: bool }, Move { 
 #[derive(Serialize)]
 pub struct MailBulkResult { uid: u32, status: &'static str, reason: Option<&'static str> }
 
-fn uid_flags(session: &mut ImapSession, uids: &[u32]) -> Result<std::collections::HashMap<u32, (bool, bool)>, String> {
+fn uid_flags<T: std::io::Read + std::io::Write>(session: &mut imap::Session<T>, uids: &[u32]) -> Result<std::collections::HashMap<u32, (bool, bool)>, String> {
     let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     let rows = session.uid_fetch(set, "(UID FLAGS)").map_err(|_| "Could not verify message flags")?;
     Ok(rows.iter().filter_map(|f| f.uid.map(|uid| (uid, (
@@ -1667,49 +1701,53 @@ fn uid_flags(session: &mut ImapSession, uids: &[u32]) -> Result<std::collections
 /// owns the session throughout SELECT, verification, mutation and read-back.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mail_bulk_action(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uids: Vec<u32>, uid_validity: Option<u32>, action: MailBulkAction) -> Result<Vec<MailBulkResult>, String> {
+pub async fn mail_bulk_action(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uids: Vec<u32>, uid_validity: u32, action: MailBulkAction) -> Result<Vec<MailBulkResult>, String> {
     if uids.len() > 100 || uids.contains(&0) { return Err("Invalid mail UID batch".into()); }
     if uids.is_empty() { return Ok(vec![]); }
     tauri::async_runtime::spawn_blocking(move || {
-        with_session(&host, port, &user, &pass, auth, |session| {
-            let selected = session.select(&mailbox).map_err(|_| "Could not open the mailbox")?;
-            let all_failed = |reason| uids.iter().map(|uid| MailBulkResult { uid: *uid, status: "failed", reason: Some(reason) }).collect();
-            if uid_validity.is_some() && uid_validity != selected.uid_validity { return Ok(all_failed("changed")); }
-            let caps = session.capabilities().map_err(|_| "Could not read mailbox capabilities")?;
-            if (matches!(action, MailBulkAction::Move { .. }) && !caps.has_str("MOVE")) || (matches!(action, MailBulkAction::Delete) && !caps.has_str("UIDPLUS")) { return Ok(all_failed("unsupported")); }
-            let before = uid_flags(session, &uids)?;
-            let present: Vec<u32> = uids.iter().copied().filter(|uid| before.contains_key(uid)).collect();
-            if present.is_empty() { return Ok(all_failed("missing")); }
-            let set = present.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-            let changed = match &action {
-                MailBulkAction::Seen { value } => session.uid_store(&set, if *value { "+FLAGS (\\Seen)" } else { "-FLAGS (\\Seen)" }).map(|_| ()),
-                MailBulkAction::Flagged { value } => session.uid_store(&set, if *value { "+FLAGS (\\Flagged)" } else { "-FLAGS (\\Flagged)" }).map(|_| ()),
-                MailBulkAction::Move { target } => if target == &mailbox { Ok(()) } else { session.uid_mv(&set, target) },
-                MailBulkAction::Delete => session.uid_store(&set, "+FLAGS (\\Deleted)").and_then(|_| session.uid_expunge(&set)).map(|_| ()),
-            };
-            let after = uid_flags(session, &present);
-            Ok(uids.iter().map(|uid| {
-                if !before.contains_key(uid) { return MailBulkResult { uid: *uid, status: "failed", reason: Some("missing") }; }
-                let applied = after.as_ref().ok().is_some_and(|flags| match &action {
-                    MailBulkAction::Seen { value } => flags.get(uid).is_some_and(|v| v.0 == *value),
-                    MailBulkAction::Flagged { value } => flags.get(uid).is_some_and(|v| v.1 == *value),
-                    MailBulkAction::Move { target } if target == &mailbox => true,
-                    _ => changed.is_ok() && !flags.contains_key(uid),
-                });
-                if applied { MailBulkResult { uid: *uid, status: "done", reason: None } }
-                else { MailBulkResult { uid: *uid, status: if after.is_err() || matches!(action, MailBulkAction::Move { .. } | MailBulkAction::Delete) { "uncertain" } else { "failed" }, reason: Some(if after.is_err() { "connection" } else { "rejected" }) } }
-            }).collect())
-        })
+        with_session(&host, port, &user, &pass, auth, |session| bulk_in(session, &mailbox, &uids, uid_validity, &action))
     }).await.map_err(|_| "Mail task failed".to_string())?
+}
+
+/// The bulk action in a session: `SELECT`, the epoch, then the UID commands.
+fn bulk_in<T: std::io::Read + std::io::Write>(session: &mut imap::Session<T>, mailbox: &str, uids: &[u32], uid_validity: u32, action: &MailBulkAction) -> Result<Vec<MailBulkResult>, String> {
+    let selected = session.select(mailbox).map_err(|_| "Could not open the mailbox")?;
+    let all_failed = |reason| uids.iter().map(|uid| MailBulkResult { uid: *uid, status: "failed", reason: Some(reason) }).collect();
+    if same_epoch(uid_validity, selected.uid_validity).is_err() { return Ok(all_failed("changed")); }
+    let caps = session.capabilities().map_err(|_| "Could not read mailbox capabilities")?;
+    if (matches!(action, MailBulkAction::Move { .. }) && !caps.has_str("MOVE")) || (matches!(action, MailBulkAction::Delete) && !caps.has_str("UIDPLUS")) { return Ok(all_failed("unsupported")); }
+    let before = uid_flags(session, uids)?;
+    let present: Vec<u32> = uids.iter().copied().filter(|uid| before.contains_key(uid)).collect();
+    if present.is_empty() { return Ok(all_failed("missing")); }
+    let set = present.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let changed = match action {
+        MailBulkAction::Seen { value } => session.uid_store(&set, if *value { "+FLAGS (\\Seen)" } else { "-FLAGS (\\Seen)" }).map(|_| ()),
+        MailBulkAction::Flagged { value } => session.uid_store(&set, if *value { "+FLAGS (\\Flagged)" } else { "-FLAGS (\\Flagged)" }).map(|_| ()),
+        MailBulkAction::Move { target } => if target == mailbox { Ok(()) } else { session.uid_mv(&set, target) },
+        MailBulkAction::Delete => session.uid_store(&set, "+FLAGS (\\Deleted)").and_then(|_| session.uid_expunge(&set)).map(|_| ()),
+    };
+    let after = uid_flags(session, &present);
+    Ok(uids.iter().map(|uid| {
+        if !before.contains_key(uid) { return MailBulkResult { uid: *uid, status: "failed", reason: Some("missing") }; }
+        let applied = after.as_ref().ok().is_some_and(|flags| match action {
+            MailBulkAction::Seen { value } => flags.get(uid).is_some_and(|v| v.0 == *value),
+            MailBulkAction::Flagged { value } => flags.get(uid).is_some_and(|v| v.1 == *value),
+            MailBulkAction::Move { target } if target == mailbox => true,
+            _ => changed.is_ok() && !flags.contains_key(uid),
+        });
+        if applied { MailBulkResult { uid: *uid, status: "done", reason: None } }
+        else { MailBulkResult { uid: *uid, status: if after.is_err() || matches!(action, MailBulkAction::Move { .. } | MailBulkAction::Delete) { "uncertain" } else { "failed" }, reason: Some(if after.is_err() { "connection" } else { "rejected" }) } }
+    }).collect())
 }
 
 /// Permanent deletion requires targeted UID EXPUNGE. Temporarily clearing
 /// other clients' Deleted flags cannot make global EXPUNGE safe under races.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mail_delete_message(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32) -> Result<(), String> {
-    let result = mail_bulk_action(host, port, user, pass, auth, mailbox, vec![uid], None, MailBulkAction::Delete).await?;
+pub async fn mail_delete_message(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, uid_validity: u32) -> Result<(), String> {
+    let result = mail_bulk_action(host, port, user, pass, auth, mailbox, vec![uid], uid_validity, MailBulkAction::Delete).await?;
     if result.first().is_some_and(|r| r.status == "done") { Ok(()) }
+    else if result.first().is_some_and(|r| r.reason == Some("changed")) { Err(MAILBOX_CHANGED.into()) }
     else if result.first().is_some_and(|r| r.reason == Some("unsupported")) { Err("MAIL_BULK_UNSUPPORTED".into()) }
     else { Err("The mail server did not confirm the deletion".into()) }
 }
@@ -1718,13 +1756,9 @@ pub async fn mail_delete_message(host: String, port: u16, user: String, pass: St
 /// Trash"). Uses the MOVE extension; deletion stays reversible.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mail_move_message(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, target: String) -> Result<(), String> {
+pub async fn mail_move_message(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, uid_validity: u32, target: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_writable(&host, port, &user, &pass, auth, &mailbox, |session| {
-            if !session.capabilities().map_err(|_| "Could not read mailbox capabilities")?.has_str("MOVE") { return Err("MAIL_BULK_UNSUPPORTED".into()); }
-            session.uid_mv(uid.to_string(), &target).map_err(|e| format!("move failed: {e}"))?;
-            Ok(())
-        })
+        with_session(&host, port, &user, &pass, auth, |session| write_one(session, &mailbox, uid_validity, uid, OneWrite::Move(&target)))
     })
     .await
     .map_err(|e| format!("task join failed: {e}"))?
@@ -3537,5 +3571,210 @@ mod list_page_tests {
             assert_eq!(next.messages.len(), 50);
             assert!(next.messages[0].uid < first.messages[49].uid);
         }
+    }
+}
+
+/// Actions on one message at the epoch their UID was read under (plan
+/// `mail-einzelaktion-epoche`), against a played server that can renumber its
+/// mailbox between the read and the action.
+#[cfg(test)]
+mod single_action_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::io::{Read, Write};
+    use std::rc::Rc;
+
+    const RAW: &str = "From: Anna <anna@example.org>\r\nTo: me@example.org\r\nSubject: Hello\r\nMessage-ID: <a@x>\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHi there.\r\n--b\r\nContent-Type: application/pdf; name=a.pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERg==\r\n--b--\r\n";
+
+    struct Server {
+        /// The epoch the server names; `None` for one that names none.
+        uid_validity: Option<u32>,
+        uids: Vec<u32>,
+        log: Vec<String>,
+    }
+
+    struct Conn {
+        server: Rc<RefCell<Server>>,
+        input: Vec<u8>,
+        output: VecDeque<u8>,
+    }
+
+    impl Read for Conn {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = buf.len().min(self.output.len());
+            for b in buf.iter_mut().take(n) {
+                *b = self.output.pop_front().unwrap_or_default();
+            }
+            Ok(n)
+        }
+    }
+
+    impl Write for Conn {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.input.extend_from_slice(buf);
+            while let Some(at) = self.input.windows(2).position(|w| w == b"\r\n") {
+                let line = String::from_utf8_lossy(&self.input[..at]).to_string();
+                self.input.drain(..at + 2);
+                let reply = self.answer(&line);
+                self.output.extend(reply.into_bytes());
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Conn {
+        fn answer(&mut self, line: &str) -> String {
+            let (tag, rest) = line.split_once(' ').unwrap_or((line, ""));
+            let mut server = self.server.borrow_mut();
+            let upper = rest.to_ascii_uppercase();
+            if !upper.starts_with("LOGIN ") {
+                server.log.push(rest.to_string());
+            }
+            if upper.starts_with("LOGIN ") || upper == "NOOP" || upper == "LOGOUT" {
+                return format!("{tag} OK done\r\n");
+            }
+            if upper == "CAPABILITY" {
+                return format!("* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n{tag} OK done\r\n");
+            }
+            if upper.starts_with("SELECT ") || upper.starts_with("EXAMINE ") {
+                let epoch = server.uid_validity.map(|v| format!("* OK [UIDVALIDITY {v}] valid\r\n")).unwrap_or_default();
+                return format!("* {} EXISTS\r\n* 0 RECENT\r\n* FLAGS (\\Seen \\Flagged)\r\n{epoch}{tag} OK done\r\n", server.uids.len());
+            }
+            let Some(command) = upper.strip_prefix("UID ") else { return format!("{tag} BAD unknown\r\n") };
+            let (verb, args) = command.split_once(' ').unwrap_or((command, ""));
+            let set: Vec<u32> = args.split(' ').next().unwrap_or("").split(',').filter_map(|v| v.parse().ok()).collect();
+            let seq_of = |uid: u32, uids: &[u32]| uids.iter().position(|u| *u == uid).map(|i| i + 1);
+            match verb {
+                "FETCH" if args.contains("BODY.PEEK[]") => {
+                    let mut out = String::new();
+                    for uid in &set {
+                        if let Some(seq) = seq_of(*uid, &server.uids) {
+                            out += &format!("* {seq} FETCH (UID {uid} BODY[] {{{}}}\r\n{RAW})\r\n", RAW.len());
+                        }
+                    }
+                    format!("{out}{tag} OK done\r\n")
+                }
+                "FETCH" => {
+                    let mut out = String::new();
+                    for uid in &set {
+                        if let Some(seq) = seq_of(*uid, &server.uids) {
+                            out += &format!("* {seq} FETCH (UID {uid} FLAGS (\\Seen))\r\n");
+                        }
+                    }
+                    format!("{out}{tag} OK done\r\n")
+                }
+                "MOVE" | "EXPUNGE" => {
+                    server.uids.retain(|u| !set.contains(u));
+                    format!("{tag} OK done\r\n")
+                }
+                "STORE" => format!("{tag} OK done\r\n"),
+                _ => format!("{tag} BAD unknown\r\n"),
+            }
+        }
+    }
+
+    fn played(uid_validity: Option<u32>) -> (Rc<RefCell<Server>>, imap::Session<Conn>) {
+        let server = Rc::new(RefCell::new(Server { uid_validity, uids: vec![2, 3], log: Vec::new() }));
+        let conn = Conn { server: server.clone(), input: Vec::new(), output: VecDeque::new() };
+        let session = imap::Client::new(conn).login("me", "pw").map_err(|e| e.0).expect("logs in");
+        (server, session)
+    }
+
+    /// Every action on one message, as a command sends it.
+    fn act(session: &mut imap::Session<Conn>, which: &str, epoch: u32) -> Result<String, String> {
+        match which {
+            "seen" => write_one(session, "INBOX", epoch, 2, OneWrite::Seen(true)).map(|_| String::new()),
+            "unflag" => write_one(session, "INBOX", epoch, 2, OneWrite::Flagged(false)).map(|_| String::new()),
+            "junk" => write_one(session, "INBOX", epoch, 2, OneWrite::Junk(true)).map(|_| String::new()),
+            "move" => write_one(session, "INBOX", epoch, 2, OneWrite::Move("Trash")).map(|_| String::new()),
+            "delete" => bulk_in(session, "INBOX", &[2], epoch, &MailBulkAction::Delete).map(|r| format!("{}:{:?}", r[0].status, r[0].reason)),
+            "message" => read_one(session, "INBOX", epoch, 2).and_then(|(raw, at)| message_from_raw(&raw, 2, at)).map(|m| format!("{}|{:?}", m.subject, m.uid_validity)),
+            "raw" => read_one(session, "INBOX", epoch, 2).map(|(raw, _)| raw_message_base64(&raw)),
+            "attachment" => read_one(session, "INBOX", epoch, 2).and_then(|(raw, _)| attachment_contents(&raw, &[0])).map(|f| f.into_iter().map(|a| a.content_base64).collect::<Vec<_>>().join(",")),
+            other => panic!("no action {other}"),
+        }
+    }
+
+    const ACTIONS: [&str; 8] = ["seen", "unflag", "junk", "move", "delete", "message", "raw", "attachment"];
+
+    /// A command that names the message by its number.
+    fn names_a_uid(command: &str) -> bool {
+        command.to_ascii_uppercase().starts_with("UID ")
+    }
+
+    #[test]
+    fn every_single_action_is_refused_after_a_renumbering_and_sends_no_uid_command() {
+        for which in ACTIONS {
+            // Read at epoch 1000; the server has renumbered the mailbox since.
+            let (server, mut session) = played(Some(1001));
+            let answer = act(&mut session, which, 1000);
+            if which == "delete" {
+                assert_eq!(answer.as_deref(), Ok("failed:Some(\"changed\")"), "{which}");
+            } else {
+                assert_eq!(answer, Err(MAILBOX_CHANGED.to_string()), "{which}");
+            }
+            let log = server.borrow().log.clone();
+            assert!(!log.iter().any(|c| names_a_uid(c)), "{which} sent a UID command after the epoch changed: {log:?}");
+            assert_eq!(server.borrow().uids, vec![2, 3], "{which} touched the mailbox");
+        }
+    }
+
+    /// The commands before plan `mail-einzelaktion-epoche`, written down as
+    /// they were sent: the same session, no epoch compared.
+    fn the_old_way(session: &mut imap::Session<Conn>, which: &str) -> Result<String, String> {
+        let select = |s: &mut imap::Session<Conn>| s.select("INBOX").map(|_| ()).map_err(|e| format!("select failed: {e}"));
+        let examine = |s: &mut imap::Session<Conn>| s.examine("INBOX").map_err(|e| format!("examine failed: {e}"));
+        match which {
+            "seen" => { select(session)?; session.uid_store("2", "+FLAGS (\\Seen)").map_err(|e| e.to_string())?; Ok(String::new()) }
+            "unflag" => { select(session)?; session.uid_store("2", "-FLAGS (\\Flagged)").map_err(|e| e.to_string())?; Ok(String::new()) }
+            "junk" => {
+                select(session)?;
+                session.uid_store("2", "+FLAGS ($Junk)").map_err(|e| e.to_string())?;
+                let _ = session.uid_store("2", "-FLAGS ($NotJunk)");
+                Ok(String::new())
+            }
+            "move" => {
+                select(session)?;
+                if !session.capabilities().map_err(|e| e.to_string())?.has_str("MOVE") { return Err("MAIL_BULK_UNSUPPORTED".into()); }
+                session.uid_mv("2", "Trash").map_err(|e| e.to_string())?;
+                Ok(String::new())
+            }
+            "delete" => bulk_in(session, "INBOX", &[2], 1000, &MailBulkAction::Delete).map(|r| format!("{}:{:?}", r[0].status, r[0].reason)),
+            "message" => { let mb = examine(session)?; let raw = fetch_raw(session, 2)?; message_from_raw(&raw, 2, mb.uid_validity).map(|m| format!("{}|{:?}", m.subject, m.uid_validity)) }
+            "raw" => { examine(session)?; Ok(raw_message_base64(&fetch_raw(session, 2)?)) }
+            "attachment" => { examine(session)?; attachment_contents(&fetch_raw(session, 2)?, &[0]).map(|f| f.into_iter().map(|a| a.content_base64).collect::<Vec<_>>().join(",")) }
+            other => panic!("no action {other}"),
+        }
+    }
+
+    #[test]
+    fn at_an_unchanged_epoch_every_action_sends_what_it_sent_before_and_answers_the_same() {
+        for which in ACTIONS {
+            let (old_server, mut old) = played(Some(1000));
+            let (new_server, mut new) = played(Some(1000));
+            let was = the_old_way(&mut old, which);
+            let is = act(&mut new, which, 1000);
+            assert_eq!(is, was, "{which}");
+            assert!(is.is_ok(), "{which}: {is:?}");
+            assert_eq!(new_server.borrow().log, old_server.borrow().log, "{which}");
+            assert_eq!(new_server.borrow().uids, old_server.borrow().uids, "{which}");
+        }
+    }
+
+    #[test]
+    fn a_server_that_names_no_epoch_is_epoch_0_and_compared_like_any_other() {
+        for which in ACTIONS {
+            let (_, mut session) = played(None);
+            assert!(act(&mut session, which, 0).is_ok(), "{which} refused at the epoch 0 of a server that names none");
+            let (server, mut session) = played(None);
+            assert!(act(&mut session, which, 1000).is_err() || which == "delete", "{which} acted at 1000 on a server naming none");
+            assert!(!server.borrow().log.iter().any(|c| names_a_uid(c)), "{which}");
+        }
+        let (_, mut session) = played(None);
+        assert_eq!(act(&mut session, "message", 0).map(|m| m.ends_with("|Some(0)")), Ok(true), "a message read there names epoch 0");
     }
 }

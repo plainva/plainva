@@ -47,6 +47,7 @@ export async function installMailMock(page: Page): Promise<void> {
     ];
     const fullMessage = {
       uid: 2,
+      uidValidity: 5,
       subject: 'Rechnung Q3',
       from: 'Anna Beispiel <anna@example.org>',
       to: 'marco@example.org',
@@ -157,6 +158,20 @@ export async function installMailMock(page: Page): Promise<void> {
           // when mail is left — the mock only records WHO was released.
           ((window as any).__released ||= []).push(args.user ?? null);
           return null;
+        }
+        // Every action on one message takes the epoch its number was read
+        // under, as the Rust commands do (`uid_validity: u32`, plan
+        // `mail-einzelaktion-epoche`): without it Tauri refuses the call. A
+        // test renumbers the folder with `__uidValidity`; then the command is
+        // refused, touching nothing, as the server would.
+        if (['mail_fetch_message', 'mail_fetch_raw', 'mail_fetch_attachment', 'mail_fetch_attachments', 'mail_set_seen', 'mail_set_flagged', 'mail_set_junk', 'mail_move_message', 'mail_delete_message', 'mail_bulk_action'].includes(cmd)) {
+          if (typeof args.uidValidity !== 'number') throw new Error(`invalid args 'uidValidity' for command '${cmd}'`);
+          ((window as any).__epochCalls ||= []).push({ cmd, mailbox: args.mailbox, uidValidity: args.uidValidity });
+          const epoch = (window as any).__uidValidity ?? 5;
+          if (args.uidValidity !== epoch) {
+            if (cmd === 'mail_bulk_action') return args.uids.map((uid: number) => ({ uid, status: 'failed', reason: 'changed' }));
+            throw new Error('MAIL_MAILBOX_CHANGED');
+          }
         }
         if (cmd === 'mail_bulk_action') {
           ((window as any).__bulkCalls ||= []).push({ user: args.user, mailbox: args.mailbox, uids: args.uids, action: args.action });
