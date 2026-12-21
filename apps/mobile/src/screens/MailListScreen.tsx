@@ -73,7 +73,6 @@ import { MAIL_DUE_EVENT } from "../services/mail/mailDue";
 import type { MobileVault } from "../services/vaultService";
 import { AppBar } from "../components/AppBar";
 import { ChoiceMark } from "../components/ChoiceMark";
-import { errorText } from "@plainva/ui";
 
 const PAGE = 30;
 
@@ -1076,7 +1075,9 @@ export function MailListScreen({
       }
       if (done.length > 0) onDone(done);
     } catch (e) {
-      toast.error(errorText(e));
+      // The words the core gives a mail failure, a renumbered folder included —
+      // never the raw code (`MAIL_MAILBOX_CHANGED`).
+      toast.error(describeError(e));
     }
   };
 

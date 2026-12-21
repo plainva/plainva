@@ -97,11 +97,13 @@ export function vaultMailSource(vaultKey: string, db: () => IDatabaseAdapter | n
     async message(account, folder, id, uidValidity) {
       const stored = await config(account.id);
       if (!stored) return null;
-      const ref = mailRef(stored, id, uidValidity);
-      // A number without its epoch is never asked of the network (`readMail` says so first).
-      if (!ref) return null;
+      // The copy on this device reads as it did before epochs were kept.
       const copy = await cachedMessage(db(), stored.id, folder, id, uidValidity).catch(() => null);
-      return copy ?? fetchMessage(vaultKey, stored, folder, ref);
+      if (copy) return copy;
+      // A number without its epoch is never asked of the network: `readMail`
+      // tells the model to list again.
+      const ref = mailRef(stored, id, uidValidity);
+      return ref ? fetchMessage(vaultKey, stored, folder, ref) : null;
     },
   };
 }
@@ -377,9 +379,10 @@ async function readMail(source: MailSource, a: Record<string, unknown>, signal?:
   if (!accounts.length) return { content: NO_ACCOUNT };
   const at = typeof a.message === "string" ? parseMailHandle(a.message, accounts) : null;
   if (!at) return { content: NO_MESSAGE, isError: true };
-  // A number without the epoch it was listed under names no message for
-  // sure: nothing is asked of the network, and the model lists again.
-  if (at.account.numericIds && at.uidValidity === undefined) return { content: LIST_AGAIN, isError: true };
+  // A number without the epoch it was listed under (a list read offline from
+  // the copy) reads the copy as before; the source asks nothing of the network
+  // for it, and where there is no copy the model lists again.
+  const unproven = at.account.numericIds && at.uidValidity === undefined;
   let message: MailMessage | null;
   try {
     message = await source.message(at.account, at.folder, at.id, at.uidValidity);
@@ -387,6 +390,7 @@ async function readMail(source: MailSource, a: Record<string, unknown>, signal?:
     if (errorText(error).includes(MAIL_MAILBOX_CHANGED)) return { content: LIST_AGAIN, isError: true };
     message = null;
   }
+  if (!message && unproven) return { content: LIST_AGAIN, isError: true };
   if (!message) return { content: "The message could not be read: it may have been moved or deleted, or its account cannot be reached.", isError: true };
   // A message is read in one pass that holds the interface while it runs; the
   // interface gets its turn first, so reading many mails one after another

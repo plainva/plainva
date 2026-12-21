@@ -424,12 +424,24 @@ describe("the reader in quarantine", () => {
 });
 
 describe("a mail handle and the epoch of its folder (plan mail-einzelaktion-epoche)", () => {
-  it("asks nothing of the network for an IMAP handle without an epoch, and makes the model list again", async () => {
-    const mail = source();
+  it("reads an IMAP handle without an epoch (a list read offline) as before, without asking for an epoch", async () => {
+    const epochs: Array<number | undefined> = [];
+    const mail = source({
+      async message(_account, _folder, id, uidValidity) {
+        epochs.push(uidValidity);
+        return id === "48" ? offer : null;
+      },
+    });
     const out = await run(read, { message: "a1b2c3d4/INBOX/48", question: "?" }, mail);
+    expect(out.isError).toBeUndefined();
+    expect(epochs).toEqual([undefined]);
+  });
+
+  it("makes the model list again where a handle without an epoch finds no copy", async () => {
+    const mail = source({ async message() { return null; } });
+    const out = await run(read, { message: "a1b2c3d4/INBOX/41", question: "?" }, mail);
     expect(out.isError).toBe(true);
     expect(out.content).toContain("Call search_mail again");
-    expect(mail.asked.filter((a) => a.startsWith("message"))).toEqual([]);
   });
 
   it("reads at the epoch the handle names, and makes the model list again once the folder was renumbered", async () => {

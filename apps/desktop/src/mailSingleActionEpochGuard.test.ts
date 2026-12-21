@@ -118,3 +118,38 @@ describe("every action on one message takes its epoch", () => {
     }
   });
 });
+
+/**
+ * Where an action finds the epoch it acts at (review round 1, H1/H2). On the
+ * desktop one rule decides, `rowAt`: the list on screen, else every list kept,
+ * the open message with them, and nothing where two copies of one address
+ * disagree. A second lookup ("the first row with this address wins") took the
+ * epoch of another message under the same number. A list read anew drops what
+ * was read under another epoch, so "please reload" leads somewhere.
+ */
+describe("where the desktop finds the epoch an action acts at", () => {
+  const view = read("apps/desktop/src/components/mail/MailView.tsx");
+
+  it("looks the row up in one place, `rowAt`, for single actions, opening and bulk actions alike", () => {
+    expect(view).toMatch(/const heldRow = useStableHandler\([^]*?rowAt\(/);
+    expect(view.match(/heldRow\(/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(view).toContain("const at = heldRow(openId, false);");
+    // Opening and single actions refuse a conflict; bulk actions get no epoch for it.
+    expect(view.match(/if \(at\.kind === "conflict"\)/g)?.length).toBe(2);
+    expect(view).toContain("const at = heldRow(addressed);");
+    // The open message counts with the lists.
+    expect(view).toContain("withOpen && selectedId && message ? { address: selectedId, row: message } : undefined");
+    // No second lookup over the lists by address.
+    expect(view).not.toMatch(/\.\.\.\(searchResults \?\? \[\]\), \.\.\.\(flaggedResults \?\? \[\]\)\]\.find/);
+    expect(view).not.toMatch(/held\.find\(e => e\.id === addressed\)/);
+  });
+
+  it("drops rows of another epoch when the folder's first page was read anew", () => {
+    expect(view).toContain("if (offset === 0) dropOtherEpoch(place, page.messages);");
+  });
+
+  it("shows a mail failure on the phone in the core's words, never the raw code", () => {
+    const list = read("apps/mobile/src/screens/MailListScreen.tsx");
+    expect(list).not.toMatch(/toast\.error\(errorText\(e\)\)/);
+  });
+});

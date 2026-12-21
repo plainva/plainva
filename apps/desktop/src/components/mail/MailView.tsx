@@ -25,7 +25,7 @@ import {
   type SnoozeEntry,
   type SnoozePreset, mailErrorText, listedHere, rereadRows, unseenRows, takeListAnchor, restoreListAnchor, type ListAnchor } from "@plainva/ui/mail";
 import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
-import { actionRef, mailRef, type MailRef } from "@plainva/ui/mail";
+import { actionRef, mailRef, rowAt, MAIL_MAILBOX_CHANGED, type MailRef } from "@plainva/ui/mail";
 import { flatMailRows, mailListKeyAction, stepMailRow, stepMailRowInto, threadNavId, threadedMailRows, type MailNavStep } from "@plainva/ui/mail";
 import { getSettingsStore } from "../../services/settingsStore";
 import { templateVaultOf } from "../../services/dailyNotes";
@@ -360,18 +360,53 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
    */
   const [unifiedEnvelopes, setUnifiedEnvelopes] = useState<MailEnvelope[]>([]);
   /**
-   * The row the screen holds at an address, in any list it shows (plan
-   * `mail-einzelaktion-epoche`): an action on one message acts at the epoch
-   * that row was read under (`actionRef`).
+   * The row an action on the message at an address acts at (plan
+   * `mail-einzelaktion-epoche`): the list on screen decides, else every list
+   * the screen keeps, and the open message counts with them (`rowAt`). Two
+   * rows of one address under different epochs are two messages: `conflict`,
+   * and nothing acts. `withOpen: false` is for opening a message, where the
+   * message still on screen is the one being left.
    */
-  const heldRow = useStableHandler((address: string): MailEnvelope | undefined =>
-    [...unifiedEnvelopes, ...envelopes, ...sentEnvelopes, ...(searchResults ?? []), ...(flaggedResults ?? [])].find((e) => e.id === address));
-  const rowRef = useStableHandler((acct: MailAccountConfig, box: string, uid: string): Promise<MailRef> =>
-    actionRef(vaultPath ?? "", acct, box, uid, heldRow(unifiedId({ accountId: acct.id, mailbox: box, uid }))));
+  const heldRow = useStableHandler((address: string, withOpen: boolean = true) =>
+    rowAt(
+      address,
+      displayedEnvelopes,
+      [unifiedEnvelopes, envelopes, sentEnvelopes, searchResults ?? [], flaggedResults ?? []],
+      withOpen && selectedId && message ? { address: selectedId, row: message } : undefined,
+    ));
+  const rowRef = useStableHandler((acct: MailAccountConfig, box: string, uid: string): Promise<MailRef> => {
+    const at = heldRow(unifiedId({ accountId: acct.id, mailbox: box, uid }));
+    if (at.kind === "conflict") return Promise.reject(new Error(MAIL_MAILBOX_CHANGED));
+    return actionRef(vaultPath ?? "", acct, box, uid, at.kind === "row" ? at.row : undefined);
+  });
   /** The open message acts at the epoch it was read under, or its row's. */
   const shownRef = useStableHandler((acct: MailAccountConfig, box: string, shown: MailMessage): Promise<MailRef> => {
     const read = mailRef(acct, shown.id, shown.uidValidity);
     return read ? Promise.resolve(read) : rowRef(acct, box, shown.id);
+  });
+  /**
+   * After the folder was read anew (plan `mail-einzelaktion-epoche`, review
+   * round 1, condition 3): search hits, starred rows and the open message of
+   * that folder read under another epoch name messages by numbers that now
+   * name others. They leave the screen, so "please reload" leads somewhere:
+   * the next search, or the star filter switched on again, reads them at the
+   * new epoch. Without a renumbering every epoch matches and nothing changes.
+   */
+  const dropOtherEpoch = useStableHandler((place: { accountId: string; mailbox: string }, fresh: readonly MailEnvelope[]) => {
+    const epoch = fresh.find((e) => Number.isInteger(e.uidValidity))?.uidValidity;
+    if (epoch === undefined) return;
+    const stale = (id: string, uidValidity: number | undefined): boolean => {
+      const at = parseUnifiedId(id);
+      return !!at && at.accountId === place.accountId && at.mailbox === place.mailbox && uidValidity !== epoch;
+    };
+    const keep = (list: MailEnvelope[]) => (list.some((e) => stale(e.id, e.uidValidity)) ? list.filter((e) => !stale(e.id, e.uidValidity)) : list);
+    setSearchResults((r) => (r ? keep(r) : r));
+    setFlaggedResults((r) => (r ? keep(r) : r));
+    if (selectedId && message && stale(selectedId, message.uidValidity)) {
+      openIdRef.current = null;
+      setSelectedId(null);
+      setMessage(null);
+    }
   });
   const [unifiedBusy, setUnifiedBusy] = useState(false);
   /** Accounts whose inbox could not be read, with the reason. One failing
@@ -878,6 +913,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
         const listed = addressRows(page.messages, place);
         if (rereading) listAnchor.current = takeListAnchor(listRef.current, "data-nav-id");
         setEnvelopes((prev) => (offset === 0 ? listed : [...prev, ...unseenRows(prev, listed)]));
+        if (offset === 0) dropOtherEpoch(place, page.messages);
         setStale(false);
         setListAnsweredFor(forShown);
         // The first page IS the newest window of this folder, so it may also
@@ -1081,7 +1117,15 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       // while the fetch runs (F4a). Remote images stay blocked either way.
       // The row it is opened from names the epoch the number was read under:
       // a stored copy of another epoch is another message and is not shown.
-      const row = heldRow(openId);
+      const at = heldRow(openId, false);
+      if (at.kind === "conflict") {
+        // Two rows of this address name two epochs: whichever copy were shown
+        // could be the other message's. Nothing is read; the list is reread.
+        toast.error(mailErrorText(new Error(MAIL_MAILBOX_CHANGED), t));
+        setLoadingMessage(false);
+        return;
+      }
+      const row = at.kind === "row" ? at.row : undefined;
       const warm = await cachedMessage(dbAdapter, acct.id, box, uid, row?.uidValidity);
       if (!current()) return;
       if (warm) {
@@ -1510,10 +1554,13 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       // must be that folder's, not the one of a row with the same number in
       // the folder on screen — or, in the merged list, in another mailbox's
       // folder of the same name.
-      const held = [...unifiedEnvelopes, ...envelopes, ...sentEnvelopes, ...(searchResults ?? []), ...(flaggedResults ?? [])];
+      // One rule with the single actions (`heldRow`): the list on screen, the
+      // open message, and no epoch where two copies of the address disagree —
+      // such a message is refused as "changed".
       const entries = group.uids.map(uid => {
         const addressed = unifiedId({ accountId: group.account.id, mailbox: group.mailbox, uid });
-        const row = held.find(e => e.id === addressed);
+        const at = heldRow(addressed);
+        const row = at.kind === "row" ? at.row : undefined;
         return { id: uid, uidValidity: row?.uidValidity, selectionId: addressed, label: (row?.subject || uid) + " · " + group.account.label + " / " + group.mailbox };
       });
       const result = await applyMailBulk(vaultPath, group.account, group.mailbox, entries, action, controller.signal);
@@ -1530,7 +1577,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
     setSelectedIds(prev => new Set([...prev].filter(id => !done.includes(id))));
     return done;
     } finally { setBulkRunning(false); }
-  }, [vaultPath, originGroups, envelopes, sentEnvelopes, searchResults, flaggedResults, unifiedEnvelopes, dbAdapter, t]);
+  }, [vaultPath, originGroups, heldRow, dbAdapter, t]);
 
   const bulkSetSeen = useCallback(
     async (ids: string[], seen: boolean) => {

@@ -223,6 +223,9 @@ export async function installMailMock(page: Page): Promise<void> {
           // been answered, so a test can act while one is on its way.
           if ((window as any).__slowSearch) await new Promise((r) => setTimeout(r, (window as any).__slowSearch));
           (window as any).__searchAnswered = ((window as any).__searchAnswered ?? 0) + 1;
+          // Or the hits a test names (`__searchHits`): mail older than the page,
+          // or read before the folder was renumbered.
+          if ((window as any).__searchHits) return (window as any).__searchHits;
           return envelopes.filter((e) => e.subject.toLowerCase().includes(q));
         }
         if (cmd === 'mail_list_flagged_envelopes') {

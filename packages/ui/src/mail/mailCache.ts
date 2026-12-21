@@ -68,7 +68,11 @@ const ADDED_COLUMNS = [
   // The epoch an IMAP UID was read under (plan `mail-einzelaktion-epoche`,
   // 2026-12-21). Nullable and without a default on purpose: `NULL` is a row
   // cached before the column, whose epoch nobody knows; `0` is "the server
-  // names none". A writer of 0.9.3 leaves it out and gets `NULL`, which is true.
+  // names none". A writer of 0.9.3 (after a downgrade) leaves it out: a row it
+  // inserts gets `NULL`, which is true; a row it updates keeps the value it
+  // had. After a renumbering only that writer saw, that value is the old
+  // epoch: an action on the row then names an epoch the server no longer has
+  // and is refused (`MAIL_MAILBOX_CHANGED`), it never reaches another message.
   `ALTER TABLE mail_envelopes ADD COLUMN uid_validity INTEGER`,
 ];
 
