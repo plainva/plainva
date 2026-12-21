@@ -192,6 +192,30 @@ describe("the cleanup on open (N3, N6, N8)", () => {
     expect(carriesSecret(JSON.stringify(raw.prepare("SELECT * FROM workspace_quarantine").all()))).toBe(false);
   });
 
+  it("a second open cuts nothing, also for the escape form (K1)", async () => {
+    const { raw, db } = await openIndex();
+    await seed(raw);
+    const escape = "JSON Parse error: Invalid escape character G";
+    raw.prepare("INSERT INTO pim_state (account_id, scope, cursor, last_sync_ts, last_error, last_error_kind, auth_revision) VALUES ('a1','account',NULL,1,?,'fatal',NULL)").run(escape);
+    raw.prepare("UPDATE workspace_quarantine SET details_json = ? WHERE quarantine_id = 'q3'").run(JSON.stringify({ message: escape }));
+    expect(await scrubKeptParseExcerpts(db)).toBe(6);
+    const after = JSON.stringify([raw.prepare("SELECT * FROM pim_state").all(), raw.prepare("SELECT * FROM workspace_quarantine").all()]);
+    for (let open = 2; open <= 4; open++) expect(await scrubKeptParseExcerpts(db), `open ${open}`).toBe(0);
+    expect(JSON.stringify([raw.prepare("SELECT * FROM pim_state").all(), raw.prepare("SELECT * FROM workspace_quarantine").all()])).toBe(after);
+  });
+
+  // F-D1: a JSON column that does not parse any more still quotes; it is cut
+  // as text (it reads no worse than it already does), once.
+  it("a JSON column that does not parse is cut as text", async () => {
+    const { raw, db } = await openIndex();
+    raw.prepare("INSERT INTO workspace_quarantine (quarantine_id,artifact_kind,remote_key,artifact_base64,artifact_sha256,error_code,reason_code,reason,details_json,first_seen_at,last_tried_at,status,resolved_at) VALUES ('q9','object','k9','','','E','unknown','fixed',?,'2026-12-20','2026-12-20','pending',NULL)")
+      .run(`{"message":"${v8Message(SECRET)}`);
+    expect(await scrubKeptParseExcerpts(db)).toBe(1);
+    const details = (raw.prepare("SELECT details_json FROM workspace_quarantine WHERE quarantine_id = 'q9'").get() as { details_json: string }).details_json;
+    expect(carriesSecret(details), details).toBe(false);
+    expect(await scrubKeptParseExcerpts(db)).toBe(0);
+  });
+
   it("a batch that fails at one row: every other row is cut, that one waits for the next open", async () => {
     const { raw, db } = await openIndex();
     await seed(raw);
@@ -259,5 +283,65 @@ describe("the rekey job keeps its failure cut (N3)", () => {
     expect(job?.lastError).toBeTruthy();
     expect(carriesSecret(job?.lastError ?? "")).toBe(false);
     expect(carriesSecret(JSON.stringify(saved))).toBe(false);
+  });
+});
+
+describe("the cut is idempotent (review K1)", () => {
+  // Every reader and every save cuts again; a cut that changed a cut text
+  // grew it on each pass (JavaScriptCore's escape form kept its marker and
+  // lost the placeholder's "[" each time).
+  let seed = 11;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const pick = <T,>(items: readonly T[]): T => items[Math.floor(rnd() * items.length)]!;
+  // With the markers themselves: one inside another left a piece one pass did not take.
+  const PARTS = ["Q", "z", "9", "\n", '"', "'", "\\", "]", "[", "}", "{", ":", ",", " ", "🔑", "é", "...", "[REDACTED]",
+    "Unexpected token '", " is not valid JSON", "Invalid escape character ", 'Unexpected identifier "', "Unrecognized token '", '" is not a valid unicode escape', " in JSON at position"];
+  const piece = (max: number) => { let s = ""; const n = Math.floor(rnd() * max); for (let i = 0; i < n; i++) s += pick(PARTS); return s; };
+  function v8(input: string): string | null {
+    try { JSON.parse(input); return null; } catch (error) { return (error as Error).message; }
+  }
+  const JSC = [
+    (s: string) => `JSON Parse error: Unexpected identifier "${s}"`,
+    (s: string) => `JSON Parse error: Unrecognized token '${s}'`,
+    (s: string) => `JSON Parse error: Invalid escape character ${s}`,
+    (s: string) => `JSON Parse error: "\\u${s}" is not a valid unicode escape`,
+    () => "JSON Parse error: Unexpected token '}'",
+    (s: string) => `Unexpected token ${s} in JSON at position 3`,
+  ];
+
+  it("cutting a cut text changes nothing, whole, shortened and embedded", () => {
+    const texts: string[] = [];
+    for (let n = 0; n < 3000; n++) {
+      const message = rnd() < 0.4 ? v8(pick([`{"pass":${piece(30)}}`, `"${piece(30)}`, piece(40), `{"a":"${piece(20)}",}`])) : rnd() < 0.5 ? pick(JSC)(piece(12)) : piece(25);
+      if (!message) continue;
+      texts.push(message, `${piece(8)}${message}${piece(8)}`, `${message}\n${message}`, `${message} / ${pick(JSC)(piece(6))}`);
+      for (const cut of [5, 19, 20, 21, 40, 80]) texts.push(message.slice(0, cut));
+    }
+    const notIdempotent = texts.filter((text) => withoutParseExcerpt(withoutParseExcerpt(text)) !== withoutParseExcerpt(text));
+    expect(notIdempotent.slice(0, 3)).toEqual([]);
+    expect(texts.length).toBeGreaterThan(20000);
+  });
+
+  it("markers inside markers: one value however often cut", () => {
+    for (const text of [
+      "JSON Parse error: Invalid escape character Unexpected token '[:Unrecognized t",
+      'JSON Parse error: Invalid escape character [REDACTED]..." is not a valid unicode escape[Unrecognized token \'',
+    ]) {
+      const once = withoutParseExcerpt(text);
+      expect(withoutParseExcerpt(once)).toBe(once);
+    }
+  });
+
+  it("the escape form: the second cut keeps the placeholder", () => {
+    const once = withoutParseExcerpt("JSON Parse error: Invalid escape character G");
+    expect(once).toBe("JSON Parse error: Invalid escape character [REDACTED]");
+    expect(withoutParseExcerpt(once)).toBe(once);
+  });
+
+  it("keptStrings of a kept value is that same value", () => {
+    const value = { lastError: "JSON Parse error: Invalid escape character G", nested: [{ message: v8(`{"pass":Geheim}`) }], n: 1 };
+    const once = keptStrings(value);
+    expect(once).not.toBe(value);
+    expect(keptStrings(once)).toBe(once);
   });
 });

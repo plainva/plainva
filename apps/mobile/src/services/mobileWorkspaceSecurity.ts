@@ -170,11 +170,11 @@ function forgetPublications(vaultId: string): void {
 export async function getMobileWorkspaceStatus(vaultId: string): Promise<MobileWorkspaceStatus | null> {
   const value = await Preferences.get({ key: statusKey(vaultId) });
   const status = value.value ? JSON.parse(value.value) as MobileWorkspaceStatus : null;
-  // A status kept by a version that kept a parse failure's words: cut once and
-  // stored cut (finding 2026-12-19, second line).
-  const kept = keptStrings(status);
-  if (kept !== status) await Preferences.set({ key: statusKey(vaultId), value: JSON.stringify(kept) }).catch(() => undefined);
-  return kept;
+  // A status kept by a version that kept a parse failure's words is shown cut
+  // (finding 2026-12-19, second line). Reading never writes (review K1): a
+  // write-back after the read would put the read state over a newer one saved
+  // meanwhile. The stored value is cut by its next save.
+  return keptStrings(status);
 }
 
 async function saveStatus(vaultId: string, status: MobileWorkspaceStatus): Promise<void> {

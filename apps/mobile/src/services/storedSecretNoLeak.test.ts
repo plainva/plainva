@@ -102,6 +102,54 @@ describe("a damaged sign-in on the phone carries no text of its secret", () => {
     const read = await getMobileWorkspaceStatus("v1");
     expect(read?.phase).toBe("setup-incomplete");
     expect(leaks(JSON.stringify(read))).toBe(false);
-    expect(leaks(capPrefs.get(statusKey) ?? "")).toBe(false);
+  });
+
+  // Review K1: a read that wrote back put the read state over one saved
+  // meanwhile, and a text the cut changed on every pass grew on every read.
+  it("reading the workspace status never writes, and never over a newer one (K1)", async () => {
+    const { getMobileWorkspaceStatus } = await import("./mobileWorkspaceSecurity");
+    const { Preferences } = await import("@capacitor/preferences");
+    capPrefs.clear();
+    const statusKey = "workspace_status_mobile_v-race";
+    const quoting = JSON.stringify({ version: 1, phase: "error", lastError: "start: JSON Parse error: Invalid escape character G" });
+    capPrefs.set(statusKey, quoting);
+    const newer = JSON.stringify({ version: 1, phase: "active", lastError: null });
+    const get = Preferences.get;
+    let sets = 0;
+    const set = vi.spyOn(Preferences, "set").mockImplementation(async ({ key, value }) => { sets++; capPrefs.set(key, value); });
+    // The workspace comes up while the status is being read: its save lands
+    // between the read and whatever the read does after it.
+    const once = vi.spyOn(Preferences, "get").mockImplementationOnce(async (options) => {
+      const value = await get(options);
+      capPrefs.set(statusKey, newer);
+      return value;
+    });
+    const read = await getMobileWorkspaceStatus("v-race");
+    expect(JSON.stringify(read)).not.toContain("character G");
+    expect(capPrefs.get(statusKey)).toBe(newer);
+    once.mockRestore();
+    // Reads of a quoting status write nothing, however often.
+    capPrefs.set(statusKey, quoting);
+    sets = 0;
+    const shown = new Set<string>();
+    for (let i = 0; i < 5; i++) shown.add(JSON.stringify(await getMobileWorkspaceStatus("v-race")));
+    expect(sets).toBe(0);
+    expect(shown.size).toBe(1);
+    expect(capPrefs.get(statusKey)).toBe(quoting);
+    set.mockRestore();
+  });
+
+  it("the status line says a failure without what a parse failure quoted, like the desktop's (F-B1)", async () => {
+    const { syncLineText } = await import("@plainva/ui");
+    const said = (() => { try { JSON.parse(`Geheim\nPasswort`); } catch (e) { return (e as Error).message; } return ""; })();
+    for (const message of [said, `pull: ${said}`, `JSON Parse error: Unexpected identifier "${SECRET.slice(0, 6)}"`]) {
+      const line = syncLineText(message);
+      expect(carriesSecret(line) || line.includes("Passwort"), line).toBe(false);
+    }
+    // The phone's status line takes every message through it, as the desktop's does.
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./syncService.ts", import.meta.url), "utf8");
+    expect(source).toContain("if (next.message) next = { ...next, message: syncLineText(next.message) };");
+    expect(source.match(/next = \{ \.\.\.next, message:/g)).toHaveLength(1);
   });
 });

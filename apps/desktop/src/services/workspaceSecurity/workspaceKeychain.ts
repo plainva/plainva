@@ -138,11 +138,11 @@ export const WORKSPACE_MINIMUM_CLIENT_VERSION = "0.4.1";
 export async function getWorkspaceSecurityStatus(vaultPath: string): Promise<WorkspaceSecurityPublicStatus | null> {
   const store = await getSettingsStore();
   const status = (await store.get<WorkspaceSecurityPublicStatus>(workspaceSecurityStatusKey(vaultPath))) ?? null;
-  // A status kept by a version that kept a parse failure's words: cut once and
-  // stored cut (finding 2026-12-19, second line).
-  const kept = keptStrings(status);
-  if (kept !== status) await store.set(workspaceSecurityStatusKey(vaultPath), kept).then(() => store.save()).catch(() => undefined);
-  return kept;
+  // A status kept by a version that kept a parse failure's words is shown cut
+  // (finding 2026-12-19, second line). Reading never writes (review K1): a
+  // write-back after the read would put the read state over a newer one saved
+  // meanwhile. The stored value is cut by its next save.
+  return keptStrings(status);
 }
 
 export async function saveWorkspaceSecurityStatus(vaultPath: string, status: WorkspaceSecurityPublicStatus): Promise<void> {

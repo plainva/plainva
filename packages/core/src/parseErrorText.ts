@@ -120,7 +120,9 @@ function jscCuts(text: string): Cut[] {
   }
   for (const at of occurrences(text, JSC_ESCAPE)) {
     const start = at + JSC_ESCAPE.length;
-    if (start < text.length) cuts.push({ from: start, to: start + charUnits(text, start), with: REDACTED });
+    // The marker stays, so a cut text must not be cut again (review K1: each
+    // pass took the placeholder's "[" and the text grew by nine units).
+    if (start < text.length && !text.startsWith(REDACTED, start)) cuts.push({ from: start, to: start + charUnits(text, start), with: REDACTED });
   }
   for (const tail of occurrences(text, JSC_UNICODE_TAIL)) {
     // `"\u` and four raw units, then the closing quote at `tail`: seven units back.
@@ -129,7 +131,27 @@ function jscCuts(text: string): Cut[] {
   return cuts;
 }
 
+/**
+ * Every cut a text needs, as one value: cutting it again changes nothing
+ * (review K1). Readers and saves cut what they keep, again and again; one
+ * pass can leave a marker with a piece the next pass cuts (markers inside
+ * other markers, JavaScriptCore's escape form, which keeps its marker), so
+ * the passes run until the text stands. Each pass only takes more away.
+ */
 export function withoutParseExcerpt(text: string): string {
+  let current = text;
+  for (let pass = 0; pass < CUT_PASSES_MAX; pass++) {
+    const next = cutOnce(current);
+    if (next === current) return current;
+    current = next;
+  }
+  return current;
+}
+
+/** Passes before a text stands; a real message needs one or two. */
+const CUT_PASSES_MAX = 16;
+
+function cutOnce(text: string): string {
   if (!MARKERS.some((marker) => text.includes(marker))) return text;
   const cuts = [...v8Cuts(text), ...jscCuts(text)].sort((a, b) => a.from - b.from || b.to - a.to);
   let out = "";
@@ -210,7 +232,9 @@ function cutStored(text: string, json: boolean): string {
     const kept = keptStrings(value);
     return kept === value ? text : JSON.stringify(kept);
   } catch {
-    return text;
+    // A JSON text that does not parse any more (review F-D1) is cut as text: it
+    // reads no worse than it already does, and it stops quoting.
+    return withoutParseExcerpt(text);
   }
 }
 
