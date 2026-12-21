@@ -151,18 +151,30 @@ describe("\"Send again\" sends nothing whole that the conversation redacts now (
     // A store that, while a write is on its way, reads the conversation as not there (a file being replaced).
     const conversations = inner(s).vault.conversations;
     const { load, save } = { load: conversations.load.bind(conversations), save: conversations.save.bind(conversations) };
+    // The test holds the write open and lets it go itself: no clock, no waiting.
     let writing = 0;
+    let release: () => void = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    let started: () => void = () => {};
+    const begun = new Promise<void>((done) => (started = done));
     conversations.save = async (record: unknown) => {
       writing += 1;
-      await new Promise((done) => setTimeout(done, 30));
+      started();
+      await held;
       await save(record);
       writing -= 1;
     };
     conversations.load = async (id: string) => (writing > 0 ? null : load(id));
     const toggled = s.toggleRedact("B.md");
-    await Promise.resolve();
-    // Asked at once: "Send again" waits for the write, reads the choice, and goes (B carried nothing to redact).
-    expect(await s.retryLast()).toEqual({ kind: "answered" });
+    await begun;
+    // Asked while the write hangs; then the write is let go. "Send again" waited for it, read the choice it made,
+    // and goes (B carried nothing to redact); without the wait it would have read no conversation.
+    const retried = s.retryLast();
+    // One turn of the event loop: every step of "Send again" that does not wait for the write is done by then.
+    await new Promise((next) => setTimeout(next, 0));
+    expect(writing).toBe(1);
+    release();
+    expect(await retried).toEqual({ kind: "answered" });
     await toggled;
     expect(fake.sent).toHaveLength(2);
   });
