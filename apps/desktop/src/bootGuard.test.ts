@@ -226,7 +226,7 @@ describe.each(SHELLS)("boot guard ($name)", ({ guard, html: htmlPath }) => {
         const guard = runGuard();
         guard.fire("error", event);
         const text = guard.overlay()?.textContent ?? "";
-        const said = "error" in event ? `${event.error.name}: ${event.error.message}` : "SyntaxError: Unexpected token '<'";
+        const said = "error" in event && event.error ? `${event.error.name}: ${event.error.message}` : "SyntaxError: Unexpected token '<'";
         expect(text).toContain(said);
         expect(text).not.toContain("[REDACTED]");
       } finally {
