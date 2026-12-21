@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isCarrying } from "../services/fileMoved";
-import { dirtyStore } from "../services/dirtyStore";
 import type { SplitDirection } from "../components/SplitButton";
 import { isVirtualPath } from "../components/graph/virtualPaths";
 import { opensExternally } from "@plainva/ui";
@@ -651,22 +650,6 @@ export function usePaneLayout({ vaultPath, validatePath, onOpenPath, onRequestPi
     setLayout((prev) => normalizeLayout({ ...prev, panes: prev.panes.map((p) => closeByPrefixInPane(p, prefix, keep)) }));
   }, []);
 
-  /**
-   * After a deletion, whatever removed the file (the tree, a folder with the
-   * note in it, the cascade dialog, the assistant, the sync through the
-   * chain), in every window: a tab whose editor holds unsaved text stays
-   * (issue #209, first review F3). Its editor says the file is gone, and only
-   * "Save here again" writes it back; closing the tab then recreates nothing.
-   * A clean tab closes as before. Saving the open text before a deletion in
-   * the deleting window (as the phone's own deletions do) would not replace
-   * this door: a deletion from elsewhere, or a save that failed, still leaves
-   * a tab with unsaved text.
-   */
-  const closeDeletedTabs = useCallback((prefix: string, keep?: (path: string) => boolean) => {
-    const unsaved = dirtyStore.get();
-    closeTabsByPrefix(prefix, (path) => unsaved.has(path) || keep?.(path) === true);
-  }, [closeTabsByPrefix]);
-
   // Never under an editor that is carrying its text away from its tab's path,
   // whoever asks — that editor retargets the tab itself (`holdWhileCarrying`).
   const renameTabPrefix = useCallback((oldPrefix: string, newPrefix: string, skip?: (path: string) => boolean) => {
@@ -767,7 +750,6 @@ export function usePaneLayout({ vaultPath, validatePath, onOpenPath, onRequestPi
     closeTabsBulk,
     toggleTabPinned,
     closeTabsByPrefix,
-    closeDeletedTabs,
     renameTabPrefix,
     focusPane,
     splitEditor,

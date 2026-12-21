@@ -74,7 +74,7 @@ import { EditorHost } from "../EditorHost";
 import { AppBar } from "../components/AppBar";
 import { aiEnabled, focusAiNote, openAiSheet, useMobileAiEnabled } from "../services/ai/mobileAiPorts";
 import { useMobileAiSession } from "../services/ai/mobileAiLoader";
-import { FILE_MOVED_EVENT, FILE_REMOVED_EVENT, movedPathOf, removedWith, type FileMovedDetail, type FileRemovedDetail } from "../services/fileMoved";
+import { FILE_MOVED_EVENT, movedPathOf, type FileMovedDetail } from "../services/fileMoved";
 import { NOTE_HISTORY_EVENT, takeNoteHistoryRequest } from "../services/noteHistoryRequest";
 import { loadPart } from "@plainva/ui/partLoad";
 
@@ -171,8 +171,7 @@ export function NoteScreen({
    * the question sits above it. Nothing is written back to the old place
    * unless the reader says so.
    */
-  // `deleted`: the vault's chain said the note was removed in the app (issue 209, first review F3).
-  const [vanished, setVanished] = useState<{ kind: "checking" } | { kind: "ask"; candidates: string[]; searching: boolean } | { kind: "gone"; searching: boolean; deleted?: boolean } | null>(null);
+  const [vanished, setVanished] = useState<{ kind: "checking" } | { kind: "ask"; candidates: string[]; searching: boolean } | { kind: "gone"; searching: boolean } | null>(null);
   /** Content hash and modification time the index held at the last load or save. */
   const knownIdentityRef = useRef<KnownFileIdentity | null>(null);
   const [marked, setMarked] = useState(false);
@@ -842,29 +841,6 @@ export function NoteScreen({
     window.addEventListener(FILE_MOVED_EVENT, followSyncMove);
     return () => window.removeEventListener(FILE_MOVED_EVENT, followSyncMove);
   }, [followSyncMove]);
-  /** Whether this screen holds text its file does not have. */
-  const holdsUnsaved = () => {
-    const text = liveText();
-    return noteSaver.hasPending(path, vault) || (text !== null && doc !== null && text !== (getLastPersistedText(vault, path) ?? doc));
-  };
-  // Removed in the app, whoever asked — its own menu, a list, a folder with
-  // it, the assistant, the sync (issue 209, first review F3): with unsaved
-  // text the screen stays, keeps it, and says the note is gone; nothing is
-  // written back but by "Save here again". A clean screen finds its note
-  // missing, as for any deletion.
-  const followRemoval = useStableHandler((event: Event) => {
-    const removed = (event as CustomEvent<FileRemovedDetail>).detail;
-    if (!removed || removed.vaultId !== vault.vaultId || !removedWith(path, removed.path)) return;
-    if (carryHeardRef.current) return;
-    if (holdsUnsaved()) {
-      if (vanishTimerRef.current !== null) { window.clearTimeout(vanishTimerRef.current); vanishTimerRef.current = null; }
-      setVanished({ kind: "gone", searching: false, deleted: true });
-    } else noticeVanished();
-  });
-  useEffect(() => {
-    window.addEventListener(FILE_REMOVED_EVENT, followRemoval);
-    return () => window.removeEventListener(FILE_REMOVED_EVENT, followRemoval);
-  }, [followRemoval]);
   /** "Save here again": the reader brings the file back where it was. */
   const restoreHere = useStableHandler(async () => {
     const text = liveText();
@@ -2040,8 +2016,7 @@ export function NoteScreen({
               onClick: () => {
                 setMenu(false);
                 void confirmDeleteFile(vault, path, title, t).then((ok) => {
-                  // Unsaved text keeps the screen open, saying the note is gone (`followRemoval`).
-                  if (ok && !holdsUnsaved()) onBack();
+                  if (ok) onBack();
                 });
               },
             },

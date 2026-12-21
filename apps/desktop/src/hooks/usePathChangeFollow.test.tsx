@@ -4,9 +4,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { usePathChangeFollow } from "./usePathChangeFollow";
 import { closeByPrefixInPane, renamePrefixInPane, usePaneLayout, type Pane } from "./usePaneLayout";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { dirtyStore } from "../services/dirtyStore";
 import { PATH_CHANGE_EDITORS_EVENT, holdWhileCarrying, isCarrying, pathAfter, tellPathChange, type PathChangeDetail } from "../services/fileMoved";
 
 /**
@@ -117,55 +114,5 @@ describe("an editor carrying its text holds its tab", () => {
       .toEqual(["Archiv/Projekt/a/b/Tief.md", "Projekt 2/Plan.md", "Archiv/Projekt"]);
     expect(pathAfter("Notes/A.md", { kind: "removed", path: "Notes" })).toBeNull();
     expect(pathAfter("Other.md", { kind: "removed", path: "Notes" })).toBeUndefined();
-  });
-});
-
-describe("a deletion never closes a tab that holds unsaved text (issue #209, first review F3)", () => {
-  afterEach(() => dirtyStore.clearAll());
-
-  it("keeps a tab with unsaved text and closes the clean ones, for a note and for a folder", async () => {
-    expect.hasAssertions();
-    const { result } = renderHook(() => usePaneLayout({ vaultPath: "/vault-del", validatePath: async () => true, layoutScope: "path-change-delete" }));
-    await waitFor(() => expect(result.current.layoutReady).toBe(true));
-    for (const path of ["Notes/A.md", "Notes/B.md", "Notes/Sub/C.md", "Other.md", "Clean.md"]) act(() => { result.current.openTab(0, path, true); });
-    const shown = () => result.current.layout.panes.flatMap(paths);
-    await waitFor(() => expect(shown()).toHaveLength(5));
-    dirtyStore.set("Notes/Sub/C.md", true, "editor-1");
-    dirtyStore.set("Other.md", true, "editor-2");
-    act(() => { result.current.closeDeletedTabs("Notes"); });
-    act(() => { result.current.closeDeletedTabs("Other.md"); });
-    act(() => { result.current.closeDeletedTabs("Clean.md"); });
-    expect(shown()).toEqual(["Notes/Sub/C.md", "Other.md"]);
-  });
-
-  it("keeps it when the chain tells the removal, whoever asked (a folder, the assistant, the sync)", async () => {
-    expect.hasAssertions();
-    const { result } = renderHook(() => {
-      const layout = usePaneLayout({ vaultPath: "/vault-del2", validatePath: async () => true, layoutScope: "path-change-delete-2" });
-      usePathChangeFollow("/vault-del2", layout.renameTabPrefix, layout.closeDeletedTabs);
-      return layout;
-    });
-    await waitFor(() => expect(result.current.layoutReady).toBe(true));
-    for (const path of ["Box/Kept.md", "Box/Gone.md"]) act(() => { result.current.openTab(0, path, true); });
-    const shown = () => result.current.layout.panes.flatMap(paths);
-    await waitFor(() => expect(shown()).toHaveLength(2));
-    // No editor claims it here: the unsaved mark alone keeps the tab.
-    dirtyStore.set("Box/Kept.md", true, "editor-3");
-    act(() => { tellPathChange("/vault-del2", { kind: "removed", path: "Box" }); });
-    expect(shown()).toEqual(["Box/Kept.md"]);
-  });
-
-  it("is the door every deletion of both window kinds goes through", () => {
-    expect.hasAssertions();
-    const shell = readFileSync(join(__dirname, "../AppShell.tsx"), "utf8");
-    const aux = readFileSync(join(__dirname, "../AuxApp.tsx"), "utf8");
-    // The tree, the cascade dialog and the chain's word, in the main window and the auxiliary one.
-    expect(shell).toContain("onCloseTabsByPrefix={closeDeletedTabs}");
-    expect(shell).toMatch(/const handleCascadeDeleted = useStableHandler\(\(paths: string\[\]\) => \{\s*for \(const p of paths\) closeDeletedTabs\(p\);/);
-    expect(shell).toContain("usePathChangeFollow(vaultPath, renameTabPrefix, closeDeletedTabs);");
-    expect(aux).toContain("<CascadeDeleteHost onDeleted={(paths) => { for (const p of paths) closeDeletedTabs(p); }} />");
-    expect(aux).toContain("usePathChangeFollow(vaultPath, renameTabPrefix, closeDeletedTabs);");
-    // The cascade dialog of the main window reports through handleCascadeDeleted.
-    expect(shell).toMatch(/<CascadeDeleteHost onDeleted=\{handleCascadeDeleted\}/);
   });
 });

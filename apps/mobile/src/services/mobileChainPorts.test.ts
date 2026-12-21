@@ -5,7 +5,7 @@ import { MemoryWorkspaceStateStore } from "@plainva/core/workspace";
 import { MemoryVaultAdapter } from "../../../../packages/core/test/helpers/memoryVault";
 import { realSqlite } from "../../../../packages/core/test/helpers/realSqlite";
 import { mobileChainPorts } from "./mobileChainPorts";
-import { FILE_MOVED_EVENT, FILE_REMOVED_EVENT, movedPathOf, removedWith, type FileMovedDetail, type FileRemovedDetail } from "./fileMoved";
+import { FILE_MOVED_EVENT, movedPathOf, type FileMovedDetail } from "./fileMoved";
 
 /**
  * The phone's chain ports, by behaviour (stability plan R2, review of
@@ -73,27 +73,6 @@ describe("a move that landed reaches the note screen (issue 209)", () => {
     expect(told).toEqual([{ from: "Projekt", to: "Archiv/Projekt", vaultId: "vault-1" }]);
     expect(await storage.readTextFile("Archiv/Projekt/Plan.md")).toBe("plan\n");
     expect(await storage.exists("Gone.md")).toBe(false);
-  });
-
-  it("tells a removal, of a note and of a folder, under the vault's id, so the open screen keeps its unsaved text (first review F3)", async () => {
-    const storage = new MemoryVaultAdapter(1_000);
-    await storage.writeTextFile("Box/In.md", "in\n");
-    await storage.writeTextFile("Gone.md", "gone\n");
-    const db = await realSqlite();
-    const chain = buildVaultChain(mobileChainPorts({
-      vaultId: "vault-2", storage, versions: {}, deviceId: "phone-a",
-      index: { db, queue: new SyncQueue(db) }, workspace: null, kind: "container",
-    }));
-    const told: FileRemovedDetail[] = [];
-    const hear = (event: Event) => void told.push((event as CustomEvent<FileRemovedDetail>).detail);
-    window.addEventListener(FILE_REMOVED_EVENT, hear);
-    try {
-      await chain.files.deleteItem("Gone.md", false, { confirmed: true });
-      await chain.files.deleteItem("Box", true, { confirmed: true });
-    } finally { window.removeEventListener(FILE_REMOVED_EVENT, hear); }
-    expect(told).toEqual([{ path: "Gone.md", vaultId: "vault-2" }, { path: "Box", vaultId: "vault-2" }]);
-    expect(removedWith("Box/In.md", "Box")).toBe(true);
-    expect(removedWith("Box 2/In.md", "Box")).toBe(false);
   });
 
   it("knows where an open note goes when its folder moves, and leaves a sibling of the same name start alone", () => {

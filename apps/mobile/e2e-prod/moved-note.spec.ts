@@ -324,40 +324,6 @@ test.describe("a note that is OPEN while it is moved outside Plainva (issue 110)
     }
   });
 
-  test("deleting the open note with unsaved text from its own menu saves it first: the text is in its snapshot, the note gone, the screen back (S2; featureParity delete-with-unsaved-text)", async ({ page, context }) => {
-    const sql = await installSqlBridge(context);
-    try {
-      const row = await openBlogFolder(page, sql, [["4 blog/link-50.md", NOTE], ["4 blog/other.md", "# Other\n"]]);
-      await row.click();
-      await typeIntoNote(page, " Not saved yet.");
-      // The menu sits in the reader's bar.
-      await page.getByTestId("note-done").click();
-      await page.getByTestId("note-menu").click();
-      await page.locator(".m-sheet").getByRole("button", { name: "Delete" }).click();
-      await page.getByTestId("confirm-act").click();
-
-      await expect.poll(() => onDisk(page, "4 blog/link-50.md")).toBe(false);
-      await expect(page.getByTestId("note-vanished")).toHaveCount(0);
-      await expect(page.getByTestId("note-menu")).toHaveCount(0);
-      // The snapshot taken before the deletion holds the text typed last.
-      const kept = await page.evaluate(async () => {
-        const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
-        const dir = "vault/.plainva/backups/4 blog";
-        const names = (await fs.readdir({ path: dir, directory: "DATA" }).catch(() => ({ files: [] as Array<{ name: string }> }))).files.map((f) => f.name);
-        const texts: string[] = [];
-        // A snapshot before a deletion is written as bytes: the browser store gives it back as a Blob.
-        for (const name of names.filter((n) => n.startsWith("link-50.md."))) {
-          const data: unknown = (await fs.readFile({ path: `${dir}/${name}`, directory: "DATA", encoding: "utf8" })).data;
-          texts.push(data instanceof Blob ? await data.text() : String(data));
-        }
-        return texts;
-      });
-      expect(kept.some((text) => text.includes("Not saved yet.")), JSON.stringify(kept)).toBe(true);
-    } finally {
-      sql.close();
-    }
-  });
-
   test("keeps the unsaved text of a note deleted outside Plainva until it is saved back", async ({ page, context }) => {
     const sql = await installSqlBridge(context);
     try {
