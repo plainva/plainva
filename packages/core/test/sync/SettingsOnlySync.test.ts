@@ -134,7 +134,7 @@ describe("a refused sign-in is not knocked on by the settings-only sync", () => 
   const HOUR = 60 * 60_000;
   const refused = () => Object.assign(new Error("WebDAV: HTTP 401 Unauthorized"), { status: 401 });
 
-  it("counts requests at the server: at most seven in 24 hours and three in any 30 minutes, at a 15 s interval", async () => {
+  it("counts the requests of a runner played as the shells' are: at most seven in 24 hours and three in any 30 minutes, at a 15 s interval", async () => {
     // As the shells' runners do (read): the guard reads the manifest and
     // swallows its failure on a plain connection, the run fails on the
     // keyfile's download; the look at the folder once a session.
@@ -208,6 +208,20 @@ describe("a refused sign-in is not knocked on by the settings-only sync", () => 
     sync.start();
     await vi.advanceTimersByTimeAsync(24 * HOUR);
     expect(runner.run).toHaveBeenCalledTimes(3);
+    await sync.stopAndDrain();
+  });
+
+  it("asked as on the real way, where the look at the folder throws the refusal itself: one request per step of the plan", async () => {
+    const requestsAt: number[] = [];
+    const t0 = Date.now();
+    const ask = () => { requestsAt.push(Date.now() - t0); return refused(); };
+    const runner = { guardBeforeCycle: vi.fn(async () => { ask(); }), run: vi.fn(async () => { throw ask(); }) };
+    const sessionCheck = vi.fn(async () => { throw ask(); });
+    const sync = new SettingsOnlySync(runner, target, vault, 15_000, () => undefined, sessionCheck);
+    sync.start();
+    await vi.advanceTimersByTimeAsync(24 * HOUR);
+    expect(requestsAt).toEqual([0, HOUR, 7 * HOUR]);
+    expect(runner.run).not.toHaveBeenCalled();
     await sync.stopAndDrain();
   });
 
