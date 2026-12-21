@@ -74,14 +74,21 @@ describe("a text shortened before it was cut (N1)", () => {
     expect(first).toBe(`Unexpected token 'G', "Geheim`);
     expect(carriesSecret(withoutParseExcerpt(first))).toBe(false);
     for (let n = "Unexpected token".length; n <= full.length; n++) {
-      expect(carriesSecret(withoutParseExcerpt(full.slice(0, n))), full.slice(0, n)).toBe(false);
+      const text = full.slice(0, n);
+      // Ending right after `'G'`, it reads as a script error naming a token
+      // (`Unexpected token '<'`, which must stay readable): that one
+      // character stays, nothing after it.
+      if (text === "Unexpected token 'G'") { expect(withoutParseExcerpt(text)).toBe(text); continue; }
+      expect(carriesSecret(withoutParseExcerpt(text)), text).toBe(false);
     }
   });
 
-  it("JavaScriptCore's fixed token text stays; V8's head after a structure character goes", () => {
+  it("JavaScriptCore's fixed token text stays; V8's head with its excerpt goes", () => {
     for (const c of ["}", "]", ",", ":", "{", "["]) expect(withoutParseExcerpt(`JSON Parse error: Unexpected token '${c}'`)).toBe(`JSON Parse error: Unexpected token '${c}'`);
     expect(carriesSecret(withoutParseExcerpt(`Unexpected token '}', "Geheim`))).toBe(false);
-    expect(withoutParseExcerpt(`Unexpected token 'G'`)).toBe("Unexpected token [REDACTED]");
+    expect(withoutParseExcerpt(`Unexpected token 'G`)).toBe("Unexpected token [REDACTED]");
+    expect(withoutParseExcerpt(`Unexpected token 'G',`)).toBe("Unexpected token [REDACTED]");
+    expect(withoutParseExcerpt(`Unexpected token 'G', ..`)).toBe("Unexpected token [REDACTED]");
   });
 
   it("cut first, then shortened: nothing of the secret at any length", () => {
@@ -343,5 +350,30 @@ describe("the cut is idempotent (review K1)", () => {
     const once = keptStrings(value);
     expect(once).not.toBe(value);
     expect(keptStrings(once)).toBe(once);
+  });
+});
+
+describe("V8's head counts only in its own form", () => {
+  it("a script error names a token and stays whole", () => {
+    for (const text of [
+      "SyntaxError: Unexpected token '<'",
+      "SyntaxError: Unexpected token 'export'\n    at loadChunk (http://tauri.localhost/assets/x.js:1:2)",
+      "Failed to fetch dynamically imported module: Unexpected token '<' at http://tauri.localhost/assets/Settings-abc123.js",
+      "JSON Parse error: Unexpected token '}'",
+      "Unexpected token ']' after rule",
+    ]) expect(withoutParseExcerpt(text)).toBe(text);
+  });
+
+  it("the head with its excerpt goes, also shortened before its tail (F-A1)", () => {
+    for (const text of [
+      `Unexpected token ']', ..."VHQQFM`,
+      `Unexpected token 'G', "Geheim-Pass`,
+      `pull: Unexpected token '🔑', "🔑Geheim`,
+      `Unexpected token '"', ""Geheim`,
+    ]) {
+      const cut = withoutParseExcerpt(text);
+      expect(cut, text).not.toMatch(/VHQQFM|Geheim/);
+      expect(cut).toContain("Unexpected token [REDACTED]");
+    }
   });
 });

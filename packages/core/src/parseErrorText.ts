@@ -63,6 +63,14 @@ function* occurrences(text: string, marker: string): Generator<number> {
   for (let at = text.indexOf(marker); at >= 0; at = text.indexOf(marker, at + 1)) yield at;
 }
 
+/**
+ * After V8's token words: the one character (a code point), then `', "` or
+ * `', ..."`, or the text ends on the way there. A script error always closes
+ * its quote and never goes on with `', `; only a text that ends right after
+ * `'G'` reads the same as one and keeps that one character.
+ */
+const V8_HEAD_FORM = /^(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S])(?:$|', (?:"|\.\.\.")|',(?: \.{0,3})?$)/;
+
 function v8Cuts(text: string): Cut[] {
   const cuts: Cut[] = [];
   for (const tail of occurrences(text, V8_TAIL)) {
@@ -84,9 +92,10 @@ function v8Cuts(text: string): Cut[] {
   // could hold after it goes, across lines, up to the end of the text.
   for (const head of occurrences(text, V8_TOKEN)) {
     if (cuts.some((cut) => cut.from <= head && head < cut.to)) continue;
-    // JavaScriptCore's fixed `Unexpected token '}'` names a JSON structure
-    // character, no input: it stays, unless V8's excerpt follows it.
-    if (/^[{}[\],:]'(?!, ")/.test(text.slice(head + V8_TOKEN.length, head + V8_TOKEN.length + 5))) continue;
+    // Only V8's own form counts: one character, then its excerpt. A script
+    // error names a token (`Unexpected token '<'`, `'export'`) and quotes no
+    // input; JavaScriptCore's fixed `Unexpected token '}'` neither.
+    if (!V8_HEAD_FORM.test(text.slice(head + V8_TOKEN.length, head + V8_TOKEN.length + 9))) continue;
     cuts.push({ from: head, to: Math.min(text.length, head + V8_RUN_MAX + V8_TAIL.length), with: `Unexpected token ${REDACTED}` });
   }
   for (const tail of occurrences(text, V8_OLD_TAIL)) {

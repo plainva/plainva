@@ -168,7 +168,10 @@ describe.each(SHELLS)("boot guard ($name)", ({ guard, html: htmlPath }) => {
     expect([...own].sort()).toEqual([...coreMarkers].sort());
     // The word it shows instead is the core's own, not a copy of it.
     expect(new Function(`return ${/var REDACTED = (.*);/.exec(source)![1]}`)()).toBe(value("REDACTED"));
-    expect(new Function(`return ${/var HEAD_ONLY = (.*);/.exec(source)![1]}`)()).toBe(value("V8_TOKEN"));
+    expect(new Function(`return ${/var V8_HEAD = (.*);/.exec(source)![1]}`)()).toBe(value("V8_TOKEN"));
+    expect(new Function(`return ${/var OLD_TAIL = (.*);/.exec(source)![1]}`)()).toBe(value("V8_OLD_TAIL"));
+    // The form a head counts in is the core's, character for character.
+    expect(/var V8_HEAD_FORM = (.*);/.exec(source)![1].replace(/\\x22/g, '"')).toBe(/const V8_HEAD_FORM = (.*);/.exec(core)![1]);
   });
 
   it("shows a parse failure's name and frames, never what it quoted", () => {
@@ -186,6 +189,10 @@ describe.each(SHELLS)("boot guard ($name)", ({ guard, html: htmlPath }) => {
       // A head with its tail is an excerpt, as a bare string too.
       ["error", { message: `Uncaught SyntaxError: Unexpected token 'G', "${SECRET}" is not valid JSON` }, ["[REDACTED]"]],
       ["promise", { reason: { name: "Error", message: `x" is not a valid unicode escape ${SECRET}` } }, ["Error"]],
+      // V8's shortened excerpt, and the old V8's form.
+      ["error", { message: `Uncaught SyntaxError: Unexpected token ']', ..."${SECRET}"... is not valid JSON` }, ["[REDACTED]"]],
+      ["error", { error: { name: "SyntaxError", message: `Unexpected token ']', ..."${SECRET}`, stack: "" } }, ["SyntaxError"]],
+      ["error", { message: `Uncaught SyntaxError: Unexpected token G in JSON at position 3 ${SECRET}` }, ["[REDACTED]"]],
     ];
     for (const [type, event, shown] of cases) {
       vi.useFakeTimers();
@@ -208,13 +215,19 @@ describe.each(SHELLS)("boot guard ($name)", ({ guard, html: htmlPath }) => {
     const html = Object.assign(new SyntaxError("Unexpected token '<'"), {
       stack: "SyntaxError: Unexpected token '<'\n    at https://app.local/assets/index-1.js:1:1",
     });
-    for (const event of [{ error: html }, { message: "Uncaught SyntaxError: Unexpected token '<'" }]) {
+    const word = Object.assign(new SyntaxError("Unexpected token 'export'"), {
+      stack: "SyntaxError: Unexpected token 'export'\n    at loadChunk (https://app.local/assets/x.js:1:2)",
+    });
+    const chunk = new TypeError("Failed to fetch dynamically imported module: Unexpected token '<' at https://app.local/assets/Settings-abc123.js");
+    const old = new SyntaxError("Unterminated string in JSON at position 5");
+    for (const event of [{ error: html }, { message: "Uncaught SyntaxError: Unexpected token '<'" }, { error: word }, { error: chunk }, { error: old }]) {
       vi.useFakeTimers();
       try {
         const guard = runGuard();
         guard.fire("error", event);
         const text = guard.overlay()?.textContent ?? "";
-        expect(text).toContain("SyntaxError: Unexpected token '<'");
+        const said = "error" in event ? `${event.error.name}: ${event.error.message}` : "SyntaxError: Unexpected token '<'";
+        expect(text).toContain(said);
         expect(text).not.toContain("[REDACTED]");
       } finally {
         vi.clearAllTimers();

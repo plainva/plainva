@@ -81,18 +81,31 @@
      the same test keeps the two equal). */
   var REDACTED = "[REDACTED]";
 
-  /* The text here comes from the engine as it is, never shortened before
-     (the core cuts texts that may have been cut short, hence its head-only
-     rule). V8's JSON.parse never quotes without its tail " is not valid JSON",
-     so "Unexpected token '" alone is a script's syntax error - most often a
-     bundle part that came back as HTML ("Unexpected token '<'") - and stays
-     readable: it is the failure this file is for. */
-  var HEAD_ONLY = "Unexpected token '";
+  /* Two markers count only in the form a JSON parse failure gives them, as in
+     the core: V8's "Unexpected token '" with its one character and excerpt
+     ("Unexpected token 'G', \"...\""); alone it is a script's syntax error -
+     most often a bundle part that came back as HTML ("Unexpected token '<'")
+     - and stays readable: it is the failure this file is for. The old V8's
+     " in JSON at position" only after "Unexpected token X". */
+  var V8_HEAD = "Unexpected token '";
+  var V8_HEAD_FORM = /^(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S])(?:$|', (?:\x22|\.\.\.\x22)|',(?: \.{0,3})?$)/;
+  var OLD_TAIL = " in JSON at position";
+  var OLD_HEAD_FORM = /Unexpected token (?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S])$/;
 
   function quotesInput(text) {
     for (var i = 0; i < PARSE_EXCERPT_MARKERS.length; i++) {
-      if (PARSE_EXCERPT_MARKERS[i] === HEAD_ONLY) continue;
-      if (text.indexOf(PARSE_EXCERPT_MARKERS[i]) !== -1) return true;
+      var marker = PARSE_EXCERPT_MARKERS[i];
+      var at = text.indexOf(marker);
+      while (at !== -1) {
+        if (marker === V8_HEAD) {
+          if (V8_HEAD_FORM.test(text.slice(at + marker.length, at + marker.length + 9))) return true;
+        } else if (marker === OLD_TAIL) {
+          if (OLD_HEAD_FORM.test(text.slice(Math.max(0, at - 19), at))) return true;
+        } else {
+          return true;
+        }
+        at = text.indexOf(marker, at + 1);
+      }
     }
     return false;
   }
