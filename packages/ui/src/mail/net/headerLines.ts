@@ -22,7 +22,10 @@
  *   blanks or a carriage return around it, mail-parser takes `\rFrom:` for `From:`, some read a lone carriage return
  *   as a line end (mail-parser reads the address after it as the field's), and some read a field out of a folded
  *   line. So every line of the header in which any of these
- *   readings finds the name counts, a folded one too (`lenientNames`). Where the header ends at a line that is not a
+ *   readings finds the name counts (`lenientNames`), a fold too where it is no fold of a field the rule reads. A line
+ *   that begins with SP or TAB under such a field continues it, for every reader (RFC 5322 2.2.3, and so DKIM and
+ *   DMARC read it): a name at its start is part of the value, as in the folded `h=` list of a signature; only what
+ *   follows a lone carriage return in it counts. Where the header ends at a line that is not a
  *   clean empty line (`\n` or `\r\n`), a reader may read on: the lines up to the first clean empty line count as well.
  *   A field that the strict rule reads more than once, or a different number of times than the lenient count, or
  *   whose line holds a carriage return that ends no line, is uncertain: an address field of it gives no mailbox (`fieldMailboxes`), and an uncertain `From` shows no sender
@@ -31,7 +34,11 @@
  * Named limits: the list of a mailbox reads the header fields the server picked out (`HEADER.FIELDS`); a line the
  * server does not take for the field never reaches either shell there, so the list counts only what the server
  * sent. An opened message reads its whole header. A field name in another case (`fRoM`) counts as the same field, as
- * in every reader. Linear in what it reads: the body behind the header is not walked.
+ * in every reader. A mail converted to CRLF twice (`\r\r\n`) whose text forwards a `From:` line shows no sender: a
+ * reader may read on past its unclean end (review 1 of mail-kopf-feldname, F1). A mail that begins with a byte-order
+ * mark shows no sender in either shell: the mark makes its first line no field (F2). A block that begins with two
+ * byte-order marks ends one UTF-16 unit earlier here than in Rust, where the decoder keeps the second: the fields and
+ * their certainty are the same (F7). Linear in what it reads: the body behind the header is not walked.
  */
 
 /** What a lenient reader trims around a field name: JavaScript's `trim` set, the byte-order mark among it. */
@@ -109,6 +116,12 @@ function lenientNames(content: string): string[] {
   return out;
 }
 
+/** What follows the first carriage return in a line that ends no line, "" where there is none. */
+function behindALoneCr(content: string): string {
+  const cr = content.indexOf("\r");
+  return cr < 0 ? "" : content.slice(cr + 1);
+}
+
 /** A header block as both shells read it. */
 export interface HeaderReading {
   /** Each field by the strict rule (lower-case name), its value unfolded and trimmed; of a repeated field the first. */
@@ -143,7 +156,12 @@ export function readHeaderBlock(text: string): HeaderReading {
   let line = lineAt(text, 0);
   for (; line; line = lineAt(text, line.start + line.raw.length)) {
     if (folds(line) && inParserField) {
-      countLenient(line.content);
+      // Under a field the rule reads, a line that begins with SP or TAB continues it (RFC 5322 2.2.3), for the sending
+      // and the receiving server and for DKIM and DMARC alike: a name at its start is part of the value (the folded
+      // `h=` list of a DKIM or ARC signature, `\t to:to:cc:`), never a field of its own. Only what follows a carriage
+      // return that ends no line counts, for a reader that takes that carriage return for a line end.
+      if (current) countLenient(behindALoneCr(line.content));
+      else countLenient(line.content);
       if (current) {
         current.value += " " + line.content.replace(/^[ \t]+/, "");
         if (line.content.includes("\r")) split.add(current.name);

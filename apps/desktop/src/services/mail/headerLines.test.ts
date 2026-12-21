@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setPlatformServices } from "@plainva/ui";
+import { headerLinesTables } from "@plainva/ui/testing";
 import {
   decodeHeaderBlock,
   fetchMessage,
@@ -25,19 +26,25 @@ import {
 interface Case {
   id: string;
   raw: string;
+  /** The bytes of a block that is no valid UTF-8 (`raw` then shows it decoded). */
+  rawHex?: string;
   fields: Record<string, string>;
   uncertain: string[];
   head: number;
   lines: string;
 }
-const tableOf = (name: string) =>
-  (JSON.parse(readFileSync(join(__dirname, "../../../../../packages/ui/src/mail", name), "utf8")) as { cases: Case[] }).cases;
+const TABLES = join(__dirname, "../../../../../packages/ui/src/mail");
+const tableOf = (name: string) => (JSON.parse(readFileSync(join(TABLES, name), "utf8")) as { cases: Case[] }).cases;
 const CASES = tableOf("headerLinesCases.json");
 const FUZZ = tableOf("headerLinesFuzz.json");
 const ALL = [...CASES, ...FUZZ];
 const NAMED = ["subject", "from", "to", "reply-to"];
+/** The fields the shells read out of a header (`head_fields` on the desktop, `parseMessage` and `pageEnvelopes` on the phone). */
+const READ = ["from", "to", "cc", "reply-to", "subject", "date", "message-id", "in-reply-to", "references", "list-unsubscribe", "list-unsubscribe-post"];
 
-const text = (raw: string) => decodeHeaderBlock(new TextEncoder().encode(raw));
+/** The bytes of a case as written. */
+const bytesOf = (c: Case) => (c.rawHex === undefined ? new TextEncoder().encode(c.raw) : Uint8Array.from(c.rawHex.match(/../g) ?? [], (b) => parseInt(b, 16)));
+const text = (c: Case) => decodeHeaderBlock(bytesOf(c));
 const sorted = (map: Map<string, string>) => Object.fromEntries([...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 const only = <T,>(entries: Iterable<[string, T]>) => Object.fromEntries([...entries].filter(([name]) => NAMED.includes(name)));
 
@@ -65,15 +72,47 @@ function oldReading(raw: string, first: boolean): Map<string, string> {
 }
 
 /** A value with its blanks, line ends and folds collapsed: how two readings of one line compare. */
-const plain = (value: string | undefined) => value?.replace(/[\s﻿]+/g, " ").trim();
+const plain = (value: string | undefined) => value?.replace(/[\s\uFEFF]+/g, " ").trim();
 
 describe("reading a header block, both shells alike", () => {
+  it("holds the tables its generator writes (PLAINVA_WRITE_HEADER_TABLES=1 writes them)", () => {
+    const tables = headerLinesTables();
+    if (process.env.PLAINVA_WRITE_HEADER_TABLES === "1") {
+      writeFileSync(join(TABLES, "headerLinesCases.json"), tables.cases);
+      writeFileSync(join(TABLES, "headerLinesFuzz.json"), tables.fuzz);
+    }
+    expect(readFileSync(join(TABLES, "headerLinesCases.json"), "utf8")).toBe(tables.cases);
+    expect(readFileSync(join(TABLES, "headerLinesFuzz.json"), "utf8")).toBe(tables.fuzz);
+  });
+
+  it("holds every field of a signed or relayed head certain, as the earlier readers read it (review 1, F5)", () => {
+    // DKIM and ARC fold their h= list, Received and Authentication-Results their clauses; a fold that begins with a
+    // name (`\t to:to:cc:`) continues the field above it and is no field of its own.
+    const heads = CASES.filter((c) => /^(signed|relayed)-/.test(c.id));
+    expect(heads.length).toBeGreaterThanOrEqual(7);
+    for (const c of heads) {
+      const reading = readHeaderBlock(text(c));
+      // A field the head carries more than once (Received, a second signature) is uncertain by the rule and read by no
+      // shell; the fields the shells read are all certain.
+      expect([...reading.uncertain].filter((name) => READ.includes(name)), c.id).toEqual([]);
+      for (const [first, name] of [true, false].flatMap((f) => ["from", "to", "reply-to", "subject"].map((n) => [f, n] as const))) {
+        expect(plain(reading.fields.get(name)), `${c.id} ${name}`).toBe(plain(oldReading(text(c), first).get(name)));
+      }
+      const phone = parseMessage(bytesOf(c));
+      expect(shownSender(phone.headers, phone.uncertain), c.id).toBe("Ada Lovelace <ada@example.org>");
+      const desktop = mailboxesOfHead(Buffer.from(c.lines, "utf8").toString("base64"), {});
+      expect(desktop.fromList, c.id).toEqual([{ name: "Ada Lovelace", address: "ada@example.org" }]);
+      expect(desktop.replyToList, c.id).toEqual([{ address: "discuss@lists.example" }]);
+      expect(desktop.toList?.map((m) => m.address), c.id).toEqual(["bob@example.net", "carol@example.net"]);
+    }
+  });
+
   it("reads every form and every random block of the tables as the Rust side does", () => {
     expect(CASES.length).toBeGreaterThanOrEqual(30);
     expect(FUZZ.length).toBe(2000);
     const wrong: string[] = [];
     for (const c of ALL) {
-      const reading = readHeaderBlock(text(c.raw));
+      const reading = readHeaderBlock(text(c));
       const got = { fields: sorted(reading.fields), uncertain: [...reading.uncertain].sort(), head: reading.head.length };
       if (JSON.stringify(got) !== JSON.stringify({ fields: c.fields, uncertain: c.uncertain, head: c.head })) wrong.push(`${c.id}: ${JSON.stringify(got)}`);
     }
@@ -83,8 +122,8 @@ describe("reading a header block, both shells alike", () => {
   it("reads the lines the desktop hands on as the whole head, for the fields they are handed on for", () => {
     const wrong: string[] = [];
     for (const c of ALL) {
-      const whole = readHeaderBlock(text(c.raw));
-      const lines = readHeaderBlock(text(c.lines));
+      const whole = readHeaderBlock(text(c));
+      const lines = readHeaderBlock(decodeHeaderBlock(new TextEncoder().encode(c.lines)));
       const a = { fields: only(whole.fields), uncertain: [...whole.uncertain].filter((n) => NAMED.includes(n)).sort() };
       const b = { fields: only(lines.fields), uncertain: [...lines.uncertain].filter((n) => NAMED.includes(n)).sort() };
       if (JSON.stringify(a) !== JSON.stringify(b)) wrong.push(`${c.id}: ${JSON.stringify(a)} / ${JSON.stringify(b)}`);
@@ -97,9 +136,9 @@ describe("reading a header block, both shells alike", () => {
     const wrong: string[] = [];
     let certain = 0;
     for (const c of ALL) {
-      const reading = readHeaderBlock(text(c.raw));
-      const first = oldReading(text(c.raw), true);
-      const last = oldReading(text(c.raw), false);
+      const reading = readHeaderBlock(text(c));
+      const first = oldReading(text(c), true);
+      const last = oldReading(text(c), false);
       for (const name of ["from", "to", "reply-to"]) {
         if (reading.uncertain.has(name)) continue;
         certain++;
@@ -115,7 +154,7 @@ describe("reading a header block, both shells alike", () => {
     const forms = ["bom-before-from-first", "cr-before-from-first", "cr-before-from-last", "vt-before-from", "nbsp-before-from", "from-twice", "crcrlf-throughout-from-in-body", "blank-line-under-no-field-ends"];
     for (const id of forms) {
       const c = CASES.find((entry) => entry.id === id)!;
-      const phone = parseMessage(c.raw);
+      const phone = parseMessage(bytesOf(c));
       expect(shownSender(phone.headers, phone.uncertain), id).toBe("");
       expect(fieldMailboxes(phone.headers, phone.uncertain, "from"), id).toEqual([]);
       const desktop = mailboxesOfHead(Buffer.from(c.lines, "utf8").toString("base64"), {});
@@ -126,7 +165,7 @@ describe("reading a header block, both shells alike", () => {
   it("replies to the sender, never to a Reply-To only a lenient reading finds, on both ways", () => {
     for (const id of ["bom-before-reply-to", "crcrlf-throughout", "crcrlf-end-then-clean-line", "ff-end", "field-in-a-fold-under-junk", "lone-cr-in-a-line", "cr-blank-line-ends"]) {
       const c = CASES.find((entry) => entry.id === id)!;
-      const phone = parseMessage(c.raw);
+      const phone = parseMessage(bytesOf(c));
       const phoneMessage = { from: shownSender(phone.headers, phone.uncertain), fromList: fieldMailboxes(phone.headers, phone.uncertain, "from"), replyToList: fieldMailboxes(phone.headers, phone.uncertain, "reply-to") };
       const desktop = mailboxesOfHead(Buffer.from(c.lines, "utf8").toString("base64"), {});
       for (const message of [phoneMessage, { from: "", ...desktop }]) {
@@ -139,7 +178,7 @@ describe("reading a header block, both shells alike", () => {
 
   it("keeps a line of blanks under a field a fold, as mail-parser does, and the Reply-To after it (review mail-antwort-nachzug-2, F3)", () => {
     const c = CASES.find((entry) => entry.id === "blank-line-under-a-field-folds")!;
-    const phone = parseMessage(c.raw);
+    const phone = parseMessage(bytesOf(c));
     expect(phone.headers.get("subject")).toBe("Hello");
     expect(fieldMailboxes(phone.headers, phone.uncertain, "reply-to")).toEqual([{ address: "list@lists.example" }]);
     expect(phone.text?.trim()).toBe("Body text");
@@ -147,7 +186,7 @@ describe("reading a header block, both shells alike", () => {
 
   it("reads a forwarded From in the text of a mail with a clean end as text", () => {
     const c = CASES.find((entry) => entry.id === "clean-end-then-from-in-body")!;
-    const phone = parseMessage(c.raw);
+    const phone = parseMessage(bytesOf(c));
     expect(shownSender(phone.headers, phone.uncertain)).toBe("Ada <ada@example.org>");
   });
 

@@ -173,11 +173,10 @@ describe("where a reply goes", () => {
     ];
     for (const value of replyTo) {
       const raw = `From: ${FROM}\r\nReply-To: ${value}\r\nSubject: s\r\n\r\nText\r\n`;
-      // A fold that reads as `From:` once trimmed (the old reading of both shells) makes the sender uncertain
-      // (mail-kopf-feldname): the reply then goes to no one rather than to an address any reading could take.
-      const sender = /\n From:/.test(value) ? [] : [{ name: "Ada", address: "ada@example.org" }];
+      // A fold under the Reply-To continues it (RFC 5322 2.2.3): ` From: evil@…` at its start is part of the value,
+      // never a sender of its own, so the sender stays certain (mail-kopf-feldname, review 1, H1).
       for (const message of [phoneRead(raw), desktopRead(raw)]) {
-        expect(replyTarget(message)).toEqual({ mailboxes: sender, replyTo: false });
+        expect(replyTarget(message)).toEqual({ mailboxes: [{ name: "Ada", address: "ada@example.org" }], replyTo: false });
       }
     }
     const folded = `From: bob@x.org\r\n From: <evil@x.example>\r\n Date: Mon\r\nSubject: s\r\n\r\nText\r\n`;

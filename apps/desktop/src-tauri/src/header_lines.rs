@@ -103,6 +103,11 @@ fn lenient_names(content: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// What follows the first carriage return in a line that ends no line, empty where there is none.
+fn behind_a_lone_cr(content: &[u8]) -> &[u8] {
+    content.iter().position(|b| *b == b'\r').map_or(&[], |cr| &content[cr + 1..])
+}
+
 /// A header block as both shells read it.
 pub(crate) struct HeaderReading {
     /// Each field by the strict rule (lower-case name) with its value as written, unfolded: the bytes after the
@@ -210,7 +215,13 @@ pub(crate) fn read_header_block(text: &[u8]) -> HeaderReading {
             current_line = Some((name, line.raw.to_vec()));
         }
         Step::Fold(line) => {
-            count(line.content, &mut lenient);
+            // Under a field the rule reads, a fold continues it (RFC 5322 2.2.3): a name at its start is part of the
+            // value (the folded `h=` list of a signature), never a field. Only what follows a lone CR counts.
+            if current.is_some() {
+                count(behind_a_lone_cr(line.content), &mut lenient);
+            } else {
+                count(line.content, &mut lenient);
+            }
             if let Some((name, value)) = current.as_mut() {
                 if line.content.contains(&b'\r') {
                     split.insert(name.clone());
@@ -283,8 +294,12 @@ pub(crate) fn named_header_lines(text: &[u8], names: &[&str]) -> Vec<u8> {
     let lenient_named = |content: &[u8]| lenient_names(content).iter().any(|name| named(name));
     let mut out = Vec::new();
     let mut keep = false;
+    // Whether the line above is a field the rule reads: a fold under it continues it, and only what follows a lone
+    // CR in the fold goes on to be counted, as `read_header_block` counts it.
+    let mut under_field = false;
     walk(text, |step| match step {
         Step::Field(line, name) => {
+            under_field = true;
             keep = named(&name);
             if keep {
                 out.extend_from_slice(line.raw);
@@ -296,12 +311,20 @@ pub(crate) fn named_header_lines(text: &[u8], names: &[&str]) -> Vec<u8> {
         Step::Fold(line) => {
             if keep {
                 out.extend_from_slice(line.raw);
+            } else if under_field {
+                let behind = behind_a_lone_cr(line.content);
+                if lenient_named(behind) {
+                    out.push(b'\r');
+                    out.extend_from_slice(behind);
+                    out.extend_from_slice(b"\r\n");
+                }
             } else if lenient_named(line.content) {
                 out.push(b'\r');
                 out.extend_from_slice(line.raw);
             }
         }
         Step::Other(line) => {
+            under_field = false;
             keep = false;
             if lenient_named(line.content) {
                 out.push(b'\r');
@@ -331,6 +354,14 @@ mod tests {
         String::from_utf8_lossy(value).trim_matches(LENIENT_BLANKS).to_string()
     }
 
+    /// The bytes of a case of a table: `rawHex` where the block is no valid UTF-8, else `raw`.
+    fn case_bytes(case: &serde_json::Value) -> Vec<u8> {
+        match case["rawHex"].as_str() {
+            Some(hex) => (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex")).collect(),
+            None => case["raw"].as_str().expect("raw").as_bytes().to_vec(),
+        }
+    }
+
     /// Every case of the shared table (`headerLinesCases.json`, also read by `headerLines.test.ts` in both shells):
     /// the fields, the uncertain fields and the end, and that the lines handed on to the web view read alike.
     fn reads_every_case(json: &str) -> usize {
@@ -338,8 +369,8 @@ mod tests {
         let cases = doc["cases"].as_array().expect("cases");
         for case in cases {
             let id = case["id"].as_str().unwrap_or("?");
-            let raw = case["raw"].as_str().expect("raw");
-            let reading = read_header_block(raw.as_bytes());
+            let raw = case_bytes(case);
+            let reading = read_header_block(&raw);
             let fields: BTreeMap<String, String> = reading.fields.iter().map(|(k, v)| (k.clone(), text_of(v))).collect();
             let want: BTreeMap<String, String> =
                 case["fields"].as_object().expect("fields").iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string())).collect();
@@ -347,10 +378,17 @@ mod tests {
             let uncertain: Vec<String> = reading.uncertain.iter().cloned().collect();
             let want: Vec<String> = case["uncertain"].as_array().expect("uncertain").iter().map(|v| v.as_str().unwrap().to_string()).collect();
             assert_eq!(uncertain, want, "uncertain fields of {id}");
+            // A signed or relayed head (review 1, F5): its folds continue their fields, and no field a shell reads is
+            // uncertain (one the head carries more than once, Received or a second signature, is, and nobody reads it).
+            if id.starts_with("signed-") || id.starts_with("relayed-") {
+                let read = ["from", "to", "cc", "reply-to", "subject", "date", "message-id", "in-reply-to", "references", "list-unsubscribe", "list-unsubscribe-post"];
+                let unsure: Vec<&String> = reading.uncertain.iter().filter(|name| read.contains(&name.as_str())).collect();
+                assert!(unsure.is_empty(), "{id}: {unsure:?}");
+            }
             // The end as a count of UTF-16 units in the web view: the head's length there.
-            let head = String::from_utf8_lossy(&raw.as_bytes()[..reading.head_end]).encode_utf16().count();
+            let head = String::from_utf8_lossy(&raw[..reading.head_end]).encode_utf16().count();
             assert_eq!(head as u64, case["head"].as_u64().expect("head"), "end of {id}");
-            let lines = named_header_lines(raw.as_bytes(), &["subject", "from", "to", "reply-to"]);
+            let lines = named_header_lines(&raw, &["subject", "from", "to", "reply-to"]);
             assert_eq!(String::from_utf8_lossy(&lines), case["lines"].as_str().expect("lines"), "lines of {id}");
         }
         cases.len()
@@ -373,11 +411,12 @@ mod tests {
         for json in [include_str!("../../../../packages/ui/src/mail/headerLinesCases.json"), include_str!("../../../../packages/ui/src/mail/headerLinesFuzz.json")] {
             let doc: serde_json::Value = serde_json::from_str(json).unwrap();
             for case in doc["cases"].as_array().unwrap() {
-                let raw = format!("{}\r\nbody-marker\r\n", case["raw"].as_str().unwrap());
-                let reading = read_header_block(raw.as_bytes());
+                let mut raw = case_bytes(case);
+                raw.extend_from_slice(b"\r\nbody-marker\r\n");
+                let reading = read_header_block(&raw);
                 // mail-parser reads no message out of a few heads (one that is all blanks): then it shows nothing,
                 // and the rule may read nothing certain that it would show.
-                let Some(message) = mail_parser::MessageParser::default().parse(raw.as_bytes()) else {
+                let Some(message) = mail_parser::MessageParser::default().parse(&raw[..]) else {
                     for name in ["from", "reply-to", "to", "subject"] {
                         assert!(reading.uncertain.contains(name) || !reading.fields.contains_key(name), "{} reads {name}, mail-parser no message", case["id"]);
                     }
