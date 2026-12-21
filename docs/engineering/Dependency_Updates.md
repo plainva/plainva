@@ -241,18 +241,26 @@ merge, and that the lockfile holds micromark in one version only. Then:
 expansion of a recurring CalDAV event by the work ical.js does. It wraps
 `check_contracting_rules` of each iterator in `RecurExpansion.ruleIterators`,
 per instance and never on the prototype: that method is called once for every
-candidate the search inside `RecurIterator.next()` tests, and it is the only
-point from outside where a search that does not end (an impossible rule finer
-than a month) can be stopped. Neither is public API. Where an update removes
-or renames either, the hook finds nothing to wrap and the series is not
-expanded at all, said in the diagnostics log, rather than without a bound.
+candidate the search inside `RecurIterator.next()` tests, so a search there
+that does not end (an impossible rule finer than a month) is stopped. Neither
+is public API. Where an update removes or renames either, the hook finds
+nothing to wrap and the series is not expanded at all, said in the
+diagnostics log, rather than without a bound.
+
+Two searches run where the hook does not reach, on `main` before it as well:
+the one in the constructor (`RecurExpansion` calls `next()` on each iterator
+before the hook is in place, and `RecurIterator.init` looks for the first
+year of a YEARLY rule up to the year 20 000), and the expansion of a
+`VTIMEZONE` (`Timezone._expandComponent`), also for a single event with a
+TZID. They are the follow-up `caldav-entfaltung-nachzug`.
 
 At every ical.js update run `packages/core/test/caldav-expansion-bound.test.ts`:
 it fails when the hook counts nothing (a known series has a fixed count) and
-when an impossible rule is not stopped (the suite's timeout makes a hang red).
-Then read whether the search loop of `next()` and the exception handling of
-`RecurExpansion.next()` still work as the comment above
-`EXPANSION_WORK_LIMIT` describes.
+when an impossible rule is not stopped. That rule is expanded in a child
+process with its own time limit (`spawnSync`), because a synchronous search
+cannot be stopped by the suite's timeout. Then read whether the search loop
+of `next()` and the exception handling of `RecurExpansion.next()` still work
+as the comment above `EXPANSION_WORK_LIMIT` describes.
 
 ## imap-proto: ignored until imap moves
 

@@ -82,6 +82,17 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     });
   }
 
+  // The limit is a measured value (the comment above EXPANSION_WORK_LIMIT):
+  // moving it is a decision with new numbers, not an edit that passes.
+  it("the limit is 50 000 units, a return 40: a cut series stops right there", () => {
+    expect([EXPANSION_WORK_LIMIT, RETURN_WORK]).toEqual([50_000, 40]);
+    const { cuts, work } = expand(one("20000301T000000Z", "FREQ=MINUTELY;BYMONTH=2;BYMONTHDAY=29;COUNT=100000000"));
+    expect(cuts).toHaveLength(1);
+    const spent = work.tested + 40 * work.returned;
+    expect(spent).toBeGreaterThan(50_000 - 40);
+    expect(spent).toBeLessThanOrEqual(50_000 + 40 + 1);
+  });
+
   it("the work of a known series is a fixed number: a daily one for 30 days", () => {
     const { rows, cuts, work } = expand(one("20261201T090000Z", "FREQ=DAILY;COUNT=30"));
     expect(rows).toHaveLength(30);
@@ -128,7 +139,7 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
       body.replace(/&/g, "&amp;").replace(/</g, "&lt;");
     const xml = (href: string, ics: string) =>
       `<d:response><d:href>${href}</d:href><d:propstat><d:prop><d:getetag>"1"</d:getetag><c:calendar-data>${cal(ics)}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
-    const body = `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${xml("/cal/stuck.ics", one("20200101T000000Z", "FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30"))}${xml("/cal/fine.ics", one("20261201T090000Z", "FREQ=DAILY;COUNT=30").replace("UID:w", "UID:fine"))}</d:multistatus>`;
+    const body = `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${xml("/cal/stuck.ics", one("20000301T000000Z", "FREQ=MINUTELY;BYMONTH=2;BYMONTHDAY=29;COUNT=100000000"))}${xml("/cal/fine.ics", one("20261201T090000Z", "FREQ=DAILY;COUNT=30").replace("UID:w", "UID:fine"))}</d:multistatus>`;
     const fetchFn = async () => new Response(body, { status: 207, headers: { "Content-Type": "application/xml" } });
     const lines: string[] = [];
     let fine = 0;
@@ -138,6 +149,6 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
       fine = events.filter((e) => e.seriesMaster && e.uid.startsWith("fine#")).length;
     }
     expect(fine).toBe(30);
-    expect(lines).toEqual(["caldav: a DAILY series was expanded only in part (work limit)"]);
+    expect(lines).toEqual(["caldav: a MINUTELY series was expanded only in part (work limit)"]);
   });
 });

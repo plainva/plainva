@@ -53,8 +53,7 @@ const MAX_INSTANCES_PER_SERIES = 500;
 /**
  * The work an expansion may do for one object (caldav-entfaltung-grenze,
  * review of 21.12.). It runs on the UI thread in both shells, once per object
- * and full pull and again before a delete, so one object may hold that thread
- * for about 200 ms on a phone at most.
+ * and full pull and again before a delete.
  *
  * The 500 occurrences above do not bound that: ical.js searches inside one
  * `next()` until a candidate passes the rule's filters, and checks UNTIL and
@@ -76,10 +75,19 @@ const MAX_INSTANCES_PER_SERIES = 500;
  * names the test to run at an update).
  *
  * The numbers, measured 21.12. on the desktop: about 1 microsecond per tested
- * candidate, 36 per returned occurrence in UTC and up to 120 with a TZID. So
- * 50 000 units are about 50 ms here and 200 ms on a phone (four times
- * slower); an ordinary series spends at most 500 returns and as many
- * candidates, about 20 000 units.
+ * candidate, 36 per returned occurrence in UTC and up to 120 with a TZID; an
+ * ordinary series spends at most 500 returns and as many candidates, about
+ * 20 000 units. They are typical costs, not a bound on time: the review of
+ * 21.12. measured 50 to 750 ms for one cut object (once 2.7 s), and there is
+ * no limit per calendar yet.
+ *
+ * Not bounded by this, as on main (follow-up `caldav-entfaltung-nachzug`):
+ * the search ical.js runs in the constructor, before the hook is in place
+ * (`RecurExpansion` calls `next()` once on each new iterator, and
+ * `RecurIterator.init` looks for the first year of a YEARLY rule up to the
+ * year 20 000), and the expansion of a VTIMEZONE, also for a single event
+ * with a TZID. A cut also loses the occurrence found last, because ical.js
+ * moves on after taking it.
  */
 export const EXPANSION_WORK_LIMIT = 50_000;
 export const RETURN_WORK = 40;
