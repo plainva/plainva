@@ -1,26 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_MAX_FREE_RETRIES, fetchWithRetry } from "../../src/sync/httpRetry.js";
 import { BRAKE_MAX_HOLD_MS, RateBrake } from "../../src/sync/rateBrake.js";
+import { s3SlowDown } from "../../src/sync/S3SyncTarget.js";
 import { TransferCancelledError } from "../../src/sync/transferTimeout.js";
 
 /**
  * A random oracle for the rate brake (sync throughput, lever A4; follow-ups
- * F-A4-1 to F-A4-4). Each run sends 4 to 14 requests of one account at once,
+ * F-A4-1 to F-A4-4, and follow-up 2). Each run sends 4 to 14 requests of one account at once,
  * reads and writes, against a service that answers each attempt at random:
  * served (200, 404), paced (429 with or without Retry-After, a provider's
- * named throttle), busy or broken (503 with or without Retry-After, 500), or
+ * named throttle, S3's 503 `SlowDown`), busy or broken (503 with or without Retry-After, 500), or
  * a network error, after a random latency. Some requests are aborted at a
  * random moment. Time is a simulated clock; nothing waits for real.
  *
  * What must hold in every run:
  *
  * - A write is sent again only after a 429 (never after a 5xx, a provider's
- *   throttle or a network error: it may have run).
+ *   throttle, S3's `SlowDown` among them, or a network error: it may have run).
  * - A request that met no pacing answer is sent at most 4 times.
  * - No request is sent more than 4 + {@link DEFAULT_MAX_FREE_RETRIES} times.
  * - A request answered is answered with the service's last answer to it.
  * - An aborted request ends at the moment of the abort, with an AbortError,
- *   and nothing of it is sent afterwards.
+ *   and nothing of it is sent afterwards. Only an abort that comes while the
+ *   request still runs counts towards the runs that test it.
  * - Every request ends; the whole run ends within a bound of simulated time.
  * - No request is sent while the account is held, unless it already waited
  *   out 8 holds in a row.
@@ -38,11 +40,12 @@ function rng(seed: number) {
 }
 
 type Answer =
-  | { kind: "status"; status: number; headers: Record<string, string> }
+  | { kind: "status"; status: number; headers: Record<string, string>; body?: string }
   | { kind: "network" };
 
-const res = (status: number, headers: Record<string, string>) =>
-  ({ status, headers: { get: (k: string) => headers[k] ?? null } }) as unknown as Response;
+const res = (status: number, headers: Record<string, string>, body?: string) =>
+  new Response(body ?? null, { status, headers });
+const SLOW_DOWN = (code: string) => `<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>${code}</Code><Message>Please reduce your request rate.</Message></Error>`;
 
 /** A simulated clock with sleepers released in order of their wake time. */
 function simulatedTime() {
@@ -67,6 +70,9 @@ function simulatedTime() {
 
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise<void>(r => setImmediate(r)); };
 
+/** What the brake counts as pacing: a 429, the stand-in provider throttle (403) or S3's 503 SlowDown. */
+const isPacing = (a: Answer) => a.kind === "status" && (a.status === 429 || (a.status === 403 && !!a.headers["X-Throttle"]) || (a.status === 503 && !!a.body));
+
 function answerAt(random: () => number): Answer {
   const r = random();
   const after = (): Record<string, string> => (random() < 0.5 ? { "Retry-After": String(Math.floor(random() * 4)) } : {});
@@ -74,7 +80,9 @@ function answerAt(random: () => number): Answer {
   if (r < 0.38) return { kind: "status", status: 404, headers: {} };
   if (r < 0.58) return { kind: "status", status: 429, headers: after() };
   if (r < 0.66) return { kind: "status", status: 403, headers: { "X-Throttle": "1" } };
-  if (r < 0.78) return { kind: "status", status: 503, headers: after() };
+  if (r < 0.72) return { kind: "status", status: 503, headers: after() };
+  // S3's named throttle on a 503 (follow-up 2): a write is still not repeated.
+  if (r < 0.78) return { kind: "status", status: 503, headers: after(), body: SLOW_DOWN(["SlowDown", "SlowDownRead", "SlowDownWrite"][Math.floor(random() * 3)]!) };
   if (r < 0.88) return { kind: "status", status: 500, headers: {} };
   return { kind: "network" };
 }
@@ -86,6 +94,7 @@ interface Run {
   holdsBeforeSend: number;
   outcome?: { at: number; status?: number; error?: string };
   abortedAt?: number;
+  abortedLive?: boolean;
   sendsAfterAbort: number;
 }
 
@@ -95,7 +104,7 @@ async function oneRun(seed: number) {
   const brake = new RateBrake(time.now, random);
   const count = 4 + Math.floor(random() * 11);
   const runs: Run[] = [];
-  const throttledResponse = async (r: Response) => r.status === 403 && r.headers.get("X-Throttle") === "1";
+  const throttledResponse = async (r: Response) => (r.status === 403 && r.headers.get("X-Throttle") === "1") || await s3SlowDown(r);
   const promises: Promise<void>[] = [];
   const aborts: { at: number; controller: AbortController; run: Run }[] = [];
 
@@ -124,7 +133,7 @@ async function oneRun(seed: number) {
       const answer = answerAt(random);
       run.answers.push(answer);
       if (answer.kind === "network") throw new TypeError("network error");
-      return res(answer.status, answer.headers);
+      return res(answer.status, answer.headers, answer.body);
     };
     promises.push(
       fetchWithRetry(doFetch, kind, { brake, sleep, random, throttledResponse, signal: controller.signal }).then(
@@ -136,7 +145,12 @@ async function oneRun(seed: number) {
   }
 
   for (const a of aborts) {
-    void time.sleep(a.at).then(() => { a.run.abortedAt = time.now(); a.controller.abort(); });
+    void time.sleep(a.at).then(() => {
+      a.run.abortedAt = time.now();
+      // Only an abort while the request still runs tests the abort.
+      a.run.abortedLive = !a.run.outcome;
+      a.controller.abort();
+    });
   }
 
   let steps = 0;
@@ -155,6 +169,7 @@ describe("rate brake random oracle (lever A4, follow-ups)", () => {
     const broken: string[] = [];
     let aborted = 0;
     let paced = 0;
+    let slowedDown = 0;
     for (let seed = 1; seed <= 600; seed++) {
       const { runs, end } = await oneRun(seed);
       const fail = (what: string) => broken.push(`seed ${seed}: ${what}`);
@@ -162,20 +177,22 @@ describe("rate brake random oracle (lever A4, follow-ups)", () => {
       runs.forEach((run, i) => {
         const tag = `request ${i} (${run.kind})`;
         if (!run.outcome) { fail(`${tag} never ended`); return; }
-        if (run.answers.some(a => a.kind === "status" && (a.status === 429 || (a.status === 403 && a.headers["X-Throttle"])))) paced++;
+        if (run.answers.some(isPacing)) paced++;
+        if (run.answers.some(a => a.kind === "status" && a.status === 503 && !!a.body)) slowedDown++;
         // A write is repeated only after a 429.
         if (run.kind === "write") {
           run.answers.slice(0, -1).forEach((a, k) => {
             if (!(a.kind === "status" && a.status === 429)) fail(`${tag} sent again after answer ${k} (${a.kind === "status" ? a.status : "network"})`);
           });
         }
-        const pacing = run.answers.some(a => a.kind === "status" && (a.status === 429 || (a.status === 403 && !!a.headers["X-Throttle"])));
+        const pacing = run.answers.some(isPacing);
         if (!pacing && run.sends > 4) fail(`${tag} sent ${run.sends} times without a pacing answer`);
         if (run.sends > 4 + DEFAULT_MAX_FREE_RETRIES) fail(`${tag} sent ${run.sends} times`);
         if (run.sentWhileHeld > 0) fail(`${tag} sent ${run.sentWhileHeld} times while the account was held`);
         if (run.sendsAfterAbort > 0) fail(`${tag} sent ${run.sendsAfterAbort} times after its abort`);
+        if (run.abortedLive && run.outcome.error === "AbortError") aborted++;
+        if (run.abortedLive && run.outcome.error === undefined && run.outcome.at !== run.abortedAt) fail(`${tag} aborted at ${run.abortedAt} answered only at ${run.outcome.at}`);
         if (run.abortedAt !== undefined && run.outcome.error !== undefined) {
-          aborted++;
           if (run.outcome.error !== "AbortError" && run.outcome.at > run.abortedAt) fail(`${tag} aborted at ${run.abortedAt} ended at ${run.outcome.at} with ${run.outcome.error}`);
           if (run.outcome.error === "AbortError" && run.outcome.at !== run.abortedAt) fail(`${tag} aborted at ${run.abortedAt} ended only at ${run.outcome.at}`);
         }
@@ -190,6 +207,7 @@ describe("rate brake random oracle (lever A4, follow-ups)", () => {
     // The runs did meet what they test.
     expect(aborted).toBeGreaterThan(100);
     expect(paced).toBeGreaterThan(1000);
+    expect(slowedDown).toBeGreaterThan(300);
     expect(BRAKE_MAX_HOLD_MS).toBe(32_000);
   }, 120_000);
 });
