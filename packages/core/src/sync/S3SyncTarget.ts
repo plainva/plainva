@@ -5,7 +5,7 @@ import { ConditionalWrites } from "./conditionalWrite.js";
 import type { FetchFn } from "./WebDavSyncTarget.js";
 import { mimeTypeForPath } from "./fileType.js";
 import { fetchWithRetry } from "./httpRetry.js";
-import { rateBrakeFor, type RateBrake } from "./rateBrake.js";
+import { rateBrakeFor, WINDOW_CEILING, type RateBrake } from "./rateBrake.js";
 import { streamUpload } from "./streamUpload.js";
 import { signS3Request, sha256Hex, encodeS3Key, rfc3986Encode } from "./sigv4.js";
 import { parseListingRoot } from "./xmlListing.js";
@@ -154,7 +154,7 @@ export class S3SyncTarget implements ISyncTarget {
           }) as any));
     this.endpointUrl = new URL(creds.endpoint);
     // One brake per bucket (lever A4): S3 paces per prefix, a small store per server.
-    this.brake = rateBrakeFor(`s3:${this.endpointUrl.host}/${creds.bucket}`);
+    this.brake = rateBrakeFor(`s3:${this.endpointUrl.host}/${creds.bucket}`, WINDOW_CEILING.s3);
     this.pathStyle = creds.forcePathStyle !== false;
     this.prefix = trimChars((creds.prefix ?? "").replace(/\\/g, "/"), "/");
   }

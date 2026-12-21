@@ -4,7 +4,7 @@ import { ISyncTarget, RemoteStat, SyncOperation, PushResult, PullResult, SyncCon
 import { ConditionalWrites, foldsToSameName } from "./conditionalWrite.js";
 import type { FetchFn } from "./WebDavSyncTarget.js";
 import { fetchWithRetry } from "./httpRetry.js";
-import { rateBrakeFor, type RateBrake } from "./rateBrake.js";
+import { rateBrakeFor, WINDOW_CEILING, type RateBrake } from "./rateBrake.js";
 import { streamUpload } from "./streamUpload.js";
 import { refreshDropboxAccessToken } from "./DropboxAuth.js";
 import { trimEndChars } from "../textScan.js";
@@ -114,7 +114,7 @@ export class DropboxSyncTarget implements ISyncTarget {
   ) {
     this.acceptsContentRef = Boolean(uploader);
     // One brake per app key (lever A4).
-    this.brake = rateBrakeFor(`dropbox:${creds.appKey}`);
+    this.brake = rateBrakeFor(`dropbox:${creds.appKey}`, WINDOW_CEILING.dropbox);
     this.simpleUploadLimit = limits?.simpleUpload ?? SIMPLE_UPLOAD_LIMIT;
     this.uploadChunk = limits?.chunk ?? UPLOAD_CHUNK;
     this.accessToken = creds.accessToken;

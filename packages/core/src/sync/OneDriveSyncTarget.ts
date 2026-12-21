@@ -5,7 +5,7 @@ import { ConditionalWrites, foldsToSameName } from "./conditionalWrite.js";
 import type { FetchFn } from "./WebDavSyncTarget.js";
 import { mimeTypeForPath } from "./fileType.js";
 import { fetchWithRetry } from "./httpRetry.js";
-import { rateBrakeFor, type RateBrake } from "./rateBrake.js";
+import { rateBrakeFor, WINDOW_CEILING, type RateBrake } from "./rateBrake.js";
 import { streamUpload } from "./streamUpload.js";
 import { refreshOneDriveAccessToken } from "./OneDriveAuth.js";
 import { trimChars } from "../textScan.js";
@@ -105,7 +105,7 @@ export class OneDriveSyncTarget implements ISyncTarget {
     this.acceptsContentRef = Boolean(uploader);
     this.accessToken = creds.accessToken;
     // One brake per app registration (lever A4): Graph throttles per user and per app.
-    this.brake = rateBrakeFor(`onedrive:${creds.clientId}`);
+    this.brake = rateBrakeFor(`onedrive:${creds.clientId}`, WINDOW_CEILING.onedrive);
     this.fetchFn =
       fetchFn ||
       (typeof fetch !== "undefined"

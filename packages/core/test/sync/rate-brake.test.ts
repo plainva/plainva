@@ -142,13 +142,22 @@ describe("rate brake (sync throughput, lever A4)", () => {
     let calls = 0;
     const paced = vi.fn(async () => {
       calls++;
-      // Another request of the account meets a 500 while this one is paced.
-      await fetchWithRetry(elsewhere, "write", { brake, sleep: time.sleep });
       return res(429, { "Retry-After": "1" });
     });
     const out = fetchWithRetry(paced, "read", { brake, sleep: time.sleep });
-    for (let i = 0; i < 8; i++) { await flush(); time.advance(1000); }
+    // Another request of the account meets a 500 while this one is paced
+    // (alongside it, not inside it: a request sent from inside another
+    // through the same brake would wait for its own place in the window, B2).
+    const others: Promise<Response>[] = [];
+    for (let i = 0; i < 8; i++) {
+      others.push(fetchWithRetry(elsewhere, "write", { brake, sleep: time.sleep }));
+      await flush();
+      time.advance(1000);
+    }
     expect((await out).status).toBe(429);
+    for (let i = 0; i < 8; i++) { await flush(); time.advance(1000); }
+    expect((await Promise.all(others)).map((r) => r.status)).toEqual(Array(8).fill(500));
+    expect(elsewhere).toHaveBeenCalled();
     expect(calls).toBe(4);
     expect(brake.progress()).toBe(0);
   });

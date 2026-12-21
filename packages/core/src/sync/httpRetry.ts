@@ -29,6 +29,11 @@
  * - Served is an answer below 500 that is not pacing; a 5xx is neither
  *   served nor pacing, so it never counts as the account's progress.
  *
+ * With a brake, every attempt also takes a place in the account's window
+ * (sync throughput, B2; see `rateBrake.ts`): before it waits out a hold,
+ * until its answer is classified. A wait for a place ends at once on an
+ * abort, as every other wait here, and spends no attempt.
+ *
  * Which answers are repeated for which kind of request does not change. A
  * `signal` that aborts ends every wait at once (a hold, a backoff) with
  * {@link TransferCancelledError}, and no further attempt is sent.
@@ -131,14 +136,23 @@ export async function fetchWithRetry(
   let free = 0;
   while (true) {
     throwIfCancelled(signal);
-    // An abort during the hold ends it with the error (waitUnlessCancelled).
-    if (brake) await holdWhileBraked(brake, pause);
+    // The account's window (B2): a place is taken before the hold is waited
+    // out, so that after a hold no more than the window go at once.
+    const place = brake ? await brake.enter(signal, () => new TransferCancelledError(signal?.reason)) : null;
+    try {
+      // An abort during the hold ends it with the error (waitUnlessCancelled).
+      if (brake) await holdWhileBraked(brake, pause);
+    } catch (err) {
+      place?.leave();
+      throw err;
+    }
     attempt++;
     const progressBefore = brake?.progress() ?? 0;
     let res: Response;
     try {
       res = await doFetch();
     } catch (err) {
+      place?.leave();
       if (err instanceof TransferCancelledError) throw err;
       // Network-level failure: the request may never have left — but for a
       // write we cannot know, so only reads retry.
@@ -151,15 +165,19 @@ export async function fetchWithRetry(
     const retryAfter = res.headers?.get?.("Retry-After") ?? null;
     let uncounted = false;
     if (brake) {
-      const pacing = res.status === 429 || (await opts.throttledResponse?.(res)) === true;
-      const busyFor = res.status === 503 ? parseRetryAfterMs(retryAfter) : null;
-      if (pacing) {
-        brake.noteThrottled(parseRetryAfterMs(retryAfter));
-        uncounted = brake.progress() > progressBefore && free < maxFree;
-      } else if (busyFor !== null) {
-        brake.noteThrottled(busyFor);
-      } else if (res.status < 500) {
-        brake.noteServed();
+      try {
+        const pacing = res.status === 429 || (await opts.throttledResponse?.(res)) === true;
+        const busyFor = res.status === 503 ? parseRetryAfterMs(retryAfter) : null;
+        if (pacing) {
+          brake.noteThrottled(parseRetryAfterMs(retryAfter), place?.round);
+          uncounted = brake.progress() > progressBefore && free < maxFree;
+        } else if (busyFor !== null) {
+          brake.noteThrottled(busyFor, place?.round);
+        } else if (res.status < 500) {
+          brake.noteServed();
+        }
+      } finally {
+        place?.leave();
       }
     }
     if (res.status === 429 && (attempt < maxAttempts || uncounted)) {

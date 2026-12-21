@@ -4,7 +4,7 @@ import { parseDavListing } from "./xmlListing.js";
 import { ISyncTarget, RemoteStat, SyncOperation, PushResult, PullResult, SyncUploader, RemoteProbe, RemotePresence, RemoteChangedError, type ExpectedRemote } from "./ISyncTarget.js";
 import { ConditionalWrites, foldsToSameName } from "./conditionalWrite.js";
 import { fetchWithRetry } from "./httpRetry.js";
-import { rateBrakeFor, type RateBrake } from "./rateBrake.js";
+import { rateBrakeFor, WINDOW_CEILING, type RateBrake } from "./rateBrake.js";
 import { streamUpload } from "./streamUpload.js";
 import { trimChars, trimEndChars } from "../textScan.js";
 export { webDavFolderIdentity } from "./targetIdentities.js";
@@ -239,7 +239,7 @@ export class WebDavSyncTarget implements ISyncTarget {
     this.fetchFn = fetchFn || (typeof fetch !== "undefined" ? fetch : (() => { throw new Error("No fetch available"); }) as any);
     this.acceptsContentRef = Boolean(uploader);
     // One brake per server (lever A4): a small server's limit is the server's.
-    this.brake = rateBrakeFor(`webdav:${webDavOrigin(this.creds.url)}`);
+    this.brake = rateBrakeFor(`webdav:${webDavOrigin(this.creds.url)}`, WINDOW_CEILING.webdav);
   }
 
   private get headers(): Record<string, string> {

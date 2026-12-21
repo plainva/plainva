@@ -4,7 +4,7 @@ import { refreshTokenBody, readRefreshResponse } from "./oauthRefresh.js";
 import type { FetchFn } from "./WebDavSyncTarget.js";
 import { mimeTypeForPath } from "./fileType.js";
 import { fetchWithRetry, parseRetryAfterMs } from "./httpRetry.js";
-import { rateBrakeFor, type RateBrake } from "./rateBrake.js";
+import { rateBrakeFor, WINDOW_CEILING, type RateBrake } from "./rateBrake.js";
 import { SyncProviderError, SyncRootMissingError, UnsyncableFileError } from "./errorKind.js";
 import { streamUpload } from "./streamUpload.js";
 import { foldPathNormalization } from "./pathIdentity.js";
@@ -208,7 +208,7 @@ export class DriveSyncTarget implements ISyncTarget {
     this.accessToken = creds.accessToken;
     // One brake per OAuth client (lever A4): every vault on it, and Google's
     // per-project quota, share it.
-    this.brake = rateBrakeFor(`drive:${creds.clientId}`);
+    this.brake = rateBrakeFor(`drive:${creds.clientId}`, WINDOW_CEILING.drive);
     this.fetchFn =
       fetchFn ||
       (typeof fetch !== "undefined"

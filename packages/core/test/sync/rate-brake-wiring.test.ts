@@ -130,7 +130,9 @@ describe("rate brake wiring (lever A4)", () => {
     await s3(answering(s3Error(code))).listFolders("").catch(() => undefined);
     expect(noted).toHaveBeenCalled();
     expect(noted.mock.contexts[0]).toBe(rateBrakeFor(S3_SCOPE));
-    expect(noted.mock.calls[0]).toEqual([null]);
+    // No Retry-After; the second argument is the window's round (B2).
+    expect(noted.mock.calls[0]?.[0]).toBeNull();
+    expect(typeof noted.mock.calls[0]?.[1]).toBe("number");
   });
 
   it("S3 holds nothing on a 503 ServiceUnavailable without Retry-After, nor on a code it does not know", async () => {

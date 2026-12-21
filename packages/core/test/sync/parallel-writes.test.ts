@@ -4,7 +4,7 @@ import { realSqlite } from "../helpers/realSqlite.js";
 import { MemoryVaultAdapter } from "../helpers/memoryVault.js";
 import { driveApiFake } from "../helpers/driveApiFake.js";
 import type { IDatabaseAdapter } from "../../src/db/IDatabaseAdapter.js";
-import type { ISyncTarget, PushResult, SyncOperation } from "../../src/sync/ISyncTarget.js";
+import { RemoteChangedError, type ISyncTarget, type PushResult, type SyncOperation } from "../../src/sync/ISyncTarget.js";
 import { SyncQueue } from "../../src/sync/SyncQueue.js";
 import { SyncEngine } from "../../src/sync/SyncEngine.js";
 import { SyncStateRepository } from "../../src/vault/SyncStateRepository.js";
@@ -30,6 +30,7 @@ class HeldTarget implements ISyncTarget {
   maxInFlight = 0;
   hold = true;
   failPaths = new Set<string>();
+  refusePaths = new Set<string>();
   private waiting = new Map<string, () => void>();
 
   async push(op: SyncOperation): Promise<PushResult | void> {
@@ -40,6 +41,7 @@ class HeldTarget implements ISyncTarget {
     try {
       if (this.hold) await new Promise<void>((resolve) => this.waiting.set(op.file_path, resolve));
       if (this.failPaths.has(op.file_path)) throw new Error("Network error");
+      if (this.refusePaths.has(op.file_path)) throw new RemoteChangedError(op.file_path);
       return { etag: `e-${op.file_path}` };
     } finally {
       this.inFlight--;
@@ -249,6 +251,77 @@ describe("parallel writes (sync throughput, B1)", () => {
     ]);
   });
 
+  it("runs a write of system junk alone, so its gate keeps it here", async () => {
+    await writes("A.md", ".DS_Store", "C.md");
+    engine.pushConcurrency = 8;
+    target.hold = false;
+    await engine.processQueue();
+    expect(sent()).toEqual(["write A.md", "write C.md"]);
+    expect(booked).toEqual(["A.md", ".DS_Store", "C.md"]);
+  });
+
+  it("runs a write of a twin spelling alone, so its gate keeps it off the remote", async () => {
+    const twin = "Cafe\u0301.md";
+    expect(twin).not.toBe(twin.normalize("NFC"));
+    await writes("A.md", twin, "C.md");
+    engine.pushConcurrency = 8;
+    target.hold = false;
+    await engine.processQueue();
+    expect(sent()).toEqual(["write A.md", "write C.md"]);
+    expect(target.maxInFlight).toBe(1);
+  });
+
+  it("reports no progress for a write after a failure streak", async () => {
+    await writes("A.md", "B.md", "C.md", "D.md", "E.md", "F.md", "G.md", "H.md");
+    for (const p of ["A.md", "B.md", "C.md"]) target.failPaths.add(p);
+    engine.pushConcurrency = 4;
+    const progress: number[] = [];
+    const run = engine.processQueue(undefined, (current) => progress.push(current));
+    await untilWaiting(4);
+    target.hold = false;
+    for (const p of ["D.md", "C.md", "B.md", "A.md"]) target.release(p);
+    await run;
+    // Six writes were sent (see the streak above); G and H are not reported.
+    expect(progress).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  it("lets a served write between failures end the streak, in the order of the queue", async () => {
+    await writes("A.md", "B.md", "C.md", "D.md", "E.md", "F.md");
+    for (const p of ["A.md", "B.md", "D.md", "E.md"]) target.failPaths.add(p);
+    // Two at a time: each booking happens while the next write is sent, so a
+    // streak that held would keep F back.
+    engine.pushConcurrency = 2;
+    target.hold = false;
+    await engine.processQueue();
+    // A, B fail; C is served and ends the streak; D, E fail: two in a row, below the limit of 3.
+    expect(sent()).toEqual(["write A.md", "write B.md", "write C.md", "write D.md", "write E.md", "write F.md"]);
+    expect(booked).toEqual(["C.md", "F.md"]);
+  });
+
+  it("does not send a write of a name on its way once booking the window before it completes a failure streak", async () => {
+    await writes("A.md", "B.md", "C.md", "a.md");
+    for (const p of ["A.md", "B.md", "C.md"]) target.failPaths.add(p);
+    engine.pushConcurrency = 8;
+    const run = engine.processQueue();
+    await untilWaiting(3);
+    target.hold = false;
+    for (const p of ["A.md", "B.md", "C.md"]) target.release(p);
+    await run;
+    expect(sent()).toEqual(["write A.md", "write B.md", "write C.md"]);
+    expect((await queue.getPendingOperations(Number.MAX_SAFE_INTEGER)).map((op) => op.file_path)).toContain("a.md");
+  });
+
+  it("books a write the remote refused (it changed meanwhile) as a refusal, not a failure", async () => {
+    await writes("A.md", "B.md", "C.md");
+    target.refusePaths.add("B.md");
+    engine.pushConcurrency = 8;
+    target.hold = false;
+    await engine.processQueue();
+    const rows = await db.query<{ file_path: string; retry_count: number }>("SELECT file_path, retry_count FROM offline_queue ORDER BY file_path");
+    expect(rows).toEqual([{ file_path: "B.md", retry_count: 0 }]);
+    expect(booked).toEqual(["A.md", "C.md"]);
+  });
+
   it("runs every write alone while a file is refused for good, so the gate keeps uploads off it", async () => {
     await writes("A.md", "Locked.md", "C.md");
     await repo.markUnsyncable("Locked.md", "the provider does not hand it out", "etag-1");
@@ -291,6 +364,67 @@ describe("Drive folders under parallel writes (sync throughput, B1)", () => {
     await Promise.all([t.push(op("New/Deep/One.md")), t.push(op("New/Deep/Two.md")), t.push(op("New/Three.md"))]);
     expect(drive.folderPaths()).toEqual(["New", "New/Deep"]);
     expect([...drive.files().keys()].sort()).toEqual(["New/Deep/One.md", "New/Deep/Two.md", "New/Three.md"]);
+  });
+
+  it("does not keep a folder creation that failed: the next upload into it creates it", async () => {
+    const drive = driveApiFake();
+    let refuse = true;
+    const fetchFn = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      if (refuse && (init.method ?? "GET") === "POST" && String(input).includes("/files?fields=id,trashed") && String(init.body ?? "").includes('"New"')) {
+        refuse = false;
+        return new Response("down", { status: 500 });
+      }
+      return drive.fetchFn(input, init);
+    };
+    const t = new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Plainva" }, fetchFn);
+    const op = (p: string): SyncOperation => ({ id: 0, file_path: p, operation: "write", content: enc.encode(p), retry_count: 0, next_retry_at: 0, queued_at: 0 } as SyncOperation);
+    await expect(t.push(op("New/One.md"))).rejects.toThrow();
+    await t.push(op("New/Two.md"));
+    expect(drive.folderPaths()).toEqual(["New"]);
+  });
+
+  it("looks a folder up afresh after its ids are forgotten, and a failed lookup from before does not end the new one", async () => {
+    const drive = driveApiFake();
+    const held: Array<() => void> = [];
+    let lookups = 0;
+    let refuse = true;
+    const fetchFn = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      if (method === "GET" && decodeURIComponent(String(input)).includes("name='New'")) {
+        lookups++;
+        await new Promise<void>((go) => held.push(go));
+      }
+      if (refuse && method === "POST" && String(input).includes("/files?fields=id,trashed") && String(init.body ?? "").includes('"New"')) {
+        refuse = false;
+        return new Response("down", { status: 500 });
+      }
+      return drive.fetchFn(input, init);
+    };
+    const t = new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Plainva" }, fetchFn);
+    // The single flight itself (an upload asks for its folder read-only first, past it).
+    const inner = t as unknown as { getRootFolderId(): Promise<string>; findOrCreateFolder(name: string, parentId: string): Promise<string>; forgetFolders(): void };
+    const root = await inner.getRootFolderId();
+    const settle = async () => { for (let i = 0; i < 50; i++) await new Promise<void>((r) => setImmediate(r)); };
+    const one = inner.findOrCreateFolder("New", root);
+    const oneFailed = one.then(() => false, () => true);
+    await settle();
+    expect(lookups).toBe(1);
+    // Another device moved a folder into the trash: the ids are looked up afresh.
+    inner.forgetFolders();
+    const two = inner.findOrCreateFolder("New", root);
+    await settle();
+    expect(lookups).toBe(2);
+    // The lookup from before ends, and creating the folder fails; the lookup
+    // on its way still serves the next caller.
+    held.shift()!();
+    expect(await oneFailed).toBe(true);
+    const three = inner.findOrCreateFolder("New", root);
+    await settle();
+    expect(lookups).toBe(2);
+    while (held.length > 0) { held.shift()!(); await settle(); }
+    const ids = await Promise.all([two, three]);
+    expect(ids[0]).toBe(ids[1]);
+    expect(drive.folderPaths()).toEqual(["New"]);
   });
 
   it("creates a new vault folder once when the first uploads run at once", async () => {

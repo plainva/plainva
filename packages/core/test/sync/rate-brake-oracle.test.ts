@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_MAX_FREE_RETRIES, fetchWithRetry } from "../../src/sync/httpRetry.js";
-import { BRAKE_MAX_HOLD_MS, RateBrake } from "../../src/sync/rateBrake.js";
+import { BRAKE_MAX_HOLD_MS, RateBrake, WINDOW_START } from "../../src/sync/rateBrake.js";
 import { s3SlowDown } from "../../src/sync/S3SyncTarget.js";
 import { TransferCancelledError } from "../../src/sync/transferTimeout.js";
 
@@ -26,6 +26,9 @@ import { TransferCancelledError } from "../../src/sync/transferTimeout.js";
  * - Every request ends; the whole run ends within a bound of simulated time.
  * - No request is sent while the account is held, unless it already waited
  *   out 8 holds in a row.
+ * - No more requests are on their way at once than the account's window
+ *   (sync throughput, B2): without a ceiling it never grows past its start,
+ *   so never more than {@link WINDOW_START}, after a hold too.
  */
 
 function rng(seed: number) {
@@ -107,6 +110,8 @@ async function oneRun(seed: number) {
   const throttledResponse = async (r: Response) => (r.status === 403 && r.headers.get("X-Throttle") === "1") || await s3SlowDown(r);
   const promises: Promise<void>[] = [];
   const aborts: { at: number; controller: AbortController; run: Run }[] = [];
+  let onTheirWay = 0;
+  let tooMany = 0;
 
   for (let i = 0; i < count; i++) {
     const kind = random() < 0.5 ? "read" : "write";
@@ -125,11 +130,16 @@ async function oneRun(seed: number) {
       if (brake.remaining() > 0 && run.holdsBeforeSend < 8) run.sentWhileHeld++;
       run.holdsBeforeSend = 0;
       run.sends++;
+      if (++onTheirWay > WINDOW_START) tooMany++;
       const latency = Math.floor(random() * 400);
-      await Promise.race([
-        time.sleep(latency),
-        new Promise<never>((_r, reject) => controller.signal.addEventListener("abort", () => reject(new TransferCancelledError("aborted")), { once: true })),
-      ]);
+      try {
+        await Promise.race([
+          time.sleep(latency),
+          new Promise<never>((_r, reject) => controller.signal.addEventListener("abort", () => reject(new TransferCancelledError("aborted")), { once: true })),
+        ]);
+      } finally {
+        onTheirWay--;
+      }
       const answer = answerAt(random);
       run.answers.push(answer);
       if (answer.kind === "network") throw new TypeError("network error");
@@ -161,7 +171,7 @@ async function oneRun(seed: number) {
     if (++steps > 100_000) throw new Error(`seed ${seed}: the run does not end`);
   }
   await Promise.all(promises);
-  return { runs: runs as Array<Run & { kind: "read" | "write" }>, end: time.now() };
+  return { runs: runs as Array<Run & { kind: "read" | "write" }>, end: time.now(), tooMany, placesLeft: brake.inFlight() };
 }
 
 describe("rate brake random oracle (lever A4, follow-ups)", () => {
@@ -171,9 +181,11 @@ describe("rate brake random oracle (lever A4, follow-ups)", () => {
     let paced = 0;
     let slowedDown = 0;
     for (let seed = 1; seed <= 600; seed++) {
-      const { runs, end } = await oneRun(seed);
+      const { runs, end, tooMany, placesLeft } = await oneRun(seed);
       const fail = (what: string) => broken.push(`seed ${seed}: ${what}`);
       if (end > 2 * 60 * 60 * 1000) fail(`ran ${end} ms of simulated time`);
+      if (tooMany > 0) fail(`${tooMany} sends found more than ${WINDOW_START} requests on their way`);
+      if (placesLeft !== 0) fail(`${placesLeft} places of the window still taken at the end`);
       runs.forEach((run, i) => {
         const tag = `request ${i} (${run.kind})`;
         if (!run.outcome) { fail(`${tag} never ended`); return; }
