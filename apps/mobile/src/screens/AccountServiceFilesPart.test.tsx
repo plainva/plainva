@@ -12,14 +12,18 @@ import i18n from "@plainva/ui/i18n";
  * bound to the new vault.
  */
 
-const sync = vi.hoisted(() => ({ changed: [] as { vaultId: string; path: string }[], status: { state: "idle" }, listed: 0 }));
+const sync = vi.hoisted(() => ({ changed: [] as { vaultId: string; path: string }[], status: { state: "idle" }, listed: 0, listedFor: [] as string[], created: [] as { vaultId: string; path: string }[] }));
 vi.mock("../services/syncService", async (original) => ({
   ...(await original<object>()),
   changeRemoteFolder: async (vault: { vaultId: string }, path: string) => { sync.changed.push({ vaultId: vault.vaultId, path }); },
-  createProviderFolder: async () => {},
-  getStoredProvider: async () => ({ provider: "onedrive", creds: { clientId: "c", refreshToken: "r" } }),
+  // The connect-time probes know no vault: for a OneDrive slot behind the one
+  // Microsoft sign-in (refresh token blank) they have no token (B1).
+  createProviderFolder: async () => { throw new Error("no sign-in to create with"); },
+  createStoredProviderFolder: async (vaultId: string, path: string) => { sync.created.push({ vaultId, path }); },
+  getStoredProvider: async () => ({ provider: "onedrive", creds: { clientId: "c", refreshToken: "" } }),
   getSyncStatus: () => sync.status,
-  listProviderFolders: async (_provider: unknown, path: string) => { sync.listed++; return path === "" ? ["OneFolder"] : []; },
+  listProviderFolders: async () => { throw new Error("no sign-in to list with"); },
+  listStoredProviderFolders: async (vaultId: string, path: string) => { sync.listed++; sync.listedFor.push(vaultId); return path === "" ? ["OneFolder"] : []; },
   openDriveDestination: async () => null,
   pauseSyncHere: async () => {},
   restartSync: async () => {},
@@ -46,6 +50,8 @@ beforeEach(async () => {
   root = createRoot(container);
   sync.changed = [];
   sync.listed = 0;
+  sync.listedFor = [];
+  sync.created = [];
 });
 
 afterEach(() => {
@@ -85,6 +91,22 @@ describe("FilesPart: the cloud folder pick", () => {
     await act(async () => button("Use this folder")!.click());
     expect(sync.changed).toEqual([]);
     expect(button("Use this folder")).toBeUndefined();
+  });
+
+  it("lists and creates through the vault's stored slot, so the one Microsoft sign-in opens them (B1)", async () => {
+    await act(async () => root.render(part("one")));
+    await act(async () => (container.querySelector('[data-testid="account-files-folder"]') as HTMLElement).click());
+    // Listed for the vault the sheet was opened in, and the root came through.
+    expect(sync.listedFor).toEqual(["one"]);
+    expect(button("OneFolder")).toBeDefined();
+    const input = container.querySelector('[data-testid="cloud-folder-new-name"]') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Fresh");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Create")!.click());
+    expect(sync.created).toEqual([{ vaultId: "one", path: "Fresh" }]);
+    expect(container.textContent).not.toContain("no sign-in");
   });
 
   it("binds the folder to the vault it was opened in", async () => {
