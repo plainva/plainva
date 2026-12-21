@@ -161,16 +161,29 @@ function jscCuts(text: string): Cut[] {
  */
 export function withoutParseExcerpt(text: string): string {
   let current = text;
-  for (let pass = 0; pass < CUT_PASSES_MAX; pass++) {
+  for (let pass = 0; pass <= CUT_PASSES_MAX; pass++) {
     const next = cutOnce(current);
     if (next === current) return current;
     current = next;
   }
-  return current;
+  // A text built to keep cutting (thousands of heads before thousands of
+  // tails: each pass brings a few more heads in reach of a tail) does not
+  // stand within the passes. It loses everything from its first marker:
+  // what is left holds no marker, so it stands.
+  return withoutMarkersFrom(current);
 }
 
 /** Passes before a text stands; a real message needs one or two. */
 const CUT_PASSES_MAX = 16;
+
+function withoutMarkersFrom(text: string): string {
+  let first = text.length;
+  for (const marker of MARKERS) {
+    const at = text.indexOf(marker);
+    if (at >= 0 && at < first) first = at;
+  }
+  return text.slice(0, first) + REDACTED;
+}
 
 function cutOnce(text: string): string {
   if (!MARKERS.some((marker) => text.includes(marker))) return text;

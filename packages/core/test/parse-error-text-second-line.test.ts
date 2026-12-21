@@ -339,6 +339,17 @@ describe("the cut is idempotent (review K1)", () => {
     }
   });
 
+  it("a text built to keep cutting stands after one cut", () => {
+    // Each pass brings a few more heads in reach of a tail; past the passes
+    // the text loses everything from its first marker.
+    for (const count of [10, 40, 2000]) {
+      const text = `before ${"Unexpected token '".repeat(count)}${" is not valid JSON".repeat(count)}`;
+      const once = withoutParseExcerpt(text);
+      expect(withoutParseExcerpt(once), String(count)).toBe(once);
+      expect(once.startsWith("before ")).toBe(true);
+    }
+  });
+
   it("the escape form: the second cut keeps the placeholder", () => {
     const once = withoutParseExcerpt("JSON Parse error: Invalid escape character G");
     expect(once).toBe("JSON Parse error: Invalid escape character [REDACTED]");
