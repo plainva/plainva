@@ -93,7 +93,7 @@ import {
   type MailAttachment,
   type MailTransport,
 } from "@plainva/ui/mail";
-import { graphMailboxLoad } from "@plainva/core";
+import { graphMailboxLoad, resetGraphMailboxGatesForTests } from "@plainva/core";
 import { setPlatformServices } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 
@@ -111,6 +111,7 @@ beforeEach(() => {
   deleteInFlight = null;
   sessionRefusal = null;
   setGraphUploadBackoffForTests(() => 0);
+  resetGraphMailboxGatesForTests();
   forgetGraphMailRuntime("/vault", "acc1");
   secrets.clear();
   secrets.set(mailSecretKey("/vault", "acc1"), { refreshToken: "REFRESH" });

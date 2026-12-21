@@ -7,18 +7,31 @@
  * and answers 429 "ApplicationThrottled" above it. Whoever waits first is
  * served first (plan `mail-abruf`, 2026-12-19).
  *
+ * A request met by a 429 waits out `Retry-After` IN its slot and tries again
+ * there (`graphCall` in `packages/ui/src/mail/graphCall.ts`): the slot stays
+ * taken while it waits, so the line behind it waits too (review of the mail
+ * fetch follow-up, round 1, H1). Two other rules were measured against this
+ * one and lost: letting the slot go while waiting churned the four slots with
+ * fast 429s once another client of the same app read the mailbox; holding
+ * the whole mailbox after a 429, even with one request first when the hold
+ * ended, met more 429s than this rule wherever that client's load was what
+ * Graph answered (the gate's oracle,
+ * `apps/desktop/src/services/mail/graphGateUnderLoad.test.ts`, which holds
+ * this rule to the one before it).
+ *
  * Today only mail passes through it (`packages/ui/src/mail/graphMail.ts`:
- * every JSON request, the raw .eml, the upload's chunks). The calendar of the
- * same account is the same mailbox but does not: `GraphPimTarget` keeps its own
- * four slots (`GRAPH_CONCURRENT_REQUESTS`), so one mailbox can still have eight
- * requests in the air, and an overflow meets the 429 retries on both sides.
- * Joining the calendar needs a key its account knows too (follow-up
- * `graph-sperre-kalender`).
+ * every JSON request, the raw .eml, the upload's chunks and its cancel). The
+ * calendar of the same account is the same mailbox but does not yet:
+ * `GraphPimTarget` keeps its own four slots (`GRAPH_CONCURRENT_REQUESTS`), so
+ * one mailbox can still have eight requests in the air, and Graph then answers
+ * the overflow with 429s on either side. Joining the calendar is the follow-up
+ * `graph-sperre-kalender`.
  *
  * The key names the mailbox and is opaque here: every caller passes the same
  * string for the same mailbox. For mail that is `mailIdentity` of the account
  * (`packages/ui/src/lib/accountProfile.ts`); this module folds no case and
- * compares nothing but the key.
+ * compares nothing but the key. The key carries an address: it lives in
+ * memory only and is never logged.
  */
 export const GRAPH_MAILBOX_SLOTS = 4;
 
@@ -82,4 +95,9 @@ export async function inGraphMailboxSlot<T>(key: string, fn: () => Promise<T>, s
   } finally {
     release(key, gate);
   }
+}
+
+/** Tests only: forgets every gate. */
+export function resetGraphMailboxGatesForTests(): void {
+  gates.clear();
 }

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { graphMailboxLoad, resetGraphMailboxGatesForTests } from "@plainva/core";
 import { setPlatformServices } from "@plainva/ui";
 import { graphFetchRaw, graphListFolders, mailSecretKey, setMailPlatform, type MailAccountConfig } from "@plainva/ui/mail";
 
@@ -23,6 +24,8 @@ const account: MailAccountConfig = {
 };
 
 const secrets = new Map<string, unknown>();
+/** The mailbox's key in the gate: `gateKeyFor` in `graphMail.ts` (`mailIdentity` of the account). */
+const GATE_KEY = "microsoft||0|me@outlook.com";
 
 function installPlatform(api: typeof fetch): void {
   setPlatformServices({
@@ -56,6 +59,7 @@ const folders = JSON.stringify({ value: [{ id: "1", displayName: "Inbox", childF
 describe("Graph throttling", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    resetGraphMailboxGatesForTests();
     secrets.clear();
     secrets.set(mailSecretKey("v1", "acc"), { refreshToken: "r" });
   });
@@ -107,11 +111,15 @@ describe("Graph throttling", () => {
     expect(peak).toBe(4);
   });
 
-  // A throttled request waited in its slot before (review of `mail-abruf`, round 2, with the calendar strand).
-  it("holds no slot while a throttled request waits for its retry", async () => {
+  // A 429 is waited out in the slot (review of the follow-up, round 1, H1):
+  // while the mailbox's four are told to wait, nothing more of it goes out, and
+  // the line behind them waits until they are through.
+  it("waits out a 429 in its slot, so the line behind it waits too", async () => {
+    const sent: string[] = [];
     const throttledOnce = new Set<string>();
     installPlatform(async (url) => {
       const u = String(url);
+      sent.push(u.endsWith("/$value") ? u.split("/").slice(-2)[0] : "folders");
       if (u.endsWith("/$value") && !throttledOnce.has(u)) {
         throttledOnce.add(u);
         return new Response("", { status: 429, headers: { "Retry-After": "5" } });
@@ -123,16 +131,20 @@ describe("Graph throttling", () => {
     await vi.advanceTimersByTimeAsync(100);
     let listed = false;
     const list = graphListFolders("v1", account).then(() => (listed = true));
-    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(4000);
 
-    // All four are waiting out their five seconds; the folder list did not wait with them.
     expect(throttledOnce.size).toBe(4);
-    expect(listed).toBe(true);
-    await vi.advanceTimersByTimeAsync(6000);
+    expect(sent).toHaveLength(4);
+    expect(listed).toBe(false);
+    expect(graphMailboxLoad(GATE_KEY)).toEqual({ inFlight: 4, waiting: 1 });
+
+    await vi.advanceTimersByTimeAsync(2000);
     await Promise.all([raws, list]);
+    // The four tried again in their slots; the folder list went only after one of them was through.
+    expect(sent.slice(4).sort()).toEqual(["folders", "w0", "w1", "w2", "w3"]);
+    expect(sent[4]).toBe("w0");
   });
 
-  // The raw .eml went around the gate and its 401/429 handling (review of `mail-abruf`, round 2).
   it("counts the raw .eml fetches in the same four and retries them when throttled", async () => {
     let inFlight = 0;
     let peak = 0;

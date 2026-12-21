@@ -23,7 +23,7 @@ import {
   snoozeUntil,
   undoSnoozes,
   type SnoozeEntry,
-  type SnoozePreset, mailErrorText } from "@plainva/ui/mail";
+  type SnoozePreset, mailErrorText, listedHere, newestPageOver } from "@plainva/ui/mail";
 import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
 import { flatMailRows, mailListKeyAction, stepMailRow, stepMailRowInto, threadNavId, threadedMailRows, type MailNavStep } from "@plainva/ui/mail";
 import { getSettingsStore } from "../../services/settingsStore";
@@ -808,6 +808,11 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       // Every row is named by its address (plan P1): what an action reads off
       // a row is where it lies, never the folder that happens to be shown.
       const place = { accountId: account.id, mailbox };
+      // The folder read again while its list is on screen ("Refresh now", the
+      // window back in front): the list stays as it is until the newest page
+      // comes, and what "Load more" added below it stays (`newestPageOver`).
+      // Changing the folder empties the list first (the layout effect below).
+      const rereading = offset === 0 && listedHere(envelopesRef.current, place);
       setLoadingList(true);
       setListError(null);
       // Cache FIRST, network second (report 2026-07-29 F4a). The last page of a
@@ -815,7 +820,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       // roundtrip before showing anything was the single biggest part of "mail
       // feels slow". The banner keeps saying it is not confirmed until the
       // refresh lands, so this shows the copy without CLAIMING freshness.
-      if (offset === 0) {
+      if (offset === 0 && !rereading) {
         // Guarded: reading the offline copy must never be able to stop the
         // fetch below. It could, before the finding of 2026-08-23 -- this call
         // sat outside the try, and in a window without write rights it threw,
@@ -843,7 +848,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
         setTotal(page.total);
         setUnseen(page.unseen);
         const listed = addressRows(page.messages, place);
-        setEnvelopes((prev) => (offset === 0 ? listed : [...prev, ...listed]));
+        setEnvelopes((prev) => (offset === 0 ? newestPageOver(prev, listed, PAGE_SIZE) : [...prev, ...listed]));
         setStale(false);
         setListAnsweredFor(forShown);
         // The first page IS the newest window of this folder, so it may also
@@ -864,10 +869,13 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
         // "load more" must not replace what is already on screen.
         // The warm read above already put the cached page on screen; only an
         // EMPTY cache still needs the error, or the pane would sit blank.
-        const cached = offset === 0 ? await cachedEnvelopes(dbAdapter, account.id, mailbox, PAGE_SIZE).catch(() => []) : [];
+        // A list read again keeps what it showed: it is the last copy, and longer.
+        const cached = offset === 0 && !rereading ? await cachedEnvelopes(dbAdapter, account.id, mailbox, PAGE_SIZE).catch(() => []) : [];
         if (!current()) return;
         setListAnsweredFor(forShown);
-        if (cached.length > 0) {
+        if (rereading) {
+          setStale(true);
+        } else if (cached.length > 0) {
           setEnvelopes(addressRows(cached, place));
           setTotal(cached.length);
           setStale(true);

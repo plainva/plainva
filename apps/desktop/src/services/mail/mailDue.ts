@@ -50,6 +50,14 @@ export interface AppWindowSight {
   onHiddenToTray(onEvent: () => void): Promise<() => void>;
 }
 
+/**
+ * How long the window's size has to rest before the page asks where the window
+ * stands: dragging an edge sends a resize every few milliseconds, and each
+ * question is two calls to Tauri (review of the follow-up, round 1, N10).
+ * Minimising is one resize, so it is seen this much later; a focus asks at once.
+ */
+export const RESIZE_QUIET_MS = 150;
+
 export function onWindowBackFromHidden(onBack: () => void, doc: Document = document, win: AppWindowSight | null = null): () => void {
   let away = doc.visibilityState === "hidden";
   let stopped = false;
@@ -65,19 +73,40 @@ export function onWindowBackFromHidden(onBack: () => void, doc: Document = docum
   doc.addEventListener("visibilitychange", onChange);
   const stops: Array<() => void> = [() => doc.removeEventListener("visibilitychange", onChange)];
   if (win) {
-    // Where the window stands right now; an answer the window cannot give changes nothing.
-    const look = () =>
+    // Where the window stands right now; an answer the window cannot give
+    // changes nothing. Only the answer to the latest question counts: two
+    // questions can be answered out of turn, and an earlier "minimised" that
+    // came in last would mark a window that is back as away (N9).
+    let asked = 0;
+    const look = () => {
+      const question = ++asked;
       void Promise.all([win.isMinimized(), win.isVisible()])
         .then(([minimised, visible]) => {
-          if (stopped) return;
+          if (stopped || question !== asked) return;
           if (minimised || !visible) away = true;
           else back();
         })
         .catch(() => undefined);
+    };
+    let quiet: ReturnType<typeof setTimeout> | null = null;
+    const resized = () => {
+      if (quiet) clearTimeout(quiet);
+      quiet = setTimeout(() => {
+        quiet = null;
+        look();
+      }, RESIZE_QUIET_MS);
+    };
+    stops.push(() => {
+      if (quiet) clearTimeout(quiet);
+    });
     const keep = (off: Promise<() => void>) =>
       void off.then((stop) => (stopped ? stop() : stops.push(stop))).catch(() => undefined);
-    keep(win.onHiddenToTray(() => (away = true)));
-    keep(win.onResized(look));
+    keep(win.onHiddenToTray(() => {
+      // A question still out was asked before the window went: its answer is older.
+      asked++;
+      away = true;
+    }));
+    keep(win.onResized(resized));
     keep(win.onFocusChanged((focused) => focused && look()));
   }
   return () => {

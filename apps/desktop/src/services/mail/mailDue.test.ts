@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { onWindowBackFromHidden, type AppWindowSight } from "./mailDue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { onWindowBackFromHidden, RESIZE_QUIET_MS, type AppWindowSight } from "./mailDue";
 
 /** A document whose visibility the test sets. */
 function fakeDocument(start: DocumentVisibilityState) {
@@ -13,6 +13,13 @@ function fakeDocument(start: DocumentVisibilityState) {
 }
 
 describe("the desktop's word that the mail may be stale (review of mail-abruf, F10)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("comes once each time the window is back from hidden, and not when it never went", () => {
     const { doc, set } = fakeDocument("visible");
     let calls = 0;
@@ -105,10 +112,71 @@ describe("the desktop's word that the mail may be stale (review of mail-abruf, F
     await settle();
     expect(calls).toBe(1);
   });
+
+  it("counts only the answer to its latest question, so an answer out of turn marks nothing (review N9)", async () => {
+    const { doc } = fakeDocument("visible");
+    // A window whose answers the test hands out by hand, in any order.
+    const answers: Array<(state: { minimised: boolean; visible: boolean }) => void> = [];
+    let focusHandler: (focused: boolean) => void = () => undefined;
+    const ask = () => {
+      let give!: (state: { minimised: boolean; visible: boolean }) => void;
+      const state = new Promise<{ minimised: boolean; visible: boolean }>((resolve) => (give = resolve));
+      answers.push(give);
+      return state;
+    };
+    // One question asks both (`look` asks `isMinimized` and then `isVisible` at once).
+    let latest = ask();
+    answers.length = 0;
+    const sight: AppWindowSight = {
+      isMinimized: () => (latest = ask()).then((s) => s.minimised),
+      isVisible: () => latest.then((s) => s.visible),
+      onResized: () => Promise.resolve(() => undefined),
+      onFocusChanged: (f) => {
+        focusHandler = f;
+        return Promise.resolve(() => undefined);
+      },
+      onHiddenToTray: () => Promise.resolve(() => undefined),
+    };
+    let calls = 0;
+    onWindowBackFromHidden(() => calls++, doc, sight);
+    await settle();
+
+    focusHandler(true); // question 1, asked while the window was being minimised
+    await settle();
+    focusHandler(true); // question 2, the window is back and in front
+    await settle();
+    answers[1]({ minimised: false, visible: true });
+    await settle();
+    answers[0]({ minimised: true, visible: false }); // the older answer comes in last
+    await settle();
+    expect(calls).toBe(0);
+
+    focusHandler(true); // an ordinary focus: the window never went
+    await settle();
+    answers[2]({ minimised: false, visible: true });
+    await settle();
+    expect(calls).toBe(0);
+  });
+
+  it("asks where the window stands once after dragging an edge, not on every resize (review N10)", async () => {
+    const { doc } = fakeDocument("visible");
+    const win = fakeWindow();
+    let asked = 0;
+    const counted: AppWindowSight = { ...win.sight, isMinimized: () => (asked++, win.sight.isMinimized()) };
+    onWindowBackFromHidden(() => undefined, doc, counted);
+    await settle();
+
+    for (let i = 0; i < 100; i++) {
+      win.resize();
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    await settle();
+    expect(asked).toBe(1);
+  });
 });
 
-/** Lets the window's promised answers come in. */
-const settle = () => new Promise((r) => setTimeout(r, 0));
+/** Lets the window's promised answers come in, after the resize has rested. */
+const settle = () => vi.advanceTimersByTimeAsync(RESIZE_QUIET_MS + 10);
 
 /** A Tauri window the test moves: what `tauriWindowSight` would report. */
 function fakeWindow() {

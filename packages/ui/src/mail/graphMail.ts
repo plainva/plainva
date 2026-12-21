@@ -1,6 +1,7 @@
 import { firstAngleValue } from "@plainva/core";
 import { parseAddressList } from "./addressList";
 import { inGraphMailboxSlot, refreshOneDriveAccessToken, SignInLookupError } from "@plainva/core";
+import { graphCall } from "./graphCall";
 import { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
 import { mailIdentity } from "../lib/accountProfile";
 export { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
@@ -207,8 +208,9 @@ export function forgetAllGraphMailRuntimes(): void {
  * So the gate is one per mailbox, not one for the whole app: a second mailbox
  * never waited for the first's folder list before (plan `mail-abruf`,
  * 2026-12-18). It holds every mail request to Graph (JSON, the raw .eml and
- * the upload's chunks), served in the order they wait; an overflow still
- * meets the 429 retry below. The calendar of the same account does NOT pass
+ * the upload's chunks and cancel), served in the order they wait. A request
+ * met by a 429 waits it out in its slot (`graphCall.ts`; why, in
+ * `graphMailboxGate.ts`). The calendar of the same account does NOT pass
  * through it yet: `GraphPimTarget` keeps its own four slots, so one mailbox
  * can still see eight requests at once. Joining them needs a key the calendar
  * account knows too (follow-up `graph-sperre-kalender`).
@@ -223,46 +225,9 @@ function gateKeyFor(account: MailAccountConfig): string {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Seconds Graph asks us to wait, capped so a bad header cannot hang the UI. */
-function retryDelayMs(res: Response, attempt: number): number {
-  const header = Number(res.headers.get("Retry-After"));
-  const seconds = Number.isFinite(header) && header > 0 ? Math.min(header, 30) : 2 ** attempt;
-  return seconds * 1000;
-}
-
-/**
- * One request to Graph in a slot of the mailbox's gate, with a fresh token on
- * 401 and the waits Graph asks for on 429. Every attempt takes its own slot
- * and `read` runs inside it, so a body still coming in counts as a request in
- * the air; the wait after a 429 holds none, so the mailbox's other requests
- * are not held up by one that was throttled (review of `mail-abruf`, round 2,
- * with the calendar strand: its requests hold no slot while they wait either).
- */
-async function graphCall<T>(
-  rt: GraphMailRuntime,
-  url: string,
-  init: (token: string) => RequestInit,
-  read: (res: Response) => Promise<T>
-): Promise<T> {
-  type Attempt = { done: true; value: T } | { done: false; res: Response };
-  const once = (fresh: boolean, again: (status: number) => boolean) =>
-    inGraphMailboxSlot(rt.gateKey, async (): Promise<Attempt> => {
-      const res = await mailHttp().api(url, init(await rt.getAccessToken(fresh)));
-      return again(res.status) ? { done: false, res } : { done: true, value: await read(res) };
-    });
-  let t = await once(false, (status) => status === 401 || status === 429);
-  if (!t.done && t.res.status === 401) t = await once(true, (status) => status === 429);
-  // Three more tries after a 429, as before; the last one's answer is read whatever it is.
-  for (let attempt = 0; !t.done; attempt++) {
-    await sleep(retryDelayMs(t.res, attempt));
-    const last = attempt >= 2;
-    t = await once(false, (status) => status === 429 && !last);
-  }
-  return t.value;
-}
-
 async function graphJson<T>(rt: GraphMailRuntime, method: string, path: string, body?: unknown): Promise<T> {
   return graphCall(
+    mailHttp().api,
     rt,
     `${GRAPH}${path}`,
     (token) => ({
@@ -653,6 +618,7 @@ export async function graphFetchRaw(vaultPath: string, account: MailAccountConfi
   // Through the mailbox's gate like every other mail request (it went around
   // it before, and without the 401 and 429 handling).
   const buf = await graphCall(
+    mailHttp().api,
     rt,
     `${GRAPH}/me/messages/${encodeURIComponent(id)}/$value`,
     (token) => ({ headers: { Authorization: `Bearer ${token}` } }),

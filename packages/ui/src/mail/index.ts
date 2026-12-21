@@ -76,3 +76,5 @@ export * from "./net/sessionPool";
 export * from "./net/socketTransport";
 export * from "./net/lazySocketTransport";
 export * from "./mailTree";
+export * from "./graphCall";
+export * from "./newestPage";
