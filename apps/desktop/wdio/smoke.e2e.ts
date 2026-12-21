@@ -255,7 +255,16 @@ describe("Plainva native smoke", () => {
       await browser.pause(500);
       const editor = $(".cm-content");
       await editor.click();
-      await editor.click({ button: "right" });
+      // A WebDriver right click reaches no page under WebKitWebDriver (run 50920861293: no menu, no
+      // event). The page gets the right click's event, the one the app's listener opens its menu on
+      // (webviewHardening.ts); what this test is about, the click on Paste and the clipboard behind it,
+      // stays a real click. ContextMenuHost.test.tsx opens the menu this way and finds this XPath in it.
+      await browser.execute(() => {
+        const content = document.querySelector(".cm-content");
+        if (!content) throw new Error("no editor");
+        const box = content.getBoundingClientRect();
+        content.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: box.left + 20, clientY: box.top + 10 }));
+      });
       // WebDriver takes no text match on an attribute selector: XPath names the item by role and label.
       const paste = $(`//*[@role="menu"]//*[@role="menuitem"][contains(normalize-space(.), "${en.contextMenu.paste}")]`);
       await paste.waitForExist({ timeout: 10_000 });

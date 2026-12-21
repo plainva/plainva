@@ -9,6 +9,9 @@ import { ContextMenuHost } from "./ContextMenuHost";
 import { openContextMenu, closeContextMenu } from "../services/contextMenuStore";
 import { findEditable, toast, toastStore } from "@plainva/ui";
 import { setImageExplainer } from "@plainva/ui/ai";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { initWebviewHardening, resetWebviewHardeningForTests } from "../services/webviewHardening";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -226,5 +229,35 @@ describe("ContextMenuHost", () => {
       expect(document.querySelector('[data-testid="image-explain-menu"]')).toBeNull();
       expect(document.querySelector('[data-testid="image-note-menu"]')).toBeNull();
     });
+  });
+});
+
+// Native Smoke S2b (issue 214) opens this menu with the right click's event in the page, since a
+// WebDriver right click reaches no page under WebKitWebDriver, and finds Paste by an XPath: both
+// here, so a run on a real WebKitGTK does not end at its selector.
+describe("the menu as Native Smoke S2b opens and finds it", () => {
+  afterEach(() => resetWebviewHardeningForTests());
+
+  it("opens on the right click's event over the editor and holds the XPath's Paste item", async () => {
+    const source = readFileSync(resolve(process.cwd(), "wdio/smoke.e2e.ts"), "utf8");
+    const xpath = /\$\(`(\/\/\*\[@role="menu"\][^`]*)`\)/.exec(source)?.[1];
+    expect(xpath).toBeDefined();
+    const en = JSON.parse(readFileSync(resolve(process.cwd(), "../../packages/ui/src/locales/en.json"), "utf8"));
+    await act(() => i18n.changeLanguage("en"));
+    initWebviewHardening();
+    const content = document.createElement("div");
+    content.className = "cm-content";
+    content.setAttribute("contenteditable", "true");
+    document.body.appendChild(content);
+    render(<ContextMenuHost />);
+    // The same event as the smoke's `browser.execute`.
+    act(() => {
+      const box = content.getBoundingClientRect();
+      content.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: box.left + 20, clientY: box.top + 10 }));
+    });
+    const expr = xpath!.replace("${en.contextMenu.paste}", en.contextMenu.paste);
+    const found = document.evaluate(expr, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+    expect(found.snapshotLength).toBe(1);
+    expect(found.snapshotItem(0)?.textContent?.trim()).toBe(en.contextMenu.paste);
   });
 });
