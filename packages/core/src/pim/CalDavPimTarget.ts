@@ -64,15 +64,19 @@ const MAX_INSTANCES_PER_SERIES = 500;
  * 30 s) - only MONTHLY and YEARLY give up. One such object, shared or sent as
  * an invitation, held the calendar's pull.
  *
- * So what ical.js does is counted: every candidate its search tests
- * (`check_contracting_rules` of each rule iterator) is one unit, every
- * occurrence that comes back `RETURN_WORK` more, for mapping it costs that
- * much. Over the limit the series keeps the occurrences it found and is
- * reported (`SeriesExpansionCut`); the other objects of the calendar come as
- * ever. The hook is wrapped round each iterator instance, never the
- * prototype, so nothing outlives one expansion; an ical.js without the hook
- * is expanded not at all rather than without a bound (`Dependency_Updates.md`
- * names the test to run at an update).
+ * So what ical.js does for one object is counted (`withMeteredIcal`): every
+ * candidate any of its searches tests (`check_contracting_rules`, the
+ * constructor's first search included) is one unit, every year a YEARLY
+ * search steps `YEAR_WORK`, every occurrence that comes back `RETURN_WORK`
+ * more, for mapping it costs that much. The object's time zones count into
+ * the same budget and have a smaller cap of their own (`ZONE_WORK_LIMIT`).
+ * Over either the object keeps the rows it found and is reported
+ * (`SeriesExpansionCut`); a single event whose zone cannot be worked out is
+ * skipped; the other objects of the calendar come as ever. The three methods
+ * are wrapped on their prototypes for the length of one call and restored in
+ * a `finally`; an ical.js without one of them expands no series rather than
+ * without a bound (`Dependency_Updates.md` names the test to run at an
+ * update).
  *
  * The numbers, measured 21.12. on the desktop: about 1 microsecond per tested
  * candidate, 36 per returned occurrence in UTC and up to 120 with a TZID; an
@@ -81,31 +85,44 @@ const MAX_INSTANCES_PER_SERIES = 500;
  * 21.12. measured 50 to 750 ms for one cut object (once 2.7 s), and there is
  * no limit per calendar yet.
  *
- * Not bounded by this, as on main (follow-up `caldav-entfaltung-nachzug`):
- * the search ical.js runs in the constructor, before the hook is in place
- * (`RecurExpansion` calls `next()` once on each new iterator, and
- * `RecurIterator.init` looks for the first year of a YEARLY rule up to the
- * year 20 000), and the expansion of a VTIMEZONE, also for a single event
- * with a TZID. A cut also loses the occurrence found last, because ical.js
- * moves on after taking it.
+ * Not done by this (follow-up `caldav-entfaltung-nachzug`): a limit per
+ * calendar or pull, and a cut loses the occurrence found last, because
+ * ical.js moves on after taking it.
  */
 export const EXPANSION_WORK_LIMIT = 50_000;
 export const RETURN_WORK = 40;
 
+/**
+ * The work the time zones of one object may do (caldav-entfaltung-nachzug):
+ * iterations of their DAYLIGHT and STANDARD rules, counted apart from the
+ * series, for an ordinary zone spends it on every object. Outlook and
+ * Exchange write zones that begin in 1601, about 850 iterations to the end of
+ * the range; 5 000 cover a zone from 1601 to beyond the year 4000 and cost
+ * about 0.15 s on the desktop where a zone's rule never ends.
+ */
+export const ZONE_WORK_LIMIT = 5_000;
+/** What one year of a YEARLY rule's search counts (`withMeteredIcal`). */
+export const YEAR_WORK = 30;
+
 /** Thrown out of ical.js's search loop when an expansion has spent its work. */
 const WORK_SPENT = new Error("caldav: expansion work spent");
 
-/** What one expansion did, for its tests: candidates tested and occurrences returned. */
+/** What one expansion did, for its tests: units of the rules' searches, occurrences returned, units of the time zones. */
 export interface ExpansionWork {
   tested: number;
   returned: number;
+  zone?: number;
 }
 
-/** A series the expansion did not finish, and why. No title, no uid. */
+/** An object the expansion did not finish, and why. No title, no uid. */
 export interface SeriesExpansionCut {
-  /** "work": over `EXPANSION_WORK_LIMIT`; "no-hook": ical.js offers no way to count, nothing expanded. */
-  limit: "work" | "no-hook";
-  /** The rule's frequency, for the diagnostics line. */
+  /**
+   * "work": over `EXPANSION_WORK_LIMIT`; "zone": its time zone over
+   * `ZONE_WORK_LIMIT`; "no-hook": ical.js offers no way to count, the series
+   * is not expanded.
+   */
+  limit: "work" | "zone" | "no-hook";
+  /** The rule's frequency, for the diagnostics line; "" for a single event. */
   freq: string;
 }
 
@@ -118,22 +135,68 @@ export interface CalDavTargetOptions {
 /** The series already said to be cut in this session (`CalDavPimTarget.cutAt`): address and limit, in memory only. */
 const cutSaid = new Set<string>();
 
-type CountedIterator = { check_contracting_rules?: unknown };
+type Hookable = Record<string, unknown>;
+type Method = (this: unknown, ...args: unknown[]) => unknown;
+
+/** Set while `withMeteredIcal` runs: it does not nest (the expansion is synchronous). */
+let metering = false;
 
 /**
- * Wraps the search of each rule iterator of an expansion so its candidates
- * are counted against the limit; false where ical.js offers no such hook.
+ * Runs `body` with every search ical.js does counted against `count`, and
+ * puts ical.js back as it was afterwards, also when the count throws.
+ *
+ * Counted on the prototypes, for the time of one call (follow-up of 21.12.,
+ * caldav-entfaltung-nachzug part 1): the searches that once ran past a hook
+ * per iterator instance are reached so, the one `RecurExpansion` starts in its
+ * constructor (the first `next()` of each new iterator, the year loop of a
+ * YEARLY rule's `init`) and those of a VTIMEZONE's rules, which ical.js runs
+ * whenever a time of the object is turned into UTC, for a single event with a
+ * TZID too. The call is synchronous and never nested, so nothing else runs
+ * while the prototypes are wrapped.
+ *
+ * - `check_contracting_rules`: one per candidate a search tests (1 unit).
+ * - `expand_year_days`: one per year a YEARLY search looks at; it costs about
+ *   30 candidates (measured 21.12.: the year loop of `init` to the year 20 000
+ *   in 0.54 s), so it counts `YEAR_WORK` in a rule and 1 in a time zone.
+ * - `Timezone._ensureCoverage`: marks what runs inside it as the time zone's
+ *   work, counted against its own budget (`ZONE_WORK_LIMIT`).
+ *
+ * False, and `body` not run, where ical.js lacks one of the three.
  */
-function meterExpansion(expansion: InstanceType<typeof ICAL.RecurExpansion>, count: () => boolean): boolean {
-  const iterators = (expansion as unknown as { ruleIterators?: CountedIterator[] }).ruleIterators;
-  if (!Array.isArray(iterators)) return false;
-  for (const iterator of iterators) {
-    const check = iterator.check_contracting_rules;
-    if (typeof check !== "function") return false;
-    iterator.check_contracting_rules = function (this: unknown, ...args: unknown[]) {
-      if (!count()) throw WORK_SPENT;
-      return (check as (...a: unknown[]) => unknown).apply(this, args);
-    };
+function withMeteredIcal(count: (units: number, inZone: boolean) => boolean, body: () => void): boolean {
+  const iterator = (ICAL as unknown as { RecurIterator?: { prototype: Hookable } }).RecurIterator?.prototype;
+  const zone = (ICAL as unknown as { Timezone?: { prototype: Hookable } }).Timezone?.prototype;
+  const check = iterator?.check_contracting_rules;
+  const years = iterator?.expand_year_days;
+  const cover = zone?._ensureCoverage;
+  if (!iterator || !zone || typeof check !== "function" || typeof years !== "function" || typeof cover !== "function") return false;
+  if (metering) throw new Error("caldav: expansions do not nest");
+  let inZone = false;
+  metering = true;
+  iterator.check_contracting_rules = function (this: unknown, ...args: unknown[]) {
+    if (!count(1, inZone)) throw WORK_SPENT;
+    return (check as Method).apply(this, args);
+  };
+  iterator.expand_year_days = function (this: unknown, ...args: unknown[]) {
+    if (!count(inZone ? 1 : YEAR_WORK, inZone)) throw WORK_SPENT;
+    return (years as Method).apply(this, args);
+  };
+  zone._ensureCoverage = function (this: unknown, ...args: unknown[]) {
+    const was = inZone;
+    inZone = true;
+    try {
+      return (cover as Method).apply(this, args);
+    } finally {
+      inZone = was;
+    }
+  };
+  try {
+    body();
+  } finally {
+    iterator.check_contracting_rules = check;
+    iterator.expand_year_days = years;
+    zone._ensureCoverage = cover;
+    metering = false;
   }
   return true;
 }
@@ -276,14 +339,18 @@ export class CalDavPimTarget implements IPimTarget {
    */
   private cutAt(href: string): (c: SeriesExpansionCut) => void {
     return (c) => {
-      const key = `${href}\u0000${c.limit}`;
+      // An ical.js without the hook is one fact for the whole session.
+      const key = c.limit === "no-hook" ? "\u0000no-hook" : `${href}\u0000${c.limit}`;
       if (cutSaid.has(key)) return;
       if (cutSaid.size >= 1_000) cutSaid.clear();
       cutSaid.add(key);
+      const what = c.freq ? `a ${c.freq} series` : "an event";
       this.options.onDiagnostic?.(
         c.limit === "no-hook"
-          ? `caldav: a ${c.freq || "RECURRING"} series was not expanded (ical.js offers no way to bound it)`
-          : `caldav: a ${c.freq || "RECURRING"} series was expanded only in part (work limit)`
+          ? "caldav: series are not expanded (this ical.js offers no way to bound the expansion)"
+          : c.freq
+            ? `caldav: ${what} was expanded only in part (${c.limit === "zone" ? "time zone" : "work"} limit)`
+            : `caldav: ${what} was skipped (${c.limit === "zone" ? "time zone" : "work"} limit)`
       );
     };
   }
@@ -1436,42 +1503,83 @@ export function expandIcsEvents(
 
   const out: PimEvent[] = [];
   const master = vevents.find((v) => !v.getFirstPropertyValue("recurrence-id")) ?? vevents[0];
+  const rrule = master.getFirstPropertyValue("rrule");
+  const freq = String((rrule as { freq?: string } | null)?.freq ?? "");
+  // One budget for the object: its rules' searches, every rule of it, and
+  // its time zones share it, and once spent it stays spent - every later
+  // search throws at once, so no time of this object is worked out from a
+  // zone left half expanded. A zone has a smaller cap inside it.
+  let spentIn: "work" | "zone" | null = null;
+  const within = () => spentIn === null && work.tested + work.returned * RETURN_WORK <= EXPANSION_WORK_LIMIT;
+  const count = (units: number, inZone: boolean): boolean => {
+    if (spentIn) return false;
+    work.tested += units;
+    if (inZone) work.zone = (work.zone ?? 0) + units;
+    if (inZone && (work.zone ?? 0) > ZONE_WORK_LIMIT) spentIn = "zone";
+    else if (!within()) spentIn = "work";
+    return spentIn === null;
+  };
+  // Everything ical.js does for the object runs counted: the rows found so
+  // far stay where it is spent, and the rest of the calendar comes as ever.
+  try {
+    const counted = withMeteredIcal(count, () => expandInto(out, master, rrule, freq, calendarId, href, etag, rangeStartTs, rangeEndTs, onCut, work, within, true));
+    if (!counted) {
+      // An ical.js without the three methods: said once (`cutAt`), never
+      // thrown; a single event is mapped as before, a series not expanded.
+      onCut?.({ limit: "no-hook", freq });
+      expandInto(out, master, rrule, freq, calendarId, href, etag, rangeStartTs, rangeEndTs, onCut, work, within, false);
+    }
+  } catch (error) {
+    if (error !== WORK_SPENT) throw error;
+    onCut?.({ limit: spentIn ?? "work", freq });
+  }
+  return out;
+}
+
+/**
+ * The body of `expandIcsEvents`, run inside `withMeteredIcal` (`counted`) or,
+ * where ical.js offers no hook, without it: then a single event is mapped as
+ * before and a series is not expanded at all.
+ */
+function expandInto(
+  out: PimEvent[],
+  master: InstanceType<typeof ICAL.Component>,
+  rrule: unknown,
+  freq: string,
+  calendarId: string,
+  href: string,
+  etag: string | undefined,
+  rangeStartTs: number,
+  rangeEndTs: number,
+  onCut: ((cut: SeriesExpansionCut) => void) | undefined,
+  work: ExpansionWork,
+  within: () => boolean,
+  counted: boolean
+): void {
   const masterEvent = new ICAL.Event(master);
   const uid = String(master.getFirstPropertyValue("uid") ?? href);
 
   if (!masterEvent.isRecurring()) {
     const mapped = mapVevent(masterEvent, uid, calendarId, href, etag);
     if (mapped) out.push(mapped);
-    return out;
+    return;
   }
 
   // Master row: carries the RRULE text for the badge; excluded from the
   // day-grid by the cache query (`recurrence IS NULL` filter).
-  const rrule = master.getFirstPropertyValue("rrule");
   const masterRow = mapVevent(masterEvent, uid, calendarId, href, etag);
   if (masterRow) {
     masterRow.recurrence = rrule ? `RRULE:${String(rrule)}` : "RRULE";
     out.push(masterRow);
   }
+  if (!counted) return;
 
   const expansion = new ICAL.RecurExpansion({ component: master, dtstart: masterEvent.startDate });
   const durationSec = masterEvent.duration ? masterEvent.duration.toSeconds() : 0;
-  const freq = String((rrule as { freq?: string } | null)?.freq ?? "");
-  const within = () => work.tested + work.returned * RETURN_WORK <= EXPANSION_WORK_LIMIT;
-  if (!meterExpansion(expansion, () => (work.tested++, within()))) {
-    onCut?.({ limit: "no-hook", freq });
-    return out;
-  }
   let guard = 0;
   let next: InstanceType<typeof ICAL.Time> | null;
   for (;;) {
-    try {
-      next = expansion.next();
-    } catch (error) {
-      if (error !== WORK_SPENT) throw error;
-      onCut?.({ limit: "work", freq });
-      break;
-    }
+    next = expansion.next();
     if (!next || guard >= MAX_INSTANCES_PER_SERIES) break;
     guard++;
     work.returned++;
@@ -1511,7 +1619,6 @@ export function expandIcsEvents(
       ...veventExtras(details.item.component),
     });
   }
-  return out;
 }
 
 /** Event description as Markdown: prefer an HTML alternative (X-ALT-DESC, e.g.

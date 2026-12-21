@@ -235,31 +235,32 @@ merge, and that the lockfile holds micromark in one version only. Then:
 4. Move `PATCHED_VERSION` in the test, run it, and commit the patch, the
    root `package.json`, the lockfile and the test together.
 
-## ical.js: the expansion's work is counted through one hook
+## ical.js: the expansion's work is counted on three methods
 
-`expandIcsEvents` (`packages/core/src/pim/CalDavPimTarget.ts`) bounds the
-expansion of a recurring CalDAV event by the work ical.js does. It wraps
-`check_contracting_rules` of each iterator in `RecurExpansion.ruleIterators`,
-per instance and never on the prototype: that method is called once for every
-candidate the search inside `RecurIterator.next()` tests, so a search there
-that does not end (an impossible rule finer than a month) is stopped. Neither
-is public API. Where an update removes or renames either, the hook finds
-nothing to wrap and the series is not expanded at all, said in the
-diagnostics log, rather than without a bound.
+`expandIcsEvents` (`packages/core/src/pim/CalDavPimTarget.ts`) bounds the work
+ical.js does for one CalDAV object. For the length of that call only
+(`withMeteredIcal`) it wraps three methods on their prototypes and restores
+them in a `finally`: `RecurIterator.prototype.check_contracting_rules` (once
+per candidate any search tests, the constructor's first search included),
+`RecurIterator.prototype.expand_year_days` (once per year the YEARLY search
+in `RecurIterator.init` steps) and `Timezone.prototype._ensureCoverage` (marks
+the work done while a `VTIMEZONE` is expanded, which has a smaller cap of its
+own). One budget per object, shared by every rule and zone, and once spent it
+stays spent. None of the three is public API. Where an update removes or
+renames one, no series is expanded and a single event is mapped as before,
+said once in the diagnostics log, never thrown.
 
-Two searches run where the hook does not reach, on `main` before it as well:
-the one in the constructor (`RecurExpansion` calls `next()` on each iterator
-before the hook is in place, and `RecurIterator.init` looks for the first
-year of a YEARLY rule up to the year 20 000), and the expansion of a
-`VTIMEZONE` (`Timezone._expandComponent`), also for a single event with a
-TZID. They are the follow-up `caldav-entfaltung-nachzug`.
+ical.js must not catch the counter's throw and go on: in 2.2.1 the only
+`catch` (the `RecurIterator` constructor) passes on everything but
+`InvalidRecurrenceRuleError`. A zone left half expanded by the throw is never
+read again, because the parsed tree is dropped with the object.
 
 At every ical.js update run `packages/core/test/caldav-expansion-bound.test.ts`:
-it fails when the hook counts nothing (a known series has a fixed count) and
-when an impossible rule is not stopped. That rule is expanded in a child
-process with its own time limit (`spawnSync`), because a synchronous search
-cannot be stopped by the suite's timeout. Then read whether the search loop
-of `next()` and the exception handling of `RecurExpansion.next()` still work
+it fails when one of the three methods is gone, when the counter counts
+nothing (a known series has a fixed count), and when a form that once froze
+is not stopped. Those forms run in child processes with their own time limit
+(`spawnSync`), because a synchronous search cannot be stopped by the suite's
+timeout. Then read whether the search loops and the `catch` above still work
 as the comment above `EXPANSION_WORK_LIMIT` describes.
 
 ## imap-proto: ignored until imap moves
