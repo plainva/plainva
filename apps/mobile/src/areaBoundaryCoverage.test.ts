@@ -68,6 +68,7 @@ const FRAME: Record<string, string> = {
   PendingIntentRunner: "runs parked intents once; draws nothing",
   AdaptiveLayout: "carries the boundary of every screen itself",
   VaultBootSurface: "the window without a vault: before the shell, the app's last net in main.tsx is its area",
+  PendingConnectFolderPick: "carries its boundary itself, keyed by the connect run: a sheet that failed comes back fresh with the next sign-in",
 };
 
 describe("every surface of the phone is an area of its own", () => {

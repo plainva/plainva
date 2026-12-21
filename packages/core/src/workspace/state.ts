@@ -4,7 +4,7 @@ import { isCommentDecisionProof, type CommentDecisionProof, type SuggestionDecis
 import type { BatchStatement } from "../db/IDatabaseAdapter.js";
 import { IDatabaseAdapter } from "../db/IDatabaseAdapter.js";
 import { runStatementsAtomic } from "../db/batch.js";
-import { keptErrorText } from "../parseErrorText.js";
+import { keptErrorText, keptStrings } from "../parseErrorText.js";
 import type { OwedStructure } from "../vault/owedQueueEntries.js";
 import type { WorkspaceCommentAnchor } from "./commentAnchor.js";
 import type { PublicationManifest } from "./publication.js";
@@ -554,7 +554,7 @@ export class MemoryWorkspaceStateStore implements WorkspaceStateStore {
   private nextQueueId = 1;
 
   async loadMeta(): Promise<WorkspaceRuntimeMeta | null> { return this.meta ? clone(this.meta) : null; }
-  async saveMeta(meta: WorkspaceRuntimeMeta): Promise<void> { this.meta = clone(meta); }
+  async saveMeta(meta: WorkspaceRuntimeMeta): Promise<void> { this.meta = clone(keptStrings(meta)); }
   async clearWorkspaceState(): Promise<void> {
     this.meta = null;
     this.objects.clear();
@@ -661,7 +661,7 @@ export class MemoryWorkspaceStateStore implements WorkspaceStateStore {
     // Same upsert as the SQL store: an ignored entry stays ignored, a
     // re-quarantined one reopens.
     const status = existing?.status === "ignored" ? "ignored" : record.status;
-    this.quarantine.set(record.quarantineId, clone({ ...record, firstSeenAt: existing?.firstSeenAt ?? record.firstSeenAt, status, resolvedAt: status === "resolved" ? record.resolvedAt : null }));
+    this.quarantine.set(record.quarantineId, clone({ ...record, reason: keptErrorText(record.reason), details: record.details ? keptStrings(record.details) : record.details, firstSeenAt: existing?.firstSeenAt ?? record.firstSeenAt, status, resolvedAt: status === "resolved" ? record.resolvedAt : null }));
   }
   async setQuarantineStatus(quarantineId: string, status: WorkspaceQuarantineStatus): Promise<void> {
     const record = this.quarantine.get(quarantineId);
@@ -1055,7 +1055,7 @@ export class SqlWorkspaceStateStore implements WorkspaceStateStore {
   async saveMeta(meta: WorkspaceRuntimeMeta): Promise<void> {
     await this.db.execute(
       `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`,
-      [JSON.stringify(meta)]
+      [JSON.stringify(keptStrings(meta))]
     );
   }
   async clearWorkspaceState(): Promise<void> {
@@ -1175,7 +1175,7 @@ export class SqlWorkspaceStateStore implements WorkspaceStateStore {
   async saveQuarantine(record: WorkspaceQuarantineRecord): Promise<void> {
     // A re-quarantined artifact reopens (resolved_at cleared) unless the
     // person ignored it - that verdict outlives every retry.
-    await this.db.execute(`INSERT INTO workspace_quarantine (quarantine_id,artifact_kind,remote_key,artifact_base64,artifact_sha256,error_code,reason_code,reason,details_json,first_seen_at,last_tried_at,status,resolved_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(quarantine_id) DO UPDATE SET last_tried_at=excluded.last_tried_at,error_code=excluded.error_code,reason_code=excluded.reason_code,reason=excluded.reason,details_json=excluded.details_json,status=CASE WHEN workspace_quarantine.status='ignored' THEN 'ignored' ELSE excluded.status END,resolved_at=CASE WHEN workspace_quarantine.status='ignored' THEN workspace_quarantine.resolved_at ELSE excluded.resolved_at END`, [record.quarantineId, record.artifactKind, record.remoteKey, record.artifactBase64, record.artifactSha256, record.errorCode, record.reasonCode, record.reason, record.details ? JSON.stringify(record.details) : null, record.firstSeenAt, record.lastTriedAt, record.status, record.resolvedAt]);
+    await this.db.execute(`INSERT INTO workspace_quarantine (quarantine_id,artifact_kind,remote_key,artifact_base64,artifact_sha256,error_code,reason_code,reason,details_json,first_seen_at,last_tried_at,status,resolved_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(quarantine_id) DO UPDATE SET last_tried_at=excluded.last_tried_at,error_code=excluded.error_code,reason_code=excluded.reason_code,reason=excluded.reason,details_json=excluded.details_json,status=CASE WHEN workspace_quarantine.status='ignored' THEN 'ignored' ELSE excluded.status END,resolved_at=CASE WHEN workspace_quarantine.status='ignored' THEN workspace_quarantine.resolved_at ELSE excluded.resolved_at END`, [record.quarantineId, record.artifactKind, record.remoteKey, record.artifactBase64, record.artifactSha256, record.errorCode, record.reasonCode, keptErrorText(record.reason), record.details ? JSON.stringify(keptStrings(record.details)) : null, record.firstSeenAt, record.lastTriedAt, record.status, record.resolvedAt]);
   }
   async setQuarantineStatus(quarantineId: string, status: WorkspaceQuarantineStatus): Promise<void> {
     await this.db.execute(`UPDATE workspace_quarantine SET status = ?, resolved_at = CASE WHEN ? = 'pending' THEN NULL ELSE resolved_at END WHERE quarantine_id = ?`, [status, status, quarantineId]);
@@ -1336,7 +1336,7 @@ export class SqlWorkspaceStateStore implements WorkspaceStateStore {
   async reservePrepared(queueId: number, prepared: PreparedWorkspaceMutation, meta: WorkspaceRuntimeMeta): Promise<void> {
     await runStatementsAtomic(this.db, [
       { sql: `UPDATE workspace_queue SET prepared_json = ?, last_error = NULL WHERE id = ?`, params: [JSON.stringify(prepared), queueId] },
-      { sql: `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`, params: [JSON.stringify(meta)] },
+      { sql: `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`, params: [JSON.stringify(keptStrings(meta))] },
     ]);
   }
   async discardQueue(queueId: number): Promise<void> {
@@ -1361,7 +1361,7 @@ export class SqlWorkspaceStateStore implements WorkspaceStateStore {
   async recordObservedOperation(operationHash: string, operationDocument: string, deviceId: string, sequence: number, meta: WorkspaceRuntimeMeta): Promise<void> {
     await runStatementsAtomic(this.db, [
       { sql: `INSERT OR IGNORE INTO workspace_operation (operation_hash,device_id,sequence,document_json) VALUES (?,?,?,?)`, params: [operationHash, deviceId, sequence, operationDocument] },
-      { sql: `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`, params: [JSON.stringify(meta)] },
+      { sql: `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`, params: [JSON.stringify(keptStrings(meta))] },
     ]);
   }
   private async commitMutation(
@@ -1378,7 +1378,7 @@ export class SqlWorkspaceStateStore implements WorkspaceStateStore {
       },
       ...(setCurrent ? objectWrites(mutation.object) : []),
       ...trailing,
-      { sql: `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`, params: [JSON.stringify(meta)] },
+      { sql: `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`, params: [JSON.stringify(keptStrings(meta))] },
     ]);
   }
 }

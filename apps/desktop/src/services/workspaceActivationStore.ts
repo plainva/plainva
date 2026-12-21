@@ -1,3 +1,4 @@
+import { withoutParseExcerpt } from "@plainva/core";
 import { useSyncExternalStore } from "react";
 
 /**
@@ -52,7 +53,7 @@ export const workspaceActivationStore = {
   },
   fail(message: string): void {
     if (snapshot.phase === "idle") return;
-    snapshot = { phase: "error", vaultPath: snapshot.vaultPath, kind: snapshot.kind, message };
+    snapshot = { phase: "error", vaultPath: snapshot.vaultPath, kind: snapshot.kind, message: withoutParseExcerpt(message) };
     emit();
   },
   /** The user read the failure; the settings page carries it on as `lastError`. */

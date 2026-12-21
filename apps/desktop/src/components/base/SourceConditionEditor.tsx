@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { TFunction } from "i18next";
 import { Trash2, FolderOpen } from "lucide-react";
 import { Select, type SelectOption } from "../Select";
-import { buildSourceClause, ICON, parseSourceClause } from "@plainva/ui";
+import { buildSourceClause, ICON, parseSourceClause, folderListFailureText } from "@plainva/ui";
 import { SyncFolderPickerModal } from "../SyncFolderPickerModal";
 
 // Shared editor for the folder/tag source conditions of a `.base` (plan W3):
@@ -105,6 +105,7 @@ export function SourceConditionEditor({
 
       {pickerOpen && (
         <SyncFolderPickerModal
+          listErrorText={folderListFailureText}
           listFolders={onListFolders}
           sourceKey={folderSourceKey}
           rootLabel={`/ (${t("database.rootFolder", "Hauptverzeichnis")})`}

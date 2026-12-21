@@ -36,7 +36,9 @@ export function mailtoDraft(href: string): MailtoDraft | null {
   if (!match) return null;
   const to: string[] = [];
   const add = (list: string): void => {
-    for (const address of decoded(list).split(",")) if (address.trim()) to.push(address.trim());
+    // A line break ("%0A", "%0D") separates two recipients as a comma does, the way the composer splits what is typed
+    // (`splitRecipients`): no field of the draft holds one (review mail-antwort-nachzug-3-2, F11).
+    for (const address of decoded(list).split(/[,\r\n\0]/)) if (address.trim()) to.push(address.trim());
   };
   add(match[1]);
   let subject: string | null = null;

@@ -866,6 +866,13 @@
         "failed": "No se pudo explicar la imagen: {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "redacted": "Desde esta pregunta haces ocultar más en esta conversación. Vuelve a hacer la pregunta y también se enviará oculta.",
+        "mood": "Desde esta pregunta has cambiado qué propiedad cuenta como ánimo. Vuelve a hacer la pregunta y se aplicará el nuevo ajuste.",
+        "unreadable": "Plainva no pudo comprobar qué puede ir ahora a un modelo. Vuelve a hacer la pregunta."
+      }
+    },
     "capture": {
       "action": "Conservar como nota",
       "done": "Conservada como nota: {{name}}",
@@ -4606,7 +4613,8 @@
     "emptyFolder": "Carpeta vacía",
     "newFolder": "Nueva carpeta",
     "createFolder": "Crear",
-    "folderExists": "Ya existe una carpeta con este nombre."
+    "folderExists": "Ya existe una carpeta con este nombre.",
+    "folderUnreadable": "No se puede leer esta carpeta."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Sección «{{anchor}}» no encontrada.",

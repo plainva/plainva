@@ -820,6 +820,13 @@
         "failed": "De afbeelding kon niet worden uitgelegd: {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "redacted": "Sinds deze vraag laat je in dit gesprek meer weglakken. Stel de vraag opnieuw, dan wordt ook die weggelakt verstuurd.",
+        "mood": "Sinds deze vraag heb je gewijzigd welke eigenschap als stemming geldt. Stel de vraag opnieuw, dan geldt de nieuwe instelling.",
+        "unreadable": "Plainva kon niet controleren wat nu naar een model mag gaan. Stel de vraag opnieuw."
+      }
+    },
     "capture": {
       "action": "Bewaren als notitie",
       "done": "Bewaard als notitie: {{name}}",
@@ -4491,7 +4498,8 @@
     "emptyFolder": "Lege map",
     "newFolder": "Nieuwe map",
     "createFolder": "Aanmaken",
-    "folderExists": "Er bestaat al een map met deze naam."
+    "folderExists": "Er bestaat al een map met deze naam.",
+    "folderUnreadable": "Deze map kan niet worden gelezen."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Sectie ‘{{anchor}}’ niet gevonden.",

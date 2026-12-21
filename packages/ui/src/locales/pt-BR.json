@@ -866,6 +866,13 @@
         "failed": "Não foi possível explicar a imagem: {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "redacted": "Desde esta pergunta, você manda ocultar mais nesta conversa. Faça a pergunta de novo e ela também será enviada oculta.",
+        "mood": "Desde esta pergunta, você mudou qual propriedade conta como humor. Faça a pergunta de novo e a nova configuração vale.",
+        "unreadable": "O Plainva não conseguiu verificar o que pode ir para um modelo agora. Faça a pergunta de novo."
+      }
+    },
     "capture": {
       "action": "Manter como nota",
       "done": "Mantida como nota: {{name}}",
@@ -4606,7 +4613,8 @@
     "emptyFolder": "Pasta vazia",
     "newFolder": "Nova pasta",
     "createFolder": "Criar",
-    "folderExists": "Já existe uma pasta com este nome."
+    "folderExists": "Já existe uma pasta com este nome.",
+    "folderUnreadable": "Não é possível ler esta pasta."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Seção “{{anchor}}” não encontrada.",
