@@ -935,6 +935,64 @@ mod tests {
         assert!(head.lines().all(|line| line.is_ascii()), "headers stay ASCII: {head}");
     }
 
+    /// What goes out for six subjects and a display name with umlauts is pinned in a table both shells read
+    /// (`sentSubjectForms.json`): the built To and Subject lines are exactly the table's, no line of the head is
+    /// longer than RFC 5322 allows (998 octets; mail-builder folds at 78), and mail-parser reads the subject and
+    /// the name back as written. Since mail-builder 2.0.2 only a long ASCII subject with spaces is written
+    /// differently: folded between words instead of as `us-ascii` Q encoded-words.
+    #[test]
+    fn sends_the_subject_forms_of_the_table_and_reads_them_back() {
+        let table: serde_json::Value = serde_json::from_str(include_str!("../../../../packages/ui/src/mail/sentSubjectForms.json")).unwrap();
+        let cases = table["cases"].as_array().unwrap();
+        let inputs = SENT_SUBJECT_INPUTS();
+        assert_eq!(cases.len(), inputs.len());
+        for ((id, subject), case) in inputs.iter().zip(cases) {
+            assert_eq!(case["id"], *id);
+            assert_eq!(case["subject"], subject.as_str(), "{id}");
+            let mime = build_send_mime("me@example.org", "Jörg Müller <joerg@example.org>", "", subject, "x", None, &[]).unwrap();
+            assert_eq!(sent_head_lines(&mime), case["head"].as_str().unwrap(), "{id}");
+            let text = String::from_utf8_lossy(&mime);
+            let head = text.split("\r\n\r\n").next().unwrap();
+            assert!(head.split("\r\n").all(|line| line.len() <= 998 && line.is_ascii()), "{id}");
+            let back = mail_parser::MessageParser::default().parse(&mime).unwrap();
+            assert_eq!(back.subject(), Some(subject.as_str()), "{id}");
+            assert_eq!(back.to().and_then(|to| to.first()).and_then(|a| a.name()), Some("Jörg Müller"), "{id}");
+        }
+        let folded = cases.iter().find(|c| c["id"] == "ascii-2000-with-spaces").unwrap()["head"].as_str().unwrap();
+        assert!(folded.contains("Subject: word word") && !folded.contains("=?us-ascii?"), "{folded}");
+    }
+
+    #[allow(non_snake_case)]
+    fn SENT_SUBJECT_INPUTS() -> Vec<(&'static str, String)> {
+        vec![
+            ("short-ascii", "Hi".to_string()),
+            ("umlauts", "Grüße aus Köln".to_string()),
+            ("ascii-over-75", "Quarterly planning meeting notes and the follow up actions for the whole team".to_string()),
+            ("emoji", "Hallo 👋 Welt".to_string()),
+            ("ascii-2000-with-spaces", "word ".repeat(400).trim_end().to_string()),
+            ("ascii-2000-without-spaces", "a".repeat(2000)),
+        ]
+    }
+
+    /// The To and Subject lines of a built message, with their folds, joined by CRLF.
+    fn sent_head_lines(mime: &[u8]) -> String {
+        let text = String::from_utf8_lossy(mime);
+        let head = text.split("\r\n\r\n").next().unwrap_or("");
+        let mut lines = Vec::new();
+        let mut take = false;
+        for line in head.split("\r\n") {
+            if line.starts_with("Subject:") || line.starts_with("To:") {
+                take = true;
+            } else if !line.starts_with(' ') && !line.starts_with('\t') {
+                take = false;
+            }
+            if take {
+                lines.push(line);
+            }
+        }
+        lines.join("\r\n") + "\r\n"
+    }
+
     #[test]
     fn builds_a_from_to_text_html_mime() {
         let mime = build_send_mime("me@example.org", "you@example.org", "", "Grüße", "Hallo", Some("<p>Hallo</p>"), &[]).expect("builds");
