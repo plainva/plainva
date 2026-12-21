@@ -6,7 +6,7 @@ import { indexDatabaseFailureKind, indexDatabaseFailureMessage, indexDatabaseReb
 import { CLOUD_ACCOUNTS_EVENT } from "../services/cloudAccounts";
 import { announceCredentials } from "../services/credentialsAnnouncement";
 import { FILE_MOVED_EVENT, type FileMovedDetail } from "../services/fileMoved";
-import { MANUAL_REFRESH_TRIGGER, readFullTextDamage, sameStoredValue, updateVaultText, vaultFolderIsThere } from "@plainva/core";
+import { MANUAL_REFRESH_TRIGGER, keptErrorText, readFullTextDamage, sameStoredValue, updateVaultText, vaultFolderIsThere } from "@plainva/core";
 import { perfMeasure } from "../services/perfMetrics";
 import { relocateDrafts } from "../services/draftJournal";
 import { desktopChainPorts } from "../services/vaultChainPorts";
@@ -1785,7 +1785,7 @@ export const VaultProvider: React.FC<{
                   })
                   .catch(async (e) => {
                     console.error("[VaultContext] background encrypted workspace start failed", e);
-                    const message = e instanceof Error ? e.message : String(e);
+                    const message = keptErrorText(e instanceof Error ? e.message : String(e));
                     const errored = { ...activeSecurityStatus, phase: "error" as const, lastError: message.slice(0, 1000) };
                     await saveWorkspaceSecurityStatus(path, errored).catch(reportingTo("workspace:status"));
                     syncStatusStore.set(path, { status: "error", message, provider: syncProvider });
@@ -1978,7 +1978,7 @@ export const VaultProvider: React.FC<{
       } catch (e) {
         console.error("Failed to start SyncWorker", e);
         if (workspaceSecurityStatus) {
-          const message = e instanceof Error ? e.message : String(e);
+          const message = keptErrorText(e instanceof Error ? e.message : String(e));
           resolvedWorkspaceSecurityStatus = { ...workspaceSecurityStatus, phase: "error", lastError: message.slice(0, 1000) };
           await saveWorkspaceSecurityStatus(path, resolvedWorkspaceSecurityStatus).catch(reportingTo("workspace:status"));
           syncStatusStore.set(path, { status: "error", message, provider: syncProvider });

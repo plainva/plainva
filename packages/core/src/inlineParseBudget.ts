@@ -50,7 +50,7 @@
 
 import { frontmatterSpan, opensUnclosedProperties } from "./frontmatter-block.js";
 import { readerWikiLink, readerWikiLinkLead } from "./readerWikiLink.js";
-import { BLOCK_STAGE_COST, ITEM_START, LEAF_ATX_HEADING, LEAF_FENCED_CODE, LEAF_PARAGRAPH, LEAF_SETEXT_HEADING, LEAF_TABLE, LEAF_TABLE_ROW, LINE_BLOCK_START, LINE_PIECE_START, LINE_TOP_BEGINS, lineStartsOf as stageLineStarts, readNoteBlocks, type NoteBlocks } from "./blockStage.js";
+import { BLOCK_STAGE_COST, ITEM_START, LEAF_ATX_HEADING, LEAF_FENCED_CODE, LEAF_PARAGRAPH, LEAF_SETEXT_HEADING, LEAF_TABLE, LEAF_TABLE_ROW, LINE_BLOCK_START, LINE_PIECE_START, LINE_TOP_BEGINS, lineStartsOf as stageLineStarts, readNoteBlocks, type BlockStageStats, type NoteBlocks } from "./blockStage.js";
 
 /** The most `inlineParseCost` a stretch may have and still be parsed as Markdown. */
 export const INLINE_PARSE_BUDGET = 15_000_000;
@@ -998,7 +998,7 @@ function noteBlocksOf(text: string, lines: readonly ScanLine[], reading: Markdow
   // What a window of the block stage may hold grows with the note's budget: the desktop reads with four times the
   // phone's. It never shrinks below the phone's — a smaller note budget reads more blocks as text, not fewer blocks —
   // and never grows over the desktop's: with the note's budget off, a line of a hundred megabytes was read in one window.
-  const cost = BLOCK_STAGE_COST * Math.min(DESKTOP_NOTE_BUDGET / NOTE_BUDGET, Math.max(1, noteBudget / NOTE_BUDGET));
+  const cost = stageCost();
   const key = `${reading.tables} ${reading.properties} ${cost}`;
   const known = blocksRead.find((entry) => entry.text === text && entry.key === key);
   if (known) return known.blocks;
@@ -1008,6 +1008,22 @@ function noteBlocksOf(text: string, lines: readonly ScanLine[], reading: Markdow
   return blocks;
 }
 const blocksRead: Array<{ text: string; key: string; blocks: NoteBlocks }> = [];
+
+/** What a window of the block stage may hold at the note budget the app reads with (`noteBlocksOf`). */
+function stageCost(): number {
+  return BLOCK_STAGE_COST * Math.min(DESKTOP_NOTE_BUDGET / NOTE_BUDGET, Math.max(1, noteBudget / NOTE_BUDGET));
+}
+
+/**
+ * What the block stage does to read `text` as the scan reads it (`noteBlocksOf`), read anew and kept nowhere, with
+ * the note's lines: for the searches that count the lines the stage reads against the note's (`table-budget.ts`).
+ */
+export function noteBlockStageStats(text: string, reading: MarkdownReading = NOTE_READING): BlockStageStats & { noteLines: number } {
+  const stats: BlockStageStats = { windows: 0, replays: 0, regrows: 0, rejected: 0, passes: 0, lines: 0, exhausted: 0 };
+  const lines = splitLines(text);
+  readNoteBlocks(text, lines.map((line) => line.from), { tables: reading.tables, properties: reading.properties }, { cost: stageCost(), stats });
+  return { ...stats, noteLines: lines.length };
+}
 
 /**
  * The parser's blocks of `text` (`readNoteBlocks`), read as the note's budget reads them, and where its lines begin:

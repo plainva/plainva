@@ -1,3 +1,4 @@
+import { withoutParseExcerpt } from "@plainva/core";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal, Button, useDiscardGuard } from "@plainva/ui";
@@ -67,7 +68,7 @@ export const EncryptionSetupModal: React.FC<EncryptionSetupModalProps> = ({ vaul
       fireChanged();
       onDone();
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = withoutParseExcerpt(e instanceof Error ? e.message : String(e));
       setError(/WrongPassphrase|wrong/i.test(msg) ? t("encryption.wrongPassphrase") : msg);
     } finally {
       setBusy(false);

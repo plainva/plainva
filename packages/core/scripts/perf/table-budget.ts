@@ -34,12 +34,13 @@
  * measurement in the phone's WebView first.
  */
 import { runtimeRefusal } from "./calibratedRuntime.js";
-import { growsLinearly, judgedTimes, timed } from "./scanTiming.js";
+import { growsLinearly, judgedTimes, matchedFactor, stageReadBound, stageStep, timed, type StageCount } from "./scanTiming.js";
+import { CUT_MARGIN } from "../../src/blockStage.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as path from "node:path";
 import { readFileSync } from "node:fs";
-import { forgetScans, READER_READING, TABLE_CELL_WEIGHT, TABLE_LITERAL_WEIGHT, TABLE_MARKER_WEIGHT, TABLE_READ_BUDGET, TABLE_LINK_WEIGHT, TABLE_REFERENCE_WEIGHT, TABLE_ROW_WEIGHT, TABLE_SYNTAX_WEIGHT, TABLE_WORD_WEIGHT, opensNoContainers, overBudgetInlineRanges, boundMarkdownInRanges, unitedRanges, tableLineStart, tableMarkerCost, tableMarkerCount, tableReadCost, tableRowParts } from "../../src/inlineParseBudget.js";
+import { forgetScans, noteBlockStageStats, READER_READING, TABLE_CELL_WEIGHT, TABLE_LITERAL_WEIGHT, TABLE_MARKER_WEIGHT, TABLE_READ_BUDGET, TABLE_LINK_WEIGHT, TABLE_REFERENCE_WEIGHT, TABLE_ROW_WEIGHT, TABLE_SYNTAX_WEIGHT, TABLE_WORD_WEIGHT, opensNoContainers, overBudgetInlineRanges, boundMarkdownInRanges, unitedRanges, tableLineStart, tableMarkerCost, tableMarkerCount, tableReadCost, tableRowParts } from "../../src/inlineParseBudget.js";
 import { prepareReaderSource } from "../../src/noteSource.js";
 import { toHast } from "mdast-util-to-hast";
 import { markdownAstSchema } from "../../src/markdown-ast.js";
@@ -784,18 +785,50 @@ function scanAgrees(name: string, rows: number): string | null {
  * Whether the scan's time grows with the note and not faster: the table of
  * `name` at its rows and at eight times as many (a long row eight times as
  * long), each the fastest of its runs, measured again where the first do not
- * pass (`judgedTimes`, `scanTiming.ts`). `null` where it does, else the times.
+ * pass (`judgedTimes`, `scanTiming.ts`). Both sides are read alike by the block
+ * stage (`matchedFactor`): where the note at its rows is read in windows that
+ * held what they read and the note eight times as large in windows that grew,
+ * both sides are doubled until they match, and the step between is counted
+ * (`stageStep`). At every size measured or counted, the lines the stage read
+ * are within what its reading allows (`stageReadBound`): counted, so that a
+ * stage that reads the square of its lines is found on any runner. `null`
+ * where all hold, else what did not.
  */
-function scanIsLinear(name: string, rows: number): string | null {
+export function scanIsLinear(name: string, rows: number): string | null {
+  const long = name.startsWith("gen:") && settingsOf(Number(name.split(":")[1]), Number(name.split(":")[2])).long;
+  // A long row grows in its length, every other table in its rows.
+  const textAt = (factor: number) => (long ? shapeTable(name, rows, factor) : shapeTable(name, rows * factor));
+  const counts = new Map<number, StageCount>();
+  const countAt = (factor: number) => {
+    let count = counts.get(factor);
+    if (!count) counts.set(factor, (count = noteBlockStageStats(textAt(factor))));
+    return count;
+  };
+  const factor = matchedFactor(countAt);
+  const overBound = (count: StageCount, what: string) =>
+    count.lines <= stageReadBound(count, CUT_MARGIN) ? null : `the block stage read ${count.lines} lines for a note of ${count.noteLines} at ${what} (at most ${stageReadBound(count, CUT_MARGIN)}: ${count.windows} windows, ${count.regrows} grown)`;
+  const counted = overBound(countAt(factor), `${factor} x its size`) ?? overBound(countAt(8 * factor), `${8 * factor} x its size`);
+  if (counted) return counted;
+  // The step itself, counted on both sides of it: the rows at which a window first grows.
+  if (factor > 1 && !long) {
+    const rowCounts = new Map<number, StageCount>();
+    const countRows = (at: number) => {
+      let count = rowCounts.get(at);
+      if (!count) rowCounts.set(at, (count = noteBlockStageStats(shapeTable(name, at))));
+      return count;
+    };
+    const step = stageStep(countRows, rows * (factor / 2), rows * factor);
+    const atStep = step && (overBound(countRows(step.below), `${step.below} rows, under the stage's step`) ?? overBound(countRows(step.at), `${step.at} rows, its step`));
+    if (atStep) return atStep;
+  }
   // Each run a first scan: what a scan keeps for the next would make the second a reading back (`forgetScans`).
   const time = (text: string) => () =>
     timed(() => {
       forgetScans();
       overBudgetInlineRanges(text);
     });
-  const long = name.startsWith("gen:") && settingsOf(Number(name.split(":")[1]), Number(name.split(":")[2])).long;
-  const judged = judgedTimes(time(shapeTable(name, rows)), time(long ? shapeTable(name, rows, 8) : shapeTable(name, rows * 8)), growsLinearly);
-  return judged.ok ? null : `the scan took ${Math.round(judged.a)} ms and ${Math.round(judged.b)} ms at eight times the size (the fastest of ${judged.runs} runs each)`;
+  const judged = judgedTimes(time(textAt(factor)), time(textAt(8 * factor)), growsLinearly);
+  return judged.ok ? null : `the scan took ${Math.round(judged.a)} ms at ${factor} x its size and ${Math.round(judged.b)} ms at ${8 * factor} x (the fastest of ${judged.runs} runs each)`;
 }
 
 /**
@@ -818,9 +851,9 @@ function scanFits(name: string, rows: number): string | null {
  * reads it where the scan is sure (`scanAgrees`), and cost the scan time in
  * its size, not more (`scanIsLinear`). Stops after m minutes; a table that
  * does not pass is printed with its seed, its number and its settings, and
- * the run fails.
+ * the run fails. A run the minutes cut short has no verdict (`huntVerdict`).
  */
-function hunt(args: string[]): boolean {
+export function hunt(args: string[]): HuntOutcome {
   const at = (flag: string, fallback: number) => (args.includes(flag) ? Number(args[args.indexOf(flag) + 1]) : fallback);
   const count = at("--hunt", 50);
   const minutes = at("--minutes", 20);
@@ -841,8 +874,34 @@ function hunt(args: string[]): boolean {
       console.log(`FAIL     ${name} at ${rows} rows: ${why}; ${JSON.stringify(settingsOf(seed, k))}; first row ${JSON.stringify(shapeOf(name).row(0).slice(0, 200))}`);
     }
   }
-  console.log(`hunt     ${tried} tables in ${Math.round((performance.now() - started) / 1000)} s: ${failed.length ? `${failed.length} FAILED (${failed.join(", ")}) — take each into SHAPES and calibrate anew` : "every table passes"}`);
-  return failed.length === 0;
+  const verdict = huntVerdict({ asked: count, tried, failed, seconds: Math.round((performance.now() - started) / 1000), minutes });
+  console.log(verdict.line);
+  return verdict.outcome;
+}
+
+/** What a hunt found: every table asked for read and passed, a table that failed, or no verdict. */
+export type HuntOutcome = "pass" | "fail" | "no-verdict";
+
+/**
+ * The verdict of a hunt. A table that failed is a finding, however many were
+ * read. Without one, the hunt passes only if it read every table it was asked
+ * for: one the minutes ran out before was never read, and a table not read is
+ * never a pass (as for the note budget: a missing number is never green). The
+ * line names how many were read of how many, and says that the time did not
+ * suffice — that is no finding at a table, and the run is not green either.
+ */
+export function huntVerdict(run: { asked: number; tried: number; failed: string[]; seconds: number; minutes: number }): { outcome: HuntOutcome; line: string } {
+  const read = `${run.tried} of ${run.asked} tables read in ${run.seconds} s`;
+  if (run.failed.length > 0) {
+    return { outcome: "fail", line: `hunt     ${read}: ${run.failed.length} FAILED (${run.failed.join(", ")}) — take each into SHAPES and calibrate anew` };
+  }
+  if (run.tried < run.asked) {
+    return {
+      outcome: "no-verdict",
+      line: `hunt     ${read}: NO VERDICT — ${run.minutes} min did not suffice to read every table (${run.asked - run.tried} never read); no table failed, and this is no finding at a table, but the run is not green`,
+    };
+  }
+  return { outcome: "pass", line: `hunt     ${read}: every table passes` };
 }
 
 /**
@@ -877,7 +936,9 @@ export async function runTableBudget(args: string[]): Promise<void> {
     return;
   }
   if (args.includes("--hunt")) {
-    if (!hunt(args)) process.exitCode = 1;
+    // A table that failed fails the run (1); a hunt the minutes cut short has no verdict (2), never a pass.
+    const outcome = hunt(args);
+    if (outcome !== "pass") process.exitCode = outcome === "fail" ? 1 : 2;
     return;
   }
   if (args.includes("--calibrate")) calibrate(args);

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { PimCacheRepository, PimWorker, initializeSchema, type IDatabaseAdapter, type PimCycleInfo } from "@plainva/core";
-import { describeBrokerLookup, emptyDiagnostics, errorText, formatPimCycle, normalizeSyncDiagnostics, noteSyncStepFailure, parseStoredSecret, redactDiagnosticText, syncDiagnosticsQuoteParseInput } from "@plainva/ui";
+import { describeAreaError, describeBrokerLookup, emptyDiagnostics, errorText, formatPimCycle, normalizeSyncDiagnostics, noteSyncStepFailure, parseStoredSecret, redactDiagnosticText, syncDiagnosticsQuoteParseInput } from "@plainva/ui";
 
 /**
  * A damaged keychain entry never puts the secret's text anywhere (finding
@@ -232,5 +232,68 @@ describe("a damaged keychain entry carries no text of its secret", () => {
     await vi.waitFor(() => expect(written.size).toBe(1));
     expect(carriesSecret(JSON.stringify([...written.values()]))).toBe(false);
     vi.unstubAllGlobals();
+  });
+  // Review K1: a read that wrote back put the read state over one saved
+  // meanwhile, and a text the cut changed on every pass grew on every read.
+  it("reading the workspace status never writes, and never over a newer one (K1)", async () => {
+    const stored = new Map<string, unknown>();
+    let sets = 0;
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { dispatchEvent: () => true }));
+    const { getWorkspaceSecurityStatus, saveWorkspaceSecurityStatus, workspaceSecurityStatusKey } = await import("./workspaceSecurity/workspaceKeychain");
+    const key = workspaceSecurityStatusKey("/v-race");
+    // Kept by an older build, quoting; JavaScriptCore's escape form keeps its marker after the cut.
+    stored.set(key, { phase: "error", lastError: `start: JSON Parse error: Invalid escape character G` });
+    fileStore.set.mockImplementation((async (k: string, value: unknown) => { sets++; stored.set(k, value); }) as never);
+    let saving: Promise<void> | null = null;
+    fileStore.get.mockImplementation((async (k: string) => {
+      const value = stored.get(k);
+      // The workspace comes up while the status is being read.
+      saving ??= saveWorkspaceSecurityStatus("/v-race", { phase: "active", lastError: null } as never);
+      return value;
+    }) as never);
+    const read = await getWorkspaceSecurityStatus("/v-race");
+    await saving;
+    expect(JSON.stringify(read)).not.toContain("character G");
+    expect(stored.get(key)).toEqual({ phase: "active", lastError: null });
+    // Reads of a quoting status write nothing, however often.
+    fileStore.get.mockImplementation((async (k: string) => stored.get(k)) as never);
+    stored.set(key, { phase: "error", lastError: `start: JSON Parse error: Invalid escape character G` });
+    sets = 0;
+    const shown = new Set<string>();
+    for (let i = 0; i < 5; i++) shown.add(JSON.stringify(await getWorkspaceSecurityStatus("/v-race")));
+    expect(sets).toBe(0);
+    expect(shown.size).toBe(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("the second line: workspace status, status line, activation, area diagnostics (N1, N2)", async () => {
+    const said = (() => { try { JSON.parse(`Geheim\nPasswort`); } catch (e) { return (e as Error).message; } return ""; })();
+    expect(carriesSecret(said) || said.includes("'G'")).toBe(true);
+    const leaks = (text: string) => carriesSecret(text) || text.includes("Passwort") || text.includes("'G'");
+    // The workspace status: kept by an older version, read cut and never
+    // written by the read (review K1); saved cut.
+    const written = new Map<string, unknown>();
+    const kept = { phase: "error", lastError: `start: ${said}` };
+    fileStore.get.mockImplementation((async (key: string) => (written.has(key) ? written.get(key) : kept)) as never);
+    fileStore.set.mockImplementation((async (key: string, value: unknown) => void written.set(key, value)) as never);
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { dispatchEvent: () => true }));
+    const { getWorkspaceSecurityStatus, saveWorkspaceSecurityStatus } = await import("./workspaceSecurity/workspaceKeychain");
+    expect(leaks(JSON.stringify(await getWorkspaceSecurityStatus("/v-ws")))).toBe(false);
+    expect(written.size).toBe(0);
+    written.clear();
+    await saveWorkspaceSecurityStatus("/v-ws2", { phase: "setup-incomplete", lastError: said } as never);
+    expect(leaks(JSON.stringify([...written.values()]))).toBe(false);
+    vi.unstubAllGlobals();
+    // The status line and the activation overlay.
+    const { syncStatusStore } = await import("./syncStatusStore");
+    syncStatusStore.set("/v-line", { status: "error", message: said });
+    expect(leaks(syncStatusStore.get("/v-line").message ?? "")).toBe(false);
+    const { workspaceActivationStore } = await import("./workspaceActivationStore");
+    workspaceActivationStore.start("/v-act", "activate");
+    workspaceActivationStore.fail(said);
+    expect(leaks(JSON.stringify(workspaceActivationStore.get()))).toBe(false);
+    // An area's diagnostics line: cut before its first line and 160 units are taken.
+    expect(leaks(describeAreaError(new SyntaxError(said)))).toBe(false);
+    expect(describeAreaError(new SyntaxError(said))).toContain("SyntaxError: Unexpected token");
   });
 });

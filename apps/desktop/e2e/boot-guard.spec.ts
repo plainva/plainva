@@ -109,6 +109,30 @@ test('reports the error when the entry module dies while evaluating', async ({ p
   await expect(overlay).toContainText('github.com/plainva/plainva/issues');
 });
 
+// Follow-up N2b of `geheimnis-im-parse-fehler`: a parse failure quotes its
+// input, and "Copy details" would hand a stored secret's start to a report.
+// The guard shows its name and frames only. Invented test data.
+test('shows a parse failure without what it quoted', async ({ page }) => {
+  for (const pattern of ENTRY_PATTERNS) {
+    await page.route(pattern, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'text/javascript',
+        body: 'JSON.parse(\'{"pass":Geheim-Pass-4711}\');',
+      }),
+    );
+  }
+
+  await page.goto('/');
+
+  const overlay = page.locator(OVERLAY);
+  await expect(overlay).toBeVisible();
+  await expect(overlay).toContainText("Plainva didn't start");
+  await expect(overlay).toContainText('SyntaxError');
+  await expect(overlay).toContainText('User agent:');
+  await expect(overlay).not.toContainText('Geheim');
+});
+
 test('reports the quiet failure too: no error, nothing rendered', async ({ page }) => {
   // Harder than a thrown error, because there is nothing to catch. An empty
   // module loads fine and simply never mounts — the white window again.

@@ -23,6 +23,8 @@ describe("mailtoDraft", () => {
     expect(mailtoDraft("mailto:")).toEqual({ to: "", subject: "", body: "" });
     // The first subject counts; a broken escape stays as written.
     expect(mailtoDraft("mailto:a@example.org?subject=Eins&subject=Zwei&body=100%")).toEqual({ to: "a@example.org", subject: "Eins", body: "100%" });
+    // An encoded line break separates two recipients as a comma does; no recipient holds one (mail-antwort-nachzug-3-2, F11).
+    expect(mailtoDraft("mailto:a@x.org%0Ab@y.org?to=c@z.org%0D%0Ad@z.org")?.to).toBe("a@x.org, b@y.org, c@z.org, d@z.org");
   });
 
   it("is null for every other address", () => {

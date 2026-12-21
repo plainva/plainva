@@ -3,7 +3,7 @@ import { SheetGrip } from "./SheetGrip";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, CornerLeftUp, Folder } from "lucide-react";
 import { vaultOps, type MobileVault } from "../services/vaultService";
-import { Button, ICON } from "@plainva/ui";
+import { Banner, Button, ICON, errorText } from "@plainva/ui";
 
 /**
  * Vault-internal folder picker (R3.3): level-by-level navigation over the
@@ -29,14 +29,30 @@ export function FolderPickerSheet({
   // one while it loads, a quick second tap joined a name of the old level to
   // the new path, and "Use this folder" picked a folder that does not exist
   // (finding 2026-12-19, the desktop picker's class).
-  const [listed, setListed] = useState<{ path: string; folders: string[] } | null>(null);
-  const folders = listed?.path === path ? listed.folders : null;
+  // A listing that fails says so, as in the cloud picker; before, the sheet
+  // showed "Loading..." for good and the rejection went unhandled.
+  const [listed, setListed] = useState<{ path: string; folders: string[] | null; error: string | null } | null>(null);
+  const shown = listed?.path === path ? listed : null;
+  const folders = shown?.folders ?? null;
 
   useEffect(() => {
     let stale = false;
-    void vaultOps.listFolder(vault, path).then((l) => {
-      if (!stale) setListed({ path, folders: l.folders.filter((x) => { const next = path ? `${path}/${x.name}` : x.name; return next !== excludePrefix && !next.startsWith(`${excludePrefix}/`); }).map((x) => x.name) });
-    });
+    vaultOps
+      .listFolder(vault, path)
+      .then((l) => {
+        if (stale) return;
+        const kept = l.folders
+          .map((x) => x.name)
+          .filter((name) => {
+            if (excludePrefix === undefined) return true;
+            const next = path ? `${path}/${name}` : name;
+            return next !== excludePrefix && !next.startsWith(`${excludePrefix}/`);
+          });
+        setListed({ path, folders: kept, error: null });
+      })
+      .catch((e: unknown) => {
+        if (!stale) setListed({ path, folders: null, error: errorText(e) });
+      });
     return () => {
       stale = true;
     };
@@ -57,7 +73,8 @@ export function FolderPickerSheet({
             <span>{t("webDavPicker.goUp")}</span>
           </button>
         )}
-        {folders === null && <p className="m-hint">{t("common.loading")}</p>}
+        {shown === null && <p className="m-hint">{t("common.loading")}</p>}
+        {shown?.error && <Banner kind="error" rounded>{shown.error}</Banner>}
         {folders?.length === 0 && <p className="m-hint">{t("webDavPicker.emptyFolder")}</p>}
         {folders?.map((name) => (
           <button
