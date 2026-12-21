@@ -846,6 +846,8 @@ function readManifest(raw: unknown): EgressManifest | null {
     ...(m.situationHint && kinds(m.situationHint.sensitive).length
       ? { situationHint: { sensitive: kinds(m.situationHint.sensitive), ...(count(m.situationHint.redacted) ? { redacted: count(m.situationHint.redacted) } : {}) } }
       : {}),
+    // Whole or not at all: a list with anything but names in it carries no keys, and "Send again" reads the texts.
+    ...(Array.isArray(m.propertyKeys) && m.propertyKeys.length && m.propertyKeys.every((key: unknown) => typeof key === "string") ? { propertyKeys: [...(m.propertyKeys as string[])] } : {}),
     excluded: Array.isArray(m.excluded) ? m.excluded.flatMap((e) => (e && typeof e.path === "string" && (e.reason === "cloud-denied" || e.reason === "web-denied") ? [{ path: e.path, reason: e.reason }] : [])) : [],
     estimatedTokens: count(m.estimatedTokens),
     ...(typeof m.estimatedCostUsd === "number" && m.estimatedCostUsd >= 0 ? { estimatedCostUsd: m.estimatedCostUsd } : {}),

@@ -814,6 +814,9 @@ fn list_page<T: std::io::Read + std::io::Write>(
     limit: u32,
     before_uid: Option<u32>,
 ) -> Result<MailEnvelopePage, String> {
+    // No message has UID 0 (RFC 3501 §9: `uniqueid = nz-number`), so a boundary of 0 is no
+    // boundary, as in the TypeScript client (`pageEnvelopes`, `!beforeUid`): the page by offset.
+    let before_uid = before_uid.filter(|before| *before > 0);
     // EXAMINE = read-only select; the server rejects any store attempt.
     let mb = session.examine(mailbox).map_err(|e| format!("examine failed: {e}"))?;
     // What the session heard before, and during the selection, is of the old numbering.
@@ -3642,6 +3645,16 @@ mod list_page_tests {
     fn reads_a_later_page_the_old_way_when_the_boundary_searchs_fetch_by_sequence_number_leaves_a_number_out() {
         // Review of `mail-abruf`, F11: the message just below the boundary, inside the first look.
         later_page_against_the_old_way(|server, messages| server.hidden_from_uid_look = Some(messages[265].id));
+    }
+
+    #[test]
+    fn takes_a_boundary_of_uid_zero_as_no_boundary_like_the_typescript_client() {
+        // Review of `mail-abruf`, round 2: TypeScript read `beforeUid = 0` as none, Rust as "below 0".
+        let server = Rc::new(RefCell::new(Server::new(80, 3, 7, ExpungedFetch::No)));
+        let by_offset = list_page(&mut session(&server), "INBOX", 30, 30, None).expect("reads");
+        let below_zero = list_page(&mut session(&server), "INBOX", 30, 30, Some(0)).expect("reads");
+        assert_eq!(by_offset.messages.len(), 30);
+        assert_eq!(shape(&below_zero), shape(&by_offset));
     }
 
     #[test]
