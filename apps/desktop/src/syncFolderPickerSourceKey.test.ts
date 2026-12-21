@@ -15,6 +15,18 @@ const WITHOUT_SOURCE_KEY: Record<string, string> = {
     "the picker is built for one connection: the form behind it is not reachable while it is open, so its source cannot change",
 };
 
+/**
+ * A picker that lists the vault (or the device) says the one sentence of
+ * `folderListFailureText` for a level it cannot read, as the phone does
+ * (review of 2026-12-20, F2; the fifth caller was found in review on
+ * 2026-12-21). A cloud picker keeps the provider's reason and stands here.
+ */
+const PROVIDER_REASON: Record<string, string> = {
+  "components/OnlineVaultSetup.tsx": "lists the provider being connected: its reason (signed out, no permission) says what to do",
+  "components/settings/CloudAccountsWizard.tsx": "lists a cloud account's folders: the provider's reason says what to do",
+  "components/settings/AccountServicePage.tsx": "lists the stored provider of a vault: the provider's reason says what to do",
+};
+
 const SRC = join(__dirname);
 
 function sources(dir: string): string[] {
@@ -67,6 +79,20 @@ describe("the callers of SyncFolderPickerModal", () => {
       const caller = callers.find((c) => c.file === file);
       expect(caller, `${file} renders no picker any more`).toBeTruthy();
       expect(elements(caller!.text).some((e) => !/\bsourceKey=/.test(e)), `${file} passes sourceKey now: take it out of the list`).toBe(true);
+    }
+  });
+
+  it("each pass listErrorText, or list a provider and stand in the list with a reason", () => {
+    for (const { file, text } of callers) {
+      for (const element of elements(text)) {
+        if (/\blistErrorText=\{folderListFailureText\}/.test(element)) continue;
+        expect(PROVIDER_REASON[file], `${file}: a SyncFolderPickerModal of the vault without listErrorText={folderListFailureText}`).toBeTruthy();
+      }
+    }
+    for (const file of Object.keys(PROVIDER_REASON)) {
+      const caller = callers.find((c) => c.file === file);
+      expect(caller, `${file} renders no picker any more`).toBeTruthy();
+      expect(elements(caller!.text).some((e) => !/\blistErrorText=/.test(e)), `${file} passes listErrorText now: take it out of the list`).toBe(true);
     }
   });
 
