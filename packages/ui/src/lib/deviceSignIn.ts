@@ -1,4 +1,5 @@
 import { getPlatformServices } from "../platform/services";
+import type { SignInVerdict } from "@plainva/core";
 import { needsReauthorisation } from "./authErrors";
 import { readSlot } from "./keychainSlots";
 import { isSignedOutSlot } from "./accountSignOut";
@@ -130,12 +131,13 @@ export function createDeviceSignIn(slots: DeviceSlotBuilders): DeviceSignIn {
  * the row red. A network hiccup or a wrong client id must not read as "sign in
  * again" — the first fixes itself, the second is a trip to the provider console,
  * and offering the wrong action is worse than offering none. Pure.
+ * `kept` is the verdict stored with the failure; without one the text is read.
  */
-export function accountRowState(signIn: DeviceSignInState, lastError?: string | null): DeviceSignInState {
+export function accountRowState(signIn: DeviceSignInState, lastError?: string | null, kept?: SignInVerdict | null): DeviceSignInState {
   // No credential at all wins: signing in is the fix either way, and it is the
   // more precise statement of the two.
   if (signIn !== "active") return signIn;
-  return needsReauthorisation(lastError) ? "expired" : "active";
+  return needsReauthorisation(lastError, kept) ? "expired" : "active";
 }
 
 /**

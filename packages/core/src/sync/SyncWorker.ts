@@ -34,6 +34,7 @@ import { contentSha256Of } from "../vault/localText.js";
 import { ConflictSessions, conflictDiagnostic, type ConflictSessionGate } from "../vault/conflictSession.js";
 import { isAppleDoubleCompanion, isSystemJunkPath } from "../vault/systemJunk.js";
 import { ownRemovalStamps, type IndexedRowStamp } from "../vault/indexedRowStamp.js";
+import { SYNC_BACKOFF_CAP_MS } from "./retryPause.js";
 
 // Re-exported so every existing import keeps working: the rule moved out
 // (N1/S2) because the PIM worker asks the same question, not because callers
@@ -216,7 +217,7 @@ export interface SyncProgress {
 }
 
 /** Upper bound for the adaptive pull backoff (a failing server is retried at most this slowly). */
-const MAX_BACKOFF_MS = 5 * 60 * 1000;
+const MAX_BACKOFF_MS = SYNC_BACKOFF_CAP_MS;
 
 /**
  * How many incremental (cursor) pulls to run between full listings for change-token
