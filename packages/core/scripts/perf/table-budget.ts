@@ -851,9 +851,9 @@ function scanFits(name: string, rows: number): string | null {
  * reads it where the scan is sure (`scanAgrees`), and cost the scan time in
  * its size, not more (`scanIsLinear`). Stops after m minutes; a table that
  * does not pass is printed with its seed, its number and its settings, and
- * the run fails.
+ * the run fails. A run the minutes cut short has no verdict (`huntVerdict`).
  */
-function hunt(args: string[]): boolean {
+export function hunt(args: string[]): HuntOutcome {
   const at = (flag: string, fallback: number) => (args.includes(flag) ? Number(args[args.indexOf(flag) + 1]) : fallback);
   const count = at("--hunt", 50);
   const minutes = at("--minutes", 20);
@@ -874,8 +874,34 @@ function hunt(args: string[]): boolean {
       console.log(`FAIL     ${name} at ${rows} rows: ${why}; ${JSON.stringify(settingsOf(seed, k))}; first row ${JSON.stringify(shapeOf(name).row(0).slice(0, 200))}`);
     }
   }
-  console.log(`hunt     ${tried} tables in ${Math.round((performance.now() - started) / 1000)} s: ${failed.length ? `${failed.length} FAILED (${failed.join(", ")}) — take each into SHAPES and calibrate anew` : "every table passes"}`);
-  return failed.length === 0;
+  const verdict = huntVerdict({ asked: count, tried, failed, seconds: Math.round((performance.now() - started) / 1000), minutes });
+  console.log(verdict.line);
+  return verdict.outcome;
+}
+
+/** What a hunt found: every table asked for read and passed, a table that failed, or no verdict. */
+export type HuntOutcome = "pass" | "fail" | "no-verdict";
+
+/**
+ * The verdict of a hunt. A table that failed is a finding, however many were
+ * read. Without one, the hunt passes only if it read every table it was asked
+ * for: one the minutes ran out before was never read, and a table not read is
+ * never a pass (as for the note budget: a missing number is never green). The
+ * line names how many were read of how many, and says that the time did not
+ * suffice — that is no finding at a table, and the run is not green either.
+ */
+export function huntVerdict(run: { asked: number; tried: number; failed: string[]; seconds: number; minutes: number }): { outcome: HuntOutcome; line: string } {
+  const read = `${run.tried} of ${run.asked} tables read in ${run.seconds} s`;
+  if (run.failed.length > 0) {
+    return { outcome: "fail", line: `hunt     ${read}: ${run.failed.length} FAILED (${run.failed.join(", ")}) — take each into SHAPES and calibrate anew` };
+  }
+  if (run.tried < run.asked) {
+    return {
+      outcome: "no-verdict",
+      line: `hunt     ${read}: NO VERDICT — ${run.minutes} min did not suffice to read every table (${run.asked - run.tried} never read); no table failed, and this is no finding at a table, but the run is not green`,
+    };
+  }
+  return { outcome: "pass", line: `hunt     ${read}: every table passes` };
 }
 
 /**
@@ -910,7 +936,9 @@ export async function runTableBudget(args: string[]): Promise<void> {
     return;
   }
   if (args.includes("--hunt")) {
-    if (!hunt(args)) process.exitCode = 1;
+    // A table that failed fails the run (1); a hunt the minutes cut short has no verdict (2), never a pass.
+    const outcome = hunt(args);
+    if (outcome !== "pass") process.exitCode = outcome === "fail" ? 1 : 2;
     return;
   }
   if (args.includes("--calibrate")) calibrate(args);
