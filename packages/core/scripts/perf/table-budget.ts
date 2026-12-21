@@ -34,12 +34,13 @@
  * measurement in the phone's WebView first.
  */
 import { runtimeRefusal } from "./calibratedRuntime.js";
-import { growsLinearly, judgedTimes, timed } from "./scanTiming.js";
+import { growsLinearly, judgedTimes, matchedFactor, stageReadBound, stageStep, timed, type StageCount } from "./scanTiming.js";
+import { CUT_MARGIN } from "../../src/blockStage.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as path from "node:path";
 import { readFileSync } from "node:fs";
-import { forgetScans, READER_READING, TABLE_CELL_WEIGHT, TABLE_LITERAL_WEIGHT, TABLE_MARKER_WEIGHT, TABLE_READ_BUDGET, TABLE_LINK_WEIGHT, TABLE_REFERENCE_WEIGHT, TABLE_ROW_WEIGHT, TABLE_SYNTAX_WEIGHT, TABLE_WORD_WEIGHT, opensNoContainers, overBudgetInlineRanges, boundMarkdownInRanges, unitedRanges, tableLineStart, tableMarkerCost, tableMarkerCount, tableReadCost, tableRowParts } from "../../src/inlineParseBudget.js";
+import { forgetScans, noteBlockStageStats, READER_READING, TABLE_CELL_WEIGHT, TABLE_LITERAL_WEIGHT, TABLE_MARKER_WEIGHT, TABLE_READ_BUDGET, TABLE_LINK_WEIGHT, TABLE_REFERENCE_WEIGHT, TABLE_ROW_WEIGHT, TABLE_SYNTAX_WEIGHT, TABLE_WORD_WEIGHT, opensNoContainers, overBudgetInlineRanges, boundMarkdownInRanges, unitedRanges, tableLineStart, tableMarkerCost, tableMarkerCount, tableReadCost, tableRowParts } from "../../src/inlineParseBudget.js";
 import { prepareReaderSource } from "../../src/noteSource.js";
 import { toHast } from "mdast-util-to-hast";
 import { markdownAstSchema } from "../../src/markdown-ast.js";
@@ -784,18 +785,50 @@ function scanAgrees(name: string, rows: number): string | null {
  * Whether the scan's time grows with the note and not faster: the table of
  * `name` at its rows and at eight times as many (a long row eight times as
  * long), each the fastest of its runs, measured again where the first do not
- * pass (`judgedTimes`, `scanTiming.ts`). `null` where it does, else the times.
+ * pass (`judgedTimes`, `scanTiming.ts`). Both sides are read alike by the block
+ * stage (`matchedFactor`): where the note at its rows is read in windows that
+ * held what they read and the note eight times as large in windows that grew,
+ * both sides are doubled until they match, and the step between is counted
+ * (`stageStep`). At every size measured or counted, the lines the stage read
+ * are within what its reading allows (`stageReadBound`): counted, so that a
+ * stage that reads the square of its lines is found on any runner. `null`
+ * where all hold, else what did not.
  */
-function scanIsLinear(name: string, rows: number): string | null {
+export function scanIsLinear(name: string, rows: number): string | null {
+  const long = name.startsWith("gen:") && settingsOf(Number(name.split(":")[1]), Number(name.split(":")[2])).long;
+  // A long row grows in its length, every other table in its rows.
+  const textAt = (factor: number) => (long ? shapeTable(name, rows, factor) : shapeTable(name, rows * factor));
+  const counts = new Map<number, StageCount>();
+  const countAt = (factor: number) => {
+    let count = counts.get(factor);
+    if (!count) counts.set(factor, (count = noteBlockStageStats(textAt(factor))));
+    return count;
+  };
+  const factor = matchedFactor(countAt);
+  const overBound = (count: StageCount, what: string) =>
+    count.lines <= stageReadBound(count, CUT_MARGIN) ? null : `the block stage read ${count.lines} lines for a note of ${count.noteLines} at ${what} (at most ${stageReadBound(count, CUT_MARGIN)}: ${count.windows} windows, ${count.regrows} grown)`;
+  const counted = overBound(countAt(factor), `${factor} x its size`) ?? overBound(countAt(8 * factor), `${8 * factor} x its size`);
+  if (counted) return counted;
+  // The step itself, counted on both sides of it: the rows at which a window first grows.
+  if (factor > 1 && !long) {
+    const rowCounts = new Map<number, StageCount>();
+    const countRows = (at: number) => {
+      let count = rowCounts.get(at);
+      if (!count) rowCounts.set(at, (count = noteBlockStageStats(shapeTable(name, at))));
+      return count;
+    };
+    const step = stageStep(countRows, rows * (factor / 2), rows * factor);
+    const atStep = step && (overBound(countRows(step.below), `${step.below} rows, under the stage's step`) ?? overBound(countRows(step.at), `${step.at} rows, its step`));
+    if (atStep) return atStep;
+  }
   // Each run a first scan: what a scan keeps for the next would make the second a reading back (`forgetScans`).
   const time = (text: string) => () =>
     timed(() => {
       forgetScans();
       overBudgetInlineRanges(text);
     });
-  const long = name.startsWith("gen:") && settingsOf(Number(name.split(":")[1]), Number(name.split(":")[2])).long;
-  const judged = judgedTimes(time(shapeTable(name, rows)), time(long ? shapeTable(name, rows, 8) : shapeTable(name, rows * 8)), growsLinearly);
-  return judged.ok ? null : `the scan took ${Math.round(judged.a)} ms and ${Math.round(judged.b)} ms at eight times the size (the fastest of ${judged.runs} runs each)`;
+  const judged = judgedTimes(time(textAt(factor)), time(textAt(8 * factor)), growsLinearly);
+  return judged.ok ? null : `the scan took ${Math.round(judged.a)} ms at ${factor} x its size and ${Math.round(judged.b)} ms at ${8 * factor} x (the fastest of ${judged.runs} runs each)`;
 }
 
 /**

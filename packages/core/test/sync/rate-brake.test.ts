@@ -189,6 +189,67 @@ describe("rate brake (sync throughput, lever A4)", () => {
     expect(never).not.toHaveBeenCalled();
   });
 
+  it("holds the account for as long as a 503 says, and only a 503 (review M18, M20)", async () => {
+    for (const status of [503, 500, 502, 504]) {
+      const time = manualTime();
+      const brake = new RateBrake(time.now, () => 0);
+      const call = vi.fn().mockResolvedValue(res(status, { "Retry-After": "5" }));
+      expect((await fetchWithRetry(call, "write", { brake, sleep: time.sleep })).status).toBe(status);
+      // 5 s as said, not the brake's own first hold of 1 s; a 500, 502 or 504 holds nothing.
+      expect([status, brake.remaining()]).toEqual([status, status === 503 ? 5000 : 0]);
+    }
+  });
+
+  it("an abort that comes while an answer is on its way ends the wait after it at once (review M16)", async () => {
+    const time = manualTime();
+    const controller = new AbortController();
+    // The answer arrives after the abort: the wait before the next attempt
+    // begins on a signal that is already aborted.
+    const call = vi.fn(async () => { controller.abort(); return res(503); });
+    let outcome = "pending";
+    void fetchWithRetry(call, "read", { sleep: time.sleep, signal: controller.signal, random: () => 1 })
+      .then(() => { outcome = "answered"; }, (e: Error) => { outcome = e.name; });
+    for (let i = 0; i < 4; i++) await flush();
+    expect(outcome).toBe("AbortError");
+    expect(time.parked).toEqual([]);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves no listener on the signal once a wait is over (review M10)", async () => {
+    const time = manualTime();
+    const brake = new RateBrake(time.now, () => 0);
+    const controller = new AbortController();
+    let listening = 0;
+    const add = controller.signal.addEventListener.bind(controller.signal);
+    const remove = controller.signal.removeEventListener.bind(controller.signal);
+    vi.spyOn(controller.signal, "addEventListener").mockImplementation((...a: Parameters<AbortSignal["addEventListener"]>) => { listening++; add(...a); });
+    vi.spyOn(controller.signal, "removeEventListener").mockImplementation((...a: Parameters<AbortSignal["removeEventListener"]>) => { listening--; remove(...a); });
+    const call = vi.fn().mockResolvedValueOnce(res(429, { "Retry-After": "1" })).mockResolvedValueOnce(res(503)).mockResolvedValue(res(200));
+    const out = fetchWithRetry(call, "read", { brake, sleep: time.sleep, signal: controller.signal, random: () => 0 });
+    for (let i = 0; i < 6; i++) { await flush(); time.advance(1000); }
+    expect((await out).status).toBe(200);
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(listening).toBe(0);
+  });
+
+  it("goes out after 8 holds in a row, however often others extend the hold (review M19)", async () => {
+    const time = manualTime();
+    const brake = new RateBrake(time.now, () => 0);
+    brake.noteThrottled(BRAKE_MAX_HOLD_MS);
+    const call = vi.fn().mockResolvedValue(res(200));
+    const out = fetchWithRetry(call, "read", { brake, sleep: time.sleep });
+    for (let round = 1; round <= 8; round++) {
+      await flush();
+      expect([round, call.mock.calls.length]).toEqual([round, 0]);
+      time.advance(BRAKE_MAX_HOLD_MS);
+      // Another request of the account meets a throttle just as this hold runs out.
+      brake.noteThrottled(BRAKE_MAX_HOLD_MS);
+    }
+    expect((await out).status).toBe(200);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(brake.remaining()).toBe(BRAKE_MAX_HOLD_MS);
+  });
+
   it("repeats a read the provider names as throttled after the hold", async () => {
     const time = manualTime();
     const brake = new RateBrake(time.now, () => 0);

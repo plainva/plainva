@@ -259,7 +259,7 @@ export class DriveSyncTarget implements ISyncTarget {
     // server did not execute), 5xx/network only for reads — a failed write
     // keeps flowing through the queue's retry-next-cycle semantics.
     const res = stream && this.uploader
-      ? await streamUpload(this.uploader, { ref: stream, url, method, headers }, { brake: this.brake, throttledResponse: driveRateLimited })
+      ? await streamUpload(this.uploader, { ref: stream, url, method, headers }, { brake: this.brake, throttledResponse: driveRateLimited, signal: init.signal })
       : await fetchWithRetry(
           () => this.request(method, url, { ...init, headers }),
           method === "GET" ? "read" : "write",
