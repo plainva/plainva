@@ -160,6 +160,14 @@ let pendingCreateTemplateId: string | null = null;
 /** The access a pre-vault consent ran with (K4b); the card is made from it once the vault exists. */
 let pendingAccess: OAuthAccess | undefined;
 let pendingServiceContext: ServiceConnectionContext | undefined;
+/**
+ * Counts the connections put on the folder pick. The picker sheet is mounted
+ * per run (`PendingConnectFolderPick`): a second sign-in returning while the
+ * sheet is open showed the first account's folders, and the pick bound the
+ * second (review of 2026-12-21).
+ */
+let pendingRun = 0;
+export function getPendingConnectRun(): number { return pendingRun; }
 const FOLDER_KEY = "oauth_pending_folder";
 /**
  * One connection waits for its folder at a time. When another takes its place,
@@ -192,7 +200,7 @@ export async function beginStoredFilesConnection(context: ServiceConnectionConte
   try { await (await fileGrantProbe(context.vaultId, record.id, record.family, token)).getAccessToken(); } catch { return false; }
   pendingConnect = record.family === "google" ? { provider: "drive", creds: { clientId: token.clientId, clientSecret: token.clientSecret, refreshToken: "" } } : { provider: "onedrive", creds: { clientId: token.clientId, refreshToken: "" } };
   // A new vault in the cloud (E7 of the settings plan 2026-10-29) keeps its template through the folder pick.
-  pendingCreateTemplateId = createTemplateId ?? null; pendingServiceContext = context; pendingAccess = undefined;
+  pendingCreateTemplateId = createTemplateId ?? null; pendingServiceContext = context; pendingAccess = undefined; pendingRun++;
   releaseFlowVault(FILE_FLOW);
   const saved: PendingFolder = { provider: pendingConnect, createTemplateId: createTemplateId ?? null, context, createdAt: Date.now() };
   await getPlatformServices().credentials.writeSecret(FOLDER_KEY, saved);
@@ -208,7 +216,7 @@ export async function restorePendingConnect(): Promise<void> {
     const run = await loadConnectQueue();
     if (!run || !outcomeBelongsToRun(run, saved.context, "files")) { await getPlatformServices().credentials.removeSecret(FOLDER_KEY); return; }
   }
-  pendingConnect = saved.provider; pendingCreateTemplateId = saved.createTemplateId; pendingServiceContext = saved.context; pendingAccess = saved.access;
+  pendingConnect = saved.provider; pendingCreateTemplateId = saved.createTemplateId; pendingServiceContext = saved.context; pendingAccess = saved.access; pendingRun++;
   releaseFlowVault(FILE_FLOW);
   window.dispatchEvent(new CustomEvent("plainva-oauth-choose-folder"));
 }
@@ -581,6 +589,7 @@ async function offerFolderPicker(provider: MobileSyncProvider, extras: OAuthExtr
   pendingCreateTemplateId = folderState.createTemplateId;
   pendingAccess = folderState.access;
   pendingServiceContext = folderState.context;
+  pendingRun++;
   // A run that started before its sign-in (Dropbox) is signed in now.
   await markConnectSignedIn(folderState.context).catch(() => undefined);
   releaseFlowVault(FILE_FLOW);

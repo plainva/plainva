@@ -7,6 +7,7 @@ import { eventCalendarsOf } from "./types.js";
 import { CONFIRMED_ACCESS_KEY, confirmedAccessOf, sameConfirmedAccess, withOwnConfirmedAccess } from "./confirmedAccess.js";
 import { inheritSeriesTitles } from "./seriesTitle.js";
 import { decodeEventCursor, encodeEventCursor, needsFullRefresh } from "./eventCursor.js";
+import { REFUSED_SIGN_IN_RETRY_MS, refusedSignInRetryDelayMs } from "../sync/retryPause.js";
 
 /**
  * Periodic PIM pull loop (stage 2, read-only): refreshes calendars, the
@@ -148,12 +149,10 @@ export const PIM_RETRY_CAP_MS = 30 * 60 * 1000;
  * left a refusal read from a captive portal standing for good. A new sign-in
  * and a refresh by hand are asked at once, as before.
  */
-export const PIM_REFUSED_RETRY_MS = [60 * 60 * 1000, 6 * 60 * 60 * 1000, 24 * 60 * 60 * 1000] as const;
+export const PIM_REFUSED_RETRY_MS = REFUSED_SIGN_IN_RETRY_MS;
 
 /** The pause after the n-th refusal in a row (1-based). */
-export function pimRefusedRetryDelayMs(refusals: number): number {
-  return PIM_REFUSED_RETRY_MS[Math.min(Math.max(1, refusals), PIM_REFUSED_RETRY_MS.length) - 1]!;
-}
+export const pimRefusedRetryDelayMs = refusedSignInRetryDelayMs;
 
 /**
  * The longest a stored failure is held back after a start or a return while

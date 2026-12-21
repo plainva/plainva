@@ -3,7 +3,7 @@ import { SheetGrip } from "./SheetGrip";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, CornerLeftUp, Folder } from "lucide-react";
 import { vaultOps, type MobileVault } from "../services/vaultService";
-import { Banner, Button, ICON, errorText } from "@plainva/ui";
+import { Banner, Button, ICON, folderListFailureText } from "@plainva/ui";
 
 /**
  * Vault-internal folder picker (R3.3): level-by-level navigation over the
@@ -24,19 +24,31 @@ export function FolderPickerSheet({
   excludePrefix?: string;
 }) {
   const { t } = useTranslation();
-  const [path, setPath] = useState("");
+  // The path belongs to the vault it was walked in (review of 2026-12-20): a
+  // vault switched while the sheet is open is listed from its root, never at
+  // a path of the old vault; the rows below wait for that listing.
+  // By its id: the vault object may be built anew on a render. Every vault
+  // the app builds has one (`MobileVault.vaultId` is required); an object
+  // without it is no vault, and its switch would go unseen.
+  const [at, setAt] = useState<{ vaultId: string | undefined; path: string }>({ vaultId: vault.vaultId, path: "" });
+  const path = at.vaultId === vault.vaultId ? at.path : "";
+  const setPath = (next: string) => setAt({ vaultId: vault.vaultId, path: next });
   // The rows belong to the folder they were listed for. Shown under the next
   // one while it loads, a quick second tap joined a name of the old level to
   // the new path, and "Use this folder" picked a folder that does not exist
   // (finding 2026-12-19, the desktop picker's class).
   // A listing that fails says so, as in the cloud picker; before, the sheet
   // showed "Loading..." for good and the rejection went unhandled.
-  const [listed, setListed] = useState<{ path: string; folders: string[] | null; error: string | null } | null>(null);
-  const shown = listed?.path === path ? listed : null;
+  // And to the vault they were listed in: after a switch both paths are "",
+  // and the old vault's root rows stood under the new one until its listing
+  // came (review of 2026-12-21).
+  const [listed, setListed] = useState<{ vaultId: string | undefined; path: string; folders: string[] | null; error: string | null } | null>(null);
+  const shown = listed?.path === path && listed.vaultId === vault.vaultId ? listed : null;
   const folders = shown?.folders ?? null;
 
   useEffect(() => {
     let stale = false;
+    const vaultId = vault.vaultId;
     vaultOps
       .listFolder(vault, path)
       .then((l) => {
@@ -48,10 +60,10 @@ export function FolderPickerSheet({
             const next = path ? `${path}/${name}` : name;
             return next !== excludePrefix && !next.startsWith(`${excludePrefix}/`);
           });
-        setListed({ path, folders: kept, error: null });
+        setListed({ vaultId, path, folders: kept, error: null });
       })
       .catch((e: unknown) => {
-        if (!stale) setListed({ path, folders: null, error: errorText(e) });
+        if (!stale) setListed({ vaultId, path, folders: null, error: folderListFailureText(e) });
       });
     return () => {
       stale = true;
@@ -93,6 +105,9 @@ export function FolderPickerSheet({
           </Button>
           <Button
             variant="primary"
+            // Only for a level whose listing came through, as on the desktop
+            // (review of 2026-12-20, F1).
+            disabled={!shown || shown.error !== null}
             onClick={() => {
               onPick(path);
               onClose();
