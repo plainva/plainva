@@ -5,7 +5,7 @@ import type { IVaultAdapter } from "@plainva/core";
 import type { Layout, TabItem } from "./usePaneLayout";
 import { isVirtualPath } from "../components/graph/virtualPaths";
 import { getWindowBus } from "../services/windowBus";
-import { TabTransferError, registerMainTabTarget, transferFailureOf, waitForTabDocument, type CapturedTabDocument, type TabTransfer, type TransferFailure, type TransferStatus, type TransferredDocument } from "../services/tabTransfer";
+import { TabTransferError, registerMainTabTarget, transferDiagnosis, transferErrorText, transferFailureOf, waitForTabDocument, type CapturedTabDocument, type TabTransfer, type TransferFailure, type TransferStatus, type TransferredDocument } from "../services/tabTransfer";
 import { followNote, heardSeq } from "../services/fileMoved";
 import { loadPart } from "@plainva/ui/partLoad";
 import { bringWindowForward } from "../services/windowForward";
@@ -94,7 +94,8 @@ export function transferReasonText(t: (key: string, options?: Record<string, unk
     case "other-changes": return t("window.transferReason.otherChanges");
     case "main-unavailable": return t("window.transferReason.mainUnavailable");
     case "main-holds-draft": return t("window.transferBlockedByDraft");
-    default: return t("window.transferReason.other", { error: failure.error ?? "" });
+    // Cut again here: a reason an older main window kept arrives as it was.
+    default: return t("window.transferReason.other", { error: transferErrorText(failure.error ?? "") });
   }
 }
 
@@ -179,7 +180,7 @@ export function useTabTransferSource(vaultPath: string | null, label: string | n
       await current.captured?.finish(false).catch(() => {});
       pending.current = null;
       const why = transferFailureOf(error);
-      logDiagnostic("window", `tab transfer ${current.snapshot.id} not started: ${why.reason}${why.error ? ` (${why.error})` : ""}`);
+      logDiagnostic("window", `tab transfer ${current.snapshot.id} not started: ${transferDiagnosis(why, [current.snapshot.path])}`);
       if (mounted.current) { setStatus(null); toast.error(`${t("window.transferFailed")} ${t("window.transferReason.source")}`); }
     }
   });

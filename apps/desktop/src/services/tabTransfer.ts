@@ -1,9 +1,9 @@
 import { loadPart } from "@plainva/ui/partLoad";
 import type { TabItem } from "../hooks/usePaneLayout";
 import { logDiagnostic, type TextFileShape } from "@plainva/ui";
-import { TabTransferError, transferFailureOf, type TransferFailure } from "./tabTransferError";
+import { TabTransferError, transferDiagnosis, transferFailureOf, type TransferFailure } from "./tabTransferError";
 
-export { TabTransferError, transferFailureOf, type TransferFailure, type TransferFailureReason } from "./tabTransferError";
+export { TabTransferError, transferDiagnosis, transferErrorText, transferFailureOf, type TransferFailure, type TransferFailureReason } from "./tabTransferError";
 
 export interface TransferredDocument {
   text: string;
@@ -167,7 +167,7 @@ export const mainTabTransferPorts: ConstructorParameters<typeof TabTransferManag
     throw new TabTransferError("main-unavailable", "The main vault did not become ready");
   },
   failed(snapshot, failure) {
-    logDiagnostic("window", `tab transfer ${snapshot.id} failed: ${failure.reason}${failure.error ? ` (${failure.error})` : ""}`);
+    logDiagnostic("window", `tab transfer ${snapshot.id} failed: ${transferDiagnosis(failure, [snapshot.path, failure.path ?? ""])}`);
   },
 };
 export const mainTabTransfers = new TabTransferManager(mainTabTransferPorts);

@@ -189,3 +189,43 @@ describe("where a note went, by the changes heard after the one that put it ther
     expect(followNote("/v2", "Untouched.md", { seq: since })).toBe("Untouched.md");
   });
 });
+
+describe("a reason's text never carries what a parse failure quoted, nor the note's path into the diagnosis (first review, F1)", () => {
+  const parseFailure = () => { try { JSON.parse("hunter2-secret-token-value"); } catch (error) { return error as Error; } throw new Error("parsed"); };
+
+  it("cuts the quoted input out of the reason the dialog shows and the ledger keeps", async () => {
+    expect.hasAssertions();
+    const error = parseFailure();
+    expect(error.message).toContain("hunter2");   // what the runtime says, before the cut
+    const failure = transferFailureOf(error);
+    expect(failure.reason).toBe("other");
+    expect(failure.error).not.toContain("hunter2");
+    const manager = new TabTransferManager({ persist: async () => {}, adopt: async () => { throw error; } });
+    const sent = snapshot();
+    await manager.begin(sent, "aux-one");
+    await manager.whenIdle();
+    expect(manager.status(sent.id, "aux-one").failure?.error).not.toContain("hunter2");
+    // And the dialog cuts what an older main window kept uncut.
+    expect(transferReasonText((key, options) => `${key} ${JSON.stringify(options)}`, { reason: "other", error: error.message })).not.toContain("hunter2");
+  });
+
+  it("keeps a long reason short, after the cut", () => {
+    expect.hasAssertions();
+    expect(transferFailureOf(new Error("x".repeat(5000))).error!.length).toBeLessThanOrEqual(301);
+  });
+
+  it("says in the diagnosis what kind of error it was, but not a text that names the note", () => {
+    expect.hasAssertions();
+    class VaultFileNotFoundError extends Error { name = "VaultFileNotFoundError"; }
+    const sent = snapshot("Private/Salary 2027.md");
+    mainTabTransferPorts.failed!(sent, transferFailureOf(new VaultFileNotFoundError("File not found: Private/Salary 2027.md")));
+    mainTabTransferPorts.failed!(sent, transferFailureOf(new Error("Salary 2027 could not be parked")));
+    mainTabTransferPorts.failed!(sent, transferFailureOf(new Error("disk full")));
+    expect(said).toEqual([
+      expect.stringMatching(/failed: other \(VaultFileNotFoundError\)$/),
+      expect.stringMatching(/failed: other \(Error\)$/),
+      expect.stringMatching(/failed: other \(Error: disk full\)$/),
+    ]);
+    for (const line of said) expect(line).not.toContain("Salary");
+  });
+});
