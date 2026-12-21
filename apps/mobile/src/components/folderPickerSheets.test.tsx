@@ -281,6 +281,22 @@ describe("the folder pickers after the second review", () => {
     expect(onPick).toHaveBeenCalledWith("two.pdf");
   });
 
+  it("AttachPickSheet: after another vault at the root, no row of the old root stands under it while the new root loads", async () => {
+    // Both vaults stand at the root: the path hides nothing here, only the
+    // vault the rows were listed for (review of 2026-12-21, round 2, F4).
+    let release: (entries: Entry[]) => void = () => {};
+    const onPick = vi.fn();
+    await act(async () => root.render(<AttachPickSheet vault={{ vaultId: "one", files: { listDir: async () => [file("one.pdf")] } } as unknown as MobileVault} onPick={onPick} onClose={() => {}} />));
+    expect(button("one.pdf")).toBeDefined();
+    const two = () => new Promise<Entry[]>((resolve) => { release = resolve; });
+    await act(async () => root.render(<AttachPickSheet vault={{ vaultId: "two", files: { listDir: two } } as unknown as MobileVault} onPick={onPick} onClose={() => {}} />));
+    expect(button("one.pdf")).toBeUndefined();
+    await act(async () => release([file("two.pdf")]));
+    expect(button("one.pdf")).toBeUndefined();
+    await act(async () => button("two.pdf")!.click());
+    expect(onPick).toHaveBeenCalledWith("two.pdf");
+  });
+
   it("FolderPickerSheet: after another vault, no root row of the old one stands under it while the new root loads", async () => {
     let release: (names: string[]) => void = () => {};
     listing.fn = async () => ["OldOnly"];
