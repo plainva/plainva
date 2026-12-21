@@ -754,9 +754,8 @@ export class CalDavPimTarget implements IPimTarget {
         if (!override) {
           override = new ICAL.Component("vevent");
           override.updatePropertyWithValue("uid", String(master.getFirstPropertyValue("uid") ?? ""));
-          // toString()/fromString round-trips the expansion's key; a zoned
-          // master yields a floating value here — servers match overrides on
-          // the local time value (native gate verifies per server).
+          // The occurrence's original time, spelled as DTSTART is: with the
+          // series' TZID, in UTC, floating or as a DATE (`writeOccurrenceTime`).
           writeOccurrenceTime(override, "recurrence-id", master, recurrenceId);
           override.updatePropertyWithValue("dtstamp", ICAL.Time.fromJSDate(new Date(), true));
           cal.addSubcomponent(override);
