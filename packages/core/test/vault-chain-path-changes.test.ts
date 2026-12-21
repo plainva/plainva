@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SyncQueue, StructureNeedsIndexError, buildVaultChain, type VaultPathChange } from "../src/index.js";
 import { MemoryVaultAdapter } from "./helpers/memoryVault.js";
 import { realSqlite } from "./helpers/realSqlite.js";
@@ -64,7 +64,8 @@ describe("the chain tells every move and removal that landed", () => {
     await storage.writeTextFile("F.md", "f\n");
     const { chain, changes } = await chainWith(storage);
     await expect(chain.files.renameItem("F.md", "G.md")).rejects.toThrow("a step after the move");
-    expect(changes).toEqual([{ kind: "moved", from: "F.md", to: "G.md" }]);
+    // Said beside the failure, once the disk proves it (first review, F5).
+    await vi.waitFor(() => expect(changes).toEqual([{ kind: "moved", from: "F.md", to: "G.md" }]));
   });
 });
 
@@ -99,7 +100,12 @@ describe("the port only watches", () => {
     expect((await files(watched))["Archiv/Projekt/Plan.md"]).toBe("plan, later\n");
   });
 
-  it("is told after the rename left its lock: a listener that writes to the new place at once is not held by it", async () => {
+  // Told after the lock, never awaited: the chain does not wait on a listener,
+  // and every listener returns at once, so a listener's own write runs as any
+  // other caller's (first review, F7: from outside, telling it inside or after
+  // the lock cannot be told apart for such a listener; what is proven is that
+  // the write lands at the new place and nothing waits on itself).
+  it("lets a listener that writes to the new place at once do so, and waits on no listener", async () => {
     const storage = new MemoryVaultAdapter(1_000);
     await storage.writeTextFile("A.md", "a\n");
     let wrote: Promise<void> | null = null;

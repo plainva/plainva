@@ -5,7 +5,7 @@ import { FEATURES_SAVED_EVENT, featuresSavedFor } from "../services/vaultFeature
 import { indexDatabaseFailureKind, indexDatabaseFailureMessage, indexDatabaseRebuildOffered, indexDatabaseWorkspace, type IndexDatabaseFailureKind, type IndexDatabaseWorkspace } from "@plainva/ui";
 import { CLOUD_ACCOUNTS_EVENT } from "../services/cloudAccounts";
 import { announceCredentials } from "../services/credentialsAnnouncement";
-import { FILE_MOVED_EVENT, tellPathChange, type FileMovedDetail } from "../services/fileMoved";
+import { FILE_MOVED_EVENT, takeChainRelocated, tellPathChange, type FileMovedDetail } from "../services/fileMoved";
 import { MANUAL_REFRESH_TRIGGER, readFullTextDamage, sameStoredValue, updateVaultText, vaultFolderIsThere } from "@plainva/core";
 import { perfMeasure } from "../services/perfMetrics";
 import { relocateDrafts } from "../services/draftJournal";
@@ -3722,8 +3722,11 @@ export const VaultProvider: React.FC<{
       if (moves.length === 0) return;
       // The draft journal follows the same reports (issue 113, V3): an entry
       // left under the old path would never be offered again. A client
-      // window hands the moves to the owner inside relocateDrafts.
-      void relocateDrafts(vaultPath, moves);
+      // window hands the moves to the owner inside relocateDrafts. A move the
+      // vault's chain told took its entries along already (`noteChainRelocated`,
+      // first review F4): moved twice, a late copy could overtake a move back.
+      const untold = moves.filter((move) => !takeChainRelocated(vaultPath, move.from, move.to));
+      if (untold.length) void relocateDrafts(vaultPath, untold);
       void recordCommentMovesRef.current(moves).catch((error) => {
         console.error("[VaultContext] comment moves not recorded", error);
         toast.warning(i18n.t("comments.commentMoveFailed"));

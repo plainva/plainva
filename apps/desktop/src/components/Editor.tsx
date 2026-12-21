@@ -64,7 +64,7 @@ import { MenuSurface, MenuItem, MenuSeparator, MenuLabel } from "@plainva/ui";
 import { isOwnerWindow } from "../services/windowContext";
 import { applyIndexChanges, duplicateFile, promptRenameFile } from "../services/fileActions";
 import { retargetDesktopBookmarks } from "../services/bookmarks";
-import { FILE_MOVED_EVENT, PATH_CHANGE_EDITORS_EVENT, currentPathOf, holdWhileCarrying, isCarrying, pathAfter, type FileMovedDetail, type PathChangeDetail } from "../services/fileMoved";
+import { FILE_MOVED_EVENT, PATH_CHANGE_EDITORS_EVENT, followNote, holdWhileCarrying, isCarrying, pathAfter, type FileMovedDetail, type PathChangeDetail } from "../services/fileMoved";
 import { sendTaskToProviderList } from "../services/pim/taskToProvider";
 import { getTemplateFolder } from "../services/newItemFlow";
 import { getConfiguredNoteType } from "../services/newNote";
@@ -110,6 +110,9 @@ function propertyValueText(value: unknown): string {
   if (typeof value === "object") return "";
   return String(value);
 }
+
+/** A carry that writes nothing: where the note went, or that it is the note there, is not proven (issue #209). */
+class CarryRefused extends Error {}
 
 export const Editor: React.FC<{
   activePath: string | null;
@@ -2387,8 +2390,12 @@ export const Editor: React.FC<{
   const vanishTimerRef = useRef<number | null>(null);
   useEffect(() => () => { if (vanishTimerRef.current !== null) window.clearTimeout(vanishTimerRef.current); }, []);
   const liveText = () => sessionRef.current?.view.state.doc.toString() ?? contentRef.current;
-  /** Writes the unsaved text to where the file lives now, then follows it there. */
-  const carryAndFollow = useStableHandler(async (from: string, to: string, picked: boolean, movedOutside = true) => {
+  /**
+   * Writes the unsaved text to where the file lives now, then follows it there.
+   * `since` is the number the heard move has on this window's record
+   * (`PathChangeDetail.seq`); without it the text goes to `to` and nowhere else.
+   */
+  const carryAndFollow = useStableHandler(async (from: string, to: string, picked: boolean, movedOutside = true, since?: number) => {
     if (!vaultAdapter || !aliveRef.current) return;
     if (saveTimeoutRef.current !== null) { window.clearTimeout(saveTimeoutRef.current); saveTimeoutRef.current = null; }
     const shape = saveState.shape;
@@ -2404,16 +2411,26 @@ export const Editor: React.FC<{
     // And the tab with it: retargeted now, by the rename that moved the file or
     // by the window hearing of it, it would unmount this editor mid-write (issue #209).
     const release = holdWhileCarrying(from);
-    // Where the note is when the text lands: renamed again while it travels
-    // (A to B to C, issue #209), the write to B fails, and the text goes on to
-    // where the moves this window heard put it. Only a place no later move
-    // explains fails the carry; the text then stays here, unsaved.
-    let dest = vaultPath ? currentPathOf(vaultPath, to) : to;
+    // Where the text goes: `to`, as the heard move says, or where THIS note
+    // went by the changes heard after that move (renamed again on the way, A
+    // to B to C; issue #209) — never where a name went (first review, H1: an
+    // older move of another note away from `to` led the text into that note).
+    // A place only the record points to must hold, word for word, what this
+    // editor last saved before anything is written there: a carry never
+    // merges into another note's text. Unproven, nothing is written, no
+    // journal entry is settled, and the text stays here, unsaved.
+    const placeNow = () => (since === undefined || !vaultPath ? to : followNote(vaultPath, to, { seq: since }));
+    let dest: string | null = placeNow();
     try {
       for (let tries = 0; ; tries++) {
+        if (dest === null) throw new CarryRefused("Where the note went is not proven");
+        const target: string = dest;
         try {
-          const target = dest;
           await withPendingWrite(vaultPath ?? "", target, async () => {
+            if (target !== to) {
+              const disk = await vaultAdapter.readTextFile(target);
+              if (base === null || disk !== base) throw new CarryRefused("The file at the note's new place is not the note this editor holds");
+            }
             if (vaultAdapter.writeEditorText) {
               await vaultAdapter.writeEditorText(target, text, base);
             } else {
@@ -2424,7 +2441,8 @@ export const Editor: React.FC<{
           });
           break;
         } catch (error) {
-          const later = vaultPath ? currentPathOf(vaultPath, to) : to;
+          if (error instanceof CarryRefused) throw error;
+          const later = placeNow();
           if (later === dest || tries >= 8) throw error;
           dest = later;
         }
@@ -2437,21 +2455,25 @@ export const Editor: React.FC<{
       sessionRef.current?.setEditable(!workspaceReadOnly && !saveState.transferFrozen);
       return;
     }
+    const landed: string = dest;
+    // Moved on again after the text landed (B to C before the tab followed,
+    // first review F2): the text went with the note, and so does the tab.
+    const now = placeNow() ?? landed;
     release();
-    if (picked) await adoptMove(from, dest);
+    if (picked) await adoptMove(from, now);
     // The old place holds nothing any more; its journal entry is settled.
     saveState.update({ dirty: false });
     dirtyStore.set(from, false, saveState.id);
     if (vaultPath) {
-      // Under the new place too: a move in Plainva took this editor's older
+      // Under the new places too: a move in Plainva took this editor's older
       // snapshots there (`relocateDrafts`), and the text they hold has landed.
+      // Each clear is for this editor's own session and revision only.
       void loadPart(() => import("../services/draftJournal")).then(async ({ clearDraft }) => {
-        await clearDraft(vaultPath, from, saveState.revision, saveState.id);
-        for (const place of new Set([to, dest])) await clearDraft(vaultPath, place, saveState.revision, saveState.id);
+        for (const place of new Set([from, to, landed, now])) await clearDraft(vaultPath, place, saveState.revision, saveState.id);
       }).catch(() => {});
     }
     setVanished(null);
-    followMovedFile(from, dest, movedOutside);
+    followMovedFile(from, now, movedOutside);
   });
   // The sync moved the open file here (fileMoved.ts): the editor switches to
   // the new name directly, its unsaved text with it - never a save at the old
@@ -2494,7 +2516,7 @@ export const Editor: React.FC<{
       if (vanishTimerRef.current !== null) { window.clearTimeout(vanishTimerRef.current); vanishTimerRef.current = null; }
       if (saveState.dirty) {
         detail.claimed.add(path);
-        void carryAndFollow(path, next, false, false);
+        void carryAndFollow(path, next, false, false, detail.seq);
       } else if (!onRenamed) {
         detail.claimed.add(path);
         followMovedFile(path, next, false);

@@ -276,6 +276,54 @@ test.describe("a note that is OPEN while it is moved outside Plainva (issue 110)
     }
   });
 
+  test("a note renamed again while its unsaved text travels goes on to where it went, its text with it (issue 209, first review F6)", async ({ page, context }) => {
+    const sql = await installSqlBridge(context);
+    try {
+      const row = await openBlogFolder(page, sql, [["4 blog/link-50.md", NOTE], ["4 blog/taken/keep.md", "# Keep\n"]]);
+      await row.click();
+      await typeIntoNote(page, " Typed before the moves.");
+      // Renamed twice before the text could land: A to B, then B to C.
+      await moveOutside(page, "4 blog/link-50.md", "4 blog/link-51.md");
+      await moveOutside(page, "4 blog/link-51.md", "4 blog/link-52.md");
+      await page.evaluate(() => {
+        window.dispatchEvent(new CustomEvent("m-file-moved", { detail: { from: "4 blog/link-50.md", to: "4 blog/link-51.md", vaultId: "local" } }));
+        window.dispatchEvent(new CustomEvent("m-file-moved", { detail: { from: "4 blog/link-51.md", to: "4 blog/link-52.md", vaultId: "local" } }));
+      });
+      await expect.poll(() => readVaultFile(page, "4 blog/link-52.md"), { timeout: 20_000 }).toContain("Typed before the moves.");
+      await typeIntoNote(page, " And after them.");
+      await expect.poll(() => readVaultFile(page, "4 blog/link-52.md"), { timeout: 20_000 }).toContain("And after them.");
+      expect(await onDisk(page, "4 blog/link-50.md")).toBe(false);
+      expect(await onDisk(page, "4 blog/link-51.md")).toBe(false);
+    } finally {
+      sql.close();
+    }
+  });
+
+  test("never carries the unsaved text into another note that took the name it went on to", async ({ page, context }) => {
+    const sql = await installSqlBridge(context);
+    try {
+      const row = await openBlogFolder(page, sql, [["4 blog/link-50.md", NOTE], ["4 blog/taken/keep.md", "# Keep\n"]]);
+      await row.click();
+      await typeIntoNote(page, " Typed before the moves.");
+      await moveOutside(page, "4 blog/link-50.md", "4 blog/link-51.md");
+      await moveOutside(page, "4 blog/link-51.md", "4 blog/link-52.md");
+      // Another note's text now sits at the end of the trail.
+      await write(page, [["4 blog/link-52.md", "# Someone else\n"]]);
+      await page.evaluate(() => {
+        window.dispatchEvent(new CustomEvent("m-file-moved", { detail: { from: "4 blog/link-50.md", to: "4 blog/link-51.md", vaultId: "local" } }));
+        window.dispatchEvent(new CustomEvent("m-file-moved", { detail: { from: "4 blog/link-51.md", to: "4 blog/link-52.md", vaultId: "local" } }));
+      });
+      await expect(page.locator(".pv-toast").first()).toBeVisible({ timeout: 20_000 });
+      await page.waitForTimeout(2500);
+      expect(await readVaultFile(page, "4 blog/link-52.md")).toBe("# Someone else\n");
+      expect(await onDisk(page, "4 blog/link-51.md")).toBe(false);
+      // The text stays on the screen, unsaved.
+      await expect(page.locator(".cm-content")).toContainText("Typed before the moves.");
+    } finally {
+      sql.close();
+    }
+  });
+
   test("keeps the unsaved text of a note deleted outside Plainva until it is saved back", async ({ page, context }) => {
     const sql = await installSqlBridge(context);
     try {

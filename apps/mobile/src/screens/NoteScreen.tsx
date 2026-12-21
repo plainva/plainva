@@ -741,6 +741,12 @@ export function NoteScreen({
       return null;
     }
   };
+  /**
+   * The moves heard while a carry is on its way (first review, F6): kept, in
+   * order, instead of dropped, so a note renamed again before its text landed
+   * (A to B to C) is followed to where it went.
+   */
+  const carryHeardRef = useRef<Array<{ from: string; to: string }> | null>(null);
   /** Writes the unsaved text to where the file lives now, then follows it there. */
   const carryAndFollow = useStableHandler(async (to: string, picked: boolean, movedOutside = true) => {
     const text = liveText();
@@ -752,23 +758,61 @@ export function NoteScreen({
     const wasEditing = editing;
     setEditing(false);
     noteSaver.discard(path, vault);
-    if (base !== null) rememberPersistedText(vault, to, base);
-    // …and it is the same file, so it is saved in the same shape.
-    keepTextShape(vault, path, to);
-    noteSaver.schedule(vault, to, text);
+    const heard: Array<{ from: string; to: string }> = [];
+    carryHeardRef.current = heard;
+    let used = 0;
+    /** Where the note at `at` went by the moves heard since `used`; null where another file arrived on its name. */
+    const onward = (at: string): string | null => {
+      let current = at;
+      for (; used < heard.length; used++) {
+        const move = heard[used];
+        if (move.to === current || current.startsWith(`${move.to}/`)) return null;
+        current = movedPathOf(current, move.from, move.to) ?? current;
+      }
+      return current;
+    };
+    const aim = (place: string) => {
+      if (base !== null) rememberPersistedText(vault, place, base);
+      // …and it is the same file, so it is saved in the same shape.
+      keepTextShape(vault, path, place);
+      noteSaver.schedule(vault, place, text);
+    };
+    let dest = to;
+    aim(dest);
     try {
-      await noteSaver.flush(to, vault);
+      for (let tries = 0; ; tries++) {
+        try {
+          await noteSaver.flush(dest, vault);
+          break;
+        } catch (error) {
+          // Moved on while the text travelled: on to where THIS note went,
+          // and only into a file that holds what this screen last saved —
+          // never into another note's text. Otherwise the text stays here.
+          const next = onward(dest);
+          if (next === null || next === dest || tries >= 8 || base === null) throw error;
+          const there = await vaultOps.readEditor(vault, next).catch(() => null);
+          if (there !== base) throw error;
+          noteSaver.discard(dest, vault);
+          dest = next;
+          aim(dest);
+        }
+      }
     } catch (e) {
       console.error("[NoteScreen] carrying the unsaved text to the moved file failed", e);
+      noteSaver.discard(dest, vault);
+      carryHeardRef.current = null;
       toast.error(t("editor.saveFailed"));
       setEditing(wasEditing);
       return;
     }
-    if (picked) await adoptMove(path, to);
+    // Moved on after the text landed: the screen follows the note there.
+    const now = onward(dest) ?? dest;
+    carryHeardRef.current = null;
+    if (picked) await adoptMove(path, now);
     // The old place holds nothing any more; its journal entry is settled.
     clearDraft(vault, path);
     setVanished(null);
-    followMoved(to, movedOutside);
+    followMoved(now, movedOutside);
   });
   // The sync moved the open note here (fileMoved.ts): the screen switches to
   // the new name directly, its unsaved text with it - never a save at the old
@@ -781,6 +825,8 @@ export function NoteScreen({
   const followSyncMove = useStableHandler((event: Event) => {
     const moved = (event as CustomEvent<FileMovedDetail>).detail;
     if (!moved || moved.vaultId !== vault.vaultId) return;
+    // A carry on its way follows it itself, once its text landed.
+    if (carryHeardRef.current) { carryHeardRef.current.push({ from: moved.from, to: moved.to }); return; }
     const to = movedPathOf(path, moved.from, moved.to);
     if (to === null || followingRef.current === path) return;
     followingRef.current = path;

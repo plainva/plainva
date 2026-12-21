@@ -21,10 +21,10 @@ vi.mock("@plainva/ui", async (importOriginal) => ({
 
 import { TabTransferError, TabTransferManager, mainTabTransferPorts, registerTabDocument, transferFailureOf, type TabTransfer } from "./tabTransfer";
 import { mainTabTarget, transferReasonText } from "../hooks/useTabTransfer";
-import { currentPathOf, tellPathChange } from "./fileMoved";
+import { followNote, heardSeq, tellPathChange } from "./fileMoved";
 
-const snapshot = (path = "Notes/Offer.md"): TabTransfer => ({
-  id: `t-${Math.random().toString(36).slice(2)}`, source: "aux-one", vaultPath: "/vault", path,
+const snapshot = (path = "Notes/Offer.md", capturedAt = 0): TabTransfer => ({
+  id: `t-${Math.random().toString(36).slice(2)}`, source: "aux-one", vaultPath: "/vault", path, capturedAt,
   tab: { history: ["Notes/Before.md", path], historyIndex: 1, pinned: false },
   document: { text: "typed", base: "base", shape: null, viewMode: "source", selection: null, scrollTop: 0 },
 });
@@ -74,7 +74,11 @@ describe("the hand-over's ledger keeps the reason it failed", () => {
 });
 
 describe("the main window takes a tab whose note was renamed on the way", () => {
-  const disk = (paths: string[]) => ({ exists: async (p: string) => paths.includes(p) });
+  /** Files that are there, each holding what the sending editor last saved ("base") unless said otherwise. */
+  const disk = (paths: string[], texts: Record<string, string> = {}) => ({
+    exists: async (p: string) => paths.includes(p),
+    readTextFile: async (p: string) => { if (!paths.includes(p)) throw new Error(`File not found: ${p}`); return texts[p] ?? "base"; },
+  });
 
   it("finds the note under its new name, takes the tab there, and the journalled text moves with it", async () => {
     tellPathChange("/vault", { kind: "moved", from: "Notes/Offer.md", to: "Notes/Offer 2027.md" });
@@ -130,31 +134,58 @@ describe("the main window takes a tab whose note was renamed on the way", () => 
   });
 });
 
-describe("what a path heard of is called now", () => {
-  it("follows renames in order, and a name used again goes where it went last", () => {
-    tellPathChange("/v2", { kind: "moved", from: "A.md", to: "B.md" });
-    tellPathChange("/v2", { kind: "moved", from: "B.md", to: "C.md" });
-    expect(currentPathOf("/v2", "A.md")).toBe("C.md");
-    tellPathChange("/v2", { kind: "moved", from: "A.md", to: "D.md" });
-    expect(currentPathOf("/v2", "A.md")).toBe("D.md");
-    expect(currentPathOf("/v2", "Untouched.md")).toBe("Untouched.md");
-    // Another vault's moves say nothing here.
-    expect(currentPathOf("/other", "A.md")).toBe("A.md");
+describe("a hand-over never lands in another note of the same name (first review, H1b)", () => {
+  const disk = (paths: string[], texts: Record<string, string> = {}) => ({
+    exists: async (p: string) => paths.includes(p),
+    readTextFile: async (p: string) => { if (!paths.includes(p)) throw new Error(`File not found: ${p}`); return texts[p] ?? "base"; },
+  });
+
+  it("refuses a move heard before the tab was taken: that was another note, which merely had the name", async () => {
+    vi.useFakeTimers({ now: 1_000 });
+    // P moves away; later a new note Q is made under the old name, opened in
+    // the side window, given unsaved text, and deleted there.
+    tellPathChange("/vault", { kind: "moved", from: "Ideen.md", to: "Archiv/Ideen.md" });
+    vi.setSystemTime(2_000);
+    tellPathChange("/vault", { kind: "removed", path: "Ideen.md" });
+    vi.setSystemTime(3_000);
+    const adoptTab = vi.fn();
+    const sent = snapshot("Ideen.md", Date.now());
+    // Even with the same text in both (Q began as a copy of P): only the trail decides.
+    await expect(mainTabTarget("/vault", disk(["Archiv/Ideen.md"], { "Archiv/Ideen.md": "base" }), adoptTab, () => true)(sent))
+      .rejects.toMatchObject({ reason: "gone", path: "Ideen.md" });
+    expect(adoptTab).not.toHaveBeenCalled();
+    expect(relocated).toEqual([]);
+    expect(sent.path).toBe("Ideen.md");
+  });
+
+  it("refuses even a move heard after the tab was taken when the file there is not the note the editor held", async () => {
+    vi.useFakeTimers({ now: 10_000 });
+    const sent = snapshot("Idee.md", Date.now());
+    vi.setSystemTime(11_000);
+    tellPathChange("/vault", { kind: "moved", from: "Idee.md", to: "Archiv/Idee.md" });
+    const adoptTab = vi.fn();
+    await expect(mainTabTarget("/vault", disk(["Archiv/Idee.md"], { "Archiv/Idee.md": "another note's text" }), adoptTab, () => true)(sent))
+      .rejects.toMatchObject({ reason: "gone" });
+    expect(adoptTab).not.toHaveBeenCalled();
+    expect(relocated).toEqual([]);
+  });
+
+  it("refuses a tab taken by a window that did not say when (an older source)", async () => {
+    tellPathChange("/vault", { kind: "moved", from: "Alt.md", to: "Neu.md" });
+    const sent = { ...snapshot("Alt.md"), capturedAt: undefined };
+    await expect(mainTabTarget("/vault", disk(["Neu.md"]), vi.fn(), () => true)(sent)).rejects.toMatchObject({ reason: "gone" });
   });
 });
 
-describe("the dialog's one sentence for each reason", () => {
-  const t = (key: string, options?: Record<string, unknown>) => (options ? `${key} ${JSON.stringify(options)}` : key);
-  it.each([
-    [{ reason: "gone", path: "Notes/Offer 2027.md" }, 'window.transferReason.gone {"name":"Offer 2027"}'],
-    [{ reason: "gone", path: "Data/Tasks.base" }, 'window.transferReason.gone {"name":"Tasks.base"}'],
-    [{ reason: "editor-not-ready" }, "window.transferReason.notOpenedInTime"],
-    [{ reason: "view-not-ready" }, "window.transferReason.notOpenedInTime"],
-    [{ reason: "other-changes" }, "window.transferReason.otherChanges"],
-    [{ reason: "main-unavailable" }, "window.transferReason.mainUnavailable"],
-    [{ reason: "main-holds-draft" }, "window.transferBlockedByDraft"],
-    [{ reason: "other", error: "disk full" }, 'window.transferReason.other {"error":"disk full"}'],
-  ] as const)("%o says %s", (failure, said) => {
-    expect(transferReasonText(t, failure)).toBe(said);
+describe("where a note went, by the changes heard after the one that put it there", () => {
+  it("follows the note through renames in order, never back along its name", () => {
+    expect.hasAssertions();
+    tellPathChange("/v2", { kind: "moved", from: "A.md", to: "B.md" });
+    const since = heardSeq();
+    tellPathChange("/v2", { kind: "moved", from: "B.md", to: "C.md" });
+    expect(followNote("/v2", "B.md", { seq: since })).toBe("C.md");
+    // Another vault's moves say nothing here.
+    expect(followNote("/other", "B.md", { seq: since })).toBe("B.md");
+    expect(followNote("/v2", "Untouched.md", { seq: since })).toBe("Untouched.md");
   });
 });

@@ -49,12 +49,14 @@ export interface PathChangeDetail {
   change: PathChange;
   /** Paths an editor of this window took on itself; the tab strips leave them alone. */
   claimed: Set<string>;
+  /** Where this change stands among the changes this window heard (`followNote`). */
+  seq: number;
 }
 
 /** Says `change` to this window's editors, then to its tab strips. */
 export function tellPathChange(vaultPath: string, change: PathChange): void {
-  if (change.kind === "moved") rememberMove(vaultPath, change.from, change.to);
-  const detail: PathChangeDetail = { vaultPath, change, claimed: new Set() };
+  const seq = hear(vaultPath, change);
+  const detail: PathChangeDetail = { vaultPath, change, claimed: new Set(), seq };
   window.dispatchEvent(new CustomEvent(PATH_CHANGE_EDITORS_EVENT, { detail }));
   window.dispatchEvent(new CustomEvent(PATH_CHANGE_TABS_EVENT, { detail }));
 }
@@ -83,37 +85,86 @@ export function isCarrying(path: string): boolean {
 }
 
 /**
- * The moves this window heard of, newest last, a bounded few: what a path
- * named a moment ago is called now (issue #209). A tab handed to the main
- * window names its path as it was when the hand-over began; a rename on the
- * way must not make the hand-over fail. Asked only for a path that is no
- * longer there — a new file at the old name is that file, not the moved one.
+ * The changes this window heard of, in the order it heard them, a bounded
+ * few (issue #209). They answer one question only: where does THE NOTE that a
+ * known change left at `path` live now? Never "what is this name called now":
+ * a name is used again — a note moved away, another made or moved onto it —
+ * and following the name led a carried text into another note (first review,
+ * H1). So a note is followed only from the change that put it at `path`, only
+ * by the changes heard after it, and a removal of it, another file arriving
+ * on its name, or a record that no longer reaches back ends the trail: then
+ * nothing is proven, and the caller does what it did before (refuses).
  */
-const heardMoves: Array<{ vaultPath: string; from: string; to: string }> = [];
-const HEARD_MOVES_MAX = 256;
-export function rememberMove(vaultPath: string, from: string, to: string): void {
-  heardMoves.push({ vaultPath, from, to });
-  if (heardMoves.length > HEARD_MOVES_MAX) heardMoves.splice(0, heardMoves.length - HEARD_MOVES_MAX);
+export interface HeardChange { seq: number; at: number; vaultPath: string; change: PathChange }
+const heard: HeardChange[] = [];
+const HEARD_MAX = 512;
+let lastSeq = 0;
+export function hear(vaultPath: string, change: PathChange, at = Date.now()): number {
+  heard.push({ seq: ++lastSeq, at, vaultPath, change });
+  if (heard.length > HEARD_MAX) heard.splice(0, heard.length - HEARD_MAX);
+  return lastSeq;
 }
-/**
- * Where `path` went by the moves heard, or `path` itself when none touched it.
- * The newest move of the path counts, then every one after it: a name used
- * twice (moved away, made again, moved again) resolves to where it went last.
- */
-export function currentPathOf(vaultPath: string, path: string): string {
-  let start = -1;
+/** The newest change this window heard; a later `followNote` from it applies what came after. */
+export function heardSeq(): number {
+  return lastSeq;
+}
+
+/** A point on this window's record: after the change numbered `seq`, or from the moment `at` (another window's clock, the same machine). */
+export type HeardSince = { seq: number } | { at: number };
+
+/** `followNote` on a given record (exported for the oracle test). */
+export function followNoteIn(log: readonly HeardChange[], vaultPath: string, path: string, since: HeardSince): string | null {
+  const after = (entry: HeardChange) => ("seq" in since ? entry.seq > since.seq : entry.at >= since.at);
+  // The record must reach back to the point: an older part trimmed away
+  // could have held the note's removal.
+  const first = log[0];
+  if (first && ("seq" in since ? first.seq > since.seq + 1 : first.at > since.at) && log.length >= HEARD_MAX) return null;
   let current = path;
-  for (let i = heardMoves.length - 1; i >= 0; i--) {
-    const move = heardMoves[i];
-    if (move.vaultPath !== vaultPath) continue;
-    const next = pathAfter(path, { kind: "moved", from: move.from, to: move.to });
-    if (typeof next === "string") { start = i; current = next; break; }
-  }
-  if (start < 0) return path;
-  for (const move of heardMoves.slice(start + 1)) {
-    if (move.vaultPath !== vaultPath) continue;
-    const next = pathAfter(current, { kind: "moved", from: move.from, to: move.to });
-    if (typeof next === "string") current = next;
+  // The move that put the note where it is now. The same move told again
+  // (the bus and the chain both say it, the sync says its own twice) is no
+  // new event: a file cannot move onto the note's name again while the note
+  // is there, without the note leaving first, which would have been heard.
+  let brought: PathChange | null = "seq" in since ? log.find((entry) => entry.seq === since.seq && entry.vaultPath === vaultPath)?.change ?? null : null;
+  const again = (change: PathChange) => brought !== null && brought.kind === "moved" && change.kind === "moved" && change.from === brought.from && change.to === brought.to;
+  for (const entry of log) {
+    if (entry.vaultPath !== vaultPath || !after(entry)) continue;
+    if (again(entry.change)) continue;
+    const next = pathAfter(current, entry.change);
+    if (next === null) return null;
+    if (typeof next === "string") { current = next; brought = entry.change; continue; }
+    // Something else arrived at the note's place while the note was there by
+    // all this window heard: the note left without a word to this window.
+    if (entry.change.kind === "moved" && (entry.change.to === current || current.startsWith(`${entry.change.to}/`))) return null;
   }
   return current;
+}
+
+/** Where the note at `path` lives by the changes this window heard since `since`, or `null` when that is not proven. */
+export function followNote(vaultPath: string, path: string, since: HeardSince): string | null {
+  return followNoteIn(heard, vaultPath, path, since);
+}
+
+/**
+ * Moves whose journal entries the chain's port already took along
+ * (`vaultChainPorts.ts`, first review F4). The same move also reports itself
+ * as a file operation (`plainva-file-ops`, after its reindex), and the draft
+ * journal used to be moved twice: A to B to A could see the second, late copy
+ * of "A to B" overtake "B to A" and leave the entries under B. A file
+ * operation relocates only a move the chain did not take — one per move told.
+ */
+const relocatedByChain: Array<{ vaultPath: string; from: string; to: string; at: number }> = [];
+const RELOCATED_KEEP_MS = 60_000;
+
+export function noteChainRelocated(vaultPath: string, from: string, to: string, at = Date.now()): void {
+  relocatedByChain.push({ vaultPath, from, to, at });
+  if (relocatedByChain.length > HEARD_MAX) relocatedByChain.splice(0, relocatedByChain.length - HEARD_MAX);
+}
+
+/** Whether the chain took this move along already; each told move answers yes once. */
+export function takeChainRelocated(vaultPath: string, from: string, to: string, at = Date.now()): boolean {
+  while (relocatedByChain.length && at - relocatedByChain[0].at > RELOCATED_KEEP_MS) relocatedByChain.shift();
+  const index = relocatedByChain.findIndex((entry) => entry.vaultPath === vaultPath && entry.from === from && entry.to === to);
+  if (index < 0) return false;
+  relocatedByChain.splice(index, 1);
+  return true;
 }

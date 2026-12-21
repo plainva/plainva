@@ -2,7 +2,7 @@ import { formatQueueEntryReport, type BackupVaultAdapterOptions, type IDatabaseA
 import { type PersonalWorkspaceRuntime, type WorkspaceStateStore } from "@plainva/core/workspace";
 import { logDiagnostic, sayLineEndsConverted, workspaceWriteAuthorizer, type WorkspaceMoveQuestion } from "@plainva/ui";
 import { getWindowBus } from "./windowBus";
-import { tellPathChange } from "./fileMoved";
+import { noteChainRelocated, tellPathChange } from "./fileMoved";
 import { loadPart } from "@plainva/ui/partLoad";
 
 /**
@@ -64,6 +64,7 @@ export function desktopChainPorts(input: DesktopChainInput): VaultChainPorts {
         .then((bus) => bus.broadcast("path-changed", { change }, input.vaultPath))
         .catch(() => { /* no bus (browser/test): this window has followed */ });
       if (change.kind === "moved") {
+        noteChainRelocated(input.vaultPath, change.from, change.to);
         void loadPart(() => import("./draftJournal"))
           .then(({ relocateDrafts }) => relocateDrafts(input.vaultPath, [{ from: change.from, to: change.to }]))
           .catch((error) => console.warn("[vaultChainPorts] drafts did not follow the move", error));

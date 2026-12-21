@@ -21,6 +21,8 @@ export interface TabTransfer {
   path: string;
   tab: TabItem;
   document?: TransferredDocument;
+  /** When the source took the tab, by its clock (the same machine): the moves the main window may follow start there (issue #209). */
+  capturedAt?: number;
 }
 export type TransferStatus = "pending" | "applying" | "accepted" | "canceled" | "failed" | "unknown";
 export interface TransferResult { status: TransferStatus; failure?: TransferFailure }
@@ -44,7 +46,8 @@ export class TabTransferManager {
       || !Array.isArray(snapshot.tab?.history) || snapshot.tab.history.length > 256
       || snapshot.tab.history[snapshot.tab.historyIndex] !== snapshot.path
       || snapshot.tab.history.some(path => typeof path !== "string")
-      || snapshot.id.length > 100 || !snapshot.path) throw new Error("Invalid tab transfer");
+      || snapshot.id.length > 100 || !snapshot.path
+      || snapshot.capturedAt !== undefined && !Number.isFinite(snapshot.capturedAt)) throw new Error("Invalid tab transfer");
     const document = snapshot.document;
     if (document && (typeof document.text !== "string" || document.base !== null && typeof document.base !== "string"
       || !["read", "live", "source"].includes(document.viewMode) || !Number.isFinite(document.scrollTop) || document.scrollTop < 0

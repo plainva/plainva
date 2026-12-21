@@ -131,6 +131,9 @@ async function sha256BytesHex(bytes: Uint8Array): Promise<string> {
  * rename rewrites, not the draft of a conflict. Whoever means to replace such
  * a file — a restored version, a copy that takes its place — writes bytes.
  */
+/** How long a failed move's check of the disk may take before it says nothing (`tellIfLanded`). */
+const LANDED_CHECK_MS = 2_000;
+
 export class ConflictAwareVaultAdapter implements IVaultAdapter {
   /**
    * Handed on from the inner adapter where it has one (`indexReadsOf`); the
@@ -331,17 +334,25 @@ export class ConflictAwareVaultAdapter implements IVaultAdapter {
 
   /**
    * A step under the move or removal that failed AFTER the disk changed (the
-   * queue entry, say) still changed what lives where: said all the same, then
-   * the failure goes on to the caller. Only what the disk proves is said.
+   * queue entry, say) still changed what lives where: said all the same, once
+   * the disk proves it. Only with someone listening, and never before the
+   * failure goes on to the caller (first review, F5): the check runs beside
+   * it, and a storage that does not answer within `LANDED_CHECK_MS` says
+   * nothing.
    */
-  private async landedAnyway(change: VaultPathChange): Promise<boolean> {
-    try {
+  private tellIfLanded(change: VaultPathChange): void {
+    if (!this.pathChanged) return;
+    const check = (async () => {
       if (change.kind === "removed") return !(await this.inner.exists(change.path));
       return !(await this.inner.exists(change.from)) && await this.inner.exists(change.to);
-    } catch {
-      return false;
-    }
+    })();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), LANDED_CHECK_MS); });
+    void Promise.race([check, late])
+      .then((landed) => { if (landed) this.tellPathChanged(change); }, () => {})
+      .finally(() => clearTimeout(timer));
   }
+
 
   /** The storage's own answer, handed on by `buildVaultChain`. */
   setRootCheck(check: (() => Promise<boolean | null>) | null): void {
@@ -1018,7 +1029,7 @@ export class ConflictAwareVaultAdapter implements IVaultAdapter {
         return this.inner.deleteItem(path, recursive, confirmation);
       });
     } catch (error) {
-      if (reached && await this.landedAnyway({ kind: "removed", path })) this.tellPathChanged({ kind: "removed", path });
+      if (reached) this.tellIfLanded({ kind: "removed", path });
       throw error;
     }
     this.tellPathChanged({ kind: "removed", path });
@@ -1053,7 +1064,7 @@ export class ConflictAwareVaultAdapter implements IVaultAdapter {
         return this.inner.renameItem(oldPath, newPath);
       });
     } catch (error) {
-      if (reached && await this.landedAnyway(change)) this.tellPathChanged(change);
+      if (reached) this.tellIfLanded(change);
       throw error;
     }
     this.tellPathChanged(change);

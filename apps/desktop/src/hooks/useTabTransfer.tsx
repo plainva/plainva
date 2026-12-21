@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Modal, logDiagnostic, resolveOpenAction, toast, useStableHandler } from "@plainva/ui";
+import { Button, Modal, applyTextShape, logDiagnostic, resolveOpenAction, toast, useStableHandler } from "@plainva/ui";
 import type { IVaultAdapter } from "@plainva/core";
 import type { Layout, TabItem } from "./usePaneLayout";
 import { isVirtualPath } from "../components/graph/virtualPaths";
 import { getWindowBus } from "../services/windowBus";
-import { TabTransferError, registerMainTabTarget, transferFailureOf, waitForTabDocument, type CapturedTabDocument, type TabTransfer, type TransferFailure, type TransferStatus } from "../services/tabTransfer";
-import { currentPathOf } from "../services/fileMoved";
+import { TabTransferError, registerMainTabTarget, transferFailureOf, waitForTabDocument, type CapturedTabDocument, type TabTransfer, type TransferFailure, type TransferStatus, type TransferredDocument } from "../services/tabTransfer";
+import { followNote, heardSeq } from "../services/fileMoved";
 import { loadPart } from "@plainva/ui/partLoad";
 import { bringWindowForward } from "../services/windowForward";
 
@@ -30,15 +30,29 @@ export async function retargetSnapshot(snapshot: TabTransfer, now: string): Prom
   }
 }
 
+/** Whether `disk` is what the editor that sent `document` last saved: the same note, not another under its name. */
+export function holdsSavedText(disk: string, document: Pick<TransferredDocument, "base" | "shape">): boolean {
+  if (document.base === null) return false;
+  return disk === document.base || (document.shape !== null && applyTextShape(document.base, document.shape) === disk);
+}
+
 /** The main window's side of a hand-over (exported for its test): find the note, open the tab, give the editor its text. */
-export function mainTabTarget(vaultPath: string, adapter: Pick<IVaultAdapter, "exists">, adoptTab: (tab: TabItem) => void, alive: () => boolean) {
+export function mainTabTarget(vaultPath: string, adapter: Pick<IVaultAdapter, "exists" | "readTextFile">, adoptTab: (tab: TabItem) => void, alive: () => boolean) {
   return async (snapshot: TabTransfer): Promise<void> => {
     if (!isVirtualPath(snapshot.path) && !await adapter.exists(snapshot.path)) {
       // Renamed or moved on the way (issue #209): the hand-over goes on at
-      // the new place, its journalled text with it. Only a path no move
-      // this window heard of explains is gone.
-      const now = currentPathOf(vaultPath, snapshot.path);
-      if (now === snapshot.path || !await adapter.exists(now)) throw new TabTransferError("gone", "The transferred file moved or disappeared", snapshot.path);
+      // the new place, its journalled text with it — but only where THIS
+      // note went by the changes heard since the source took the tab, never
+      // where its name went before (first review, H1b: a note of the same
+      // name, moved away long ago, took another note's text). A tab with a
+      // text goes on only to a file that holds what that editor last saved.
+      const now = snapshot.capturedAt === undefined ? null : followNote(vaultPath, snapshot.path, { at: snapshot.capturedAt });
+      const gone = () => new TabTransferError("gone", "The transferred file moved or disappeared", snapshot.path);
+      if (now === null || now === snapshot.path || !await adapter.exists(now)) throw gone();
+      if (snapshot.document) {
+        const disk = await adapter.readTextFile(now).catch(() => null);
+        if (disk === null || !holdsSavedText(disk, snapshot.document)) throw gone();
+      }
       await retargetSnapshot(snapshot, now);
     }
     if (!alive()) throw new TabTransferError("main-unavailable", "The target vault closed");
@@ -90,7 +104,7 @@ export function useTabTransferSource(vaultPath: string | null, label: string | n
   const { t } = useTranslation();
   const [status, setStatus] = useState<TransferStatus | "preparing" | null>(null);
   const [failure, setFailure] = useState<TransferFailure | null>(null);
-  const pending = useRef<{ snapshot: TabTransfer; captured?: CapturedTabDocument; cancel: boolean; finished: boolean; sent: boolean } | null>(null);
+  const pending = useRef<{ snapshot: TabTransfer; captured?: CapturedTabDocument; cancel: boolean; finished: boolean; sent: boolean; heard: number } | null>(null);
   const running = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -105,8 +119,8 @@ export function useTabTransferSource(vaultPath: string | null, label: string | n
       if (next === "accepted") {
         // The tab may have followed a rename while the hand-over ran (issue #209).
         const sent = current.snapshot.path;
-        const renamed = currentPathOf(current.snapshot.vaultPath, sent);
-        for (const path of renamed === sent ? [sent] : [sent, renamed]) {
+        const renamed = followNote(current.snapshot.vaultPath, sent, { seq: current.heard });
+        for (const path of renamed === null || renamed === sent ? [sent] : [sent, renamed]) {
           const closed = layout.panes.some((pane, paneIndex) => {
             const index = pane.tabs.findIndex(tab => tab.history[tab.historyIndex] === path);
             if (index < 0) return false;
@@ -149,8 +163,8 @@ export function useTabTransferSource(vaultPath: string | null, label: string | n
     const path = tab?.history[tab.historyIndex];
     if (!tab || !path) return;
     setStatus("preparing");
-    const current = { snapshot: { id: crypto.randomUUID(), source: label, vaultPath, path, tab: structuredClone(tab) } as TabTransfer,
-      captured: undefined as CapturedTabDocument | undefined, cancel: false, finished: false, sent: false };
+    const current = { snapshot: { id: crypto.randomUUID(), source: label, vaultPath, path, tab: structuredClone(tab), capturedAt: Date.now() } as TabTransfer,
+      captured: undefined as CapturedTabDocument | undefined, cancel: false, finished: false, sent: false, heard: heardSeq() };
     pending.current = current;
     try {
       selectTab(pane, index);

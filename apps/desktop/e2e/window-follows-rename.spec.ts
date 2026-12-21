@@ -341,3 +341,40 @@ test('another vault\'s move is nothing to this window', async ({ page }) => {
   await expect(page.getByTestId('aux-titlebar')).toContainText('Doc');
   await expect(page.getByTestId('aux-titlebar')).not.toContainText('Elsewhere');
 });
+
+test('an older move of another note away from the name is never where the text goes (first review, H1)', async ({ page }) => {
+  await openAuxNote(page);
+  // R lives at "Notiz.md" and moves away to "Alt.md"; this window hears it.
+  await page.evaluate(() => {
+    (window as any).mockFs['/test-vault/Notiz.md'] = 'R text, never this window\'s\n';
+    (window as any).__move('Notiz.md', 'Alt.md', true);
+  });
+  await page.waitForTimeout(500);
+  // Then this window's note, with unsaved text, is renamed onto the freed name.
+  await typeAtEnd(page, ' meins');
+  await page.evaluate(() => (window as any).__move('Doc.md', 'Notiz.md', true));
+
+  await expect(page.getByTestId('aux-titlebar')).toContainText('Notiz', { timeout: 10000 });
+  await expect.poll(() => file(page, 'Notiz.md'), { timeout: 10000 }).toContain('meins');
+  // R is untouched, and nothing was written to it.
+  expect(await file(page, 'Alt.md')).toBe('R text, never this window\'s\n');
+  expect((await rpc(page)).filter((r) => r.kind === 'editor-write' && r.args.path === 'Alt.md')).toEqual([]);
+  await expect(page.getByTestId('aux-titlebar')).not.toContainText('Alt');
+});
+
+test('renamed on, but another note\'s text waits at the end of the trail: nothing is written, the text stays here (first review, H1)', async ({ page }) => {
+  await openAuxNote(page);
+  await typeAtEnd(page, ' bleibt');
+  await page.evaluate(() => {
+    (window as any).__move('Doc.md', 'B.md', true);
+    (window as any).__move('B.md', 'C.md', true);
+    (window as any).mockFs['/test-vault/C.md'] = 'another note\n';
+  });
+  await expect(page.getByText(/could not be saved|konnte nicht gespeichert werden|Speichern fehlgeschlagen|Save failed/i).first()).toBeVisible({ timeout: 10000 });
+  await page.waitForTimeout(1500);
+  expect(await file(page, 'C.md')).toBe('another note\n');
+  expect((await rpc(page)).filter((r) => r.kind === 'editor-write' && r.args.path === 'C.md')).toEqual([]);
+  await expect(page.locator('.cm-content').first()).toContainText('bleibt');
+  // Its journal entry is not settled.
+  expect((await rpc(page)).filter((r) => r.kind === 'draft-clear')).toEqual([]);
+});
