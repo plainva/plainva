@@ -757,10 +757,9 @@ export class CalDavPimTarget implements IPimTarget {
         if (!override) {
           override = new ICAL.Component("vevent");
           override.updatePropertyWithValue("uid", String(master.getFirstPropertyValue("uid") ?? ""));
-          // toString()/fromString round-trips the expansion's key; a zoned
-          // master yields a floating value here — servers match overrides on
-          // the local time value (native gate verifies per server).
-          override.updatePropertyWithValue("recurrence-id", icalTimeFromKey(recurrenceId));
+          // The occurrence's original time, spelled as DTSTART is: with the
+          // series' TZID, in UTC, floating or as a DATE (`writeOccurrenceTime`).
+          writeOccurrenceTime(override, "recurrence-id", master, recurrenceId);
           override.updatePropertyWithValue("dtstamp", ICAL.Time.fromJSDate(new Date(), true));
           cal.addSubcomponent(override);
         }
@@ -809,7 +808,7 @@ export class CalDavPimTarget implements IPimTarget {
         (cal) => {
           const master = findComponent(cal, "vevent", null);
           if (!master) throw new Error("caldav object has no vevent");
-          master.addPropertyWithValue("exdate", icalTimeFromKey(recurrenceId));
+          writeOccurrenceTime(master, "exdate", master, recurrenceId);
           const override = findComponent(cal, "vevent", recurrenceId);
           if (override) cal.removeSubcomponent(override);
           bumpRevision(master);
@@ -1075,6 +1074,33 @@ function instanceRecurrenceId(uid: string): string | null {
  * the runtime accepts one. */
 function icalTimeFromKey(key: string): InstanceType<typeof ICAL.Time> {
   return (ICAL.Time.fromString as unknown as (v: string) => InstanceType<typeof ICAL.Time>)(key);
+}
+
+/**
+ * The original time of one occurrence, spelled as its series' DTSTART is
+ * (caldav-exdate-zone, 21.12.): with the series' TZID, in UTC, floating, or as
+ * a DATE. The expansion's key ("2026-08-08T09:00:00") drops the zone of a
+ * zoned series; an EXDATE or RECURRENCE-ID written from it alone is floating,
+ * which RFC 5545 does not let stand beside a zoned DTSTART, and which ical.js -
+ * and with it every later read in Plainva - never matches to the occurrence.
+ */
+function writeOccurrenceTime(
+  comp: InstanceType<typeof ICAL.Component>,
+  name: "exdate" | "recurrence-id",
+  master: InstanceType<typeof ICAL.Component>,
+  key: string,
+): void {
+  const time = icalTimeFromKey(key);
+  const startProp = master.getFirstProperty("dtstart");
+  const start = startProp?.getFirstValue() as InstanceType<typeof ICAL.Time> | undefined;
+  const tzid = startProp?.getParameter("tzid");
+  // The key of a UTC series ends in "Z" and of a DATE series is a date: both
+  // read back as they were. Only the TZID is lost from the key, and is named
+  // again here. Written once per new override, or once per deleted date.
+  const prop = new ICAL.Property(name);
+  prop.setValue(time);
+  if (start && !start.isDate && !time.isDate && time.zone !== ICAL.Timezone.utcTimezone && typeof tzid === "string" && tzid) prop.setParameter("tzid", tzid);
+  comp.addProperty(prop);
 }
 
 /** RECURRENCE-ID of a component as the expansion's toString() key; a broken
