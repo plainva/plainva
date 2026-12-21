@@ -241,9 +241,33 @@ export async function scrubKeptParseExcerpts(db: ScrubDb, tables?: readonly stri
       statements.push({ sql: `UPDATE ${table} SET ${column} = ? WHERE rowid = ? AND ${column} = ?`, params: [text, row.id, row.text] });
     }
     if (statements.length === 0) continue;
-    if (db.runBatch) await db.runBatch(statements);
-    else for (const statement of statements) await db.execute(statement.sql, statement.params);
-    cut += statements.length;
+    // One trip where the adapter batches. None of these tables carries a
+    // trigger, and no column a statement sets has a constraint a cut string
+    // could break, so no single row is known to fail for good; should one,
+    // a batch is all or nothing, and the column would stay uncut on every
+    // open. So a batch that throws falls back to one statement per row, and a
+    // row that still fails is left for the next open, not the others with it.
+    let batched = false;
+    if (db.runBatch) {
+      try {
+        await db.runBatch(statements);
+        batched = true;
+      } catch {
+        batched = false;
+      }
+    }
+    if (batched) {
+      cut += statements.length;
+      continue;
+    }
+    for (const statement of statements) {
+      try {
+        await db.execute(statement.sql, statement.params);
+        cut++;
+      } catch {
+        // left for the next open
+      }
+    }
   }
   return cut;
 }

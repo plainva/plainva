@@ -61,10 +61,65 @@
     return !!(root && root.firstElementChild);
   }
 
+  /* The words a parse failure quotes its input with (V8 and JSC). Kept equal
+     to MARKERS in packages/core/src/parseErrorText.ts by a test
+     (apps/desktop/src/bootGuard.test.ts): this file cannot import it. A boot
+     error that carries one may quote a stored secret's start, and "Copy
+     details" puts it where a report to us takes it (follow-up N2b of
+     geheimnis-im-parse-fehler). */
+  var PARSE_EXCERPT_MARKERS = [
+    " is not valid JSON",
+    "Unexpected token '",
+    " in JSON at position",
+    'Unexpected identifier "',
+    "Unrecognized token '",
+    "Invalid escape character ",
+    '" is not a valid unicode escape',
+  ];
+
+  /* The word the core cuts an excerpt to (REDACTED in parseErrorText.ts;
+     the same test keeps the two equal). */
+  var REDACTED = "[REDACTED]";
+
+  /* The text here comes from the engine as it is, never shortened before
+     (the core cuts texts that may have been cut short, hence its head-only
+     rule). V8's JSON.parse never quotes without its tail " is not valid JSON",
+     so "Unexpected token '" alone is a script's syntax error - most often a
+     bundle part that came back as HTML ("Unexpected token '<'") - and stays
+     readable: it is the failure this file is for. */
+  var HEAD_ONLY = "Unexpected token '";
+
+  function quotesInput(text) {
+    for (var i = 0; i < PARSE_EXCERPT_MARKERS.length; i++) {
+      if (PARSE_EXCERPT_MARKERS[i] === HEAD_ONLY) continue;
+      if (text.indexOf(PARSE_EXCERPT_MARKERS[i]) !== -1) return true;
+    }
+    return false;
+  }
+
+  /* Only the frames of a stack: V8's "    at ..." lines, JSC's "fn@url:1:2".
+     V8 repeats the message in the stack's first line; that line goes too. */
+  function framesOnly(stack) {
+    var lines = String(stack).split("\n");
+    var kept = [];
+    for (var i = 0; i < lines.length; i++) {
+      if (/^\s+at\s\S/.test(lines[i]) || /^[^\s\x22\x27]*@?[^\s\x22\x27]+:\d+:\d+$/.test(lines[i])) kept.push(lines[i]);
+    }
+    return kept.join("\n");
+  }
+
   function describe(value) {
+    if (value && (value.stack || value.message)) {
+      var name = String(value.name);
+      if (quotesInput(name + "\n" + String(value.message) + "\n" + String(value.stack))) {
+        if (quotesInput(name)) name = REDACTED;
+        var frames = value.stack ? framesOnly(value.stack) : "";
+        return frames && !quotesInput(frames) ? name + "\n" + frames : name;
+      }
+    }
     if (value && value.stack) return String(value.name) + ": " + String(value.message) + "\n" + String(value.stack);
     if (value && value.message) return String(value.name) + ": " + String(value.message);
-    return String(value);
+    return quotesInput(String(value)) ? REDACTED : String(value);
   }
 
   /* One readable surface, independent of React, the theme and the app CSS —

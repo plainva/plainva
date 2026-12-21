@@ -192,6 +192,28 @@ describe("the cleanup on open (N3, N6, N8)", () => {
     expect(carriesSecret(JSON.stringify(raw.prepare("SELECT * FROM workspace_quarantine").all()))).toBe(false);
   });
 
+  it("a batch that fails at one row: every other row is cut, that one waits for the next open", async () => {
+    const { raw, db } = await openIndex();
+    await seed(raw);
+    const execute = db.execute.bind(db);
+    // q2's reason cannot be written, in a batch or alone.
+    const refuses = (sql: string, params: unknown[]) => /^UPDATE workspace_quarantine SET reason/.test(sql) && String(params[2]).startsWith("second:");
+    db.runBatch = async (statements) => {
+      db.batches++;
+      if (statements.some((s) => refuses(s.sql, s.params ?? []))) throw new Error("row refused");
+      for (const s of statements) await execute(s.sql, s.params);
+    };
+    db.execute = async (sql, params = []) => {
+      if (refuses(sql, params)) throw new Error("row refused");
+      return execute(sql, params);
+    };
+    expect(await scrubKeptParseExcerpts(db)).toBe(4);
+    const reasons = raw.prepare("SELECT quarantine_id AS id, reason FROM workspace_quarantine ORDER BY quarantine_id").all() as Array<{ id: string; reason: string }>;
+    expect(carriesSecret(reasons.find((r) => r.id === "q1")!.reason)).toBe(false);
+    expect(carriesSecret(reasons.find((r) => r.id === "q2")!.reason)).toBe(true);
+    expect(carriesSecret(JSON.stringify(raw.prepare("SELECT state_json, details_json FROM workspace_meta, workspace_quarantine").all()))).toBe(false);
+  });
+
   it("a row its writer changed meanwhile is left to the writer (M16)", async () => {
     for (const batching of [true, false]) {
       const { raw, db } = await openIndex(batching);

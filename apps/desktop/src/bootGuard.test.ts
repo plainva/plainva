@@ -154,6 +154,75 @@ describe.each(SHELLS)("boot guard ($name)", ({ guard, html: htmlPath }) => {
     }
   });
 
+  // Follow-up N2b of `geheimnis-im-parse-fehler`: a boot error may be a
+  // parse failure that quotes a stored secret's start, and "Copy details"
+  // hands it to a report. The guard cannot import the core's cut, so it
+  // keeps the core's markers itself and shows only the name and the frames.
+  it("keeps the core's parse-excerpt markers, all of them", () => {
+    const core = readFileSync(resolve(repoRoot, "packages/core/src/parseErrorText.ts"), "utf8");
+    const names = /const MARKERS = \[([^\]]*)\]/.exec(core)![1].split(",").map((n) => n.trim()).filter(Boolean);
+    const value = (name: string) => new Function(`return ${new RegExp(`const ${name} = (.*);`).exec(core)![1]}`)() as string;
+    const coreMarkers = names.map(value);
+    const own = new Function(`return ${/var PARSE_EXCERPT_MARKERS = (\[[\s\S]*?\]);/.exec(source)![1]}`)() as string[];
+    expect(coreMarkers.length).toBe(7);
+    expect([...own].sort()).toEqual([...coreMarkers].sort());
+    // The word it shows instead is the core's own, not a copy of it.
+    expect(new Function(`return ${/var REDACTED = (.*);/.exec(source)![1]}`)()).toBe(value("REDACTED"));
+    expect(new Function(`return ${/var HEAD_ONLY = (.*);/.exec(source)![1]}`)()).toBe(value("V8_TOKEN"));
+  });
+
+  it("shows a parse failure's name and frames, never what it quoted", () => {
+    const SECRET = "Geheim-Pass-4711";
+    const v8 = Object.assign(new SyntaxError(`Unexpected token 'G', "${SECRET}" is not valid JSON`), {
+      stack: `SyntaxError: Unexpected token 'G', "${SECRET}" is not valid JSON\n    at JSON.parse (<anonymous>)\n    at readSecret (https://app.local/assets/index-1.js:10:20)`,
+    });
+    const jsc = Object.assign(new SyntaxError(`JSON Parse error: Unexpected identifier "${SECRET}"`), {
+      stack: "parse@[native code]\nreadSecret@https://app.local/assets/index-1.js:10:20\nglobal code@https://app.local/assets/index-1.js:1:1",
+    });
+    const cases: Array<[string, unknown, string[]]> = [
+      ["error", { error: v8 }, ["SyntaxError", "    at JSON.parse (<anonymous>)", "readSecret (https://app.local/assets/index-1.js:10:20)"]],
+      ["promise", { reason: jsc }, ["SyntaxError", "readSecret@https://app.local/assets/index-1.js:10:20"]],
+      ["error", { message: `Uncaught SyntaxError: Unrecognized token '${SECRET}'` }, ["[REDACTED]"]],
+      // A head with its tail is an excerpt, as a bare string too.
+      ["error", { message: `Uncaught SyntaxError: Unexpected token 'G', "${SECRET}" is not valid JSON` }, ["[REDACTED]"]],
+      ["promise", { reason: { name: "Error", message: `x" is not a valid unicode escape ${SECRET}` } }, ["Error"]],
+    ];
+    for (const [type, event, shown] of cases) {
+      vi.useFakeTimers();
+      try {
+        const guard = runGuard();
+        guard.fire(type === "error" ? "error" : "unhandledrejection", event);
+        const text = guard.overlay()?.textContent ?? "";
+        expect(text).toContain("Plainva didn't start");
+        expect(text, type).not.toContain(SECRET);
+        expect(text).not.toContain("Geheim");
+        for (const part of shown) expect(text).toContain(part);
+      } finally {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it("keeps the everyday start failure readable: a bundle part that came back as HTML", () => {
+    const html = Object.assign(new SyntaxError("Unexpected token '<'"), {
+      stack: "SyntaxError: Unexpected token '<'\n    at https://app.local/assets/index-1.js:1:1",
+    });
+    for (const event of [{ error: html }, { message: "Uncaught SyntaxError: Unexpected token '<'" }]) {
+      vi.useFakeTimers();
+      try {
+        const guard = runGuard();
+        guard.fire("error", event);
+        const text = guard.overlay()?.textContent ?? "";
+        expect(text).toContain("SyntaxError: Unexpected token '<'");
+        expect(text).not.toContain("[REDACTED]");
+      } finally {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
+    }
+  });
+
   it("is loaded as a classic, blocking script — not a module", () => {
     // A module would be deferred AND parsed as part of the module graph: dead
     // in exactly the case it exists for.
