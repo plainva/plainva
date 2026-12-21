@@ -94,11 +94,33 @@ export function isCarrying(path: string): boolean {
  * by the changes heard after it, and a removal of it, another file arriving
  * on its name, or a record that no longer reaches back ends the trail: then
  * nothing is proven, and the caller does what it did before (refuses).
+ *
+ * Named limits (first review, H1 notes):
+ * - A tab handed over between windows is followed from `capturedAt`, the
+ *   source's clock on the same machine. If the system clock jumps back
+ *   between taking the tab and a move (a time sync, waking from sleep), moves
+ *   after it fall out of the trail: the target finds the old or an
+ *   in-between name and refuses. It follows wrongly only when the jump comes
+ *   together with another note at that name whose text is word for word what
+ *   the tab's editor last saved (the identity check holds otherwise).
+ * - A move that rewrites the moved note's own text (a link to itself, an
+ *   `index.md` renamed by its title) leaves a file that is no longer what the
+ *   editor last saved. Renamed again before the carry wrote (A to B to C), the
+ *   derived place C is refused: the text stays in the editor and the draft
+ *   journal, no copy is made, and the next save finds the old place gone and
+ *   looks for where the note went, as for a move outside Plainva; a place it
+ *   offers carries the text with one click.
  */
 export interface HeardChange { seq: number; at: number; vaultPath: string; change: PathChange }
 const heard: HeardChange[] = [];
 const HEARD_MAX = 512;
 let lastSeq = 0;
+/**
+ * When this window began to hear (first review, H1 notes): a window that
+ * loaded again knows nothing from before, and a point before this moment on
+ * another window's clock is not proven by what it heard.
+ */
+const recordStart = Date.now();
 export function hear(vaultPath: string, change: PathChange, at = Date.now()): number {
   heard.push({ seq: ++lastSeq, at, vaultPath, change });
   if (heard.length > HEARD_MAX) heard.splice(0, heard.length - HEARD_MAX);
@@ -113,8 +135,10 @@ export function heardSeq(): number {
 export type HeardSince = { seq: number } | { at: number };
 
 /** `followNote` on a given record (exported for the oracle test). */
-export function followNoteIn(log: readonly HeardChange[], vaultPath: string, path: string, since: HeardSince): string | null {
+export function followNoteIn(log: readonly HeardChange[], vaultPath: string, path: string, since: HeardSince, start = Number.NEGATIVE_INFINITY): string | null {
   const after = (entry: HeardChange) => ("seq" in since ? entry.seq > since.seq : entry.at >= since.at);
+  // A point before this window heard anything: what came before is unknown.
+  if ("at" in since && since.at < start) return null;
   // The record must reach back to the point: an older part trimmed away
   // could have held the note's removal.
   const first = log[0];
@@ -141,7 +165,7 @@ export function followNoteIn(log: readonly HeardChange[], vaultPath: string, pat
 
 /** Where the note at `path` lives by the changes this window heard since `since`, or `null` when that is not proven. */
 export function followNote(vaultPath: string, path: string, since: HeardSince): string | null {
-  return followNoteIn(heard, vaultPath, path, since);
+  return followNoteIn(heard, vaultPath, path, since, recordStart);
 }
 
 /**

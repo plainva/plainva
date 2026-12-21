@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { SyncQueue, StructureNeedsIndexError, buildVaultChain, type VaultPathChange } from "../src/index.js";
+import { SyncQueue, StructureNeedsIndexError, buildVaultChain, isPathMutationRunning, type VaultPathChange } from "../src/index.js";
 import { MemoryVaultAdapter } from "./helpers/memoryVault.js";
 import { realSqlite } from "./helpers/realSqlite.js";
 
@@ -100,11 +100,25 @@ describe("the port only watches", () => {
     expect((await files(watched))["Archiv/Projekt/Plan.md"]).toBe("plan, later\n");
   });
 
-  // Told after the lock, never awaited: the chain does not wait on a listener,
-  // and every listener returns at once, so a listener's own write runs as any
-  // other caller's (first review, F7: from outside, telling it inside or after
-  // the lock cannot be told apart for such a listener; what is proven is that
-  // the write lands at the new place and nothing waits on itself).
+  // Told after the lock (first review, F7): asked while the listener runs,
+  // the lock holds neither the old nor the new place nor a removed one. A
+  // listener's own write then queues as any other caller's.
+  it("tells a move and a removal after their lock is left", async () => {
+    const storage = new MemoryVaultAdapter(1_000);
+    await storage.writeTextFile("Dir/A.md", "a\n");
+    await storage.writeTextFile("C.md", "c\n");
+    const held: boolean[] = [];
+    const { chain, changes } = await chainWith(storage, true, (change) => {
+      const paths = change.kind === "moved" ? [change.from, change.to] : [change.path];
+      held.push(paths.some((path) => isPathMutationRunning(path)));
+    });
+    await chain.files.renameItem("Dir/A.md", "Dir/B.md");
+    await chain.files.renameItem("Dir", "Archiv");
+    await chain.files.deleteItem("C.md", false, { confirmed: true });
+    expect(changes).toHaveLength(3);
+    expect(held).toEqual([false, false, false]);
+  });
+
   it("lets a listener that writes to the new place at once do so, and waits on no listener", async () => {
     const storage = new MemoryVaultAdapter(1_000);
     await storage.writeTextFile("A.md", "a\n");

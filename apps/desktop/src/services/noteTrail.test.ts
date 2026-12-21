@@ -30,7 +30,7 @@ class World {
   log: HeardChange[] = [];
   private seq = 0;
   private nextId = 1;
-  constructor(private random: () => number) {}
+  constructor(readonly random: () => number) {}
   pick<T>(list: readonly T[]): T { return list[Math.floor(this.random() * list.length)]; }
   at(path: string): Note | undefined { return this.notes.find((n) => n.path === path); }
   taken(path: string): boolean {
@@ -159,6 +159,77 @@ describe("a carried text lands only in its own note", () => {
     // derived place, and it saw enough of them.
     expect(checked).toBeGreaterThan(20);
     expect(atReported).toBeLessThan(checked * 100);
+  });
+
+  it("a record trimmed past the move, by the trail alone: never another note, and nothing proven once the move is gone (first review, H1 notes)", () => {
+    expect.hasAssertions();
+    const KEPT = 512; // HEARD_MAX in fileMoved.ts
+    let trimmed = 0, followed = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const world = new World(rng(seed * 104729));
+      for (let i = 0; i < 6; i++) world.create();
+      const moves: Array<{ seq: number; note: Note; to: string }> = [];
+      for (let i = 0; i < 900; i++) {
+        const moved = world.step();
+        if (moved) moves.push(moved);
+      }
+      const record = world.log.slice(-KEPT);
+      expect(record.length).toBe(KEPT);
+      for (const { seq, note, to } of moves) {
+        const place = followNoteIn(record, "/v", to, { seq });
+        if (record[0].seq > seq + 1) { trimmed++; expect(place, `seed ${seed}`).toBeNull(); continue; }
+        // No identity check here: the trail alone must not point into another note.
+        if (place !== null && place !== to && world.at(place)) { followed++; expect(world.at(place)?.id, `seed ${seed}`).toBe(note.id); }
+      }
+    }
+    expect(trimmed).toBeGreaterThan(100);
+    expect(followed).toBeGreaterThan(20);
+  });
+
+  it("a gap where the record was trimmed breaks the trail, even when what is left reads unbroken", () => {
+    expect.hasAssertions();
+    // Heard: A to B (1), B removed (2), another note X to B (3) — then 512
+    // more, so 1 to 3 are trimmed away. What is left moves B on to C.
+    const log: HeardChange[] = [];
+    let seq = 3;
+    for (let i = 0; i < 511; i++) log.push({ seq: ++seq, at: seq, vaultPath: "/v", change: { kind: "moved", from: `Other/${i}.md`, to: `Other/${i + 1}.md` } });
+    log.push({ seq: ++seq, at: seq, vaultPath: "/v", change: { kind: "moved", from: "B.md", to: "C.md" } });
+    expect(log).toHaveLength(512);
+    // C is X, not the note that went from A to B: nothing is proven.
+    expect(followNoteIn(log, "/v", "B.md", { seq: 1 })).toBeNull();
+    // With the whole record, the removal ends the trail as well.
+    const whole: HeardChange[] = [
+      { seq: 1, at: 1, vaultPath: "/v", change: { kind: "moved", from: "A.md", to: "B.md" } },
+      { seq: 2, at: 2, vaultPath: "/v", change: { kind: "removed", path: "B.md" } },
+      { seq: 3, at: 3, vaultPath: "/v", change: { kind: "moved", from: "X.md", to: "B.md" } },
+      ...log,
+    ];
+    expect(followNoteIn(whole, "/v", "B.md", { seq: 1 })).toBeNull();
+  });
+
+  it("a window that loaded again knows nothing from before: a point before its record proves nothing (first review, H1 notes)", () => {
+    expect.hasAssertions();
+    let before = 0, followed = 0;
+    for (let seed = 1; seed <= 2000; seed++) {
+      const world = new World(rng(seed * 6007));
+      for (let i = 0; i < 6; i++) world.create();
+      for (let i = 0; i < 10; i++) world.step();
+      if (!world.notes.length) continue;
+      // Another window takes the tab of `note` now; changes go on.
+      const note = world.pick(world.notes);
+      const path = note.path;
+      const capturedAt = world.log.length ? world.log[world.log.length - 1].at + 1 : 1;
+      for (let i = 0; i < 12; i++) world.step();
+      // This window loaded again at some point: it heard only what came after.
+      const last = world.log.length ? world.log[world.log.length - 1].at : 0;
+      const loadedAt = Math.floor(world.random() * (last + 2));
+      const record = world.log.filter((e) => e.at >= loadedAt);
+      const place = followNoteIn(record, "/v", path, { at: capturedAt }, loadedAt);
+      if (capturedAt < loadedAt) { before++; expect(place, `seed ${seed}`).toBeNull(); continue; }
+      if (place !== null && place !== path && world.at(place)) { followed++; expect(world.at(place)?.id, `seed ${seed}`).toBe(note.id); }
+    }
+    expect(before).toBeGreaterThan(100);
+    expect(followed).toBeGreaterThan(20);
   });
 
   it("the reviewer's order: an older move of another note away from the name is not followed", () => {

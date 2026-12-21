@@ -81,6 +81,8 @@ describe("the main window takes a tab whose note was renamed on the way", () => 
   });
 
   it("finds the note under its new name, takes the tab there, and the journalled text moves with it", async () => {
+    // The source took the tab, then the note was renamed on the way.
+    const takenAt = Date.now();
     tellPathChange("/vault", { kind: "moved", from: "Notes/Offer.md", to: "Notes/Offer 2027.md" });
     const adopted: Array<{ text: string; id: string }> = [];
     const off = registerTabDocument("/vault", "Notes/Offer 2027.md", {
@@ -88,7 +90,7 @@ describe("the main window takes a tab whose note was renamed on the way", () => 
       adopt: async (document, id) => void adopted.push({ text: document.text, id }),
     });
     const tabs: string[][] = [];
-    const sent = snapshot("Notes/Offer.md");
+    const sent = snapshot("Notes/Offer.md", takenAt);
     try {
       await mainTabTarget("/vault", disk(["Notes/Offer 2027.md", "Notes/Before.md"]), (tab) => void tabs.push(tab.history), () => true)(sent);
     } finally { off(); }
@@ -99,11 +101,12 @@ describe("the main window takes a tab whose note was renamed on the way", () => 
   });
 
   it("follows a folder's move as well", async () => {
+    const takenAt = Date.now();
     tellPathChange("/vault", { kind: "moved", from: "Drafts", to: "Archive/Drafts" });
     const off = registerTabDocument("/vault", "Archive/Drafts/Plan.md", { capture: async () => { throw new Error("not asked"); }, adopt: async () => {} });
     const tabs: string[] = [];
     try {
-      await mainTabTarget("/vault", disk(["Archive/Drafts/Plan.md"]), (tab) => void tabs.push(tab.history[tab.historyIndex]), () => true)(snapshot("Drafts/Plan.md"));
+      await mainTabTarget("/vault", disk(["Archive/Drafts/Plan.md"]), (tab) => void tabs.push(tab.history[tab.historyIndex]), () => true)(snapshot("Drafts/Plan.md", takenAt));
     } finally { off(); }
     expect(tabs).toEqual(["Archive/Drafts/Plan.md"]);
   });
@@ -168,6 +171,14 @@ describe("a hand-over never lands in another note of the same name (first review
       .rejects.toMatchObject({ reason: "gone" });
     expect(adoptTab).not.toHaveBeenCalled();
     expect(relocated).toEqual([]);
+  });
+
+  it("refuses a tab taken before this window began to hear: a window that loaded again knows nothing from before (first review, H1 notes)", async () => {
+    expect.hasAssertions();
+    tellPathChange("/vault", { kind: "moved", from: "Vorher.md", to: "Nachher.md" });
+    // Taken at a moment before this window's record starts.
+    const sent = snapshot("Vorher.md", 0);
+    await expect(mainTabTarget("/vault", disk(["Nachher.md"]), vi.fn(), () => true)(sent)).rejects.toMatchObject({ reason: "gone" });
   });
 
   it("refuses a tab taken by a window that did not say when (an older source)", async () => {
