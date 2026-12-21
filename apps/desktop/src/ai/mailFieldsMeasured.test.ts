@@ -42,7 +42,7 @@ vi.mock("../../../../packages/ui/src/mail/mailAccounts", async (original) => ({
   markMailAccountFetched: async () => undefined,
 }));
 
-const { fetchMessage, listEnvelopes, listFlaggedEnvelopes, searchEnvelopes, setMailPlatform, cachedEnvelopes, cachedMessage, EngineBudgetError } = await import("@plainva/ui/mail");
+const { fetchMessage, listEnvelopes, listFlaggedEnvelopes, searchEnvelopes, setMailPlatform, cachedEnvelopes, cachedMessage, EngineBudgetError, MAIL_BODY_FORMAT } = await import("@plainva/ui/mail");
 const { mailHandle, mailToolOutcome } = await import("@plainva/ui/ai");
 const { CHECK_FAILED_BODY, TOO_LONG_TO_CHECK_BODY } = await import("../../../../packages/ui/src/ai/quarantineText");
 const { LIST_CHECK_FAILED, LIST_TOO_LONG_TO_CHECK, UNKNOWN_SENDER } = await import("../../../../packages/ui/src/ai/mailTools");
@@ -104,7 +104,7 @@ describe("the app shows and writes a mail's text as the mail has it (review B7-1
       query: async (sql: string) =>
         sql.includes("mail_envelopes")
           ? [{ id: "7", subject: rawEnvelope.subject, sender: rawEnvelope.from, date_ts: 1, seen: 0, flagged: 0, preview: rawEnvelope.preview, thread_id: null, message_id: null, in_reply_to: null, refs: null }]
-          : [{ payload: JSON.stringify({ format: 2, message: { ...rawMessage, id: "7" } }) }],
+          : [{ payload: JSON.stringify({ format: MAIL_BODY_FORMAT, message: { ...rawMessage, id: "7" } }) }],
     } as never;
     expect((await cachedEnvelopes(db, "m1", "INBOX", 10))[0]!.subject).toBe(rawEnvelope.subject);
     const body = await cachedMessage(db, "m1", "INBOX", "7");

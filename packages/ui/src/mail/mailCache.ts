@@ -34,6 +34,7 @@ const SCHEMA = [
      in_reply_to TEXT NOT NULL DEFAULT '',
      refs TEXT NOT NULL DEFAULT '',
      cached_at INTEGER NOT NULL,
+     form INTEGER NOT NULL DEFAULT 0,
      PRIMARY KEY (account, mailbox, id)
    )`,
   `CREATE INDEX IF NOT EXISTS idx_mail_env_box ON mail_envelopes (account, mailbox, date_ts DESC)`,
@@ -64,6 +65,9 @@ const ADDED_COLUMNS = [
   `ALTER TABLE mail_envelopes ADD COLUMN message_id TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE mail_envelopes ADD COLUMN in_reply_to TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE mail_envelopes ADD COLUMN refs TEXT NOT NULL DEFAULT ''`,
+  // The form of a list row (`MAIL_ENVELOPE_FORMAT`), added with mail-kopf-feldname (2026-12-21). A row from before
+  // it holds 0 and is no longer shown.
+  `ALTER TABLE mail_envelopes ADD COLUMN form INTEGER NOT NULL DEFAULT 0`,
 ];
 
 /** Bodies are the big rows; keep the most recent ones only. */
@@ -77,7 +81,10 @@ const MAX_BODIES = 200;
  * its old text, and an answer, a forward or a note written before the next
  * fetch (or without a network) quoted it. A body of another form is a miss, and
  * the next fetch stores it again. Raise this whenever a reader in either shell
- * reads a message differently. Form 1 was the bare message, without a mark.
+ * reads a message differently. Form 1 was the bare message, without a mark. Form 3
+ * (2026-12-21): one rule for field names and the end of a header in both shells
+ * (mail-kopf-feldname): a body stored before it could keep a sender, a subject or
+ * a reply address read from a line the rule no longer takes for a field.
  *
  * Not raised for a field that is only ADDED and whose absence has a safe
  * reading (the mailboxes `fromList`/`toList`/`replyToList`, 2026-12-19): raising makes every
@@ -87,7 +94,17 @@ const MAX_BODIES = 200;
  * field at its next reading online; until then the absence is read the safe
  * way (`storedMailboxes`, `senderMailboxes` in mailOut.ts).
  */
-export const MAIL_BODY_FORMAT = 2;
+export const MAIL_BODY_FORMAT = 3;
+
+/**
+ * The form of a stored list row, as `MAIL_BODY_FORMAT` is of a body: a row keeps the sender and the subject its
+ * reader read, and an offline list showed them after the reader changed. A row of another form is not shown, and the
+ * next fetch of the mailbox stores it again. Raise it whenever a reader in either shell reads the sender, the
+ * subject or the thread of a listed message differently. Form 1: one rule for field names and the end of a header
+ * (mail-kopf-feldname, 2026-12-21), which shows no sender where `From` is uncertain; body form 3 with it. Before,
+ * a row read from `\uFEFFFrom: …` kept the sender no reading checked.
+ */
+export const MAIL_ENVELOPE_FORMAT = 1;
 
 interface StoredBody {
   format: number;
@@ -112,6 +129,8 @@ export interface MailCacheSnapshot {
     in_reply_to: string;
     refs: string;
     cached_at: number;
+    /** The row's form (`MAIL_ENVELOPE_FORMAT`); absent in a snapshot taken before it existed. */
+    form?: number;
   }>;
   bodies: Array<{
     account: string;
@@ -185,14 +204,14 @@ export async function cacheEnvelopes(
   for (const m of rows) {
     await db.execute(
       `INSERT INTO mail_envelopes (account, mailbox, id, subject, sender, date_ts, seen, flagged, preview,
-                                   thread_id, message_id, in_reply_to, refs, cached_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                   thread_id, message_id, in_reply_to, refs, cached_at, form)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${MAIL_ENVELOPE_FORMAT})
        ON CONFLICT(account, mailbox, id) DO UPDATE SET
          subject = excluded.subject, sender = excluded.sender, date_ts = excluded.date_ts,
          seen = excluded.seen, flagged = excluded.flagged, preview = excluded.preview,
          thread_id = excluded.thread_id, message_id = excluded.message_id,
          in_reply_to = excluded.in_reply_to, refs = excluded.refs,
-         cached_at = excluded.cached_at`,
+         cached_at = excluded.cached_at, form = excluded.form`,
       [
         account,
         mailbox,
@@ -281,7 +300,7 @@ export async function cachedEnvelopes(
   }>(
     `SELECT id, subject, sender, date_ts, seen, flagged, preview, thread_id, message_id, in_reply_to, refs
      FROM mail_envelopes
-     WHERE account = ? AND mailbox = ? ORDER BY date_ts DESC LIMIT ?`,
+     WHERE account = ? AND mailbox = ? AND form = ${MAIL_ENVELOPE_FORMAT} ORDER BY date_ts DESC LIMIT ?`,
     [account, mailbox, limit]
   );
   return rows.map((r) => ({
@@ -376,7 +395,7 @@ export async function snapshotCachedMail(
   if (!db || !(await ensure(db))) return { version: 1, account, envelopes: [], bodies: [] };
   const envelopes = await db.query<MailCacheSnapshot["envelopes"][number]>(
     `SELECT account, mailbox, id, subject, sender, date_ts, seen, flagged, preview,
-            thread_id, message_id, in_reply_to, refs, cached_at
+            thread_id, message_id, in_reply_to, refs, cached_at, form
        FROM mail_envelopes WHERE account = ?`,
     [account],
   );
@@ -401,12 +420,12 @@ export async function restoreCachedMail(
       await tx.execute(
         `INSERT OR REPLACE INTO mail_envelopes
            (account, mailbox, id, subject, sender, date_ts, seen, flagged, preview,
-            thread_id, message_id, in_reply_to, refs, cached_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            thread_id, message_id, in_reply_to, refs, cached_at, form)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           row.account, row.mailbox, row.id, row.subject, row.sender, row.date_ts,
           row.seen, row.flagged, row.preview, row.thread_id, row.message_id,
-          row.in_reply_to, row.refs, row.cached_at,
+          row.in_reply_to, row.refs, row.cached_at, row.form ?? 0,
         ],
       );
     }

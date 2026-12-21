@@ -115,7 +115,7 @@ fn envelope_fetch_items() -> String {
 /// written: CONTENT-TYPE and CONTENT-TRANSFER-ENCODING, with their folded
 /// continuation lines, as the server sent them. Pure over the bytes.
 fn body_form_lines(header_bytes: &[u8]) -> Vec<u8> {
-    named_header_lines(header_bytes, &[b"content-type:", b"content-transfer-encoding:"])
+    crate::header_lines::named_header_lines(header_bytes, &["content-type", "content-transfer-encoding"])
 }
 
 /// The header lines of the fields an envelope or a message shows of its head
@@ -130,41 +130,14 @@ fn body_form_lines(header_bytes: &[u8]) -> Vec<u8> {
 /// no base64, a hyphen too —, and the subject or a name then showed its
 /// encoded form on the desktop while the phone read it (Fehlerliste 0.9.0 C7).
 /// One reader for both shells, so they cannot differ again.
+///
+/// Which lines they are is the rule of both shells (`named_header_lines` in
+/// `header_lines.rs`, mail-kopf-feldname): a line the rule takes for no field
+/// but some reading does is handed on behind a carriage return, so the web
+/// view counts it and finds the field uncertain, and the lines after an end
+/// that is not a clean empty line likewise; nothing after a clean end.
 fn shown_head_lines(header_bytes: &[u8]) -> Vec<u8> {
-    named_header_lines(header_bytes, &[b"subject:", b"from:", b"to:", b"reply-to:"])
-}
-
-/// Whether a header line starts the field `name` (lower case, with its
-/// colon): the name, then blanks or none, then the colon. A blank before the
-/// colon (`From : x`, RFC 5322 obs-optional) is read as mail-parser and the
-/// phone's `parseHeaders` read it, so a field written twice that way still
-/// counts twice on both shells (`fieldMailboxes`).
-fn named(lower_line: &[u8], name: &[u8]) -> bool {
-    let bare = &name[..name.len() - 1];
-    lower_line.starts_with(bare) && lower_line[bare.len()..].iter().find(|b| **b != b' ' && **b != b'\t') == Some(&b':')
-}
-
-/// The lines of the named fields (lower case, with their colon) out of a
-/// header block — or out of a whole message, whose header ends at the first
-/// empty line, as the phone's reader ends it (`splitHeaders`): a line of
-/// blanks only is a fold there, not the end.
-fn named_header_lines(header_bytes: &[u8], names: &[&[u8]]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut keep = false;
-    for line in header_bytes.split_inclusive(|b| *b == b'\n') {
-        if line == b"\r\n" || line == b"\n" {
-            break;
-        }
-        let folded = matches!(line.first(), Some(b' ') | Some(b'\t'));
-        if !folded {
-            let lower = line.to_ascii_lowercase();
-            keep = names.iter().any(|name| named(&lower, name));
-        }
-        if keep {
-            out.extend_from_slice(line);
-        }
-    }
-    out
+    crate::header_lines::named_header_lines(header_bytes, &["subject", "from", "to", "reply-to"])
 }
 
 #[derive(Serialize, Clone)]
@@ -715,13 +688,36 @@ struct EnvelopeHeaders {
     references: Option<String>,
 }
 
+/// The fields a message shows of its head, read by mail-parser out of the lines the rule of both shells reads
+/// (`chosen_head`), never out of a line the rule does not know: mail-parser read alone takes `\rFrom:` for a field
+/// and the last of two, and showed a sender the phone does not (mail-kopf-feldname). Where `From` or `To` is
+/// uncertain (`header_lines.rs`), it shows none; the web view says so from the head lines as well.
+struct ShownHead {
+    subject: String,
+    from: String,
+    to: String,
+}
+
+fn shown_head(header_bytes: &[u8]) -> ShownHead {
+    let reading = crate::header_lines::read_header_block(header_bytes);
+    let chosen = crate::header_lines::chosen_head(&reading, &["subject", "from", "to"]);
+    let Some(head) = mail_parser::MessageParser::default().parse(&chosen) else {
+        return ShownHead { subject: String::new(), from: String::new(), to: String::new() };
+    };
+    let shown = |name: &str, field: mail_parser::HeaderName<'_>| {
+        if reading.uncertain.contains(name) { String::new() } else { shown_addresses(&head, field) }
+    };
+    ShownHead { subject: header_text(&head, mail_parser::HeaderName::Subject), from: shown("from", mail_parser::HeaderName::From), to: shown("to", mail_parser::HeaderName::To) }
+}
+
 fn envelope_headers(header_bytes: &[u8]) -> EnvelopeHeaders {
     let Some(m) = mail_parser::MessageParser::default().parse(header_bytes) else {
         return EnvelopeHeaders::default();
     };
+    let head = shown_head(header_bytes);
     EnvelopeHeaders {
-        subject: header_text(&m, mail_parser::HeaderName::Subject),
-        from: shown_addresses(&m, mail_parser::HeaderName::From),
+        subject: head.subject,
+        from: head.from,
         message_id: first_message_id(&m, mail_parser::HeaderName::MessageId),
         in_reply_to: first_message_id(&m, mail_parser::HeaderName::InReplyTo),
         references: message_id_list(&m, mail_parser::HeaderName::References),
@@ -1153,11 +1149,12 @@ fn message_from_raw(raw: &[u8], uid: u32, uid_validity: Option<u32>) -> Result<M
             size: attachment_bytes(&part).len(),
         })
         .collect();
+    let head = shown_head(raw);
     Ok(MailMessage {
         uid,
-        subject: header_text(&parsed, mail_parser::HeaderName::Subject),
-        from: shown_addresses(&parsed, mail_parser::HeaderName::From),
-        to: shown_addresses(&parsed, mail_parser::HeaderName::To),
+        subject: head.subject,
+        from: head.from,
+        to: head.to,
         date_ts: parsed.date().map(|d| d.to_timestamp() * 1000).unwrap_or(0),
         text: plain_text_body(&parsed),
         html: html_body(&parsed),
@@ -3011,7 +3008,8 @@ Der Text der weitergeleiteten.\r\n\
     /// mail-parser 1.0.5: a mailbox whose address holds a control character (a bare CR, a NUL) has neither an
     /// address nor a display name, and stays in the list. Plainva reads such a sender without a panic and shows
     /// the header as written, as the phone does (`shown_addresses`): the envelope of the list and the message of
-    /// the reader carry the same text, and a list with another mailbox is shown whole, never half.
+    /// the reader carry the same text, and a list with another mailbox is shown whole, never half. A bare CR makes
+    /// the field uncertain since mail-kopf-feldname: no sender is shown.
     #[test]
     fn a_sender_with_a_control_character_is_shown_as_written_and_nothing_throws() {
         let forms: [(&str, &[u8]); 3] = [
@@ -3028,9 +3026,12 @@ Der Text der weitergeleiteten.\r\n\
             assert_eq!(mailboxes[0].name(), None, "{label}");
             let written = written_text(&parsed, "From").expect(label);
             assert!(written.contains("@b.example"), "{label}: {written:?}");
-            assert_eq!(envelope_headers(raw).from, written, "{label}: the list row");
+            // A carriage return inside the line is a line end to some readers (mail-parser reads the address after
+            // it as the field's), so that sender is uncertain and none is shown (mail-kopf-feldname).
+            let shown = if raw.windows(2).any(|w| w[0] == b'\r' && w[1] != b'\n') { String::new() } else { written };
+            assert_eq!(envelope_headers(raw).from, shown, "{label}: the list row");
             let message = message_from_raw(raw, 7, None).expect(label);
-            assert_eq!(message.from, written, "{label}: the reader");
+            assert_eq!(message.from, shown, "{label}: the reader");
             assert_eq!(message.subject, "s", "{label}: the rest of the header still reads");
         }
         // Next to a valid mailbox, the whole header as written, wherever the invalid one stands: no mailbox of it

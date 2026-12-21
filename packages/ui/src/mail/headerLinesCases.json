@@ -1,0 +1,582 @@
+{
+  "$comment": "Header blocks and how both shells read them (readHeaderBlock in net/headerLines.ts, read_header_block in header_lines.rs): the fields by the strict rule (value unfolded, trimmed; of a repeated field the first), the uncertain fields, the length of the head in UTF-16 units, and the lines the desktop's Rust filter hands on for SUBJECT, FROM, TO and REPLY-TO (named_header_lines). Read by headerLines.test.ts in both shells and by header_lines.rs; mail-kopf-feldname.",
+  "cases": [
+    {
+      "id": "plain",
+      "raw": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nSubject: Hello\r\n\r\nBody\r\n",
+      "fields": {
+        "from": "Ada <ada@example.org>",
+        "subject": "Hello",
+        "to": "me@example.org"
+      },
+      "uncertain": [],
+      "head": 65,
+      "lines": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nSubject: Hello\r\n"
+    },
+    {
+      "id": "bom-before-from-first",
+      "raw": "Subject: Hi\r\n﻿From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\n\r﻿From: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "bom-before-from-last",
+      "raw": "Subject: Hi\r\nFrom: a@x.org\r\n﻿From: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\nFrom: a@x.org\r\n\r﻿From: evil@bad.example\r\n"
+    },
+    {
+      "id": "bom-before-the-only-from",
+      "raw": "Subject: Hi\r\n﻿From: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 38,
+      "lines": "Subject: Hi\r\n\r﻿From: evil@bad.example\r\n"
+    },
+    {
+      "id": "bom-at-the-very-start",
+      "raw": "﻿From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 40,
+      "lines": "\r﻿From: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "cr-before-from-first",
+      "raw": "Subject: Hi\r\n\rFrom: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\n\r\rFrom: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "cr-before-from-last",
+      "raw": "Subject: Hi\r\nFrom: a@x.org\r\n\rFrom: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\nFrom: a@x.org\r\n\r\rFrom: evil@bad.example\r\n"
+    },
+    {
+      "id": "vt-before-from",
+      "raw": "Subject: Hi\r\n\u000bFrom: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\n\r\u000bFrom: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "ff-before-from",
+      "raw": "Subject: Hi\r\n\fFrom: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\n\r\fFrom: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "nbsp-before-from",
+      "raw": "Subject: Hi\r\n From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\n\r From: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "line-separator-before-from",
+      "raw": "Subject: Hi\r\n From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\n\r From: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "nul-before-from",
+      "raw": "Subject: Hi\r\n\u0000From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "\u0000from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "bom-before-reply-to",
+      "raw": "From: a@x.org\r\n﻿Reply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 44,
+      "lines": "From: a@x.org\r\n\r﻿Reply-To: evil@bad.example\r\n"
+    },
+    {
+      "id": "bom-before-subject",
+      "raw": "From: a@x.org\r\n﻿Subject: Urgent\r\nSubject: Hello\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hello"
+      },
+      "uncertain": [
+        "subject"
+      ],
+      "head": 49,
+      "lines": "From: a@x.org\r\n\r﻿Subject: Urgent\r\nSubject: Hello\r\n"
+    },
+    {
+      "id": "crcrlf-throughout",
+      "raw": "From: a@x.org\r\r\nSubject: Hi\r\r\n\r\r\nReply-To: evil@bad.example\r\r\nbody\r\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 30,
+      "lines": "From: a@x.org\r\r\nSubject: Hi\r\r\n\r\r\n\rReply-To: evil@bad.example\r\r\n"
+    },
+    {
+      "id": "crcrlf-throughout-from-in-body",
+      "raw": "From: a@x.org\r\r\nSubject: Hi\r\r\n\r\r\nFrom: evil@bad.example\r\r\nbody\r\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 30,
+      "lines": "From: a@x.org\r\r\nSubject: Hi\r\r\n\r\r\n\rFrom: evil@bad.example\r\r\n"
+    },
+    {
+      "id": "crcrlf-end-then-clean-line",
+      "raw": "From: a@x.org\r\nSubject: Hi\r\n\r\r\nReply-To: evil@bad.example\r\n\r\nReply-To: past@clean.example\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 28,
+      "lines": "From: a@x.org\r\nSubject: Hi\r\n\r\r\n\rReply-To: evil@bad.example\r\n"
+    },
+    {
+      "id": "ff-end",
+      "raw": "From: a@x.org\r\n\f\r\nReply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 15,
+      "lines": "From: a@x.org\r\n\r\r\n\rReply-To: evil@bad.example\r\n"
+    },
+    {
+      "id": "blank-line-under-a-field-folds",
+      "raw": "From: Ada <ada@example.org>\r\n \r\nReply-To: list@lists.example\r\nSubject: Hello\r\n\r\nBody text\r\n",
+      "fields": {
+        "from": "Ada <ada@example.org>",
+        "reply-to": "list@lists.example",
+        "subject": "Hello"
+      },
+      "uncertain": [],
+      "head": 78,
+      "lines": "From: Ada <ada@example.org>\r\n \r\nReply-To: list@lists.example\r\nSubject: Hello\r\n"
+    },
+    {
+      "id": "tab-line-under-a-field-folds",
+      "raw": "From: Ada <ada@example.org>\r\n\t\r\nReply-To: list@lists.example\r\nSubject: Hello\r\n\r\nBody text\r\n",
+      "fields": {
+        "from": "Ada <ada@example.org>",
+        "reply-to": "list@lists.example",
+        "subject": "Hello"
+      },
+      "uncertain": [],
+      "head": 78,
+      "lines": "From: Ada <ada@example.org>\r\n\t\r\nReply-To: list@lists.example\r\nSubject: Hello\r\n"
+    },
+    {
+      "id": "blank-line-under-no-field-ends",
+      "raw": "From: a@x.org\r\njunk line\r\n \r\nFrom: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 26,
+      "lines": "From: a@x.org\r\n\r\r\n\rFrom: evil@bad.example\r\n"
+    },
+    {
+      "id": "blank-line-at-the-top-ends",
+      "raw": " \r\nFrom: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {},
+      "uncertain": [
+        "from"
+      ],
+      "head": 0,
+      "lines": "\r\r\n\rFrom: evil@bad.example\r\n"
+    },
+    {
+      "id": "empty-line-at-the-top",
+      "raw": "\r\nFrom: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {},
+      "uncertain": [],
+      "head": 0,
+      "lines": ""
+    },
+    {
+      "id": "fold-at-the-top",
+      "raw": " From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 40,
+      "lines": "\r From: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "field-in-a-fold-under-junk",
+      "raw": "From: a@x.org\r\njunk line\r\n Reply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 55,
+      "lines": "From: a@x.org\r\n\r Reply-To: evil@bad.example\r\n"
+    },
+    {
+      "id": "field-in-a-fold-of-the-subject",
+      "raw": "From: a@x.org\r\nSubject: Re: hi\r\n From: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Re: hi From: evil@bad.example"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 57,
+      "lines": "From: a@x.org\r\nSubject: Re: hi\r\n From: evil@bad.example\r\n"
+    },
+    {
+      "id": "clean-end-then-from-in-body",
+      "raw": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nSubject: Hello\r\n\r\nFrom: someone@else.example\r\nforwarded text\r\n",
+      "fields": {
+        "from": "Ada <ada@example.org>",
+        "subject": "Hello",
+        "to": "me@example.org"
+      },
+      "uncertain": [],
+      "head": 65,
+      "lines": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nSubject: Hello\r\n"
+    },
+    {
+      "id": "lone-lf-in-crlf-ends",
+      "raw": "From: a@x.org\r\n\nReply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [],
+      "head": 15,
+      "lines": "From: a@x.org\r\n"
+    },
+    {
+      "id": "lf-only",
+      "raw": "From: a@x.org\nSubject: Hi\n\nReply-To: body@x.example\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [],
+      "head": 26,
+      "lines": "From: a@x.org\nSubject: Hi\n"
+    },
+    {
+      "id": "lone-cr-in-a-line",
+      "raw": "From: a@x.org\rReply-To: evil@bad.example\r\nSubject: Hi\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org\rReply-To: evil@bad.example",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from",
+        "reply-to"
+      ],
+      "head": 55,
+      "lines": "From: a@x.org\rReply-To: evil@bad.example\r\nSubject: Hi\r\n"
+    },
+    {
+      "id": "from-twice",
+      "raw": "From: first@x.org\r\nFrom: second@y.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "first@x.org"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 39,
+      "lines": "From: first@x.org\r\nFrom: second@y.org\r\n"
+    },
+    {
+      "id": "from-twice-in-other-case",
+      "raw": "From: first@x.org\r\nFROM: second@y.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "first@x.org"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 39,
+      "lines": "From: first@x.org\r\nFROM: second@y.org\r\n"
+    },
+    {
+      "id": "blank-before-colon",
+      "raw": "From : a@x.org\r\nSubject\t: s\r\nReply-To \t: list@lists.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "reply-to": "list@lists.example",
+        "subject": "s"
+      },
+      "uncertain": [],
+      "head": 61,
+      "lines": "From : a@x.org\r\nSubject\t: s\r\nReply-To \t: list@lists.example\r\n"
+    },
+    {
+      "id": "name-only-starts-the-same",
+      "raw": "From: a@x.org\r\nFrom-X: no\r\nX-From: no\r\nReply-Tox: no\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "from-x": "no",
+        "reply-tox": "no",
+        "x-from": "no"
+      },
+      "uncertain": [],
+      "head": 54,
+      "lines": "From: a@x.org\r\n"
+    },
+    {
+      "id": "control-in-a-name",
+      "raw": "Fr\u0001om: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "fr\u0001om"
+      ],
+      "head": 40,
+      "lines": "From: a@x.org\r\n"
+    },
+    {
+      "id": "leading-colons",
+      "raw": "::From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [],
+      "head": 41,
+      "lines": "From: a@x.org\r\n"
+    },
+    {
+      "id": "space-inside-a-name",
+      "raw": "Reply To: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply to"
+      ],
+      "head": 43,
+      "lines": "From: a@x.org\r\n"
+    },
+    {
+      "id": "folded-to",
+      "raw": "From: a@x.org\r\nTo: b@example.org,\r\n c@example.org,\r\n\td@example.org\r\nSubject: s\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "s",
+        "to": "b@example.org, c@example.org, d@example.org"
+      },
+      "uncertain": [],
+      "head": 80,
+      "lines": "From: a@x.org\r\nTo: b@example.org,\r\n c@example.org,\r\n\td@example.org\r\nSubject: s\r\n"
+    },
+    {
+      "id": "header-alone",
+      "raw": "Subject: Hallo\r\nFrom: a@x.org\r\nContent-Type: text/plain\r\n",
+      "fields": {
+        "content-type": "text/plain",
+        "from": "a@x.org",
+        "subject": "Hallo"
+      },
+      "uncertain": [],
+      "head": 57,
+      "lines": "Subject: Hallo\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "last-line-without-a-line-feed",
+      "raw": "From: a@x.org\r\nSubject: Hallo",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hallo"
+      },
+      "uncertain": [],
+      "head": 29,
+      "lines": "From: a@x.org\r\nSubject: Hallo"
+    },
+    {
+      "id": "empty",
+      "raw": "",
+      "fields": {},
+      "uncertain": [],
+      "head": 0,
+      "lines": ""
+    },
+    {
+      "id": "utf8-subject",
+      "raw": "From: a@x.org\r\nSubject: Grüße aus Köln\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Grüße aus Köln"
+      },
+      "uncertain": [],
+      "head": 40,
+      "lines": "From: a@x.org\r\nSubject: Grüße aus Köln\r\n"
+    },
+    {
+      "id": "encoded-subject-twice",
+      "raw": "From: a@x.org\r\nSubject: =?utf-8?B?SGk=?=\r\nSubject: second\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "=?utf-8?B?SGk=?="
+      },
+      "uncertain": [
+        "subject"
+      ],
+      "head": 59,
+      "lines": "From: a@x.org\r\nSubject: =?utf-8?B?SGk=?=\r\nSubject: second\r\n"
+    },
+    {
+      "id": "line-of-blanks-under-to-then-from",
+      "raw": "From: a@x.org\r\nTo: me@example.org\r\n \r\nFrom: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "to": "me@example.org"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 62,
+      "lines": "From: a@x.org\r\nTo: me@example.org\r\n \r\nFrom: evil@bad.example\r\n"
+    },
+    {
+      "id": "cr-blank-line-ends",
+      "raw": "From: a@x.org\r\n\r \r\nReply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 15,
+      "lines": "From: a@x.org\r\n\r\r\n\rReply-To: evil@bad.example\r\n"
+    },
+    {
+      "id": "vt-line-is-no-end",
+      "raw": "From: a@x.org\r\n\u000b\r\nReply-To: list@lists.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "reply-to": "list@lists.example"
+      },
+      "uncertain": [],
+      "head": 48,
+      "lines": "From: a@x.org\r\nReply-To: list@lists.example\r\n"
+    },
+    {
+      "id": "blanks-then-colon-is-no-field-ff",
+      "raw": "From: a@x.org\r\n\f :\r\n \r\nReply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 20,
+      "lines": "From: a@x.org\r\n\r\r\n\rReply-To: evil@bad.example\r\n"
+    },
+    {
+      "id": "blanks-then-colon-is-no-field-cr",
+      "raw": "From: a@x.org\r\n\r\t:\r\n\t\r\nReply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 20,
+      "lines": "From: a@x.org\r\n\r\r\n\rReply-To: evil@bad.example\r\n"
+    }
+  ]
+}
