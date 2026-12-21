@@ -3912,6 +3912,7 @@
     "conflictOpenCopy": "Ouvrir la copie de conflit",
     "fileImportFailed": "Le fichier « {{name}} » n'a pas pu être importé.",
     "print": "Imprimer / Enregistrer en PDF…",
+    "printFailed": "Plainva n'a pas pu imprimer cette note. Réessayez.",
     "exportMarkdown": "Exporter en Markdown…",
     "exportAttachmentsHint": "Les pièces jointes liées (images, etc.) ne sont pas exportées — uniquement le fichier Markdown.",
     "exportFailed": "Échec de l'export.",
@@ -4612,7 +4613,8 @@
     "emptyFolder": "Dossier vide",
     "newFolder": "Nouveau dossier",
     "createFolder": "Créer",
-    "folderExists": "Un dossier portant ce nom existe déjà."
+    "folderExists": "Un dossier portant ce nom existe déjà.",
+    "folderUnreadable": "Impossible de lire ce dossier."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Section « {{anchor}} » introuvable.",

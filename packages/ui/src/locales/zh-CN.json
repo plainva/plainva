@@ -3718,6 +3718,7 @@
     "conflictOpenCopy": "打开冲突副本",
     "fileImportFailed": "无法导入文件“{{name}}”。",
     "print": "打印 / 另存为 PDF…",
+    "printFailed": "Plainva 无法打印这条笔记。请重试。",
     "exportMarkdown": "导出为 Markdown…",
     "exportAttachmentsHint": "链接的附件（图片等）不会随之导出——仅导出 Markdown 文件。",
     "exportFailed": "导出失败。",
@@ -4382,7 +4383,8 @@
     "emptyFolder": "空文件夹",
     "newFolder": "新建文件夹",
     "createFolder": "创建",
-    "folderExists": "已存在同名文件夹。"
+    "folderExists": "已存在同名文件夹。",
+    "folderUnreadable": "无法读取此文件夹。"
   },
   "dialogs": {
     "anchorNotFoundMsg": "未找到章节“{{anchor}}”。",

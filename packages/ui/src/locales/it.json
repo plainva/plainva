@@ -3912,6 +3912,7 @@
     "conflictOpenCopy": "Apri copia di conflitto",
     "fileImportFailed": "Impossibile importare il file \"{{name}}\".",
     "print": "Stampa / Salva come PDF…",
+    "printFailed": "Plainva non è riuscito a stampare questa nota. Riprova.",
     "exportMarkdown": "Esporta come Markdown…",
     "exportAttachmentsHint": "Gli allegati collegati (immagini ecc.) non vengono esportati — solo il file Markdown.",
     "exportFailed": "Esportazione non riuscita.",
@@ -4612,7 +4613,8 @@
     "emptyFolder": "Cartella vuota",
     "newFolder": "Nuova cartella",
     "createFolder": "Crea",
-    "folderExists": "Esiste già una cartella con questo nome."
+    "folderExists": "Esiste già una cartella con questo nome.",
+    "folderUnreadable": "Impossibile leggere questa cartella."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Sezione «{{anchor}}» non trovata.",
