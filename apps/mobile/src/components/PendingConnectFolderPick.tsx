@@ -43,6 +43,10 @@ export function PendingConnectFolderPick() {
         createFolder={createPendingConnectFolder}
         onPick={(folder) => {
           setRun(null);
+          // A newer connection may wait already, its sheet not yet drawn
+          // (the key store is written before the event): this sheet listed
+          // the older one and binds nothing to the newer.
+          if (getPendingConnectRun() !== run) return;
           void finishConnect(folder);
         }}
         onClose={close}

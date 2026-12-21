@@ -78,4 +78,18 @@ describe("PendingConnectFolderPick", () => {
     expect(connect.finished).toEqual([{ account: "second", folder: "SecondOnly" }]);
     expect(container.textContent).toBe("");
   });
+
+  it("binds nothing when a new connection waits and its sheet is not there yet", async () => {
+    // `beginStoredFilesConnection` counts the new run and sets the new
+    // connection, then writes and reads the key store before it tells the
+    // sheet: in between, the old sheet stands and the pick would bind the new
+    // account.
+    await act(async () => root.render(<PendingConnectFolderPick />));
+    await signedIn("first");
+    await act(async () => button("FirstOnly")!.click());
+    connect.account = "second";
+    connect.run++;
+    await act(async () => button("Use this folder")!.click());
+    expect(connect.finished).toEqual([]);
+  });
 });
