@@ -641,6 +641,16 @@ describe("window identity across restarts (finding 2026-08-23)", () => {
     ).toBeNull();
   });
 
+  it("hands out no name of this run again after the central page reloads (review of 2026-12-20, F14)", async () => {
+    const first = await openAuxWindow({ role: "aux", vaultPath: VAULT, content: "Before.md" });
+    // The reload: a fresh module, the same session storage, the old window still there.
+    vi.resetModules();
+    const reloaded = await import("./windowManager");
+    const next = await reloaded.openAuxWindow({ role: "aux", vaultPath: VAULT, content: "After.md" });
+    expect(next.label).not.toBe(first.label);
+    expect(created.map((c) => c.label)).toEqual([first.label, next.label]);
+  });
+
   it("leaves the stored tabs alone when a window is restored", async () => {
     const layout = JSON.stringify({ panes: [{ tabs: ["Kept.md", "AlsoKept.md"] }] });
     window.localStorage.setItem(`plainva-layout-${VAULT}-aux-7`, layout);
