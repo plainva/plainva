@@ -85,8 +85,8 @@ export function isCarrying(path: string): boolean {
 }
 
 /**
- * The changes this window heard of, in the order it heard them, a bounded
- * few (issue #209). They answer one question only: where does THE NOTE that a
+ * The changes this window heard of, in the order it heard them, the last
+ * 512 (`HEARD_MAX`; issue #209). They answer one question only: where does THE NOTE that a
  * known change left at `path` live now? Never "what is this name called now":
  * a name is used again — a note moved away, another made or moved onto it —
  * and following the name led a carried text into another note (first review,
@@ -103,6 +103,16 @@ export function isCarrying(path: string): boolean {
  *   in-between name and refuses. It follows wrongly only when the jump comes
  *   together with another note at that name whose text is word for word what
  *   the tab's editor last saved (the identity check holds otherwise).
+ * - The trail alone can point wrongly in more ways than the clock: changes
+ *   heard out of the order they landed in, a change heard twice and the
+ *   second time late (A to B, B to A, then A to B again), and the delay
+ *   between a change and the moment this window hears it, which a handed-over
+ *   tab's `capturedAt` is compared against. Heard in the order they landed -
+ *   as the owner window hears them, synchronously from the chain, and an
+ *   auxiliary window over the bus from one sender - the trail never points at
+ *   another note. Wherever it does, the identity check before any write
+ *   catches it, except where the other note holds word for word what the
+ *   editor last saved (two empty notes, two notes fresh from one template).
  * - A move that rewrites the moved note's own text (a link to itself, an
  *   `index.md` renamed by its title) leaves a file that is no longer what the
  *   editor last saved. Renamed again before the carry wrote (A to B to C), the
