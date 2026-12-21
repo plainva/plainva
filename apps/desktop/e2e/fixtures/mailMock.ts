@@ -295,6 +295,15 @@ export async function installMailMock(page: Page): Promise<void> {
             const sent = (window as any).__threadFixture ? [...mine, ...envelopes] : envelopes;
             return { total: sent.length, unseen: 0, messages: sent };
           }
+          // A folder of more than one page (`__pagedInbox`, newest first): paged as the server
+          // pages, by offset or below a UID, so "Load more" and a read again ask for what they need.
+          // A test changes the array between two reads; every ask is kept in `__pageAsks`.
+          const paged = (window as any).__pagedInbox;
+          if (paged && String(args.mailbox) === 'INBOX') {
+            ((window as any).__pageAsks ||= []).push({ offset: args.offset, limit: args.limit, beforeUid: args.beforeUid ?? null });
+            const below = args.beforeUid ? paged.filter((e: any) => e.uid < args.beforeUid) : paged.slice(args.offset ?? 0);
+            return { total: paged.length, unseen: 0, messages: below.slice(0, args.limit ?? 50) };
+          }
           const inbox = (window as any).__envelopes ?? envelopes;
           const box = (window as any).__threadFixture ? [threadReply, ...inbox] : inbox;
           return { total: box.length, unseen: box.filter((e: any) => !e.seen).length, messages: box };

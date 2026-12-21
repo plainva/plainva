@@ -25,6 +25,8 @@ let sessionTotal = 0;
 let putFaults: Array<number | "throw" | null> = [];
 let sessionRefusal: { status: number; code: string } | null = null;
 let putCount = 0;
+/** Requests of the mailbox in its gate while the session's DELETE ran (null: no DELETE). */
+let deleteInFlight: number | null = null;
 
 function json(obj: unknown, status = 200): Response {
   return new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
@@ -40,7 +42,10 @@ const fakeFetch = vi.fn(async (url: string, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   calls.push({ method, url, headers: headersOf(init), body: init?.body });
   if (url === UPLOAD) {
-    if (method === "DELETE") return new Response(null, { status: 204 });
+    if (method === "DELETE") {
+      deleteInFlight = graphMailboxLoad(GATE_KEY).inFlight;
+      return new Response(null, { status: 204 });
+    }
     const fault = putFaults[putCount++] ?? null;
     if (fault === "throw") throw new Error("network down");
     if (typeof fault === "number") return json({ error: { message: "fault" } }, fault);
@@ -88,11 +93,14 @@ import {
   type MailAttachment,
   type MailTransport,
 } from "@plainva/ui/mail";
+import { graphMailboxLoad, resetGraphMailboxGatesForTests } from "@plainva/core";
 import { setPlatformServices } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 
 const account: MailAccountConfig = { id: "acc1", label: "me@outlook.com", host: "", port: 993, user: "me@outlook.com", kind: "microsoft", clientId: "cid" };
 const secrets = new Map<string, unknown>();
+/** The mailbox's key in the gate: `gateKeyFor` in `graphMail.ts` (`mailIdentity` of the account). */
+const GATE_KEY = "microsoft||993|me@outlook.com";
 
 beforeEach(() => {
   calls.length = 0;
@@ -100,8 +108,10 @@ beforeEach(() => {
   sessionTotal = 0;
   putFaults = [];
   putCount = 0;
+  deleteInFlight = null;
   sessionRefusal = null;
   setGraphUploadBackoffForTests(() => 0);
+  resetGraphMailboxGatesForTests();
   forgetGraphMailRuntime("/vault", "acc1");
   secrets.clear();
   secrets.set(mailSecretKey("/vault", "acc1"), { refreshToken: "REFRESH" });
@@ -222,6 +232,8 @@ describe("a file over one request goes through an upload session", () => {
     const sending = graphSendMail("/vault", account, "anna@example.org", "Film", "<p>x</p>", [file]);
     await expect(sending).rejects.toThrow(/Film\.mp4/);
     expect(steps().slice(-2)).toEqual(["DELETE session", "DELETE /me/messages/draft1"]);
+    // The cancel holds a slot of the mailbox's gate like the ranges (review of `mail-abruf`, round 2).
+    expect(deleteInFlight).toBe(1);
     expect(steps()).not.toContain("POST /me/messages/draft1/send");
     expect(steps().filter((s) => s.startsWith("PUT"))).toHaveLength(GRAPH_UPLOAD_ATTEMPTS);
     // What the composer's notice reads.

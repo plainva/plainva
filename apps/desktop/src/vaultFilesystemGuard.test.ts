@@ -74,6 +74,11 @@ function withoutComments(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/ \/\/ .*$/gm, "");
 }
 
+/** `text` as a pattern that matches it literally: every character a regular expression gives a meaning is escaped. */
+function literal(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+}
+
 /**
  * What breaks the rule, file by file: a use of a plugin by a file not named above (its name in any quotes,
  * backticks and `require` included); a call of a plugin command by its name (`invoke("plugin:fs|…")`), which no
@@ -92,11 +97,11 @@ function findings(files: ReadonlyMap<string, string>): string[] {
   for (const [file, raw] of files) {
     const text = withoutComments(raw);
     for (const [plugin, allowed] of [["@tauri-apps/plugin-fs", FS_ALLOWED], ["@tauri-apps/plugin-opener", OPENER_ALLOWED]] as const) {
-      const quoted = new RegExp(`["'\`]${plugin.replace(/[/.]/g, "\\$&")}["'\`]`);
+      const quoted = new RegExp(`["'\`]${literal(plugin)}["'\`]`);
       if (quoted.test(raw) && !(file in allowed)) out.push(`${file}: uses ${plugin} and is not named`);
-      if (new RegExp(`export\\s*(?:\\*|\\{[^}]*\\}|\\*\\s*as\\s+\\w+)\\s*from\\s*["'\`]${plugin}["'\`]`).test(text)) out.push(`${file}: re-exports ${plugin}`);
+      if (new RegExp(`export\\s*(?:\\*|\\{[^}]*\\}|\\*\\s*as\\s+\\w+)\\s*from\\s*["'\`]${literal(plugin)}["'\`]`).test(text)) out.push(`${file}: re-exports ${plugin}`);
       for (const name of boundNames(text, plugin)) {
-        const word = `\\b${name.replace(/\$/g, "\\$")}\\b`;
+        const word = `\\b${literal(name)}\\b`;
         if (new RegExp(`export\\s+(?:const|let|var)\\s+\\w+\\s*=\\s*${word}|export\\s*\\{[^}]*${word}[^}]*\\}|export\\s+default\\s+${word}`).test(text)) {
           out.push(`${file}: exports ${name} of ${plugin}`);
         }
@@ -129,7 +134,7 @@ function findings(files: ReadonlyMap<string, string>): string[] {
 /** The names a file binds from `plugin`: `import { a, b as c }` gives a and c; a namespace or default import its name. */
 function boundNames(text: string, plugin: string): string[] {
   const names: string[] = [];
-  const from = `\\s+from\\s*["'\`]${plugin.replace(/[/.]/g, "\\$&")}["'\`]`;
+  const from = `\\s+from\\s*["'\`]${literal(plugin)}["'\`]`;
   for (const m of text.matchAll(new RegExp(`import\\s+(?:type\\s+)?([^;]*?)${from}`, "g"))) {
     const clause = m[1]!.trim();
     const braces = /\{([^}]*)\}/.exec(clause);

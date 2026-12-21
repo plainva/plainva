@@ -866,6 +866,13 @@
         "failed": "L'image n'a pas pu être expliquée : {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "redacted": "Depuis cette question, tu fais masquer davantage dans cette conversation. Pose à nouveau la question, elle sera aussi envoyée masquée.",
+        "mood": "Depuis cette question, tu as modifié la propriété qui compte comme humeur. Pose à nouveau la question et le nouveau réglage s’applique.",
+        "unreadable": "Plainva n’a pas pu vérifier ce qui peut aller à un modèle maintenant. Pose à nouveau la question."
+      }
+    },
     "capture": {
       "action": "Conserver comme note",
       "done": "Conservée comme note : {{name}}",

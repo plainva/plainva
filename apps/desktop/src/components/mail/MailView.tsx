@@ -23,7 +23,7 @@ import {
   snoozeUntil,
   undoSnoozes,
   type SnoozeEntry,
-  type SnoozePreset, mailErrorText } from "@plainva/ui/mail";
+  type SnoozePreset, mailErrorText, listedHere, rereadRows, unseenRows, takeListAnchor, restoreListAnchor, type ListAnchor } from "@plainva/ui/mail";
 import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
 import { flatMailRows, mailListKeyAction, stepMailRow, stepMailRowInto, threadNavId, threadedMailRows, type MailNavStep } from "@plainva/ui/mail";
 import { getSettingsStore } from "../../services/settingsStore";
@@ -35,7 +35,8 @@ import { Select } from "../Select";
 import { keepUnchangedAccounts, listMailAccounts, mailAccountKind, onMailAccountsChanged, pickDefaultMailAccount, releaseMailSessions, type MailAccountConfig } from "@plainva/ui/mail";
 import { loadDefaultMailAccount } from "../../services/mail/defaultMailAccount";
 import { rememberedMailbox, rememberMailbox } from "../../services/mail/lastMailbox";
-import { onWindowBackFromHidden } from "../../services/mail/mailDue";
+import { isTauri } from "@tauri-apps/api/core";
+import { onWindowBackFromHidden, tauriWindowSight } from "../../services/mail/mailDue";
 import { accountRowState, deviceSignInState, type DeviceSignInState } from "../../services/deviceSignIn";
 import { cacheEnvelopes, cachedEnvelopes, cacheMessage, cachedMessage, forgetCachedMessages, listEnvelopes, listMailboxesFor, fetchMessage, fetchRawMessage, setMessageSeen, setMessageFlagged, listFlaggedEnvelopes, moveMessage, setMessageJunk, createMailbox, searchEnvelopes, type MailEnvelope, type MailMessage, type MailboxInfo } from "@plainva/ui/mail";
 import { buildMailFrameDoc, applyFrameFit, mailBodyView, participantsOrUnknown, senderOrUnknown, useMailCanvas } from "@plainva/ui/mail";
@@ -211,6 +212,8 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
   const [envelopes, setEnvelopes] = useState<MailEnvelope[]>([]);
   const envelopesRef = useRef<MailEnvelope[]>([]);
   useEffect(() => { envelopesRef.current = envelopes; }, [envelopes]);
+  /** The row the list stood at before it was read again (N4): put back once the new rows are drawn. */
+  const listAnchor = useRef<ListAnchor | null>(null);
   const [total, setTotal] = useState(0);
   const [unseen, setUnseen] = useState(0);
   const [loadingList, setLoadingList] = useState(false);
@@ -329,6 +332,12 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
   const [navId, setNavId] = useState<string | null>(null);
   const navFocusRef = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
+  // A list read again stands at the row it stood at (N4): before paint, so it never shows the jump.
+  useLayoutEffect(() => {
+    if (!listAnchor.current) return;
+    restoreListAnchor(listRef.current, "data-nav-id", listAnchor.current);
+    listAnchor.current = null;
+  }, [envelopes]);
   const readerRef = useRef<HTMLDivElement>(null);
   /**
    * The Sent folder, read along in conversation mode. Your own replies live
@@ -807,6 +816,13 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       // Every row is named by its address (plan P1): what an action reads off
       // a row is where it lies, never the folder that happens to be shown.
       const place = { accountId: account.id, mailbox };
+      // The folder read again while its list is on screen ("Refresh now", the
+      // window back in front): the list stays as it is until the new one
+      // comes, which is as long as the list shown (`rereadRows`), and the
+      // place in it stays at its row (`takeListAnchor`). Changing the folder
+      // empties the list first (the layout effect below).
+      const rereading = offset === 0 && listedHere(envelopesRef.current, place);
+      const rows = rereading ? rereadRows(envelopesRef.current.length, PAGE_SIZE) : PAGE_SIZE;
       setLoadingList(true);
       setListError(null);
       // Cache FIRST, network second (report 2026-07-29 F4a). The last page of a
@@ -814,7 +830,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       // roundtrip before showing anything was the single biggest part of "mail
       // feels slow". The banner keeps saying it is not confirmed until the
       // refresh lands, so this shows the copy without CLAIMING freshness.
-      if (offset === 0) {
+      if (offset === 0 && !rereading) {
         // Guarded: reading the offline copy must never be able to stop the
         // fetch below. It could, before the finding of 2026-08-23 -- this call
         // sat outside the try, and in a window without write rights it threw,
@@ -837,12 +853,13 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       try {
         const last = offset > 0 ? envelopesRef.current[envelopesRef.current.length - 1]?.id : undefined;
         const beforeId = last === undefined ? undefined : uidOf(last);
-        const page = await listEnvelopes(vaultPath, account, mailbox, offset, PAGE_SIZE, beforeId);
+        const page = await listEnvelopes(vaultPath, account, mailbox, offset, rows, beforeId);
         if (!current()) return; // a newer account/mailbox took over
         setTotal(page.total);
         setUnseen(page.unseen);
         const listed = addressRows(page.messages, place);
-        setEnvelopes((prev) => (offset === 0 ? listed : [...prev, ...listed]));
+        if (rereading) listAnchor.current = takeListAnchor(listRef.current, "data-nav-id");
+        setEnvelopes((prev) => (offset === 0 ? listed : [...prev, ...unseenRows(prev, listed)]));
         setStale(false);
         setListAnsweredFor(forShown);
         // The first page IS the newest window of this folder, so it may also
@@ -863,10 +880,13 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
         // "load more" must not replace what is already on screen.
         // The warm read above already put the cached page on screen; only an
         // EMPTY cache still needs the error, or the pane would sit blank.
-        const cached = offset === 0 ? await cachedEnvelopes(dbAdapter, account.id, mailbox, PAGE_SIZE).catch(() => []) : [];
+        // A list read again keeps what it showed: it is the last copy, and longer.
+        const cached = offset === 0 && !rereading ? await cachedEnvelopes(dbAdapter, account.id, mailbox, PAGE_SIZE).catch(() => []) : [];
         if (!current()) return;
         setListAnsweredFor(forShown);
-        if (cached.length > 0) {
+        if (rereading) {
+          setStale(true);
+        } else if (cached.length > 0) {
           setEnvelopes(addressRows(cached, place));
           setTotal(cached.length);
           setStale(true);
@@ -1155,7 +1175,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
   // have come while it was away, and nothing else tells the list — the twin of
   // the phone's `m-mail-due` on its return to the front (plan `mail-abruf`).
   const readAgain = useStableHandler(() => void (unified ? loadUnified() : loadList(0)));
-  useEffect(() => onWindowBackFromHidden(readAgain), [readAgain]);
+  useEffect(() => onWindowBackFromHidden(readAgain, document, isTauri() ? tauriWindowSight() : null), [readAgain]);
 
   /** The account a merged row belongs to, for the label on it. */
   const accountLabel = useCallback(

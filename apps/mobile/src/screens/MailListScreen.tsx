@@ -4,7 +4,7 @@ import { Ban, CheckSquare, ChevronDown, Clock, Folder, FolderInput, Mail, MailOp
 import { firstAngleValue } from "@plainva/core";
 import { AreaBoundary, Banner, Button, EmptyState, Fab, formatDateTime, ICON, IconButton, mailRowActions, plainvaProducer, Row, RowList, SearchField, Switch, toast, useStableHandler, useWeekStartDay } from "@plainva/ui";
 import { mailRowDate } from "./mail/mailRowDate";
-import { addSnooze, filterSnoozedRows, onlySnoozedRows, parseSnoozeState, pruneSnoozes, removeSnooze, SNOOZE_PRESETS, snoozeEntryFor, snoozeUntil, undoSnoozes, type SnoozeEntry, type SnoozePreset, mailErrorText } from "@plainva/ui/mail";
+import { addSnooze, filterSnoozedRows, onlySnoozedRows, parseSnoozeState, pruneSnoozes, removeSnooze, SNOOZE_PRESETS, snoozeEntryFor, snoozeUntil, undoSnoozes, type SnoozeEntry, type SnoozePreset, mailErrorText, listedHere, rereadRows, unseenRows, takeListAnchor, restoreListAnchor, type ListAnchor } from "@plainva/ui/mail";
 import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
 import { mailListView } from "./mail/mailListView";
 import { useFloatingSelectionSpace } from "../hooks/useFloatingSelectionSpace";
@@ -163,6 +163,17 @@ export function MailListScreen({
   const [unifiedRows, setUnifiedRows] = useState<MailEnvelope[]>([]);
   const [unifiedErrors, setUnifiedErrors] = useState<Array<{ label: string; message: string }>>([]);
   const [rows, setRows] = useState<MailEnvelope[]>([]);
+  // What the list shows right now, for a read of the same folder (`load`).
+  const rowsRef = useRef<MailEnvelope[]>([]);
+  rowsRef.current = rows;
+  /** The row the list stood at before it was read again (N4): put back once the new rows are drawn. */
+  const listAnchor = useRef<ListAnchor | null>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    if (!listAnchor.current) return;
+    restoreListAnchor(listRef.current, "data-anchor-id", listAnchor.current);
+    listAnchor.current = null;
+  }, [rows]);
   /** Messages put aside (S22), from the per-vault settings so both devices agree. */
   const [snoozed, setSnoozed] = useState<SnoozeEntry[]>(() => pruneSnoozes(parseSnoozeState(getMobileSettings().mailSnoozed), Date.now()));
   /**
@@ -497,13 +508,20 @@ export function MailListScreen({
     // Every row is named by its address (plan P1): what a tap, a swipe or a
     // selection acts on is where the message lies, never what is shown.
     const at = { accountId: account.id, mailbox };
+    // The folder read again while its list is on screen (pulled down, the app
+    // back in front): the list stays until the new one comes, which is as long
+    // as the list shown (`rereadRows`), and the place in it stays at its row
+    // (`takeListAnchor`). The rows of another folder never set the length:
+    // their ids carry their folder (`addressRows`).
+    const rereading = listedHere(rowsRef.current, at);
+    const want = rereading ? rereadRows(rowsRef.current.length, PAGE) : PAGE;
     setLoading(true);
     setError(null);
     // Cache FIRST, network second (report 2026-07-29 F4a) — the phone had the
     // same weakness as the desktop: the cache was read only in the `catch`, so
     // opening a folder you had opened before still waited for the full
     // roundtrip. The banner keeps saying it is not confirmed.
-    const warm = await cachedEnvelopes(vaultRef?.db, account.id, mailbox, PAGE);
+    const warm = rereading ? [] : await cachedEnvelopes(vaultRef?.db, account.id, mailbox, PAGE);
     if (!current()) return;
     if (warm.length > 0) {
       setRows(addressRows(warm, at));
@@ -513,10 +531,11 @@ export function MailListScreen({
       setLoading(false);
     }
     try {
-      const page = await listEnvelopes(vault, account, mailbox, 0, PAGE);
+      const page = await listEnvelopes(vault, account, mailbox, 0, want);
       if (!current()) return;
       setStale(false);
       const listed = addressRows(page.messages, at);
+      if (rereading) listAnchor.current = takeListAnchor(listRef.current, "data-anchor-id");
       setRows(listed);
       setListedFor(place);
       setUnseen(page.unseen);
@@ -535,11 +554,14 @@ export function MailListScreen({
       // Offline or throttled: show what was last seen rather than an empty
       // screen. The banner still says the refresh failed — the cache is a
       // fallback, never a claim that this is current.
-      const cached = await cachedEnvelopes(vaultRef?.db, account.id, mailbox, PAGE);
+      // A list read again keeps what it showed: it is the last copy, and longer.
+      const cached = rereading ? rowsRef.current : await cachedEnvelopes(vaultRef?.db, account.id, mailbox, PAGE);
       if (!current()) return;
-      setRows(addressRows(cached, at));
+      if (!rereading) {
+        setRows(addressRows(cached, at));
+        setTotal(cached.length);
+      }
       setListedFor(place);
-      setTotal(cached.length);
       setError(cached.length > 0 ? null : describeError(e));
       setStale(cached.length > 0);
     } finally {
@@ -580,13 +602,15 @@ export function MailListScreen({
     const seq = listSeq.current;
     setLoading(true);
     try {
-      const page = await listEnvelopes(vault, account, mailbox, rows.length, PAGE);
+      // Below the last row shown, as the desktop asks: an IMAP page then
+      // starts under it whatever arrived or went since (Graph pages by offset).
+      const last = rows[rows.length - 1]?.id;
+      const page = await listEnvelopes(vault, account, mailbox, rows.length, PAGE, last === undefined ? undefined : uidOf(last));
       if (seq !== listSeq.current) return;
       // De-duplicate: a message arriving during paging would otherwise appear
       // twice (the server counts from the top, our offset does not move with it).
-      const seen = new Set(rows.map((r) => r.id));
       const listed = addressRows(page.messages, { accountId: account.id, mailbox });
-      setRows([...rows, ...listed.filter((m) => !seen.has(m.id))]);
+      setRows([...rows, ...unseenRows(rows, listed)]);
       setTotal(page.total);
     } catch (e) {
       if (seq === listSeq.current) toast.error(describeError(e));
@@ -1637,7 +1661,7 @@ export function MailListScreen({
         {/* Above the list, once per vault (R1.1). Not inside the <ul>: a hint
             is not a message. */}
         <SwipeHint />
-        <ul className="m-maillist" onKeyDown={onMailKeyDown}>
+        <ul className="m-maillist" ref={listRef} onKeyDown={onMailKeyDown}>
           {showThreads
             ? threads.map((row) => {
                 const open = openThreads.has(row.thread.key);
@@ -1647,7 +1671,7 @@ export function MailListScreen({
                 if (row.count === 1) {
                   const sid = latest.id;
                   return (
-                    <li key={row.thread.key}>
+                    <li key={row.thread.key} data-anchor-id={row.thread.key}>
                       {/* A one-message conversation is a message, so it swipes
                           like one — the branch that had no SwipeRow at all
                           until round 3. Its own key: the row of a conversation
@@ -1695,7 +1719,7 @@ export function MailListScreen({
                 const threadIds = row.thread.messages.map((m) => m.id);
                 const threadPicked = threadIds.length > 0 && threadIds.every((id) => !!selection?.has(id));
                 return (
-                  <li key={row.thread.key} data-testid="mail-thread">
+                  <li key={row.thread.key} data-anchor-id={row.thread.key} data-testid="mail-thread">
                     {/* A swipe here means the WHOLE conversation (E3b) — the
                         same thing a tap means while picking. */}
                     <SwipeRow
@@ -1797,7 +1821,7 @@ export function MailListScreen({
                 );
               })
             : listRows.map((m) => (
-            <li key={m.id}>
+            <li key={m.id} data-anchor-id={m.id}>
               {/* Same gesture contract as the note rows (S30): swipe acts on
                   the row, hold selects, tap opens. */}
               <SwipeRow actions={swipeFor(m)}>
