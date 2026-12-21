@@ -1,3 +1,4 @@
+import { replaceDocument } from "../components/replaceDocument";
 import { Compartment, EditorState, Prec, type Extension } from "@codemirror/state";
 import { EditorView, keymap, placeholder as cmPlaceholder, type KeyBinding } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -113,10 +114,8 @@ export function createComposeSession(opts: ComposeSessionOptions): ComposeSessio
 
   /** Replace the whole document with the result of a pure text operation. */
   const replaceAll = (value: string, selStart: number, selEnd: number) => {
-    view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: value },
-      selection: { anchor: selStart, head: selEnd },
-    });
+    // Only the stretch that differs (`replaceDocument`): the view keeps its place.
+    view.dispatch(replaceDocument(view.state, value, { selection: { anchor: selStart, head: selEnd } }));
     view.focus();
   };
 
@@ -139,7 +138,7 @@ export function createComposeSession(opts: ComposeSessionOptions): ComposeSessio
     applyExternalText(value) {
       if (value === last) return;
       const cur = view.state.doc.toString();
-      if (value !== cur) view.dispatch({ changes: { from: 0, to: cur.length, insert: value } });
+      if (value !== cur) view.dispatch(replaceDocument(view.state, value));
       last = value;
     },
     currentValue() {

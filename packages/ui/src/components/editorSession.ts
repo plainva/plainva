@@ -43,7 +43,7 @@ import { searchPanelOpen } from "@codemirror/search";
 import { searchSetup } from "./searchSetup";
 import { blockHandles } from "./blockHandles";
 import { coveredTopMargins } from "./lineJump";
-import { minimalDocChange } from "../lib/textDiff";
+import { docChangeTo } from "./replaceDocument";
 import { countWords } from "../lib/wordCount";
 import { markdownToPlainText } from "../lib/markdownToPlainText";
 import { markdownToHtml } from "../lib/markdownToHtml";
@@ -714,7 +714,8 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
       view.dispatch({ effects: setAnchorHighlights.of(highlights) });
     },
     applyExternalText(text) {
-      const change = minimalDocChange(view.state.doc.toString(), text);
+      // Read with the state's line breaks: a `\r\n` from disk is no lone `\r` here.
+      const change = docChangeTo(view.state, text);
       if (!change) return false;
       view.dispatch({
         changes: change,

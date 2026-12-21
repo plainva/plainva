@@ -1,6 +1,7 @@
 import { Compartment, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { loadPart } from "../lib/partLoad";
+import { docChangeTo } from "./replaceDocument";
 
 /**
  * The suggestion mode inside the editor (plan Vorschlagsmodus, V2; word-level
@@ -185,9 +186,10 @@ export function createSuggestMode() {
     /** Leaves the mode and puts the base back; the copy's edits are gone. */
     stop(view: EditorView): void {
       const original = suggestionBase(view.state);
-      const current = view.state.doc.toString();
+      // Only the stretch that differs: replaced whole, the view jumped to the
+      // top of the note (finding 2026-12-20, `replaceDocument`).
       view.dispatch({
-        changes: original !== null && original !== current ? { from: 0, to: current.length, insert: original } : undefined,
+        changes: (original !== null ? docChangeTo(view.state, original) : null) ?? undefined,
         effects: comp.reconfigure([]),
       });
     },

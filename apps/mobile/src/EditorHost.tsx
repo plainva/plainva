@@ -76,7 +76,7 @@ import { getMobileSettings } from "./services/mobileSettings";
 import { phoneTemplateVault } from "./services/templateVault";
 import { availablePhotoPath, cameraErrorMessage, isCameraCancellation, mediaResultBytes } from "./services/photoCapture";
 import { pickDeviceFiles } from "./services/pickFiles";
-import { editedNoteProperties, recallScrollTop, rememberScrollTop, withNoteColor, withNoteIcon } from "@plainva/ui";
+import { editedNoteProperties, recallScrollTop, rememberScrollTop, replaceDocument, withNoteColor, withNoteIcon } from "@plainva/ui";
 import { readDrawnSelection, readerCopyText, readSelectionVerbs, selectAll, type DrawnSelection, type SelectionToolbarPosition } from "@plainva/ui";
 import { flushDraftOf } from "./services/draftJournal";
 import { deferredPart } from "./lib/deferredParts";
@@ -899,7 +899,7 @@ export function EditorHost({
         && session.view.state.doc.toString() === text;
       return { text, alive, current, edit: (next) => {
         if (!current()) throw new CommentActionNotStartedError();
-        session.view.dispatch({ changes: { from: 0, to: session.view.state.doc.length, insert: next } });
+        session.view.dispatch(replaceDocument(session.view.state, next));
       }, adopt: (confirmed) => {
         if (!alive() || suggestingRef.current) return;
         const latest = getLastPersistedText(vault, path);
@@ -1012,7 +1012,7 @@ export function EditorHost({
     // user-initiated ("input") changes inside the frontmatter — this
     // programmatic metadata write must pass the filter (the desktop
     // properties path dispatches the same way).
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } });
+    view.dispatch(replaceDocument(view.state, next));
   };
 
   const handleEmojiPick = (char: string, color?: string | null) => {
@@ -1112,7 +1112,7 @@ export function EditorHost({
       const copy = hit.detail.copy;
       void starting.then(() => {
         if (sessionRef.current?.view !== view || !suggestingRef.current) return;
-        if (view.state.doc.toString() !== copy) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: copy } });
+        if (view.state.doc.toString() !== copy) view.dispatch(replaceDocument(view.state, copy));
       }).catch(() => {});
     };
     const forThisNote = (e: Event) => {

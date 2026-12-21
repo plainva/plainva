@@ -444,6 +444,7 @@ export * from "./components/WikiLinkPlugin";
 export * from "./components/wikiLinkStyle";
 export * from "./components/TagPillPlugin";
 export * from "./components/blockActions";
+export * from "./components/replaceDocument";
 export * from "./components/lineLinks";
 export * from "./components/blockHandles";
 export * from "./components/blockModel";

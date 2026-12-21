@@ -18,7 +18,7 @@ import { Button, buildMarkdownTable, deleteColumn, deleteRow, ICON, insertColumn
 import { MarkdownReader } from "./MarkdownReader";
 import { registerTabDocument, type TransferredDocument } from "../services/tabTransfer";
 import { parkEditorSuggestion, clearEditorSuggestion } from "../services/editorSuggestionPark";
-import { AreaBoundary, askDiscard, ReadAsTextNotice, readSourceSelection, type ReadAsTextState } from "@plainva/ui";
+import { AreaBoundary, askDiscard, ReadAsTextNotice, readSourceSelection, replaceDocument, type ReadAsTextState } from "@plainva/ui";
 import { DocumentHeaderRead } from "./DocumentHeaderRead";
 import { NoteDatabaseBar } from "./NoteDatabaseBar";
 import { isVirtualPath } from "./graph/virtualPaths";
@@ -1266,18 +1266,13 @@ export const Editor: React.FC<{
       const headEnd = (text: string, block: typeof oldBlock) => block?.end ?? (text.charCodeAt(0) === 0xfeff ? 1 : 0);
 
       if (current.trim() === "") {
-        view.dispatch({
-          changes: { from: 0, to: view.state.doc.length, insert: newContent },
-          selection: { anchor: newContent.length }
-        });
+        view.dispatch(replaceDocument(view.state, newContent, { selection: { anchor: view.state.toText(newContent).length } }));
       } else if (oldBlock || newBlock) {
         view.dispatch({
           changes: { from: 0, to: headEnd(current, oldBlock), insert: newContent.slice(0, headEnd(newContent, newBlock)) }
         });
       } else {
-        view.dispatch({
-          changes: { from: 0, to: view.state.doc.length, insert: newContent }
-        });
+        view.dispatch(replaceDocument(view.state, newContent));
       }
     } else {
       applyNonViewEdit(newContent);
@@ -3269,7 +3264,7 @@ export const Editor: React.FC<{
     const parked = suggestParkRef.current.get(activePath);
     if (parked) {
       const view = session.view;
-      if (parked.copy !== view.state.doc.toString()) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: parked.copy } });
+      if (parked.copy !== view.state.doc.toString()) view.dispatch(replaceDocument(view.state, parked.copy));
       setSuggestNote(parked.note);
     }
   });
@@ -3512,7 +3507,7 @@ export const Editor: React.FC<{
         session.applyExternalText(proposal.base ?? document.text);
         suggestingRef.current = true; setSuggesting(true); setSuggestNote(proposal.note);
         session.setSuggesting(true);
-        session.view.dispatch({ changes: { from: 0, to: session.view.state.doc.length, insert: proposal.copy } });
+        session.view.dispatch(replaceDocument(session.view.state, proposal.copy));
       }
       if (document.selection) {
         const { anchor, head } = document.selection;
@@ -3893,8 +3888,10 @@ export const Editor: React.FC<{
               const view = sessionRef.current?.view;
               if (view) {
                 saveState.recover(offer);
-                // A plain user-visible edit: dirty + autosave + undoable.
-                view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: offer.text } });
+                // A plain user-visible edit: dirty + autosave + undoable. Only
+                // the stretch that differs: replaced whole, the view jumped to
+                // the top of the note (finding 2026-12-20).
+                view.dispatch(replaceDocument(view.state, offer.text));
               } else {
                 saveState.recover(offer);
                 applyNonViewEdit(offer.text);

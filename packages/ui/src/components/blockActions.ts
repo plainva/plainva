@@ -2,6 +2,7 @@ import { EditorView } from "@codemirror/view";
 import { foldCode, unfoldCode } from "@codemirror/language";
 import { blockAt, listBlocks } from "./blockModel";
 import { listMarkerStyle, moveBlockAbove, turnInto, type BlockTarget } from "./blockTransforms";
+import { replaceDocument } from "./replaceDocument";
 
 // Shared block-menu / block-drag actions (#7). Extracted from the desktop
 // Editor so the mobile shell can execute the SAME semantics (list-separator
@@ -16,12 +17,18 @@ export type BlockAction =
   | { kind: "fold" }
   | { kind: "delete" };
 
-/** Replace the whole doc without the viewport jumping (block moves). */
+/**
+ * Replace the doc without the viewport jumping (block moves). Only the stretch
+ * that differs is replaced (`replaceDocument`); the pixel offset is still put
+ * back, because a moved block is mostly the one on screen: the view's anchor
+ * line then lies inside the replaced stretch, and CodeMirror would keep the
+ * stretch's start in place rather than the line the reader looked at.
+ */
 export function replaceDocPreservingScroll(view: EditorView, newText: string) {
   if (newText === view.state.doc.toString()) return;
   const scrollTop = view.scrollDOM.scrollTop;
   const head = Math.min(view.state.selection.main.head, newText.length);
-  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: newText }, selection: { anchor: head }, scrollIntoView: false });
+  view.dispatch(replaceDocument(view.state, newText, { selection: { anchor: head }, scrollIntoView: false }));
   view.scrollDOM.scrollTop = scrollTop;
 }
 
