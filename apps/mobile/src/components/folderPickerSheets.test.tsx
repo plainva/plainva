@@ -138,3 +138,164 @@ describe("FolderPickerSheet without an excluded folder", () => {
     expect(button("kept")).toBeDefined();
   });
 });
+
+/** Review of 2026-12-20 (ordner-waehler-nachzug, round 1): the gaps its reader named. */
+describe("the folder pickers after the second review", () => {
+  type Entry = { name: string; path: string; isDirectory: boolean };
+  const dir = (p: string): Entry => ({ name: p.split("/").pop()!, path: p, isDirectory: true });
+  const file = (p: string): Entry => ({ name: p.split("/").pop()!, path: p, isDirectory: false });
+  const goUp = () => [...container.querySelectorAll("button.m-row")][0] as HTMLButtonElement;
+  const attach = (listDir: (p: string) => Promise<Entry[]>, onPick: (p: string) => void = () => {}) =>
+    act(async () => root.render(<AttachPickSheet vault={{ files: { listDir } } as unknown as MobileVault} onPick={onPick} onClose={() => {}} />));
+
+  it("AttachPickSheet: a failing listing says so, is no empty folder, and the sheet goes on", async () => {
+    const onPick = vi.fn();
+    await attach(
+      (p) =>
+        p === "" ? Promise.resolve([dir("Bad"), dir("Good")])
+        : p === "Bad" ? Promise.reject(new Error("The folder cannot be read"))
+        : p === "Good" ? Promise.resolve([file("Good/g.pdf")]) : Promise.resolve([]),
+      onPick,
+    );
+    await act(async () => button("Bad")!.click());
+    expect(container.textContent).toContain("The folder cannot be read");
+    expect(container.textContent).not.toContain("Empty folder");
+    expect(container.textContent).not.toContain("Loading");
+    await act(async () => goUp().click());
+    await act(async () => button("Good")!.click());
+    expect(container.textContent).not.toContain("The folder cannot be read");
+    await act(async () => button("g.pdf")!.click());
+    expect(onPick).toHaveBeenCalledWith("Good/g.pdf");
+  });
+
+  it("AttachPickSheet: the error shown is cut like every shown error, no excerpt of what failed to parse", async () => {
+    await attach((p) =>
+      p === "" ? (async () => { JSON.parse('{"token":sk-SECRET123456}'); return []; })() : Promise.resolve([]),
+    );
+    expect(container.textContent).toContain("not valid JSON");
+    expect(container.textContent).not.toContain("SECRET");
+  });
+
+  it("FolderPickerSheet: the folder that is moved, and everything under it, stays hidden", async () => {
+    listing.fn = async (p: string) => (p === "" ? ["A", "Beta"] : p === "Beta" ? ["Sub", "Other"] : []);
+    await act(async () => root.render(<FolderPickerSheet vault={{} as MobileVault} title="Folder" excludePrefix="Beta/Sub" onPick={() => {}} onClose={() => {}} />));
+    expect(button("A")).toBeDefined();
+    await act(async () => button("Beta")!.click());
+    expect(button("Sub")).toBeUndefined();
+    expect(button("Other")).toBeDefined();
+    listing.fn = async (p: string) => (p === "" ? ["A", "Beta"] : []);
+    await act(async () => root.render(<FolderPickerSheet vault={{} as MobileVault} title="Folder" excludePrefix="A" onPick={() => {}} onClose={() => {}} />));
+    expect(button("A")).toBeUndefined();
+  });
+
+  it("FolderPickerSheet: a failing listing, then up and into another: the shown folder is picked", async () => {
+    const onPick = vi.fn();
+    listing.fn = async (p: string) => {
+      if (p === "") return ["Bad", "Good"];
+      if (p === "Bad") throw new Error("The folder cannot be read");
+      return [];
+    };
+    await act(async () => root.render(<FolderPickerSheet vault={{} as MobileVault} title="Folder" onPick={onPick} onClose={() => {}} />));
+    await act(async () => button("Bad")!.click());
+    expect(container.textContent).toContain("The folder cannot be read");
+    await act(async () => goUp().click());
+    await act(async () => button("Good")!.click());
+    expect(container.textContent).not.toContain("The folder cannot be read");
+    await act(async () => button("Use this folder")!.click());
+    expect(onPick).toHaveBeenCalledWith("Good");
+  });
+
+  it("FolderPickerSheet: folders called null and undefined, with no exclusion, are shown", async () => {
+    listing.fn = async (p: string) => (p === "" ? ["null", "undefined"] : p === "null" ? ["n"] : []);
+    await act(async () => root.render(<FolderPickerSheet vault={{} as MobileVault} title="Folder" onPick={() => {}} onClose={() => {}} />));
+    expect(button("null")).toBeDefined();
+    expect(button("undefined")).toBeDefined();
+    await act(async () => button("null")!.click());
+    expect(button("n")).toBeDefined();
+  });
+
+  it("FolderPickerSheet: \"Use this folder\" only for a level whose listing came through (F1)", async () => {
+    let release: (names: string[]) => void = () => {};
+    listing.fn = (p: string) =>
+      p === "" ? Promise.resolve(["Bad", "Slow"])
+      : p === "Bad" ? Promise.reject(new Error("nope"))
+      : p === "Slow" ? new Promise<string[]>((resolve) => { release = resolve; }) : Promise.resolve([]);
+    const onPick = vi.fn();
+    await act(async () => root.render(<FolderPickerSheet vault={{} as MobileVault} title="Folder" onPick={onPick} onClose={() => {}} />));
+    expect(button("Use this folder")!.disabled).toBe(false);
+    await act(async () => button("Bad")!.click());
+    expect(button("Use this folder")!.disabled).toBe(true);
+    await act(async () => goUp().click());
+    await act(async () => button("Slow")!.click());
+    expect(button("Use this folder")!.disabled, "still loading").toBe(true);
+    await act(async () => release([]));
+    expect(button("Use this folder")!.disabled).toBe(false);
+    await act(async () => button("Use this folder")!.click());
+    expect(onPick).toHaveBeenCalledWith("Slow");
+  });
+
+  it("FolderPickerSheet: another vault while the sheet is open starts at its top", async () => {
+    const asked: string[] = [];
+    listing.fn = async (p: string) => {
+      asked.push(p);
+      return p === "" ? ["Deep"] : [];
+    };
+    const one = { vaultId: "one" } as MobileVault;
+    const two = { vaultId: "two" } as MobileVault;
+    await act(async () => root.render(<FolderPickerSheet vault={one} title="Folder" onPick={() => {}} onClose={() => {}} />));
+    await act(async () => button("Deep")!.click());
+    expect(container.textContent).toContain("/Deep");
+    asked.length = 0;
+    await act(async () => root.render(<FolderPickerSheet vault={two} title="Folder" onPick={() => {}} onClose={() => {}} />));
+    expect(asked).not.toContain("Deep");
+    expect(button("Deep")).toBeDefined();
+    // The same vault built anew keeps the place.
+    await act(async () => button("Deep")!.click());
+    await act(async () => root.render(<FolderPickerSheet vault={{ vaultId: "two" } as MobileVault} title="Folder" onPick={() => {}} onClose={() => {}} />));
+    expect(container.textContent).toContain("/Deep");
+  });
+
+  it("CloudFolderPickerSheet: \"Use this folder\" only for a level whose listing came through (F1)", async () => {
+    let release: (names: string[]) => void = () => {};
+    const listFolders = (p: string) =>
+      p === "" ? Promise.resolve(["Bad", "Slow"])
+      : p === "Bad" ? Promise.reject(new Error("nope"))
+      : p === "Slow" ? new Promise<string[]>((resolve) => { release = resolve; }) : Promise.resolve([]);
+    const onPick = vi.fn();
+    await act(async () => root.render(<CloudFolderPickerSheet title="Folder" listFolders={listFolders} onPick={onPick} onClose={() => {}} />));
+    expect(button("Use this folder")!.disabled).toBe(false);
+    await act(async () => button("Bad")!.click());
+    expect(button("Use this folder")!.disabled).toBe(true);
+    await act(async () => goUp().click());
+    await act(async () => button("Slow")!.click());
+    expect(button("Use this folder")!.disabled, "still loading").toBe(true);
+    await act(async () => release([]));
+    expect(button("Use this folder")!.disabled).toBe(false);
+    await act(async () => button("Use this folder")!.click());
+    expect(onPick).toHaveBeenCalledWith("Slow");
+  });
+
+  it("CloudFolderPickerSheet: a parent that builds listFolders anew on every render lists nothing again (F4)", async () => {
+    let calls = 0;
+    const mount = () =>
+      act(async () =>
+        root.render(
+          <CloudFolderPickerSheet
+            title="Folder"
+            listFolders={async (p) => {
+              calls += 1;
+              return p === "" ? ["A"] : [];
+            }}
+            onPick={() => {}}
+            onClose={() => {}}
+          />,
+        ),
+      );
+    await mount();
+    await mount();
+    await mount();
+    expect(calls).toBe(1);
+    await act(async () => button("A")!.click());
+    expect(calls).toBe(2);
+  });
+});

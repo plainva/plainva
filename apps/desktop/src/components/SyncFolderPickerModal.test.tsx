@@ -119,6 +119,26 @@ describe("SyncFolderPickerModal", () => {
     expect(useButton().disabled).toBe(true);
   });
 
+  it("stands in a folder that could not be read, and goes up from it (review of 2026-12-20, F1)", async () => {
+    const listFolders = vi.fn(async (path: string) => {
+      if (path === "Bad") throw new Error("Bad: 403");
+      return path === "" ? ["Bad", "Good"] : [];
+    });
+    const onSelect = vi.fn();
+    await render(<SyncFolderPickerModal listFolders={listFolders} rootLabel="bucket" onSelect={onSelect} onCancel={() => {}} />);
+    await act(async () => rowByText("Bad").click());
+    expect(container.textContent).toContain("Bad: 403");
+    expect(container.textContent).toContain("bucket / Bad");
+    expect(container.textContent).not.toContain("Empty folder");
+    expect(useButton().disabled).toBe(true);
+    await act(async () => rowByText(".. (Go up)").click());
+    expect(container.textContent).not.toContain("Bad: 403");
+    await act(async () => rowByText("Good").click());
+    expect(useButton().disabled).toBe(false);
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenCalledWith("Good");
+  });
+
   // --- "New folder" row (2026-07-13) -------------------------------------
 
   const newFolderInput = () =>

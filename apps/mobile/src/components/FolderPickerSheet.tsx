@@ -24,7 +24,13 @@ export function FolderPickerSheet({
   excludePrefix?: string;
 }) {
   const { t } = useTranslation();
-  const [path, setPath] = useState("");
+  // The path belongs to the vault it was walked in: a vault switched while the
+  // sheet is open starts at its top, not at a path of the old vault
+  // (review of 2026-12-20).
+  // By its id: the vault object may be built anew on a render.
+  const [at, setAt] = useState<{ vaultId: string | undefined; path: string }>({ vaultId: vault.vaultId, path: "" });
+  const path = at.vaultId === vault.vaultId ? at.path : "";
+  const setPath = (next: string) => setAt({ vaultId: vault.vaultId, path: next });
   // The rows belong to the folder they were listed for. Shown under the next
   // one while it loads, a quick second tap joined a name of the old level to
   // the new path, and "Use this folder" picked a folder that does not exist
@@ -93,6 +99,9 @@ export function FolderPickerSheet({
           </Button>
           <Button
             variant="primary"
+            // Only for a level whose listing came through, as on the desktop
+            // (review of 2026-12-20, F1).
+            disabled={!shown || shown.error !== null}
             onClick={() => {
               onPick(path);
               onClose();
