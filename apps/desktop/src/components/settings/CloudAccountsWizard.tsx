@@ -568,6 +568,7 @@ export const CloudAccountsWizard: React.FC<WizardProps> = ({ vaultPath, runtime,
       {showFolderPicker && result.filesProvider && (
         <SyncFolderPickerModal
           listFolders={(p) => listSyncFoldersFromSlots(vaultPath, result.filesProvider!, p)}
+          sourceKey={`${vaultPath}\n${result.filesProvider}`}
           createFolder={(p) => createSyncFolderFromSlots(vaultPath, result.filesProvider!, p)}
           rootLabel={providerName}
           allowRoot={result.filesProvider === "s3"}

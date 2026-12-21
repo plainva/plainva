@@ -256,6 +256,25 @@ describe("SyncFolderPickerModal", () => {
     expect(onSelect).toHaveBeenCalledWith("");
   });
 
+  it("an overtaken answer does not end the loading of the latest one: \"Use\" stays off until it lands", async () => {
+    const onSelect = vi.fn();
+    let releaseOld: (names: string[]) => void = () => {};
+    let releaseNew: (names: string[]) => void = () => {};
+    const oldSource = vi.fn((path: string) => (path === "" ? Promise.resolve(["Vorlagen"]) : new Promise<string[]>((resolve) => { releaseOld = resolve; })));
+    const newSource = vi.fn(() => new Promise<string[]>((resolve) => { releaseNew = resolve; }));
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/a" listFolders={oldSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    await act(async () => rowByText("Vorlagen").click());
+    // Another source, its root still loading.
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/b" listFolders={newSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    // The old answer lands first: the new root is still not there.
+    await act(async () => releaseOld([]));
+    expect(useButton().disabled).toBe(true);
+    await act(async () => releaseNew(["Fresh"]));
+    expect(useButton().disabled).toBe(false);
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenCalledWith("");
+  });
+
   it("starts again at the root when what is listed changes (another vault)", async () => {
     const onSelect = vi.fn();
     const of = (vault: string) => async (path: string) => (path === "" ? [`${vault}-folder`] : []);

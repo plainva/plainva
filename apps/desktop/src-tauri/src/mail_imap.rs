@@ -2468,6 +2468,24 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&shown_head_lines(raw)), lines);
     }
 
+    /// A line of blanks in the head is folding white space, as on the phone: the fields after it stay fields and are
+    /// not shown as text (review mail-reply-to-2, G4). mail-parser 1.0.5 reads so by itself, measured against the
+    /// forms of review mail-antwort-nachzug-3 (F4): this holds it there through an update.
+    #[test]
+    fn reads_the_head_on_past_a_line_of_blanks() {
+        for blanks in [" ", "\t", " \t "] {
+            let raw = format!("From: Ada <ada@example.org>\r\n{blanks}\r\nReply-To: list@lists.example\r\nSubject: Hello\r\n\r\nBody text\r\n");
+            let message = message_from_raw(raw.as_bytes(), 1, None).unwrap();
+            assert_eq!(message.subject, "Hello", "{blanks:?}");
+            let text = message.text.as_deref().unwrap_or("");
+            assert!(!text.contains("Reply-To"), "{blanks:?}: {text}");
+            assert!(text.contains("Body text"), "{blanks:?}");
+        }
+        let bare = message_from_raw(b"From: a@x.example\n \t \nReply-To: list@lists.example\nSubject: Hello\n\nBody\n", 1, None).unwrap();
+        assert_eq!(bare.subject, "Hello");
+        assert!(bare.text.as_deref().unwrap_or("").contains("Body"));
+    }
+
     /// The shared cases (`headLinesCases.json`): what this filter hands on for each raw head. `replyTo.test.ts` in
     /// both shells reads exactly these lines with the desktop's reader and the raw head with the phone's, so a field
     /// this filter drops (a blank or a tab before the colon, review mail-reply-to-2 G1) shows as a disagreement there.
