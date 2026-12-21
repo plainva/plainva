@@ -261,3 +261,41 @@ test('a folder names the files it could not keep', async ({ page }, testInfo) =>
   await question.getByRole('button', { name: /^(Cancel|Abbrechen)$/ }).click();
   expect(await mockFile(page, '/test-vault/Archiv/Scan.md')).toBeTruthy();
 });
+
+// Issue #209, first review F3: a deletion never closes a tab that holds
+// unsaved text, here in the window that deletes. The tab stays, says the
+// note is gone, keeps the text; nothing is written back but by "Save here
+// again", and closing the tab recreates nothing. A clean tab closes.
+const tabLabels = (page: Page) => page.locator('.tabstrip-label').allTextContents();
+
+test('deleting a note with unsaved text in this window keeps its tab and its text, and recreates nothing', async ({ page }) => {
+  await openVault(page);
+  await page.getByTestId('file-tree').getByText('Welcome', { exact: true }).click();
+  const editor = page.locator('.cm-content').first();
+  await expect(editor).toContainText('Welcome to the mock vault');
+  await editor.click();
+  await page.keyboard.press('Control+End');
+  // Typed and deleted before the autosave can land.
+  await page.keyboard.type(' ungespeichert');
+  await deleteViaTree(page, 'Welcome');
+
+  await expect(page.getByTestId('editor-vanished')).toBeVisible({ timeout: 10000 });
+  await expect(editor).toContainText('ungespeichert');
+  expect(await tabLabels(page)).toContain('Welcome');
+  await page.waitForTimeout(2500);
+  expect(await mockFile(page, '/test-vault/Welcome.md')).toBeUndefined();
+  // Closing the tab writes nothing back either.
+  await page.locator('.pv-tab-close').first().click();
+  await page.waitForTimeout(1500);
+  expect(await mockFile(page, '/test-vault/Welcome.md')).toBeUndefined();
+});
+
+test('deleting a clean note closes its tab, as before', async ({ page }) => {
+  await openVault(page);
+  await page.getByTestId('file-tree').getByText('Doc', { exact: true }).click();
+  await expect(page.locator('.cm-content').first()).toContainText('The text of the doc.');
+  await deleteViaTree(page, 'Doc');
+  await expect.poll(() => mockFile(page, '/test-vault/Doc.md')).toBeUndefined();
+  await expect.poll(() => tabLabels(page)).not.toContain('Doc');
+  await expect(page.getByTestId('editor-vanished')).toHaveCount(0);
+});

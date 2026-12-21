@@ -380,7 +380,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
   }, [vaultAdapter]);
   const {
     layout, layoutReady, adoptTransferredTab, splitRatio, activePane, activePath, isSplit, activeSplitDirection,
-    openTab, openInFocusedPane, focusOrOpenVirtual, openInOtherPane, openPathInSplit, navigateTab, selectTab, closeTab, closeTabsBulk, toggleTabPinned, closeTabsByPrefix,
+    openTab, openInFocusedPane, focusOrOpenVirtual, openInOtherPane, openPathInSplit, navigateTab, selectTab, closeTab, closeTabsBulk, toggleTabPinned, closeTabsByPrefix, closeDeletedTabs,
     renameTabPrefix, focusPane, splitEditor, splitEditorWithTab, moveTabTo, setSplitRatio, normalizeNow,
   } = usePaneLayout({
     vaultPath,
@@ -424,7 +424,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
   }, [vaultPath, renameTabPrefix]);
   // A move, rename or removal anywhere in the vault, asked for in this window
   // or another, reaches this window's tabs (issue #209).
-  usePathChangeFollow(vaultPath, renameTabPrefix, closeTabsByPrefix);
+  usePathChangeFollow(vaultPath, renameTabPrefix, closeDeletedTabs);
   useTabTransferTarget(vaultPath, vaultAdapter, layoutReady, !windowLabel, adoptTransferredTab);
   const tabTransfer = useTabTransferSource(vaultPath, windowLabel ?? null, layout, selectTab, closeTab);
 
@@ -928,7 +928,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
   // pinboard, graph…): close affected tabs. Bookmarks remain as visibly missing targets until
   // the user removes them; an external deletion follows the same rule.
   const handleCascadeDeleted = useStableHandler((paths: string[]) => {
-    for (const p of paths) closeTabsByPrefix(p);
+    for (const p of paths) closeDeletedTabs(p);
 
   });
 
@@ -1824,7 +1824,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
                   activePath={activePath}
                   onSelect={openInFocusedPane}
                   onExpandedStateChange={setTreeHasExpanded}
-                  onCloseTabsByPrefix={closeTabsByPrefix}
+                  onCloseTabsByPrefix={closeDeletedTabs}
                   onRenameTabPrefix={renameTabPrefix}
                   externalQuery={leftQueryDebounced}
                   sort={treeSort}
