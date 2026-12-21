@@ -159,7 +159,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 # when the job has ended (src/print_native.rs, issue #209). Already in the
 # lock file through wry, with the classes it uses.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSPrintInfo", "NSPrintOperation", "NSWindow", "NSView", "NSResponder"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSPrintInfo", "NSPrintOperation", "NSWindow", "NSView", "NSResponder", "NSApplication"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-app-kit", "WKWebView"] }
 
 # Spell checking in WebKitGTK (src/linux_spellcheck.rs): the checker and its
