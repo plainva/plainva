@@ -239,8 +239,8 @@ export class DropboxSyncTarget implements ISyncTarget {
           headers,
           offset: stream.offset,
           length: stream.length,
-        }, { brake: this.brake })
-      : await fetchWithRetry(() => this.request("POST", url, { ...init, headers }), kind, { brake: this.brake });
+        }, { brake: this.brake, signal: init.signal })
+      : await fetchWithRetry(() => this.request("POST", url, { ...init, headers }), kind, { brake: this.brake, signal: init.signal });
     if (res.status === 401 && !isRetry) {
       discardResponse(res);
       await this.refreshAccessToken();

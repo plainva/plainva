@@ -9,11 +9,15 @@
  * the pull (`MAX_CONSECUTIVE_PULL_FAILURES`). The brake makes every request
  * of the same account hold while the service asked us to wait:
  *
- * - A throttling answer (429, 503, or what a provider names, such as Drive's
- *   403 `rateLimitExceeded`) sets a hold: until `Retry-After` when the
- *   service sent one, otherwise 1 s, doubled for each further throttle with
- *   no success in between, plus up to 1 s of jitter (Google's truncated
- *   exponential backoff), and never longer than {@link BRAKE_MAX_HOLD_MS}.
+ * - A throttling answer (429, what a provider names, such as Drive's 403
+ *   `rateLimitExceeded`, and a 503 that carries `Retry-After`) sets a hold:
+ *   until `Retry-After` when the service sent one, otherwise 1 s, doubled
+ *   for each further throttle with no success in between, plus up to 1 s of
+ *   jitter (Google's truncated exponential backoff), and never longer than
+ *   {@link BRAKE_MAX_HOLD_MS}. A 503 without `Retry-After` may be one broken
+ *   path and holds nothing (`fetchWithRetry`).
+ * - Served is an answer below 500 that is not a throttle: a 5xx never counts
+ *   as the account's progress.
  * - Every request of the account waits out the hold before it is sent.
  * - Holding is not repeating: which answers are retried, and for which kind
  *   of request, stays as `fetchWithRetry` decides (a write is still only
@@ -22,9 +26,17 @@
  * The scope is the service account as far as the target can tell without
  * asking the service: the OAuth client (Drive, OneDrive, Dropbox), the
  * server (WebDAV), the bucket (S3). Two vaults on the same account share a
- * brake; two accounts on the same client share one too, which only makes
- * them more careful. A brake lives in one JavaScript context: two desktop
- * windows do not share one.
+ * brake. Wider than one account, on purpose:
+ *
+ * - Every account of the device on one OAuth client shares one brake. The
+ *   providers also meter per client (Drive's per-project quota, Graph's
+ *   per-app limits), and a hold of one account holds the others for at most
+ *   {@link BRAKE_MAX_HOLD_MS}: slower, never more requests.
+ * - Two users of one WebDAV server share one: servers such as Nextcloud
+ *   limit by address, and both come from the same one.
+ *
+ * A brake lives in one JavaScript context: two desktop windows do not share
+ * one.
  */
 
 /** The longest hold one throttling answer sets. */

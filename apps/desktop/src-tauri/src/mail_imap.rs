@@ -256,8 +256,56 @@ impl imap::Authenticator for Xoauth2 {
 fn login_client(client: imap::Client<TlsStream>, user: &str, pass: &str, auth: Option<MailAuth>) -> Result<ImapSession, String> {
     if auth == Some(MailAuth::Xoauth2) {
         let response = Xoauth2 { payload: oauth_payload(user, pass)?, sent: std::cell::Cell::new(false) };
-        client.authenticate("XOAUTH2", &response).map_err(|_| "MAIL_OAUTH_REJECTED".to_string())
+        client.authenticate("XOAUTH2", &response).map_err(|(e, _)| xoauth2_refusal(e))
     } else { client.login(user, pass).map_err(|(e, _)| format!("login failed: {e}")) }
+}
+
+/// The verdict on a failed AUTHENTICATE XOAUTH2 (finding 2026-12-18). Only a
+/// tagged NO that does not say "later" is the server refusing the sign-in;
+/// before, every failure was — a dropped connection, a timeout, Gmail's "too
+/// many simultaneous connections" — and each read as "sign in again".
+/// `MAIL_AUTH_UNAVAILABLE` is the shared code of the core's sign-in verdict
+/// (`signInVerdict.ts`); the phone's TypeScript transport writes the same.
+pub(crate) fn xoauth2_refusal(error: imap::error::Error) -> String {
+    match error {
+        imap::error::Error::No(text) if !says_later(&text) => "MAIL_OAUTH_REJECTED".to_string(),
+        imap::error::Error::No(_) | imap::error::Error::Bad(_) => "MAIL_AUTH_UNAVAILABLE".to_string(),
+        other => format!("mail connection lost during authentication: {other}"),
+    }
+}
+
+/// A server's words for "not now": the response code (`[UNAVAILABLE]`,
+/// `[LIMIT]`) is parsed away by the imap crate, the text is what remains.
+pub(crate) fn says_later(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    ["too many", "try again", "temporar", "unavailable", "later", "busy", "limit"].iter().any(|word| text.contains(word))
+}
+
+#[cfg(test)]
+mod xoauth2_refusal_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plain_no_is_a_refused_sign_in() {
+        assert_eq!(xoauth2_refusal(imap::error::Error::No("Invalid credentials (Failure)".into())), "MAIL_OAUTH_REJECTED");
+        for later in ["Too many simultaneous connections. (Failure)", "Temporary authentication failure", "Service unavailable, try again later"] {
+            assert_eq!(xoauth2_refusal(imap::error::Error::No(later.into())), "MAIL_AUTH_UNAVAILABLE", "{later}");
+        }
+        assert_eq!(xoauth2_refusal(imap::error::Error::Bad("Invalid SASL argument".into())), "MAIL_AUTH_UNAVAILABLE");
+    }
+
+    #[test]
+    fn a_lost_connection_is_no_refusal() {
+        for error in [
+            imap::error::Error::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out")),
+            imap::error::Error::Io(std::io::Error::new(std::io::ErrorKind::ConnectionReset, "connection reset by peer")),
+            imap::error::Error::ConnectionLost,
+        ] {
+            let said = xoauth2_refusal(error);
+            assert!(said.starts_with("mail connection lost during authentication"), "{said}");
+            assert_ne!(said, "MAIL_OAUTH_REJECTED");
+        }
+    }
 }
 
 /// True for a loopback host (localhost / 127.0.0.0/8 / ::1). A TLS connection
@@ -2415,6 +2463,24 @@ mod tests {
         let raw = b"From : first@x.example\r\nFrom-X: no\r\nTox: no\r\nFrom\t: second@y.example\r\n \r\nTo: me@example.org\r\n\r\nTo: in the body\r\n";
         let lines = "From : first@x.example\r\nFrom\t: second@y.example\r\n \r\nTo: me@example.org\r\n";
         assert_eq!(String::from_utf8_lossy(&shown_head_lines(raw)), lines);
+    }
+
+    /// A line of blanks in the head is folding white space, as on the phone: the fields after it stay fields and are
+    /// not shown as text (review mail-reply-to-2, G4). mail-parser 1.0.5 reads so by itself, measured against the
+    /// forms of review mail-antwort-nachzug-3 (F4): this holds it there through an update.
+    #[test]
+    fn reads_the_head_on_past_a_line_of_blanks() {
+        for blanks in [" ", "\t", " \t "] {
+            let raw = format!("From: Ada <ada@example.org>\r\n{blanks}\r\nReply-To: list@lists.example\r\nSubject: Hello\r\n\r\nBody text\r\n");
+            let message = message_from_raw(raw.as_bytes(), 1, None).unwrap();
+            assert_eq!(message.subject, "Hello", "{blanks:?}");
+            let text = message.text.as_deref().unwrap_or("");
+            assert!(!text.contains("Reply-To"), "{blanks:?}: {text}");
+            assert!(text.contains("Body text"), "{blanks:?}");
+        }
+        let bare = message_from_raw(b"From: a@x.example\n \t \nReply-To: list@lists.example\nSubject: Hello\n\nBody\n", 1, None).unwrap();
+        assert_eq!(bare.subject, "Hello");
+        assert!(bare.text.as_deref().unwrap_or("").contains("Body"));
     }
 
     /// The shared cases (`headLinesCases.json`): what this filter hands on for each raw head. `replyTo.test.ts` in

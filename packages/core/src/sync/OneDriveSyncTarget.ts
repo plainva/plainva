@@ -214,7 +214,7 @@ export class OneDriveSyncTarget implements ISyncTarget {
     const res = await fetchWithRetry(
       () => this.request(method, url, { ...init, headers }),
       method === "GET" ? "read" : "write",
-      { brake: this.brake }
+      { brake: this.brake, signal: init.signal }
     );
     if (res.status === 401 && !isRetry) {
       discardResponse(res);

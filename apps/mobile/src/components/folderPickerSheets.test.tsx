@@ -24,6 +24,7 @@ vi.mock("../hooks/useSheetGuard", () => ({ useSheetGuard: (_id: string, _dirty: 
 
 import { FolderPickerSheet } from "./FolderPickerSheet";
 import { CloudFolderPickerSheet } from "./CloudFolderPickerSheet";
+import { AttachPickSheet } from "./AttachPickSheet";
 import type { MobileVault } from "../services/vaultService";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -96,5 +97,44 @@ describe.each(pickers)("$name", ({ mount }) => {
     await act(async () => root.render(mount(async (path: string) => fn(path), onPick)));
     await act(async () => button("Use this folder")!.click());
     expect(onPick).toHaveBeenCalledWith("Alpha");
+  });
+});
+
+describe("FolderPickerSheet when the listing fails", () => {
+  it("says so instead of loading for good", async () => {
+    listing.fn = async () => { throw new Error("The folder cannot be read"); };
+    await act(async () => root.render(<FolderPickerSheet vault={{} as MobileVault} title="Folder" onPick={() => {}} onClose={() => {}} />));
+    expect(container.textContent).toContain("The folder cannot be read");
+    expect(container.textContent).not.toContain("Loading");
+  });
+});
+
+describe("AttachPickSheet", () => {
+  it("shows no row of the last level while the next one loads (finding 2026-12-19)", async () => {
+    const onPick = vi.fn();
+    let release: (entries: Array<{ name: string; path: string; isDirectory: boolean }>) => void = () => {};
+    const listDir = (path: string) =>
+      path === ""
+        ? Promise.resolve([{ name: "Alpha", path: "Alpha", isDirectory: true }, { name: "Beta", path: "Beta", isDirectory: true }, { name: "root.pdf", path: "root.pdf", isDirectory: false }])
+        : new Promise<Array<{ name: string; path: string; isDirectory: boolean }>>((resolve) => { release = resolve; });
+    const vault = { files: { listDir } } as unknown as MobileVault;
+    await act(async () => root.render(<AttachPickSheet vault={vault} onPick={onPick} onClose={() => {}} />));
+    expect(button("root.pdf")).toBeDefined();
+    await act(async () => button("Alpha")!.click());
+    // Alpha still loading: neither the root's folders nor its file are on offer.
+    expect(button("Beta")).toBeUndefined();
+    expect(button("root.pdf")).toBeUndefined();
+    await act(async () => release([{ name: "inner.pdf", path: "Alpha/inner.pdf", isDirectory: false }]));
+    await act(async () => button("inner.pdf")!.click());
+    expect(onPick).toHaveBeenCalledWith("Alpha/inner.pdf");
+  });
+});
+
+describe("FolderPickerSheet without an excluded folder", () => {
+  it("hides nothing, also not the folders under one called \"undefined\"", async () => {
+    listing.fn = async (path: string) => (path === "" ? ["undefined"] : path === "undefined" ? ["kept"] : []);
+    await act(async () => root.render(<FolderPickerSheet vault={{} as MobileVault} title="Folder" onPick={() => {}} onClose={() => {}} />));
+    await act(async () => button("undefined")!.click());
+    expect(button("kept")).toBeDefined();
   });
 });
