@@ -694,8 +694,13 @@ pub fn run() {
             // central window sends no `Destroyed` when the app quits while it
             // is open, or while it waits to be destroyed (src/window_retire.rs).
             if let tauri::RunEvent::Exit = &event {
-                mcp_client::shutdown(&app.state::<mcp_client::McpClientState>());
-                acp::shutdown(&app.state::<acp::AcpState>());
+                // Both at once: each waits for its programs to go (F13).
+                let mcp = app.state::<mcp_client::McpClientState>();
+                let acp = app.state::<acp::AcpState>();
+                std::thread::scope(|scope| {
+                    scope.spawn(|| mcp_client::shutdown(&mcp));
+                    acp::shutdown(&acp);
+                });
             }
             if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
                 window_state::flush(app);

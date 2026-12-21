@@ -743,6 +743,9 @@ export async function graphSendMail(
    * because Graph rejects a `from` the mailbox has no SendAs right for. */
   from = ""
 ): Promise<void> {
+  // A recipient field with a line break is refused as the SMTP path refuses it (`buildMimeMessage`, `validate_headers`
+  // in mail_smtp.rs), never sent to fewer recipients than it names (review mail-antwort-nachzug-3-2, F11).
+  if ([to, cc, bcc, from].some((field) => /[\r\n\0]/.test(field))) throw new Error("Invalid mail header");
   const rt = await runtimeFor(vaultPath, account);
   const message: Record<string, unknown> = {
     subject,
