@@ -377,3 +377,67 @@ describe("V8's head counts only in its own form", () => {
     }
   });
 });
+
+describe("the cut's work grows with the text, not with its square", () => {
+  // The texts of a fixed seed, cut as at eb3713db2: the searches in reach of
+  // their markers changed no result.
+  it("cuts as before", async () => {
+    const { createHash } = await import("node:crypto");
+    let seed = 20261221;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const PARTS = ["Unexpected token 'G', \"", "Unexpected token ']', ...\"", "Unexpected token 'G'", "Unexpected token '", " is not valid JSON", "G", '"', ', "', "', ...\"", "x".repeat(25), "\n", "[REDACTED]", '"Infinity', '"NaN', '"undefined', "Unexpected token ", " in JSON at position", "]", "🔑"];
+    const hash = createHash("sha256");
+    let changed = 0;
+    for (let k = 0; k < 3000; k++) {
+      let text = "";
+      const parts = 2 + rnd() * 14;
+      for (let i = 0; i < parts; i++) text += PARTS[Math.floor(rnd() * PARTS.length)];
+      const cut = withoutParseExcerpt(text);
+      if (cut !== text) changed++;
+      hash.update(`${cut}\u0000`);
+    }
+    expect(changed).toBe(2102);
+    expect(hash.digest("hex")).toBe("d352ba0ba82c51f79a353d7cd2d212ac9d6c2b3b05d4bbaaf7ba5c35e5d76c6b");
+  });
+
+  // Counted, not timed: every unit a string search walks and every item an
+  // array test visits, while cutting a long text. A search to the end of the
+  // text per marker (each tail of a cut text looked for a head up to the end)
+  // walks the text once per message.
+  it("walks a long text a bounded number of times", () => {
+    const message = (() => { try { JSON.parse("Geheim"); } catch (error) { return (error as Error).message; } return ""; })();
+    // [text, bound in walks of the text]. The last is built to keep cutting:
+    // it takes every pass (a fixed number), each linear.
+    const texts: Array<[string, number]> = [
+      [`${message} `.repeat(2000), 40],
+      [withoutParseExcerpt(`${message} `.repeat(2000)), 40],
+      [" is not valid JSON".repeat(3000), 40],
+      [`${"Unexpected token '".repeat(2000)}${" is not valid JSON".repeat(2000)}`, 250],
+    ];
+    const proto = String.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const arrays = Array.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const saved = { indexOf: proto.indexOf!, lastIndexOf: proto.lastIndexOf!, some: arrays.some! };
+    for (const [text, bound] of texts) {
+      let walked = 0;
+      proto.indexOf = function (this: string, search: unknown, from?: unknown) {
+        const at = saved.indexOf.call(this, search, from) as number;
+        walked += (at < 0 ? this.length : at + String(search).length) - Math.max(0, Number(from) || 0);
+        return at;
+      };
+      proto.lastIndexOf = function (this: string, search: unknown, from?: unknown) {
+        const at = saved.lastIndexOf.call(this, search, from) as number;
+        walked += Math.min(this.length, from === undefined ? this.length : Number(from) + 1) - Math.max(0, at);
+        return at;
+      };
+      arrays.some = function (this: unknown[], ...args: unknown[]) { walked += this.length; return saved.some.apply(this, args); };
+      try {
+        withoutParseExcerpt(text);
+      } finally {
+        proto.indexOf = saved.indexOf;
+        proto.lastIndexOf = saved.lastIndexOf;
+        arrays.some = saved.some;
+      }
+      expect(walked, text.slice(0, 40)).toBeLessThan(bound * text.length);
+    }
+  });
+});

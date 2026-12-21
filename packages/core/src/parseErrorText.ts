@@ -76,8 +76,13 @@ function v8Cuts(text: string): Cut[] {
   for (const tail of occurrences(text, V8_TAIL)) {
     // From the FIRST token words in reach, across lines: the excerpt is raw
     // and may itself hold the words or a line break.
-    const head = text.indexOf(V8_TOKEN, Math.max(0, tail - V8_RUN_MAX));
-    if (head >= 0 && head < tail) {
+    // Searched in reach only: a search to the end of the text per tail made a
+    // long text quadratic (a cut text has no head left, so every tail walked
+    // the rest of it).
+    const reach = Math.max(0, tail - V8_RUN_MAX);
+    const inReach = text.slice(reach, tail).indexOf(V8_TOKEN);
+    const head = inReach < 0 ? -1 : reach + inReach;
+    if (head >= 0) {
       cuts.push({ from: head, to: tail, with: `Unexpected token ${REDACTED}` });
       continue;
     }
@@ -90,13 +95,20 @@ function v8Cuts(text: string): Cut[] {
   // A head whose tail was cut off (a sink that shortened the text first, a
   // first line of a message whose excerpt held a line break): everything a run
   // could hold after it goes, across lines, up to the end of the text.
+  // The tail cuts stand in the order of their tails; heads come in order too,
+  // so one walk over them says which head a cut covers.
+  const tailCuts = cuts.slice().sort((a, b) => a.from - b.from);
+  let reachedTo = 0, next = 0;
   for (const head of occurrences(text, V8_TOKEN)) {
-    if (cuts.some((cut) => cut.from <= head && head < cut.to)) continue;
+    while (next < tailCuts.length && tailCuts[next]!.from <= head) reachedTo = Math.max(reachedTo, tailCuts[next++]!.to);
+    if (head < reachedTo) continue;
     // Only V8's own form counts: one character, then its excerpt. A script
     // error names a token (`Unexpected token '<'`, `'export'`) and quotes no
     // input; JavaScriptCore's fixed `Unexpected token '}'` neither.
     if (!V8_HEAD_FORM.test(text.slice(head + V8_TOKEN.length, head + V8_TOKEN.length + 9))) continue;
-    cuts.push({ from: head, to: Math.min(text.length, head + V8_RUN_MAX + V8_TAIL.length), with: `Unexpected token ${REDACTED}` });
+    const to = Math.min(text.length, head + V8_RUN_MAX + V8_TAIL.length);
+    cuts.push({ from: head, to, with: `Unexpected token ${REDACTED}` });
+    reachedTo = Math.max(reachedTo, to);
   }
   for (const tail of occurrences(text, V8_OLD_TAIL)) {
     for (const units of [1, 2]) {
