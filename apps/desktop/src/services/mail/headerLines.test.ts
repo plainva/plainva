@@ -85,6 +85,26 @@ describe("reading a header block, both shells alike", () => {
     expect(readFileSync(join(TABLES, "headerLinesFuzz.json"), "utf8")).toBe(tables.fuzz);
   });
 
+  it("reads the fold forms as set down by hand, not as the generator wrote them (review 2, F9)", () => {
+    // [raw, the uncertain fields, fields that must read so]; the same list stands in header_lines.rs.
+    const forms: Array<[string, string, string[], Record<string, string>]> = [
+      // What follows a lone CR in a fold under a field is a line of its own for a reader that ends lines there.
+      ["lone CR in a fold", "Subject: hi\r\n x\rFrom: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n", ["from", "subject"], {}],
+      // A fold under a line that is no field (a byte-order mark before its name) still counts.
+      ["fold under a BOM field", "\uFEFFX: a\r\n\tFrom: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n", ["from", "x"], {}],
+      // A fold under a field continues it (H1).
+      ["fold begins with To", "Subject: s\r\n To: x\r\nTo: me@x.org\r\n\r\nbody\r\n", [], { to: "me@x.org", subject: "s To: x" }],
+      ["fold begins with From", "X:a\r\n\tFrom:b\r\nFrom: ada@x.org\r\n\r\nbody\r\n", [], { from: "ada@x.org" }],
+      ["fold begins with Reply-To", "From: a@x.org\r\nX-Note: n\r\n\tReply-To: r@x.org\r\nReply-To: list@lists.example\r\n\r\nbody\r\n", [], { from: "a@x.org", "reply-to": "list@lists.example" }],
+      ["oversigned DKIM list", "DKIM-Signature: v=1; d=example.org;\r\n\th=from:from:reply-to:subject:\r\n\t to:to:cc;\r\n\tb=AbCd\r\nFrom: Ada <ada@example.org>\r\nTo: bob@example.net\r\nSubject: s\r\n\r\nbody\r\n", [], { from: "Ada <ada@example.org>", to: "bob@example.net" }],
+    ];
+    for (const [name, raw, uncertain, fields] of forms) {
+      const reading = readHeaderBlock(decodeHeaderBlock(new TextEncoder().encode(raw)));
+      expect([...reading.uncertain].sort(), name).toEqual(uncertain);
+      for (const [field, value] of Object.entries(fields)) expect(plain(reading.fields.get(field)), `${name} ${field}`).toBe(value);
+    }
+  });
+
   it("holds every field of a signed or relayed head certain, as the earlier readers read it (review 1, F5)", () => {
     // DKIM and ARC fold their h= list, Received and Authentication-Results their clauses; a fold that begins with a
     // name (`\t to:to:cc:`) continues the field above it and is no field of its own.

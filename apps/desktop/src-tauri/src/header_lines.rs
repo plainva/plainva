@@ -394,6 +394,33 @@ mod tests {
         cases.len()
     }
 
+    /// The fold forms as set down by hand, not as the generator wrote them (review 2 of mail-kopf-feldname, F9); the
+    /// same list stands in `headerLines.test.ts`. Over the whole head and over the lines handed on to the web view.
+    #[test]
+    fn reads_the_fold_forms_as_set_down_by_hand() {
+        let forms: [(&str, &str, &[&str], &[(&str, &str)]); 6] = [
+            ("lone CR in a fold", "Subject: hi\r\n x\rFrom: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n", &["from", "subject"], &[]),
+            ("fold under a BOM field", "\u{feff}X: a\r\n\tFrom: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n", &["from", "x"], &[]),
+            ("fold begins with To", "Subject: s\r\n To: x\r\nTo: me@x.org\r\n\r\nbody\r\n", &[], &[("to", "me@x.org"), ("subject", "s To: x")]),
+            ("fold begins with From", "X:a\r\n\tFrom:b\r\nFrom: ada@x.org\r\n\r\nbody\r\n", &[], &[("from", "ada@x.org")]),
+            ("fold begins with Reply-To", "From: a@x.org\r\nX-Note: n\r\n\tReply-To: r@x.org\r\nReply-To: list@lists.example\r\n\r\nbody\r\n", &[], &[("from", "a@x.org"), ("reply-to", "list@lists.example")]),
+            ("oversigned DKIM list", "DKIM-Signature: v=1; d=example.org;\r\n\th=from:from:reply-to:subject:\r\n\t to:to:cc;\r\n\tb=AbCd\r\nFrom: Ada <ada@example.org>\r\nTo: bob@example.net\r\nSubject: s\r\n\r\nbody\r\n", &[], &[("from", "Ada <ada@example.org>"), ("to", "bob@example.net")]),
+        ];
+        let named = ["subject", "from", "to", "reply-to"];
+        for (name, raw, uncertain, fields) in forms {
+            let reading = read_header_block(raw.as_bytes());
+            let got: Vec<&str> = reading.uncertain.iter().map(String::as_str).collect();
+            assert_eq!(got, uncertain, "uncertain fields of {name}");
+            for (field, value) in fields {
+                assert_eq!(reading.fields.get(*field).map(|v| text_of(v)).as_deref(), Some(*value), "{field} of {name}");
+            }
+            let lines = read_header_block(&named_header_lines(raw.as_bytes(), &named));
+            let got: Vec<&str> = lines.uncertain.iter().map(String::as_str).filter(|n| named.contains(n)).collect();
+            let want: Vec<&str> = uncertain.iter().copied().filter(|n| named.contains(n)).collect();
+            assert_eq!(got, want, "uncertain fields of {name} over the lines handed on");
+        }
+    }
+
     #[test]
     fn reads_every_shared_case_as_the_web_view() {
         assert!(reads_every_case(include_str!("../../../../packages/ui/src/mail/headerLinesCases.json")) >= 30);
