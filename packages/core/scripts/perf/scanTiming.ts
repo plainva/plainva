@@ -110,13 +110,16 @@ export function matchedFactor(countAt: (factor: number) => StageCount, most = 64
 
 /**
  * How much more a scan may take at the block stage's step (`stageStep`) than one row under it: the window that grows
- * there reads the note again, some three to five times a line (measured on the hunt's tables, 2.7 to 4.5 times,
- * review of tabellen-suche-956860), and no more lines than `stageReadBound` allows — but a stage that grows dearer a
+ * there reads the note again, at most some six times the time (1.38 to 5.84 over the 17 steps in 1 000 tables of
+ * five seeds, 2026-12-21), and no more lines than `stageReadBound` allows — but a stage that grows dearer a
  * line without reading more lines is not counted. Eight times, and 50 ms besides for the noise of times of some
  * tens of milliseconds (F4; the judgement across the step until 2026-12-19 caught such a stage only above sixteen).
  */
 export const STEP_TIMES = 8;
 export const stepWithin = (below: number, at: number): boolean => at <= STEP_TIMES * below + 50;
+
+/** How much of what `stepWithin` allows the time at the step took: 1 at its edge. */
+export const stepShare = (below: number, at: number): number => at / (STEP_TIMES * below + 50);
 
 /**
  * The first size at which a window of the block stage grows, between `below` (none grew) and `above` (one did):

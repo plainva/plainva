@@ -995,8 +995,14 @@ window that grows in the middle reads up to just under four times what it moves 
 both sides alike, or the step is not between the sizes the counts put it at, the hunt reports the table
 instead of measuring (until 2026-12-21 it timed the scan at 64 and 512 times the table, and passed a
 missing step). And at the step the scan is timed as well: one row more than a note read in one window
-may take at most eight times as long and 50 ms (`stepWithin`; measured 2.7 to 4.5 times), so that a
-stage that grows dearer a line without reading more lines is found too.
+may take at most eight times as long and 50 ms (`stepWithin`), so that a
+stage that grows dearer a line without reading more lines is found too. Over the 1 000 tables of five
+seeds (k 0 to 199 of 956860, 553999, 1, 202278 and 771435) 17 have such a step; the ratio was 1.38 to
+5.84 and the most a step took was 41 % of the bound (the fastest of eight runs, on one machine,
+2026-12-21). The hunt prints each step it timed — rows, both times, the ratio and the share of the
+bound — and lists them in the job's summary (`stepLine`, `reportSteps`): a report beside the
+verdict, never judged by it; a ratio of 6 or more, or more than 60 % of the bound, is marked for a
+proposal, and the bound stays until one is decided.
 
 **What the budget costs against `origin/main`** (the fourth review, `review-tables-5/cap.mts`;
 the maintainer decided on 2026-11-15 to keep the margin of about 30 %). The table gives the most

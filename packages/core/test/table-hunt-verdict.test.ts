@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { hunt, huntVerdict, reportHunt } from "../scripts/perf/table-budget.js";
+import { hunt, huntVerdict, reportHunt, reportSteps, stepLine, type StepTimed } from "../scripts/perf/table-budget.js";
 
 /**
  * The table search (`--hunt`) stops after its minutes. A table it never read
@@ -62,6 +62,46 @@ describe("the table hunt's verdict", () => {
       lines.length = 0;
       reportHunt(huntVerdict({ asked: 2, tried: 0, failed: [], seconds: 0, minutes: 0 }), {});
       expect(lines).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * The block stage's step as the search timed it, reported beside the verdict and never judged by it (coordination,
+ * 2026-12-21): the bound of `stepWithin` (8 times and 50 ms) is measured on the runner, not only on one machine.
+ */
+describe("the table hunt's report of the stage's step", () => {
+  // Measured on 2026-12-21 (the largest ratio of the 17 steps in 1 000 tables, and one far under the bound).
+  const near: StepTimed = { name: "gen:202278:146", factor: 2, below: 149, at: 150, belowMs: 6.41, atMs: 37.4, runs: 2 };
+  const far: StepTimed = { name: "gen:553999:92", factor: 4, below: 103, at: 104, belowMs: 150.21, atMs: 219.27, runs: 2 };
+
+  it("names the rows, both times, their ratio and the share of the bound, and marks a step over the report's mark", () => {
+    expect.hasAssertions();
+    expect(stepLine(near)).toBe("step     gen:202278:146 at 2 x: 149 / 150 rows, 6.4 / 37.4 ms (fastest of 2), ratio 5.83, 37 % of the bound");
+    expect(stepLine(far)).toBe("step     gen:553999:92 at 4 x: 103 / 104 rows, 150.2 / 219.3 ms (fastest of 2), ratio 1.46, 18 % of the bound");
+    // A ratio of 6, or more than 60 % of the bound, is marked for a proposal; the bound itself does not move.
+    expect(stepLine({ ...near, atMs: 39 })).toMatch(/ratio 6\.08, 39 % of the bound — over the report's mark/);
+    expect(stepLine({ ...far, atMs: 760 })).toMatch(/ratio 5\.06, 61 % of the bound — over the report's mark .*the bound stays$/);
+    expect(stepLine({ ...far, atMs: 750 })).not.toMatch(/report's mark/);
+  });
+
+  it("writes a table of the steps and their largest ratio and share into the job's summary, nothing outside a workflow", () => {
+    expect.hasAssertions();
+    const dir = mkdtempSync(join(tmpdir(), "hunt-steps-"));
+    try {
+      const summary = join(dir, "summary.md");
+      reportSteps([near, far], { GITHUB_STEP_SUMMARY: summary });
+      const written = readFileSync(summary, "utf8");
+      expect(written).toContain("**The block stage's step, 2 tables (a report; the bound is 8 times and 50 ms)**: largest ratio 5.83, largest share of the bound 37 %");
+      expect(written).toContain("| gen:202278:146 | 2 | 149 / 150 | 6.4 / 37.4 | 5.83 | 37 % |");
+      expect(written).toContain("| gen:553999:92 | 4 | 103 / 104 | 150.2 / 219.3 | 1.46 | 18 % |");
+      reportSteps([], { GITHUB_STEP_SUMMARY: summary });
+      expect(readFileSync(summary, "utf8")).toContain("No table of this search had a step of the block stage to time.");
+      const before = readFileSync(summary, "utf8");
+      reportSteps([near], {});
+      expect(readFileSync(summary, "utf8")).toBe(before);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
