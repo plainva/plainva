@@ -27,6 +27,7 @@ mod leave;
 mod device_clock;
 mod mail_imap;
 mod mail_pool;
+mod clipboard_read;
 mod mail_smtp;
 mod mail_sieve;
 mod model_store;
@@ -542,6 +543,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             device_clock::device_clock,
+            clipboard_read::read_clipboard_text,
             window_retire::window_retire,
             window_retire::window_retiring,
             window_retire::window_closed_by_page,

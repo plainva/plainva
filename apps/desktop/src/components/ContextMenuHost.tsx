@@ -7,6 +7,7 @@ import { insertIntoEditable, deleteEditableSelection, selectAllInEditable } from
 import { toast } from "@plainva/ui";
 import { loadPart } from "@plainva/ui/partLoad";
 import { errorText } from "@plainva/ui";
+import { readClipboardText } from "../services/clipboardRead";
 
 /**
  * The app's own right-click menu (webview hardening, 2026-07-07). The native
@@ -44,7 +45,7 @@ export function ContextMenuHost() {
   };
   const onPaste = () => {
     if (!editable) return;
-    readClipboard()
+    readClipboardText()
       .then((text) => {
         if (text) insertIntoEditable(editable, text);
       })
@@ -127,11 +128,6 @@ async function writeClipboard(text: string): Promise<void> {
   }
   // Fallback for webviews that reject the async clipboard API; copies the live selection.
   if (!document.execCommand("copy")) throw new Error("copy failed");
-}
-
-async function readClipboard(): Promise<string> {
-  if (navigator.clipboard?.readText) return navigator.clipboard.readText();
-  throw new Error("clipboard read unavailable");
 }
 
 async function copyImageToClipboard(image: ImageContextTarget): Promise<void> {

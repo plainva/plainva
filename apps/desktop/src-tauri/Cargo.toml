@@ -167,6 +167,10 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 # through tauri and wry, with the same feature set.
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "2", features = ["v2_40"] }
+# The clipboard's text for "Paste" in the app's own menu (src/clipboard_read.rs):
+# WebKitGTK refuses every script read. Already in the lock file through tauri,
+# wry and webkit2gtk, with the same version.
+gtk = "0.18"
 
 [dev-dependencies]
 # The MCP server's connection tests run against Tauri's mock runtime.

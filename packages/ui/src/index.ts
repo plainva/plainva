@@ -7,6 +7,7 @@
 // Pure helpers and view-models
 export * from "./components/DriveDestinationDialog";
 export * from "./lib/bookmarksFile";
+export * from "./lib/clipboardOnAction";
 export * from "./lib/deleteThreshold";
 export * from "./lib/transactionTurns";
 export * from "./lib/calendarGrid";

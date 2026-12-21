@@ -10,6 +10,7 @@ function notInternal(path: string): string {
   return path;
 }
 import {
+  readClipboardOnAction,
   resolveTemplateForNewNote,
   runTemplateInteractive,
   templateAsNewNote,
@@ -61,7 +62,8 @@ export async function applyTemplateInteractive(
     vault: await phoneTemplateVault(ctx.vaultName),
     person: {
       selection: () => readEditorSelection(),
-      readClipboard: () => navigator.clipboard.readText(),
+      // The web view's way, as on the Mac: the phone has no reader of its own (`readClipboardOnAction`).
+      readClipboard: () => readClipboardOnAction(),
       clipboardLabel: i18n.t("templatePicker.clipboardLabel", { defaultValue: "Zwischenablage" }),
     },
     ask: (fields) =>

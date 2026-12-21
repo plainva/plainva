@@ -1,5 +1,5 @@
 import { browser, $ } from "@wdio/globals";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import * as mac from "./macos";
@@ -42,6 +42,7 @@ const en = JSON.parse(readFileSync(resolve(process.cwd(), "../../packages/ui/src
   shortcuts: { openSettings: string };
   settings: { sectionBehavior: string };
   common: { close: string };
+  contextMenu: { paste: string; pasteFailed: string };
   quickCapture: { section: string; recording: string; failedTaken: string; failedInvalid: string };
 };
 
@@ -235,6 +236,41 @@ describe("Plainva native smoke", () => {
       20_000,
       () => `the marker never reached ${note()}; the vault holds: ${existsSync(vault) ? readdirSync(vault).join(", ") : "nothing"}`,
     );
+  });
+
+  /**
+   * "Paste" in the app's own menu reads text another program put on the clipboard (issue #214).
+   * WebKitGTK refuses every script read of the clipboard while the web view's setting
+   * `javascript-can-access-clipboard` is off, as it is in this app: the menu said "Could not paste
+   * from the clipboard" and pasted nothing, while Ctrl+V worked. Linux only: there the read goes to
+   * `read_clipboard_text`; the Mac and Windows read through the web view as before.
+   * `xclip -quiet` is the other program: it owns the clipboard in the foreground until it is ended.
+   */
+  it("S2b pastes another program's text from the app's menu (Linux)", async function () {
+    if (process.platform !== "linux") this.skip();
+    const foreign = `from another program ${Date.now()}`;
+    const owner = spawn("xclip", ["-selection", "clipboard", "-quiet"], { stdio: ["pipe", "ignore", "ignore"] });
+    try {
+      owner.stdin.end(foreign);
+      await browser.pause(500);
+      const editor = $(".cm-content");
+      await editor.click();
+      await editor.click({ button: "right" });
+      const paste = $(`[role="menu"] [role="menuitem"]*=${en.contextMenu.paste}`);
+      await paste.waitForExist({ timeout: 10_000 });
+      await paste.click();
+      await waitFor(
+        async () => ((await editor.getText()) ?? "").includes(foreign),
+        10_000,
+        async () => {
+          const said = await browser.execute((failed: string) => document.body.innerText.includes(failed), en.contextMenu.pasteFailed);
+          return `the menu's paste never reached the editor${said ? `; the app said "${en.contextMenu.pasteFailed}"` : ""}`;
+        },
+      );
+      await waitFor(() => fileHolds(note(), foreign), 20_000, () => `the pasted text never reached ${note()}`);
+    } finally {
+      owner.kill();
+    }
   });
 
   it("S3 hands the editor to the platform's spell checker", async () => {

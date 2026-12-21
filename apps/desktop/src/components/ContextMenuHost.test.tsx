@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({ ...(await importOriginal<object>()), invoke }));
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import i18n from "@plainva/ui/i18n";
 import { ContextMenuHost } from "./ContextMenuHost";
 import { openContextMenu, closeContextMenu } from "../services/contextMenuStore";
-import { findEditable } from "@plainva/ui";
+import { findEditable, toast, toastStore } from "@plainva/ui";
 import { setImageExplainer } from "@plainva/ui/ai";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -104,6 +106,41 @@ describe("ContextMenuHost", () => {
     act(() => items()[2].click()); // Paste
     await vi.waitFor(() => expect(input.value).toBe("abXY"));
     expect(readText).toHaveBeenCalled();
+  });
+
+  it("pastes where WebKitGTK refuses the web view's read: the system reads the text (issue #214)", async () => {
+    const input = Object.assign(document.createElement("input"), { type: "text", value: "ab" });
+    document.body.appendChild(input);
+    input.setSelectionRange(2, 2);
+    const refused = Object.assign(new Error("The request is not allowed by the user agent"), { name: "NotAllowedError" });
+    Object.defineProperty(navigator, "clipboard", { value: { readText: vi.fn().mockRejectedValue(refused), writeText: vi.fn() }, configurable: true });
+    invoke.mockReset().mockResolvedValue("from Firefox");
+    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)");
+    toast.clearAll();
+    render(<ContextMenuHost />);
+    act(() => openContextMenu({ x: 1, y: 1, selection: "", editable: findEditable(input) }));
+    act(() => items()[2].click()); // Paste
+    await vi.waitFor(() => expect(input.value).toBe("abfrom Firefox"));
+    expect(invoke).toHaveBeenCalledWith("read_clipboard_text");
+    expect(toastStore.get()).toEqual([]);
+    ua.mockRestore();
+  });
+
+  it("a read that fails on every way says so and pastes nothing (issue #214)", async () => {
+    const input = Object.assign(document.createElement("input"), { type: "text", value: "ab" });
+    document.body.appendChild(input);
+    input.setSelectionRange(2, 2);
+    Object.defineProperty(navigator, "clipboard", { value: { readText: vi.fn().mockRejectedValue(new Error("refused")), writeText: vi.fn() }, configurable: true });
+    invoke.mockReset().mockRejectedValue("clipboard read timed out");
+    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)");
+    toast.clearAll();
+    render(<ContextMenuHost />);
+    act(() => openContextMenu({ x: 1, y: 1, selection: "", editable: findEditable(input) }));
+    act(() => items()[2].click()); // Paste
+    await vi.waitFor(() => expect(toastStore.get().map((m) => m.message)).toEqual([i18n.t("contextMenu.pasteFailed")]));
+    expect(input.value).toBe("ab");
+    expect(invoke).toHaveBeenCalledWith("read_clipboard_text");
+    ua.mockRestore();
   });
 
   it("cuts: copies the selection then deletes it from the field", async () => {
