@@ -152,13 +152,39 @@ describe("where both shells find the epoch an action acts at", () => {
 
   it("phone: acts at the rows on screen, under the pick, through the same rule", () => {
     expect(list).toContain("const own = shownSource({ unified, unifiedRows, rows, searchRows, flaggedRows });");
-    expect(list).toContain("rowAt(id, shownRows, undefined, pick)");
+    expect(list).toContain("rowPicked(id, shownRows, pick)");
+    // What the bar acts on and counts as acting is that rule's answer, also
+    // for a picked row the list on screen does not show now (review round 3).
+    expect(list).toContain("const chosen = selection ? [...selection].map((id) => pickedRow(id, pickOfSelected(id)))");
     expect(list).toContain("picksRef.current = pickRows(picksRef.current, selection ?? [], shownRef.current)");
     // The row sheet and the selection resolve through it, not through a map of every list.
     expect(list).toContain("const m = pickedRow(rowSheet, sheetPick);");
     expect(list).toContain("pick: pickOf(rowSheet, shownRows)");
     expect(list).toContain("const row = pickedRow(selectionId, pickOfSelected(selectionId))!;");
     expect(list).not.toMatch(/for \(const m of flaggedRows \?\? \[\]\) out\.set/);
+  });
+
+  it("leaves no picked message out in silence: what no row acts at is reported, row by row (review round 3)", () => {
+    // Phone: the bar, Delete outside the trash and Spam all report what they refuse.
+    expect(list).toContain("report.push(...refusedPicks(all));");
+    expect(list).toContain("inTrash ? undefined : [...(selection ?? [])].filter((id) => { const m = pickedRow(id, pickOfSelected(id)); return !m || originOf(m).box !== trash; }),");
+    expect(list).toContain("const refused = refusedPicks(selection ?? []);");
+    // Desktop: Spam on a selection reports a refused message instead of ending in one toast.
+    expect(view).toContain('const refusedHere = g.uids.filter((uid) => heldRow(addressOf(uid)).kind !== "row");');
+    expect(view).toContain("const result = await applyJunk(uids.map(");
+    // A closed context menu leaves no pick behind (F14).
+    expect(view).toContain("onClose={() => { ctxPickRef.current = null; setCtxMenu(null); }}");
+  });
+
+  it("phone: Sent stands on screen only where conversations are drawn (F13)", () => {
+    expect(list).toContain("threadMode && !attachmentsOnly && searchRows === null && flaggedRows === null ? [...own, ...sentRows] : own");
+  });
+
+  it("phone: a change of folder or account lets the selection go, as on the desktop", () => {
+    // One line to take back (review round 3, item 3): the first statement of `leaveList`.
+    expect(list).toMatch(/const leaveList = \(\) => \{\s*\/\/[^\n]*\n\s*setSelection\(null\);/);
+    const leaving = list.match(/leaveList\(\);/g)?.length ?? 0;
+    expect(leaving).toBeGreaterThanOrEqual(2);
   });
 
   it("phone: drops rows, picks and the sheet of another epoch after a reread", () => {

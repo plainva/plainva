@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { actionRef, MAIL_MAILBOX_CHANGED, mailRef, otherEpoch, pickOf, pickRows, rowAt, sameMessage, unifiedId, type ActionRow, type MailAccountConfig } from "@plainva/ui/mail";
+import { actionRef, MAIL_MAILBOX_CHANGED, mailRef, otherEpoch, pickOf, pickRows, pickedRow, rowAt, sameMessage, unifiedId, type ActionRow, type MailAccountConfig } from "@plainva/ui/mail";
 
 /**
  * The reference an action on one message takes (plan
@@ -112,11 +112,26 @@ describe("the row an action acts at (review rounds 1 and 2)", () => {
 
   // H3: a hit ticked at epoch 42, the folder renumbered, the hit gone from the
   // screen; the row now on screen at that address is another message.
-  it("acts at a picked address only under the epoch it was picked under", () => {
-    expect(rowAt(A.id, [B], undefined, { uidValidity: 42 })).toEqual({ kind: "conflict" });
-    expect(rowAt(A.id, [A], undefined, { uidValidity: 42 })).toEqual({ kind: "row", row: A });
-    expect(rowAt(A.id, [], undefined, { uidValidity: 42 })).toEqual({ kind: "conflict" });
+  it("never acts at the epoch of another row than the one picked", () => {
+    expect(rowAt(A.id, [B], undefined, { row: A })).toEqual({ kind: "conflict" });
+    expect(rowAt(A.id, [A], undefined, { row: A })).toEqual({ kind: "row", row: A });
     expect(rowAt(A.id, [A], undefined, null)).toEqual({ kind: "conflict" });
+    // Open message and pick must agree too.
+    expect(rowAt(A.id, [], { address: A.id, row: B }, { row: A })).toEqual({ kind: "conflict" });
+  });
+
+  // Review round 3: a row picked in the folder, then a search that does not
+  // show it, acts as in 0.9.3 — at its own address and epoch, never refused
+  // for not being on screen. A renumbering since makes the server refuse it.
+  it("acts at the picked row where the list on screen does not show its address now", () => {
+    expect(rowAt(A.id, [], undefined, { row: A })).toEqual({ kind: "row", row: A });
+    const other = { ...B, id: "a1|INBOX|9" };
+    expect(rowAt(A.id, [other], undefined, { row: A })).toEqual({ kind: "row", row: A });
+    expect(pickedRow(A.id, [other], { row: A })).toBe(A);
+    expect(pickedRow(A.id, [A], { row: { ...A } })).toBe(A);
+    expect(pickedRow(A.id, [B], { row: A })).toBeUndefined();
+    expect(pickedRow(A.id, [], null)).toBeUndefined();
+    expect(pickedRow(A.id, [], undefined)).toBeUndefined();
   });
 });
 
@@ -126,9 +141,9 @@ describe("picks: an address with the epoch it was picked under (review round 2, 
 
   it("records a new pick from the list on screen and keeps an old one across a change of list", () => {
     const first = pickRows(new Map(), [A.id], [A]);
-    expect(first.get(A.id)).toEqual({ uidValidity: 1 });
+    expect(first.get(A.id)).toEqual({ row: A });
     // The folder read anew under epoch 2: the pick does not move along to B.
-    expect(pickRows(first, [A.id], [B]).get(A.id)).toEqual({ uidValidity: 1 });
+    expect(pickRows(first, [A.id], [B]).get(A.id)).toEqual({ row: A });
     expect(pickRows(first, [], [B]).size).toBe(0);
     expect(pickOf("a1|INBOX|9", [A])).toBeNull();
   });

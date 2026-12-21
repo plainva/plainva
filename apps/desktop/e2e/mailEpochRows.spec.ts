@@ -168,3 +168,47 @@ for (const where of ['search', 'folder'] as const) {
     expect(calls.filter((c: any) => WRITES.includes(c.cmd))).toEqual([]);
   });
 }
+
+// Review round 3: a row ticked in the folder and then hidden by a search that
+// does not show it still acts, as in 0.9.3 — at the address and epoch it was
+// ticked under, never at another row's. Numbered anew since, the server
+// refuses it, and the report names it by its subject.
+for (const renumbered of [false, true]) {
+  test(`a row ticked in the folder, then hidden by a search, acts at its own epoch${renumbered ? ': renumbered since, nothing is done' : ''}`, async ({ page }) => {
+    await page.addInitScript(({ a, c }) => {
+      const w = window as any;
+      w.__uidValidity = 1;
+      w.__envelopes = [a];
+      w.__searchHits = [c];
+    }, { a: row(5, 'Angebot A', 1), c: row(7, 'Treffer C', 1) });
+    await openMail(page);
+    const rows = page.getByTestId('mail-envelope');
+    await expect(rows).toHaveCount(1);
+    await rows.first().click({ modifiers: ['ControlOrMeta'] });
+    await expect(page.getByTestId('mail-bulkbar')).toBeVisible();
+    await page.getByTestId('mail-search').fill('Treffer');
+    await page.getByTestId('mail-search').press('Enter');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('Treffer C');
+    await expect(page.getByTestId('mail-bulkbar')).toBeVisible();
+
+    await page.evaluate((r) => {
+      const w = window as any;
+      if (r) w.__uidValidity = 2;
+      w.__epochCalls = [];
+      w.__seenCalls = [];
+    }, renumbered);
+    await page.getByTestId('mail-bulkbar').getByRole('button', { name: /Mark as (un)?read/ }).first().click();
+    await expect.poll(() => page.evaluate(() => ((window as any).__epochCalls ?? []).filter((c: any) => c.cmd === 'mail_bulk_action').length)).toBeGreaterThan(0);
+    const calls = await page.evaluate(() => (window as any).__epochCalls ?? []);
+    // Out at the picked row's own epoch, never at another one.
+    expect(calls.filter((c: any) => WRITES.includes(c.cmd)).map((c: any) => [c.cmd, c.uidValidity])).toEqual([['mail_bulk_action', 1]]);
+    const seen = await page.evaluate(() => (window as any).__seenCalls ?? []);
+    if (renumbered) {
+      expect(seen).toEqual([]);
+      await expect(page.getByTestId('mail-bulk-report')).toContainText('Angebot A');
+    } else {
+      expect(seen.map((s: any) => [s.mailbox, s.uid])).toEqual([['INBOX', 5]]);
+    }
+  });
+}

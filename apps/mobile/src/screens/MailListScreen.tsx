@@ -6,7 +6,7 @@ import { AreaBoundary, Banner, Button, EmptyState, Fab, formatDateTime, ICON, Ic
 import { mailRowDate } from "./mail/mailRowDate";
 import { addSnooze, filterSnoozedRows, onlySnoozedRows, parseSnoozeState, pruneSnoozes, removeSnooze, SNOOZE_PRESETS, snoozeEntryFor, snoozeUntil, undoSnoozes, type SnoozeEntry, type SnoozePreset, mailErrorText, listedHere, rereadRows, unseenRows, takeListAnchor, restoreListAnchor, type ListAnchor } from "@plainva/ui/mail";
 import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
-import { actionRef, mailRef, otherEpoch, pickOf, pickRows, rowAt, unifiedId, type RowPick, type RowPicks } from "@plainva/ui/mail";
+import { actionRef, mailRef, otherEpoch, pickOf, pickRows, pickedRow as rowPicked, unifiedId, type RowPick, type RowPicks } from "@plainva/ui/mail";
 import { mailListView, shownSource } from "./mail/mailListView";
 import { useFloatingSelectionSpace } from "../hooks/useFloatingSelectionSpace";
 import { mailStatus } from "./mail/mailStatus";
@@ -515,10 +515,10 @@ export function MailListScreen({
     const keep = (list: MailEnvelope[]) => (list.some((m) => stale(m.id, m.uidValidity)) ? list.filter((m) => !stale(m.id, m.uidValidity)) : list);
     setSearchRows((r) => (r ? keep(r) : r));
     setFlaggedRows((r) => (r ? keep(r) : r));
-    const gone = [...picksRef.current].filter(([id, pick]) => pick && stale(id, pick.uidValidity)).map(([id]) => id);
+    const gone = [...picksRef.current].filter(([id, pick]) => pick && stale(id, pick.row.uidValidity)).map(([id]) => id);
     if (gone.length > 0) setSelection((prev) => { if (!prev) return prev; const left = [...prev].filter((id) => !gone.includes(id)); return left.length ? new Set(left) : null; });
     const sheet = sheetAt?.pick;
-    setRowSheet((id) => (id && sheetAt?.id === id && sheet && stale(id, sheet.uidValidity) ? null : id));
+    setRowSheet((id) => (id && sheetAt?.id === id && sheet && stale(id, sheet.row.uidValidity) ? null : id));
   });
 
   const load = useCallback(async () => {
@@ -773,8 +773,10 @@ export function MailListScreen({
    */
   const shownRows = useMemo(() => {
     const own = shownSource({ unified, unifiedRows, rows, searchRows, flaggedRows });
-    return !unified && threadMode ? [...own, ...sentRows] : own;
-  }, [unified, unifiedRows, rows, searchRows, flaggedRows, sentRows, threadMode]);
+    // Sent stands on screen only where conversations are drawn: not over a
+    // search, the starred list or the attachments filter (as on the desktop).
+    return !unified && threadMode && !attachmentsOnly && searchRows === null && flaggedRows === null ? [...own, ...sentRows] : own;
+  }, [unified, unifiedRows, rows, searchRows, flaggedRows, sentRows, threadMode, attachmentsOnly]);
   const shownRef = useRef(shownRows);
   shownRef.current = shownRows;
   const selectable = useMemo(() => {
@@ -787,21 +789,25 @@ export function MailListScreen({
    * The row a sheet was opened on, with its epoch then: the sheet acts at it.
    * Taken in the render that opens the sheet, from the rows it was held on.
    */
-  const [sheetAt, setSheetAt] = useState<{ id: string; pick: RowPick } | null>(null);
+  const [sheetAt, setSheetAt] = useState<{ id: string; pick: RowPick<MailEnvelope> } | null>(null);
   if (rowSheet !== (sheetAt?.id ?? null)) setSheetAt(rowSheet ? { id: rowSheet, pick: pickOf(rowSheet, shownRows) } : null);
-  const sheetPick: RowPick = sheetAt && sheetAt.id === rowSheet ? sheetAt.pick : null;
+  const sheetPick: RowPick<MailEnvelope> = sheetAt && sheetAt.id === rowSheet ? sheetAt.pick : null;
   /** Where each selected address was picked: the epoch of its row when it was ticked. */
-  const picksRef = useRef<RowPicks>(new Map());
+  const picksRef = useRef<RowPicks<MailEnvelope>>(new Map());
   useEffect(() => { picksRef.current = pickRows(picksRef.current, selection ?? [], shownRef.current); }, [selection]);
   /**
-   * The row a picked address acts at: the row on screen, under the epoch it
-   * was picked under (`rowAt`) — one rule with the desktop. Anything else is
-   * no row, and nothing acts at it.
+   * The row a picked address acts at (`pickedRow` in the shared mail code,
+   * one rule with the desktop): the row on screen under the picked epoch, or
+   * the picked row itself where the list on screen does not show it now — at
+   * its own address and epoch. Two epochs at one address: no row, nothing acts.
    */
-  const pickedRow = (id: string, pick: RowPick | undefined): MailEnvelope | undefined =>
-    rowAt(id, shownRows, undefined, pick).kind === "row" ? selectable.get(id) : undefined;
-  const pickOfSelected = (id: string): RowPick => (picksRef.current.has(id) ? picksRef.current.get(id)! : pickOf(id, shownRows));
+  const pickedRow = (id: string, pick: RowPick<MailEnvelope> | undefined): MailEnvelope | undefined =>
+    rowPicked(id, shownRows, pick);
+  const pickOfSelected = (id: string): RowPick<MailEnvelope> => (picksRef.current.has(id) ? picksRef.current.get(id)! : pickOf(id, shownRows));
   const chosen = selection ? [...selection].map((id) => pickedRow(id, pickOfSelected(id))).filter((m): m is MailEnvelope => !!m) : [];
+  /** The picked addresses no row acts at (two epochs at one address), for the report: none is left out in silence. */
+  const refusedPicks = (ids: Iterable<string>): MailBulkReportItem[] =>
+    [...ids].filter((id) => !pickedRow(id, pickOfSelected(id))).map((id) => ({ id, status: "failed" as const, reason: "changed" as const, label: ((pickOfSelected(id)?.row ?? selectable.get(id))?.subject || t("mail.noSubject")) }));
   /**
    * Opens the message a row stands for, at ITS address — `rowAddress`, the
    * rule the desktop reads too. A row of "All inboxes" names its own account,
@@ -942,6 +948,8 @@ export function MailListScreen({
    * with it.
    */
   const leaveList = () => {
+    // Another folder or account: the pick goes, as on the desktop.
+    setSelection(null);
     listSeq.current++;
     setRows([]);
     setListedFor(null);
@@ -1012,11 +1020,12 @@ export function MailListScreen({
     setBulkBusy(true); setBulkRunning(true); setBulkReport([]);
     const report: MailBulkReportItem[] = [];
     try {
-      // A picked row that is not on screen under the epoch it was picked
-      // under is refused as "changed", never acted at another list's row.
+      // A picked address the list on screen holds under another epoch is
+      // refused as "changed", never acted at another row's epoch; it is
+      // named by the row it was picked as.
       const all = only ?? [...selection];
       const ids = all.filter(id => pickedRow(id, pickOfSelected(id)));
-      for (const id of all) if (!ids.includes(id)) report.push({ id, status: "failed", reason: "changed", label: (selectable.get(id)?.subject || t("mail.noSubject")) });
+      report.push(...refusedPicks(all));
       // Per account and folder, read off each row's address — the same rule as
       // the desktop (`groupByOrigin`). The folder on screen was the fallback,
       // and a reply from Sent was acted on there under its number.
@@ -1285,7 +1294,10 @@ export function MailListScreen({
       });
     } finally {
       setBulkBusy(false);
-      setSelection(null);
+      // What no row acts at is reported and stays picked, as after any bulk action.
+      const refused = refusedPicks(selection ?? []);
+      if (refused.length) setBulkReport(refused);
+      setSelection(refused.length ? new Set(refused.map((r) => r.id)) : null);
     }
   };
 
@@ -1322,7 +1334,8 @@ export function MailListScreen({
     void runOnSelection(
       inTrash ? { kind: "delete" } : { kind: "move", target: trash },
       (done) => patchRows((prev) => prev.filter((m) => !done.includes(m.id))),
-      inTrash ? undefined : chosen.filter((m) => originOf(m).box !== trash).map((m) => m.id),
+      // Everything picked goes in, so what no row acts at is reported, never left out.
+      inTrash ? undefined : [...(selection ?? [])].filter((id) => { const m = pickedRow(id, pickOfSelected(id)); return !m || originOf(m).box !== trash; }),
     );
   };
 

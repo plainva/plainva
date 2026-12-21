@@ -377,19 +377,19 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
    * kept when the list changes, so an action never moves along to the message
    * that took over the number.
    */
-  const picksRef = useRef<RowPicks>(new Map());
+  const picksRef = useRef<RowPicks<MailEnvelope>>(new Map());
   useEffect(() => { picksRef.current = pickRows(picksRef.current, selectedIds, shownRows()); }, [selectedIds, shownRows]);
   /** The row a context menu was opened on, with its epoch. */
-  const ctxPickRef = useRef<{ address: string; pick: RowPick } | null>(null);
+  const ctxPickRef = useRef<{ address: string; pick: RowPick<MailEnvelope> } | null>(null);
   const openCtxMenu = useStableHandler((id: string, x: number, y: number) => {
     ctxPickRef.current = { address: id, pick: pickOf(id, shownRows()) };
     setCtxMenu({ id, x, y });
   });
   /** What an address was picked under: the selection, else the row's menu. */
-  const pickFor = (address: string): RowPick | undefined =>
+  const pickFor = useStableHandler((address: string): RowPick<MailEnvelope> | undefined =>
     selectedIds.has(address)
       ? (picksRef.current.has(address) ? picksRef.current.get(address)! : pickOf(address, shownRows()))
-      : ctxPickRef.current?.address === address ? ctxPickRef.current.pick : undefined;
+      : ctxPickRef.current?.address === address ? ctxPickRef.current.pick : undefined);
   /**
    * The row an action on the message at an address acts at (plan
    * `mail-einzelaktion-epoche`): the rows on screen and the open message, at
@@ -431,10 +431,10 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
     const keep = (list: MailEnvelope[]) => (list.some((e) => stale(e.id, e.uidValidity)) ? list.filter((e) => !stale(e.id, e.uidValidity)) : list);
     setSearchResults((r) => (r ? keep(r) : r));
     setFlaggedResults((r) => (r ? keep(r) : r));
-    const gone = [...picksRef.current].filter(([id, pick]) => pick && stale(id, pick.uidValidity)).map(([id]) => id);
+    const gone = [...picksRef.current].filter(([id, pick]) => pick && stale(id, pick.row.uidValidity)).map(([id]) => id);
     if (gone.length > 0) setSelectedIds((prev) => new Set([...prev].filter((id) => !gone.includes(id))));
     const ctx = ctxPickRef.current;
-    if (ctx?.pick && stale(ctx.address, ctx.pick.uidValidity)) { ctxPickRef.current = null; setCtxMenu(null); }
+    if (ctx?.pick && stale(ctx.address, ctx.pick.row.uidValidity)) { ctxPickRef.current = null; setCtxMenu(null); }
     if (selectedId && message && stale(selectedId, message.uidValidity)) {
       // An opening still under way must not put the message back (F7).
       msgSeq.current++;
@@ -1596,7 +1596,10 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
         const addressed = unifiedId({ accountId: group.account.id, mailbox: group.mailbox, uid });
         const at = heldRow(addressed);
         const row = at.kind === "row" ? at.row : undefined;
-        return { id: uid, uidValidity: row?.uidValidity, selectionId: addressed, label: (row?.subject || uid) + " · " + group.account.label + " / " + group.mailbox };
+        // Named by its subject, also where it is refused: the row it was
+        // picked as, else the one on screen.
+        const known = row ?? pickFor(addressed)?.row ?? shownRows().find((e) => e.id === addressed);
+        return { id: uid, uidValidity: row?.uidValidity, selectionId: addressed, label: (known?.subject || uid) + " · " + group.account.label + " / " + group.mailbox };
       });
       const result = await applyMailBulk(vaultPath, group.account, group.mailbox, entries, action, controller.signal);
       if (context !== bulkContext.current) return [];
@@ -1612,7 +1615,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
     setSelectedIds(prev => new Set([...prev].filter(id => !done.includes(id))));
     return done;
     } finally { setBulkRunning(false); }
-  }, [vaultPath, originGroups, heldRow, dbAdapter, t]);
+  }, [vaultPath, originGroups, heldRow, pickFor, shownRows, dbAdapter, t]);
 
   const bulkSetSeen = useCallback(
     async (ids: string[], seen: boolean) => {
@@ -1898,14 +1901,26 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
         return;
       }
       setActionBusy(true);
+      const refused: MailBulkReportItem[] = [];
       try {
         for (const { g, report, target } of runs) {
-          const result = await applyJunk(g.uids.map((uid) => ({ mailbox: g.mailbox, uid })), target, report, {
+          // A message no row acts at (two epochs at its address) is named in
+          // the report, row by row, and the rest goes on — one refused
+          // message does not end the whole action in a single toast.
+          const addressOf = (uid: string) => unifiedId({ accountId: g.account.id, mailbox: g.mailbox, uid });
+          const refusedHere = g.uids.filter((uid) => heldRow(addressOf(uid)).kind !== "row");
+          for (const uid of refusedHere) {
+            const known = pickFor(addressOf(uid))?.row ?? shownRows().find((e) => e.id === addressOf(uid));
+            refused.push({ id: addressOf(uid), status: "failed", reason: "changed", label: (known?.subject || uid) + " · " + g.account.label + " / " + g.mailbox });
+          }
+          const uids = g.uids.filter((uid) => !refusedHere.includes(uid));
+          if (uids.length === 0) continue;
+          const result = await applyJunk(uids.map((uid) => ({ mailbox: g.mailbox, uid })), target, report, {
             setJunk: async (item, junk) => setMessageJunk(vaultPath, account, item.mailbox, await rowRef(account, item.mailbox, item.uid), junk),
             move: async (item, to) => moveMessage(vaultPath, account, item.mailbox, await rowRef(account, item.mailbox, item.uid), to),
           });
-          void forgetCachedMessages(dbAdapter, g.account.id, g.mailbox, g.uids);
-          for (const uid of g.uids) removeFromList(unifiedId({ accountId: g.account.id, mailbox: g.mailbox, uid }));
+          void forgetCachedMessages(dbAdapter, g.account.id, g.mailbox, uids);
+          for (const uid of uids) removeFromList(addressOf(uid));
           const folder = mailFolderLabel(target, delimiter);
           toast.info(
             report
@@ -1919,10 +1934,12 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
         toast.error(mailErrorText(e, t));
       } finally {
         setActionBusy(false);
-        clearSel();
+        // What was refused stays picked, as after any bulk action.
+        setBulkReport(refused);
+        setSelectedIds(new Set(refused.map((r) => r.id)));
       }
     },
-    [vaultPath, account, boxes, actionBusy, foldersAnswered, originGroups, removeFromList, delimiter, clearSel, t, dbAdapter, rowRef]
+    [vaultPath, account, boxes, actionBusy, foldersAnswered, originGroups, removeFromList, delimiter, t, dbAdapter, rowRef, heldRow, pickFor, shownRows]
   );
 
   const bulkDeleteToTrash = useCallback(
@@ -3049,7 +3066,7 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       </MenuSurface>
     )}
     {ctxMenu && (
-      <MenuSurface open at={{ x: ctxMenu.x, y: ctxMenu.y }} onClose={() => setCtxMenu(null)} ariaLabel={t("mail.listActions", { defaultValue: "Nachrichtenaktionen" })}>
+      <MenuSurface open at={{ x: ctxMenu.x, y: ctxMenu.y }} onClose={() => { ctxPickRef.current = null; setCtxMenu(null); }} ariaLabel={t("mail.listActions", { defaultValue: "Nachrichtenaktionen" })}>
         {ctxIds.length > 1 && <MenuLabel>{t("mail.selectedCount", { n: ctxIds.length, defaultValue: "{{n}} ausgewählt" })}</MenuLabel>}
         {/* One list for the menu, the bar and the phone's sheet (Design-Runde
             E2); the separator before the destructive tail is the list's own

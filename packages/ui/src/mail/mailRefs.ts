@@ -26,58 +26,71 @@ export function sameMessage(
 
 /**
  * Where a row was picked (plan `mail-einzelaktion-epoche`, review round 2,
- * H3/H4): the epoch of the row that was ticked, held or right-clicked, or
- * `null` where the list on screen held no row at that address then. A pick is
+ * H3/H4): the row that was ticked, held or right-clicked, as it stood then,
+ * or `null` where the list on screen held no row at that address. A pick is
  * an address WITH its epoch: a renumbering gives the number to another
- * message, and the pick must not move along to it.
+ * message, and the pick must not move along to it. The whole row is kept, so
+ * a picked row the list on screen does not show right now still acts — at
+ * its own address and epoch — and is named by its subject.
  */
-export type RowPick = { uidValidity: number | undefined } | null;
+export type RowPick<R extends ActionRow = ActionRow> = { row: R } | null;
 /** The picks of a selection, by address. */
-export type RowPicks = ReadonlyMap<string, RowPick>;
+export type RowPicks<R extends ActionRow = ActionRow> = ReadonlyMap<string, RowPick<R>>;
 
 /** The pick of `address` on the list on screen now. */
-export function pickOf(address: string, shown: readonly (ActionRow & { id: string })[]): RowPick {
+export function pickOf<R extends ActionRow & { id: string }>(address: string, shown: readonly R[]): RowPick<R> {
   const row = shown.find((e) => e.id === address);
-  return row ? { uidValidity: row.uidValidity } : null;
+  return row ? { row } : null;
 }
 
 /**
- * The picks of `selected`: an address picked before keeps the epoch it was
- * picked under, one picked now takes its row's on the list on screen
- * (`pickOf`), and one no longer selected leaves.
+ * The picks of `selected`: an address picked before keeps the row it was
+ * picked as, one picked now takes its row on the list on screen (`pickOf`),
+ * and one no longer selected leaves.
  */
-export function pickRows(prev: RowPicks, selected: Iterable<string>, shown: readonly (ActionRow & { id: string })[]): Map<string, RowPick> {
-  const out = new Map<string, RowPick>();
+export function pickRows<R extends ActionRow & { id: string }>(prev: RowPicks<R>, selected: Iterable<string>, shown: readonly R[]): Map<string, RowPick<R>> {
+  const out = new Map<string, RowPick<R>>();
   for (const address of selected) out.set(address, prev.has(address) ? prev.get(address)! : pickOf(address, shown));
   return out;
 }
 
 /**
  * The row an action on the message at `address` acts at (plan
- * `mail-einzelaktion-epoche`, review rounds 1 and 2) — one rule for both
- * shells.
+ * `mail-einzelaktion-epoche`, review rounds 1 to 3) — one rule for both
+ * shells: never at the epoch of another row.
  *
- * Only the list on screen (`shown`) and the open message (`open`) count: a
- * list behind it (the folder behind a search, the starred list behind a hit)
- * is never asked, since its row at the same address can be another message.
- * All rows found must name ONE epoch, and where the address was picked
- * (`pick`, from a selection, a row's sheet or menu) it must be the epoch it
- * was picked under. Anything else is `conflict`, and the action is refused —
- * also a picked address the list on screen no longer holds. `none` is an
- * address that is neither on screen, open nor picked.
+ * The rows on screen (`shown`) and the open message (`open`) count; a list
+ * behind them is never asked, since its row at the same address can be
+ * another message. All rows found must name ONE epoch, and where the address
+ * was picked (`pick`, from a selection, a row's sheet or menu) it must be the
+ * picked row's. Where nothing on screen holds the address, a picked row acts
+ * as it was picked: its epoch goes out with the action, and the server
+ * refuses it if the folder was numbered anew since. A pick where no row stood
+ * (`null`), and two epochs at one address, are `conflict`: nothing acts.
+ * `none` is an address that is neither on screen, open nor picked.
  */
-export function rowAt(
+export function rowAt<R extends ActionRow & { id: string }>(
   address: string,
-  shown: readonly (ActionRow & { id: string })[],
+  shown: readonly R[],
   open?: { address: string; row: ActionRow },
-  pick?: RowPick,
+  pick?: RowPick<ActionRow>,
 ): { kind: "row"; row: ActionRow } | { kind: "none" } | { kind: "conflict" } {
   if (pick === null) return { kind: "conflict" };
   const rows: ActionRow[] = [...(open && open.address === address ? [open.row] : []), ...shown.filter((e) => e.id === address)];
-  if (rows.length === 0) return pick ? { kind: "conflict" } : { kind: "none" };
+  if (rows.length === 0) return pick ? { kind: "row", row: pick.row } : { kind: "none" };
   const epoch = rows[0]!.uidValidity;
-  if (pick && pick.uidValidity !== epoch) return { kind: "conflict" };
+  if (pick && pick.row.uidValidity !== epoch) return { kind: "conflict" };
   return rows.every((r) => r.uidValidity === epoch) ? { kind: "row", row: rows[0]! } : { kind: "conflict" };
+}
+
+/**
+ * The row a picked address acts at, as the row itself: the one on screen
+ * where it stands there under the picked epoch, else the picked row
+ * (`rowAt`). `undefined` where nothing acts.
+ */
+export function pickedRow<R extends ActionRow & { id: string }>(address: string, shown: readonly R[], pick: RowPick<R> | undefined): R | undefined {
+  if (rowAt(address, shown, undefined, pick).kind !== "row") return undefined;
+  return shown.find((e) => e.id === address) ?? pick?.row;
 }
 
 /**
