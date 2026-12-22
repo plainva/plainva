@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setPlatformServices } from "@plainva/ui";
 import { headerLinesTables } from "@plainva/ui/testing";
+import { within } from "../../../../../packages/core/test/helpers/timeBudget";
 import {
   decodeHeaderBlock,
   fetchMessage,
@@ -219,9 +220,7 @@ describe("reading a header block, both shells alike", () => {
     // field skips them once (a pattern that let the name take the blanks too was quadratic here).
     const blanks = "From: a@x.org\r\n" + "\f \t".repeat(Math.ceil(1_000_000 / 3)) + "x\r\n\r\n";
     for (const block of [big, crs, folds, blanks]) {
-      const start = performance.now();
-      readHeaderBlock(block);
-      expect(performance.now() - start).toBeLessThan(1000);
+      within(1000, () => readHeaderBlock(block));
     }
   });
 });
