@@ -252,10 +252,15 @@ them in a `finally`:
   carry of a finer rule), one unit per four days, counted before it steps.
 - `Time.prototype.adjust`: the days a time is moved by (a DURATION, a carry),
   past about four years one unit per 1 000 days, counted before it steps.
+  It is the hottest call of ical.js: its wrapper does one sum and one
+  comparison before it counts anything, and a test holds what the wrapping
+  costs an ordinary expansion.
 - `Timezone.prototype._ensureCoverage`: marks the work done while a
   `VTIMEZONE` is expanded. Each expansion has a smaller cap of its own, and
   where it works the zone out again it first counts the zone's RDATEs and the
-  changes it sorts.
+  changes it sorts. After an expansion a zone with more than 200 changes
+  close to one time is not worked out: `Timezone.utcOffset` walks those
+  uncounted for every time it turns into UTC.
 
 One budget per object, shared by every rule and zone, and once spent it stays
 spent; no row worked out after it is spent is kept. None of the five is
@@ -263,13 +268,16 @@ public API. Where an update removes or renames one, no series is expanded and
 a single event is mapped as before, said once in the diagnostics log, never
 thrown.
 
-Not counted, because it is linear in the size of the object and was measured
-under five seconds (review of 21.12.): `ICAL.parse`, the RDATE and EXDATE
-lists of an event (`RecurExpansion._extractDates`), the overrides of a series
-(the `Event` constructor), long BY lists. Known not to be bounded by the
+Not counted, because it is linear in the size of the object (review of
+21.12.): `ICAL.parse`, the RDATE and EXDATE lists of an event
+(`RecurExpansion._extractDates`), the overrides of a series (the `Event`
+constructor), long BY lists. Each of their times costs one turn into UTC, so
+with the cap on close changes above they stay linear; 100 000 descending
+RDATEs with a TZID took 7.6 s under load, and a cut is not made for that. Known not to be bounded by the
 count: a YEARLY search counts 30 a year, so a rule begun more than about
 1 600 years before the range may be cut where ical.js would have found its
-occurrence (review of 21.12., F1).
+occurrence (review of 21.12., F1). A cut loses the occurrence ical.js found
+last, which can be one in the range (F9).
 
 ical.js 2.2.1 does not catch the counter's throw: its only `catch` (the
 `RecurIterator` constructor) passes on everything but

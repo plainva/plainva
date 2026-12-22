@@ -41,6 +41,23 @@ const rdateZone = [
   ...Array.from({ length: 1_000 }, (_, i) => `RDATE:${year(1971 + i)}0101T000000`),
   "END:STANDARD", "END:VTIMEZONE",
 ];
+/**
+ * A zone that changes every second, 4 900 times (review of 21.12., H4): it
+ * fits one expansion's cap, and then every time turned into UTC near those
+ * changes walks all of them, uncounted.
+ */
+const everySecond = [
+  "BEGIN:VTIMEZONE", "TZID:Europe/Berlin",
+  "BEGIN:STANDARD", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0500", "DTSTART:19700101T000000", "RRULE:FREQ=SECONDLY;COUNT=4900", "END:STANDARD",
+  "END:VTIMEZONE",
+];
+const everySecondByRdate = [
+  "BEGIN:VTIMEZONE", "TZID:Europe/Berlin",
+  "BEGIN:STANDARD", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0500", "DTSTART:19700101T000000",
+  ...Array.from({ length: 4_900 }, (_, i) => `RDATE:19700101T${String(Math.floor(i / 3600)).padStart(2, "0")}${String(Math.floor(i / 60) % 60).padStart(2, "0")}${String(i % 60).padStart(2, "0")}`),
+  "END:STANDARD", "END:VTIMEZONE",
+];
+const exdatesAtTwo = (n: number) => Array.from({ length: n }, () => "EXDATE;TZID=Europe/Berlin:19700101T020000");
 const rdatesEverySixYears = Array.from({ length: 1_000 }, (_, i) => `RDATE;TZID=Europe/Berlin:${year(2032 + 6 * i)}0101T090000`);
 
 export const FORMS: Array<[string, string]> = [
@@ -74,6 +91,10 @@ export const FORMS: Array<[string, string]> = [
   ["a single event lasting 99 999 999 999 days", object("20261222T090000Z", [], BERLIN, ["DURATION:P99999999999D"])],
   ["a series of events lasting 99 999 999 999 days", object("20261222T090000Z", ["FREQ=DAILY;COUNT=3"], BERLIN, ["DURATION:P99999999999D"])],
   ["a single event lasting 1 000 000 000 days", object("20261222T090000Z", [], BERLIN, ["DURATION:P1000000000D"])],
+  ["every second, in a zone that changes every second", object("TZ:19700101T020000", ["FREQ=SECONDLY"], everySecond, ["DURATION:PT1S"])],
+  ["every minute, in a zone that changes every second", object("TZ:19700101T020000", ["FREQ=MINUTELY"], everySecond, ["DURATION:PT1S"])],
+  ["a daily series with 600 EXDATEs, in a zone that changes every second", object("TZ:20261201T090000", ["FREQ=DAILY"], everySecond, exdatesAtTwo(600))],
+  ["a daily series with 1 000 EXDATEs, in a zone of 4 900 RDATEs a second apart", object("TZ:20261201T090000", ["FREQ=DAILY"], everySecondByRdate, exdatesAtTwo(1_000))],
 ];
 
 const start = Date.parse("2026-10-21T08:00:00Z");

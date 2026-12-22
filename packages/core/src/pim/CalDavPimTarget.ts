@@ -88,7 +88,9 @@ const MAX_INSTANCES_PER_SERIES = 500;
  *
  * Not done by this (follow-up `caldav-entfaltung-nachzug`): a limit per
  * calendar or pull, and a cut loses the occurrence found last, because
- * ical.js moves on after taking it.
+ * ical.js moves on after taking it - which can be one in the range, and
+ * for a rule whose step alone spends the budget the only one (review of
+ * 21.12., F9: `DAILY;INTERVAL=1000000` from today shows none).
  */
 export const EXPANSION_WORK_LIMIT = 50_000;
 export const RETURN_WORK = 40;
@@ -132,6 +134,8 @@ export interface SeriesExpansionCut {
   limit: "work" | "zone" | "no-hook";
   /** The rule's frequency, for the diagnostics line; "" for a single event. */
   freq: string;
+  /** A task's time (`meteredTs`) rather than an event. */
+  what?: "task";
 }
 
 /** Optional parts of a CalDAV target. */
@@ -155,7 +159,7 @@ let metering = false;
  * begins to work out its changes again (ical.js does that from the zone's
  * first year whenever a time lies past what it covers).
  */
-interface IcalMeter {
+export interface IcalMeter {
   /** `inZone`: the units count against the current zone expansion's cap too. */
   count(units: number, inZone: boolean): boolean;
   zoneExpands(): void;
@@ -167,6 +171,55 @@ const DAYS_PER_UNIT = 4;
 const ADJUST_FREE_DAYS = 1_500;
 /** Days `Time.adjust` steps for one unit: a month costs about 30 ns (review of 21.12.: 10^9 days in 0.8 to 1.4 s). */
 const ADJUST_DAYS_PER_UNIT = 1_000;
+
+/** The fields of an ical.js time `adjust` steps (`Time._time`, or a zone change). */
+interface TimeFields {
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+/** One change of an ical.js `Timezone` (`changes`): a local time and the offsets around it, in seconds. */
+interface ZoneChange extends TimeFields {
+  year: number;
+  month: number;
+  utcOffset?: number;
+  prevUtcOffset?: number;
+}
+
+/**
+ * The most changes a zone may have close to one time (review of 21.12., H4):
+ * `Timezone.utcOffset` walks from where its search lands to the change that
+ * applies, change by change and uncounted, over those that lie within the
+ * zone's offsets of the time. A real zone has one or two there, each later
+ * expansion of it one more copy (ical.js appends them again); a zone that
+ * changes every second had 4 900 and held every time of the object for
+ * seconds.
+ */
+const ZONE_CHANGES_NEAR = 200;
+
+/**
+ * The most changes of `changes` (sorted by ical.js) within one span the
+ * walk in `Timezone.utcOffset` can cover: twice the largest offset, and a
+ * day. Linear; the changes were counted when the zone made them.
+ */
+function mostChangesNear(changes: ZoneChange[]): number {
+  if (changes.length <= ZONE_CHANGES_NEAR) return changes.length;
+  let offset = 0;
+  for (const c of changes) offset = Math.max(offset, Math.abs(c.utcOffset ?? 0), Math.abs(c.prevUtcOffset ?? 0));
+  const span = 2 * offset + 86_400;
+  // Seconds on a calendar of 31-day months: in the order ical.js sorts, a
+  // little longer than the real span across a month's end.
+  const at = (c: ZoneChange) => ((c.year * 12 + c.month - 1) * 31 + c.day) * 86_400 + c.hour * 3_600 + c.minute * 60 + c.second;
+  let most = 0;
+  for (let from = 0, to = 0; to < changes.length; to++) {
+    const end = at(changes[to]!);
+    while (end - at(changes[from]!) > span) from++;
+    if (to - from + 1 > most) most = to - from + 1;
+  }
+  return most;
+}
 
 /**
  * Runs `body` with every search ical.js does counted against `meter`, and
@@ -202,9 +255,10 @@ const ADJUST_DAYS_PER_UNIT = 1_000;
  *   expansions again (one unit each, in the object's budget only), counted
  *   before (review of 21.12., H2).
  *
- * False, and `body` not run, where ical.js lacks one of the five.
+ * False, and `body` not run, where ical.js lacks one of the five. Exported
+ * for its tests (what the wrapping costs an ordinary expansion).
  */
-function withMeteredIcal(meter: IcalMeter, body: () => void): boolean {
+export function withMeteredIcal(meter: IcalMeter, body: () => void): boolean {
   const ical = ICAL as unknown as { RecurIterator?: { prototype: Hookable }; Timezone?: { prototype: Hookable }; Time?: { prototype: Hookable } };
   const iterator = ical.RecurIterator?.prototype;
   const zone = ical.Timezone?.prototype;
@@ -222,50 +276,51 @@ function withMeteredIcal(meter: IcalMeter, body: () => void): boolean {
   };
   metering = true;
   try {
-    iterator.check_contracting_rules = function (this: unknown, ...args: unknown[]) {
-      spend(1);
-      return (check as Method).apply(this, args);
+    // Each wrapper is called for nearly every step ical.js takes, `adjust` most
+    // of all: fixed arguments, no helper and no rest array on the way, and the
+    // counting itself only past a large span (review of 21.12., H5: the
+    // first version made every expansion 1.56 times as slow).
+    iterator.check_contracting_rules = function (this: unknown) {
+      if (!meter.count(1, inZone)) throw WORK_SPENT;
+      return (check as Method).call(this);
     };
-    iterator.expand_year_days = function (this: unknown, ...args: unknown[]) {
-      spend(inZone ? 1 : YEAR_WORK);
-      return (years as Method).apply(this, args);
+    iterator.expand_year_days = function (this: unknown, year: unknown) {
+      if (!meter.count(inZone ? 1 : YEAR_WORK, inZone)) throw WORK_SPENT;
+      return (years as Method).call(this, year);
     };
-    iterator.increment_monthday = function (this: unknown, ...args: unknown[]) {
-      const inc = Number(args[0]);
+    iterator.increment_monthday = function (this: unknown, inc: number) {
       // A step of a few days is part of the candidate it leads to.
       if (!(inc < DAYS_PER_UNIT)) spend(Number.isFinite(inc) ? Math.floor(inc / DAYS_PER_UNIT) : EXPANSION_WORK_LIMIT + 1);
-      return (days as Method).apply(this, args);
+      return (days as Method).call(this, inc);
     };
-    time.adjust = function (this: unknown, ...args: unknown[]) {
-      const t = (args[4] ?? (this as { _time?: unknown })._time) as Record<string, unknown> | undefined;
-      const field = (k: string) => (t && typeof t[k] === "number" ? (t[k] as number) : 0);
-      const arg = (i: number) => (typeof args[i] === "number" ? (args[i] as number) : 0);
-      const span =
-        Math.abs(field("day") + arg(0)) +
-        Math.abs(field("hour") + arg(1)) / 24 +
-        Math.abs(field("minute") + arg(2)) / 1_440 +
-        Math.abs(field("second") + arg(3)) / 86_400;
-      if (!(span <= ADJUST_FREE_DAYS)) spend(Number.isFinite(span) ? Math.ceil(span / ADJUST_DAYS_PER_UNIT) : EXPANSION_WORK_LIMIT + 1);
-      return (adjust as Method).apply(this, args);
+    time.adjust = function (this: { _time?: TimeFields }, d: number, h: number, m: number, s: number, at?: TimeFields) {
+      const t = at || this._time;
+      // The days the month loop will step, signed as ical.js carries them.
+      const span = t ? t.day + d + (t.hour + h) / 24 + (t.minute + m) / 1_440 + (t.second + s) / 86_400 : 0;
+      if (!(span < ADJUST_FREE_DAYS && span > -ADJUST_FREE_DAYS)) spend(span === span ? Math.ceil(Math.abs(span) / ADJUST_DAYS_PER_UNIT) : EXPANSION_WORK_LIMIT + 1);
+      return (adjust as Method).call(this, d, h, m, s, at);
     };
-    zone._ensureCoverage = function (this: unknown, ...args: unknown[]) {
+    zone._ensureCoverage = function (this: unknown, year: number) {
       const was = inZone;
       inZone = true;
       try {
         const self = this as { changes?: unknown; expandedUntilYear?: unknown; component?: { getAllSubcomponents?: () => Array<{ getAllProperties?: (name: string) => unknown[] }> } };
-        const year = Number(args[0]);
         const changes = Array.isArray(self.changes) ? self.changes.length : 0;
         const covered = changes > 0 && typeof self.expandedUntilYear === "number" && self.expandedUntilYear >= year;
-        if (!covered) {
-          if (!was) meter.zoneExpands();
-          let rdates = 0;
-          for (const part of self.component?.getAllSubcomponents?.() ?? []) rdates += part.getAllProperties?.("rdate")?.length ?? 0;
-          // The zone's own RDATEs against its cap; the changes it sorts again,
-          // which grow with every expansion, against the object's budget.
-          spend(1 + rdates);
-          if (changes > 0) spend(changes, false);
-        }
-        return (cover as Method).apply(this, args);
+        if (covered) return (cover as Method).call(this, year);
+        if (!was) meter.zoneExpands();
+        let rdates = 0;
+        for (const part of self.component?.getAllSubcomponents?.() ?? []) rdates += part.getAllProperties?.("rdate")?.length ?? 0;
+        // The zone's own RDATEs against its cap; the changes it sorts again,
+        // which grow with every expansion, against the object's budget.
+        spend(1 + rdates);
+        if (changes > 0) spend(changes, false);
+        const done = (cover as Method).call(this, year);
+        // Every time turned into UTC later walks the changes near it without
+        // a count (`Timezone.utcOffset`): a zone with many of them close
+        // together is not worked out (review of 21.12., H4).
+        if (Array.isArray(self.changes) && mostChangesNear(self.changes as ZoneChange[]) > ZONE_CHANGES_NEAR) spend(ZONE_WORK_LIMIT + 1);
+        return done;
       } finally {
         inZone = was;
       }
@@ -421,7 +476,7 @@ export class CalDavPimTarget implements IPimTarget {
   private cutAt(href: string): (c: SeriesExpansionCut) => void {
     return (c) => {
       // An ical.js without the hook is one fact for the whole session.
-      const key = c.limit === "no-hook" ? "\u0000no-hook" : `${href}\u0000${c.limit}`;
+      const key = c.limit === "no-hook" ? "\u0000no-hook" : `${href}\u0000${c.limit}\u0000${c.what ?? ""}`;
       if (cutSaid.has(key)) return;
       if (cutSaid.size >= 1_000) cutSaid.clear();
       cutSaid.add(key);
@@ -429,7 +484,9 @@ export class CalDavPimTarget implements IPimTarget {
       this.options.onDiagnostic?.(
         c.limit === "no-hook"
           ? "caldav: series are not expanded (this ical.js offers no way to bound the expansion)"
-          : c.freq
+          : c.what === "task"
+            ? `caldav: the time a task was changed was not read (${c.limit === "zone" ? "time zone" : "work"} limit)`
+            : c.freq
             ? `caldav: ${what} was expanded only in part (${c.limit === "zone" ? "time zone" : "work"} limit)`
             : `caldav: ${what} was skipped (${c.limit === "zone" ? "time zone" : "work"} limit)`
       );
@@ -768,7 +825,7 @@ export class CalDavPimTarget implements IPimTarget {
             due: due instanceof ICAL.Time ? icalDateString(due) : undefined,
             completed: vtodoCompleted(vtodo),
             etag: e.etag,
-            updatedTs: lastMod instanceof ICAL.Time ? meteredTs(lastMod) : undefined,
+            updatedTs: lastMod instanceof ICAL.Time ? meteredTs(lastMod, this.cutAt(this.resolve(e.href))) : undefined,
             href: this.resolve(e.href),
           });
         }
@@ -1648,7 +1705,7 @@ export function expandIcsEvents(
  * fit one expansion's cap, or where ical.js offers no way to count and the
  * time has a zone of its own.
  */
-export function meteredTs(t: InstanceType<typeof ICAL.Time>): number | undefined {
+export function meteredTs(t: InstanceType<typeof ICAL.Time>, onCut?: (cut: SeriesExpansionCut) => void): number | undefined {
   let spent = 0;
   let zoneNow = 0;
   let ts: number | undefined;
@@ -1662,10 +1719,15 @@ export function meteredTs(t: InstanceType<typeof ICAL.Time>): number | undefined
       zoneNow = 0;
     },
   };
+  let cut = false;
   try {
     if (withMeteredIcal(meter, () => (ts = t.toJSDate().getTime()))) return ts;
   } catch (error) {
     if (error !== WORK_SPENT) throw error;
+    cut = true;
+  }
+  if (cut) {
+    onCut?.({ limit: zoneNow > ZONE_WORK_LIMIT ? "zone" : "work", freq: "", what: "task" });
     return undefined;
   }
   const zone = t.zone;

@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ICAL from "ical.js";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { CalDavPimTarget, EXPANSION_WORK_LIMIT, expandIcsEvents, RETURN_WORK, YEAR_WORK, ZONE_WORK_LIMIT, type ExpansionWork, type SeriesExpansionCut } from "../src/pim/CalDavPimTarget.ts";
 
@@ -101,6 +102,11 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     "a single event lasting 99 999 999 999 days": ["work", 0],
     "a series of events lasting 99 999 999 999 days": ["work", 0],
     "a single event lasting 1 000 000 000 days": ["work", 0],
+    // Changes close together are not worked out (review of 21.12., H4).
+    "every second, in a zone that changes every second": ["zone", 0],
+    "every minute, in a zone that changes every second": ["zone", 0],
+    "a daily series with 600 EXDATEs, in a zone that changes every second": ["zone", 0],
+    "a daily series with 1 000 EXDATEs, in a zone of 4 900 RDATEs a second apart": ["zone", 0],
   };
 
   it("a form that once froze the app (searches in rule, constructor and time zone) ends at its limit, and says so", () => {
@@ -379,36 +385,83 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     const readers = sources.filter((path) => /from "ical\.js"/.test(readFileSync(path, "utf8"))).map((path) => path.slice(root.length));
     expect(readers).toEqual(["packages/core/src/pim/CalDavPimTarget.ts"]);
 
-    const COUNTED = new Set(["expandInto", "mapVevent", "meteredTs"]);
+    // Read from the syntax tree (review of 21.12., F10): which function a
+    // call sits in does not hang on how its head is written.
+    const file = join(root, "packages/core/src/pim/CalDavPimTarget.ts");
+    const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+    // What ical.js does that can turn a time into UTC, step one, or expand a
+    // rule or a zone: called, constructed, or read as a getter.
+    const CALLED = new Set(["toJSDate", "toUnixTime", "utcOffset", "convertToZone", "subtractDate", "subtractDateTz", "iterator", "getOccurrenceDetails", "addDuration", "adjust", "compare", "compareDateOnlyTz", "isRecurring", "getNextOccurrence", "convert_time", "findRangeException", "relateException", "getEnd", "getDuration", "fromData", "resetTo", "normalize"]);
+    const CONSTRUCTED = new Set(["RecurExpansion", "Event", "Period"]);
+    const GETTERS = new Set(["endDate", "duration"]);
+    // Functions whose every call runs counted (checked below), and the uses
+    // that need no counter, each with its reason.
+    const COUNTED_FUNCTIONS = new Set(["expandInto", "mapVevent"]);
     const NAMED: Record<string, string> = {
-      isStill: "the key is Plainva's own occurrence key, a floating time: no zone is worked out",
+      "isStill: icalTimeFromKey(key).toJSDate": "Plainva's own occurrence key, a floating time: no zone is worked out",
+      "meteredTs: t.toJSDate": "where ical.js offers no way to count, only a time without a zone of its own (UTC, floating)",
     };
-    const CALLS = /\.toJSDate\(|\.toUnixTime\(|\.utcOffset\(|\.convertToZone\(|\.subtractDate(Tz)?\(|new ICAL\.RecurExpansion|\.iterator\(|getOccurrenceDetails\(|\.duration\b|\.endDate\b|\.addDuration\(|\.adjust\(|\.compare(DateOnlyTz)?\(|new ICAL\.Event\(|\.isRecurring\(/;
-    const text = readFileSync(join(root, "packages/core/src/pim/CalDavPimTarget.ts"), "utf8").split("\n");
-    const found: Record<string, number> = {};
-    const callers: Record<string, string[]> = { mapVevent: [], expandInto: [] };
-    let fn = "";
-    for (const line of text) {
-      const head = line.match(/^(?:export )?(?:async )?function\*? (\w+)/) ?? line.match(/^ {2}(?:(?:private|public|protected|static|async) )*(?!if\b|for\b|while\b|switch\b|catch\b)(\w+)\s*(?:<[^>]*>)?\(.*[{(]\s*$/);
-      if (head) fn = head[1]!;
-      const code = line.trim();
-      if (code.startsWith("//") || code.startsWith("*") || code.startsWith("/*")) continue;
-      if (CALLS.test(line)) found[fn] = (found[fn] ?? 0) + 1;
-      for (const callee of Object.keys(callers)) if (new RegExp(`\\b${callee}\\(`).test(line) && !line.includes(`function ${callee}`)) callers[callee]!.push(fn);
-    }
-    for (const where of Object.keys(found)) expect({ where, counted: COUNTED.has(where) || where in NAMED }).toEqual({ where, counted: true });
-    expect(Object.keys(found)).toEqual(expect.arrayContaining([...COUNTED]));
+    const nameOf = (node: ts.Node): string | undefined => {
+      if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) && node.name) return node.name.getText(source);
+      if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && (ts.isVariableDeclaration(node.parent) || ts.isPropertyAssignment(node.parent))) return node.parent.name.getText(source);
+      return undefined;
+    };
+    const isMeteredBody = (node: ts.Node) => (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && ts.isCallExpression(node.parent) && node.parent.expression.getText(source) === "withMeteredIcal" && node.parent.arguments.includes(node as ts.Expression);
+    const where = (node: ts.Node) => {
+      let fn = "";
+      let metered = false;
+      for (let at: ts.Node | undefined = node.parent; at; at = at.parent) {
+        if (isMeteredBody(at)) metered = true;
+        if (!fn && ts.isFunctionLike(at)) fn = nameOf(at) ?? "";
+      }
+      return { fn, metered };
+    };
+    const uses: string[] = [];
+    const callers: Record<string, Array<{ fn: string; metered: boolean; text: string }>> = { mapVevent: [], expandInto: [] };
+    const visit = (node: ts.Node) => {
+      let use: string | undefined;
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && CALLED.has(node.expression.name.text)) use = node.expression.getText(source);
+      if (ts.isNewExpression(node) && ts.isPropertyAccessExpression(node.expression) && CONSTRUCTED.has(node.expression.name.text) && node.expression.expression.getText(source) === "ICAL") use = `new ${node.expression.getText(source)}`;
+      if (ts.isPropertyAccessExpression(node) && GETTERS.has(node.name.text) && !(ts.isBinaryExpression(node.parent) && node.parent.left === node && node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)) use = node.getText(source);
+      if (use) {
+        const { fn, metered } = where(node);
+        if (!metered && !COUNTED_FUNCTIONS.has(fn)) uses.push(`${fn}: ${use}`);
+      }
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text in callers) callers[node.expression.text]!.push({ ...where(node), text: node.getText(source) });
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    for (const use of uses) expect({ use, named: use in NAMED }).toEqual({ use, named: true });
+    expect(new Set(uses)).toEqual(new Set(Object.keys(NAMED)));
     // The counted functions run only where the counter sits: `mapVevent`
-    // from `expandInto`, `expandInto` from `expandIcsEvents` (inside
-    // `withMeteredIcal`, or, where ical.js offers no way to count, for a
-    // single event alone; `Dependency_Updates.md`).
-    expect(new Set(callers.mapVevent)).toEqual(new Set(["expandInto"]));
-    expect(new Set(callers.expandInto)).toEqual(new Set(["expandIcsEvents"]));
+    // from `expandInto`, `expandInto` inside `withMeteredIcal` - or, where
+    // ical.js offers no way to count, once more for a single event alone
+    // (its last argument `false`; `Dependency_Updates.md`).
+    expect(callers.mapVevent!.map((c) => c.fn)).toEqual(expect.arrayContaining(["expandInto"]));
+    expect(new Set(callers.mapVevent!.map((c) => c.fn))).toEqual(new Set(["expandInto"]));
+    for (const call of callers.expandInto!) expect({ call: call.text.slice(0, 40), counted: call.metered || /,\s*false\s*\)$/.test(call.text) }).toEqual({ call: call.text.slice(0, 40), counted: true });
+    expect(callers.expandInto!.filter((c) => c.metered)).toHaveLength(1);
   });
+
+  // The wrapping sits on ical.js's hottest calls, `Time.adjust` above all
+  // (review of 21.12., H5: the first version made every expansion 1.56
+  // times as slow). A ratio in one child process, the same work with and
+  // without the counter, so the machine does not matter; the first version
+  // measured 1.5 there, this one 1.03.
+  it("counting costs an ordinary expansion little", () => {
+    const run = spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./fixtures/caldav-counting-cost.ts", import.meta.url))], { encoding: "utf8", timeout: 120_000 });
+    expect(run.status).toBe(0);
+    const { ratio, same } = JSON.parse(run.stdout) as { ratio: number; same: boolean };
+    expect(same).toBe(true);
+    expect(ratio).toBeLessThan(1.25);
+  }, 120_000);
 
   it("a task whose LAST-MODIFIED carries a zone that never ends is read without its time, and the list comes", () => {
     for (const form of ["minute", "rule"]) {
-      expect(child("caldav-task-zone.ts", form)).toEqual([["stuck", null], ["zoned", Date.parse("2026-11-30T23:00:00Z")], ["fine", Date.parse("2026-12-01T00:00:00Z")]]);
+      expect(child("caldav-task-zone.ts", form)).toEqual({
+        tasks: [["stuck", null], ["zoned", Date.parse("2026-11-30T23:00:00Z")], ["fine", Date.parse("2026-12-01T00:00:00Z")]],
+        lines: ["caldav: the time a task was changed was not read (time zone limit)"],
+      });
     }
   });
 

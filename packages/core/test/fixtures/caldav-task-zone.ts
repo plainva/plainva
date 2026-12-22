@@ -24,6 +24,7 @@ const body = `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ie
   .map(([href, ics]) => `<d:response><d:href>${href}</d:href><d:propstat><d:prop><d:getetag>"1"</d:getetag><c:calendar-data>${escape(ics)}</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`)
   .join("")}</d:multistatus>`;
 const fetchFn = async () => new Response(body, { status: 207, headers: { "Content-Type": "application/xml" } });
-const target = new CalDavPimTarget({ url: LIST, user: "u", pass: "p" }, fetchFn as never, async () => {});
+const lines: string[] = [];
+const target = new CalDavPimTarget({ url: LIST, user: "u", pass: "p" }, fetchFn as never, async () => {}, { onDiagnostic: (l) => lines.push(l) });
 const { tasks } = await target.pullTasks(LIST);
-process.stdout.write(JSON.stringify(tasks.map((t) => [t.uid, t.updatedTs ?? null])));
+process.stdout.write(JSON.stringify({ tasks: tasks.map((t) => [t.uid, t.updatedTs ?? null]), lines }));
