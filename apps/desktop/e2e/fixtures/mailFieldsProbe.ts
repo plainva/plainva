@@ -32,10 +32,14 @@ const element = (selector: string, nth: number) => {
 page.mailFieldsProbe = {
   async assistant(uid) {
     const source = vaultMailSource("/test-vault", () => null);
-    const read = await mailToolOutcome(source, { name: "read_mail" } as never, { message: mailHandle({ id: "m1" }, "INBOX", String(uid)) });
+    // The model reads a message by the handle its row of `search_mail` gave, which carries the epoch the UID was
+    // listed under (plan `mail-einzelaktion-epoche`): a handle without it is never asked of the network.
     const search = await mailToolOutcome(source, { name: "search_mail" } as never, { limit: 50 });
-    const handle = `(message "${mailHandle({ id: "m1" }, "INBOX", String(uid))}")`;
-    const row = (search?.content ?? "").split("\n").find((line) => line.includes(handle)) ?? "";
+    const prefix = `(message "${mailHandle({ id: "m1" }, "INBOX", String(uid))}`;
+    const row = (search?.content ?? "").split("\n").find((line) => line.includes(`${prefix}"`) || line.includes(`${prefix}/`)) ?? "";
+    const handle = /\(message "([^"]+)"\)/.exec(row)?.[1];
+    if (!handle) throw new Error(`search_mail lists no row for message ${uid}`);
+    const read = await mailToolOutcome(source, { name: "read_mail" } as never, { message: handle });
     return { read: stripInvisible([read?.content ?? "", read?.quarantine?.text ?? "", read?.note ?? ""].join("\n")).text, row: stripInvisible(row).text };
   },
   // Split where a head puts an address in angle brackets; a list's comma and a sentence's end are no part of a word.
