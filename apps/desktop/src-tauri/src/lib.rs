@@ -25,6 +25,7 @@ mod macos_spellcheck;
 mod linux_spellcheck;
 mod leave;
 mod device_clock;
+mod header_lines;
 mod mail_imap;
 mod mail_pool;
 mod clipboard_read;

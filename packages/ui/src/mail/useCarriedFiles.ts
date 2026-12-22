@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MailAccountConfig } from "./mailAccounts";
 import type { MailAttachment } from "./mailOut";
-import { fetchAttachments } from "./mailClient";
+import { fetchAttachments, mailRef } from "./mailClient";
 import { MAIL_MAILBOX_CHANGED } from "./transport";
 import {
   applyFetched,
@@ -127,7 +127,15 @@ export function useCarriedFiles(options: UseCarriedFilesOptions): CarriedFilesSt
     const settle = () => {
       for (const index of asked) asking.current.delete(index);
     };
-    void fetchAttachments(vaultPath, account, source.mailbox, source.messageId, asked, source.uidValidity).then(
+    // A reference without an epoch fetches nothing over IMAP: its number may
+    // name another message by now (plan `mail-einzelaktion-epoche`).
+    const ref = mailRef(account, source.messageId, source.uidValidity);
+    if (!ref) {
+      settle();
+      setFiles((prev) => failAll(prev, asked, "changed"));
+      return;
+    }
+    void fetchAttachments(vaultPath, account, source.mailbox, ref, asked).then(
       (answers) => {
         settle();
         if (alive.current) setFiles((prev) => applyFetched(prev, answers));

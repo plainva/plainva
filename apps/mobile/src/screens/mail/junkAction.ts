@@ -1,4 +1,4 @@
-import { applyJunk, createMailbox, moveMessage, planJunkAction, setMessageJunk, type JunkItem, type MailAccountConfig, type MailboxInfo } from "@plainva/ui/mail";
+import { applyJunk, createMailbox, moveMessage, planJunkAction, setMessageJunk, type JunkItem, type MailAccountConfig, type MailboxInfo, type MailRef } from "@plainva/ui/mail";
 
 /**
  * Reporting spam on the phone (S12).
@@ -20,6 +20,8 @@ export interface JunkDeps {
   account: MailAccountConfig;
   folders: readonly MailboxInfo[];
   items: readonly JunkItem[];
+  /** The reference each item acts at: its row's epoch (plan `mail-einzelaktion-epoche`). */
+  refOf: (item: JunkItem) => Promise<MailRef>;
   /** Asks whether Plainva may create a junk folder. Absent = do not offer. */
   confirmCreate?: () => Promise<boolean>;
 }
@@ -44,8 +46,8 @@ export async function runJunkAction(deps: JunkDeps): Promise<JunkOutcome> {
 
   const report = plan.direction === "report";
   const result = await applyJunk(items, target, report, {
-    setJunk: (item, junk) => setMessageJunk(vault, account, item.mailbox, item.uid, junk),
-    move: (item, to) => moveMessage(vault, account, item.mailbox, item.uid, to),
+    setJunk: async (item, junk) => setMessageJunk(vault, account, item.mailbox, await deps.refOf(item), junk),
+    move: async (item, to) => moveMessage(vault, account, item.mailbox, await deps.refOf(item), to),
   });
   return { kind: "done", direction: plan.direction, folder: target, ...result };
 }
