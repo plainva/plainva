@@ -47,7 +47,9 @@ export function ContextMenuHost() {
     if (!editable) return;
     readClipboardText()
       .then((text) => {
-        if (text) insertIntoEditable(editable, text);
+        // The read can take until its deadline: a field that left the page by then (another
+        // note opened) gets nothing, or the insert would land in whatever has the focus now.
+        if (text && editable.el.isConnected) insertIntoEditable(editable, text);
       })
       .catch(() => toast.error(t("contextMenu.pasteFailed")));
   };

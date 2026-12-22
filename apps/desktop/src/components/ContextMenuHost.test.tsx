@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import i18n from "@plainva/ui/i18n";
 import { ContextMenuHost } from "./ContextMenuHost";
 import { openContextMenu, closeContextMenu } from "../services/contextMenuStore";
-import { findEditable, toast, toastStore } from "@plainva/ui";
+import { findEditable, toast, toastStore, setSpellcheckOn, resetSpellcheckForTests } from "@plainva/ui";
 import { setImageExplainer } from "@plainva/ui/ai";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -146,6 +146,41 @@ describe("ContextMenuHost", () => {
     ua.mockRestore();
   });
 
+  it("pastes nothing when its field left the page while the read was on its way (review of issue 214, F1)", async () => {
+    const field = document.createElement("div");
+    field.setAttribute("contenteditable", "true");
+    document.body.appendChild(field);
+    const editable = findEditable(field);
+    let answer: (text: string) => void = () => {};
+    const readText = vi.fn(() => new Promise<string>((done) => { answer = done; }));
+    Object.defineProperty(navigator, "clipboard", { value: { readText, writeText: vi.fn() }, configurable: true });
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
+    render(<ContextMenuHost />);
+    act(() => openContextMenu({ x: 1, y: 1, selection: "", editable }));
+    act(() => items()[2].click()); // Paste
+    await vi.waitFor(() => expect(readText).toHaveBeenCalled());
+    // Another note opened: the field is gone, another one has the focus.
+    field.remove();
+    const other = document.createElement("div");
+    other.setAttribute("contenteditable", "true");
+    document.body.appendChild(other);
+    other.focus();
+    await act(async () => { answer("late text"); await Promise.resolve(); });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(execCommand).not.toHaveBeenCalled();
+    expect(other.textContent).toBe("");
+    // The same read into a field still on the page inserts (the guard is not a blanket refusal).
+    const kept = document.createElement("div");
+    kept.setAttribute("contenteditable", "true");
+    document.body.appendChild(kept);
+    act(() => openContextMenu({ x: 1, y: 1, selection: "", editable: findEditable(kept) }));
+    act(() => items()[2].click());
+    await act(async () => { answer("now"); await Promise.resolve(); });
+    await vi.waitFor(() => expect(execCommand).toHaveBeenCalledWith("insertText", false, "now"));
+    delete (document as unknown as { execCommand?: unknown }).execCommand;
+  });
+
   it("cuts: copies the selection then deletes it from the field", async () => {
     const input = Object.assign(document.createElement("input"), { type: "text", value: "abXYef" });
     document.body.appendChild(input);
@@ -233,31 +268,48 @@ describe("ContextMenuHost", () => {
 });
 
 // Native Smoke S2b (issue 214) opens this menu with the right click's event in the page, since a
-// WebDriver right click reaches no page under WebKitWebDriver, and finds Paste by an XPath: both
-// here, so a run on a real WebKitGTK does not end at its selector.
+// WebDriver right click reached no page under WebKitWebDriver, and finds Paste by an XPath. The
+// smoke runs with spell checking on (for S3), where the right click is the system's menu, so it
+// turns the editor's attribute off for that one event. All of it here, so a run on a real WebKitGTK
+// does not end at its selector.
 describe("the menu as Native Smoke S2b opens and finds it", () => {
-  afterEach(() => resetWebviewHardeningForTests());
+  afterEach(() => { resetWebviewHardeningForTests(); resetSpellcheckForTests(); });
 
-  it("opens on the right click's event over the editor and holds the XPath's Paste item", async () => {
+  const smokeXpath = (): string => {
     const source = readFileSync(resolve(process.cwd(), "wdio/smoke.e2e.ts"), "utf8");
     const xpath = /\$\(`(\/\/\*\[@role="menu"\][^`]*)`\)/.exec(source)?.[1];
     expect(xpath).toBeDefined();
     const en = JSON.parse(readFileSync(resolve(process.cwd(), "../../packages/ui/src/locales/en.json"), "utf8"));
+    return xpath!.replace("${en.contextMenu.paste}", en.contextMenu.paste);
+  };
+  const pasteItems = (xpath: string) => document.evaluate(xpath, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+  const rightClick = (content: Element) => {
+    const box = content.getBoundingClientRect();
+    content.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: box.left + 20, clientY: box.top + 10 }));
+  };
+
+  it("opens on the right click's event over the editor, with spell checking as the smoke seeds it, and holds the XPath's Paste item", async () => {
+    const xpath = smokeXpath();
     await act(() => i18n.changeLanguage("en"));
+    setSpellcheckOn(true);
     initWebviewHardening();
     const content = document.createElement("div");
     content.className = "cm-content";
     content.setAttribute("contenteditable", "true");
+    content.setAttribute("spellcheck", "true");
     document.body.appendChild(content);
     render(<ContextMenuHost />);
-    // The same event as the smoke's `browser.execute`.
+    // With the editor marked for the checker the right click is the system's: no menu of the app.
+    act(() => rightClick(content));
+    expect(pasteItems(xpath).snapshotLength).toBe(0);
+    // The smoke's `browser.execute`: the attribute off for the one event, as before right after.
     act(() => {
-      const box = content.getBoundingClientRect();
-      content.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: box.left + 20, clientY: box.top + 10 }));
+      content.setAttribute("spellcheck", "false");
+      try { rightClick(content); } finally { content.setAttribute("spellcheck", "true"); }
     });
-    const expr = xpath!.replace("${en.contextMenu.paste}", en.contextMenu.paste);
-    const found = document.evaluate(expr, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+    const found = pasteItems(xpath);
     expect(found.snapshotLength).toBe(1);
-    expect(found.snapshotItem(0)?.textContent?.trim()).toBe(en.contextMenu.paste);
+    expect(found.snapshotItem(0)?.textContent?.trim()).toBe("Paste");
+    expect(content.getAttribute("spellcheck")).toBe("true");
   });
 });

@@ -255,16 +255,30 @@ describe("Plainva native smoke", () => {
       await browser.pause(500);
       const editor = $(".cm-content");
       await editor.click();
-      // A WebDriver right click reaches no page under WebKitWebDriver (run 50920861293: no menu, no
-      // event). The page gets the right click's event, the one the app's listener opens its menu on
-      // (webviewHardening.ts); what this test is about, the click on Paste and the clipboard behind it,
-      // stays a real click. ContextMenuHost.test.tsx opens the menu this way and finds this XPath in it.
-      await browser.execute(() => {
+      // The app opens its own menu over the editor only with spell checking off (its default;
+      // webviewHardening.ts leaves the right click to the system's menu while the editor carries
+      // spellcheck="true"), and wdio.conf seeds the switch on for S3. The editor here is as with the
+      // switch off, for this one event, and as before right after it. The page gets the right click's
+      // event, the one the app's listener opens its menu on: a WebDriver right click reached no page
+      // under WebKitWebDriver (run 50920861293). The click on Paste, and the clipboard behind it, stays
+      // a real click. ContextMenuHost.test.tsx opens the menu the same way and finds this XPath in it.
+      const activation = await browser.execute(() => {
         const content = document.querySelector(".cm-content");
         if (!content) throw new Error("no editor");
-        const box = content.getBoundingClientRect();
-        content.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: box.left + 20, clientY: box.top + 10 }));
+        const before = content.getAttribute("spellcheck");
+        content.setAttribute("spellcheck", "false");
+        try {
+          const box = content.getBoundingClientRect();
+          content.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: box.left + 20, clientY: box.top + 10 }));
+        } finally {
+          if (before === null) content.removeAttribute("spellcheck");
+          else content.setAttribute("spellcheck", before);
+        }
+        const nav = navigator as Navigator & { userActivation?: { isActive: boolean } };
+        return nav.userActivation ? "present" : "absent";
       });
+      // What the menu's reader may lean on at this WebKitGTK (review of issue 214, F3): measured, not asserted.
+      console.log(`S2b: navigator.userActivation is ${activation} in this web view`);
       // WebDriver takes no text match on an attribute selector: XPath names the item by role and label.
       const paste = $(`//*[@role="menu"]//*[@role="menuitem"][contains(normalize-space(.), "${en.contextMenu.paste}")]`);
       await paste.waitForExist({ timeout: 10_000 });

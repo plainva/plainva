@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { i18n as I18nInstance } from "i18next";
-import { EditorSelection } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
-import { undo } from "@codemirror/commands";
+import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { history, undo } from "@codemirror/commands";
 import { createEditorSession, htmlOnlyPaste, pasteWithoutText, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
 import { pastedHtmlText } from "../../../packages/ui/src/lib/pastedHtmlText";
 
@@ -147,5 +147,80 @@ describe("both shells paste an HTML-only paste the same way", () => {
       const handler = source.slice(source.indexOf("handlePaste"), source.indexOf("handleDrop"));
       expect(handler, file).toMatch(/plan\.kind === "link"[\s\S]*return pasteWithoutText\(event, view\);\s*\}/);
     }
+  });
+});
+
+// The step after the parser has loaded (review of issue 214, F11): the view may be gone, or
+// read-only, by then; and the paste stays one step of its own in the history.
+describe("the late step of a paste with HTML and no text", () => {
+  type Part = { pastedHtmlText: (html: string) => string };
+  const later = () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((done) => { release = done; });
+    const load = vi.fn(async (): Promise<Part> => { await gate; return { pastedHtmlText: (html: string) => html.replace(/<[^>]*>/g, "") }; });
+    return { load, release: async () => { release(); await gate; for (let i = 0; i < 5; i++) await Promise.resolve(); } };
+  };
+  const htmlOnly = () => {
+    const types: Record<string, string> = { "text/html": "<p>late</p>" };
+    let prevented = false;
+    const event = { clipboardData: { files: [], getData: (t: string) => types[t] ?? "" }, preventDefault: () => { prevented = true; } } as unknown as ClipboardEvent;
+    return { event, prevented: () => prevented };
+  };
+  const readOnly = new Compartment();
+  const view = () => {
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    let dispatched = 0;
+    const v = new EditorView({
+      parent,
+      state: EditorState.create({ doc: "ab", selection: EditorSelection.cursor(2), extensions: [history(), readOnly.of(EditorState.readOnly.of(false))] }),
+      dispatchTransactions: (trs, own) => { dispatched += 1; own.update(trs); },
+    });
+    return { v, dispatched: () => dispatched };
+  };
+
+  it("inserts nothing into a view destroyed before the parser came", async () => {
+    const { v, dispatched } = view();
+    const { load, release } = later();
+    expect(pasteWithoutText(htmlOnly().event, v, load)).toBe(true);
+    v.destroy();
+    await release();
+    expect(load).toHaveBeenCalled();
+    expect(dispatched()).toBe(0);
+  });
+
+  it("inserts nothing into a view that turned read-only before the parser came", async () => {
+    const { v, dispatched } = view();
+    const { load, release } = later();
+    expect(pasteWithoutText(htmlOnly().event, v, load)).toBe(true);
+    v.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(true)) });
+    const before = dispatched();
+    await release();
+    expect(dispatched()).toBe(before);
+    expect(v.state.doc.toString()).toBe("ab");
+    v.destroy();
+  });
+
+  it("leaves a paste into a read-only view alone: not taken, nothing loaded", () => {
+    const { v } = view();
+    v.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(true)) });
+    const { load } = later();
+    const paste = htmlOnly();
+    expect(pasteWithoutText(paste.event, v, load)).toBe(false);
+    expect(paste.prevented()).toBe(false);
+    expect(load).not.toHaveBeenCalled();
+    v.destroy();
+  });
+
+  it("is one step of its own: an undo takes the paste and keeps what was typed just before", async () => {
+    const { v } = view();
+    v.dispatch({ changes: { from: 2, insert: "Z" }, selection: { anchor: 3 }, userEvent: "input.type" });
+    const { load, release } = later();
+    expect(pasteWithoutText(htmlOnly().event, v, load)).toBe(true);
+    await release();
+    expect(v.state.doc.toString()).toBe("abZlate");
+    undo(v);
+    expect(v.state.doc.toString()).toBe("abZ");
+    v.destroy();
   });
 });
