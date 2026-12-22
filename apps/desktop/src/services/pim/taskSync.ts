@@ -7,5 +7,5 @@
  * (`getTaskDatabasePath`), and that arrives as a value (`taskDbPath`).
  * Re-exported here so every existing import keeps working.
  */
-export { runTaskSync, readNoteFields, applyFieldsToNote } from "@plainva/ui";
+export { runTaskSync, readNoteFields, applyFieldsToNote, recordConfirmedTaskDeletions } from "@plainva/ui";
 export type { TaskSyncAdapter, TaskSyncOptions, TaskSyncResult } from "@plainva/ui";

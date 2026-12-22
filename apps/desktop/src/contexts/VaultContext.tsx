@@ -114,7 +114,7 @@ import { createIncrementalIndexQueue, IncrementalIndexQueue } from "../services/
 import { createWatchBatchCollector, toEnqueueArgs } from "../services/watchBatch";
 import { AUTO_REFRESH_LIMITS, buildRefreshToast, planAutoRefresh, runVaultRefresh, type VaultRefreshResult } from "@plainva/ui";
 import type { PimRuntime } from "../services/pim/pimRuntime";
-import { runTaskSync } from "../services/pim/taskSync";
+import { recordConfirmedTaskDeletions, runTaskSync } from "../services/pim/taskSync";
 import {
   initTaskDeletion,
   pendingTaskDeletions,
@@ -1377,8 +1377,15 @@ export const VaultProvider: React.FC<{
       // is poked so the provider deletion happens the moment the window closes
       // instead of waiting for the next poll.
       initTaskDeletion({
+        // An order is carried out only by this vault's reconcile.
+        vault: path,
         // "Undo" is the person's: a write of theirs, also when the way out cuts it short.
         writeTextFile: (p, c) => personVaultAdapter.writeTextFile(p, c),
+        // A deletion whose window has closed outlives quitting, reloading and a
+        // crash (`aufgaben-loeschung-ueber-neustart`): kept on the task's state
+        // row in this vault's PIM data. Only called once a window has closed,
+        // seconds after the runtime below exists.
+        recordArmed: (orders) => recordConfirmedTaskDeletions(pimRuntime.cache, orders),
         runTaskSync: () => void runTaskSyncNow(),
         onRestored: (paths) => indexQueue.enqueue(paths, { source: "tasks" }),
       });

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { PimCacheRepository, PimWorker, initializeSchema, type IDatabaseAdapter, type IPimTarget, type PimTask } from "@plainva/core";
-import { runTaskSync, type TaskSyncAdapter, type TaskSyncOptions } from "./taskSync";
+import { recordConfirmedTaskDeletions, runTaskSync, type TaskSyncAdapter, type TaskSyncOptions } from "./taskSync";
 
 /**
  * Finding `anmelde-plan-aufgaben-abgleich`: the task reconcile runs at the end
@@ -92,8 +92,13 @@ async function setup() {
 type Cycling = { runCycle(cause: string): Promise<void> };
 
 describe("the task reconcile asks no account whose sign-in was refused (anmelde-plan-aufgaben-abgleich)", () => {
-  it("over 24 hours: no request from the reconcile, the plan's three from the worker", async () => {
+  it.each([
+    ["in the session", false],
+    // `aufgaben-loeschung-ueber-neustart`: the order kept on the device over a restart, no order in memory.
+    ["kept on the device", true],
+  ])("over 24 hours, the deletion %s: no request from the reconcile, the plan's three from the worker", async (_how, keptOnDevice) => {
     const { cache, opts } = await setup();
+    if (keptOnDevice) await recordConfirmedTaskDeletions(cache, [{ uid: "u2", list: "l1", notePath: "Aufgaben/Deleted.md" }]);
     const t0 = Date.parse("2026-12-21T08:00:00Z");
     let clock = t0;
     let source = "";
@@ -106,7 +111,7 @@ describe("the task reconcile asks no account whose sign-in was refused (anmelde-
       await worker.runCycle(cause);
       // The end of every cycle runs the reconcile, as both shells wire it.
       source = "reconcile";
-      await runTaskSync(opts(buildTarget, [order]));
+      await runTaskSync(opts(buildTarget, keptOnDevice ? [] : [order]));
     };
     await cycle("start");
     while (clock - t0 < DAY) {
@@ -115,6 +120,8 @@ describe("the task reconcile asks no account whose sign-in was refused (anmelde-
     }
     // Before: the reconcile signed in on every cycle, 721 times.
     expect(asked).toEqual({ worker: 3, reconcile: 0 });
+    // The order is still due when the plan gets through.
+    if (keptOnDevice) expect((await cache.getTaskStates("a1", "l1")).find((r) => r.uid === "u2")?.baseFields?.confirmedDeletion).toBeDefined();
   });
 
   it("what waits stays due while the refusal stands and goes out exactly once after it", async () => {

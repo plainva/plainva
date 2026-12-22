@@ -103,6 +103,16 @@ export interface PimTaskFields {
    * without etags) and is taken in again.
    */
   deletedOn?: number;
+  /**
+   * Only in the row of a task whose note was deleted in Plainva with the
+   * deletion confirmed and its undo window over (`aufgaben-loeschung-ueber-neustart`):
+   * the order to delete the task at the provider, kept on the device so it
+   * survives the end of the session. `on` is when the window closed (ms),
+   * `note` the path of the deleted note. The row's `remoteEtag` and fields
+   * stay those the note was last agreed at: the provider task is deleted only
+   * while it still is that. An older build ignores the field.
+   */
+  confirmedDeletion?: { on: number; note: string };
 }
 
 /** Reconcile bookkeeping of one remote task <-> vault note pair. A row with

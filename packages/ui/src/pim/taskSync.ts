@@ -10,6 +10,7 @@ import {
   type PimCacheRepository,
   type PimTask,
   type PimTaskFields,
+  type PimTaskStateRow,
   type TaskAnchorRecord,
   type IPimTarget,
   PimConflictError,
@@ -67,6 +68,18 @@ const PUSHED_OVER_KEPT = 8;
  * show yet; past it, what the provider lists is the truth again.
  */
 const LATE_LISTING_HOLD_MS = NOT_SHOWN_YET_MS;
+
+/**
+ * How long a confirmed deletion kept on the device waits for its account
+ * (`aufgaben-loeschung-ueber-neustart`). Past it the order lapses and the task
+ * stays at the provider, as a tombstone: a deletion that could not go out for
+ * a month — an account refused all that time, a device offline — is no longer
+ * one the person can be expected to remember, and keeping a task is the safe
+ * end of a deletion that did not happen (decision 2 in `taskDeletion.ts`).
+ * Thirty days outlast a holiday without network and a sign-in refused until
+ * someone gets round to it.
+ */
+export const CONFIRMED_DELETION_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** The vault's files: its chain, or a storage with nothing above it (`updateVaultText`). */
 export interface TaskSyncAdapter extends TextUpdateFiles {
@@ -136,8 +149,12 @@ export interface TaskSyncOptions {
    * innocent causes. Only a confirmed deletion arrives here.
    */
   pendingDeletions?: ReadonlyArray<TaskDeletionIntent>;
-  /** What became of one deletion. "retry" keeps it for the next cycle. */
-  onDeletionResolved?(intent: TaskDeletionIntent, outcome: "done" | "conflict" | "retry"): void;
+  /**
+   * What became of one deletion. "retry" keeps it for the next cycle;
+   * "dropped" ends it without a provider call (the note is back, the task is
+   * gone already, the order lapsed).
+   */
+  onDeletionResolved?(intent: TaskDeletionIntent, outcome: "done" | "conflict" | "dropped" | "retry"): void;
   /**
    * Deletions still inside their undo window. Not carried out — only kept from
    * being tombstoned, so that taking one back leaves a note the reconciler
@@ -424,6 +441,101 @@ function taskIdentityOf(account: PimAccountRow, listId: string, uid: string): Ta
   };
 }
 
+/**
+ * Keeps confirmed deletions whose undo window has closed on the device
+ * (`aufgaben-loeschung-ueber-neustart`): each becomes a mark on the state row
+ * of the task it names, in the vault's own PIM data. The reconcile carries out
+ * a marked row like an order of the session, also after a restart.
+ *
+ * Only a row that binds the task to its note is marked; one this device
+ * already deleted at the provider (`deletedOn`) is left as it is. An order
+ * with no such row - its task was never reconciled here - stays an order of
+ * the session alone, as every order was before. The row keeps its etag and
+ * fields: they are the state the person deleted the task at.
+ */
+export async function recordConfirmedTaskDeletions(
+  cache: PimCacheRepository,
+  orders: ReadonlyArray<TaskDeletionIntent & { notePath: string }>,
+  now: number = Date.now()
+): Promise<void> {
+  if (orders.length === 0) return;
+  const accounts = await cache.listAccounts();
+  for (const order of orders) {
+    for (const account of accounts) {
+      if (!anchorMatchesTask(order, taskIdentityOf(account, order.list, order.uid))) continue;
+      const row = (await cache.getTaskStates(account.id, order.list)).find((s) => s.uid === order.uid);
+      if (!row || !row.baseFields || row.baseFields.deletedOn !== undefined) continue;
+      await cache.upsertTaskState({ ...row, baseFields: { ...row.baseFields, confirmedDeletion: { on: now, note: order.notePath } } });
+    }
+  }
+}
+
+/** The kept order of a row, or null: a mark of another shape reads as none (never deletes). */
+function keptDeletion(st: PimTaskStateRow | undefined): { on: number; note: string } | null {
+  const mark = st?.baseFields?.confirmedDeletion as unknown;
+  if (!mark || typeof mark !== "object") return null;
+  const { on, note } = mark as { on?: unknown; note?: unknown };
+  if (typeof on !== "number" || !Number.isFinite(on) || typeof note !== "string" || note === "") return null;
+  return { on, note };
+}
+
+/** The row without its kept order: what a tombstone or a note that came back keeps. */
+function withoutKeptDeletion(st: PimTaskStateRow): PimTaskStateRow {
+  if (!st.baseFields || st.baseFields.confirmedDeletion === undefined) return st;
+  const { confirmedDeletion: _dropped, ...rest } = st.baseFields;
+  return { ...st, baseFields: rest };
+}
+
+/**
+ * Whether a confirmed deletion goes out now (`aufgaben-loeschung-ueber-neustart`).
+ * An order may have waited days; before the provider copy goes, three things
+ * are proven again, each ending the order in the safe direction - the task
+ * stays:
+ *
+ * - `lapsed`: a kept order older than `CONFIRMED_DELETION_KEPT_MS`.
+ * - `back`: the note is there again - restored from a backup or the version
+ *   history, brought back by the file sync, or written anew with the same
+ *   anchor. Known by the bytes: a file at the deleted note's path or at a
+ *   path the anchor index names that reads as this task. While the vault is
+ *   still filling up (`mayCreateNotes` false) a note on its way cannot be
+ *   ruled out, and the order waits.
+ * - `changed`: the task at the provider is no longer what the note was last
+ *   agreed at. Measured against the state row: its `remoteEtag` where the
+ *   provider gives etags (a listing at an etag this device pushed away from
+ *   moments ago is its own write, listed late), its fields - title, due,
+ *   done - where it gives none (Google Tasks enforces no If-Match, a device's
+ *   reminders know no version). A task without a row is deleted as listed.
+ */
+async function judgeConfirmedDeletion(
+  opts: TaskSyncOptions,
+  account: PimAccountRow,
+  listId: string,
+  rt: PimTask,
+  st: PimTaskStateRow | undefined,
+  kept: { on: number; note: string } | null,
+  notePath: string | undefined
+): Promise<"go" | "wait" | "back" | "lapsed" | "changed"> {
+  const now = Date.now();
+  if (kept && now - kept.on > CONFIRMED_DELETION_KEPT_MS) return "lapsed";
+  if (opts.mayCreateNotes === false) return "wait";
+  const expected = { uid: rt.uid, list: listId, provider: account.provider, identity: taskAnchorIdentity(account) };
+  for (const path of new Set([st?.notePath, notePath, kept?.note])) {
+    if (!path) continue;
+    try {
+      if (!(await opts.adapter.exists(path))) continue;
+      if (taskNoteMatches(readTaskNoteIdentity(await opts.adapter.readTextFile(path)), expected)) return "back";
+    } catch { /* unreadable: not proof that it came back */ }
+  }
+  if ((await liveAnchoredCandidates(opts, account, listId, rt)).length > 0) return "back";
+  if (st) {
+    const base = st.baseFields;
+    const ownLateListing = rt.etag !== undefined && !!base?.pushedOver?.includes(rt.etag) && now - (base?.pushedOn ?? 0) <= LATE_LISTING_HOLD_MS;
+    const changed = st.remoteEtag != null ? st.remoteEtag !== (rt.etag ?? null) && !ownLateListing : base ? !fieldsEqual(fieldsOfTask(rt), base) : false;
+    if (changed) return "changed";
+  }
+  return "go";
+}
+
 async function reconcileList(
   opts: TaskSyncOptions,
   db: DbShape,
@@ -464,20 +576,44 @@ async function reconcileList(
   });
 
   for (const rt of remoteTasks) {
-    const st = stateByUid.get(rt.uid);
+    let st = stateByUid.get(rt.uid);
     const remoteFields = fieldsOfTask(rt);
 
     // A deletion the user confirmed in Plainva (E4b). Runs FIRST: everything
-    // below reconciles a task that is supposed to stay.
-    const order = (opts.pendingDeletions ?? []).find((o) => anchorMatchesTask(o, taskId(rt.uid)));
-    if (order) {
+    // below reconciles a task that is supposed to stay. The order comes from
+    // this session or from the mark it left on the row, which outlives the
+    // session (`aufgaben-loeschung-ueber-neustart`).
+    const kept = keptDeletion(st);
+    const order: (TaskDeletionIntent & { notePath?: string }) | undefined =
+      (opts.pendingDeletions ?? []).find((o) => anchorMatchesTask(o, taskId(rt.uid))) ??
+      (kept ? { ...taskId(rt.uid), notePath: kept.note } : undefined);
+    const verdict = order ? await judgeConfirmedDeletion(opts, account, listId, rt, st, kept, order.notePath) : null;
+    if (verdict === "wait") continue;
+    if (order && verdict !== null && verdict !== "go") {
+      // The order ends here without a provider call. The row goes on as if it
+      // had never been given one: the note's own path below decides.
+      if (st && kept) {
+        st = withoutKeptDeletion(st);
+        await cache.upsertTaskState(st);
+      }
+      opts.onDeletionResolved?.(order, verdict === "changed" ? "conflict" : "dropped");
+      if (verdict === "changed") {
+        result.errors.push(`${account.label}/${listId}: ${rt.title || rt.uid} — remote changed, not deleted`);
+        continue;
+      }
+    }
+    if (order && verdict === "go") {
       const target = await getTarget();
       if (!target) {
-        // Offline. The order survives and is tried again next cycle.
+        // Offline, or a sign-in refused. The order survives - in the session
+        // and on the row - and is tried again next cycle.
         continue;
       }
       try {
-        await target.deleteTask({ listId, uid: rt.uid, etag: rt.etag, href: rt.href });
+        // At the etag the person deleted the task at, not the one listed now:
+        // the provider refuses a change made since, also one made between this
+        // listing and the call. The listed one only where no row knows better.
+        await target.deleteTask({ listId, uid: rt.uid, etag: st?.remoteEtag ?? rt.etag, href: rt.href });
         // A tombstone, not a forgotten state (issue 119, re-add): a provider
         // that lists its own writes late lists the deleted task once more, and
         // with no state it was imported as a new note - the deleted task came
@@ -501,6 +637,7 @@ async function reconcileList(
           // the conflict path exists to prevent — so it is reported and the
           // order is dropped rather than retried forever against a note the
           // user has already removed.
+          if (st && kept) await cache.upsertTaskState(withoutKeptDeletion(st));
           opts.onDeletionResolved?.(order, "conflict");
           result.errors.push(`${account.label}/${listId}: ${rt.title || rt.uid} — remote changed, not deleted`);
         } else {
@@ -786,6 +923,10 @@ async function reconcileList(
   for (const st of states) {
     if (remoteUids.has(st.uid)) continue;
     await cache.deleteTaskState(account.id, listId, st.uid);
+    // A confirmed deletion of a task the provider no longer lists is over:
+    // the kept order went with the row, the session's ends here.
+    const gone = (opts.pendingDeletions ?? []).find((o) => anchorMatchesTask(o, taskId(st.uid)));
+    if (gone) opts.onDeletionResolved?.(gone, "dropped");
     if (!opts.deletionJournal || !opts.adapter.deleteFile || st.notePath === null) continue;
     if (!opts.deletionJournal.findTask(taskId(st.uid))) continue;
     if ((opts.deletionsInFlight ?? []).some((d) => anchorMatchesTask(d, taskId(st.uid)))) continue;
