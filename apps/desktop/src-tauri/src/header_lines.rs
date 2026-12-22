@@ -398,7 +398,9 @@ mod tests {
     /// same list stands in `headerLines.test.ts`. Over the whole head and over the lines handed on to the web view.
     #[test]
     fn reads_the_fold_forms_as_set_down_by_hand() {
-        let forms: [(&str, &str, &[&str], &[(&str, &str)]); 6] = [
+        /// A name, the head, its uncertain fields, and fields that must read so.
+        type Form = (&'static str, &'static str, &'static [&'static str], &'static [(&'static str, &'static str)]);
+        let forms: [Form; 6] = [
             ("lone CR in a fold", "Subject: hi\r\n x\rFrom: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n", &["from", "subject"], &[]),
             ("fold under a BOM field", "\u{feff}X: a\r\n\tFrom: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n", &["from", "x"], &[]),
             ("fold begins with To", "Subject: s\r\n To: x\r\nTo: me@x.org\r\n\r\nbody\r\n", &[], &[("to", "me@x.org"), ("subject", "s To: x")]),
