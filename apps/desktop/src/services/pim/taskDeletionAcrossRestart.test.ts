@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import {
   PimCacheRepository,
+  PimConflictError,
   initializeSchema,
   readTaskNoteIdentity,
   type IDatabaseAdapter,
@@ -67,23 +68,32 @@ filters:
     - file.folder == "Aufgaben"
 `;
 
+const TASK_DB_DUE = TASK_DB.replace("views:", `  note.due:
+    plainva:
+      input: date
+views:`);
+
 const DELETED = "Aufgaben/Deleted.md";
-const task = (uid: string, title: string, etag: string | undefined = `"${uid}"`): PimTask => ({ listId: "l1", uid, title, completed: false, ...(etag ? { etag } : {}) });
+const task = (uid: string, title: string, etag: string | undefined = `"${uid}"`, extra: Partial<PimTask> = {}): PimTask => ({ listId: "l1", uid, title, completed: false, ...(etag ? { etag } : {}), ...extra });
 
 /** A provider that deletes what it holds and answers a deletion of a task it no longer holds as done, like Graph, Google and CalDAV. */
-function provider() {
+function provider(opts: { update?: () => { etag?: string; task?: PimTask }; refuse?: boolean } = {}) {
   const deleted: PimTaskRef[] = [];
   const boom = async () => { throw new Error("not under test"); };
   const target: IPimTarget = {
     provider: "google", listCalendars: boom, pullEvents: boom, listTaskLists: boom, pullTasks: boom,
     createEvent: boom, updateEvent: boom, deleteEvent: boom, createTask: boom,
-    updateTask: async () => ({ etag: '"pushed"' }),
-    deleteTask: async (ref) => { deleted.push(ref); },
-  };
+    updateTask: async () => (opts.update ? opts.update() : { etag: '"pushed"' }),
+    deleteTask: async (ref) => {
+      deleted.push(ref);
+      // A provider that refuses because the task changed since (412).
+      if (opts.refuse) throw new PimConflictError();
+    },
+  } as IPimTarget;
   return { target, deleted };
 }
 
-async function world(opts: { etags?: boolean; db?: NodeSqliteAdapter } = {}) {
+async function world(opts: { etags?: boolean; db?: NodeSqliteAdapter; taskDb?: string } = {}) {
   const db = opts.db ?? new NodeSqliteAdapter();
   await initializeSchema(db);
   const cache = new PimCacheRepository(db);
@@ -92,13 +102,20 @@ async function world(opts: { etags?: boolean; db?: NodeSqliteAdapter } = {}) {
   await cache.replaceTaskLists("a1", [{ id: "l1", name: "Aufgaben" }]);
   await cache.setTaskListSelected("a1", "l1", true);
   await cache.replaceTasks("a1", "l1", etags ? [task("u1", "Keep"), task("u2", "Deleted")] : [task("u1", "Keep", ""), task("u2", "Deleted", "")]);
-  const files = new Map<string, string>([["Aufgaben.base", TASK_DB]]);
-  const adapter: TaskSyncAdapter = {
-    readTextFile: async (p) => { const c = files.get(p); if (c === undefined) throw new Error("not found: " + p); return c; },
-    writeTextFile: async (p, c) => { files.set(p, c); },
-    exists: async (p) => files.has(p),
+  const files = new Map<string, string>([["Aufgaben.base", opts.taskDb ?? TASK_DB]]);
+  const adapter = {
+    readTextFile: async (p: string) => { const c = files.get(p); if (c === undefined) throw new Error("not found: " + p); return c; },
+    writeTextFile: async (p: string, c: string) => { files.set(p, c); },
+    updateTextFile: async (p: string, change: (t: string) => string | null) => {
+      const before = files.get(p);
+      if (before === undefined) throw Object.assign(new Error("not found"), { code: "ENOENT" });
+      const next = change(before);
+      if (next !== null) files.set(p, next);
+      return { changed: next !== null && next !== before, before, text: next ?? before };
+    },
+    exists: async (p: string) => files.has(p),
     createDir: async () => {},
-  };
+  } as unknown as TaskSyncAdapter;
   /** The anchor index as the vault's index would give it. */
   const anchors = () => {
     const m = new Map<string, TaskAnchorRecord[]>();
@@ -129,7 +146,7 @@ async function world(opts: { etags?: boolean; db?: NodeSqliteAdapter } = {}) {
   start();
   /** The person confirms the deletion of the note and lets the window run out. */
   const confirm = async () => {
-    requestTaskDeletion(collectTaskAnchors([{ path: DELETED, content: deletedNote }]));
+    requestTaskDeletion(collectTaskAnchors([{ path: DELETED, content: files.get(DELETED) ?? deletedNote }]));
     files.delete(DELETED);
     await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 1000);
   };
@@ -442,5 +459,278 @@ describe("a confirmed task deletion outlives the session (aufgaben-loeschung-ueb
     const { target, deleted } = provider();
     await w.sync(target);
     expect(deleted).toEqual([]);
+  });
+});
+
+/**
+ * The scenarios of the first review round (review H1, H2, F1): the state the
+ * person deleted the task at is the task as the cache listed it when the
+ * window closed, not the row's base - which keeps an older value for a field
+ * the note cannot hold, and no etag then. Each ends as on `main` where `main`
+ * deleted, and a real change at the provider after the confirmation is still
+ * refused, with etags and without.
+ */
+describe("the state a deletion is confirmed at is the task as listed then (review round 1)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(Date.parse("2026-12-22T09:00:00Z"));
+    __resetTaskDeletionsForTest();
+  });
+  afterEach(() => {
+    __resetTaskDeletionsForTest();
+    vi.useRealTimers();
+  });
+
+  it("S1: a due date set at the provider, a database without a date column, deleted a day later: deleted", async () => {
+    const w = await world();
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Deleted", '"u2b"', { due: "2026-12-30" })]);
+    const { target, deleted } = provider();
+    await w.sync(target);
+    // The note cannot hold the date: the row keeps no etag and the old date.
+    expect((await w.row())?.remoteEtag).toBeNull();
+    vi.setSystemTime(Date.now() + 24 * 3600_000);
+    await w.confirm();
+    const res = await w.sync(target);
+    expect(res.errors).toEqual([]);
+    expect(deleted).toEqual([expect.objectContaining({ uid: "u2", etag: '"u2b"' })]);
+  });
+
+  it("S1, then a real change at the provider after the confirmation: refused", async () => {
+    const w = await world();
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Deleted", '"u2b"', { due: "2026-12-30" })]);
+    const { target, deleted } = provider();
+    await w.sync(target);
+    await w.confirm();
+    w.restart();
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Deleted", '"u2c"', { due: "2027-01-05" })]);
+    const res = await w.sync(target);
+    expect(deleted).toEqual([]);
+    expect(res.errors.join("\n")).toContain("remote changed, not deleted");
+  });
+
+  it("a new etag after the confirmation with the same three fields (a change the note does not show): refused", async () => {
+    const w = await world();
+    const { target, deleted } = provider();
+    await w.confirm();
+    w.restart();
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Deleted", '"u2-notes-edited"')]);
+    const res = await w.sync(target);
+    expect(deleted).toEqual([]);
+    expect(res.errors.join("\n")).toContain("remote changed, not deleted");
+  });
+
+  it("S1b: the same with a date column: deleted", async () => {
+    const w = await world({ taskDb: TASK_DB_DUE });
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Deleted", '"u2b"', { due: "2026-12-30" })]);
+    const { target, deleted } = provider();
+    await w.sync(target);
+    await w.confirm();
+    const res = await w.sync(target);
+    expect(res.errors).toEqual([]);
+    expect(deleted).toHaveLength(1);
+  });
+
+  it("S2: listed at a new etag with the same fields, deleted before a reconcile ran: deleted", async () => {
+    const w = await world();
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Deleted", '"u2-moved"')]);
+    const { target, deleted } = provider();
+    await w.confirm();
+    const res = await w.sync(target);
+    expect(res.errors).toEqual([]);
+    expect(deleted).toEqual([expect.objectContaining({ etag: '"u2-moved"' })]);
+  });
+
+  it("S3: a repeating reminder ticked, moved on inside the save, deleted before the next cycle merged: deleted", async () => {
+    const w = await world();
+    w.files.set(DELETED, w.files.get(DELETED)!.replace("Offen", "Erledigt"));
+    const moved = task("u2", "Deleted", '"v2"', { due: "2026-12-29", recurring: true } as Partial<PimTask>);
+    const { target, deleted } = provider({ update: () => ({ etag: '"v2"', task: moved }) });
+    await w.sync(target);
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), moved]);
+    await w.confirm();
+    const res = await w.sync(target);
+    expect(res.errors).toEqual([]);
+    expect(deleted).toHaveLength(1);
+  });
+
+  it("S4a: ticked, pushed, the listing caught up, deleted: deleted", async () => {
+    const w = await world();
+    w.files.set(DELETED, w.files.get(DELETED)!.replace("Offen", "Erledigt"));
+    const { target, deleted } = provider();
+    await w.sync(target);
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Deleted", '"pushed"', { completed: true })]);
+    await w.confirm();
+    const res = await w.sync(target);
+    expect(res.errors).toEqual([]);
+    expect(deleted).toEqual([expect.objectContaining({ etag: '"pushed"' })]);
+  });
+
+  it("S4b: ticked, pushed, listed late (5 min), deleted: deleted at the etag the provider holds", async () => {
+    const w = await world();
+    w.files.set(DELETED, w.files.get(DELETED)!.replace("Offen", "Erledigt"));
+    const { target, deleted } = provider();
+    await w.sync(target);
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await w.confirm();
+    const res = await w.sync(target);
+    expect(res.errors).toEqual([]);
+    expect(deleted).toEqual([expect.objectContaining({ etag: '"pushed"' })]);
+  });
+
+  it("S4b, then the listing catches up after the confirmation: still the own write, deleted", async () => {
+    const w = await world();
+    w.files.set(DELETED, w.files.get(DELETED)!.replace("Offen", "Erledigt"));
+    const { target, deleted } = provider();
+    await w.sync(target);
+    await w.confirm();
+    w.restart();
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Deleted", '"pushed"', { completed: true })]);
+    const res = await w.sync(target);
+    expect(res.errors).toEqual([]);
+    expect(deleted).toEqual([expect.objectContaining({ etag: '"pushed"' })]);
+  });
+
+  it("S4c: listed late past the hold (20 min): asked at the listed etag, as on main", async () => {
+    const w = await world();
+    w.files.set(DELETED, w.files.get(DELETED)!.replace("Offen", "Erledigt"));
+    const { target, deleted } = provider();
+    await w.sync(target);
+    vi.setSystemTime(Date.now() + 20 * 60_000);
+    await w.confirm();
+    await w.sync(target);
+    // Past the hold an etag pushed away from is no proof of the own write any more (MB).
+    expect(deleted).toEqual([expect.objectContaining({ etag: '"u2"' })]);
+  });
+
+  it("S4d: the title changed in the note, pushed, deleted at once (listed late): deleted", async () => {
+    const w = await world();
+    w.files.set(DELETED, w.files.get(DELETED)!.replace("# Deleted", "# Renamed"));
+    const { target, deleted } = provider();
+    await w.sync(target);
+    await w.confirm();
+    const res = await w.sync(target);
+    expect(res.errors).toEqual([]);
+    expect(deleted).toEqual([expect.objectContaining({ etag: '"pushed"' })]);
+  });
+
+  it("S6: a provider without etags, a due date set there, a database without a date column: deleted", async () => {
+    const w = await world({ etags: false });
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep", ""), task("u2", "Deleted", "", { due: "2026-12-30" })]);
+    const { target, deleted } = provider({ update: () => ({}) });
+    await w.sync(target);
+    await w.confirm();
+    const res = await w.sync(target);
+    expect(res.errors).toEqual([]);
+    expect(deleted).toHaveLength(1);
+  });
+
+  it("S6, then a real change at the provider after the confirmation: refused", async () => {
+    const w = await world({ etags: false });
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep", ""), task("u2", "Deleted", "", { due: "2026-12-30" })]);
+    const { target, deleted } = provider({ update: () => ({}) });
+    await w.sync(target);
+    await w.confirm();
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep", ""), task("u2", "Deleted elsewhere", "", { due: "2026-12-30" })]);
+    const res = await w.sync(target);
+    expect(deleted).toEqual([]);
+    expect(res.errors.join("\n")).toContain("remote changed, not deleted");
+  });
+});
+
+/** Gaps the reviewer's mutants found (MA, MB, MC, ME, MF) and two follow-ups taken along (F3, F5). */
+describe("what ends a kept order, and what keeps it (review round 1)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(Date.parse("2026-12-22T09:00:00Z"));
+    __resetTaskDeletionsForTest();
+  });
+  afterEach(() => {
+    __resetTaskDeletionsForTest();
+    vi.useRealTimers();
+  });
+
+  it("MC: the provider refuses (changed since): the mark goes, no DELETE in the next cycles", async () => {
+    const w = await world();
+    await w.confirm();
+    w.restart();
+    const refusing = provider({ refuse: true });
+    const res = await w.sync(refusing.target);
+    expect(refusing.deleted).toHaveLength(1);
+    expect(res.errors.join("\n")).toContain("remote changed, not deleted");
+    expect((await w.row())?.baseFields?.confirmedDeletion).toBeUndefined();
+    for (let i = 0; i < 3; i++) await w.sync(refusing.target);
+    expect(refusing.deleted).toHaveLength(1);
+  });
+
+  it("MF: an order of the session waits too while the vault is filling up", async () => {
+    const w = await world();
+    // No store: an order of the session alone.
+    initTaskDeletion({ vault: "V1", writeTextFile: async () => {} });
+    await w.confirm();
+    expect((await w.row())?.baseFields?.confirmedDeletion).toBeUndefined();
+    expect(pendingTaskDeletions()).toHaveLength(1);
+    const { target, deleted } = provider();
+    await w.sync(target, { mayCreateNotes: false });
+    expect(deleted).toEqual([]);
+    expect(pendingTaskDeletions()).toHaveLength(1);
+  });
+
+  it("MA: the note back at the row's path (renamed before it was deleted), the index lagging: nothing deleted", async () => {
+    const w = await world();
+    await w.confirm();
+    w.restart();
+    const st = (await w.row())!;
+    await w.cache.upsertTaskState({ ...st, notePath: "Aufgaben/Renamed.md" });
+    w.files.set("Aufgaben/Renamed.md", w.deletedNote);
+    const { target, deleted } = provider();
+    await w.sync(target, { anchorsByUid: new Map() });
+    expect(deleted).toEqual([]);
+  });
+
+  it("MA: the note back at the session order's path, no mark, the index lagging: nothing deleted", async () => {
+    const w = await world();
+    initTaskDeletion({ vault: "V1", writeTextFile: async () => {} });
+    await w.confirm();
+    const st = (await w.row())!;
+    await w.cache.upsertTaskState({ ...st, notePath: "Aufgaben/Elsewhere.md" });
+    w.files.set(DELETED, w.deletedNote);
+    const { target, deleted } = provider();
+    await w.sync(target, { anchorsByUid: new Map() });
+    expect(deleted).toEqual([]);
+  });
+
+  it("ME: a row this device already deleted at the provider gets no mark", async () => {
+    const w = await world();
+    const st = (await w.row())!;
+    await w.cache.upsertTaskState({ ...st, notePath: null, baseFields: { ...st.baseFields!, deletedOn: Date.now() } });
+    await recordConfirmedTaskDeletions(w.cache, [{ uid: "u2", list: "l1", provider: "google", notePath: DELETED }]);
+    expect((await w.row())?.baseFields?.confirmedDeletion).toBeUndefined();
+  });
+
+  it("F3: the note back at the mark's path while the row names another, the index lagging: the row follows the note", async () => {
+    const w = await world();
+    await w.confirm();
+    w.restart();
+    const st = (await w.row())!;
+    await w.cache.upsertTaskState({ ...st, notePath: "Aufgaben/Old name.md" });
+    w.files.set(DELETED, w.deletedNote);
+    const { target, deleted } = provider();
+    await w.sync(target, { anchorsByUid: new Map() });
+    expect(deleted).toEqual([]);
+    const after = await w.row();
+    expect(after?.notePath).toBe(DELETED);
+    expect(after?.baseFields?.confirmedDeletion).toBeUndefined();
+  });
+
+  it("F5: a mark from the future (the clock set back) lapses: nothing deleted", async () => {
+    const w = await world();
+    await w.confirm();
+    w.restart();
+    vi.setSystemTime(Date.now() - 2 * 3600_000);
+    const { target, deleted } = provider();
+    await w.sync(target);
+    expect(deleted).toEqual([]);
+    expect((await w.row())?.baseFields?.confirmedDeletion).toBeUndefined();
   });
 });
