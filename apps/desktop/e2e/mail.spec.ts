@@ -1234,7 +1234,7 @@ test('mail: the cache is read before the network, and the banner says so (P7.1)'
       { id: '77', subject: 'Aus dem Cache', sender: 'Cache <cache@example.org>', date_ts: Date.now(), seen: 1, flagged: 0, preview: 'lokal' },
     ];
     // Stored in the body form of this build (`MAIL_BODY_FORMAT`, § 3.83).
-    (window as any).__cachedBody = JSON.stringify({ format: 3, message: {
+    (window as any).__cachedBody = JSON.stringify({ format: 2, message: {
       id: '77', subject: 'Aus dem Cache', from: 'Cache <cache@example.org>',
       date: new Date().toISOString(), text: 'Aus dem lokalen Cache', html: null, attachments: [],
     } });
