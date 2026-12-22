@@ -38,9 +38,9 @@ import { useConnectionRun } from "./hooks/useConnectionRun";
 import { useDeepLinkNav } from "./hooks/useDeepLinkNav";
 import { useFolderLinkNav } from "./hooks/useFolderLinkNav";
 import { useSoftKeyboard } from "./hooks/useSoftKeyboard";
-import { cancelConnect, finishConnect, listPendingConnectFolders as oauthListFolders, createPendingConnectFolder as oauthCreateFolder, restorePendingConnect } from "./services/oauthService";
+import { restorePendingConnect } from "./services/oauthService";
 import { routeAppUrl } from "./services/appUrlRoutes";
-import { CloudFolderPickerSheet } from "./components/CloudFolderPickerSheet";
+import { PendingConnectFolderPick } from "./components/PendingConnectFolderPick";
 import { App as CapApp } from "@capacitor/app";
 import { mActions, mPrompt } from "./services/mobileDialogs";
 import { askBeforeLeaving, leaveThen } from "./services/leaveQuestion";
@@ -131,7 +131,6 @@ export default function App() {
   // it is never behind a conditional return.
   const windowClass = useSyncExternalStore(subscribeWindowClass, getWindowClass);
   const slots = shownBarTabs(barLayout, isRailClass(windowClass));
-  const [oauthPick, setOauthPick] = useState(false);
   const [fromTemplate, setFromTemplate] = useState(false);
   // The capture sheet's journal kind (plan Journal, J4). `null` = closed; the text is what a kind switch brought along.
   const [journalCapture, setJournalCapture] = useState<{ text: string } | null>(null);
@@ -294,11 +293,10 @@ export default function App() {
   // Connect-time folder pick (#10): the OAuth redirect fires this event once it
   // holds a token; the picker browses the cloud folders and finishConnect then
   // creates the (fresh, isolated) vault with the chosen root.
+  // The sheet listens itself (`PendingConnectFolderPick`, an effect of a
+  // child, so it listens before this one restores).
   useEffect(() => {
-    const onChoose = () => setOauthPick(true);
-    window.addEventListener("plainva-oauth-choose-folder", onChoose);
     void restorePendingConnect().catch(reportingTo("connect:pending"));
-    return () => window.removeEventListener("plainva-oauth-choose-folder", onChoose);
   }, []);
 
   // OAuth redirect (M3): the system browser returns via the custom scheme.
@@ -717,15 +715,7 @@ export default function App() {
           }}
         /></AreaBoundary>
       )}
-      {oauthPick && (
-        <AreaBoundary area="sheet:cloudFolder" size="dialog" exit={{ label: t("common.close"), onExit: () => { setOauthPick(false); cancelConnect(); } }}><CloudFolderPickerSheet
-          title={t("mobile.syncFolder")}
-          listFolders={oauthListFolders}
-          createFolder={oauthCreateFolder}
-          onPick={(folder) => { setOauthPick(false); void finishConnect(folder); }}
-          onClose={() => { setOauthPick(false); cancelConnect(); }}
-        /></AreaBoundary>
-      )}
+      <PendingConnectFolderPick />
       {journalCapture && (
         <AreaBoundary area="sheet:journalCapture" size="dialog" exit={{ label: t("common.close"), onExit: () => setJournalCapture(null) }}><JournalCaptureSheet
           initialText={journalCapture.text}

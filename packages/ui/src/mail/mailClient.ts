@@ -12,7 +12,7 @@ import type {
   RawImapMessage,
 } from "./types";
 import { threadFields } from "./threading";
-import { base64Bytes, decodeHeaderBlock, decodeWords, fieldMailboxes, headerAddresses, parseHeaders, previewFromBodyPrefix, repeatedHeaders } from "./net/mime";
+import { base64Bytes, decodeHeaderBlock, decodeWords, fieldMailboxes, headerAddresses, parseHeaders, previewFromBodyPrefix, uncertainFields } from "./net/mime";
 import { MAIL_BULK_LIMIT, type MailBulkAction, type MailBulkResult } from "./bulkActions";
 import { readVacation, vacationSupport, writeVacation, type VacationState } from "./vacation";
 import type { VacationSettings } from "./sieveScript";
@@ -141,6 +141,11 @@ const ENCODED_WORD_LEFT = /=\?[^?\s]+\?[bq]\?[^?\s]*\?=/i;
  * what this mends. And where the transport read none at all (a line of blanks
  * only ends the head for mail-parser, not for the phone): the lines' reading,
  * so the sender shown is the one a reply goes to (review mail-antwort-nachzug-2, F3).
+ *
+ * Where the lines say `From` or `To` is not certain (`uncertainFields`), it shows nothing, whatever the transport
+ * read: mail-parser alone reads `\rFrom:` as a field and takes the last of two, so it could show a sender the rule
+ * of both shells does not give (mail-kopf-feldname). The desktop's Rust client reads them so itself
+ * (`shown_head` in mail_imap.rs); this holds the web view to it as well. Without lines the transport's reading stands.
  */
 function headAsThePhoneReadsIt(lines: string | undefined, own: { from?: string; to?: string }): Partial<Record<"subject" | "from" | "to", string>> {
   const fields: Array<"subject" | "from" | "to"> = ["subject"];
@@ -148,7 +153,24 @@ function headAsThePhoneReadsIt(lines: string | undefined, own: { from?: string; 
     const mine = own[field];
     if (mine !== undefined && (ENCODED_WORD_LEFT.test(mine) || mine.trim() === "")) fields.push(field);
   }
-  return readHead(lines, fields);
+  const read = readHead(lines, fields);
+  if (lines === undefined) return read;
+  const uncertain = uncertainOfHead(lines);
+  return {
+    ...read,
+    ...(uncertain.has("from") ? { from: "" } : {}),
+    ...(uncertain.has("to") ? { to: "" } : {}),
+  };
+}
+
+/** The fields the header lines handed on as sent (`headLines`) hold uncertain (`uncertainFields`); none without lines. */
+function uncertainOfHead(headBase64: string | undefined): Set<string> {
+  if (headBase64 === undefined) return new Set();
+  try {
+    return uncertainFields(decodeHeaderBlock(base64Bytes(headBase64)));
+  } catch {
+    return new Set();
+  }
 }
 
 /** The opening line from base64 header lines and body bytes; "" where they do not read. */
@@ -160,16 +182,41 @@ export function openingLine(headBase64: string, bodyBase64: string): string {
   }
 }
 
-export async function fetchMessage(vaultPath: string, account: MailAccountConfig, mailbox: string, id: string): Promise<MailMessage> {
+/**
+ * One message, as an action names it (plan `mail-einzelaktion-epoche`): its id
+ * for the transport (an IMAP UID as a string, a Graph id) and the epoch an IMAP
+ * UID was read under, `uidValidity`, `0` where the server names none. A UID
+ * names a message only within its epoch: once the server has renumbered the
+ * mailbox, the same number is another message, and every action on one
+ * message is refused then with `MAIL_MAILBOX_CHANGED`, touching nothing.
+ * Microsoft's ids do not move; its epoch is `0` and means nothing there.
+ */
+export interface MailRef {
+  id: string;
+  uidValidity: number;
+}
+
+/**
+ * The reference of a message a list read, or `null` where an IMAP row carries
+ * no epoch (a copy this device cached before the epoch was kept with it): such
+ * a row never acts on the network by itself (`provenRef`).
+ */
+export function mailRef(account: MailAccountConfig, id: string, uidValidity: number | undefined): MailRef | null {
+  if (mailAccountKind(account) === "microsoft") return { id, uidValidity: 0 };
+  return Number.isInteger(uidValidity) ? { id, uidValidity: uidValidity! } : null;
+}
+
+export async function fetchMessage(vaultPath: string, account: MailAccountConfig, mailbox: string, ref: MailRef): Promise<MailMessage> {
+  const id = ref.id;
   if (mailAccountKind(account) === "microsoft") return graphFetchMessage(vaultPath, account, mailbox, id);
-  const { headLines, ...m } = await withMailCredentials(vaultPath, account, credential => mailTransport().fetchMessage(credential, { mailbox, uid: Number(id) }));
+  const { headLines, ...m } = await withMailCredentials(vaultPath, account, credential => mailTransport().fetchMessage(credential, { mailbox, uid: Number(id), uidValidity: ref.uidValidity }));
   return { ...m, ...headAsThePhoneReadsIt(headLines, m), ...mailboxesOfHead(headLines, m), id: String(m.uid) };
 }
 
 /**
  * The mailboxes of `From`, `To` and `Reply-To` (`MailMessage.fromList`, `replyToList`), where the transport did not read them itself (the
  * desktop's Rust client): out of the header lines it handed on as sent, with the phone's own reader
- * (`fieldMailboxes`), so a reply reads its recipients alike on both shells; a field written twice gives none. A
+ * (`fieldMailboxes`), so a reply reads its recipients alike on both shells; an uncertain field (`uncertainFields`) gives none. A
  * header the lines do not hold, or no lines at all, give nothing, and a reply then reads the shown text the safe way (`storedMailboxes`). Pure.
  */
 export function mailboxesOfHead(
@@ -179,17 +226,17 @@ export function mailboxesOfHead(
   if (own.fromList !== undefined && own.toList !== undefined && own.replyToList !== undefined) return {};
   if (headBase64 === undefined) return {};
   let headers: Map<string, string>;
-  let repeated: Set<string>;
+  let uncertain: Set<string>;
   try {
     const block = decodeHeaderBlock(base64Bytes(headBase64));
     headers = parseHeaders(block);
-    repeated = repeatedHeaders(block);
+    uncertain = uncertainFields(block);
   } catch {
     return {};
   }
-  const fromList = own.fromList ?? fieldMailboxes(headers, repeated, "from");
-  const toList = own.toList ?? fieldMailboxes(headers, repeated, "to");
-  const replyToList = own.replyToList ?? fieldMailboxes(headers, repeated, "reply-to");
+  const fromList = own.fromList ?? fieldMailboxes(headers, uncertain, "from");
+  const toList = own.toList ?? fieldMailboxes(headers, uncertain, "to");
+  const replyToList = own.replyToList ?? fieldMailboxes(headers, uncertain, "reply-to");
   return {
     ...(fromList !== undefined ? { fromList } : {}),
     ...(toList !== undefined ? { toList } : {}),
@@ -198,9 +245,9 @@ export function mailboxesOfHead(
 }
 
 /** Raw RFC822 bytes, base64 (the ".eml beilegen" capture). */
-export async function fetchRawMessage(vaultPath: string, account: MailAccountConfig, mailbox: string, id: string): Promise<string> {
-  if (mailAccountKind(account) === "microsoft") return graphFetchRaw(vaultPath, account, mailbox, id);
-  return withMailCredentials(vaultPath, account, credential => mailTransport().fetchRaw(credential, { mailbox, uid: Number(id) }));
+export async function fetchRawMessage(vaultPath: string, account: MailAccountConfig, mailbox: string, ref: MailRef): Promise<string> {
+  if (mailAccountKind(account) === "microsoft") return graphFetchRaw(vaultPath, account, mailbox, ref.id);
+  return withMailCredentials(vaultPath, account, credential => mailTransport().fetchRaw(credential, { mailbox, uid: Number(ref.id), uidValidity: ref.uidValidity }));
 }
 
 /** One attachment's bytes, base64 (mail feinplan G3 — the first caller of the
@@ -209,11 +256,11 @@ export async function fetchAttachment(
   vaultPath: string,
   account: MailAccountConfig,
   mailbox: string,
-  id: string,
+  ref: MailRef,
   index: number
 ): Promise<string> {
-  if (mailAccountKind(account) === "microsoft") return graphFetchAttachment(vaultPath, account, mailbox, id, index);
-  return withMailCredentials(vaultPath, account, credential => mailTransport().fetchAttachment(credential, { mailbox, uid: Number(id), index }));
+  if (mailAccountKind(account) === "microsoft") return graphFetchAttachment(vaultPath, account, mailbox, ref.id, index);
+  return withMailCredentials(vaultPath, account, credential => mailTransport().fetchAttachment(credential, { mailbox, uid: Number(ref.id), index, uidValidity: ref.uidValidity }));
 }
 
 /**
@@ -235,17 +282,16 @@ export async function fetchAttachments(
   vaultPath: string,
   account: MailAccountConfig,
   mailbox: string,
-  id: string,
-  indexes: readonly number[],
-  uidValidity?: number
+  ref: MailRef,
+  indexes: readonly number[]
 ): Promise<AttachmentFetchResult[]> {
   const wanted = [...new Set(indexes)];
   if (wanted.length === 0) return [];
-  if (mailAccountKind(account) === "microsoft") return graphFetchAttachments(vaultPath, account, mailbox, id, wanted);
+  if (mailAccountKind(account) === "microsoft") return graphFetchAttachments(vaultPath, account, mailbox, ref.id, wanted);
   const transport = mailTransport();
   if (transport.fetchAttachments) {
     const found = await withMailCredentials(vaultPath, account, credential =>
-      transport.fetchAttachments!(credential, { mailbox, uid: Number(id), indexes: wanted, uidValidity }));
+      transport.fetchAttachments!(credential, { mailbox, uid: Number(ref.id), indexes: wanted, uidValidity: ref.uidValidity }));
     return wanted.map((index) => {
       const hit = found.find((f) => f.index === index);
       return hit ? { index, contentBase64: hit.contentBase64 } : { index, failure: "missing" as const };
@@ -256,7 +302,7 @@ export async function fetchAttachments(
   const answers: AttachmentFetchResult[] = [];
   for (const index of wanted) {
     try {
-      answers.push({ index, contentBase64: await fetchAttachment(vaultPath, account, mailbox, id, index) });
+      answers.push({ index, contentBase64: await fetchAttachment(vaultPath, account, mailbox, ref, index) });
     } catch (e) {
       answers.push({ index, failure: "failed", detail: e instanceof Error ? e.message : String(e) });
     }
@@ -278,7 +324,9 @@ export async function applyMailBulk(vaultPath: string, account: MailAccountConfi
     if (signal?.aborted || uncertain) {
       result.push(...messages.slice(offset).map(m => ({ id: m.id, status: "skipped" as const, reason: signal?.aborted ? "cancelled" as const : "connection" as const }))); break;
     }
-    if (!graph && (!Number.isInteger(next.uidValidity) || !next.uidValidity)) {
+    // An IMAP row without an epoch is a copy cached before it was kept: it never acts by itself.
+    // `0` is an epoch ("the server names none"), compared like any other.
+    if (!graph && !Number.isInteger(next.uidValidity)) {
       result.push({ id: next.id, status: "failed", reason: "changed" }); offset++; continue;
     }
     const chunk: typeof next[] = [];
@@ -286,16 +334,18 @@ export async function applyMailBulk(vaultPath: string, account: MailAccountConfi
     while (offset < messages.length && chunk.length < size && messages[offset].uidValidity === next.uidValidity) chunk.push(messages[offset++]);
     try {
       if (!graph && transport.bulkAction) {
-        const done = await withMailCredentials(vaultPath, account, credential => transport.bulkAction!(credential, { mailbox, uids: chunk.map(m => Number(m.id)), uidValidity: next.uidValidity, action }));
+        const done = await withMailCredentials(vaultPath, account, credential => transport.bulkAction!(credential, { mailbox, uids: chunk.map(m => Number(m.id)), uidValidity: next.uidValidity!, action }));
         for (const m of chunk) {
           const found = done.find(r => r.uid === Number(m.id));
           result.push(found ? { id: m.id, status: found.status, reason: found.reason } : { id: m.id, status: "uncertain", reason: "connection" });
         }
       } else {
-        if (action.kind === "seen") await setMessageSeen(vaultPath, account, mailbox, next.id, action.value);
-        else if (action.kind === "flagged") await setMessageFlagged(vaultPath, account, mailbox, next.id, action.value);
-        else if (action.kind === "move") await moveMessage(vaultPath, account, mailbox, next.id, action.target);
-        else await deleteMessagePermanently(vaultPath, account, mailbox, next.id);
+        // Graph, or a transport without the batch: one by one, each at the row's epoch (Graph's is 0).
+        const ref: MailRef = graph ? { id: next.id, uidValidity: 0 } : { id: next.id, uidValidity: next.uidValidity! };
+        if (action.kind === "seen") await setMessageSeen(vaultPath, account, mailbox, ref, action.value);
+        else if (action.kind === "flagged") await setMessageFlagged(vaultPath, account, mailbox, ref, action.value);
+        else if (action.kind === "move") await moveMessage(vaultPath, account, mailbox, ref, action.target);
+        else await deleteMessagePermanently(vaultPath, account, mailbox, ref);
         result.push({ id: next.id, status: "done" });
       }
     } catch {
@@ -308,21 +358,21 @@ export async function applyMailBulk(vaultPath: string, account: MailAccountConfi
 }
 
 /** Marks a message read/unread. */
-export async function setMessageSeen(vaultPath: string, account: MailAccountConfig, mailbox: string, id: string, seen: boolean): Promise<void> {
-  if (mailAccountKind(account) === "microsoft") return graphSetSeen(vaultPath, account, mailbox, id, seen);
-  await withMailCredentials(vaultPath, account, credential => mailTransport().setSeen(credential, { mailbox, uid: Number(id), seen }));
+export async function setMessageSeen(vaultPath: string, account: MailAccountConfig, mailbox: string, ref: MailRef, seen: boolean): Promise<void> {
+  if (mailAccountKind(account) === "microsoft") return graphSetSeen(vaultPath, account, mailbox, ref.id, seen);
+  await withMailCredentials(vaultPath, account, credential => mailTransport().setSeen(credential, { mailbox, uid: Number(ref.id), uidValidity: ref.uidValidity, seen }));
 }
 
 /** Sets or clears the message's flagged/starred marker. */
-export async function setMessageFlagged(vaultPath: string, account: MailAccountConfig, mailbox: string, id: string, flagged: boolean): Promise<void> {
-  if (mailAccountKind(account) === "microsoft") return graphSetFlagged(vaultPath, account, mailbox, id, flagged);
-  await withMailCredentials(vaultPath, account, credential => mailTransport().setFlagged(credential, { mailbox, uid: Number(id), flagged }));
+export async function setMessageFlagged(vaultPath: string, account: MailAccountConfig, mailbox: string, ref: MailRef, flagged: boolean): Promise<void> {
+  if (mailAccountKind(account) === "microsoft") return graphSetFlagged(vaultPath, account, mailbox, ref.id, flagged);
+  await withMailCredentials(vaultPath, account, credential => mailTransport().setFlagged(credential, { mailbox, uid: Number(ref.id), uidValidity: ref.uidValidity, flagged }));
 }
 
 /** Irreversible delete, exposed by the UI only while the Trash folder is open. */
-export async function deleteMessagePermanently(vaultPath: string, account: MailAccountConfig, mailbox: string, id: string): Promise<void> {
-  if (mailAccountKind(account) === "microsoft") return graphDeleteMessage(vaultPath, account, mailbox, id);
-  await withMailCredentials(vaultPath, account, credential => mailTransport().deleteMessage(credential, { mailbox, uid: Number(id) }));
+export async function deleteMessagePermanently(vaultPath: string, account: MailAccountConfig, mailbox: string, ref: MailRef): Promise<void> {
+  if (mailAccountKind(account) === "microsoft") return graphDeleteMessage(vaultPath, account, mailbox, ref.id);
+  await withMailCredentials(vaultPath, account, credential => mailTransport().deleteMessage(credential, { mailbox, uid: Number(ref.id), uidValidity: ref.uidValidity }));
 }
 
 /**
@@ -331,11 +381,11 @@ export async function deleteMessagePermanently(vaultPath: string, account: MailA
  * of "trained" rather than presenting a failure. Microsoft Graph has no such
  * keyword: there the move into the junk folder IS the signal.
  */
-export async function setMessageJunk(vaultPath: string, account: MailAccountConfig, mailbox: string, id: string, junk: boolean): Promise<void> {
+export async function setMessageJunk(vaultPath: string, account: MailAccountConfig, mailbox: string, ref: MailRef, junk: boolean): Promise<void> {
   if (mailAccountKind(account) === "microsoft") return;
   const transport = mailTransport();
   if (!transport.setJunk) return;
-  await withMailCredentials(vaultPath, account, credential => transport.setJunk!(credential, { mailbox, uid: Number(id), junk }));
+  await withMailCredentials(vaultPath, account, credential => transport.setJunk!(credential, { mailbox, uid: Number(ref.id), uidValidity: ref.uidValidity, junk }));
 }
 
 /** Creates a mailbox on the server — offered when an account has no junk
@@ -403,9 +453,9 @@ export async function listFlaggedEnvelopes(vaultPath: string, account: MailAccou
 }
 
 /** Moves a message to another mailbox (move, or delete = move to Trash). */
-export async function moveMessage(vaultPath: string, account: MailAccountConfig, mailbox: string, id: string, target: string): Promise<void> {
-  if (mailAccountKind(account) === "microsoft") return graphMove(vaultPath, account, mailbox, id, target);
-  await withMailCredentials(vaultPath, account, credential => mailTransport().moveMessage(credential, { mailbox, uid: Number(id), target }));
+export async function moveMessage(vaultPath: string, account: MailAccountConfig, mailbox: string, ref: MailRef, target: string): Promise<void> {
+  if (mailAccountKind(account) === "microsoft") return graphMove(vaultPath, account, mailbox, ref.id, target);
+  await withMailCredentials(vaultPath, account, credential => mailTransport().moveMessage(credential, { mailbox, uid: Number(ref.id), uidValidity: ref.uidValidity, target }));
 }
 
 /** Full-text search in a mailbox; returns matching ENVELOPES, newest first —

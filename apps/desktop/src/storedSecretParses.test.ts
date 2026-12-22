@@ -204,6 +204,11 @@ function blockAt(text: string, from: number): string {
   return text.slice(open);
 }
 
+/** `text` as a pattern that matches it literally: every character a regular expression gives a meaning is escaped. */
+function literal(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+}
+
 /**
  * Whether a catch block carries what it caught into another error: as its
  * `cause` (in any spelling), inside an `AggregateError`, or with the caught
@@ -214,9 +219,9 @@ function carriesCaught(catchClause: string): boolean {
   const body = blockAt(catchClause, 0);
   if (/\{\s*cause\b|\bcause\s*:|\.cause\s*=|\bAggregateError\b/.test(body)) return true;
   if (!binding) return false;
-  const name = binding.replace(/\$/g, "\\$");
+  const name = literal(binding);
   for (const thrown of body.matchAll(/\bthrow\b[^;]*|new\s+\w*Error\s*\([^;]*/g)) {
-    if (new RegExp(String.raw`(?:\$\{\s*|String\(\s*|\+\s*)${name}\b|\b${name}\s*(?:\?\.|\.)\s*(?:message|stack)\b`).test(thrown[0])) return true;
+    if (new RegExp(String.raw`(?:\$\{\s*|String\(\s*|\+\s*)${name}(?![\w$])|(?<![\w$])${name}\s*(?:\?\.|\.)\s*(?:message|stack)\b`).test(thrown[0])) return true;
   }
   return false;
 }
@@ -290,6 +295,10 @@ describe("a stored secret's text is parsed without quoting it", () => {
       "catch (e) { throw new Error(String(e)); }",
       "catch (e) { throw new AggregateError([e], 'bad'); }",
       "catch (err) { throw err; }".replace("throw err", "throw new TypeError(err?.message)"),
+      // A binding with a `$` is matched as written, not as a pattern of its own, and ends where an identifier ends
+      // (`\b` sees no end after a `$`).
+      "catch ($e) { throw new Error(`bad: ${$e.message}`); }",
+      "catch (e$) { throw new Error('bad: ' + e$); }",
     ];
     for (const clause of carrying) expect(carriesCaught(clause), clause).toBe(true);
     const clean = [

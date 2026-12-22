@@ -190,6 +190,9 @@ import {
   buildContextPackage,
   contextBudgetFor,
   contextMayGoAgain,
+  propertiesAgain,
+  redactionMayGoAgain,
+  SITUATION_SOURCE,
   contextSavingsOf,
   PLATFORM_CONTEXT_DEFAULT,
   conversationMatches,
@@ -8253,7 +8256,7 @@ export class AiSession {
     // that action marks (`selection`): text selected in the editor while a conversation is asked is no selection's action.
     const door = retry.of.origin === "door" ? (imagesOf(turn.parts).length > 0 ? ("image" as const) : ("thread" as const)) : undefined;
     const surface = door ?? (tried.sources.some((source) => source.selection) ? ("selection" as const) : undefined);
-    const refusal = (reason: "denied" | "encrypted" | "unchecked" | "withheld") => ({ kind: "retry_refused" as const, reason, ...(surface ? { surface } : {}) });
+    const refusal = (reason: "denied" | "encrypted" | "unchecked" | "withheld" | "redactedSince" | "moodChanged" | "unreadable") => ({ kind: "retry_refused" as const, reason, ...(surface ? { surface } : {}) });
     if ((surface === "thread" || surface === "selection") && vault.encrypted?.()) return refusal("encrypted");
     const verdicts = new Map<string, Promise<boolean>>();
     // As a first send asks it: a note with the text it holds now — the open one as the editor holds it, so an unsaved
@@ -8284,19 +8287,42 @@ export class AiSession {
       for (const path of embedders) notes.add(path);
     }
     for (const path of notes) if (!(await allowed(path))) return refusal("denied");
+    const texts = turn.parts.filter((part): part is TextPart => part.type === "text" && Boolean(part.context)).map((part) => part.text);
+    const cloud = isCloudRecipient(run.recipient);
+    const situation = await vault.situation({ recipient: run.recipient, webTools: run.webTools }).catch(() => null);
+    // What a first send leaves out now for every reader (review of ki-erneut-senden-in-den-faden, round 2): the open
+    // note's properties under the mood property as it is set now. One that cannot be read now counts as any, and says
+    // that it could not be checked. Asked before the redaction: where both changed, the mood is what the notice says.
+    // The keys are the ones the turn's build carried, by its first run ("Send again" builds nothing anew, so a retry's
+    // own overview says nothing of the parts); a build that carried none has its texts read (`propertiesAgain`).
+    const built = record.runs.find((meta) => meta.userTurn === retry.userTurn) ?? retry.of;
+    const moodKey = situation ? (situation.moodKey ?? null) : undefined;
+    const properties = propertiesAgain(texts, moodKey, (built.manifest ?? tried).propertyKeys);
+    if (properties) return refusal(properties === "mood" ? "moodChanged" : "unreadable");
+    // What a first send redacts now: the conversation's choice as it is stored now — another window's included —, set
+    // against the one the turn's context was built with, by its first run. Read after this window's writes of it, so
+    // one on its way is no stored conversation missing; one that cannot be read, or is not stored, counts as every
+    // source redacted. A named limit (review of ki-erneut-senden-regel-tor-2, round 2, F9): while a run of this
+    // conversation is on its way in another window, that window stores its choice only with the run's end
+    // (`storeChoice`), and until then it is not seen here.
+    await this.writing.get(record.id)?.done;
+    const stored = await vault.conversations.load(record.id).catch(() => null);
+    const redactNow = stored
+      ? [...new Set([...(record.redact ?? []), ...(stored.redact ?? [])])]
+      : [SITUATION_SOURCE, ...tried.sources.map((source) => source.path)];
+    if (!redactionMayGoAgain(built.manifest ?? tried, built.redact ?? [], redactNow, cloud)) return refusal(stored ? "redactedSince" : "unreadable");
     // What the turn's texts carry besides, asked as the package asks it (review ki-erneut-senden-regel-tor, M1/M2): a
     // link a first send would withhold now — for a cloud and for a run with the internet's tools alike —, a gist, a
     // note found through a link withheld now, an area's or the vault's gist.
-    if (!isCloudRecipient(run.recipient) && !run.webTools) return null;
-    const situation = await vault.situation({ recipient: run.recipient, webTools: run.webTools }).catch(() => null);
-    const texts = turn.parts.filter((part): part is TextPart => part.type === "text" && Boolean(part.context)).map((part) => part.text);
+    if (!cloud && !run.webTools) return null;
     const question = turn.parts.filter((part): part is TextPart => part.type === "text" && !part.context).map((part) => part.text).join("\n");
     const goes = await contextMayGoAgain(
       {
         recipient: run.recipient,
         webTools: run.webTools,
         moodKey: situation?.moodKey ?? null,
-        ...(record.redact?.length ? { redact: new Set(record.redact) } : {}),
+        // The same choice the redaction was asked by: as it is stored now, another window's included.
+        ...(redactNow.length ? { redact: new Set(redactNow) } : {}),
         question,
         sources: tried.sources.filter((source) => !source.image),
         from: [...notes],
