@@ -55,9 +55,9 @@ export function playedServer(epoch: number | null) {
   const held = new Set([7, 8]);
   const raw = wire(RAW);
   const socket = new ScriptedSocket("* OK ready" + CRLF, (line) => {
-    const m = /^(\S+)\s+(\S+)\s*(.*)$/.exec(line);
+    const m = /^(\S+)\s+(\S+)(?:\s+(\S.*))?$/.exec(line);
     if (!m) return null;
-    const [, tag, cmdRaw, args] = m;
+    const [, tag, cmdRaw, args = ""] = m;
     const cmd = cmdRaw.toUpperCase();
     if (cmd !== "LOGIN" && cmd !== "AUTHENTICATE") log.push(`${cmd} ${args}`.trim());
     if (cmd === "CAPABILITY") return wire(`* CAPABILITY IMAP4rev1 MOVE UIDPLUS${CRLF}${tag} OK done${CRLF}`);
