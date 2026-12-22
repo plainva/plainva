@@ -46,10 +46,10 @@ import { getMobileSettings, applyVaultSettings, updateMobileSettings } from "../
 import { MIN_SYNC_INTERVAL_SECONDS } from "../services/mobileSettingsScope";
 import {
   changeRemoteFolder,
-  createProviderFolder,
+  createStoredProviderFolder,
   getStoredProvider,
   getSyncStatus,
-  listProviderFolders,
+  listStoredProviderFolders,
   openDriveDestination,
   pauseSyncHere,
   restartSync,
@@ -292,8 +292,12 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
         <AreaBoundary key={`${vaultId}\n${folderPick.stored.provider}`} area="sheet:cloudFolderPicker" size="dialog" exit={{ label: t("common.close"), onExit: () => setFolderPick(null) }}>
         <CloudFolderPickerSheet
           title={t("mobile.changeCloudFolder")}
-          listFolders={(path) => listProviderFolders(folderPick.stored, path)}
-          createFolder={(path) => createProviderFolder(folderPick.stored, path)}
+          // The vault's stored slot, read the way its sync reads it: through
+          // the one Microsoft sign-in where the slot keeps no token of its own
+          // (review of 2026-12-20, B1; the desktop's AccountServicePage lists
+          // with `listSyncFoldersFromSlots` the same way).
+          listFolders={(path) => listStoredProviderFolders(folderPick.forVault, path)}
+          createFolder={(path) => createStoredProviderFolder(folderPick.forVault, path)}
           onClose={() => setFolderPick(null)}
           onPick={(path) => {
             setFolderPick(null);
