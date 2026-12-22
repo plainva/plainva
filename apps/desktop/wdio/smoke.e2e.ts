@@ -253,6 +253,17 @@ describe("Plainva native smoke", () => {
     try {
       owner.stdin.end(foreign);
       await browser.pause(500);
+      // Diagnosis of run 50936069845 (the menu opened, Paste was clicked, nothing arrived): what the
+      // system's reader sees of xclip's text under xvfb, asked straight, before any menu.
+      const direct = await browser.executeAsync((want: string, done: (r: unknown) => void) => {
+        const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string) => Promise<unknown> } }).__TAURI_INTERNALS__;
+        const late = setTimeout(() => done({ open: "after 3 s" }), 3_000);
+        internals.invoke("read_clipboard_text").then(
+          (v) => { clearTimeout(late); const text = String(v); done({ length: text.length, same: text === want }); },
+          (e) => { clearTimeout(late); done({ error: String(e) }); },
+        );
+      }, foreign);
+      console.log(`S2b: read_clipboard_text before the menu: ${JSON.stringify(direct)}`);
       const editor = $(".cm-content");
       await editor.click();
       // The app opens its own menu over the editor only with spell checking off (its default;
@@ -282,6 +293,27 @@ describe("Plainva native smoke", () => {
       // WebDriver takes no text match on an attribute selector: XPath names the item by role and label.
       const paste = $(`//*[@role="menu"]//*[@role="menuitem"][contains(normalize-space(.), "${en.contextMenu.paste}")]`);
       await paste.waitForExist({ timeout: 10_000 });
+      // In the click on Paste, ahead of the app's own handler: the person's activation at once, the web
+      // view's readText within 2 s, and the activation after it; and whether the app said it failed.
+      await browser.execute((failed: string) => {
+        const w = window as unknown as { __s2b: Record<string, unknown> };
+        w.__s2b = {};
+        const nav = navigator as Navigator & { userActivation?: { isActive: boolean } };
+        new MutationObserver((_m, observer) => {
+          if (document.body.innerText.includes(failed)) { w.__s2b.failedShown = true; observer.disconnect(); }
+        }).observe(document.body, { childList: true, subtree: true, characterData: true });
+        document.addEventListener("click", (event) => {
+          if (!(event.target as Element | null)?.closest?.('[role="menuitem"]')) return;
+          w.__s2b.trusted = event.isTrusted;
+          w.__s2b.activeAtClick = nav.userActivation?.isActive ?? "no userActivation";
+          const after = () => { w.__s2b.activeAfterRead = nav.userActivation?.isActive ?? "no userActivation"; };
+          const late = setTimeout(() => { w.__s2b.readText = "still open after 2 s"; after(); }, 2_000);
+          navigator.clipboard.readText().then(
+            (text) => { clearTimeout(late); w.__s2b.readText = `resolved, length ${text.length}`; after(); },
+            (e: unknown) => { clearTimeout(late); w.__s2b.readText = `refused: ${e instanceof Error ? e.name : String(e)}`; after(); },
+          );
+        }, { capture: true, once: true });
+      }, en.contextMenu.pasteFailed);
       await paste.click();
       await waitFor(
         async () => ((await editor.getText()) ?? "").includes(foreign),
@@ -293,6 +325,9 @@ describe("Plainva native smoke", () => {
       );
       await waitFor(() => fileHolds(note(), foreign), 20_000, () => `the pasted text never reached ${note()}`);
     } finally {
+      await browser.pause(2_500);
+      const seen = await browser.execute(() => (window as unknown as { __s2b?: unknown }).__s2b ?? "no record");
+      console.log(`S2b: in the click on Paste: ${JSON.stringify(seen)}`);
       owner.kill();
     }
   });
