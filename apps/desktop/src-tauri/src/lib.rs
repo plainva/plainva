@@ -25,6 +25,7 @@ mod macos_spellcheck;
 mod linux_spellcheck;
 mod leave;
 mod device_clock;
+mod header_lines;
 mod mail_imap;
 mod mail_pool;
 mod mail_smtp;
@@ -616,7 +617,10 @@ pub fn run() {
             oauth_loopback_cancel,
             oauth_token_request,
             print_native::print_webview,
+            print_native::print_in_progress,
             print_native::smoke_print_to_file,
+            print_native::smoke_print_options,
+            print_native::smoke_print_release_held,
             print_native::smoke_print_log,
             set_webview_spellcheck,
             tray::tray_enable,

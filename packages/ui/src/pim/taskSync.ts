@@ -1,4 +1,5 @@
 import {
+  keptSignInRefused,
   frontmatterSpan,
   readFrontmatterPath,
   readTextShape,
@@ -312,6 +313,13 @@ async function reconcileAll(opts: TaskSyncOptions): Promise<TaskSyncResult> {
     const getTarget = async () => {
       if (!targetTried) {
         targetTried = true;
+        // An account whose sign-in the provider refused is asked on its own by
+        // the calendar worker alone, by its plan (1, 6, 24 hours; finding
+        // `anmelde-plan-aufgaben-abgleich`): this reconcile runs at the end of
+        // every cycle and signed it in again each time. Without a target the
+        // push and the confirmed deletion stay due, as when offline, and go
+        // out with the first run after the plan got through.
+        if (keptSignInRefused(await opts.cache.getScopeState(account.id, "account").catch(() => null))) return null;
         try {
           target = await opts.buildTarget(account);
         } catch {

@@ -46,10 +46,10 @@ import { getMobileSettings, applyVaultSettings, updateMobileSettings } from "../
 import { MIN_SYNC_INTERVAL_SECONDS } from "../services/mobileSettingsScope";
 import {
   changeRemoteFolder,
-  createProviderFolder,
+  createStoredProviderFolder,
   getStoredProvider,
   getSyncStatus,
-  listProviderFolders,
+  listStoredProviderFolders,
   openDriveDestination,
   pauseSyncHere,
   restartSync,
@@ -173,13 +173,16 @@ export function AccountServiceScreen({
 
 /* ---------- files ---------- */
 
-function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: MobileVault; on: boolean }) {
+/** Exported for its test (`AccountServiceFilesPart.test.tsx`). */
+export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: MobileVault; on: boolean }) {
   const { t } = useTranslation();
   const status = useSyncExternalStore(subscribeSyncStatus, getSyncStatus);
   const [folder, setFolder] = useState("");
   const [paused, setPaused] = useState(false);
   const [interval, setIntervalSeconds] = useState(() => getMobileSettings().syncIntervalSeconds);
-  const [folderPick, setFolderPick] = useState<MobileSyncProvider | null>(null);
+  // The pick remembers the vault it was opened for: its handler binds only
+  // there, whatever vault a later render hands it (review of 2026-12-21, B2a).
+  const [folderPick, setFolderPick] = useState<{ stored: MobileSyncProvider; forVault: string } | null>(null);
   const [drivePicker, setDrivePicker] = useState<Awaited<ReturnType<typeof openDriveDestination>> | null>(null);
   const [busy, setBusy] = useState(false);
   const active = vault.vaultId === vaultId;
@@ -190,6 +193,18 @@ function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: MobileVault
     setPaused(!!entry?.pausedHere);
   }, [vaultId]);
   useEffect(() => { void reload(); }, [reload]);
+  // A folder pick belongs to the vault it was opened in (review of
+  // 2026-12-21, B2): it lists that vault's stored provider. What keeps it off
+  // another vault is the render guard (`active &&` below): in the very render
+  // in which another vault takes the screen, the sheet is not drawn, so no
+  // handler of it holds that vault. This effect only clears the pick, so it
+  // does not come back when the vault returns; the pick handler itself binds
+  // only to the vault the sheet was opened for.
+  useEffect(() => {
+    if (active) return;
+    setFolderPick(null);
+    setDrivePicker(null);
+  }, [active]);
 
   const togglePause = (next: boolean) => {
     setBusy(true);
@@ -210,6 +225,7 @@ function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: MobileVault
     });
   };
   const pickFolder = () => {
+    const forVault = vaultId;
     setBusy(true);
     void getStoredProvider(vaultId)
       .then(async (stored) => {
@@ -218,7 +234,7 @@ function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: MobileVault
         // The stored keys browse only an address this phone confirmed (F57);
         // until then the account page carries **Confirm address**.
         if (!(await folderPickAllowed(vaultId, stored))) return;
-        setFolderPick(stored);
+        setFolderPick({ stored, forVault });
       })
       .catch((error) => toast.warning(errorText(error)))
       .finally(() => setBusy(false));
@@ -266,21 +282,28 @@ function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: MobileVault
         <span data-testid="account-files-limit">{t("cloudAccounts.filesOffLimitLine")}</span>{" "}
         <InfoTip label={t("cloudAccounts.filesGroup")} info={t("cloudAccounts.filesOffLimit")} testId="account-files-limit-info" />
       </p>
-      {drivePicker && <DriveDestinationDialog session={drivePicker} onClose={() => setDrivePicker(null)}
+      {drivePicker && active && <DriveDestinationDialog key={vaultId} session={drivePicker} onClose={() => setDrivePicker(null)}
         onSave={async (selected) => {
           // Where the vault was left meanwhile the step says so itself (`closing.stepNotRun`): nothing more to say here.
           try { await changeRemoteFolder(vault, selected.path, selected.id); } catch (error) { if (isStepNoticeError(error)) return; throw error; }
           await reload();
         }} />}
-      {folderPick && (
-        <AreaBoundary area="sheet:cloudFolderPicker" size="dialog" exit={{ label: t("common.close"), onExit: () => setFolderPick(null) }}>
+      {folderPick && active && (
+        <AreaBoundary key={`${vaultId}\n${folderPick.stored.provider}`} area="sheet:cloudFolderPicker" size="dialog" exit={{ label: t("common.close"), onExit: () => setFolderPick(null) }}>
         <CloudFolderPickerSheet
           title={t("mobile.changeCloudFolder")}
-          listFolders={(path) => listProviderFolders(folderPick, path)}
-          createFolder={(path) => createProviderFolder(folderPick, path)}
+          // The vault's stored slot, read the way its sync reads it: through
+          // the one Microsoft sign-in where the slot keeps no token of its own
+          // (review of 2026-12-20, B1; the desktop's AccountServicePage lists
+          // with `listSyncFoldersFromSlots` the same way).
+          listFolders={(path) => listStoredProviderFolders(folderPick.forVault, path)}
+          createFolder={(path) => createStoredProviderFolder(folderPick.forVault, path)}
           onClose={() => setFolderPick(null)}
           onPick={(path) => {
             setFolderPick(null);
+            // Not through the render guard alone: a handler of a render that
+            // already holds another vault binds nothing.
+            if (vault.vaultId !== folderPick.forVault) return;
             void changeRemoteFolder(vault, path).then(reload).catch((e) => { if (!isStepNoticeError(e)) toast.warning(errorText(e)); });
           }}
         />

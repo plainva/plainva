@@ -12,7 +12,7 @@ import type {
   RawImapMessage,
 } from "./types";
 import { threadFields } from "./threading";
-import { base64Bytes, decodeHeaderBlock, decodeWords, fieldMailboxes, headerAddresses, parseHeaders, previewFromBodyPrefix, repeatedHeaders } from "./net/mime";
+import { base64Bytes, decodeHeaderBlock, decodeWords, fieldMailboxes, headerAddresses, parseHeaders, previewFromBodyPrefix, uncertainFields } from "./net/mime";
 import { MAIL_BULK_LIMIT, type MailBulkAction, type MailBulkResult } from "./bulkActions";
 import { readVacation, vacationSupport, writeVacation, type VacationState } from "./vacation";
 import type { VacationSettings } from "./sieveScript";
@@ -141,6 +141,11 @@ const ENCODED_WORD_LEFT = /=\?[^?\s]+\?[bq]\?[^?\s]*\?=/i;
  * what this mends. And where the transport read none at all (a line of blanks
  * only ends the head for mail-parser, not for the phone): the lines' reading,
  * so the sender shown is the one a reply goes to (review mail-antwort-nachzug-2, F3).
+ *
+ * Where the lines say `From` or `To` is not certain (`uncertainFields`), it shows nothing, whatever the transport
+ * read: mail-parser alone reads `\rFrom:` as a field and takes the last of two, so it could show a sender the rule
+ * of both shells does not give (mail-kopf-feldname). The desktop's Rust client reads them so itself
+ * (`shown_head` in mail_imap.rs); this holds the web view to it as well. Without lines the transport's reading stands.
  */
 function headAsThePhoneReadsIt(lines: string | undefined, own: { from?: string; to?: string }): Partial<Record<"subject" | "from" | "to", string>> {
   const fields: Array<"subject" | "from" | "to"> = ["subject"];
@@ -148,7 +153,24 @@ function headAsThePhoneReadsIt(lines: string | undefined, own: { from?: string; 
     const mine = own[field];
     if (mine !== undefined && (ENCODED_WORD_LEFT.test(mine) || mine.trim() === "")) fields.push(field);
   }
-  return readHead(lines, fields);
+  const read = readHead(lines, fields);
+  if (lines === undefined) return read;
+  const uncertain = uncertainOfHead(lines);
+  return {
+    ...read,
+    ...(uncertain.has("from") ? { from: "" } : {}),
+    ...(uncertain.has("to") ? { to: "" } : {}),
+  };
+}
+
+/** The fields the header lines handed on as sent (`headLines`) hold uncertain (`uncertainFields`); none without lines. */
+function uncertainOfHead(headBase64: string | undefined): Set<string> {
+  if (headBase64 === undefined) return new Set();
+  try {
+    return uncertainFields(decodeHeaderBlock(base64Bytes(headBase64)));
+  } catch {
+    return new Set();
+  }
 }
 
 /** The opening line from base64 header lines and body bytes; "" where they do not read. */
@@ -194,7 +216,7 @@ export async function fetchMessage(vaultPath: string, account: MailAccountConfig
 /**
  * The mailboxes of `From`, `To` and `Reply-To` (`MailMessage.fromList`, `replyToList`), where the transport did not read them itself (the
  * desktop's Rust client): out of the header lines it handed on as sent, with the phone's own reader
- * (`fieldMailboxes`), so a reply reads its recipients alike on both shells; a field written twice gives none. A
+ * (`fieldMailboxes`), so a reply reads its recipients alike on both shells; an uncertain field (`uncertainFields`) gives none. A
  * header the lines do not hold, or no lines at all, give nothing, and a reply then reads the shown text the safe way (`storedMailboxes`). Pure.
  */
 export function mailboxesOfHead(
@@ -204,17 +226,17 @@ export function mailboxesOfHead(
   if (own.fromList !== undefined && own.toList !== undefined && own.replyToList !== undefined) return {};
   if (headBase64 === undefined) return {};
   let headers: Map<string, string>;
-  let repeated: Set<string>;
+  let uncertain: Set<string>;
   try {
     const block = decodeHeaderBlock(base64Bytes(headBase64));
     headers = parseHeaders(block);
-    repeated = repeatedHeaders(block);
+    uncertain = uncertainFields(block);
   } catch {
     return {};
   }
-  const fromList = own.fromList ?? fieldMailboxes(headers, repeated, "from");
-  const toList = own.toList ?? fieldMailboxes(headers, repeated, "to");
-  const replyToList = own.replyToList ?? fieldMailboxes(headers, repeated, "reply-to");
+  const fromList = own.fromList ?? fieldMailboxes(headers, uncertain, "from");
+  const toList = own.toList ?? fieldMailboxes(headers, uncertain, "to");
+  const replyToList = own.replyToList ?? fieldMailboxes(headers, uncertain, "reply-to");
   return {
     ...(fromList !== undefined ? { fromList } : {}),
     ...(toList !== undefined ? { toList } : {}),
