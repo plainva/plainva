@@ -46,11 +46,10 @@ export function ContextMenuHost() {
   const onPaste = () => {
     if (!editable) return;
     readClipboardText()
-      .then((text) => {
-        // The read can take until its deadline: a field that left the page by then (another
-        // note opened) gets nothing, or the insert would land in whatever has the focus now.
-        if (text && editable.el.isConnected) insertIntoEditable(editable, text);
-      })
+      // The read can take until its deadline: a field that left the page by then (another
+      // note opened) gets nothing, or the insert would land in whatever has the focus now.
+      // A field that took nothing is said, as a refused read is.
+      .then((text) => (text && editable.el.isConnected ? insertIntoEditable(editable, text) : undefined))
       .catch(() => toast.error(t("contextMenu.pasteFailed")));
   };
 

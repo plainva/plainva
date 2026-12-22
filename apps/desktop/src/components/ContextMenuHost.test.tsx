@@ -129,6 +129,23 @@ describe("ContextMenuHost", () => {
     ua.mockRestore();
   });
 
+  it("a field that takes nothing of the text read says so (issue #214)", async () => {
+    const field = document.createElement("div");
+    field.setAttribute("contenteditable", "true");
+    document.body.appendChild(field);
+    Object.defineProperty(navigator, "clipboard", { value: { readText: vi.fn().mockResolvedValue("text"), writeText: vi.fn() }, configurable: true });
+    // WebKitGTK's answer to the platform's insert: false, nothing written.
+    const execCommand = vi.fn(() => false);
+    Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
+    toast.clearAll();
+    render(<ContextMenuHost />);
+    act(() => openContextMenu({ x: 1, y: 1, selection: "", editable: findEditable(field) }));
+    act(() => items()[2].click()); // Paste
+    await vi.waitFor(() => expect(toastStore.get().map((m) => m.message)).toEqual([i18n.t("contextMenu.pasteFailed")]));
+    expect(execCommand).toHaveBeenCalledWith("insertText", false, "text");
+    delete (document as unknown as { execCommand?: unknown }).execCommand;
+  });
+
   it("a read that fails on every way says so and pastes nothing (issue #214)", async () => {
     const input = Object.assign(document.createElement("input"), { type: "text", value: "ab" });
     document.body.appendChild(input);

@@ -253,17 +253,6 @@ describe("Plainva native smoke", () => {
     try {
       owner.stdin.end(foreign);
       await browser.pause(500);
-      // Diagnosis of run 50936069845 (the menu opened, Paste was clicked, nothing arrived): what the
-      // system's reader sees of xclip's text under xvfb, asked straight, before any menu.
-      const direct = await browser.executeAsync((want: string, done: (r: unknown) => void) => {
-        const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string) => Promise<unknown> } }).__TAURI_INTERNALS__;
-        const late = setTimeout(() => done({ open: "after 3 s" }), 3_000);
-        internals.invoke("read_clipboard_text").then(
-          (v) => { clearTimeout(late); const text = String(v); done({ length: text.length, same: text === want }); },
-          (e) => { clearTimeout(late); done({ error: String(e) }); },
-        );
-      }, foreign);
-      console.log(`S2b: read_clipboard_text before the menu: ${JSON.stringify(direct)}`);
       const editor = $(".cm-content");
       await editor.click();
       // The app opens its own menu over the editor only with spell checking off (its default;
@@ -293,55 +282,6 @@ describe("Plainva native smoke", () => {
       // WebDriver takes no text match on an attribute selector: XPath names the item by role and label.
       const paste = $(`//*[@role="menu"]//*[@role="menuitem"][contains(normalize-space(.), "${en.contextMenu.paste}")]`);
       await paste.waitForExist({ timeout: 10_000 });
-      // In the click on Paste (run 50968899622: the system's reader sees the text, the web view refuses
-      // readText, the activation holds, the app says nothing): every step of the app's own way is
-      // recorded as it passes - its readText, the system's reader, the insert and the editor's text.
-      await browser.execute((failed: string) => {
-        const record: Record<string, unknown> = { steps: [] };
-        (window as unknown as { __s2b: unknown }).__s2b = record;
-        const step = (what: string) => (record.steps as string[]).push(`${Math.round(performance.now())} ${what}`);
-        const nav = navigator as Navigator & { userActivation?: { isActive: boolean } };
-        const active = () => String(nav.userActivation?.isActive ?? "no userActivation");
-        new MutationObserver((_m, observer) => {
-          if (document.body.innerText.includes(failed)) { step("the app said the paste failed"); observer.disconnect(); }
-        }).observe(document.body, { childList: true, subtree: true, characterData: true });
-        document.addEventListener("click", (event) => {
-          if ((event.target as Element | null)?.closest?.('[role="menuitem"]')) step(`click, trusted ${event.isTrusted}, active ${active()}`);
-        }, { capture: true, once: true });
-        try {
-          const clipboard = navigator.clipboard;
-          const readText = clipboard.readText.bind(clipboard);
-          Object.defineProperty(clipboard, "readText", { configurable: true, value: () => {
-            step(`readText asked, active ${active()}`);
-            return readText().then(
-              (text) => { step(`readText gave length ${text.length}, active ${active()}`); return text; },
-              (e: unknown) => { step(`readText refused ${e instanceof Error ? e.name : String(e)}, active ${active()}`); throw e; },
-            );
-          } });
-        } catch (e) { step(`readText not wrapped: ${String(e)}`); }
-        try {
-          const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
-          const invoke = internals.invoke.bind(internals);
-          const watched = (cmd: string, args?: unknown, options?: unknown) => {
-            if (cmd !== "read_clipboard_text") return invoke(cmd, args, options);
-            step("read_clipboard_text asked");
-            return invoke(cmd, args, options).then(
-              (v) => { step(`read_clipboard_text gave length ${String(v).length}`); return v; },
-              (e: unknown) => { step(`read_clipboard_text refused ${String(e)}`); throw e; },
-            );
-          };
-          Object.defineProperty(internals, "invoke", { configurable: true, writable: true, value: watched });
-          if (internals.invoke !== watched) step("invoke not wrapped: the bridge kept its own");
-        } catch (e) { step(`invoke not wrapped: ${String(e)}`); }
-        const exec = document.execCommand.bind(document);
-        document.execCommand = (command: string, ui?: boolean, value?: string) => {
-          const focused = document.activeElement;
-          const result = exec(command, ui, value);
-          const content = document.querySelector(".cm-content");
-          step(`execCommand ${command} (${String(value ?? "").length} chars) gave ${result}; focus on ${focused?.className || focused?.tagName}; editor holds it ${!!value && !!content?.textContent?.includes(value)}`);
-          return result;
-        };
-      }, en.contextMenu.pasteFailed);
       await paste.click();
       await waitFor(
         async () => ((await editor.getText()) ?? "").includes(foreign),
@@ -353,9 +293,6 @@ describe("Plainva native smoke", () => {
       );
       await waitFor(() => fileHolds(note(), foreign), 20_000, () => `the pasted text never reached ${note()}`);
     } finally {
-      await browser.pause(2_500);
-      const seen = await browser.execute(() => (window as unknown as { __s2b?: unknown }).__s2b ?? "no record");
-      console.log(`S2b: in the click on Paste: ${JSON.stringify(seen)}`);
       owner.kill();
     }
   });
