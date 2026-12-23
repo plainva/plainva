@@ -70,7 +70,9 @@ describe("printing to a file stays in the smoke build", () => {
     expect(gated("pub mod smoke")).toBe(`#[cfg(feature = "${FEATURE}")]`);
     expect(source).not.toMatch(/debug_assertions/);
     // Nothing outside print_native.rs reaches into the smoke module; the app
-    // only registers the two commands, which refuse without the feature.
+    // only registers its four smoke commands (`smoke_print_to_file`,
+    // `smoke_print_options`, `smoke_print_release_held`, `smoke_print_log`),
+    // which refuse without the feature.
     const lib = read(join(TAURI, "src/lib.rs"));
     expect(lib).not.toMatch(/print_native::smoke::|linux_smoke/);
     expect(lib).not.toContain(FEATURE);

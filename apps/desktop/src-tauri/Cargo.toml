@@ -159,7 +159,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 # when the job has ended (src/print_native.rs, issue #209). Already in the
 # lock file through wry, with the classes it uses.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSPrintInfo", "NSPrintOperation", "NSWindow", "NSView", "NSResponder"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSPrintInfo", "NSPrintOperation", "NSWindow", "NSView", "NSResponder", "NSApplication"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-app-kit", "WKWebView"] }
 
 # Spell checking in WebKitGTK (src/linux_spellcheck.rs): the checker and its
@@ -167,6 +167,10 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 # through tauri and wry, with the same feature set.
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "2", features = ["v2_40"] }
+# The clipboard's text for "Paste" in the app's own menu (src/clipboard_read.rs):
+# WebKitGTK refuses every script read. Already in the lock file through tauri,
+# wry and webkit2gtk, with the same version.
+gtk = "0.18"
 
 [dev-dependencies]
 # The MCP server's connection tests run against Tauri's mock runtime.

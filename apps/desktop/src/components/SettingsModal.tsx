@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { reportVisible, formatDateTime } from "@plainva/ui";
+import { reportVisible, formatDateTime, folderListFailureText } from "@plainva/ui";
 import { settingNotSaved } from "../services/settingNotSaved";
 import { getSettingsStore } from "../services/settingsStore";
 import { listVaultFolders as sharedListVaultFolders } from "../services/vaultFolders";
@@ -1165,6 +1165,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
       )}
       {vaultFolderPicker && (
         <SyncFolderPickerModal
+          listErrorText={folderListFailureText}
           // The vault root is a legitimate pick for both fields ("" = root).
           allowRoot
           rootLabel={vaultLabelOf(section)}

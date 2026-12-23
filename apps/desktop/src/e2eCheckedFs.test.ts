@@ -29,6 +29,12 @@ describe("the E2E stand-in of the canonical file commands", () => {
     expect(standIn).toMatch(/default:\n\s+throw new Error\(`the E2E stand-in answers no command \$\{cmd\}`\);/);
   });
 
+  it("answers read_clipboard_text, which the Rust handler lists, from the browser's clipboard (issue #214)", () => {
+    expect.hasAssertions();
+    expect(handler).toMatch(/^\s*clipboard_read::read_clipboard_text,$/m);
+    expect(standIn).toMatch(/if \(cmd === "read_clipboard_text"\) return clipboardText\(\);/);
+  });
+
   it("is installed for every spec by the shared test", () => {
     expect.hasAssertions();
     expect(shared).toContain("await context.addInitScript(installTauriCheckedFsCommands);");

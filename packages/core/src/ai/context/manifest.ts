@@ -70,6 +70,8 @@ export interface EgressManifest {
   sensitive?: SensitiveKind[];
   /** What they saw in the situation's own text — tasks, appointments, the open note's details. */
   situationHint?: SourceHint;
+  /** The keys of the open note's properties that went (`ContextPackage.propertyKeys`): kept on this device, never sent. */
+  propertyKeys?: string[];
   /** The notes a privacy rule kept back — shown on this device only, never sent. */
   excluded: { path: string; reason: GateReason }[];
   estimatedTokens: number;
@@ -220,6 +222,7 @@ export function manifestOf(
     },
     ...(pack.sensitive ? { sensitive: pack.sensitive } : {}),
     ...(pack.situationHint ? { situationHint: pack.situationHint } : {}),
+    ...(pack.propertyKeys?.length ? { propertyKeys: [...pack.propertyKeys] } : {}),
     excluded: pack.excluded.map((e) => ({ path: e.path, reason: e.reason })),
     estimatedTokens,
     ...(options.priceUsdPerMillionInput !== undefined ? { estimatedCostUsd: (estimatedTokens / 1_000_000) * options.priceUsdPerMillionInput } : {}),

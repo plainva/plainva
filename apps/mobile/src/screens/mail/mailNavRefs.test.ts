@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MailAttachment } from "@plainva/ui/mail";
 import type { MailDraft } from "../MailComposeScreen";
-import { draftPath, mailRefPath, parseDraft, parseMailRef, type MailRef } from "./mailNavRefs";
+import { draftPath, mailRefPath, openedRow, parseDraft, parseMailRef, type MailRef } from "./mailNavRefs";
 
 /**
  * A draft and a message cross the nav stack as the JSON in their entry's path
@@ -45,13 +45,15 @@ const fullDraft: Required<MailDraft> = {
   from: "Anna <anna@example.org>",
 };
 
-const fullRef: Required<MailRef> = {
+// `proof` travels only where the epoch does not (its own test below).
+const fullRef: Required<Omit<MailRef, "proof">> = {
   accountId: "acc-1",
   // A folder name may hold any character, which is why the path is JSON.
   mailbox: 'Projekte/"Nord" & Süd',
   messageId: "AAMkAD=/+7",
   flagged: true,
   seen: true,
+  uidValidity: 42,
 };
 
 describe("a draft through the nav path", () => {
@@ -165,12 +167,43 @@ describe("a message through the nav path", () => {
     // An open message comes back after a restart, so its path outlives the
     // build that wrote it: the short keys are the format, and a path from
     // before the read state travelled opens as unread, as it did then.
-    expect(mailRefPath(fullRef)).toBe(JSON.stringify({ a: fullRef.accountId, m: fullRef.mailbox, id: fullRef.messageId, f: true, s: true }));
+    expect(mailRefPath(fullRef)).toBe(JSON.stringify({ a: fullRef.accountId, m: fullRef.mailbox, id: fullRef.messageId, f: true, s: true, v: 42 }));
     expect(parseMailRef('{"a":"acc-1","m":"INBOX","id":"7","f":true}')).toEqual({ accountId: "acc-1", mailbox: "INBOX", messageId: "7", flagged: true, seen: false });
   });
 
   it("is total: a path that is no message yields empty values", () => {
     const empty = { accountId: "", mailbox: "", messageId: "", flagged: false, seen: false };
     for (const path of ["", "{not json", "null", "[]", "{}"]) expect(parseMailRef(path), path).toEqual(empty);
+  });
+});
+
+describe("the epoch of a message through the nav path (plan mail-einzelaktion-epoche)", () => {
+  const base = { accountId: "acc-1", mailbox: "INBOX", messageId: "7", flagged: false, seen: true };
+  const shown = { id: "a1:INBOX:7", dateTs: 1000, from: "Ada <ada@example.com>", subject: "Hello", messageId: "u@x", seen: true, flagged: false, preview: "long words" };
+
+  it("hands on the row's epoch, 0 included, and nothing else of the row", () => {
+    expect(openedRow({ ...shown, uidValidity: 42 })).toEqual({ uidValidity: 42 });
+    expect(parseMailRef(mailRefPath({ ...base, ...openedRow({ ...shown, uidValidity: 0 }) }))).toEqual({ ...base, uidValidity: 0 });
+  });
+
+  it("hands on what proves the message where the row knew no epoch", () => {
+    const proof = { dateTs: 1000, from: "Ada <ada@example.com>", subject: "Hello", messageId: "u@x" };
+    expect(openedRow(shown)).toEqual({ proof });
+    expect(parseMailRef(mailRefPath({ ...base, ...openedRow(shown) }))).toEqual({ ...base, proof });
+  });
+
+  it("reads a path from before the epoch as neither, so the screen opens the folder's list", () => {
+    const old = parseMailRef('{"a":"acc-1","m":"INBOX","id":"7","f":false,"s":true}');
+    expect(old).not.toHaveProperty("uidValidity");
+    expect(old).not.toHaveProperty("proof");
+  });
+
+  it("takes no epoch that is not one, and no half proof", () => {
+    for (const v of [-1, 1.5, "42", null, {}]) {
+      expect(parseMailRef(JSON.stringify({ a: "acc-1", m: "INBOX", id: "7", v })), JSON.stringify(v)).not.toHaveProperty("uidValidity");
+    }
+    for (const p of [{ dateTs: 1, from: "a" }, { dateTs: "1", from: "a", subject: "s" }, null, "x"]) {
+      expect(parseMailRef(JSON.stringify({ a: "acc-1", m: "INBOX", id: "7", p })), JSON.stringify(p)).not.toHaveProperty("proof");
+    }
   });
 });

@@ -1,4 +1,5 @@
 import { Component, createContext, Fragment, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
+import { withoutParseExcerpt } from "@plainva/core";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, RotateCw } from "lucide-react";
 import { Button } from "./Button";
@@ -322,7 +323,9 @@ function AreaFallback({ area, exit, failedAgain, loadFailed, onDismiss, onReload
  */
 export function describeAreaError(error: unknown, componentStack?: string | null): string {
   const kind = error instanceof Error ? error.name || "Error" : typeof error;
-  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  // Cut before the first line and the 160 units are taken: shortened first, a
+  // parse excerpt with a line break would keep its head and the secret after it.
+  const raw = withoutParseExcerpt(error instanceof Error ? error.message : typeof error === "string" ? error : "");
   const first = raw.split("\n", 1)[0].trim();
   const message = first.length > 160 ? `${first.slice(0, 160)}…` : first;
   const names: string[] = [];

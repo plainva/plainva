@@ -35,7 +35,7 @@ describe("finding a moved message again", () => {
       "INBOX",
     );
     expect(out).toBe("ok");
-    expect(moveMessage).toHaveBeenCalledWith("Trash", "42", "INBOX");
+    expect(moveMessage).toHaveBeenCalledWith("Trash", expect.objectContaining({ id: "42" }), "INBOX");
   });
 
   it("touches nothing when it is not certain", async () => {
